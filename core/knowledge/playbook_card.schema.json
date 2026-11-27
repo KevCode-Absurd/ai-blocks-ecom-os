@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://useaiblocks.com/schemas/playbook_card.v1.json",
+  "title": "Playbook Card (DRAFT v1)",
+  "description": "One atomic, actionable media-buying claim in our own words. Cards are hard-filtered by applies_when against the Brand Brain before any text search. One JSON object per line in knowledge/playbooks/meta/<source>.jsonl.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "claim",
+    "body",
+    "skill",
+    "topic",
+    "card_type",
+    "applies_when",
+    "platform_era",
+    "authority_tier",
+    "source"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^MB-[A-Z]{2,4}-[0-9]{4}$",
+      "description": "MB-BS-0001 (public practitioner videos), MB-EO-0001 (practitioner library), MB-FR-0001 (founder rule), MB-EX-0001 (expert layer), MB-MD-0001 (Meta platform docs and policy, from meta_docs_sync)"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 90
+    },
+    "claim": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "One sentence, at most 40 words, with its number when there is one."
+    },
+    "body": {
+      "type": "string",
+      "minLength": 200,
+      "maxLength": 3000,
+      "description": "60-400 words, own words: why it works, exact steps, thresholds, where to look in Ads Manager or the store data, exceptions."
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 6,
+      "description": "When NOT to apply this card."
+    },
+    "skill": {
+      "type": "string",
+      "enum": [
+        "signal-qa",
+        "data-analyst",
+        "account-auditor",
+        "creative-intel",
+        "decision-planner",
+        "experiment-manager",
+        "deployer",
+        "record-keeper"
+      ],
+      "description": "The skill that should retrieve this card first."
+    },
+    "also_skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "topic": {
+      "type": "string",
+      "enum": [
+        "tracking",
+        "attribution",
+        "metrics_and_finance",
+        "account_structure",
+        "budget_and_scaling",
+        "bidding",
+        "kill_and_pause",
+        "learning_phase",
+        "audiences",
+        "creative_strategy",
+        "creative_testing",
+        "creative_fatigue",
+        "copy",
+        "offers_and_promos",
+        "landing_page_match",
+        "seasonality",
+        "catalog_and_dpa",
+        "retention_and_ltv",
+        "audit_process",
+        "reporting"
+      ]
+    },
+    "card_type": {
+      "type": "string",
+      "enum": [
+        "rule",
+        "threshold",
+        "heuristic",
+        "framework",
+        "process",
+        "anti_pattern",
+        "case"
+      ]
+    },
+    "numbers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric",
+          "value"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "applies_when": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Hard retrieval filter. Use [\"any\"] when the source gives no scale limit. Monthly Meta spend in INR (1 USD ~ 88 INR).",
+      "required": [
+        "spend_tier",
+        "conversion_volume",
+        "aov_tier",
+        "market"
+      ],
+      "properties": {
+        "spend_tier": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any",
+              "under_2l",
+              "2l_to_10l",
+              "10l_to_50l",
+              "50l_to_2cr",
+              "over_2cr"
+            ]
+          },
+          "minItems": 1
+        },
+        "conversion_volume": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any",
+              "under_50",
+              "50_to_200",
+              "200_to_1000",
+              "over_1000"
+            ]
+          },
+          "minItems": 1,
+          "description": "Purchases per week."
+        },
+        "aov_tier": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any",
+              "under_1k",
+              "1k_to_3k",
+              "3k_to_10k",
+              "over_10k"
+            ]
+          },
+          "minItems": 1
+        },
+        "market": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any",
+              "india_cod_heavy",
+              "india_prepaid",
+              "global_prepaid"
+            ]
+          },
+          "minItems": 1
+        },
+        "other": {
+          "type": "string",
+          "description": "Any further condition in plain words, e.g. 'catalog over 200 SKUs', 'considered purchase'."
+        }
+      }
+    },
+    "platform_era": {
+      "type": "string",
+      "enum": [
+        "meta_pre_2024",
+        "meta_2024",
+        "meta_2025_andromeda",
+        "meta_2026",
+        "evergreen"
+      ],
+      "description": "When the platform mechanics behind the claim held. Evergreen = maths or business logic that does not depend on Meta's delivery system."
+    },
+    "published": {
+      "type": "string",
+      "description": "Source publish date YYYY-MM-DD when known."
+    },
+    "authority_tier": {
+      "type": "integer",
+      "enum": [
+        1,
+        2,
+        3
+      ],
+      "description": "1 founder hard rule, 2 vetted practitioner with numbers or cases, 3 general guidance."
+    },
+    "evidence": {
+      "type": "string",
+      "description": "What backs the claim: case numbers, accounts shown, spend seen. Empty if opinion."
+    },
+    "conflicts_with": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Card ids that say the opposite; resolve with applies_when or a founder tie-break."
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "account_data",
+            "drive_library",
+            "founder",
+            "platform_doc",
+            "youtube"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "Local path for drive_library sources."
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "mm:ss or hh:mm:ss in the video."
+        },
+        "tier": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "description": "Source tier: 1 platform docs, 2 research, 3 practitioner with receipts, 4 opinion."
+        },
+        "quote": {
+          "type": "string",
+          "description": "Short quote; never allowed for licensed or study_only sources."
+        }
+      }
+    },
+    "rights": {
+      "enum": [
+        "owned",
+        "public_reference",
+        "licensed",
+        "study_only"
+      ],
+      "description": "Rights on the source (source-library contract). licensed and study_only sources ship only as original cards, never raw text or quotes."
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Module codes, primary first, e.g. [MCR, MEA]."
+    },
+    "preconditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the brand must be able to do before this card applies. FIN = cash, OPS = team capacity. Hard-filtered like applies_when.",
+      "properties": {
+        "cash": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any",
+              "tight",
+              "normal",
+              "strong"
+            ]
+          },
+          "description": "tight = cannot tie up spend for 30+ days; strong = can fund 90 days of tests."
+        },
+        "team": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "any",
+              "solo",
+              "small",
+              "full"
+            ]
+          },
+          "description": "solo = founder alone; small = 2-5 with some creative help; full = in-house or agency creative team."
+        },
+        "other": {
+          "type": "string"
+        }
+      }
+    },
+    "needs_review": {
+      "type": "boolean",
+      "description": "Set by meta_docs_sync when the platform page behind a tier-1 card changed since it was written. Retrieved with lower weight and a warning until re-read."
+    },
+    "checked": {
+      "type": "string",
+      "description": "YYYY-MM-DD the source was last confirmed unchanged."
+    }
+  }
+}

@@ -1,0 +1,62 @@
+# Base rules the simulator replays (core/sim). Same rubric for every brand: the rules come from the pack, not from
+# the brand's data. Only the knobs listed under `grid` are tuned, walk-forward, on the brand's own past.
+# The first value in each grid list is the pack default (used by the "fixed defaults" line and as the tie-break).
+# A brand may override any of this in clients/<brand>/sim_rules.yaml (same nesting).
+
+money:
+  count: move              # move: paused spend goes to the rest of the account | cut: paused spend is not spent
+  move_efficiency: 0.8     # the moved rupee earns this share of the rest-of-account ROAS known that day
+  pause_lag_days: 0        # days between the rule firing (data through day t) and the pause taking effect
+  hard_floor_cpa_multiple: 1.5   # rules.md R5: nothing is paused before 1.5x target CPA has been spent on it
+
+campaign_rules:
+  below_bar:                # the pack's pause rule (pause_rules.py), the same for every brand
+    what: After the launch window, pause when ROAS over the last W days is under the pause bar, the lower of break-even ROAS and m x the account's own 7-day ROAS. An account under break-even is judged against itself; an account above break-even never pauses a campaign that clears break-even.
+    grid: {window_days: [14, 7, 21], share_of_account: [0.75, 0.5, 1.0], launch_days: [14, 7, 21], share_of_breakeven: [1.0]}
+  below_breakeven:          # kept for comparison: the pack rule before 26 Nov 2026
+    what: After the launch window, pause when ROAS over the last W days is under m x break-even ROAS.
+    grid: {window_days: [7, 3, 14], share_of_breakeven: [1.0, 0.75, 0.5], launch_days: [14, 7, 21]}
+  below_baseline:
+    what: After the launch window, pause when ROAS over the last W days is under m x the account's own ROAS over the last 7 days.
+    grid: {window_days: [7, 14], share_of_baseline: [0.75, 0.5, 1.0], launch_days: [14, 7]}
+  no_purchase:
+    what: Pause when the campaign has spent k x target CPA (account, last 90 days) with no purchase at all.
+    grid: {cpa_multiple: [3.0, 2.0, 1.5]}   # 3x first: the pack default since 26 Nov 2026; never under the R5 floor (1.5x)
+  early_read:
+    what: On day 5 of a launch, pause when the early-read model (trained only on launches finished before that day) gives under its cut-off chance of reaching break-even by day 14.
+    grid: {early_days: [5]}
+  min_window_cpa: 1.0      # the W-day window must hold at least this many target CPAs of spend before ROAS is judged
+
+levels:                   # the same daily rules, walk-forward, one level down (ad x day and campaign x placement x day backfill)
+  rules: [below_bar, no_purchase]
+  adset: {what: "Pause an ad set on the same daily rules as a campaign: its own days, the account's 7-day ROAS and target CPA."}
+  ad: {what: "Pause an ad on the same daily rules. The money moves to the rest of the account (in practice the rest of its ad set)."}
+  placement:
+    what: "Exclude a placement (publisher and position, account-wide) on the same daily rules. Its money moves to the other placements."
+    never: ["facebook:feed", "instagram:feed"]   # the core inventory: excluding it breaks delivery, its money has nowhere to go
+    max_spend_share: 0.15   # only a placement under this share of account spend (trailing 28 days) may be excluded
+
+monthly_rules:            # used only when the daily ad and placement backfill is missing; weekdays always
+  ad_below_breakeven:
+    what: At month end, pause an ad whose month ROAS is under m x break-even, once it has spent the R5 floor.
+    grid: {share_of_breakeven: [0.5, 0.75, 1.0]}
+  adset_below_breakeven:
+    what: The same for ad sets.
+    grid: {share_of_breakeven: [0.5, 0.75, 1.0]}
+  placement_exclusion:
+    what: Before each month, exclude a placement whose ROAS over the last L months is under m x break-even and which took at least s of spend.
+    grid: {share_of_breakeven: [0.5, 0.25, 0.75], lookback_months: [6, 3], min_spend_share: [0.01]}
+  weak_weekdays:
+    what: Before each month, cut the budget by c% on weekdays whose ROAS over the last 12 weeks (sale days left out) is under t x the week's average. Sale days are never cut.
+    grid: {weekday_index_below: [0.9, 0.85, 0.8], cut_pct: [20, 10, 30]}
+    revenue_elasticity: 1.0   # revenue lost per rupee cut, as a share of that day's average ROAS (1.0 = cautious)
+
+goals:                    # the brand's business goal (core/sim/goals.py, clients/<brand>/goal.yaml)
+  switch_margin_points: 0.5   # the goal moves a knob away from today's setting only when it wins by this many goal points
+  search:                 # knobs a goal may set, inside tuning.yaml's ranges; the first value is the pack default
+    below_bar: {window_days: [14, 7, 21], share_of_account: [0.75, 0.5, 1.0], launch_days: [14, 7, 21], share_of_breakeven: [1.0, 0.75, 0.5, 1.25, 1.5]}
+    no_purchase: {cpa_multiple: [3.0, 2.0, 1.5, 6.0]}
+
+learn:
+  train_days: 180          # the learner scores each knob setting on this many days before each test month
+  min_train_days: 90

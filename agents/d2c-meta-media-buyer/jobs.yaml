@@ -1,0 +1,76 @@
+# Jobs the orchestrator can run (DRAFT v0.2). A job is an ordered list of skill steps.
+# Each step runs its deterministic scripts first (Tier 0), then the orchestrator builds a
+# context pack (script summaries + the brand-filtered Playbook Cards for the step's
+# questions) that the skill's model reads together with its SKILL.md. Scripts that do not
+# exist yet are reported as "not built" and skipped; a step whose inputs are missing asks
+# for them through data_requests.md instead of guessing.
+
+jobs:
+  history_review:
+    purpose: First look at a new brand. Rewind the whole account history, find what made gross profit, what wasted money, and turn it into lessons, rules and this week's tickets.
+    cadence: once at onboarding, then quarterly
+    steps:
+      - skill: signal-qa
+        scripts: [signal_check.py]
+        questions:
+          - how to check pixel and conversions api health before trusting results
+          - meta reported purchases versus store orders attribution gap
+      - skill: data-analyst
+        scripts: [retro_attribution.py, retro_poas.py, slice_analysis.py, audience_analysis.py, audience_scale.py, ltv_sequence_engine.py, history_timeline.py]
+        questions:
+          - break-even roas contribution margin mer maths
+          - which audience age gender placement wins
+          - broad versus lookalike versus interest targeting advantage plus audience
+          - ltv cac payback new customer acquisition
+      - skill: creative-intel
+        scripts: [creative_stats.py, gemini_tag.py, visual_tag.py, gemini_script.py, creative_regression.py, creative_deep.py, creative_cells.py, creative_similarity.py]
+        questions:
+          - what makes a winning creative hook hold rate
+          - high hook rate but low conversion attention versus buyers
+          - video script structure hook first three seconds call to action
+          - ad copy primary text what works
+          - static versus video founder ads ugc for considered purchase
+          - creative testing framework how many concepts per week
+      - skill: account-auditor
+        scripts: [live_state.py, audit_checks.py, blindspots.py]
+        questions:
+          - account structure consolidation by spend level
+          - learning phase limited ad sets budget per ad set
+          - creative volume and diversity needed for spend level
+          - frequency fatigue wasted spend
+      - skill: decision-planner
+        scripts: [history_lessons.py, budget_response.py, kill_scale.py, decision_replay.py, scenarios.py, build_tickets.py]
+        questions:
+          - when to kill an ad or ad set
+          - marginal roas diminishing returns how much budget
+          - incrementality lift test holdout before scaling
+          - how to scale a winning campaign budget increase
+          - sale event bfcm diwali pacing budget
+          - roas trap low margin products
+      - skill: experiment-manager
+        scripts: [test_plan.py]
+        questions:
+          - how to structure a creative test budget and decision rule
+      - skill: record-keeper
+        # profit drivers and the owner brief read creative-intel and decision-planner outputs, so they run here
+        scripts: [data-analyst/driver_regressions.py, data-analyst/owner_brief.py, card_outcomes.py, learnings_seed.py, build_report.py, export_dashboard.py, build_owner_report.py]
+        questions: []
+
+  weekly_review:
+    purpose: Every Monday. Last 7/14/30 days against targets, fatigue, ROAS traps, tickets for the week, outcomes of last week's tickets.
+    cadence: weekly
+    steps:
+      - {skill: signal-qa, scripts: [signal_check.py]}
+      - {skill: data-analyst, scripts: [retro_attribution.py, retro_poas.py, slice_analysis.py, audience_analysis.py, audience_scale.py]}
+      - {skill: creative-intel, scripts: [creative_stats.py, gemini_tag.py, visual_tag.py, gemini_script.py, creative_regression.py, creative_deep.py, creative_cells.py, creative_similarity.py]}
+      - {skill: account-auditor, scripts: [live_state.py, audit_checks.py, blindspots.py]}
+      - {skill: decision-planner, scripts: [budget_response.py, kill_scale.py, decision_replay.py, scenarios.py, build_tickets.py]}
+      - {skill: record-keeper, scripts: [data-analyst/driver_regressions.py, data-analyst/owner_brief.py, card_outcomes.py, learnings_seed.py, build_report.py, export_dashboard.py, build_owner_report.py]}
+
+  daily_check:
+    purpose: Every morning. Spend pacing, broken tracking, ads past the kill floor, anomalies. Short.
+    cadence: daily
+    steps:
+      - {skill: signal-qa, scripts: [signal_check.py]}
+      - {skill: decision-planner, scripts: [build_tickets.py]}
+      - {skill: record-keeper, scripts: [card_outcomes.py, learnings_seed.py, build_report.py, export_dashboard.py, build_owner_report.py]}

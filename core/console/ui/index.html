@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Console · Meta agent · AI Blocks</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+  // Theme before first paint: saved choice, else the computer's setting. No light flash in dark mode.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("aib-theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="screens/profit.css">
+<link rel="stylesheet" href="screens/costs.css">
+<link rel="stylesheet" href="screens/actions.css">
+<link rel="stylesheet" href="screens/settings.css">
+<link rel="stylesheet" href="screens/simulator.css">
+<link rel="stylesheet" href="screens/budget.css">
+<link rel="stylesheet" href="screens/signals.css">
+<link rel="stylesheet" href="screens/log.css">
+<link rel="stylesheet" href="screens/goals.css">
+<link rel="stylesheet" href="screens/learn.css">
+<link rel="stylesheet" href="screens/lessons.css">
+<link rel="stylesheet" href="screens/agent.css">
+<script defer src="lib.js"></script>
+<script defer src="screens/today.js"></script>
+<script defer src="screens/profit.js"></script>
+<script defer src="screens/actions.js"></script>
+<script defer src="screens/budget.js"></script>
+<script defer src="screens/simulator.js"></script>
+<script defer src="screens/signals.js"></script>
+<script defer src="screens/costs.js"></script>
+<script defer src="screens/log.js"></script>
+<script defer src="screens/goals.js"></script>
+<script defer src="screens/learn.js"></script>
+<script defer src="screens/lessons.js"></script>
+<script defer src="screens/agent.js"></script>
+<script defer src="screens/settings.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+  <header class="top">
+    <a class="mark" href="#today" aria-label="Home"><span class="brand-name" id="brand-name">Console</span></a>
+    <button class="cmd" id="cmd" type="button" aria-label="Jump to a screen, campaign or action (Ctrl K)" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+      <span class="cmd-t">Ask the agent, or jump to a screen or campaign</span>
+      <span class="cmd-k" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+    </button>
+    <span class="grow"></span>
+    <a class="table-pill" id="on-table" href="#actions" hidden></a>
+    <a class="agent-pill" id="agent-pill" href="#agent"><i></i><span>Agent</span></a>
+    <span class="clock" id="clock" aria-hidden="true"></span>
+    <button class="icon-btn" id="theme" type="button" aria-label="Switch theme" title="Switch theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" class="fill"/></svg>
+    </button>
+    <i class="progress" id="progress" aria-hidden="true"></i>
+  </header>
+  <div class="tape" id="tape" role="region" aria-label="The agent's latest moves"><div class="tape-track" id="tape-track"></div></div>
+  <nav class="rail" id="rail" aria-label="Screens"></nav>
+  <main class="screen" id="main" tabindex="-1">
+    <div class="head">
+      <h1 id="screen-title">Today</h1>
+      <span class="span num" id="range-text" aria-live="polite"></span>
+      <div class="range" id="range" role="group" aria-label="Date range"></div>
+    </div>
+    <div class="view" id="view"></div>
+  </main>
+  <footer class="status" id="status" aria-label="Agent status"></footer>
+</div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

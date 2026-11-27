@@ -1,0 +1,22 @@
+# One worker per brand. See README.md for the full setup.
+name = "aib-profit-capi"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# KV holds the brand's cost config ("worker_config") and which orders were already sent ("sent:<order_id>").
+# Create it with `npx wrangler kv namespace create AIB` and paste the id below.
+[[kv_namespaces]]
+binding = "AIB"
+id = "REPLACE_WITH_KV_ID"
+
+[vars]
+DRY_RUN = "true"            # builds events and returns them, sends nothing. Set "false" only after the owner approves.
+META_API_VERSION = "v25.0"
+META_DATASET_ID = ""        # the brand's pixel / dataset id
+META_TEST_EVENT_CODE = ""   # from Events Manager > Test events; events then show only there
+SITE_URL = ""               # e.g. https://brand.com, sent as event_source_url
+
+# Secrets, never in this file:
+#   npx wrangler secret put SHOPIFY_WEBHOOK_SECRET
+#   npx wrangler secret put AIB_WEBHOOK_SECRET
+#   npx wrangler secret put META_ACCESS_TOKEN

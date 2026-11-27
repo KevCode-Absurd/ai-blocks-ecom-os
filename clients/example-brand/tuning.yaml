@@ -1,0 +1,4 @@
+# Brand overrides for agents/d2c-meta-media-buyer/tuning.yaml. Copy a knob here with its new value, e.g.
+# creative:
+#   library_min_spend: 25000
+# Run `python -m core.pack tune example-brand` to list every knob.

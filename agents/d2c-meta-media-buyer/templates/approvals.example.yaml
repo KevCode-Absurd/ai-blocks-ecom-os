@@ -1,0 +1,29 @@
+# Copy to clients/<brand>/approvals.yaml. The owner picks one channel at onboarding; the agent connects it.
+# Secrets go in clients/<brand>/.env, never here.
+channel: slack            # slack | whatsapp | teams | email
+
+# Slack: a Slack app with chat:write, interactivity pointed at https://<your endpoint>/slack
+#   .env: SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET
+slack_channel_id: C0123456789
+slack_approvers: [U0123456789]          # Slack member ids allowed to approve
+
+# WhatsApp Cloud API: webhook https://<your endpoint>/whatsapp, an approved template "aib_approval" with two quick replies
+#   .env: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, WHATSAPP_OWNER_NUMBER
+whatsapp_approver_hashes: []            # python -c "from core.act.approvals import hashed; print(hashed('+91...'))"
+
+# Email (free, works today): one email per daily run listing every change waiting on you, numbered.
+#   Reply YES to approve all, YES 1 3 for some, NO 2 to reject. The agent reads replies from its own mailbox.
+#   .env: SMTP_URL=smtps://agent%40gmail.com:<app password>@smtp.gmail.com:465
+#         IMAP_URL=imaps://agent%40gmail.com:<app password>@imap.gmail.com:993
+#         APPROVAL_LINK_SECRET=<any long random string>
+#   Use a separate mailbox for the agent: a reply from the owner's own address then carries Gmail's DMARC result,
+#   which the agent checks. Testing with one mailbox only? set email_allow_unverified_sender: true (test only).
+email_batch: true
+email_approvers: [owner@brand.com]      # only replies from these addresses count
+email_allow_unverified_sender: false
+
+# Teams (Workflows incoming webhook) and email links: one-time signed links to https://<your endpoint>/approve
+#   .env: TEAMS_WEBHOOK_URL or SMTP_URL, and APPROVAL_LINK_SECRET
+link_base_url: https://approvals.example.com
+link_approvers: [owner@brand.com]       # the address the approver types on the confirm page
+email_to: owner@brand.com

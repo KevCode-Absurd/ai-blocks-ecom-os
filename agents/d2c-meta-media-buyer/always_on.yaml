@@ -1,0 +1,23 @@
+# Default timers for the always-on layer (python -m core.alwayson init <brand>). Times are local to the brand
+# (tuning alwayson.timezone, or the machine's zone). Running init again resets these timers to what is written here.
+# Every one of them runs scripts only; the AI runs only when the owner asks a question.
+timers:
+  - name: daily_run
+    kind: job:daily
+    repeat: daily
+    at: "07:00"
+    note: Sync new days, rerun the rules and checks, route each ticket. Message the owner only when a change waits for a yes or a step failed.
+  - name: weekly_review
+    kind: job:weekly_review
+    repeat: weekly:MON
+    at: "08:00"
+    note: The weekly job's scripts (creative labels for new ads, slices, regressions, kill or scale, audiences).
+  - name: approvals_watch
+    kind: watch:approvals
+    repeat: every:5m
+    note: A yes from Slack, WhatsApp, Teams or an email link lands in the decision ledger; this makes the approved change (dry run until act.dry_run is false).
+  - name: email_replies
+    kind: watch:email
+    repeat: every:10m
+    only_if_channel: email
+    note: Read the owner's replies to the approval email.

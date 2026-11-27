@@ -1,0 +1,413 @@
+{
+ "now": 1795588200.0,
+ "results": {
+  "1001": {
+   "events": [
+    {
+     "event_name": "AIB_GrossProfit",
+     "event_id": "aib_gp_1001",
+     "event_time": 1795494600,
+     "action_source": "website",
+     "user_data": {
+      "em": [
+       "ea4e36a829983d27e865b649cd10fcb61f2f1bcd857b47ab709e7adbe941ab68"
+      ],
+      "ph": [
+       "92b5072176e723878b5e06ff3ca61898e4eb74e8c46642a0f2db800b17364ab0"
+      ],
+      "fn": [
+       "b22b87fd8ac6c19a6ed4ffd686a6130f5972367a9520a1b8aef33b8b5b5e3340"
+      ],
+      "ln": [
+       "9818fd6f8448510d5d718d805c0544d34d8da692db1aa180d50b200396ba24ad"
+      ],
+      "ct": [
+       "d371ed3318d85c6ce022ba1596f9db9ef56533c6091c6d0dd0b958da958d1a88"
+      ],
+      "st": [
+       "2ca69efd4ea5af91a637f19ba0bab8b081d2c03773c4a72fcbf8817c856b33ef"
+      ],
+      "zp": [
+       "f4972d45b42830d180360f2a2b5e921e5f67aa18ad09e94dd1cd0c041fed1329"
+      ],
+      "country": [
+       "582967534d0f909d196b97f9e6921342777aea87b46fa52df165389db1fb8ccf"
+      ],
+      "external_id": [
+       "9cde1fd99f62b4b5c5fc5a4ba67a09aa50f1e4086d3c089249524ef1958b6e88"
+      ],
+      "client_ip_address": "203.0.113.5",
+      "client_user_agent": "Mozilla/5.0",
+      "fbp": "fb.1.1700000000.123",
+      "fbc": "fb.1.1700000000.AbC"
+     },
+     "custom_data": {
+      "value": 5746.81,
+      "currency": "INR",
+      "order_id": "1001",
+      "gross_profit": 5746.81,
+      "revenue": 25750.0,
+      "margin_tier": "POAS_EXACT",
+      "num_items": 1,
+      "content_ids": [
+       "RING-1"
+      ]
+     },
+     "event_source_url": "https://example-store.test/checkout"
+    },
+    {
+     "event_name": "AIB_GrossProfit_NewCustomer",
+     "event_id": "aib_gpnc_1001",
+     "event_time": 1795494600,
+     "action_source": "website",
+     "user_data": {
+      "em": [
+       "ea4e36a829983d27e865b649cd10fcb61f2f1bcd857b47ab709e7adbe941ab68"
+      ],
+      "ph": [
+       "92b5072176e723878b5e06ff3ca61898e4eb74e8c46642a0f2db800b17364ab0"
+      ],
+      "fn": [
+       "b22b87fd8ac6c19a6ed4ffd686a6130f5972367a9520a1b8aef33b8b5b5e3340"
+      ],
+      "ln": [
+       "9818fd6f8448510d5d718d805c0544d34d8da692db1aa180d50b200396ba24ad"
+      ],
+      "ct": [
+       "d371ed3318d85c6ce022ba1596f9db9ef56533c6091c6d0dd0b958da958d1a88"
+      ],
+      "st": [
+       "2ca69efd4ea5af91a637f19ba0bab8b081d2c03773c4a72fcbf8817c856b33ef"
+      ],
+      "zp": [
+       "f4972d45b42830d180360f2a2b5e921e5f67aa18ad09e94dd1cd0c041fed1329"
+      ],
+      "country": [
+       "582967534d0f909d196b97f9e6921342777aea87b46fa52df165389db1fb8ccf"
+      ],
+      "external_id": [
+       "9cde1fd99f62b4b5c5fc5a4ba67a09aa50f1e4086d3c089249524ef1958b6e88"
+      ],
+      "client_ip_address": "203.0.113.5",
+      "client_user_agent": "Mozilla/5.0",
+      "fbp": "fb.1.1700000000.123",
+      "fbc": "fb.1.1700000000.AbC"
+     },
+     "custom_data": {
+      "value": 5746.81,
+      "currency": "INR",
+      "order_id": "1001",
+      "gross_profit": 5746.81,
+      "revenue": 25750.0,
+      "margin_tier": "POAS_EXACT",
+      "num_items": 1,
+      "content_ids": [
+       "RING-1"
+      ]
+     },
+     "event_source_url": "https://example-store.test/checkout"
+    }
+   ],
+   "profit": {
+    "order_id": "1001",
+    "revenue": 25750.0,
+    "product_gp": 7000.0,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 515.0,
+    "expected_rto": 0.0,
+    "expected_returns": 468.2,
+    "gross_profit": 5746.81,
+    "margin_tier": "POAS_EXACT",
+    "lines": [
+     {
+      "sku": "RING-1",
+      "quantity": 1.0,
+      "price": 25750.0,
+      "product_gp": 7000.0,
+      "basis": "sku_cost"
+     }
+    ]
+   },
+   "skipped": null
+  },
+  "1002": {
+   "events": [
+    {
+     "event_name": "AIB_GrossProfit",
+     "event_id": "aib_gp_1002",
+     "event_time": 1795500000,
+     "action_source": "website",
+     "user_data": {
+      "ph": [
+       "6bb1ceb281f8610e022da4f8e245f4bf88aac1102289c072bedf159f0b27a24b"
+      ]
+     },
+     "custom_data": {
+      "value": 16329.39,
+      "currency": "INR",
+      "order_id": "1002",
+      "gross_profit": 16329.39,
+      "revenue": 72100.5,
+      "margin_tier": "POAS_ESTIMATED",
+      "num_items": 3,
+      "content_ids": [
+       "EAR-7"
+      ]
+     }
+    }
+   ],
+   "profit": {
+    "order_id": "1002",
+    "revenue": 72100.5,
+    "product_gp": 17799.39,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 0.0,
+    "expected_rto": 140.0,
+    "expected_returns": 1156.12,
+    "gross_profit": 16329.39,
+    "margin_tier": "POAS_ESTIMATED",
+    "lines": [
+     {
+      "sku": "",
+      "quantity": 1.0,
+      "price": 41200.0,
+      "product_gp": 6800.0,
+      "basis": "margin Gold/Chain"
+     },
+     {
+      "sku": "EAR-7",
+      "quantity": 2.0,
+      "price": 30900.5,
+      "product_gp": 10999.39,
+      "basis": "sku_cost"
+     }
+    ]
+   },
+   "skipped": null
+  },
+  "1003": {
+   "events": [
+    {
+     "event_name": "AIB_GrossProfit",
+     "event_id": "aib_gp_1003",
+     "event_time": 1795501800,
+     "action_source": "website",
+     "user_data": {
+      "em": [
+       "e8f39b3e1382367d6d41ab34dc270d4e7533f978c9e9a775dfe2185b2f96b96c"
+      ]
+     },
+     "custom_data": {
+      "value": 3550.25,
+      "currency": "INR",
+      "order_id": "1003",
+      "gross_profit": 3550.25,
+      "revenue": 18540.0,
+      "margin_tier": "POAS_ESTIMATED",
+      "num_items": 2,
+      "content_ids": [
+       "X-9"
+      ]
+     }
+    }
+   ],
+   "profit": {
+    "order_id": "1003",
+    "revenue": 18540.0,
+    "product_gp": 4500.0,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 370.8,
+    "expected_rto": 0.0,
+    "expected_returns": 308.95,
+    "gross_profit": 3550.25,
+    "margin_tier": "POAS_ESTIMATED",
+    "lines": [
+     {
+      "sku": "X-9",
+      "quantity": 1.0,
+      "price": 3090.0,
+      "product_gp": 1500.0,
+      "basis": "margin Silver/Other"
+     },
+     {
+      "sku": "",
+      "quantity": 1.0,
+      "price": 15450.0,
+      "product_gp": 3000.0,
+      "basis": "margin Gold/Earrings - LGD"
+     }
+    ]
+   },
+   "skipped": null
+  },
+  "1004": {
+   "events": [
+    {
+     "event_name": "AIB_GrossProfit",
+     "event_id": "aib_gp_1004",
+     "event_time": 1795501800,
+     "action_source": "phone_call",
+     "user_data": {
+      "ph": [
+       "bf044b36556a6e1fd7bc107eeeab4eab2dbff952e96bd9774d03b59f70ce37af"
+      ]
+     },
+     "custom_data": {
+      "value": 8040.71,
+      "currency": "INR",
+      "order_id": "1004",
+      "gross_profit": 8040.71,
+      "revenue": 51500.0,
+      "margin_tier": "POAS_ESTIMATED",
+      "num_items": 1,
+      "content_ids": []
+     }
+    }
+   ],
+   "profit": {
+    "order_id": "1004",
+    "revenue": 51500.0,
+    "product_gp": 10000.0,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 1030.0,
+    "expected_rto": 0.0,
+    "expected_returns": 659.3,
+    "gross_profit": 8040.71,
+    "margin_tier": "POAS_ESTIMATED",
+    "lines": [
+     {
+      "sku": "",
+      "quantity": 1.0,
+      "price": 51500.0,
+      "product_gp": 10000.0,
+      "basis": "margin Gold/Other"
+     }
+    ]
+   },
+   "skipped": null
+  },
+  "1005": {
+   "events": [],
+   "profit": {
+    "order_id": "1005",
+    "revenue": 25750.0,
+    "product_gp": 7000.0,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 515.0,
+    "expected_rto": 0.0,
+    "expected_returns": 468.2,
+    "gross_profit": 5746.81,
+    "margin_tier": "POAS_EXACT",
+    "lines": [
+     {
+      "sku": "RING-1",
+      "quantity": 1.0,
+      "price": 25750.0,
+      "product_gp": 7000.0,
+      "basis": "sku_cost"
+     }
+    ]
+   },
+   "skipped": "source_not_enabled"
+  },
+  "1006": {
+   "events": [],
+   "profit": {
+    "order_id": "1006",
+    "revenue": 25750.0,
+    "product_gp": 7000.0,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 515.0,
+    "expected_rto": 0.0,
+    "expected_returns": 468.2,
+    "gross_profit": 5746.81,
+    "margin_tier": "POAS_EXACT",
+    "lines": [
+     {
+      "sku": "RING-1",
+      "quantity": 1.0,
+      "price": 25750.0,
+      "product_gp": 7000.0,
+      "basis": "sku_cost"
+     }
+    ]
+   },
+   "skipped": "older_than_7_days"
+  },
+  "1007": {
+   "events": [
+    {
+     "event_name": "AIB_GrossProfit",
+     "event_id": "aib_gp_1007",
+     "event_time": 1795501800,
+     "action_source": "website",
+     "user_data": {},
+     "custom_data": {
+      "value": 0.0,
+      "currency": "INR",
+      "order_id": "1007",
+      "gross_profit": -254.14,
+      "revenue": 19000.0,
+      "margin_tier": "POAS_EXACT",
+      "num_items": 1,
+      "content_ids": [
+       "RING-1"
+      ]
+     }
+    }
+   ],
+   "profit": {
+    "order_id": "1007",
+    "revenue": 19000.0,
+    "product_gp": 446.6,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 380.0,
+    "expected_rto": 0.0,
+    "expected_returns": 50.74,
+    "gross_profit": -254.14,
+    "margin_tier": "POAS_EXACT",
+    "lines": [
+     {
+      "sku": "RING-1",
+      "quantity": 1.0,
+      "price": 19000.0,
+      "product_gp": 446.6,
+      "basis": "sku_cost"
+     }
+    ]
+   },
+   "skipped": null
+  },
+  "1003_no_margins": {
+   "events": [],
+   "profit": {
+    "order_id": "1003",
+    "revenue": 18540.0,
+    "product_gp": 0.0,
+    "shipping_packaging": 270.0,
+    "gateway_fee": 370.8,
+    "expected_rto": 0.0,
+    "expected_returns": 0.0,
+    "gross_profit": -640.8,
+    "margin_tier": "ROAS_MER_FALLBACK",
+    "lines": [
+     {
+      "sku": "X-9",
+      "quantity": 1.0,
+      "price": 3090.0,
+      "product_gp": 0.0,
+      "basis": "no_cost"
+     },
+     {
+      "sku": "",
+      "quantity": 1.0,
+      "price": 15450.0,
+      "product_gp": 0.0,
+      "basis": "no_cost"
+     }
+    ]
+   },
+   "skipped": "no_cost_data"
+  }
+ }
+}

@@ -1,0 +1,3 @@
+product_group,product_type,gross_margin_pct,basis
+*,*,40,Owner estimate: average gross margin across everything
+Women,Dresses,55,Example: one category with its own margin (product group and type are yours; use * for any)

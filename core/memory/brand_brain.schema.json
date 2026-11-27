@@ -1,0 +1,416 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://useaiblocks.com/schemas/brand_brain.schema.json",
+  "title": "AI Blocks Brand Brain",
+  "description": "DRAFT v0.1 (Milestone 0; store-agnostic, INR bands from 20 Nov). Written from handoff file 00 only; the pack's own starter_files/brand_brain.schema.json was not available. Five parts: identity, economics, catalog, creative, guardrails. Every agent reads this; none may write it without a reviewed diff.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "brand_id",
+    "identity",
+    "economics",
+    "catalog",
+    "creative",
+    "guardrails"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1"
+    },
+    "brand_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "identity": {
+      "description": "Who the brand is and the context tags that hard-filter Playbook Cards before any ranking.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "currency",
+        "store_platform",
+        "market",
+        "spend_tier",
+        "conversion_volume",
+        "aov_tier"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "store_domain": {
+          "type": "string"
+        },
+        "store_platform": {
+          "enum": [
+            "shopify",
+            "woocommerce",
+            "custom"
+          ]
+        },
+        "order_source": {
+          "description": "Where order rows come from. Every platform maps into orders_enriched.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "shopify_graphql",
+                "woocommerce_rest",
+                "metabase_sql",
+                "csv_export"
+              ]
+            },
+            "base_url": {
+              "type": "string"
+            },
+            "database_id": {
+              "type": "integer"
+            },
+            "connection_ref": {
+              "type": "string",
+              "description": "Name of an env var or secret, never the secret itself."
+            }
+          }
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "market": {
+          "enum": [
+            "india_cod_heavy",
+            "india_prepaid",
+            "global_prepaid"
+          ]
+        },
+        "category": {
+          "type": "string"
+        },
+        "spend_tier": {
+          "description": "Monthly Meta spend in INR (l = lakh, cr = crore).",
+          "enum": [
+            "under_2l",
+            "2l_to_10l",
+            "10l_to_50l",
+            "50l_to_2cr",
+            "over_2cr"
+          ]
+        },
+        "conversion_volume": {
+          "description": "Weekly Meta-attributed purchases across the account.",
+          "enum": [
+            "under_50",
+            "50_to_200",
+            "200_to_1000",
+            "over_1000"
+          ]
+        },
+        "aov_tier": {
+          "description": "Average order value in INR.",
+          "enum": [
+            "under_1k",
+            "1k_to_3k",
+            "3k_to_10k",
+            "over_10k"
+          ]
+        },
+        "cash_position": {
+          "description": "FIN constraint for Playbook Cards: tight = cannot tie up ad money for 30+ days; normal; strong = can fund 90 days of tests. Missing = cards are not filtered on cash.",
+          "enum": ["tight", "normal", "strong"]
+        },
+        "team_capacity": {
+          "description": "OPS constraint for Playbook Cards: solo = founder alone; small = 2-5 people with some creative help; full = in-house or agency creative team. Missing = not filtered.",
+          "enum": ["solo", "small", "full"]
+        }
+      }
+    },
+    "economics": {
+      "description": "3-tier margin cascade. Scripts read margin_mode and never crash when COGS is missing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "margin_mode"
+      ],
+      "properties": {
+        "margin_mode": {
+          "enum": [
+            "POAS_EXACT",
+            "POAS_ESTIMATED",
+            "ROAS_MER_FALLBACK"
+          ]
+        },
+        "cogs_source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "google_sheet",
+                "shopify_unit_cost",
+                "order_line_cost",
+                "database",
+                "csv_file"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "description": "For csv_file: the cost file inside the brand folder, e.g. inputs/sku_cogs.csv."
+            },
+            "google_sheet_id": {
+              "type": "string"
+            },
+            "sheet_range": {
+              "type": "string"
+            },
+            "connection_ref": {
+              "type": "string",
+              "description": "Name of an env var or secret, never the secret itself."
+            }
+          }
+        },
+        "avg_gross_margin_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 100
+        },
+        "category_margins_pct": {
+          "description": "Gross margin % by product category, e.g. {\"Bracelets\": 30}. Used before avg_gross_margin_pct.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 100
+          }
+        },
+        "category_margins_basis": {
+          "type": "string",
+          "description": "Where the margins came from and when (owner figure, measured from costs, test values)."
+        },
+        "flat_fulfillment_cost": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Shipping plus packaging per order, in brand currency."
+        },
+        "payment_gateway_fee_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "cod_rto_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "target_cm3_pct": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "target_roas": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "target_mer": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "target_cpa": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "margin_mode": {
+                "const": "POAS_EXACT"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "cogs_source"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "margin_mode": {
+                "const": "POAS_ESTIMATED"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "avg_gross_margin_pct"
+                ]
+              },
+              {
+                "required": [
+                  "category_margins_pct"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "margin_mode": {
+                "const": "ROAS_MER_FALLBACK"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "target_roas"
+                ]
+              },
+              {
+                "required": [
+                  "target_mer"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "catalog": {
+      "description": "Products the agents should know by name. Gateway SKUs are filled by the LTV engine in Milestone 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hero_skus"
+      ],
+      "properties": {
+        "hero_skus": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gateway_skus": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excluded_skus": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "creative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "voice"
+      ],
+      "properties": {
+        "voice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "description"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "banned_claims": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "must_use": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "guardrails": {
+      "description": "Hard limits validators.py enforces. v1.0 ships at autonomy level 1 or 2 only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "autonomy_level",
+        "max_daily_spend"
+      ],
+      "properties": {
+        "autonomy_level": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "max_daily_spend": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_scale_pct_48h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20,
+          "default": 20
+        },
+        "kill_floor_cpa_multiple": {
+          "type": "number",
+          "minimum": 1.5,
+          "default": 1.5
+        },
+        "owner_rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

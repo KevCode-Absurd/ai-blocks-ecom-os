@@ -1,0 +1,241 @@
+# Data contract for the Meta media buyer (DRAFT v0.2).
+#
+# Every input the agent can use, where it lives in a brand workspace, which skills
+# and outputs need it, what happens when it is missing, and exactly how to ask the
+# owner for it. core/orchestrator/readiness.py reads this file before every job:
+#   present    -> run at full strength
+#   simulated  -> run, but every output built on it is stamped SIMULATED (demo only)
+#   missing    -> fall back (lower tier) or skip the output, and put the `ask` in
+#                 data_requests.md so the agent asks the owner in plain words.
+# Paths are relative to the brand workspace (clients/<brand>/).
+
+version: 0.2
+
+inputs:
+  meta_structure:
+    label: Meta campaigns, ad sets, ads and creatives
+    files: [meta/campaigns.csv, meta/adsets.csv, meta/ads.csv, meta/creatives.csv]
+    source: meta-ads MCP (read only), pulled automatically
+    needed_by: [account-auditor, creative-intel, decision-planner, deployer]
+    if_missing: block
+    ask:
+      question: Connect the Meta ad account (read access is enough).
+      why: Every audit and recommendation starts from the account itself.
+      how: Add the Meta Ads connector and name the ad account, or export Ads Manager with campaign, ad set and ad rows.
+
+  meta_insights_monthly:
+    label: Monthly Meta results by campaign, ad set and ad
+    files: [meta/insights_campaign_monthly.csv, meta/insights_adset_monthly.csv, meta/insights_ad_monthly.csv]
+    source: meta-ads MCP, pulled automatically
+    needed_by: [data-analyst, account-auditor, creative-intel, decision-planner]
+    if_missing: block
+    ask:
+      question: Connect the Meta ad account so I can read results back to the first month of spend.
+      why: Retro-attribution and the history review compare every month and campaign.
+      how: Meta Ads connector, or an Ads Manager export by month with spend, purchases and purchase value.
+
+  meta_daily:
+    label: Daily Meta results by campaign
+    files: [meta/insights_campaign_daily.csv]
+    source: meta-ads MCP
+    needed_by: [data-analyst, decision-planner, record-keeper]
+    if_missing: degrade
+    degrade_note: Day-level pacing, fatigue curves and 7/14/30-day outcome checks are skipped.
+
+  meta_breakdowns:
+    label: Age, gender, placement, device and region splits
+    files: [meta/insights_account_monthly_by_age_gender.csv, meta/insights_campaign_monthly_by_placement.csv]
+    optional_files: [meta/insights_ad_monthly_by_age_gender.csv, meta/insights_account_monthly_by_device.csv, meta/insights_account_monthly_by_region.csv]
+    source: meta-ads MCP
+    needed_by: [data-analyst, creative-intel]
+    if_missing: degrade
+    degrade_note: Audience x format winners are skipped.
+
+  pixel_signal:
+    label: Pixel and Conversions API health
+    files: [meta/signal.json]
+    source: meta-ads MCP (dataset stats and match quality)
+    needed_by: [signal-qa]
+    if_missing: degrade
+    degrade_note: Signal QA returns WARN, so no scale ticket can pass.
+
+  store_monthly:
+    label: Monthly store sales, orders, items, returns and refunds (all channels, not just Meta)
+    files: [inputs/store_monthly.csv]
+    columns: [month, sales, orders, items, return_items, refunds, cod_share_pct]
+    needed_by: [signal-qa, data-analyst, record-keeper]
+    unlocks: [MER, blended POAS, Meta share of real orders]
+    if_missing: degrade
+    degrade_note: Only Meta-reported revenue is used. MER and the Meta-vs-store check are skipped and every number is Meta's claim.
+    ask:
+      question: Can you share monthly store totals (sales, orders, items, returns, refunds) since you started Meta ads?
+      why: Meta only sees part of your orders. Real store totals give MER and show how much of Meta's claim is real.
+      how:
+        shopify: Analytics > Reports > Sales over time, by month; Returns report for refunds.
+        woocommerce: WooCommerce > Reports > Orders, grouped by month.
+        custom: "SELECT date_trunc('month', created_at) AS month, sum(total) AS sales, count(*) AS orders FROM orders WHERE status IN (<paid statuses>) GROUP BY 1"
+        metabase: Run the sales and orders cards for each month and export.
+      template: agents/d2c-meta-media-buyer/templates/store_monthly.csv
+
+  revenue_basis:
+    label: What the owner's revenue report counts (the source of truth for revenue)
+    files: [connections.yaml]
+    needed_by: [data-analyst, record-keeper]
+    unlocks: [revenue reconciliation, MER the owner recognises]
+    if_missing: degrade
+    degrade_note: Revenue is taken from the owner's report as is; the report says the basis is not stated.
+    ask:
+      question: Which report do you treat as the truth for revenue, and does it count sales before or after GST, returns and cancellations? Which date does it use for an order (placed, paid, shipped)?
+      why: Two reports of the same store rarely agree month by month. Knowing which one you trust, and what it counts, stops the agent arguing with your own numbers.
+      how:
+        any: Name the report (e.g. "Metabase dashboard 6, monthly sales") and answer in plain words; it goes into connections.yaml as store.revenue_basis.
+
+  sales_calendar:
+    label: Sales, festivals, launches, stockouts and tracking outages, with dates and discount depth
+    files: [inputs/sales_calendar.csv]
+    columns: [event_name, start_date, end_date, event_type, discount_pct, is_sale, status, source, evidence, notes]
+    needed_by: [data-analyst, creative-intel, decision-planner]
+    unlocks: [sale vs evergreen split, sale-mirage block on relaunches, seasonality]
+    if_missing: default
+    degrade_note: The sync drafts the calendar from sale-named campaigns, discounts and order spikes; until the owner confirms rows, sale tags are marked draft.
+    ask:
+      question: Here is the sales calendar I drafted from your campaigns and orders. For each row, is it right? Was there a discount, and how deep? Did you add anything else, like a free gift above an order value, free shipping or a bundle? Did I miss any sale, launch, stockout or tracking problem?
+      why: An ad that sold well during a sale is not proof it sells at full price. The agent will not relaunch a sale winner as an everyday ad, but only if it knows when your sales were.
+      how:
+        any: Confirm, fix or reject each row in inputs/sales_calendar.csv (status confirmed or rejected), five at a time. Put gifts and thresholds in notes. Event names the drafter does not know (your own sale names) go in inputs/calendar_rules.yaml.
+      template: agents/d2c-meta-media-buyer/templates/sales_calendar.csv
+
+  data_connections:
+    label: How data comes in (Meta connector or token; store export, Shopify or WooCommerce; costs file or sheet)
+    files: [connections.yaml]
+    needed_by: [record-keeper]
+    unlocks: [daily sync without the owner]
+    if_missing: default
+    degrade_note: Defaults to the Meta connector and a CSV drop folder; see agents/d2c-meta-media-buyer/CONNECT_DATA.md.
+    ask:
+      question: Should I read your Meta account through the Meta Ads connector in your AI, or through a read-only token you create? And where do your store orders live (Shopify, WooCommerce, another platform, or exports you can drop in a folder)?
+      why: The connector needs no setup but only works while your AI is open; a token lets the sync run every morning on its own.
+      how:
+        any: See agents/d2c-meta-media-buyer/CONNECT_DATA.md for both routes, step by step.
+
+  sales_by_category_monthly:
+    label: Monthly sales and items by product category
+    files: [inputs/sales_by_category_monthly.csv]
+    columns: [month, product_group, product_type, sales, items]
+    needed_by: [data-analyst]
+    unlocks: [mix-weighted margin, POAS_ESTIMATED by month]
+    if_missing: degrade
+    degrade_note: One average margin is used for every month.
+    ask:
+      question: Can you share monthly sales by product category?
+      why: Margins differ by category, so the product mix decides real profit.
+      how:
+        shopify: Analytics > Reports > Sales by product type, by month.
+        custom: "SELECT month, product_type, sum(line_total), sum(qty) FROM order_items ... GROUP BY 1,2"
+      template: agents/d2c-meta-media-buyer/templates/sales_by_category_monthly.csv
+
+  cogs:
+    label: Product cost (COGS)
+    tiers:
+      POAS_EXACT:
+        files: [inputs/sku_cogs.csv]
+        columns: [sku, unit_cogs, valid_from]
+      POAS_ESTIMATED:
+        files: [inputs/category_margins.csv]
+        columns: [product_group, product_type, gross_margin_pct]
+      ROAS_MER_FALLBACK:
+        files: []
+    needed_by: [data-analyst, decision-planner, account-auditor]
+    if_missing: fallback
+    degrade_note: Falls back one tier at a time. With no costs at all the agent runs on ROAS and MER only and says so on every number.
+    ask:
+      question: What does each product cost you? A Google Sheet with SKU and unit cost is best; average margin by category is enough to start.
+      why: ROAS can look great while you lose money on low-margin products. Cost turns ROAS into gross profit per rupee of ads (POAS).
+      how:
+        sheet: Make a Google Sheet with columns sku, unit_cogs, valid_from and share it (view access).
+        shopify: Products > each variant > Cost per item, then export products CSV.
+        custom: "SELECT sku, cost_price FROM products  -- some stores keep cost on the order line, e.g. order_items.cost_price_cents"
+        quick_start: Tell me rough margins by category, e.g. bracelets 30%, earrings 20%.
+      template: agents/d2c-meta-media-buyer/templates/sku_cogs.csv
+
+  cost_assumptions:
+    label: Per-order costs (shipping, packaging, gateway fee, RTO, return shipping, tax in price)
+    files: [inputs/cost_assumptions.csv]
+    columns: [key, value, unit, basis]
+    needed_by: [data-analyst]
+    if_missing: default
+    defaults_file: agents/d2c-meta-media-buyer/templates/cost_assumptions.csv
+    degrade_note: Industry defaults are used and every gross profit figure says "default costs".
+    ask:
+      question: What do you pay per order for shipping, packaging and the payment gateway, and how many COD orders come back?
+      why: These come off every order before profit; on a ₹20,000 order they can be ₹1,000 or more.
+      how: Your courier invoice, packaging supplier and gateway settlement report each give one number.
+      template: agents/d2c-meta-media-buyer/templates/cost_assumptions.csv
+
+  order_lines:
+    label: Order lines with a hashed customer id (one row per item sold)
+    files: [inputs/order_lines.csv]
+    columns: [order_id, line_id, customer_id, order_ts, sku, product_name, product_group, product_type, quantity, price, discount, payment_mode, status, returned, refund, utm_source, utm_medium, utm_campaign, utm_content]
+    needed_by: [data-analyst, decision-planner, creative-intel]
+    unlocks: [gateway products, X->Y->Z sequences, new vs returning, UTM-verified campaign profit, LTV-based CPA caps]
+    if_missing: simulate_for_demo
+    simulate_with: core/engine/simulate_orders.py
+    degrade_note: Without real order lines the LTV and sequence reports run on SIMULATED orders built from store aggregates. They show what the report will look like, not facts about the brand. No ticket may use them.
+    privacy: Hash customer ids (SHA-256 of email or phone) before sharing. No names, emails, phones or addresses.
+    ask:
+      question: Can you export every order line since you started ads, with a hashed customer id?
+      why: It shows which first product brings customers back, what they buy next and how long it takes, and which campaigns really made profit (through UTMs).
+      how:
+        shopify: Orders > Export > All orders (CSV for Excel). I hash emails before anything else reads them.
+        woocommerce: WooCommerce > Orders > Export (or the Order Export plugin) with line items and UTM meta.
+        custom: |
+          SELECT o.id AS order_id, oi.id AS line_id, sha256(lower(o.email)) AS customer_id,
+                 o.created_at AS order_ts, oi.sku, oi.name AS product_name, oi.product_group, oi.product_type,
+                 oi.quantity, oi.selling_price AS price, oi.discount, t.payment_mode, o.status,
+                 (r.id IS NOT NULL) AS returned, r.refund_amount AS refund,
+                 o.utm_source, o.utm_medium, o.utm_campaign, o.utm_content
+          FROM orders o JOIN order_items oi ON oi.order_id = o.id
+          LEFT JOIN transactions t ON t.order_id = o.id
+          LEFT JOIN return_orders r ON r.order_item_id = oi.id
+          WHERE o.created_at >= '<first ad month>'
+      template: agents/d2c-meta-media-buyer/templates/order_lines.csv
+
+  targets:
+    label: Targets and guardrails (target ROAS or CPA, max daily spend, autonomy level)
+    files: [brand_brain.json]
+    needed_by: [decision-planner, deployer, account-auditor]
+    if_missing: block
+    ask:
+      question: What is the most you will spend on Meta in a day, and what return do you need (ROAS, or profit per order)?
+      why: Kill, scale and budget tickets are checked against these numbers in code.
+
+  founder_rules:
+    label: The owner's own buying rules
+    files: [knowledge/founder_rules.jsonl]
+    needed_by: [decision-planner, account-auditor]
+    if_missing: degrade
+    degrade_note: Only library cards and rules.md are used.
+    ask:
+      question: Any rules you always follow on Meta? (e.g. "never run interest targeting", "launch on Maximise Purchases")
+      why: Your rules outrank every other source.
+
+  business_tracker:
+    label: The owner's own monthly tracker (new vs repeat customers, Google and Meta spend, attributed vs total sales, CAC, targets, sale calendar)
+    files: [inputs/business_tracker/monthly_tracker.csv]
+    optional_files: [inputs/business_tracker/targets_2026.csv, inputs/business_tracker/sales_calendar.csv]
+    needed_by: [data-analyst, decision-planner, signal-qa, record-keeper]
+    unlocks: [all-channel MER, new-customer CAC, repeat share for LTV, plan-vs-actual, sale-window pacing]
+    if_missing: degrade
+    degrade_note: MER uses Meta spend only (Google and other channels unseen); no plan-vs-actual; LTV simulation guesses the repeat share.
+    ask:
+      question: Do you keep a monthly sheet of ad spend by channel, new vs repeat customers and sales targets? Please share it as it is.
+      why: It gives true MER across Google and Meta, real CAC, how many buyers come back, and the targets I should plan against.
+      how: Share the Google Sheet or Excel file; I map the columns myself.
+
+  creative_media:
+    label: Ad video and image files
+    files: [creative_library/media/assets/]
+    source: meta-ads MCP (video and image URLs)
+    needed_by: [creative-intel]
+    if_missing: degrade
+    degrade_note: Creative DNA uses copy, format and metrics only, without frame or transcript analysis.

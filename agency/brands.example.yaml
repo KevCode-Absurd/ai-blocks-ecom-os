@@ -1,0 +1,18 @@
+# Shape of agency/brands.yaml (the real file names clients, so git ignores it).
+# `python -m core.pack init <id>` adds a brand here; `python -m core.pack switch <id>` picks the active one.
+# Each brand's data, keys and warehouse live only in clients/<id>/. No command can join two brands.
+version: 1
+mode: agency            # single_brand when one brand is listed
+brands:
+  - id: brand-01
+    label: Pilot brand
+    agent: d2c-meta-media-buyer
+    currency: INR
+    store_platform: custom
+    added: '2026-11-25'
+  - id: brand-02
+    label: Sandbox brand
+    agent: d2c-meta-media-buyer
+    currency: INR
+    store_platform: shopify
+    added: '2026-11-25'

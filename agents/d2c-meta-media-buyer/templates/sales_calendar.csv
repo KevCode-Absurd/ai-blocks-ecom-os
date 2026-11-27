@@ -1,0 +1,2 @@
+event_name,start_date,end_date,event_type,discount_pct,is_sale,status,source,evidence,notes,gift_min_order,gift_cost
+Season sale 2026,2026-10-24,2026-11-08,sale,20,true,confirmed,owner,,20% off sitewide,5000,150

@@ -1,0 +1,41 @@
+# Launch defaults: what the deployer sets on every new campaign, ad set and ad, unless the owner changes it here
+# (brand-wide, in clients/<brand>/launch_defaults.yaml) or on one launch ticket. rules.md R10, R17, R27.
+# Every launch ticket lists exactly which automatic settings are on.
+
+utms:
+  # Meta fills the {{...}} names when the ad serves. ad_id lets store orders join back to the exact ad.
+  url_tags: "utm_source=meta&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}&utm_term={{adset.name}}&ad_id={{ad.id}}"
+
+creative_enhancements:
+  # OFF = Meta's default enhancements off for the ad (inline comments, brightness and contrast, enhanced CTA, ...).
+  defaults: "OFF"
+  # Also opt out of these by name. Meta adds and renames features; the read-back after each launch reports any
+  # extra that is still on, so this list grows from what Meta actually returns.
+  opt_out: [inline_comment, image_brightness_and_contrast, enhance_cta, text_optimizations, image_touchups,
+            image_uncrop, image_animation, music, 3d_animation, site_extensions, product_extensions,
+            add_text_overlay, description_automation, image_templates, video_auto_crop, adapt_to_placement,
+            reveal_details_over_time, text_translation]
+  turned_on: []          # features the owner wants on, brand-wide
+
+placements:
+  advantage_plus_placements: false    # off until a test shows it earns more gross profit
+  publisher_platforms: [facebook, instagram]
+  facebook_positions: [feed, story, facebook_reels, marketplace, video_feeds, profile_feed]
+  instagram_positions: [stream, story, reels, explore, explore_home, profile_feed]
+  # Never on by default. Each one is a toggle; the brand's own history proposes more (core/act/launch_defaults.py).
+  excluded: [whatsapp:status, audience_network:*, messenger:*, threads:*, facebook:right_hand_column,
+             facebook:search, facebook:instream_video, facebook:facebook_reels_overlay, facebook:notification]
+
+audience:
+  advantage_audience: 0                 # Advantage+ audience off unless the owner turns it on
+  off_reason: ADVERTISER_REQUESTED_OFF  # the owner's launch preset is the advertiser's request
+  cross_device_reach: false             # targeting_automation, explicit (R10)
+  product_extensions: false             # Product Showcase, explicit (R10)
+
+new_objects_start: PAUSED              # everything the agent creates starts paused; switching on is its own ticket
+
+placement_review:
+  min_spend: 20000          # placements with less spend in the window are not judged
+  window_months: 6
+  exclude_below_breakeven_share: 0.5   # ROAS under half of break-even: propose excluding it
+  test_instead_above_spend_share: 0.10 # if it carries more than 10% of spend, propose a 2-week test instead of a cut

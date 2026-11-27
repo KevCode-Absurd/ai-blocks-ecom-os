@@ -1,0 +1,68 @@
+/* Profit screen, on top of the Profit section of app.css (link this after app.css). Prefix pfx-.
+   The desk at the top: profit after ads (huge), the account ROAS gauge against break-even, and spend; then a column
+   per day of profit or loss on every campaign row. Only money is in colour. */
+
+/* ------------------------------------------------------------------ the desk */
+.pfx-hero { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) minmax(0,.85fr); padding:0; overflow:hidden; }
+.pfx-hero > div { display:grid; align-content:start; gap:10px; min-width:0; padding:var(--sp-5) var(--sp-6); }
+.pfx-hero > div + div { border-left:1px solid var(--line); }
+.pfx-l { display:flex; align-items:center; gap:6px; font:var(--t-label); color:var(--muted); }
+.pfx-big { display:block; font:300 clamp(48px,5.2vw,84px)/.95 var(--sans); letter-spacing:-0.055em; white-space:nowrap; margin-top:4px; }
+.pfx-say { max-width:48ch; font:400 15px/1.45 var(--sans); color:var(--text-2); }
+.pfx-say b { font-weight:600; color:var(--text); }
+.pfx-say b.neg-t { color:var(--neg-ink); } .pfx-say b.pos-t { color:var(--pos-ink); }
+.pfx-main .spark { height:56px; margin:6px 0 2px; }
+.pfx-jumps { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.pfx-jump { display:inline-flex; align-items:center; gap:8px; max-width:100%; height:30px; padding:0 8px 0 10px; border:1px solid var(--line); border-radius:var(--r-md);
+  background:var(--panel-2); color:var(--text-2); font:500 12.5px var(--sans); cursor:pointer; transition:border-color var(--d-fast), color var(--d-fast); }
+.pfx-jump:hover { border-color:var(--line-2); color:var(--text); }
+.pfx-jw { color:var(--muted); white-space:nowrap; }
+.pfx-jn { min-width:0; max-width:22ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pfx-jump b { font:600 12px var(--mono); white-space:nowrap; }
+.pfx-jump svg { width:13px; height:13px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform var(--d-fast); }
+.pfx-jump:hover svg { transform:translateX(2px); }
+.pfx-jumps .pill svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.2; }
+
+.pfx-gw { justify-items:center; }
+.pfx-gw .pfx-l { justify-self:start; }
+.pfx-g { width:100%; display:grid; justify-items:center; }
+.pfx-g .gauge { width:min(300px,100%); }
+.pfx-g .gauge figcaption b { font-size:clamp(40px,3.8vw,58px); }
+.pfx-need { font:var(--t-small); color:var(--muted); text-align:center; margin-top:-4px; }
+.pfx-need b { font:600 13px var(--mono); color:var(--text); }
+.pfx-need b.pos-t { color:var(--pos-ink); }
+
+.pfx-side { gap:0 !important; padding-top:var(--sp-3) !important; padding-bottom:var(--sp-3) !important; }
+.pfx-st { display:grid; gap:4px; padding:var(--sp-3) 0; min-width:0; }
+.pfx-st + .pfx-st { border-top:1px solid var(--line); }
+.pfx-st > b { font:500 24px/1.05 var(--mono); letter-spacing:-0.03em; white-space:nowrap; }
+.pfx-st > small { font:400 11.5px var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pfx-st .spark { height:30px; margin-top:4px; }
+
+/* ------------------------------------------------------------------ campaign rows: one more column, the days */
+.pfx .cmp-h, .pfx .cmp-r { grid-template-columns:minmax(150px,1.5fr) minmax(76px,.8fr) minmax(104px,1fr) minmax(136px,1.2fr) minmax(96px,1fr) 18px; gap:var(--sp-3); }
+.pfx-dh { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.pfx-days { display:block; min-width:0; }
+.pfx-dc { display:block; width:100%; height:30px; overflow:visible; cursor:crosshair; }
+.pfx-dc rect.p { fill:var(--pos); } .pfx-dc rect.l { fill:var(--neg); } .pfx-dc rect.off { fill:var(--line-2); }
+.pfx-dc-z { stroke:var(--line-2); stroke-width:1; vector-effect:non-scaling-stroke; }
+
+@media (max-width:1280px) {
+  .pfx-hero { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .pfx-main { grid-column:1 / -1; }
+  .pfx-hero > .pfx-gw { border-left:0; border-top:1px solid var(--line); }
+  .pfx-hero > .pfx-side { border-top:1px solid var(--line); }
+}
+@media (max-width:860px) {
+  .pfx .cmp-r { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 16px; grid-template-areas:"n n c" "s r c" "p p c" "d d c"; }
+  .pfx-days { grid-area:d; }
+  .pfx-days::before { content:"Last 30 days"; display:block; margin-bottom:4px; font:var(--t-label); font-size:11px; color:var(--muted); }
+}
+@media (max-width:767px) {
+  .pfx-hero { grid-template-columns:minmax(0,1fr); }
+  .pfx-hero > div { padding:var(--sp-4); }
+  .pfx-hero > .pfx-side { border-left:0; }
+  .pfx-big { font-size:52px; }
+  .pfx-jn { max-width:16ch; }
+}
+@media (prefers-reduced-motion: reduce) { .pfx-jump svg { transition:none; } }

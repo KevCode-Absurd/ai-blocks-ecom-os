@@ -1,0 +1,1172 @@
+/* Owner console: shared helpers, hand-drawn SVG charts and the app shell. No frameworks, no build step.
+
+   window.UI = { api, fmt, h, s, toast, modal, drawer, info, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover }
+   window.SCREENS = [{ id, label, icon, render(el, ctx), badge?(ctx) }]  (each screens/*.js pushes one)
+   ctx = { api, fmt, range: {from, to, days, preset}, brand, go(hash), refreshBadges(), params, impact() }
+
+   Least text: anything explanatory goes behind UI.info(text) -> an accessible (i) button; hover or focus shows the
+   text as a tooltip, Escape hides it. Use it beside a label: h("span", null, "Gross profit", UI.info("Meta revenue x ...")).
+   UI.drawer({title, sub, tags:[{label, kind}], body(el)}) opens a right-side panel (record detail); returns close().
+   UI.modal({title, body(el), actions:[{label, kind, onClick({close, el}) -> false keeps it open}]}) returns close().
+   UI.toast(msg, "ok"|"warn"|"err", {action:{label, onClick}}).
+   Nav order: Today, Profit, Actions, Goals, Budget, Simulator, Signals, Costs, Log, Learning, Lessons, Settings. The top bar's
+   "₹X/mo on the table" pill comes from GET /api/impact (hidden while that endpoint is missing); ctx.impact() reads it.
+
+   Chart rules (DESIGN.md section 4): one axis, 2px lines, bars <= 24px with 4px rounded data ends, recessive grid,
+   hover on everything, a Table view in each chart's corner, text in ink (never in the series colour).
+   Colours are CSS variables, so a theme switch repaints marks by itself; charts also redraw on theme and resize. */
+(() => {
+  "use strict";
+
+  const NS = "http://www.w3.org/2000/svg";
+  const MINUS = "−";
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } },
+  };
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* ------------------------------------------------------------------ formatting (Indian rupee, lakh and crore) */
+  const IN = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+  const trim = (x) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""));
+  const sgn = (v, sign) => (v < 0 ? MINUS : sign && v > 0 ? "+" : "");
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const parts = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return { y, m, d }; };
+
+  const fmt = {
+    /** ₹45,200 below 1L, then ₹1.2L, ₹48L, ₹3.4Cr. {sign:true} adds + to gains. Real minus sign. */
+    inr(v, { sign = false } = {}) {
+      if (!ok(v)) return "—";
+      v = +v; const a = Math.abs(v), s = sgn(Math.round(a) === 0 ? 0 : v, sign);
+      if (Math.round(a) < 1e5) return s + "₹" + IN.format(Math.round(a));
+      if (a < 1e7) return s + "₹" + trim(a / 1e5) + "L";
+      return s + "₹" + trim(a / 1e7) + "Cr";
+    },
+    /** Full with lakh grouping: ₹1,23,456 (tables and edit fields). */
+    inrFull(v, { sign = false } = {}) {
+      if (!ok(v)) return "—";
+      v = +v; return sgn(Math.round(v) === 0 ? 0 : v, sign) + "₹" + IN.format(Math.round(Math.abs(v)));
+    },
+    /** 5.8×  ({exact:true} gives 5.82×, for tooltips) */
+    roas(v, { exact = false } = {}) { return ok(v) ? (+v).toFixed(exact ? 2 : 1).replace(MINUS, "-").replace("-", MINUS) + "×" : "—"; },
+    /** 0.123 -> 12.3%, 0.0029 -> 0.29% */
+    pct(v, { sign = false } = {}) {
+      if (!ok(v)) return "—";
+      const p = +v * 100, a = Math.abs(p);
+      const t = a < 1 ? a.toFixed(2) : a.toFixed(1).replace(/\.0$/, "");
+      return sgn(+t === 0 ? 0 : p, sign) + t + "%";
+    },
+    /** Counts: 91,600 below 1L, then 12.3L, 3.4Cr (never 1.2M) */
+    num(v) {
+      if (!ok(v)) return "—";
+      v = +v; const a = Math.abs(v), s = sgn(v);
+      if (Math.round(a) < 1e5) return s + IN.format(Math.round(a));
+      if (a < 1e7) return s + trim(a / 1e5) + "L";
+      return s + trim(a / 1e7) + "Cr";
+    },
+    /** Signed change chip text: 0.374 -> +37%, -0.044 -> −4.4% */
+    delta(v) {
+      if (!ok(v)) return "";
+      const p = +v * 100, a = Math.abs(p);
+      const t = a < 10 ? a.toFixed(1).replace(/\.0$/, "") : String(Math.round(a));
+      return (t === "0" ? "" : p > 0 ? "+" : MINUS) + t + "%";
+    },
+    /** "26 Nov" ({year:true} adds the year) */
+    date(iso, { year = false } = {}) {
+      if (!iso) return "—";
+      const { y, m, d } = parts(iso);
+      return `${d} ${MONTHS[m - 1]}` + (year ? ` ${y}` : "");
+    },
+    /** "1–26 Nov", "27 Oct–25 Nov", "20 Oct 2025–25 Nov 2026" */
+    range(a, b) {
+      const x = parts(a), y = parts(b);
+      if (x.y !== y.y) return `${fmt.date(a, { year: true })}–${fmt.date(b, { year: true })}`;
+      if (x.m === y.m) return `${x.d}–${y.d} ${MONTHS[y.m - 1]}`;
+      return `${fmt.date(a)}–${fmt.date(b)}`;
+    },
+    /** "10:42" */
+    time(iso) { const d = new Date(iso); return isNaN(d) ? "—" : d.toTimeString().slice(0, 5); },
+    weekday(iso) { const { y, m, d } = parts(iso); return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]; },
+  };
+
+  const dates = {
+    ms(iso) { const { y, m, d } = parts(iso); return Date.UTC(y, m - 1, d); },
+    iso(ms) { return new Date(ms).toISOString().slice(0, 10); },
+    add(iso, n) { return dates.iso(dates.ms(iso) + n * 864e5); },
+    days(a, b) { return Math.round((dates.ms(b) - dates.ms(a)) / 864e5) + 1; },
+    dow(iso) { return (new Date(dates.ms(iso)).getUTCDay() + 6) % 7; }, // Mon = 0
+  };
+
+  /* ------------------------------------------------------------------ DOM */
+  function append(el, kids) {
+    for (const c of kids.flat(Infinity)) {
+      if (c === null || c === undefined || c === false) continue;
+      el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+  /** h("div", {class, style:{}, onclick, dataset, html, text, ...attrs}, ...children). Strings become text nodes. "svg:rect" makes SVG. */
+  function h(tag, attrs, ...kids) {
+    const svg = tag.startsWith("svg:");
+    const el = svg ? document.createElementNS(NS, tag.slice(4)) : document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === "class") el.setAttribute("class", Array.isArray(v) ? v.filter(Boolean).join(" ") : v);
+        else if (k === "style" && typeof v === "object") {
+          for (const [p, x] of Object.entries(v)) if (x !== null && x !== undefined) p.startsWith("--") ? el.style.setProperty(p, x) : (el.style[p] = x);
+        } else if (k === "html") el.innerHTML = v;
+        else if (k === "text") el.textContent = v;
+        else if (k === "dataset") Object.assign(el.dataset, v);
+        else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+        else if (v === true) el.setAttribute(k, "");
+        else el.setAttribute(k, v);
+      }
+    }
+    return append(el, kids);
+  }
+  const s = (tag, attrs, ...kids) => h("svg:" + tag, attrs, ...kids);
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  const icons = {
+    warn: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>',
+    check: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+    cross: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    arrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+    chev: '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    up: '<svg class="i" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10H1z"/></svg>',
+    down: '<svg class="i" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10.5 1 2h10z"/></svg>',
+    dot: '<svg class="i" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/></svg>',
+    empty: '<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="10" width="32" height="28" rx="5"/><path d="M8 20h32M16 28h8M16 32h14"/></svg>',
+    error: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16"/><path d="M24 15v11M24 31.5v.5"/></svg>',
+  };
+
+  /* ------------------------------------------------------------------ API */
+  async function api(path, { method = "GET", body } = {}) {
+    const url = path.startsWith("/") ? path : "/api/" + path;
+    let r;
+    try {
+      r = await fetch(url, { method, headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined });
+    } catch (e) { throw new Error("The console server is not answering. Is it still running?"); }
+    const txt = await r.text();
+    let data = null;
+    try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+    if (!r.ok) throw new Error((data && (data.error || data.message)) || `${r.status} ${r.statusText}`);
+    return data;
+  }
+
+  /* ------------------------------------------------------------------ tooltip (one for the page; text only, never innerHTML of data) */
+  const tip = {
+    el: null,
+    get node() { return this.el || (this.el = document.getElementById("tip") || document.body.appendChild(h("div", { class: "tip", role: "tooltip", hidden: true }))); },
+    /** content: Node | string | array of Nodes. x,y are viewport coords of the point to sit above. */
+    show(content, x, y) {
+      const t = this.node;
+      t.replaceChildren(); append(t, [content]); t.hidden = false;
+      const r = t.getBoundingClientRect(), pad = 10;
+      let left = x - r.width / 2, top = y - r.height - 14;
+      if (top < pad) top = y + 18;
+      left = clamp(left, pad, innerWidth - r.width - pad);
+      top = clamp(top, pad, innerHeight - r.height - pad);
+      t.style.left = left + "px"; t.style.top = top + "px";
+    },
+    at(el, content) { const r = el.getBoundingClientRect(); this.show(content, r.left + r.width / 2, r.top); },
+    hide() { if (this.el) this.el.hidden = true; },
+    /** head + rows [{color, value, name, rule}] -> nodes. Values lead, names follow; line keys, not boxes. */
+    rows(head, rows) {
+      return [head ? h("div", { class: "t-h" }, head) : null,
+        ...rows.map((r) => h("div", { class: "t-r" },
+          h("i", { style: { background: r.color || "transparent", height: r.rule ? "1.5px" : null } }),
+          h("b", null, r.value), h("span", null, r.name || "")))];
+    },
+    text(head, line) { return [head ? h("div", { class: "t-h" }, head) : null, line ? h("div", { class: "t-p" }, line) : null]; },
+  };
+  addEventListener("scroll", () => tip.hide(), { passive: true, capture: true });
+
+  /** Hover and focus tooltip on any element. fn() returns the content. */
+  function hover(el, fn) {
+    el.addEventListener("pointerenter", (e) => tip.show(fn(), e.clientX, e.clientY));
+    el.addEventListener("pointermove", (e) => tip.show(fn(), e.clientX, e.clientY));
+    el.addEventListener("pointerleave", () => tip.hide());
+    el.addEventListener("focus", () => tip.at(el, fn()));
+    el.addEventListener("blur", () => tip.hide());
+    return el;
+  }
+
+  /* ------------------------------------------------------------------ toast, modal, skeleton, empty */
+  function toast(msg, kind = "ok", { action, ms = 4000 } = {}) {
+    const box = document.getElementById("toasts") || document.body.appendChild(h("div", { class: "toasts", "aria-live": "polite" }));
+    const ico = { ok: icons.check, warn: icons.warn, err: icons.cross }[kind] || icons.check;
+    const t = h("div", { class: ["toast", kind], role: kind === "err" ? "alert" : "status" }, h("span", { html: ico.replace('class="i" ', "") }), h("span", null, msg));
+    if (action) t.append(h("button", { type: "button", onclick: () => { action.onClick && action.onClick(); close(); } }, action.label));
+    box.append(t);
+    let gone = false;
+    function close() { if (gone) return; gone = true; t.classList.add("out"); setTimeout(() => t.remove(), 240); }
+    setTimeout(close, ms);
+    return close;
+  }
+
+  /** modal({title, body(el), actions:[{label, kind: primary|line|text|danger, onClick({close, el}) -> false keeps it open}]}) -> close() */
+  function modal({ title, body, actions = [] } = {}) {
+    const before = document.activeElement;
+    const content = h("div", { class: "m-body" });
+    const foot = h("footer");
+    const box = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title || "Dialog" }, title ? h("h2", null, title) : null, content, foot);
+    const scrim = h("div", { class: "scrim", onclick: (e) => { if (e.target === scrim) close(); } }, box);
+    function close() {
+      if (!scrim.isConnected) return;
+      scrim.remove(); document.removeEventListener("keydown", key, true);
+      if (before && before.focus) before.focus();
+    }
+    function key(e) {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+      if (e.key === "Tab") { // keep focus inside
+        const f = [...box.querySelectorAll("button, [href], input, textarea, select, [tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled);
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+    for (const a of actions) {
+      const b = h("button", { type: "button", class: ["btn", a.kind || "line"] }, a.label);
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { const r = a.onClick ? await a.onClick({ close, el: content }) : undefined; if (r !== false) close(); }
+        catch (e) { toast(e.message, "err"); }
+        finally { b.disabled = false; }
+      });
+      foot.append(b);
+    }
+    document.body.append(scrim);
+    document.addEventListener("keydown", key, true);
+    if (body) typeof body === "function" ? body(content) : append(content, [body]);
+    (box.querySelector("input, textarea") || foot.querySelector(".btn.primary") || foot.querySelector("button") || box).focus?.();
+    return close;
+  }
+
+  /** UI.info(text) -> (i) button whose hover/focus tooltip holds the explanation. Keeps screens free of paragraphs. */
+  function info(text, { label = "More about this" } = {}) {
+    const b = h("button", { type: "button", class: "info", "aria-label": label + ": " + text }, "i");
+    const show = () => tip.at(b, tip.text(null, text));
+    b.addEventListener("pointerenter", show);
+    b.addEventListener("pointerleave", () => tip.hide());
+    b.addEventListener("focus", show);
+    b.addEventListener("blur", () => tip.hide());
+    b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); show(); });
+    b.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
+    return b;
+  }
+
+  /** UI.drawer({title, sub, tags:[{label, kind}], body(el), width}) -> close(). A record opens beside the list, not on a new page. */
+  let drawerClose = null;
+  function drawer({ title, sub, tags, body, width } = {}) {
+    if (drawerClose) drawerClose(true);
+    const before = document.activeElement;
+    const content = h("div", { class: "dr-body" });
+    const x = h("button", { type: "button", class: "icon-btn dr-x", "aria-label": "Close" }, h("span", { html: icons.cross.replace('class="i" ', ""), style: { display: "contents" } }));
+    const panel = h("aside", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": title || "Details", tabindex: "-1", style: width ? { width } : null },
+      h("header", { class: "dr-h" }, h("div", { class: "dr-t" }, h("h2", null, title || ""), sub ? h("p", null, sub) : null,
+        tags && tags.length ? h("div", { class: "dr-tags" }, tags.map((g) => h("span", { class: ["pill", g.kind || "hold"] }, g.label))) : null), x),
+      content);
+    const scrim = h("div", { class: "dr-scrim" });
+    function close(instant) {
+      if (!panel.isConnected) return;
+      document.removeEventListener("keydown", key, true);
+      drawerClose = null; tip.hide();
+      if (instant === true || reduced()) { panel.remove(); scrim.remove(); }
+      else { panel.classList.add("out"); scrim.classList.add("out"); setTimeout(() => { panel.remove(); scrim.remove(); }, 220); }
+      if (instant !== true && before && before.focus) before.focus();
+    }
+    function key(e) { if (e.key === "Escape") { e.stopPropagation(); close(); } }
+    x.addEventListener("click", () => close());
+    scrim.addEventListener("click", () => close());
+    document.body.append(scrim, panel);
+    document.addEventListener("keydown", key, true);
+    if (body) typeof body === "function" ? body(content) : append(content, [body]);
+    panel.focus({ preventScroll: true });
+    drawerClose = close;
+    return close;
+  }
+  addEventListener("hashchange", () => drawerClose && drawerClose(true));
+
+  /** Placeholder shapes, shown only after 150ms (CSS delay). kinds: "row" | "tile" | "big" or an array of them. */
+  function skeleton(el, n = 3, kind = "row") {
+    const kinds = Array.isArray(n) ? n : Array.from({ length: n }, () => kind);
+    const tiles = kinds.every((k) => k === "tile");
+    el.replaceChildren(h("div", { class: "sk-wrap", style: tiles ? { gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))" } : null, "aria-busy": "true", "aria-label": "Loading" },
+      kinds.map((k, i) => h("div", { class: ["sk", k], style: k === "row" ? { width: 100 - (i % 3) * 14 + "%" } : null }))));
+  }
+
+  /** Empty state: line drawing, title, one line of why, one button. */
+  function empty(el, { title, hint, action, icon = "empty" } = {}) {
+    el.replaceChildren(h("div", { class: "empty" }, h("span", { html: icons[icon] || icon }), h("h3", null, title || "Nothing here yet"),
+      hint ? h("p", null, hint) : null,
+      action ? h("button", { type: "button", class: "btn line sm", onclick: action.onClick }, action.label) : null));
+  }
+
+  /* ------------------------------------------------------------------ colours */
+  const colors = {
+    get profit() { return css("--pos"); }, get loss() { return css("--neg"); }, get warn() { return css("--warn"); }, get accent() { return css("--accent"); },
+    get neutral() { return css("--neutral"); }, get ink() { return css("--text"); },
+    get series() { return [1, 2, 3, 4, 5, 6].map((i) => css("--c" + i)); },
+    /** CSS references (repaint on theme switch without a redraw) */
+    vars: { profit: "var(--pos)", loss: "var(--neg)", warn: "var(--warn)", neutral: "var(--neutral)", ink: "var(--text)", accent: "var(--accent)",
+      series: [1, 2, 3, 4, 5, 6].map((i) => `var(--c${i})`) },
+  };
+
+  /** A campaign keeps its colour on every screen: slots 1-6 in first-seen order (seed with spend order), 7th+ is Other.
+      Returns a CSS reference such as "var(--c2)": use it in style (fill/background), not in an SVG presentation attribute. */
+  const CC_KEY = "aib-campaign-colors";
+  let ccMap = null, ccTimer = 0;
+  function ccLoad() { if (!ccMap) { try { ccMap = JSON.parse(store.get(CC_KEY) || "{}") || {}; } catch (e) { ccMap = {}; } } return ccMap; }
+  function ccSave() { clearTimeout(ccTimer); ccTimer = setTimeout(() => store.set(CC_KEY, JSON.stringify(ccMap)), 400); }
+  function campaignSlot(id) {
+    const m = ccLoad(), key = String(id), now = Date.now();
+    if (m[key]) { m[key].seen = now; ccSave(); return m[key].slot; }
+    const fresh = (e) => now - (e.seen || 0) < 45 * 864e5;
+    const used = new Set(Object.values(m).filter(fresh).map((e) => e.slot));
+    for (let i = 1; i <= 6; i++) {
+      if (!used.has(i)) {
+        for (const [k, e] of Object.entries(m)) if (e.slot === i) delete m[k]; // recycle a slot not seen in 45 days
+        m[key] = { slot: i, seen: now }; ccSave(); return i;
+      }
+    }
+    return 0;
+  }
+  function campaignColor(id) { const n = campaignSlot(id); return n ? `var(--c${n})` : "var(--neutral)"; }
+  campaignColor.seed = (ids) => { for (const id of ids) campaignSlot(id); };
+  campaignColor.isOther = (id) => campaignSlot(id) === 0;
+
+  /* ------------------------------------------------------------------ chart plumbing */
+  const mounted = new Map(); // el -> {draw, w}
+  const ro = "ResizeObserver" in window ? new ResizeObserver((entries) => {
+    for (const en of entries) {
+      const m = mounted.get(en.target);
+      if (!m) continue;
+      const w = Math.round(en.contentRect.width);
+      if (Math.abs(w - m.w) > 1) { m.w = w; m.draw(); }
+    }
+  }) : null;
+  function mount(el, draw) {
+    if (mounted.has(el)) ro && ro.unobserve(el);
+    mounted.set(el, { draw, w: Math.round(el.clientWidth) });
+    draw();
+    ro && ro.observe(el);
+  }
+  function redrawAll() {
+    for (const [el, m] of mounted) { if (!el.isConnected) { mounted.delete(el); ro && ro.unobserve(el); } else m.draw(); }
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", redrawAll);
+
+  function nice(x) { const e = Math.pow(10, Math.floor(Math.log10(x))), f = x / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; }
+  function ticks(lo, hi, n = 4) {
+    if (!(hi > lo)) { hi = lo + (Math.abs(lo) || 1); }
+    const st = nice((hi - lo) / n), a = Math.floor(lo / st + 1e-9) * st, b = Math.ceil(hi / st - 1e-9) * st, out = [];
+    for (let v = a; v <= b + st / 2; v += st) out.push(+v.toFixed(10));
+    return out;
+  }
+  const isDate = (x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}/.test(x);
+  const xNum = (x) => (isDate(x) ? dates.ms(x) : +x);
+
+  /** The chart's top row: legend on the left, Table toggle on the right. Returns {body, top}. */
+  function frame(el, { legend, table, label }) {
+    el.classList.add("chart");
+    el.classList.remove("has-table");
+    el.replaceChildren();
+    const top = h("div", { class: "chart-top" });
+    if (legend && legend.length) {
+      top.append(h("ul", { class: "legend", "aria-label": "Legend" }, legend.map((l) =>
+        h("li", null, h("i", { class: ["k", l.kind], style: { background: l.kind === "rule" ? null : l.color, color: l.color } }), l.name))));
+    } else top.append(h("span", { class: "grow" }));
+    const body = h("div", { class: "chart-body" });
+    if (table !== false && table) {
+      const btn = h("button", { type: "button", class: "tbl-btn", "aria-pressed": "false" }, "Table");
+      let tv = null;
+      btn.addEventListener("click", () => {
+        const on = btn.getAttribute("aria-pressed") !== "true";
+        btn.setAttribute("aria-pressed", String(on));
+        el.classList.toggle("has-table", on);
+        if (on) { tv = tableView(table()); el.append(tv); } else if (tv) { tv.remove(); tv = null; }
+      });
+      top.append(btn);
+    }
+    el.append(top, body);
+    if (label) el.setAttribute("aria-label", label);
+    return { body, top };
+  }
+  /** {cols:[{label, n}], rows:[[...]]} -> scrollable table */
+  function tableView({ cols, rows }) {
+    return h("div", { class: "tview" }, h("table", { class: "t" },
+      h("thead", null, h("tr", null, cols.map((c) => h("th", { class: c.n ? "n" : null, scope: "col" }, c.label)))),
+      h("tbody", null, rows.map((r) => h("tr", null, r.map((v, i) => h("td", { class: cols[i] && cols[i].n ? "n" : null }, v)))))));
+  }
+
+  /* ------------------------------------------------------------------ sparkline (string) */
+  /** spark(values, {w, h, color, labels, fmt, label, zero}) -> SVG string. Ink by default: the chip says good or bad.
+      Hover anywhere on it shows a crosshair and that day's value (delegated listener below). */
+  function spark(values, { w = 120, h: H = 32, color = "var(--text)", labels, fmt: f = fmt.num, label, zero } = {}) {
+    const v = (values || []).map((x) => (ok(x) ? +x : null));
+    const pts = v.map((y, i) => [i, y]).filter((p) => p[1] !== null);
+    if (pts.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${H}" role="img" aria-label="${esc(label || "Not enough days to draw a trend")}"></svg>`;
+    let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+    const crosses = zero !== false && lo < 0 && hi > 0;
+    if (hi === lo) { hi += 1; lo -= 1; }
+    const pad = 4, X = (i) => (i / (v.length - 1)) * w, Y = (y) => pad + (1 - (y - lo) / (hi - lo)) * (H - pad * 2);
+    const d = pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("");
+    const base = crosses ? Y(0) : H;
+    const area = d + `L${X(pts[pts.length - 1][0]).toFixed(1)} ${base.toFixed(1)}L${X(pts[0][0]).toFixed(1)} ${base.toFixed(1)}Z`;
+    const [lx, ly] = [X(pts[pts.length - 1][0]), Y(pts[pts.length - 1][1])];
+    const texts = v.map((y) => (y === null ? "—" : f(y)));
+    const aria = label || `Trend over ${v.length} days, last ${texts[texts.length - 1]}`;
+    return `<svg class="spark" viewBox="0 0 ${w} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(aria)}"` +
+      ` data-t="${esc(JSON.stringify(texts))}"${labels ? ` data-l="${esc(JSON.stringify(labels))}"` : ""}>` +
+      (crosses ? `<line class="zero" x1="0" x2="${w}" y1="${base.toFixed(1)}" y2="${base.toFixed(1)}"/>` : "") +
+      `<path class="area" d="${area}" style="fill:${esc(color)}"/><path class="ln" d="${d}" style="stroke:${esc(color)}"/>` +
+      `<line class="hair" x1="0" x2="0" y1="0" y2="${H}" style="display:none"/>` +
+      `<path d="M${lx.toFixed(1)} ${ly.toFixed(1)}h0" style="stroke:var(--panel);stroke-width:11;stroke-linecap:round" vector-effect="non-scaling-stroke"/>` +
+      `<path class="end" d="M${lx.toFixed(1)} ${ly.toFixed(1)}h0" style="stroke:${esc(color)};stroke-width:7;stroke-linecap:round" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  document.addEventListener("pointermove", (e) => {
+    const sv = e.target.closest && e.target.closest("svg.spark[data-t]");
+    if (!sv) { if (spark.cur) { spark.cur.querySelector(".hair").style.display = "none"; spark.cur = null; tip.hide(); } return; }
+    const t = JSON.parse(sv.dataset.t), l = sv.dataset.l ? JSON.parse(sv.dataset.l) : null;
+    const r = sv.getBoundingClientRect(), i = clamp(Math.round(((e.clientX - r.left) / r.width) * (t.length - 1)), 0, t.length - 1);
+    const vb = sv.viewBox.baseVal, x = (i / (t.length - 1)) * vb.width, hair = sv.querySelector(".hair");
+    hair.setAttribute("x1", x); hair.setAttribute("x2", x); hair.style.display = "";
+    spark.cur = sv;
+    tip.show(tip.rows(l ? (isDate(l[i]) ? fmt.date(l[i]) : l[i]) : null, [{ value: t[i], color: "var(--text)" }]), r.left + (i / (t.length - 1)) * r.width, r.top);
+  }, { passive: true });
+
+  /* ------------------------------------------------------------------ line chart */
+  /** line(el, [{name, color?, points:[{x,y}], area?, kind?: "target"}], {yFmt, xFmt, marks:[{y,label}], bands:[{from,to}], height, label, yMin})
+      x may be an ISO date or a number. One axis only. Crosshair snaps to the nearest x and lists every series. */
+  function line(el, series, opts = {}) {
+    const S = series.map((sr, i) => ({ ...sr, color: sr.kind === "target" ? "var(--text)" : sr.color || colors.vars.series[i % 6],
+      pts: (sr.points || []).filter((p) => ok(p.y)).map((p) => ({ x: p.x, t: xNum(p.x), y: +p.y })).sort((a, b) => a.t - b.t) }));
+    const yFmt = opts.yFmt || fmt.num;
+    const anyDate = S.some((sr) => sr.pts.some((p) => isDate(p.x)));
+    const xFmt = opts.xFmt || (anyDate ? (x) => fmt.date(x) : (x) => String(x));
+    const xs = [...new Map(S.flatMap((sr) => sr.pts.map((p) => [p.t, p.x]))).entries()].sort((a, b) => a[0] - b[0]);
+    const legend = S.length > 1 || opts.legend ? S.map((sr) => ({ name: sr.name, color: sr.color, kind: sr.kind === "target" ? "rule" : "" })) : null;
+    if (legend && opts.bands && opts.bands.length && opts.bandLabel) legend.push({ name: opts.bandLabel, kind: "band" });
+    const table = opts.table === false ? false : () => ({
+      cols: [{ label: anyDate ? "Day" : "x" }, ...S.map((sr) => ({ label: sr.name, n: true }))],
+      rows: xs.map(([t, x]) => [xFmt(x), ...S.map((sr) => { const p = sr.pts.find((q) => q.t === t); return p ? yFmt(p.y) : "—"; })]),
+    });
+    const { body } = frame(el, { legend, table, label: opts.label });
+    const height = opts.height || 240;
+
+    function draw() {
+      body.replaceChildren();
+      if (!xs.length) { body.append(h("p", { class: "muted", style: { font: "var(--t-small)" } }, "No days in this range.")); return; }
+      const W = Math.max(260, body.clientWidth || el.clientWidth || 600), H = height;
+      const all = S.flatMap((sr) => sr.pts.map((p) => p.y)).concat((opts.marks || []).map((m) => +m.y));
+      let lo = Math.min(...all), hi = Math.max(...all);
+      if (opts.yMin !== undefined) lo = Math.min(lo, opts.yMin); else lo = Math.min(lo, 0);
+      const tk = ticks(lo, hi, 4); lo = tk[0]; hi = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => yFmt(v).length)) * 6.9 + 10, mr = 14, mt = 12, mb = 26;
+      const t0 = xs[0][0], t1 = xs[xs.length - 1][0], span = t1 - t0 || 1;
+      const step = xs.length > 1 ? (W - ml - mr) / (xs.length - 1) : 0;
+      const X = (t) => ml + (xs.length > 1 ? ((t - t0) / span) * (W - ml - mr) : (W - ml - mr) / 2);
+      const Y = (y) => mt + (1 - (y - lo) / (hi - lo)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", tabindex: "0",
+        "aria-label": opts.label || S.map((sr) => sr.name).join(" and ") + " by day" });
+      // sale-day bands
+      for (const b of opts.bands || []) {
+        const a = X(xNum(b.from)) - step / 2, z = X(xNum(b.to)) + step / 2;
+        svg.append(s("rect", { class: "band", x: clamp(a, ml, W - mr), y: mt, width: Math.max(2, clamp(z, ml, W - mr) - clamp(a, ml, W - mr)), height: H - mt - mb }));
+      }
+      // grid + y ticks
+      const ax = s("g", { class: "axis" });
+      for (const v of tk) {
+        svg.append(s("line", { class: "gridline", x1: ml, x2: W - mr, y1: Y(v), y2: Y(v), style: v === 0 && lo < 0 ? "stroke:var(--line-2)" : null }));
+        ax.append(s("text", { x: ml - 8, y: Y(v) + 4, "text-anchor": "end" }, yFmt(v)));
+      }
+      // x ticks: about one per 90px, always the last day
+      const every = Math.max(1, Math.ceil(xs.length / Math.max(2, Math.floor((W - ml - mr) / 90))));
+      xs.forEach(([t, x], i) => {
+        if (i % every && i !== xs.length - 1) return;
+        if (i !== xs.length - 1 && xs.length - 1 - i < every * 0.6) return;
+        ax.append(s("text", { x: X(t), y: H - 6, "text-anchor": i === 0 ? "start" : i === xs.length - 1 ? "end" : "middle" }, xFmt(x)));
+      });
+      svg.append(ax);
+      // series
+      for (const sr of S) {
+        if (!sr.pts.length) continue;
+        const d = sr.pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.y).toFixed(1)).join("");
+        if (sr.area) { // soft gradient wash under the line, fading to the baseline
+          const b = Y(Math.max(lo, Math.min(0, hi))), gid = "g" + Math.random().toString(36).slice(2, 9);
+          svg.append(s("defs", null, s("linearGradient", { id: gid, x1: 0, x2: 0, y1: 0, y2: 1 },
+            s("stop", { offset: "0%", style: `stop-color:${sr.color};stop-opacity:.24` }), s("stop", { offset: "100%", style: `stop-color:${sr.color};stop-opacity:0` }))));
+          svg.append(s("path", { d: d + `L${X(sr.pts[sr.pts.length - 1].t).toFixed(1)} ${b}L${X(sr.pts[0].t).toFixed(1)} ${b}Z`, fill: `url(#${gid})` }));
+        }
+        svg.append(s("path", { class: "ln", d, style: `stroke:${sr.color};stroke-width:${sr.kind === "target" ? 1.25 : 2}` }));
+        const e = sr.pts[sr.pts.length - 1];
+        if (sr.kind !== "target") svg.append(s("circle", { class: "end", cx: X(e.t), cy: Y(e.y), r: 4, style: `fill:${sr.color}` }));
+      }
+      // marks (break-even): ink 1px line with its label
+      for (const m of opts.marks || []) {
+        svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Y(+m.y), y2: Y(+m.y) }));
+        if (m.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Y(+m.y) - 6, "text-anchor": "end" }, m.label));
+      }
+      // hover layer
+      const hair = s("line", { class: "hair", y1: mt, y2: H - mb, style: "display:none" });
+      const dots = S.map((sr) => s("circle", { r: 4.5, style: `fill:${sr.color};stroke:var(--panel);stroke-width:2;display:none` }));
+      const hit = s("rect", { class: "hit", x: ml - step / 2, y: 0, width: W - ml - mr + step, height: H });
+      svg.append(hair, ...dots, hit);
+      let cur = -1;
+      const at = (i, cx, cy) => {
+        cur = clamp(i, 0, xs.length - 1);
+        const [t, x] = xs[cur], px = X(t);
+        hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.style.display = "";
+        const rows = [];
+        S.forEach((sr, k) => {
+          const p = sr.pts.find((q) => q.t === t);
+          if (p && sr.kind !== "target") { dots[k].setAttribute("cx", px); dots[k].setAttribute("cy", Y(p.y)); dots[k].style.display = ""; } else dots[k].style.display = "none";
+          rows.push({ color: sr.color, value: p ? yFmt(p.y) : "—", name: sr.name, rule: sr.kind === "target" });
+        });
+        const band = (opts.bands || []).some((b) => t >= xNum(b.from) && t <= xNum(b.to));
+        const r = svg.getBoundingClientRect(), sc = r.width / W;
+        tip.show(tip.rows(xFmt(x) + (band && opts.bandLabel ? ` · ${opts.bandLabel}` : ""), rows), cx !== undefined ? cx : r.left + px * sc, cy !== undefined ? cy : r.top + mt * sc);
+      };
+      const leave = () => { hair.style.display = "none"; dots.forEach((d) => (d.style.display = "none")); tip.hide(); };
+      hit.addEventListener("pointermove", (e) => {
+        const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * (W / r.width);
+        let best = 0, bd = Infinity;
+        xs.forEach(([t], i) => { const dd = Math.abs(X(t) - px); if (dd < bd) { bd = dd; best = i; } });
+        at(best, r.left + X(xs[best][0]) * (r.width / W), e.clientY);
+      });
+      hit.addEventListener("pointerleave", leave);
+      svg.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); at((cur < 0 ? xs.length - 1 : cur) + (e.key === "ArrowRight" ? 1 : -1)); }
+        if (e.key === "Home") at(0); if (e.key === "End") at(xs.length - 1);
+      });
+      svg.addEventListener("focus", () => at(cur < 0 ? xs.length - 1 : cur));
+      svg.addEventListener("blur", leave);
+      body.append(svg);
+    }
+    mount(body, draw);
+    return { redraw: draw };
+  }
+
+  /* ------------------------------------------------------------------ daily columns (diverging around zero) */
+  /** columns(el, [{x, y, band?}], {fmt, xFmt, height, label, bands, bandLabel, name}) - teal above zero, rose below. */
+  function columns(el, pts, opts = {}) {
+    const P = pts.filter((p) => ok(p.y)).map((p) => ({ ...p, y: +p.y }));
+    const f = opts.fmt || ((v) => fmt.inr(v, { sign: true }));
+    const xFmt = opts.xFmt || ((x) => (isDate(x) ? fmt.date(x) : String(x)));
+    const legend = [{ name: "Profit", color: "var(--pos)", kind: "box" }, { name: "Loss", color: "var(--neg)", kind: "box" }];
+    if (opts.bands && opts.bands.length && opts.bandLabel) legend.push({ name: opts.bandLabel, kind: "band" });
+    const { body } = frame(el, { legend, label: opts.label,
+      table: () => ({ cols: [{ label: "Day" }, { label: opts.name || "Value", n: true }], rows: P.map((p) => [xFmt(p.x), f(p.y)]) }) });
+    const height = opts.height || 240;
+    function draw() {
+      body.replaceChildren();
+      if (!P.length) { body.append(h("p", { class: "muted" }, "No days in this range.")); return; }
+      const W = Math.max(260, body.clientWidth || 600), H = height;
+      let lo = Math.min(0, ...P.map((p) => p.y)), hi = Math.max(0, ...P.map((p) => p.y));
+      const tk = ticks(lo, hi, 4); lo = tk[0]; hi = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => f(v).length)) * 6.9 + 10, mr = 8, mt = 12, mb = 26;
+      const step = (W - ml - mr) / P.length, bw = clamp(step - 2, 1, 24);
+      const X = (i) => ml + i * step + step / 2, Y = (y) => mt + (1 - (y - lo) / (hi - lo)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": opts.label || "Daily values" });
+      const bandSet = new Set();
+      for (const b of opts.bands || []) for (let d = xNum(b.from); d <= xNum(b.to); d += 864e5) bandSet.add(d);
+      P.forEach((p, i) => { if (isDate(p.x) && bandSet.has(xNum(p.x))) svg.append(s("rect", { class: "band", x: ml + i * step, y: mt, width: step, height: H - mt - mb })); });
+      const ax = s("g", { class: "axis" });
+      for (const v of tk) {
+        svg.append(s("line", { class: "gridline", x1: ml, x2: W - mr, y1: Y(v), y2: Y(v) }));
+        ax.append(s("text", { x: ml - 8, y: Y(v) + 4, "text-anchor": "end" }, f(v)));
+      }
+      const every = Math.max(1, Math.ceil(P.length / Math.max(2, Math.floor((W - ml - mr) / 90))));
+      P.forEach((p, i) => {
+        if (i % every && i !== P.length - 1) return;
+        if (i !== P.length - 1 && P.length - 1 - i < every * 0.6) return;
+        ax.append(s("text", { x: X(i), y: H - 6, "text-anchor": i === 0 ? "start" : i === P.length - 1 ? "end" : "middle" }, xFmt(p.x)));
+      });
+      svg.append(ax);
+      const y0 = Y(0), r = Math.min(4, bw / 2);
+      P.forEach((p, i) => {
+        const up = p.y >= 0, y1 = Y(p.y), hgt = Math.max(1, Math.abs(y1 - y0)), x = X(i) - bw / 2;
+        // rounded at the data end, square at zero
+        const d = up
+          ? `M${x} ${y0}V${y0 - hgt + r}a${r} ${r} 0 0 1 ${r} ${-r}h${bw - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}V${y0}Z`
+          : `M${x} ${y0}V${y0 + hgt - r}a${r} ${r} 0 0 0 ${r} ${r}h${bw - 2 * r}a${r} ${r} 0 0 0 ${r} ${-r}V${y0}Z`;
+        const bar = s("path", { d: hgt < r * 2 ? `M${x} ${Math.min(y0, y1)}h${bw}v${hgt}h${-bw}Z` : d, style: `fill:var(${up ? "--pos" : "--neg"})` });
+        const hit = s("rect", { x: ml + i * step, y: mt, width: step, height: H - mt - mb, fill: "transparent", style: "cursor:pointer" });
+        const show = (e) => { bar.style.opacity = ".75"; tip.show(tip.rows(xFmt(p.x) + (bandSet.has(xNum(p.x)) && opts.bandLabel ? ` · ${opts.bandLabel}` : ""), [{ value: f(p.y), color: `var(${up ? "--pos" : "--neg"})`, name: opts.name || "" }]), e.clientX, e.clientY); };
+        hit.addEventListener("pointermove", show);
+        hit.addEventListener("pointerleave", () => { bar.style.opacity = ""; tip.hide(); });
+        svg.append(bar, hit);
+      });
+      svg.append(s("line", { x1: ml, x2: W - mr, y1: y0, y2: y0, style: "stroke:var(--text);stroke-width:1", "shape-rendering": "crispEdges" }));
+      body.append(svg);
+    }
+    mount(body, draw);
+  }
+
+  /* ------------------------------------------------------------------ horizontal bars */
+  /** bars(el, [{label, value, color?, title?, id?}], {fmt, diverging, mark:{value,label}|number, onClick(row), label, sort})
+      One series = one colour (slot 1). Diverging: zero in the middle, profit right in teal, loss left in rose. */
+  function bars(el, rows, opts = {}) {
+    const f = opts.fmt || (opts.diverging ? (v) => fmt.inr(v, { sign: true }) : fmt.num);
+    const mark = typeof opts.mark === "number" ? { value: opts.mark } : opts.mark;
+    const R = rows.filter((r) => ok(r.value)).map((r) => ({ ...r, value: +r.value }));
+    if (opts.sort) R.sort((a, b) => b.value - a.value);
+    const { body } = frame(el, { label: opts.label, table: () => ({ cols: [{ label: opts.labelCol || "Name" }, { label: opts.valueCol || "Value", n: true }], rows: R.map((r) => [r.label, f(r.value)]) }) });
+    const max = opts.max || Math.max(1e-9, ...R.map((r) => Math.abs(r.value)), mark ? Math.abs(mark.value) : 0);
+    const list = h("div", { class: ["bars", opts.diverging && "div"], role: "list", "aria-label": opts.label || null });
+    if (mark && mark.label) list.append(h("div", { class: "mark-l" }, mark.label));
+    for (const r of R) {
+      const w = Math.abs(r.value) / max;
+      const kind = opts.diverging ? (r.value >= 0 ? "pos" : "neg") : "";
+      const bar = h("i", { class: ["bb", kind], style: { width: (opts.diverging ? w * 50 : w * 100) + "%", background: opts.diverging ? null : r.color || "var(--c1)" } });
+      const track = h("span", { class: "bt" }, bar, mark && !opts.diverging ? h("i", { class: "bm", style: { left: (Math.abs(mark.value) / max) * 100 + "%" } }) : null);
+      const row = h("div", { class: ["br", opts.onClick && "click"], role: opts.onClick ? "button" : "listitem", tabindex: "0",
+        "aria-label": `${r.label}: ${f(r.value)}` }, h("span", { class: "bl", title: r.label }, r.label), track, h("b", { class: "bv num" }, f(r.value)));
+      hover(row, () => tip.rows(r.label, [{ value: f(r.value), color: opts.diverging ? `var(--${kind})` : r.color || "var(--c1)", name: r.title || "" }]));
+      if (opts.onClick) {
+        row.addEventListener("click", () => opts.onClick(r));
+        row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onClick(r); } });
+      }
+      list.append(row);
+    }
+    if (!R.length) list.append(h("p", { class: "muted" }, "Nothing to show."));
+    body.append(list);
+  }
+
+  /* ------------------------------------------------------------------ funnel */
+  /** funnel(el, [{step, value}], {flag: index of the step to warn on, label}) - widths on a square-root scale so the last step stays visible. */
+  function funnel(el, steps, opts = {}) {
+    const S = steps.filter((x) => ok(x.value));
+    const { body } = frame(el, { label: opts.label, table: () => ({ cols: [{ label: "Step" }, { label: "Count", n: true }, { label: "From the step before", n: true }],
+      rows: S.map((x, i) => [x.step, fmt.num(x.value), i ? fmt.pct(S[i - 1].value ? x.value / S[i - 1].value : null) : "—"]) }) });
+    const max = Math.max(1, ...S.map((x) => +x.value));
+    const shades = S.map((_, i) => `var(--s${Math.round(3 + (S.length > 1 ? (i / (S.length - 1)) * 4 : 0))})`);
+    const ol = h("ol", { class: "funnel", "aria-label": opts.label || "Funnel" });
+    S.forEach((x, i) => {
+      if (i) {
+        const rate = S[i - 1].value ? x.value / S[i - 1].value : null;
+        const em = h("em", { class: opts.flag === i ? "warn" : null }, (opts.flag === i ? "! " : "") + fmt.pct(rate));
+        hover(em, () => tip.text(`${S[i - 1].step} to ${x.step.toLowerCase()}`, `${fmt.pct(rate)} moved on`));
+        ol.append(h("li", { class: "st" }, em));
+      }
+      const li = h("li", { class: "f", tabindex: "0", "aria-label": `${x.step}: ${fmt.num(x.value)}` },
+        h("span", null, x.step), h("span", { class: "fb" }, h("i", { style: { "--w": Math.sqrt(x.value / max).toFixed(4), background: shades[i] } })), h("b", null, fmt.num(x.value)));
+      hover(li, () => tip.rows(x.step, [{ value: fmt.num(x.value), color: shades[i], name: i ? `${fmt.pct(x.value / S[0].value)} of ${S[0].step.toLowerCase()}` : "" }]));
+      ol.append(li);
+    });
+    body.append(ol);
+  }
+
+  /* ------------------------------------------------------------------ gauge: ROAS vs break-even */
+  const gaugeLast = new Map();
+  /** gauge(el, {value, mark, max = 2 × mark, label, word, fmt, key}) - 240° arc, break-even at the top. Sweeps once on first load. */
+  function gauge(el, opts) {
+    const f = opts.fmt || ((v) => fmt.roas(v));
+    const mark = ok(opts.mark) ? +opts.mark : null, value = ok(opts.value) ? +opts.value : 0;
+    const max = opts.max || (mark ? mark * 2 : Math.max(1, value * 1.5));
+    const loss = mark !== null && value < mark;
+    const word = opts.word || (mark === null ? "" : loss ? "Losing money" : "Profitable");
+    const cx = 120, cy = 124, R = 92, A = 120; // degrees each side of 12 o'clock
+    const ang = (v) => -A + clamp(v / max, 0, 1) * 2 * A;
+    const pt = (deg, r = R) => { const t = (deg * Math.PI) / 180; return [cx + r * Math.sin(t), cy - r * Math.cos(t)]; };
+    const arc = (d0, d1, r = R) => { const [x0, y0] = pt(d0, r), [x1, y1] = pt(d1, r); return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${d1 - d0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`; };
+    const be = mark !== null ? ang(mark) : null;
+    const fig = h("figure", { class: ["gauge", loss && "loss"], role: "img", tabindex: "0",
+      "aria-label": `ROAS ${f(value)}` + (mark !== null ? `, break-even ${f(mark)}, ${word.toLowerCase()}` : "") });
+    const svg = s("svg", { viewBox: "0 0 240 196", "aria-hidden": "true" });
+    if (be !== null) {
+      svg.append(s("path", { class: "trk neg", d: arc(-A, be) }), s("path", { class: "trk pos", d: arc(be, A) }));
+    } else svg.append(s("path", { class: "trk", d: arc(-A, A), style: "stroke:var(--raise)" }));
+    const val = s("path", { class: "val", d: arc(-A, -A + 0.01) });
+    const knob = s("circle", { class: "knob", r: 6.5, style: `stroke:var(${loss ? "--neg" : "--pos"})` });
+    svg.append(val);
+    if (be !== null) {
+      const [a1, b1] = pt(be, R - 15), [a2, b2] = pt(be, R + 15), [lx, ly] = pt(be, R + 24);
+      svg.append(s("line", { class: "be", x1: a1, y1: b1, x2: a2, y2: b2 }),
+        s("text", { class: "be-l", x: lx, y: ly + 3 }, opts.markLabel || `Break-even ${f(mark)}`));
+    }
+    const [sx, sy] = pt(-A, R), [ex, ey] = pt(A, R);
+    svg.append(s("text", { class: "tk", x: sx, y: sy + 22, "text-anchor": "middle" }, f(0)), s("text", { class: "tk", x: ex, y: ey + 22, "text-anchor": "middle" }, f(max)));
+    svg.append(knob);
+    const num = h("b", { class: "num-hero" }, f(value));
+    const cap = h("figcaption", null, num, word ? h("span", { html: (loss ? icons.down : icons.up) }, word) : null);
+    fig.append(svg, cap);
+    el.replaceChildren(fig);
+    const set = (v) => {
+      const d = ang(v);
+      val.setAttribute("d", d - -A < 0.5 ? arc(-A, -A + 0.01) : arc(-A, d));
+      const [kx, ky] = pt(d); knob.setAttribute("cx", kx); knob.setAttribute("cy", ky);
+    };
+    const key = opts.key || opts.label || "gauge";
+    const from = gaugeLast.has(key) ? gaugeLast.get(key) : 0;
+    gaugeLast.set(key, value);
+    if (reduced() || from === value) { set(value); }
+    else {
+      const t0 = performance.now(), dur = 600, ease = (t) => 1 - Math.pow(1 - t, 3);
+      const step = (now) => {
+        const t = clamp((now - t0) / dur, 0, 1), v = from + (value - from) * ease(t);
+        set(v); num.textContent = f(v);
+        if (t < 1) requestAnimationFrame(step); else num.textContent = f(value);
+      };
+      set(from); requestAnimationFrame(step);
+      setTimeout(() => { set(value); num.textContent = f(value); }, dur + 200); // background tabs pause rAF: never stay mid-sweep
+    }
+    hover(fig, () => tip.rows(opts.label || "Return on ad spend", [{ value: fmt.roas(value, { exact: true }), color: `var(${loss ? "--neg" : "--pos"})`, name: "now" },
+      ...(mark !== null ? [{ value: fmt.roas(mark, { exact: true }), color: "var(--text)", name: "break-even", rule: true }] : [])]));
+    return fig;
+  }
+
+  /* ------------------------------------------------------------------ ring */
+  /** ring(el, {value, total, label, color, fmt, size, center}) - one part of a whole on a raise track. */
+  function ring(el, opts) {
+    const total = +opts.total || 0, value = +opts.value || 0, share = total ? clamp(value / total, 0, 1) : 0;
+    const f = opts.fmt || fmt.num;
+    const color = opts.color || "var(--c1)";
+    const box = h("div", { class: "ring", role: "img", tabindex: "0", style: { width: (opts.size || 128) + "px", height: (opts.size || 128) + "px" },
+      "aria-label": `${opts.label || "Share"}: ${fmt.pct(share)} (${f(value)} of ${f(total)})` });
+    const seg = s("circle", { class: "seg", r: 15.9, cx: 21, cy: 21, pathLength: 100, "stroke-dasharray": "0 100", style: `stroke:${color}` });
+    box.append(s("svg", { viewBox: "0 0 42 42", "aria-hidden": "true" }, s("circle", { class: "trk", r: 15.9, cx: 21, cy: 21 }), seg),
+      h("div", { class: "rc" }, h("b", null, opts.center || fmt.pct(share).replace(/\.\d+%/, "%")), opts.label ? h("span", null, opts.label) : null));
+    el.replaceChildren(box);
+    const go = () => seg.setAttribute("stroke-dasharray", `${(share * 100).toFixed(2)} ${(100 - share * 100).toFixed(2)}`);
+    reduced() ? go() : setTimeout(go, 30); // a timer, not rAF: still lands on the final value in a background tab
+    hover(box, () => tip.rows(opts.label || "Share", [{ value: f(value), color, name: `of ${f(total)}` }]));
+    return box;
+  }
+
+  /* ------------------------------------------------------------------ heat strip */
+  /** heat(el, [{label, cells:[{v, title, sale?}]}], {fmt, diverging, label, low, high})
+      Sequential blue for magnitude; profit-or-loss values use the diverging pair (rose, gray zero, teal). */
+  function heat(el, grid, opts = {}) {
+    const f = opts.fmt || fmt.num;
+    const vals = grid.flatMap((r) => r.cells.map((c) => c && c.v)).filter(ok).map(Number);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const div = opts.diverging !== undefined ? opts.diverging : lo < 0 && hi > 0;
+    const amax = Math.max(1e-9, ...vals.map(Math.abs));
+    const fill = (v) => {
+      if (div) {
+        if (Math.abs(v) < amax * 0.04) return "color-mix(in oklab, var(--neutral) 55%, var(--panel))";
+        const p = Math.round(30 + (Math.abs(v) / amax) * 70);
+        return `color-mix(in oklab, var(${v > 0 ? "--pos" : "--neg"}) ${p}%, var(--panel))`;
+      }
+      const l = hi === lo ? 4 : 1 + Math.round(((v - lo) / (hi - lo)) * 6);
+      return `var(--s${l})`;
+    };
+    const cols = Math.max(0, ...grid.map((r) => r.cells.length));
+    const { body } = frame(el, { label: opts.label, table: () => ({ cols: [{ label: "Day" }, { label: "Value", n: true }],
+      rows: grid.flatMap((r) => r.cells.filter((c) => c && ok(c.v)).map((c) => [c.title || r.label, f(c.v)])) }) });
+    const cell = opts.cell || (cols <= 8 ? 26 : cols <= 16 ? 20 : 14);
+    const wrap = h("div", { class: "heat-wrap", role: "img", "aria-label": opts.label || "Heat strip", style: { "--cell": cell + "px", "--hg": (cell >= 20 ? 3 : 2) + "px" } });
+    const labels = h("div", { class: "heat-rows", "aria-hidden": "true" }, grid.map((r) => h("span", null, r.label)));
+    const g = h("div", { class: "heat", style: { gridTemplateRows: `repeat(${grid.length},${cell}px)` } });
+    for (let c = 0; c < cols; c++) {
+      for (const r of grid) {
+        const cell = r.cells[c];
+        if (!cell || !ok(cell.v)) { g.append(h("i", { class: cell ? "none" : null, style: cell ? null : { visibility: "hidden" } })); continue; }
+        const i = h("i", { class: ["v", cell.sale && "sale"], style: { background: fill(+cell.v) } });
+        hover(i, () => tip.rows(cell.title || r.label, [{ value: f(+cell.v), color: fill(+cell.v), name: cell.sale ? "sale day" : "" }]));
+        g.append(i);
+      }
+    }
+    wrap.append(labels, g);
+    const sw = div
+      ? ["--neg", null, "--pos"].flatMap((k, j) => (k ? [70, 40].map((p) => (j === 0 ? p : 110 - p)).map((p) => `color-mix(in oklab, var(${k}) ${p}%, var(--panel))`) : ["color-mix(in oklab, var(--neutral) 55%, var(--panel))"]))
+      : [1, 3, 5, 6, 7].map((l) => `var(--s${l})`);
+    body.append(wrap, h("div", { class: "scale" }, h("span", null, opts.low || (div ? "Loss" : "Low")), sw.map((c) => h("i", { style: { background: c } })),
+      h("span", null, opts.high || (div ? "Profit" : "High")), grid.some((r) => r.cells.some((c) => c && c.sale)) ? h("span", { style: { marginLeft: "10px" } }, "• sale day") : null));
+  }
+
+  /* ------------------------------------------------------------------ controls */
+  /** slider(el, {min,max,step,value,label,left,right,fmt,hint(v),onInput(v),onChange(v)}) - live value; onChange debounced 250ms. */
+  function slider(el, o) {
+    const id = "lv" + Math.random().toString(36).slice(2, 8);
+    const f = o.fmt || ((v) => String(v));
+    const input = h("input", { id, type: "range", min: o.min, max: o.max, step: o.step || 1, value: o.value });
+    const out = h("output", { for: id, class: "num" });
+    const hint = o.hint ? h("p", { class: "hint" }) : null;
+    const box = h("div", { class: "lever" }, h("label", { for: id }, o.label || ""), out, h("span", null, o.left ?? f(o.min)), input, h("span", null, o.right ?? f(o.max)), hint);
+    let t = 0;
+    const paint = () => {
+      const v = +input.value;
+      input.style.setProperty("--f", ((v - o.min) / (o.max - o.min || 1)) * 100 + "%");
+      out.textContent = f(v);
+      input.setAttribute("aria-valuetext", f(v));
+      if (hint) hint.textContent = typeof o.hint === "function" ? o.hint(v) || "" : o.hint;
+      return v;
+    };
+    input.addEventListener("input", () => {
+      const v = paint();
+      o.onInput && o.onInput(v);
+      clearTimeout(t); if (o.onChange) t = setTimeout(() => o.onChange(+input.value), 250);
+    });
+    paint();
+    el.replaceChildren(box);
+    return { get: () => +input.value, set(v) { input.value = v; paint(); }, input, el: box };
+  }
+
+  /** segmented(el, [{value,label}], value, onChange) - sliding indicator, aria-pressed. Returns {set, get}. */
+  function segmented(el, options, value, onChange, { small = false, label } = {}) {
+    const ind = h("i", { class: "ind", "aria-hidden": "true" });
+    const seg = h("div", { class: ["seg", "noanim", small && "sm"], role: "group", "aria-label": label || null }, ind);
+    let cur = value;
+    const btns = options.map((o) => {
+      const b = h("button", { type: "button", "aria-pressed": String(o.value === cur), title: o.title || null }, o.label);
+      b.addEventListener("click", () => { const prev = cur; set(o.value); if (prev !== o.value || o.always) onChange && onChange(o.value, prev); });
+      seg.append(b);
+      return b;
+    });
+    function place() {
+      const i = options.findIndex((o) => o.value === cur), b = btns[i];
+      if (!b || !b.offsetWidth) { ind.style.width = "0"; return; }
+      ind.style.width = b.offsetWidth + "px"; ind.style.transform = `translateX(${b.offsetLeft}px)`;
+    }
+    function set(v) { cur = v; btns.forEach((b, i) => b.setAttribute("aria-pressed", String(options[i].value === v))); place(); }
+    el.replaceChildren(seg);
+    requestAnimationFrame(() => { place(); requestAnimationFrame(() => seg.classList.remove("noanim")); });
+    ro && new ResizeObserver(place).observe(seg);
+    document.fonts && document.fonts.ready.then(place);
+    return { set, get: () => cur, el: seg };
+  }
+
+  /** toggle(el, {on, label, onChange(on)}) */
+  function toggle(el, { on, label, onChange } = {}) {
+    const input = h("input", { type: "checkbox", role: "switch" });
+    input.checked = !!on;
+    input.addEventListener("change", () => onChange && onChange(input.checked));
+    const box = h("label", { class: "sw" }, input, h("i", { "aria-hidden": "true" }), label || "");
+    el.replaceChildren(box);
+    return { get: () => input.checked, set(v) { input.checked = !!v; }, input };
+  }
+
+  const charts = { spark, line, columns, bars, funnel, gauge, ring, heat, slider, segmented, toggle, redraw: redrawAll, ticks };
+
+  window.UI = { api, fmt, h, s, toast, modal, drawer, info, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
+    scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); } };
+  window.SCREENS = window.SCREENS || [];
+
+  /* ================================================================== the shell */
+  const ORDER = ["today", "agent", "actions", "profit", "goals", "budget", "simulator", "signals", "costs", "log", "learn", "lessons", "settings"];
+  const BREAK_AFTER = new Set(["profit", "simulator", "log", "lessons"]);
+  const PRESETS = { "7d": 7, "30d": 30, "90d": 90, "12m": 365 };
+  const state = { brand: null, range: null, screen: null, token: 0, impact: undefined };
+
+  function sorted() {
+    const seen = new Set();
+    return window.SCREENS.filter((x) => x && x.id && !seen.has(x.id) && seen.add(x.id))
+      .sort((a, b) => (ORDER.indexOf(a.id) < 0 ? 8.5 : ORDER.indexOf(a.id)) - (ORDER.indexOf(b.id) < 0 ? 8.5 : ORDER.indexOf(b.id)));
+  }
+
+  function computeRange(preset, custom) {
+    const b = state.brand || {};
+    const last = (b.data_to && b.data_to !== "None") ? b.data_to : dates.iso(Date.now() - 864e5);
+    const first = (b.data_from && b.data_from !== "None") ? b.data_from : "2000-01-01";
+    if (preset === "custom" && custom && custom.from && custom.to) {
+      const from = custom.from < first ? first : custom.from, to = custom.to > last ? last : custom.to;
+      return { preset, from, to, days: dates.days(from, to) };
+    }
+    const n = PRESETS[preset] || 30;
+    let from = dates.add(last, -(n - 1));
+    if (from < first) from = first;
+    return { preset: PRESETS[preset] ? preset : "30d", from, to: last, days: dates.days(from, last) };
+  }
+
+  function ctx() {
+    return { api, fmt, range: { ...state.range }, brand: state.brand, params: (location.hash.slice(1).split("/").slice(1)), impact: loadImpact,
+      go(hash) { location.hash = hash.startsWith("#") ? hash : "#" + hash; }, refreshBadges };
+  }
+
+  function progress(on) {
+    const p = document.getElementById("progress");
+    if (!p) return;
+    if (on) { p.className = "progress"; void p.offsetWidth; p.className = "progress run"; }
+    else { p.className = "progress done"; }
+  }
+
+  function buildRail() {
+    const rail = document.getElementById("rail");
+    rail.replaceChildren();
+    for (const sc of sorted()) {
+      rail.append(h("a", { href: "#" + sc.id, class: sc.id === "settings" ? "end" : null, dataset: { id: sc.id }, title: sc.label },
+        h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }), h("span", { class: "lbl" }, sc.label),
+        h("b", { class: "badge", hidden: true, "aria-hidden": "true" })));
+      if (BREAK_AFTER.has(sc.id)) rail.append(h("hr", { "aria-hidden": "true" }));
+    }
+  }
+
+  /** GET /api/impact, shared by the top-bar pill and Today. null when the endpoint is missing or fails. Cached 30s. */
+  let impactAt = 0, impactP = null;
+  function loadImpact({ fresh = false } = {}) {
+    if (!fresh && impactP && Date.now() - impactAt < 30000) return impactP;
+    impactAt = Date.now();
+    impactP = api("/api/impact").catch(() => null).then((d) => { state.impact = d; pill(d); return d; });
+    return impactP;
+  }
+  function pill(d) {
+    const a = document.getElementById("on-table");
+    if (!a) return;
+    const n = d && d.headline ? d.headline.total_per_month : NaN;
+    if (!ok(n)) { a.hidden = true; return; }
+    a.hidden = false;
+    a.classList.toggle("zero", !(+n > 0));
+    a.replaceChildren(h("i", { "aria-hidden": "true" }), h("b", { class: "num" }, fmt.inr(n)), h("span", null, "/mo on the table"));
+    a.setAttribute("aria-label", `${fmt.inr(n)} a month on the table: review actions`);
+    a.title = "Money the agent can move this month";
+  }
+
+  async function refreshBadges() {
+    loadImpact({ fresh: true });
+    const c = ctx();
+    await Promise.all(sorted().filter((sc) => typeof sc.badge === "function").map(async (sc) => {
+      const a = document.querySelector(`#rail a[data-id="${sc.id}"]`);
+      if (!a) return;
+      const b = a.querySelector(".badge");
+      let n = 0;
+      try { n = +(await sc.badge(c)) || 0; } catch (e) { n = 0; }
+      b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n);
+      a.setAttribute("aria-label", n ? `${sc.label}, ${n} waiting` : sc.label);
+    }));
+  }
+
+  function routeId() {
+    const id = location.hash.slice(1).split("/")[0];
+    const list = sorted();
+    return list.some((x) => x.id === id) ? id : (list[0] && list[0].id);
+  }
+
+  async function show({ keep = false } = {}) {
+    const id = routeId(), sc = sorted().find((x) => x.id === id);
+    const main = document.getElementById("view") || document.getElementById("main");
+    if (!sc) { empty(main, { title: "No screens loaded", hint: "The screen files did not load. Reload the page.", icon: "error" }); return; }
+    if (location.hash.slice(1).split("/")[0] !== id) history.replaceState(null, "", "#" + id);
+    const my = ++state.token, changed = state.screen !== id;
+    state.screen = id;
+    document.getElementById("screen-title").textContent = sc.label;
+    document.title = `${sc.label} · ${state.brand ? state.brand.name : "Console"}`;
+    for (const a of document.querySelectorAll("#rail a")) a.dataset.id === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+    tip.hide();
+    progress(true);
+    const page = h("div", { class: "page", "data-screen": id });
+    const old = main.querySelector(":scope > .page:not(.next)");
+    const soft = keep && !changed && old;
+    if (soft) { old.classList.add("stale"); page.classList.add("next"); main.append(page); }
+    else { main.replaceChildren(page); if (changed) scrollTop(); }
+    try { await sc.render(page, ctx()); }
+    catch (e) {
+      if (my === state.token) {
+        console.warn(e);
+        empty(page, { title: "This screen could not load", hint: e.message, icon: "error", action: { label: "Try again", onClick: () => show() } });
+      }
+    }
+    if (my !== state.token) { page.remove(); return; }
+    if (soft) { for (const p of main.querySelectorAll(":scope > .page")) if (p !== page) p.remove(); page.classList.remove("next"); }
+    progress(false);
+  }
+
+  function buildRange() {
+    const el = document.getElementById("range");
+    let custom = null;
+    try { custom = JSON.parse(store.get("aib-range-custom") || "null"); } catch (e) { custom = null; }
+    const saved = store.get("aib-range") || "30d";
+    state.range = computeRange(saved, custom);
+    const text = () => { document.getElementById("range-text").textContent = fmt.range(state.range.from, state.range.to); };
+    text();
+    let pop = null;
+    const closePop = () => { if (pop) { pop.remove(); pop = null; document.removeEventListener("pointerdown", outside, true); } };
+    const outside = (e) => { if (pop && !pop.contains(e.target) && !el.contains(e.target)) { closePop(); seg.set(state.range.preset); } };
+    const apply = (preset, c) => {
+      state.range = computeRange(preset, c);
+      store.set("aib-range", state.range.preset);
+      if (c) store.set("aib-range-custom", JSON.stringify(c));
+      seg.set(state.range.preset); text(); show({ keep: true });
+    };
+    const seg = segmented(el, [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }, { value: "12m", label: "12m" },
+      { value: "custom", label: "Custom", always: true }], state.range.preset, (v) => {
+      closePop();
+      if (v !== "custom") return apply(v);
+      const b = state.brand || {};
+      const from = h("input", { type: "date", class: "field", value: state.range.from, min: b.data_from, max: b.data_to });
+      const to = h("input", { type: "date", class: "field", value: state.range.to, min: b.data_from, max: b.data_to });
+      pop = h("div", { class: "pop", role: "dialog", "aria-label": "Custom dates" },
+        h("label", null, "From", from), h("label", null, "To", to),
+        h("div", { class: "row" },
+          h("button", { type: "button", class: "btn text sm", onclick: () => { closePop(); seg.set(state.range.preset); } }, "Cancel"),
+          h("button", { type: "button", class: "btn primary sm", onclick: () => {
+            if (!from.value || !to.value || from.value > to.value) { toast("Pick a start day before the end day.", "warn"); return; }
+            closePop(); apply("custom", { from: from.value, to: to.value });
+          } }, "Apply")));
+      pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePop(); seg.set(state.range.preset); } });
+      el.append(pop); from.focus();
+      setTimeout(() => document.addEventListener("pointerdown", outside, true));
+    }, { label: "Date range" });
+  }
+
+  function theme() {
+    const btn = document.getElementById("theme");
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      const next = cur === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      store.set("aib-theme", next);
+      btn.setAttribute("aria-label", next === "dark" ? "Switch to light theme" : "Switch to dark theme");
+      requestAnimationFrame(redrawAll);
+    });
+  }
+
+
+  /** Scroll the page area to the top (the page scrolls inside .screen on desktop, the window on a phone). */
+  function scrollTop() { const m = document.getElementById("main"); if (m) m.scrollTop = 0; scrollTo({ top: 0 }); }
+
+  /* ------------------------------------------------------------------ the agent tape, the status bar, the clock */
+  const KIND = { sync: "PULLED", daily_run: "RAN", run: "RAN", proposal: "PROPOSED", check: "CHECKED", approval: "APPROVED", rejection: "SKIPPED",
+    executed: "DONE", outcome: "MEASURED", autonomy: "SET", rule: "RULE", cost_edit: "COST" };
+  const shortTime = (iso) => {
+    const d = new Date(iso); if (isNaN(d)) return "";
+    const today = new Date(); const same = d.toDateString() === today.toDateString();
+    return same ? d.toTimeString().slice(0, 5) : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  };
+  async function buildTape() {
+    const track = document.getElementById("tape-track");
+    if (!track) return;
+    let items = [];
+    try { items = ((await api("/api/log?limit=24")) || {}).items || []; } catch (e) { items = []; }
+    const one = (x) => {
+      const money = x.money && ok(x.money.per_month) ? x.money.per_month : null;
+      return h("a", { href: "#log", title: x.detail || x.title },
+        shortTime(x.at), h("b", null, KIND[x.kind] || String(x.kind || "").replace(/_/g, " ").toUpperCase()),
+        String(x.title || "").replace(/\s+/g, " ").slice(0, 96),
+        money !== null ? h("span", { class: money >= 0 ? "up" : "dn" }, " " + fmt.inr(money, { sign: true }) + "/mo") : null);
+    };
+    if (!items.length) { track.replaceChildren(h("span", null, "The agent's moves show here after its first run.")); track.style.animation = "none"; return; }
+    const row = items.map(one);
+    track.replaceChildren(...row, ...items.map(one));   // twice, so the loop is seamless
+    track.style.setProperty("--tape-s", Math.max(40, items.length * 6) + "s");
+  }
+
+  let agentInfo = null;
+  async function buildStatus() {
+    const st = document.getElementById("status"), pillEl = document.getElementById("agent-pill");
+    let ag = null, act = null, log = null;
+    try { [ag, act, log] = await Promise.all([api("/api/agent").catch(() => null), api("/api/actions").catch(() => null), api("/api/log?limit=60").catch(() => null)]); }
+    catch (e) { /* status stays quiet */ }
+    agentInfo = ag;
+    const online = !!(ag && ag.ready);
+    const dry = act ? act.dry_run !== false : true;
+    const pull = log && (log.items || []).find((x) => x.kind === "sync");
+    const errs = log ? (log.items || []).filter((x) => x.status === "FAIL" || (+x.errors || 0) > 0).length : 0;
+    if (pillEl) {
+      pillEl.classList.toggle("on", online);
+      pillEl.querySelector("span").textContent = `Agent ${online ? (ag.running ? "working" : "online") : "off"}${dry ? " · dry run" : ""}`;
+      pillEl.title = dry ? "Dry run: approved changes are recorded, nothing is sent to Meta." : "Live: approved changes go to Meta.";
+    }
+    if (!st) return;
+    const b = state.brand || {};
+    st.replaceChildren(
+      h("span", { class: online ? "on" : null }, h("i", { class: "st-dot" }), online ? (ag.running ? "Agent working" : "Agent online") : "Agent off"),
+      pull ? h("a", { href: "#log" }, "last pull " + shortTime(pull.at)) : null,
+      h("span", null, dry ? "dry run" : "live"),
+      b.meta_api ? h("span", null, "Meta API " + b.meta_api) : null,
+      b.data_to ? h("span", null, "data to " + fmt.date(b.data_to)) : null,
+      h("span", null, errs ? `${errs} errors` : "0 errors"),
+      ag && ag.pack ? h("span", null, "pack " + ag.pack) : null,
+      h("span", { class: "grow" }),
+      h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " jump"),
+      h("span", null, h("kbd", null, "/"), " search"));
+  }
+  function clock() {
+    const el = document.getElementById("clock");
+    if (!el) return;
+    const d = new Date();
+    el.textContent = `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} · ${d.toTimeString().slice(0, 5)}`;
+  }
+
+  /* ------------------------------------------------------------------ Ctrl+K: jump to a screen, campaign or waiting action */
+  let palCampaigns = null, palActions = null;
+  async function palData() {
+    const r = state.range || {};
+    const [p, a] = await Promise.all([
+      palCampaigns ? null : api(`/api/profit?from=${r.from || ""}&to=${r.to || ""}`).catch(() => null),
+      api("/api/actions").catch(() => null)]);
+    if (p) palCampaigns = p.campaigns || [];
+    palActions = a ? (a.items || []).filter((x) => x.status === "waiting") : [];
+  }
+  function palette() {
+    if (document.querySelector(".pal-scrim")) return;
+    const prev = document.activeElement;
+    const input = h("input", { type: "text", placeholder: "Type a screen, a campaign or an action", "aria-label": "Search", autocomplete: "off", role: "combobox", "aria-expanded": "true", "aria-controls": "pal-list" });
+    const list = h("ul", { id: "pal-list", role: "listbox" });
+    const box = h("div", { class: "pal", role: "dialog", "aria-label": "Jump to" }, input, list,
+      h("div", { class: "foot" }, h("span", null, h("kbd", null, "↑"), h("kbd", null, "↓"), " move"), h("span", null, h("kbd", null, "↵"), " open"), h("span", null, h("kbd", null, "Esc"), " close")));
+    const scrim = h("div", { class: "pal-scrim" }, box);
+    let sel = 0, items = [];
+    const close = () => { scrim.remove(); if (prev && prev.focus) prev.focus(); };
+    const all = () => [
+      ...sorted().map((sc) => ({ g: "Screen", t: sc.label, run: () => (location.hash = "#" + sc.id) })),
+      ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#actions") })),
+      ...(palCampaigns || []).map((c) => ({ g: "Campaign", t: c.campaign, v: fmt.inr(c.profit_after_ads, { sign: true }), vc: c.profit_after_ads < 0 ? "neg-t" : "pos-t",
+        run: () => (location.hash = "#profit/" + encodeURIComponent(c.campaign_id)) })),
+      { g: "View", t: "Switch light or dark", run: () => document.getElementById("theme").click() },
+    ];
+    const draw = () => {
+      const q = input.value.trim().toLowerCase();
+      items = all().filter((x) => !q || (x.g + " " + x.t).toLowerCase().includes(q));
+      if (q && !items.length) items = [{ g: "Ask", t: `Ask the agent: “${input.value.trim()}”`, run: () => { store.set("aib-ask", input.value.trim()); location.hash = "#agent"; } }];
+      sel = Math.min(sel, Math.max(0, items.length - 1));
+      list.replaceChildren(...items.slice(0, 60).map((x, i) => h("li", { role: "option", "aria-selected": String(i === sel), onclick: () => { close(); x.run(); },
+        onpointermove: () => { if (sel !== i) { sel = i; draw(); } } },
+        h("span", { class: "g" }, x.g), h("span", { class: "t" }, x.t), x.v ? h("span", { class: ["v", x.vc] }, x.v) : null)));
+      const cur = list.children[sel]; if (cur) cur.scrollIntoView({ block: "nearest" });
+    };
+    input.addEventListener("input", () => { sel = 0; draw(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { sel = Math.min(sel + 1, items.length - 1); draw(); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
+      else if (e.key === "Enter" && items[sel]) { const x = items[sel]; close(); x.run(); }
+      else if (e.key === "Escape") close();
+    });
+    scrim.addEventListener("pointerdown", (e) => { if (e.target === scrim) close(); });
+    document.body.append(scrim); draw(); input.focus();
+    palData().then(() => { if (scrim.isConnected) draw(); });
+  }
+  function keys() {
+    const btn = document.getElementById("cmd");
+    if (btn) btn.addEventListener("click", palette);
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); const open = document.querySelector(".pal-scrim"); open ? open.remove() : palette(); return; }
+      if (e.key === "/" && !/input|textarea|select/i.test(e.target.tagName) && !e.target.isContentEditable) { e.preventDefault(); palette(); }
+    });
+  }
+
+  async function boot() {
+    theme(); keys(); clock(); setInterval(clock, 30000);
+    try { state.brand = await api("/api/brand"); }
+    catch (e) {
+      state.brand = null;
+      buildRail(); buildRange();
+      empty(document.getElementById("main"), { title: "Can't reach the brand's data", hint: e.message, icon: "error", action: { label: "Try again", onClick: () => location.reload() } });
+      return;
+    }
+    const nm = document.getElementById("brand-name");
+    if (nm && state.brand && state.brand.name) nm.textContent = state.brand.name;
+    if (state.brand && state.brand.no_data) {   // a new brand: open on the Agent screen and say what is missing
+      if (!location.hash || location.hash === "#today") location.hash = "#agent";
+      toast(state.brand.no_data, "warn", { ms: 9000 });
+    }
+    buildRail(); buildRange();
+    addEventListener("hashchange", () => show());
+    buildTape(); buildStatus();
+    await show();
+    refreshBadges();
+    setInterval(() => { if (!document.hidden) { buildTape(); buildStatus(); } }, 120000);
+    setInterval(() => { if (!document.hidden) refreshBadges(); }, 60000);
+  }
+  // lib.js is the first deferred script: while it runs, readyState is already "interactive" but the screen files after
+  // it have not run yet. DOMContentLoaded fires only after every deferred script, so wait for it unless the page is done.
+  if (document.readyState === "complete") setTimeout(boot); else document.addEventListener("DOMContentLoaded", boot);
+})();

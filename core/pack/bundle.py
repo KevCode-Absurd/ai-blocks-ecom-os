@@ -1,0 +1,384 @@
+"""Build a downloadable agent pack: everything a business needs to run its own Meta media-buying agent from day one.
+
+    python -m core.pack.bundle --generic                       # any business: code, agent, playbook, docs, a blank brand
+    python -m core.pack.bundle brand-01                         # one business: the above plus its workspace, report and memory
+    python -m core.pack.bundle brand-01 --with-media --out dist/
+
+What goes in (same layout as this repo, so every command works unchanged after unzipping):
+  README.md, CLAUDE.md, docs/              start here, setup, permissions, data contract, how it works, memory, the
+                                          owner interview, operating rhythm, improving it, and (brand packs) HANDOFF.md
+  core/                                   the engine: maths, memory, retrieval, orchestrator, runtime, expert layer, evals
+  agents/<agent>/                         the agent: rules, skills, scripts, prompts, tuning, jobs, data contract
+  knowledge/playbooks/meta/               the playbook cards, cleaned (see below)
+  clients/<brand>/                        brand packs: the brand's workspace (brand brain, inputs, Meta history, every
+                                          analysis output, the branded report, the decision ledger, expert log);
+                                          generic packs: a blank example brand made by `core.pack init`
+  pyproject.toml, .gitignore, PACK.json   install file, what stays private, and a manifest with a hash of every file
+
+What never goes in: keys and .env files, agent transcripts, internal evals,
+simulated or test-value files, superseded brand files, raw source spreadsheets, and the private list of where library
+cards came from. Practitioner cards ship (the repo owner cleared this on 25 Nov 2026; every source is public
+reference, none licensed); their source fields are removed. Pass --no-practitioner-cards to leave them out.
+
+Before the zip is written, every text file is scanned for keys, local paths and names that must not ship. A hit stops
+the build and names the file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from datetime import date
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+AGENTS = REPO / "agents"
+CLIENTS = REPO / "clients"
+LIB = REPO / "knowledge" / "playbooks" / "meta"
+DOCS = REPO / "docs" / "agent-pack"
+
+SKIP_DIRS = {"__pycache__", ".pytest_cache", ".git", "node_modules", ".venv", "dist"}
+SKIP_SUFFIX = (".pyc", ".duckdb.wal", ".wal", ".sqlite-journal")
+# Inside a brand workspace: relative paths (prefix match, forward slashes) that never ship.
+BRAND_SKIP = ("metabase/", "outputs/agent/runs/", "creative_library/scripts/", "meta/scripts/", "meta/raw_breakdowns/", "notes.md", "backtrack_test.py", "inputs/simulated/", "inputs/source/", "brand_brain/archive/",
+              "outputs/agent/outbox/", "meta_monthly.csv", "meta_campaigns_", "sales_by_type_monthly.csv",
+              "out_campaign_poas_test.csv", "out_monthly_gp_test.csv", "gp_assumptions_test.csv", "category_margins_test.csv")
+BRAND_SKIP_NAMES = ("transcript.jsonl", "tool_calls.json")
+BRAND_SKIP_PATTERNS = (re.compile(r"(^|/)\.env($|\.)(?!example)"), re.compile(r"_test[._]"), re.compile(r"\.xlsx$"))
+MEDIA = ("creative_library/media/", "meta/raw/", "creative_library/raw/")
+
+# Must never appear in a shipped text file. Names of the person building the pack are added at run time.
+SECRET_PATTERNS = [
+    ("Google API key", re.compile(r"AIza[0-9A-Za-z_\-]{30,}")),
+    ("Anthropic or OpenAI key", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_\-]{20,}")),
+    ("Meta access token", re.compile(r"\bEAA[A-Za-z0-9]{40,}")),
+    ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("key assignment", re.compile(r"(?im)^\s*(GEMINI_API_KEY|META_ACCESS_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY)\s*=\s*\S{8,}")),
+    ("local Windows path", re.compile(r"[A-Za-z]:\\\\?Users\\\\?[A-Za-z]")),
+    ("local home path", re.compile(r"/(?:Users|home)/[a-z][a-z0-9_-]+/", re.I)),
+    ("paid source name", re.compile("e" + r"com[\s_-]?os\b|e" + "comos", re.I)),  # split so this file never matches itself
+]
+TEXT_SUFFIX = {".py", ".md", ".yaml", ".yml", ".json", ".jsonl", ".csv", ".txt", ".toml", ".html", ".css", ".js", ".mjs", ".example", ""}
+
+
+def h(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def copy_tree(src: Path, dst: Path, keep=lambda rel: True) -> list[str]:
+    out = []
+    for p in sorted(src.rglob("*")):
+        if not p.is_file() or set(p.relative_to(src).parts) & SKIP_DIRS or p.name.endswith(SKIP_SUFFIX):
+            continue
+        rel = p.relative_to(src).as_posix()
+        if not keep(rel):
+            continue
+        t = dst / rel
+        t.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, t)
+        out.append(rel)
+    return out
+
+
+# ------------------------------------------------------------------ cards
+
+def clean_card(c: dict, practitioner: bool) -> dict:
+    c = dict(c)
+    src = dict(c.get("source") or {})
+    if practitioner:
+        c["source"] = {"kind": "practitioner_library"}
+    elif src.get("kind") == "founder":
+        c["source"] = {"kind": "founder", "title": "Pack author's rules"}
+    else:
+        src.pop("file", None)
+        c["source"] = src
+    c.pop("_file", None)
+    return c
+
+
+def build_cards(dst: Path, with_practitioner: bool) -> dict:
+    sys.path.insert(0, str(REPO))
+    from core.knowledge.card_retriever import card_text  # noqa: PLC0415
+    from core.knowledge.embed import Embedder  # noqa: PLC0415
+
+    dst.mkdir(parents=True, exist_ok=True)
+    kept, stats = [], {}
+    for f in sorted(LIB.glob("*.jsonl")):
+        prac = f.stem == "practitioner"
+        if prac and not with_practitioner:
+            stats[f.stem] = "left out (--no-practitioner-cards)"
+            continue
+        rows = [clean_card(json.loads(line), prac) for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+        (dst / f.name).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        kept += rows
+        stats[f.stem] = len(rows)
+    cache = LIB / ".embeddings.json"
+    if cache.exists():  # only the vectors of cards that ship, so a brand with a Gemini key does not pay to embed them again
+        allv = json.loads(cache.read_text(encoding="utf-8"))
+        keys = {Embedder._k(card_text(c), "RETRIEVAL_DOCUMENT") for c in kept}
+        (dst / ".embeddings.json").write_text(json.dumps({k: v for k, v in allv.items() if k in keys}), encoding="utf-8")
+        stats["embeddings"] = len(keys & set(allv))
+    return stats
+
+
+# ------------------------------------------------------------------ brand workspace
+
+def keep_brand(rel: str, with_media: bool) -> bool:
+    if rel.startswith("evals/"):  # keep the owner's regression cases and preferences; leave bench runs behind
+        return rel.count("/") == 1 and rel.endswith(".jsonl")
+    if any(rel.startswith(s) for s in BRAND_SKIP) or rel.split("/")[-1] in BRAND_SKIP_NAMES:
+        return False
+    if any(p.search(rel) for p in BRAND_SKIP_PATTERNS):
+        return False
+    if not with_media and any(rel.startswith(m) for m in MEDIA):
+        return False
+    return True
+
+
+def example_brand(stage: Path, agent: str) -> list[str]:
+    """A blank brand made the same way a new business starts: `core.pack init`."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    subprocess.run([sys.executable, "-m", "core.pack", "init", "example-brand", "--agent", agent], cwd=stage, env=env,
+                   check=True, capture_output=True, text=True, encoding="utf-8")
+    return [p.relative_to(stage / "clients" / "example-brand").as_posix() for p in (stage / "clients" / "example-brand").rglob("*") if p.is_file()]
+
+
+CHAINED = ("expert/inputs.jsonl", "outputs/agent/runs/")  # hash-chained logs: never rewritten, so they are scanned as they are
+
+
+def scrub_brand(ws: Path, brand: str) -> int:
+    """Take local paths out of the brand's text outputs (context packs, summaries): the repo root becomes '.', the
+    brand folder 'clients/<brand>/', home and Python become ~ and <python>. Hash-chained logs are left untouched."""
+    sys.path.insert(0, str(REPO))
+    from core.runtime.action_log import scrub  # noqa: PLC0415
+
+    roots = {(CLIENTS / brand).resolve().as_posix(): f"clients/{brand}/", REPO.resolve().as_posix(): "./"}
+    n = 0
+    for p in ws.rglob("*"):
+        rel = p.relative_to(ws).as_posix()
+        if not p.is_file() or p.suffix.lower() not in TEXT_SUFFIX or any(rel.startswith(c) for c in CHAINED) or p.stat().st_size > 60_000_000:
+            continue
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        new = scrub(text, roots)
+        if new != text:
+            p.write_text(new, encoding="utf-8")
+            n += 1
+    return n
+
+
+# ------------------------------------------------------------------ docs
+
+def data_contract_md(agent_dir: Path) -> str:
+    dc = yaml.safe_load((agent_dir / "data_contract.yaml").read_text(encoding="utf-8"))
+    lines = ["# Data contract: what the agent reads, and what happens without it", "",
+             "Every input lives in your brand folder (`clients/<brand>/`). The agent checks this list before every run "
+             "(`python -m core.pack doctor <brand>`). Missing data never stops a run: the agent falls back, says so on every "
+             "number it touches, and writes the question to ask you in `outputs/data_requests.md`.", "",
+             "| Input | Files | Comes from | Used by | If missing |", "|---|---|---|---|---|"]
+    for key, v in (dc.get("inputs") or {}).items():
+        files = ", ".join(f"`{f}`" for f in v.get("files", []))
+        opt = v.get("optional_files")
+        if opt:
+            files += " (optional: " + ", ".join(f"`{f}`" for f in opt) + ")"
+        miss = {"block": "the run stops and asks", "degrade": "runs with less", "fallback": "uses a lower tier"}.get(v.get("if_missing"), v.get("if_missing", ""))
+        note = v.get("degrade_note") or v.get("fallback_note") or ""
+        lines.append(f"| **{v.get('label', key)}** | {files} | {v.get('source', '')} | {', '.join(v.get('needed_by', []))} | {miss}{(': ' + note) if note else ''} |")
+    lines += ["", "## How to ask for each one", ""]
+    for key, v in (dc.get("inputs") or {}).items():
+        a = v.get("ask") or {}
+        if a:
+            lines += [f"### {v.get('label', key)}", f"- **Ask:** {a.get('question', '')}", f"- **Why:** {a.get('why', '')}",
+                      f"- **How:** {a.get('how', '')}", ""]
+    lines += ["## Templates", "", "Blank CSVs with the exact columns are in `clients/<brand>/inputs/_templates/` after "
+              "`python -m core.pack init <brand>`, and in `agents/<agent>/templates/`.", "",
+              "## Product costs (COGS)", "", "Until you add `inputs/sku_cogs.csv`, profit uses your category margins "
+              "(`inputs/category_margins.csv`). Add the SKU sheet and rerun the weekly job: every profit number, ticket and "
+              "the report update on their own."]
+    return "\n".join(lines) + "\n"
+
+
+def handoff_md(brand: str | None, stage: Path) -> str:
+    today = date.today().strftime("%d %B %Y")
+    if not brand:
+        return (f"# Handoff\n\nBuilt {today}. This is a blank pack: no brand data. Follow `docs/SETUP.md` to make your brand "
+                "folder, connect Meta read-only (`docs/PERMISSIONS.md`), add your store data (`docs/DATA_CONTRACT.md`), run the "
+                "first history review, then do the owner interview (`docs/EXPERT_INTERVIEW.md`).\n")
+    ws = stage / "clients" / brand
+    th = ws / "brand_theme.json"
+    display = (json.loads(th.read_text(encoding="utf-8")).get("name") if th.exists() else None) or brand
+    rd = json.loads((ws / "outputs" / "readiness.json").read_text(encoding="utf-8")) if (ws / "outputs" / "readiness.json").exists() else {}
+    live = json.loads((ws / "outputs" / "account-auditor" / "live_state.json").read_text(encoding="utf-8")) if (ws / "outputs" / "account-auditor" / "live_state.json").exists() else {}
+    src_runs = CLIENTS / brand / "outputs" / "agent" / "runs"  # run logs stay with the operator; read status from the source
+    runs = sorted(src_runs.glob("*/audit.json")) if src_runs.exists() else []
+    last = json.loads(runs[-1].read_text(encoding="utf-8")) if runs else {}
+    dr = (ws / "outputs" / "data_requests.md").read_text(encoding="utf-8") if (ws / "outputs" / "data_requests.md").exists() else ""
+    oq = (ws / "brand_brain" / "13_open_questions.md").read_text(encoding="utf-8") if (ws / "brand_brain" / "13_open_questions.md").exists() else ""
+    items = rd.get("inputs") or rd.get("items") or {}
+    if isinstance(items, dict):
+        status = [f"- {k}: {v.get('status') if isinstance(v, dict) else v}" for k, v in items.items()]
+    else:
+        status = [f"- {i.get('input', i.get('key'))}: {i.get('status')}" for i in items if isinstance(i, dict)]
+    return "\n".join([
+        f"# Handoff: {display}", "", f"Built {today}. Everything the next person needs to keep this agent running for this business.", "",
+        "## Where things stand", "",
+        f"- Last agent run: `{last.get('run_id', 'none yet')}` ({last.get('engine', '')}, {last.get('model', '')}), status **{last.get('status', 'unknown')}**.",
+        f"- Live in the ad account at the last export ({live.get('export_covers_to', '?')}): {live.get('live_campaigns', '?')} campaigns, "
+        f"{live.get('total_daily_budget', '?')} a day in set budgets.",
+        "- Autonomy: level 1 (shadow). The agent proposes; nothing in Meta changes without you.",
+        "- Open the full analysis: `clients/" + brand + "/outputs/report/index.html`. This week's plan: `clients/" + brand + "/outputs/agent/brief.md`.",
+        "", "## Data status", "", *(status or ["- run `python -m core.pack doctor " + brand + "`"]), "",
+        "## Data the agent is still asking for", "", dr.strip() or "Nothing outstanding.", "",
+        "## Open questions for the owner", "", oq.split("\n", 2)[-1].strip() if oq else "None recorded.", "",
+        "## Your first week", "",
+        "1. Read the report and this week's plan. Approve or reject each proposal (`docs/OPERATING.md`).",
+        "2. Do the owner interview (`python -m core.expert interview " + brand + "`), then confirm and compile the answers.",
+        "3. Add the SKU cost sheet when ready (`inputs/sku_cogs.csv`) and rerun.",
+        "4. Pull fresh Meta data weekly (`docs/PERMISSIONS.md`, read-only token) and run the weekly job.",
+        "", "## What never to do", "",
+        "- Never give the agent a Meta token with write access until you have reviewed at least four weeks of its proposals.",
+        "- Never paste keys into chat, code or this folder outside `.env`.",
+        "- Never edit the decision ledger or the expert log by hand: both are hash-chained, and `verify` will flag it.", ""])
+
+
+# ------------------------------------------------------------------ scan
+
+def scan(stage: Path, names: list[str], brand_dir: str | None) -> list[str]:
+    hits = []
+    name_res = [re.compile(rf"\b{re.escape(n)}\b", re.I) for n in names if n]
+    for p in stage.rglob("*"):
+        if not p.is_file() or (p.suffix.lower() not in TEXT_SUFFIX and p.name != ".env.example") or p.stat().st_size > 60_000_000:
+            continue
+        rel = p.relative_to(stage).as_posix()
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        # Embedded images are base64 noise: random letters there can look like a token. Text around them is still scanned.
+        text = re.sub(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=]+", "data:", text)
+        for label, rx in SECRET_PATTERNS:
+            if rx.search(text):
+                hits.append(f"{rel}: {label}")
+        # A brand's own exports may name the people who work on its account (Meta's activity log); nothing else may.
+        in_brand_data = brand_dir and rel.startswith(f"clients/{brand_dir}/")
+        if not in_brand_data:
+            for rx in name_res:
+                if rx.search(text):
+                    hits.append(f"{rel}: personal name '{rx.pattern[2:-2]}'")
+    return hits
+
+
+# ------------------------------------------------------------------ main
+
+def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bool = True, with_media: bool = False,
+          names: list[str] | None = None, zip_it: bool = True) -> dict:
+    if brand:
+        wsy = CLIENTS / brand / "workspace.yaml"
+        agent = agent or ((yaml.safe_load(wsy.read_text(encoding="utf-8")) or {}).get("agent") if wsy.exists() else None)
+    agent = agent or "d2c-meta-media-buyer"
+    meta = yaml.safe_load((AGENTS / agent / "agent.yaml").read_text(encoding="utf-8"))
+    label = f"{agent}-{brand}" if brand else f"{agent}-generic"
+    stage = out / f"{label}-pack"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    files: dict[str, list[str]] = {}
+    files["core"] = copy_tree(REPO / "core", stage / "core")
+    files["agent"] = copy_tree(AGENTS / agent, stage / "agents" / agent, keep=lambda rel: not rel.startswith("expert/inputs"))
+    cards = build_cards(stage / "knowledge" / "playbooks" / "meta", with_practitioner)
+    for f in ("pyproject.toml",):
+        shutil.copy2(REPO / f, stage / f)
+    # the Profit CAPI worker (Phase 6), the multi-brand list template and the pack-versions folder note
+    files["worker"] = copy_tree(REPO / "workers" / "profit-capi-worker", stage / "workers" / "profit-capi-worker")
+    for f in ("agency/README.md", "agency/brands.example.yaml", "pack_versions/README.md"):
+        if (REPO / f).exists():
+            (stage / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / f, stage / f)
+    if brand:
+        files["brand"] = copy_tree(CLIENTS / brand, stage / "clients" / brand, keep=lambda rel: keep_brand(rel, with_media))
+        scrub_brand(stage / "clients" / brand, brand)
+        wh = stage / "clients" / brand / "warehouse.duckdb"
+        if wh.exists():  # a readable copy of the decision ledger next to the database that holds it
+            import duckdb  # noqa: PLC0415
+            con = duckdb.connect(str(wh), read_only=True)
+            try:
+                cols = [c[0] for c in con.execute("SELECT * FROM decision_ledger LIMIT 0").description]
+                rows = con.execute("SELECT * FROM decision_ledger ORDER BY seq").fetchall()
+                (stage / "clients" / brand / "outputs" / "decision_ledger.jsonl").write_text(
+                    "".join(json.dumps(dict(zip(cols, r)), default=str, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+            except duckdb.Error:
+                pass
+            finally:
+                con.close()
+    else:
+        files["brand"] = example_brand(stage, agent)
+    # Docs: the hand-written guides, plus the generated data contract and handoff.
+    (stage / "docs").mkdir(exist_ok=True)
+    for p in sorted(DOCS.glob("*.md")):
+        if p.name in ("README.md", "CLAUDE.md"):
+            shutil.copy2(p, stage / p.name)
+        else:
+            shutil.copy2(p, stage / "docs" / p.name)
+    (stage / "docs" / "DATA_CONTRACT.md").write_text(data_contract_md(AGENTS / agent), encoding="utf-8")
+    (stage / "docs" / "HANDOFF.md").write_text(handoff_md(brand, stage), encoding="utf-8")
+    (stage / ".gitignore").write_text(
+        "# Brand data, keys and outputs never go to git.\n.env\n.env.*\n!.env.example\n/clients/*\n!/clients/example-brand/\n"
+        "*.duckdb\n*.duckdb.wal\nalwayson.db*\nalwayson.lock\n/agency/brands.yaml\n/agency/active_brand\n/pack_versions/*\n"
+        "!/pack_versions/README.md\n*_PRIVATE.*\n__pycache__/\n.venv/\ndist/\nnode_modules/\n", encoding="utf-8")
+    hits = scan(stage, names or [], brand)
+    manifest = {"pack": label, "agent": agent, "agent_name": meta.get("name"), "agent_version": meta.get("version"), "brand": brand,
+                "built": str(date.today()), "cards": cards, "media_included": with_media, "practitioner_cards_included": with_practitioner,
+                "left_out": {"always": ["keys and .env", "agent transcripts", "internal evals",
+                                        "simulated and test-value files", "superseded brand files", "raw source spreadsheets",
+                                        "private card source list"],
+                             "unless_flagged": ["ad images and videos, raw Meta responses (--with-media)", "practitioner cards are left out only with --no-practitioner-cards"]},
+                "install": ["unzip into an empty folder", "python -m venv .venv  (then activate it)", "pip install -e .[dev,agent]",
+                            "read README.md, then docs/SETUP.md"],
+                "scan": {"clean": not hits, "hits": hits}}
+    allf = sorted(p for p in stage.rglob("*") if p.is_file())
+    manifest["files"] = len(allf)
+    manifest["bytes"] = sum(p.stat().st_size for p in allf)
+    manifest["sha256"] = {p.relative_to(stage).as_posix(): h(p) for p in allf}
+    (stage / "PACK.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+    if hits:
+        raise SystemExit("pack NOT built: the safety scan found things that must not ship:\n  " + "\n  ".join(hits[:50]))
+    if zip_it:
+        z = out / f"{label}-pack.zip"
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(stage.rglob("*")):
+                if p.is_file():
+                    zf.write(p, Path(stage.name) / p.relative_to(stage))
+        manifest["zip"] = str(z)
+        manifest["zip_bytes"] = z.stat().st_size
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("brand", nargs="?", help="brand folder under clients/ (leave out with --generic)")
+    ap.add_argument("--generic", action="store_true", help="no brand data: a blank example brand")
+    ap.add_argument("--agent", help="agent id (default: the brand's, else d2c-meta-media-buyer)")
+    ap.add_argument("--out", default=str(REPO / "dist"))
+    ap.add_argument("--no-practitioner-cards", action="store_true", help="leave the practitioner cards out")
+    ap.add_argument("--with-media", action="store_true", help="include ad images and videos and raw Meta responses (large)")
+    ap.add_argument("--forbid-name", action="append", default=[], help="a name that must not appear outside the brand's own data (repeatable)")
+    ap.add_argument("--no-zip", action="store_true")
+    a = ap.parse_args(argv)
+    if bool(a.brand) == a.generic:
+        ap.error("give a brand folder or --generic, not both")
+    names = a.forbid_name or [n for n in (os.environ.get("AIB_FORBID_NAMES", "").split(",")) if n]
+    m = build(None if a.generic else a.brand, a.agent, Path(a.out), not a.no_practitioner_cards, a.with_media, names, not a.no_zip)
+    print(json.dumps({k: m[k] for k in ("pack", "files", "bytes", "cards", "scan") if k in m} | {"zip": m.get("zip"), "zip_bytes": m.get("zip_bytes")}, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

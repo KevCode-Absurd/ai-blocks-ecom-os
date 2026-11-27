@@ -1,0 +1,14 @@
+{
+ "version": 1, "currency": "INR", "tax_pct": 0.03, "shipping": 250, "packaging": 20, "gateway_pct": 0.02,
+ "rto_rate_of_cod": 0.2, "rto_cost": 700, "return_rate": 0.0637, "reverse_shipping": 350,
+ "category_margins": [["Gold", "*", 0.2], ["Gold", "Chain", 0.17], ["Silver", "*", 0.5], ["*", "*", 0.19]],
+ "default_margin": 0.19,
+ "sku_costs": {"RING-1": 18000.0, "EAR-7": 9500.55},
+ "derive": {
+  "product_group": {"default": "Gold", "unless": "\b(?:18|22|14) ?k", "rules": [["Silver", "silver|sterling"]]},
+  "product_type": {"default": "Other", "unless": null, "rules": [["Chain", "chain"], ["Earrings", "earr+ing|stud"], ["Rings", "\brings?\b"]]}
+ },
+ "overrides": [{"field": "product_type", "when": {"product_name": "lab[- ]?grown"}, "map": {"Earrings": "Earrings - LGD"}}],
+ "action_sources": ["website", "phone_call"], "default_country_code": "91", "store_domain": "example-store.test",
+ "built_at": "2026-11-25T00:00:00Z", "costs_priced_for": "2026-11-25"
+}

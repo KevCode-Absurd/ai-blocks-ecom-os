@@ -1,0 +1,58 @@
+# DRAFT v0.1 (Milestone 0), written from handoff file 00. The pack's own agent.yaml was not available.
+id: d2c-meta-media-buyer
+name: Profit-First Meta Media Buyer
+version: 0.1.0
+domain: d2c-ecommerce/meta-ads
+
+# One orchestrator, nine progressive-disclosure skills. Skills are loaded one at a
+# time by core/orchestrator/skill_loader.py; they are not separate agents.
+orchestrator:
+  autonomy_levels_allowed: [1, 2]   # 1 = shadow/read-only, 2 = owner approves a dry-run diff
+  default_autonomy_level: 1
+  shared_memory: [brand_brain, warehouse, decision_ledger]
+  rules: rules.md
+  validators: validators.py
+
+skills:
+  - id: simulator
+    milestone: 7
+    purpose: Replay the brand's history with the base rules, walk-forward and without hindsight, to show which rules earn money for this brand and what they flag today. The agent asks it before proposing; the owner adopts knobs.
+    tools: [warehouse.read]
+  - id: signal-qa
+    milestone: 3
+    purpose: Check pixel/CAPI health, event match quality and data gaps before any analysis is trusted.
+    tools: [meta-ads.read, warehouse.read]
+  - id: data-analyst
+    milestone: 1
+    purpose: Run deterministic scripts (retro_attribution.py, ltv_sequence_engine.py) and report results. Never does maths in the model.
+    tools: [warehouse.read, warehouse.write_derived]
+  - id: account-auditor
+    milestone: 3
+    purpose: Audit account structure, spend split, learning phase and fatigue against the brand's spend tier.
+    tools: [meta-ads.read, warehouse.read, knowledge.cards]
+  - id: creative-intel
+    milestone: 4
+    isolated_worker: true   # sole exception: stateless sub-call, returns compact Creative DNA JSON only
+    purpose: Inspect active and top-gross-profit ads (frames, transcripts, statics) and return Creative DNA plus briefs.
+    tools: [meta-ads.read_creatives]
+  - id: decision-planner
+    milestone: 4
+    purpose: Draft Action Tickets with a counterfactual, checked against rules.md, the Brand Brain and the decision ledger.
+    tools: [warehouse.read, ledger.append, knowledge.cards]
+  - id: experiment-manager
+    milestone: 5
+    purpose: Design and track tests with pre-registered success metrics and readout dates.
+    tools: [warehouse.read, ledger.append]
+  - id: deployer
+    milestone: 5
+    purpose: After owner approval, execute the exact approved diff via the Meta API with pre/post snapshots and rollback.
+    tools: [meta-ads.write_guarded, ledger.append]
+  - id: record-keeper
+    milestone: 4
+    purpose: Immutable audit trail, daily executive digest, 7/14/30-day gross profit outcome reconciliation.
+    tools: [warehouse.read, ledger.append]
+
+never:
+  - Fire a live Meta write without validators.py PASS and an owner approval event in the ledger.
+  - Overwrite or edit the merchant's Purchase event.
+  - Calculate ROAS, POAS, MER, CM3 or any statistic in the model.

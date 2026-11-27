@@ -1,0 +1,11 @@
+{
+  "name": "aib-profit-capi-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sends each confirmed order's gross profit to the brand's Meta dataset as AIB_GrossProfit events.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  }
+}

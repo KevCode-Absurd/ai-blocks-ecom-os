@@ -1,0 +1,2 @@
+order_id,line_id,customer_id,order_ts,sku,product_name,product_group,product_type,quantity,price,discount,payment_mode,status,returned,refund,utm_source,utm_medium,utm_campaign,utm_content
+10001,1,3f2a...sha256,2026-10-04 13:22:00,SKU-001,Example linen dress,Women,Dresses,1,2499,0,prepaid,delivered,false,0,facebook,paid_social,120200000000000001,120200000000000009

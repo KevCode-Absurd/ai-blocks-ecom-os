@@ -1,0 +1,132 @@
+# Which Brand Brain files each skill loads.
+# Files live in clients/<brand-id>/brand_brain/ (template: templates/brand_brain/).
+# "must" = load before the skill runs; if the file or section is missing or marked
+#          [missing], the skill says so in its output and asks the matching question
+#          from 13_open_questions.md instead of guessing.
+# "optional" = load when the job touches that topic.
+# Paths use "file#section" where a skill only needs part of a file. A section is every
+# "## " heading that starts with that text (case-sensitive), down to the next "## ".
+# brand_brain.json is always loaded by code for every skill.
+version: 0.1
+brand_brain_dir: clients/{brand_id}/brand_brain
+always:
+  - brand_brain.json            # machine summary, validated against core/memory/brand_brain.schema.json
+  - 00_INDEX.md#Status tags     # so every skill reads the tags the same way
+
+skills:
+  signal-qa:
+    must:
+      - 10_channels_and_tracking.md
+      - 09_economics.md#Channel spend split
+    optional:
+      - 02_products.md#Average order value (AOV)
+      - 05_offers_and_calendar.md   # sale windows explain spikes in events
+      - 13_open_questions.md
+
+  data-analyst:
+    must:
+      - 09_economics.md
+      - 02_products.md#Category sales mix over time
+      - 02_products.md#Average order value (AOV)
+      - 10_channels_and_tracking.md#Data systems
+      - 05_offers_and_calendar.md#Offers by year
+    optional:
+      - 03_customers.md
+      - 12_learnings.md
+      - 13_open_questions.md
+
+  creative-intel:
+    must:
+      - 04_voice.md
+      - 07_design.md
+      - 11_ad_copy_history.md
+      - 03_customers.md#Personas
+    optional:
+      - 02_products.md#Best sellers and heroes
+      - 06_proof.md
+      - 08_competitors.md
+      - 12_learnings.md#What the account history says
+      - sources/
+
+  account-auditor:
+    must:
+      - 09_economics.md
+      - 10_channels_and_tracking.md#Meta account
+      - 03_customers.md#Who buys, per Meta
+      - 03_customers.md#Where and how they see ads
+      - 12_learnings.md
+    optional:
+      - 05_offers_and_calendar.md
+      - 08_competitors.md
+      - 02_products.md
+
+  decision-planner:
+    must:
+      - 09_economics.md
+      - 12_learnings.md
+      - 05_offers_and_calendar.md
+      - 03_customers.md#Who buys, per Meta
+      - 02_products.md#Best sellers and heroes
+      - 13_open_questions.md
+    optional:
+      - 04_voice.md#Store promises
+      - 10_channels_and_tracking.md#What is trusted
+      - 01_identity.md
+
+  experiment-manager:
+    must:
+      - 12_learnings.md
+      - 09_economics.md
+      - 05_offers_and_calendar.md
+    optional:
+      - 03_customers.md
+      - 02_products.md
+      - 04_voice.md
+      - 11_ad_copy_history.md
+
+  deployer:
+    must:
+      - 04_voice.md                 # pre-publish check: no risky claim, no promise beyond policy
+      - 05_offers_and_calendar.md#Offer rules   # no expired offer or code goes live
+      - 10_channels_and_tracking.md#Meta account
+    optional:
+      - 06_proof.md#Counts
+      - 09_economics.md#Targets
+
+  record-keeper:
+    must:
+      - 12_learnings.md             # the only file it appends to (dated log entries)
+      - 09_economics.md
+      - 10_channels_and_tracking.md#What is trusted
+    optional:
+      - 05_offers_and_calendar.md
+      - 13_open_questions.md        # ticks answered questions after an owner reply
+
+future_agents:
+  creative:                         # static, video and UGC briefs and assets
+    must:
+      - 01_identity.md
+      - 04_voice.md
+      - 06_proof.md
+      - 07_design.md
+      - 03_customers.md#Personas
+      - 02_products.md#Best sellers and heroes
+    optional:
+      - 05_offers_and_calendar.md
+      - 08_competitors.md
+      - 11_ad_copy_history.md
+      - 12_learnings.md
+
+  copy:                             # ad copy, captions, landing-page and email copy
+    must:
+      - 01_identity.md
+      - 04_voice.md
+      - 06_proof.md
+      - 11_ad_copy_history.md
+      - 03_customers.md
+      - 05_offers_and_calendar.md#Offer rules
+    optional:
+      - 02_products.md
+      - 08_competitors.md
+      - 12_learnings.md
+      - sources/

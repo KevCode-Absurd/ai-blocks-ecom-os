@@ -1,0 +1,39 @@
+{
+  "schema_version": "0.1",
+  "brand_id": "brand-example",
+  "identity": {
+    "name": "Example Brand (placeholder, not a real store)",
+    "currency": "INR",
+    "timezone": "Asia/Kolkata",
+    "store_platform": "custom",
+    "order_source": {
+      "kind": "csv_export"
+    },
+    "market": "india_cod_heavy",
+    "category": "placeholder",
+    "spend_tier": "2l_to_10l",
+    "conversion_volume": "50_to_200",
+    "aov_tier": "1k_to_3k"
+  },
+  "economics": {
+    "margin_mode": "POAS_ESTIMATED",
+    "avg_gross_margin_pct": 60,
+    "flat_fulfillment_cost": 90,
+    "payment_gateway_fee_pct": 2,
+    "cod_rto_pct": 20,
+    "target_cm3_pct": 15,
+    "target_roas": 2.5
+  },
+  "catalog": {
+    "hero_skus": [
+      "SKU-A"
+    ]
+  },
+  "creative": {
+    "voice": "Placeholder voice for tests."
+  },
+  "guardrails": {
+    "autonomy_level": 1,
+    "max_daily_spend": 20000
+  }
+}

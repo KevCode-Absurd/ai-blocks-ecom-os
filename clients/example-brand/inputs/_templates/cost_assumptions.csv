@@ -1,0 +1,8 @@
+key,value,unit,basis
+tax_pct_included_in_price,18,%,Default: tax rate included in your selling prices (GST/VAT/sales tax); set your category rate, or 0 if prices exclude tax
+shipping_per_order,80,INR,Default for a small parcel in India
+packaging_per_order,30,INR,Default
+gateway_fee_pct_prepaid,2,%,Default Razorpay standard rate on prepaid orders
+rto_rate_of_cod_pct,20,%,Default share of COD orders that come back undelivered
+rto_cost_per_rto_order,150,INR,Default forward plus return shipping on a failed COD order
+reverse_shipping_per_return,80,INR,Default pickup cost on a customer return

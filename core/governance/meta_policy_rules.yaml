@@ -1,0 +1,115 @@
+# Pre-flight ad checks, in our own words, each tied to the Meta Business Help Center article it was written from.
+# core/knowledge/meta_docs_sync.py flags a rule needs_review when its article's text changes; core/governance/
+# compliance_check.py runs every rule on every proposed ad.
+#
+# Fields
+#   id, title, severity (BLOCK = Meta rejects or restricts this; WARN = owner decides, usually a claim that needs proof
+#   or a distribution penalty), fields (which ad text it reads), patterns (case-insensitive regex, any one matches),
+#   unless (regex: no finding when it also matches), verticals (rule applies only to these brand verticals; omit = all),
+#   explain (why, plain words), rewrite (what to write instead), source.
+#
+# Brand-fact checks (discounts against the sales calendar, certification and guarantee claims against the brand's own
+# facts) live in compliance_check.py, because they need the brand's data rather than a word list.
+
+rules:
+  - id: PA-1
+    title: Ad text asserts or implies the viewer's personal attributes
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns:
+      - "\\b(are|r) (you|u)\\b[^.?!]{0,40}\\b(single|divorced|widowed|pregnant|overweight|fat|obese|bald|balding|diabetic|depressed|anxious|broke|bankrupt|in debt|unemployed|gay|lesbian|bisexual|trans|christian|muslim|hindu|jewish|sikh|disabled|infertile|over (40|50|60)|in your (30|40|50|60)s)\\b"
+      - "\\b(your|ur) (age|religion|caste|ethnicity|weight problem|debt|diagnosis|disability|sexuality|credit score|medical condition)\\b"
+      - "\\b(people|women|men|ladies|singles) like you who\\b"
+      - "\\b(fellow|other) (singles|single moms|divorcees|muslims|hindus|christians|seniors|diabetics)\\b"
+      - "\\bjust turned (\\d{2})\\b"
+    explain: >-
+      Meta does not allow ads that state or hint that they know who the viewer is: age, religion, health, money
+      trouble, sexuality, family status and similar. Asking about the attribute counts too ("Are you single?"). The
+      word "you" is fine when it does not name one of these.
+    rewrite: >-
+      Describe the product and who it is made for, not the viewer. "Light 18K earrings for everyday wear" instead of
+      "Are you over 40 and tired of heavy jewellery?".
+    source: {title: "About Meta's privacy violations and personal attributes advertising policy", url: "https://www.facebook.com/business/help/2557868957763449"}
+
+  - id: HW-1
+    title: Claims to cure a disease Meta lists as incurable
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns:
+      - "\\b(cure[sd]?|heal[sd]?|eliminat\\w*|reverse[sd]?|get rid of)\\b[^.!?]{0,40}\\b(diabetes|herpes|thyroid|psoriasis|ebola|cancer|autism|alzheimer'?s?|parkinson'?s?|als|hiv)\\b"
+    unless: "\\b(symptom|manage|management|relief)\\b"
+    explain: Meta rejects any claim to cure or eliminate the diseases on its list, even when a doctor makes it. Easing symptoms is allowed.
+    rewrite: Talk about what the product does day to day, or about symptom relief with a qualifier, never a cure.
+    source: {title: "About Meta's health and wellness advertising policy", url: "https://www.facebook.com/business/help/2489235377779939"}
+
+  - id: HW-2
+    title: Attacks the viewer's appearance to sell a beauty or weight product
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns:
+      - "\\b(tired of|embarrassed by|ashamed of|hate|sick of)\\b[^.!?]{0,25}\\b(your )?(ugly|fat|belly fat|wrinkles|saggy|dark skin|dark spots|pimples|acne|bald spot|double chin|body odou?r)\\b"
+      - "\\b(ugly|unattractive|disgusting) (skin|body|teeth|hair)\\b"
+    explain: For beauty, weight and cosmetic products, Meta rejects wording that makes people feel bad about their body, skin or hygiene.
+    rewrite: Show the result the product gives in neutral words ("smoother-looking skin in 4 weeks, with daily use").
+    source: {title: "About Meta's health and wellness advertising policy", url: "https://www.facebook.com/business/help/2489235377779939"}
+
+  - id: HW-3
+    title: Skin whitening or bleaching
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns: ["\\b(skin (whiten\\w*|lighten\\w*|bleach\\w*)|fairness cream|whitening cream|get fair(er)? skin)\\b"]
+    explain: Meta does not allow ads for products that permanently change skin colour.
+    rewrite: Do not run it. Brightening or even-tone claims need a product that is not a bleaching agent.
+    source: {title: "About Meta's health and wellness advertising policy", url: "https://www.facebook.com/business/help/2489235377779939"}
+
+  - id: HW-4
+    title: A specific weight or body result in a set time, with no qualifier
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns: ["\\b(lose|drop|burn|gain)\\s+\\d+\\s?(kg|kgs|kilos?|lbs?|pounds|inches|cm)\\b[^.!?]{0,20}\\b(in|within)\\s+\\d+\\s?(days?|weeks?)\\b"]
+    unless: "\\b(results vary|individual results|with diet and exercise)\\b"
+    explain: Promising an exact outcome in an exact time, in a health or weight context, is the clickbait Meta rejects.
+    rewrite: State the method and add "results vary", or show a range from real customers with the conditions.
+    source: {title: "About Meta's health and wellness advertising policy", url: "https://www.facebook.com/business/help/2489235377779939"}
+
+  - id: PR-1
+    title: Profanity, including masked or misspelled
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns:
+      - "\\bf[\\W_]*[u*@#!][\\W_]*c[\\W_]*k\\w*"
+      - "\\b(sh[i1!*]t\\w*|\\$h[i1!*]t\\w*|b[i1!*]tch\\w*|a[s$]{2}hole|bullsh[i1!*]t)\\b"
+      - "\\bf\\*+\\w*"
+    explain: Meta rejects swear words even when letters are swapped for symbols or emojis.
+    rewrite: Say it without the swear word.
+    source: {title: "About Meta's profanity advertising policy", url: "https://www.facebook.com/business/help/1246599319516044"}
+
+  - id: EB-1
+    title: Engagement bait (asks for likes, comments, shares or tags to win reach)
+    severity: WARN
+    fields: [primary_text, headline, description, image_text]
+    patterns:
+      - "\\b(like|share|react)\\b[^.!?]{0,15}\\b(if you|this post|to win|for a chance)\\b"
+      - "\\bcomment\\b[^.!?]{0,15}\\b(yes|below|\"|')"
+      - "\\btag (a|your) (friend|bestie|partner|sister|mom)\\b"
+    explain: Meta cuts the reach of content that begs for reactions, comments, shares, tags or votes.
+    rewrite: Ask for the real action (shop, try, book) and give the reason to take it.
+    source: {title: "How to avoid posting engagement bait on Facebook", url: "https://www.facebook.com/business/help/259911614709806"}
+
+  - id: CB-1
+    title: Clickbait headline (hides the point or exaggerates it)
+    severity: WARN
+    fields: [primary_text, headline, description]
+    patterns: ["\\byou won'?t believe\\b", "\\bwhat happens next\\b", "\\b(shocking|this one trick|doctors hate)\\b"]
+    explain: Headlines that hold back the point or blow it up get reduced distribution.
+    rewrite: Say plainly what the person will see when they click.
+    source: {title: "How to avoid posting clickbait on Facebook", url: "https://www.facebook.com/business/help/503640323442584"}
+
+  - id: DP-1
+    title: Discriminatory wording (excludes or targets a protected group)
+    severity: BLOCK
+    fields: [primary_text, headline, description, image_text]
+    patterns: ["\\b(no|not for) (muslims|hindus|christians|jews|blacks|gays|women|men|foreigners|disabled)\\b", "\\b(only for|just for) (hindus|muslims|christians|jains|upper caste)\\b"]
+    explain: Ads may not include or exclude people by race, religion, sex, caste, disability and other protected attributes.
+    rewrite: Describe the product and the occasion, not who may or may not buy it.
+    source: {title: "About Meta's advertising policy on discriminatory practices", url: "https://www.facebook.com/business/help/136164207100893"}

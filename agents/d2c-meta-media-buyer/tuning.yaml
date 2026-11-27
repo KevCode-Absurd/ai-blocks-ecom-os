@@ -1,0 +1,250 @@
+# Every knob this agent has, with the pack default and the range a brand may set.
+#
+# To tune for one brand, copy only the lines you want to change into clients/<brand>/tuning.yaml
+# (same nesting). The brand file wins; anything it leaves out keeps the default here.
+# `python -m core.pack doctor <brand>` checks the brand file against the ranges below and refuses
+# values outside them. Safety rules in rules.md marked [hard] can only be made stricter, never looser:
+# their ranges stop at the pack's limit.
+#
+# Each knob: value (default), min / max or choices, and why it exists.
+
+creative:
+  library_min_spend:
+    value: 40000
+    min: 5000
+    max: 500000
+    why: Lifetime spend (INR) an ad needs before it enters the creative library. About 2x target CPA, so every ad has had enough money to show what it does.
+  gemini_model:
+    value: gemini-flash-latest
+    choices: [gemini-flash-latest, gemini-pro-latest, gemini-2.5-flash, gemini-2.5-pro]
+    why: Model that labels creatives and maps video scripts. Pro is slower and dearer but reads small on-screen text better.
+  min_ads_per_label:
+    value: 3
+    min: 3
+    max: 20
+    why: A label (hook type, angle, segment) needs at least this many ads before it is compared.
+  min_spend_per_label:
+    value: 100000
+    min: 25000
+    max: 2000000
+    why: And at least this much spend (INR).
+  min_spend_per_segment_cell:
+    value: 50000
+    min: 10000
+    max: 1000000
+    why: Spend (INR) a label needs inside one age-gender group or placement before it is compared there.
+  trait_test_min_ads:
+    value: 5
+    min: 3
+    max: 30
+    why: Ads needed per side in the trait-versus-rest tests of creative_regression.py.
+  trait_test_min_spend:
+    value: 200000
+    min: 25000
+    max: 5000000
+    why: Spend (INR) needed for a trait in those tests.
+  format_model_min_spend:
+    value: 10000
+    min: 2000
+    max: 200000
+    why: Lifetime spend (INR) an ad needs to enter the per-format models (image, video, carousel). Lower than the library floor so each format has enough ads; spend-weighting keeps small ads from dominating.
+  sale_window_share:
+    value: 0.6
+    min: 0.3
+    max: 0.9
+    why: Share of an ad's spend on sale days that makes it a sale-window ad. Sale-window winners are kept for the next sale and never offered as everyday relaunches.
+
+stats:
+  false_discovery_rate:
+    value: 0.10
+    min: 0.01
+    max: 0.20
+    why: Share of "firm" findings allowed to be flukes when many things are tested at once. Lower = fewer, safer findings.
+  bootstrap_reps:
+    value: 500
+    min: 200
+    max: 5000
+    why: Resamples behind every 90% range. More = steadier ranges, slower runs.
+
+drivers:
+  min_row_spend:
+    value: 5000
+    min: 1000
+    max: 100000
+    why: Spend (INR) an ad set needs in a month to enter the ad set driver regressions. Spend-weighting keeps small rows from dominating.
+  min_level_share:
+    value: 0.05
+    min: 0.01
+    max: 0.20
+    why: Share of rows (or spend) a label needs to get its own effect in the driver regressions; smaller labels fold into "other".
+
+decisions:
+  kill_floor_cpa_multiple:
+    value: 1.5
+    min: 1.5          # rules.md R5 [hard]: never kill before 1.5x target CPA has been spent
+    max: 4.0
+    why: Spend, as a multiple of target CPA, before an ad or ad set may be killed on cost.
+  kill_roas_share_of_breakeven:
+    value: 0.5
+    min: 0.2
+    max: 0.9
+    why: Kill rule fires when 7-day ROAS is below this share of break-even ROAS (after the spend floor above).
+  max_scale_pct_48h:
+    value: 20
+    min: 5
+    max: 20           # rules.md R4 [hard]: never more than 20% in 48 hours
+    why: Largest budget raise allowed in 48 hours, in percent.
+  purchase_cycle_days:
+    value: 7
+    min: 1
+    max: 60
+    why: Usual days from a customer's first ad click to the purchase. Ask the owner. Long cycles (jewellery, furniture) mean purchases are credited late, so the launch window is at least twice this.
+  launch_grace_days:
+    value: 14
+    min: 3
+    max: 45
+    why: Days a new campaign runs before it is judged on profit (the window is the larger of this and 2x purchase_cycle_days). It is still paused early if it spends the kill floor with no purchase.
+  pause_window_days:
+    value: 14
+    min: 3
+    max: 28
+    why: After the launch window, pause when ROAS over this many days is under the pause bar. 14 (not 7) since 26 Nov 2026 - in the walk-forward replay 7-day windows paused campaigns that then recovered.
+  pause_share_of_breakeven:
+    value: 1.0
+    min: 0.5
+    max: 1.5
+    why: The break-even side of the pause bar. 1.0 is the pack rule. Lower (pause less) or higher (pause campaigns that clear break-even but drag the account's ROAS down) only when the owner sets a business goal or adopts what the simulator learned on the brand's own history, both tested on the brand's past (core/sim/goals.py, python -m core.sim adopt).
+  pause_share_of_account:
+    value: 0.75
+    min: 0.5
+    max: 1.0
+    why: The account side of the pause bar. The bar is the lower of break-even and this share of the account's own recent ROAS, so an account under break-even is judged against itself and an account above it never pauses a profitable campaign.
+  account_window_days:
+    value: 7
+    min: 3
+    max: 28
+    why: Days of the account's own ROAS the pause bar compares with.
+  no_purchase_cpa_multiple:
+    value: 3.0
+    min: 1.5          # rules.md R5 [hard]
+    max: 6.0
+    why: Pause a campaign that has spent this many target CPAs with no purchase at all, at any age. 3x since 26 Nov 2026 - in the replay 1.5x paused campaigns whose first sale was still coming.
+  pause_within_days:
+    value: 2
+    min: 0
+    max: 7
+    why: Days allowed between a pause rule firing and the pause. Later pauses are flagged overdue in every review.
+  sale_hold_days:
+    value: 3
+    min: 0
+    max: 10
+    why: Do not pause while a confirmed sale is on or starts within this many days.
+  scale_step_pct:
+    value: 20
+    min: 5
+    max: 20           # rules.md R4 [hard]
+    why: Budget raise per step when a campaign clears scale_headroom. One step per 48 hours.
+  scale_headroom:
+    value: 1.15
+    min: 1.0
+    max: 2.0
+    why: Raise only when ROAS over the last window and the one before it are both at least this multiple of break-even.
+  replay_window_days:
+    value: 7
+    min: 3
+    max: 28
+    why: Days before and after each past decision that the replay compares.
+  replay_min_budget_change_pct:
+    value: 10
+    min: 5
+    max: 50
+    why: Budget changes smaller than this are not scored as decisions.
+  replay_held_share:
+    value: 0.85
+    min: 0.6
+    max: 1.0
+    why: A scale-up "held" if ROAS after was at least this share of ROAS before (account change removed).
+
+spend:
+  elasticity_band:
+    value: [0.6, 0.8, 1.0]
+    min: 0.3
+    max: 1.2
+    why: Spend curves the budget verdict must survive. 1.0 = sales grow in step with spend (Meta's own assumption).
+  incrementality_band:
+    value: [0.6, 0.75, 0.9, 1.0]
+    min: 0.3
+    max: 1.2
+    why: Share of Meta's claimed sales assumed real. Replace with a lift-test result when one exists.
+  reallocation_elasticity:
+    value: 0.8
+    min: 0.3
+    max: 1.2
+    why: Diminishing-returns curve used when moving spend between age, gender and placement slices.
+
+autonomy:
+  level:
+    value: 1
+    choices: [1, 2]   # rules.md R1 [hard]: no level 3
+    why: >-
+      Legacy switch kept for older reports. The live control mode and the per-action dial are owner events in the
+      decision ledger (python -m core.act autonomy), never this file: 1 = view only, 2 = the owner approves.
+
+act:
+  dry_run:
+    value: true
+    choices: [true, false]
+    why: >-
+      true (default) = every approved change is written out exactly (outputs/act/dry_run/) and nothing is sent to Meta.
+      Set false only after the owner has seen the dry runs and said yes to going live.
+  route:
+    value: connector
+    choices: [connector, token]
+    why: >-
+      connector = changes go through the Meta Ads connector (the AI runs the queued calls). token = a Marketing API
+      token with ads_management in the brand's .env (META_WRITE_TOKEN). Neither uses the Conversions API token.
+
+alwayson:
+  send:
+    value: false
+    choices: [true, false]
+    why: >-
+      false (default) = the always-on agent writes each message to outputs/alwayson/outbox/ and sends nothing.
+      true = it sends to the owner's channel in approvals.yaml (and to no one else, ever). Approval cards follow it too.
+  max_ai_runs_per_day:
+    value: 10
+    min: 0
+    max: 200
+    why: >-
+      How many times a day the always-on agent may use the AI (owner questions). Timers run scripts only. Past the
+      cap, a question waits for the next day; a run that hits the Claude plan's limit waits an hour.
+  batch_wait_s:
+    value: 3
+    min: 0
+    max: 60
+    why: Seconds the worker waits after the first event, so a burst of messages gets one answer.
+  timezone:
+    value: ""
+    why: >-
+      IANA zone for the timers (for example Asia/Kolkata, Europe/London). Empty = the machine's own zone. Set it
+      when the agent runs on a server in another zone.
+  model:
+    value: claude-opus-5-5
+    choices: [claude-opus-5-5, claude-sonnet-5-5]
+    why: The model that answers owner questions (on the owner's Claude plan).
+
+skills:
+  # Turn a skill off for this brand (its job steps are skipped and reported as off).
+  enabled:
+    value: [signal-qa, data-analyst, creative-intel, account-auditor, decision-planner, experiment-manager, deployer, record-keeper]
+    choices: [signal-qa, data-analyst, creative-intel, account-auditor, decision-planner, experiment-manager, deployer, record-keeper]
+    why: Skills this brand runs.
+
+privacy:
+  agent_reads_order_rows:
+    value: true
+    choices: [true, false]
+    why: >-
+      true (default) = the AI may read order lines (hashed customer ids, never names, emails, phones or addresses)
+      for cohort, repeat-buying and basket questions. false = it sees only totals (the safe.* views) and every
+      order-level answer comes from scripts. Store exports, keys and dlt's raw tables stay hidden either way.

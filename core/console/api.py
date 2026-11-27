@@ -1,0 +1,894 @@
+"""The console's data: every number the screens show, computed here in Python from the brand's warehouse.
+
+The page only draws. Reads open the warehouse read-only for the length of one call (so the daily run can write);
+owner actions (approve, reject, autonomy, control mode) open it for one write and land in the decision ledger.
+Cost edits go to the brand's input files with a valid_from date and are logged; profit is then rebuilt from the
+files already on disk (no Meta call).
+
+    today(root, frm, to)        KPIs, daily series, previous-period change, what waits on the owner, alerts
+    profit(root, frm, to, days) one row per campaign (funnel, results, profit), Meta vs store by day, funnel totals
+    costs(root)                 SKU costs (current + history), category margins, cost assumptions, edit log
+    actions(root)               the queue: each proposal as a card, its decision if any, the simulator's record
+    settings(root)              control mode, autonomy per action, channel (secrets only as present / missing), launch defaults
+    goals_info / goals_test / goals_set / goals_report   the business goal: build, test on the past, set, download
+    bench_info / bench_run / bench_track / bench_rule     the regression bench: what explains ROAS, profit, revenue
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import threading
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import yaml
+
+_build_lock = threading.Lock()
+JOB = {"state": "idle", "started": None, "finished": None, "message": ""}
+
+
+def _ro(root: Path):
+    from core.memory.warehouse import connect  # noqa: PLC0415
+    return connect(Path(root) / "warehouse.duckdb", read_only=True)
+
+
+def _rw(root: Path):
+    from core.memory.warehouse import connect, init_schema  # noqa: PLC0415
+    con = connect(Path(root) / "warehouse.duckdb")
+    init_schema(con)
+    return con
+
+
+def _num(x, nd=2):
+    try:
+        if x is None or pd.isna(x):
+            return None
+        return round(float(x), nd)
+    except (TypeError, ValueError):
+        return None
+
+
+def _div(a, b):
+    return None if not b or a is None else float(a) / float(b)
+
+
+def breakeven(root: Path) -> float | None:
+    try:
+        from core.sim.run import breakeven as be  # noqa: PLC0415
+        return be(Path(root))
+    except BaseException:  # noqa: BLE001  (SystemExit when the brand has no retro yet)
+        return None
+
+
+def brand(root: Path) -> dict:
+    from core.act.notify import load_config  # noqa: PLC0415
+    from core.engine.workspace import Workspace  # noqa: PLC0415
+    root = Path(root)
+    try:
+        ident = Workspace(str(root)).brain().get("identity") or {}
+    except Exception:  # noqa: BLE001  (a brand folder that is not filled in yet)
+        ident = {}
+    name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or root.name
+    if not (root / "warehouse.duckdb").exists():   # a new brand: the console still opens (Agent, Settings), data screens wait
+        return {"id": root.name, "name": name, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
+                "margin_tier": None, "currency": "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}
+    con = _ro(root)
+    try:
+        last = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
+        first = con.execute("SELECT min(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
+        tier = con.execute("SELECT any_value(margin_mode) FROM main.orders_enriched").fetchone()[0]
+        orders_to = con.execute("SELECT max(order_date) FROM main.orders_enriched").fetchone()[0]
+    finally:
+        con.close()
+    try:
+        be = breakeven(root)
+    except Exception:  # noqa: BLE001
+        be = None
+    from core.connect.meta_pull import API_VERSION  # noqa: PLC0415  (the status bar shows the pinned Meta API version)
+    out = {"id": root.name, "name": name, "breakeven_roas": be, "data_from": str(first), "data_to": str(last), "orders_to": str(orders_to),
+           "margin_tier": tier, "currency": "INR", "meta_api": API_VERSION}
+    if last is None:   # the warehouse exists but no Meta days are in it yet
+        out.update(data_from=None, data_to=None, no_data="No Meta days in the warehouse yet. Pull the history, then sync: "
+                                                         "python -m core.pack pull " + root.name + " --account act_<id>")
+    return out
+
+
+# ------------------------------------------------------------------ the profit model (shared by today and profit)
+
+def _window(con, frm: str | None, to: str | None) -> tuple[str, str]:
+    last = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
+    to = to or str(last)
+    frm = frm or str(pd.Timestamp(to) - pd.Timedelta(days=29))[:10]
+    return frm, to
+
+
+def _gp_ratio(con, frm: str, to: str) -> tuple[pd.Series, float | None]:
+    """Store gross profit per rupee of sales, by day, and over the window. Meta-credited revenue is turned into gross
+    profit with the margin of what the store actually sold that day (costs as they stood that day)."""
+    d = con.execute("SELECT date, revenue, gross_profit FROM safe.orders_daily WHERE date BETWEEN ? AND ?", [frm, to]).df()
+    for c in ("revenue", "gross_profit"):
+        d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0.0).astype(float)
+    if d.empty or not d.revenue.sum():
+        return pd.Series(dtype=float), None
+    win = float(d.gross_profit.sum() / d.revenue.sum())
+    d["date"] = pd.to_datetime(d.date).dt.strftime("%Y-%m-%d")
+    r = (d.gross_profit / d.revenue).where(d.revenue > 0)
+    # a day with one or two orders swings wildly: blend each day toward the window ratio by its sales weight
+    w = (d.revenue / (d.revenue + d.revenue.mean())).fillna(0)
+    return pd.Series((w * r.fillna(win) + (1 - w) * win).values, index=d.date), win
+
+
+def _days_filter(days: str) -> str:
+    return {"sale": " AND is_promo_day", "nonsale": " AND NOT is_promo_day"}.get(days or "all", "")
+
+
+def _with_gp(df: pd.DataFrame, ratio: pd.Series, win: float | None) -> pd.DataFrame:
+    df = df.copy()
+    df["date"] = pd.to_datetime(df.date).dt.strftime("%Y-%m-%d")
+    df["gp_rate"] = df.date.map(ratio).fillna(win if win is not None else float("nan"))
+    df["gross_profit"] = df.purchase_value * df.gp_rate
+    return df
+
+
+def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
+    root = Path(root)
+    con = _ro(root)
+    try:
+        frm, to = _window(con, frm, to)
+        n = (pd.Timestamp(to) - pd.Timestamp(frm)).days + 1
+        pfrm, pto = str(pd.Timestamp(frm) - pd.Timedelta(days=n))[:10], str(pd.Timestamp(frm) - pd.Timedelta(days=1))[:10]
+        q = ("SELECT date, spend, purchase_value, purchases, impressions, link_clicks, is_promo_day FROM main.meta_daily_insights "
+             "WHERE level='account' AND date BETWEEN ? AND ? ORDER BY date")
+        cur, prev = con.execute(q, [frm, to]).df(), con.execute(q, [pfrm, pto]).df()
+        for df in (cur, prev):
+            for c in ("spend", "purchase_value", "purchases", "impressions", "link_clicks"):
+                df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+        r1, w1 = _gp_ratio(con, frm, to)
+        r0, w0 = _gp_ratio(con, pfrm, pto)
+        cur, prev = _with_gp(cur, r1, w1), _with_gp(prev, r0, w0)
+        store = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
+                            [frm, to]).fetchone()
+    finally:
+        con.close()
+    be = breakeven(root)
+
+    def kpis(df):
+        s, v, p, gp = df.spend.sum(), df.purchase_value.sum(), df.purchases.sum(), df.gross_profit.sum()
+        return {"spend": _num(s, 0), "revenue": _num(v, 0), "roas": _num(_div(v, s)), "purchases": _num(p, 0),
+                "cpa": _num(_div(s, p), 0), "gross_profit": _num(gp, 0), "profit_after_ads": _num(gp - s, 0),
+                "profit_roas": _num(_div(gp, s)), "cpm": _num(_div(s * 1000, df.impressions.sum()), 0),
+                "cpc": _num(_div(s, df.link_clicks.sum()), 1)}
+
+    k, kp = kpis(cur), kpis(prev)
+    change = {key: (_num((k[key] - kp[key]) / abs(kp[key]), 3) if k[key] is not None and kp[key] else None) for key in k}
+    series = [{"date": r.date, "spend": _num(r.spend, 0), "revenue": _num(r.purchase_value, 0),
+               "gross_profit": _num(r.gross_profit, 0), "roas": _num(_div(r.purchase_value, r.spend)), "sale_day": bool(r.is_promo_day)}
+              for r in cur.itertuples()]
+    act = actions(root)
+    waiting = [a for a in act["items"] if a["status"] == "waiting"]
+    alerts = []
+    if k["roas"] is not None and be and k["roas"] < be:
+        alerts.append({"level": "warn", "text": f"ROAS {k['roas']}× is under break-even {be}×"})
+    last7 = cur.tail(7)
+    r7 = _div(last7.purchase_value.sum(), last7.spend.sum())
+    if r7 is not None and k["roas"] and r7 < 0.6 * k["roas"]:
+        alerts.append({"level": "warn", "text": f"Last 7 days ROAS {r7:.2f}×, well under the period's {k['roas']}×"})
+    overdue = [a for a in waiting if (a.get("days_overdue") or 0) > 0]
+    if overdue:
+        alerts.append({"level": "warn", "text": f"{len(overdue)} proposal(s) overdue"})
+    return {"from": frm, "to": to, "prev_from": pfrm, "prev_to": pto, "breakeven_roas": be, "kpis": k, "previous": kp,
+            "change": change, "series": series,
+            "store": {"revenue": _num(store[0], 0), "gross_profit": _num(store[1], 0), "orders": _num(store[2], 0),
+                      "mer": _num(_div(store[0] or 0, k["spend"]))},
+            "waiting": len(waiting), "waiting_gp_at_stake": _num(sum(a.get("gp_at_stake") or 0 for a in waiting), 0),
+            "alerts": alerts}
+
+
+def profit(root: Path, frm: str | None = None, to: str | None = None, days: str = "all") -> dict:
+    root = Path(root)
+    con = _ro(root)
+    try:
+        frm, to = _window(con, frm, to)
+        f = _days_filter(days)
+        d = con.execute(f"""SELECT date, entity_id AS campaign_id, entity_name AS campaign, spend, impressions, reach, link_clicks,
+                landing_page_views, add_to_cart, initiate_checkout, purchases, purchase_value, is_promo_day
+            FROM main.meta_daily_insights WHERE level='campaign' AND date BETWEEN ? AND ?{f}""", [frm, to]).df()
+        acct = con.execute(f"""SELECT date, purchase_value, spend FROM main.meta_daily_insights
+            WHERE level='account' AND date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
+        store = con.execute(f"""SELECT date, revenue, gross_profit, orders FROM safe.orders_daily
+            WHERE date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
+        for c in ("revenue", "gross_profit", "orders"):
+            store[c] = pd.to_numeric(store[c], errors="coerce").fillna(0.0).astype(float)
+        acct["purchase_value"] = pd.to_numeric(acct.purchase_value, errors="coerce").fillna(0.0).astype(float)
+        acct["spend"] = pd.to_numeric(acct.spend, errors="coerce").fillna(0.0).astype(float)
+        ratio, win = _gp_ratio(con, frm, to)
+        tier = con.execute("SELECT any_value(margin_mode) FROM main.orders_enriched").fetchone()[0]
+    finally:
+        con.close()
+    be = breakeven(root)
+    num = ["spend", "impressions", "reach", "link_clicks", "landing_page_views", "add_to_cart", "initiate_checkout", "purchases",
+           "purchase_value"]
+    for c in num:
+        d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0.0)
+    d = _with_gp(d, ratio, win)
+    g = d.groupby("campaign_id").agg(campaign=("campaign", "last"), first=("date", "min"), last=("date", "max"),
+                                    gross_profit=("gross_profit", "sum"), **{c: (c, "sum") for c in num})
+    g = g[g.spend > 0].sort_values("spend", ascending=False)
+    # each campaign's own days, for the day strip on Today and the Profit table (profit after ads = gross profit - spend)
+    dd = d.groupby(["campaign_id", "date"]).agg(spend=("spend", "sum"), gp=("gross_profit", "sum")).reset_index()
+    daily = {cid: [{"date": r.date, "spend": _num(r.spend, 0), "profit": _num(r.gp - r.spend, 0)} for r in grp.sort_values("date").itertuples()]
+             for cid, grp in dd.groupby("campaign_id")}
+    rows = []
+    for cid, r in g.iterrows():
+        gp = r.gross_profit
+        rows.append({"campaign_id": cid, "campaign": r.campaign, "first_day": r["first"], "last_day": r["last"],
+                     "live": r["last"] == to,
+                     "spend": _num(r.spend, 0), "impressions": _num(r.impressions, 0), "reach": _num(r.reach, 0),
+                     "cpm": _num(_div(r.spend * 1000, r.impressions), 0), "ctr": _num(_div(r.link_clicks, r.impressions), 4),
+                     "cpc": _num(_div(r.spend, r.link_clicks), 1), "lpv": _num(r.landing_page_views, 0),
+                     "cost_per_lpv": _num(_div(r.spend, r.landing_page_views), 1),
+                     "add_to_cart": _num(r.add_to_cart, 0), "cost_per_atc": _num(_div(r.spend, r.add_to_cart), 0),
+                     "atc_to_purchase": _num(_div(r.purchases, r.add_to_cart), 3),
+                     "purchases": _num(r.purchases, 0), "cpa": _num(_div(r.spend, r.purchases), 0),
+                     "revenue": _num(r.purchase_value, 0), "roas": _num(_div(r.purchase_value, r.spend)),
+                     "gross_profit": _num(gp, 0), "profit_after_ads": _num(gp - r.spend, 0),
+                     "profit_roas": _num(_div(gp, r.spend)),
+                     "verdict": ("profit" if gp - r.spend > 0 else "loss"), "daily": daily.get(cid, [])})
+    tot = {c: _num(d[c].sum(), 0) for c in num}
+    tot_gp = float(d.gross_profit.sum())
+    meta_vs_store = []
+    st = store.assign(date=pd.to_datetime(store.date).dt.strftime("%Y-%m-%d")).set_index("date")
+    for r in acct.itertuples():
+        k = pd.Timestamp(r.date).strftime("%Y-%m-%d")
+        meta_vs_store.append({"date": k, "meta_revenue": _num(r.purchase_value, 0),
+                              "store_revenue": _num(st.revenue.get(k, 0), 0), "spend": _num(r.spend, 0)})
+    funnel = [{"step": "Impressions", "value": tot["impressions"]}, {"step": "Link clicks", "value": tot["link_clicks"]},
+              {"step": "Landing views", "value": tot["landing_page_views"]}, {"step": "Add to cart", "value": tot["add_to_cart"]},
+              {"step": "Checkout", "value": tot["initiate_checkout"]}, {"step": "Purchase", "value": tot["purchases"]}]
+    return {"from": frm, "to": to, "days": days, "breakeven_roas": be, "margin_tier": tier, "gp_rate": _num(win, 4),
+            "how": "Gross profit = Meta-credited revenue × the store's profit per rupee of sales on the same days "
+                   "(costs as they stood each day).",
+            "totals": {**tot, "roas": _num(_div(tot["purchase_value"], tot["spend"])), "gross_profit": _num(tot_gp, 0),
+                       "profit_after_ads": _num(tot_gp - (tot["spend"] or 0), 0), "profit_roas": _num(_div(tot_gp, tot["spend"])),
+                       "store_revenue": _num(store.revenue.sum(), 0), "store_orders": _num(store.orders.sum(), 0),
+                       "mer": _num(_div(store.revenue.sum(), tot["spend"]))},
+            "campaigns": rows, "meta_vs_store": meta_vs_store, "funnel": funnel}
+
+
+# ------------------------------------------------------------------ costs: edits apply from a date, every edit logged
+
+def _read_csv(p: Path) -> list[dict]:
+    if not p.exists():
+        return []
+    with open(p, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _write_csv(p: Path, rows: list[dict], fields: list[str]) -> None:
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _log_path(root: Path) -> Path:
+    return Path(root) / "inputs" / "cost_edits.jsonl"
+
+
+def costs(root: Path, q: str = "", limit: int = 400) -> dict:
+    root = Path(root)
+    inp = root / "inputs"
+    sku = _read_csv(inp / "sku_cogs.csv")
+    by: dict[str, list[dict]] = {}
+    for r in sku:
+        by.setdefault(r["sku"].strip().upper(), []).append(r)
+    items = []
+    for k, rs in by.items():
+        rs = sorted(rs, key=lambda r: r.get("valid_from") or "")
+        cur = rs[-1]
+        title = next((r.get("product_title") for r in rs if r.get("product_title")), "")
+        if q and q.lower() not in (k + " " + title).lower():
+            continue
+        items.append({"sku": k, "title": title, "group": next((r.get("product_group") for r in rs if r.get("product_group")), ""),
+                      "type": next((r.get("product_type") for r in rs if r.get("product_type")), ""),
+                      "unit_cost": _num(cur.get("unit_cogs"), 2), "from": cur.get("valid_from") or "",
+                      "history": [{"from": r.get("valid_from") or "", "unit_cost": _num(r.get("unit_cogs"), 2)} for r in rs],
+                      "units_sold": _num(next((r.get("units_sold") for r in rs if r.get("units_sold")), None), 0),
+                      "revenue": _num(next((r.get("revenue") for r in rs if r.get("revenue")), None), 0)})
+    items.sort(key=lambda x: -(x["revenue"] or 0))
+    ca = _read_csv(inp / "cost_assumptions.csv")
+    cur_ca: dict[str, dict] = {}
+    for r in sorted(ca, key=lambda r: r.get("valid_from") or ""):
+        cur_ca[r["key"]] = {"key": r["key"], "value": _num(r["value"], 2), "unit": r.get("unit", ""), "basis": r.get("basis", ""),
+                            "from": r.get("valid_from") or "",
+                            "history": cur_ca.get(r["key"], {}).get("history", []) + [{"from": r.get("valid_from") or "", "value": _num(r["value"], 2)}]}
+    log = [json.loads(x) for x in _log_path(root).read_text(encoding="utf-8").splitlines()] if _log_path(root).exists() else []
+    return {"skus": items[:limit], "sku_count": len(by), "margins": [{**r, "gross_margin_pct": _num(r.get("gross_margin_pct"), 1)}
+                                                                      for r in _read_csv(inp / "category_margins.csv")],
+            "assumptions": list(cur_ca.values()), "log": log[-50:][::-1], "rebuild": JOB}
+
+
+def _log(root: Path, entry: dict) -> None:
+    with open(_log_path(root), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), **entry}, ensure_ascii=False) + "\n")
+
+
+def edit_sku_cost(root: Path, sku: str, unit_cost: float, by: str, valid_from: str | None = None, why: str = "") -> dict:
+    """A new cost row from `valid_from` (today unless restating history, which needs a reason). Past orders keep the
+    cost they had before that day."""
+    root = Path(root)
+    p = root / "inputs" / "sku_cogs.csv"
+    rows = _read_csv(p)
+    fields = list(rows[0].keys()) if rows else ["sku", "unit_cogs", "valid_from"]
+    fields += [f for f in ("valid_from", "cogs_source") if f not in fields]
+    mine = [r for r in rows if r["sku"].strip().upper() == sku.strip().upper()]
+    if not mine:
+        raise ValueError(f"unknown SKU {sku}")
+    day = (valid_from or str(date.today()))[:10]
+    restate = day < str(date.today())
+    if restate and not why.strip():
+        raise ValueError("restating history needs a reason")
+    old = sorted(mine, key=lambda r: r.get("valid_from") or "")[-1]
+    new = {**old, "unit_cogs": str(float(unit_cost)), "valid_from": day, "cogs_source": "console"}
+    rows = [r for r in rows if not (r["sku"].strip().upper() == sku.strip().upper() and (r.get("valid_from") or "") == day)] + [new]
+    _write_csv(p, rows, fields)
+    _log(root, {"by": by, "what": "sku_cost", "sku": sku, "old": _num(old.get("unit_cogs")), "new": float(unit_cost),
+                "from": day, "restate": restate, "why": why})
+    return rebuild(root)
+
+
+def edit_assumption(root: Path, key: str, value: float, by: str, valid_from: str | None = None, why: str = "") -> dict:
+    root = Path(root)
+    p = root / "inputs" / "cost_assumptions.csv"
+    rows = _read_csv(p)
+    if key not in {r["key"] for r in rows}:
+        raise ValueError(f"unknown cost {key}")
+    fields = list(rows[0].keys()) + (["valid_from"] if "valid_from" not in rows[0] else [])
+    day = (valid_from or str(date.today()))[:10]
+    restate = day < str(date.today())
+    if restate and not why.strip():
+        raise ValueError("restating history needs a reason")
+    old = sorted([r for r in rows if r["key"] == key], key=lambda r: r.get("valid_from") or "")[-1]
+    rows = [r for r in rows if not (r["key"] == key and (r.get("valid_from") or "") == day)]
+    rows.append({**old, "value": str(value), "valid_from": day, "basis": f"Edited in the console by {by}"})
+    _write_csv(p, rows, fields)
+    _log(root, {"by": by, "what": "assumption", "key": key, "old": _num(old.get("value")), "new": float(value),
+                "from": day, "restate": restate, "why": why})
+    return rebuild(root)
+
+
+def rebuild(root: Path) -> dict:
+    """Reload costs and orders into the warehouse and recompute profit, from the files on disk (no Meta call)."""
+    def run():
+        with _build_lock:
+            JOB.update(state="running", started=datetime.now().isoformat(timespec="seconds"), finished=None, message="")
+            try:
+                from core.connect.sync import sync  # noqa: PLC0415
+                sync(Path(root), no_fetch=True)
+                JOB.update(state="done", message="Profit recomputed with the new costs.")
+            except Exception as e:  # noqa: BLE001
+                JOB.update(state="failed", message=f"{type(e).__name__}: {str(e)[:200]}")
+            JOB["finished"] = datetime.now().isoformat(timespec="seconds")
+    threading.Thread(target=run, daemon=True).start()
+    return {"ok": True, "rebuild": "started"}
+
+
+# ------------------------------------------------------------------ actions
+
+def _tickets(root: Path) -> dict:
+    p = Path(root) / "outputs" / "act" / "tickets.json"
+    tk = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    tk = tk.get("tickets", tk) if isinstance(tk, dict) else tk
+    return {t["ticket_id"]: t for t in tk}
+
+
+def actions(root: Path) -> dict:
+    from core.act import approvals, notify  # noqa: PLC0415
+    root = Path(root)
+    run_p = root / "outputs" / "act" / "daily_run.json"
+    run = json.loads(run_p.read_text(encoding="utf-8")) if run_p.exists() else {}
+    tk = _tickets(root)
+    con = _ro(root)
+    try:
+        items = []
+        for r in run.get("tickets", []):
+            t = tk.get(r["ticket_id"], {"ticket_id": r["ticket_id"], "action": r.get("action")})
+            c = notify.card(t, r.get("why", ""))
+            dec = approvals.decided(con, r["ticket_id"])
+            ev = t.get("evidence") or {}
+            items.append({"ticket_id": r["ticket_id"], "action": t.get("action"), "level": t.get("level"),
+                          "entity": t.get("entity_name") or r.get("entity"), "title": c.get("title"),
+                          "why": t.get("why"), "facts": c.get("facts", []), "undo": c.get("undo"),
+                          "route": r.get("route"), "route_why": r.get("why"),
+                          "status": dec or ("waiting" if r.get("route") == "ask_owner" else r.get("route")),
+                          "gp_at_stake": _num(t.get("gp_at_stake_per_month"), 0), "confidence": t.get("confidence"),
+                          "revenue_at_stake": _num(t.get("revenue_at_stake_per_month"), 0), "goal_points": t.get("goal_points"),
+                          "money": c.get("money"),
+                          "days_overdue": t.get("days_overdue"), "sim_note": t.get("sim_note"),
+                          "budget_now": _num(t.get("current_daily_budget"), 0), "budget_after": _num(t.get("proposed_daily_budget"), 0),
+                          "roas_window": _num(ev.get("roas_window")), "breakeven_roas": _num(ev.get("breakeven_roas")),
+                          "spend": _num(ev.get("spend"), 0), "purchases": _num(ev.get("purchases"), 0),
+                          "checks": [{"rule": x.get("rule"), "status": x.get("status")} for x in (t.get("validator") or {}).get("checks", [])],
+                          "override_allowed": bool(t.get("override_allowed", True))})
+    finally:
+        con.close()
+    return {"day": run.get("day"), "dry_run": run.get("dry_run", True), "items": items}
+
+
+def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "") -> dict:
+    """Approve or reject from the console. A rejection of a rule's proposal is the owner's override: it needs a reason,
+    which is logged and comes back as an interview question if the same override repeats. Nothing is sent to Meta here:
+    the deployer acts on approved tickets, and dry run stays on until the owner says go live."""
+    from core.act import approvals  # noqa: PLC0415
+    if decision not in ("approved", "rejected"):
+        raise ValueError("decision must be approved or rejected")
+    if ticket_id not in {i["ticket_id"] for i in actions(root)["items"]}:
+        raise ValueError(f"unknown ticket {ticket_id}")
+    if decision == "rejected" and not why.strip():
+        raise ValueError("say why (one line): it is logged as your override")
+    con = _rw(root)
+    try:
+        return approvals.record(con, ticket_id, decision, by, "console", why)
+    finally:
+        con.close()
+
+
+# ------------------------------------------------------------------ settings
+
+def settings(root: Path) -> dict:
+    from core.act import autonomy, launch_defaults, notify, refresh  # noqa: PLC0415
+    root = Path(root)
+    con = _ro(root)
+    try:
+        cur = autonomy.current(con)
+    finally:
+        con.close()
+    cfg = notify.load_config(root)
+    env = refresh.env(root)
+    need = {"email": ["AGENT_EMAIL", "AGENT_EMAIL_APP_PASSWORD", "APPROVAL_LINK_SECRET"],
+            "slack": ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"],
+            "whatsapp": ["WHATSAPP_TOKEN", "WHATSAPP_APP_SECRET"], "teams": ["TEAMS_WEBHOOK_URL", "APPROVAL_LINK_SECRET"]}
+    channels = {ch: {"keys": {k: bool(env.get(k)) or (k.startswith("AGENT_EMAIL") and bool(env.get("SMTP_URL"))) for k in ks}}
+                for ch, ks in need.items()}
+    for ch in channels:
+        channels[ch]["ready"] = all(channels[ch]["keys"].values())
+    ld = launch_defaults.load(root)
+    return {"control_mode": cur["control_mode"], "control_modes": list(autonomy.CONTROL_MODES),
+            "autonomy": cur["actions"], "autonomy_modes": list(autonomy.MODES),
+            "always_ask": [a for a, lim in autonomy.DEFAULT_LIMITS.items() if lim.get("max_per_day") == 0],
+            "channel": {"current": cfg.get("channel"), "email_to": cfg.get("email_to"), "approvers": cfg.get("email_approvers"),
+                        "batch": cfg.get("email_batch", False), "available": channels,
+                        "sending": "off (dry run): approval messages are written to the outbox only"},
+            "launch_defaults": {"enhancements_off": (ld.get("creative_enhancements") or {}).get("opt_out", []),
+                                "enhancements_on": (ld.get("creative_enhancements") or {}).get("turned_on", []),
+                                "placements": ld.get("placements", {}), "utms": (ld.get("utms") or {}).get("url_tags")}}
+
+
+def set_control_mode(root: Path, mode: str, by: str, why: str = "") -> dict:
+    from core.act import autonomy  # noqa: PLC0415
+    con = _rw(root)
+    try:
+        return autonomy.set_control_mode(con, mode, by=by, why=why)
+    finally:
+        con.close()
+
+
+def set_autonomy(root: Path, action: str, mode: str, by: str, why: str = "") -> dict:
+    from core.act import autonomy  # noqa: PLC0415
+    con = _rw(root)
+    try:
+        return autonomy.set_mode(con, action, mode, by=by, why=why)
+    finally:
+        con.close()
+
+
+def set_channel(root: Path, channel: str, email_to: str | None = None, by: str = "owner") -> dict:
+    """Which channel approval messages go to. Sending itself stays off until the owner says go live."""
+    if channel not in ("email", "slack", "whatsapp", "teams"):
+        raise ValueError("channel must be email, slack, whatsapp or teams")
+    p = Path(root) / "approvals.yaml"
+    cfg = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    cfg = cfg or {}
+    cfg["channel"] = channel
+    if email_to:
+        cfg["email_to"] = email_to
+        cfg["email_approvers"] = sorted(set((cfg.get("email_approvers") or []) + [email_to]))
+    p.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return {"ok": True, "channel": channel}
+
+
+def set_enhancement(root: Path, name: str, on: bool, by: str) -> dict:
+    """Switch one of Meta's automatic creative extras on or off brand-wide (clients/<brand>/launch_defaults.yaml)."""
+    from core.act import launch_defaults  # noqa: PLC0415
+    root = Path(root)
+    allowed = set((launch_defaults.load(root).get("creative_enhancements") or {}).get("opt_out", [])) | \
+        set((launch_defaults.load(root).get("creative_enhancements") or {}).get("turned_on", []))
+    if name not in allowed:
+        raise ValueError(f"unknown enhancement {name}")
+    p = root / "launch_defaults.yaml"
+    cfg = (yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}) or {}
+    ce = cfg.setdefault("creative_enhancements", {})
+    on_list = set(ce.get("turned_on") or (launch_defaults.load(root).get("creative_enhancements") or {}).get("turned_on", []))
+    (on_list.add if on else on_list.discard)(name)
+    ce["turned_on"] = sorted(on_list)
+    p.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    _log(root, {"by": by, "what": "enhancement", "name": name, "on": on})
+    return {"ok": True, "turned_on": ce["turned_on"]}
+
+
+def parse_period(days: int | None, to: str | None) -> tuple[str | None, str | None]:
+    if not days:
+        return None, to
+    end = pd.Timestamp(to) if to else None
+    return (str((end or pd.Timestamp(date.today())) - timedelta(days=int(days) - 1))[:10] if end else None), to
+
+
+# ------------------------------------------------------------------ impact: what the agent can move, in rupees a month
+
+def impact(root: Path, sim=None) -> dict:
+    """The money levers, each in ₹ of gross profit a month, computed by the same rules and replay the agent uses.
+
+    save  Cut losing campaigns   live campaigns under the pause bar today (pack rule): their last 30 days of spend and
+                                 revenue, counted as moved to the rest of the account (the owner's choice), x efficiency
+    save  Stop no-sale spend     live campaigns past 3x target CPA with no purchase: same counting
+    grow  Move budget            the budget planner's gross-profit change at the same total spend (core/sim/curves.py)
+    save  Placements / weak ads / ad sets   the 12-month walk-forward replay gain / 12 (a record, not a promise)
+    Approvals waiting is shown on its own: its tickets come from the same rules, so it is not added to the total.
+    Levers overlap a little, so the headline sums the campaign-level levers and only the largest level lever."""
+    import numpy as np  # noqa: PLC0415
+    from core.sim.agent import load_now  # noqa: PLC0415
+    from core.sim.engine import Context, combos  # noqa: PLC0415
+    root = Path(root)
+    if sim is None:
+        from core.sim.run import Sim  # noqa: PLC0415
+        sim = Sim(root)
+    p, rules = sim.panel, sim.rules0
+    ctx = Context(p, rules)
+    t = len(p.dates) - 1
+    a = max(0, t - 29)
+    live = p.S[:, t] > 0
+    eff = float(rules["money"].get("move_efficiency", 0.8))
+    rest = float(np.nan_to_num(ctx.acct_roas7[t]))
+    levers = []
+
+    def moved_gain(mask):
+        S, V = float(p.S[mask, a:t + 1].sum()), float(p.V[mask, a:t + 1].sum())
+        return (S * rest * eff - V) / p.be, S, V
+
+    for rid, label in (("below_bar", "Cut losing campaigns"), ("no_purchase", "Stop no-sale spend")):
+        k = combos(rules["campaign_rules"][rid]["grid"])[0]
+        cond = getattr(ctx, rid)(**k)[:, t] & live
+        g, S, V = moved_gain(cond)
+        names = [p.names[c] for c in np.where(cond)[0]]
+        levers.append({"id": rid, "kind": "save", "label": label, "per_month": round(max(g, 0)),
+                       "detail": (f"{len(names)} live campaign(s) under the rule: ₹{S:,.0f} spent for ₹{V:,.0f} in 30 days"
+                                  if names else "Nothing live is under the rule today"),
+                       "items": names[:8], "go": "#actions", "source": "pack rule, last 30 days"})
+    try:
+        from core.sim import curves  # noqa: PLC0415
+        plan = curves.plan(sim, 0.0)
+        rel = curves.curves(sim).get("curve_reliability") or {}
+        trusted = (rel.get("median_mape") is not None and rel.get("naive_median_mape") is not None
+                   and rel["median_mape"] < rel["naive_median_mape"])
+        g = float((plan.get("totals") or {}).get("gross_profit_change") or 0) * 30
+        levers.append({"id": "budget", "kind": "grow", "label": "Move budget", "per_month": round(max(g, 0)),
+                       "confidence": "ok" if trusted else "low", "in_total": trusted,
+                       "detail": ("Same total spend, moved to campaigns that lose least ROAS as they scale" if trusted else
+                                  "Curves did not beat 'ROAS stays the same' on this brand: a step test comes first"),
+                       "items": [str(x) for x in (plan.get("summary") or [])[:3]], "go": "#budget", "source": "budget curves",
+                       "reliability": rel})
+        if not trusted:
+            levers.append({"id": "budget_test", "kind": "learn", "label": "Run a budget step test", "per_month": None,
+                           "in_total": False, "detail": "Raise one steady campaign 20% for 14 non-sale days, then re-read its curve",
+                           "items": [], "go": "#budget", "source": "budget curves reliability"})
+    except Exception:  # noqa: BLE001  (curves not built yet, or not enough history)
+        pass
+    nw = load_now(root) or {}
+    lv = []
+    pl = nw.get("placements") or {}
+    if pl.get("verdict") == "recommend":
+        lv.append({"id": "placements", "kind": "save", "label": "Exclude weak placements",
+                   "per_month": round(max(pl.get("gain_learned_12m") or 0, 0) / 12),
+                   "detail": "Replay of the last 12 months, per month", "items": (pl.get("exclude_next_month") or [])[:6],
+                   "go": "#simulator", "source": "12-month replay"})
+    for sc, x in (nw.get("levels") or {}).items():
+        if x.get("verdict") == "recommend":
+            lv.append({"id": sc, "kind": "save", "label": {"adsets": "Pause weak ad sets", "ads": "Pause weak ads"}.get(sc, sc),
+                       "per_month": round(max(x.get("gain_learned_12m") or 0, 0) / 12),
+                       "detail": "Replay of the last 12 months, per month",
+                       "items": [f["name"] for f in x.get("fires_today", [])][:6], "go": "#simulator", "source": "12-month replay"})
+    levers += lv
+    act = actions(root)
+    waiting = [i for i in act["items"] if i["status"] == "waiting"]
+    level_max = max([x["per_month"] for x in lv] or [0])
+    save = sum(x["per_month"] for x in levers if x["id"] in ("below_bar", "no_purchase")) + level_max
+    grow = sum(x["per_month"] or 0 for x in levers if x["kind"] == "grow" and x.get("in_total", True))
+    by_rule = {k: v.get("gain_learned_12m") for k, v in (nw.get("rules") or {}).items() if v.get("verdict") == "recommend"}
+    rec = {"label": "Agent's rules, last 12 months (replay)", "by_rule": by_rule, "money_mode": nw.get("money_mode"),
+           "data_through": nw.get("data_through"),
+           "gain_12m": round(sum(v or 0 for k, v in by_rule.items() if k in ("below_bar", "no_purchase")))}
+    con = _ro(root)
+    try:
+        ev = con.execute("""SELECT ticket_id, event_type, actor, CAST(payload AS VARCHAR), created_at FROM decision_ledger
+                            WHERE event_type IN ('approved', 'rejected') ORDER BY created_at DESC LIMIT 30""").fetchall()
+    finally:
+        con.close()
+    tk = _tickets(root)
+    decisions = [{"ticket_id": tid, "title": (tk.get(tid) or {}).get("entity_name"), "action": (tk.get(tid) or {}).get("action"),
+                  "decided": et, "by": actor, "at": str(at)[:16], "why": (json.loads(pay or "{}") or {}).get("why"),
+                  "expected_per_month": _num((tk.get(tid) or {}).get("gp_at_stake_per_month"), 0), "live": False,
+                  "note": "Not live yet: dry run is on, nothing was sent to Meta"}
+                 for tid, et, actor, pay, at in ev if not str(tid).startswith(("SIM", "AUTONOMY"))]
+    return {"period": {"from": str(p.dates[a].date()), "to": str(p.dates[t].date())}, "breakeven_roas": p.be,
+            "headline": {"save_per_month": round(save), "grow_per_month": round(grow), "total_per_month": round(save + grow)},
+            "levers": levers, "waiting": {"count": len(waiting), "per_month": _num(sum(i.get("gp_at_stake") or 0 for i in waiting), 0)},
+            "record": rec, "decisions": decisions, "dry_run": act.get("dry_run", True)}
+
+
+# ------------------------------------------------------------------ goals: what the agent optimises for
+
+def goals_info(root: Path, sim) -> dict:
+    """The brand's goal now, the metrics and presets to build one from, the floors, and the last test if any."""
+    from core.sim import goals  # noqa: PLC0415
+    root = Path(root)
+    last = root / "outputs" / "goals" / "latest.json"
+    return {"goal": goals.load(root), "metrics": goals.METRICS, "presets": goals.presets(),
+            "floors": {k: {"label": v, "default": goals.DEFAULT_FLOORS[k]} for k, v in goals.FLOOR_LABELS.items()},
+            "freed_budget": list(goals.FREED), "rank_weights": goals.RANK_WEIGHTS, "breakeven_roas": sim.be,
+            "last_test": json.loads(last.read_text(encoding="utf-8")) if last.exists() else None}
+
+
+def goals_test(root: Path, sim, body: dict) -> dict:
+    """Test a goal on the brand's past, next to every preset on the same months; write the downloadable report."""
+    from core.sim import goals  # noqa: PLC0415
+    g = goals.from_dict(body.get("goal") or {})
+    sp = goals.Space(sim)
+    ev = goals.evaluate(sim, g, body.get("test_from"), body.get("test_to"), space=sp)
+    others = [x for x in goals.presets() if (x["priority"], x["weights"]) != (g["priority"], g["weights"])]
+    comp = goals.compare(sim, [g] + others, body.get("test_from"), body.get("test_to"), space=sp)
+    files = goals.write_report(root, ev, comp)
+    out = {"evaluation": ev, "comparison": comp, "report": {k: Path(v).name for k, v in files.items()}}
+    (Path(root) / "outputs" / "goals" / "latest.json").write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
+    return out
+
+
+def goals_set(root: Path, sim, body: dict, by: str) -> dict:
+    """The owner sets the goal. It is tested first (the knobs it writes are the ones it picked on the past); a reason
+    is required, as for any rule change."""
+    from core.sim import goals  # noqa: PLC0415
+    from core.sim.engine import load_rules  # noqa: PLC0415
+    why = (body.get("why") or "").strip()
+    if not why:
+        raise ValueError("say why you are changing the goal (it goes in the log)")
+    g = goals.from_dict(body.get("goal") or {})
+    ev = _last_test_for(Path(root), g)
+    reused = ev is not None
+    if ev is None:
+        ev = goals.evaluate(sim, g, body.get("test_from"), body.get("test_to"))
+    res = goals.adopt(root, g, ev, by, why)
+    sim.rules0 = load_rules(Path(root))          # freed-money counting may have changed
+    return {**res, "verdict": ev["verdict"], "goal_line": ev["goal_line"], "current_rules": ev["current_rules"],
+            "reused_test": reused}
+
+
+def _last_test_for(root: Path, g: dict) -> dict | None:
+    """The evaluation the owner just looked at, when it is for this same goal and no data has loaded since: setting
+    then writes exactly the settings on screen (and takes no time)."""
+    last = root / "outputs" / "goals" / "latest.json"
+    wh = root / "warehouse.duckdb"
+    if not last.exists() or (wh.exists() and wh.stat().st_mtime > last.stat().st_mtime):
+        return None
+    ev = (json.loads(last.read_text(encoding="utf-8")) or {}).get("evaluation") or {}
+    t = ev.get("goal") or {}
+    same = all(t.get(k) == g.get(k) for k in ("priority", "weights", "floors", "freed_budget"))
+    return ev if same and ev.get("verdict") else None
+
+
+def goals_report(root: Path, fmt: str = "html") -> tuple[bytes, str, str]:
+    d = Path(root) / "outputs" / "goals"
+    md = fmt == "md"
+    f = d / ("latest.md" if md else "latest.html")
+    if not f.exists():
+        raise KeyError("no goal test yet: test a goal first")
+    return f.read_bytes(), ("text/markdown" if md else "text/html"), f"goal-test-{date.today()}.{'md' if md else 'html'}"
+
+
+# ------------------------------------------------------------------ the regression bench: what explains the goal
+
+def bench_info(root: Path) -> dict:
+    """Outcomes, levels, the driver catalogue per level, the pre-made questions, what the agent tracks and how those
+    tracked drivers moved this week."""
+    from core.sim import bench  # noqa: PLC0415
+    root = Path(root)
+    last = root / "outputs" / "bench" / "latest.json"
+    try:
+        watch = bench.watch(root)
+    except Exception as e:  # noqa: BLE001
+        watch = {"error": str(e)}
+    try:
+        ranks = bench.rankings(root)
+    except Exception as e:  # noqa: BLE001
+        ranks = {"status": "ERROR", "say": str(e)}
+    return {"outcomes": bench.OUTCOMES, "levels": bench.LEVELS, "rankings": ranks,
+            "catalog": {lv: bench.catalog(lv) for lv in bench.LEVELS}, "presets": bench.presets(),
+            "tracked": bench.tracked(root), "watch": watch,
+            "last": json.loads(last.read_text(encoding="utf-8")) if last.exists() else None}
+
+
+def _bench_args(body: dict) -> tuple[str, list[str], str, int]:
+    from core.sim import bench  # noqa: PLC0415
+    if body.get("preset"):
+        pr = bench.PRESETS[body["preset"]]
+        return pr["outcome"], list(pr["drivers"]), pr["level"], int(body.get("months", 24))
+    return body["outcome"], list(body.get("drivers") or []), body.get("level", "campaign_week"), int(body.get("months", 24))
+
+
+def bench_run(root: Path, body: dict) -> dict:
+    from core.sim import bench  # noqa: PLC0415
+    o, d, lv, m = _bench_args(body)
+    res = bench.run(Path(root), o, d, lv, m)
+    if res.get("status") == "OK":
+        bench.save(Path(root), res)
+    return res
+
+
+def bench_track(root: Path, body: dict, by: str) -> dict:
+    """The agent starts (or stops) watching drivers from a result. The regression is re-run here from the same
+    settings, so what is stored is the server's numbers, not the page's."""
+    from core.sim import bench  # noqa: PLC0415
+    o, d, lv, m = _bench_args(body)
+    res = bench.run(Path(root), o, d, lv, m)
+    if res.get("status") != "OK":
+        raise ValueError(res.get("status", "the regression did not run"))
+    return bench.track(Path(root), res, list(body.get("track") or []), by, on=bool(body.get("on", True)))
+
+
+def bench_rule(root: Path, body: dict, by: str) -> dict:
+    """A finding becomes an owner rule the agent follows (an authority-1 card), with the regression as its evidence."""
+    from core.sim import bench  # noqa: PLC0415
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise ValueError("write the rule in your own words (one sentence)")
+    o, d, lv, m = _bench_args(body)
+    res = bench.run(Path(root), o, d, lv, m)
+    if res.get("status") != "OK":
+        raise ValueError(res.get("status", "the regression did not run"))
+    return bench.rule_from(Path(root), res, body["driver"], by, text)
+
+
+# ------------------------------------------------------------------ Learning: versions, golden suite, scored calls, drafts
+
+def learn_info(root: Path) -> dict:
+    """Everything the Learning screen shows: the pack versions (active, staged, replay scorecards), the golden suite's
+    last run, every past call scored at 7/14/30 days, the drafts from the owner's rejections, and the blind bench."""
+    from core.pack import versions  # noqa: PLC0415
+    root = Path(root)
+    st = versions.status(root)
+    vd = root / "outputs" / "versions"
+    cards = {}
+    for p in sorted(vd.glob("replay_*.json")) if vd.exists() else []:
+        c = json.loads(p.read_text(encoding="utf-8"))
+        c.pop("detail", None)
+        cards[c["staged"]] = c
+    gold = root / "outputs" / "learn" / "golden_latest.json"
+    co = root / "outputs" / "record-keeper" / "card_outcomes.json"
+    outcomes = json.loads(co.read_text(encoding="utf-8")) if co.exists() else None
+    if outcomes:
+        outcomes = {"data_runs_to": outcomes.get("data_runs_to"), "horizons": outcomes.get("horizons"),
+                    "by_action": outcomes.get("by_action"),
+                    "tickets": [{k: t.get(k) for k in ("ticket_id", "action", "entity_name", "day", "verdict", "status",
+                                                        "gp_after", "horizons")} for t in outcomes.get("tickets", [])],
+                    "cards": sorted(({"id": k, **{x: v.get(x) for x in ("cited", "scored", "right", "wrong", "waiting")}}
+                                     for k, v in (outcomes.get("cards") or {}).items()), key=lambda c: -c["cited"])[:30]}
+    dr = root / "outputs" / "learn" / "drafts.json"
+    return {"versions": {**st, "scorecards": cards},
+            "golden": json.loads(gold.read_text(encoding="utf-8")) if gold.exists() else None,
+            "outcomes": outcomes,
+            "drafts": json.loads(dr.read_text(encoding="utf-8"))["drafts"] if dr.exists() else [],
+            "bench": _bench_summary(root)}
+
+
+_BENCH_CACHE: dict = {}    # (run, judge files, newest mtime) -> that run's summary; judge files hold whole transcripts
+
+
+def _bench_summary(root: Path) -> dict | None:
+    """The newest blind bench (agent vs plain Claude on the brand's own questions), from clients/<brand>/evals/."""
+    ev = Path(root) / "evals"
+    runs = sorted((p for p in ev.glob("ask_bench_*") if p.is_dir()), key=lambda p: p.name) if ev.exists() else []
+    if not runs:
+        return None
+    out = []
+    for run in runs:
+        files = sorted(run.glob("Q*_judge*.json"))
+        key = (str(run), len(files), max((f.stat().st_mtime_ns for f in files), default=0))
+        if key in _BENCH_CACHE:
+            if _BENCH_CACHE[key]:
+                out.append(_BENCH_CACHE[key])
+            continue
+        _BENCH_CACHE[key] = None
+        wins = {"agent": 0, "plain": 0, "tie": 0}
+        sc = {"agent": [], "plain": []}
+        for f in files:
+            j = json.loads(f.read_text(encoding="utf-8"))
+            v = j.get("verdict") or {}
+            if not v:
+                continue                       # no verdict (plan limit or unparsed reply): not counted
+            ag = j.get("agent_is")
+            w = v.get("winner")
+            wins["tie" if w not in ("A", "B") else ("agent" if w == ag else "plain")] += 1
+            for side, arm in (("A", "agent" if ag == "A" else "plain"), ("B", "agent" if ag == "B" else "plain")):
+                if isinstance(v.get(side), dict) and v[side].get("overall") is not None:
+                    sc[arm].append(float(v[side]["overall"]))
+        n = sum(wins.values())
+        if not n:
+            continue
+        ma = sum(sc["agent"]) / len(sc["agent"]) if sc["agent"] else None
+        mp = sum(sc["plain"]) / len(sc["plain"]) if sc["plain"] else None
+        _BENCH_CACHE[key] = {"run": run.name, "verdicts": n, "wins": wins, "agent_mean": None if ma is None else round(ma, 2),
+                             "plain_mean": None if mp is None else round(mp, 2),
+                             "lift_pct": None if not (ma and mp) else round(100 * (ma / mp - 1), 1),
+                             "win_rate": round(wins["agent"] / n, 3)}
+        out.append(_BENCH_CACHE[key])
+    from core.eval import owner_grades  # noqa: PLC0415
+    return {"runs": out, "gate": {"needs_lift_pct": owner_grades.NEEDS_LIFT_PCT, "measured_on": "owner grades (blind)",
+                                  "note": "Judges are Claude on the owner's plan. The gate counts the owner's own blind grades.",
+                                  "owner": owner_grades.gate(root, write=False)}}
+
+
+def grade_sheet(root: Path, run: str | None = None) -> dict:
+    """The owner's blind grading page: answers A and B per question (which is the agent stays on the server)."""
+    from core.eval import owner_grades  # noqa: PLC0415
+    return owner_grades.sheet(Path(root), run or None)
+
+
+def grade_save(root: Path, body: dict, by: str) -> dict:
+    from core.eval import owner_grades  # noqa: PLC0415
+    return owner_grades.save(Path(root), body["run"], body["qid"], body.get("A"), body.get("B"), by, body.get("note", ""))
+
+
+def golden_run(root: Path) -> dict:
+    """The golden suite on the version this console runs; saved for the Learning screen."""
+    from core.eval import golden  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    import yaml  # noqa: PLC0415
+    r = golden.run(Path(root))
+    r["version"] = yaml.safe_load((AGENT_DIR / "agent.yaml").read_text(encoding="utf-8")).get("version")
+    r["ran_at"] = datetime.now().isoformat(timespec="seconds")
+    p = Path(root) / "outputs" / "learn" / "golden_latest.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(r, ensure_ascii=False, default=str), encoding="utf-8")
+    return r
+
+
+def learn_draft(root: Path, body: dict, by: str) -> dict:
+    from core.learn import rejections  # noqa: PLC0415
+    return rejections.decide(Path(root), body["ticket_id"], bool(body.get("accept")), by, (body.get("why") or "").strip())
+
+
+def versions_action(root: Path, action: str, body: dict, by: str) -> dict:
+    """stage | replay | promote | rollback. Promote and roll back move only the brand's pointer; the daily run uses
+    the new version from its next start, and this console from its next restart."""
+    from core.pack import versions  # noqa: PLC0415
+    root = Path(root)
+    if action == "stage":
+        return versions.stage(root, body["version"], by)
+    if action == "replay":
+        c = versions.replay(root, body.get("version"), int(body.get("last_n", 10)), int(body.get("horizon", versions.HORIZON)))
+        c.pop("detail", None)
+        return c
+    if action == "promote":
+        return {**versions.promote(root, body["version"], by, body.get("why", ""), bool(body.get("force"))),
+                "note": "The daily run uses it from its next start; restart the console to see its screens on it."}
+    if action == "rollback":
+        return {**versions.rollback(root, by, body.get("why", ""), body.get("to")),
+                "note": "The daily run uses it from its next start; restart the console to see its screens on it."}
+    raise ValueError(f"unknown action {action}")
+
+
+def versions_scorecard(root: Path, version: str) -> tuple[bytes, str, str]:
+    p = Path(root) / "outputs" / "versions" / f"replay_{version}.md"
+    if not p.exists():
+        raise KeyError(f"no replay of {version} yet")
+    return p.read_bytes(), "text/markdown", f"replay-{version}.md"

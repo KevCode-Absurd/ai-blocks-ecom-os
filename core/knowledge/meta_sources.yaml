@@ -1,0 +1,39 @@
+# Official Meta sources the agent keeps current. Tier 1 (platform primary source).
+#
+# pages: fetched directly over HTTPS (server-rendered developer docs). Snapshots are text only, hashed, and diffed.
+# help:  Meta Business Help Center policy articles. The policy pages on transparency.meta.com need a browser, so these
+#        come through the Meta Ads connector's help-article tool instead: meta_docs_sync writes the calls, your AI runs
+#        them and saves each answer with core.connect.mcp_capture, then meta_docs_sync folds them in.
+# Each policy rule in core/governance/meta_policy_rules.yaml names the help article it was written from; when that
+# article's text changes, the rule and its card are flagged needs_review until someone re-reads it.
+
+pages:
+  - id: api_versions
+    kind: versions
+    url: https://developers.facebook.com/docs/graph-api/changelog/versions/
+    title: Graph API and Marketing API versions, release and expiry dates
+  - id: graph_changelog
+    kind: changelog
+    url: https://developers.facebook.com/docs/graph-api/changelog/
+    title: Graph API changelog
+  - id: marketing_out_of_cycle
+    kind: changelog
+    url: https://developers.facebook.com/docs/marketing-api/out-of-cycle-changes/
+    title: Marketing API out-of-cycle changes
+
+help:
+  - id: personal_attributes
+    query: Meta advertising standards personal attributes in ad text
+    expect: "2557868957763449"
+  - id: ad_standards
+    query: about meta advertising standards
+    expect: "488043719226449"
+  - id: health_appearance
+    query: personal health and appearance advertising policy before and after images unrealistic results
+    expect: "2489235377779939"
+  - id: discriminatory_practices
+    query: unacceptable business practices misleading claims deceptive offers advertising policy
+    expect: "136164207100893"
+  - id: profanity_clickbait
+    query: ad text policy grammar profanity sensational content clickbait engagement bait
+    expect: "1246599319516044"

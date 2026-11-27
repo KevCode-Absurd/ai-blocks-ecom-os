@@ -1,0 +1,19 @@
+# Brand data, keys and outputs never go to git.
+.env
+.env.*
+!.env.example
+/clients/*
+!/clients/example-brand/
+*.duckdb
+*.duckdb.wal
+alwayson.db*
+alwayson.lock
+/agency/brands.yaml
+/agency/active_brand
+/pack_versions/*
+!/pack_versions/README.md
+*_PRIVATE.*
+__pycache__/
+.venv/
+dist/
+node_modules/
