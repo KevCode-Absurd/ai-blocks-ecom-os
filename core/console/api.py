@@ -70,10 +70,12 @@ def brand(root: Path) -> dict:
         ident = Workspace(str(root)).brain().get("identity") or {}
     except Exception:  # noqa: BLE001  (a brand folder that is not filled in yet)
         ident = {}
-    name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or root.name
+    import yaml  # noqa: PLC0415
+    ws = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (root / "workspace.yaml").exists() else {}
+    name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or ws.get("name") or root.name
     if not (root / "warehouse.duckdb").exists():   # a new brand: the console still opens (Agent, Settings), data screens wait
         return {"id": root.name, "name": name, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
-                "margin_tier": None, "currency": "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}
+                "margin_tier": None, "currency": ws.get("currency") or "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}
     con = _ro(root)
     try:
         last = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]

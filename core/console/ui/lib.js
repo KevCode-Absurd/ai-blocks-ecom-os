@@ -851,7 +851,7 @@
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  const ORDER = ["today", "agent", "actions", "profit", "goals", "budget", "simulator", "signals", "costs", "log", "learn", "lessons", "settings"];
+  const ORDER = ["today", "agent", "actions", "profit", "goals", "budget", "simulator", "signals", "costs", "log", "learn", "lessons", "settings", "setup"];
   const BREAK_AFTER = new Set(["profit", "simulator", "log", "lessons"]);
   const PRESETS = { "7d": 7, "30d": 30, "90d": 90, "12m": 365 };
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined };
@@ -1059,7 +1059,8 @@
     const online = !!(ag && ag.ready);
     const dry = act ? act.dry_run !== false : true;
     const pull = log && (log.items || []).find((x) => x.kind === "sync");
-    const errs = log ? (log.items || []).filter((x) => x.status === "FAIL" || (+x.errors || 0) > 0).length : 0;
+    const dayAgo = Date.now() - 864e5;   // only today's problems; old runs stay on the Log screen
+    const errs = log ? (log.items || []).filter((x) => (x.status === "FAIL" || (+x.errors || 0) > 0) && (!x.at || Date.parse(x.at) >= dayAgo)).length : 0;
     if (pillEl) {
       pillEl.classList.toggle("on", online);
       pillEl.querySelector("span").textContent = `Agent ${online ? (ag.running ? "working" : "online") : "off"}${dry ? " · dry run" : ""}`;
@@ -1067,7 +1068,7 @@
     }
     if (!st) return;
     const b = state.brand || {};
-    st.replaceChildren(
+    st.replaceChildren(...[   // replaceChildren would print a null as the word "null": drop the parts a new brand lacks
       h("span", { class: online ? "on" : null }, h("i", { class: "st-dot" }), online ? (ag.running ? "Agent working" : "Agent online") : "Agent off"),
       pull ? h("a", { href: "#log" }, "last pull " + shortTime(pull.at)) : null,
       h("span", null, dry ? "dry run" : "live"),
@@ -1077,7 +1078,7 @@
       ag && ag.pack ? h("span", null, "pack " + ag.pack) : null,
       h("span", { class: "grow" }),
       h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " jump"),
-      h("span", null, h("kbd", null, "/"), " search"));
+      h("span", null, h("kbd", null, "/"), " search")].filter(Boolean));
   }
   function clock() {
     const el = document.getElementById("clock");
@@ -1143,6 +1144,54 @@
     });
   }
 
+  /* An agency's brands: the brand name in the top bar becomes a menu. Switching only changes which brand the console
+     shows (POST /api/brands/switch); each brand's data stays in its own folder. */
+  async function brandSwitcher() {
+    let br;
+    try { br = await api("/api/brands"); } catch (e) { return; }
+    if (!br || (br.mode !== "agency" && br.brands.length < 2)) return;
+    const mark = document.querySelector(".top .mark");
+    const nm = document.getElementById("brand-name");
+    if (!mark || !nm) return;
+    const btn = h("button", { class: "bsw", type: "button", "aria-haspopup": "menu", "aria-label": "Switch brand" },
+      h("span", { class: "brand-name", id: "brand-name" }, nm.textContent),
+      h("span", { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>', style: { display: "contents" } }));
+    mark.replaceWith(h("div", { class: "mark" }, btn));
+    let menu = null;
+    const close = () => { if (menu) { menu.remove(); menu = null; } };
+    const go = async (b) => {
+      close();
+      if (b.id === br.current) return;
+      try { await api("/api/brands/switch", { method: "POST", body: { brand: b.id } }); location.hash = "#today"; location.reload(); }
+      catch (e) { toast(e.message, "err"); }
+    };
+    const addBrand = () => {
+      close();
+      modal({ title: "Add a brand", body: h("div", {},
+        h("p", {}, "Run this in the pack folder. It asks for the brand's name, store and ad account, then the brand shows in this menu."),
+        h("pre", { class: "num" }, "python -m core.pack add-brand")), actions: [{ label: "Done" }] });
+    };
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (menu) return close();
+      const r = btn.getBoundingClientRect();
+      const items = br.brands.map((b) => {
+        const it = h("button", { type: "button", role: "menuitem", "aria-current": String(b.id === br.current) }, b.label, h("small", {}, b.ready ? "ready" : b.setup));
+        it.addEventListener("click", () => go(b));
+        return it;
+      });
+      const add = h("button", { type: "button", role: "menuitem" }, "Add a brand", h("small", {}, "+"));
+      add.addEventListener("click", addBrand);
+      menu = h("div", { class: "bsw-menu", role: "menu", style: { left: `${r.left}px`, top: `${r.bottom + 8}px` } },
+        h("div", { class: "h" }, br.agency || "Brands"), ...items, h("hr"), add);
+      document.body.append(menu);
+      const first = menu.querySelector("button");
+      if (first) first.focus();
+    });
+    document.addEventListener("click", (ev) => { if (menu && !menu.contains(ev.target)) close(); });
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") close(); });
+  }
+
   async function boot() {
     theme(); keys(); clock(); setInterval(clock, 30000);
     try { state.brand = await api("/api/brand"); }
@@ -1154,9 +1203,9 @@
     }
     const nm = document.getElementById("brand-name");
     if (nm && state.brand && state.brand.name) nm.textContent = state.brand.name;
-    if (state.brand && state.brand.no_data) {   // a new brand: open on the Agent screen and say what is missing
-      if (!location.hash || location.hash === "#today") location.hash = "#agent";
-      toast(state.brand.no_data, "warn", { ms: 9000 });
+    brandSwitcher();
+    if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
+      if (!location.hash || location.hash === "#today") location.hash = "#setup";
     }
     buildRail(); buildRange();
     addEventListener("hashchange", () => show());

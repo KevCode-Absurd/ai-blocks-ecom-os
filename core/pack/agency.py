@@ -54,7 +54,10 @@ class Agency:
 
     def save(self, data: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        data["mode"] = "agency" if len(data["brands"]) > 1 else "single_brand"
+        if len(data["brands"]) > 1 or data.get("mode") == "agency":   # setup marks an agency even before its second brand
+            data["mode"] = "agency"
+        else:
+            data["mode"] = "single_brand"
         header = ("# Brands this install runs. Git ignores this file (it names real clients).\n"
                   "# Each brand's data lives only in clients/<id>/. Switch with: python -m core.pack switch <id>\n")
         self.file.write_text(header + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")

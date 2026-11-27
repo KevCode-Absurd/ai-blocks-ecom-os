@@ -218,6 +218,11 @@ def early_read_tickets(con, er: dict, existing: list, today: date, margin_mode: 
             continue
         r = con.execute("SELECT sum(spend), sum(purchases), sum(purchase_value) FROM main.meta_daily_insights "
                         "WHERE level='campaign' AND entity_id = ?", [str(x["campaign_id"])]).fetchone()
+        recent = con.execute("SELECT coalesce(sum(spend), 0) FROM main.meta_daily_insights WHERE level='campaign' AND entity_id = ? "
+                             "AND date > (SELECT max(date) - INTERVAL 3 DAY FROM main.meta_daily_insights)",
+                             [str(x["campaign_id"])]).fetchone()[0]
+        if float(recent or 0) <= 0:   # spent nothing in the last 3 days: already off in practice, so pausing it saves nothing
+            continue
         a = con.execute("SELECT sum(spend)/greatest(sum(purchases),1) FROM main.meta_daily_insights WHERE level='account' "
                         "AND date > ?", [str(today - timedelta(days=90))]).fetchone()[0]
         live = live_entity(con, "campaign", x["campaign_id"])
@@ -229,7 +234,7 @@ def early_read_tickets(con, er: dict, existing: list, today: date, margin_mode: 
                           "roas_window": round((r[2] or 0) / r[0], 2) if r[0] else 0, "window_days": x["age_days"],
                           "breakeven_roas": be, "p_breakeven_by_day14": x["p_breakeven_by_day14"]},
              "why": (f"Day {x['age_days']} of 14: the early-read model gives it a {x['p_breakeven_by_day14']:.0%} chance of "
-                     f"reaching break-even by day 14. {er['why']}."),
+                     f"reaching break-even by day 14. The model {er['why']}."),
              "rollback_trigger": "If you keep it running, the baseline rule judges it again at day 14.",
              "confidence": "medium"}
         t["validator"] = validators.run_all(t, brain, signal_status=signal, brand_root=root, today=str(today))

@@ -178,11 +178,12 @@ def serve(root: Path, port: int) -> None:
 
 def install_hint(root: Path, every: int) -> str:
     py = sys.executable
-    cmd = f'"{py}" -m core.alwayson tick "{root}"'
+    cmd = f'"{py}" -m core.alwayson tick ' + ("all" if root.name == "all" else f'"{root}"')
     if os.name == "nt":
         return (f'schtasks /Create /TN "AIBlocks always-on {root.name}" /SC MINUTE /MO {every} '
                 f'/TR "cmd /c cd /d \\"{REPO}\\" && {cmd.replace(chr(34), chr(92) + chr(34))}" /F')
-    return f"*/{every} * * * * cd '{REPO}' && {cmd} >> '{root}/outputs/alwayson/tick.log' 2>&1"
+    log = REPO / "agency" if root.name == "all" else root / "outputs" / "alwayson"
+    return f"*/{every} * * * * cd '{REPO}' && {cmd} >> '{log}/tick.log' 2>&1"
 
 
 def main(argv=None) -> int:
@@ -198,6 +199,23 @@ def main(argv=None) -> int:
     ap.add_argument("--name")
     ap.add_argument("--every", type=int, default=5)
     a = ap.parse_args(argv)
+    if a.brand == "all":   # an agency: one scheduled task wakes every brand in turn, each behind its own brand wall and lock
+        from core.pack.agency import Agency  # noqa: PLC0415
+        ids = [b for b in Agency(REPO).ids() if (REPO / "clients" / b).is_dir()]
+        if a.cmd == "install":
+            print(install_hint(REPO / "clients" / "all", a.every))
+            return 0
+        if a.cmd not in ("init", "tick", "status"):
+            ap.error("'all' works with init, tick, status and install")
+        rc = 0
+        for b in ids:
+            print(f"--- {b}")
+            try:
+                rc |= main([a.cmd, b, "--every", str(a.every)])
+            except SystemExit as e:  # one brand's problem never stops the others
+                print(f"{b}: {e}")
+                rc = 1
+        return rc
     root = _root(a.brand)
     p = lambda x: print(json.dumps(x, indent=2, default=str, ensure_ascii=False))  # noqa: E731
     if a.cmd == "init":

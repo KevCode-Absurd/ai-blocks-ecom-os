@@ -1,5 +1,8 @@
 """One command line for the agent pack.
 
+    python -m core.pack setup                                           first run: one brand or an agency, the first brand, the checklist
+    python -m core.pack add-brand                                       an agency adds its next brand
+    python -m core.pack next [<brand>]                                  the setup checklist: what is done, the next command
     python -m core.pack init  <brand> [--agent d2c-meta-media-buyer] [--currency INR] [--store shopify]
                                                                         make clients/<brand>/ ready to fill and add it to agency/brands.yaml
     python -m core.pack brands                                          list the brands this install runs (* = active)
@@ -127,9 +130,10 @@ def cmd_doctor(a) -> int:
     bb = ws / "brand_brain"
     filled = [p.name for p in sorted(bb.glob("[0-9]*.md")) if "[observed]" in p.read_text(encoding="utf-8") or "[owner]" in p.read_text(encoding="utf-8")]
     print(f"brand brain: {len(filled)} of {len(list(bb.glob('[0-9]*.md')))} files have sourced facts")
+    import re  # noqa: PLC0415
     has_key = bool(os.environ.get("GEMINI_API_KEY")) or any(
-        (d / ".env").exists() and "GEMINI_API_KEY=" in (d / ".env").read_text(encoding="utf-8", errors="ignore")
-        for d in [ws.resolve(), *ws.resolve().parents])  # same lookup as gemini_tag.py; the key itself is never printed
+        (d / ".env").exists() and re.search(r"(?m)^[ \t]*GEMINI_API_KEY[ \t]*=[ \t]*\S+", (d / ".env").read_text(encoding="utf-8", errors="ignore"))
+        for d in [ws.resolve(), *ws.resolve().parents])  # same lookup as gemini_tag.py; an empty slot is not a key; never printed
     print("gemini key: " + ("found" if has_key else "missing (creative labels and script maps will be skipped)"))
     return rc or rc2
 
@@ -232,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--currency", default="INR")
     p.add_argument("--store", default="unknown", help="shopify, woocommerce, magento, custom, ...")
     p.set_defaults(fn=cmd_init)
+    from core.pack.setup import add_parsers as add_setup
+    add_setup(sub)
     from core.pack.agency import cmd_brands, cmd_switch
     from core.pack.contracts import cmd_contracts
     from core.pack.manifest import cmd_manifest

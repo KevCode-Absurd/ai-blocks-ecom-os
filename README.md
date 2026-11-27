@@ -1,6 +1,6 @@
 # Your Meta media-buying agent
 
-This folder is a complete AI media buyer for one D2C brand on Meta (Facebook and Instagram ads). It reads your whole ad
+This folder is a complete AI media buyer for D2C brands on Meta (Facebook and Instagram ads). It reads your whole ad
 account history, your store's orders and your margins. It works out what made gross profit and what wasted money, and
 each week it proposes what to change. You approve or reject every proposal. Nothing in your ad account changes on its
 own.
@@ -22,12 +22,18 @@ brand's data and results so far. It runs on your own computer and your own Claud
 
 ## Start here
 
+**Windows:** double-click `setup.cmd`. **Mac or Linux:** `bash setup.sh`. **Claude Code:** open this folder and type
+`/setup`. It installs everything, asks whether you run one brand or several (agency), makes your first brand folder,
+and shows the checklist of what is left. Then `open-console.cmd` (or `bash open-console.sh`) opens the console.
+
 **New? Follow [docs/START_HERE.md](docs/START_HERE.md)**: one path from the unzipped folder to an agent that keeps
 its own data fresh, learns from your account and talks to you in the console. The guides below go deeper on each step.
 
 | Step | Guide | Time |
 |---|---|---|
-| 1. Install | [docs/SETUP.md](docs/SETUP.md) | 15 min |
+| 1. Install and set up (one click) | [docs/START_HERE.md](docs/START_HERE.md) | 15 min |
+| Agencies: many brands | [docs/AGENCY.md](docs/AGENCY.md) | 5 min a brand |
+| Everything it does, in one place | [docs/SPEC.md](docs/SPEC.md) | reference |
 | 2. Give it read-only access | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) | 30 min |
 | 3. Make your brand folder, in your branding | [docs/ONBOARDING.md](docs/ONBOARDING.md) | 30 to 60 min |
 | 4. Add your store data | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | depends on your store |
@@ -59,5 +65,9 @@ from someone, start with [docs/HANDOFF.md](docs/HANDOFF.md).
 | `knowledge/playbooks/meta/` | The playbook: expert media-buying rules as cards, filtered to brands like yours at run time |
 | `clients/<brand>/` | Your brand's workspace: brand brain, inputs, Meta history, every output, memory. Private. |
 | `docs/` | These guides |
+| `setup.cmd`, `setup.sh` | One-click install and setup |
+| `open-console.cmd`, `open-console.sh` | Open the console for the active brand |
+| `.claude/commands/` | Claude Code commands: `/setup`, `/add-brand`, `/brand`, `/onboard`, `/weekly`, `/ask`, `/status` |
+| `agency/` | Who runs this install, the brand list and the active brand |
 | `CLAUDE.md` | Instructions Claude Code follows when it works in this folder |
 | `PACK.json` | What was packed, what was left out and why, and a fingerprint of every file |

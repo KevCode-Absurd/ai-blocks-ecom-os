@@ -7,6 +7,8 @@ comes from core/console/api.py, the simulator (core/sim) and the budget curves (
 talks to Meta or sends a message: approvals land in the decision ledger and dry run stays on.
 
 API (JSON):
+  GET  /api/brands   POST /api/brands/switch {brand}   (an agency's brands; switching changes the active brand)
+  GET  /api/setup    (the setup checklist: each step done or not, and the next command)
   GET  /api/brand    GET /api/impact  (money levers in rupees a month, the agent's record, decisions)
   GET  /api/today?from=&to=
   GET  /api/profit?from=&to=&days=all|sale|nonsale
@@ -38,6 +40,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from core.console import api
+from core.pack import setup
 
 UI = Path(__file__).with_name("ui")
 FONTS = Path(__file__).resolve().parents[1] / "sim" / "static"
@@ -46,15 +49,26 @@ TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".s
 
 
 def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
-    root = Path(root).resolve()
     lock = threading.Lock()
-    state: dict = {}
+    state: dict = {"root": Path(root).resolve()}
+
+    def R() -> Path:  # the brand folder being shown; an agency switches it from the top bar
+        return state["root"]
 
     def sim():
         if "sim" not in state:
             from core.sim.run import Sim  # noqa: PLC0415
-            state["sim"] = Sim(root)
+            state["sim"] = Sim(R())
         return state["sim"]
+
+    def switch(brand: str) -> dict:
+        from core.pack.agency import Agency  # noqa: PLC0415
+        ag = Agency(R().parents[1])
+        ag.switch(brand)                     # refuses an unknown brand or a missing folder
+        with lock:
+            state["root"] = (R().parent / brand).resolve()
+            state.pop("sim", None)
+        return setup.brands(R())
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype="application/json"):
@@ -92,41 +106,45 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                     return self._static(u.path)
                 p = u.path[5:]
                 if p == "brand":
-                    return self._send(200, api.brand(root))
+                    return self._send(200, api.brand(R()))
+                if p == "brands":
+                    return self._send(200, setup.brands(R()))
+                if p == "setup":
+                    return self._send(200, setup.checklist(R()))
                 if p == "today":
-                    return self._send(200, api.today(root, q.get("from"), q.get("to")))
+                    return self._send(200, api.today(R(), q.get("from"), q.get("to")))
                 if p == "profit":
-                    return self._send(200, api.profit(root, q.get("from"), q.get("to"), q.get("days", "all")))
+                    return self._send(200, api.profit(R(), q.get("from"), q.get("to"), q.get("days", "all")))
                 if p == "costs":
-                    return self._send(200, api.costs(root, q.get("q", "")))
+                    return self._send(200, api.costs(R(), q.get("q", "")))
                 if p == "actions":
-                    return self._send(200, api.actions(root))
+                    return self._send(200, api.actions(R()))
                 if p == "settings":
-                    return self._send(200, api.settings(root))
+                    return self._send(200, api.settings(R()))
                 if p == "impact":
                     with lock:
-                        return self._send(200, api.impact(root, sim()))
+                        return self._send(200, api.impact(R(), sim()))
                 if p == "goals":
                     with lock:
-                        return self._send(200, api.goals_info(root, sim()))
+                        return self._send(200, api.goals_info(R(), sim()))
                 if p == "bench":
-                    return self._send(200, api.bench_info(root))
+                    return self._send(200, api.bench_info(R()))
                 if p == "learn":
-                    return self._send(200, api.learn_info(root))
+                    return self._send(200, api.learn_info(R()))
                 if p == "agent":
                     from core.console import agent  # noqa: PLC0415
-                    return self._send(200, agent.info(root))
+                    return self._send(200, agent.info(R()))
                 if p == "lessons":
                     from core.console import lessons  # noqa: PLC0415
                     with lock:
-                        return self._send(200, lessons.lessons(root))
+                        return self._send(200, lessons.lessons(R()))
                 if p == "grade":
-                    return self._send(200, api.grade_sheet(root, q.get("run")))
+                    return self._send(200, api.grade_sheet(R(), q.get("run")))
                 if p == "versions/scorecard":
-                    body, ctype, fname = api.versions_scorecard(root, q.get("version", ""))
+                    body, ctype, fname = api.versions_scorecard(R(), q.get("version", ""))
                     return self._download(body, ctype, fname)
                 if p == "goals/report":
-                    body, ctype, fname = api.goals_report(root, q.get("format", "html"))
+                    body, ctype, fname = api.goals_report(R(), q.get("format", "html"))
                     return self._download(body, ctype, fname)
                 if p == "sim/info":
                     return self._send(200, sim().info())
@@ -140,11 +158,15 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                         return self._send(200, curves.curves(sim(), q.get("from"), q.get("to")))
                 if p in ("signals", "knowledge", "compliance", "log"):   # tracking, Meta facts, ad checks, the agent's log
                     from core.console import signals  # noqa: PLC0415
-                    return self._send(200, getattr(signals, p)(root, **q))
+                    return self._send(200, getattr(signals, p)(R(), **q))
                 return self._send(404, {"error": "not found"})
             except (ValueError, KeyError) as e:
                 return self._send(400, {"error": str(e)})
-            except Exception as e:  # noqa: BLE001
+            except BaseException as e:  # noqa: BLE001  (SystemExit from a script must not drop the connection)
+                if not (R() / "warehouse.duckdb").exists():   # a new brand: data screens wait for the first sync
+                    return self._send(409, {"error": f"No data yet. Run the first sync: python -m core.pack sync {R().name}", "no_data": True})
+                if isinstance(e, KeyboardInterrupt):
+                    raise
                 traceback.print_exc()
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
@@ -154,73 +176,75 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                 b = json.loads(self.rfile.read(n) or b"{}")
                 p = urlparse(self.path).path[5:]
                 by = owner
+                if p == "brands/switch":
+                    return self._send(200, switch(b["brand"]))
                 if p == "costs/sku":
-                    return self._send(200, api.edit_sku_cost(root, b["sku"], float(b["unit_cost"]), by, b.get("from"), b.get("why", "")))
+                    return self._send(200, api.edit_sku_cost(R(), b["sku"], float(b["unit_cost"]), by, b.get("from"), b.get("why", "")))
                 if p == "costs/assumption":
-                    return self._send(200, api.edit_assumption(root, b["key"], float(b["value"]), by, b.get("from"), b.get("why", "")))
+                    return self._send(200, api.edit_assumption(R(), b["key"], float(b["value"]), by, b.get("from"), b.get("why", "")))
                 if p == "actions/decide":
-                    r = api.decide(root, b["ticket_id"], b["decision"], by, b.get("why", ""))
+                    r = api.decide(R(), b["ticket_id"], b["decision"], by, b.get("why", ""))
                     return self._send(r.get("status", 200), r)
                 if p == "settings/control_mode":
-                    return self._send(200, api.set_control_mode(root, b["mode"], by, b.get("why", "")))
+                    return self._send(200, api.set_control_mode(R(), b["mode"], by, b.get("why", "")))
                 if p == "settings/autonomy":
-                    return self._send(200, api.set_autonomy(root, b["action"], b["mode"], by, b.get("why", "")))
+                    return self._send(200, api.set_autonomy(R(), b["action"], b["mode"], by, b.get("why", "")))
                 if p == "settings/channel":
-                    return self._send(200, api.set_channel(root, b["channel"], b.get("email_to"), by))
+                    return self._send(200, api.set_channel(R(), b["channel"], b.get("email_to"), by))
                 if p == "grade":
-                    return self._send(200, api.grade_save(root, b, by))
+                    return self._send(200, api.grade_save(R(), b, by))
                 if p == "learn/draft":
-                    return self._send(200, api.learn_draft(root, b, by))
+                    return self._send(200, api.learn_draft(R(), b, by))
                 if p.startswith("versions/"):
-                    return self._send(200, api.versions_action(root, p.split("/", 1)[1], b, by))
+                    return self._send(200, api.versions_action(R(), p.split("/", 1)[1], b, by))
                 if p.startswith("agent/"):
                     from core.console import agent  # noqa: PLC0415
                     act = p.split("/", 1)[1]
                     if act == "say":
-                        return self._send(200, agent.say(root, b.get("text", ""), b.get("kind", "question")))
+                        return self._send(200, agent.say(R(), b.get("text", ""), b.get("kind", "question")))
                     if act == "run":
-                        return self._send(200, agent.run_now(root))
+                        return self._send(200, agent.run_now(R()))
                     if act == "timer":
-                        return self._send(200, agent.add_timer(root, b))
+                        return self._send(200, agent.add_timer(R(), b))
                     if act == "cancel":
-                        return self._send(200, agent.cancel(root, b.get("ref", "")))
+                        return self._send(200, agent.cancel(R(), b.get("ref", "")))
                     if act == "memory":
-                        return self._send(200, agent.save_instructions(root, b.get("instructions", ""), by))
+                        return self._send(200, agent.save_instructions(R(), b.get("instructions", ""), by))
                     if act == "send":
-                        return self._send(200, agent.set_send(root, bool(b.get("on")), by))
+                        return self._send(200, agent.set_send(R(), bool(b.get("on")), by))
                     if act == "setup":
-                        return self._send(200, agent.setup(root))
+                        return self._send(200, agent.setup(R()))
                 if p == "lessons/refresh":
                     from core.console import lessons  # noqa: PLC0415
                     with lock:
-                        return self._send(200, lessons.refresh(root))
+                        return self._send(200, lessons.refresh(R()))
                 if p == "golden/run":
                     with lock:
-                        return self._send(200, api.golden_run(root))
+                        return self._send(200, api.golden_run(R()))
                 if p == "settings/enhancement":
-                    return self._send(200, api.set_enhancement(root, b["name"], bool(b["on"]), by))
+                    return self._send(200, api.set_enhancement(R(), b["name"], bool(b["on"]), by))
                 with lock:
                     if p == "sim/run":
                         from core.sim.run import write  # noqa: PLC0415
                         r = sim().run(b["test_from"], b.get("test_to") or None, b.get("money"), b.get("efficiency"),
                                       b.get("scenarios"), b.get("policy_rules"))
                         if b.get("write", True):     # false: a quick read (the Simulator header) that must not replace the owner's last replay
-                            write(root, r)
+                            write(R(), r)
                         return self._send(200, r)
                     if p == "sim/whatif":
                         from core.sim import agent  # noqa: PLC0415
                         return self._send(200, agent.whatif(sim(), b["rule"], b.get("knobs") or {}, b["test_from"],
                                                             b.get("test_to"), b.get("money")))
                     if p == "bench/run":
-                        return self._send(200, api.bench_run(root, b))
+                        return self._send(200, api.bench_run(R(), b))
                     if p == "bench/track":
-                        return self._send(200, api.bench_track(root, b, by))
+                        return self._send(200, api.bench_track(R(), b, by))
                     if p == "bench/rule":
-                        return self._send(200, api.bench_rule(root, b, by))
+                        return self._send(200, api.bench_rule(R(), b, by))
                     if p == "goals/test":
-                        return self._send(200, api.goals_test(root, sim(), b))
+                        return self._send(200, api.goals_test(R(), sim(), b))
                     if p == "goals/set":
-                        return self._send(200, api.goals_set(root, sim(), b, by))
+                        return self._send(200, api.goals_set(R(), sim(), b, by))
                     if p == "curves/plan":
                         from core.sim import curves  # noqa: PLC0415
                         return self._send(200, curves.plan(sim(), float(b.get("budget_change", 0)), b.get("from"), b.get("to"),
@@ -235,15 +259,24 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
         def log_message(self, *a):
             pass
 
-    print(f"Console for {root.name}: http://127.0.0.1:{port}  (Ctrl+C to stop)")
+    print(f"Console for {R().name}: http://127.0.0.1:{port}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 
 
 def main(argv=None) -> int:
     import argparse  # noqa: PLC0415
     ap = argparse.ArgumentParser(prog="python -m core.console")
-    ap.add_argument("brand_folder")
+    ap.add_argument("brand_folder", nargs="?", help="clients/<brand>; leave out to open the active brand")
     ap.add_argument("--port", type=int, default=8767)
     a = ap.parse_args(argv)
-    serve(Path(a.brand_folder), a.port)
+    folder = a.brand_folder
+    if not folder:
+        from core.pack.agency import Agency  # noqa: PLC0415
+        ag = Agency()
+        b = ag.active() or (ag.ids() or [None])[0]
+        if not b:
+            print("no brand yet: run  python -m core.pack setup")
+            return 1
+        folder = str(ag.clients / b)
+    serve(Path(folder), a.port)
     return 0

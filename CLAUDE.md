@@ -3,6 +3,16 @@
 This folder is a Meta media-buying agent for D2C brands. Brand workspaces are in `clients/<brand>/`. Read `README.md`
 and `docs/HOW_IT_WORKS.md` before changing anything.
 
+## First run
+If `.venv` is missing, or `python -m core.pack brands` shows no brand (or only `example-brand`), offer `/setup` before
+anything else. The slash commands in `.claude/commands/` cover the common jobs: `/setup`, `/add-brand`, `/brand`,
+`/onboard`, `/weekly`, `/ask`, `/status`.
+
+## Which brand
+One install can run many brands (an agency). Every command works on one brand; the active one is in
+`agency/active_brand` (`python -m core.pack brands`). In an agency install, say which brand you are working on before
+you run anything, and never carry a fact, a number or a file from one brand into another.
+
 ## Never
 - Never call a Meta tool or endpoint that creates, updates, activates, pauses or deletes anything, unless the owner has
   approved that exact ticket in this session and the brand is at autonomy level 2. Read-only tools only by default.

@@ -10,8 +10,8 @@ you should see, and where to read more.
 | Step | What you end up with | Time |
 |---|---|---|
 | 0. Before you start | the accounts and tools in hand | 10 min |
-| 1. Install | the code runs and its tests pass | 15 min |
-| 2. Make your brand folder | `clients/<brand>/` | 5 min |
+| 1. Install and set up (one click) | the code runs, its tests pass, your brand folder is made | 15 min |
+| 2. Agencies: more brands | one folder per brand, a brand menu in the console | 5 min a brand |
 | 3. Connect your data (read-only) | a Meta token, your orders, your costs | 30 to 60 min |
 | 4. First sync | your warehouse, built once | 5 to 30 min, unattended |
 | 5. Tell it about the business | margins, targets, voice | 30 min |
@@ -36,9 +36,49 @@ You need:
 Everything about your brand stays in `clients/<brand>/` on your computer. Git ignores it, and it never leaves the
 machine unless you copy it somewhere.
 
-## 1. Install
+## 1. Install and set up: one click
 
-Unzip into an empty folder. Open a terminal in that folder (the one with `pyproject.toml` in it):
+Unzip into an empty folder, then:
+
+| Computer | Do this |
+|---|---|
+| **Windows** | Double-click **`setup.cmd`** |
+| **Mac or Linux** | Open a terminal in the folder and run `bash setup.sh` |
+| **Claude Code** | Open the folder in Claude Code and type **`/setup`**. It runs the same steps with you and explains each one |
+
+Setup does five things, and you can run it again any time (it skips what is done):
+1. finds Python 3.11 or newer;
+2. makes a private environment in `.venv` and installs the agent;
+3. runs the agent's checks (every test should pass);
+4. checks that Claude Code is installed;
+5. asks who you are, then makes your first brand folder.
+
+**The questions it asks:**
+
+| Question | Why |
+|---|---|
+| Do you run your own brand, or ads for several brands (agency or freelancer)? | An agency install keeps every brand behind its own wall, with a brand menu in the console |
+| Agencies: your agency's name, and which brand to set up first | You add the others later with `python -m core.pack add-brand` |
+| The brand's name, store platform and currency | The folder `clients/<brand>/`, and how sales are read |
+| The Meta ad account id (`act_...`, in the Ads Manager address bar) | So the history pull knows where to read. You can add it later |
+
+**You should see** a checklist like this, with the next step and its command:
+
+```
+Lumen Skin (lumen-skin): 1 of 10 setup steps done
+  [x] Brand folder           a private home for this brand's data
+  [ ] Meta, read-only        the agent can read the ad account
+  ...
+Next: Meta, read-only
+  put META_ACCESS_TOKEN in clients/lumen-skin/.env (docs/PERMISSIONS.md, section 2)
+```
+
+Run `python -m core.pack next` at any time to see it again. The console's **Setup** screen shows the same path.
+
+The brand folder holds a blank brand brain, input templates, settings, `connections.yaml` (where the data comes from)
+and a `.env` file with empty slots for your keys. Keys go in that file, and nowhere else.
+
+**Doing it by hand instead:**
 
 ```bash
 python -m venv .venv
@@ -46,21 +86,24 @@ python -m venv .venv
 # macOS/Linux:  source .venv/bin/activate
 pip install -e ".[dev,agent]"
 python -m pytest core/test -q
+python -m core.pack setup
 ```
 
-**You should see** every test pass, with dots and no `F`. On Windows, if any command prints `UnicodeEncodeError`, run
-`set PYTHONIOENCODING=utf-8` (or `$env:PYTHONIOENCODING="utf-8"` in PowerShell) first. Keep this terminal open with
-the environment active for every step below.
+On Windows, if any command prints `UnicodeEncodeError`, run `$env:PYTHONIOENCODING="utf-8"` in PowerShell first.
 
-## 2. Make your brand folder
+## 2. Running several brands (agencies)
+
+Skip this if you run one brand. Each brand you add gets its own folder, keys, data, memory and schedule. A run for one
+brand cannot read another brand's folder: the code refuses it.
 
 ```bash
-python -m core.pack init my-brand --store shopify      # or woocommerce, magento, bigcommerce, custom
+python -m core.pack add-brand          # the same questions, for the next brand
+python -m core.pack brands             # the list; * marks the brand every command uses
+python -m core.pack switch <brand>     # change the active brand
 ```
 
-`my-brand` is a short id with no spaces. This makes `clients/my-brand/` with a blank brand brain, input templates, a
-settings file and `.env.example`. Copy `.env.example` to `.env` in the same folder. All keys go in that file, and
-nowhere else.
+In the console, the brand name at the top left becomes a menu: pick a brand to switch. The whole guide for agencies is
+[AGENCY.md](AGENCY.md).
 
 ## 3. Connect your data (read-only)
 
@@ -124,13 +167,14 @@ analysis, in your colours). This is the heaviest run on your plan. Later runs ar
 ## 7. Open the console
 
 ```bash
-python -m core.console clients/my-brand
+python -m core.console            # or double-click open-console.cmd (Windows), bash open-console.sh (Mac)
 ```
 
 Open **http://127.0.0.1:8767**. It runs on your computer only. The screens:
 
 | Screen | What it is for |
 |---|---|
+| **Setup** | How far this brand is from a working agent, and the next step to take |
 | **Today** | Yesterday and the last 30 days in rupees of gross profit, not just ROAS |
 | **Agent** | The always-on agent, live: what wakes it, what it is doing, the conversation, its memory, what it has learned |
 | **Actions** | Every proposed change: evidence, money at stake, undo. Approve or reject, with a reason |

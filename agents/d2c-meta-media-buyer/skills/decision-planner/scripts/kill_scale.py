@@ -166,7 +166,7 @@ def run(path: str, days: int = 90) -> dict:
            "lines": lines(target, alpha, min([a["spend"] for a in ads] or [target]), s_max) if target else [],
            "no_purchase_kill_spend": round(target * -math.log(alpha), 2) if target else None,
            "top_2pct_share_of_spend": round(sum(a["spend"] for a in top[:k]) / tot_sp, 3) if tot_sp else None,
-           "healthy": "the top 1-2% of ads take about half the spend, and Kill is empty"}
+           "healthy": "the top 1-2% of ads take about half the spend, and no ad sits in Kill"}
     out = root / "outputs" / "decision-planner"
     out.mkdir(parents=True, exist_ok=True)
     (out / "kill_scale.json").write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")

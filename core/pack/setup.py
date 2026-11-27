@@ -1,0 +1,317 @@
+"""First-run setup for a fresh pack: who is setting up (one brand, or an agency with many), the first brand, and the
+checklist that says what is done and what to do next.
+
+    python -m core.pack setup                       asks a few questions, then makes the brand folder
+    python -m core.pack setup --who agency --agency-name "North Media" --brand-name "Lumen Skin" --store shopify --currency INR --account act_123 --yes
+    python -m core.pack add-brand                   an agency adds its next brand (same questions, minus "who are you")
+    python -m core.pack next [<brand>]              the setup checklist for a brand: done, next, and the command to run
+
+The console shows the same checklist on its Setup screen (GET /api/setup) and lists an agency's brands in the top bar
+(GET /api/brands, POST /api/brands/switch). Nothing here talks to Meta or the store: it only writes files inside
+agency/ and clients/<brand>/, and it never writes a key (it makes .env with empty slots for the owner to fill).
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from argparse import Namespace
+from datetime import date
+from pathlib import Path
+
+import yaml
+
+from core.pack.agency import Agency, BrandWallError, check_brand_id
+from core.pack.contracts import CURRENCIES, STORES
+
+REPO = Path(__file__).resolve().parents[2]
+WHO = {"owner": "I run my own brand", "agency": "I run ads for several brands (agency or freelancer)"}
+ACCOUNT = re.compile(r"^(act_)?\d{5,20}$")
+ENV_SLOTS = ("# Keys for this brand only. Git ignores this file. Never paste these into chat or code.\n"
+             "# Read-only Meta token (ads_read). How to make one: docs/PERMISSIONS.md, section 2.\n"
+             "META_ACCESS_TOKEN=\n"
+             "# Optional: Shopify Admin API read token (read_orders, read_products), if you are not dropping CSV exports.\n"
+             "SHOPIFY_ACCESS_TOKEN=\n"
+             "# Optional: labels every ad's creative (shot type, hook, offer). A few cents per hundred ads.\n"
+             "GEMINI_API_KEY=\n")
+
+
+def slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:40].strip("-")
+    return s if len(s) >= 2 else ""
+
+
+def profile_path(repo: Path = REPO) -> Path:
+    return repo / "agency" / "profile.yaml"
+
+
+def load_profile(repo: Path = REPO) -> dict:
+    p = profile_path(repo)
+    return (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+
+
+# ------------------------------------------------------------------ questions
+
+def _ask(q: str, default: str = "", choices: list[str] | None = None, check=None) -> str:
+    hint = f" [{default}]" if default else ""
+    while True:
+        try:
+            v = input(f"{q}{hint}: ").strip() or default
+        except EOFError:
+            v = default
+        if choices and v not in choices:
+            print("  pick one of: " + ", ".join(choices))
+            continue
+        err = check(v) if check else None
+        if err:
+            print("  " + err)
+            continue
+        return v
+
+
+def ask_missing(a: Namespace, adding: bool) -> Namespace:
+    """Fill whatever the flags left out by asking. With --yes, use the defaults and never ask."""
+    interactive = not a.yes and sys.stdin.isatty()
+    prof = load_profile()
+    if not adding and not a.who:
+        if interactive:
+            print("\nWho is setting this up?\n  1  " + WHO["owner"] + "\n  2  " + WHO["agency"])
+            a.who = {"1": "owner", "2": "agency"}[_ask("Type 1 or 2", "1", ["1", "2"])]
+        else:
+            a.who = "owner"
+    a.who = a.who or prof.get("who") or "owner"
+    if a.who == "agency" and not a.agency_name and not prof.get("name"):
+        a.agency_name = _ask("Your agency's name", "My agency") if interactive else "My agency"
+    if not a.brand_name:
+        if not interactive:
+            raise SystemExit("refused: give --brand-name (the brand's name, e.g. \"Lumen Skin\")")
+        first = "Which brand do you want to set up first?" if a.who == "agency" and not adding else "Brand name"
+        a.brand_name = _ask(first, check=lambda v: None if slug(v) else "use at least two letters or digits")
+    a.brand_id = a.brand_id or slug(a.brand_name)
+    if interactive and not a.store:
+        a.store = _ask("Store platform (" + ", ".join(STORES) + ")", "shopify", list(STORES))
+    if interactive and not a.currency:
+        a.currency = _ask("Currency (" + ", ".join(CURRENCIES) + ")", "INR", list(CURRENCIES))
+    if interactive and a.account is None:
+        a.account = _ask("Meta ad account id (act_..., in Ads Manager's URL; Enter to add later)", "",
+                         check=lambda v: None if not v or ACCOUNT.match(v) else "it looks like act_1234567890")
+    a.store, a.currency = a.store or "shopify", a.currency or "INR"
+    return a
+
+
+# ------------------------------------------------------------------ the work
+
+def make_brand(a: Namespace, repo: Path = REPO) -> dict:
+    """Make clients/<brand>/ the same way `core.pack init` does, then fill in what setup knows."""
+    from core.pack.__main__ import cmd_init  # noqa: PLC0415
+    check_brand_id(a.brand_id)
+    if a.store not in STORES:
+        raise BrandWallError(f"--store must be one of {', '.join(STORES)}")
+    if a.currency not in CURRENCIES:
+        raise BrandWallError(f"--currency must be one of {', '.join(CURRENCIES)}")
+    import contextlib, io  # noqa: E401,PLC0415
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):   # init's own hints are for the bare command; setup prints the checklist instead
+        rc = cmd_init(Namespace(brand=a.brand_id, agent=a.agent, currency=a.currency, store=a.store))
+    if rc:
+        print(buf.getvalue())
+        raise SystemExit(rc)
+    ws = repo / "clients" / a.brand_id
+    ag = Agency(repo)
+    data = ag.load()
+    for b in data["brands"]:
+        if b["id"] == a.brand_id:
+            b["label"] = a.brand_name
+    if any(b["id"] == "example-brand" for b in data["brands"]) and a.brand_id != "example-brand":
+        data["brands"] = [b for b in data["brands"] if b["id"] != "example-brand"]  # the blank demo makes way for a real brand
+    if a.who == "agency":
+        data["mode"] = "agency"                        # an agency is an agency even with one brand on the list so far
+    ag.save(data)
+    ag.switch(a.brand_id)
+    wsy = ws / "workspace.yaml"
+    w = yaml.safe_load(wsy.read_text(encoding="utf-8")) or {}
+    w["name"] = a.brand_name
+    if a.website:
+        w["website"] = a.website
+    wsy.write_text(yaml.safe_dump(w, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    conn = ws / "connections.yaml"
+    if not conn.exists():
+        acct = (a.account or "").strip()
+        if acct and not acct.startswith("act_"):
+            acct = "act_" + acct
+        conn.write_text("# How this brand's data gets in. Keys go in .env in this folder, never here.\n" + yaml.safe_dump({
+            "meta": {"route": "api", "account_id": acct},
+            "store": {"route": "csv_drop", "platform": a.store, "domain": a.website or ""},
+            "costs": {"route": "csv"},
+            "schedule": {"daily_at": "07:00", "lookback_days": 28}}, sort_keys=False), encoding="utf-8")
+    env = ws / ".env"
+    if not env.exists():
+        env.write_text(ENV_SLOTS, encoding="utf-8")
+    prof = load_profile(repo)
+    prof.update({"who": a.who, "set_up": prof.get("set_up") or str(date.today())})
+    if a.who == "agency":
+        prof["name"] = a.agency_name or prof.get("name") or "My agency"
+    profile_path(repo).parent.mkdir(parents=True, exist_ok=True)
+    profile_path(repo).write_text("# Who runs this install. Git ignores it.\n" + yaml.safe_dump(prof, sort_keys=False, allow_unicode=True),
+                                  encoding="utf-8")
+    return {"brand": a.brand_id, "folder": ws}
+
+
+# ------------------------------------------------------------------ the checklist
+
+def _env_has(ws: Path, key: str) -> bool:
+    """Is a value set for key in the brand's .env (or the install's root .env)? Reads presence only, never the value out."""
+    for f in (ws / ".env", ws.parents[1] / ".env"):
+        if f.exists() and re.search(rf"(?m)^[ \t]*{key}[ \t]*=[ \t]*\S+", f.read_text(encoding="utf-8", errors="ignore")):
+            return True
+    return False
+
+
+def _sourced(p: Path) -> bool:
+    if not p.exists():
+        return False
+    t = p.read_text(encoding="utf-8", errors="ignore")
+    return "[owner]" in t or "[observed]" in t
+
+
+def checklist(ws: Path) -> dict:
+    """Every setup step for one brand: done or not, what it gives you, and the exact next command. Read-only."""
+    ws = Path(ws).resolve()
+    b = ws.name
+    conn = (yaml.safe_load((ws / "connections.yaml").read_text(encoding="utf-8")) or {}) if (ws / "connections.yaml").exists() else {}
+    meta = conn.get("meta") or {}
+    route = meta.get("route", "api")
+    acct = meta.get("account_id") or "act_<your ad account id>"
+    inputs = ws / "inputs"
+    has_orders = any((inputs / f).exists() for f in ("order_lines.csv", "store_monthly.csv")) or any((inputs / "drop").glob("*.csv"))
+    has_costs = (inputs / "sku_cogs.csv").exists() or (inputs / "category_margins.csv").exists()
+    meta_files = [p for p in (ws / "meta").glob("*.csv")] if (ws / "meta").exists() else []
+    st = lambda done: "done" if done else "todo"  # noqa: E731
+    steps = [
+        {"id": "folder", "title": "Brand folder", "gives": "a private home for this brand's data",
+         "status": st((ws / "workspace.yaml").exists()), "cmd": f"python -m core.pack setup"},
+        {"id": "meta_access", "title": "Meta, read-only", "gives": "the agent can read the ad account",
+         "status": st(route == "mcp" or _env_has(ws, "META_ACCESS_TOKEN")),
+         "cmd": f"put META_ACCESS_TOKEN in clients/{b}/.env (docs/PERMISSIONS.md, section 2)",
+         "note": "or use Claude's Meta Ads connector: set meta.route: mcp in connections.yaml"},
+        {"id": "meta_history", "title": "Ad history pulled", "gives": "every campaign, ad set and ad, by day",
+         "status": st(len(meta_files) > 0), "cmd": f"python -m core.pack pull {b} --account {acct}"},
+        {"id": "orders", "title": "Store orders", "gives": "real sales, not just what Meta claims",
+         "status": st(has_orders), "cmd": f"drop your order export in clients/{b}/inputs/drop/ (docs/DATA_CONTRACT.md)"},
+        {"id": "costs", "title": "Product costs", "gives": "profit after ads, not just ROAS",
+         "status": st(has_costs), "cmd": f"python -m core.pack costs {b} costs.csv --activate"},
+        {"id": "warehouse", "title": "First sync", "gives": "one warehouse every screen reads",
+         "status": st((ws / "warehouse.duckdb").exists()), "cmd": f"python -m core.pack sync {b}"},
+        {"id": "economics", "title": "Margins and targets", "gives": "the break-even and target ROAS",
+         "status": st(_sourced(ws / "brand_brain" / "09_economics.md")),
+         "cmd": f"in Claude Code: /onboard {b}  (or fill clients/{b}/brand_brain/09_economics.md)"},
+        {"id": "review", "title": "First history review", "gives": "what made money, what wasted it, this week's plan",
+         "status": st((ws / "outputs" / "agent" / "brief.md").exists()),
+         "cmd": f"python -m core.runtime.run clients/{b} --job history_review --engine subscription --model claude-opus-5-5"},
+        {"id": "alwayson", "title": "Always-on agent", "gives": "it syncs every morning and tells you when to act",
+         "status": st((ws / "alwayson.db").exists() and (ws / "memory").exists()), "cmd": f"python -m core.alwayson init {b}"},
+        {"id": "schedule", "title": "Wakes on its own", "gives": "runs with no terminal open",
+         "status": st((ws / "outputs" / "alwayson" / "last_tick.json").exists()),
+         "cmd": f"python -m core.alwayson install {b}  (prints one command for you to run)"},
+        {"id": "approvals", "title": "Approvals channel", "gives": "yes or no from email, Slack or WhatsApp",
+         "status": st((ws / "approvals.yaml").exists()), "optional": True,
+         "cmd": f"copy agents/d2c-meta-media-buyer/templates/approvals.example.yaml to clients/{b}/approvals.yaml"},
+    ]
+    need = [s for s in steps if not s.get("optional")]
+    done = sum(s["status"] == "done" for s in need)
+    nxt = next((s for s in steps if s["status"] != "done"), None)
+    w = (yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (ws / "workspace.yaml").exists() else {}
+    return {"brand": b, "name": w.get("name") or b, "done": done, "total": len(need), "steps": steps,
+            "next": nxt and {"id": nxt["id"], "title": nxt["title"], "cmd": nxt["cmd"]},
+            "ready": all(s["status"] == "done" for s in need)}
+
+
+def brands(ws: Path) -> dict:
+    """The agency's brand list for the console's top bar, with the brand being shown."""
+    ws = Path(ws).resolve()
+    repo = ws.parents[1]
+    ag = Agency(repo)
+    prof = load_profile(repo)
+    rows = []
+    for b in ag.brands():
+        f = ag.clients / b["id"]
+        if not f.is_dir():
+            continue
+        c = checklist(f)
+        rows.append({"id": b["id"], "label": b.get("label") or b["id"], "currency": b.get("currency"),
+                     "setup": f"{c['done']}/{c['total']}", "ready": c["ready"]})
+    mode = ag.load().get("mode", "single_brand")
+    return {"who": prof.get("who") or ("agency" if mode == "agency" else "owner"), "agency": prof.get("name"),
+            "mode": mode, "current": ws.name, "brands": rows}
+
+
+# ------------------------------------------------------------------ CLI
+
+def print_checklist(c: dict) -> None:
+    print(f"\n{c['name']} ({c['brand']}): {c['done']} of {c['total']} setup steps done\n")
+    for s in c["steps"]:
+        mark = "[x]" if s["status"] == "done" else "[ ]"
+        opt = "  (optional)" if s.get("optional") else ""
+        print(f"  {mark} {s['title']:<22} {s['gives']}{opt}")
+    if c["next"]:
+        print(f"\nNext: {c['next']['title']}\n  {c['next']['cmd']}")
+    else:
+        print("\nAll set. Open the console:  python -m core.console")
+
+
+def cmd_setup(a, adding: bool = False) -> int:
+    ag = Agency()
+    if adding and load_profile().get("who") != "agency" and len(ag.ids()) >= 1 and not a.yes:
+        print("note: this install was set up for one brand; adding a second makes it an agency install.")
+    a = ask_missing(a, adding)
+    try:
+        r = make_brand(a)
+    except (BrandWallError, ValueError) as e:
+        print("refused:", e)
+        return 1
+    c = checklist(r["folder"])
+    print_checklist(c)
+    others = [b for b in Agency().ids() if b != r["brand"]]
+    if others:
+        print(f"\nThis install now runs {len(others) + 1} brands. Switch with: python -m core.pack switch <brand>")
+    print("\nIn Claude Code, type /setup to be walked through the rest, or open the console: python -m core.console")
+    return 0
+
+
+def cmd_next(a) -> int:
+    ag = Agency()
+    b = a.brand or ag.active()
+    if not b:
+        print("no brand yet: run  python -m core.pack setup")
+        return 1
+    if not (ag.clients / b).is_dir():
+        print(f"no folder clients/{b}/: run  python -m core.pack setup")
+        return 1
+    print_checklist(checklist(ag.clients / b))
+    return 0
+
+
+def add_parsers(sub) -> None:
+    for name, adding in (("setup", False), ("add-brand", True)):
+        p = sub.add_parser(name)
+        if not adding:
+            p.add_argument("--who", choices=list(WHO))
+        p.add_argument("--agency-name")
+        p.add_argument("--brand-name")
+        p.add_argument("--brand-id", help="short id, e.g. lumen-skin (made from the name if left out)")
+        p.add_argument("--store")
+        p.add_argument("--currency")
+        p.add_argument("--account", help="Meta ad account id, act_...")
+        p.add_argument("--website")
+        p.add_argument("--agent", default="d2c-meta-media-buyer")
+        p.add_argument("--yes", action="store_true", help="never ask; use the flags and defaults")
+        p.set_defaults(fn=(lambda a, adding=adding: cmd_setup(a if not adding else _with_who(a), adding)))
+    p = sub.add_parser("next")
+    p.add_argument("brand", nargs="?")
+    p.set_defaults(fn=cmd_next)
+
+
+def _with_who(a):
+    a.who = "agency" if Agency().ids() else (load_profile().get("who") or "owner")
+    return a
+

@@ -412,7 +412,7 @@
     const be = p.breakeven_roas, dp = (c) => (be ? (c.revenue_after - c.revenue_now) / be - c.delta : 0);
     const losingUps = ups.filter((c) => dp(c) < -1);
     if (downs.length && ups.length && losingUps.length === ups.length) {
-      return `Cut <b class="num">${esc(inr(sum(downs)))}</b>/day from ${nm(downs)}. Every campaign loses money on extra spend, so bank the cut: moving it to ${nm(ups)} gives back <b class="num">${esc(inr(Math.abs(losingUps.reduce((a, c) => a + dp(c), 0)) * 30))}</b>/mo. Lower the total budget to keep it.`;
+      return `Cut <b class="num">${esc(inr(sum(downs)))}</b>/day from ${nm(downs)}. Every campaign loses money on extra spend, so bank the cut: moving it to ${nm(ups)} would lose <b class="num">${esc(inr(Math.abs(losingUps.reduce((a, c) => a + dp(c), 0)) * 30))}</b>/mo. Lower the total budget to keep it.`;
     }
     if (ups.length && downs.length && Math.abs(p.budget_change || 0) < 1) return `Move <b class="num">${esc(inr(sum(downs)))}</b>/day from ${nm(downs)} to ${nm(ups)}.`;
     const parts = [];

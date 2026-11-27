@@ -48,7 +48,7 @@
     const killShare = Z.kill.share_of_spend, scaleShare = Z.scale.share_of_spend;
     const bad = killShare >= 0.15;
     const line = `${Z.kill.ads} ${Z.kill.ads === 1 ? "ad" : "ads"} and ${fmt.inr(Z.kill.spend)} past the cut line. ` +
-      `Scale holds ${fmt.pct(scaleShare)}. Healthy: ${K.healthy}.`;
+      `Scale holds ${fmt.pct(scaleShare)}. In a healthy account, ${K.healthy}.`;
 
     const zbar = h("div", { class: "ls-zbar", role: "img", "aria-label": ["scale", "test", "kill"].map((z) => `${ZW[z]} ${fmt.pct(Z[z].share_of_spend)} of spend, ${Z[z].ads} ads`).join("; ") },
       ["scale", "test", "kill"].map((z) => {

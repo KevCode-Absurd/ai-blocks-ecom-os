@@ -322,6 +322,7 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
         files["brand"] = example_brand(stage, agent)
     # Docs: the hand-written guides, plus the generated data contract and handoff.
     (stage / "docs").mkdir(exist_ok=True)
+    files["root"] = copy_tree(DOCS / "root", stage)   # one-click setup scripts and the Claude Code commands (.claude/commands/)
     for p in sorted(DOCS.glob("*.md")):
         if p.name in ("README.md", "CLAUDE.md"):
             shutil.copy2(p, stage / p.name)
@@ -340,8 +341,9 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
                                         "simulated and test-value files", "superseded brand files", "raw source spreadsheets",
                                         "private card source list"],
                              "unless_flagged": ["ad images and videos, raw Meta responses (--with-media)", "practitioner cards are left out only with --no-practitioner-cards"]},
-                "install": ["unzip into an empty folder", "python -m venv .venv  (then activate it)", "pip install -e .[dev,agent]",
-                            "read README.md, then docs/SETUP.md"],
+                "install": ["unzip into an empty folder", "Windows: double-click setup.cmd. Mac or Linux: bash setup.sh. Claude Code: /setup",
+                            "or by hand: python -m venv .venv, activate it, pip install -e .[dev,agent], python -m core.pack setup",
+                            "then read docs/START_HERE.md"],
                 "scan": {"clean": not hits, "hits": hits}}
     allf = sorted(p for p in stage.rglob("*") if p.is_file())
     manifest["files"] = len(allf)
@@ -355,7 +357,12 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
             for p in sorted(stage.rglob("*")):
                 if p.is_file():
-                    zf.write(p, Path(stage.name) / p.relative_to(stage))
+                    zi = zipfile.ZipInfo.from_file(p, Path(stage.name) / p.relative_to(stage))
+                    if p.suffix == ".sh":
+                        zi.external_attr = (0o100755 << 16)   # setup.sh and open-console.sh run straight from the unzipped folder
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    with open(p, "rb") as fh:
+                        zf.writestr(zi, fh.read())
         manifest["zip"] = str(z)
         manifest["zip_bytes"] = z.stat().st_size
     return manifest
