@@ -1,0 +1,12 @@
+{
+  "type": "block_actions",
+  "user": {"id": "U0APPROVER", "username": "owner", "team_id": "T0TEAM"},
+  "api_app_id": "A0APP",
+  "container": {"type": "message", "message_ts": "1764300000.000100", "channel_id": "C0CHANNEL", "is_ephemeral": false},
+  "trigger_id": "1234.5678.abcd",
+  "team": {"id": "T0TEAM", "domain": "brand-test"},
+  "channel": {"id": "C0CHANNEL", "name": "media-buyer"},
+  "response_url": "https://hooks.slack.com/actions/T0TEAM/000/fixture",
+  "actions": [{"action_id": "aib_approve", "block_id": "aib:T-FIX-1", "text": {"type": "plain_text", "text": "Approve"},
+               "value": "T-FIX-1", "style": "primary", "type": "button", "action_ts": "1764300001.000200"}]
+}

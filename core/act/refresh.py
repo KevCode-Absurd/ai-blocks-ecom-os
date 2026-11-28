@@ -2,7 +2,8 @@
 
     1. sync          new days plus the short look-back window (core/connect/sync.py); history is never re-fetched
     2. rules         baseline pause/hold/scale tickets (decision-planner), bid ladder, placement review
-    3. checks        structure and creative diversity, early read on launches in their first 14 days
+    3. checks        structure and creative diversity, early read on launches in their first 14 days; shipping (optional:
+                     where orders fail by region, courier and campaign; location tickets for the owner's yes)
     4. reconcile     Mondays (last full week) and the first days of a month (last full month), or whenever unchecked
     5. route         each ticket: validators -> autonomy dial -> card to the owner's channel, or a standing-approval
                      write (dry run by default; the connector route queues the calls for the AI)
@@ -139,6 +140,18 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
             tickets += early_read_tickets(con, report["steps"]["early_read"], tickets, today, margin_mode, be, brain,
                                           signal, root)
         laps.lap("early_read")
+        try:    # shipping data (optional): the digest, the store's COD-off list, location tickets (always the owner's yes)
+            from core.engine import shipping  # noqa: PLC0415
+            sh = shipping.for_daily_run(root, today, be or None)
+            if sh:
+                for t in sh.get("tickets") or []:
+                    t["validator"] = validators.run_all(t, brain, signal_status=signal, brand_root=root, today=str(today))
+                tickets += sh.get("tickets") or []
+                report["shipping"] = {k: v for k, v in sh.items() if k != "tickets"}
+                report["shipping"]["tickets"] = [t["ticket_id"] for t in sh.get("tickets") or []]
+        except Exception as ex:  # noqa: BLE001  (shipping is optional: a bad file never stops the run)
+            report["shipping_error"] = str(ex)[:200]
+        laps.lap("shipping")
         state_p = root / "outputs" / "sync" / "reconcile.json"
         done = set(json.loads(state_p.read_text(encoding="utf-8")).get("windows", {})) if state_p.exists() else set()
         acct = str((_conn(root).get("meta") or {}).get("account_id", ""))
@@ -299,6 +312,11 @@ def summary_md(r: dict) -> str:
             L.append(f"- Your 'no' on {d['ticket_id']} (\"{d['why']}\") is drafted as {d.get('diff') or 'a ' + d['kind']}.")
         if lr.get("open_drafts"):
             L.append(f"- {lr['open_drafts']} drafted change(s) wait for you on the console's Learning screen.")
+    sh = r.get("shipping") or {}
+    if sh.get("say"):
+        L += ["", "## Where orders fail after the sale (shipping data)", ""] + [f"- {x}" for x in sh["say"]]
+        if sh.get("capi"):
+            L.append(f"- Profit sent to Meta: {sh['capi']}")
     bs = r.get("blindspots") or {}
     if bs.get("say"):
         L += ["", "## Blindspots (what the rupee numbers do not show)", ""] + [f"- {x}" for x in bs["say"]]

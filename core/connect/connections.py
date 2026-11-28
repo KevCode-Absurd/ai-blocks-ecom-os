@@ -15,6 +15,20 @@
     schedule:
       daily_at: "06:00"     # local time of the daily sync
       lookback_days: 28
+    shipping:               # optional: where orders fail after the sale (core/engine/shipping.py)
+      route: csv            # csv (inputs/shipments.csv) | aggregator | store (the store's own order addresses)
+      provider: ""          # aggregator: shiprocket | delhivery | shipstation | aftership | shopify
+      via: export           # aggregator: export (a file you drop) | api_key (slots in .env) | mcp (a Claude connector)
+      env: []               # api_key: the .env slot names, never the values
+      mcp: ""               # mcp: the connector's name in Claude
+    stock:                  # optional: what is on the shelf, so ads stop selling sold-out products (core/engine/stock.py)
+      route: csv            # csv (inputs/stock.csv) | shopify_api | woocommerce_api | none (feature off)
+      file: inputs/stock.csv
+      domain: ""            # api routes: the shop's address (defaults to store.domain)
+    ad_channels:            # optional: ad spend outside Meta, read only (core/connect/ad_channels.py)
+      google_ads: {route: api, customer_id: "123-456-7890"}   # api (keys in .env) | csv (rows in the channel CSV)
+      csv: {file: inputs/channel_spend.csv}                   # TikTok, Snap, affiliates, influencers, any channel
+    (Named ad_channels, not channels: `channels` already holds the message channels, email, Slack and WhatsApp.)
 
 Keys are read from the brand's own .env only (never the repo's, never another brand's), so an agency install cannot
 send Brand A's token on Brand B's sync.
@@ -34,6 +48,12 @@ DEFAULTS = {
     "schedule": {"daily_at": "06:00", "lookback_days": 28},
 }
 ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocommerce_api"}, "costs": {"csv", "google_sheet", "crm_api", "store"}}
+# Optional sections: checked only when the brand has them (never added to a new connections.yaml by default).
+OPTIONAL_ROUTES = {"shipping": {"csv", "aggregator", "store"},
+                   "stock": {"csv", "shopify_api", "woocommerce_api", "none"}}   # stock: core/engine/stock.py
+SHIPPING_PROVIDERS = {"shiprocket": ("SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"), "delhivery": ("DELHIVERY_API_TOKEN",),
+                      "shipstation": ("SHIPSTATION_API_KEY", "SHIPSTATION_API_SECRET"), "aftership": ("AFTERSHIP_API_KEY",),
+                      "shopify": ("SHOPIFY_ACCESS_TOKEN",)}
 
 
 def load(brand_root: Path) -> dict:
@@ -43,6 +63,13 @@ def load(brand_root: Path) -> dict:
     for k, allowed in ROUTES.items():
         if out[k]["route"] not in allowed:
             raise ValueError(f"connections.yaml {k}.route must be one of {sorted(allowed)}")
+    for k, allowed in OPTIONAL_ROUTES.items():
+        if isinstance(data.get(k), dict):
+            out[k] = dict(data[k])
+            if out[k].get("route", "csv") not in allowed:
+                raise ValueError(f"connections.yaml {k}.route must be one of {sorted(allowed)}")
+    if isinstance(data.get("ad_channels"), dict):   # optional: ad spend outside Meta (core/connect/ad_channels.py)
+        out["ad_channels"] = dict(data["ad_channels"])
     return out
 
 

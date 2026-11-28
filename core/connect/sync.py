@@ -263,7 +263,7 @@ def report_md(brand: str, run: dict) -> str:
     c = run["checks"]
     L = [f"# Sync report: {brand}", "", f"Run {run['finished']}. Mode: {run['mode']}.", ""]
     L.append("## What came in")
-    for k in ("meta", "store", "costs", "calendar"):
+    for k in ("meta", "store", "costs", "calendar") + (("ad_channels",) if "ad_channels" in run["fetch"] else ()):
         L.append(f"- **{k}**: `{json.dumps(run['fetch'].get(k), default=str)[:400]}`")
     L.append(f"- **warehouse**: {sum(run['loaded'].values()):,} new or changed rows loaded "
              f"({', '.join(f'{t} {n:,}' for t, n in sorted(run['loaded'].items())) or 'nothing new'})")
@@ -361,6 +361,9 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
         from core.engine.cost_index import update_daily  # yesterday's orders at yesterday's gold / silver price
         run["fetch"]["metal_prices"] = metered("cost index (daily metal price)", root, update_daily, root)
         run["fetch"]["costs"] = metered("Sheets export read (COGS)", root, fetch_costs, root, conn)
+        from core.connect import ad_channels  # other ad channels' spend (Google Ads, the channel CSV); nothing when unset
+        if conn.get("ad_channels") or (root / ad_channels.CSV_FILE).exists():
+            run["fetch"]["ad_channels"] = metered("other ad channels' spend", root, ad_channels.fetch, root, conn, today)
         if (root / "warehouse.duckdb").exists():
             run["fetch"]["calendar"] = calendar_draft.write(root)
     run["loaded"] = load(root, only=only, full=full)

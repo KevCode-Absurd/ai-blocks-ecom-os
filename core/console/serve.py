@@ -13,6 +13,11 @@ API (JSON):
   GET  /api/today?from=&to=
   GET  /api/profit?from=&to=&days=all|sale|nonsale
   GET  /api/costs?q=            POST /api/costs/sku {sku, unit_cost, from?, why?}   POST /api/costs/assumption {key, value, from?, why?}
+                                POST /api/costs/post_purchase {loss, on} | {loss, values, from?, why?} | {defaults: market}
+  GET  /api/capi   GET /api/capi/guide   POST /api/capi/dry_run | capi/test_send {code?} | capi/switch {on} | capi/route {route}
+                                (Profit to Meta, core/console/capi_screen.py; the switch is off by default and owner-only)
+  GET  /api/shipping   (where orders fail after the sale; empty state without shipping data)
+                    GET /api/shipping/cod_off.csv   (the store proposal: pincodes to switch COD off on, a download)
   GET  /api/actions             POST /api/actions/decide {ticket_id, decision: approved|rejected, why}
   GET  /api/settings            POST /api/settings/control_mode {mode, why}   POST /api/settings/autonomy {action, mode, why}
                                 POST /api/settings/channel {channel, email_to?}   POST /api/settings/enhancement {name, on}
@@ -32,6 +37,9 @@ API (JSON):
   GET  /api/data/table?name=schema.table&col=&q=&sort=&desc=   (first 200 rows; only a name the warehouse lists)
   GET  /api/data/csv?name=...   (the same rows as a download)   GET /api/rules   (the rules now, this brand's numbers)
   GET  /api/channels   POST /api/channels/test {channel}   (sent only while the brand's sending switch is on)
+  GET  /api/mix   (Channels mix: blended MER and CAC, spend by channel, Meta claimed vs store orders, over-claim flag, setup)
+  GET  /api/stock   GET /api/stock/sets.csv   POST /api/stock/pull | stock/propose   (core/engine/stock.py; proposals dry run)
+  GET  /api/pacing   POST /api/pacing/propose | pacing/playbook {template, on}   (core/engine/pacing.py, playbooks.py)
   GET  /api/inputs   (input costs: trends, daily GP swing, media-buyer signal, exposure, hedges, options)
                     POST /api/inputs/hedge {input, kind, quantity, locked_rate, start, end, note?}   (inputs/hedges.yaml, keeps a .bak)
   GET  /api/sources   (every source: route, status, last good day, rows, landing file, tables, screens; connectors; admin)
@@ -47,10 +55,14 @@ API (JSON):
   GET  /api/bench   POST /api/bench/run {preset | outcome, drivers, level, months?}
                     POST /api/bench/track {same + track: [driver], on?}   POST /api/bench/rule {same + driver, text}
   GET  /api/me   (who is asking: masked email, role, what the role can do)   GET /api/people (owner)
+  GET  /api/prefs   POST /api/prefs {prefs} | {reset: true}   (this person's look and layout; core/console/prefs.py)
                     POST /api/people/add|role|remove|new_link|settings (owner; core/console/access.py)
                     Every request checks the role first (403 names the role needed); every POST goes to
                     outputs/console/access_log.jsonl with the person's email. ?k=<key> becomes an HttpOnly cookie.
   GET  /api/curves?from=&to=    POST /api/curves/plan {budget_change, from?, to?, keep?: [campaign_id], pause?: [campaign_id]}
+  GET  /api/lift?share=&days=&holdout=   POST /api/lift/design {share, days, holdout} (saves nothing)
+                    POST /api/lift/test {id?, kind, start, end, test_regions?, control_regions?, off_days?, spend_saved?, meta_result?}
+                    POST /api/lift/factor {value, why, source?} | {off: true}   (core/engine/incrementality.py)
 """
 
 from __future__ import annotations
@@ -170,6 +182,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 if not u.path.startswith("/api/"):
                     return self._static(u.path)
                 p = u.path[5:]
+                if p == "prefs":   # this person's look and layout (core/console/prefs.py)
+                    from core.console import prefs  # noqa: PLC0415
+                    return self._send(200, prefs.get(R(), self._by))
                 if p == "brand":
                     return self._send(200, api.brand(R()))
                 if p == "brands":
@@ -182,6 +197,14 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(200, api.profit(R(), q.get("from"), q.get("to"), q.get("days", "all")))
                 if p == "costs":
                     return self._send(200, api.costs(R(), q.get("q", "")))
+                if p == "shipping":
+                    return self._send(200, api.shipping(R()))
+                if p in ("capi", "capi/guide"):   # Profit to Meta screen (core/console/capi_screen.py)
+                    from core.console import capi_screen  # noqa: PLC0415
+                    return self._send(200, capi_screen.get(R(), p, q))
+                if p == "shipping/cod_off.csv":
+                    body, ctype, fname = api.shipping_cod_csv(R())
+                    return self._download(body, ctype, fname)
                 if p == "actions":
                     return self._send(200, api.actions(R()))
                 if p == "settings":
@@ -221,6 +244,25 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     if p == "sources":
                         return self._send(200, sources.sources(R(), conns=sources.connectors(R(), auto=True)))
                     return self._send(200, sources.connectors(R()))
+                if p in ("approvals", "approvals/outbox"):   # Approvals screen (core/console/approvals_screen.py)
+                    from core.console import approvals_screen  # noqa: PLC0415
+                    r = approvals_screen.get(R(), p, q)
+                    return self._send(200, r) if r is not None else self._send(404, {"error": "not found"})
+                if p == "lift":   # Lift screen: how many sales Meta really causes (core/engine/incrementality.py)
+                    from core.engine import incrementality  # noqa: PLC0415
+                    return self._send(200, incrementality.lift(R(), **q))
+                if p == "mix":   # Channels mix screen: blended MER, spend by channel, Meta claimed vs store (core/console/mix_screen.py)
+                    from core.console import mix_screen  # noqa: PLC0415
+                    return self._send(200, mix_screen.mix(R()))
+                if p in ("stock", "stock/sets.csv"):   # Stock screen: cover, spend on sold-out products (core/engine/stock.py)
+                    from core.engine import stock  # noqa: PLC0415
+                    if p == "stock":
+                        return self._send(200, stock.stock(R()))
+                    body, ctype, fname = stock.sets_csv(R())
+                    return self._download(body, ctype, fname)
+                if p == "pacing":   # Pacing screen: month pace and sale playbooks (core/engine/pacing.py, playbooks.py)
+                    from core.engine import pacing  # noqa: PLC0415
+                    return self._send(200, pacing.pacing(R()))
                 if p == "inputs":   # Input costs screen: trends, GP swing, signal, exposure, hedges (core/engine/input_costs.py)
                     from core.engine import input_costs  # noqa: PLC0415
                     return self._send(200, input_costs.inputs(R()))
@@ -323,14 +365,19 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     if p == "ads/rebuild":                     # the local rebuild only
                         return self._send(200, controls.refresh(R(), local=True))
                     return self._send(200, controls.set_agent_state(R(), bool(b.get("on")), by))
+                if p == "prefs":   # save this person's look and layout (theme, density, rail, cards)
+                    from core.console import prefs  # noqa: PLC0415
+                    return self._send(200, prefs.save(R(), by, b))
                 if p == "brands/switch":
                     return self._send(200, switch(b["brand"]))
                 if p == "costs/sku":
                     return self._send(200, api.edit_sku_cost(R(), b["sku"], float(b["unit_cost"]), by, b.get("from"), b.get("why", "")))
                 if p == "costs/assumption":
                     return self._send(200, api.edit_assumption(R(), b["key"], float(b["value"]), by, b.get("from"), b.get("why", "")))
+                if p == "costs/post_purchase":
+                    return self._send(200, api.edit_post_purchase(R(), b, by))
                 if p == "actions/decide":
-                    r = api.decide(R(), b["ticket_id"], b["decision"], by, b.get("why", ""))
+                    r = api.decide(R(), b["ticket_id"], b["decision"], by, b.get("why", ""), b.get("edit"))
                     return self._send(r.get("status", 200), r)
                 if p == "settings/control_mode":
                     return self._send(200, api.set_control_mode(R(), b["mode"], by, b.get("why", "")))
@@ -346,6 +393,27 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     if p == "sources/add":
                         return self._send(200, sources.add_source(R(), b))
                     return self._send(200, sources.refresh_connectors(R()))
+                if p in ("capi/dry_run", "capi/test_send", "capi/switch", "capi/route"):   # Profit to Meta (capi_screen.py)
+                    from core.console import capi_screen  # noqa: PLC0415
+                    return self._send(200, capi_screen.post(R(), p, b, by))
+                if p == "approvals/test_email":   # Approvals screen: render (sending off) or send one test email
+                    from core.console import approvals_screen  # noqa: PLC0415
+                    return self._send(200, approvals_screen.post(R(), p, b, by))
+                if p in ("lift/design", "lift/test", "lift/factor"):   # Lift screen (inputs/lift_tests.yaml keeps a .bak)
+                    from core.engine import incrementality as inc  # noqa: PLC0415
+                    if p == "lift/design":   # the test designer with other numbers: saves nothing
+                        return self._send(200, inc.lift(R(), b.get("share"), b.get("days"), b.get("holdout"))["design"])
+                    if p == "lift/test":
+                        return self._send(200, inc.record_test(R(), b, by))
+                    return self._send(200, inc.set_factor(R(), b, by))
+                if p in ("stock/pull", "stock/propose"):   # Stock screen: read the store's stock; save proposals (dry run)
+                    from core.engine import stock  # noqa: PLC0415
+                    return self._send(200, stock.pull(R()) if p == "stock/pull" else stock.propose(R()))
+                if p in ("pacing/propose", "pacing/playbook"):   # Pacing screen: save proposals (dry run); pick a template
+                    from core.engine import pacing, playbooks  # noqa: PLC0415
+                    if p == "pacing/propose":
+                        return self._send(200, pacing.propose(R()))
+                    return self._send(200, playbooks.pick(R(), str(b.get("template", "")), bool(b.get("on", True)), by))
                 if p == "inputs/hedge":   # record one hedge in inputs/hedges.yaml (keeps a .bak)
                     from core.engine import input_costs  # noqa: PLC0415
                     return self._send(200, input_costs.record_hedge(R(), b, by))

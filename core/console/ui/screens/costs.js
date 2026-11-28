@@ -1,9 +1,17 @@
+// Costs, Linear direction (28 Nov): a metric header (store gross profit a month, kept / product cost / left after ads per
+// ₹100, losses switched on; one status label), then cards the person can move or hide: the ₹100 waterfall (live edit
+// preview), the cost mix (donut), the losses after the sale (one crisp switch each) and the editor (products, per
+// order, margins). Explanations sit behind (i) and hovers. Prefix costs-.
 // Costs: where ₹100 of sales goes. The hero is a waterfall from a ₹100 sale down through tax, product cost, shipping,
 // gateway fees and failed COD deliveries to what the store keeps, then ads, then what is left. Below it: what each
 // product costs, the per-order costs, and margins by category. Every edit previews its effect live on the waterfall
 // and on gross profit a month before you save, applies from today unless you restate from a date (with a reason),
 // and is logged. API: GET /api/costs, POST /api/costs/sku, POST /api/costs/assumption; reads /api/today for the month.
+// "Losses after the sale" (Per order tab): each loss (COD RTO, returns, chargebacks, refunds where the item is kept) has
+// its own switch, its numbers and a why. Off means zero everywhere and hidden here (no lever, no waterfall row).
+// POST /api/costs/post_purchase {loss, on} | {loss, values} | {defaults: market}.
 (function () {
+  const K = window.K;
   const SVGNS = "http://www.w3.org/2000/svg";
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.4 1.4 0 0 1 0 2l-6.7 6.7a1.4 1.4 0 0 1-2 0z"/><circle cx="8.2" cy="8.2" r="1.6"/></svg>';
   const PAGE = 50;
@@ -22,6 +30,11 @@
       gp: (m, v0, v1, all) => -((v1 - v0) / 100) * m.orders * (all.rto_cost_per_rto_order ?? 0), note: "Change × orders × failed-delivery cost. Upper bound: it applies to COD orders only." },
     rto_cost_per_rto_order: { label: "Failed delivery cost", unit: "₹", min: 0, max: 2000, step: 10, ends: ["₹0", "₹2,000"], upto: true,
       gp: (m, v0, v1, all) => -(v1 - v0) * m.orders * ((all.rto_rate_of_cod_pct ?? 0) / 100), note: "Change × orders × COD not-delivered rate. Upper bound: COD orders only." },
+    chargeback_rate_pct_prepaid: { label: "Chargebacks", unit: "%", min: 0, max: 5, step: 0.1, ends: ["0%", "5%"], gp: null, note: "" },
+    chargeback_fee: { label: "Chargeback fee", unit: "₹", min: 0, max: 2000, step: 1, ends: ["₹0", "₹2,000"], gp: null, note: "" },
+    refund_no_return_rate_pct: { label: "Refunds, item kept", unit: "%", min: 0, max: 10, step: 0.1, ends: ["0%", "10%"], gp: null, note: "" },
+    restock_loss_pct: { label: "Returns not resold", unit: "%", min: 0, max: 100, step: 5, ends: ["0%", "100%"], gp: null, note: "" },
+    return_rate_pct: { label: "Expected return rate", unit: "%", min: 0, max: 50, step: 0.5, ends: ["0%", "50%"], gp: null, note: "" },
     reverse_shipping_per_return: { label: "Return pickup", unit: "₹", min: 0, max: 1000, step: 10, ends: ["₹0", "₹1,000"],
       gp: null, note: "No return rate on file, so no ₹ preview." },
     tax_pct_included_in_price: { label: "Tax in price", unit: "%", min: 0, max: 28, step: 0.5, ends: ["0%", "28%"],
@@ -48,19 +61,22 @@
   ROW_ICON.gate = FX_ICON.gateway_fee_pct_prepaid; ROW_ICON.rto = FX_ICON.rto_rate_of_cod_pct;
   const icon = (paths, cls) => { const n = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: cls || "costs-ico" }); n.innerHTML = paths; return n; };
   // which waterfall row an edit moves
+  ROW_ICON.cb = '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M15 15l4-4M19 15l-4-4"/>';
+  ROW_ICON.rnr = '<path d="M4 7h16l-1.5 12h-13z"/><path d="M9 13h6M12 10v6"/>';
+  ROW_ICON.returns = FX_ICON.reverse_shipping_per_return;
+  const LOSS_ICON = { cod_rto: FX_ICON.rto_rate_of_cod_pct, returns: FX_ICON.reverse_shipping_per_return, chargebacks: ROW_ICON.cb, refunds_no_return: ROW_ICON.rnr };
   const ROW_OF = { shipping_per_order: "ship", packaging_per_order: "ship", gateway_fee_pct_prepaid: "gate", rto_rate_of_cod_pct: "rto",
     rto_cost_per_rto_order: "rto", tax_pct_included_in_price: "tax", product: "product" };
-  const LOG_WHAT = { sku_cost: "Product cost", assumption: "Per-order cost", enhancement: "Launch default" };
+  const LOG_WHAT = { sku_cost: "Product cost", assumption: "Per-order cost", enhancement: "Launch default", loss_switch: "Loss after the sale" };
+  const MARKET_LABEL = { india_cod_heavy: "India, mostly COD", india_prepaid: "India, mostly prepaid", global_prepaid: "US and global, prepaid" };
 
   function svg(tag, attrs) {
     const n = document.createElementNS(SVGNS, tag);
     for (const k in attrs) n.setAttribute(k, attrs[k]);
     return n;
   }
-  function info(text) {
-    if (UI.info) return UI.info(text);
-    return UI.h("button", { class: "info", type: "button", title: text, "aria-label": text }, "i");
-  }
+  /** the "i" explanation: the kit's help button (hover or focus shows it, click pins it) */
+  function info(text, o) { return K.help(text, o); }
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
   const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const yesterday = () => { const d = new Date(Date.now() - 864e5); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -87,8 +103,9 @@
     const full = (v) => (fmt.inrFull ? fmt.inrFull(v) : fmt.inr(v, { compact: false }));
     const money = (v) => fmt.inr(v, { sign: true });
     el.classList.add("costs");
-    UI.skeleton(el, 4);
+    K.skeleton(el, "dashboard");
 
+    const lossesOn = () => Object.fromEntries((((S.data || {}).post_purchase || {}).losses || []).map((l) => [l.id, !!l.on]));
     const S = { q: "", page: 0, tab: ["products", "fixed", "margins"].includes(store.get(TAB_KEY)) ? store.get(TAB_KEY) : "products",
       data: null, month: null, pending: null, pollT: null, lastFinished: null, skuRevTotal: null };
 
@@ -106,7 +123,9 @@
       }
       S.skuRevTotal = c.skus.reduce((s, x) => s + (x.revenue || 0), 0) || null;
     } catch (e) {
-      UI.empty(el, { title: "Could not load costs", hint: e.message });
+      el.replaceChildren();
+      K.emptyState(el, { art: "chart", title: "Could not load costs", action: { label: "Try again", onClick: () => render(el, ctx) } });
+      console.warn(e);
       return;
     }
 
@@ -127,9 +146,11 @@
     }
     function gpChip(v, upto, note) {
       if (v == null || !isFinite(v)) return h("span", { class: "pill line costs-gp" }, "No ₹ preview");
-      const cls = Math.abs(v) < 1 ? "hold" : v > 0 ? "pos" : "neg";
-      return h("span", { class: "pill costs-gp " + cls, title: note || "" },
-        (Math.abs(v) < 1 ? "" : v > 0 ? "▲ " : "▼ ") + (upto ? "up to " : "≈ ") + money(Math.round(v)) + "/mo gross profit");
+      const el0 = h("span", { class: "pill line costs-gp" },
+        Math.abs(v) < 1 ? null : h("span", { class: "costs-ar " + (v > 0 ? "up" : "down"), "aria-hidden": "true" }, v > 0 ? "▲" : "▼"),
+        (upto ? "up to " : "≈ ") + money(Math.round(v)) + "/mo GP");
+      if (note) K.tip(el0, note);
+      return el0;
     }
 
     // ------------------------------------------------------------ hero: where ₹100 of sales goes
@@ -137,33 +158,50 @@
     const heroVal = h("b", { class: "num" });
     const heroDelta = h("span", { class: "costs-hero-d" });
     const rebuildPill = h("span", { class: "costs-rb", "aria-live": "polite" });
-    const flowBig = h("b", { class: "costs-big num" });
-    const flowCap = h("span", { class: "costs-cap" });
-    const flowSay = h("p", { class: "costs-say" });
     const wf = h("div", { class: "costs-wf", role: "list", "aria-label": "Where ₹100 of sales goes" });
+    const mixBox = h("div", { class: "costs-mix" });
+    let flowCard = null, mixCard = null;
+    const flowSub = (t) => { const x = flowCard && flowCard.querySelector(".k-sub"); if (x) x.textContent = t; };
+    /** the cost mix of ₹100 of store sales: tax, product, delivery and fees, losses, kept */
+    function drawMix(now) {
+      if (!now) { K.emptyState(mixBox, { art: "chart", title: "No store sales" }); return; }
+      const loss = (now.rto || 0) + (now.cb || 0) + (now.rnr || 0);
+      const parts = [{ name: "Product", value: now.product, color: "var(--c1)" }, { name: "Tax", value: now.tax, color: "var(--s3)" },
+        { name: "Delivery, fees", value: now.ship + now.gate, color: "var(--s5)" }, { name: "Losses", value: loss, color: "var(--neg)" },
+        { name: "Kept", value: Math.max(0, now.kept), color: "var(--pos)" }];
+      K.charts.donut(mixBox, parts, { center: p100(now.kept), sub: "kept", fmt: (v) => p100(v), size: 124, label: "Cost mix of ₹100 of store sales" });
+      const sub = mixCard && mixCard.querySelector(".k-sub");
+      if (sub) sub.textContent = `product ${p100(now.product)}`;
+    }
     const p100 = (v) => { const a = Math.abs(v); return (v < -0.0001 && a >= 0.05 ? "−" : "") + "₹" + (a >= 99.95 ? "100" : a.toFixed(1)); };
 
     /** the ₹100 split, from this window's store sales and orders and the per-order costs on file */
     function split() {
       if (!S.month || !S.month.revenue) return null;
       const A = Object.fromEntries(S.data.assumptions.map((x) => [x.key, +x.value || 0]));
+      const L = lossesOn();
+      for (const l of (S.data.post_purchase || {}).losses || []) for (const f of l.fields) A[f.key] = +f.value || 0;
       const R = S.month.revenue, N = S.month.orders;
       const tax = 100 * (1 - 1 / (1 + (A.tax_pct_included_in_price || 0) / 100));
       const ship = (100 * ((A.shipping_per_order || 0) + (A.packaging_per_order || 0)) * N) / R;
       const gate = A.gateway_fee_pct_prepaid || 0;
-      const rto = (100 * ((A.rto_rate_of_cod_pct || 0) / 100) * N * (A.rto_cost_per_rto_order || 0)) / R;
+      const rto = L.cod_rto ? (100 * ((A.rto_rate_of_cod_pct || 0) / 100) * N * (A.rto_cost_per_rto_order || 0)) / R : null;
+      const net = 1 / (1 + (A.tax_pct_included_in_price || 0) / 100);
       const kept = (100 * S.month.gp) / R;
-      const product = Math.max(0, 100 - tax - ship - gate - rto - kept);
+      // a chargeback loses the fee and the sale (or, when the goods come back, about what the store keeps on a sale)
+      const cb = L.chargebacks ? ((A.chargeback_rate_pct_prepaid || 0) / 100) * (100 * ((A.chargeback_fee || 0) * N) / R + (A.chargeback_goods_lost === 0 ? Math.max(0, kept) : 100 * net)) : null;
+      const rnr = L.refunds_no_return ? ((A.refund_no_return_rate_pct || 0) / 100) * 100 * net : null;
+      const product = Math.max(0, 100 - tax - ship - gate - (rto || 0) - (cb || 0) - (rnr || 0) - kept);
       const ads = S.month.roas ? 100 / S.month.roas : null;
-      return { tax, ship, gate, rto, kept, product, ads, left: ads === null ? null : kept - ads, R };
+      return { tax, ship, gate, rto, cb, rnr, kept, product, ads, left: ads === null ? null : kept - ads, R };
     }
     function drawFlow() {
       const base = split();
       wf.replaceChildren();
       if (!base) {
-        flowBig.textContent = "–"; flowBig.className = "costs-big num";
-        flowCap.textContent = "";
-        flowSay.textContent = "No store sales in these days, so there is no split to draw. Pick a longer range.";
+        flowSub("");
+        K.emptyState(wf, { art: "chart", title: "No store sales in these days" });
+        drawMix(null);
         return;
       }
       // a pending edit moves one cost row and, with it, what is kept and what is left
@@ -177,9 +215,11 @@
         { id: "product", label: "Product cost", v: -now.product, was: -base.product, note: "What remains after tax, delivery, fees and what the store keeps: mostly what the products cost (the SKU costs below)." },
         { id: "ship", label: "Shipping and packing", v: -now.ship, was: -base.ship, note: "Per-order shipping and packaging × orders ÷ sales." },
         { id: "gate", label: "Gateway fee", v: -now.gate, was: -base.gate, upto: true, note: "At most: the fee applies to prepaid orders only." },
-        { id: "rto", label: "Failed COD", v: -now.rto, was: -base.rto, upto: true, note: "At most: undelivered COD orders × their cost, on COD orders only." },
+        base.rto !== null ? { id: "rto", label: "Failed COD", v: -now.rto, was: -base.rto, upto: true, note: "At most: undelivered COD orders × their cost, on COD orders only." } : null,
+        base.cb !== null ? { id: "cb", label: "Chargebacks", v: -now.cb, was: -base.cb, upto: true, note: "At most: charged-back share × (fee + the sale), on prepaid orders only." } : null,
+        base.rnr !== null ? { id: "rnr", label: "Refunds, item kept", v: -now.rnr, was: -base.rnr, note: "Share of orders refunded while the customer keeps the item × the sale after tax." } : null,
         { id: "kept", label: "Store keeps", v: now.kept, was: base.kept, total: true, money: true, note: "Gross profit per ₹100 of store sales over these days." },
-      ];
+      ].filter(Boolean);
       if (now.ads !== null) rows.push(
         { id: "ads", label: `Ads at ${fmt.roas(S.month.roas)} ROAS`, v: -now.ads, was: -base.ads, pm: S.month.spend, note: "Ad spend per ₹100 of sales Meta credits to the ads: 100 ÷ ROAS over these days." },
         { id: "left", label: "Left after ads", v: now.left, was: base.left, total: true, money: true, pm: (S.month.metaRev * now.kept) / 100 - S.month.spend, note: "What the store keeps minus the ads, per ₹100 Meta sells. The same model as profit after ads on Today and Profit." });
@@ -201,7 +241,7 @@
           "aria-label": `${r.label}: ${p100(r.v)} of every ₹100${r.upto ? ", at most" : ""}, about ${fmt.inr(perMonth)} a month` },
           h("span", { class: "costs-wf-l" }, icon(ROW_ICON[r.id] || ROW_ICON.sale), h("span", { class: "costs-wf-n" }, r.label), r.upto ? h("small", null, "up to") : null),
           track,
-          h("b", { class: ["costs-wf-v", "num", r.money && (r.v >= 0 ? "pos-t" : "neg-t")] }, moved ? h("s", null, p100(r.was)) : null, p100(r.v)),
+          h("b", { class: ["costs-wf-v", "num"] }, moved ? h("s", null, p100(r.was)) : null, p100(r.v)),
           h("span", { class: "costs-wf-m num" }, fmt.inr(r.id === "left" ? r.pm : perMonth, { sign: r.id === "left" }) + "/mo"));
         UI.hover(el, () => {
           const out = UI.tip.rows(r.label, [{ value: p100(r.v), name: "of every ₹100" + (r.upto ? " (at most)" : ""), color: r.money ? `var(--${r.v >= 0 ? "pos" : "neg"})` : "var(--c2)" },
@@ -212,18 +252,9 @@
         });
         wf.append(el);
       }
-      // the read-out: one line, from the numbers
-      const big = now.left !== null ? now.left : now.kept;
-      flowBig.textContent = p100(big);
-      flowBig.className = "costs-big num " + (big < 0 ? "neg-t" : "pos-t");
-      flowCap.textContent = now.left !== null ? "left of every ₹100 Meta sells, after ads" : "kept of every ₹100 of sales";
-      const say = ["The store keeps ", h("b", null, p100(now.kept)), " of every ₹100 after product and delivery."];
-      if (now.left !== null) {
-        say.push(" Ads take ", h("b", null, p100(now.ads)));
-        if (now.left < 0) say.push(", so each ₹100 Meta sells ", h("b", { class: "neg-t" }, "loses " + p100(-now.left)), ".");
-        else say.push(", so ", h("b", { class: "pos-t" }, p100(now.left)), " is profit.");
-      }
-      flowSay.replaceChildren(...say);
+      // the card's short label and the cost mix follow the same numbers (and the pending edit)
+      flowSub(now.left !== null ? `${p100(now.left)} left after ads` : `${p100(now.kept)} kept`);
+      drawMix(now);
     }
 
     function setPending(v, upto, key) {
@@ -239,28 +270,50 @@
     function drawRebuild() {
       const r = S.data.rebuild || {};
       rebuildPill.replaceChildren();
-      if (r.state === "running") rebuildPill.append(h("span", { class: "pill signal" }, h("i", { class: "costs-pulse" }), "Recomputing profit"));
-      else if (r.state === "failed") rebuildPill.append(h("span", { class: "pill neg", title: r.message || "" }, "✕ Recompute failed"), info(r.message || "The rebuild stopped."));
-      else if (r.state === "done") rebuildPill.append(h("span", { class: "pill pos", title: (r.message || "") + (r.finished ? " " + r.finished.replace("T", " ") : "") }, "✓ Profit up to date"));
+      if (r.state === "running") rebuildPill.append(h("span", { class: "pill hold k-chip" }, h("i", { class: "costs-pulse" }), "Recomputing profit"));
+      else if (r.state === "failed") { const c = K.chip("Recompute failed", "bad"); K.tip(c, r.message || "The rebuild stopped."); rebuildPill.append(c); }
+      else if (r.state === "done") { const c = K.chip("Profit up to date", "good"); K.tip(c, (r.message || "Recomputed") + (r.finished ? " " + r.finished.replace("T", " ") : "")); rebuildPill.append(c); }
     }
     heroVal.textContent = S.month ? fmt.inr(S.month.gp) + "/mo" : "–";
     const logBtn = h("button", { class: "btn line sm", type: "button", onclick: () => openLog() },
       (() => { const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }); s.innerHTML = '<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="8.5"/>'; return s; })(),
       "Edit log", S.data.log.length ? h("span", { class: "costs-n num" }, String(S.data.log.length)) : null);
-    const head = h("section", { class: "card costs-flow", "aria-label": "Where ₹100 of sales goes" },
-      h("div", { class: "costs-flow-h" },
-        h("h2", null, "Where ₹100 of sales goes"),
-        info(S.month ? `From the store's sales and orders over the chosen ${S.month.days} days and the per-order costs on file. Edit any cost below and the bars move before you save.` : "No store sales in this window."),
-        h("span", { class: "grow" }), rebuildPill, logBtn),
-      h("div", { class: "costs-flow-b" },
-        h("div", { class: "costs-flow-l" },
-          h("div", { class: "costs-bigw" }, flowBig, flowCap), flowSay,
-          h("div", { class: "costs-hero" },
-            h("span", { class: "costs-hero-l" }, "Store gross profit", info(S.month ? `Store gross profit over the chosen ${S.month.days} days, scaled to 30 days.` : "No store sales in this window.")),
-            h("div", { class: "costs-hero-v" }, heroVal, heroDelta))),
-        wf));
+    flowCard = K.card({ id: "split", title: "Where ₹100 of sales goes", span: 8, hero: true, cls: "costs-flow", sub: " ",
+      help: S.month ? `From the store's sales and orders over the chosen ${S.month.days} days and the per-order costs on file. Edit any cost below and the bars move before you save; a dashed box is the value before your edit. Hover a row for its ₹ a month.` : "No store sales in this window.",
+      tools: [rebuildPill],
+      body: (b) => b.append(wf, h("div", { class: "costs-hero" },
+        h("span", { class: "costs-hero-l" }, "Gross profit a month", info(S.month ? `Store gross profit over the chosen ${S.month.days} days, scaled to 30 days. An edit shows its effect here before you save.` : "No store sales in this window.")),
+        h("div", { class: "costs-hero-v" }, heroVal, heroDelta))) });
+    mixCard = K.card({ id: "mix", title: "Cost mix", span: 4, body: mixBox, sub: " ",
+      help: "The same ₹100 of store sales as shares: product cost, tax in the price, delivery and payment fees, the losses after the sale that are switched on, and what the store keeps." });
     drawRebuild();
     drawFlow();
+
+    // ------------------------------------------------------------ the metric header
+    function header() {
+      const b = split(), A = S.data.assumptions, L = ((S.data.post_purchase || {}).losses || []);
+      const guesses = [...A.filter((a) => /^guess/i.test(a.basis || "")).map((a) => fixedOf(a.key, a.value).label),
+        ...L.filter((l) => l.on).flatMap((l) => l.fields.filter((f) => /^guess/i.test(f.basis || "")).map((f) => f.label))];
+      return K.takeaway({
+        verdict: !b ? "neutral" : b.left === null ? "neutral" : b.left < 0 ? "bad" : "good",
+        status: !b ? "No store sales" : b.left === null ? "No ad data" : b.left < 0 ? "Loss after ads" : "Profit after ads",
+        notes: guesses.length ? [`${guesses.length} costs are guesses: ${guesses.join(", ")}`] : [],
+        numbers: [
+          { id: "costs-gp", label: K.term("gp"), num: S.month ? S.month.gp : null, value: S.month ? null : "—", fmt: (v) => fmt.inr(v), sub: "a month",
+            help: S.month ? `Store gross profit over the chosen ${S.month.days} days, scaled to 30 days.` : "No store sales in this window." },
+          { id: "costs-kept", label: "Kept per ₹100", value: b ? p100(b.kept) : "—", sub: "of store sales", help: "Gross profit per ₹100 of store sales: what is left after tax, product, delivery, fees and the losses switched on." },
+          { id: "costs-prod", label: "Product per ₹100", value: b ? p100(b.product) : "—", sub: `${fmt.num(S.data.sku_count)} products costed`, help: "What the products cost per ₹100 of store sales (the SKU costs under Products)." },
+          { id: "costs-left", label: "Left after ads", value: b && b.left !== null ? p100(b.left) : "—", sub: b && b.ads !== null ? `ads ${p100(b.ads)}` : "per ₹100",
+            help: "What the store keeps minus the ads, per ₹100 Meta sells. The same model as profit after ads on Today and Profit." },
+          { id: "costs-loss", label: "Losses counted", value: L.length ? `${L.filter((l) => l.on).length}/${L.length}` : "—", sub: "after the sale",
+            help: "Losses after the sale with their switch on: COD orders that come back, returns, chargebacks, refunds where the item is kept." },
+        ],
+        action: { label: "Edit log", onClick: () => openLog() },
+      });
+    }
+    let takeEl = null;
+    const drawHeader = () => { const n = header(); if (takeEl && takeEl.isConnected) takeEl.replaceWith(n); takeEl = n; };
+    drawHeader();
 
     // ------------------------------------------------------------ tabs
 
@@ -275,6 +328,10 @@
     function drawBody() {
       body.replaceChildren(S.tab === "products" ? products() : S.tab === "fixed" ? fixed() : margins());
     }
+
+    const editorCard = K.card({ id: "editor", title: "What feeds the split", span: 12, cls: "costs-ed",
+      help: "Edit what each product costs, the per-order costs and see the margins by category. Every edit previews on the waterfall before you save, applies from today unless you restate from a date (with a reason), and is logged.",
+      tools: [tabs, logBtn], body: body });
 
     // ------------------------------------------------------------ products
 
@@ -305,7 +362,7 @@
         const maxRev = Math.max(1, ...rows.map((r) => r.revenue || 0));
         if (!rows.length) {
           const e = h("div", {});
-          UI.empty(e, { title: "No products match", hint: "Try part of the name or the SKU code." });
+          K.emptyState(e, { art: "search", title: "No products match" });
           tableBox.replaceChildren(e); pager.replaceChildren(); return;
         }
         const tb = h("tbody", {}, slice.map((r) => {
@@ -374,7 +431,76 @@
 
     function fixed() {
       const grid = h("div", { class: "costs-fixed" }, S.data.assumptions.map(fixedCard));
-      return grid;
+      return h("div", { class: "costs-perorder" }, grid);
+    }
+
+    // ------------------------------------------------------------ losses after the sale: one switch each
+    function lossesCard(pp) {
+      const mk = pp.market || "";
+      const sel = h("select", { class: "field sm", "aria-label": "Market defaults" },
+        (pp.markets || []).map((m) => h("option", { value: m, selected: m === mk || null }, MARKET_LABEL[m] || m)));
+      const useBtn = h("button", { class: "btn line sm", type: "button" }, "Use these defaults");
+      useBtn.addEventListener("click", async () => {
+        useBtn.disabled = true;
+        try { await api("/api/costs/post_purchase", { method: "POST", body: { defaults: sel.value } }); afterSave({}); }
+        catch (e) { UI.toast(e.message, "err"); useBtn.disabled = false; }
+      });
+      const odd = pp.losses.filter((l) => l.on !== l.suggested).map((l) => l.label);
+      const sub = mk ? `${MARKET_LABEL[mk] || mk}${pp.cod_share_pct != null ? ` · ${(+pp.cod_share_pct).toFixed(0)}% COD` : ""}${odd.length ? ` · ${odd.length} off default` : ""}` : null;
+      const card = K.card({ id: "losses", title: "Losses after the sale", span: 12, cls: "costs-loss", sub,
+        help: "Money a paid order can still lose: COD orders that come back, returns, chargebacks, refunds where the item is kept. " +
+          "Each has its own switch. Off means it counts as zero in every profit number, the profit sent to Meta and the agent's advice. " +
+          "A switch applies to every day, past and future; a number applies from today unless you restate it." +
+          (odd.length ? ` Different from the ${MARKET_LABEL[mk] || mk} defaults: ${odd.join(", ")}.` : ""),
+        tools: [h("label", { class: "costs-loss-m" }, h("span", {}, "Market"), sel), useBtn,
+          h("a", { class: "btn line sm", href: "#capi", title: "What profit each order would send to Meta, and the switch" }, "Profit to Meta")],
+        body: h("div", { class: "costs-loss-list", role: "list" }, pp.losses.map(lossRow)) });
+      return card;
+    }
+    function lossRow(l) {
+      const row = h("article", { class: ["costs-loss-r", !l.on && "off"], role: "listitem" });
+      const sw = h("span", { class: "costs-loss-sw" });
+      UI.charts.toggle(sw, { on: l.on, label: "", onChange: async (on) => {
+        try {
+          await api("/api/costs/post_purchase", { method: "POST", body: { loss: l.id, on } });
+          UI.toast(`${l.label}: ${on ? "on, counted in profit" : "off, not counted anywhere"}. Recomputing profit.`, "ok");
+          afterSave({ quiet: true });
+        } catch (e) { UI.toast(e.message, "err"); }
+      } });
+      sw.querySelector("input").setAttribute("aria-label", `${l.label}: ${l.on ? "on" : "off"}`);
+      const top = h("div", { class: "costs-loss-t" }, sw, icon(LOSS_ICON[l.id] || ROW_ICON.sale, "costs-fx-i"),
+        h("b", {}, l.label), info(l.why + ` Applies to ${l.applies}.`, { label: `Why ${l.label.toLowerCase()}` }),
+        h("span", { class: "grow" }),
+        l.on !== l.suggested ? K.chip(l.suggested ? "Usually on" : "Usually off", "line") : null);
+      row.append(top);
+      if (!l.on) { row.append(h("p", { class: "costs-loss-off" }, "Off · counted as zero")); return row; }
+      const inputs = {};
+      const save = h("button", { class: "btn primary sm", type: "button", disabled: true }, "Save");
+      const fields = l.fields.map((f) => {
+        const id = `costs-l-${f.key}`;
+        let el;
+        if (f.unit === "yes_no") {
+          el = h("select", { id, class: "field sm" }, h("option", { value: "1", selected: f.value !== 0 || null }, "Yes"), h("option", { value: "0", selected: f.value === 0 || null }, "No"));
+        } else {
+          el = h("input", { id, class: "field costs-num", type: "number", min: f.min, step: f.step, value: f.value ?? "", placeholder: f.optional ? "auto" : "" });
+        }
+        el.addEventListener("input", () => { save.disabled = !Object.entries(inputs).some(([k, x]) => x.value !== "" && +x.value !== (l.fields.find((z) => z.key === k).value ?? NaN)); });
+        el.addEventListener("change", () => el.dispatchEvent(new Event("input")));
+        inputs[f.key] = el;
+        const unit = f.unit === "%" ? "%" : f.unit === "money" ? "₹" : "";
+        return h("label", { class: "costs-loss-f", for: id, title: f.basis || "" },
+          h("span", {}, f.label, f.optional ? h("small", {}, " optional") : null),
+          h("span", { class: "costs-loss-in" }, unit === "₹" ? h("i", {}, unit) : null, el, unit === "%" ? h("i", {}, unit) : null),
+          /^guess|^assumption/i.test(f.basis || "") ? (() => { const c = K.chip("Guess", "attention"); K.tip(c, f.basis); return c; })() : null);
+      });
+      save.addEventListener("click", () => {
+        const values = Object.fromEntries(Object.entries(inputs).filter(([, x]) => x.value !== "").map(([k, x]) => [k, +x.value]));
+        confirmPop(save, { what: l.label, from: "Now", to: Object.values(values).join(" / "), gp: null, note: "",
+          onCancel: () => save.focus(),
+          onSave: async (o) => { await api("/api/costs/post_purchase", { method: "POST", body: { loss: l.id, values, ...o } }); afterSave(o); } });
+      });
+      row.append(h("div", { class: "costs-loss-fs" }, fields, h("span", { class: "costs-fx-b" }, save)));
+      return row;
     }
     function fixedCard(a) {
       const f = fixedOf(a.key, a.value);
@@ -387,10 +513,10 @@
       const chip = h("span", { class: "costs-fx-gp" });
       const save = h("button", { class: "btn primary sm", type: "button", disabled: true }, "Save");
       const reset = h("button", { class: "btn text sm", type: "button", hidden: true }, "Reset");
-      const card = h("article", { class: "card costs-fx" + (guess ? " guess" : "") },
+      const card = h("article", { class: "costs-fx" + (guess ? " guess" : "") },
         h("header", {},
           FX_ICON[a.key] ? icon(FX_ICON[a.key], "costs-fx-i") : null, h("h3", {}, f.label), info((a.basis || "No basis recorded.") + (f.note ? " ₹ preview: " + f.note : "")),
-          guess ? h("span", { class: "pill warn" }, "! Guess") : owner ? h("span", { class: "pill line" }, "From you") : null,
+          guess ? K.chip("Guess", "attention") : owner ? K.chip("From you", "line") : null,
           a.history && a.history.length > 1 ? stepLine(a.history, 48, 18) : null),
         h("div", { class: "lever costs-lever" }, h("label", { for: id, class: "sr" }, f.label), out,
           h("span", {}, f.ends[0]), range, h("span", {}, f.ends[1] || String(range.max))),
@@ -439,7 +565,7 @@
           info("Gross margin: share of the sale price left after the product cost. Read-only here; it updates when product costs change.")));
       groups.forEach((g, gi) => {
         const rows = all.filter((m) => m.product_group === g).sort((a, b) => (b.gross_margin_pct || 0) - (a.gross_margin_pct || 0));
-        const sec = h("section", { class: "card costs-mgroup", style: `--gc:var(--s${7 - (gi % 4)})` },
+        const sec = h("section", { class: "costs-mgroup", style: `--gc:var(--s${7 - (gi % 4)})` },
           h("header", {}, h("i", { class: "costs-gdot", "aria-hidden": "true" }), h("h3", {}, g), h("span", { class: "pill line num" }, rows.length + (rows.length === 1 ? " type" : " types"))),
           h("div", { class: "costs-mrows", role: "list" }, rows.map((m) => {
             const est = isEst(m);
@@ -519,7 +645,7 @@
 
     async function afterSave(o) {
       setPending(null);
-      UI.toast(o.from ? `Saved. Restated from ${fmt.date(o.from)}.` : "Saved. Applies from today.", "ok");
+      if (!o.quiet) UI.toast(o.from ? `Saved. Restated from ${fmt.date(o.from)}.` : "Saved. Applies from today.", "ok");
       S.data.rebuild = { ...(S.data.rebuild || {}), state: "running" };
       drawRebuild();
       await reload();
@@ -531,7 +657,7 @@
         const running = S.data.rebuild && S.data.rebuild.state === "running";
         S.data = c;
         if (running && c.rebuild.finished === S.lastFinished) S.data.rebuild = { ...c.rebuild, state: "running" };
-        if (el.isConnected) { drawTabs(); drawBody(); drawRebuild(); refreshLogBtn(); }
+        if (el.isConnected) { drawTabs(); drawBody(); drawRebuild(); refreshLogBtn(); drawFlow(); drawHeader(); drawLosses(); }
       } catch (e) { /* the warehouse can be busy mid-rebuild: the next poll tries again */ }
     }
     function poll() {
@@ -564,7 +690,8 @@
     }
     function logItem(x) {
       const name = x.what === "sku_cost" ? (S.data.skus.find((s) => s.sku === x.sku)?.title || x.sku)
-        : x.what === "assumption" ? fixedOf(x.key).label : x.what === "enhancement" ? titleCase(x.name) : titleCase(x.what);
+        : x.what === "assumption" ? fixedOf(x.key).label : x.what === "enhancement" ? titleCase(x.name)
+        : x.what === "loss_switch" ? (((S.data.post_purchase || {}).losses || []).find((l) => l.id === x.key) || { label: titleCase(x.key) }).label : titleCase(x.what);
       const isPct = x.what === "assumption" && fixedOf(x.key).unit === "%";
       const val = (v) => (v == null ? "–" : isPct ? v + "%" : full(v));
       const at = x.at ? new Date(x.at) : null;
@@ -574,17 +701,18 @@
           h("span", { class: "costs-log-k" }, LOG_WHAT[x.what] || titleCase(x.what)),
           h("b", { class: "costs-log-n", title: name }, name),
           x.what === "enhancement" ? h("span", { class: "num" }, x.on ? "Turned on" : "Turned off")
+            : x.what === "loss_switch" ? h("span", { class: "num" }, x.new ? "Turned on" : "Turned off")
             : h("span", { class: "costs-log-ch num" }, h("s", {}, val(x.old)), " → ", h("b", {}, val(x.new))),
           x.why ? h("span", { class: "costs-log-why" }, x.why) : null,
           h("span", { class: "costs-log-tags" },
             x.from ? h("span", { class: "pill line num" }, "From " + fmt.date(x.from)) : null,
-            x.restate ? h("span", { class: "pill warn" }, "! Restated") : null,
+            x.restate ? K.chip("Restated", "attention") : null,
             h("span", { class: "pill line" }, x.by || "owner"),
             at ? h("span", { class: "costs-log-at num" }, fmt.date(x.at) + " " + String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0")) : null)));
     }
     function openLog() {
       const log = S.data.log || [];
-      const list = log.length ? h("ol", { class: "costs-log" }, log.map(logItem)) : (() => { const e = h("div", {}); UI.empty(e, { title: "No edits yet", hint: "Every cost change lands here with who, when and why." }); return e; })();
+      const list = log.length ? h("ol", { class: "costs-log" }, log.map(logItem)) : K.emptyState(null, { art: "inbox", title: "No edits yet" });
       drawer("Edit log", log.length ? log.length + (log.length === 1 ? " edit" : " edits") : "", list);
     }
     function openHistory(r) {
@@ -624,10 +752,21 @@
 
     drawTabs();
     drawBody();
-    el.replaceChildren(head, h("div", { class: "costs-tabsrow" }, tabs, h("span", { class: "costs-tabs-l" }, "What feeds the split")), body);
+    // the losses card is redrawn in place after a save (its switches change the split)
+    let lossEl = S.data.post_purchase ? lossesCard(S.data.post_purchase) : null;
+    function drawLosses() {
+      if (!S.data.post_purchase) return;
+      const n = lossesCard(S.data.post_purchase);
+      if (lossEl && lossEl.isConnected) lossEl.querySelector(".k-body").replaceWith(n.querySelector(".k-body"));
+      const sub = lossEl && lossEl.querySelector(".k-sub"), ns = n.querySelector(".k-sub");
+      if (sub && ns) sub.textContent = ns.textContent;
+    }
+    el.replaceChildren(takeEl);
+    K.layout(el, "costs", [flowCard, mixCard, lossEl, editorCard].filter(Boolean));
     if (S.data.rebuild && S.data.rebuild.state === "running") poll();
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "costs", label: "Costs", icon: ICON, render, dates: true, keywords: "cogs sku product cost shipping" });
+  window.SCREENS.push({ id: "costs", label: "Costs", icon: ICON, render, dates: true, keywords: "cogs sku product cost shipping rto returns chargebacks losses",
+    about: "Where ₹100 of sales goes: tax, product cost, delivery, fees and the losses after the sale, down to what the store keeps and what is left after ads. Edit any cost and see its effect before you save; every edit is logged." });
 })();

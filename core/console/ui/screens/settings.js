@@ -1,10 +1,11 @@
-// Settings: what may the agent do on its own, and can anything reach Meta or anyone else?
-// 1. Safety: dry run (from /api/actions), sending (from /api/agent) and the control mode, as three locks you cannot miss,
-//    with the control-mode dial beside them. A one-line set-up checklist sits under it (ticks from the real state).
-// 2. The permission matrix: one row per action, columns Never / Ask / Auto; the lit cell is today's rule. Click another
-//    cell to change it (Auto asks first and shows the limits). Actions that must always ask show a lock in the Auto column.
-// 3. Channels (screens/channels.js: connected or not, the .env lines, Send test while sending is on), 4. launch defaults (Meta's creative extras, placements, tracking tags).
+// Settings: what may the agent do on its own, and can anything reach Meta or anyone else? Linear direction (28 Nov).
+// Metric header: dry run, sending, control mode, actions that run alone, set-up steps done (and Manage people).
+// Cards the person can move or hide (K.layout): the control-mode dial, the set-up steps, the permission matrix (one row
+// per action, columns Never / Ask / Auto, a share bar of the three on top; Auto asks first and shows the limits; a lock
+// means the action always asks), channels (screens/channels.js), Meta's creative extras, placements, tracking tags, and
+// Appearance (K.appearance: this person's theme, density, numbers, words, range, motion and sidebar).
 // Writes: /api/settings/control_mode, /autonomy, /channel, /enhancement. Sending stays off (dry run) whatever is chosen here.
+// Styles: screens/settings.css (prefix settings-).
 (function () {
   const SVGNS = "http://www.w3.org/2000/svg";
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>';
@@ -72,7 +73,8 @@
   async function render(el, ctx) {
     const h = UI.h, fmt = ctx.fmt || UI.fmt, api = ctx.api || UI.api;
     el.classList.add("settings");
-    UI.skeleton(el, ["big", "row", "row", "row"]);
+    const K = window.K;
+    K.skeleton(el, "dashboard");
     let S, impact = null, log = [], act = null, agent = null;
     try {
       const [s, im, c, a, ag] = await Promise.all([
@@ -84,7 +86,7 @@
       ]);
       S = s; impact = im; log = (c && c.log) || []; act = a; agent = ag;
     } catch (e) {
-      UI.empty(el, { title: "Could not load settings", hint: e.message, icon: "error" });
+      K.emptyState(el, { art: "search", title: "Could not load settings: " + e.message });
       return;
     }
     const levers = {};
@@ -92,44 +94,42 @@
     const dry = !act || act.dry_run !== false;
     const sending = !!(agent && agent.send);
 
-    const sec = {};
-    const section = (id, title, extra, ...kids) => (sec[id] = h("section", { class: "settings-sec", id: "settings-" + id },
-      h("header", { class: "settings-sh" }, h("h2", {}, title), extra), ...kids));
-
     // ------------------------------------------------------------ 1. safety + control mode (the hero)
 
-    function safety() {
-      const keys = (S.control_modes || Object.keys(MODES)).filter((k) => MODES[k]);
-      const idx = Math.max(0, keys.indexOf(S.control_mode));
-      const lock = (cls, icon, label, state, sub, tip) => h("div", { class: "settings-lock " + cls },
-        h("span", { class: "settings-lock-i" }, svgIcon(icon)),
-        h("span", { class: "settings-lock-l" }, label, info(tip)),
-        h("b", { class: "settings-lock-v" }, state),
-        h("span", { class: "settings-lock-s" }, sub));
+    function header() {
       const modes = Object.values(S.autonomy || {});
       const autoN = modes.filter((a) => a.mode === "auto").length, askN = modes.filter((a) => a.mode === "ask").length, neverN = modes.filter((a) => a.mode === "never").length;
-      const take = dry
-        ? `Nothing reaches Meta: dry run is on. ${autoN ? `${autoN} of ${modes.length} actions may run alone, within limits` : `All ${modes.length} actions wait for your yes`}${neverN ? `; ${neverN} never run` : ""}.`
-        : `Live: approved changes go to Meta. ${autoN} of ${modes.length} actions run alone within limits; ${askN} ask you first.`;
-      const dial = h("div", { class: "settings-dial", role: "radiogroup", "aria-label": "Control mode", style: `--n:${keys.length};--i:${idx}` },
+      const m = MODES[S.control_mode] || { label: S.control_mode, line: "" };
+      const st = setupItems(), done = st.filter((x) => x.done).length;
+      const hasPeople = (window.SCREENS || []).some((x) => x && x.id === "people");
+      return K.takeaway({
+        verdict: dry ? "good" : "attention",
+        status: dry ? "Nothing reaches Meta" : "Live: changes go to Meta",
+        numbers: [
+          { id: "st-dry", label: "Dry run", value: dry ? "On" : "Off", sub: dry ? "nothing to Meta" : "changes go to Meta",
+            help: "Dry run records every approved change and sends nothing to Meta. It is switched in the pack's act settings, not here." },
+          { id: "st-send", label: "Sending", value: sending ? "On" : "Off", sub: sending ? "to your channel only" : "outbox only",
+            help: "Whether the agent's messages leave this computer. Switch it on the Agent screen; it only ever writes to you." },
+          { id: "st-mode", label: "Control", value: m.label, sub: m.line, help: "How far the agent goes overall. Nothing reaches Meta while dry run is on." },
+          { id: "st-auto", label: "Runs alone", value: `${autoN} / ${modes.length}`, sub: `${askN} ask · ${neverN} never`,
+            help: "Actions set to Auto run on their own within their limits. Ask waits for your yes. Never: it does not do this." },
+          { id: "st-setup", label: "Set up", value: `${done} / ${st.length}`, sub: done === st.length ? "all set" : `next: ${st.find((x) => !x.done).label.toLowerCase()}` },
+        ],
+        action: hasPeople ? { label: "Manage people", href: "#people" } : null,
+      });
+    }
+    function dial() {
+      const keys = (S.control_modes || Object.keys(MODES)).filter((k) => MODES[k]);
+      const idx = Math.max(0, keys.indexOf(S.control_mode));
+      const d = h("div", { class: "settings-dial", role: "radiogroup", "aria-label": "Control mode", style: `--n:${keys.length};--i:${idx}` },
         h("i", { class: "settings-dial-trk", "aria-hidden": "true" }, h("i", {})),
         keys.map((k, i) => h("button", { type: "button", role: "radio", "aria-checked": String(k === S.control_mode), class: "settings-step" + (i <= idx ? " on" : "") + (k === S.control_mode ? " cur" : ""),
           tabindex: k === S.control_mode ? "0" : "-1",
           onclick: () => { if (k !== S.control_mode) askMode(k); },
-          onkeydown: (e) => { const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0; if (d && keys[i + d]) { e.preventDefault(); dial.querySelectorAll("button")[i + d].focus(); } } },
+          onkeydown: (e) => { const dd = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0; if (dd && keys[i + dd]) { e.preventDefault(); d.querySelectorAll("button")[i + dd].focus(); } } },
           h("span", { class: "settings-dot" }, svgIcon(MODES[k].icon)),
           h("b", {}, MODES[k].label), h("span", { class: "settings-step-l" }, MODES[k].line))));
-      return (sec.control = h("section", { class: "card settings-hero", id: "settings-control", "aria-label": "Safety and control" },
-        h("div", { class: "settings-hero-l" },
-          h("div", { class: "settings-locks" },
-            lock(dry ? "safe" : "live", SHIELD, "Dry run", dry ? "ON" : "OFF", dry ? "nothing goes to Meta" : "changes go to Meta",
-              "Dry run records every approved change and sends nothing to Meta. It is switched in the pack's act settings, not here."),
-            lock(sending ? "open" : "safe", SEND, "Sending", sending ? "ON" : "OFF", sending ? "to your channel only" : "messages stay in the outbox",
-              "Whether the agent's messages leave this computer. Switch it on the Agent screen; it only ever writes to you."),
-            lock("mode", MODES[S.control_mode] ? MODES[S.control_mode].icon : TICK, "Control", (MODES[S.control_mode] || { label: S.control_mode }).label.toUpperCase(), (MODES[S.control_mode] || { line: "" }).line,
-              "How far the agent goes overall. Nothing reaches Meta while dry run is on.")),
-          h("p", { class: "settings-take" }, take)),
-        h("div", { class: "settings-hero-r" }, h("span", { class: "settings-eyebrow" }, "Control mode"), dial)));
+      return d;
     }
     function askMode(k) {
       let why;
@@ -144,32 +144,31 @@
           catch (e) { UI.toast(e.message, "err"); return false; }
           S.control_mode = k;
           UI.toast(`Switched to ${MODES[k].label.toLowerCase()}.`, "ok");
-          redraw("control"); redraw("todo");
+          redraw("control"); redraw("todo"); redraw("head");
         } }],
       });
     }
 
     // ------------------------------------------------------------ set-up checklist (ticks from real state), one line
 
-    function checklist() {
+    function setupItems() {
       const chReady = S.channel.current && S.channel.available[S.channel.current] && S.channel.available[S.channel.current].ready;
       const reviewed = Object.values(S.autonomy).some((x) => x.by);
       const launchReviewed = log.some((x) => x.what === "enhancement");
-      const items = [
+      return [
         { done: S.control_mode !== "view_only", label: "Control mode", go: "control", cta: "Choose" },
         { done: reviewed, label: "What it may do alone", go: "autonomy", cta: "Review" },
         { done: !!chReady, label: chReady ? `Approvals by ${CH[S.channel.current]?.label || S.channel.current}` : "Approval channel", go: "channel", cta: "Set up" },
-        { done: launchReviewed, label: "Launch defaults", go: "launch", cta: "Check" },
+        { done: launchReviewed, label: "Launch defaults", go: "extras", cta: "Check" },
       ];
-      const n = items.filter((x) => x.done).length;
-      const jump = (x) => { const t = sec[x.go]; if (t) { t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); t.classList.remove("settings-flash"); void t.offsetWidth; t.classList.add("settings-flash"); } };
-      return h("section", { class: "settings-todo", "aria-label": "Set-up checklist" },
-        h("span", { class: "settings-todo-n" }, h("b", { class: "num" }, `${n}/${items.length}`), n === items.length ? " all set" : " set up"),
-        h("span", { class: "settings-todo-bar", "aria-hidden": "true" }, items.map((x) => h("i", { class: x.done ? "done" : "" }))),
-        h("ol", { class: "settings-todo-l" }, items.map((x) => h("li", { class: x.done ? "done" : "" },
-          x.done ? h("span", { class: "settings-tick", "aria-hidden": "true" }, svgIcon(TICK, "settings-ti")) : null,
-          x.done ? h("span", { class: "settings-todo-t" }, x.label, h("span", { class: "sr" }, " (done)"))
-            : h("button", { class: "settings-todo-go", type: "button", onclick: () => jump(x) }, x.label, h("span", { class: "sr" }, " (to do)"), h("b", {}, x.cta + " →"))))));
+    }
+    function checklist() {
+      const items = setupItems();
+      const jump = (x) => { const t = cards[x.go]; if (t) { t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); t.classList.remove("settings-flash"); void t.offsetWidth; t.classList.add("settings-flash"); } };
+      return h("ol", { class: "settings-steps", "aria-label": "Set-up steps" }, items.map((x, i) => h("li", { class: x.done ? "done" : "" },
+        h("span", { class: "settings-sn", "aria-hidden": "true" }, x.done ? svgIcon(TICK, "settings-ti") : String(i + 1)),
+        h("span", { class: "settings-st" }, x.label, h("span", { class: "sr" }, x.done ? " (done)" : " (to do)")),
+        x.done ? h("span", { class: "settings-sd" }, "Done") : h("button", { class: "btn text sm", type: "button", onclick: () => jump(x) }, x.cta + " →"))));
     }
 
     // ------------------------------------------------------------ 2. the permission matrix
@@ -210,10 +209,10 @@
             lv ? info(lv.detail) : null));
       });
       const counts = cols.map((m) => [m, order.filter((k) => S.autonomy[k].mode === m).length]);
-      return section("autonomy", "What it may do alone",
-        h("span", { class: "settings-sh-x" }, info("Never: it does not do this. Ask: it proposes and waits for your yes. Auto: it acts on its own, within the limits shown. A lock means the action always needs your yes."),
-          h("span", { class: "grow" }), counts.map(([m, n]) => h("span", { class: "settings-cnt num m-" + m }, h("i", {}), `${n} ${AMODE[m].toLowerCase()}`))),
-        h("div", { class: "card settings-mx" }, head, h("div", { role: "list", "aria-label": "What the agent may do alone" }, rows)));
+      const share = h("div", { class: "settings-share" }, h("span", { class: "settings-bar", role: "img", "aria-label": counts.map(([m, n]) => `${n} ${AMODE[m].toLowerCase()}`).join(", ") },
+        counts.filter(([, n]) => n).map(([m, n]) => h("i", { class: "m-" + m, style: { flexGrow: String(n) } }))),
+        counts.map(([m, n]) => h("span", { class: "settings-cnt num m-" + m }, h("i", {}), `${n} ${AMODE[m].toLowerCase()}`)));
+      return h("div", null, share, h("div", { class: "settings-mx" }, head, h("div", { role: "list", "aria-label": "What the agent may do alone" }, rows)));
     }
     function setMode(k, m) {
       const label = (ACT[k] && ACT[k].label) || k;
@@ -223,7 +222,7 @@
         try { await api("/api/settings/autonomy", { method: "POST", body: { action: k, mode: m, why } }); }
         catch (e) { S.autonomy[k].mode = before; redraw("autonomy"); UI.toast(e.message, "err"); return false; }
         S.autonomy[k].by = S.autonomy[k].by || "owner"; S.autonomy[k].at = new Date().toISOString().slice(0, 16);
-        redraw("autonomy"); redraw("todo"); redraw("control");
+        redraw("autonomy"); redraw("todo"); redraw("head");
         UI.toast(`${label}: ${AMODE[m] || m}.`, "ok");
         return true;
       };
@@ -245,9 +244,7 @@
     function channels() {   // the panel itself is screens/channels.js (GET /api/channels, POST /api/channels/test)
       const cur = S.channel.current;
       const panel = window.ChannelsPanel ? window.ChannelsPanel((k) => pickChannel(k)) : h("p", { class: "settings-none" }, "The channels panel did not load. Reload the page.");
-      return section("channel", "Channels", h("span", { class: "settings-sh-x" }, info("Where the agent writes to you, and where approvals go. Keys go in the brand's .env file; only whether each one is set shows here, never its value."),
-        h("span", { class: "grow" }), h("span", { class: "settings-cnt num" }, h("i", { class: sending ? "on" : "" }), sending ? "sending on" : "sending off")),
-        panel,
+      return h("div", null, panel,
         cur === "email" ? h("div", { class: "settings-chrow" }, h("button", { class: "btn text sm", type: "button", onclick: editEmail }, "Change email address")) : null);
     }
     async function pickChannel(k, email) {
@@ -256,7 +253,7 @@
       S.channel.current = k;
       if (email) S.channel.email_to = email;
       UI.toast(`Approvals go to ${CH[k].label}. Sending stays off.`, "ok");
-      redraw("channel"); redraw("todo");
+      redraw("channel"); redraw("todo"); redraw("head");
       return true;
     }
     function editEmail() {
@@ -316,40 +313,49 @@
         try { await navigator.clipboard.writeText(utm); UI.toast("Copied the UTM string.", "ok"); }
         catch (e) { const r = document.createRange(); r.selectNodeContents(code); const s = getSelection(); s.removeAllRanges(); s.addRange(r); UI.toast("Selected: press Ctrl+C to copy.", "warn"); }
       } }, "Copy");
-      return section("launch", "Launch defaults", null,
-        h("div", { class: "card settings-lcard" },
-          h("header", { class: "settings-lh" }, h("h3", {}, "Meta's creative extras"), info("Meta can change your ads on its own (music, crops, text). Off keeps each ad exactly as made."), h("span", { class: "grow" }), count),
-          grid),
-        h("div", { class: "settings-two" },
-          h("div", { class: "card settings-lcard" },
-            h("header", { class: "settings-lh" }, h("h3", {}, "Placements"), info("Where new ads may show. Set in the brand's launch_defaults.yaml."), h("span", { class: "grow" }),
-              h("span", { class: "settings-cnt num" }, pl.advantage_plus_placements ? "Advantage+ on" : "Advantage+ off")),
-            plats.map((p) => posRow(p, pl[p + "_positions"])),
-            excluded.length ? h("div", { class: "settings-plat ex" }, h("b", {}, h("i", { "aria-hidden": "true" }), "Never"),
-              h("span", { class: "settings-chips" }, excluded.map((x) => h("span", { class: "settings-lim ex" }, x.replace(":*", "").split(":").map(pos).join(": "))))) : null),
-          h("div", { class: "card settings-lcard" },
-            h("header", { class: "settings-lh" }, h("h3", {}, "Tracking tags"), info("Added to every ad link so store sales can be matched to ads.")),
-            utm ? code : h("span", { class: "settings-none" }, "None set"), utm ? h("div", { class: "settings-chrow" }, copy) : null)));
+      return {
+        extras: h("div", null, h("div", { class: "settings-share" }, count), grid),
+        placements: h("div", { class: "settings-lcard" },
+          h("div", { class: "settings-share" }, h("span", { class: "settings-cnt num" }, pl.advantage_plus_placements ? "Advantage+ on" : "Advantage+ off")),
+          plats.map((p) => posRow(p, pl[p + "_positions"])),
+          excluded.length ? h("div", { class: "settings-plat ex" }, h("b", {}, h("i", { "aria-hidden": "true" }), "Never"),
+            h("span", { class: "settings-chips" }, excluded.map((x) => h("span", { class: "settings-lim ex" }, x.replace(":*", "").split(":").map(pos).join(": "))))) : null),
+        utms: h("div", { class: "settings-lcard" }, utm ? code : K.emptyState(null, { art: "plug", title: "No tracking tags set" }), utm ? h("div", { class: "settings-chrow" }, copy) : null),
+      };
     }
 
-    // ------------------------------------------------------------ assemble
+    // ------------------------------------------------------------ assemble: the header, then cards whose bodies redraw in place
 
-    const parts = { control: safety, todo: checklist, autonomy, channel: channels, launch };
-    const slots = {};
+    let L = launch();
+    const parts = { control: dial, todo: checklist, autonomy, channel: channels, extras: () => (L = launch()).extras, placements: () => L.placements, utms: () => L.utms };
+    const bodies = {}, cards = {};
+    const DEF = {
+      control: { title: "Control mode", span: 8, hero: true, help: "How far the agent goes overall: it only watches, it builds drafts you switch on, or it acts after your yes. Nothing reaches Meta while dry run is on." },
+      todo: { title: "Set up", span: 4, help: "Four things to check once. Ticks come from the real settings." },
+      autonomy: { title: "What it may do alone", span: 12, help: "Never: it does not do this. Ask: it proposes and waits for your yes. Auto: it acts on its own, within the limits shown. A lock means the action always needs your yes. Money it moves: the agent's own estimate of what each action saves or adds a month." },
+      channel: { title: "Channels", span: 12, help: "Where the agent writes to you, and where approvals go. Keys go in the brand's .env file; only whether each one is set shows here, never its value." },
+      extras: { title: "Meta's creative extras", span: 12, help: "Meta can change your ads on its own (music, crops, text). Off keeps each ad exactly as made. Applies to new launches." },
+      placements: { title: "Placements", span: 6, help: "Where new ads may show. Set in the brand's launch_defaults.yaml." },
+      utms: { title: "Tracking tags", span: 6, help: "Added to every ad link so store sales can be matched to ads." },
+    };
+    let head = header();
     function redraw(id) {
-      const n = parts[id]();
-      slots[id].replaceWith(n); slots[id] = n;
+      if (id === "head") { const n = header(); head.replaceWith(n); head = n; return; }
+      if (!bodies[id]) return;
+      bodies[id].replaceChildren(parts[id]());
     }
-    for (const id of Object.keys(parts)) slots[id] = parts[id]();
-    el.replaceChildren(...Object.values(slots));
-    // Who can open the console lives on its own screen (screens/people.js); point to it from here.
-    if ((window.SCREENS || []).some((x) => x && x.id === "people")) {
-      el.append(h("section", { class: "card settings-people", "aria-label": "People" },
-        h("div", { class: "card-h" }, h("h2", null, "People"), info("Who can open this console and what each person may do: view, edit or own."),
-          h("span", { class: "grow" }), h("a", { class: "btn line sm", href: "#people" }, "Manage people"))));
+    for (const id of Object.keys(parts)) {
+      bodies[id] = h("div", { class: "settings-b" }, parts[id]());
+      cards[id] = K.card({ id, ...DEF[id], body: bodies[id], cls: "settings-card" });
     }
+    el.replaceChildren(head);
+    const list = Object.keys(parts).map((id) => cards[id]);
+    // Appearance (kit.js): this person's theme, density, number style, words, default range, motion and sidebar
+    if (K.appearance) list.push(K.appearance());
+    K.layout(el, "settings", list);
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "settings", label: "Settings", icon: ICON, render });
+  window.SCREENS.push({ id: "settings", label: "Settings", icon: ICON, render, keywords: "dry run sending autonomy channels appearance theme",
+    about: "What the agent may do on its own, whether anything can reach Meta or anyone else, where it writes to you, launch defaults, and how the console looks to you." });
 })();

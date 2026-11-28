@@ -332,7 +332,10 @@ def summary(root) -> dict:
     for c in cases:
         by[c.get("source")] = by.get(c.get("source"), 0) + 1
     ver = version(root)
-    return {"brand": root.name, "cases": len(cases), "by_source": by,
+    from core.eval import decision_cases  # noqa: PLC0415  (owner-labelled cases by call and channel)
+    ran = {r["id"] for r in (last or {}).get("results") or []}
+    return {"brand": root.name, "cases": len(cases), "by_source": by, "decisions": decision_cases.counts(root),
+            "not_run_yet": sum(1 for c in cases if c.get("id") not in ran),
             "runs": [{k: r.get(k) for k in ("at", "version", "pack", "cases", "passed", "rate", "newly_failing", "by_source")} for r in runs[-120:]],
             "latest": latest, "last_run": {k: (last or {}).get(k) for k in ("at", "version", "pack", "cases", "passed", "rate", "newly_failing", "by_source")} if last else None,
             "version_now": ver["hash"], "needs_run": bool(cases) and (not last or last.get("version") != ver["hash"]),

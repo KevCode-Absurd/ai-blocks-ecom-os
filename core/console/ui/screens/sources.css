@@ -1,34 +1,32 @@
-/* Sources screen (screens/sources.js): the flow map, the sources table, Claude connectors, admin, add a source.
-   Ink on panel. The only colours are status: trading green for a step that works, trading red for one that is missing
-   or broken, and grey for a step the brand does not use. Text stays in ink; colour sits on dots and node edges only. */
+/* Sources screen (screens/sources.js), Linear direction: the flow map, charts, the sources table, Claude connectors, admin,
+   add a source. Ink on panel; status is a 7px dot (muted green works, muted red broken, hollow not used) + a word. */
 
 .src { display:grid; gap:var(--sp-4); }
 .src .grow { flex:1; }
-.src .src-sub { font:400 11.5px var(--mono); color:var(--muted); }
-.src .src-dot { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; background:var(--neutral); }
-.src .src-dot.ok { background:var(--pos); }
-.src .src-dot.bad { background:var(--neg); }
+.src .src-sub { font:400 12px var(--mono); color:var(--muted); }
+.src .src-dot { display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--neutral); }
+.src .src-dot.ok { background:var(--up); }
+.src .src-dot.bad { background:var(--down); }
 .src .src-dot.off { background:transparent; box-shadow:inset 0 0 0 1.5px var(--neutral); }
-.src code { font:500 11.5px var(--mono); color:var(--text); overflow-wrap:anywhere; }
+.src code { font:500 12px var(--mono); color:var(--text); overflow-wrap:anywhere; }
 .src .src-p { margin:0; font:var(--t-small); }
 .src .src-msg { margin:0 0 var(--sp-3); font:var(--t-small); color:var(--text-2); }
-.src .src-msg.bad { color:var(--neg-ink); }
+.src .src-msg.bad { color:var(--text); }
 
 /* ------------------------------------------------------------------ flow map */
-.src .src-say { margin:0 0 var(--sp-3); font:500 15px/1.4 var(--sans); }
 .src .src-fw { overflow-x:auto; margin:0 calc(-1 * var(--sp-5)); padding:0 var(--sp-5) var(--sp-2); }
 .src .src-flow { display:grid; gap:8px; min-width:880px; }
 .src .src-fh, .src .src-lane { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:0 22px; }
 .src .src-fh span { font:var(--t-label); color:var(--muted); padding:0 2px; }
-.src .src-node { position:relative; display:grid; align-content:center; gap:2px; min-height:54px; padding:8px 10px 8px 13px; border:1px solid var(--line); border-radius:var(--r-md);
+.src .src-node { position:relative; display:grid; align-content:center; gap:2px; min-height:52px; padding:8px 10px 8px 24px; border:1px solid var(--line); border-radius:var(--r-md);
   background:var(--panel); color:var(--text); text-align:left; font:inherit; cursor:pointer; min-width:0; transition:background var(--d-fast); }
-.src .src-node::before { content:""; position:absolute; left:-1px; top:-1px; bottom:-1px; width:4px; border-radius:var(--r-md) 0 0 var(--r-md); background:var(--neutral); }
-.src .src-node.ok::before { background:var(--pos); }
-.src .src-node.bad::before { background:var(--neg); }
-.src .src-node.bad { border-color:color-mix(in srgb, var(--neg) 45%, var(--line)); }
+.src .src-node::before { content:""; position:absolute; left:10px; top:15px; width:7px; height:7px; border-radius:50%; background:transparent; box-shadow:inset 0 0 0 1.5px var(--neutral); }
+.src .src-node.ok::before { background:var(--up); box-shadow:none; }
+.src .src-node.bad::before { background:var(--down); box-shadow:none; }
+.src .src-node.bad { border-color:var(--line-2); }
 .src .src-node.off { color:var(--muted); border-style:dashed; }
 .src .src-node:hover, .src .src-node:focus-visible { background:var(--panel-2); }
-.src .src-node b { font:500 12.5px/1.25 var(--sans); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.src .src-node b { font:500 13px/1.25 var(--sans); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .src .src-node small { font:400 11px/1.3 var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .src .src-link { position:absolute; right:-23px; top:50%; width:22px; height:0; border-top:1.5px solid var(--line-2); pointer-events:none; }
 .src .src-link::after { content:""; position:absolute; right:0; top:-4.5px; border:4px solid transparent; border-left:5px solid var(--line-2); border-right:0; }
@@ -45,13 +43,13 @@
 .src .src-tbl tbody tr:hover, .src .src-tbl tbody tr:focus-visible { background:var(--panel-2); }
 .src .src-tbl tbody tr.off td { color:var(--muted); }
 .src .src-tbl td { vertical-align:middle; }
-.src .src-st { display:inline-flex; align-items:center; gap:7px; font:500 12.5px var(--sans); }
+.src .src-st { display:inline-flex; align-items:center; gap:7px; font:400 13px var(--sans); white-space:nowrap; }
 .src .src-name { font:500 13px var(--sans); }
 .src .src-name span { margin-right:6px; }
 .src .src-how { white-space:normal; min-width:240px; max-width:420px; }
-.src .src-how b { display:block; font:500 12.5px var(--sans); }
+.src .src-how b { display:block; font:500 13px var(--sans); }
 .src .src-how small { display:block; font:400 12px/1.35 var(--sans); color:var(--muted); }
-.src .src-out { font:500 12.5px var(--sans); color:var(--text); }
+.src .src-out { font:500 13px var(--sans); color:var(--text); }
 
 /* ------------------------------------------------------------------ connectors and admin */
 .src .src-two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--sp-4); align-items:start; }
@@ -61,7 +59,7 @@
 .src .src-cn { font:500 13px var(--sans); min-width:0; overflow-wrap:anywhere; }
 .src .src-cn small { margin-left:6px; font:400 11px var(--sans); color:var(--faint); }
 .src .src-cs { font:400 12px var(--sans); color:var(--text-2); white-space:nowrap; }
-.src .src-tag { font:500 11px var(--sans); color:var(--bg); background:var(--text); padding:2px 7px; border-radius:var(--r-sm); white-space:nowrap; }
+.src .src-tag { font:500 11px var(--sans); color:var(--text-2); background:var(--raise); padding:2px 7px; border-radius:var(--r-sm); white-space:nowrap; }
 .src .src-tag.line { color:var(--text-2); background:transparent; box-shadow:var(--sh-inset); }
 .src .src-host { grid-column:2 / -1; font:400 11px var(--mono); color:var(--faint); }
 
@@ -85,7 +83,7 @@
 .src .src-form, .src .src-ff { display:grid; gap:var(--sp-3); }
 .src .src-fl { display:grid; gap:5px; }
 .src .src-fl > span { font:var(--t-label); color:var(--text-2); }
-.src .src-fl small { font:400 11.5px var(--sans); color:var(--faint); }
+.src .src-fl small { font:400 12px var(--sans); color:var(--faint); }
 .src .src-fl .field { width:100%; box-sizing:border-box; font:400 13px var(--sans); }
 .src .src-act { display:flex; gap:var(--sp-2); }
 .src .src-check { padding:var(--sp-4); border-radius:var(--r-md); background:var(--panel-2); box-shadow:var(--sh-inset); min-width:0; }
@@ -104,11 +102,11 @@
 .drawer .src-kv a { color:var(--text); font:500 13px var(--sans); }
 .drawer .src-ul { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
 .drawer .src-ul li { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; font:var(--t-small); }
-.drawer .src-ul code { font:500 11.5px var(--mono); overflow-wrap:anywhere; }
+.drawer .src-ul code { font:500 12px var(--mono); overflow-wrap:anywhere; }
 .drawer .src-ul a { color:var(--text); }
-.drawer .src-dot { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; background:var(--neutral); }
-.drawer .src-dot.ok { background:var(--pos); }
-.drawer .src-dot.bad { background:var(--neg); }
+.drawer .src-dot { display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--neutral); }
+.drawer .src-dot.ok { background:var(--up); }
+.drawer .src-dot.bad { background:var(--down); }
 .drawer .src-dot.off { background:transparent; box-shadow:inset 0 0 0 1.5px var(--neutral); }
 .drawer .src-set { font:400 11px var(--mono); color:var(--faint); }
 .drawer .src-set.on { color:var(--text); }
@@ -135,7 +133,16 @@
   .src .src-fh { display:none; }
   .src .src-lane { grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; padding-bottom:var(--sp-3); border-bottom:1px solid var(--line); }
   .src .src-link { display:none; }
-  .src .src-step { display:block; font:400 10.5px var(--sans); font-style:normal; color:var(--muted); }
+  .src .src-step { display:block; font:400 11px var(--sans); font-style:normal; color:var(--muted); }
   .src .src-tw { margin:0; }
 }
 @media (max-width:480px) { .src .src-lane { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+
+/* ------------------------------------------------------------------ kit layout (28 Nov): legend in the card head, donut, chips */
+.src .card-h .src-key { margin:0; font-size:12px; }
+.src .src-donut { display:grid; justify-items:center; }
+.src .src-tbl td .k-chip { white-space:nowrap; }
+.src .src-tbl .src-how { min-width:120px; }
+.src .src-name .k-help { margin-left:2px; }
+@media (max-width:860px) { .src .card-h .src-key { flex-basis:100%; } }
+.src .src-map:not(.src-all) .src-lane.off { display:none; }   /* "In use" hides the sources this brand does not use */

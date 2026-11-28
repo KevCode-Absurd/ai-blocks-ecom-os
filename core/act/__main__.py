@@ -212,9 +212,16 @@ def serve(root: Path, port: int) -> None:
                 if u.path == "/slack":
                     r = approvals.handle_slack(con, body, dict(self.headers), e["SLACK_SIGNING_SECRET"],
                                                cfg.get("slack_approvers", []), _tickets(root))
+                    if r.get("slack_reply") and str(r.get("response_url", "")).startswith("https://hooks.slack.com/"):
+                        try:   # swap the card for the decided one (buttons gone), so nobody taps a stale card
+                            notify._post(r["response_url"], r["slack_reply"], {})  # noqa: SLF001
+                        except Exception:  # noqa: BLE001
+                            pass
                 elif u.path == "/whatsapp":
                     r = approvals.handle_whatsapp(con, body, dict(self.headers), e["WHATSAPP_APP_SECRET"],
                                                   cfg.get("whatsapp_approver_hashes", []), _tickets(root))
+                    if r.get("status") != 401:
+                        approvals.note_whatsapp_inbound(root, body)   # opens the 24-hour window for reply buttons
                 elif u.path == "/approve":
                     who = parse_qs(body.decode()).get("who", [""])[0].strip().lower()
                     allowed = [x.lower() for x in cfg.get("link_approvers", [])]

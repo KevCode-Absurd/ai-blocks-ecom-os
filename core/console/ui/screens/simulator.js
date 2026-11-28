@@ -7,6 +7,7 @@
 (() => {
   "use strict";
   const ID = "simulator";
+  const K = window.K;
   const CAMPAIGN_RULES = ["below_bar", "below_breakeven", "below_baseline", "no_purchase"];
   const RULE_COLOR = { below_bar: "var(--c1)", below_breakeven: "var(--c2)", below_baseline: "var(--c3)", no_purchase: "var(--c4)", early_read: "var(--c5)", agent_policy: "var(--c6)" };
 
@@ -88,7 +89,10 @@
     rp: { view: "m6", from: null, to: null, money: "move", eff: 0.8, scen: null, table: false },
     bn: { info: null, res: null, busy: false, outcome: "roas", level: "campaign_week", drivers: [], months: 24, preset: null, loaded: false },
   };
-  let api = null, root = null;
+  let api = null, root = null, cards = [];
+  /** find inside the screen, or inside a card the person hid (K.layout keeps hidden cards out of the page; they are still filled) */
+  const q = (sel) => (root && root.querySelector(sel)) || cards.map((c) => c.querySelector(sel)).find(Boolean) || null;
+  const qa = (sel) => { const out = new Set(root ? root.querySelectorAll(sel) : []); cards.forEach((c) => c.querySelectorAll(sel).forEach((x) => out.add(x))); return [...out]; };
 
   function ensureCss() {
     if (document.querySelector(`link[data-screen-css="${ID}"]`) || document.querySelector(`link[href$="screens/${ID}.css"]`)) return;
@@ -175,58 +179,105 @@
   async function render(el, ctx) {
     ensureCss();
     api = (p, o) => ((ctx && ctx.api) || window.UI.api)(p, o);
-    el.innerHTML = `<div class="simulator-root"><div class="sk" style="height:44px;width:min(420px,100%)"></div>
-      <div class="sk" style="height:200px"></div><div class="simulator-tiles">${'<div class="sk" style="height:220px"></div>'.repeat(4)}</div></div>`;
+    K.skeleton(el, "dashboard");
     try {
       S.info = S.info || await api("/api/sim/info");
     } catch (e) {
-      el.innerHTML = `<div class="simulator-root"><div class="simulator-card"><h2 class="simulator-h2">The simulator could not start</h2><p class="simulator-err">${esc(e.message)}</p></div></div>`;
+      el.replaceChildren();
+      const box = document.createElement("div");
+      el.append(box);
+      K.emptyState(box, { art: "plug", title: "The simulator could not start", action: { label: "Try again", onClick: () => render(el, ctx) } });
+      box.querySelector(".k-empty h3").title = e.message;
       return;
     }
     const I = S.info;
     if (!VIEWS.some((v) => v.value === S.view)) S.view = "spend";
-    el.innerHTML = `<div class="simulator-root">
-      <div class="simulator-head">
-        <div id="sim-view"></div>
-        <span class="simulator-meta">Data to ${esc(day(I.last_day, true))}</span>
-        <span class="pill hold" title="Break-even ROAS ${esc((+I.breakeven_roas).toFixed(2))}×">Break-even ${esc(roas(I.breakeven_roas))}</span>
-        ${info("Spend: what a budget change does, from each campaign's response curve. Rules and Replay: the agent replays your account one day at a time, deciding with only what was known that day, then counts what really happened. Drivers: a regression on your own past. Everything is worked out in code; nothing here talks to Meta.")}
-      </div>
-      <section data-view="spend" ${S.view === "spend" ? "" : "hidden"}>
-        <div class="simulator-root" id="sim-spend"><div class="sk" style="height:420px"></div></div>
-      </section>
-      <section data-view="advice" ${S.view === "advice" ? "" : "hidden"}>
-        <div class="simulator-root">
-          <div class="simulator-card simulator-band" id="sim-band"><div class="sk" style="height:140px"></div><div class="sk" style="height:140px"></div></div>
-          <div class="simulator-card simulator-ledger" id="sim-ledger"><div class="sk" style="height:260px"></div></div>
-          <div class="simulator-card" id="sim-wi"></div>
-        </div>
-      </section>
-      <section data-view="replay" ${S.view === "replay" ? "" : "hidden"}>
-        <div class="simulator-root">
-          <div class="simulator-rp"><nav class="simulator-views" id="sim-views" aria-label="Saved views"></nav><div class="simulator-card" id="sim-ctl"></div></div>
-          <div id="sim-results" class="simulator-root"></div>
-        </div>
-      </section>
-      <section data-view="drivers" ${S.view === "drivers" ? "" : "hidden"}>
-        <div class="simulator-root" id="bn"></div>
-      </section>
+    el.innerHTML = `<div class="simulator-root" data-v="${esc(S.view)}">
+      <div id="sim-hdr"></div>
+      <div class="simulator-head"><div id="sim-view"></div><span class="simulator-meta">Data to ${esc(day(I.last_day, true))}</span></div>
     </div>`;
     root = el.firstElementChild;
     bindTips(root);
-    UI.charts.segmented(root.querySelector("#sim-view"), VIEWS, S.view, (v) => setView(v), { label: "View" });
+    const mk = (view, id, title, help, inner, o = {}) => {
+      const c = K.card({ id, title, help, span: o.span || 12, hero: o.hero, cls: ["simulator-kc", o.bare && "simulator-bare"].filter(Boolean).join(" "), body: (b) => { b.innerHTML = inner; } });
+      c.dataset.view = view;
+      return c;
+    };
+    cards = [
+      mk("spend", "sp", "Spend response curve", "One campaign's response curve: profit after ads a day (or ROAS) at each daily spend, fitted on its own past with sale days left out. The shaded band is the likely range from how far curves miss on this account. Drag on the chart or the budget lever to test a spend; the ring is today, the dot is the plan, hatched spend has never been tried.",
+        `<div id="sim-spend"><div class="sk" style="height:420px"></div></div>`, { hero: true }),
+      mk("spend", "spc", "Profit after ads a month, at today's spend", "Each live campaign at its current daily spend for 30 days, from its response curve. Click a bar to open its curve.",
+        `<div id="sim-spc"></div>`),
+      mk("advice", "band", "Rules together", "The campaign rules the agent recommends, replayed together over the last 12 months (each campaign counted once), how every rule scored, and what they would pause today.",
+        `<div class="simulator-band" id="sim-band"><div class="sk" style="height:140px"></div><div class="sk" style="height:140px"></div></div>`),
+      mk("advice", "ledger", "What each rule would have added", "Each rule replayed day by day over the last 12 months, knobs picked month by month by the learner (no hindsight). Bar: extra gross profit against what really happened. Tick: the pack's default knobs. Rules overlap, so gains do not add up. Click a row for the why.",
+        `<div class="simulator-ledger" id="sim-ledger"><div class="sk" style="height:260px"></div></div>`, { hero: true }),
+      mk("advice", "wi", "Try other knobs", "Drag a knob: the rule is replayed with those knobs over the period when you let go. Dots are every setting the pack allows; the agent never changes a knob until you adopt it.",
+        `<div id="sim-wi"></div>`),
+      mk("replay", "rp", "Replay a period", "The agent replays your account one day at a time, deciding with only what was known that day, then counts what really happened. Ctrl+Enter runs it.",
+        `<div class="simulator-rp"><nav class="simulator-views" id="sim-views" aria-label="Saved views"></nav><div id="sim-ctl"></div></div>`),
+      mk("replay", "results", "Replay results", null, `<div id="sim-results" class="simulator-root"></div>`, { bare: true }),
+      mk("drivers", "bn", "Drivers", null, `<div class="simulator-root" id="bn"></div>`, { bare: true }),
+    ];
+    K.layout(root, "simulator", cards);
+    UI.charts.segmented(q("#sim-view"), VIEWS, S.view, (v) => setView(v), { label: "View" });
+    drawHeader();
     setupReplay();
     if (S.run) renderResults(S.run);
     if (S.now) renderAdvice(S.now); else loadAdvice(false);
     if (S.view === "drivers") loadBench();
-    if (S.view === "spend") loadSpend();
+    if (S.view === "spend" || S.cv) loadSpend();
   }
+
+  /* ================================================================ the metric header (always first) */
+  function flagList(r) {
+    const flags = [];
+    Object.entries(r.rules || {}).forEach(([id, x]) => x.verdict === "recommend" && x.fires_today.forEach((f) => flags.push({ name: f.campaign, why: f.why, rule: SHORT[id] })));
+    Object.entries(r.levels || {}).forEach(([id, x]) => x.verdict === "recommend" && x.fires_today.forEach((f) => flags.push({ name: f.name, why: f.why, rule: SHORT[id] })));
+    return flags;
+  }
+  let hdrRaf = 0, hdrT = 0;
+  function drawHeader() {
+    if (hdrRaf) cancelAnimationFrame(hdrRaf);
+    clearTimeout(hdrT);
+    hdrRaf = 0;
+    const slot = root && root.querySelector("#sim-hdr");
+    if (!slot || !S.info) return;
+    const I = S.info, r = S.now, p = S.policy;
+    const all = r ? allVerdicts(r) : [];
+    const rec = all.filter((x) => x.verdict === "recommend").length, avoid = all.filter((x) => x.verdict === "avoid").length;
+    const flags = r ? flagList(r).length : null;
+    let plan = null;
+    if (S.cv && S.sp.id != null && S.sp.spend != null) {
+      const c = (S.cv.campaigns || []).find((x) => x.campaign_id === S.sp.id), be = +S.cv.breakeven_roas;
+      if (c) plan = { d: (gpAt(c, S.sp.spend, be) - gpAt(c, c.spend_now, be)) * 30, name: parseName(c.campaign).name, moved: Math.abs(S.sp.spend - c.spend_now) >= 100 };
+    }
+    slot.replaceChildren(K.takeaway({
+      verdict: !r ? "neutral" : p && p.gain > 0 ? "good" : p ? "attention" : "neutral",
+      status: !r ? "Replaying" : !p ? "Scoring rules" : p.gain > 0 ? `${p.rules.length} rule${p.rules.length === 1 ? "" : "s"} earn` : "No rule earns yet",
+      numbers: [
+        { id: "sim-pol", label: "Rules, 12 months", value: p ? inr(p.gain, { sign: true }) : "—", sub: p ? `${p.pauses} pauses` : null,
+          help: "Extra gross profit if the campaign rules the agent recommends had run together over the last 12 months, each campaign counted once" + (r ? `, replayed from ${day(r.record_from, true)}. Paused money ${r.money_mode === "move" ? "moved to the rest of the account" : "not spent"}.` : ".") },
+        { id: "sim-rec", label: "Recommended", value: r ? `${rec}/${all.length}` : "—", sub: r ? `${avoid} to avoid` : null,
+          help: "Rules and one-level-down checks the replay says earn money (recommend), against all of them. Avoid: they would have cost money." },
+        { id: "sim-flag", label: "Flagged today", value: r ? String(flags) : "—", sub: r ? "to pause" : null,
+          help: "Live campaigns, ad sets and ads the recommended rules would pause today. Nothing is paused without you." },
+        { id: "sim-plan", label: "Spend plan", value: plan ? (plan.moved ? inr(plan.d, { sign: true }) : "₹0") : "—", sub: plan ? "a month vs today" : null,
+          help: plan ? `Profit after ads change for ${plan.name} at the spend set on the curve, for 30 days.` : "Set a spend on the response curve to see the change." },
+        { id: "sim-be", label: K.term("be"), value: roas(I.breakeven_roas), sub: `data to ${day(I.last_day)}`,
+          help: `Break-even ROAS ${(+I.breakeven_roas).toFixed(2)}×: below it, gross profit does not cover the ad spend.` },
+      ],
+      action: { label: "Split the whole budget", href: "#budget" },
+    }));
+  }
+  /* the spend plan moves on every drag frame: redraw the header at most once a frame (a timer backs up a paused frame) */
+  const headerSoon = () => { if (hdrRaf) return; hdrRaf = requestAnimationFrame(drawHeader); hdrT = setTimeout(drawHeader, 150); };
 
   const VIEWS = [{ value: "spend", label: "Spend what-if" }, { value: "advice", label: "Rules" }, { value: "replay", label: "Replay" }, { value: "drivers", label: "Drivers" }];
   function setView(v) {
     S.view = v;
     store.set("aib-sim-view", v);
-    root.querySelectorAll("section[data-view]").forEach((s) => (s.hidden = s.dataset.view !== v));
+    if (root) root.dataset.v = v;
     if (v === "drivers") loadBench();
     if (v === "spend") loadSpend();
   }
@@ -271,7 +322,7 @@
   }
 
   async function loadSpend() {
-    const box = root && root.querySelector("#sim-spend");
+    const box = root && q("#sim-spend");
     if (!box) return;
     if (!S.cv) {
       try { S.cv = await api("/api/curves"); } catch (e) {
@@ -287,9 +338,13 @@
   }
 
   function drawSpend() {
-    const box = root.querySelector("#sim-spend"), cv = S.cv, be = +cv.breakeven_roas, T = spTrust(cv);
+    const box = q("#sim-spend"), cv = S.cv, be = +cv.breakeven_roas, T = spTrust(cv);
     const camps = spendCamps();
-    if (!camps.length) { UI.empty(box, { title: "No live campaign has a curve yet", hint: "Curves appear once a live campaign has days with sales." }); return; }
+    if (!camps.length) {
+      K.emptyState(box, { art: "chart", title: "No live campaign has a curve yet", action: { label: "Open the rules", onClick: () => { setView("advice"); const sg = q("#sim-view"); if (sg) UI.charts.segmented(sg, VIEWS, "advice", (v) => setView(v), { label: "View" }); } } });
+      const sc = q("#sim-spc"); if (sc) K.emptyState(sc, { art: "chart", title: "No curves yet" });
+      return;
+    }
     if (UI.campaignColor && UI.campaignColor.seed) UI.campaignColor.seed(camps.map((c) => c.campaign_id));
     const P = S.sp;
     let c = camps.find((x) => x.campaign_id === P.id) || camps[0];
@@ -317,19 +372,17 @@
           <div class="simulator-sp-chart">
             <div class="simulator-sp-plot" id="sp-plot" role="img"></div>
             <div class="simulator-keys simulator-sp-keys" aria-hidden="true">
-              <span><i class="k-ln"></i><b id="sp-k-line">Profit after ads a day</b></span><span><i class="k-today"></i>Today</span><span><i class="k-plan"></i>Plan</span><span><i class="k-hatch"></i>Not tried yet</span>
-              <span class="simulator-sp-hint">Drag on the chart to set a spend</span>
+              <span><i class="k-ln"></i><b id="sp-k-line">Profit after ads a day</b></span><span><i class="k-band"></i>Likely range</span><span><i class="k-today"></i>Today</span><span><i class="k-plan"></i>Plan</span><span><i class="k-hatch"></i>Not tried yet</span>
             </div>
           </div>
           <div class="simulator-sp-side">
             <span class="simulator-lab">Profit after ads, a month ${info(`Change against today if the campaign runs at the plan's spend for 30 days. Profit after ads = revenue ÷ break-even ROAS ${roas(be)} − spend, from the campaign's response curve (fitted ${day(cv.from, true)}–${day(cv.to, true)}, sale days left out).`)}</span>
             <div class="simulator-sp-big num" id="sp-big"></div>
-            <p class="simulator-sp-take" id="sp-take"></p>
+            <span class="simulator-sp-st" id="sp-take"></span>
             <div class="simulator-chips" id="sp-chips"></div>
             <div id="sp-lever"></div>
             <div class="simulator-sp-q" role="group" aria-label="Quick spends" id="sp-q"></div>
             <dl class="simulator-sp-tot" id="sp-tot"></dl>
-            <a class="lnk" href="#budget">Split the whole budget<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
           </div>
         </div>
       </section>`;
@@ -380,18 +433,25 @@
     let geo = null;
     function chart() {
       const x = camp(), W = Math.max(280, plot.clientWidth || 600), H = W < 520 ? 250 : 340;
-      const L = 58, R = 16, Tp = 18, B = 30;
+      const L = 68, R = 16, Tp = 18, B = 30;
       const xMax = xMaxOf(x) * 1.02;
       const N = 140, pts = [], c0 = ((x.curve || [])[0] || {}).spend || 0;
       for (let i = 0; i <= N; i++) { const s = xMax * i / N; pts.push({ s, y: P.mode === "roas" ? (s < c0 ? null : roasAt(x, s)) : gpAt(x, s, be) }); }
       const valid = pts.filter((p) => p.y != null);
+      /* likely range: revenue off by the account's typical curve miss (T.err) either way */
+      const er = Math.max(0.05, Math.min(0.6, +T.err || 0.3));
+      const bandAt = (s) => { if (s < c0 || s <= 0) return null; const r0 = roasAt(x, s); if (r0 == null) return null;
+        return P.mode === "roas" ? [r0 * (1 - er), r0 * (1 + er)] : [s * r0 * (1 - er) / be - s, s * r0 * (1 + er) / be - s]; };
+      const bnd = pts.map((p) => ({ s: p.s, b: bandAt(p.s) })).filter((p) => p.b);
       let lo, hi;
-      if (P.mode === "roas") { lo = 0; hi = Math.max(be * 1.15, ...valid.map((p) => p.y)); }
-      else { lo = Math.min(0, ...valid.map((p) => p.y)); hi = Math.max(0, ...valid.map((p) => p.y)); const pad = (hi - lo) * 0.08 || 1; hi += pad; lo -= lo < 0 ? pad : 0; }
+      if (P.mode === "roas") { lo = 0; hi = Math.max(be * 1.15, ...valid.map((p) => p.y), ...bnd.map((p) => p.b[1])); }
+      else { lo = Math.min(0, ...valid.map((p) => p.y), ...bnd.map((p) => p.b[0])); hi = Math.max(0, ...valid.map((p) => p.y), ...bnd.map((p) => p.b[1])); const pad = (hi - lo) * 0.08 || 1; hi += pad; lo -= lo < 0 ? pad : 0; }
       const tk = UI.charts.ticks(lo, hi, 4); lo = Math.min(lo, tk[0]); hi = Math.max(hi, tk[tk.length - 1]);
       const X = (s) => L + (W - L - R) * s / xMax, Y = (v) => Tp + (H - Tp - B) * (1 - (v - lo) / (hi - lo || 1));
       geo = { X, Y, L, R, Tp, B, W, H, xMax };
       const path = valid.map((p, i) => `${i ? "L" : "M"}${X(p.s).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
+      const bandPath = bnd.length > 1 ? bnd.map((p, i) => `${i ? "L" : "M"}${X(p.s).toFixed(1)},${Y(p.b[1]).toFixed(1)}`).join("") +
+        bnd.slice().reverse().map((p) => `L${X(p.s).toFixed(1)},${Y(p.b[0]).toFixed(1)}`).join("") + "Z" : "";
       const y0 = Y(P.mode === "roas" ? be : 0);
       const [slo, shi] = x.spend_range_seen || [0, 0];
       const now = x.spend_now, yNow = P.mode === "roas" ? (x.roas_expected_now ?? roasAt(x, now)) : gpAt(x, now, be);
@@ -418,6 +478,7 @@
         ${P.mode === "roas" ? `<rect class="simulator-sp-loss" x="${L}" y="${y0.toFixed(1)}" width="${W - L - R}" height="${Math.max(0, H - B - y0).toFixed(1)}"/>` :
           `<path class="simulator-sp-ar pos" d="${path}L${X(valid[valid.length - 1].s).toFixed(1)},${y0.toFixed(1)}L${X(valid[0].s).toFixed(1)},${y0.toFixed(1)}Z" clip-path="url(#${gid}a)"/>
            <path class="simulator-sp-ar neg" d="${path}L${X(valid[valid.length - 1].s).toFixed(1)},${y0.toFixed(1)}L${X(valid[0].s).toFixed(1)},${y0.toFixed(1)}Z" clip-path="url(#${gid}b)"/>`}
+        ${bandPath ? `<path class="simulator-sp-band" d="${bandPath}"/>` : ""}
         <line class="simulator-sp-zero" x1="${L}" x2="${W - R}" y1="${y0.toFixed(1)}" y2="${y0.toFixed(1)}"/>
         <text class="simulator-sp-zl" x="${W - R - 2}" y="${(y0 - 6).toFixed(1)}" text-anchor="end">${P.mode === "roas" ? "Break-even " + esc(roas(be)) : "Break-even ₹0"}</text>
         ${mrPath ? `<path class="simulator-sp-mr" d="${mrPath}"/>` : ""}
@@ -429,6 +490,7 @@
         ${yNow != null ? `<circle class="simulator-sp-now" cx="${X(now).toFixed(1)}" cy="${Y(yNow).toFixed(1)}" r="6"/>
           <text class="simulator-sp-lab" x="${X(now).toFixed(1)}" y="${(Tp + 10).toFixed(1)}" text-anchor="${X(now) > W - 70 ? "end" : "middle"}">Today ${esc(tickInr(now))}</text>` : ""}
         ${yPl != null ? `<circle class="simulator-sp-plan" cx="${X(pl).toFixed(1)}" cy="${Y(yPl).toFixed(1)}" r="7"/>` : ""}
+        ${yPl != null && moved ? `<text class="simulator-sp-lab plan" x="${X(pl).toFixed(1)}" y="${(Y(yPl) + (Y(yPl) > H - B - 24 ? -14 : 22)).toFixed(1)}" text-anchor="${X(pl) > W - 70 ? "end" : X(pl) < L + 40 ? "start" : "middle"}">Plan ${esc(tickInr(pl))}</text>` : ""}
         <line class="simulator-sp-hair" x1="0" x2="0" y1="${Tp}" y2="${H - B}" visibility="hidden"/>
         <circle class="simulator-sp-hdot" r="4" visibility="hidden"/>
       </svg>`;
@@ -456,6 +518,8 @@
         { value: inr(d * 30, { sign: true }), name: "vs today /mo", color: d >= 0 ? "var(--pos)" : "var(--neg)" },
         { value: s > 0 ? roas(ro) : "off", name: "ROAS", color: "var(--text)" },
         { value: s > 0 ? roas(mrAt(x, s)) : "–", name: "next ₹ earns", color: "var(--muted)", rule: true },
+        ...(s > 0 && P.mode === "profit" ? (() => { const er = Math.max(0.05, Math.min(0.6, +T.err || 0.3)), r0 = ro || 0;
+          return [{ value: `${inr((s * r0 * (1 - er) / be - s) * 30, { sign: true })} to ${inr((s * r0 * (1 + er) / be - s) * 30, { sign: true })}`, name: "likely range /mo", color: "var(--accent)" }]; })() : []),
         ...(s > 0 && (s > shi || s < slo) ? [{ value: "", name: "Not tried at this spend: a guess" }] : [])]), e.clientX, e.clientY);
     };
     let dragging = false;
@@ -472,21 +536,20 @@
       const vN = now * (rN || 0), vP = pl * (rP || 0);
       const moved = Math.abs(pl - now) >= 100;
       const big = box.querySelector("#sp-big");
-      big.className = "simulator-sp-big num " + (!moved ? "" : d >= 0 ? "simulator-pos" : "simulator-neg") + (T.low ? " simulator-dim" : "");
-      big.innerHTML = `${esc(moved ? inr(d * 30, { sign: true }) : "₹0")}<small>/mo</small>`;
+      big.className = "simulator-sp-big num" + (T.low ? " simulator-dim" : "");
+      big.innerHTML = `${moved ? `<span class="simulator-arw ${d >= 0 ? "up" : "down"}" aria-hidden="true">${d >= 0 ? "▲" : "▼"}</span>` : ""}${esc(moved ? inr(d * 30, { sign: true }) : "₹0")}<small>/mo</small>`;
       big.title = full(d * 30) + " a month";
       const allLoss = (x.curve || []).every((p) => p.roas < be);
-      let take;
-      if (!moved) take = `Drag the budget or the chart to test a spend for <b>${esc(n)}</b>.`;
-      else if (pl === 0) take = `Pausing <b>${esc(n)}</b> ${gN < 0 ? "saves" : "gives up"} <b class="num">${esc(inr(Math.abs(gN) * 30))}</b> a month.`;
-      else take = `${pl < now ? "Cutting" : "Raising"} <b>${esc(n)}</b> to <b class="num">${esc(inr(pl))}</b>/day ${d >= 0 ? "adds" : "costs"} <b class="num">${esc(inr(Math.abs(d) * 30))}</b> a month after ads.`;
-      if (allLoss) take += ` <span class="simulator-mute">It loses money at every spend on its curve.</span>`;
-      box.querySelector("#sp-take").innerHTML = take;
+      const take = !moved ? "At today's spend" : pl === 0 ? "Pause" : `${pl < now ? "Cut" : "Raise"} to ${inr(pl)}/day`;
+      const st = box.querySelector("#sp-take");
+      st.textContent = take;
+      st.title = `${n}: ${!moved ? "drag the budget or the chart to test a spend" : pl === 0 ? `pausing ${gN < 0 ? "saves" : "gives up"} ${inr(Math.abs(gN) * 30)} a month` : `${d >= 0 ? "adds" : "costs"} ${inr(Math.abs(d) * 30)} a month after ads`}`;
       const [slo, shi] = x.spend_range_seen || [0, 0];
       const lo = (vP - vN) * (1 - T.err) / be - (pl - now), hi = (vP - vN) * (1 + T.err) / be - (pl - now);
       box.querySelector("#sp-chips").innerHTML = [
         moved && T.low ? `<span class="simulator-chip num" tabindex="0" data-simtip="${esc(esc(`Curves miss revenue by about ${Math.round(T.err * 100)}% on this account, more than a simple guess. Read the direction, not the rupees.`))}">Low confidence · ${esc(inr(Math.min(lo, hi) * 30, { sign: true }))} to ${esc(inr(Math.max(lo, hi) * 30, { sign: true }))}</span>` : "",
         pl > 0 && (pl > shi || pl < slo) ? `<span class="simulator-chip" tabindex="0" data-simtip="${esc(esc(`It has run between ${inr(slo)} and ${inr(shi)} a day. Outside that the curve is a guess.`))}">${ICON.bang}Not tried at this spend</span>` : "",
+        allLoss ? `<span class="simulator-chip" tabindex="0" data-simtip="${esc(esc("It loses money at every spend on its curve."))}">${ICON.bang}Loses at every spend</span>` : "",
       ].join("");
       const rMax = Math.max(be * 1.2, rN || 0, rP || 0);
       const p = (v) => (100 * Math.max(0, Math.min(rMax, v || 0)) / rMax).toFixed(1) + "%";
@@ -499,25 +562,36 @@
         <div><dt>Profit /day</dt><dd class="num ${gP >= 0 ? "simulator-pos" : "simulator-neg"}">${esc(inr(gP, { sign: true }))}</dd><small class="num">from ${esc(inr(gN, { sign: true }))}</small></div>`;
       box.querySelectorAll("#sp-q button").forEach((b) => b.setAttribute("aria-pressed", "false"));
       chart();
+      headerSoon();
     }
 
     buildLever();
     update();
+    drawSpc(camps, be, (id) => { const b = box.querySelector(`#sp-camps .simulator-camp[data-id="${CSS.escape(String(id))}"]`); if (b) { b.click(); b.scrollIntoView({ block: "nearest" }); } });
     if (window.ResizeObserver) {
       let w = plot.clientWidth;
       new ResizeObserver(() => { if (Math.abs(plot.clientWidth - w) > 1 && plot.isConnected) { w = plot.clientWidth; chart(); } }).observe(plot);
     }
   }
 
+  /** every live campaign's profit after ads a month at today's spend, ranked (diverging bars) */
+  function drawSpc(camps, be, onPick) {
+    const el = q("#sim-spc");
+    if (!el) return;
+    UI.charts.bars(el, camps.map((x) => ({ label: parseName(x.campaign).name, value: Math.round(gpAt(x, x.spend_now, be) * 30), id: x.campaign_id })),
+      { diverging: true, sort: true, fmt: (v) => inr(v, { sign: true }), labelCol: "Campaign", valueCol: "Profit after ads a month", label: "Profit after ads a month at today's spend, by campaign",
+        onClick: (row) => onPick(row.id) });
+  }
+
   /* ================================================================ advice */
   async function loadAdvice(fresh) {
-    const band = root.querySelector("#sim-band");
+    const band = q("#sim-band");
     const slot = band.querySelector("[data-prog]");
     let stop = null;
     if (fresh && slot) {
       stop = progress(slot, "Replaying 12 months with the latest data", 45);
       band.querySelector("[data-refresh]").disabled = true;
-      root.querySelectorAll("#sim-ledger").forEach((x) => (x.style.opacity = ".55"));
+      qa("#sim-ledger").forEach((x) => (x.style.opacity = ".55"));
     }
     try {
       const p = S.nowBusy || api("/api/sim/now" + (fresh ? "?fresh=1" : ""));
@@ -532,13 +606,13 @@
     } catch (e) {
       if (stop) stop();
       if (root && root.isConnected) {
-        root.querySelector("#sim-band").innerHTML = `<div><h2 class="simulator-h2">No advice yet</h2><p class="simulator-err">${esc(e.message)}</p>
+        q("#sim-band").innerHTML = `<div><h2 class="simulator-h2">No advice yet</h2><p class="simulator-err">${esc(e.message)}</p>
           <button class="btn line sm" type="button" data-refresh>Try again</button></div>`;
-        root.querySelector("#sim-band [data-refresh]").onclick = () => loadAdvice(true);
+        q("#sim-band [data-refresh]").onclick = () => loadAdvice(true);
       }
     } finally {
       S.nowBusy = null;
-      if (root) root.querySelectorAll("#sim-ledger").forEach((x) => (x.style.opacity = ""));
+      if (root) qa("#sim-ledger").forEach((x) => (x.style.opacity = ""));
     }
   }
 
@@ -565,21 +639,20 @@
     const all = allVerdicts(r);
     const n = { recommend: 0, "not yet": 0, avoid: 0 };
     all.forEach((x) => (n[x.verdict in n ? x.verdict : "not yet"] += 1));
-    const flags = [];
-    Object.entries(r.rules || {}).forEach(([id, x]) => x.verdict === "recommend" && x.fires_today.forEach((f) => flags.push({ name: f.campaign, why: f.why, rule: SHORT[id] })));
-    Object.entries(r.levels || {}).forEach(([id, x]) => x.verdict === "recommend" && x.fires_today.forEach((f) => flags.push({ name: f.name, why: f.why, rule: SHORT[id] })));
-    const band = root.querySelector("#sim-band");
+    const flags = flagList(r);
+    drawHeader();
+    const band = q("#sim-band");
     band.innerHTML = `
       <div class="simulator-hero">
-        <span class="simulator-lab">The agent's rules, last 12 months ${info("Extra gross profit if the campaign rules the agent recommends had run together, each campaign counted once, replayed from " + day(r.record_from, true) + ". Paused money " + (r.money_mode === "move" ? "moved to the rest of the account." : "not spent."))}</span>
-        <div class="simulator-heronum num" id="sim-policy"><span class="sk" style="display:inline-block;height:56px;width:220px"></span></div>
-        <div class="simulator-herosub" id="sim-policy-sub"></div>
+        <span class="simulator-lab">In the agent's policy ${info("The rules that earn money, run together over the last 12 months from " + day(r.record_from, true) + ". Their total is the first number at the top.")}</span>
+        <div class="simulator-herosub" id="sim-policy-sub"><span class="sk" style="display:inline-block;height:24px;width:220px"></span></div>
+        <span class="simulator-lab">Verdicts ${info("Every rule and check, by what the replay says: recommend (earns), not yet (unclear), avoid (would have cost money).")}</span>
         <div class="simulator-stack" role="img" aria-label="${n.recommend} recommend, ${n["not yet"]} not yet, ${n.avoid} avoid">
           ${n.recommend ? `<i class="pos" style="flex:${n.recommend}"></i>` : ""}${n["not yet"] ? `<i class="warn" style="flex:${n["not yet"]}"></i>` : ""}${n.avoid ? `<i class="neg" style="flex:${n.avoid}"></i>` : ""}
         </div>
         <div class="simulator-legend">
           <span><i class="simulator-sw" style="background:var(--pos)"></i><b>${n.recommend}</b>Recommend</span>
-          <span><i class="simulator-sw" style="background:var(--warn)"></i><b>${n["not yet"]}</b>Not yet</span>
+          <span><i class="simulator-sw" style="background:var(--s4)"></i><b>${n["not yet"]}</b>Not yet</span>
           <span><i class="simulator-sw" style="background:var(--neg)"></i><b>${n.avoid}</b>Avoid</span>
           <button class="btn line sm" type="button" data-refresh style="margin-left:auto">Ask again</button>
         </div>
@@ -593,18 +666,16 @@
       </div>`;
     band.querySelector("[data-refresh]").onclick = () => loadAdvice(true);
     const showPolicy = (p) => {
-      const el = root.querySelector("#sim-policy");
+      const el = q("#sim-policy-sub");
+      drawHeader();
       if (!el) return;
-      el.className = `simulator-heronum num ${p.gain >= 0 ? "simulator-pos" : "simulator-neg"}`;
-      el.title = full(p.gain);
-      el.textContent = inr(p.gain, { sign: true });
-      root.querySelector("#sim-policy-sub").innerHTML = p.rules.length
+      el.innerHTML = p.rules.length
         ? `<span class="simulator-chips">${p.rules.map((id) => `<span class="simulator-chip simulator-tint" style="--t:${RULE_COLOR[id] || "var(--neutral)"}">${esc(SHORT[id])}</span>`).join("")}<span class="simulator-chip">${p.pauses} pauses</span></span>`
         : `<span class="simulator-mute">No rule earns money yet.</span>`;
     };
     if (S.policy) showPolicy(S.policy);
     else policyGain(r).then((p) => { S.policy = p; if (root && root.isConnected && S.now === r) showPolicy(p); })
-      .catch((e) => { const el = root && root.querySelector("#sim-policy"); if (el) el.innerHTML = `<span class="simulator-err">${esc(e.message)}</span>`; });
+      .catch((e) => { const el = root && q("#sim-policy-sub"); if (el) el.innerHTML = `<span class="simulator-err">${esc(e.message)}</span>`; });
 
     /* every rule, ranked by what it would have added: one diverging bar each (learned knobs), a tick for the pack
        defaults. Click a row for the why, the knobs and what it flags today. */
@@ -652,10 +723,9 @@
     };
     const byGain = (a, b) => (b.gain || 0) - (a.gain || 0);
     const cRows = items.filter((x) => x.group === "c").sort(byGain), lRows = items.filter((x) => x.group === "l").sort(byGain);
-    const led = root.querySelector("#sim-ledger");
+    const led = q("#sim-ledger");
     led.innerHTML = `
-      <div class="simulator-row" style="align-items:center">
-        <div class="simulator-sec"><h2 class="simulator-h2">What each rule would have added</h2>${info("Each rule replayed day by day over the last 12 months, knobs picked month by month by the learner (no hindsight). Bar: extra gross profit against what really happened. Tick: the pack's default knobs. Rules overlap, so gains do not add up.")}</div>
+      <div class="simulator-row simulator-keyrow">
         <div class="simulator-keys"><span><i class="k-bar"></i>Learned</span><span><i class="k-def"></i>Pack defaults</span><span>12 months</span></div>
       </div>
       <div class="simulator-lg"><span class="simulator-lgh">Campaigns</span>${cRows.map(row).join("")}</div>
@@ -697,7 +767,7 @@
       if (b) b.onclick = () => {
         close();
         selectRule(x.id, true);
-        root.querySelector("#sim-wi").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+        q("#sim-wi").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
       };
     });
   }
@@ -756,7 +826,7 @@
   }
 
   function renderWhatIf() {
-    const box = root.querySelector("#sim-wi");
+    const box = q("#sim-wi");
     if (!S.now) { box.innerHTML = ""; return; }
     const rules = CAMPAIGN_RULES.filter((r) => S.now.rules[r] && S.info.rules[r]);
     if (!S.wi.rule || !rules.includes(S.wi.rule)) { selectRule(rules[0], true); return; }
@@ -764,8 +834,7 @@
     const levers = Object.entries(g).filter(([, vs]) => vs.length > 1);
     const fixed = Object.entries(g).filter(([, vs]) => vs.length === 1);
     box.innerHTML = `
-      <div class="simulator-row" style="margin-bottom:var(--sp-5)">
-        <div class="simulator-sec"><h2 class="simulator-h2">Try other knobs</h2>${info("Drag a knob: the rule is replayed with those knobs over the period when you let go. Dots are every setting the pack allows; the agent never changes a knob until you adopt it.")}</div>
+      <div class="simulator-row simulator-keyrow" style="margin-bottom:var(--sp-4)">
         <div class="seg simulator-seg" role="group" aria-label="Period" id="sim-wi-months">
           ${[3, 6, 12].map((m) => `<button type="button" data-m="${m}" aria-pressed="${S.wi.months === m}">${m} months</button>`).join("")}
         </div>
@@ -777,9 +846,9 @@
           </div>
           ${levers.map(([k, vs]) => {
             const i = Math.max(0, vs.indexOf(S.wi.knobs[k])), K = KNOB[k] || { q: k, v: String, end: String, hint: () => "" };
-            return `<div class="lever" data-k="${k}"><label for="sim-k-${k}">${esc(K.q)}</label><output class="num" for="sim-k-${k}">${esc(K.v(vs[i]))}</output>
+            return `<div class="lever" data-k="${k}"><label for="sim-k-${k}">${esc(K.q)}</label><output class="num" for="sim-k-${k}" tabindex="0" data-simtip="${esc(esc(K.hint(vs[i])))}">${esc(K.v(vs[i]))}</output>
               <span>${esc(K.end(vs[0]))}</span><input id="sim-k-${k}" type="range" min="0" max="${vs.length - 1}" step="1" value="${i}" aria-valuetext="${esc(K.v(vs[i]))}" style="--f:${(100 * i / (vs.length - 1)).toFixed(0)}%"><span>${esc(K.end(vs[vs.length - 1]))}</span>
-              <p class="hint">${esc(K.hint(vs[i]))}</p></div>`;
+              <p class="hint" hidden>${esc(K.hint(vs[i]))}</p></div>`;
           }).join("")}
           <div class="simulator-row" style="align-items:center">
             <button class="simulator-try" type="button" id="sim-wi-reset">Back to today's pick</button>
@@ -797,6 +866,7 @@
         const v = vs[+inp.value];
         inp.style.setProperty("--f", (100 * inp.value / (vs.length - 1)).toFixed(0) + "%");
         lv.querySelector("output").textContent = K.v(v);
+        lv.querySelector("output").dataset.simtip = esc(K.hint(v));
         inp.setAttribute("aria-valuetext", K.v(v));
         lv.querySelector(".hint").textContent = K.hint(v);
         S.wi.knobs[k] = v;
@@ -809,7 +879,7 @@
     sweep();
   }
 
-  function markStale() { const b = root.querySelector("#sim-wi-out .simulator-big"); if (b) b.classList.add("simulator-stale"); }
+  function markStale() { const b = q("#sim-wi-out .simulator-big"); if (b) b.classList.add("simulator-stale"); }
 
   async function runCurrent() {
     const rule = S.wi.rule, knobs = { ...S.wi.knobs }, seq = ++wiSeq;
@@ -818,7 +888,7 @@
       wiPending = Promise.all([whatif(rule, knobs), whatif(rule, x.default_knobs), whatif(rule, x.knobs_now || x.default_knobs)]);
       await wiPending;
     } catch (e) {
-      const o = root && root.querySelector("#sim-wi-out");
+      const o = root && q("#sim-wi-out");
       if (o && seq === wiSeq) o.insertAdjacentHTML("beforeend", `<p class="simulator-err">${esc(e.message)}</p>`);
       return;
     } finally { wiPending = null; }
@@ -839,7 +909,7 @@
   }
 
   function drawOut() {
-    const o = root.querySelector("#sim-wi-out");
+    const o = q("#sim-wi-out");
     if (!o) return;
     const rule = S.wi.rule, x = S.now.rules[rule], g = sortedGrid(rule);
     const get = (kn) => { const c = S.wi.cache.get(keyOf(rule, kn)); return c && !(c instanceof Promise) ? c : null; };
@@ -897,7 +967,7 @@
       ${S.wi.months === 12 && x.gain_learned_12m != null ? `<div class="simulator-chips"><span class="simulator-chip">Learner, month by month ${money(x.gain_learned_12m)}</span></div>` : ""}`;
     o.querySelectorAll(".simulator-dot").forEach((b) => (b.onclick = () => {
       S.wi.knobs = { ...S.wi.knobs, ...JSON.parse(b.dataset.kn) };
-      root.querySelectorAll("#sim-wi .lever").forEach((lv) => {
+      qa("#sim-wi .lever").forEach((lv) => {
         const k = lv.dataset.k, inp = lv.querySelector("input"), K = KNOB[k] || { v: String, hint: () => "" };
         const i = g[k].indexOf(S.wi.knobs[k]);
         inp.value = i; inp.style.setProperty("--f", (100 * i / (g[k].length - 1)).toFixed(0) + "%");
@@ -922,7 +992,7 @@
   }
 
   function drawViews() {
-    const R = S.rp, nav = root.querySelector("#sim-views"), vs = views();
+    const R = S.rp, nav = q("#sim-views"), vs = views();
     if (!vs.some((v) => v.id === R.view)) R.view = "m6";
     nav.innerHTML = vs.map((v) => `<div class="simulator-view ${v.id === R.view ? "on" : ""}">
         <button type="button" data-id="${v.id}" aria-pressed="${v.id === R.view}"><b>${esc(v.label)}</b><small class="num">${v.id === "custom" ? "Pick dates" : esc(span(v.from, v.to))}</small></button>
@@ -949,7 +1019,7 @@
     const R = S.rp, v = views().find((x) => x.id === id) || views()[1];
     R.view = v.id; R.from = v.from; R.to = v.to;
     drawViews();
-    const box = root.querySelector("#sim-ctl");
+    const box = q("#sim-ctl");
     box.querySelector("#sim-dates").hidden = v.id !== "custom";
     box.querySelector("#sim-from").value = R.from; box.querySelector("#sim-to").value = R.to;
     box.querySelector("#sim-period").textContent = span(R.from, R.to);
@@ -958,7 +1028,7 @@
   function setupReplay() {
     const I = S.info, R = S.rp;
     if (!R.scen) R.scen = new Set(I.scenarios.map((s) => s.id));
-    const box = root.querySelector("#sim-ctl"), mn = minDay();
+    const box = q("#sim-ctl"), mn = minDay();
     box.innerHTML = `
       <div class="simulator-ctl">
         <div>
@@ -1025,11 +1095,11 @@
   }
 
   async function runReplay() {
-    const R = S.rp, box = root.querySelector("#sim-ctl"), go = box.querySelector("#sim-go");
+    const R = S.rp, box = q("#sim-ctl"), go = box.querySelector("#sim-go");
     if (!R.scen.size) return;
     S.runBusy = true; go.disabled = true;
     const stop = progress(box.querySelector("#sim-status"), "Replaying every day", 16);
-    const res = root.querySelector("#sim-results");
+    const res = q("#sim-results");
     res.style.opacity = S.run ? ".5" : "";
     if (!S.run) res.innerHTML = `<div class="simulator-kpis">${'<div class="sk" style="height:92px"></div>'.repeat(4)}</div><div class="sk" style="height:360px"></div>`;
     try {
@@ -1038,18 +1108,18 @@
       S.run = r;
       if (root.isConnected) {
         renderResults(r);
-        root.querySelector("#sim-status").innerHTML = `<span class="simulator-calm">${ICON.check}Done in ${s.toFixed(0)} s</span>`;
-        root.querySelector("#sim-results").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+        q("#sim-status").innerHTML = `<span class="simulator-calm">${ICON.check}Done in ${s.toFixed(0)} s</span>`;
+        q("#sim-results").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
       }
     } catch (e) {
       stop();
       if (root.isConnected) {
-        root.querySelector("#sim-status").innerHTML = `<span class="simulator-err">${esc(e.message)}</span>`;
+        q("#sim-status").innerHTML = `<span class="simulator-err">${esc(e.message)}</span>`;
         if (!S.run) res.innerHTML = "";
       }
     } finally {
       S.runBusy = false; res.style.opacity = "";
-      if (root.isConnected) root.querySelector("#sim-go").disabled = !R.scen.size;
+      if (root.isConnected) q("#sim-go").disabled = !R.scen.size;
     }
   }
 
@@ -1060,7 +1130,7 @@
   }
 
   function renderResults(r) {
-    const a = r.actual, res = root.querySelector("#sim-results");
+    const a = r.actual, res = q("#sim-results");
     const rows = Object.entries(r.scenarios).filter(([, s]) => s.lines).map(([id, s]) => ({ id, s, ...lineOf(s) }))
       .filter((x) => x.learned != null).sort((x, y) => y.learned - x.learned);
     const ext = Math.max(1, ...rows.flatMap((x) => [x.learned, x.def, x.hind].filter((v) => v != null).map(Math.abs)));
@@ -1241,7 +1311,7 @@
   const isTracked = (driver, outcome) => (S.bn.info?.tracked || []).some((t) => t.driver === driver && t.outcome === outcome);
 
   async function loadBench(force) {
-    const box = root && root.querySelector("#bn");
+    const box = root && q("#bn");
     if (!box) return;
     const B = S.bn;
     if (!B.info || force) {
@@ -1262,7 +1332,7 @@
   }
 
   function drawBench() {
-    const B = S.bn, I = B.info, box = root.querySelector("#bn");
+    const B = S.bn, I = B.info, box = q("#bn");
     box.innerHTML = `
       <div id="bn-watch"></div>
       <div id="bn-rank"></div>
@@ -1280,7 +1350,7 @@
 
   /* ---------------------------------------------------------------- tracked strip */
   function drawWatch() {
-    const el = root.querySelector("#bn-watch");
+    const el = q("#bn-watch");
     if (!el) return;
     const w = S.bn.info.watch;
     if (!Array.isArray(w) || !w.length) { el.innerHTML = Array.isArray(w) ? "" : `<p class="simulator-err">${esc((w && w.error) || "")}</p>`; return; }
@@ -1299,13 +1369,13 @@
   }
 
   /* ---------------------------------------------------------------- Meta's rankings, newest snapshot */
-  const RANK_TONE = { ABOVE_AVERAGE: "var(--pos)", AVERAGE: "var(--c2)", BELOW_AVERAGE_35: "var(--warn)",
-    BELOW_AVERAGE_20: "color-mix(in srgb, var(--neg) 65%, var(--warn))", BELOW_AVERAGE_10: "var(--neg)", UNKNOWN: "var(--line-2)" };
+  const RANK_TONE = { ABOVE_AVERAGE: "var(--accent)", AVERAGE: "var(--s4)", BELOW_AVERAGE_35: "color-mix(in srgb, var(--neg) 40%, var(--s3))",
+    BELOW_AVERAGE_20: "color-mix(in srgb, var(--neg) 70%, var(--s3))", BELOW_AVERAGE_10: "var(--neg)", UNKNOWN: "var(--line-2)" };
   function drawRanks() {
-    const el = root.querySelector("#bn-rank");
+    const el = q("#bn-rank");
     const k = S.bn.info.rankings;
     if (!el) return;
-    if (!k || k.status !== "OK") { el.innerHTML = k && k.say ? `<p class="simulator-rk-none">${esc(k.say)}</p>` : ""; return; }
+    if (!k || k.status !== "OK") { el.innerHTML = k && k.say ? `<p class="simulator-rk-none">No Meta rankings yet ${info(k.say)}</p>` : ""; return; }
     const cols = Object.values(k.by || {});
     const roasTxt = (v) => (v == null ? "–" : "₹" + (+v).toFixed(2));
     el.innerHTML = `<div class="simulator-card simulator-rk">
@@ -1340,7 +1410,7 @@
 
   /* ---------------------------------------------------------------- builder: drag a metric and drivers */
   function drawBuilder() {
-    const B = S.bn, I = B.info, el = root.querySelector("#bn-build");
+    const B = S.bn, I = B.info, el = q("#bn-build");
     const cat = I.catalog[B.level] || [];
     const here = new Set(cat.map((d) => d.id));
     const all = new Map();
@@ -1388,7 +1458,7 @@
         <div id="bn-status" class="simulator-mute">A few seconds</div>
         <button class="btn primary" type="button" id="bn-go" ${B.drivers.some((d) => here.has(d)) && !B.busy ? "" : "disabled"}>Run</button>
       </div>`;
-    const changed = () => { B.preset = null; root.querySelectorAll(".simulator-q").forEach((q) => q.classList.remove("on")); drawBuilder(); };
+    const changed = () => { B.preset = null; qa(".simulator-q").forEach((q) => q.classList.remove("on")); drawBuilder(); };
     el.querySelectorAll("#bn-level button").forEach((b) => (b.onclick = () => { B.level = b.dataset.l; changed(); }));
     el.querySelectorAll("#bn-months button").forEach((b) => (b.onclick = () => { B.months = +b.dataset.m; changed(); }));
     el.querySelectorAll("[data-o]").forEach((b) => (b.onclick = () => { B.outcome = b.dataset.o; changed(); }));
@@ -1424,7 +1494,7 @@
     const B = S.bn, p = B.info.presets.find((x) => x.id === id);
     if (!p || B.busy) return;
     B.preset = id; B.outcome = p.outcome; B.level = p.level; B.drivers = [...p.drivers];
-    root.querySelectorAll(".simulator-q").forEach((q) => q.classList.toggle("on", q.dataset.preset === id));
+    qa(".simulator-q").forEach((q) => q.classList.toggle("on", q.dataset.preset === id));
     drawBuilder();
     runBench({ preset: id, months: B.months });
   }
@@ -1433,10 +1503,10 @@
     const B = S.bn;
     if (B.busy) return;
     B.busy = true;
-    const go = root.querySelector("#bn-go");
+    const go = q("#bn-go");
     if (go) go.disabled = true;
-    const stop = progress(root.querySelector("#bn-status"), "Running the regression", 6);
-    const res = root.querySelector("#bn-res");
+    const stop = progress(q("#bn-status"), "Running the regression", 6);
+    const res = q("#bn-res");
     if (res) { res.style.opacity = B.res ? ".5" : ""; if (!B.res) res.innerHTML = `<div class="sk" style="height:160px"></div><div class="sk" style="height:260px"></div>`; }
     try {
       const r = await api("/api/bench/run", { method: "POST", body });
@@ -1444,15 +1514,15 @@
       B.res = r;
       if (root.isConnected) {
         drawBenchResult(r);
-        root.querySelector("#bn-status").innerHTML = r.status === "OK" ? `<span class="simulator-calm">${ICON.check}${s < 1.5 ? "Done" : `Done in ${s.toFixed(0)} s`}</span>` : `<span class="simulator-err">${esc(r.status)}</span>`;
-        root.querySelector("#bn-res").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+        q("#bn-status").innerHTML = r.status === "OK" ? `<span class="simulator-calm">${ICON.check}${s < 1.5 ? "Done" : `Done in ${s.toFixed(0)} s`}</span>` : `<span class="simulator-err">${esc(r.status)}</span>`;
+        q("#bn-res").scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
       }
     } catch (e) {
       stop();
-      if (root.isConnected) { root.querySelector("#bn-status").innerHTML = `<span class="simulator-err">${esc(e.message)}</span>`; if (!B.res && res) res.innerHTML = ""; }
+      if (root.isConnected) { q("#bn-status").innerHTML = `<span class="simulator-err">${esc(e.message)}</span>`; if (!B.res && res) res.innerHTML = ""; }
     } finally {
       B.busy = false;
-      if (root.isConnected) { const g = root.querySelector("#bn-go"); if (g) g.disabled = !S.bn.drivers.length; const rr = root.querySelector("#bn-res"); if (rr) rr.style.opacity = ""; }
+      if (root.isConnected) { const g = q("#bn-go"); if (g) g.disabled = !S.bn.drivers.length; const rr = q("#bn-res"); if (rr) rr.style.opacity = ""; }
     }
   }
 
@@ -1467,7 +1537,7 @@
   }
 
   function drawBenchResult(r) {
-    const el = root.querySelector("#bn-res");
+    const el = q("#bn-res");
     if (!el) return;
     if (r.status !== "OK") {
       el.innerHTML = `<div class="simulator-card"><h3 class="simulator-h3">This question did not run</h3><p class="simulator-err">${esc(r.status || "No result")}</p></div>`;
@@ -1494,8 +1564,8 @@
         </div>
         <div class="simulator-fith">
           ${hw ? `<span class="pill ${hk === "good" ? "pos" : hk === "mid" ? "warn" : "neg"}">${hk === "good" ? ICON.up : ICON.bang}${hw} on unseen ${unitOf(r.level)}</span>` : ""}
-          <p class="simulator-headline">${esc(r.headline || "")}</p>
           <div class="simulator-chips">
+            ${r.headline ? `<span class="simulator-lab">Reading ${info(r.headline)}</span>` : ""}
             <span class="simulator-chip">${esc(r.outcome_label)}</span><span class="simulator-chip">${esc(r.level_label)}</span>
             <span class="simulator-chip num">${esc(NF.format(r.rows || 0))} rows</span>
             ${r.period && r.period.from ? `<span class="simulator-chip num">${esc(span(r.period.from, r.period.to))}</span>` : ""}
@@ -1504,7 +1574,7 @@
           </div>
         </div>
       </div>
-      ${r.identity && r.identity.flag ? `<div class="simulator-ident" role="note">${ICON.bang}<div><b>ROAS split by funnel step: R² is 1 by arithmetic</b><span>Read the shares as which step moves ROAS most, not as cause.</span></div>${info(r.identity.note || "")}</div>` : ""}
+      ${r.identity && r.identity.flag ? `<div class="simulator-ident" role="note">${ICON.bang}<div><b>R² is 1 by arithmetic</b></div>${info("ROAS split by funnel step, so R² is 1 by arithmetic. Read the shares as which step moves ROAS most, not as cause. " + (r.identity.note || ""))}</div>` : ""}
       <div class="simulator-card">
         <div class="simulator-sec"><h3 class="simulator-h3">Share of what it explains</h3>${info("Each driver's slice of R² (Shapley share): how much of what the model explains comes from it. Adds to 100%.")}</div>
         <div class="simulator-share" role="img" aria-label="${esc(shares.map(([k, v]) => `${k} ${pct0(v)}`).join(", "))}">
@@ -1544,7 +1614,7 @@
         <div class="simulator-sec"><h3 class="simulator-h3">Focus on</h3>${info("Firm drivers, the largest share first. Track one and the agent watches it every day; make it a rule and the agent follows your sentence, with this regression as the evidence.")}</div>
         <div class="simulator-focus">${r.focus.map((f) => `<div class="simulator-fr">
             <span class="simulator-frs" style="background:${col(f.label)}"></span>
-            <div class="simulator-frt"><p>${esc(f.say)}</p>
+            <div class="simulator-frt"><p><b>${esc(f.label || f.driver)}</b> ${info(f.say || "")}</p>
               <div class="simulator-chips"><span class="simulator-chip num">${esc(pct0(f.share))} of R²</span>${f.lever ? `<span class="simulator-chip simulator-tint" style="--t:var(--c1)">A lever you move</span>` : ""}
                 ${READING[f.reading] ? `<span class="simulator-rd ${esc(f.reading)}" tabindex="0" data-simtip="${esc(esc(READING[f.reading][1]))}">${READING[f.reading][0]}</span>` : ""}</div></div>
             <div class="simulator-fra">
@@ -1614,5 +1684,7 @@
     label: "Simulator",
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>',
     render,
+    keywords: "what-if response curve rules replay drivers regression",
+    about: "What a budget change would do (each campaign's response curve with a likely range), what the agent's rules would have earned over the last 12 months, a replay of any period, and which drivers move your results. Everything is worked out in code; nothing here talks to Meta.",
   });
 })();

@@ -1,7 +1,8 @@
 /* Goals screen. Builds on .card, .pill, .btn, .seg, .lever, .sw, .info, .delta, .legend, .tview from app.css;
    everything here is prefixed goals-. Metric identity colours come in as --mc (set inline from --c1..--c6). */
 
-.goals { display:grid; gap:var(--sp-5); }
+.goals { gap:var(--sp-3); }
+.goals > * { min-width:0; }
 .goals-lab { display:inline-flex; align-items:center; gap:8px; font:var(--t-label); color:var(--muted); }
 .goals-small { font:var(--t-small); color:var(--muted); }
 .goals-small.neg-t { color:var(--neg-ink); } .goals-small.warn-t { color:var(--warn-ink); }
@@ -15,7 +16,7 @@
 .goals-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,.95fr); padding:0; overflow:hidden; }
 .goals-hz { display:grid; align-content:start; gap:var(--sp-3); min-width:0; padding:var(--sp-5) var(--sp-6); }
 .goals-hz + .goals-hz { border-left:1px solid var(--line); }
-.goals-now-t { font:300 clamp(28px,2.6vw,38px)/1.05 var(--sans); letter-spacing:-0.04em; }
+.goals-now-t { font:500 24px/1.1 var(--sans); letter-spacing:-0.02em; }
 .goals-who { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font:var(--t-mono); font-size:11.5px; color:var(--muted); }
 .goals-jump { justify-self:start; }
 .goals-hz .lnk svg.gi { width:14px; height:14px; stroke-width:2; }
@@ -29,7 +30,7 @@
 .goals-rbars b { font:600 13px var(--mono); text-align:right; }
 .goals-tested { margin-left:2px; padding:1px 7px; border-radius:var(--r-xs); background:var(--raise); color:var(--text-2); font:500 11px var(--sans); }
 .goals-bigw { display:grid; gap:2px; }
-.goals-big { font:300 clamp(44px,4.4vw,68px)/.95 var(--sans); letter-spacing:-0.05em; white-space:nowrap; }
+.goals-big { font:500 clamp(44px,4.4vw,68px)/.95 var(--sans); letter-spacing:-0.02em; white-space:nowrap; }
 .goals-cap { font:var(--t-label); color:var(--muted); }
 .goals-duel { display:grid; gap:6px; }
 .goals-duel-r { display:grid; grid-template-columns:78px minmax(0,1fr) 52px; align-items:center; gap:10px; min-height:24px; padding:2px 6px; margin:0 -6px; border-radius:var(--r-sm); outline:none; }
@@ -67,7 +68,7 @@
 /* rank chips (results header and the confirm dialog) */
 .goals-chips { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px; }
 .goals-chip { display:inline-flex; align-items:center; gap:8px; height:30px; padding:0 10px 0 4px; border-radius:var(--r-md); font:500 13px var(--sans); background:var(--panel-2); box-shadow:inset 0 0 0 1px var(--line-2); }
-.goals-chip-n { display:grid; place-items:center; width:22px; height:22px; border-radius:var(--r-sm); background:var(--text); color:var(--panel); font:700 11px var(--mono); }
+.goals-chip-n { display:grid; place-items:center; width:22px; height:22px; border-radius:var(--r-sm); background:var(--text); color:var(--panel); font:600 11px var(--mono); }
 .goals-chip b { font:600 12.5px var(--mono); color:var(--text-2); }
 .goals-chips.sm .goals-chip { height:26px; padding:0 9px 0 3px; font-size:12.5px; gap:6px; }
 .goals-chips.sm .goals-chip-n { width:20px; height:20px; font-size:11px; }
@@ -123,7 +124,7 @@
 .goals-r.drop-before::before { top:-5px; } .goals-r.drop-after::after { bottom:-5px; }
 .goals-grip { color:var(--faint); display:grid; place-items:center; }
 .goals-grip svg { width:14px; height:14px; fill:currentColor; stroke:none; }
-.goals-rk { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; background:var(--mc); color:var(--panel); font:700 13px var(--mono); }
+.goals-rk { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; background:var(--mc); color:var(--panel); font:600 13px var(--mono); }
 .goals-rl { font:600 15px var(--sans); letter-spacing:-0.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .goals-rw { font:600 14px var(--mono); color:var(--text-2); }
 .goals-rb { display:inline-flex; gap:2px; }
@@ -213,9 +214,9 @@
 .goals-tile.in-goal { border-color:color-mix(in oklab, var(--mc) 40%, var(--line)); }
 .goals-tile-l { display:flex; align-items:center; gap:7px; font:var(--t-label); color:var(--muted); }
 .goals-tile-l .info { margin-left:auto; }
-.goals-tile-r { height:18px; padding:0 6px; border-radius:var(--r-pill); background:var(--mc); color:var(--panel); font:700 10.5px/18px var(--mono); }
+.goals-tile-r { height:18px; padding:0 6px; border-radius:var(--r-pill); background:var(--mc); color:var(--panel); font:600 10.5px/18px var(--mono); }
 .goals-tile-v { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 8px; }
-.goals-tile-v b { font:300 clamp(26px,2.4vw,34px)/1 var(--sans); letter-spacing:-0.04em; white-space:nowrap; }
+.goals-tile-v b { font:500 24px/1.1 var(--sans); letter-spacing:-0.02em; white-space:nowrap; }
 .goals-tile-v .delta { align-self:center; }
 .goals-tile-c { font:var(--t-label); font-size:11.5px; color:var(--faint); margin-top:-2px; }
 .goals-dv { display:grid; grid-template-columns:auto minmax(40px,1fr) auto; align-items:center; gap:4px 8px; margin-top:4px; font:var(--t-label); font-size:11.5px; color:var(--muted); }
@@ -394,3 +395,16 @@
   .goals-grip { display:none; }
   .goals-ib { width:30px; height:30px; }
 }
+
+/* ------------------------------------------------------------------ kit layout (28 Nov): every block is a K.card */
+.goals-bb { display:grid; gap:var(--sp-4); }
+.goals-replay { display:grid; gap:var(--sp-4); }
+.goals-nowc .k-body { display:grid; gap:var(--sp-3); }
+.goals-side .k-body, .goals-rubric .k-body, .goals-months .k-body, .goals-dec .k-body, .goals-resc .k-body { display:grid; gap:var(--sp-3); }
+.goals-written .k-body { display:grid; gap:var(--sp-2); }
+.goals.is-stale [data-card="tiles"] .goals-tiles, .goals.is-stale [data-card="trade"] .k-body, .goals.is-stale [data-card="verdict"] .k-body,
+.goals.is-stale [data-card="replay"] .k-body, .goals.is-stale [data-card="months"] .k-body, .goals.is-stale [data-card="decisions"] .k-body { opacity:.6; transition:opacity var(--d-mid); }
+.goals.is-busy [data-card="tiles"] .k-body, .goals.is-busy [data-card="trade"] .k-body, .goals.is-busy [data-card="verdict"] .k-body,
+.goals.is-busy [data-card="replay"] .k-body, .goals.is-busy [data-card="months"] .k-body, .goals.is-busy [data-card="decisions"] .k-body { opacity:.45; pointer-events:none; }
+.goals-stale { font:500 13px var(--sans); }
+.goals [data-card="tiles"], .goals [data-card="trade"] { scroll-margin-top:calc(var(--top) + 12px); }

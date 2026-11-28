@@ -138,6 +138,13 @@ def ads(root: Path) -> dict:
         met = {k: r for k, r in zip(g.index, g.to_dict("records"))}
     else:
         met = {}
+    # read-only: each entity's spend per day over the 7 days, for the Ads table's inline sparklines
+    days7 = [str(pd.Timestamp(frm) + pd.Timedelta(days=i))[:10] for i in range(7)]
+    ser = {}
+    if not m.empty:
+        for (lv, eid), grp in m.groupby(["level", "entity_id"]):
+            by = {str(dt)[:10]: float(sv or 0) for dt, sv in zip(grp.date, grp.spend)}
+            ser[(lv, str(eid))] = [round(by.get(dd, 0.0), 2) for dd in days7]
     last = {}
     for c in controls(root, 500)[::-1]:
         last[(c.get("level"), str(c.get("entity_id")))] = {k: c.get(k) for k in ("ticket_id", "at", "action", "status", "result")}
@@ -158,7 +165,7 @@ def ads(root: Path) -> dict:
                          "purchases": api._num(x.get("purchases"), 1), "revenue": api._num(x.get("value"), 0),  # noqa: SLF001
                          "roas": api._num(api._div(x.get("value"), sp)),  # noqa: SLF001
                          "poas": api._num(api._div(x.get("gp"), sp)) if poas else None,  # noqa: SLF001
-                         "last_control": last.get((level, eid))})
+                         "last_control": last.get((level, eid)), "d7": ser.get((level, eid)) if any(ser.get((level, eid)) or []) else None})
 
     add("campaign", camps, None)
     add("adset", sets, "campaign_id")
@@ -172,12 +179,12 @@ def ads(root: Path) -> dict:
                          "spend": api._num(x.get("spend"), 0), "purchases": api._num(x.get("purchases"), 1),  # noqa: SLF001
                          "revenue": api._num(x.get("value"), 0), "roas": api._num(api._div(x.get("value"), x.get("spend"))),  # noqa: SLF001
                          "poas": api._num(api._div(x.get("gp"), x.get("spend"))) if poas else None,  # noqa: SLF001
-                         "last_control": None})
+                         "last_control": None, "d7": ser.get((level, eid))})
     counts = {lv: sum(1 for r in rows if r["level"] == lv) for lv in ("campaign", "adset", "ad")}
     keep = {"id", "level", "name"}
     rows = [{k: v for k, v in r.items() if k in keep or v not in (None, 0, 0.0)} for r in rows]   # a missing number is 0
     return {"to": to, "from": frm, "dry_run": cfg["dry_run"], "route": cfg["route"], "banner": BANNER if cfg["dry_run"] else None,
-            "poas": poas, "breakeven_roas": api.breakeven(root), "rows": rows, "counts": counts,
+            "poas": poas, "breakeven_roas": api.breakeven(root), "rows": rows, "counts": counts, "days7": days7,
             "controls": controls(root, 20), "refresh": refresh_status(root), "check": last_check(root)}
 
 

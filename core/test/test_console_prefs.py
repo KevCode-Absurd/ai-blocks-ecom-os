@@ -1,0 +1,56 @@
+"""Console kit and per-person preferences (core/console/prefs.py, ui/kit.js)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from core.console import access, prefs
+
+UI = Path(prefs.__file__).with_name("ui")
+
+
+def test_prefs_save_merge_clean_and_reset(tmp_path):
+    root = tmp_path / "brand"
+    root.mkdir()
+    assert prefs.get(root, "owner")["prefs"] == {}
+    d = prefs.save(root, "owner", {"prefs": {"theme": "dark", "density": "compact", "bogus": 1, "numbers": "roman"}})
+    assert d["prefs"] == {"theme": "dark", "density": "compact"}          # unknown keys and values are dropped
+    d = prefs.save(root, "owner", {"prefs": {"layout": {"today": {"order": ["chart", "x y", "waiting"], "hidden": ["agent"]}},
+                                             "rail": {"pinned": ["profit"], "hidden": ["stock"], "order": []}}})
+    assert d["prefs"]["theme"] == "dark"                                   # earlier keys stay
+    assert d["prefs"]["layout"]["today"] == {"order": ["chart", "waiting"], "hidden": ["agent"]}
+    assert d["prefs"]["rail"]["pinned"] == ["profit"]
+    f = root / "outputs" / "console" / "prefs" / "owner.json"
+    assert json.loads(f.read_text(encoding="utf-8"))["density"] == "compact"
+    assert prefs.save(root, "owner", {"reset": True})["prefs"] == {} and not f.exists()
+
+
+def test_each_person_has_their_own_file_without_their_email_in_the_name(tmp_path):
+    prefs.save(tmp_path, "ana@brand.test", {"prefs": {"terms": "expert"}})
+    assert prefs.get(tmp_path, "ana@brand.test")["prefs"] == {"terms": "expert"}
+    assert prefs.get(tmp_path, "owner")["prefs"] == {}
+    names = [p.name for p in (tmp_path / "outputs" / "console" / "prefs").iterdir()]
+    assert len(names) == 1 and "ana" not in names[0] and names[0].startswith("p-")
+
+
+def test_route_is_open_to_viewers_and_wired():
+    assert access.POST_ROLES["prefs"][0] == "viewer"
+    src = (Path(prefs.__file__).with_name("serve.py")).read_text(encoding="utf-8")
+    assert src.count('if p == "prefs"') == 2                                # GET and POST
+
+
+def test_kit_loads_before_the_screens_and_hooks_the_rail():
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    assert html.index('src="kit.js"') < html.index('src="screens/today.js"')
+    assert html.index('src="lib.js"') < html.index('src="kit.js"')
+    assert 'href="kit.css"' in html and 'href="screens/today.css"' in html
+    lib = (UI / "lib.js").read_text(encoding="utf-8")
+    assert "window.K.rail(rail)" in lib
+    kit = (UI / "kit.js").read_text(encoding="utf-8")
+    for name in ("takeaway", "kpi", "help", "term", "details", "layout", "emptyState", "appearance",
+                 "vbars", "stacked", "waterfall", "donut", "bullet", "calendar", "scatter"):
+        assert name in kit, name
+    for screen in ("today", "profit"):
+        js = (UI / "screens" / f"{screen}.js").read_text(encoding="utf-8")
+        assert "K.takeaway(" in js and f'K.layout(el, "{screen}"' in js

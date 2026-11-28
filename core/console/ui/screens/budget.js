@@ -1,11 +1,19 @@
-/* Budget screen: where should today's budget go? The hero is the plan itself: per campaign, today's daily spend (ghost
-   bar) and the suggested spend (an arrow from today to the plan), with what the move does to profit after ads; one
-   big number for the whole account and one slider for the total. Below: step down or pause, then the response curves
-   in a fold, and a drawer per campaign.
+/* Budget screen: where should today's budget go? Linear direction (28 Nov): the metric header (profit after ads a month
+   from the plan, spend, ROAS and revenue a day with ▲▼ vs today, how far the curves miss; one status label; the step-test
+   action when the curves are not trusted), then cards the person can move or hide (K.layout "budget"):
+     plan      the total-budget slider and, per campaign, today's spend (grey) and the plan (arrow), the move, its profit
+               effect, lock and pause
+     trust     the curves' 30-day miss against a simple guess, and the step test to run when they lose
+     marginal  what the next ₹ earns per campaign against break-even (ranked bars)
+     share     how the daily budget splits today and in the plan (stacked)
+     compare   step down or pause, per campaign that should shrink
+     curves    one response curve per live campaign (small multiples) with today, the plan and the untried spend hatched
+   A campaign opens its detail (curve, numbers, steps) in a side drawer.
    API: GET /api/curves, POST /api/curves/plan {budget_change, keep?, pause?}. Both only compute; nothing is sent to Meta. */
 (() => {
   "use strict";
   const ID = "budget";
+  const K = window.K;
 
   /* ---------------------------------------------------------------- helpers */
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -20,14 +28,14 @@
   }
   /** chart ticks: never K; thousands rounded to 100 */
   const tick = (v) => (v >= 1e5 ? "₹" + trim(v / 1e5) + "L" : "₹" + NF.format(Math.round(v / 100) * 100));
-  const full = (v) => inr(v, { compact: false, sign: true });
   const roas = (x) => (x == null ? "–" : (+x).toFixed(1) + "×");
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const day = (s) => { if (!s) return "–"; const [y, m, d] = String(s).slice(0, 10).split("-").map(Number); return `${d} ${MON[m - 1]}${y ? " " + y : ""}`; };
   const winText = (w) => { const m = String(w || "").match(/(\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d)/); return m ? `${day(m[1])}–${day(m[2])}` : String(w || ""); };
-  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const cc = (id) => (window.UI && UI.campaignColor ? UI.campaignColor(id) : "var(--c1)");
   const pct = (v, m) => (m > 0 ? Math.max(0, Math.min(100, (100 * v) / m)) : 0).toFixed(2) + "%";
+  /** an arrow glyph for direction; the number beside it stays ink */
+  const arrow = (v) => (Math.abs(v) < 1 ? "" : `<i class="budget-ar ${v > 0 ? "up" : "down"}" aria-hidden="true">${v > 0 ? "▲" : "▼"}</i>`);
   /** "XX - TOF - Name - 16/10" -> {name: "Name", stage: "TOF"}. Generic: only strips a stage tag and a trailing date. */
   function parseName(fullName) {
     const parts = String(fullName || "").split(/\s+[-–—]\s+/);
@@ -48,9 +56,6 @@
     bang: '<svg class="i" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.8v5.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="6" cy="10" r="1.3" fill="currentColor"/></svg>',
     lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>',
     pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5.5v13M15 5.5v13"/></svg>',
-    flask: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/></svg>',
-    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
-    curve: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M4 4v16"/><path d="M5 17c3-7 6-10 15-11"/></svg>',
   };
   const VERDICT = {
     scale: { cls: "pos", word: "Scale", icon: ICON.up },
@@ -60,9 +65,12 @@
     no_data: { cls: "hold", word: "Too early", icon: ICON.bang },
     off: { cls: "hold", word: "Off", icon: ICON.dot },
   };
+  const ABOUT = "Where today's budget should go. Each campaign has a response curve: how its ROAS falls as its daily spend grows, "
+    + "fitted on its own non-sale days. The plan moves money to the campaign whose next rupee earns the most, from the one whose next rupee earns the least. "
+    + "Profit after ads = revenue ÷ break-even ROAS − spend. Everything here only computes; nothing is sent to Meta.";
 
   /* ---------------------------------------------------------------- state (kept across visits) */
-  const S = { cv: null, cache: new Map(), change: 0, keep: new Set(), pause: new Set(), sweepTok: 0, plan: null, plan0: null, drawerEl: null };
+  const S = { cv: null, cache: new Map(), change: 0, keep: new Set(), pause: new Set(), sweepTok: 0, plan: null, plan0: null, drawerEl: null, head: null, ctx: null };
   let api = null, root = null;
 
   function ensureCss() {
@@ -79,11 +87,11 @@
     scope.addEventListener("pointermove", (e) => {
       if (e.target.closest(".budget-hit")) return; // the curve crosshair draws its own
       const t = e.target.closest("[data-budtip]");
-      if (t && scope.contains(t)) tipShow(t.dataset.budtip, e.clientX, e.clientY); else tipHide();
+      if (t && scope.contains(t)) tipShow(t.dataset.budtip, e.clientX, e.clientY); else if (!e.target.closest(".k-chart, .chart, .k-help, .k-tn")) tipHide();
     });
     scope.addEventListener("pointerleave", tipHide);
     scope.addEventListener("focusin", (e) => { const t = e.target.closest("[data-budtip]"); if (t) { const r = t.getBoundingClientRect(); tipShow(t.dataset.budtip, r.left + r.width / 2, r.top); } });
-    scope.addEventListener("focusout", tipHide);
+    scope.addEventListener("focusout", (e) => { if (e.target.closest("[data-budtip]")) tipHide(); });
   }
 
   /* ---------------------------------------------------------------- trust */
@@ -98,81 +106,87 @@
     const a = dV * (1 - e) / be - dS, b = dV * (1 + e) / be - dS;
     return [Math.min(a, b), Math.max(a, b)];
   }
+  const steady = (c) => (c.verdict === "hold" || c.verdict === "scale" ? 1 : 0);
+  /** the steady campaign to step-test when the curves are not trusted */
+  function stepCandidate(cv) {
+    return cv.campaigns.filter((c) => c.live && c.spend_now > 0 && c.verdict && c.verdict !== "no_data" && c.roas_expected_now > 0)
+      .sort((a, b) => steady(b) - steady(a) || (b.fit.days || 0) - (a.fit.days || 0) || b.spend_now - a.spend_now)[0];
+  }
 
   /* ================================================================ render */
   async function render(el, ctx) {
     ensureCss();
+    S.ctx = ctx;
     api = (p, o) => ((ctx && ctx.api) || window.UI.api)(p, o);
-    UI.skeleton(el, ["big", "big"]);
+    K.pageInfo(ABOUT);
+    K.skeleton(el, "dashboard");
     try {
       S.cv = await api("/api/curves");
     } catch (e) {
-      UI.empty(el, { icon: "error", title: "Budget curves could not load", hint: e.message, action: { label: "Try again", onClick: () => render(el, ctx) } });
+      K.emptyState(el, { art: "chart", title: "Budget curves could not load", action: { label: "Try again", onClick: () => render(el, ctx) } });
       return;
     }
     const cv = S.cv, T = trust(cv), be = cv.breakeven_roas;
     const live = cv.campaigns.filter((c) => c.live);
     if (UI.campaignColor && UI.campaignColor.seed) UI.campaignColor.seed([...live].sort((a, b) => (b.spend_now || 0) - (a.spend_now || 0)).map((c) => c.campaign_id));
-    if (!live.length) { UI.empty(el, { title: "No live campaigns", hint: "The plan appears once a campaign spends today." }); return; }
-    el.innerHTML = `<div class="budget-root">
-      <section class="budget-card budget-hero" aria-label="Budget plan">
-        <div class="budget-side">
-          <span class="budget-lab">Profit after ads, a month ${info(`What the plan does to profit after ads (revenue ÷ break-even ROAS ${roas(be)} − spend) if it runs 30 days. Money goes to the campaign whose next rupee earns the most, from the one whose next rupee earns the least. Curves fitted ${day(cv.from)}–${day(cv.to)}, sale days left out.`)}</span>
-          <div class="budget-effnum" id="bud-eff"><span class="sk" style="display:inline-block;width:220px;height:56px"></span></div>
-          <p class="budget-take" id="bud-take"></p>
-          <div class="budget-chips" id="bud-effchips"></div>
-          <dl class="budget-tot" id="bud-totals"></dl>
-        </div>
-        <div class="budget-main" id="bud-planner"><div class="sk" style="height:260px"></div></div>
-        <div class="budget-actw">${action(cv, T)}</div>
-      </section>
-      <div id="bud-compare"></div>
-      <details class="budget-fold" id="bud-fold" ${UI.store.get("aib-budget-curves") === "1" ? "open" : ""}>
-        <summary><span class="budget-fold-i" aria-hidden="true">${ICON.curve}</span><span class="budget-fold-t">Response curves</span><span class="budget-n num">${live.length}</span>
-          <span class="budget-fold-s">Does ROAS hold as budget grows?</span></summary>
-        <div class="budget-fold-b">
-          <div class="budget-keys" aria-hidden="true"><span><i class="k-ln"></i>ROAS</span><span><i class="k-mr"></i>Next ₹ earns</span><span><i class="k-be"></i>Break-even ${esc(roas(be))}</span>
-            <span><i class="k-loss"></i>Under break-even</span><span><i class="k-today"></i>Today</span><span><i class="k-plan"></i>Plan</span><span><i class="k-hatch"></i>Not tried yet</span>
-            ${info(`Typical slope ${(cv.pooled_elasticity ?? 0).toFixed(2)}: 1 means ROAS holds as you scale, lower means it falls faster. Campaigns without enough spend changes of their own use the account's typical slope.`)}</div>
-          <div class="budget-grid" id="bud-curves"></div>
-        </div>
-      </details>
-    </div>`;
-    root = el.firstElementChild;
+    if (!live.length) { K.emptyState(el, { art: "calm", title: "No live campaigns", action: { label: "Open Ads", onClick: () => ctx.go("#ads") } }); return; }
+    el.replaceChildren();
+    el.classList.add("budget-root");
+    root = el;
+    S.head = K.takeaway({ numbers: [{ label: "Profit after ads, a month", value: "…" }], status: "Planning" });
+    el.append(S.head);
+    const div = (id, cls) => { const d = document.createElement("div"); d.id = id; if (cls) d.className = cls; return d; };
+    const planBody = div("bud-planner", "budget-main"); planBody.innerHTML = `<div class="sk" style="height:260px"></div>`;
+    const trustBody = div("bud-trust"); trustBody.innerHTML = action(cv, T);
+    const margBody = div("bud-marg"), shareBody = div("bud-share"), cmpBody = div("bud-compare");
+    const curvesBody = div("bud-curvesw");
+    curvesBody.innerHTML = `<div class="budget-keys" aria-hidden="true"><span><i class="k-ln"></i>ROAS</span><span><i class="k-mr"></i>Next ₹ earns</span><span><i class="k-be"></i>Break-even ${esc(roas(be))}</span>
+        <span><i class="k-loss"></i>Under break-even</span><span><i class="k-today"></i>Today</span><span><i class="k-plan"></i>Plan</span><span><i class="k-hatch"></i>Not tried yet</span></div>
+      <div class="budget-grid" id="bud-curves"></div>`;
+    const hasCmp = live.some((c) => (c.verdict === "step_down" || c.verdict === "pause") && c.gp_per_day_now != null);
+    K.layout(el, ID, [
+      K.card({ id: "plan", title: "Plan by campaign", span: 8, hero: true, sub: `${live.length} live`, body: planBody,
+        help: "Grey is today's daily spend; the black arrow ends on the plan (hatched when it cuts). The dotted tick is the campaign's own record. Profit is what the move does to profit after ads in a month. Lock keeps a campaign as it is; pause frees its money for the others." }),
+      K.card({ id: "trust", title: "Curve accuracy", span: 4, sub: T.low ? "low confidence" : "beats a guess", body: trustBody,
+        help: `How far the curves' 30-day revenue forecast missed on held-out days, against a simple guess (last month repeated). Lower is better. ${(T.r.how || "")}` }),
+      K.card({ id: "marginal", title: "Next ₹ earns", span: 6, sub: `b/e ${roas(be)}`, body: margBody,
+        help: `What the next rupee of spend earns back in each campaign, from its curve. Under break-even (${roas(be)}) the next rupee loses money, so it is the first to cut; the highest is the first to get more.` }),
+      K.card({ id: "share", title: "Budget split", span: 6, sub: "today vs plan", body: shareBody,
+        help: "How the total daily budget splits across campaigns today and in the plan. Moving the slider redraws the plan column." }),
+      hasCmp ? K.card({ id: "compare", title: "Step down or pause", span: 12, body: cmpBody,
+        help: "Profit after ads a month at each choice, from the curve. Pausing earns ₹0 here; the money it frees can then go to a campaign that earns more." + (T.low ? " Low confidence: read the order, not the exact rupees." : "") }) : null,
+      K.card({ id: "curves", title: "Response curves", span: 12, sub: `${live.length} campaigns · slope ${(cv.pooled_elasticity ?? 0).toFixed(2)}`, body: curvesBody,
+        help: `Does ROAS hold as budget grows? Each curve is ROAS against daily spend (solid) and what the next rupee earns (dashed). Typical slope ${(cv.pooled_elasticity ?? 0).toFixed(2)}: 1 means ROAS holds as you scale, lower means it falls faster. Campaigns without enough spend changes of their own use the account's typical slope. Hover a curve for any spend.` }),
+    ].filter(Boolean));
     bindTips(root);
-    const fold = root.querySelector("#bud-fold");
-    fold.addEventListener("toggle", () => UI.store.set("aib-budget-curves", fold.open ? "1" : "0"));
-    renderCurves();
-    renderCompare();
     const st = root.querySelector("#bud-steptest-go");
     if (st) st.onclick = () => openCampaign(st.dataset.id);
+    renderCurves();
+    renderMarginal();
+    renderCompare();
     renderPlanner();
   }
 
-  /* the one clear action: when the curves are not trustworthy yet, a step test on one steady campaign */
-  const steady = (c) => (c.verdict === "hold" || c.verdict === "scale" ? 1 : 0);
+  /* the curves' miss against a simple guess; when they lose, a step test on one steady campaign */
   function action(cv, T) {
     const mx = Math.max(T.err || 0, T.naive || 0, 0.01) * 1.1;
     const r = T.r, dirN = r.n_direction_tested || 0, dirHit = Math.round((r.direction_hit_share || 0) * dirN);
     const bars = `<div class="budget-tbars" role="img" aria-label="30-day revenue miss: curves ${Math.round(T.err * 100)}%, simple guess ${Math.round((T.naive ?? 0) * 100)}%">
       <div class="budget-tb"><span>Curves miss</span><span class="budget-tbt"><i class="${T.low ? "bad" : "ok"}" style="width:${pct(T.err, mx)}"></i></span><b class="num">${Math.round(T.err * 100)}%</b></div>
       ${T.naive != null ? `<div class="budget-tb"><span>Simple guess</span><span class="budget-tbt"><i class="ink" style="width:${pct(T.naive, mx)}"></i></span><b class="num">${Math.round(T.naive * 100)}%</b></div>` : ""}
+      ${dirN ? `<div class="budget-tb"><span>Direction right</span><span class="budget-tbt"><i class="ink" style="width:${pct(dirHit, dirN)}"></i></span><b class="num">${dirHit}/${dirN}</b></div>` : ""}
     </div>`;
-    const how = info((r.how || "") + (dirN ? ` Right on direction ${dirHit} of ${dirN}.` : "") + " Lower miss is better.");
-    if (!T.low) return `<div class="budget-act ok"><span class="budget-lab">${ICON.check}Curves beat a simple guess ${how}</span>${bars}</div>`;
-    const cand = cv.campaigns.filter((c) => c.live && c.spend_now > 0 && c.verdict && c.verdict !== "no_data" && c.roas_expected_now > 0)
-      .sort((a, b) => steady(b) - steady(a) || (b.fit.days || 0) - (a.fit.days || 0) || b.spend_now - a.spend_now)[0];
+    if (!T.low) return `<div class="budget-act ok">${bars}</div>`;
+    const cand = stepCandidate(cv);
     const up = cand ? Math.round(cand.spend_now * 0.2 / 100) * 100 : 0;
-    return `<div class="budget-act">
-      <div class="budget-acth"><span class="budget-acti" aria-hidden="true">${ICON.flask}</span><div><b>Test before you trust it</b>
-        <span class="budget-lab">Low confidence ${how}</span></div></div>
-      ${bars}
+    return `<div class="budget-act">${bars}
       ${cand ? `<div class="budget-step" aria-label="Step test: ${esc(short(cand.campaign))}, ${esc(inr(cand.spend_now))} to ${esc(inr(cand.spend_now + up))} a day for 14 days">
+        <span class="budget-lab">Step test ${info("Curves get trustworthy only when a campaign's budget really moves while nothing else does. Raise one steady campaign 20% for 14 days with no sale and the same ads, then re-read its curve.")}</span>
         <span class="budget-stepn" title="${esc(cand.campaign)}">${esc(short(cand.campaign))}</span>
         <span class="budget-stepv num">${esc(inr(cand.spend_now))}<svg viewBox="0 0 40 14" aria-hidden="true"><path d="M1 11h14V3h24"/></svg>${esc(inr(cand.spend_now + up))}<small>/day</small></span>
-        <span class="budget-steps num">14 non-sale days · same ads · ${esc(inr(up * 14))} extra ${info("Curves get trustworthy only when a campaign's budget really moves while nothing else does. Raise one steady campaign 20% for 14 days with no sale and the same ads, then re-read its curve.")}</span>
+        <span class="budget-steps num">14 days · ${esc(inr(up * 14))} extra</span>
       </div>
-      <button class="btn primary sm" type="button" id="bud-steptest-go" data-id="${esc(cand.campaign_id)}">See its curve</button>` : ""}
+      <button class="btn line sm" type="button" id="bud-steptest-go" data-id="${esc(cand.campaign_id)}">See its curve</button>` : ""}
     </div>`;
   }
 
@@ -274,12 +288,12 @@
         <header>
           <span class="budget-swatch" style="background:${cc(c.campaign_id)}"></span>
           <h3 title="${esc(c.campaign)}">${esc(n.name)}</h3>${n.stage ? `<small class="budget-stage">${esc(n.stage)}</small>` : ""}
-          <span class="pill ${v.cls} ${T.low ? "budget-soft" : ""}" tabindex="0" data-budtip="${esc(esc((c.why || "") + (T.low ? " Low confidence: a direction to test." : "")))}">${v.icon}${v.word}</span>
+          <span class="budget-vd v-${esc(c.verdict || "hold")}" tabindex="0" data-budtip="${esc(esc((c.why || "") + (T.low ? " Low confidence: a direction to test." : "")))}"><i aria-hidden="true"></i>${v.word}</span>
         </header>
-        ${has ? `<div class="budget-plot" data-id="${esc(c.campaign_id)}">${curveSvg(c, be)}</div>` : `<div class="budget-nocurve">No revenue on its usable days yet, so no curve.</div>`}
+        ${has ? `<div class="budget-plot" data-id="${esc(c.campaign_id)}">${curveSvg(c, be)}</div>` : `<div class="budget-nocurve">No revenue on its usable days yet</div>`}
         <footer>
           <span class="num"><b>${esc(inr(c.spend_now))}</b>/day</span>
-          <span class="num ${c.roas_now != null && c.roas_now < be ? "budget-neg" : ""}"><b>${esc(roas(c.roas_now))}</b> 14d</span>
+          <span class="num">${c.roas_now != null && c.roas_now < be ? arrow(-1) : ""}<b>${esc(roas(c.roas_now))}</b> 14d</span>
           <span class="num" data-budtip="${esc(esc("What the next rupee of spend earns back, from the curve."))}">next ₹ <b>${esc(roas(c.marginal_roas_now))}</b></span>
           <button type="button" class="budget-more" data-open="${esc(c.campaign_id)}" aria-label="Details for ${esc(c.campaign)}">Details</button>
         </footer>
@@ -315,6 +329,30 @@
     }
   }
 
+  /* ================================================================ next ₹ earns, and the budget split */
+  function renderMarginal() {
+    const cv = S.cv, be = cv.breakeven_roas;
+    const box = root.querySelector("#bud-marg");
+    if (!box) return;
+    const rows = cv.campaigns.filter((c) => c.live && c.marginal_roas_now != null)
+      .map((c) => ({ label: short(c.campaign), value: +c.marginal_roas_now, color: +c.marginal_roas_now < be ? "var(--neg)" : "var(--c1)", title: `ROAS now ${roas(c.roas_expected_now ?? c.roas_now)} · ${inr(c.spend_now)}/day`, id: c.campaign_id }));
+    if (!rows.length) { K.emptyState(box, { art: "chart", title: "No curves yet" }); return; }
+    UI.charts.bars(box, rows, { sort: true, fmt: roas, mark: { value: be, label: `Break-even ${roas(be)}` }, max: Math.max(be * 1.15, ...rows.map((r) => r.value)),
+      labelCol: "Campaign", valueCol: "Next ₹ earns", label: "What the next rupee earns per campaign, against break-even", onClick: (r) => openCampaign(r.id) });
+  }
+
+  function renderShare(p) {
+    const box = root && root.querySelector("#bud-share");
+    if (!box || !p) return;
+    const rows = [...p.campaigns].sort((a, b) => b.spend_now - a.spend_now);
+    const top = rows.slice(0, 5), rest = rows.slice(5);
+    const keys = top.map((c) => ({ key: c.campaign_id, name: short(c.campaign) }));
+    if (rest.length) keys.push({ key: "other", name: `Other ${rest.length}` });
+    const parts = (f) => { const o = {}; top.forEach((c) => { o[c.campaign_id] = Math.max(0, f(c)); }); if (rest.length) o.other = rest.reduce((a, c) => a + Math.max(0, f(c)), 0); return o; };
+    K.charts.stacked(box, [{ label: "Today", parts: parts((c) => c.spend_now) }, { label: "Plan", parts: parts((c) => c.spend_after) }],
+      { keys, fmt: (v) => inr(v), height: 220, labelCol: "", label: "Daily budget split across campaigns, today and in the plan" });
+  }
+
   /* ================================================================ planner */
   const STEP = 1000;
   function bounds() {
@@ -341,8 +379,7 @@
     try {
       S.plan0 = await plan(0);
     } catch (e) {
-      box.innerHTML = `<p class="budget-err">${esc(e.message)}</p>`;
-      root.querySelector("#bud-eff").innerHTML = "";
+      K.emptyState(box, { art: "chart", title: "The plan could not be worked out", action: { label: "Try again", onClick: () => renderPlanner() } });
       return;
     }
     if (!root || !root.isConnected) return;
@@ -354,6 +391,7 @@
         <output class="num" for="bud-chg" id="bud-chg-out"></output>
         <span class="num">${esc(inr(-m))}</span><input id="bud-chg" type="range" min="${-m}" max="${m}" step="${STEP}" value="${S.change}"><span class="num">${esc(inr(m, { sign: true }))}</span>
       </div>
+      <div class="budget-chips" id="bud-effchips"></div>
       <div class="budget-rh" aria-hidden="true"><span>Campaign</span><span>Daily spend <i class="k-now"></i>today <i class="k-arrow"></i>plan</span><span>Move</span><span>Profit /mo</span><span></span></div>
       <div class="budget-rows" id="bud-rows" role="list" aria-label="Plan per campaign"></div>`;
     const inp = box.querySelector("#bud-chg");
@@ -401,53 +439,76 @@
     }
   }
 
-  /** one sentence a person can act on, from the plan */
+  /** the plan as one plain sentence: shown only behind the status (i) */
   function takeaway(p) {
     const ups = p.campaigns.filter((c) => c.delta >= 1).sort((a, b) => b.delta - a.delta);
     const downs = p.campaigns.filter((c) => c.delta <= -1).sort((a, b) => a.delta - b.delta);
-    const nm = (list) => `<b>${esc(short(list[0].campaign))}</b>${list.length > 1 ? ` and ${list.length - 1} more` : ""}`;
+    const nm = (list) => `${short(list[0].campaign)}${list.length > 1 ? ` and ${list.length - 1} more` : ""}`;
     const sum = (list) => list.reduce((a, c) => a + Math.abs(c.delta), 0);
     if (!ups.length && !downs.length) return "Today's split is already the best the curves can find.";
     // opinionated: never tell the owner to move money into a campaign that loses profit on the extra spend
     const be = p.breakeven_roas, dp = (c) => (be ? (c.revenue_after - c.revenue_now) / be - c.delta : 0);
     const losingUps = ups.filter((c) => dp(c) < -1);
     if (downs.length && ups.length && losingUps.length === ups.length) {
-      return `Cut <b class="num">${esc(inr(sum(downs)))}</b>/day from ${nm(downs)}. Every campaign loses money on extra spend, so bank the cut: moving it to ${nm(ups)} would lose <b class="num">${esc(inr(Math.abs(losingUps.reduce((a, c) => a + dp(c), 0)) * 30))}</b>/mo. Lower the total budget to keep it.`;
+      return `Cut ${inr(sum(downs))}/day from ${nm(downs)}. Every campaign loses money on extra spend, so bank the cut: moving it to ${nm(ups)} would lose ${inr(Math.abs(losingUps.reduce((a, c) => a + dp(c), 0)) * 30)}/mo. Lower the total budget to keep it.`;
     }
-    if (ups.length && downs.length && Math.abs(p.budget_change || 0) < 1) return `Move <b class="num">${esc(inr(sum(downs)))}</b>/day from ${nm(downs)} to ${nm(ups)}.`;
+    if (ups.length && downs.length && Math.abs(p.budget_change || 0) < 1) return `Move ${inr(sum(downs))}/day from ${nm(downs)} to ${nm(ups)}.`;
     const parts = [];
-    if (ups.length) parts.push(`add <b class="num">${esc(inr(sum(ups)))}</b>/day to ${nm(ups)}`);
-    if (downs.length) parts.push(`cut <b class="num">${esc(inr(sum(downs)))}</b>/day from ${nm(downs)}`);
+    if (ups.length) parts.push(`add ${inr(sum(ups))}/day to ${nm(ups)}`);
+    if (downs.length) parts.push(`cut ${inr(sum(downs))}/day from ${nm(downs)}`);
     const s = parts.join(", ");
     return s.charAt(0).toUpperCase() + s.slice(1) + ".";
   }
 
-  function drawPlan(p) {
-    S.plan = p;
+  /** the metric header, rebuilt from each plan */
+  function header(p) {
     const T = trust(S.cv), t = p.totals, be = p.breakeven_roas;
     const dV = t.revenue_after - t.revenue_now, dS = t.spend_after - t.spend_now;
     const [lo, hi] = gpRange(dV, dS, be, T.err);
     const gp = t.gross_profit_change;
-    root.querySelector("#bud-eff").innerHTML = `<span class="num ${gp >= 0 ? "budget-pos" : "budget-neg"} ${T.low ? "budget-dim" : ""}" title="${esc(full(gp * 30))} a month">${esc(inr(gp * 30, { sign: true }))}</span><small>/mo</small>`;
-    root.querySelector("#bud-take").innerHTML = takeaway(p);
-    root.querySelector("#bud-effchips").innerHTML = [
-      `<span class="budget-chip num">${esc(inr(gp, { sign: true }))}/day</span>`,
-      T.low ? `<span class="budget-chip budget-warnchip num" tabindex="0" data-budtip="${esc(esc(`If the curves miss by their usual ${Math.round(T.err * 100)}%. Read the direction, not the rupees.`))}">${ICON.bang}${lo < 0 && hi > 0 ? "Unclear" : "Range"} ${esc(inr(lo * 30, { sign: true }))} to ${esc(inr(hi * 30, { sign: true }))}</span>` : "",
-      t.unallocated > 0 ? `<span class="budget-chip budget-warnchip" tabindex="0" data-budtip="${esc(esc("Every campaign is at its cap: 2× today or 1.25× its own record."))}">${ICON.bang}${esc(inr(t.unallocated))}/day not placed</span>` : "",
-      t.unallocated < 0 ? `<span class="budget-chip budget-warnchip">${ICON.bang}${esc(inr(-t.unallocated))}/day could not be cut</span>` : "",
+    const moved = p.campaigns.some((c) => Math.abs(c.delta) >= 1);
+    const cand = T.low ? stepCandidate(S.cv) : null;
+    const notes = [];
+    if (T.low) notes.push(`If the curves miss by their usual ${Math.round(T.err * 100)}%: ${inr(lo * 30, { sign: true })} to ${inr(hi * 30, { sign: true })} a month. Read the direction, not the rupees.`);
+    if (t.unallocated > 0) notes.push(`${inr(t.unallocated)}/day not placed: every campaign is at its cap (2× today or 1.25× its own record).`);
+    if (t.unallocated < 0) notes.push(`${inr(-t.unallocated)}/day could not be cut.`);
+    const rel = (a, b) => (b ? a / b - 1 : null);
+    return K.takeaway({
+      verdict: !moved ? "neutral" : T.low ? "attention" : gp >= 0 ? "good" : "bad",
+      status: !moved ? "Split already best" : T.low ? "Low confidence" : gp >= 0 ? "Plan adds profit" : "Plan costs profit",
+      say: takeaway(p),
+      notes,
+      numbers: [
+        { id: "bd-gp", label: "Profit after ads, a month", num: gp * 30, fmt: (v) => inr(v, { sign: true }), sub: `${inr(gp, { sign: true })}/day`,
+          help: `What the plan does to profit after ads (revenue ÷ break-even ROAS ${roas(be)} − spend) if it runs 30 days. Curves fitted ${day(S.cv.from)}–${day(S.cv.to)}, sale days left out.` },
+        { id: "bd-sp", label: "Spend a day", num: t.spend_after, fmt: (v) => inr(v), delta: Math.abs(dS) >= 1 ? rel(t.spend_after, t.spend_now) : null, good: "none",
+          deltaTitle: "vs today's spend", sub: Math.abs(dS) >= 1 ? `today ${inr(t.spend_now)}` : "same as today" },
+        { id: "bd-roas", label: K.term("roas"), value: roas(t.roas_after), delta: t.roas_now ? rel(t.roas_after, t.roas_now) : null, deltaTitle: "vs today", sub: `b/e ${roas(be)}`,
+          help: `Break-even ${roas(be)}: under it, ads cost more than they make.` },
+        { id: "bd-rev", label: "Revenue a day", num: t.revenue_after, fmt: (v) => inr(v), delta: Math.abs(dV) >= 1 ? rel(t.revenue_after, t.revenue_now) : null, deltaTitle: "vs today", sub: "curve's expected" },
+        { id: "bd-miss", label: "Curves miss", value: Math.round(T.err * 100) + "%", sub: T.naive != null ? `guess ${Math.round(T.naive * 100)}%` : "30-day revenue",
+          help: "How far the curves' 30-day revenue forecast missed on held-out days. A simple guess (last month repeated) is the bar to beat." },
+      ],
+      action: cand ? { label: "Step test", onClick: () => openCampaign(cand.campaign_id) } : null,
+    });
+  }
+
+  function drawPlan(p) {
+    S.plan = p;
+    const T = trust(S.cv), t = p.totals;
+    const nh = header(p);
+    if (S.head && S.head.isConnected) { if (S.head.dataset.real) nh.classList.remove("k-in"); S.head.replaceWith(nh); } else if (root) root.prepend(nh);
+    nh.dataset.real = "1";   // later redraws (the slider) swap in place without the entrance motion
+    S.head = nh;
+    const chips = root.querySelector("#bud-effchips");
+    if (chips) chips.innerHTML = [
+      t.unallocated > 0 ? `<span class="budget-chip" tabindex="0" data-budtip="${esc(esc("Every campaign is at its cap: 2× today or 1.25× its own record."))}">${ICON.bang}${esc(inr(t.unallocated))}/day not placed</span>` : "",
+      t.unallocated < 0 ? `<span class="budget-chip">${ICON.bang}${esc(inr(-t.unallocated))}/day could not be cut</span>` : "",
+      T.low ? `<span class="budget-chip" tabindex="0" data-budtip="${esc(esc(`If the curves miss by their usual ${Math.round(T.err * 100)}%. Read the direction, not the rupees.`))}">${ICON.bang}Low confidence</span>` : "",
     ].join("");
-
-    /* totals: spend, ROAS against break-even (a small track), revenue */
-    const rMax = Math.max(be * 1.2, t.roas_now || 0, t.roas_after || 0);
-    const below = (t.roas_after ?? 0) < be;
-    root.querySelector("#bud-totals").innerHTML = `
-      <div><dt>Spend /day</dt><dd class="num">${esc(inr(t.spend_after))}</dd><small class="num">${Math.abs(dS) >= 1 ? esc(inr(dS, { sign: true })) : "no change"}</small></div>
-      <div class="budget-rt"><dt>ROAS ${info(`Break-even ${roas(be)}: under it, ads cost more than they make.`)}</dt><dd class="num ${below ? "budget-neg" : "budget-pos"}">${esc(roas(t.roas_after))}</dd><small class="num">from ${esc(roas(t.roas_now))}</small>
-        <span class="budget-rtt" role="img" aria-label="ROAS ${esc(roas(t.roas_after))} against break-even ${esc(roas(be))}"><i class="ghost" style="left:${pct(t.roas_now, rMax)}"></i><i class="${below ? "neg" : "pos"}" style="left:${pct(t.roas_after, rMax)}"></i><b style="left:${pct(be, rMax)}"></b></span></div>
-      <div><dt>Revenue /day</dt><dd class="num">${esc(inr(t.revenue_after))}</dd><small class="num">${Math.abs(dV) >= 1 ? esc(inr(dV, { sign: true })) : "no change"}</small></div>`;
-
     drawRows(p, T);
     moveDots(p);
+    renderShare(p);
     renderCompare();
   }
 
@@ -455,6 +516,7 @@
   function drawRows(p, T) {
     const be = p.breakeven_roas;
     const box = root.querySelector("#bud-rows");
+    if (!box) return;
     const rows = [...p.campaigns].sort((a, b) => b.spend_now - a.spend_now);
     const mx = Math.max(...rows.map((c) => Math.max(c.spend_now, c.spend_after, c.historical_max_spend || 0)), 1) * 1.04;
     const sig = rows.map((c) => c.campaign_id).join("|");
@@ -493,10 +555,10 @@
       const rec = row.querySelector(".budget-rec");
       rec.hidden = !c.historical_max_spend;
       if (c.historical_max_spend) rec.style.left = pct(c.historical_max_spend, mx);
-      row.querySelector(".budget-d").innerHTML = moved ? `<span class="budget-dd ${d > 0 ? "up" : "down"}">${d > 0 ? ICON.up : ICON.down}${esc(inr(Math.abs(d)))}</span>` : `<span class="budget-mute">${paused ? "off" : locked ? "locked" : "—"}</span>`;
+      row.querySelector(".budget-d").innerHTML = moved ? `<span class="budget-dd">${d > 0 ? "+" : "−"}${esc(inr(Math.abs(d)))}</span>` : `<span class="budget-mute">${paused ? "off" : locked ? "locked" : "—"}</span>`;
       const pe = row.querySelector(".budget-p");
-      pe.className = "budget-p num " + (Math.abs(dp) < 1 ? "" : dp > 0 ? "budget-pos" : "budget-neg") + (T.low ? " budget-dim" : "");
-      pe.innerHTML = Math.abs(dp) < 1 ? "—" : esc(inr(dp * 30, { sign: true })) + "<small>/mo</small>";
+      pe.className = "budget-p num" + (T.low ? " budget-dim" : "");
+      pe.innerHTML = Math.abs(dp) < 1 ? "—" : arrow(dp) + esc(inr(dp * 30, { sign: true }));
       const trk = row.querySelector(".budget-trk");
       const after = c.spend_after > 0 ? roas(c.roas_after_expected) : "off";
       trk.setAttribute("aria-label", `${short(c.campaign)}: ${inr(c.spend_now)} to ${inr(c.spend_after)} a day, ROAS ${roas(c.roas_now_expected)} to ${after}`);
@@ -519,11 +581,11 @@
   /* ================================================================ step down or pause */
   function renderCompare() {
     const cv = S.cv, T = trust(cv), be = cv.breakeven_roas;
-    const box = root.querySelector("#bud-compare");
+    const box = root && root.querySelector("#bud-compare");
     if (!box) return;
     const list = cv.campaigns.filter((c) => c.live && (c.verdict === "step_down" || c.verdict === "pause") && c.gp_per_day_now != null);
     const fromPlan = (S.plan && S.plan.pause_vs_step_down) || [];
-    if (!list.length) { box.innerHTML = ""; return; }
+    if (!list.length) { K.emptyState(box, { art: "calm", title: "Nothing to step down" }); return; }
     const rows = list.map((c) => {
       const tgt = c.verdict === "pause" ? 0 : c.target_spend;
       const opts = [
@@ -536,26 +598,24 @@
       return { c, opts };
     });
     const ext = Math.max(1, ...rows.flatMap((r) => r.opts.map((o) => Math.abs(o.gp))));
-    box.innerHTML = `<section class="budget-card" aria-label="Step down or pause">
-      <div class="budget-sec"><h2 class="budget-h2">Step down or pause?</h2>${info("Profit after ads a month at each choice, from the curve. Pausing earns ₹0 here; the money it frees can then go to a campaign that earns more." + (T.low ? " Low confidence: read the order, not the exact rupees." : ""))}</div>
-      <div class="budget-cmp">
+    box.innerHTML = `<div class="budget-cmp">
       ${rows.map(({ c, opts }) => {
         const bestK = opts.reduce((b, o) => (o.gp > b.gp ? o : b), opts[0]).k;
         return `<div class="budget-cmpc">
           <div class="budget-cmph"><span class="budget-swatch" style="background:${cc(c.campaign_id)}"></span><b title="${esc(c.campaign)}">${esc(short(c.campaign))}</b>
-            <span class="pill ${bestK === "Now" ? "hold" : "neg"}">${bestK === "Pause" ? ICON.x + "Pause wins" : bestK === "Now" ? ICON.dot + "Keep" : ICON.down + "Step down wins"}</span></div>
+            <span class="budget-vd v-${bestK === "Now" ? "hold" : bestK === "Pause" ? "pause" : "step_down"}"><i aria-hidden="true"></i>${bestK === "Pause" ? "Pause wins" : bestK === "Now" ? "Keep" : "Step down wins"}</span></div>
           ${opts.map((o) => {
             const [lo, hi] = gpRange((o.gp + o.s) * be, o.s, be, T.err);
             return `<div class="budget-dv ${o.k === bestK ? "best" : ""}">
               <span>${esc(o.k)}<small class="num">${o.s ? esc(inr(o.s)) + "/day" : "₹0/day"}</small></span>
               <span class="budget-dvt" ${T.low && o.s ? `data-budtip="${esc(esc(`If the curve misses by its usual ${Math.round(T.err * 100)}%: ${inr(lo * 30, { sign: true })} to ${inr(hi * 30, { sign: true })} a month`))}" tabindex="0"` : ""}>
                 <i class="${o.gp >= 0 ? "p" : "n"}" style="width:${(50 * Math.abs(o.gp) / ext).toFixed(1)}%"></i></span>
-              <b class="num ${Math.abs(o.gp) < 1 ? "" : o.gp > 0 ? "budget-pos" : "budget-neg"}">${esc(inr(o.gp * 30, { sign: true }))}<small>/mo</small></b>
+              <b class="num">${esc(inr(o.gp * 30, { sign: true }))}<small>/mo</small></b>
             </div>`;
           }).join("")}
         </div>`;
       }).join("")}
-      </div></section>`;
+      </div>`;
   }
 
   /* ================================================================ campaign drawer */
@@ -567,7 +627,7 @@
     const kv = (k, val) => `<div><dt>${k}</dt><dd>${val}</dd></div>`;
     const f = c.fit || {};
     const has = (c.curve || []).some((p) => p.roas > 0);
-    const gpm = (x) => `<span class="${x >= 0 ? "budget-pos" : "budget-neg"}">${esc(inr(x * 30, { sign: true }))}</span><small>/mo</small>`;
+    const gpm = (x) => `${arrow(x)}${esc(inr(x * 30, { sign: true }))}<small>/mo</small>`;
     let h = c.why ? `<p class="budget-why">${esc(c.why)}</p>` : "";
     if (has) h += `<div class="budget-plot big" data-id="${esc(c.campaign_id)}">${curveSvg(c, be, { big: true })}</div>`;
     h += `<dl class="budget-kv">
@@ -585,7 +645,7 @@
       <span class="budget-chip num">${f.days || 0} usable days</span>
       ${f.r2 != null ? `<span class="budget-chip num">Fit r² ${esc(f.r2.toFixed(2))}</span>` : ""}
       ${c.spend_range_seen ? `<span class="budget-chip num">Tried ${esc(inr(c.spend_range_seen[0]))}–${esc(inr(c.spend_range_seen[1]))}/day</span>` : ""}
-      ${f.holdout_mape != null ? `<span class="budget-chip num ${f.holdout_mape >= (f.holdout_naive_mape ?? Infinity) ? "budget-warnchip" : ""}">Test miss ${Math.round(f.holdout_mape * 100)}% vs simple ${Math.round((f.holdout_naive_mape ?? 0) * 100)}%</span>` : ""}
+      ${f.holdout_mape != null ? `<span class="budget-chip num">Test miss ${Math.round(f.holdout_mape * 100)}% vs simple ${Math.round((f.holdout_naive_mape ?? 0) * 100)}%</span>` : ""}
       ${f.holdout_direction_hit != null ? `<span class="budget-chip">${f.holdout_direction_hit ? "Called the direction" : "Missed the direction"}</span>` : ""}
     </div>`;
     if (c.steps && c.steps.length) h += `<div class="budget-scroll"><table class="budget-table"><thead><tr><th>Its usual spend</th><th class="n">Spend a day</th><th class="n">Curve expects</th><th class="n">Seen</th><th class="n">Days</th></tr></thead><tbody>
@@ -614,5 +674,6 @@
     label: "Budget",
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18"/><path d="M4 17c3-7 6-10 16-11"/><circle cx="11" cy="10.2" r="2.2"/></svg>',
     render,
+    about: ABOUT,
   });
 })();

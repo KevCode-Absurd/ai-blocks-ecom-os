@@ -2,7 +2,8 @@
 
 Four sources, one per kind of data:
     meta_source      every Meta file in meta/ (daily, monthly, breakdowns, structure, creatives, activity log)
-    store_source     inputs/order_lines.csv, inputs/store_monthly.csv, inputs/sales_by_category_monthly.csv
+    store_source     inputs/order_lines.csv, inputs/store_monthly.csv, inputs/sales_by_category_monthly.csv, and the optional
+                     inputs/shipments.csv (contract columns only, one row per order: core/engine/shipping.clean)
     costs_source     inputs/category_margins.csv, inputs/sku_cogs.csv, inputs/cost_assumptions.csv
     calendar_source  inputs/sales_calendar.csv, inputs/business_tracker/*.csv
 
@@ -50,6 +51,9 @@ STORE_FILES = {
     "store_daily.csv": ("store_daily_report", ["date"]),                 # daily truth from the store's Metabase
     "sales_by_category_monthly.csv": ("store_sales_by_category_monthly", ["month", "product_group", "product_type"]),
 }
+# Optional shipping data (core/engine/shipping.py): cleaned to the contract's columns before it lands, so a courier
+# export's names, phones and street addresses never reach the warehouse.
+SHIPPING_FILES = {"shipments.csv": ("store_shipments", ["order_id"])}
 COST_FILES = {
     "category_margins.csv": ("cost_category_margins", ["product_group", "product_type"]),
     "sku_cogs.csv": ("cost_sku_cogs", ["sku", "valid_from"]),
@@ -98,20 +102,29 @@ def prepare(df: pd.DataFrame, key: list[str]) -> pd.DataFrame:
 # Small files where the file itself is the truth (an owner can delete a row): the table is replaced whenever the file
 # changes, so a removed calendar event or cost row also leaves the warehouse. Everything else merges and keeps history.
 REPLACE_TABLES = {"sales_calendar", "biz_monthly_tracker", "biz_targets", "cost_category_margins", "cost_sku_cogs",
-                  "cost_assumptions", "store_monthly_report", "store_sales_by_category_monthly"}
+                  "cost_assumptions", "store_monthly_report", "store_sales_by_category_monthly", "store_shipments"}
 
 
-def file_resource(path: Path, table: str, key: list[str], db: Path, full: bool = False):
+def file_resource(path: Path, table: str, key: list[str], db: Path, full: bool = False, clean=None):
     """A dlt resource that yields only the new or changed rows of one landing file (or, for REPLACE_TABLES, the whole
-    file when anything in it changed)."""
+    file when anything in it changed). `clean(df) -> df` reshapes the file first (its columns are then the header)."""
 
-    header = list(pd.read_csv(path, nrows=0).columns) if path.exists() else []
+    def read_clean(p):
+        df = read(p)
+        return clean(df) if clean is not None and df is not None else df
+
+    if not path.exists():
+        header = []
+    elif clean is not None:
+        header = list(read_clean(path).columns)
+    else:
+        header = list(pd.read_csv(path, nrows=0).columns)
     # Every column lands as text, even one that is empty today (dlt would otherwise leave it out until it has a value).
     hints = {c: {"data_type": "text"} for c in [*header, "_row_key", "_row_hash"]}
     replace = table in REPLACE_TABLES
     if replace and not full and path.exists():
         # dlt empties every replace table that takes part in a run, even if it sends no rows: an unchanged file stays out.
-        cur = read(path)
+        cur = read_clean(path)
         if cur is not None and not cur.empty:
             cur = prepare(cur, key)
             if dict(zip(cur["_row_key"], cur["_row_hash"])) == _existing_hashes(db, table):
@@ -119,7 +132,7 @@ def file_resource(path: Path, table: str, key: list[str], db: Path, full: bool =
 
     @dlt.resource(name=table, primary_key="_row_key", write_disposition="replace" if replace else "merge", columns=hints)
     def rows():
-        df = read(path)
+        df = read_clean(path)
         if df is None or df.empty:
             return
         df = prepare(df, key)
@@ -159,6 +172,13 @@ def meta_source(brand_root: Path, db: Path, full: bool = False):
 @dlt.source(name="store")
 def store_source(brand_root: Path, db: Path, full: bool = False):
     yield from _resources(brand_root / "inputs", STORE_FILES, db, full)
+    from core.engine.shipping import clean  # noqa: PLC0415
+    for rel, (table, key) in SHIPPING_FILES.items():
+        p = brand_root / "inputs" / rel
+        if p.exists():
+            r = file_resource(p, table, key, db, full, clean=clean)
+            if r is not None:
+                yield r
 
 
 @dlt.source(name="costs")

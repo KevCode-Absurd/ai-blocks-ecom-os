@@ -1,0 +1,60 @@
+/* Stock screen (screens/stock.js), Linear direction. Tokens only: red for spend on sold-out products, greys for the rest. */
+
+.sk-scr { display:grid; gap:var(--sp-4); }
+
+/* the lead chart */
+.sk-scr .sk-chart { position:relative; min-height:80px; }
+.sk-scr .sk-chart svg { display:block; max-width:100%; height:auto; }
+.sk-scr .sk-lab { font:400 12px var(--sans); fill:var(--text-2); }
+.sk-scr .sk-val { font:500 12px var(--sans); fill:var(--text); font-variant-numeric:tabular-nums; }
+.sk-scr .sk-row { outline:none; cursor:default; }
+.sk-scr .sk-row:hover .sk-seg, .sk-scr .sk-row:focus-visible .sk-seg { opacity:.82; }
+.sk-scr .sk-row:focus-visible > rect:first-child { fill:var(--panel-2); }
+
+/* status dot + word */
+.sk-scr .sk-stw { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.sk-scr .sk-st { display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--c2); }
+.sk-scr .sk-st.sk-sold_out { background:var(--neg); }
+.sk-scr .sk-st.sk-low { background:var(--c1); }
+.sk-scr .sk-st.sk-slow { background:var(--c4); }
+
+/* proposals */
+.sk-scr .sk-act { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font-weight:500; }
+.sk-scr .sk-act i { font-style:normal; font-size:9px; }
+.sk-scr .sk-act i.dn, .sk-scr .sk-dn { color:var(--down); }
+.sk-scr .sk-act i.up { color:var(--up); }
+.sk-scr .sk-dn { font-size:9px; }
+.sk-scr th.sk-why, .sk-scr td.sk-why { width:36px; text-align:right; }
+
+/* tables */
+.sk-scr .sk-tw { overflow-x:auto; margin:0 calc(-1 * var(--sp-4)); }
+.sk-scr table.led tbody tr { cursor:default; }
+.sk-scr table.led td b { display:block; font:500 13px var(--sans); }
+.sk-scr table.led td small { display:block; margin-top:2px; font:400 11px var(--sans); color:var(--muted); }
+
+/* no stock source: a faint preview, one line, one button, three steps */
+.sk-scr .sk-emptyg { position:relative; display:grid; min-height:260px; }
+.sk-scr .sk-ghost { grid-area:1/1; display:grid; align-content:center; gap:14px; padding:var(--sp-4) var(--sp-2); opacity:.35;
+  -webkit-mask-image:linear-gradient(90deg, #000 0, #000 30%, transparent 100%); mask-image:linear-gradient(90deg, #000 0, #000 30%, transparent 100%); }
+.sk-scr .sk-gr { display:grid; grid-template-columns:minmax(80px,22%) minmax(0,1fr); gap:var(--sp-3); align-items:center; }
+.sk-scr .sk-gl { display:block; justify-self:end; height:8px; border-radius:4px; background:var(--raise); }
+.sk-scr .sk-gb { display:flex; gap:2px; height:14px; }
+.sk-scr .sk-gb b { display:block; border-radius:2px; min-width:0; }
+.sk-scr .sk-gb b.so { background:var(--neg); } .sk-scr .sk-gb b.lo { background:var(--c1); }
+.sk-scr .sk-gb b.he { background:var(--c2); } .sk-scr .sk-gb b.sl { background:var(--c4); }
+.sk-scr .sk-emptyw { grid-area:1/1; display:grid; place-items:center; z-index:1; }
+.sk-scr .sk-emptyw .k-empty { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--sp-6) var(--sp-8); box-shadow:var(--sh-float); }
+.sk-scr .sk-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--sp-3); margin:var(--sp-4) 0 0; padding:var(--sp-4) 0 0; border-top:1px solid var(--line); list-style:none; cursor:help; }
+.sk-scr .sk-steps li { display:flex; align-items:center; gap:10px; min-width:0; font:400 13px var(--sans); color:var(--text-2); }
+.sk-scr .sk-steps li span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sk-scr .sk-steps b { display:grid; place-items:center; flex:none; width:22px; height:22px; border-radius:50%; box-shadow:inset 0 0 0 1px var(--line-2); font:500 12px var(--sans); color:var(--text); }
+
+@media (max-width: 860px) {
+  .sk-scr .sk-tw { margin:0; }
+  .sk-scr .sk-steps { grid-template-columns:minmax(0,1fr); }
+  .sk-scr .sk-emptyw .k-empty { padding:var(--sp-5) var(--sp-4); }
+}
+.sk-scr tr.sk-more { display:none; }
+.sk-scr .sk-open tr.sk-more { display:table-row; }
+.sk-scr .sk-all { margin-top:var(--sp-2); }
+@media (max-width: 860px) { .sk-scr .sk-open tr.sk-more { display:block; } }

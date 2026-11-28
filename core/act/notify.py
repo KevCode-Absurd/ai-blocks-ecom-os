@@ -58,6 +58,7 @@ def card(t: dict, route_reason: str = "") -> dict:
         "duplicate_draft": f"Copy “{name}” as a paused draft",
         "launch_test": f"Set up a test from “{name}” as a paused draft",
         "exclude_placements": f"Stop showing “{name}” on {', '.join(t.get('placements') or [])}",
+        "exclude_locations": t.get("change_text") or f"Exclude {name} in Meta location targeting",
         "enhancements_off": f"Switch off Meta's automatic extras on “{name}”",
     }.get(t.get("action"), f"{act.capitalize()}: “{name}”")
     stake = t.get("gp_at_stake_per_month")
@@ -120,12 +121,28 @@ def read_link(secret: str, token: str, now: float | None = None) -> tuple[str, s
 # ------------------------------------------------------------------ renderers
 
 def slack(c: dict, channel_id: str) -> dict:
+    """chat.postMessage body: the card as Block Kit. Section (the card), actions (Approve with a confirm step, Reject,
+    Why), context (ticket id and the undo). A tap posts to https://<endpoint>/slack (approvals.handle_slack)."""
     btn = lambda label, aid, style=None: {**{"type": "button", "text": {"type": "plain_text", "text": label},  # noqa: E731
                                             "action_id": aid, "value": c["ticket_id"]}, **({"style": style} if style else {})}
-    return {"channel": channel_id, "text": c["title"], "blocks": [
+    approve = {**btn("Approve", "aib_approve", "primary"), "confirm": {
+        "title": {"type": "plain_text", "text": "Approve this change?"},
+        "text": {"type": "mrkdwn", "text": (c["title"] + (f"\n{c['money']}" if c.get("money") else ""))[:300]},
+        "confirm": {"type": "plain_text", "text": "Approve"}, "deny": {"type": "plain_text", "text": "Not yet"}}}
+    return {"channel": channel_id, "text": f"Approve? {c['title']}"[:150], "unfurl_links": False, "blocks": [
         {"type": "section", "text": {"type": "mrkdwn", "text": _text(c)[:2900]}},
-        {"type": "actions", "elements": [btn("Approve", "aib_approve", "primary"), btn("Reject", "aib_reject", "danger"),
-                                         btn("Why", "aib_why")]},
+        {"type": "actions", "block_id": f"aib:{c['ticket_id']}"[:255],
+         "elements": [approve, btn("Reject", "aib_reject", "danger"), btn("Why", "aib_why")]},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Ticket {c['ticket_id']} · Undo: {c['undo']}"[:300]}]},
+    ]}
+
+
+def slack_after(c: dict, decision: str, who: str) -> dict:
+    """The reply to a button tap (sent to the tap's response_url): the card again, buttons gone, the decision shown."""
+    word = {"approved": "Approved", "rejected": "Rejected"}.get(decision, decision.capitalize())
+    return {"replace_original": True, "text": f"{word}: {c['title']}"[:150], "blocks": [
+        {"type": "section", "text": {"type": "mrkdwn", "text": _text(c)[:2900]}},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"*{word}* by <@{who}> · Ticket {c['ticket_id']}"[:300]}]},
     ]}
 
 
@@ -152,6 +169,51 @@ def whatsapp(c: dict, to_number: str) -> dict:
                                {"type": "reply", "reply": {"id": f"why:{c['ticket_id']}", "title": "Why"}}]}}}
 
 
+WA_WINDOW_S = 24 * 3600
+WA_TEMPLATE = "aib_approval"
+
+
+def _wa_param(s: str, n: int) -> str:
+    """Template text parameters may not hold new lines, tabs or more than four spaces in a row."""
+    s = re.sub(r"[\r\n\t]+", " · ", str(s or ""))
+    return re.sub(r" {4,}", "   ", s).strip()[:n] or "-"
+
+
+def whatsapp_template(c: dict, to_number: str, name: str = WA_TEMPLATE, lang: str = "en") -> dict:
+    """The approved-template message for outside the 24-hour window. The template (made once in WhatsApp Manager,
+    category Utility) has a body with four variables and two quick-reply buttons, Approve and Reject:
+        "Your media buyer asks: {{1}}. Why: {{2}}. {{3}}. Ticket {{4}}."
+    Each quick reply carries approve:<ticket> or reject:<ticket> as its payload, so a tap reads the same as a button."""
+    tid = c["ticket_id"]
+    return {"messaging_product": "whatsapp", "to": to_number, "type": "template", "template": {
+        "name": name, "language": {"code": lang}, "components": [
+            {"type": "body", "parameters": [{"type": "text", "text": _wa_param(c["title"], 200)},
+                                            {"type": "text", "text": _wa_param(c["why"], 300)},
+                                            {"type": "text", "text": _wa_param(c.get("money") or "No money figure", 120)},
+                                            {"type": "text", "text": _wa_param(tid, 40)}]},
+            {"type": "button", "sub_type": "quick_reply", "index": "0", "parameters": [{"type": "payload", "payload": f"approve:{tid}"}]},
+            {"type": "button", "sub_type": "quick_reply", "index": "1", "parameters": [{"type": "payload", "payload": f"reject:{tid}"}]},
+        ]}}
+
+
+def whatsapp_window_open(root, now: float | None = None) -> bool:
+    """True when the owner wrote to the agent's number in the last 24 hours (approvals.note_whatsapp_inbound saves it)."""
+    p = Path(root) / "outputs" / "act" / "whatsapp_last_inbound.json"
+    try:
+        last = float(json.loads(p.read_text(encoding="utf-8")).get("at_unix") or 0)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return (now or time.time()) - last < WA_WINDOW_S
+
+
+def whatsapp_pick(c: dict, to_number: str, window_open: bool, cfg: dict | None = None) -> dict:
+    """Reply buttons inside the 24-hour window; the approved template outside it (Meta refuses free-form there)."""
+    cfg = cfg or {}
+    if window_open:
+        return whatsapp(c, to_number)
+    return whatsapp_template(c, to_number, cfg.get("whatsapp_template", WA_TEMPLATE), cfg.get("whatsapp_template_lang", "en"))
+
+
 def email(c: dict, link_base: str, secret: str, now: float | None = None) -> dict:
     url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"  # noqa: E731
     return {"subject": f"Approve? {c['title']}",
@@ -169,7 +231,7 @@ def load_config(root: Path) -> dict:
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {"channel": None}
 
 
-def render(c: dict, cfg: dict, env: dict, now: float | None = None) -> tuple[str, dict]:
+def render(c: dict, cfg: dict, env: dict, now: float | None = None, wa_window: bool = True) -> tuple[str, dict]:
     ch = cfg.get("channel") or "email"
     secret = env.get("APPROVAL_LINK_SECRET", "")
     base = cfg.get("link_base_url", "")
@@ -178,7 +240,7 @@ def render(c: dict, cfg: dict, env: dict, now: float | None = None) -> tuple[str
     if ch == "teams":
         return ch, teams(c, base, secret, now)
     if ch == "whatsapp":
-        return ch, whatsapp(c, env.get("WHATSAPP_OWNER_NUMBER", ""))
+        return ch, whatsapp_pick(c, env.get("WHATSAPP_OWNER_NUMBER", ""), wa_window, cfg)
     return "email", email(c, base, secret, now)
 
 
@@ -186,7 +248,7 @@ def send(root: Path, t: dict, route_reason: str, env: dict, *, dry_run: bool = T
     """Render the ticket's card for the brand's channel. Dry run (default) writes it to the outbox only."""
     cfg = load_config(root)
     c = card(t, route_reason)
-    ch, msg = render(c, cfg, env)
+    ch, msg = render(c, cfg, env, wa_window=whatsapp_window_open(root))
     out = Path(root) / "outputs" / "act" / "outbox"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{c['ticket_id']}.{ch}.json").write_text(json.dumps(msg, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -277,7 +339,10 @@ def mail_settings(env: dict) -> dict:
     for key, name, port in (("SMTP_URL", "smtp", 465), ("IMAP_URL", "imap", 993)):
         if env.get(key):
             u = urlparse(env[key])
-            out[name] = (u.hostname, u.port or port, unquote(u.username or ""), unquote(u.password or "").replace(" ", ""))
+            plain = u.scheme.lower() in ("smtp", "imap")       # smtp://host:587 : plain, then STARTTLS when offered
+            out[name] = (u.hostname, u.port or (587 if plain and name == "smtp" else port), unquote(u.username or ""),
+                         unquote(u.password or "").replace(" ", ""))
+            out[name + "_plain"] = plain
     return out
 
 
@@ -303,11 +368,26 @@ def mail_check(env: dict) -> dict:
 def _smtp(env: dict, cfg: dict, msg: dict) -> dict:
     import smtplib  # noqa: PLC0415
     from email.message import EmailMessage  # noqa: PLC0415
-    host, port, user, pw = mail_settings(env)["smtp"]
+    ms = mail_settings(env)
+    host, port, user, pw = ms["smtp"]
     m = EmailMessage()
-    m["Subject"], m["From"], m["To"] = msg["subject"], cfg.get("email_from", user), cfg["email_to"]
+    m["Subject"], m["From"], m["To"] = msg["subject"], cfg.get("email_from") or user or "agent@localhost", cfg["email_to"]
     m.set_content(msg["body"])
-    with smtplib.SMTP_SSL(host, port) as s:
+    if ms.get("smtp_plain"):
+        # smtp://host:port : a plain connection, upgraded with STARTTLS when the server offers it. A server on this
+        # computer (a local relay, or the capture server in the tests) may take mail with no login.
+        with smtplib.SMTP(host, port, timeout=20) as s:
+            s.ehlo()
+            if s.has_extn("starttls"):
+                s.starttls()
+                s.ehlo()
+            elif user and host not in ("127.0.0.1", "localhost", "::1"):
+                raise ValueError("this mail server offers no STARTTLS; the password would go in clear. Use smtps://")
+            if user:
+                s.login(user, pw)
+            s.send_message(m)
+        return {"ok": True}
+    with smtplib.SMTP_SSL(host, port, timeout=20) as s:
         s.login(user, pw)
         s.send_message(m)
     return {"ok": True}

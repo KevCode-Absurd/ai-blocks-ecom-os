@@ -1,15 +1,17 @@
-/* Sources: where every number comes from, how it gets here, and how to add a source.
-   1. The flow map: one lane per source, read left to right: source, how it comes, where it lands, the warehouse, the
-      checks, the screens that use it. A node is green when that step works, red when it is missing or broken, grey
-      when the brand does not use it. Choose a node for the full detail.
-   2. The sources table: status, last good day, rows, a link to the source itself, and a "why it matters" tip.
-   3. Claude connectors (`claude mcp list`, cached; Refresh runs it again in the background) and the admin block
-      (.env slots as set or not set, who gets messages, masked, the schedule, people).
-   4. Add a source: pick what and how; the checklist says what to give; Save merges it into connections.yaml (with a .bak).
+/* Sources: where every number comes from, how it gets here, and how to add a source. Linear direction (28 Nov).
+   1. Metric header: sources working, checks passing, apps linked, newest day; one status label (no sentences).
+   2. The flow map: one lane per source, left to right (source, how it comes, lands in, warehouse, checks, screens);
+      each node carries a status dot (works, missing or broken, not used). Choose a node for the full detail.
+   3. Charts: status donut, rows per source (ranked bars), checks per source (stacked pass / fail).
+   4. The sources table (status dot + word, failing first), Claude connectors (claude mcp list, cached; Check again runs it
+      in the background), admin (.env slots set or not, recipients masked, schedule, people), and Add a source (Save
+      merges into connections.yaml with a .bak).
    Reads GET /api/sources and /api/sources/connectors. Writes POST /api/sources/add and /api/sources/connectors/refresh. */
 (() => {
   "use strict";
   const { h, fmt, info } = window.UI;
+  const K = window.K;
+  const CHIP = { ok: "good", bad: "bad", off: "neutral" };
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><rect x="15" y="9" width="6" height="6" rx="1.5"/><path d="M7 6h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H7M12 12h3"/></svg>';
   const STEPS = [["source", "Source"], ["route", "How it comes"], ["landing", "Lands in"], ["warehouse", "Warehouse"], ["checks", "Checks"], ["screens", "Screens"]];
   const tone = (s) => (s === "ok" ? "ok" : s === "unused" ? "off" : "bad");
@@ -25,12 +27,13 @@
     return `${fmt.date(s.slice(0, 10))} ${s.slice(11, 16)}`;
   };
   let timer = 0;
+  let flowScope = "used";   // the flow map shows the sources in use; "All" adds the ones this brand does not use
 
   function render(el, ctx) {
     el.classList.add("src");
     clearTimeout(timer);
-    window.UI.skeleton(el, ["big", "row", "row", "row", "row"]);
-    return ctx.api("/api/sources").then((d) => draw(el, d, ctx), (e) => window.UI.empty(el, { title: "Could not read the sources", hint: e.message, icon: "error" }));
+    K.skeleton(el, "dashboard");
+    return ctx.api("/api/sources").then((d) => draw(el, d, ctx), (e) => { el.replaceChildren(); K.emptyState(el, { art: "plug", title: "Could not read the sources", action: { label: "Try again", onClick: () => render(el, ctx) } }); console.warn(e); });
   }
 
   const dot = (t, label) => h("i", { class: ["src-dot", t], role: "img", "aria-label": label });
@@ -86,28 +89,88 @@
           "aria-label": `${e.name}, ${l}: ${a}${b ? ", " + b : ""}. ${st === "ok" ? "Working" : st === "bad" ? "Missing or broken" : "Not used"}`,
           onclick: () => detail(e) }, h("em", { class: "src-step", "aria-hidden": "true" }, l), h("b", null, a), b ? h("small", null, b) : null, i < STEPS.length - 1 ? h("i", { class: "src-link", "aria-hidden": "true" }) : null);
       }))));
-    const used = d.sources.filter((e) => e.used), ok = used.filter((e) => e.status === "ok").length;
+    const nUsed = d.sources.filter((e) => e.used).length;
+    const scope = K.seg([{ value: "used", label: `In use ${nUsed}` }, { value: "all", label: `All ${d.sources.length}` }], flowScope,
+      (v) => { flowScope = v; card.classList.toggle("src-all", v === "all"); }, { small: true, label: "Which sources" });
+    const card = K.card({ id: "flow", title: "How your data flows", span: 12, hero: true, cls: "src-map" + (flowScope === "all" || !nUsed ? " src-all" : ""),
+      help: "Each row is one source, read left to right: where it comes from, how it gets here, the file it lands in, the warehouse table, the checks each sync runs, and the screens that show it. Green works, red is missing or broken, grey is not used. Choose any box for the detail.",
+      sub: d.last_sync && d.last_sync.finished ? `last sync ${when(d.last_sync.finished)}` : "no sync yet",
+      tools: [h("span", { class: "src-key" }, dot("ok", ""), "Works", dot("bad", ""), "Broken", dot("off", ""), "Not used"), nUsed < d.sources.length ? scope.el : null],
+      body: h("div", { class: "src-fw" }, grid) });
+    return card;
+  }
+
+  /* ------------------------------------------------------------ the takeaway and the status donut */
+  function facts(d) {
+    const used = d.sources.filter((e) => e.used), ok = used.filter((e) => e.status === "ok");
     const bad = used.filter((e) => e.status !== "ok");
-    const say = !used.length ? "No sources set up yet." : bad.length ? `${ok} of ${used.length} sources working. ${bad.map((e) => `${e.name}: ${e.status_label.toLowerCase()}`).join("; ")}.`
-      : `All ${used.length} sources working. The newest day is ${fmt.date(used.map((e) => e.newest).filter(Boolean).sort().pop() || d.today)}.`;
-    return h("section", { class: "card src-map", "aria-label": "Flow map" },
-      h("div", { class: "card-h" }, h("h2", null, "How your data flows"),
-        info("Each row is one source, read left to right: where it comes from, how it gets here, the file it lands in, the warehouse table, the checks each sync runs, and the screens that show it. Green works, red is missing or broken, grey is not used. Choose any box for the detail."),
-        h("span", { class: "grow" }),
-        h("span", { class: "src-sub num" }, d.last_sync && d.last_sync.finished ? `last sync ${when(d.last_sync.finished)}` : "no sync yet")),
-      h("p", { class: ["src-say", bad.length && "bad"] }, say),
-      h("div", { class: "src-fw" }, grid),
-      h("p", { class: "src-key" }, dot("ok", ""), "Works", dot("bad", ""), "Missing or broken", dot("off", ""), "Not used"));
+    const checks = used.flatMap((e) => e.checks || []), pass = checks.filter((c) => c.ok).length;
+    const con = (d.connectors && d.connectors.connectors) || [];
+    const usedCon = con.filter((x) => x.used), conOk = usedCon.filter((x) => x.status === "connected").length;
+    const newest = used.map((e) => e.newest).filter(Boolean).sort().pop();
+    return { used, ok, bad, checks, pass, usedCon, conOk, newest, missing: (d.connectors && d.connectors.used_missing) || [] };
+  }
+  function takeaway(d, toAdd) {
+    const F = facts(d);
+    return K.takeaway({
+      verdict: !F.used.length ? "neutral" : F.bad.length ? "bad" : "good",
+      status: !F.used.length ? "Not set up" : F.bad.length ? `${F.bad.length} need${F.bad.length > 1 ? "" : "s"} you` : "All working",
+      notes: [...F.bad.map((e) => `${e.name}: ${String(e.status_label).toLowerCase()}`), ...(F.missing.length ? [`Not in Claude: ${F.missing.join(", ")}`] : [])],
+      numbers: [
+        { id: "src-ok", label: "Working", value: `${F.ok.length}/${F.used.length}`, sub: `${d.sources.length - F.used.length} not used`,
+          help: "Sources the brand uses whose every step works, out of all the sources it uses." },
+        { id: "src-checks", label: "Checks pass", value: F.checks.length ? `${F.pass}/${F.checks.length}` : "—", sub: "on each sync",
+          help: "The checks each sync runs on what it loads: days add up to the account, files match the warehouse, no duplicate rows." },
+        { id: "src-apps", label: "Apps linked", value: F.usedCon.length ? `${F.conOk}/${F.usedCon.length}` : "—", sub: d.connectors && d.connectors.checked_at ? `checked ${when(d.connectors.checked_at).slice(0, 6)}` : "in Claude",
+          help: "The apps in your Claude (claude.ai, Settings > Connectors) that a source uses, and how many are connected." },
+        { id: "src-rows", label: "Rows loaded", num: F.used.reduce((x, e) => x + (+e.rows || 0), 0), fmt: (v) => fmt.num(v), sub: "sources in use" },
+        { id: "src-newest", label: "Newest day", value: F.newest ? fmt.date(F.newest) : "—", sub: d.last_sync && d.last_sync.finished ? `sync ${when(d.last_sync.finished).slice(-5)}` : "no sync yet" },
+      ],
+      action: { label: "Add a source", onClick: toAdd },
+    });
+  }
+  function statusCard(d) {
+    const F = facts(d), box = h("div", { class: "src-donut" });
+    const card = K.card({ id: "status", title: "Status", span: 4, body: box, help: "Every source the agent can read: working, broken or missing, and not used by this brand." });
+    K.charts.donut(box, [
+      { name: "Working", value: F.ok.length, color: "var(--c1)" },
+      { name: "Needs you", value: F.bad.length, color: "var(--neg)" },
+      { name: "Not used", value: d.sources.length - F.used.length, color: "var(--s4)" },
+    ], { center: `${F.ok.length}/${F.used.length}`, sub: "in use work", size: 120, label: `${F.ok.length} of ${F.used.length} sources in use work` });
+    return card;
+  }
+
+  function rowsCard(d) {
+    const box = h("div");
+    const R = d.sources.filter((e) => e.used && +e.rows > 0).sort((x, y) => y.rows - x.rows);
+    const card = K.card({ id: "rows", title: "Rows per source", span: 4, body: box,
+      help: "Rows each source in use holds in the warehouse (or in its file). Choose one for the detail." });
+    if (!R.length) { K.emptyState(box, { art: "chart", title: "Nothing loaded yet" }); return card; }
+    window.UI.charts.bars(box, R.map((e) => ({ label: e.name, value: +e.rows, e })), { fmt: (v) => fmt.num(v), label: "Rows per source", labelCol: "Source", valueCol: "Rows", onClick: (r) => detail(r.e) });
+    return card;
+  }
+  function checksCard(d) {
+    const box = h("div");
+    const R = d.sources.filter((e) => e.used && e.checks && e.checks.length);
+    const card = K.card({ id: "checks", title: "Checks per source", span: 4, body: box,
+      help: "The checks each sync runs on what a source loads: how many pass and how many fail." });
+    if (!R.length) { K.emptyState(box, { art: "calm", title: "No checks yet" }); return card; }
+    K.charts.stacked(box, R.map((e) => ({ label: e.name, parts: { pass: e.checks.filter((c) => c.ok).length, fail: e.checks.filter((c) => !c.ok).length } })),
+      { keys: [{ key: "pass", name: "Pass" }, { key: "fail", name: "Fail" }], fmt: (v) => fmt.num(v), height: 180, label: "Checks per source" });
+    return card;
   }
 
   /* ------------------------------------------------------------ 2. the table */
   function table(d) {
-    const rows = d.sources.map((e) => {
+    const rank = (e) => (!e.used ? 2 : e.status === "ok" ? 1 : 0);   // what needs you first, then working, then not used
+    const rows = d.sources.slice().sort((a, b) => rank(a) - rank(b)).map((e) => {
       const t = tone(e.status);
+      const how = h("td", { class: "src-how" }, h("b", null, e.route_label));
+      if (e.route_detail) K.tip(how.firstChild, e.route_detail);
       const tr = h("tr", { class: !e.used ? "off" : null, tabindex: "0", "aria-label": `${e.name}, ${e.status_label}. Open the detail.` },
-        h("td", null, h("span", { class: "src-st" }, dot(t, e.status_label), e.status_label)),
-        h("td", { class: "src-name" }, h("span", null, e.name), info(e.why, { label: `Why ${e.name.toLowerCase()} matters` })),
-        h("td", { class: "src-how" }, h("b", null, e.route_label), h("small", null, e.route_detail)),
+        h("td", null, h("span", { class: "src-st" }, dot(t, ""), e.status_label)),
+        h("td", { class: "src-name" }, h("span", null, e.name), K.help(e.why, { label: `Why ${e.name.toLowerCase()} matters` })),
+        how,
         h("td", { class: "num" }, e.newest ? fmt.date(e.newest) : h("span", { class: "muted" }, e.used ? "nothing yet" : "—")),
         h("td", { class: "n" }, e.rows === null || e.rows === undefined ? "—" : fmt.num(e.rows)),
         h("td", null, e.link ? h("a", { href: e.link.url, target: "_blank", rel: "noopener noreferrer", class: "src-out", onclick: (ev) => ev.stopPropagation() }, e.link.label, " ↗") : h("span", { class: "muted" }, "—")));
@@ -115,13 +178,15 @@
       tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); detail(e); } });
       return tr;
     });
-    return h("section", { class: "card src-tbl", "aria-label": "Sources" },
-      h("div", { class: "card-h" }, h("h2", null, "Sources", h("span", { class: "n num" }, String(d.sources.filter((e) => e.used).length))),
-        info("Every source the agent reads, or could read. Last good day is the newest day it holds. Choose a row for the files, tables, checks and keys behind it.")),
-      h("div", { class: "src-tw" }, h("table", { class: "led" },
+    return K.card({ id: "list", title: `Sources · ${d.sources.filter((e) => e.used).length} in use`, span: 8, cls: "src-tbl",
+      help: "Every source the agent reads, or could read; what needs you comes first. Last good day is the newest day it holds. Choose a row for the files, tables, checks and keys behind it.",
+      body: h("div", { class: "src-tw" }, h("table", { class: "led" },
         h("thead", null, h("tr", null, ["Status", "Source", "How it comes", "Last good day", "Rows", "Link"].map((c, i) => h("th", { scope: "col", class: i === 4 ? "n" : null }, c)))),
-        h("tbody", null, rows))));
+        h("tbody", null, rows))) });
   }
+
+  /** an existing section becomes a kit card: an id for the saved layout and a width */
+  function asCard(sec, id, span) { sec.classList.add("k-card"); sec.dataset.card = id; sec.dataset.span = String(span); return sec; }
 
   /* ------------------------------------------------------------ 3a. Claude connectors */
   function connectorsPanel(c, ctx, reload) {
@@ -145,7 +210,7 @@
       })) : null;
       box.replaceChildren(...[
         h("div", { class: "card-h" }, h("h2", null, "Apps linked to Claude"),
-          info("The apps linked to your Claude (claude.ai, Settings > Connectors) that the nightly Claude run can use. Checked with claude mcp list, which takes up to a minute. Only names and status are shown, never a server's address or key."),
+          K.help("The apps linked to your Claude (claude.ai, Settings > Connectors) that the nightly Claude run can use. Checked with claude mcp list, which takes up to a minute. Only names and status are shown, never a server's address or key."),
           h("span", { class: "grow" }),
           c.checked_at ? h("span", { class: "src-sub num" }, `checked ${when(c.checked_at)}`) : null, btn),
         c.message ? h("p", { class: ["src-msg", c.error && "bad"] }, c.message) : null,
@@ -177,7 +242,7 @@
     const s = a.schedule || {};
     const sec = (title, tipText, ...kids) => h("div", { class: "src-as" }, h("h3", null, title, tipText ? info(tipText) : null), ...kids);
     return h("section", { class: "card src-adm", "aria-label": "Admin" },
-      h("div", { class: "card-h" }, h("h2", null, "Admin"), info("Keys, who gets messages, when things run, and who has access. Read only here.")),
+      h("div", { class: "card-h" }, h("h2", null, "Admin"), K.help("Keys, who gets messages, when things run, and who has access. Read only here.")),
       sec(`Keys in .env: ${set} of ${a.env.length} set`, `Only whether each slot in ${a.env_file} holds a value. The values never leave this computer.`,
         groups.map((g) => h("div", { class: "src-eg" }, h("span", { class: "src-egl" }, g),
           h("ul", { class: "src-env" }, a.env.filter((k) => k.group === g).map((k) => h("li", { class: k.set ? "on" : null }, dot(k.set ? "ok" : "off", k.set ? "set" : "not set"), h("code", null, k.name))))))),
@@ -197,9 +262,9 @@
   }
 
   /* ------------------------------------------------------------ 4. add a source */
-  function addPanel(d, ctx, reload) {
+  function addPanel(d, ctx, reload, preKind) {
     const kinds = d.add.kinds;
-    const kSel = h("select", { class: "field", "aria-label": "What to add" }, kinds.map((k) => h("option", { value: k.id }, k.label)));
+    const kSel = h("select", { class: "field", "aria-label": "What to add" }, kinds.map((k) => h("option", { value: k.id, selected: k.id === preKind || null }, k.label)));
     const rSel = h("select", { class: "field", "aria-label": "How it comes" });
     const fieldsBox = h("div", { class: "src-ff" });
     const check = h("div", { class: "src-check", "aria-live": "polite" });
@@ -259,9 +324,9 @@
     kSel.addEventListener("change", routes);
     rSel.addEventListener("change", fieldsFor);
     routes();
-    return h("section", { class: "card src-add", "aria-label": "Add a source" },
+    return h("section", { class: "card src-add", id: "src-add", "aria-label": "Add a source" },
       h("div", { class: "card-h" }, h("h2", null, "Add a source"),
-        info("Pick what to add and how it comes. The list shows what you need to give. Keys always go in the brand's .env file, never here. Save merges it into connections.yaml.")),
+        K.help("Pick what to add and how it comes. The list shows what you need to give. Keys always go in the brand's .env file, never here. Save merges it into connections.yaml.")),
       h("div", { class: "src-addg" },
         h("div", { class: "src-form" },
           h("label", { class: "src-fl" }, h("span", null, "What"), kSel),
@@ -273,11 +338,16 @@
 
   function draw(el, d, ctx) {
     const reload = () => render(el, ctx);
-    el.replaceChildren(flow(d), table(d),
-      h("div", { class: "src-two" }, connectorsPanel(d.connectors, ctx, reload), adminPanel(d.admin)),
-      addPanel(d, ctx, reload));
+    const pre = (ctx.params || [])[0] === "add" ? (ctx.params || [])[1] : null;   // #sources/add/<kind>, e.g. from Shipping
+    const add = asCard(addPanel(d, ctx, reload, d.add.kinds.some((k) => k.id === pre) ? pre : null), "add", 12);
+    const toAdd = () => { add.scrollIntoView({ block: "start", behavior: "smooth" }); add.querySelector("select")?.focus({ preventScroll: true }); };
+    el.replaceChildren(takeaway(d, toAdd));
+    K.layout(el, "sources", [flow(d), statusCard(d), rowsCard(d), checksCard(d), table(d),
+      asCard(connectorsPanel(d.connectors, ctx, reload), "apps", 4), asCard(adminPanel(d.admin), "admin", 12), add]);
+    if (pre) requestAnimationFrame(() => add.scrollIntoView({ block: "start" }));
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "sources", label: "Sources", icon: ICON, render, keywords: "connections feeds store shopify metabase" });
+  window.SCREENS.push({ id: "sources", label: "Sources", icon: ICON, render, keywords: "connections feeds store shopify metabase",
+    about: "Where every number comes from: each source, how it arrives, where it lands, the checks it passes and the screens that use it. Add a new source at the bottom." });
 })();

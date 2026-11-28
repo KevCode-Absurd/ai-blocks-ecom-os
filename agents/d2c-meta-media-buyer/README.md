@@ -71,6 +71,14 @@ python -m core.pack export my-media-buyer
 | deployer | After owner approval only: makes the exact approved change, with snapshots and rollback |
 | record-keeper | Audit trail, reports and the dashboard data |
 
+## Profit to Meta (off by default)
+
+Sends each paid order's gross profit to the brand's Meta dataset as `AIB_GrossProfit` (and `AIB_GrossProfit_NewCustomer`),
+beside the store's own `Purchase` event, which is never touched (rules.md R14). One switch per brand, `capi.send` in
+`clients/<brand>/tuning.yaml`, default false; `capi.route` picks this computer (batch, on each always-on tick) or the
+Cloudflare worker. Only the owner can turn it on, from the console's Profit to Meta screen, after four safety checks pass.
+Owner guide: `docs/agent-pack/PROFIT_TO_META.md`. Code: `core/capi/` (maths and sender), `workers/profit-capi-worker/`.
+
 ## Guarantees every fork keeps
 
 - No Meta write without a validated ticket and an owner approval in the ledger.

@@ -89,7 +89,17 @@ def system_prompt(ctx: RunContext) -> str:
     text = (RUNTIME_DIR / "prompt.md").read_text(encoding="utf-8")
     return (text.replace("{autonomy_level}", str(level))
                 .replace("{autonomy_words}", AUTONOMY_WORDS.get(level, AUTONOMY_WORDS[2]))
-                .replace("{steps}", steps))
+                .replace("{steps}", steps)) + losses_note(ctx)
+
+
+def losses_note(ctx) -> str:
+    """The brand's losses after the sale, on and off (core/engine/post_purchase.py), so the agent never counts or
+    mentions one the owner switched off (no RTO talk for a US prepaid store, no chargebacks for a COD one)."""
+    try:
+        from core.engine import post_purchase as pp  # noqa: PLC0415
+        return "\n\n## Losses after the sale (this brand)\n\n" + pp.words(pp.for_brand(ctx.ws.root)) + "\n"
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def build_agent(ctx: RunContext, model: str | BaseChatModel, *, checkpointer=None, audit: dict | None = None,

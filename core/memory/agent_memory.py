@@ -54,6 +54,13 @@ ALIASES = {
     "ctr": ("ctr", "click-through", "click through"), "cpm": ("cpm", "cost per thousand", "cost per mille"),
     "budget": ("budget", "daily spend", "spend cap"), "scale": ("scale", "raise", "increase budget", "scaling"),
     "kill": ("kill", "pause", "turn off", "switch off"),
+    "stock": ("stock", "inventory", "sold out", "out of stock", "stockout", "in stock", "overstock", "days of cover",
+              "restock", "back in stock"),
+    "chargeback": ("chargeback", "charge back", "charged back", "disputed payment", "payment dispute"),
+    "returns": ("customer return", "returned order", "refund", "reverse pickup"),
+    "ndr": ("ndr", "non-delivery report", "failed delivery attempt", "delivery attempt"),
+    "shipping": ("shipping", "courier", "shipment", "delivery partner", "logistics", "shiprocket", "delhivery", "shipstation"),
+    "postcode": ("pincode", "pin code", "zip", "zip code", "postcode", "postal code"),
 }
 
 
@@ -1059,9 +1066,13 @@ def _brain_facts(root: Path) -> list[dict]:
     b = _loads(p.read_text(encoding="utf-8"), {})
     vf = str(b.get("updated_at") or "")[:10] or None
     out = []
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    on = pp.state(pp.for_brand(root))
     for sect in ("economics", "guardrails"):
         for k, v in (b.get(sect) or {}).items():
             if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            if k == "cod_rto_pct" and not on["cod_rto"]:   # the brand switched COD returns-to-origin off: no such fact
                 continue
             out.append({"statement": f"{LABELS.get(k, k.replace('_', ' ').capitalize())} is {v:g}", "kind": "number",
                         "value": {"metric": k, "value": v}, "valid_from": vf, "source": "brand_brain",

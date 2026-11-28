@@ -1,15 +1,16 @@
-/* Goals screen: does the goal the agent follows beat today's rules, without crossing a line? The hero shows the goal in
-   force as ranked weight bars, the past-year replay as a goal-points duel (this goal vs rules now) with the ₹ effect,
-   and every floor as holds or crossed. Below: the builder (rank, weights, floors, freed budget, test), then results,
-   with the scoring, month-by-month and decision record folded away.
-   The owner ranks the metrics, sets their weights and the floors the agent
-   may never cross, tests the goal on the brand's past year, reads the ₹ effect, downloads the report and adopts it.
+/* Goals: does the goal the agent follows beat today's rules, without crossing a line? (Linear direction, 28 Nov)
+   Metric header (the lead metric and the second against what really happened, goal points, floors held, pauses right;
+   one status label; "Use this goal"), then cards the person can move or hide: the trade-off scatter (every goal as a dot:
+   revenue change across, gross profit change up) and next month's settings; the goal in force (ranked weight bars), the
+   goal-points duel (this goal vs rules now) and the floors (bullets: where the replay landed against each limit); the
+   builder (rank, weights, floors, freed budget, test); by metric; how it is scored; month by month; the decision record.
    API: GET /api/goals, POST /api/goals/test {goal}, POST /api/goals/set {goal, why, test_from, test_to},
    GET /api/goals/report?format=html|md. Setting a goal writes the brand's goal.yaml, tuning.yaml and the ledger;
-   nothing here talks to Meta (dry run stays on, approvals still apply). */
+   nothing here talks to Meta (dry run stays on, approvals still apply). Styles: goals.css (goals-). */
 (() => {
   "use strict";
   const ID = "goals";
+  const K = window.K;
   const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h.01"/></svg>';
   const MINUS = "−";
   const ORDER = ["revenue", "gross_profit", "roas", "orders"];
@@ -55,7 +56,7 @@
   /* ---------------------------------------------------------------- small helpers */
   const svgEl = (str, cls) => { const t = document.createElement("span"); t.innerHTML = str; const n = t.firstElementChild; n.setAttribute("class", cls || "gi"); return n; };
   const kids = (...xs) => xs.filter((x) => x !== null && x !== undefined && x !== false);   // replaceChildren() prints null
-  const info = (text) => UI.info(text);
+  const info = (text) => K.help(text);
   const sgnRoas = (v) => (Math.abs(v) < 0.005 ? "" : v > 0 ? "+" : MINUS) + Math.abs(v).toFixed(2) + "×";
   const sgnNum = (v) => (Math.round(v) > 0 ? "+" : "") + fmt.num(v);
   const chg = (m, v) => (m === "roas" ? sgnRoas(+v || 0) : m === "orders" ? sgnNum(+v || 0) : fmt.inr(+v || 0, { sign: true }));
@@ -146,27 +147,80 @@
   async function render(el, ctx) {
     h = UI.h; fmt = (ctx && ctx.fmt) || UI.fmt; api = (ctx && ctx.api) || UI.api;
     el.classList.add("goals");
-    UI.skeleton(el, ["tile", "big", "big"]);
+    K.skeleton(el, "dashboard");
     try {
       S.info = await api("/api/goals");
     } catch (e) {
-      UI.empty(el, { title: "Goals could not load", hint: e.message, icon: "error", action: { label: "Try again", onClick: () => render(el, ctx) } });
+      K.emptyState(el, { art: "chart", title: "Goals could not load", action: { label: "Try again", onClick: () => render(el, ctx) } });
       return;
     }
     if (!S.test && S.info.last_test && S.info.last_test.evaluation) S.test = S.info.last_test;
     if (!S.b) S.b = fromGoal((S.test && S.test.evaluation.goal) || S.info.goal);
 
     R = { el };
-    R.head = h("section", { class: "card goals-hero", "aria-label": "Goal in force and how it tested" });
-    R.written = h("div", { class: "goals-written-slot" });
-    const builder = buildBuilder();
-    R.results = h("section", { class: "goals-results", id: "goals-results", "aria-label": "Test results", "aria-live": "polite" });
-    el.replaceChildren(R.head, R.written, builder, R.results);
-    drawHead(); drawWritten(); drawRank(); drawWeights(); drawFloors(); drawResults(); update();
+    R.builderCard = buildBuilder();
+    drawAll();
+    drawRank(); drawWeights(); drawFloors(); update();
     if (S.pending) showProgress();
   }
 
-  /* ---------------------------------------------------------------- header: the goal in force */
+  /** the metric header and every card, in the person's order; the builder card keeps its state across redraws */
+  function drawAll() {
+    const el = R.el;
+    if (!el) return;
+    const again = !!el.querySelector(".k-take");
+    const take = header();
+    const cards = [writtenCard(), ...resultTop(), nowCard(), replayCard(), floorsCard(), R.builderCard, ...resultCards()].filter(Boolean);
+    if (again) [take, ...cards].forEach((c) => c !== R.builderCard && c.classList.add("k-still"));
+    el.replaceChildren(take);
+    K.layout(el, "goals", cards);
+    update();
+  }
+  const resultsNode = () => (R.el && (R.el.querySelector('[data-card="tiles"]') || R.el.querySelector('[data-card="trade"]'))) || R.el;
+  const scrollTo = (node, block = "start") => node && node.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block });
+
+  /* ---------------------------------------------------------------- the metric header */
+  function header() {
+    const g = S.info.goal;
+    if (!S.test) {
+      const on = Object.values(g.floors || {}).filter((v) => v != null).length;
+      return K.takeaway({ verdict: "neutral", status: "Not tested",
+        say: "Replay a goal on the past year to see what it would have earned against today's rules.",
+        numbers: [
+          { id: "gl-goal", label: "Goal in force", value: g.label || "Goal", sub: g.adopted ? "set by you" : "pack default" },
+          { id: "gl-metrics", label: "Metrics ranked", value: String((g.priority || []).length), sub: (g.priority || []).map((m) => LABEL[m]).slice(0, 2).join(" › ") },
+          { id: "gl-floors", label: "Floors on", value: `${on}/${Object.keys(FLOORS).length}` },
+        ],
+        action: { label: "Test on past year", onClick: () => runTest() } });
+    }
+    const E = S.test.evaluation, G = E.goal_line, N = E.current_rules, lead = E.goal.priority[0] || "gross_profit";
+    const sub2 = lead === "gross_profit" ? "revenue" : "gross_profit";
+    const sg = +G.score || 0, sn = +N.score || 0, beats = sg > sn + 0.005, trails = sg < sn - 0.005;
+    const breaks = G.breaks || [];
+    const fl = E.goal.floors || {}, active = Object.keys(FLOORS).filter((k) => fl[k] != null).length;
+    const D = E.decision_record || {}, right = +D.right || 0, wrong = +D.wrong || 0;
+    const caveats = (E.caveats || []).join(" ");
+    return K.takeaway({
+      verdict: breaks.length ? "bad" : beats ? "good" : trails ? "attention" : "neutral",
+      status: breaks.length ? "Crosses a floor" : beats ? "Beats today's rules" : trails ? "Trails today's rules" : "Ties today's rules",
+      say: `${E.goal.label}, replayed on ${fmt.range(E.test_from, E.test_to)}. ${caveats}`,
+      notes: breaks.length ? ["Crosses: " + breaks.join(", ")] : [],
+      numbers: [
+        { id: "gl-lead", label: `${LABEL[lead]} vs real`, value: chg(lead, G.change[lead]), sub: pctTxt(G.pct[lead]) + " · rank 1",
+          help: `${LABEL[lead]} the tested goal adds over the replay, against what really happened on the same months.` },
+        { id: "gl-sub", label: `${LABEL[sub2]} vs real`, value: chg(sub2, G.change[sub2]), sub: pctTxt(G.pct[sub2]) },
+        { id: "gl-pts", label: "Goal points", value: (sg >= 0 ? "+" : MINUS) + Math.abs(sg).toFixed(1), sub: `rules now ${(sn >= 0 ? "+" : MINUS) + Math.abs(sn).toFixed(1)}`,
+          help: "The score the test ranks by: each metric's % change against what really happened, times its weight. A result that crosses a floor scores nothing." },
+        { id: "gl-floors", label: "Floors held", value: active ? `${active - breaks.length}/${active}` : "—", sub: active ? (breaks.length ? `${breaks.length} crossed` : "all hold") : "none set",
+          help: "Lines the agent may never cross to win the goal, checked against the replay." },
+        { id: "gl-right", label: "Pauses right", value: right + wrong ? `${right}/${right + wrong}` : "—", sub: right + wrong ? fmt.pct(right / (right + wrong)).replace(/\.\d+%/, "%") : "no pauses",
+          help: ((E.rubric || {}).decision_call || "Each pause in the replay, judged on the real days after it.") },
+      ],
+      action: { label: "Use this goal", onClick: () => { if (dirty()) { UI.toast("Test your changes first.", "warn"); return; } openUse(); } },
+    });
+  }
+
+  /* ---------------------------------------------------------------- the goal in force, the replay, the floors */
   function chipsOf(g, { small } = {}) {
     const pr = g.priority || [];
     return h("ol", { class: ["goals-chips", small && "sm"], "aria-label": "Priority order" }, pr.map((m, i) =>
@@ -174,7 +228,6 @@
         h("span", { class: "goals-chip-n num" }, String(i + 1)), h("span", null, LABEL[m] || m),
         h("b", { class: "num" }, Math.round(((g.weights || {})[m] || 0) * 100) + "%"))));
   }
-  /* ---------------------------------------------------------------- hero: the goal in force, does it beat today's rules, do the floors hold */
   /** ranked bars: rank number, metric, a bar as long as its weight, the weight */
   function rankBars(g) {
     const pr = g.priority || [];
@@ -187,7 +240,7 @@
         h("b", { class: "num" }, w + "%"));
     }));
   }
-  /** each floor of the tested goal against where the replay landed: pass or fail, with a small scale */
+  /** each floor of the tested goal against where the replay landed: a bullet (value vs the limit), holds or crossed */
   function floorChecks(E) {
     const fl = (E ? E.goal.floors : S.info.goal.floors) || {};
     const B = be();
@@ -204,7 +257,7 @@
       const pass = res === null ? null : res >= limit - 1e-9;
       let meter = null;
       if (res !== null) {
-        const lo = Math.min(limit, res, unit === "%" ? 0 : limit) , hi = Math.max(limit, res, unit === "%" ? 0 : limit);
+        const lo = Math.min(limit, res, unit === "%" ? 0 : limit), hi = Math.max(limit, res, unit === "%" ? 0 : limit);
         const pad = (hi - lo || 1) * 0.18, a = lo - pad, b = hi + pad, X = (v) => ((v - a) / (b - a)) * 100;
         meter = h("span", { class: "goals-fc-m", "aria-hidden": "true" },
           h("i", { class: "goals-fc-bad", style: { width: X(limit) + "%" } }),
@@ -215,66 +268,52 @@
         "aria-label": `${F.label}: ${pass === null ? "not tested" : pass ? "holds" : "crossed"}. ${txt}` },
         h("span", { class: "goals-fc-i", html: pass === null ? SVG.dash : pass ? SVG.check : SVG.cross }),
         h("span", { class: "goals-fc-l" }, F.label),
-        h("span", { class: ["goals-fc-v", pass === true && "pos-t", pass === false && "neg-t"] }, pass === null ? "Not tested" : pass ? "Holds" : "Crossed"),
+        h("span", { class: "goals-fc-v" }, pass === null ? "Not tested" : pass ? "Holds" : "Crossed"),
         meter, h("small", { class: "goals-fc-s num" }, txt));
       UI.hover(li, () => UI.tip.text(F.label, txt + "."));
       return li;
     });
     return h("ul", { class: "goals-fcs" }, rows);
   }
-  function drawHead() {
-    const g = S.info.goal, box = R.head;
+
+  function nowCard() {
+    const g = S.info.goal;
     const who = g.adopted
-      ? h("p", { class: "goals-who" }, `Set by ${g.set_by || "owner"}`, g.set_at ? ` · ${fmt.date(g.set_at, { year: true })}` : "",
-        g.why ? info("Why: " + g.why) : null)
-      : h("p", { class: "goals-who" }, h("span", { class: "pill hold" }, "Pack default"),
-        info("No goal set for this brand yet, so the agent uses the pack default: profit first, then revenue. Every rule was written for it."));
-    const left = h("div", { class: "goals-hz goals-now" },
-      h("span", { class: "goals-lab" }, "Goal in force", info("What the agent optimises for now, in priority order. The % is each metric's weight in how the agent scores a result.")),
-      h("h2", { class: "goals-now-t" }, g.label || "Goal"),
-      rankBars(g), who,
-      h("a", { class: "lnk goals-jump", href: "#goals", onclick: (e) => { e.preventDefault(); R.builder.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" }); } }, "Change the ranking", svgEl(UI.icons.arrow, "gi")));
-    let mid;
-    if (S.test) {
-      const E = S.test.evaluation, lead = E.goal.priority[0] || "gross_profit";
-      const G = E.goal_line, N = E.current_rules;
-      const v = +G.change[lead] || 0, sg = +G.score || 0, sn = +N.score || 0;
-      const mx = Math.max(1e-9, Math.abs(sg), Math.abs(sn));
-      const duel = (label, val, cls, tipName) => {
-        const row = h("div", { class: ["goals-duel-r", cls], tabindex: "0", "aria-label": `${label}: ${val >= 0 ? "+" : MINUS}${Math.abs(val).toFixed(1)} goal points` },
-          h("span", { class: "goals-duel-l" }, label),
-          h("span", { class: "goals-duel-t" }, h("i", { class: val >= 0 ? "pos" : "neg", style: { width: (Math.abs(val) / mx) * 100 + "%" } })),
-          h("b", { class: "num" }, (val >= 0 ? "+" : MINUS) + Math.abs(val).toFixed(1)));
-        UI.hover(row, () => UI.tip.rows(tipName, ORDER.map((m) => ({ value: chg(m, (cls === "this" ? G : N).change[m]), name: (m === "roas" ? "ROAS" : LABEL[m].toLowerCase()), color: COLOR[m] }))));
-        return row;
-      };
-      const beats = sg > sn + 0.005, times = sn > 0 && sg > 0 ? sg / sn : null;
-      const sub = lead === "gross_profit" ? "revenue" : "gross_profit";
-      mid = h("div", { class: "goals-hz goals-replay" },
-        h("span", { class: "goals-lab" }, "Past-year replay", h("span", { class: "goals-tested" }, E.goal.label),
-          info(`Replayed on ${fmt.range(E.test_from, E.test_to)}. Goal points: each metric's change in % of what really happened, times its weight. ` + (E.caveats || []).join(" "))),
-        h("div", { class: "goals-bigw" },
-          h("b", { class: ["goals-big", "num", v >= 0 ? "pos-t" : "neg-t"] }, chg(lead, v)),
-          h("span", { class: "goals-cap" }, `${LABEL[lead].toLowerCase()} vs what really happened`)),
-        h("div", { class: "goals-duel", role: "group", "aria-label": "Goal points" },
-          duel("This goal", sg, "this", E.goal.label), duel("Rules now", sn, "now", "Rules as they are now"),
-          h("div", { class: "goals-duel-k" }, "goal points", info("The score the test ranks by: each metric's % change against what really happened, times its weight. A result that crosses a floor scores nothing."))),
-        h("p", { class: "goals-say" }, beats ? "Beats today's rules" : sg < sn - 0.005 ? "Trails today's rules" : "Ties today's rules",
-          times && beats && times >= 1.1 ? [" ", h("b", null, `${times.toFixed(1)}×`)] : "",
-          ": ", h("b", { class: v >= 0 ? "pos-t" : "neg-t" }, chg(lead, v)), ` ${LABEL[lead].toLowerCase()}, `,
-          h("b", { class: (+G.change[sub] || 0) >= 0 ? "pos-t" : "neg-t" }, chg(sub, G.change[sub])), ` ${LABEL[sub].toLowerCase()}.`),
-        h("a", { class: "lnk", href: "#goals", onclick: (e) => { e.preventDefault(); R.results.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" }); } }, "See results", svgEl(UI.icons.arrow, "gi")));
-    } else {
-      mid = h("div", { class: "goals-hz goals-replay" },
-        h("span", { class: "goals-lab" }, "Past-year replay"),
-        h("p", { class: "goals-say" }, "Not tested yet. Replay a goal on the past year to see what it would have earned."),
-        h("button", { type: "button", class: "btn primary sm", onclick: () => runTest() }, "Test on past year"));
-    }
+      ? h("p", { class: "goals-who" }, `Set by ${g.set_by || "owner"}`, g.set_at ? ` · ${fmt.date(g.set_at, { year: true })}` : "", g.why ? info("Why: " + g.why) : null)
+      : h("p", { class: "goals-who" }, K.chip("Pack default"), info("No goal set for this brand yet, so the agent uses the pack default: profit first, then revenue. Every rule was written for it."));
+    return K.card({ id: "now", title: "Goal in force", sub: g.label || "Goal", span: 4, cls: "goals-nowc",
+      tools: [h("a", { class: "btn text sm", href: "#goals", onclick: (e) => { e.preventDefault(); scrollTo(R.builderCard); } }, "Change")],
+      help: "What the agent optimises for now, in priority order. The % is each metric's weight in how the agent scores a result.",
+      body: (b) => b.append(rankBars(g), who) });
+  }
+
+  function replayCard() {
+    const box = h("div", { class: "goals-replay" });
+    const card = K.card({ id: "replay", title: "Goal points", span: 4, body: box, sub: S.test ? S.test.evaluation.goal.label : null,
+      help: "The tested goal and today's rules replayed on the same months. Goal points: each metric's change in % of what really happened, times its weight. Hover a bar for the change in each metric." });
+    if (!S.test) { K.emptyState(box, { art: "chart", title: "Not tested yet", action: { label: "Test on past year", onClick: () => runTest() } }); return card; }
+    const E = S.test.evaluation, G = E.goal_line, N = E.current_rules;
+    const sg = +G.score || 0, sn = +N.score || 0, mx = Math.max(1e-9, Math.abs(sg), Math.abs(sn));
+    const duel = (label, val, cls, tipName) => {
+      const row = h("div", { class: ["goals-duel-r", cls], tabindex: "0", "aria-label": `${label}: ${val >= 0 ? "+" : MINUS}${Math.abs(val).toFixed(1)} goal points` },
+        h("span", { class: "goals-duel-l" }, label),
+        h("span", { class: "goals-duel-t" }, h("i", { class: val >= 0 ? "pos" : "neg", style: { width: (Math.abs(val) / mx) * 100 + "%" } })),
+        h("b", { class: "num" }, (val >= 0 ? "+" : MINUS) + Math.abs(val).toFixed(1)));
+      UI.hover(row, () => UI.tip.rows(tipName, ORDER.map((m) => ({ value: chg(m, (cls === "this" ? G : N).change[m]), name: (m === "roas" ? "ROAS" : LABEL[m].toLowerCase()), color: COLOR[m] }))));
+      return row;
+    };
+    const times = sn > 0 && sg > 0 ? sg / sn : null;
+    box.append(h("div", { class: "goals-duel", role: "group", "aria-label": "Goal points" },
+      duel("This goal", sg, "this", E.goal.label), duel("Rules now", sn, "now", "Rules as they are now")),
+      K.stats([{ label: "vs rules now", value: times ? `${times.toFixed(1)}×` : (sg - sn >= 0 ? "+" : MINUS) + Math.abs(sg - sn).toFixed(1) },
+        { label: "Months", value: String((E.by_month || []).length) }, { label: "Pauses", value: String((E.decision_record || {}).pauses || 0) }]));
+    return card;
+  }
+
+  function floorsCard() {
     const E = S.test ? S.test.evaluation : null;
-    const right = h("div", { class: "goals-hz goals-floorz" },
-      h("span", { class: "goals-lab" }, "Floors", info("Lines the agent may never cross to win the goal. Each is checked against the replay: holds or crossed.")),
-      floorChecks(E));
-    box.replaceChildren(left, mid, right);
+    return K.card({ id: "floors", title: "Floors", span: 4, body: floorChecks(E),
+      help: "Lines the agent may never cross to win the goal, each checked against the replay. The bar: the red part is past the limit, the tick is the limit, the dot is where the replay landed." });
   }
 
   /* ---------------------------------------------------------------- after "Use this goal": what was written */
@@ -287,32 +326,25 @@
     "decisions.scale_headroom": (v) => `Raise budgets above ${(v * be()).toFixed(1)}× ROAS`,
   };
   const freedWords = (f) => (f === "cut" ? "Don't re-spend freed money" : "Move freed money to other campaigns");
-  function drawWritten() {
-    const w = S.written, box = R.written;
-    if (!w) { box.replaceChildren(); return; }
+  function writtenCard() {
+    const w = S.written;
+    if (!w) return null;
     const kn = Object.entries(w.knobs_written || {});
     const refused = Object.entries(w.refused || {});
-    box.replaceChildren(h("section", { class: "card goals-written", "aria-label": "Settings written" },
-      h("div", { class: "goals-written-h" },
-        h("span", { class: "pill pos" }, svgEl(SVG.check, "i"), "Goal set"),
-        h("h3", null, (w.goal && w.goal.label) || "Goal"),
-        h("button", { type: "button", class: "icon-btn", "aria-label": "Hide", onclick: () => { S.written = null; drawWritten(); } }, svgEl(SVG.x))),
-      h("p", { class: "goals-small" }, "The agent uses these from its next run:"),
-      h("ul", { class: "goals-written-l" },
-        kn.map(([k, v]) => h("li", null, svgEl(SVG.check, "i"), h("span", null, KNOB_WORDS[k] ? KNOB_WORDS[k](v) : `${k} = ${v}`), h("code", { class: "num" }, k.replace("decisions.", "")))),
-        h("li", null, svgEl(SVG.check, "i"), h("span", null, freedWords(w.freed_budget)), h("code", { class: "num" }, "money.count"))),
-      refused.length ? h("p", { class: "goals-small warn-t" }, "Outside the pack's safe range, not written: " + refused.map(([k, v]) => `${k.replace("decisions.", "")} ${v}`).join(", ")) : null,
-      h("div", { class: "goals-safe" },
-        h("span", { class: "pill signal" }, "Nothing changes on Meta"),
-        h("span", { class: "pill hold" }, "Dry run is on"),
-        h("span", { class: "pill hold" }, "Approvals still apply"),
-        info("Setting a goal only changes the agent's own settings (goal.yaml, tuning.yaml) and logs it. The agent still drafts every pause or budget change, and you approve each one before anything reaches Meta."))));
+    return K.card({ id: "written", title: "Goal set", sub: (w.goal && w.goal.label) || "Goal", span: 12, cls: "goals-written",
+      tools: [K.chip("Nothing changes on Meta"), K.chip("Approvals still apply"),
+        h("button", { type: "button", class: "icon-btn", "aria-label": "Hide", onclick: () => { S.written = null; drawAll(); } }, svgEl(SVG.x))],
+      help: "The agent uses these settings from its next run. Setting a goal only changes the agent's own settings (goal.yaml, tuning.yaml) and logs it. Dry run stays on; you still approve every pause or budget change before anything reaches Meta.",
+      body: (b) => b.append(...kids(
+        h("ul", { class: "goals-written-l" },
+          kn.map(([k, v]) => h("li", null, svgEl(SVG.check, "i"), h("span", null, KNOB_WORDS[k] ? KNOB_WORDS[k](v) : `${k} = ${v}`), h("code", { class: "num" }, k.replace("decisions.", "")))),
+          h("li", null, svgEl(SVG.check, "i"), h("span", null, freedWords(w.freed_budget)), h("code", { class: "num" }, "money.count"))),
+        refused.length ? h("p", { class: "goals-small" }, "Outside the safe range, not written: " + refused.map(([k, v]) => `${k.replace("decisions.", "")} ${v}`).join(", ")) : null)) });
   }
 
   /* ---------------------------------------------------------------- builder */
   function buildBuilder() {
-    const card = h("section", { class: "card goals-builder", "aria-label": "Build a goal" });
-    R.builder = card;
+    const card = h("div", { class: "goals-bb" });
     R.presets = h("div", { class: "goals-presets", role: "group", "aria-label": "Presets" });
     R.rank = h("ol", { class: "goals-rank", "aria-label": "Optimise for, in order" });
     R.pool = h("div", { class: "goals-pool", "aria-label": "Metrics not in use" });
@@ -358,9 +390,6 @@
     });
 
     card.append(
-      h("div", { class: "card-h" }, h("h2", null, "Build a goal"),
-        info("Rank what matters most. The agent scores every result by each metric's change in %, times its weight, and never crosses a floor to win."),
-        h("span", { class: "grow" }), h("span", { class: "goals-small" }, "Start from a preset")),
       R.presets,
       h("div", { class: "goals-build" },
         h("div", { class: "goals-col" },
@@ -380,7 +409,9 @@
         R.dirtyNote, R.prog));
     R.freedSeg = UI.charts.segmented(freedSlot, FREED.map((f) => ({ value: f.value, label: f.label })), S.b.freed, (v) => { S.b.freed = v; freedHint(); update(); }, { label: "Freed budget" });
     freedHint();
-    return card;
+    R.builder = K.card({ id: "builder", title: "Build a goal", sub: "start from a preset", span: 12, cls: "goals-builder", body: card,
+      help: "Rank what matters most. The agent scores every result by each metric's change in %, times its weight, and never crosses a floor to win." });
+    return R.builder;
   }
   function freedHint() { const f = FREED.find((x) => x.value === S.b.freed) || FREED[0]; R.freedHint.textContent = f.hint; }
 
@@ -531,7 +562,7 @@
     R.presets.querySelectorAll(".goals-preset").forEach((x) => { const p = (S.info.presets || []).find((q) => q.name === x.dataset.name); x.setAttribute("aria-pressed", String(!!p && same(g, p))); });
     const d = dirty();
     R.dirtyNote.hidden = !d || !!S.pending;
-    R.results.classList.toggle("is-stale", d);
+    R.el.classList.toggle("is-stale", d);
     if (R.stale) R.stale.hidden = !d;
     if (R.useBtn) { R.useBtn.disabled = d || !!S.pending; R.useBtn.title = d ? "Test your changes first" : ""; }
     R.testBtn.disabled = !!S.pending;
@@ -551,7 +582,7 @@
     };
     const iv = setInterval(tick, 250);
     tick();
-    R.results.classList.add("is-busy");
+    R.el.classList.add("is-busy");
     update();
   }
   function runTest() {
@@ -570,51 +601,37 @@
         S.pending = null;
         if (!R.el || !R.el.isConnected) return;
         R.prog.replaceChildren(S.err ? h("p", { class: "goals-small neg-t", role: "alert" }, S.err) : "");
-        R.results.classList.remove("is-busy");
-        drawHead(); drawResults(); update();
-        if (!S.err) R.results.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+        R.el.classList.remove("is-busy");
+        drawAll();
+        if (!S.err) scrollTo(resultsNode());
       });
     showProgress();
   }
 
   /* ---------------------------------------------------------------- results */
-  function drawResults() {
-    const box = R.results;
+  /** the hero pair after a test: the trade-off scatter and next month's settings */
+  function resultTop() {
+    if (!S.test) return [];
+    const E = S.test.evaluation, C = S.test.comparison || {};
+    return [tradeCard(E, C), sideCard(E)];
+  }
+  function resultCards() {
     R.useBtn = null; R.stale = null;
-    if (!S.test) {
-      UI.empty(box, { title: "No test yet", hint: "Test a goal on the past year to see what it would have earned.",
-        action: { label: "Test on past year", onClick: runTest } });
-      return;
-    }
-    const E = S.test.evaluation, C = S.test.comparison;
-    R.useBtn = h("button", { type: "button", class: "btn primary", onclick: openUse }, "Use this goal");
+    if (!S.test) return [K.card({ id: "tiles", title: "Results", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No test yet", action: { label: "Test on past year", onClick: runTest } }) })];
+    const E = S.test.evaluation;
+    R.useBtn = h("button", { type: "button", class: "btn primary sm", onclick: openUse }, "Use this goal");
     const dl = (f, label) => h("a", { class: "btn line sm", href: `/api/goals/report?format=${f}`, download: "" }, svgEl(SVG.dl), label);
     R.stale = h("div", { class: "goals-stale", role: "status", hidden: true },
-      svgEl(UI.icons.warn.replace('class="i" ', "")), h("span", null, `These results are for ${E.goal.label}. Test again to see your changes.`),
+      svgEl(UI.icons.warn.replace('class="i" ', "")), h("span", null, `Results are for ${E.goal.label}`),
       h("button", { type: "button", class: "btn line sm", onclick: runTest }, "Test again"));
-    const breaks = (E.goal_line.breaks || []);
-    box.replaceChildren(...kids(
-      h("div", { class: "goals-rh" },
-        h("div", { class: "goals-rt" },
-          h("span", { class: "goals-lab" }, "Tested on the past year", info((E.caveats || []).join(" "))),
-          h("h2", null, E.goal.label),
-          h("div", { class: "goals-rmeta" }, chipsOf(E.goal, { small: true }), h("span", { class: "goals-small num" }, fmt.range(E.test_from, E.test_to)))),
-        h("div", { class: "goals-ra" }, dl("html", "Report"), dl("md", "Markdown"), R.useBtn)),
-      R.stale,
-      breaks.length ? h("p", { class: "goals-breaks" }, svgEl(UI.icons.warn.replace('class="i" ', "")), "Crosses a floor: " + breaks.join(", ") + ".") : null,
-      tiles(E),
-      h("div", { class: "goals-row2" }, tradeCard(E, C), sideCard(E)),
-      fold(E)));
-  }
-
-  /** the deep detail, folded: how it is scored, month by month, and the decision record */
-  function fold(E) {
-    const D = E.decision_record || {}, right = +D.right || 0, wrong = +D.wrong || 0;
-    const det = h("details", { class: "goals-fold" },
-      h("summary", null, svgEl(UI.icons.chev, "gi goals-fold-c"), h("span", { class: "goals-fold-t" }, "How the test decided"),
-        h("span", { class: "goals-fold-s num" }, `${(E.by_month || []).length} months · ${right + wrong ? `${right} of ${right + wrong} pauses right` : "no pauses"}`)),
-      h("div", { class: "goals-fold-b" }, h("div", { class: "goals-row3" }, rubricCard(E), monthsCard(E)), decisionsCard(E)));
-    return det;
+    const breaks = E.goal_line.breaks || [];
+    const tilesC = K.card({ id: "tiles", title: "By metric", sub: fmt.range(E.test_from, E.test_to), span: 12, cls: "goals-resc",
+      tools: [dl("html", "Report"), dl("md", "Markdown"), R.useBtn],
+      help: "Each metric over the replay: the tested goal and today's rules, against what really happened on the same months. Hover a tile for the totals. " + (E.caveats || []).join(" "),
+      body: (b) => b.append(...kids(R.stale,
+        breaks.length ? h("p", { class: "goals-breaks" }, svgEl(UI.icons.warn.replace('class="i" ', "")), "Crosses a floor: " + breaks.join(", ")) : null,
+        tiles(E))) });
+    return [tilesC, rubricCard(E), monthsCard(E), decisionsCard(E)];
   }
 
   function tiles(E) {
@@ -646,7 +663,7 @@
 
   /* trade-off: every goal as a dot, revenue change across, gross-profit change up */
   function tradeCard(E, C) {
-    const card = h("section", { class: "card goals-trade", "aria-label": "Trade-off between goals" });
+    let card = null;
     const pts = [];
     (C.goals || []).forEach((g, i) => pts.push({ kind: i === 0 ? "this" : "goal", label: g.label, g, x: +g.change.revenue, y: +g.change.gross_profit, color: COLOR[g.priority[0]] || "var(--neutral)", also: [] }));
     const cr = C.current_rules || E.current_rules;
@@ -675,18 +692,16 @@
           h("tbody", null, pts.filter((p) => p.g).map((p) => h("tr", null, h("td", null, p.label + (p.kind === "this" ? " (tested)" : "")),
             ORDER.map((m) => h("td", { class: "n" }, chg(m, p.g.change[m]))))),
             h("tr", null, h("td", null, "What really happened"), ORDER.map((m) => h("td", { class: "n" }, tot(m, E.actual[m])))))));
-        card.append(tv);
+        body.parentNode.append(tv);
       } else if (tv) { tv.remove(); tv = null; }
     });
-    card.append(
-      h("div", { class: "card-h" }, h("h2", null, "Trade-off"), info("Each dot is a goal replayed on the same months: how much revenue and gross profit it adds against what really happened. Dot colour is the goal's first metric. Click a goal to load it."),
-        h("span", { class: "grow" }), tableBtn),
-      h("ul", { class: "legend goals-legend" },
-        h("li", null, h("i", { class: "goals-k this", style: { "--mc": COLOR[E.goal.priority[0]] } }), "This goal"),
-        h("li", null, h("i", { class: "goals-k goal" }), "Other goals"),
-        h("li", null, h("i", { class: "goals-k now" }), "Rules as they are now"),
-        h("li", null, h("i", { class: "goals-k act" }), "What really happened")),
-      body);
+    const legend = h("ul", { class: "legend goals-legend" },
+      h("li", null, h("i", { class: "goals-k this", style: { "--mc": COLOR[E.goal.priority[0]] } }), "This goal"),
+      h("li", null, h("i", { class: "goals-k goal" }), "Other goals"),
+      h("li", null, h("i", { class: "goals-k now" }), "Rules as they are now"),
+      h("li", null, h("i", { class: "goals-k act" }), "What really happened"));
+    card = K.card({ id: "trade", title: "Trade-off", span: 8, hero: true, cls: "goals-trade", tools: [tableBtn], body: (bb) => bb.append(legend, body),
+      help: "Each dot is a goal replayed on the same months: how much revenue (across) and gross profit (up) it adds against what really happened. Dot colour is the goal's first metric. Click a goal to load it." });
     const s = UI.s;
     const tipOf = (p) => {
       if (p.kind === "actual") return UI.tip.rows("What really happened", [{ value: tot("revenue", E.actual.revenue), name: "revenue", color: COLOR.revenue }, { value: tot("gross_profit", E.actual.gross_profit), name: "gross profit", color: COLOR.gross_profit }]);
@@ -733,7 +748,7 @@
         g.addEventListener("focus", () => { const r = g.getBoundingClientRect(); UI.tip.show(tipOf(p), r.left + r.width / 2, r.top); });
         g.addEventListener("blur", () => UI.tip.hide());
         if (p.kind === "goal") {
-          const go = () => { const pr = (S.info.presets || []).find((x) => x.name === p.g.name); if (pr) { UI.tip.hide(); loadGoal(pr); UI.toast(`${pr.label} loaded. Test it to compare.`); R.builder.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" }); } };
+          const go = () => { const pr = (S.info.presets || []).find((x) => x.name === p.g.name); if (pr) { UI.tip.hide(); loadGoal(pr); UI.toast(`${pr.label} loaded. Test it to compare.`); scrollTo(R.builder); } };
           g.addEventListener("click", go);
           g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
         }
@@ -770,14 +785,11 @@
       E.goal.freed_budget === "auto" ? "Picked by the test: it scored higher on the months before." : "Set by you in the goal.");
     const sh = E.scale_headroom || {};
     if (sh.value != null) rows.push(h("li", null, svgEl(SVG.check, "i"), h("span", null, `Raise budgets above ${(sh.value * B).toFixed(1)}× ROAS`), h("span", { class: "pill hold goals-was" }, "not replayed"), info(sh.why || "")));
-    return h("section", { class: "card goals-side", "aria-label": "Verdict and next month" },
-      h("div", { class: "goals-verdict" },
-        h("div", { class: "goals-verdict-h" }, h("span", { class: ["pill", use ? "pos" : "hold"] }, svgEl(use ? SVG.check : SVG.cross, "i"), use ? "Goal's settings win" : "Today's settings stay"),
-          V.why ? info(V.why) : null),
-        h("p", null, use ? "From its next run the agent uses the settings below." : "The agent keeps today's settings; the goal only changes how it scores.")),
-      h("div", { class: "goals-sub" }, h("h3", null, "What the agent will do"),
-        info(`Next month's settings, picked on ${String(E.now.train_window || "the last 180 days").replace(" to ", " to ")}.` + (E.now.note ? " " + E.now.note.charAt(0).toUpperCase() + E.now.note.slice(1) + "." : ""))),
-      h("ul", { class: "goals-do" }, rows));
+    return K.card({ id: "verdict", title: "Next month", span: 4, cls: "goals-side",
+      tools: [K.chip(use ? "Goal's settings" : "Today's settings", use ? "good" : "neutral")],
+      help: (use ? "The goal's settings won the replay: from its next run the agent uses the settings below. " : "Today's settings stay; the goal only changes how the agent scores. ")
+        + (V.why || "") + ` Picked on ${String(E.now.train_window || "the last 180 days")}.` + (E.now.note ? " " + E.now.note.charAt(0).toUpperCase() + E.now.note.slice(1) + "." : ""),
+      body: (bb) => bb.append(h("ul", { class: "goals-do" }, rows)) });
   }
 
   function rubricCard(E) {
@@ -785,8 +797,7 @@
     const ws = Rb.metrics || [];
     const fl = Rb.floors || [];
     const short = { min_roas_x_breakeven: "Account ROAS floor", max_gross_profit_drop_pct: "Max gross profit drop", max_revenue_drop_pct: "Max revenue drop" };
-    return h("section", { class: "card goals-rubric", "aria-label": "How it is scored" },
-      h("div", { class: "card-h" }, h("h2", null, "How it's scored"), info(Rb.score || "")),
+    return K.card({ id: "rubric", title: "How it's scored", span: 4, cls: "goals-rubric", help: Rb.score || "How the test scores a result.", body: (bb) => bb.append(
       h("ul", { class: "goals-rw-l" }, ws.map((x) => h("li", { style: { "--mc": COLOR[x.metric] } },
         h("span", { class: "goals-rw-n" }, h("i", { class: "goals-dot", "aria-hidden": "true" }), x.label, info(x.why)),
         h("span", { class: "goals-rw-t" }, h("i", { style: { width: Math.round(x.weight * 100) + "%" } })),
@@ -795,7 +806,7 @@
       fl.length ? h("ul", { class: "goals-fl-l" }, fl.map((x) => h("li", null, h("span", null, short[x.floor] || x.label, info(x.label + ".")), h("b", { class: "num" }, x.means))))
         : h("p", { class: "goals-small" }, "No floors: any result can win."),
       h("div", { class: "goals-sub" }, h("h3", null, "Freed budget"), info(FREED_INFO)),
-      h("p", { class: "goals-small" }, (FREED.find((f) => f.value === Rb.freed_budget) || FREED[0]).label));
+      h("p", { class: "goals-small" }, (FREED.find((f) => f.value === Rb.freed_budget) || FREED[0]).label)) });
   }
 
   function monthsCard(E) {
@@ -824,24 +835,25 @@
       });
       return el;
     };
-    return h("section", { class: "card goals-months", "aria-label": "Month by month" },
-      h("div", { class: "card-h" }, h("h2", null, "Month by month"),
-        info("Before each month the goal picked its settings on the months before, never on hindsight. Bars show how strict the pause bar was; the dot means it kept today's settings.")),
+    return K.card({ id: "months", title: "Month by month", span: 8, cls: "goals-months", sub: `${(E.by_month || []).length} months`,
+      help: "Before each month the goal picked its settings on the months before, never on hindsight. Bars show how strict the pause bar was; the dot means it kept today's settings. Hover a month for its settings.",
+      body: (bb) => bb.append(
       h("div", { class: "goals-strip" }, cells.map(cell)),
       h("div", { class: "goals-strip-k" },
         h("span", null, h("span", { class: "goals-fb move" }, svgEl(SVG.move), "Move"), "freed money moved"),
         h("span", null, h("span", { class: "goals-fb cut" }, svgEl(SVG.cut), "Cut"), "not spent"),
         h("span", null, h("span", { class: "goals-meter" }, h("i", { class: "on" }), h("i"), h("i")), "lenient"),
         h("span", null, h("span", { class: "goals-meter" }, h("i", { class: "on" }), h("i", { class: "on" }), h("i", { class: "on" })), "strict"),
-        h("span", null, h("i", { class: "goals-mo-same inline" }), "kept today's")));
+        h("span", null, h("i", { class: "goals-mo-same inline" }), "kept today's"))) });
   }
 
   function decisionsCard(E) {
     const D = E.decision_record || {}, right = +D.right || 0, wrong = +D.wrong || 0, n = +D.pauses || 0, other = Math.max(0, n - right - wrong);
     const top = [...(E.decisions || [])].sort((a, b) => Math.abs(b.goal_points || 0) - Math.abs(a.goal_points || 0)).slice(0, 8);
     const ringSlot = h("div", { class: "goals-ring" });
-    const card = h("section", { class: "card goals-dec", "aria-label": "Decision record" },
-      h("div", { class: "card-h" }, h("h2", null, "Decision record"), info(((E.rubric || {}).decision_call || "") + " Counted on the real days after each pause.")),
+    const card = K.card({ id: "decisions", title: "Decision record", span: 12, cls: "goals-dec", sub: `${n} pauses`,
+      help: ((E.rubric || {}).decision_call || "") + " Counted on the real days after each pause. Hover a pause for its spend and ROAS after.",
+      body: (bb) => bb.append(
       h("div", { class: "goals-dec-top" }, ringSlot,
         h("div", { class: "goals-dec-n" },
           h("b", { class: "num" }, `${right} of ${right + wrong}`), h("span", null, "pauses were right"),
@@ -866,7 +878,7 @@
             { value: sgnNum(d.orders_change), name: "orders", color: COLOR.orders },
             { value: (d.goal_points > 0 ? "+" : "") + (+d.goal_points).toFixed(2), name: "goal points", color: "var(--text)" }]));
           return r;
-        })) : h("p", { class: "goals-small" }, "No pauses in these months."));
+        })) : h("p", { class: "goals-small" }, "No pauses in these months.")) });
     if (right + wrong) UI.charts.ring(ringSlot, { value: right, total: right + wrong, label: "right", color: "var(--pos)", size: 104 });
     return card;
   }
@@ -885,7 +897,7 @@
         h("p", { class: "goals-small" }, `Over ${fmt.range(E.test_from, E.test_to)}: ${chg("revenue", E.goal_line.change.revenue)} revenue, ${chg("gross_profit", E.goal_line.change.gross_profit)} gross profit.`),
         h("label", { class: "goals-lab", for: "goals-why" }, "Why this goal?"), Object.assign(ta, { id: "goals-why" }),
         err, busy,
-        h("div", { class: "goals-safe" }, h("span", { class: "pill signal" }, "Nothing changes on Meta"), h("span", { class: "pill hold" }, "Approvals still apply"),
+        h("div", { class: "goals-safe" }, K.chip("Nothing changes on Meta"), K.chip("Approvals still apply"),
           info("This writes the agent's own settings and logs the change with your reason. Dry run stays on; you still approve every action.")))),
       actions: [
         { label: "Cancel", kind: "text" },
@@ -898,7 +910,7 @@
             S.written = r;
             UI.toast(`Goal set: ${(r.goal && r.goal.label) || g.label}. Nothing changes on Meta.`);
             try { S.info = await api("/api/goals"); } catch (e) { /* header keeps the old goal */ }
-            if (R.el && R.el.isConnected) { drawHead(); drawWritten(); R.written.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "nearest" }); }
+            if (R.el && R.el.isConnected) { drawAll(); scrollTo(R.el.querySelector('[data-card="written"]'), "nearest"); }
             return true;
           } catch (e) {
             busy.hidden = true; ta.disabled = false;
@@ -910,5 +922,6 @@
     });
   }
 
-  window.SCREENS.push({ id: ID, label: "Goals", icon: ICON, render });
+  window.SCREENS.push({ id: ID, label: "Goals", icon: ICON, render,
+    about: "Rank what the agent optimises for (profit, revenue, ROAS, orders), set lines it may never cross, and replay the goal on the past year against today's rules before you adopt it. Nothing here talks to Meta." });
 })();

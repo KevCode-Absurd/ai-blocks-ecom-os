@@ -3,6 +3,7 @@ checklist that says what is done and what to do next.
 
     python -m core.pack setup                       asks a few questions, then makes the brand folder
     python -m core.pack setup --who agency --agency-name "North Media" --brand-name "Lumen Skin" --store shopify --currency INR --account act_123 --yes
+    ... --market global_prepaid                      the market sets which losses after the sale count (RTO, chargebacks)
     python -m core.pack add-brand                   an agency adds its next brand (same questions, minus "who are you")
     python -m core.pack next [<brand>]              the setup checklist for a brand: done, next, and the command to run
 
@@ -31,6 +32,9 @@ ORDERS = {"key": "a read-only key from my store (Shopify or WooCommerce)",
           "metabase": "my Metabase or BI tool (a key, or the browser I am signed in to)",
           "export": "I will drop an orders export"}
 ACCOUNT = re.compile(r"^(act_)?\d{5,20}$")
+MARKETS = {"india_cod_heavy": "India, most orders cash on delivery",
+           "india_prepaid": "India, most orders prepaid (some cash on delivery)",
+           "global_prepaid": "US or elsewhere, prepaid by card (chargebacks, little or no COD)"}
 ENV_SLOTS = ("# Keys for this brand only. Git ignores this file. Never paste these into chat or code.\n"
              "# Read-only Meta token (ads_read). How to make one: docs/PERMISSIONS.md, section 2.\n"
              "META_ACCESS_TOKEN=\n"
@@ -121,10 +125,18 @@ def ask_missing(a: Namespace, adding: bool) -> Namespace:
         a.orders = _ask("Orders", "key" if a.store in ("shopify", "woocommerce") else "export", list(ORDERS))
     if interactive and not a.currency:
         a.currency = _ask("Currency (" + ", ".join(CURRENCIES) + ")", "INR", list(CURRENCIES))
+    if interactive and not getattr(a, "market", None):
+        print("Where do you sell? It sets which losses after the sale count: COD orders that come back (India) or chargebacks (US).")
+        for k, v in MARKETS.items():
+            print(f"  {k:<16} {v}")
+        a.market = _ask("Market", "india_prepaid" if (a.currency or "INR") == "INR" else "global_prepaid", list(MARKETS))
+    if interactive and getattr(a, "cod", None) is None and getattr(a, "market", None) == "india_prepaid":
+        a.cod = _ask("Do you take cash on delivery at all? (yes or no)", "yes", ["yes", "no"])
     if interactive and a.account is None:
         a.account = _ask("Meta ad account id (act_..., in Ads Manager's URL; Enter to add later)", "",
                          check=lambda v: None if not v or ACCOUNT.match(v) else "it looks like act_1234567890")
     a.store, a.currency = a.store or "shopify", a.currency or "INR"
+    a.market = getattr(a, "market", None) or ("india_prepaid" if a.currency == "INR" else "global_prepaid")
     a.orders = getattr(a, "orders", None) or ("key" if a.store in ("shopify", "woocommerce") else "export")
     return a
 
@@ -179,6 +191,7 @@ def make_brand(a: Namespace, repo: Path = REPO) -> dict:
     env = ws / ".env"
     if not env.exists():
         env.write_text(ENV_SLOTS, encoding="utf-8")
+    set_losses(ws, getattr(a, "market", None), getattr(a, "cod", None), a.currency)
     prof = load_profile(repo)
     prof.update({"who": a.who, "set_up": prof.get("set_up") or str(date.today())})
     if a.who == "agency":
@@ -189,6 +202,45 @@ def make_brand(a: Namespace, repo: Path = REPO) -> dict:
     return {"brand": a.brand_id, "folder": ws}
 
 
+def set_losses(ws: Path, market: str | None, cod: str | None = None, currency: str = "INR") -> dict:
+    """The market's losses after the sale (core/engine/post_purchase.py) into inputs/cost_assumptions.csv, and the
+    market into workspace.yaml. A brand that already has switch rows keeps them (setup never overwrites the owner)."""
+    import csv  # noqa: PLC0415
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    if not market:
+        return {}
+    if market not in MARKETS:
+        raise ValueError(f"--market must be one of {', '.join(MARKETS)}")
+    ws = Path(ws)
+    wsy = ws / "workspace.yaml"
+    w = (yaml.safe_load(wsy.read_text(encoding="utf-8")) or {}) if wsy.exists() else {}
+    if w.get("market") != market:
+        w["market"] = market
+        wsy.write_text(yaml.safe_dump(w, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    p = ws / "inputs" / "cost_assumptions.csv"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():   # start from the pack's template, then the market decides the losses
+        tpl = AGENT_DIR / "templates" / "cost_assumptions.csv"
+        p.write_text(tpl.read_text(encoding="utf-8"), encoding="utf-8")
+    with open(p, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    have = {r["key"]: r.get("value") for r in rows}
+    if pp.has_switches(have):
+        return {"kept": True}
+    share = None if cod is None else (0.0 if str(cod).lower() in ("no", "n", "0", "false") else None)
+    add = pp.rows_for(market, share, have, currency)
+    fields = list(rows[0].keys()) if rows else ["key", "value", "unit", "basis"]
+    for f_ in ("unit", "basis"):
+        if f_ not in fields:
+            fields.append(f_)
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        wr = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
+        wr.writeheader()
+        wr.writerows(rows + add)
+    return {"added": [r["key"] for r in add]}
+
+
 # ------------------------------------------------------------------ the checklist
 
 def _env_has(ws: Path, key: str) -> bool:
@@ -197,6 +249,11 @@ def _env_has(ws: Path, key: str) -> bool:
         if f.exists() and re.search(rf"(?m)^[ \t]*{key}[ \t]*=[ \t]*\S+", f.read_text(encoding="utf-8", errors="ignore")):
             return True
     return False
+
+
+def _has_loss_switches(ws: Path) -> bool:
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    return pp.has_switches(pp.for_brand(ws))
 
 
 def _sourced(p: Path) -> bool:
@@ -246,6 +303,12 @@ def checklist(ws: Path) -> dict:
         {"id": "schedule", "title": "Wakes on its own", "gives": "runs with no terminal open",
          "status": st((ws / "outputs" / "alwayson" / "last_tick.json").exists()),
          "cmd": f"python -m core.alwayson install {b} --every 15  (5, 15, 30 or 60 min; prints one command for you to run)"},
+        {"id": "losses", "title": "Losses after the sale", "gives": "RTO, returns or chargebacks counted the way your market has them",
+         "status": st(_has_loss_switches(ws)), "optional": True,
+         "cmd": f"python -m core.pack losses {b} --market <india_cod_heavy|india_prepaid|global_prepaid>  (or the console, Costs > Per order)"},
+        {"id": "shipping", "title": "Shipping data", "gives": "where orders fail, by state, pincode or ZIP, courier and campaign",
+         "status": st((inputs / "shipments.csv").exists()), "optional": True,
+         "cmd": f"save clients/{b}/inputs/shipments.csv (order_id, status; CONNECT_DATA.md) or add it in the console, Sources > Add a source > Shipping"},
         {"id": "approvals", "title": "Approvals channel", "gives": "yes or no from email, Slack or WhatsApp",
          "status": st((ws / "approvals.yaml").exists()), "optional": True,
          "cmd": f"copy agents/d2c-meta-media-buyer/templates/approvals.example.yaml to clients/{b}/approvals.yaml"},
@@ -337,12 +400,32 @@ def add_parsers(sub) -> None:
         p.add_argument("--currency")
         p.add_argument("--account", help="Meta ad account id, act_...")
         p.add_argument("--website")
+        p.add_argument("--market", choices=list(MARKETS), help="sets the losses after the sale: COD RTO (India) or chargebacks (US)")
+        p.add_argument("--cod", choices=["yes", "no"], help="india_prepaid: does the store take any cash on delivery?")
         p.add_argument("--agent", default="d2c-meta-media-buyer")
         p.add_argument("--yes", action="store_true", help="never ask; use the flags and defaults")
         p.set_defaults(fn=(lambda a, adding=adding: cmd_setup(a if not adding else _with_who(a), adding)))
     p = sub.add_parser("next")
     p.add_argument("brand", nargs="?")
     p.set_defaults(fn=cmd_next)
+    p = sub.add_parser("losses", help="set a brand's losses after the sale from its market (keeps switches already set)")
+    p.add_argument("brand")
+    p.add_argument("--market", choices=list(MARKETS), required=True)
+    p.add_argument("--cod", choices=["yes", "no"])
+    p.set_defaults(fn=cmd_losses)
+
+
+def cmd_losses(a) -> int:
+    ag = Agency()
+    ws = ag.clients / a.brand
+    if not ws.is_dir():
+        print(f"no folder clients/{a.brand}/: run  python -m core.pack setup")
+        return 1
+    w = (yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (ws / "workspace.yaml").exists() else {}
+    r = set_losses(ws, a.market, a.cod, w.get("currency") or "INR")
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    print(("Kept the switches already set. " if r.get("kept") else "") + pp.words(pp.for_brand(ws)))
+    return 0
 
 
 def _with_who(a):

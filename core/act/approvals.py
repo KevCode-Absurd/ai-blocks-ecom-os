@@ -34,13 +34,45 @@ def decided(con, ticket_id: str) -> str | None:
     return r[0] if r else None
 
 
-def record(con, ticket_id: str, decision: str, actor: str, channel: str, why: str = "") -> dict:
+def record(con, ticket_id: str, decision: str, actor: str, channel: str, why: str = "", *, edit: dict | None = None,
+           root=None) -> dict:
+    """One approved or rejected event (`edit`: what the owner changed before approving). Every decision from a person
+    also becomes an owner-labelled eval case (core/eval/decision_cases.py); a case that cannot be saved never stops
+    the decision."""
     prior = decided(con, ticket_id)
     if prior:
         return {"ok": False, "status": 409, "message": f"{ticket_id} was already {prior}."}
-    append_event(con, ticket_id=ticket_id, event_type=decision, actor=actor,
-                 payload={"why": why, "channel": channel, "at_unix": int(time.time())})
-    return {"ok": True, "status": 200, "message": f"{ticket_id} {decision} by {actor}."}
+    payload = {"why": why, "channel": channel, "at_unix": int(time.time())}
+    if edit:
+        payload["edit"] = edit
+    append_event(con, ticket_id=ticket_id, event_type=decision, actor=actor, payload=payload)
+    out = {"ok": True, "status": 200, "message": f"{ticket_id} {decision}{' with your edit' if edit else ''} by {actor}."}
+    try:
+        from core.eval import decision_cases  # noqa: PLC0415
+        case = decision_cases.on_decision(con, ticket_id, decision, actor, channel, why, edit=edit, root=root)
+        if case:
+            out["eval_case"] = case["id"]
+    except Exception:  # noqa: BLE001  (the ledger event is the decision; the eval case is a copy for the evals)
+        pass
+    return out
+
+
+def note_whatsapp_inbound(root, body: bytes) -> bool:
+    """After a verified WhatsApp webhook: save when the owner last wrote, which opens Meta's 24-hour window for reply
+    buttons (outside it the agent uses the approved template)."""
+    from pathlib import Path  # noqa: PLC0415
+    try:
+        data = json.loads(body)
+        ts = max(int(m.get("timestamp") or 0) for e in data.get("entry", []) for ch in e.get("changes", [])
+                 for m in (ch.get("value", {}).get("messages") or []))
+    except (ValueError, TypeError):
+        return False
+    if not ts:
+        return False
+    p = Path(root) / "outputs" / "act" / "whatsapp_last_inbound.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"at_unix": ts}), encoding="utf-8")
+    return True
 
 
 def why_text(tickets: dict, ticket_id: str) -> str:
@@ -79,7 +111,11 @@ def handle_slack(con, body: bytes, headers: dict, secret: str, approvers: list[s
     decision = {"aib_approve": "approved", "aib_reject": "rejected"}.get(aid)
     if not decision:
         return {"ok": False, "status": 400, "message": "unknown button"}
-    return record(con, ticket_id, decision, f"slack:{user}", "slack")
+    r = record(con, ticket_id, decision, f"slack:{user}", "slack")
+    if r["ok"] and ticket_id in tickets:      # what the serve step posts to response_url: the card, buttons gone
+        r["slack_reply"] = notify.slack_after(notify.card(tickets[ticket_id]), decision, user)
+        r["response_url"] = payload.get("response_url", "")
+    return r
 
 
 # ------------------------------------------------------------------ WhatsApp

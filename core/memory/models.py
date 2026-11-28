@@ -12,6 +12,7 @@ What each table gets:
   orders_enriched       every order line with gross profit under the brand's margin tier (same code as the scripts),
                         a hashed customer key, and the promo tag of its day
   sku_cogs_master, category_margins, sales_calendar, store_monthly_report
+  shipments             optional: one row per order with its shipping status and area (core/engine/shipping.py)
 """
 
 from __future__ import annotations
@@ -285,6 +286,29 @@ def build_orders(con, raw: set[str], brand: str, brand_root: Path | None = None)
             "cost_assumptions": (costs[-1][1] if isinstance(costs, list) else costs).source}
 
 
+def build_shipments(con, raw: set[str]) -> dict:
+    """main.shipments from raw.store_shipments (already in the contract's columns, one row per order)."""
+    con.execute("DELETE FROM shipments")
+    if "store_shipments" not in raw:
+        return {"shipments": 0}
+    from core.engine.shipping import STATUSES, typed  # noqa: PLC0415
+    df = _df(con, "store_shipments").drop(columns=["_row_key", "_row_hash"], errors="ignore").fillna("")
+    if df.empty:
+        return {"shipments": 0}
+    for c in ("ship_date", "pincode", "zip", "city", "state", "country", "courier", "payment_mode", "status_date", "shipping_cost"):
+        if c not in df.columns:
+            df[c] = ""
+    g = typed(df)
+    g = g[g.status.isin(STATUSES)].assign(source_system="inputs/shipments.csv")
+    g["postal"] = g.postal.replace({"": None})
+    cols = ["order_id", "ship_date", "postal", "postal_prefix", "city", "state", "country", "courier", "payment_mode", "status",
+            "status_date", "shipping_cost", "source_system"]
+    con.register("_ship", g[cols])
+    con.execute("INSERT INTO shipments SELECT * FROM _ship")
+    con.unregister("_ship")
+    return {"shipments": len(g)}
+
+
 def build(brand_root: str | Path) -> dict:
     brand_root = Path(brand_root).resolve()
     con = warehouse.connect(brand_root / "warehouse.duckdb")
@@ -296,6 +320,12 @@ def build(brand_root: str | Path) -> dict:
         out |= build_costs(con, raw)
         out |= build_meta(con, raw)
         out |= build_orders(con, raw, brand_root.name, brand_root)
+        out |= build_shipments(con, raw)
+        try:  # other ad channels' spend and each order's channel (core/engine/blended.py); never blocks the money tables
+            from core.engine import blended  # noqa: PLC0415
+            out |= blended.build_tables(con, brand_root)
+        except Exception as e:  # noqa: BLE001
+            out["channel_spend"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         try:  # derived tables (budget events, audiences, ad elements); a gap here never blocks the money tables
             from core.memory import derived  # noqa: PLC0415
             out["derived"] = derived.build(brand_root, con)

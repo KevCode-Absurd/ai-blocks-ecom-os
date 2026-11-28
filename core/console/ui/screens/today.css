@@ -1,0 +1,48 @@
+/* Today (screens/today.js) on top of app.css and kit.css (metric header, cards, charts). Prefix td-. */
+.td2 { gap:var(--sp-3); }
+.td-big { min-height:280px; }
+.td-n { min-width:20px; height:20px; padding:0 6px; border-radius:10px; background:var(--accent-soft); color:var(--accent-ink); font:600 11px/20px var(--sans); text-align:center; }
+
+/* approvals: a dense Linear-style list; the title carries the why on hover */
+.td-q { list-style:none; margin:0 calc(-1 * var(--sp-4)); padding:0; display:grid; }
+.td-ap { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"k t t" "m m b"; align-items:center; gap:4px 10px; padding:8px var(--sp-4); border-top:1px solid var(--line); outline:none; transition:background var(--d-fast); }
+.td-ap:first-child { border-top:0; }
+.td-ap:hover, .td-ap:focus-visible { background:var(--panel-2); }
+.td-ap:focus-visible { box-shadow:inset 2px 0 0 var(--accent); }
+.td-ap.busy { opacity:.5; pointer-events:none; }
+.td-ap.done .td-at { color:var(--faint); text-decoration:line-through; text-decoration-color:var(--line-2); }
+.td-ak { grid-area:k; } .td-at { grid-area:t; } .td-am { grid-area:m; } .td-ab { grid-area:b; justify-self:end; }
+.td-am0 { grid-area:m; font:400 12px var(--sans); color:var(--faint); }
+.td-am::after { content:" /mo at stake"; color:var(--faint); font-weight:400; }
+.td-ak { justify-self:start; padding:0 6px; height:18px; border-radius:4px; background:var(--raise); color:var(--text-2); font:500 11px/18px var(--sans); white-space:nowrap; }
+.td-at { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:500 13px var(--sans); text-decoration:none !important; }
+.td-am { font:500 12.5px var(--sans); color:var(--text-2); white-space:nowrap; }
+.td-ab { display:inline-flex; gap:2px; }
+.td-yes { background:var(--raise); color:var(--text); }
+.td-yes:hover { background:var(--accent); color:#fff; }
+.td-st { font:500 12px var(--sans); color:var(--muted); padding:0 6px; }
+.td-more { padding:8px var(--sp-4); border-top:1px solid var(--line); }
+.td-q .k-empty { padding:var(--sp-5) var(--sp-2); }
+
+/* campaigns: dense table, arrow beside ROAS, a sparkline per row */
+.td-camps { padding-bottom:var(--sp-2); }
+.td-camps .tw { margin:0 calc(-1 * var(--sp-4)); }
+table.td-led td, table.td-led th { padding-top:7px; padding-bottom:7px; }
+table.td-led th:first-child, table.td-led td:first-child { padding-left:var(--sp-4); }
+table.td-led th:last-child, table.td-led td:last-child { padding-right:var(--sp-4); }
+.td-ar { margin-right:5px; font-size:9px; vertical-align:1px; }
+.td-ar.up { color:var(--up); } .td-ar.dn { color:var(--down); }
+.td-sp { width:132px; }
+.td-sp .spark { width:120px; height:22px; }
+
+/* money on the table, the agent */
+.td-tab { display:grid; gap:var(--sp-3); }
+.td-lev .chart-top { display:none; }
+.td-lev .bars .br { grid-template-columns:minmax(100px,1.2fr) minmax(0,1.4fr) 70px; }
+.td-moves { list-style:none; margin:var(--sp-3) 0 0; padding:0; display:grid; }
+.td-moves li { display:grid; grid-template-columns:44px 70px minmax(0,1fr); gap:8px; padding:6px 0; border-top:1px solid var(--line); font:400 12px/1.4 var(--sans); color:var(--text-2); }
+.td-moves li span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.td-moves li b { font:500 12px var(--sans); color:var(--text); }
+.td-moves time { color:var(--faint); }
+.td2 .k-card .k-stats { grid-template-columns:repeat(auto-fit,minmax(70px,1fr)); }
+@media (max-width:860px) { .td-sp { width:auto; } }

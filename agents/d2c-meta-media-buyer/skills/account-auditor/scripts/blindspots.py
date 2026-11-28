@@ -8,7 +8,7 @@ Checks (each returns status flag | ok | unknown):
                      brand's products track a commodity (inputs/cost_index_*); a price rally can hide fewer buyers
   entry_price        share of items sold under the old entry price point
   product_lines      each line's own margin and break-even ROAS, its Meta spend (matched by campaign name) and ROAS
-  incrementality     whether any holdout or lift test has ever been read out
+  incrementality     whether any holdout or lift test has ever been read out, and what the Lift screen measured or estimated
   existing_customers repeat buyers' share of sales, and whether any ad set excludes customers
   view_through       whether purchases counted from views only are measured
   audience_sizes     pixel audiences (visitors, add to cart, purchasers) far smaller than the account's reach
@@ -193,7 +193,23 @@ def product_lines(lines, camp, last_month) -> dict:
                      if flag else "", store_margin=round(store_margin, 3)), "lines": out}
 
 
-def incrementality(con, meta_spend_12m: float) -> dict:
+def _measured(root) -> dict:
+    """The Lift screen's last result (core/engine/incrementality.py writes outputs/incrementality.json)."""
+    if root is None:
+        return {}
+    try:
+        from core.engine.incrementality import measured  # noqa: PLC0415
+        return measured(Path(root)) or {}
+    except Exception:  # noqa: BLE001 - an older pack without the Lift screen
+        return {}
+
+
+def _rng(x: dict) -> str:
+    lo, hi = x.get("low"), x.get("high")
+    return f"{x.get('iroas')}" + (f" ({lo} to {hi})" if lo is not None and hi is not None else "")
+
+
+def incrementality(con, meta_spend_12m: float, root=None) -> dict:
     n = 0
     if con is not None:
         try:
@@ -201,14 +217,38 @@ def incrementality(con, meta_spend_12m: float) -> dict:
                             "coalesce(name, '')), 'holdout|lift|geo|incrementality') AND status = 'read_out'").fetchone()[0]
         except Exception:  # noqa: BLE001 - no experiments table yet
             n = 0
+    m = _measured(root)
+    read = [t for t in m.get("tests") or [] if t.get("state") == "finished" and (t.get("readout") or {}).get("iroas") is not None]
+    f = m.get("factor") or {}
+    ftxt = (f" Factor {f.get('value')} confirmed by the owner, so true ROAS = Meta ROAS x {f.get('value')}." if f.get("confirmed")
+            else " The factor is still off (1.0): no number has changed.")
+    if read:
+        t = read[-1]
+        r = t["readout"]
+        return _check("incrementality", "ok", "info",
+                      f"{len(read) + n} lift test(s) read out. Last: {t.get('kind', 'test').replace('_', ' ')} {t.get('start')} to "
+                      f"{t.get('end')} measured an incremental ROAS of {_rng(r)} against Meta's {r.get('meta_roas_before')}"
+                      + (f" (factor {r.get('factor')})" if r.get("factor") is not None else "") + f", confidence {r.get('confidence')}." + ftxt)
     if n:
         return _check("incrementality", "ok", "info", f"{n} holdout or lift test(s) read out.")
+    ne, reg = m.get("natural") or {}, m.get("regression") or {}
+    hist = ""
+    if ne.get("iroas") is not None or reg.get("iroas") is not None:
+        parts = []
+        if ne.get("iroas") is not None:
+            parts.append(f"{ne.get('n')} spend dips suggest an incremental ROAS of {_rng(ne)} against Meta's {ne.get('meta_roas_normal')} "
+                         f"on normal days")
+        if reg.get("baseline_share") is not None:
+            parts.append(f"the regression puts {reg['baseline_share']:.0%} of orders as baseline (organic)"
+                         + (f", {reg['baseline_share_low']:.0%} to {reg['baseline_share_high']:.0%}" if reg.get("baseline_share_low") is not None else ""))
+        hist = " Estimated from history, not measured: " + "; ".join(parts) + "."
     return _check("incrementality", "flag" if meta_spend_12m > 0 else "unknown", "high",
-                  f"No holdout or lift test has ever been read out, on ₹{meta_spend_12m:,.0f} of Meta spend in the last 12 months.",
+                  f"No holdout or lift test has ever been read out, on ₹{meta_spend_12m:,.0f} of Meta spend in the last 12 months." + hist
+                  + (ftxt if m else ""),
                   "Every ROAS, POAS, replay and regression here takes Meta's credit as real. Retargeting and repeat buyers "
                   "can earn credit for sales that would have happened anyway.",
                   "A geo holdout (Meta off in a matched group of regions for 3 to 4 weeks, store orders compared) or a Meta "
-                  "Conversion Lift study. Creating either needs the owner's yes.")
+                  "Conversion Lift study; the Lift screen sizes both from this account's own data. Creating either needs the owner's yes.")
 
 
 def existing_customers(lines, meta_dir: Path, last_month) -> dict:
@@ -411,7 +451,7 @@ def run(path: str | Path) -> dict:
         except Exception:  # noqa: BLE001 - the daily run may hold the write lock
             con = None
     try:
-        checks.append(incrementality(con, spend12))
+        checks.append(incrementality(con, spend12, root))
     finally:
         if con is not None:
             con.close()

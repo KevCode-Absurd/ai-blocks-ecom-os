@@ -15,7 +15,8 @@ Every input lives in your brand folder (`clients/<brand>/`). The agent checks th
 | **How data comes in (Meta connector or token; store export, Shopify or WooCommerce; costs file or sheet)** | `connections.yaml` |  | record-keeper | default: Defaults to the Meta connector and a CSV drop folder; see agents/d2c-meta-media-buyer/CONNECT_DATA.md. |
 | **Monthly sales and items by product category** | `inputs/sales_by_category_monthly.csv` |  | data-analyst | runs with less: One average margin is used for every month. |
 | **Product cost (COGS)** |  |  | data-analyst, decision-planner, account-auditor | uses a lower tier: Falls back one tier at a time. With no costs at all the agent runs on ROAS and MER only and says so on every number. |
-| **Per-order costs (shipping, packaging, gateway fee, RTO, return shipping, tax in price)** | `inputs/cost_assumptions.csv` |  | data-analyst | default: Industry defaults are used and every gross profit figure says "default costs". |
+| **Per-order costs (shipping, packaging, gateway fee, tax in price) and the losses after the sale, each with its own switch** | `inputs/cost_assumptions.csv` |  | data-analyst | default: Industry defaults are used and every gross profit figure says "default costs". |
+| **Shipping status per order (optional; where orders fail after the sale)** | `inputs/shipments.csv` |  | data-analyst | runs with less: The Shipping screen shows how to connect it; profit uses the account RTO rate and no location change is proposed. |
 | **Order lines with a hashed customer id (one row per item sold)** | `inputs/order_lines.csv` |  | data-analyst, decision-planner, creative-intel | simulate_for_demo: Without real order lines the LTV and sequence reports run on SIMULATED orders built from store aggregates. They show what the report will look like, not facts about the brand. No ticket may use them. |
 | **Targets and guardrails (target ROAS or CPA, max daily spend, autonomy level)** | `brand_brain.json` |  | decision-planner, deployer, account-auditor | the run stops and asks |
 | **The owner's own buying rules** | `knowledge/founder_rules.jsonl` |  | decision-planner, account-auditor | runs with less: Only library cards and rules.md are used. |
@@ -64,10 +65,15 @@ Every input lives in your brand folder (`clients/<brand>/`). The agent checks th
 - **Why:** ROAS can look great while you lose money on low-margin products. Cost turns ROAS into gross profit per rupee of ads (POAS).
 - **How:** {'sheet': 'Make a Google Sheet with columns sku, unit_cogs, valid_from and share it (view access).', 'shopify': 'Products > each variant > Cost per item, then export products CSV.', 'custom': 'SELECT sku, cost_price FROM products  -- some stores keep cost on the order line, e.g. order_items.cost_price_cents', 'quick_start': 'Tell me rough margins by category, e.g. bracelets 30%, earrings 20%.'}
 
-### Per-order costs (shipping, packaging, gateway fee, RTO, return shipping, tax in price)
-- **Ask:** What do you pay per order for shipping, packaging and the payment gateway, and how many COD orders come back?
+### Per-order costs (shipping, packaging, gateway fee, tax in price) and the losses after the sale, each with its own switch
+- **Ask:** What do you pay per order for shipping, packaging and the payment gateway? Do you take cash on delivery, and how many COD orders come back? In the US, how many card orders are charged back?
 - **Why:** These come off every order before profit; on a ₹20,000 order they can be ₹1,000 or more.
 - **How:** Your courier invoice, packaging supplier and gateway settlement report each give one number.
+
+### Shipping status per order (optional; where orders fail after the sale)
+- **Ask:** Do you have a shipping or courier report (Shiprocket, Delhivery, ShipStation, AfterShip, Shopify fulfillments) with each order's delivery status?
+- **Why:** It shows where orders come back or get charged back, so ads stop paying for areas that never pay you.
+- **How:** {'shiprocket': "Reports > Shipments, last 60 days or more (or an API user's email and password in .env as SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD).", 'delhivery': 'The shipment status report (or DELHIVERY_API_TOKEN in .env).', 'shipstation': 'Shipments export (or SHIPSTATION_API_KEY and SHIPSTATION_API_SECRET in .env).', 'aftership': 'Shipments export (or AFTERSHIP_API_KEY in .env).', 'store': "The store's orders with shipping state, city, pincode or ZIP and fulfillment status (Shopify fulfillments, Metabase)."}
 
 ### Order lines with a hashed customer id (one row per item sold)
 - **Ask:** Can you export every order line since you started ads, with a hashed customer id?

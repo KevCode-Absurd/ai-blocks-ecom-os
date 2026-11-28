@@ -7,7 +7,10 @@ files already on disk (no Meta call).
 
     today(root, frm, to)        KPIs, daily series, previous-period change, what waits on the owner, alerts
     profit(root, frm, to, days) one row per campaign (funnel, results, profit), Meta vs store by day, funnel totals
-    costs(root)                 SKU costs (current + history), category margins, cost assumptions, edit log
+    costs(root)                 SKU costs (current + history), category margins, cost assumptions, edit log, and the
+                                losses after the sale (post_purchase: each loss on or off, its numbers, why)
+    edit_post_purchase(root, body)   switch a loss after the sale on or off, change its numbers, or take a market's defaults
+    shipping(root)              the Shipping screen (core/engine/shipping.py): rates by area, courier, campaign; proposals
     actions(root)               the queue: each proposal as a card, its decision if any, the simulator's record
     settings(root)              control mode, autonomy per action, channel (secrets only as present / missing), launch defaults
     goals_info / goals_test / goals_set / goals_report   the business goal: build, test on the past, set, download
@@ -301,15 +304,187 @@ def costs(root: Path, q: str = "", limit: int = 400) -> dict:
                       "revenue": _num(next((r.get("revenue") for r in rs if r.get("revenue")), None), 0)})
     items.sort(key=lambda x: -(x["revenue"] or 0))
     ca = _read_csv(inp / "cost_assumptions.csv")
+    cur_ca = _current_assumptions(ca)
+    log = [json.loads(x) for x in _log_path(root).read_text(encoding="utf-8").splitlines()] if _log_path(root).exists() else []
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    pp_keys = set(pp.FIELDS) | set(pp.SWITCHES)
+    return {"skus": items[:limit], "sku_count": len(by), "margins": [{**r, "gross_margin_pct": _num(r.get("gross_margin_pct"), 1)}
+                                                                      for r in _read_csv(inp / "category_margins.csv")],
+            "assumptions": [a for a in cur_ca.values() if a["key"] not in pp_keys], "log": log[-50:][::-1], "rebuild": JOB,
+            "post_purchase": post_purchase_view(root, ca, cur_ca)}
+
+
+def _market(root: Path) -> str | None:
+    root = Path(root)
+    try:
+        m = (json.loads((root / "brand_brain.json").read_text(encoding="utf-8")).get("identity") or {}).get("market")
+    except (OSError, ValueError):
+        m = None
+    if not m and (root / "workspace.yaml").exists():
+        m = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("market")
+    return m
+
+
+def cod_share_pct(root: Path) -> float | None:
+    """The store's share of cash-on-delivery orders: its monthly report's cod_share_pct, else the order lines' payment
+    mode. None when nothing says (payment mode unknown)."""
+    root = Path(root)
+    sm = root / "inputs" / "store_monthly.csv"
+    if sm.exists():
+        m = pd.read_csv(sm)
+        if "cod_share_pct" in m and pd.to_numeric(m.cod_share_pct, errors="coerce").notna().any():
+            return float(pd.to_numeric(m.cod_share_pct, errors="coerce").tail(12).mean())
+    ol = root / "inputs" / "order_lines.csv"
+    if ol.exists():
+        pm = pd.read_csv(ol, usecols=lambda c: c in ("order_id", "payment_mode"), dtype=str)
+        if "payment_mode" in pm:
+            o = pm.drop_duplicates("order_id") if "order_id" in pm else pm
+            v = o.payment_mode.fillna("").str.strip().str.lower()
+            known = v[~v.isin(["", "unknown", "nan", "none"])]
+            if len(known):
+                return round(100 * float(known.str.contains("cod|cash").mean()), 1)
+    return None
+
+
+def post_purchase_view(root: Path, rows: list[dict], cur: dict) -> dict:
+    """The "Losses after the sale" card: each loss, on or off, with its numbers, a why, and the market's defaults."""
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    latest = {}
+    for r in sorted(rows, key=lambda r: r.get("valid_from") or ""):
+        latest[r["key"]] = r.get("value")
+    on = pp.state(latest)
+    market = _market(root)
+    share = cod_share_pct(root)
+    sug = pp.market_defaults(market, share)
+    out = []
+    for x in pp.LOSSES:
+        fields = []
+        for k in x["fields"]:
+            f = pp.FIELDS[k]
+            c = cur.get(k) or {}
+            fields.append({"key": k, "label": f["label"], "unit": f["unit"], "min": f["min"], "max": f["max"], "step": f["step"],
+                           "value": c.get("value"), "set": k in cur, "basis": c.get("basis") or f["basis"],
+                           "from": c.get("from") or "", "history": c.get("history") or [], "optional": bool(f.get("optional"))})
+        out.append({"id": x["id"], "label": x["label"], "short": x["short"], "applies": x["applies"], "why": x["why"],
+                    "on": on[x["id"]], "switch_set": x["switch"] in latest, "suggested": sug[x["id"]], "fields": fields})
+    return {"market": market, "cod_share_pct": share, "losses": out, "has_switches": pp.has_switches(latest),
+            "words": pp.words(latest), "markets": list(pp.MARKETS)}
+
+
+def edit_post_purchase(root: Path, body: dict, by: str) -> dict:
+    """{loss, on} switches one loss on or off for every day (a switch is about whether the brand has this loss at all);
+    {loss, values: {key: number}, from?, why?} changes its numbers from today (or restates from a date, with a reason);
+    {defaults: market} takes that market's switches and fills any number an on loss needs. Logged, then profit rebuilt."""
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    root = Path(root)
+    if not isinstance(body, dict):
+        raise ValueError("send {loss, on} or {loss, values} or {defaults: market}")
+    p = root / "inputs" / "cost_assumptions.csv"
+    rows = _read_csv(p)
+    fields = list(rows[0].keys()) if rows else ["key", "value", "unit", "basis"]
+    for f in ("unit", "basis"):
+        if f not in fields:
+            fields.append(f)
+    latest = {}
+    for r in sorted(rows, key=lambda r: r.get("valid_from") or ""):
+        latest[r["key"]] = r.get("value")
+    unit = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("currency", "INR")         if (root / "workspace.yaml").exists() else "INR"
+    changed = []
+
+    def set_switch(loss: str, on: bool, why_text: str):
+        x = pp.BY_ID[loss]
+        nonlocal rows
+        old = pp.state(latest)[loss]
+        rows = [r for r in rows if r["key"] != x["switch"]]
+        rows.append({"key": x["switch"], "value": "1" if on else "0", "unit": "on/off", "basis": why_text,
+                     **({"valid_from": ""} if "valid_from" in fields else {})})
+        latest[x["switch"]] = "1" if on else "0"
+        if on:   # a loss switched on needs its numbers: the market's default for any the file lacks
+            grp = "india" if str(_market(root) or "india").startswith("india") else "global"
+            for k in x["fields"]:
+                f = pp.FIELDS[k]
+                if k not in latest and f.get("default"):
+                    rows.append({"key": k, "value": str(f["default"][grp]), "basis": f["basis"],
+                                 "unit": {"%": "%", "money": unit, "yes_no": "yes/no"}[f["unit"]],
+                                 **({"valid_from": ""} if "valid_from" in fields else {})})
+                    latest[k] = str(f["default"][grp])
+        changed.append({"what": "loss_switch", "key": loss, "old": old, "new": on})
+
+    if body.get("defaults"):
+        market = str(body["defaults"])
+        if market not in pp.MARKETS:
+            raise ValueError(f"defaults: one of {', '.join(pp.MARKETS)}")
+        want = pp.market_defaults(market, cod_share_pct(root))
+        for loss, on in want.items():
+            set_switch(loss, on, f"Default for {market}, set in the console by {by}")
+    elif body.get("loss") is not None:
+        loss = str(body["loss"])
+        if loss not in pp.BY_ID:
+            raise ValueError(f"unknown loss {loss!r}: one of {', '.join(pp.BY_ID)}")
+        if "on" in body:
+            set_switch(loss, bool(body["on"]), f"{'On' if body['on'] else 'Off'}: set in the console by {by}")
+        vals = body.get("values") or {}
+        if not isinstance(vals, dict):
+            raise ValueError("values must be an object {key: number}")
+        if vals:
+            day = (body.get("from") or str(date.today()))[:10]
+            restate = day < str(date.today())
+            why = str(body.get("why") or "")
+            if restate and not why.strip():
+                raise ValueError("restating history needs a reason")
+            if "valid_from" not in fields:
+                fields.append("valid_from")
+            for k, v in vals.items():
+                if k not in pp.BY_ID[loss]["fields"]:
+                    raise ValueError(f"{k} is not one of {loss}'s numbers")
+                f = pp.FIELDS[k]
+                v = float(v)
+                if v < f["min"] or v > max(f["max"], 10 * f["max"]):
+                    raise ValueError(f"{k}: {v:g} is out of range")
+                old = latest.get(k)
+                rows = [r for r in rows if not (r["key"] == k and (r.get("valid_from") or "") == day)]
+                rows.append({"key": k, "value": f"{v:g}", "unit": {"%": "%", "money": unit, "yes_no": "yes/no"}[f["unit"]],
+                             "basis": f"Edited in the console by {by}", "valid_from": day})
+                latest[k] = f"{v:g}"
+                changed.append({"what": "assumption", "key": k, "old": _num(old), "new": v, "from": day, "restate": restate, "why": why})
+    else:
+        raise ValueError("send {loss, on} or {loss, values} or {defaults: market}")
+    if not changed:
+        return {"ok": True, "changed": 0}
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _write_csv(p, rows, fields)
+    for c in changed:
+        _log(root, {"by": by, **c})
+    out = rebuild(root) if (root / "warehouse.duckdb").exists() else {"ok": True}
+    return {**out, "changed": len(changed), "post_purchase": post_purchase_view(root, rows, _current_assumptions(rows))}
+
+
+def shipping(root: Path) -> dict:
+    """GET /api/shipping: the Shipping screen (core/engine/shipping.py). Without shipping data, the empty state."""
+    from core.engine import shipping as sh  # noqa: PLC0415
+    root = Path(root)
+    r = sh.analyse(root, breakeven=breakeven(root))
+    r["source"] = sh.source(root)
+    if r.get("proposals"):
+        st = r["proposals"].get("store") or {}
+        st["has_csv"] = bool(st.pop("csv", ""))
+    return r
+
+
+def shipping_cod_csv(root: Path) -> tuple[bytes, str, str]:
+    from core.engine import shipping as sh  # noqa: PLC0415
+    r = sh.analyse(Path(root), breakeven=breakeven(Path(root)))
+    csv_text = (((r.get("proposals") or {}).get("store") or {}).get("csv") or "pincode,cod_orders,rto,rto_rate\n")
+    return csv_text.encode("utf-8"), "text/csv", f"{Path(root).name}_cod_off_pincodes.csv"
+
+
+def _current_assumptions(ca: list[dict]) -> dict[str, dict]:
     cur_ca: dict[str, dict] = {}
     for r in sorted(ca, key=lambda r: r.get("valid_from") or ""):
         cur_ca[r["key"]] = {"key": r["key"], "value": _num(r["value"], 2), "unit": r.get("unit", ""), "basis": r.get("basis", ""),
                             "from": r.get("valid_from") or "",
                             "history": cur_ca.get(r["key"], {}).get("history", []) + [{"from": r.get("valid_from") or "", "value": _num(r["value"], 2)}]}
-    log = [json.loads(x) for x in _log_path(root).read_text(encoding="utf-8").splitlines()] if _log_path(root).exists() else []
-    return {"skus": items[:limit], "sku_count": len(by), "margins": [{**r, "gross_margin_pct": _num(r.get("gross_margin_pct"), 1)}
-                                                                      for r in _read_csv(inp / "category_margins.csv")],
-            "assumptions": list(cur_ca.values()), "log": log[-50:][::-1], "rebuild": JOB}
+    return cur_ca
 
 
 def _log(root: Path, entry: dict) -> None:
@@ -419,7 +594,7 @@ def actions(root: Path) -> dict:
     return {"day": run.get("day"), "dry_run": run.get("dry_run", True), "items": items}
 
 
-def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "") -> dict:
+def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "", edit: dict | None = None) -> dict:
     """Approve or reject from the console. A rejection of a rule's proposal is the owner's override: it needs a reason,
     which is logged and comes back as an interview question if the same override repeats. Nothing is sent to Meta here:
     the deployer acts on approved tickets, and dry run stays on until the owner says go live."""
@@ -432,7 +607,8 @@ def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "") ->
         raise ValueError("say why (one line): it is logged as your override")
     con = _rw(root)
     try:
-        return approvals.record(con, ticket_id, decision, by, "console", why)
+        return approvals.record(con, ticket_id, decision, by, "console", why,
+                                edit=edit if isinstance(edit, dict) and edit and decision == "approved" else None, root=root)
     finally:
         con.close()
 

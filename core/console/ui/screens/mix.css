@@ -1,0 +1,53 @@
+/* Channels mix (screens/mix.js) on top of app.css and kit.css. Prefix mx-. Greys and the one accent; state is a dot + word. */
+.mx { gap:var(--sp-3); }
+.mx-big { min-height:280px; }
+.mx-mid { min-height:240px; }
+.mx-st { display:inline-flex; align-items:center; gap:7px; font:500 12.5px var(--sans); color:var(--text-2); white-space:nowrap; }
+.mx-dot { display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--neutral); }
+.mx-dot.ok { background:var(--up); }
+.mx-dot.bad { background:var(--down); }
+.mx-dot.off { background:transparent; box-shadow:inset 0 0 0 1.5px var(--neutral); }
+
+.mx-share { display:grid; gap:var(--sp-4); }
+.mx-off { list-style:none; margin:0 calc(-1 * var(--sp-4)); padding:0; display:grid; border-top:1px solid var(--line); }
+.mx-off li { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); padding:6px var(--sp-4); border-bottom:1px solid var(--line); }
+.mx-off li:last-child { border-bottom:0; }
+.mx-off .mx-st { color:var(--muted); font-weight:400; }
+
+.mx-tw { margin:var(--sp-3) calc(-1 * var(--sp-4)) 0; }
+table.mx-t td, table.mx-t th { padding-top:6px; padding-bottom:6px; }
+table.mx-t th:first-child, table.mx-t td:first-child { padding-left:var(--sp-4); }
+table.mx-t th:last-child, table.mx-t td:last-child { padding-right:var(--sp-4); }
+table.mx-t tbody tr { cursor:default; }
+
+.mx-srcs { display:grid; margin:0 calc(-1 * var(--sp-4)); }
+.mx-src { border-top:1px solid var(--line); scroll-margin-top:96px; }
+.mx-src:first-child { border-top:0; }
+.mx-src > summary { display:grid; grid-template-columns:minmax(160px,1.2fr) minmax(120px,1fr) minmax(0,2fr); align-items:center; gap:var(--sp-3); padding:8px var(--sp-4); cursor:pointer; list-style:none; }
+.mx-src > summary::-webkit-details-marker { display:none; }
+.mx-src > summary:hover { background:var(--panel-2); }
+.mx-src > summary .mx-st { color:var(--text); font-weight:500; }
+.mx-sw { font:400 12.5px var(--sans); color:var(--muted); }
+.mx-sm { font:400 12px var(--sans); color:var(--faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mx-sb { padding:0 var(--sp-4) var(--sp-4) calc(var(--sp-4) + 14px); display:grid; gap:var(--sp-2); }
+.mx-p { margin:0; font:400 12.5px/1.5 var(--sans); color:var(--text-2); }
+.mx-p.muted { color:var(--muted); }
+.mx-steps { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
+.mx-steps li { display:grid; grid-template-columns:auto 1fr; gap:8px; align-items:baseline; font:400 12.5px/1.5 var(--sans); color:var(--text-2); }
+.mx-steps li.done { color:var(--muted); }
+.mx-steps.plain { list-style:decimal; padding-left:18px; }
+.mx-steps.plain li { display:list-item; }
+.mx-env { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
+.mx-env li { display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 8px; border-radius:var(--r-sm); background:var(--raise); font:400 11.5px var(--sans); }
+.mx-env code { font:500 11.5px var(--sans); }
+.mx-set { color:var(--muted); }
+.mx-set.on { color:var(--text); }
+.mx-prob { margin:0; padding-left:18px; font:400 12.5px var(--sans); color:var(--text-2); }
+.mx-alt { font:400 12.5px var(--sans); }
+.mx-alt summary { cursor:pointer; font:500 12.5px var(--sans); color:var(--text); }
+.mx-alt code { font:500 11.5px var(--sans); }
+
+@media (max-width:860px) {
+  .mx-src > summary { grid-template-columns:minmax(0,1fr) auto; }
+  .mx-src > summary .mx-sm { grid-column:1 / -1; }
+}

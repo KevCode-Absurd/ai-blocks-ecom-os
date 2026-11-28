@@ -91,7 +91,8 @@ class Workspace:
 
     def provenance(self) -> Provenance:
         _, kind = self.order_lines()
-        c = self.costs()
+        from core.engine.metrics import current  # noqa: PLC0415
+        c = current(self.costs())
         notes = []
         if kind == "simulated":
             notes.append("Order lines are SIMULATED from store aggregates: shape only, not facts. No ticket may use them.")
@@ -232,16 +233,27 @@ def add_gross_profit(df: pd.DataFrame, mode: str, c: CostAssumptions, mt: Margin
         df["product_gp"] = float("nan")
     n_lines = df.groupby("order_id").line_id.transform("count")
     is_cod = df.payment_mode.astype(str).str.lower().eq("cod")
+    # Losses after the sale (core/engine/post_purchase.py): a loss that is switched off was loaded as 0, so it adds 0.
     df["order_costs"] = (
         A("per_order_fixed") / n_lines
         + (~is_cod) * df.price * A("gateway_pct")
         + is_cod * A("rto_rate_of_cod") * A("rto_cost") / n_lines
     )
+    cb_rate, kept_rate = A("chargeback_rate"), A("refund_no_return_rate")
+    if cb_rate.any():   # chargebacks on prepaid orders: the fee, and the whole sale when the goods are lost
+        lost = df.net_revenue.where(A("chargeback_goods_lost").astype(bool), df.product_gp.fillna(0))
+        df["order_costs"] = df.order_costs + (~is_cod) * cb_rate * (A("chargeback_fee") / n_lines + lost)
+    if kept_rate.any():  # refunds where the customer keeps the item: the whole sale
+        df["order_costs"] = df.order_costs + kept_rate * df.net_revenue
     df["gift_cost"] = gift_cost_per_line(df, calendar)
     if df.gift_cost.any():
         df["order_costs"] = df.order_costs + df.gift_cost
         notes.append(f"Free gifts on sale days cost {df.gift_cost.sum():,.0f} across {df.loc[df.gift_cost > 0, 'order_id'].nunique()} orders.")
-    df["returns_loss"] = df.returned * (df.product_gp + A("reverse_shipping"))
+    restock = A("restock_loss_pct")
+    lost = df.product_gp + A("reverse_shipping")
+    if restock.any():    # the share of a returned item's product cost that cannot be sold again
+        lost = lost + restock * (df.net_revenue - df.product_gp)
+    df["returns_loss"] = (df.returned & A("returns_on").astype(bool)) * lost
     df["gross_profit"] = df.product_gp - df.order_costs - df.returns_loss
     df["net_sales"] = df.price - df.returned * df.price
     return df

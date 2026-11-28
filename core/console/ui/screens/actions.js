@@ -1,11 +1,17 @@
-/* Actions: the agent's order blotter. One question: which proposals deserve a yes first, and how much money rides on each?
-   Hero: money at stake on the waiting tickets, ranked. Then the blotter: waiting tickets full size (approve, or reject with a
-   one-line reason logged as the owner's override), decided ones as ledger rows. Status tabs filter it. A drawer holds the
-   full detail. Keys: J/K or arrows move, A approve, R or S reject, Enter opens the detail.
-   Reads GET /api/actions and the decision times from /api/impact. Writes only POST /api/actions/decide. */
+/* Actions: the agent's proposals as a dense, Linear-style issue list (Linear direction, 28 Nov). One question: which
+   proposals deserve a yes first, and how much money rides on each? Metric header (waiting, money at stake, checks passed,
+   overdue, decided), then cards the person can move or hide:
+   1. Proposals: one row per ticket (type, id, side, name, confidence meter, check dots, an impact bar and ₹ a month,
+      Approve / Reject). Status tabs filter it; a row opens the full detail in a drawer.
+   2. What waits: a donut of the waiting proposals by kind, with how sure the agent is.
+   3. Money at stake: a histogram of every priced proposal's ₹ a month (mean and median marked).
+   4. Safety checks: a heatmap of tickets × rules (passed, failed, skipped).
+   Keys: J/K or arrows move, A approve, R or S reject, Enter opens the detail.
+   Reads GET /api/actions and the decision times from /api/impact. Writes only POST /api/actions/decide. Styles: actions.css (ax-). */
 (() => {
   "use strict";
   const { h, fmt, info, hover, tip } = window.UI;
+  const K = window.K;
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.2 12.4l2.6 2.6 5-5.4"/></svg>';
   const TAB_KEY = "aib-actions-tab";
@@ -88,9 +94,9 @@
   function money(a, { big = false } = {}) {
     const e = effect(a);
     if (!e) return h("div", { class: ["ax-money", "none", big && "big"] }, h("b", { class: "num" }, "—"), h("small", null, "not priced"));
-    const el = h("div", { class: ["ax-money", e.kind === "cost" ? "neg" : "pos", big && "big"] },
+    const el = h("div", { class: ["ax-money", big && "big"] },
       h("b", { class: "num" }, (e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true })),
-      h("small", null, "/mo · " + KIND_WORD[e.kind]));
+      h("small", null, h("span", { class: ["ax-ar", e.kind === "cost" ? "dn" : "up"], "aria-hidden": "true" }, e.kind === "cost" ? "▼" : "▲"), " /mo · " + KIND_WORD[e.kind]));
     hover(el, () => tip.text(e.est ? "Estimated" : "From the agent", e.est ? EST_NOTE : "Gross profit a month, from the agent."));
     return el;
   }
@@ -124,7 +130,7 @@
     const max = Math.max(now, after, 1);
     const ch = now ? (after - now) / now : null;
     const row = (label, v, cls) => h("div", { class: ["ax-ba-r", cls] }, h("span", null, label),
-      h("span", { class: "ax-ba-t" }, h("i", { style: { width: Math.max(v ? 1.5 : 0, (v / max) * 100) + "%" } })),
+      h("span", { class: "ax-ba-t" }, h("i", { class: cls === "after" ? "k-anim" : null, style: { width: Math.max(v ? 1.5 : 0, (v / max) * 100) + "%" } })),
       h("b", { class: "num" }, v === 0 ? "₹0" : fmt.inr(v)));
     return h("div", { class: "ax-ba", role: "img", "aria-label": `Daily budget ${fmt.inr(now)} to ${fmt.inr(after)}` },
       h("span", { class: "ax-ba-h" }, "Budget / day", ch != null ? h("span", { class: "num" }, after === 0 ? "off" : fmt.delta(ch)) : null),
@@ -194,7 +200,7 @@
   function confidence(c) {
     if (!c) return null;
     const n = { low: 1, medium: 2, high: 3 }[c] || 0;
-    return h("span", { class: "ax-conf", title: `Agent confidence: ${c}` },
+    return h("span", { class: "ax-conf", title: `Agent confidence: ${c}` }, h("span", { class: "ax-conf-l" }, "Confidence"),
       h("span", { class: "ax-meter", "aria-hidden": "true" }, [1, 2, 3].map((i) => h("i", { class: i <= n ? "on" : null }))),
       c === "low" ? "low · test first" : c);
   }
@@ -207,144 +213,156 @@
     const api = ctx.api || window.UI.api;
     loadRules();
     el.classList.add("ax");
-    window.UI.skeleton(el, ["big", "row", "big", "big"]);
+    K.skeleton(el, "dashboard");
     let data;
-    try { data = await api("/api/actions"); } catch (e) { window.UI.empty(el, { title: "Could not load actions", hint: e.message, icon: "error" }); return; }
+    try { data = await api("/api/actions"); } catch (e) { K.emptyState(el, { art: "inbox", title: "Could not load actions", action: { label: "Try again", onClick: () => render(el, ctx) } }); return; }
     let justDecided = null;
     let tab = store.get(TAB_KEY);
     if (!TABS.some((t) => t.id === tab)) tab = "waiting";
     if (tab === "waiting" && !data.items.some((x) => x.status === "waiting") && data.items.length) tab = "all";
 
     const weight = (x) => { const v = signed(effect(x)); return v === null ? -Infinity : v; };
-    const sorted = () => [...data.items].sort((a, b) => weight(b) - weight(a) || (b.spend ?? 0) - (a.spend ?? 0));
+    const sorted = () => [...data.items].sort((a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || weight(b) - weight(a) || (b.spend ?? 0) - (a.spend ?? 0));
 
-    /* ------------------------------------------------ hero: money at stake, ranked */
-    function hero(waiting) {
+    /* ------------------------------------------------ the metric header */
+    function header(waiting) {
       const priced = waiting.filter((x) => effect(x));
-      const total = priced.reduce((s, x) => s + signed(effect(x)), 0);
+      const total = priced.reduce((s0, x) => s0 + signed(effect(x)), 0);
       const anyEst = priced.some((x) => effect(x).est);
-      const top = priced[0];
-      let take;
-      if (!waiting.length) take = "Nothing needs a yes. The agent checks again at its next daily run.";
-      else if (top) {
-        const e = effect(top), sn = shortName(top);
-        take = `Start with ${shortId(top.ticket_id)}: ${(TYPE_WORD[top.action] || top.action).toLowerCase()} “${sn.name}” ${e.kind === "cost" ? "costs" : e.kind === "save" ? "saves" : "adds"} ` +
-          `${e.est ? "≈ " : ""}${fmt.inr(e.value)}/mo` + (ok(top.roas_window) && ok(top.breakeven_roas) ? `. It runs at ${fmt.roas(top.roas_window, { exact: true })} against ${fmt.roas(top.breakeven_roas, { exact: true })} break-even.` : ".");
-      } else take = `${waiting.length} waiting, none priced: tests and creative work are judged when they read out.`;
-
-      const maxV = Math.max(1, ...priced.map((x) => effect(x).value));
-      const rows = waiting.map((a, i) => {
-        const e = effect(a), sn = shortName(a);
-        const row = h("button", { type: "button", class: ["ax-rk", !e && "none"], style: { "--i": i }, onclick: () => jump(a.ticket_id),
-          "aria-label": `${shortId(a.ticket_id)} ${side(a)} ${sn.name}: ${e ? fmt.inr(signed(e), { sign: true }) + " a month" : "not priced"}. Go to the ticket.` },
-          h("span", { class: "ax-rk-id num" }, shortId(a.ticket_id)),
-          h("span", { class: "ax-side" }, side(a)),
-          h("span", { class: "ax-rk-n" }, h("span", null, sn.name), sn.stage ? h("small", null, sn.stage) : null),
-          h("span", { class: "ax-rk-t" }, e ? h("i", { class: e.kind === "cost" ? "neg" : "pos", style: { width: Math.max(2, (e.value / maxV) * 100) + "%" } }) : h("i", { class: "na" })),
-          h("b", { class: ["ax-rk-v", "num", e && (e.kind === "cost" ? "neg-t" : "pos-t")] }, e ? (e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true }) : "not priced"));
-        hover(row, () => tip.rows(`${shortId(a.ticket_id)} · ${TYPE_WORD[a.action] || a.action}`, [
-          e ? { value: (e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true }), color: e.kind === "cost" ? "var(--neg)" : "var(--pos)", name: "a month · " + KIND_WORD[e.kind] }
-            : { value: "not priced", color: "var(--line-2)", name: "judged when it reads out" },
-          ...(ok(a.roas_window) && ok(a.breakeven_roas) ? [{ value: fmt.roas(a.roas_window, { exact: true }), color: a.roas_window < a.breakeven_roas ? "var(--neg)" : "var(--pos)", name: `ROAS · break-even ${fmt.roas(a.breakeven_roas, { exact: true })}` }] : []),
-          ...(ok(a.spend) ? [{ value: fmt.inr(a.spend), color: "var(--line-2)", name: "spent in the window" }] : [])]));
-        return row;
+      const top = priced[0] || waiting[0];
+      const late = waiting.filter((x) => (x.days_overdue || 0) > 0).length;
+      const allChecks = waiting.flatMap((x) => x.checks || []);
+      const nPass = allChecks.filter((c) => c.status === "PASS").length, nFail = allChecks.filter((c) => c.status === "FAIL").length, nRun = allChecks.filter((c) => c.status !== "SKIP").length;
+      const decided = data.items.filter((x) => x.status === "approved" || x.status === "rejected");
+      return K.takeaway({
+        verdict: !waiting.length ? "good" : nFail ? "bad" : "attention",
+        status: waiting.length ? `${waiting.length} need${waiting.length === 1 ? "s" : ""} you` : "All clear",
+        say: waiting.length ? (priced.length ? `Worth ${anyEst ? "about " : ""}${fmt.inr(total)} a month if you approve the priced ones.` : "None of the waiting proposals moves money yet: tests and new creative are judged when they read out.") : "Nothing needs a yes. The agent checks again at its next run.",
+        numbers: [
+          { id: "ax-wait", label: "Waiting", value: String(waiting.length), sub: `${priced.length} priced`, help: "Proposals that wait for your yes. Nothing changes in the ad account without it." },
+          { id: "ax-stake", label: "At stake", value: priced.length ? (anyEst ? "≈ " : "") + fmt.inr(total, { sign: true }) : "—", sub: priced.length ? "/mo" : "not priced",
+            help: "What the waiting proposals are worth a month if you approve them, net of any that cost money. " + EST_NOTE },
+          { id: "ax-checks", label: "Checks passed", value: nRun ? `${nPass}/${nRun}` : "—", sub: nFail ? `${nFail} failed` : `${allChecks.length - nRun} skipped`,
+            help: "Safety rules checked in code before a change can reach Meta. Skipped checks do not apply to that kind of change. A change that fails one never goes out." },
+          { id: "ax-late", label: "Overdue", value: String(late), sub: late ? "days late" : "on time", help: "Waiting proposals past the day the agent wanted an answer." },
+          { id: "ax-done", label: "Decided", value: String(decided.length), sub: `${decided.filter((x) => x.status === "approved").length} approved · ${data.dry_run ? "dry run" : "live"}`,
+            help: data.dry_run ? "Dry run is on: an approval is logged and checked, but no change is sent to Meta." : "Approved changes are sent to Meta." },
+        ],
+        action: top ? { label: "Review first", onClick: () => jump(top.ticket_id) } : null,
+        more: { title: "How the money is worked out", body: (b) => b.append(
+          h("section", { class: "dr-sec" }, h("h3", null, "Priced by the agent"), h("p", null, "When the agent knows the gross profit a change moves, that number is shown as is.")),
+          h("section", { class: "dr-sec" }, h("h3", null, "Estimated (≈)"), h("p", null, EST_NOTE)),
+          h("section", { class: "dr-sec" }, h("h3", null, "Not priced"), h("p", null, "Tests and new creative have no number until they read out. They are judged on the result.")),
+          h("section", { class: "dr-sec" }, h("h3", null, "Keys"), h("p", null, "J or K move between proposals, A approves, R or S rejects with a reason, Enter opens the detail."))) },
       });
-
-      return h("section", { class: "card ax-hero", "aria-label": "Money at stake" },
-        h("div", { class: "ax-hero-l" },
-          h("span", { class: "ax-k" }, "At stake · waiting on you", info("What the waiting proposals are worth a month if you approve them, net of any that cost money. " + EST_NOTE)),
-          h("b", { class: ["ax-big", priced.length && total > 0 ? "pos-t" : priced.length && total < 0 ? "neg-t" : null] },
-            priced.length ? (anyEst ? "≈ " : "") + fmt.inr(total, { sign: true }) : String(waiting.length),
-            h("small", null, priced.length ? "/mo" : waiting.length === 1 ? " proposal" : " proposals")),
-          h("p", { class: "ax-take" }, take),
-          h("div", { class: "ax-flags" },
-            data.dry_run ? h("span", { class: "ax-flag" }, h("i", { class: "ax-dry" }), "Dry run · nothing goes to Meta") : h("span", { class: "ax-flag live" }, h("i", { class: "ax-dry" }), "Live"),
-            data.day ? h("span", { class: "ax-flag num" }, "Run " + fmt.date(data.day)) : null,
-            waiting.length ? h("span", { class: "ax-flag num" }, `${waiting.length} waiting · ${priced.length} priced`) : null)),
-        h("div", { class: "ax-rank" },
-          h("div", { class: "ax-rank-h" }, h("span", null, "Ranked by money a month"), h("span", { class: "num" }, "₹/mo")),
-          waiting.length ? h("div", { class: "ax-rank-l" }, rows) : h("p", { class: "ax-calm" }, html(CHECK), "Inbox zero.")));
     }
 
-    /* ------------------------------------------------ the blotter */
-    function ticket(a) {
-      const busy = () => el2.classList.contains("busy");
-      const facts = ok(a.spend) ? h("span", { class: "ax-fact num" }, fmt.inr(a.spend) + " spent · " + fmt.num(a.purchases ?? 0) + ((a.purchases ?? 0) === 1 ? " order" : " orders")) : null;
-      const viz = [budgetBA(a), roasScale(a.roas_window, a.breakeven_roas), picture(a)].filter(Boolean);
-      const el2 = h("article", { class: ["ax-tk", a.ticket_id === justDecided && "just"], tabindex: "0", "data-id": a.ticket_id, role: "listitem",
-        "aria-label": `${shortId(a.ticket_id)} ${side(a)}: ${a.title}` },
-        h("div", { class: "ax-tk-l" },
-          h("span", { class: "ax-type" }, iconEl(a.action)),
-          h("span", { class: "ax-id num", title: a.ticket_id }, shortId(a.ticket_id)),
-          h("span", { class: "ax-side" }, side(a)),
-          h("span", { class: "ax-chip" }, "Pending")),
-        h("div", { class: "ax-tk-m" },
-          h("h3", { title: a.title }, a.title),
-          a.why ? h("p", { class: "ax-why", title: a.why }, a.why) : null,
-          viz.length ? h("div", { class: "ax-viz" }, viz) : null,
-          h("div", { class: "ax-meta" }, confidence(a.confidence), overdue(a), checks(a.checks), simChip(a.sim_note), facts)),
-        h("div", { class: "ax-tk-r" },
-          money(a, { big: true }),
-          h("div", { class: "ax-btns" },
-            h("button", { class: "btn primary sm", type: "button", "data-do": "approve", onclick: () => { if (!busy()) decide(a, "approved", el2); } }, "Approve"),
-            h("button", { class: "btn line sm", type: "button", "data-do": "reject", onclick: () => { if (!busy()) decide(a, "rejected", el2); } }, "Reject"),
-            h("button", { class: "btn text sm", type: "button", "data-do": "open", onclick: () => openDrawer(a) }, "Details"))));
-      if (S.shown.has(a.ticket_id)) el2.classList.add("seen");  // only the first appearance animates
-      else S.shown.add(a.ticket_id);
-      return el2;
+    /* ------------------------------------------------ what waits: donut by kind */
+    function mixCard(waiting) {
+      const body = h("div", { class: "ax-mix" });
+      const card = K.card({ id: "mix", title: "What waits", span: 4, body, help: "The waiting proposals by kind, and how sure the agent is about them. Low confidence means test it first." });
+      if (!waiting.length) { K.emptyState(body, { art: "calm", title: "Inbox zero" }); return card; }
+      const by = new Map();
+      for (const a of waiting) { const w = TYPE_WORD[a.action] || a.action; by.set(w, (by.get(w) || 0) + 1); }
+      const ring = h("div");
+      K.charts.donut(ring, [...by.entries()].sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value })),
+        { center: String(waiting.length), sub: "waiting", fmt: (v) => fmt.num(v), size: 120, label: "Waiting proposals by kind" });
+      const conf = (c) => waiting.filter((x) => x.confidence === c).length;
+      body.append(ring, K.stats([
+        { label: "Sure", value: String(conf("high")), help: "High confidence: the numbers clearly back it." },
+        { label: "Fairly sure", value: String(conf("medium")) },
+        { label: "Test first", value: String(conf("low")), help: "Low confidence: the agent suggests a small test before a full change." },
+      ]));
+      return card;
     }
 
-    function ledger(list) {
-      const tb = h("tbody");
-      for (const a of list) {
-        const d = S.decisions[a.ticket_id];
-        const at = S.decidedAt[a.ticket_id] || (d && d.at ? fmt.date(d.at) : "");
-        const e = effect(a);
-        const st = a.status;
-        tb.append(h("tr", { class: ["ax-row", a.ticket_id === justDecided && "just"], tabindex: "0", "data-id": a.ticket_id, onclick: () => openDrawer(a) },
-          h("td", { class: "num ax-l-id", title: a.ticket_id }, shortId(a.ticket_id)),
-          h("td", null, h("span", { class: "ax-side" }, side(a))),
-          h("td", { class: "ax-l-nm" }, h("b", { title: a.title }, a.title)),
-          h("td", { class: ["n", e && (e.kind === "cost" ? "neg-t" : "pos-t")] }, e ? (e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true }) : "—"),
-          h("td", null, h("span", { class: ["ax-st", st] }, st === "approved" ? html(CHECK) : null, chipWord(st)),
-            st === "approved" && data.dry_run ? h("span", { class: "ax-tag" }, "not live") : null),
-          h("td", { class: "n muted" }, at)));
-      }
-      return h("section", { class: "card ax-led", "aria-label": "Decided" },
-        h("div", { class: "card-h" }, h("h2", null, "Decided", h("span", { class: "n num" }, String(list.length))),
-          info("Every proposal you approved or rejected, and what the agent did on its own or kept as a draft. Click a row for the detail.")),
-        h("div", { class: "tw" }, h("table", { class: "led" },
-          h("thead", null, h("tr", null, h("th", null, "Proposal"), h("th", null, "Side"), h("th", null, "Action"), h("th", { class: "n" }, "₹/mo"), h("th", null, "Status"), h("th", { class: "n" }, "When"))),
-          tb)));
+    /* ------------------------------------------------ money at stake: a histogram */
+    function moneyCard() {
+      const vals = data.items.map((a) => ({ a, e: effect(a) })).filter((x) => x.e).map((x) => ({ value: signed(x.e), label: `${shortId(x.a.ticket_id)} ${shortName(x.a).name}` }));
+      const box = h("div");
+      const card = K.card({ id: "money", title: "Money at stake", span: 4, sub: `${vals.length} priced`, body: box,
+        help: "Every priced proposal (waiting and decided) by what it is worth a month. Solid line: mean; dashed: median. Below zero costs money. " + EST_NOTE });
+      if (!vals.length) K.emptyState(box, { art: "chart", title: "No priced proposals yet" });
+      else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: "₹ a month", split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
+      return card;
     }
 
-    function bar(items) {
+    /* ------------------------------------------------ safety checks: tickets × rules */
+    function checksCard(list) {
+      const rows = list.filter((a) => (a.checks || []).length).slice(0, 12);
+      const rid = (c) => (/^(R\d+)/.exec(c.rule) || [null, c.rule])[1];
+      const ids = [...new Set(rows.flatMap((a) => a.checks.map(rid)))];
+      const box = h("div");
+      const card = K.card({ id: "checks", title: "Safety checks", span: 4, sub: rows.length ? `${rows.length} × ${ids.length} rules` : null, body: box,
+        help: "Each row is a proposal, each column a rule checked in code before a change can reach Meta. Shaded: passed. Red: failed (it never goes out). Blank: does not apply. Hover a cell for the rule." });
+      if (!rows.length) { K.emptyState(box, { art: "calm", title: "No checks to show" }); return card; }
+      const V = { PASS: 1, FAIL: -1 };
+      const find = (a, id) => a.checks.find((x) => rid(x) === id);
+      const values = rows.map((a) => ids.map((id) => { const c = find(a, id); return c && V[c.status] !== undefined ? V[c.status] : null; }));
+      const notes = rows.map((a) => ids.map((id) => { const c = find(a, id); return c ? `${c.rule} · ${CHECK_WORD[c.status] || c.status}` : null; }));
+      K.charts.heatmap(box, { rows: rows.map((a) => `${shortId(a.ticket_id)} ${side(a)}`), cols: ids, values, notes },
+        { fmt: (v) => (v > 0 ? "passed" : v < 0 ? "failed" : "skipped"), rowLabel: "Proposal", low: "skipped", high: "passed", label: "Safety checks by proposal and rule" });
+      return card;
+    }
+
+    /* ------------------------------------------------ the list: one dense row per ticket */
+    function row(a, maxV) {
+      const e = effect(a), sn = shortName(a), st = a.status, waiting = st === "waiting";
+      const d = S.decisions[a.ticket_id];
+      const at = S.decidedAt[a.ticket_id] || (d && d.at ? fmt.date(d.at) : "");
+      const bar = h("span", { class: "ax-imp" }, e ? h("i", { class: ["k-anim", e.kind === "cost" && "cost"], style: { width: Math.max(3, (e.value / maxV) * 100) + "%" } }) : h("i", { class: "na" }));
+      const nm = h("span", { class: "ax-nm" }, h("b", null, sn.name), sn.stage ? h("small", null, sn.stage) : null);
+      const mv = h("span", { class: "ax-mv" }, bar, h("b", { class: ["num", !e && "none"] }, e ? (e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true }) : "—"));
+      const r = h("li", { class: ["ax-row", st, a.ticket_id === justDecided && "just"], tabindex: "0", "data-id": a.ticket_id, role: "listitem",
+        "aria-label": `${shortId(a.ticket_id)} ${side(a)}: ${a.title}. ${e ? fmt.inr(signed(e), { sign: true }) + " a month" : "not priced"}.` },
+        h("span", { class: "ax-type" }, iconEl(a.action)),
+        h("span", { class: "ax-id num", title: a.ticket_id }, shortId(a.ticket_id)),
+        h("span", { class: "ax-side" }, side(a)),
+        nm,
+        h("span", { class: "ax-cf" }, confidence(a.confidence)),
+        h("span", { class: "ax-ck" }, checks(a.checks)),
+        mv,
+        waiting ? h("span", { class: "ax-btns" },
+          h("button", { class: "btn sm ax-yes", type: "button", "data-do": "approve", onclick: () => { if (!r.classList.contains("busy")) decide(a, "approved", r); } }, "Approve"),
+          h("button", { class: "btn text sm", type: "button", "data-do": "reject", onclick: () => { if (!r.classList.contains("busy")) decide(a, "rejected", r); } }, "Reject"))
+          : h("span", { class: "ax-done" }, h("span", { class: ["ax-st", st] }, st === "approved" ? html(CHECK) : null, chipWord(st)),
+            st === "approved" && data.dry_run ? h("span", { class: "ax-tag" }, "not live") : null, at ? h("span", { class: "ax-when num" }, at) : null));
+      r.addEventListener("click", (ev) => { if (!ev.target.closest("button")) openDrawer(a); });
+      K.tip(nm, { title: a.title, body: [a.why, (a.days_overdue || 0) > 0 ? `${a.days_overdue} days overdue.` : null, a.sim_note].filter(Boolean).join(" ") || "No reason given." });
+      if (e) K.tip(mv, { title: e.est ? "Estimated" : "From the agent", body: `${(e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true })} a month · ${KIND_WORD[e.kind]}. ${e.est ? EST_NOTE : "Gross profit a month, from the agent."}` });
+      return r;
+    }
+
+    function tabs(items) {
       const counts = Object.fromEntries(TABS.map((t) => [t.id, items.filter((x) => t.test(x.status)).length]));
-      const segBox = h("div", { class: "ax-tabs" });
-      window.UI.charts.segmented(segBox, TABS.map((t) => ({ value: t.id, label: `${t.label} ${counts[t.id]}` })), tab,
-        (v) => { tab = v; store.set(TAB_KEY, v); draw(); }, { label: "Show" });
-      return h("div", { class: "ax-bar" }, segBox, h("span", { class: "grow" }),
-        h("p", { class: "ax-keys", "aria-hidden": "true" }, h("kbd", null, "J"), h("kbd", null, "K"), " move ", h("kbd", null, "A"), " approve ",
-          h("kbd", null, "R"), " reject ", h("kbd", null, "↵"), " detail"));
+      return K.seg(TABS.map((t) => ({ value: t.id, label: `${t.label} ${counts[t.id]}` })), tab,
+        (v) => { tab = v; store.set(TAB_KEY, v); draw(); }, { small: true, label: "Show" }).el;
     }
 
+    let drawn = false;
     function draw() {
       const items = sorted();
       const waiting = items.filter((x) => x.status === "waiting");
       const T = TABS.find((t) => t.id === tab) || TABS[0];
       const shown = items.filter((x) => T.test(x.status));
-      const open = shown.filter((x) => x.status === "waiting");
-      const closed = shown.filter((x) => x.status !== "waiting");
-      const parts = [hero(waiting), bar(items)];
-      if (open.length) parts.push(h("div", { class: "ax-list", role: "list", "aria-label": "Waiting proposals" }, open.map(ticket)));
-      if (closed.length) parts.push(ledger(closed));
-      if (!shown.length) parts.push(h("p", { class: "ax-calm card" }, html(CHECK), tab === "waiting" ? "Nothing needs a yes right now." : `Nothing ${T.label.toLowerCase()} yet.`));
-      el.replaceChildren(...parts);
+      const maxV = Math.max(1, ...items.map((x) => (effect(x) ? effect(x).value : 0)));
+      const list = h("ul", { class: "ax-list", role: "list", "aria-label": "Proposals" }, shown.map((a) => row(a, maxV)));
+      if (!shown.length) K.emptyState(list, { art: "calm", title: tab === "waiting" ? "Nothing needs a yes" : `Nothing ${T.label.toLowerCase()} yet`,
+        action: tab !== "all" ? { label: "Show all", onClick: () => { tab = "all"; store.set(TAB_KEY, tab); draw(); } } : null });
+      const queue = K.card({ id: "queue", title: "Proposals", span: 12, hero: true, cls: "ax-queue", body: list, tools: [tabs(items)],
+        sub: data.day ? "run " + fmt.date(data.day) : null,
+        help: "Waiting first, biggest money first. The bar is ₹ a month (grey: costs money; dashed: not priced yet). Hover a name for the agent's reason; click a row for the detail. Keys: J K move, A approve, R reject, Enter opens." });
+      const cards = [queue, mixCard(waiting), moneyCard(), checksCard(waiting.length ? waiting : items)];
+      const take = header(waiting);
+      if (drawn) [take, ...cards].forEach((c) => c && c.classList.add("k-still"));   // only the first paint animates
+      el.replaceChildren(take);
+      K.layout(el, "actions", cards);
+      drawn = true;
     }
 
     function jump(id) {
-      let t = el.querySelector(".ax-tk" + sel(id));
-      if (!t) { tab = "waiting"; store.set(TAB_KEY, tab); draw(); t = el.querySelector(".ax-tk" + sel(id)); }
+      let t = el.querySelector(".ax-row" + sel(id));
+      if (!t) { tab = "all"; store.set(TAB_KEY, tab); draw(); t = el.querySelector(".ax-row" + sel(id)); }
       if (!t) return;
       t.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
       t.focus({ preventScroll: true });
@@ -430,20 +448,13 @@
         ? "Approved" + (e && e.kind !== "cost" ? `: ${e.est ? "≈ " : ""}${fmt.inr(e.value)}/mo` : "") + (data.dry_run ? ". Not live yet: dry run." : ".")
         : "Rejected. Your reason is logged.", "ok");
       const next = cardEl && cardEl.nextElementSibling;
-      if (cardEl && cardEl.isConnected && cardEl.classList.contains("ax-tk")) {
-        cardEl.style.height = cardEl.offsetHeight + "px";
-        cardEl.getBoundingClientRect();
-        cardEl.classList.add("ax-out");
-        cardEl.style.height = "0px";
-        await new Promise((r) => setTimeout(r, reduced() ? 0 : 240));
-      }
       a.status = decision;
       justDecided = a.ticket_id;
       draw();
       if (ctx.refreshBadges) ctx.refreshBadges();
       if (window.UI.refreshTape) window.UI.refreshTape();
       const nextId = next && next.dataset && next.dataset.id;
-      const focusTo = (nextId && el.querySelector(sel(nextId))) || el.querySelector(".ax-tk");
+      const focusTo = (nextId && el.querySelector(sel(nextId))) || el.querySelector(".ax-row.waiting");
       if (focusTo) focusTo.focus({ preventScroll: true });
       try {
         data = await api("/api/actions");
@@ -487,7 +498,7 @@
     }
 
     // ------------------------------------------------------------ keys: J/K move, A approve, R/S reject, Enter detail
-    const ITEMS = ".ax-tk, .ax-row";
+    const ITEMS = ".ax-row";
     el.addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target.closest("input, textarea, select, [contenteditable]")) return;
@@ -523,6 +534,7 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "actions", label: "Actions", icon: ICON, render,
+    about: "The agent's proposed changes, biggest money first: approve, or reject with a reason it learns from. Nothing reaches the ad account without your yes.",
     badge: async (ctx) => {
       const d = await ((ctx && ctx.api) || window.UI.api)("/api/actions");
       return d.items.filter((x) => x.status === "waiting").length;

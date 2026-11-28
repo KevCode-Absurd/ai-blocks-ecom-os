@@ -6,8 +6,9 @@ signal QA and the dashboard so every view uses the same numbers.
 gross profit per month = product GP (sales net of tax x mix margin)
                          - (shipping + packaging) x orders
                          - gateway fee on prepaid sales
-                         - expected RTO cost on COD orders
-                         - product GP lost on refunds - reverse shipping per returned item
+                         - the losses after the sale that are switched on (core/engine/post_purchase.py):
+                           expected RTO cost on COD orders, chargebacks on prepaid orders, refunds where the item is
+                           kept, and product GP lost on refunds + reverse shipping per returned item
 """
 
 from __future__ import annotations
@@ -60,7 +61,8 @@ def monthly_gp(ws: Workspace) -> pd.DataFrame | None:
     st = ws.csv("inputs/store_monthly.csv")
     if st is None:
         return None
-    c = ws.costs()
+    from core.engine.metrics import current  # noqa: PLC0415
+    c = current(ws.costs())
     mt = ws.margins()
     cat = ws.csv("inputs/sales_by_category_monthly.csv")
     if mt is not None and cat is not None:
@@ -80,8 +82,13 @@ def monthly_gp(ws: Workspace) -> pd.DataFrame | None:
     st["ship_pack"] = st.orders * c.per_order_fixed
     st["gateway"] = st.sales * (1 - cod) * c.gateway_pct
     st["rto"] = st.orders * cod * c.rto_rate_of_cod * c.rto_cost
-    st["refund_loss"] = st.get("refunds", 0) / (1 + c.tax_pct) * st.mix_margin + st.get("return_items", 0) * c.reverse_shipping
-    st["gp"] = st.product_gp - st.ship_pack - st.gateway - st.rto - st.refund_loss
+    st["refund_loss"] = (st.get("refunds", 0) / (1 + c.tax_pct) * st.mix_margin + st.get("return_items", 0) * c.reverse_shipping
+                         if c.returns_on else 0.0)
+    net = st.sales / (1 + c.tax_pct)
+    st["chargebacks"] = (st.orders * (1 - cod) * c.chargeback_fee
+                         + net * (1 - cod) * (1.0 if c.chargeback_goods_lost else st.mix_margin)) * c.chargeback_rate
+    st["refunds_kept"] = net * c.refund_no_return_rate
+    st["gp"] = st.product_gp - st.ship_pack - st.gateway - st.rto - st.refund_loss - st.chargebacks - st.refunds_kept
     st["gp_ratio"] = st.gp / st.sales                     # gross profit per rupee of sales
     st["product_ratio"] = st.product_gp / st.sales        # before order-level costs
     st["overhead_ratio"] = st.product_ratio - st.gp_ratio  # order-level costs per rupee of sales

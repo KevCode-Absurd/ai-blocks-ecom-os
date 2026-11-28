@@ -8,6 +8,7 @@ scripts compute in SQL (no model). Groups smaller than MIN_GROUP customers are b
     safe.orders_monthly_by_product month x product group x product type: orders, units, revenue, gross profit
     safe.customers_monthly         month: buying customers, first-time vs returning, their revenue
     safe.product_paths             first product type -> second product type bought later (customers, median days)
+    safe.shipping_by_state         state x payment mode: finished orders, RTO, returned, charged back (optional shipping data)
 
 check(sql) is called by the agent's query_warehouse tool before every query; PRIVATE_PATHS is used by the agent's
 file-read guards (core/runtime/pysandbox.py and subscription.py).
@@ -21,13 +22,13 @@ import duckdb
 
 MIN_GROUP = 5
 BLOCKED_SCHEMAS = {"raw"}
-BLOCKED_TABLES = {"orders_enriched"}
+BLOCKED_TABLES = {"orders_enriched", "shipments"}
 # Never readable by an AI tool: original store exports (unhashed ids), keys, dlt state and the warehouse file itself.
 PRIVATE_PATHS = ("/inputs/drop/", "/inputs/source/", "/inputs/import_purchases.py", "/inputs/order_lines_import_report.json",
                  "/.dlt/", "/warehouse.duckdb", "/.env")
 # Order lines (hashed customer ids, no personal data): readable unless the owner turns privacy.agent_reads_order_rows off.
-ORDER_ROW_PATHS = ("/inputs/order_lines.csv",)
-ORDER_ROW_TABLES = {"orders_enriched"}
+ORDER_ROW_PATHS = ("/inputs/order_lines.csv", "/inputs/shipments.csv")
+ORDER_ROW_TABLES = {"orders_enriched", "shipments"}
 FILE_FUNCS = re.compile(r"\b(read_csv\w*|read_parquet|read_json\w*|read_text|read_blob|glob|attach|copy|export|import|install|load)\b",
                         re.IGNORECASE)
 
@@ -60,6 +61,13 @@ VIEWS = {
         FROM r a JOIN r b ON a.customer_key = b.customer_key AND a.n = 1 AND b.n = 2
         GROUP BY 1, 2 HAVING count(*) >= {MIN_GROUP}""",
 }
+
+
+VIEWS["shipping_by_state"] = f"""
+        SELECT coalesce(state, 'Unknown') AS state, payment_mode, count(*) AS finished_orders,
+               count(*) FILTER (WHERE status = 'rto') AS rto, count(*) FILTER (WHERE status = 'returned') AS returned,
+               count(*) FILTER (WHERE status = 'chargeback') AS chargebacks, count(*) FILTER (WHERE status = 'lost') AS lost
+        FROM main.shipments WHERE status <> 'in_transit' GROUP BY 1, 2 HAVING count(*) >= {MIN_GROUP}"""
 
 
 def build_views(con: duckdb.DuckDBPyConnection) -> None:

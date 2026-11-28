@@ -182,6 +182,57 @@ spend:
     max: 1.2
     why: Diminishing-returns curve used when moving spend between age, gender and placement slices.
 
+stock:
+  # Stock-aware ads (core/engine/stock.py, the Stock screen). Off until the brand adds a stock source.
+  low_cover_days:
+    value: 14
+    min: 1
+    max: 90
+    why: A product with fewer days of cover than this (stock on hand / recent daily sales) counts as running low.
+  slow_cover_days:
+    value: 120
+    min: 30
+    max: 730
+    why: A product with more days of cover than this counts as slow or overstocked (push it at break-even).
+  sell_rate_days:
+    value: 28
+    min: 7
+    max: 180
+    why: Days of recent sales used for the daily sell rate.
+  spend_days:
+    value: 7
+    min: 3
+    max: 28
+    why: Days of recent ad spend used to see which ads sell which products.
+  pause_share:
+    value: 0.8
+    min: 0.5
+    max: 1.0
+    why: An ad whose spend goes this much or more to sold-out products gets a pause proposal.
+  cut_share:
+    value: 0.3
+    min: 0.1
+    max: 0.9
+    why: An ad set with this share or more of its spend on sold-out (or soon sold-out) products gets a budget cut proposal.
+
+pacing:
+  # Month pacing and sale playbooks (core/engine/pacing.py, core/engine/playbooks.py, the Pacing screen).
+  alert_pct:
+    value: 10
+    min: 2
+    max: 50
+    why: Projected month-end spend or sales this many percent off the target raises an over or under alert.
+  history_days:
+    value: 182
+    min: 28
+    max: 730
+    why: Days of history used to weight weekdays and sale days in the daily pace.
+  playbook_horizon_days:
+    value: 120
+    min: 14
+    max: 365
+    why: Sales starting within this many days get a playbook.
+
 autonomy:
   level:
     value: 1
@@ -258,6 +309,21 @@ alwayson:
     value: claude-opus-5-5
     choices: [claude-opus-5-5, claude-sonnet-5-5]
     why: The model that answers owner questions (on the owner's Claude plan).
+
+capi:
+  send:
+    value: false
+    choices: [true, false]
+    why: >-
+      The Profit to Meta master switch (core/capi/send.py). false (default) = no profit event is ever sent. true = each
+      paid order's profit goes to Meta as AIB_GrossProfit from then on. Only the owner can turn it on, from the console's
+      Profit to Meta screen, and only after every safety check passes; who turned it on is logged.
+  route:
+    value: batch
+    choices: [batch, worker]
+    why: >-
+      batch (default) = this computer sends new paid orders on each always-on tick (needs nothing else). worker = the
+      Cloudflare worker in workers/profit-capi-worker/ sends from the store's live webhooks; this computer sends nothing.
 
 skills:
   # Turn a skill off for this brand (its job steps are skipped and reported as off).

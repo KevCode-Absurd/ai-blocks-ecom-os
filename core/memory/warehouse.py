@@ -154,6 +154,24 @@ DDL: dict[str, str] = {
             source_system        VARCHAR,
             PRIMARY KEY (order_id, line_id)
         )""",
+    # Optional shipping data, one row per order (its latest status), from inputs/shipments.csv (core/engine/shipping.py).
+    # Area-level location only (pincode or ZIP, city, state, country); no names, phones or street addresses.
+    "shipments": """
+        CREATE TABLE IF NOT EXISTS shipments (
+            order_id        VARCHAR NOT NULL PRIMARY KEY,
+            ship_date       DATE,
+            postal          VARCHAR,
+            postal_prefix   VARCHAR,
+            city            VARCHAR,
+            state           VARCHAR,
+            country         VARCHAR,
+            courier         VARCHAR,
+            payment_mode    VARCHAR,
+            status          VARCHAR NOT NULL CHECK (status IN ('delivered','rto','returned','chargeback','in_transit','lost')),
+            status_date     DATE,
+            shipping_cost   DOUBLE,
+            source_system   VARCHAR
+        )""",
     # One row per SKU cost period. Tier 1 (POAS_EXACT) reads this.
     "sku_cogs_master": """
         CREATE TABLE IF NOT EXISTS sku_cogs_master (
@@ -307,7 +325,7 @@ PLAYBOOK_TABLES = ("meta_daily_insights", "meta_creatives", "meta_activity_log",
                    "sales_calendar", "decision_ledger", "experiments", "eval_runs")
 # Rebuilt from raw.* on every sync. Everything else is append-only app state and is never rebuilt.
 DERIVED_TABLES = ("meta_daily_insights", "meta_monthly_insights", "meta_creatives", "meta_activity_log", "orders_enriched",
-                  "sku_cogs_master", "category_margins", "sales_calendar", "store_monthly_report")
+                  "sku_cogs_master", "category_margins", "sales_calendar", "store_monthly_report", "shipments")
 
 
 def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.DuckDBPyConnection:

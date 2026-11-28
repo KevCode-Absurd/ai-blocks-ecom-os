@@ -1,0 +1,4 @@
+sku,on_hand,incoming,incoming_date,lead_time_days
+SKU-001,42,0,,
+SKU-002,0,30,2026-12-10,14
+SKU-003,5,0,,21

@@ -179,14 +179,21 @@ def build(path: str) -> dict:
         sections.append(("Can we trust the numbers?", ["Not checked yet: run signal-qa/scripts/signal_check.py."]))
 
     # 2. how profit was worked out
-    c = ws.costs()
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine.metrics import current  # noqa: PLC0415
+    c = current(ws.costs())
     ca = ws.csv("inputs/cost_assumptions.csv")
+    pp_rows = pp.for_brand(ws.root)
+    on = pp.state(pp_rows)
+    off_keys = {k for x in pp.LOSSES if not on[x["id"]] for k in x["fields"]}
     guesses = []
     if ca is not None and "basis" in ca:
-        guesses = ca[ca.basis.astype(str).str.lower().str.startswith("guess")].key.tolist()
+        guesses = [k for k in ca[ca.basis.astype(str).str.lower().str.startswith("guess")].key.tolist() if k not in off_keys]
+    losses = [{"cod_rto": "cash-on-delivery orders that come back", "returns": "returns", "chargebacks": "chargebacks",
+               "refunds_no_return": "refunds where the item is kept"}[x["id"]] for x in pp.LOSSES if on[x["id"]]]
     lines = [f"Profit is worked out {TIER_WORDS[mode]}.",
-             "Gross profit here means sales, less tax, product cost, shipping and packing, payment fees, returns and "
-             "free gifts. It is before ad spend, salaries and rent."]
+             "Gross profit here means sales, less tax, product cost, shipping and packing, payment fees"
+             + "".join(f", {w}" for w in losses) + " and free gifts. It is before ad spend, salaries and rent."]
     if guesses:
         lines.append(f"{len(guesses)} order costs are still our guesses, not your numbers: {', '.join(guesses)}.")
         asks.append("Send your real order costs (" + ", ".join(guesses) + ").")

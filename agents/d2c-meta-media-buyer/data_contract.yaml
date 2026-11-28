@@ -159,7 +159,13 @@ inputs:
       template: agents/d2c-meta-media-buyer/templates/sku_cogs.csv
 
   cost_assumptions:
-    label: Per-order costs (shipping, packaging, gateway fee, RTO, return shipping, tax in price)
+    label: Per-order costs (shipping, packaging, gateway fee, tax in price) and the losses after the sale, each with its own switch
+    post_purchase:   # rows in the same file (core/engine/post_purchase.py); no switch rows = COD RTO and returns on, the rest off
+      cod_rto: {switch: cod_rto_on, keys: [rto_rate_of_cod_pct, rto_cost_per_rto_order], markets: "india_cod_heavy on; india_prepaid on if any COD; global_prepaid off"}
+      returns: {switch: returns_on, keys: [return_rate_pct, reverse_shipping_per_return, restock_loss_pct], markets: "on everywhere"}
+      chargebacks: {switch: chargebacks_on, keys: [chargeback_rate_pct_prepaid, chargeback_fee, chargeback_goods_lost], markets: "global_prepaid on (assumed 0.6% of prepaid orders until the owner's dispute report says otherwise); India off"}
+      refunds_no_return: {switch: refunds_no_return_on, keys: [refund_no_return_rate_pct], markets: "off unless the owner sees them"}
+      off_means: zero in every profit number (scripts, warehouse, store_gp, the profit value sent to Meta) and hidden on the Costs screen, in memory and in the prompts
     files: [inputs/cost_assumptions.csv]
     columns: [key, value, unit, basis]
     needed_by: [data-analyst]
@@ -167,10 +173,33 @@ inputs:
     defaults_file: agents/d2c-meta-media-buyer/templates/cost_assumptions.csv
     degrade_note: Industry defaults are used and every gross profit figure says "default costs".
     ask:
-      question: What do you pay per order for shipping, packaging and the payment gateway, and how many COD orders come back?
+      question: What do you pay per order for shipping, packaging and the payment gateway? Do you take cash on delivery, and how many COD orders come back? In the US, how many card orders are charged back?
       why: These come off every order before profit; on a ₹20,000 order they can be ₹1,000 or more.
       how: Your courier invoice, packaging supplier and gateway settlement report each give one number.
       template: agents/d2c-meta-media-buyer/templates/cost_assumptions.csv
+
+  shipments:
+    label: Shipping status per order (optional; where orders fail after the sale)
+    files: [inputs/shipments.csv]
+    columns: [order_id, ship_date, pincode, zip, city, state, country, courier, payment_mode, status, status_date, shipping_cost]
+    required: [order_id, status]
+    status_values: [delivered, rto, returned, chargeback, in_transit, lost]   # a courier's own words are mapped (RTO Delivered -> rto)
+    privacy: Only the contract columns land (core/engine/shipping.clean); names, phones and street addresses are dropped. Pincode or ZIP, city and state are area-level.
+    needed_by: [data-analyst]   # the shipping step of the daily run (core/engine/shipping.py) and the Shipping screen
+    if_missing: degrade
+    degrade_note: The Shipping screen shows how to connect it; profit uses the account RTO rate and no location change is proposed.
+    lands_in: [raw.store_shipments, main.shipments, safe.shipping_by_state]
+    joins: orders_enriched on order_id
+    unlocks: [RTO, return and chargeback rates by state, city, postcode area, courier, payment mode, product and campaign, region-aware profit value for Meta, location exclusion proposals, a COD-off pincode list for the store]
+    ask:
+      question: Do you have a shipping or courier report (Shiprocket, Delhivery, ShipStation, AfterShip, Shopify fulfillments) with each order's delivery status?
+      why: It shows where orders come back or get charged back, so ads stop paying for areas that never pay you.
+      how:
+        shiprocket: Reports > Shipments, last 60 days or more (or an API user's email and password in .env as SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD).
+        delhivery: The shipment status report (or DELHIVERY_API_TOKEN in .env).
+        shipstation: Shipments export (or SHIPSTATION_API_KEY and SHIPSTATION_API_SECRET in .env).
+        aftership: Shipments export (or AFTERSHIP_API_KEY in .env).
+        store: The store's orders with shipping state, city, pincode or ZIP and fulfillment status (Shopify fulfillments, Metabase).
 
   order_lines:
     label: Order lines with a hashed customer id (one row per item sold)

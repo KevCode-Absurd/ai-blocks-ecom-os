@@ -57,7 +57,8 @@ def daily_message(r: dict) -> str:
     ask = [t for t in r.get("tickets", []) if t.get("route") in ("ask_owner", "view_only")]
     done = [t for t in r.get("tickets", []) if (t.get("deploy") or {}).get("dry_run") or (t.get("deploy") or {}).get("done")]
     broken = [k for k, v in s.items() if isinstance(v, dict) and v.get("ok") is False]
-    if not ask and not broken and not done:
+    ship = (r.get("shipping") or {}).get("say") or []
+    if not ask and not broken and not done and not ship:
         return "SILENT"
     L = [f"Daily run {r.get('day')}" + (" (dry run: nothing changed in Meta)" if r.get("dry_run") else "")]
     if broken:
@@ -67,6 +68,9 @@ def daily_message(r: dict) -> str:
         L += [f"- {t['ticket_id']} {t.get('action', '')} {t.get('entity', '')}: {str(t.get('why', ''))[:140]}" for t in ask[:6]]
     if done:
         L.append(f"{len(done)} change(s) under your standing approval " + ("written out, not sent." if r.get("dry_run") else "made."))
+    if ship:   # shipping data: where orders fail (held with the rest while sending is off)
+        L.append("Shipping:")
+        L += [f"- {x}" for x in ship[:3]]
     return "\n".join(L)
 
 

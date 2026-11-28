@@ -1,0 +1,1138 @@
+/* Console kit: the shared pieces every screen opens with, the extra charts, and the person's own look and layout.
+   Loads after lib.js and before the screens; exposes window.K (also UI.kit). Builds on UI (h, fmt, tip, charts, drawer);
+   nothing here replaces lib.js. Styles: kit.css (prefix k-). Usage examples: core/console/DESIGN.md section 7.
+
+   A SCREEN, IN ORDER (Linear direction, 28 Nov: one font, near-monochrome, one accent, arrows for good/bad, no prose)
+     SCREENS entry `about: "..."` or K.pageInfo(text)   the screen's explanation, behind an (i) beside the page title
+     el.append(K.takeaway({...}))           the METRIC HEADER: 3-5 headline metrics + one short status label (always first)
+     K.layout(el, "today", [K.card(...)])   the cards, in the person's order, minus the ones they hid; "Edit layout" in the head
+   Text: no sentences on the page. A card title has an (i) (K.help); column headers get K.tip; long how-tos go in K.details.
+
+   METRIC HEADER AND NUMBERS
+     K.takeaway({numbers:[{id?, label, value | num+fmt, delta?, good?, help?, sub?, spark?, labels?, sparkFmt?}], verdict?, status?, chip?,
+                 say?, notes?, action?:{label, href|onClick}, more?})
+         numbers: up to 5, each a big number + label (i) + ▲▼ delta + a short sub line + an optional sparkline.
+         status: ONE short label ("Below break-even"); else chip; else by verdict (good | bad | attention | neutral -> a small dot).
+         say (old callers' sentence) and notes are never printed: they show only in the status label's (i) tooltip
+         (notes also add a quiet "N alerts" marker). tone is ignored: numbers stay ink. more: a "How it's worked out" drawer.
+     K.metric(n)                            one headline metric (the same cell, for custom headers).
+     K.pageInfo(text | {title, body})       (i) beside the page title (replaces the screen's `about`).
+     K.kpi({id?, label, help?, value, num?, fmt?, delta?, good?: "up"|"down"|"none", spark?: [n], labels?: [iso], sparkFmt?, sub?, onClick?})
+         num + fmt: the value counts up from the last value shown (once per id). tone is accepted and ignored (ink numbers).
+     K.kpis(tiles, {cols?})                 a row of tiles.   K.stats([{label, value, sub?, help?}]) a quiet stat row.
+     K.delta(change, good = "up")           ▲ +12%: the number in ink, only the arrow glyph tinted (muted green good, muted red bad).
+     K.chip(text, kind = "neutral", {icon?})  kind: good | bad | attention | neutral | line. Neutral fill; only its icon is tinted.
+
+   EXPLAIN WITHOUT PARAGRAPHS
+     K.help(text | {title, body})           a "?" button: hover or focus shows the tip, click pins it, Esc hides it.
+     K.tip(el, text | {title, body} | () => content)   hover/focus explanation on any label, number or column header.
+     K.label(text, help?)                   a label with its "?".
+     K.term(key, {cap?, help?})             a jargon word in the person's words: "ROAS" (expert) or "Return on ad spend" (plain),
+                                            with a tooltip giving the other name and the meaning. K.word(key) is the bare string.
+                                            Keys: roas, poas, mer, cpa, cpm, cpc, ctr, aov, lpv, atc, gp, pa, be, spend, store, meta.
+     K.details({title, sub?, body(el)}, label = "How it works")   a text button that opens the explanation in a side drawer.
+
+   CARDS, LAYOUT, EMPTY, LOADING, FEEDBACK
+     K.card({id, title, help?, sub?, tools?: [Node], body?: Node | (el) => void, span?: 4|6|8|12, cls?})  -> section.card
+     K.layout(el, screenId, cards, {edit = true}) -> {grid, set(cards)}   applies the person's order and hidden cards;
+                                            adds "Edit layout" to the page head (move with drag or ↑ ↓, hide, reset).
+     K.seg(options, value, onChange, opts) -> {el, set, get}   segmented control (UI.charts.segmented in its own box).
+     K.emptyState(el, {art?, title, hint?, action?:{label, onClick|href}})   art: chart | inbox | plug | calm | search | box | truck
+     K.skeleton(el, "dashboard" | kinds)    placeholder shapes (takeaway bar, tiles, big chart).   K.toast(msg, kind, opts) = UI.toast.
+     K.countUp(el, to, fmt, {key})          animate a number (respects reduced motion and the "less motion" preference).
+
+   CHARTS  K.charts = UI.charts (spark, line, columns, bars, funnel, gauge, ring, heat, slider, segmented, toggle) plus:
+     vbars(el, [{label, value, tone?}], {fmt, height, mark?:{value,label}, onClick, label})            vertical ranked bars
+     stacked(el, [{label, parts:{key: n}}], {keys:[{key, name}], fmt, height, label})                 stacked columns, ink shades
+     waterfall(el, [{label, value, total?}], {fmt, height, label})       running total; green adds, red takes away, ink totals
+     donut(el, [{name, value}], {center?, sub?, fmt, size})              up to 5 parts, ink shades, legend with values
+     bullet(el, {value, target?, breakeven?, max?, fmt, label?, good?: "up"|"down"})   value vs target vs break-even
+     calendar(el, [{date, value, note?}], {fmt, diverging?, label})      weeks as columns, Mon-Sun rows
+     scatter(el, [{x, y, r?, label, tone?, id?}], {xFmt, yFmt, xLabel, yLabel, hline?:{y,label}, vline?:{x,label}, quads?, logX?, height, onClick})
+     bubble(el, [{x, y, size, label, tone, id, extra}], {..scatter, sizeFmt, sizeLabel, quads:[tl,tr,bl,br]})   profit and loss by size
+     hist(el, [n | {value, label}], {bins?, fmt, xLabel, unit, split?, splitLabel, marks?, mean = true, median = true})  -> stats
+     heatmap(el, {rows, cols, values:[[v]], notes?}, {fmt, rowLabel, name, low, high})   one hue; losses in muted red
+     box(el, [{label, values}], {fmt, mark?:{value,label}})      box plots on a shared axis (min, q1, median, q3, max, mean)
+     pie(el, parts, o)                                          donut drawn solid; donut keeps its centre number
+     trend(el, [{x: iso, y}], {window = 7, yFmt, name, marks?, band = true})   daily columns + rolling average + ±1 sd band
+     multiples(el, [{title, points, value?, delta?, good?}], {yFmt, shared = true, height, min})   small multiples
+     UI.charts.line also takes notes:[{x, label}] (dashed day markers) besides marks (target lines) and bands (shaded ranges).
+     Colours: --c1 (= --accent) is the primary series and profit; --neg (muted red) is loss; greys (--s1..--s7) for the rest,
+     always with a legend; --seq1..--seq5 is the single-hue sequential ramp. Text is never in a series colour.
+
+   PREFERENCES (per person: localStorage "aib-prefs" + GET/POST /api/prefs -> outputs/console/prefs/<person>.json)
+     K.prefs.get(key) | .all() | .set(patch) | .on(fn) -> off() | .reset()
+       theme system|light|dark, density comfortable|compact, numbers indian|intl, terms plain|expert, range 7d|30d|90d|12m,
+       motion full|less, rail {pinned, hidden, order}, layout {screenId: {order, hidden}}
+     Number style and currency (from the brand) are applied inside UI.fmt.inr / inrFull / num, so every screen follows.
+     K.appearance() -> the Settings > Appearance card.   K.rail(railEl) is called by lib.js after it builds the rail.
+*/
+(() => {
+  "use strict";
+  const UI = window.UI;
+  if (!UI) return;
+  const { h, s, fmt, tip, hover, icons } = UI;
+  const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const MINUS = "−";
+  const html = (str) => h("span", { html: str, style: { display: "contents" } });
+  const root = document.documentElement;
+  const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches || root.getAttribute("data-motion") === "less" || document.visibilityState === "hidden";
+  /* Animation only enhances. A background tab can report "visible" yet paint no frames, so an entrance animation would
+     sit on its hidden first frame. Every animated element (.k-in, cards in a grid, chart bars, empty-state drawings and
+     any screen element marked .k-anim) is marked .k-still (resting, visible; kit.css) the moment it is added; the next
+     painted frame (requestAnimationFrame only fires when the page paints) lets it animate. No frame, no animation. */
+  const ANIM_SEL = ".k-in, .k-grid > .card, .k-chart .k-bar, .k-art, .k-anim";
+  let animQ = [], animRaf = 0;
+  function animFrame() {
+    animRaf = 0;
+    const now = performance.now(), q = animQ; animQ = [];
+    for (const [e, t] of q) if (now - t < 400) e.classList.remove("k-still");   // a late first frame: stay still
+  }
+  function markStill(node) {
+    if (!(node instanceof Element)) return;
+    const t = performance.now();
+    const list = node.matches(ANIM_SEL) ? [node, ...node.querySelectorAll(ANIM_SEL)] : node.querySelectorAll(ANIM_SEL);
+    for (const e of list) { if (e.classList.contains("k-still")) continue; e.classList.add("k-still"); animQ.push([e, t]); }
+    if (animQ.length && !animRaf) animRaf = requestAnimationFrame(animFrame);
+  }
+  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) markStill(n); })
+    .observe(root, { childList: true, subtree: true });
+  const ls = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* private window */ } },
+  };
+
+  /* ================================================================== preferences */
+  const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", motion: "full",
+    rail: { pinned: [], hidden: [], order: [] }, layout: {} };
+  const PKEY = "aib-prefs";
+  let P = load();
+  const subs = new Set();
+  function load() {
+    let saved = {};
+    try { saved = JSON.parse(ls.get(PKEY) || "{}") || {}; } catch (e) { saved = {}; }
+    if (!saved.theme) { const t = ls.get("aib-theme"); if (t === "light" || t === "dark") saved.theme = t; }   // the old top-bar switch
+    return merge(DEFAULTS, saved);
+  }
+  function merge(a, b) {
+    const o = { ...a, ...(b || {}) };
+    o.rail = { ...DEFAULTS.rail, ...(a.rail || {}), ...((b && b.rail) || {}) };
+    o.layout = b && b.layout && typeof b.layout === "object" ? b.layout : a.layout || {};   // a patch sends the whole layout map
+    return o;
+  }
+  let postT = 0, pending = {};
+  function post(patch) {
+    Object.assign(pending, patch);
+    clearTimeout(postT);
+    postT = setTimeout(() => {
+      const body = { prefs: pending }; pending = {};
+      UI.api("/api/prefs", { method: "POST", body }).catch(() => { /* an old server or no role: the browser copy still works */ });
+    }, 500);
+  }
+  const prefs = {
+    get: (k) => P[k],
+    all: () => JSON.parse(JSON.stringify(P)),
+    set(patch, { save = true } = {}) {
+      const before = P;
+      P = merge(P, patch);
+      ls.set(PKEY, JSON.stringify(P));
+      if (patch.range && patch.range !== before.range) ls.set("aib-range", patch.range);
+      apply(before);
+      if (save) post(patch);
+      for (const fn of subs) { try { fn(P, before); } catch (e) { console.warn(e); } }
+    },
+    on(fn) { subs.add(fn); return () => subs.delete(fn); },
+    reset() {
+      const before = P; P = merge(DEFAULTS, {}); ls.set(PKEY, JSON.stringify(P)); apply(before);
+      UI.api("/api/prefs", { method: "POST", body: { reset: true } }).catch(() => null);
+      for (const fn of subs) fn(P, before);
+    },
+  };
+
+  function themeNow() { return P.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : P.theme; }
+  function apply(before = {}) {
+    const t = themeNow();
+    if (root.getAttribute("data-theme") !== t) { root.setAttribute("data-theme", t); requestAnimationFrame(() => UI.charts.redraw()); }
+    if (P.theme === "system") ls.del("aib-theme"); else ls.set("aib-theme", P.theme);
+    P.density === "compact" ? root.setAttribute("data-density", "compact") : root.removeAttribute("data-density");
+    P.motion === "less" ? root.setAttribute("data-motion", "less") : root.removeAttribute("data-motion");
+    root.setAttribute("data-terms", P.terms);
+    patchFmt();
+    const rail = document.getElementById("rail");
+    if (rail && rail.children.length && JSON.stringify(before.rail) !== JSON.stringify(P.rail)) K.rail(rail);
+    if ((before.numbers && before.numbers !== P.numbers) || (before.terms && before.terms !== P.terms)) rerender();
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { if (P.theme === "system") apply(P); });
+  /** re-draw the open screen (number style or words changed): the same as picking its date range again */
+  function rerender() { dispatchEvent(new HashChangeEvent("hashchange")); }
+
+  /* ------------------------------------------------------------------ number style and currency */
+  const CUR = { INR: "₹", USD: "$", EUR: "€", GBP: "£", AUD: "A$", CAD: "C$", SGD: "S$", AED: "AED ", JPY: "¥" };
+  let symbol = "₹";
+  const base = { inr: fmt.inr, inrFull: fmt.inrFull, num: fmt.num };
+  const trim = (x) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""));
+  const sgn = (v, sign) => (v < 0 ? MINUS : sign && v > 0 ? "+" : "");
+  function compact(a, intl) {
+    if (intl) {
+      if (a < 1e3) return { n: String(Math.round(a)), u: "" };
+      if (a < 1e6) return { n: trim(a / 1e3), u: "K" };
+      if (a < 1e9) return { n: trim(a / 1e6), u: "M" };
+      return { n: trim(a / 1e9), u: "B" };
+    }
+    if (Math.round(a) < 1e5) return { n: new Intl.NumberFormat("en-IN").format(Math.round(a)), u: "" };
+    if (a < 1e7) return { n: trim(a / 1e5), u: "L" };
+    return { n: trim(a / 1e7), u: "Cr" };
+  }
+  function patchFmt() {
+    const intl = P.numbers === "intl";
+    if (!intl && symbol === "₹") { Object.assign(fmt, base); return; }
+    const grp = new Intl.NumberFormat(intl ? "en-US" : "en-IN", { maximumFractionDigits: 0 });
+    fmt.inr = (v, { sign = false } = {}) => {
+      if (!ok(v)) return "—";
+      v = +v; const a = Math.abs(v), c = compact(a, intl);
+      return sgn(Math.round(a) === 0 ? 0 : v, sign) + symbol + (c.u ? c.n + c.u : (intl && a >= 1e3 ? grp.format(Math.round(a)) : c.n));
+    };
+    fmt.inrFull = (v, { sign = false } = {}) => (ok(v) ? sgn(Math.round(+v) === 0 ? 0 : +v, sign) + symbol + grp.format(Math.round(Math.abs(+v))) : "—");
+    fmt.num = (v) => { if (!ok(v)) return "—"; v = +v; const c = compact(Math.abs(v), intl); return sgn(v) + c.n + c.u; };
+    if (intl) {   // intl compact for small counts: 91,600 not 91.6K below 100K reads easier, keep grouping
+      const n0 = fmt.num; fmt.num = (v) => (ok(v) && Math.abs(+v) < 1e5 ? sgn(+v) + grp.format(Math.round(Math.abs(+v))) : n0(v));
+    }
+  }
+  /** K.money(v, {sign, full}) with the person's style and the brand's currency */
+  const money = (v, { sign = false, full = false } = {}) => (full ? fmt.inrFull(v, { sign }) : fmt.inr(v, { sign }));
+
+  /* ------------------------------------------------------------------ words: plain or expert */
+  const TERMS = {
+    roas: ["ROAS", "Return on ad spend", "Sales Meta credits to your ads ÷ ad spend."],
+    poas: ["POAS", "Profit per ₹1 of ads", "Gross profit ÷ ad spend."],
+    mer: ["MER", "Store return", "Every store sale ÷ ad spend, not only the sales Meta claims."],
+    cpa: ["CPA", "Cost per order", "Ad spend ÷ orders Meta counted."],
+    cpm: ["CPM", "Cost per 1,000 views", "What 1,000 ad views cost. Lower is better."],
+    cpc: ["CPC", "Cost per click", "Ad spend ÷ link clicks."],
+    ctr: ["CTR", "Click rate", "Link clicks ÷ times the ad was shown."],
+    aov: ["AOV", "Average order", "Sales ÷ orders."],
+    lpv: ["LPV", "Landing views", "People who loaded your page after a click."],
+    atc: ["ATC", "Add to cart", "People who added a product to the cart."],
+    gp: ["GP", "Gross profit", "Sales minus product, shipping, fees and returns."],
+    pa: ["Profit after ads", "Profit after ads", "Gross profit minus ad spend."],
+    be: ["Break-even ROAS", "Break-even", "The ROAS where ads stop costing you profit."],
+    spend: ["Spend", "Ad spend", "What Meta charged for the ads."],
+    store: ["Store sales", "Store sales", "Every order in the store, from any channel."],
+    meta: ["Meta-attributed sales", "Meta says", "Sales Meta links to an ad click or view."],
+  };
+  const word = (key, { cap = true } = {}) => {
+    const t = TERMS[key]; if (!t) return key;
+    const w = P.terms === "expert" ? t[0] : t[1];
+    return cap ? w : w.charAt(0).toLowerCase() + w.slice(1);
+  };
+  function term(key, { cap = true, help = true } = {}) {
+    const t = TERMS[key];
+    const el = h("span", { class: "k-term" }, word(key, { cap }));
+    if (t && help) {
+      const other = P.terms === "expert" ? t[1] : t[0];
+      tipOn(el, { title: other !== word(key) ? other : null, body: t[2] });
+    }
+    return el;
+  }
+
+  /* ================================================================== explain without paragraphs */
+  const content = (c) => (typeof c === "function" ? c() : typeof c === "string" ? tip.text(null, c) : Array.isArray(c) || c instanceof Node ? c : tip.text(c.title || null, c.body || ""));
+  function tipOn(el, c) {
+    if (!el.hasAttribute("tabindex") && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) el.tabIndex = 0;
+    el.classList.add("k-tipped");
+    const txt = typeof c === "string" ? c : c && c.body ? [c.title, c.body].filter(Boolean).join(": ") : "";
+    if (txt) el.setAttribute("aria-description", txt);
+    hover(el, () => content(c));
+    el.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
+    return el;
+  }
+  let pinned = null;
+  function help(c, { label = "What this means" } = {}) {
+    const txt = typeof c === "string" ? c : [c.title, c.body].filter(Boolean).join(": ");
+    const b = h("button", { type: "button", class: "k-help", "aria-label": `${label}: ${txt}` }, "i");
+    const show = () => tip.at(b, content(c));
+    b.addEventListener("pointerenter", show);
+    b.addEventListener("pointerleave", () => { if (pinned !== b) tip.hide(); });
+    b.addEventListener("focus", show);
+    b.addEventListener("blur", () => { if (pinned === b) pinned = null; tip.hide(); });
+    b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); pinned = pinned === b ? null : b; pinned ? show() : tip.hide(); });
+    b.addEventListener("keydown", (e) => { if (e.key === "Escape") { pinned = null; tip.hide(); } });
+    return b;
+  }
+  document.addEventListener("pointerdown", (e) => { if (pinned && !pinned.contains(e.target)) { pinned = null; tip.hide(); } });
+  const label = (text, c) => h("span", { class: "k-label" }, text, c ? help(c) : null);
+  function details({ title, sub, body }, text = "How it works") {
+    return h("button", { type: "button", class: "k-more", onclick: () => UI.drawer({ title, sub, body }) },
+      h("span", null, text), html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'));
+  }
+
+  /* ================================================================== chips, deltas, numbers */
+  const CHIP = { good: ["pos", icons.check], bad: ["neg", icons.down], attention: ["signal", icons.warn], neutral: ["hold", null], line: ["line", null] };
+  function chip(text, kind = "neutral", { icon } = {}) {
+    const [cls, ico] = CHIP[kind] || CHIP.neutral;
+    const i = icon === false ? null : icon || ico;
+    return h("span", { class: ["pill", cls, "k-chip"] }, i ? html(i) : null, text);
+  }
+  function delta(change, good = "up", { title = "vs the same number of days before" } = {}) {
+    if (!ok(change)) return h("span", { class: "delta" });
+    const c = +change;
+    const dir = c === 0 || good === "none" ? "" : (c > 0) === (good === "up") ? "up" : "down";
+    return h("span", { class: ["delta", dir, c < 0 ? "fall" : "rise"], title, "aria-label": `${fmt.delta(c)} ${title}` }, fmt.delta(c) || "0%");
+  }
+  const last = new Map();
+  function countUp(el, to, f, { key } = {}) {
+    const k = key || null, from = k && last.has(k) ? last.get(k) : null;
+    if (k) last.set(k, to);
+    if (from === null || from === to || lessMotion() || !ok(to)) { el.textContent = f(to); return; }
+    const t0 = performance.now(), dur = 520, ease = (t) => 1 - Math.pow(1 - t, 3);
+    const step = (now) => { const t = clamp((now - t0) / dur, 0, 1); el.textContent = f(from + (to - from) * ease(t)); if (t < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+    setTimeout(() => { el.textContent = f(to); }, dur + 150);   // a background tab pauses rAF: always land on the value
+  }
+
+  /* ================================================================== takeaway */
+  const VERDICT = { good: "On track", bad: "Below break-even", attention: "Needs you", neutral: "Steady" };
+  /** plain text of a say (string | Node | array of both): the old sentence now lives only in the status (i) tooltip */
+  const textOf = (x) => (x === null || x === undefined || x === false ? "" : Array.isArray(x) ? x.map(textOf).join("")
+    : x instanceof Node ? x.textContent : String(x)).replace(/\s+/g, " ").trim();
+  /** one headline metric: label (i), big number, ▲▼ delta, a short sub line, an optional sparkline */
+  function metric(n) {
+    const v = h("b", { class: "num" });
+    if (ok(n.num) && n.fmt) countUp(v, +n.num, n.fmt, { key: n.id ? "tk-" + n.id : null }); else v.textContent = n.value ?? "—";
+    const sp = n.spark && n.spark.filter(ok).length > 1
+      ? html(UI.charts.spark(n.spark, { labels: n.labels, fmt: n.sparkFmt || n.fmt || fmt.num, w: 132, h: 26, color: "var(--accent)" })) : null;
+    return h("div", { class: "k-tn", dataset: n.id ? { metric: n.id } : null },
+      h("span", { class: "k-tl" }, n.label, n.help ? help(n.help) : null), v,
+      ok(n.delta) || n.sub ? h("span", { class: "k-tm" }, ok(n.delta) ? delta(n.delta, n.good || "up", n.deltaTitle ? { title: n.deltaTitle } : undefined) : null, n.sub ? h("small", null, n.sub) : null) : null,
+      sp);
+  }
+  /** K.takeaway: the screen's metric header. 3-5 headline metrics + at most one short status label with an (i).
+      Backward compatible: `say` (a sentence) is never printed; it shows only inside the status (i) tooltip, with notes. */
+  function takeaway({ say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id } = {}) {
+    const nums = numbers.filter(Boolean).slice(0, 5).map(metric);
+    const label = status || word0 || VERDICT[verdict] || VERDICT.neutral;
+    const noteText = notes.slice(0, 3).map((n) => (typeof n === "string" ? n : n && n.text)).filter(Boolean);
+    const why = [textOf(say), ...noteText].filter(Boolean);
+    const st = h("span", { class: ["k-status", "k-" + verdict], role: "status" }, h("i", { "aria-hidden": "true" }), label,
+      why.length ? help({ title: label, body: why.join(" · ") }, { label }) : null);
+    const act = action ? (action.href
+      ? h("a", { class: "btn line sm k-ta", href: action.href }, action.label, html(icons.arrow))
+      : h("button", { type: "button", class: "btn line sm k-ta", onclick: action.onClick }, action.label, html(icons.arrow))) : null;
+    return h("section", { class: ["k-take", "k-" + verdict, "k-in"], "aria-label": "Headline metrics", dataset: id ? { card: id } : null },
+      h("div", { class: "k-tnums", style: { "--n": Math.max(1, nums.length) } }, nums),
+      h("div", { class: "k-tside" }, st,
+        noteText.length ? h("span", { class: "k-tnote" }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
+        act || more ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null) : null));
+  }
+  /** K.pageInfo(text | {title, body}): the (i) beside the page title explains the screen (replaces the screen's `about`) */
+  function pageInfo(c) {
+    const slot = document.getElementById("screen-info");
+    if (slot) slot.replaceChildren(help(c, { label: "About this screen" }));
+    return slot;
+  }
+
+  /* ================================================================== KPI tiles and stats */
+  function kpi({ id, label: lab, help: hp, value, num, fmt: f, delta: d, good = "up", spark, labels, sparkFmt, sub, tone, onClick, hero } = {}) {
+    const v = h("b", { class: "kpi-v num" });
+    if (ok(num) && f) countUp(v, +num, f, { key: id ? "kpi-" + id : null }); else v.textContent = value ?? "—";
+    const sp = spark && spark.filter(ok).length > 1
+      ? html(UI.charts.spark(spark, { labels, fmt: sparkFmt || f || fmt.num, color: "var(--accent)", w: hero ? 240 : 160, h: hero ? 40 : 30 }))
+      : null;
+    // tone is accepted for old callers but no longer colours the number: the delta's arrow carries good or bad
+    const el = h(onClick ? "button" : "article", { type: onClick ? "button" : null, class: ["kpi", "k-kpi", hero && "hero"], dataset: id ? { kpi: id } : null, onclick: onClick || null },
+      h("span", { class: "kpi-l" }, lab, hp ? help(hp) : null), v,
+      ok(d) ? delta(d, good) : h("span"),
+      sub ? h("small", { class: "kpi-s" }, sub) : null, sp);
+    return el;
+  }
+  const kpis = (tiles, { cols } = {}) => h("div", { class: "k-kpis", style: cols ? { "--cols": cols } : null }, tiles.filter(Boolean));
+  const stats = (rows) => h("dl", { class: "k-stats" }, rows.filter(Boolean).map((r) =>
+    h("div", null, h("dt", null, r.label, r.help ? help(r.help) : null), h("dd", { class: ["num", r.tone === "pos" && "pos-t", r.tone === "neg" && "neg-t"] }, r.value), r.sub ? h("small", null, r.sub) : null)));
+
+  function seg(options, value, onChange, opts = {}) { const box = h("div", { class: "k-seg" }); const r = UI.charts.segmented(box, options, value, onChange, opts); return { ...r, el: box }; }
+
+  /* ================================================================== empty states and loading */
+  const ART = {
+    chart: '<path d="M10 52h52"/><path d="M16 44l10-12 9 7 13-18 10 9"/><circle cx="58" cy="30" r="3"/>',
+    inbox: '<path d="M10 38l8-22h36l8 22v14H10z"/><path d="M10 38h14l4 6h16l4-6h14"/>',
+    plug: '<path d="M26 14v12M46 14v12M20 26h32v8a16 16 0 0 1-32 0z"/><path d="M36 50v10"/>',
+    calm: '<circle cx="36" cy="36" r="22"/><path d="M27 34c2-2 4-2 6 0M39 34c2-2 4-2 6 0M28 44c5 4 11 4 16 0"/>',
+    search: '<circle cx="31" cy="31" r="15"/><path d="M42 42l14 14"/><path d="M25 31h12"/>',
+    box: '<path d="M12 24l24-10 24 10v26L36 60 12 50z"/><path d="M12 24l24 10 24-10M36 34v26"/>',
+    truck: '<path d="M8 20h34v26H8zM42 30h12l8 9v7H42z"/><circle cx="20" cy="50" r="5"/><circle cx="52" cy="50" r="5"/>',
+  };
+  function emptyState(el, { art = "chart", title, hint, action } = {}) {
+    const btn = action ? (action.href ? h("a", { class: "btn line sm", href: action.href }, action.label)
+      : h("button", { type: "button", class: "btn line sm", onclick: action.onClick }, action.label)) : null;
+    const node = h("div", { class: ["k-empty", "k-in"] },
+      h("span", { class: "k-art", html: `<svg viewBox="0 0 72 72" aria-hidden="true">${ART[art] || ART.chart}</svg>` }),
+      h("h3", null, title || "Nothing here yet"), hint ? h("p", null, hint) : null, btn);
+    if (el) el.replaceChildren(node);
+    return node;
+  }
+  function skeleton(el, kinds = "dashboard") {
+    if (kinds !== "dashboard") return UI.skeleton(el, kinds);
+    el.replaceChildren(h("div", { class: "sk-wrap k-skd", "aria-busy": "true", "aria-label": "Loading" },
+      h("div", { class: "sk take" }), h("div", { class: "k-skt" }, [0, 1, 2, 3].map(() => h("div", { class: "sk tile" }))), h("div", { class: "sk big" })));
+  }
+
+  /* ================================================================== cards and the person's layout */
+  function card({ id, title, help: hp, sub, tools, body, span, cls, hero } = {}) {
+    const b = h("div", { class: "k-body" });
+    const el = h("section", { class: ["card", "k-card", hero && "k-hero", cls], dataset: { card: id || "", span: String(span || 12) }, "aria-label": title || null },
+      title || tools ? h("div", { class: "card-h" }, title ? h("h2", null, title) : null, hp ? help(hp) : null, sub ? h("span", { class: "k-sub" }, sub) : null,
+        h("span", { class: "grow" }), tools || null) : null, b);
+    if (typeof body === "function") body(b); else if (body) b.append(body);
+    return el;
+  }
+
+  function headSlot() {
+    const head = document.querySelector(".screen .head");
+    if (!head) return null;
+    let slot = head.querySelector(".k-head");
+    if (!slot) { slot = h("div", { class: "k-head" }); const r = head.querySelector(".range"); r ? head.insertBefore(slot, r) : head.append(slot); }
+    return slot;
+  }
+  addEventListener("hashchange", () => { const s0 = document.querySelector(".k-head"); if (s0) s0.replaceChildren(); });
+
+  const GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
+  const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+  const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M10 6c.6-.1 1.3-.2 2-.2 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.8M6.6 7.6A17 17 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1"/></svg>';
+  const LAYOUT_ICO = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="4" rx="1.5"/><rect x="13.5" y="11" width="7" height="9" rx="1.5"/><rect x="3.5" y="14" width="7" height="6" rx="1.5"/></svg>';
+
+  /** K.layout(el, screenId, cards) -> {grid}. The person's order and hidden cards come from prefs.layout[screenId]. */
+  function layout(el, sid, cards, { edit = true } = {}) {
+    const grid = h("div", { class: "k-grid", dataset: { screen: sid } });
+    const byId = new Map(cards.filter(Boolean).map((c, i) => [c.dataset.card || "c" + i, c]));
+    const conf = () => (P.layout && P.layout[sid]) || { order: [], hidden: [] };
+    let editing = false;
+    function ordered() {
+      const ids = [...byId.keys()], o = conf().order || [];
+      return ids.slice().sort((a, b) => { const ia = o.indexOf(a), ib = o.indexOf(b); return (ia < 0 ? 999 + ids.indexOf(a) : ia) - (ib < 0 ? 999 + ids.indexOf(b) : ib); });
+    }
+    function save(order, hidden) { prefs.set({ layout: { ...P.layout, [sid]: { order, hidden } } }); }
+    function draw() {
+      const hidden = new Set(conf().hidden || []);
+      grid.classList.toggle("editing", editing);
+      grid.replaceChildren();
+      ordered().forEach((id, i) => {
+        const c = byId.get(id);
+        c.classList.toggle("k-off", hidden.has(id));
+        c.querySelector(":scope > .k-edit")?.remove();
+        if (hidden.has(id) && !editing) return;
+        if (editing) {
+          const name = c.getAttribute("aria-label") || id;
+          const mv = (d) => { const o = ordered(); const j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; save(o, [...hidden]); draw(); grid.querySelector(`[data-card="${id}"] .k-edit button[data-d="${d}"]`)?.focus(); };
+          const hide = () => { const hs = new Set(hidden); hs.has(id) ? hs.delete(id) : hs.add(id); save(ordered(), [...hs]); draw(); };
+          c.prepend(h("div", { class: "k-edit" },
+            h("span", { class: "k-grip", html: GRIP, title: "Drag to move" }), h("span", { class: "k-en" }, name),
+            h("button", { type: "button", class: "icon-btn", "data-d": "-1", "aria-label": `Move ${name} up`, onclick: () => mv(-1), disabled: i === 0 }, "↑"),
+            h("button", { type: "button", class: "icon-btn", "data-d": "1", "aria-label": `Move ${name} down`, onclick: () => mv(1), disabled: i === byId.size - 1 }, "↓"),
+            h("button", { type: "button", class: "icon-btn", "aria-label": hidden.has(id) ? `Show ${name}` : `Hide ${name}`, "aria-pressed": String(hidden.has(id)), onclick: hide,
+              html: hidden.has(id) ? EYE_OFF : EYE })));
+          c.draggable = true;
+        } else c.draggable = false;
+        grid.append(c);
+      });
+      const n = (conf().hidden || []).filter((x) => byId.has(x)).length;
+      if (btn) btn.querySelector(".k-lb").textContent = editing ? "Done" : n ? `Edit layout · ${n} hidden` : "Edit layout";
+    }
+    // drag to reorder (edit mode)
+    let dragId = null;
+    grid.addEventListener("dragstart", (e) => { const c = e.target.closest?.("[data-card]"); if (!editing || !c) return; dragId = c.dataset.card; c.classList.add("k-drag"); e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", dragId); } catch (x) { /* old browsers */ } });
+    grid.addEventListener("dragend", (e) => { e.target.closest?.("[data-card]")?.classList.remove("k-drag"); dragId = null; });
+    grid.addEventListener("dragover", (e) => { if (dragId) e.preventDefault(); });
+    grid.addEventListener("drop", (e) => {
+      if (!dragId) return; e.preventDefault();
+      const over = e.target.closest?.("[data-card]"); if (!over || over.dataset.card === dragId) return;
+      const o = ordered().filter((x) => x !== dragId); o.splice(o.indexOf(over.dataset.card), 0, dragId);
+      save(o, conf().hidden || []); draw();
+    });
+    let btn = null;
+    if (edit) {
+      btn = h("button", { type: "button", class: "btn line sm k-lay", "aria-pressed": "false" }, html(LAYOUT_ICO), h("span", { class: "k-lb" }, "Edit layout"));
+      btn.addEventListener("click", () => { editing = !editing; btn.setAttribute("aria-pressed", String(editing)); draw(); if (editing) toast("Drag cards, or use ↑ ↓. The eye hides a card.", "ok"); });
+      const reset = h("button", { type: "button", class: "btn text sm k-reset", onclick: () => { save([], []); draw(); } }, "Reset");
+      const slot = headSlot();
+      if (slot) slot.replaceChildren(btn, reset);
+    }
+    draw();
+    el.append(grid);
+    return { grid, redraw: draw };
+  }
+
+  /* ================================================================== the rail: favourites, hidden, order */
+  const FIXED = new Set(["settings"]);   // always reachable (Appearance lives there)
+  function rail(r) {
+    const anchors = [...r.querySelectorAll("a[data-id]")];
+    if (!anchors.length) return;
+    if (!r.dataset.kGroups || anchors.some((a) => a.dataset.grp === undefined)) {   // remember lib.js's groups once (the hairlines between them)
+      let g = 0;
+      let i = 0;
+      for (const n of [...r.children]) { if (n.tagName === "HR") g++; else if (n.dataset.id) { n.dataset.grp = String(g); n.dataset.nat = String(i++); } }
+      r.dataset.kGroups = String(g + 1);
+    }
+    const pins = (P.rail.pinned || []).filter((id) => anchors.some((a) => a.dataset.id === id));
+    const hid = new Set((P.rail.hidden || []).filter((id) => !FIXED.has(id) && !pins.includes(id)));
+    const order = P.rail.order || [];
+    const cur = location.hash.slice(1).split("/")[0];
+    const groups = Array.from({ length: +r.dataset.kGroups }, () => []);
+    for (const a of anchors) {
+      a.hidden = hid.has(a.dataset.id) && a.dataset.id !== cur;
+      if (!pins.includes(a.dataset.id)) groups[+a.dataset.grp || 0].push(a);
+    }
+    const nat = new Map(anchors.map((a) => [a.dataset.id, +a.dataset.nat || 0]));
+    const rank = (id) => { const i = order.indexOf(id); return i < 0 ? 1000 + nat.get(id) : i; };
+    const kids = [];
+    if (pins.length) {
+      kids.push(h("span", { class: "k-favh", "aria-hidden": "true" }, "Favourites"));
+      for (const id of pins) kids.push(anchors.find((a) => a.dataset.id === id));
+      kids.push(h("hr", { "aria-hidden": "true", class: "k-favhr" }));
+    }
+    let names = [];
+    try { names = JSON.parse(r.dataset.groups || "[]"); } catch (e) { names = []; }
+    groups.forEach((g, i) => {
+      g.sort((a, b) => (FIXED.has(a.dataset.id) ? 1 : 0) - (FIXED.has(b.dataset.id) ? 1 : 0) || rank(a.dataset.id) - rank(b.dataset.id));
+      if (!g.some((a) => !a.hidden)) { kids.push(...g); return; }
+      if (names[i]) kids.push(h("span", { class: "k-grph", "aria-hidden": "true" }, names[i]));   // a Linear-style group label
+      else if (i > 0) kids.push(h("hr", { "aria-hidden": "true" }));
+      kids.push(...g);
+    });
+    r.replaceChildren(...kids);
+  }
+
+  /* ================================================================== Settings > Appearance */
+  function appearance() {
+    const body = h("div", { class: "k-app" });
+    const row = (lab, hp, control) => h("div", { class: "k-arow" }, h("span", { class: "k-alab" }, lab, hp ? help(hp) : null), control);
+    const segOf = (key, opts) => seg(opts, P[key], (v) => { prefs.set({ [key]: v }); toast("Saved for you on this console.", "ok", { ms: 1800 }); }, { small: true, label: key }).el;
+    body.append(
+      row("Theme", null, segOf("theme", [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }])),
+      row("Density", "Compact fits more on the screen.", segOf("density", [{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }])),
+      row("Numbers", "Lakh and crore, or thousand and million. The currency comes from the brand.", segOf("numbers", [{ value: "indian", label: `${symbol}1.2L · ${symbol}3.4Cr` }, { value: "intl", label: `${symbol}120K · ${symbol}34M` }])),
+      row("Words", "Plain words spell things out; expert terms use the short names.", segOf("terms", [{ value: "plain", label: "Plain words" }, { value: "expert", label: "Expert terms" }])),
+      row("Opens on", "The date range a screen starts with.", segOf("range", [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }, { value: "12m", label: "12m" }])),
+      row("Motion", "Less motion turns off count-ups and slides.", segOf("motion", [{ value: "full", label: "Full" }, { value: "less", label: "Less" }])));
+    const list = h("ul", { class: "k-rl", "aria-label": "Sidebar screens" });
+    const drawList = () => {
+      const screens = [...document.querySelectorAll("#rail a[data-id]")].map((a) => ({ id: a.dataset.id, label: a.querySelector(".lbl")?.textContent || a.dataset.id }));
+      const pins = P.rail.pinned || [], hid = new Set(P.rail.hidden || []);
+      list.replaceChildren(...screens.map((sc, i) => {
+        const pin = pins.includes(sc.id);
+        const setRail = (patch) => prefs.set({ rail: { ...P.rail, ...patch } });
+        const move = (d) => { const ids = screens.map((x) => x.id); const j = i + d; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; setRail({ order: ids }); drawList(); };
+        return h("li", { class: [pin && "pin", hid.has(sc.id) && "off"] },
+          h("button", { type: "button", class: "icon-btn k-star", "aria-pressed": String(pin), "aria-label": pin ? `Unpin ${sc.label}` : `Pin ${sc.label} to favourites`,
+            onclick: () => { setRail({ pinned: pin ? pins.filter((x) => x !== sc.id) : [...pins, sc.id] }); drawList(); },
+            html: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6z"/></svg>` }),
+          h("span", { class: "k-rn" }, sc.label),
+          h("button", { type: "button", class: "icon-btn", "aria-label": `Move ${sc.label} up`, onclick: () => move(-1) }, "↑"),
+          h("button", { type: "button", class: "icon-btn", "aria-label": `Move ${sc.label} down`, onclick: () => move(1) }, "↓"),
+          FIXED.has(sc.id) ? h("span", { class: "k-rfix" }) : h("button", { type: "button", class: "icon-btn", "aria-pressed": String(hid.has(sc.id)), "aria-label": hid.has(sc.id) ? `Show ${sc.label}` : `Hide ${sc.label}`,
+            html: hid.has(sc.id) ? EYE_OFF : EYE, onclick: () => { const x = new Set(hid); x.has(sc.id) ? x.delete(sc.id) : x.add(sc.id); setRail({ hidden: [...x] }); drawList(); } }));
+      }));
+    };
+    drawList();
+    const layouts = Object.keys(P.layout || {}).length;
+    body.append(h("div", { class: "k-arow k-arail" }, h("span", { class: "k-alab" }, "Sidebar", help("Star a screen to pin it under Favourites. The eye hides it; Ctrl K still finds it.")), list),
+      h("div", { class: "k-afoot" },
+        h("button", { type: "button", class: "btn line sm", disabled: !layouts, onclick: (e) => { prefs.set({ layout: {} }); e.currentTarget.disabled = true; toast("Every screen is back to its first layout.", "ok"); } }, "Reset card layouts"),
+        h("button", { type: "button", class: "btn text sm", onclick: () => { prefs.reset(); toast("Back to the first look.", "ok"); location.reload(); } }, "Reset everything")));
+    return card({ id: "appearance", title: "Appearance", help: "Only changes how the console looks to you. Saved on this console for your login.", body, cls: "k-appc" });
+  }
+
+  /* ================================================================== charts */
+  const mounted = new Map();
+  const ro = "ResizeObserver" in window ? new ResizeObserver((es) => {
+    for (const e of es) { const m = mounted.get(e.target); if (!m) continue; const w = Math.round(e.contentRect.width); if (Math.abs(w - m.w) > 1) { m.w = w; m.draw(); } }
+  }) : null;
+  function mount(el, draw) { mounted.set(el, { draw, w: Math.round(el.clientWidth) }); draw(); ro && ro.observe(el); }
+  function frame(el, { legend, table, label }) {
+    el.classList.add("chart", "k-chart"); el.classList.remove("has-table"); el.replaceChildren();
+    const top = h("div", { class: "chart-top" });
+    top.append(legend && legend.length ? h("ul", { class: "legend", "aria-label": "Legend" }, legend.map((l) => h("li", null, h("i", { class: ["k", l.kind || "box"], style: { background: l.color } }), l.name))) : h("span", { class: "grow" }));
+    const body = h("div", { class: "chart-body" });
+    if (table) {
+      const b = h("button", { type: "button", class: "tbl-btn", "aria-pressed": "false" }, "Table"); let tv = null;
+      b.addEventListener("click", () => {
+        const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(on)); el.classList.toggle("has-table", on);
+        if (on) { const t = table(); tv = h("div", { class: "tview" }, h("table", { class: "t" }, h("thead", null, h("tr", null, t.cols.map((c) => h("th", { class: c.n ? "n" : null, scope: "col" }, c.label)))),
+          h("tbody", null, t.rows.map((r) => h("tr", null, r.map((v, i) => h("td", { class: t.cols[i] && t.cols[i].n ? "n" : null }, v))))))); el.append(tv); }
+        else if (tv) { tv.remove(); tv = null; }
+      });
+      top.append(b);
+    }
+    el.append(top, body);
+    if (label) el.setAttribute("aria-label", label);
+    return body;
+  }
+  const W0 = (b) => Math.max(240, b.clientWidth || b.parentElement?.clientWidth || 560);
+  function yTicks(lo, hi) { return UI.charts.ticks(lo, hi, 4); }
+  function axisY(svg, tk, Y, ml, W, mr, f) {
+    const g = s("g", { class: "axis" });
+    for (const v of tk) { svg.append(s("line", { class: "gridline", x1: ml, x2: W - mr, y1: Y(v), y2: Y(v) })); g.append(s("text", { x: ml - 8, y: Y(v) + 4, "text-anchor": "end" }, f(v))); }
+    svg.append(g);
+  }
+  const barPath = (x, y0, y1, w, r) => {   // rounded at the data end, square at the baseline
+    const up = y1 <= y0, hh = Math.abs(y1 - y0); r = Math.min(r, w / 2, hh);
+    if (hh < 0.5) return `M${x} ${y0}h${w}v${up ? -0.5 : 0.5}h${-w}Z`;
+    return up ? `M${x} ${y0}V${y1 + r}a${r} ${r} 0 0 1 ${r} ${-r}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}V${y0}Z`
+      : `M${x} ${y0}V${y1 - r}a${r} ${r} 0 0 0 ${r} ${r}h${w - 2 * r}a${r} ${r} 0 0 0 ${r} ${-r}V${y0}Z`;
+  };
+  const toneFill = (t) => (t === "pos" ? "var(--pos)" : t === "neg" ? "var(--neg)" : t === "muted" ? "var(--s3)" : "var(--c1)");
+  const xLabel = (svg, x, y, text, anchor = "middle") => svg.append(s("text", { class: "k-xl", x, y, "text-anchor": anchor }, text));
+  /** a two-line axis label when the words do not fit one line */
+  function xLabel2(svg, x, y, text, max) {
+    const t = String(text);
+    if (t.length <= max || !t.includes(" ")) return xLabel(svg, x, y, t.length > max + 2 ? t.slice(0, max) + "…" : t);
+    const cut = t.lastIndexOf(" ", Math.max(max, t.indexOf(" ")));
+    const a = t.slice(0, cut > 0 ? cut : t.indexOf(" ")), b = t.slice(a.length + 1);
+    svg.append(s("text", { class: "k-xl", x, y: y - 6, "text-anchor": "middle" }, s("tspan", { x, dy: 0 }, a), s("tspan", { x, dy: 12 }, b.length > max + 2 ? b.slice(0, max) + "…" : b)));
+  }
+
+  /** vertical ranked bars */
+  function vbars(el, rows, o = {}) {
+    const R = rows.filter((r) => ok(r.value)).map((r) => ({ ...r, value: +r.value }));
+    const f = o.fmt || fmt.num;
+    const body = frame(el, { label: o.label, table: () => ({ cols: [{ label: o.labelCol || "Name" }, { label: o.valueCol || "Value", n: true }], rows: R.map((r) => [r.label, f(r.value)]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      const W = W0(body), H = o.height || 220;
+      let lo = Math.min(0, ...R.map((r) => r.value)), hi = Math.max(0, ...R.map((r) => r.value), o.mark ? o.mark.value : 0);
+      const tk = yTicks(lo, hi); lo = tk[0]; hi = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => f(v).length)) * 6.8 + 10, mr = 8, mt = 12, mb = 38;
+      const step = (W - ml - mr) / Math.max(1, R.length), bw = clamp(step * 0.62, 4, 28);
+      const Y = (v) => mt + (1 - (v - lo) / (hi - lo || 1)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": o.label || "Bars" });
+      axisY(svg, tk, Y, ml, W, mr, f);
+      R.forEach((r, i) => {
+        const x = ml + i * step + (step - bw) / 2, y0 = Y(0), y1 = Y(r.value);
+        const bar = s("path", { class: "k-bar", d: barPath(x, y0, y1, bw, 4), style: `fill:${toneFill(r.tone)};--i:${i}` });
+        const hit = s("rect", { x: ml + i * step, y: mt, width: step, height: H - mt - mb, fill: "transparent", style: o.onClick ? "cursor:pointer" : null, tabindex: "0", role: "img", "aria-label": `${r.label}: ${f(r.value)}` });
+        const show = (e) => { bar.classList.add("hot"); const b = hit.getBoundingClientRect(); tip.show(tip.rows(r.label, [{ value: f(r.value), color: toneFill(r.tone), name: r.note || "" }]), e && e.clientX ? e.clientX : b.left + b.width / 2, e && e.clientY ? e.clientY : b.top); };
+        hit.addEventListener("pointermove", show); hit.addEventListener("focus", () => show());
+        hit.addEventListener("pointerleave", () => { bar.classList.remove("hot"); tip.hide(); }); hit.addEventListener("blur", () => { bar.classList.remove("hot"); tip.hide(); });
+        if (o.onClick) { hit.addEventListener("click", () => o.onClick(r)); hit.addEventListener("keydown", (e) => { if (e.key === "Enter") o.onClick(r); }); }
+        svg.append(bar, hit);
+        if (step > 34 || i % Math.ceil(34 / step) === 0) xLabel2(svg, x + bw / 2, H - 10, r.short || r.label, Math.max(3, Math.floor(step / 6.5)));
+      });
+      svg.append(s("line", { class: "k-base", x1: ml, x2: W - mr, y1: Y(0), y2: Y(0) }));
+      if (o.mark) { svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Y(o.mark.value), y2: Y(o.mark.value) })); if (o.mark.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Y(o.mark.value) - 6, "text-anchor": "end" }, o.mark.label)); }
+      body.append(svg);
+    });
+  }
+
+  /** stacked columns: parts in ink shades with a 2px surface gap */
+  function stacked(el, rows, o = {}) {
+    const keys = o.keys || [];
+    const shade = (i) => o.colors?.[i] || ["var(--c1)", "var(--s5)", "var(--s3)", "var(--s6)", "var(--s4)", "var(--s2)"][i % 6];
+    const f = o.fmt || fmt.num;
+    const body = frame(el, { label: o.label, legend: keys.map((k, i) => ({ name: k.name || k.key, color: shade(i) })),
+      table: () => ({ cols: [{ label: o.labelCol || "Day" }, ...keys.map((k) => ({ label: k.name || k.key, n: true })), { label: "Total", n: true }],
+        rows: rows.map((r) => [r.label, ...keys.map((k) => f(r.parts[k.key] || 0)), f(keys.reduce((a, k) => a + (+r.parts[k.key] || 0), 0))]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      const W = W0(body), H = o.height || 220;
+      const tot = rows.map((r) => keys.reduce((a, k) => a + Math.max(0, +r.parts[k.key] || 0), 0));
+      const tk = yTicks(0, Math.max(1, ...tot)), hi = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => f(v).length)) * 6.8 + 10, mr = 8, mt = 12, mb = 30;
+      const step = (W - ml - mr) / Math.max(1, rows.length), bw = clamp(step * 0.66, 3, 26);
+      const Y = (v) => mt + (1 - v / hi) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": o.label || "Stacked bars" });
+      axisY(svg, tk, Y, ml, W, mr, f);
+      rows.forEach((r, i) => {
+        const x = ml + i * step + (step - bw) / 2; let acc = 0;
+        const g = s("g", { class: "k-stk" });
+        keys.forEach((k, j) => {
+          const v = Math.max(0, +r.parts[k.key] || 0); if (!v) return;
+          const y1 = Y(acc + v), y0 = Y(acc); acc += v;
+          const top = keys.slice(j + 1).every((kk) => !(+r.parts[kk.key] > 0));
+          g.append(s("path", { d: top ? barPath(x, y0, y1 + 1, bw, 3) : `M${x} ${y0}V${y1 + 1}h${bw}V${y0}Z`, style: `fill:${shade(j)}` }));
+        });
+        const hit = s("rect", { x: ml + i * step, y: mt, width: step, height: H - mt - mb, fill: "transparent" });
+        hit.addEventListener("pointermove", (e) => { g.classList.add("hot"); tip.show(tip.rows(r.label, [...keys.map((k, j) => ({ value: f(+r.parts[k.key] || 0), color: shade(j), name: k.name || k.key })), { value: f(tot[i]), name: "total", color: "transparent" }]), e.clientX, e.clientY); });
+        hit.addEventListener("pointerleave", () => { g.classList.remove("hot"); tip.hide(); });
+        svg.append(g, hit);
+        const every = Math.ceil(44 / step);
+        if (i % every === 0) xLabel(svg, x + bw / 2, H - 10, r.short || r.label);
+      });
+      svg.append(s("line", { class: "k-base", x1: ml, x2: W - mr, y1: Y(0), y2: Y(0) }));
+      body.append(svg);
+    });
+  }
+
+  /** waterfall: a start total, steps that add (green) or take away (red), and ink totals */
+  function waterfall(el, steps, o = {}) {
+    const f = o.fmt || ((v) => fmt.inr(v, { sign: true }));
+    const body = frame(el, { label: o.label, table: () => ({ cols: [{ label: "Step" }, { label: "Amount", n: true }], rows: steps.map((x) => [x.label, x.total ? fmt.inr(x.value) : f(x.value)]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      const W = W0(body), H = o.height || 240;
+      let run = 0; const bars = steps.map((x) => {
+        if (x.total) { run = +x.value; return { ...x, a: 0, b: run }; }
+        const a = run; run += +x.value; return { ...x, a, b: run };
+      });
+      let lo = Math.min(0, ...bars.flatMap((b) => [b.a, b.b])), hi = Math.max(0, ...bars.flatMap((b) => [b.a, b.b]));
+      const tk = yTicks(lo, hi); lo = tk[0]; hi = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => fmt.inr(v).length)) * 6.8 + 10, mr = 8, mt = 16, mb = 40;
+      const step = (W - ml - mr) / bars.length, bw = clamp(step * 0.6, 10, 56);
+      const Y = (v) => mt + (1 - (v - lo) / (hi - lo || 1)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": o.label || "Waterfall" });
+      axisY(svg, tk, Y, ml, W, mr, (v) => fmt.inr(v));
+      bars.forEach((b, i) => {
+        const x = ml + i * step + (step - bw) / 2, top = Math.min(Y(b.a), Y(b.b)), hh = Math.max(1, Math.abs(Y(b.a) - Y(b.b)));
+        const fill = b.total ? (b.b < 0 ? "var(--neg)" : "var(--s5)") : b.value >= 0 ? "var(--pos)" : "var(--neg)";
+        const r = s("rect", { class: "k-bar", x, y: top, width: bw, height: hh, rx: 3, style: `fill:${fill};--i:${i}` });
+        if (i < bars.length - 1) svg.append(s("line", { class: "k-wfl", x1: x + bw, x2: x + step, y1: Y(b.b), y2: Y(b.b) }));
+        const val = b.total ? fmt.inr(b.b) : f(b.value);
+        svg.append(r, s("text", { class: "k-vl", x: x + bw / 2, y: top - 5, "text-anchor": "middle" }, val));
+        xLabel2(svg, x + bw / 2, H - 12, b.label, Math.max(6, Math.floor(step / 6.5)));
+        const hit = s("rect", { x: ml + i * step, y: mt, width: step, height: H - mt - mb, fill: "transparent", tabindex: "0", "aria-label": `${b.label}: ${val}` });
+        const show = (e) => { r.classList.add("hot"); const bb = hit.getBoundingClientRect(); tip.show(tip.rows(b.label, [{ value: val, color: fill, name: b.note || (b.total ? "total" : b.value >= 0 ? "adds" : "takes away") }]), e?.clientX ?? bb.left + bb.width / 2, e?.clientY ?? bb.top); };
+        hit.addEventListener("pointermove", show); hit.addEventListener("focus", () => show());
+        hit.addEventListener("pointerleave", () => { r.classList.remove("hot"); tip.hide(); }); hit.addEventListener("blur", () => { r.classList.remove("hot"); tip.hide(); });
+        svg.append(hit);
+      });
+      svg.append(s("line", { class: "k-base", x1: ml, x2: W - mr, y1: Y(0), y2: Y(0) }));
+      body.append(svg);
+    });
+  }
+
+  /** donut: up to 5 parts in ink shades; more parts fold into "Other" */
+  function donut(el, parts, o = {}) {
+    const f = o.fmt || fmt.num;
+    let P0 = parts.filter((p) => ok(p.value) && +p.value > 0).map((p) => ({ ...p, value: +p.value })).sort((a, b) => b.value - a.value);
+    if (P0.length > 5) { const rest = P0.slice(4); P0 = [...P0.slice(0, 4), { name: "Other", value: rest.reduce((a, p) => a + p.value, 0) }]; }
+    const tot = P0.reduce((a, p) => a + p.value, 0) || 1;
+    const shade = (i) => P0[i].color || ["var(--c1)", "var(--s5)", "var(--s3)", "var(--s6)", "var(--s2)"][i];
+    const size = o.size || 148, r = o.pie ? 10.5 : 15.9;   // a pie is the same ring drawn as wide as its radius
+    let off = 25;
+    const svg = s("svg", { viewBox: "0 0 42 42", class: ["k-donut-s", o.pie && "pie"].filter(Boolean).join(" "), "aria-hidden": "true" }, s("circle", { class: "trk", cx: 21, cy: 21, r }));
+    const segs = P0.map((p, i) => {
+      const len = (p.value / tot) * 100, gap = P0.length > 1 ? (o.pie ? 0.5 : 0.8) : 0;
+      const c = s("circle", { class: "k-dseg", cx: 21, cy: 21, r, pathLength: 100, "stroke-dasharray": `0 100`, "stroke-dashoffset": off, style: `stroke:${shade(i)}` });
+      const target = `${Math.max(0.1, len - gap).toFixed(2)} ${(100 - len + gap).toFixed(2)}`;
+      off -= len;
+      svg.append(c);
+      c.style.pointerEvents = "stroke";
+      hover(c, () => tip.rows(p.name, [{ value: f(p.value), color: shade(i), name: fmt.pct(p.value / tot) + " of the total" }]));
+      return { c, target };
+    });
+    const go = () => segs.forEach((x) => x.c.setAttribute("stroke-dasharray", x.target));
+    lessMotion() ? go() : setTimeout(go, 30);
+    const legend = h("ul", { class: "k-dleg" }, P0.map((p, i) => {
+      const li = h("li", { tabindex: "0" }, h("i", { style: { background: shade(i) } }), h("span", null, p.name), h("b", { class: "num" }, f(p.value)), h("small", { class: "num" }, fmt.pct(p.value / tot)));
+      hover(li, () => tip.rows(p.name, [{ value: f(p.value), color: shade(i), name: fmt.pct(p.value / tot) + " of the total" }]));
+      li.addEventListener("pointerenter", () => segs[i].c.classList.add("hot")); li.addEventListener("pointerleave", () => segs[i].c.classList.remove("hot"));
+      return li;
+    }));
+    const box = h("div", { class: "k-donut", role: "img", "aria-label": o.label || P0.map((p) => `${p.name} ${fmt.pct(p.value / tot)}`).join(", ") },
+      h("div", { class: "k-dring", style: { width: size + "px", height: size + "px" } }, svg, o.pie ? null : h("div", { class: "k-dc" }, h("b", { class: "num" }, o.center ?? f(tot)), o.sub ? h("span", null, o.sub) : null)), legend);
+    el.replaceChildren(box);
+    return box;
+  }
+
+  /** bullet: value bar vs a target tick and a break-even tick on one track */
+  function bullet(el, o = {}) {
+    const f = o.fmt || fmt.num, v = +o.value || 0;
+    const marks = [ok(o.target) ? +o.target : null, ok(o.breakeven) ? +o.breakeven : null].filter((x) => x !== null);
+    const max = o.max || Math.max(v, ...marks, 1) * 1.15;
+    const good = o.good || "up";
+    const ref = ok(o.breakeven) ? +o.breakeven : ok(o.target) ? +o.target : null;
+    const bad = ref !== null && (good === "up" ? v < ref : v > ref);
+    const pct = (x) => clamp((x / max) * 100, 0, 100) + "%";
+    const bar = h("i", { class: ["k-bv", ref !== null && (bad ? "neg" : "pos")], style: { width: "0%" } });
+    const node = h("div", { class: "k-bullet", role: "img", tabindex: "0",
+      "aria-label": `${o.label || "Value"} ${f(v)}` + (ok(o.target) ? `, target ${f(o.target)}` : "") + (ok(o.breakeven) ? `, break-even ${f(o.breakeven)}` : "") },
+      o.label ? h("span", { class: "k-bl" }, o.label, h("b", { class: ["num", ref !== null && (bad ? "neg-t" : "pos-t")] }, f(v))) : null,
+      h("span", { class: "k-bt" }, bar,
+        ok(o.target) ? h("i", { class: "k-bm tgt", style: { left: pct(o.target) } }) : null,
+        ok(o.breakeven) ? h("i", { class: "k-bm be", style: { left: pct(o.breakeven) } }) : null),
+      o.scale !== false ? (() => {
+        // tick labels only where they cannot collide with the ends or each other
+        const at = (x) => (x / max) * 100, room = (x) => at(x) > 14 && at(x) < 80;
+        const showBe = ok(o.breakeven) && room(+o.breakeven);
+        const showT = ok(o.target) && room(+o.target) && !(showBe && Math.abs(at(+o.target) - at(+o.breakeven)) < 18);
+        return h("span", { class: "k-bs" }, h("span", null, f(0)), showBe ? h("span", { style: { left: pct(o.breakeven) } }, "break-even") : null,
+          showT ? h("span", { style: { left: pct(o.target) } }, "target") : null, h("span", null, f(max)));
+      })() : null);
+    hover(node, () => tip.rows(o.label || "Value", [{ value: f(v), color: bad ? "var(--neg)" : ref !== null ? "var(--pos)" : "var(--c1)", name: "now" },
+      ...(ok(o.target) ? [{ value: f(o.target), name: "target", color: "var(--text)", rule: true }] : []),
+      ...(ok(o.breakeven) ? [{ value: f(o.breakeven), name: "break-even", color: "var(--text)", rule: true }] : [])]));
+    const go = () => { bar.style.width = pct(v); };
+    lessMotion() ? go() : setTimeout(go, 30);
+    if (el) el.replaceChildren(node);
+    return node;
+  }
+
+  /** calendar heatmap: weeks as columns, Mon-Sun rows */
+  function calendar(el, days, o = {}) {
+    const f = o.fmt || fmt.num;
+    const D = days.filter((d) => d && d.date).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const body = frame(el, { label: o.label, table: () => ({ cols: [{ label: "Day" }, { label: o.name || "Value", n: true }], rows: D.map((d) => [fmt.date(d.date) + " " + fmt.weekday(d.date), ok(d.value) ? f(d.value) : "—"]) }) });
+    if (!D.length) { body.append(h("p", { class: "muted" }, "No days in this range.")); return; }
+    const vals = D.map((d) => d.value).filter(ok).map(Number);
+    const lo = Math.min(...vals), hi = Math.max(...vals), div = o.diverging !== undefined ? o.diverging : lo < 0 && hi > 0;
+    const amax = Math.max(1e-9, ...vals.map(Math.abs));
+    const fill = (v) => {
+      if (!ok(v)) return null;
+      if (div) { if (Math.abs(v) < amax * 0.04) return "color-mix(in oklab, var(--neutral) 55%, var(--panel))"; return `color-mix(in oklab, var(${v > 0 ? "--pos" : "--neg"}) ${Math.round(30 + (Math.abs(v) / amax) * 70)}%, var(--panel))`; }
+      return `var(--seq${hi === lo ? 3 : 1 + Math.round(((v - lo) / (hi - lo)) * 4)})`;
+    };
+    const first = UI.dates.add(D[0].date, -UI.dates.dow(D[0].date));
+    const byDate = new Map(D.map((d) => [d.date, d]));
+    const weeks = Math.ceil(UI.dates.days(first, D[D.length - 1].date) / 7);
+    const grid = h("div", { class: "k-cal", style: { "--weeks": weeks } });
+    const months = h("div", { class: "k-calm", style: { "--weeks": weeks } });
+    let lastM = null;
+    for (let w = 0; w < weeks; w++) {
+      const wd = UI.dates.add(first, w * 7), m = wd.slice(5, 7);
+      months.append(h("span", null, m !== lastM ? fmt.date(wd).split(" ")[1] : ""));
+      lastM = m;
+      for (let d = 0; d < 7; d++) {
+        const iso = UI.dates.add(first, w * 7 + d), x = byDate.get(iso);
+        if (!x) { grid.append(h("i", { class: "none", style: { gridColumn: w + 1, gridRow: d + 1 } })); continue; }
+        const c = h("i", { class: ["v", x.note && "note"], tabindex: "0", style: { gridColumn: w + 1, gridRow: d + 1, background: fill(x.value) || "var(--raise)" }, "aria-label": `${fmt.date(iso)}: ${ok(x.value) ? f(x.value) : "no data"}` });
+        hover(c, () => tip.rows(`${fmt.weekday(iso)} ${fmt.date(iso)}`, [{ value: ok(x.value) ? f(x.value) : "—", color: fill(x.value) || "var(--raise)", name: x.note || o.name || "" }]));
+        grid.append(c);
+      }
+    }
+    const rows = h("div", { class: "k-calr", "aria-hidden": "true" }, ["Mon", "", "Wed", "", "Fri", "", "Sun"].map((t) => h("span", null, t)));
+    const sw = div ? ["--neg", null, "--pos"].flatMap((k, j) => (k ? [70, 40].map((p) => (j === 0 ? p : 110 - p)).map((p) => `color-mix(in oklab, var(${k}) ${p}%, var(--panel))`) : ["color-mix(in oklab, var(--neutral) 55%, var(--panel))"])) : [1, 2, 3, 4, 5].map((l) => `var(--seq${l})`);
+    body.append(h("div", { class: "k-calw", role: "img", "aria-label": o.label || "Calendar" }, h("div"), months, rows, grid),
+      h("div", { class: "scale" }, h("span", null, o.low || (div ? "Loss" : "Low")), sw.map((c) => h("i", { style: { background: c } })), h("span", null, o.high || (div ? "Profit" : "High")),
+        D.some((d) => d.note) ? h("span", { class: "k-caln" }, "• " + (o.noteLabel || "marked day")) : null));
+  }
+
+  /** scatter: one dot per thing; hover the nearest; optional reference line */
+  function scatter(el, pts, o = {}) {
+    const P1 = pts.filter((p) => ok(p.x) && ok(p.y) && (!o.logX || +p.x > 0)).map((p) => ({ ...p, x: +p.x, y: +p.y }));
+    const xf = o.xFmt || fmt.num, yf = o.yFmt || fmt.num;
+    const body = frame(el, { label: o.label,
+      legend: o.legend || null,
+      table: () => ({ cols: [{ label: "Name" }, { label: o.xLabel || "x", n: true }, { label: o.yLabel || "y", n: true }], rows: P1.map((p) => [p.label, xf(p.x), yf(p.y)]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      if (!P1.length) { body.append(h("p", { class: "muted" }, "Nothing to plot.")); return; }
+      const W = W0(body), H = o.height || 260;
+      const tx = (v) => (o.logX ? Math.log10(v) : v);
+      let x0 = Math.min(...P1.map((p) => tx(p.x))), x1 = Math.max(...P1.map((p) => tx(p.x)));
+      if (x0 === x1) { x0 -= 1; x1 += 1; }
+      const padX = (x1 - x0) * 0.06; x0 -= padX; x1 += padX;
+      if (!o.logX) x0 = Math.min(0, x0);
+      const ys = P1.map((p) => p.y).concat(o.hline ? [+o.hline.y] : []);
+      const tk = yTicks(Math.min(0, ...ys), Math.max(...ys) * 1.05); const y0 = tk[0], y1 = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => yf(v).length)) * 6.8 + 10, mr = 14, mt = 14, mb = 34;
+      const X = (v) => ml + ((tx(v) - x0) / (x1 - x0)) * (W - ml - mr), Y = (v) => mt + (1 - (v - y0) / (y1 - y0 || 1)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", tabindex: "0", "aria-label": o.label || "Scatter" });
+      axisY(svg, tk, Y, ml, W, mr, yf);
+      const xt = o.logX ? [1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7].filter((v) => tx(v) >= x0 && tx(v) <= x1) : yTicks(x0, x1).filter((v) => v >= x0 && v <= x1);
+      xt.forEach((v) => xLabel(svg, X(v), H - 16, xf(v)));
+      if (o.xLabel) svg.append(s("text", { class: "k-axl", x: W - mr, y: H - 2, "text-anchor": "end" }, o.xLabel));
+      if (o.yLabel) svg.append(s("text", { class: "k-axl", x: ml, y: 9, "text-anchor": "start" }, o.yLabel));
+      if (o.hline) { svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Y(+o.hline.y), y2: Y(+o.hline.y) })); if (o.hline.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Y(+o.hline.y) - 6, "text-anchor": "end" }, o.hline.label)); }
+      if (o.vline && ok(o.vline.x) && (!o.logX || +o.vline.x > 0)) {
+        const vx = X(+o.vline.x);
+        svg.append(s("line", { class: "mk", x1: vx, x2: vx, y1: mt, y2: H - mb }));
+        if (o.vline.label) svg.append(s("text", { class: "mk-l", x: vx + 5, y: mt + 10 }, o.vline.label));
+        if (o.quads && o.hline) {   // quadrant names in the four corners: [top-left, top-right, bottom-left, bottom-right]
+          const hy = Y(+o.hline.y), q = o.quads, top = hy - mt > 30, bot = H - mb - hy > 24;
+          [[ml + 6, mt + 24, "start", top && q[0]], [W - mr - 6, mt + 24, "end", top && q[1]], [ml + 6, H - mb - 8, "start", bot && q[2]], [W - mr - 6, H - mb - 8, "end", bot && q[3]]]
+            .forEach(([qx, qy, a, t]) => { if (t) svg.append(s("text", { class: "k-quad", x: qx, y: qy, "text-anchor": a }, t)); });
+        }
+      }
+      const rmax = Math.max(1, ...P1.map((p) => +p.r || 0)), big = o.rMax || 12;
+      const dots = P1.slice().sort((a, b) => (+b.r || 0) - (+a.r || 0)).map((p) => {
+        const rr = p.r ? 4 + Math.sqrt(+p.r / rmax) * big : 5;
+        const col = toneFill(p.tone);
+        const c = s("circle", { class: ["k-dot", p.tone, o.bubble && "bub"].filter(Boolean).join(" "), cx: X(p.x), cy: Y(p.y), r: rr, style: o.bubble ? `fill:${col};stroke:${col}` : `fill:${col}` });
+        svg.append(c);
+        return { p, c, cx: X(p.x), cy: Y(p.y) };
+      });
+      const hit = s("rect", { x: 0, y: 0, width: W, height: H, fill: "transparent", style: o.onClick ? "cursor:pointer" : "cursor:crosshair" });
+      svg.append(hit);
+      let cur = null;
+      const near = (e) => { const r = svg.getBoundingClientRect(), k = W / r.width, px = (e.clientX - r.left) * k, py = (e.clientY - r.top) * k; let b = null, bd = 900; for (const d of dots) { const dd = (d.cx - px) ** 2 + (d.cy - py) ** 2; if (dd < bd) { bd = dd; b = d; } } return b; };
+      const show = (d) => {
+        if (cur) cur.c.classList.remove("hot"); cur = d; if (!d) { tip.hide(); return; }
+        d.c.classList.add("hot");
+        const r = svg.getBoundingClientRect(), k = r.width / W;
+        tip.show(tip.rows(d.p.label, [{ value: yf(d.p.y), name: o.yLabel || "", color: toneFill(d.p.tone) }, { value: xf(d.p.x), name: o.xLabel || "", color: "transparent" }, ...(d.p.extra || [])]), r.left + d.cx * k, r.top + d.cy * k - 6);
+      };
+      hit.addEventListener("pointermove", (e) => show(near(e)));
+      hit.addEventListener("pointerleave", () => show(null));
+      if (o.onClick) hit.addEventListener("click", (e) => { const d = near(e); if (d) o.onClick(d.p); });
+      let ki = -1;
+      svg.addEventListener("keydown", (e) => { if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return; e.preventDefault(); const sx = dots.slice().sort((a, b) => a.cx - b.cx); ki = clamp(ki + (e.key === "ArrowRight" ? 1 : -1), 0, sx.length - 1); show(sx[ki]); });
+      svg.addEventListener("blur", () => show(null));
+      body.append(svg);
+    });
+  }
+
+  /* ------------------------------------------------------------------ data-science charts (28 Nov, Linear direction) */
+  const quantile = (sorted, q) => { if (!sorted.length) return null; const p = (sorted.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p); return sorted[lo] + (sorted[hi] - sorted[lo]) * (p - lo); };
+  const statsOf = (vals) => {
+    const v = vals.filter(ok).map(Number).sort((a, b) => a - b), n = v.length;
+    if (!n) return null;
+    const mean = v.reduce((a, x) => a + x, 0) / n;
+    const sd = Math.sqrt(v.reduce((a, x) => a + (x - mean) ** 2, 0) / Math.max(1, n - 1));
+    return { n, min: v[0], max: v[n - 1], mean, sd, q1: quantile(v, 0.25), median: quantile(v, 0.5), q3: quantile(v, 0.75), sorted: v };
+  };
+  /** a vertical marker with its label at the top (mean, median, break-even) */
+  function vmark(svg, x, mt, y2, label, cls = "mk", anchor = "start") {
+    svg.append(s("line", { class: cls, x1: x, x2: x, y1: mt, y2 }));
+    if (label) svg.append(s("text", { class: "mk-l", x: anchor === "end" ? x - 5 : x + 5, y: mt + 10, "text-anchor": anchor }, label));
+  }
+
+  /** histogram: values (numbers or {value, label}) in nice bins; mean (solid) and median (dashed) markers; optional split
+      (bins below it in the loss colour, e.g. break-even ROAS) and marks [{value, label}]. Hover a bar for its range, count
+      and the first few names in it. hist(el, values, {bins, fmt, xLabel, split, marks, mean = true, median = true, height, label}) */
+  function hist(el, values, o = {}) {
+    const items = values.map((v) => (typeof v === "object" && v !== null ? v : { value: v })).filter((v) => ok(v.value)).map((v) => ({ ...v, value: +v.value }));
+    const f = o.fmt || fmt.num, st = statsOf(items.map((v) => v.value));
+    let bins = [], tail = false;
+    if (st) {
+      // a far outlier would squash every other bar into one: the top bin becomes "≥ x" past q3 + 3 × IQR
+      const iqr = st.q3 - st.q1, cap = o.clip === false || !(iqr > 0) ? st.max : Math.min(st.max, st.q3 + 3 * iqr);
+      tail = cap < st.max;
+      const k = o.bins || clamp(Math.ceil(Math.sqrt(st.n)) + 2, 5, 18);
+      const tk = UI.charts.ticks(st.min, cap === st.min ? st.min + 1 : cap, k);
+      const step = tk.length > 1 ? tk[1] - tk[0] : 1;
+      for (let a = tk[0]; a < cap + step * 0.0001 || bins.length === 0; a += step) bins.push({ a: +a.toFixed(10), b: +(a + step).toFixed(10), items: [] });
+      if (tail) bins[bins.length - 1].open = true;
+      for (const it of items) { const i = clamp(Math.floor((it.value - bins[0].a) / step), 0, bins.length - 1); bins[i].items.push(it); }
+    }
+    const rangeOf = (b) => (b.open ? `${f(b.a)} and up` : `${f(b.a)} to ${f(b.b)}`);
+    const legend = [{ name: o.unit ? o.unit.charAt(0).toUpperCase() + o.unit.slice(1) : "Count", color: "var(--pos)" }];
+    if (ok(o.split)) legend.push({ name: o.splitLabel || "Below the line", color: "var(--neg)" });
+    if (st && o.mean !== false) legend.push({ name: `Mean ${f(st.mean)}`, kind: "rule", color: "var(--text)" });
+    if (st && o.median !== false) legend.push({ name: `Median ${f(st.median)}`, kind: "dash", color: "var(--text)" });
+    const body = frame(el, { label: o.label, legend,
+      table: () => ({ cols: [{ label: o.xLabel || "Range" }, { label: "Count", n: true }, { label: "Share", n: true }], rows: bins.map((b) => [rangeOf(b), String(b.items.length), fmt.pct(b.items.length / (st ? st.n : 1))]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      if (!st) { body.append(h("p", { class: "muted" }, "Nothing to plot.")); return; }
+      const W = W0(body), H = o.height || 220;
+      const cmax = Math.max(1, ...bins.map((b) => b.items.length)), tk = yTicks(0, cmax).filter((t) => Number.isInteger(t)), top = tk[tk.length - 1];
+      const ml = 34, mr = 10, mt = 18, mb = o.xLabel ? 40 : 28;
+      const x0 = bins[0].a, x1 = bins[bins.length - 1].b, X = (v) => ml + ((v - x0) / (x1 - x0 || 1)) * (W - ml - mr), Y = (c) => mt + (1 - c / top) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": o.label || "Histogram" });
+      axisY(svg, tk, Y, ml, W, mr, (v) => String(v));
+      const bw = (W - ml - mr) / bins.length;
+      bins.forEach((b, i) => {
+        const x = X(b.a) + 1, w = Math.max(1, bw - 2), loss = ok(o.split) && b.b <= +o.split + 1e-9;
+        const fill = loss ? "var(--neg)" : "var(--pos)";
+        const bar = s("path", { class: "k-bar", d: barPath(x, Y(0), Y(b.items.length), w, 3), style: `fill:${fill};--i:${i}` });
+        const hit = s("rect", { x: X(b.a), y: mt, width: bw, height: H - mt - mb, fill: "transparent", tabindex: "0", "aria-label": `${rangeOf(b)}: ${b.items.length}` });
+        const names = b.items.filter((x) => x.label).sort((p, q) => q.value - p.value).slice(0, 4).map((x) => ({ value: f(x.value), name: x.label, color: "transparent" }));
+        const show = (e) => { bar.classList.add("hot"); const r = hit.getBoundingClientRect(); tip.show(tip.rows(rangeOf(b), [{ value: String(b.items.length), color: fill, name: `${o.unit || "items"} · ${fmt.pct(b.items.length / st.n)}` }, ...names, ...(b.items.length > 4 && names.length ? [{ value: `+${b.items.length - 4}`, name: "more", color: "transparent" }] : [])]), e?.clientX ?? r.left + r.width / 2, e?.clientY ?? r.top); };
+        hit.addEventListener("pointermove", show); hit.addEventListener("focus", () => show());
+        hit.addEventListener("pointerleave", () => { bar.classList.remove("hot"); tip.hide(); }); hit.addEventListener("blur", () => { bar.classList.remove("hot"); tip.hide(); });
+        svg.append(bar, hit);
+      });
+      const every = Math.max(1, Math.ceil(bins.length / Math.max(2, Math.floor((W - ml - mr) / 56))));
+      bins.forEach((b, i) => { if (i % every === 0) xLabel(svg, X(b.a), H - (o.xLabel ? 22 : 10), f(b.a)); });
+      if (!tail) xLabel(svg, X(x1), H - (o.xLabel ? 22 : 10), f(x1));
+      else xLabel(svg, X(bins[bins.length - 1].a) + bw / 2, H - (o.xLabel ? 22 : 10), "+");
+      if (o.xLabel) svg.append(s("text", { class: "k-axl", x: W - mr, y: H - 4, "text-anchor": "end" }, o.xLabel));
+      svg.append(s("line", { class: "k-base", x1: ml, x2: W - mr, y1: Y(0), y2: Y(0) }));
+      const inX = (v) => clamp(X(v), ml, W - mr);   // a mean past the open top bin sits at the right edge
+      if (o.mean !== false) vmark(svg, inX(st.mean), mt - 8, H - mb, null, "k-mean");
+      if (o.median !== false) vmark(svg, inX(st.median), mt - 8, H - mb, null, "k-median");
+      for (const m of o.marks || []) if (ok(m.value) && m.value >= x0 && m.value <= x1) vmark(svg, X(+m.value), mt - 8, H - mb, m.label, "mk", X(+m.value) > W - 60 ? "end" : "start");
+      body.append(svg);
+    });
+    return st;
+  }
+
+  /** heatmap: rows x cols grid; one hue low -> high (--seq1..5), or, when values go below zero, loss cells in muted red.
+      heatmap(el, {rows:[label], cols:[label], values:[[v|null]], notes?:[[text]]}, {fmt, label, rowLabel, colLabel, low, high, cell}) */
+  function heatmap(el, d, o = {}) {
+    const f = o.fmt || fmt.num, R = d.rows || [], C = d.cols || [], V = d.values || [];
+    const vals = V.flat().filter(ok).map(Number);
+    const body = frame(el, { label: o.label, table: () => ({ cols: [{ label: o.rowLabel || "Row" }, ...C.map((c) => ({ label: String(c), n: true }))], rows: R.map((r, i) => [r, ...C.map((_, j) => (ok(V[i] && V[i][j]) ? f(V[i][j]) : "—"))]) }) });
+    if (!vals.length) { body.append(h("p", { class: "muted" }, "Nothing to plot.")); return; }
+    const pos = vals.filter((v) => v > 0), neg = vals.filter((v) => v < 0);
+    const pmax = Math.max(1e-9, ...pos), nmax = Math.max(1e-9, ...neg.map(Math.abs));
+    const div = neg.length > 0 && o.diverging !== false;
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const fill = (v) => {
+      if (!ok(v)) return null;
+      v = +v;
+      if (div) {
+        if (v < 0) return `color-mix(in oklab, var(--neg) ${Math.round(25 + (Math.abs(v) / nmax) * 65)}%, var(--panel))`;
+        if (v === 0) return "var(--raise)";
+        return `var(--seq${1 + Math.min(4, Math.floor((v / pmax) * 5 - 1e-9))})`;
+      }
+      return `var(--seq${hi === lo ? 3 : 1 + Math.min(4, Math.floor(((v - lo) / (hi - lo)) * 5 - 1e-9))})`;
+    };
+    const grid = h("div", { class: "k-hm", role: "img", "aria-label": o.label || "Heatmap", style: { "--cols": C.length, "--cell": (o.cell || 0) ? o.cell + "px" : null } });
+    grid.append(h("span", { class: "k-hm-c" }));
+    C.forEach((c) => grid.append(h("span", { class: "k-hm-c" }, String(c))));
+    R.forEach((r, i) => {
+      grid.append(h("span", { class: "k-hm-r" }, r));
+      C.forEach((c, j) => {
+        const v = V[i] ? V[i][j] : null, note = d.notes && d.notes[i] ? d.notes[i][j] : null;
+        if (!ok(v)) { grid.append(h("i", { class: "none" })); return; }
+        const cell = h("i", { class: "v", tabindex: "0", style: { background: fill(v) }, "aria-label": `${r}, ${c}: ${f(v)}` });
+        hover(cell, () => tip.rows(`${r} · ${c}`, [{ value: f(v), color: fill(v), name: note || o.name || "" }]));
+        grid.append(cell);
+      });
+    });
+    const sw = [1, 2, 3, 4, 5].map((l) => `var(--seq${l})`);
+    const scale = h("div", { class: "scale" }, div ? h("i", { style: { background: "color-mix(in oklab, var(--neg) 70%, var(--panel))" } }) : null, div ? h("span", null, o.lowNeg || "Loss") : null,
+      h("span", null, div ? f(0) : o.low || f(lo)), sw.map((c) => h("i", { style: { background: c } })), h("span", null, o.high || f(div ? pmax : hi)));
+    body.append(h("div", { class: "k-hm-w" }, grid), scale);
+  }
+
+  /** box plots, one row per group on a shared x axis: whiskers min..max, box q1..q3, median line, mean dot.
+      box(el, [{label, values:[n]}], {fmt, label, mark:{value, label}}) */
+  function box(el, groups, o = {}) {
+    const f = o.fmt || fmt.num;
+    const G = groups.map((g) => ({ ...g, st: statsOf(g.values || []) })).filter((g) => g.st);
+    const body = frame(el, { label: o.label, table: () => ({ cols: [{ label: "Group" }, ...["n", "Min", "Q1", "Median", "Q3", "Max", "Mean"].map((x) => ({ label: x, n: true }))],
+      rows: G.map((g) => [g.label, String(g.st.n), f(g.st.min), f(g.st.q1), f(g.st.median), f(g.st.q3), f(g.st.max), f(g.st.mean)]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      if (!G.length) { body.append(h("p", { class: "muted" }, "Nothing to plot.")); return; }
+      const W = W0(body), rowH = 34, lw = Math.min(150, Math.max(70, W * 0.24)), mt = 8, mb = 24, H = mt + mb + G.length * rowH;
+      const lo0 = Math.min(...G.map((g) => g.st.min), ok(o.mark?.value) ? +o.mark.value : Infinity), hi0 = Math.max(...G.map((g) => g.st.max), ok(o.mark?.value) ? +o.mark.value : -Infinity);
+      const tk = UI.charts.ticks(lo0, hi0, 5), x0 = tk[0], x1 = tk[tk.length - 1], mr = 14;
+      const X = (v) => lw + ((v - x0) / (x1 - x0 || 1)) * (W - lw - mr);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": o.label || "Box plots" });
+      for (const t of tk) { svg.append(s("line", { class: "gridline", x1: X(t), x2: X(t), y1: mt, y2: H - mb })); xLabel(svg, X(t), H - 6, f(t)); }
+      if (o.mark && ok(o.mark.value)) vmark(svg, X(+o.mark.value), mt - 4, H - mb, null, "mk");
+      G.forEach((g, i) => {
+        const cy = mt + i * rowH + rowH / 2, S0 = g.st, bh = 14;
+        svg.append(s("text", { class: "k-xl k-bxl", x: lw - 10, y: cy + 4, "text-anchor": "end" }, String(g.label).length > 22 ? String(g.label).slice(0, 21) + "…" : g.label));
+        const grp = s("g", { class: "k-box" },
+          s("line", { class: "k-wh", x1: X(S0.min), x2: X(S0.max), y1: cy, y2: cy }),
+          s("line", { class: "k-wh", x1: X(S0.min), x2: X(S0.min), y1: cy - 5, y2: cy + 5 }), s("line", { class: "k-wh", x1: X(S0.max), x2: X(S0.max), y1: cy - 5, y2: cy + 5 }),
+          s("rect", { class: "k-bx", x: X(S0.q1), y: cy - bh / 2, width: Math.max(1, X(S0.q3) - X(S0.q1)), height: bh, rx: 3 }),
+          s("line", { class: "k-md", x1: X(S0.median), x2: X(S0.median), y1: cy - bh / 2, y2: cy + bh / 2 }),
+          s("circle", { class: "k-mn", cx: X(S0.mean), cy, r: 3 }));
+        const hit = s("rect", { x: 0, y: cy - rowH / 2, width: W, height: rowH, fill: "transparent", tabindex: "0", "aria-label": `${g.label}: median ${f(S0.median)}` });
+        const show = (e) => { grp.classList.add("hot"); const r = hit.getBoundingClientRect(); tip.show(tip.rows(g.label, [{ value: f(S0.median), name: "median", color: "var(--pos)" }, { value: `${f(S0.q1)} – ${f(S0.q3)}`, name: "middle half", color: "transparent" },
+          { value: `${f(S0.min)} – ${f(S0.max)}`, name: "range", color: "transparent" }, { value: f(S0.mean), name: "mean", color: "transparent" }, { value: String(S0.n), name: "count", color: "transparent" }]), e?.clientX ?? r.left + lw, e?.clientY ?? r.top); };
+        hit.addEventListener("pointermove", show); hit.addEventListener("focus", () => show());
+        hit.addEventListener("pointerleave", () => { grp.classList.remove("hot"); tip.hide(); }); hit.addEventListener("blur", () => { grp.classList.remove("hot"); tip.hide(); });
+        svg.append(grp, hit);
+      });
+      if (o.mark && o.mark.label) svg.append(s("text", { class: "mk-l", x: X(+o.mark.value) + 5, y: H - mb - 4 }, o.mark.label));
+      body.append(svg);
+    });
+  }
+
+  /** bubble scatter, "profit and loss by size": x and y as scatter, size = |size| (e.g. profit), colour = profit or loss,
+      quadrant lines (hline, vline) with quadrant names. bubble(el, [{x, y, size, label, tone, id, extra}], {xFmt, yFmt, sizeFmt,
+      xLabel, yLabel, sizeLabel, hline, vline, quads:[tl, tr, bl, br], logX, height, onClick}) */
+  function bubble(el, pts, o = {}) {
+    const sf = o.sizeFmt || fmt.num;
+    return scatter(el, pts.map((p) => ({ ...p, r: Math.abs(+p.size || 0), extra: [...(p.extra || []), ...(ok(p.size) ? [{ value: sf(p.size), name: o.sizeLabel || "size", color: "transparent" }] : [])] })),
+      { rMax: 22, bubble: true, height: 320, legend: o.legend || [{ name: "Makes money", color: "var(--pos)" }, { name: "Loses money", color: "var(--neg)" }, { name: `Size = ${o.sizeLabel || "size"}`, color: "transparent", kind: "ring" }], ...o });
+  }
+
+  /** pie: donut drawn solid (shares of a whole, up to 5 parts, legend with values and shares) */
+  const pie = (el, parts, o = {}) => donut(el, parts, { ...o, pie: true });
+
+  /** trend: daily values as quiet columns, a rolling average line (window days) and a band of ±1 standard deviation
+      around it. trend(el, [{x: iso, y}], {window = 7, yFmt, name, label, height, marks:[{y, label}], band = true}) */
+  function trend(el, pts, o = {}) {
+    const P = pts.filter((p) => ok(p.y)).map((p) => ({ ...p, y: +p.y })).sort((a, b) => (a.x < b.x ? -1 : 1));
+    const n = o.window || 7, f = o.yFmt || fmt.num, name = o.name || "Daily", avgName = `${n}-day average`;
+    const R = P.map((p, i) => { const w = P.slice(Math.max(0, i - n + 1), i + 1).map((q) => q.y); const st = statsOf(w); return { ...p, avg: st.mean, sd: w.length > 2 ? st.sd : 0, full: w.length >= n }; });
+    const legend = [{ name, color: "var(--s3)" }, { name: avgName, color: "var(--c1)", kind: "line" }];
+    if (o.band !== false) legend.push({ name: "±1 sd", kind: "band" });
+    const body = frame(el, { label: o.label, legend, table: () => ({ cols: [{ label: "Day" }, { label: name, n: true }, { label: avgName, n: true }], rows: R.map((r) => [fmt.date(r.x), f(r.y), f(r.avg)]) }) });
+    mount(body, () => {
+      body.replaceChildren();
+      if (!R.length) { body.append(h("p", { class: "muted" }, "No days in this range.")); return; }
+      const W = W0(body), H = o.height || 260;
+      const all = R.flatMap((r) => [r.y, r.avg + r.sd, r.avg - r.sd]).concat((o.marks || []).map((m) => +m.y));
+      const tk = yTicks(Math.min(0, ...all), Math.max(0, ...all)), lo = tk[0], hi = tk[tk.length - 1];
+      const ml = Math.max(...tk.map((v) => f(v).length)) * 6.6 + 10, mr = 12, mt = 12, mb = 26;
+      const step = (W - ml - mr) / R.length, bw = clamp(step - 2, 1, 14);
+      const X = (i) => ml + i * step + step / 2, Y = (v) => mt + (1 - (v - lo) / (hi - lo || 1)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", tabindex: "0", "aria-label": o.label || `${name} with ${avgName}` });
+      axisY(svg, tk, Y, ml, W, mr, f);
+      if (o.band !== false && R.length > 2) {
+        const up = R.map((r, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(r.avg + r.sd).toFixed(1)}`).join("");
+        const dn = R.slice().reverse().map((r, k) => `L${X(R.length - 1 - k).toFixed(1)} ${Y(r.avg - r.sd).toFixed(1)}`).join("");
+        svg.append(s("path", { class: "k-band", d: up + dn + "Z" }));
+      }
+      const y0 = Y(0);
+      R.forEach((r, i) => svg.append(s("path", { class: ["k-tcol", r.y < 0 && "neg"].filter(Boolean).join(" "), d: barPath(X(i) - bw / 2, y0, Y(r.y), bw, Math.min(2, bw / 2)) })));
+      svg.append(s("line", { class: "k-base", x1: ml, x2: W - mr, y1: y0, y2: y0 }));
+      svg.append(s("path", { class: "k-avg", d: R.map((r, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(r.avg).toFixed(1)}`).join("") }));
+      for (const m of o.marks || []) { svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Y(+m.y), y2: Y(+m.y) })); if (m.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Y(+m.y) - 6, "text-anchor": "end" }, m.label)); }
+      const ax = s("g", { class: "axis" }), every = Math.max(1, Math.ceil(R.length / Math.max(2, Math.floor((W - ml - mr) / 80))));
+      R.forEach((r, i) => { if (i % every === 0 || i === R.length - 1) { if (i !== R.length - 1 && R.length - 1 - i < every * 0.6) return; ax.append(s("text", { x: X(i), y: H - 6, "text-anchor": i === 0 ? "start" : i === R.length - 1 ? "end" : "middle" }, fmt.date(r.x))); } });
+      svg.append(ax);
+      const hair = s("line", { class: "hair", y1: mt, y2: H - mb, style: "display:none" }), dot = s("circle", { class: "k-avgdot", r: 4, style: "display:none" });
+      const hit = s("rect", { class: "hit", x: ml, y: 0, width: W - ml - mr, height: H });
+      svg.append(hair, dot, hit);
+      let cur = -1;
+      const at = (i, cx, cy) => {
+        cur = clamp(i, 0, R.length - 1); const r = R[cur], px = X(cur);
+        hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.style.display = ""; dot.setAttribute("cx", px); dot.setAttribute("cy", Y(r.avg)); dot.style.display = "";
+        const b = svg.getBoundingClientRect(), k = b.width / W;
+        tip.show(tip.rows(`${fmt.weekday(r.x)} ${fmt.date(r.x)}`, [{ value: f(r.y), name, color: r.y < 0 ? "var(--neg)" : "var(--s3)" }, { value: f(r.avg), name: avgName, color: "var(--c1)" },
+          ...(o.band !== false && r.sd ? [{ value: `${f(r.avg - r.sd)} – ${f(r.avg + r.sd)}`, name: "±1 sd", color: "transparent" }] : [])]), cx ?? b.left + px * k, cy ?? b.top + mt * k);
+      };
+      hit.addEventListener("pointermove", (e) => { const b = svg.getBoundingClientRect(); at(Math.floor(((e.clientX - b.left) * (W / b.width) - ml) / step), e.clientX, e.clientY); });
+      hit.addEventListener("pointerleave", () => { hair.style.display = "none"; dot.style.display = "none"; tip.hide(); });
+      svg.addEventListener("keydown", (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); at((cur < 0 ? R.length - 1 : cur) + (e.key === "ArrowRight" ? 1 : -1)); } });
+      svg.addEventListener("blur", () => { hair.style.display = "none"; dot.style.display = "none"; tip.hide(); });
+      body.append(svg);
+    });
+    return R;
+  }
+
+  /** small multiples: one mini line per item on a shared y scale (compare shapes, not just totals).
+      multiples(el, [{title, points:[{x, y}], value?, delta?, good?}], {yFmt, shared = true, height = 64, min = 180}) */
+  function multiples(el, items, o = {}) {
+    const f = o.yFmt || fmt.num;
+    const I0 = items.map((it) => ({ ...it, pts: (it.points || []).filter((p) => ok(p.y)).map((p) => ({ ...p, y: +p.y })) })).filter((it) => it.pts.length);
+    const all = I0.flatMap((it) => it.pts.map((p) => p.y));
+    const g = h("div", { class: "k-sm", style: { "--min": (o.min || 180) + "px" } });
+    if (!I0.length) { el.replaceChildren(h("p", { class: "muted" }, "Nothing to plot.")); return; }
+    const glo = Math.min(0, ...all), ghi = Math.max(...all);
+    for (const it of I0) {
+      const lo = o.shared === false ? Math.min(...it.pts.map((p) => p.y)) : glo, hi = o.shared === false ? Math.max(...it.pts.map((p) => p.y)) : ghi;
+      const W = 200, H = o.height || 64, X = (i) => (i / Math.max(1, it.pts.length - 1)) * W, Y = (v) => 4 + (1 - (v - lo) / (hi - lo || 1)) * (H - 8);
+      const d = it.pts.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(p.y).toFixed(1)}`).join("");
+      const svg = s("svg", { class: "k-smg", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": `${it.title}: last ${f(it.pts[it.pts.length - 1].y)}` },
+        lo < 0 && hi > 0 ? s("line", { class: "k-smz", x1: 0, x2: W, y1: Y(0), y2: Y(0) }) : null,
+        s("path", { class: "k-sma", d: `${d}L${W} ${Y(Math.max(lo, 0))}L0 ${Y(Math.max(lo, 0))}Z` }), s("path", { class: "k-sml", d }));
+      svg.addEventListener("pointermove", (e) => { const r = svg.getBoundingClientRect(), i = clamp(Math.round(((e.clientX - r.left) / r.width) * (it.pts.length - 1)), 0, it.pts.length - 1), p = it.pts[i];
+        tip.show(tip.rows(`${it.title} · ${typeof p.x === "string" && /^\d{4}-/.test(p.x) ? fmt.date(p.x) : p.x}`, [{ value: f(p.y), color: "var(--c1)" }]), e.clientX, r.top); });
+      svg.addEventListener("pointerleave", () => tip.hide());
+      g.append(h("div", { class: "k-smi" }, h("div", { class: "k-smh" }, h("span", null, it.title), h("b", { class: "num" }, it.value ?? f(it.pts[it.pts.length - 1].y)), ok(it.delta) ? delta(it.delta, it.good || "up") : null), svg));
+    }
+    el.replaceChildren(g);
+    return g;
+  }
+
+  const toast = (...a) => UI.toast(...a);
+  const charts = Object.assign({}, UI.charts, { vbars, stacked, waterfall, donut, bullet, calendar, scatter, hist, heatmap, box, bubble, pie, trend, multiples });
+
+  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, seg,
+    emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS };
+  window.K = K;
+  UI.kit = K;
+
+  /* boot: apply the browser copy now, then the saved copy from the console, and the brand's currency */
+  apply({});
+  UI.api("/api/brand").then((b) => { if (b && CUR[b.currency] && CUR[b.currency] !== symbol) { symbol = CUR[b.currency]; patchFmt(); } }).catch(() => null);
+  UI.api("/api/prefs").then((d) => {
+    if (!d || !d.prefs || !Object.keys(d.prefs).length) return;
+    const before = P; P = merge(P, d.prefs); ls.set(PKEY, JSON.stringify(P)); apply(before);
+  }).catch(() => null);
+  // the top-bar theme button: keep the person's choice in step with it
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest || !e.target.closest("#theme")) return;
+    setTimeout(() => { const t = root.getAttribute("data-theme"); if (t && t !== P.theme) prefs.set({ theme: t }); }, 0);
+  });
+})();

@@ -1,10 +1,15 @@
-/* Setup: how far this brand is from a working agent. A progress ring (steps done of steps needed), then the path:
-   one row per step, done steps ticked, the next step open with the exact command to copy. For an agency, every brand's
-   progress sits underneath, one click to switch. Reads GET /api/setup and /api/brands. Nothing here writes, except
-   switching brand (POST /api/brands/switch), which only changes which brand the console shows. */
+/* Setup: how far this brand is from a working agent, built with the kit (kit.js).
+   1. The takeaway: ready or not, steps done, the next step, one action (copy the next command).
+   2. The track: every step as a node on one line (done filled, the next ringed, optional dashed); hover a node for what
+      it gives, choose it for the exact command in a drawer. Under 860px the track turns into a vertical stepper.
+   3. The next step with its command to copy. 4. The full checklist (the command behind each row).
+   5. For an agency, every brand's progress, one click to switch.
+   Reads GET /api/setup and /api/brands. Nothing here writes, except switching brand (POST /api/brands/switch), which
+   only changes which brand the console shows. Styles: screens/setup.css (prefix su-). */
 (() => {
   "use strict";
   const { h, toast } = window.UI;
+  const K = window.K;
   const P = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const ICON = P('<path d="M4 6h10M4 12h7M4 18h10"/><path d="m15.5 11 2 2 4-4"/>');
   const COPY = P('<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>');
@@ -21,34 +26,60 @@
     alwayson: '<rect x="5" y="8" width="14" height="11" rx="3.5"/><path d="M12 4.5V8M9.5 13h.01M14.5 13h.01M9.5 16.2h5"/>',
     schedule: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
     approvals: '<path d="M4 6h16v10H8l-4 4z"/><path d="m9 11 2 2 4-4"/>',
+    losses: '<path d="M4 12h10M10 6l-6 6 6 6"/><path d="M18 5v14"/>',
   };
+  const iconOf = (s) => P(STEP_ICON[s.id] || STEP_ICON.folder);
 
-  function ring(done, total) {
-    const r = 46, c = 2 * Math.PI * r, f = total ? done / total : 0;
-    return h("div", { class: "su-ring", role: "img", "aria-label": `${done} of ${total} steps done` },
-      h("span", { html: `<svg viewBox="0 0 108 108" aria-hidden="true"><circle cx="54" cy="54" r="${r}" class="t"/>` +
-        `<circle cx="54" cy="54" r="${r}" class="f" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 54 54)"/></svg>`, style: { display: "contents" } }),
-      h("div", { class: "su-ring-n" }, h("b", { class: "num" }, String(done)), h("small", { class: "num" }, `of ${total}`)));
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { toast("Select the text and copy it", "warn"); }
   }
+  const copyBtn = (text) => h("button", { class: "icon-btn su-copy", type: "button", "aria-label": "Copy the command", html: COPY, onclick: () => copy(text) });
+  const cmdBox = (s, big) => h("div", { class: ["su-cmd", big && "big"] }, h("code", {}, s.cmd), copyBtn(s.cmd));
+  const word = (s, next) => (s.status === "done" ? "Done" : next ? "Next" : s.optional ? "Optional" : "To do");
+  const kind = (s, next) => (s.status === "done" ? "good" : next ? "attention" : "neutral");
 
-  function copyBtn(text) {
-    const b = h("button", { class: "icon-btn su-copy", type: "button", "aria-label": "Copy the command", html: COPY });
-    b.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { toast("Select the text and copy it", "warn"); }
-    });
-    return b;
-  }
-
-  function stepRow(s, isNext) {
+  function stepDrawer(s, next) {
     const done = s.status === "done";
-    return h("li", { class: ["su-step", done ? "done" : "", isNext ? "next" : "", s.optional ? "opt" : ""].filter(Boolean).join(" ") },
-      h("span", { class: "su-dot", html: done ? TICK : P(STEP_ICON[s.id] || STEP_ICON.folder) }),
+    window.UI.drawer({ title: s.title, sub: word(s, next),
+      body(b) {
+        b.append(h("section", { class: "dr-sec su-dr" },
+          h("div", { class: "su-dr-top" }, K.chip(word(s, next), kind(s, next)), h("span", { class: "muted" }, "Gives you " + s.gives)),
+          h("h3", null, done ? "How it was done" : "Run this"), cmdBox(s, !done && next),
+          s.note ? h("p", { class: "su-note" }, s.note) : null));
+      } });
+  }
+
+  /* ------------------------------------------------------------------ the track: one node per step */
+  function track(c, nextId) {
+    const steps = c.steps || [];
+    const need = steps.filter((s) => !s.optional), doneN = need.filter((s) => s.status === "done").length;
+    const ol = h("ol", { class: "su-track", style: { "--n": String(steps.length) }, "aria-label": `${doneN} of ${need.length} steps done` },
+      steps.map((s, i) => {
+        const done = s.status === "done", next = s.id === nextId;
+        const node = h("button", { type: "button", class: ["su-node", done && "done", next && "next", s.optional && "opt"],
+          "aria-label": `${i + 1}. ${s.title}: ${word(s, next).toLowerCase()}`, onclick: () => stepDrawer(s, next) },
+          h("span", { class: "su-dot", html: done ? TICK : iconOf(s) }),
+          h("span", { class: "su-nl" }, h("b", null, s.title), h("small", null, word(s, next).toLowerCase())));
+        K.tip(node, { title: s.title, body: `Gives you ${s.gives}. Choose it for the command.` });
+        return h("li", { class: ["su-ti", done && "done", next && "next", s.optional && "opt"] }, node);
+      }));
+    const bar = h("div", { class: "su-prog", role: "img", "aria-label": `${Math.round((100 * doneN) / (need.length || 1))}% done` },
+      h("i", { style: { width: `${need.length ? (100 * doneN) / need.length : 0}%` } }));
+    return K.card({ id: "track", title: "The path", span: 12, hero: true, sub: `${doneN} of ${need.length} done`,
+      help: "Each dot is a step. Filled is done, the ringed one is next, dashed is optional. Hover a step for what it gives; choose it for the exact command.",
+      body: h("div", null, bar, ol) });
+  }
+
+  function stepRow(s, next) {
+    const done = s.status === "done";
+    return h("li", { class: ["su-step", done && "done", next && "next", s.optional && "opt"] },
+      h("span", { class: "su-dot", html: done ? TICK : iconOf(s) }),
       h("div", { class: "su-body" },
-        h("div", { class: "su-t" }, h("b", {}, s.title), s.optional ? h("small", {}, "optional") : null),
-        h("p", { class: "su-g" }, s.gives),
-        !done && isNext ? h("div", { class: "su-cmd" }, h("code", {}, s.cmd), copyBtn(s.cmd)) : null,
-        !done && isNext && s.note ? h("p", { class: "su-note" }, s.note) : null,
-        !done && !isNext ? h("code", { class: "su-cmd-s" }, s.cmd) : null));
+        h("div", { class: "su-t" }, K.tip(h("b", {}, s.title), { title: s.title, body: "Gives you " + s.gives }), s.optional ? h("small", {}, "optional") : null, h("span", { class: "grow" }),
+          next ? null : h("button", { type: "button", class: "btn text sm su-how", onclick: () => stepDrawer(s, next) }, done ? "How" : "Command"),
+          K.chip(word(s, next), kind(s, next))),
+        !done && next ? cmdBox(s) : null,
+        !done && next && s.note ? h("p", { class: "su-note" }, s.note) : null));
   }
 
   async function switchTo(id) {
@@ -58,42 +89,60 @@
   }
 
   async function render(el) {
-    const [c, br] = await Promise.all([window.UI.api("/api/setup"), window.UI.api("/api/brands").catch(() => null)]);
+    el.classList.add("su");
+    K.skeleton(el, "dashboard");
+    let c, br;
+    try { [c, br] = await Promise.all([window.UI.api("/api/setup"), window.UI.api("/api/brands").catch(() => null)]); }
+    catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the setup", hint: e.message }); return; }
+    const steps = c.steps || [];
     const nextId = c.next && c.next.id;
     const left = c.total - c.done;
-    const take = c.ready
-      ? "Everything is connected. The agent syncs each morning and only speaks when a change needs your yes."
-      : `${left} step${left === 1 ? "" : "s"} to a working agent. Next: ${c.next.title}.`;
-    const hero = h("section", { class: "card su-hero" },
-      ring(c.done, c.total),
-      h("div", { class: "su-hero-t" },
-        h("h2", {}, c.ready ? `${c.name} is set up` : `Setting up ${c.name}`),
-        h("p", { class: "su-take" }, take),
-        c.next ? h("div", { class: "su-cmd big" }, h("code", {}, c.next.cmd), copyBtn(c.next.cmd)) : null,
-        h("p", { class: "su-hint" }, "Prefer to be walked through it? Open Claude Code in this folder and type ", h("code", {}, "/setup"), ".")));
-    const path = h("section", { class: "card su-path" },
-      h("header", { class: "card-h" }, h("h2", {}, "The path"), h("span", { class: "grow" }), h("span", { class: "su-count num" }, `${c.done}/${c.total}`)),
-      h("ol", { class: "su-steps" }, ...c.steps.map((s) => stepRow(s, s.id === nextId))));
-    const parts = [hero, path];
-    if (br && (br.mode === "agency" || br.brands.length > 1)) {
-      parts.push(h("section", { class: "card su-brands" },
-        h("header", { class: "card-h" }, h("h2", {}, br.agency ? `${br.agency}: brands` : "Brands"), h("span", { class: "grow" }),
-          h("code", { class: "su-cmd-s" }, "python -m core.pack add-brand")),
-        h("div", { class: "su-grid" }, ...br.brands.map((b) => {
-          const [d, t] = b.setup.split("/").map(Number);
-          const card = h("button", { class: ["su-b", b.id === br.current ? "cur" : ""].join(" "), type: "button", disabled: b.id === br.current },
+    const optLeft = steps.filter((s) => s.optional && s.status !== "done");
+    const brands = br && (br.brands || []).length > 1 ? br.brands : null;
+    el.replaceChildren(K.takeaway({
+      say: c.ready ? `${c.name} is set up. The agent syncs each morning and only speaks when a change needs your yes.` : `${left} step${left === 1 ? "" : "s"} to a working agent.`,
+      verdict: c.ready ? "good" : "attention", status: c.ready ? "Ready" : `${left} to go`,
+      numbers: [
+        { id: "su-done", label: "Steps done", value: `${c.done} / ${c.total}`, sub: c.ready ? "every step needed" : `${Math.round((100 * c.done) / (c.total || 1))}%` },
+        { id: "su-next", label: "Next", value: c.next ? c.next.title : "—", sub: c.next ? (c.next.optional ? "optional" : "needed") : "nothing left", help: c.next ? `Gives you ${c.next.gives}.` : null },
+        { id: "su-opt", label: "Optional left", value: String(optLeft.length), sub: optLeft.length ? `${optLeft.length} extra` : "none",
+          help: "Optional steps add more, like losses after the sale. The agent works without them." + (optLeft.length ? " Left: " + optLeft.map((s) => s.title).join(", ") + "." : "") },
+        brands ? { id: "su-brands", label: "Brands", value: String(brands.length), sub: `${brands.filter((b) => b.ready).length} ready` } : null,
+      ],
+      action: c.next ? { label: "Copy the next command", onClick: () => copy(c.next.cmd) } : null,
+      more: { title: "Walk me through it", label: "Prefer to be walked through it?", body: (b) => b.append(h("p", null, "Open Claude Code in this folder and type ", h("code", null, "/setup"),
+        ". It goes through each step with you, in order, and stops before anything that needs your key or your yes.")) },
+    }));
+    const cards = [track(c, nextId)];
+    if (c.next) {
+      cards.push(K.card({ id: "next", title: "Next step", span: 6, help: "Copy the command and run it in a terminal in this folder. Or type /setup in Claude Code.",
+        body: h("div", { class: "su-next" },
+          h("div", { class: "su-next-t" }, h("span", { class: "su-dot big", html: iconOf(c.next) }), h("div", null, h("b", null, c.next.title), h("small", null, c.next.gives))),
+          cmdBox(c.next, true), c.next.note ? h("p", { class: "su-note" }, c.next.note) : null) }));
+    }
+    cards.push(K.card({ id: "steps", title: "Checklist", span: c.next ? 6 : 12, sub: `${c.done}/${c.total}`,
+      help: "Every step in order. Choose Command (or How) for the exact line.",
+      body: h("ol", { class: "su-steps" }, ...steps.map((s) => stepRow(s, s.id === nextId))) }));
+    if (br && (br.mode === "agency" || (br.brands || []).length > 1)) {
+      cards.push(K.card({ id: "brands", title: br.agency ? `${br.agency}: brands` : "Brands", span: 12,
+        help: "Each brand's setup. Choose one to switch the console to it (for everyone).",
+        tools: [h("code", { class: "su-cmd-s" }, "python -m core.pack add-brand")],
+        body: h("div", { class: "su-grid" }, ...br.brands.map((b) => {
+          const [d, t] = String(b.setup || "0/0").split("/").map(Number);
+          const card = h("button", { class: ["su-b", b.id === br.current && "cur"], type: "button", disabled: b.id === br.current },
             h("b", {}, b.label), h("span", { class: "su-bar" }, h("i", { style: { width: `${t ? (100 * d) / t : 0}%` } })),
             h("small", { class: "num" }, b.ready ? "ready" : `${b.setup} steps`));
           card.addEventListener("click", () => switchTo(b.id).catch((e) => toast(e.message, "err")));
           return card;
-        }))));
+        })) }));
     }
-    el.replaceChildren(h("div", { class: "su" }, ...parts));
+    K.layout(el, "setup", cards);
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
-    id: "setup", label: "Setup", icon: ICON, render,
+    id: "setup", label: "Setup", icon: ICON, render, keywords: "onboarding install steps",
+    about: "How far this brand is from a working agent: every step in order, the next command to run, and each brand's progress for an agency.",
     badge: async (ctx) => { const c = await ((ctx && ctx.api) || window.UI.api)("/api/setup"); return c.total - c.done; },
   });
 })();

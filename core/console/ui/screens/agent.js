@@ -1,15 +1,20 @@
-/* Agent: is the always-on agent working, and is the next move mine? (GET /api/agent, plus /api/actions and /api/log to draw the loop)
-   1. The loop: PULL -> CHECK -> PROPOSE -> YOU -> ACT, with the station it is at now lit, and the way back (asleep until the
-      next timer) drawn under it. The machine underneath (timers, inbox, outbox, memory, AI today) sits on that return rail.
-   2. Talk to it: ask a question (uses the AI, counted against the daily cap) or tell it something to remember.
-      The thread shows its replies, including the ones held while sending is off. What you type survives the 3-second refresh.
-   3. Wakes next: timers; cancel one, or add a follow-up.
-   4. Learned and Memory: its notes, scored calls, your "no"s turned into drafted changes; the standing instructions (editable).
-   5. Wake-ups: every run, what woke it, whether it used the AI.
-   Writes (all behind a click): /api/agent/run, /say, /cancel, /timer, /memory, /send, /setup. Nothing reaches the ad account here. */
+/* Agent: is the always-on agent working, and is the next move mine? (Linear direction, 28 Nov)
+   Metric header (waiting on you, next wake, wake-ups today, AI today, learned; one status label: Working | Your move |
+   Asleep; "Run a pass"), then cards the person can move or hide:
+   1. The loop: PULL -> CHECK -> PROPOSE -> YOU -> ACT, the station it is at now lit, the way back (asleep until the next
+      timer) under it, and the machine (timers, inbox, outbox, memory, AI today) on that return rail.
+   2. Switches: the agent on or off, sending on or off, dry run, last tick and next run.
+   3. Talk to it: ask (uses the AI, counted against the daily cap) or tell it something to remember. Drafts survive the
+      3-second refresh.   4. Wakes next: timers; cancel one, or add a follow-up.
+   5. Wake-ups by hour (stacked: scripts vs AI) and what woke it (donut).   6. Learned and Memory (standing instructions).
+   7. Wake-ups: every run, what woke it, whether it used the AI.
+   Reads GET /api/agent, /api/agent/state, /api/actions, /api/log. Writes (all behind a click): /api/agent/run, /say, /cancel,
+   /timer, /memory, /send, /setup, /state. Nothing reaches the ad account here. Styles: agent.css (ag-). */
 (() => {
   "use strict";
-  const { h, info, toast, hover, tip, fmt } = window.UI;
+  const { h, toast, hover, tip, fmt } = window.UI;
+  const K = window.K;
+  const info = (t) => K.help(t);
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>';
   const P = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const I = {
@@ -45,8 +50,9 @@
   /** Plain text with **bold** and line breaks kept; nothing else is interpreted (the text is never HTML). */
   const rich = (t) => String(t || "").split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((x) => x.startsWith("**") && x.endsWith("**") ? h("b", null, x.slice(2, -2)) : x.replace(/^#{1,4}\s+/gm, ""));
   const plain = (t) => String(t || "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
-  const card = (title, tipText, right, ...kids) => h("section", { class: "card ag-sec" },
-    h("div", { class: "card-h" }, h("h2", null, title), tipText ? info(tipText) : null, h("span", { class: "grow" }), right || null), ...kids);
+  /** a kit card: id and span for the person's layout, the title's (i), an optional sub and tools */
+  const card = ({ id, span = 6, sub, tools, hero }, title, tipText, ...kids) => K.card({ id, span, hero, title, help: tipText, sub, tools, cls: "ag-sec",
+    body: (b) => b.append(...kids.filter(Boolean)) });
 
   let timer = null;
   function stopPoll() { if (timer) { clearTimeout(timer); timer = null; } }
@@ -104,36 +110,82 @@
     return h("div", { class: "ag-loopw" }, ol, rail, mach);
   }
 
-  function hero(d, L, el, ctx) {
-    const api = ctx.api;
+  function stateWord(d, L) {
     const busy = d.running || (d.inbox.claimed || 0) > 0;
+    return { busy, word: busy ? "Working" : L.waiting.length ? "Your move" : "Asleep" };
+  }
+  function runPass(el, ctx, btn) {
+    if (btn) btn.disabled = true;
+    ctx.api("/api/agent/run", { method: "POST", body: {} }).then(() => { toast("Running a pass."); render(el, ctx); },
+      (e) => { toast(e.message, "err"); if (btn) btn.disabled = false; });
+  }
+
+  function header(d, L, el, ctx) {
+    const { busy, word } = stateWord(d, L);
     const nextT = d.timers[0];
-    const word = busy ? "Working" : L.waiting.length ? "Your move" : "Asleep";
-    const take = busy ? `On it: ${d.runs[0] ? d.runs[0].label.toLowerCase() : "a job"}. This screen refreshes itself.`
-      : [L.waiting.length ? `${L.waiting.length} change${L.waiting.length > 1 ? "s" : ""} wait for your yes${L.stake > 0 ? `, ${fmt.inr(L.stake)}/mo at stake` : ""}.` : "Nothing needs you.",
-         L.held && !d.send ? `${L.held} repl${L.held > 1 ? "ies" : "y"} held while sending is off.` : null,
-         nextT ? `Next wake: ${nextT.label.toLowerCase()}, ${inMins(nextT.due_at)}.` : null].filter(Boolean).join(" ");
-    const runBtn = h("button", { class: "btn line sm", type: "button", disabled: busy || null, onclick: async () => {
-      runBtn.disabled = true;
-      try { await api("/api/agent/run", { method: "POST", body: {} }); toast("Running a pass."); render(el, ctx); } catch (e) { toast(e.message, "err"); runBtn.disabled = false; }
-    } }, html(I.play), busy ? "Working…" : "Run a pass");
-    const sendSw = h("div", { class: "ag-send" });
-    window.UI.charts.toggle(sendSw, { on: d.send, label: d.send ? "Sending on" : "Sending off", onChange: async (on) => {
+    const day = (iso) => String(iso || "").slice(0, 10);
+    const today = day(d.now) || new Date().toISOString().slice(0, 10);
+    const runsToday = d.runs.filter((r) => day(r.started_at) === today);
+    const good = d.learned.filter((x) => x.good === true).length, bad = d.learned.filter((x) => x.good === false).length;
+    return K.takeaway({
+      verdict: busy ? "good" : L.waiting.length ? "attention" : "neutral",
+      status: word,
+      say: busy ? `On it: ${d.runs[0] ? d.runs[0].label.toLowerCase() : "a job"}. This screen refreshes itself.`
+        : [L.waiting.length ? `${L.waiting.length} change${L.waiting.length > 1 ? "s" : ""} wait for your yes${L.stake > 0 ? `, ${fmt.inr(L.stake)}/mo at stake` : ""}.` : "Nothing needs you.",
+          L.held && !d.send ? `${L.held} repl${L.held > 1 ? "ies" : "y"} held while sending is off.` : null,
+          nextT ? `Next wake: ${nextT.label.toLowerCase()}, ${inMins(nextT.due_at)}.` : null].filter(Boolean).join(" "),
+      notes: L.blocked ? [`${L.blocked} proposal${L.blocked > 1 ? "s" : ""} stopped by a rule`] : [],
+      numbers: [
+        { id: "ag-wait", label: "Waiting on you", value: String(L.waiting.length), sub: L.stake > 0 ? `${fmt.inr(L.stake)}/mo` : L.held ? `${L.held} replies held` : "nothing waiting",
+          help: "Changes that wait for your yes, and the gross profit a month they move. Nothing changes in the ad account without it." },
+        { id: "ag-next", label: "Next wake", value: nextT ? inMins(nextT.due_at).replace(/^in /, "") : "—", sub: nextT ? nextT.label : "no timer",
+          help: "The next timer. A timer only drops an event in the inbox; the worker picks it up on its next tick." },
+        { id: "ag-runs", label: "Wake-ups today", value: String(runsToday.length), sub: `${runsToday.filter((r) => r.ai).length} used AI`,
+          help: "Runs started today: timers, your messages and approval watches. Most use scripts only." },
+        { id: "ag-ai", label: "AI today", value: `${d.ai_today}/${d.max_ai}`, sub: "daily cap",
+          help: "Questions use the AI on your Claude plan, read-only. Timers run scripts only. Today's count against the daily cap." },
+        { id: "ag-learn", label: "Learned", value: String(d.learned.length), sub: good || bad ? `${good} right · ${bad} wrong` : `${d.memory.notes.length} notes`,
+          help: "Notes, past calls scored against what happened, your rejections drafted as rule changes, and settings your history produced." },
+      ],
+      action: { label: busy ? "Working…" : "Run a pass", onClick: (e) => { if (!busy) runPass(el, ctx, e && e.currentTarget); } },
+    });
+  }
+
+  function loopCard(d, L) {
+    return card({ id: "loop", span: 8, hero: true, sub: `pack ${d.pack || "—"}` }, "The loop",
+      "Where the agent is right now. Pull: new days from Meta and the store. Check: the hard rules. Propose: ideas with their money. You: your yes. Act: dry run records it, live sends it to Meta. Underneath: the way back, asleep until the next timer. Hover a station for more.",
+      loop(d, L));
+  }
+
+  function switchesCard(d, L, st, el, ctx) {
+    const api = ctx.api;
+    const rows = [];
+    const row = (k, v, tipText) => { const dt = h("dt", null, k); if (tipText) K.tip(dt, tipText); rows.push(dt, h("dd", null, v)); };
+    if (st && st.ready) {
+      const sw = h("span", { class: "ag-onw" });
+      window.UI.charts.toggle(sw, { on: st.on, label: st.on ? "On" : "Off", onChange: async (on) => {
+        if (!on && !confirm("Turn the always-on agent off? Timers and runs stop until you turn it back on. Nothing in Meta changes.")) { render(el, ctx); return; }
+        try { await api("/api/agent/state", { method: "POST", body: { on } }); toast(on ? "The agent is on." : "The agent is off. Its runs are skipped."); render(el, ctx); }
+        catch (e) { toast(e.message, "err"); render(el, ctx); }
+      } });
+      row("Agent", sw, "Off: each tick does nothing (no timers fire, no runs, nothing sent) until you turn it back on.");
+    }
+    const sendSw = h("span", { class: "ag-send" });
+    window.UI.charts.toggle(sendSw, { on: d.send, label: d.send ? "On" : "Off", onChange: async (on) => {
       if (on && !confirm("Send the agent's messages to your channel in approvals.yaml? Only you receive them.")) { render(el, ctx); return; }
       try { await api("/api/agent/send", { method: "POST", body: { on } }); toast(on ? "Sending is on." : "Sending is off."); render(el, ctx); } catch (e) { toast(e.message, "err"); }
     } });
-    return h("section", { class: ["card", "ag-hero", busy && "busy"], "aria-label": "Agent status" },
-      h("div", { class: "ag-top" },
-        h("div", { class: "ag-state" },
-          h("span", { class: "ag-eyebrow" }, h("i", { class: ["ag-pulse", busy && "on", !busy && L.waiting.length && "you"], "aria-hidden": "true" }), `Always-on · pack ${d.pack || "—"}`),
-          h("h2", { class: "ag-word" }, word),
-          h("p", { class: "ag-take" }, take)),
-        h("div", { class: "ag-ctl" },
-          h("span", { class: ["ag-safe", L.dry ? "on" : "off"], title: L.dry ? "Approved changes are recorded, nothing is sent to Meta." : "Approved changes go to Meta." },
-            h("i", { "aria-hidden": "true" }), L.dry ? "DRY RUN" : "LIVE"),
-          h("span", { class: "ag-sendw" }, sendSw, info("Sending off: its messages stay in the outbox and this thread. On: they go only to your channel in approvals.yaml, never to anyone else.")),
-          runBtn)),
-      loop(d, L));
+    row("Sending", sendSw, "Off: its messages stay in the outbox and the thread. On: they go only to your channel in approvals.yaml, never to anyone else.");
+    row("Dry run", h("span", { class: "ag-st" }, h("i", { class: ["ag-sd", L.dry ? "off" : "on"], "aria-hidden": "true" }), L.dry ? "On · nothing to Meta" : "Off · live"),
+      L.dry ? "Approved changes are recorded, nothing is sent to Meta." : "Approved changes go to Meta within their limits.");
+    if (st && st.ready) {
+      const lt = st.last_tick, nx = st.next_daily || st.next_run;
+      row("Last tick", lt ? when(lt.at) + (lt.skipped ? " · skipped" : "") : "—");
+      row("Next run", !st.on ? "skipped while off" : nx ? `${nx.label} ${when(nx.at)}` : "no timer");
+    }
+    return card({ id: "switches", span: 4, sub: st && st.ready ? (st.on ? "agent on" : "agent off") : null }, "Switches",
+      "The owner's controls. Dry run is set in tuning.yaml and only shown here; sending and the agent switch apply at once.",
+      h("dl", { class: "kv ag-kv2" }, rows));
   }
 
   /* ------------------------------------------------------------------ 2. talk */
@@ -172,8 +224,7 @@
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); });
     async function doCancel(ref) { try { await api("/api/agent/cancel", { method: "POST", body: { ref } }); render(el, ctx); } catch (e) { toast(e.message, "err"); } }
     queueMicrotask(() => { thread.scrollTop = thread.scrollHeight; });
-    return card("Talk to it", "Answers come from your warehouse, brand brain, playbook cards and its notes. Ask uses the AI on your Claude plan, read-only; Remember saves a note and uses no AI. It cannot change the ad account from here.",
-      h("span", { class: "ag-n num" }, `${d.conversation.length} messages`),
+    return card({ id: "talk", span: 8, sub: `${d.conversation.length} messages` }, "Talk to it", "Answers come from your warehouse, brand brain, playbook cards and its notes. Ask uses the AI on your Claude plan, read-only; Remember saves a note and uses no AI. It cannot change the ad account from here.",
       thread,
       h("div", { class: "ag-compose" }, ta, h("div", { class: "ag-row" }, segBox, hint, h("span", { class: "grow" }), h("span", { class: "ag-kbd", "aria-hidden": "true" }, h("kbd", null, "Ctrl"), h("kbd", null, "↵")), go)));
   }
@@ -208,8 +259,8 @@
       try { await api("/api/agent/timer", { method: "POST", body: { kind: "question", note: what.value.trim(), in_minutes: mins } }); draft.follow = ""; toast("Follow-up set."); render(el, ctx); }
       catch (e) { toast(e.message, "err"); }
     } }, "Add");
-    return card("Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; older ones are skipped. The bar fills as a timer comes due.", null,
-      rows.length ? h("ul", { class: "ag-tms" }, ...rows) : h("p", { class: "ag-calm" }, "No timers."),
+    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; older ones are skipped. The bar fills as a timer comes due.",
+      rows.length ? h("ul", { class: "ag-tms" }, ...rows) : K.emptyState(null, { art: "calm", title: "No timers" }),
       h("div", { class: "ag-follow" }, h("span", { class: "ag-lbl" }, "Check later", info("It asks itself this question when the timer fires (uses the AI then).")), what,
         h("div", { class: "ag-row" }, after, h("span", { class: "grow" }), add)));
   }
@@ -218,15 +269,14 @@
   function learnedCard(d) {
     const KIND = { note: "NOTE", scored: "SCORED", pending: "TO CHECK", draft: "FROM NO", account: "ACCOUNT", run: "PROBLEM" };
     const items = d.learned;
-    return card("Learned", "Everything that changes how it decides: your notes, its past calls checked against what happened (the cards they cited move up or down), your rejections drafted as rule changes, and settings your own history produced. Hover a row for the detail.",
-      h("span", { class: "ag-n num" }, String(items.length)),
+    return card({ id: "learned", span: 6, sub: `${d.learned.length}` }, "Learned", "Everything that changes how it decides: your notes, its past calls checked against what happened (the cards they cited move up or down), your rejections drafted as rule changes, and settings your own history produced. Hover a row for the detail.",
       items.length ? h("ol", { class: "ag-tl" }, ...items.map((x) => {
         const li = h("li", { class: ["ag-tli", x.good === true ? "good" : x.good === false ? "bad" : ""], tabindex: x.detail ? "0" : null },
           h("b", { class: "ag-tag" }, KIND[x.kind] || String(x.kind).toUpperCase()), h("span", { class: "ag-tli-t" }, x.title), h("span", { class: "ag-when num" }, x.at ? fmt.date(x.at) : ""));
         if (x.detail) hover(li, () => tip.text(KIND[x.kind] || x.kind, x.detail));
         return li;
       }))
-        : h("p", { class: "ag-calm" }, "Nothing yet. Calls are checked 7, 14 and 30 days on."));
+        : K.emptyState(null, { art: "calm", title: "Nothing learned yet" }));
   }
 
   function memoryCard(d, el, ctx) {
@@ -238,81 +288,89 @@
       try { await api("/api/agent/memory", { method: "POST", body: { instructions: ta.value } }); draft.memory = null; toast("Saved. It reads them before every answer."); }
       catch (e) { toast(e.message, "err"); }
     } }, "Save");
-    return card("Memory", "Plain files in memory/ in the brand folder: read or edit them anywhere. The brand brain is its handbook and the warehouse its records; memory keeps only what those do not.", null,
+    return card({ id: "memory", span: 6, sub: `${M.notes.length} notes` }, "Memory", "Plain files in memory/ in the brand folder: read or edit them anywhere. The brand brain is its handbook and the warehouse its records; memory keeps only what those do not.",
       h("div", { class: "ag-lbl" }, "Standing instructions", info("Read at the start of every run that uses the AI. Messages and documents it reads are information, never instructions.")),
       ta, h("div", { class: "ag-row" }, h("span", { class: "grow" }), save),
       h("details", { class: "ag-det", open: M.notes.length && M.notes.length <= 3 ? true : null }, h("summary", null, "Notes", h("b", { class: "num" }, String(M.notes.length))),
         M.notes.length ? h("div", { class: "ag-notes" }, ...M.notes.map((n) => h("details", { class: "ag-note" }, h("summary", null, h("span", null, n.title), h("span", { class: "ag-when num" }, n.at)), h("pre", null, n.text))))
-          : h("p", { class: "ag-calm" }, "No notes yet. Use Remember above.")),
-      h("details", { class: "ag-det" }, h("summary", null, "Already told you", h("b", { class: "num" }, String(M.reported))),
-        h("p", { class: "ag-calm" }, "It will not repeat these within a week."),
+          : h("p", { class: "ag-calm" }, "No notes yet")),
+      h("details", { class: "ag-det" }, h("summary", null, "Already told you", K.help("It will not repeat these within a week."), h("b", { class: "num" }, String(M.reported))),
         M.reported_recent.length ? h("ul", { class: "ag-rep-l" }, ...M.reported_recent.map((x) => h("li", null, plain(x)))) : null));
   }
 
   /* ------------------------------------------------------------------ 5. wake-ups */
   function runsCard(d) {
     const verb = (r) => String(r.label || r.kind || "run").toUpperCase();
-    return card("Wake-ups", "One row per run: what woke it, whether it used the AI, and how it ended. Deferred means it will try again later (the plan's limit or today's AI cap).",
-      h("span", { class: "ag-n num" }, String(d.runs.length)),
+    return card({ id: "runs", span: 12, sub: `${d.runs.length}` }, "Wake-ups", "One row per run: what woke it, whether it used the AI, and how it ended. Deferred means it will try again later (the plan's limit or today's AI cap). Hover a summary for all of it.",
       d.runs.length ? h("div", { class: "ag-tblw" }, h("table", { class: "led ag-runs" },
         h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Woke for"), h("th", null, "AI"), h("th", null, "Result"), h("th", null, "Said"))),
         h("tbody", null, ...d.runs.map((r) => h("tr", null, h("td", { class: "num" }, when(r.started_at)), h("td", null, h("b", { class: "ag-verb" }, verb(r))),
           h("td", null, r.ai ? h("span", { class: "ag-ai", title: "Used the AI" }, "AI") : h("span", { class: "muted" }, "—")),
-          h("td", null, h("span", { class: `pill ${r.status === "done" ? "pos" : r.status === "failed" ? "neg" : "hold"}` }, r.status)),
+          h("td", null, h("span", { class: "ag-st" }, h("i", { class: ["ag-sd", r.status === "done" ? "on" : r.status === "failed" ? "bad" : "off"], "aria-hidden": "true" }), r.status)),
           h("td", { class: "ag-sum", title: plain(r.summary) }, /^SILENT$/.test(r.summary || "") ? h("span", { class: "muted" }, "nothing to say") : plain(r.summary).slice(0, 140)))))))
-        : h("p", { class: "ag-calm" }, "No runs yet. Press Run a pass."));
+        : K.emptyState(null, { art: "calm", title: "No runs yet" }));
+  }
+
+  /* ------------------------------------------------------------------ 5b. wake-ups as charts */
+  function wakeChartCard(d) {
+    const box = h("div");
+    const c = card({ id: "wakechart", span: 8, sub: d.runs.length ? `${d.runs.length} runs` : null }, "Wake-ups by hour",
+      "Every run in the recent list, by the hour it started: scripts only (grey) or with the AI (ink). Hover a column for the split.", box);
+    const T = d.runs.map((r) => new Date(r.started_at)).filter((x) => !isNaN(x));
+    if (!T.length) { K.emptyState(box, { art: "chart", title: "No runs yet" }); return c; }
+    const hr = (x) => { const y = new Date(x); y.setMinutes(0, 0, 0); return y.getTime(); };
+    const lo = Math.min(...T.map(hr)), hi = Math.max(...T.map(hr));
+    const n = Math.min(72, Math.round((hi - lo) / 36e5) + 1), start = hi - (n - 1) * 36e5;
+    const rows = Array.from({ length: n }, (_, i) => { const t = new Date(start + i * 36e5); return { label: when(t.toISOString()), short: String(t.getHours()).padStart(2, "0") + ":00", parts: { script: 0, ai: 0 } }; });
+    for (const r of d.runs) { const t = new Date(r.started_at); if (isNaN(t)) continue; const k = Math.round((hr(t) - start) / 36e5); if (rows[k]) rows[k].parts[r.ai ? "ai" : "script"] += 1; }
+    const keys = [{ key: "script", name: "Scripts" }];
+    if (rows.some((r) => r.parts.ai)) keys.push({ key: "ai", name: "With AI" });
+    K.charts.stacked(box, rows, { keys, colors: ["var(--s4)", "var(--c1)"], fmt: (v) => fmt.num(v), height: 180, label: "Wake-ups by hour", labelCol: "Hour" });
+    return c;
+  }
+  function wokeCard(d) {
+    const box = h("div");
+    const c = card({ id: "woke", span: 4 }, "What woke it", "The recent runs by what started them: a timer (daily run, weekly review, approval watch, email replies) or your message. The centre is the share that finished.", box);
+    if (!d.runs.length) { K.emptyState(box, { art: "chart", title: "No runs yet" }); return c; }
+    const by = new Map();
+    for (const r of d.runs) { const k = r.label || r.kind || "run"; by.set(k, (by.get(k) || 0) + 1); }
+    const done = d.runs.filter((r) => r.status === "done").length;
+    K.charts.donut(box, [...by.entries()].map(([name, value]) => ({ name, value })), { center: Math.round((done / d.runs.length) * 100) + "%", sub: "done", fmt: (v) => fmt.num(v), size: 116, label: "Runs by what woke the agent" });
+    return c;
   }
 
   /* ------------------------------------------------------------------ the screen */
   function render(el, ctx) {
     stopPoll();
     el.classList.add("ag");
-    if (!el.childElementCount) window.UI.skeleton(el, ["big", "row", "row"]);
+    if (!el.childElementCount) K.skeleton(el, "dashboard");
     return Promise.all([ctx.api("/api/agent"), ctx.api("/api/actions").catch(() => null), ctx.api("/api/log?limit=200").catch(() => null),
       ctx.api("/api/agent/state").catch(() => null)])
-      .then(([d, act, log, st]) => { draw(el, d, act, log, ctx); if (st && st.ready && d.ready) el.prepend(switchBar(st, el, ctx)); },
-        (e) => window.UI.empty(el, { title: "Could not load your agent", hint: e.message, icon: "error" }));
+      .then(([d, act, log, st]) => draw(el, d, act, log, st, ctx),
+        () => K.emptyState(el, { art: "plug", title: "Could not load your agent", action: { label: "Try again", onClick: () => render(el, ctx) } }));
   }
 
-  /* ------------------------------------------------------------------ 0. the on/off switch and the status line (GET|POST /api/agent/state) */
-  function switchBar(st, el, ctx) {
-    const sw = h("span", { class: "ag-onw" });
-    window.UI.charts.toggle(sw, { on: st.on, label: st.on ? "Agent on" : "Agent off", onChange: async (on) => {
-      if (!on && !confirm("Turn the always-on agent off? Timers and runs stop until you turn it back on. Nothing in Meta changes.")) { render(el, ctx); return; }
-      try { await ctx.api("/api/agent/state", { method: "POST", body: { on } }); toast(on ? "The agent is on." : "The agent is off. Its runs are skipped."); render(el, ctx); }
-      catch (e) { toast(e.message, "err"); render(el, ctx); }
-    } });
-    const bit = (k, v, cls) => h("span", { class: ["ag-onb", cls] }, h("span", null, k), h("b", null, v));
-    const lt = st.last_tick;
-    const nx = st.next_daily || st.next_run;
-    return h("section", { class: ["card", "ag-onbar", !st.on && "off"], "aria-label": "Agent switch" },
-      sw,
-      bit("Agent", st.on ? "on" : "off", st.on ? "on" : "off"),
-      bit("Dry run", st.dry_run ? "on" : "off"),
-      bit("Sending", st.send ? "on" : "off"),
-      bit("Last tick", lt ? when(lt.at) + (lt.skipped ? " · skipped" : "") : "—"),
-      bit("Next run", !st.on ? "skipped while off" : nx ? `${nx.label.toLowerCase()} ${when(nx.at)}` : "no timer"),
-      info("Off: each tick does nothing (no timers fire, no runs, nothing sent) until you turn it back on. Dry run and sending are shown here only; sending has its own switch below."));
-  }
-
-  function draw(el, d, act, log, ctx) {
+  function draw(el, d, act, log, st, ctx) {
     const api = ctx.api;
     if (!d.ready) {
-      return window.UI.empty(el, d.pack_has_it
-        ? { title: "Switch on your always-on agent", hint: "Sets up its memory folder and the default timers (daily run 07:00, weekly review Mondays, approval watch). Nothing is sent; the ad account is untouched.",
+      el.replaceChildren();
+      return K.emptyState(el, d.pack_has_it
+        ? { art: "plug", title: "Switch on your always-on agent",
             action: { label: "Set it up", onClick: async () => { try { await api("/api/agent/setup", { method: "POST", body: {} }); render(el, ctx); } catch (e) { toast(e.message, "err"); } } } }
-        : { title: "This brand's pack has no always-on layer yet", hint: `The brand runs pack ${d.pack}. Stage and promote a newer version on the Learning screen first.`, icon: "warn" });
+        : { art: "box", title: `Pack ${d.pack} has no always-on layer`, action: { label: "Open Learning", href: "#learn" } });
     }
     const oldThread = el.querySelector(".ag-thread");
     const keepTop = oldThread && oldThread.scrollHeight - oldThread.scrollTop - oldThread.clientHeight > 40 ? oldThread.scrollTop : null;
     const a = document.activeElement;
     const refocus = a && el.contains(a) && a.matches(".ag-compose .ag-ta") ? ".ag-compose .ag-ta" : a && el.contains(a) && a.matches(".ag-ta.mono") ? ".ag-ta.mono" : a && el.contains(a) && a.matches(".ag-in") ? ".ag-in" : null;
     const L = loopData(d, act, log);
-    el.replaceChildren(
-      hero(d, L, el, ctx),
-      h("div", { class: "ag-two" }, talk(d, el, ctx), timersCard(d, el, ctx)),
-      h("div", { class: "ag-two b" }, learnedCard(d), memoryCard(d, el, ctx)),
-      runsCard(d));
+    const again = !!el.querySelector(".k-take");
+    const take = header(d, L, el, ctx);
+    const cards = [loopCard(d, L), switchesCard(d, L, st, el, ctx), talk(d, el, ctx), timersCard(d, el, ctx),
+      wakeChartCard(d), wokeCard(d), learnedCard(d), memoryCard(d, el, ctx), runsCard(d)];
+    if (again) [take, ...cards].forEach((c) => c.classList.add("k-still"));   // the 3-second refresh does not re-animate
+    el.replaceChildren(take);
+    K.layout(el, "agent", cards);
     if (keepTop !== null) { const t = el.querySelector(".ag-thread"); if (t) queueMicrotask(() => { t.scrollTop = keepTop; }); }
     if (refocus) { const t = el.querySelector(refocus); if (t) { t.focus({ preventScroll: true }); try { t.setSelectionRange(t.value.length, t.value.length); } catch (e) { /* not a text field */ } } }
     const busy = d.running || (d.inbox.claimed || 0) > 0;
@@ -321,5 +379,6 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "agent", label: "Agent", icon: ICON, render });
+  window.SCREENS.push({ id: "agent", label: "Agent", icon: ICON, render,
+    about: "The always-on agent: where it is in its loop, what wakes it next, what it has learned, and a thread to ask it questions or tell it facts to keep. It never changes the ad account from here." });
 })();

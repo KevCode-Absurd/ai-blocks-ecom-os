@@ -6,7 +6,7 @@
     add_source(root, body)           POST /api/sources/add {kind, route, fields, save?}: what the owner must give, then save
 
 One entry per source the brand uses or could use: Meta ads, store orders, store daily totals, product costs, market
-prices (inputs/cost_index_rules.yaml) and the messaging channels. Freshness comes from the Data screen's pipeline
+prices (inputs/cost_index_rules.yaml), shipping (optional: inputs/shipments.csv) and the messaging channels. Freshness comes from the Data screen's pipeline
 (core/console/explore.py) and the warehouse, opened read_only. Each entry says where it lands (core/connect/sync.py,
 dlt_sources.py), which tables hold it, which checks look at it (outputs/sync/last_sync.json) and which screens use it.
 
@@ -48,17 +48,27 @@ SCREENS = {
     "store_daily": ["today", "profit", "data"],
     "product_costs": ["costs", "profit"],
     "market_prices": ["costs", "profit"],
+    "shipping": ["shipping", "costs", "actions"],
+    "stock": ["stock", "pacing", "actions"],
+    "ad_channel": ["mix"],
     "channel": ["agent", "actions"],
 }
 SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "Budget", "simulator": "Simulator",
                 "signals": "Signals", "lessons": "Lessons", "costs": "Costs", "goals": "Goals", "data": "Data",
-                "agent": "Agent", "actions": "Actions"}
+                "agent": "Agent", "actions": "Actions", "shipping": "Shipping", "mix": "Channels mix",
+                "stock": "Stock", "pacing": "Pacing"}
 WHY = {
     "meta_ads": "What you spend on Meta and what it brings back, day by day. Every call the agent makes starts here.",
     "store_orders": "What each order sold and for how much. It turns Meta's numbers into real profit.",
     "store_daily": "Your store's own total for each day. The agent checks Meta and the orders against it.",
     "product_costs": "What each product costs you to make or buy. Without it, profit is only a guess.",
     "market_prices": "The market price your costs follow. Old orders are costed at the price of their own day.",
+    "stock": "Optional. What is on the shelf: stock on hand and on the way, per SKU. The agent stops paying to sell products "
+             "that are sold out and moves the money to products in stock that make money (the Stock screen).",
+    "shipping": "Optional. Where orders come back (RTO), get returned or charged back: by state, pincode or ZIP area, "
+                "courier and campaign. It makes the profit sent to Meta region-aware and drives the Shipping screen.",
+    "google_ads": "Optional. What you spend on Google Ads each day, so MER and CAC count all your ads, not only Meta's.",
+    "channel_csv": "Optional. Spend on TikTok, Snapchat, affiliates, influencers or any other channel, from a CSV you keep.",
     "email": "Where the agent sends you changes to approve, and where you reply yes or no.",
     "slack": "A Slack channel for the agent's messages and Approve or Reject buttons.",
     "whatsapp": "WhatsApp messages to your phone, with Approve or Reject buttons.",
@@ -571,6 +581,16 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
                           notes=(["Read from the price file each sync; it is not a warehouse table."] if used else [])
                           + [f"Your own price: {o}" for o in overrides]))
 
+        # ---- Shipping (optional)
+        out.append(_shipping_entry(root, cn, env, con))
+
+        # ---- Stock (optional; core/engine/stock.py)
+        out.append(_stock_entry(root, env))
+
+        # ---- Other ad channels (optional): Google Ads and the channel CSV (core/console/sources_channels.py)
+        from core.console import sources_channels  # noqa: PLC0415
+        out += sources_channels.entries(root, cn, con)
+
         # ---- Channels
         ch = ex.channels(root)
         cfg = _channel_cfg(root)
@@ -726,11 +746,70 @@ def admin(root: Path) -> dict:
             "people": people, "people_file": (root / "people.yaml").exists()}
 
 
+def _shipping_entry(root: Path, cn: dict, env: set[str], con) -> dict:
+    """Shipping data: optional. A CSV drop, a courier aggregator (export, key or connector) or the store's addresses."""
+    from core.connect.connections import SHIPPING_PROVIDERS  # noqa: PLC0415
+    blk = cn.get("shipping") or {}
+    f = root / "inputs" / "shipments.csv"
+    used = bool(blk) or f.exists()
+    route_kind = str(blk.get("route") or ("csv" if f.exists() else ""))
+    prov = str(blk.get("provider") or "")
+    via = str(blk.get("via") or "export")
+    keys: list[str] = []
+    conn_name = None
+    if route_kind == "aggregator" and via == "api_key":
+        keys = list(blk.get("env") or SHIPPING_PROVIDERS.get(prov, ()))
+        route, detail = "api_key", f"{prov.title() or 'Courier'} key in .env; the nightly Claude run saves inputs/shipments.csv"
+    elif route_kind == "aggregator" and via == "mcp":
+        conn_name = blk.get("mcp") or prov.title()
+        route, detail = "connector", f"{conn_name} connector in Claude; the nightly Claude run saves inputs/shipments.csv"
+    elif route_kind == "aggregator":
+        route, detail = "file", f"A {prov.title() or 'courier'} shipments export saved as inputs/shipments.csv"
+    elif route_kind == "store":
+        route, detail = "file", "The store's own order addresses and fulfillments, saved as inputs/shipments.csv"
+    elif used:
+        route, detail = "file", "A shipments file you keep in inputs/shipments.csv"
+    else:
+        route, detail = "none", "Not set: optional, for where orders fail after the sale"
+    rows = _count(con, "main.shipments") if used else None
+    newest = None
+    if con is not None and used:
+        try:
+            v = con.execute("SELECT max(coalesce(status_date, ship_date)) FROM main.shipments").fetchone()[0]
+            newest = str(v)[:10] if v else None
+        except Exception:  # noqa: BLE001
+            newest = None
+    if used and newest is None and f.exists():
+        newest = date.fromtimestamp(f.stat().st_mtime).isoformat()
+    fresh = {"newest": newest, "label": ("up to " + newest) if newest else "nothing yet", "stale": False, "days_old": None,
+             "stale_after_days": None}
+    signin = bool(keys) and not all(k in env for k in keys)
+    return _entry("shipping", "shipping", "Shipping", used, route, detail, fresh, rows,
+                  [_rel(root, "inputs", "shipments.csv")] if used else [],
+                  ["main.shipments", "raw.store_shipments", "safe.shipping_by_state"] if used else [], signin,
+                  env=[{"name": k, "set": k in env} for k in keys], connector=conn_name,
+                  notes=(["Only order_id and status are required; pincode or ZIP, state, courier and payment mode make the "
+                          "breakdowns. Names, phones and street addresses in the file are dropped before it lands."]
+                         if used else ["Optional. Add it from Add a source, Shipping, or drop inputs/shipments.csv."]))
+
+
+def _stock_entry(root: Path, env: set[str]) -> dict:
+    """Stock levels: optional. A file the owner keeps, or the store's own stock (read only)."""
+    from core.engine import stock  # noqa: PLC0415
+    si = stock.source_info(root, env)
+    fresh = {"newest": si["newest"], "label": ("updated " + si["newest"]) if si["newest"] else "nothing yet", "stale": False,
+             "days_old": None, "stale_after_days": None}
+    return _entry("stock", "stock", "Stock", si["used"], si["route"], si["detail"], fresh, si["rows"],
+                  [_rel(root, *si["file"].split("/"))] if si["used"] else [], [], si["signin"], env=si["env"], notes=si["notes"])
+
+
 # ------------------------------------------------------------------ add a source
 
 def _f(name, label, required=True, hint="", placeholder=""):
     return {"name": name, "label": label, "required": required, "hint": hint, "placeholder": placeholder}
 
+
+from core.engine.stock import ADD_ROUTES as STOCK_ROUTES  # noqa: E402  (stock levels: core/engine/stock.py)
 
 ADD_SPEC = {"kinds": [
     {"id": "costs", "label": "Product costs", "routes": [
@@ -756,6 +835,15 @@ ADD_SPEC = {"kinds": [
                                                             _f("dashboard", "Dashboard number", False, placeholder="6"),
                                                             _f("date_param", "Date filter id", False, placeholder="a82b2b5d")]},
         {"id": "export", "label": "Drop an export", "fields": [_f("mapping", "Column map", False, placeholder="inputs/store_mapping.yaml")]}]},
+    {"id": "shipping", "label": "Shipping", "routes": [
+        {"id": "csv", "label": "CSV file", "fields": [_f("path", "File in inputs/", False, placeholder="inputs/shipments.csv")]},
+        {"id": "shiprocket", "label": "Shiprocket", "fields": [_f("via", "How", False, "export, api_key or mcp", "export")]},
+        {"id": "delhivery", "label": "Delhivery", "fields": [_f("via", "How", False, "export, api_key or mcp", "export")]},
+        {"id": "shipstation", "label": "ShipStation", "fields": [_f("via", "How", False, "export, api_key or mcp", "export")]},
+        {"id": "aftership", "label": "AfterShip", "fields": [_f("via", "How", False, "export, api_key or mcp", "api_key")]},
+        {"id": "shopify", "label": "Shopify fulfillments", "fields": [_f("via", "How", False, "export or api_key", "api_key")]},
+        {"id": "store", "label": "My store's order addresses", "fields": []}]},
+    {"id": "stock", "label": "Stock", "routes": STOCK_ROUTES},
     {"id": "meta", "label": "Meta ads", "routes": [
         {"id": "mcp", "label": "Meta connector in Claude", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]},
         {"id": "api", "label": "Read-only token", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]}]},
@@ -922,6 +1010,49 @@ def _plan(root: Path, kind: str, route: str, fields: dict, env: set[str]) -> dic
             steps.append("Download your orders export and drop it in inputs/drop/.")
             steps.append(f"Describe its columns once in {mp} (start from preset: shopify_orders_export).")
             write = {"store": {"route": "csv_drop", "mapping": mp}}
+    elif kind == "shipping":
+        from core.connect.connections import SHIPPING_PROVIDERS  # noqa: PLC0415
+        files.append("inputs/shipments.csv")
+        steps.append("Columns: order_id and status (delivered, rto, returned, chargeback, in_transit, lost) are needed; "
+                     "ship_date, pincode or zip, city, state, country, courier, payment_mode, status_date and shipping_cost help.")
+        if route == "csv":
+            path = _inputs_path(g.get("path", "inputs/shipments.csv"), "path", (".csv",))
+            if path != "inputs/shipments.csv":
+                raise ValueError("path: the sync reads inputs/shipments.csv; save the file under that name")
+            steps.append("Save the file as inputs/shipments.csv. The next sync loads it.")
+            write = {"shipping": {"route": "csv"}}
+        elif route == "store":
+            steps.append("The nightly Claude run (or your Metabase question) saves each order's state, city, pincode or ZIP "
+                         "and delivery status to inputs/shipments.csv. Never names, phones or street addresses.")
+            write = {"shipping": {"route": "store"}}
+        else:
+            via = g.get("via", "export").lower()
+            if via not in ("export", "api_key", "mcp"):
+                raise ValueError("via: export, api_key or mcp")
+            if route == "shopify" and via == "mcp":
+                raise ValueError("via: export or api_key for Shopify fulfillments")
+            blk = {"route": "aggregator", "provider": route, "via": via}
+            if via == "api_key":
+                slots += list(SHIPPING_PROVIDERS[route])
+                blk["env"] = list(SHIPPING_PROVIDERS[route])
+                steps.append(f"Put {', '.join(s + '=' for s in SHIPPING_PROVIDERS[route])} in clients/{Path(root).name}/.env "
+                             "(a read-only or API user). The nightly Claude run pulls the last 60 days into inputs/shipments.csv.")
+            elif via == "mcp":
+                connector = route.title()
+                blk["mcp"] = route.title()
+                steps.append(f"Turn on a {route.title()} connector in claude.ai, Settings > Connectors. The nightly Claude run "
+                             "saves the shipments to inputs/shipments.csv.")
+            else:
+                steps.append(f"Download the {route.title()} shipments report (last 60 days or more) and save it as "
+                             "inputs/shipments.csv. Its own column names are fine: the sync maps them.")
+            write = {"shipping": blk}
+    elif kind == "stock":
+        from core.engine import stock  # noqa: PLC0415
+        sp = stock.plan_source(root, route, fields)
+        slots += sp["slots"]
+        files += sp["files"]
+        steps += sp["steps"]
+        write = sp["write"]
     elif kind == "meta":
         from core.pack import setup  # noqa: PLC0415
         acct = g.get("account_id", "")

@@ -107,7 +107,9 @@ def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_ru
     while len(runs) < max_runs and (r := worker.run_one(con, root, k, wait=wait)):
         runs.append(r)
     sent = outbox.dispatch(con, root, send=k["send"])
-    out = {"at": store.iso(store.now()), "timers_fired": len(fired), "runs": runs, "outbox": sent}
+    from core.capi import send as capi_send  # noqa: PLC0415  (Profit to Meta: does nothing while capi.send is false)
+    out = {"at": store.iso(store.now()), "timers_fired": len(fired), "runs": runs, "outbox": sent,
+           "capi": capi_send.on_tick(root)}
     (d / "last_tick.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     return out
 

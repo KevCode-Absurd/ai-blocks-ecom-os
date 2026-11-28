@@ -14,7 +14,12 @@ to 9), and check each step before moving on. Follow `docs/START_HERE.md`; this i
    - If an agency: your agency's name, and which brand to set up first.
    - The brand's name, its store platform (shopify, woocommerce, magento, bigcommerce, custom), its currency, its
      website, and its Meta ad account id (`act_...`, from the Ads Manager address bar; it can come later).
-   Then run `python -m core.pack setup --who <owner|agency> [--agency-name "..."] --brand-name "..." --store ... --currency ... [--website ...] [--account act_...] --yes`.
+   - Where it sells: India with mostly cash on delivery (`india_cod_heavy`), India mostly prepaid (`india_prepaid`;
+     ask if they take any COD at all), or the US or elsewhere, prepaid by card (`global_prepaid`). This sets the losses
+     after the sale: COD orders that come back (RTO) count in India; in the US there is usually no RTO, and chargebacks
+     count instead. Each loss can be switched on or off later on the console's Costs screen.
+   Then run `python -m core.pack setup --who <owner|agency> [--agency-name "..."] --brand-name "..." --store ... --currency ... --market <market> [--cod yes|no] [--website ...] [--account act_...] --yes`.
+   For a brand made before this question existed: `python -m core.pack losses <brand> --market <market> [--cod yes|no]`.
    If `$ARGUMENTS` names a brand, continue that one instead (`python -m core.pack switch $ARGUMENTS`).
 3. **The checklist.** Run `python -m core.pack next`. It lists every step, done or not, with the command for the next
    one. Work down it:
@@ -29,6 +34,10 @@ to 9), and check each step before moving on. Follow `docs/START_HERE.md`; this i
    - **First sync:** `python -m core.pack sync <brand>`, then `python -m core.pack doctor <brand>`. Read the sync report
      with them: Meta's days add up, no duplicates, revenue matches their own report.
    - **Margins and targets:** run `/onboard <brand>`.
+   - **Shipping data (optional):** if they have a courier (Shiprocket, Delhivery, ShipStation, AfterShip) or their
+     store keeps delivery status, they can save `clients/<brand>/inputs/shipments.csv` (order_id and status at least).
+     The console's Shipping screen then shows where orders fail and proposes location, COD and profit-value changes.
+     Some brands will not have it; that is fine, everything else works without it.
    - **First history review:** it is the heaviest run on their plan (20 to 40 minutes). Say so, then run
      `python -m core.runtime.run clients/<brand> --job history_review --engine subscription --model claude-opus-5-5`.
    - **Always-on:** `python -m core.alwayson init <brand>`. Then ask two things in one message (a choice box if you have one):

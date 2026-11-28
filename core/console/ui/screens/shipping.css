@@ -1,0 +1,39 @@
+/* Shipping screen (screens/shipping.js), Linear direction (28 Nov): metric header, charts from the kit, the breakdown
+   table and the proposals. Ink on panel; a flag is a 7px dot + a word (muted red higher, muted green lower, grey in line,
+   hollow too few). Inter only. Prefix shp-. */
+
+.shp .grow { flex:1; }
+.shp .shp-chart .bars .br { grid-template-columns:minmax(110px,1fr) minmax(0,2.4fr) 64px; }
+.shp .shp-fl { display:inline-flex; align-items:center; gap:6px; font:400 13px var(--sans); color:var(--text-2); white-space:nowrap; }
+.shp .shp-fl i { width:7px; height:7px; border-radius:50%; background:var(--neutral); flex:none; }
+.shp .shp-fl i.bad { background:var(--down); }
+.shp .shp-fl i.ok { background:var(--up); }
+.shp .shp-fl i.off { background:transparent; box-shadow:inset 0 0 0 1.5px var(--neutral); }
+.shp .shp-none { margin:0; padding:var(--sp-5); color:var(--muted); font:400 13px var(--sans); text-align:center; }
+
+.shp .shp-tw { overflow-x:auto; margin:0 calc(-1 * var(--sp-4)); }
+.shp table.led tbody tr { cursor:default; }
+.shp table.led tr.dim td { color:var(--faint); }
+.shp table.led td.muted { color:var(--muted); }
+.shp .shp-donut { display:grid; justify-items:center; }
+
+.shp .shp-tk { list-style:none; margin:0 0 var(--sp-3); padding:0; display:grid; }
+.shp .shp-tk li { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:var(--sp-3); align-items:center; padding:8px 0; border-top:1px solid var(--line); font:400 13px var(--sans); cursor:help; }
+.shp .shp-tk li:first-child { border-top:0; }
+.shp .shp-tk li b { font:500 13px var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.shp .shp-say-l { margin:0; padding-left:18px; display:grid; gap:6px; font:400 13px/1.45 var(--sans); }
+.shp .k-body > .btn, .shp .k-body > .k-more { margin-top:var(--sp-3); }
+
+/* ------------------------------------------------------------------ empty state */
+.shp .shp-eb { display:grid; min-height:260px; place-items:center; }
+.shp .shp-ways { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:var(--sp-2); }
+.shp .shp-ways li { display:flex; align-items:center; gap:var(--sp-2); padding:var(--sp-3); border:1px solid var(--line); border-radius:var(--r-md); font:500 13px var(--sans); cursor:help; outline:none; min-width:0; }
+.shp .shp-ways li:hover, .shp .shp-ways li:focus-visible { background:var(--panel-2); }
+.shp .shp-ways li b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.shp .shp-wi svg { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; display:block; }
+.shp-cols { display:flex; flex-wrap:wrap; gap:6px; }
+.shp-cols code { padding:2px 6px; border-radius:var(--r-sm); background:var(--raise); font:400 12px var(--sans); }
+.shp-cols code.req { box-shadow:0 0 0 1px var(--line-2); }
+
+@media (max-width:860px) { .shp .shp-tw { margin:0; } }
+@media (max-width:420px) { .shp .shp-ways { grid-template-columns:minmax(0,1fr); } }

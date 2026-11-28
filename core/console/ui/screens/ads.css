@@ -1,25 +1,29 @@
-/* Ads screen: the tree of campaigns, ad sets and ads with Pause / Turn on. Tokens from app.css only, every rule under
-   .ads. Colour only for money: green = at or above break-even, red = below. Status dots are ink and grey. */
+/* Ads screen (screens/ads.js) on top of app.css and kit.css: the tree of campaigns, ad sets and ads with Pause / Turn
+   on. Every rule under .ads (the confirm lives in the modal, outside). Colour only for money: green = at or above
+   break-even, red = below, always with a word in the legend or tip. Status is a chip with a word. Prefix ads-. */
 .ads { display:grid; gap:var(--sp-4); }
 .ads .grow { flex:1; }
-.ads svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.ads :is(.btn, .ads-tw, .ads-qw, .ads-ref, .ads-chg) svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.ads .k-chip svg { width:12px; height:12px; }
 
-.ads .ads-banner { display:flex; align-items:center; gap:var(--sp-3); padding:10px var(--sp-4); border:1px solid var(--text);
-  border-radius:var(--r-lg); background:var(--panel); font:500 13px/1.4 var(--sans); }
-.ads .ads-banner b { flex:none; padding:3px 8px; border-radius:var(--r-xs); background:var(--text); color:var(--bg); font:600 11px var(--mono); letter-spacing:.08em; }
+/* where the spend went */
+.ads .ads-leg { margin:0 0 var(--sp-2); }
+.ads .ads-spc .bars .br { grid-template-columns:minmax(120px,1.4fr) minmax(0,2fr) 84px; }
+.ads .ads-more { margin-top:var(--sp-2); font:var(--t-small); }
+.ads .ads-don { display:grid; justify-items:start; }
 
+/* the tree card */
 .ads .ads-main { padding-left:0; padding-right:0; padding-bottom:var(--sp-2); }
 .ads .ads-main > .card-h, .ads .ads-bar { padding:0 var(--sp-5); }
+.ads .ads-main > .card-h { flex-wrap:wrap; row-gap:var(--sp-2); }
 .ads .ads-bar { display:flex; align-items:center; gap:var(--sp-2) var(--sp-3); flex-wrap:wrap; margin-bottom:var(--sp-3); }
-.ads .ads-qw { position:relative; display:inline-flex; align-items:center; flex:1 1 280px; max-width:420px; }
+.ads .ads-qw { position:relative; display:inline-flex; align-items:center; flex:1 1 260px; max-width:420px; min-width:0; }
 .ads .ads-qw svg { position:absolute; left:10px; color:var(--muted); pointer-events:none; }
 .ads .ads-q { width:100%; padding-left:32px; font:var(--t-body); }
 
 .ads .ads-ref { display:inline-flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; }
-.ads .ads-ref-t { max-width:min(420px, 60vw); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:400 11.5px var(--mono); color:var(--muted); }
-.ads .ads-ref.run .ads-ref-t { color:var(--text); }
+.ads .ads-ref-t { font:400 11.5px var(--mono); color:var(--muted); white-space:nowrap; }
 .ads .ads-ref.run svg { animation:ads-spin 1s linear infinite; }
-.ads .ads-ref.bad .ads-ref-t { color:var(--neg-ink); }
 @keyframes ads-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ads .ads-ref.run svg { animation:none; } }
 
@@ -40,26 +44,31 @@
 .ads .ads-lc { color:var(--text-2); }
 .ads .ads-lc.failed { color:var(--neg-ink); }
 .ads tr.dim .ads-nm b { color:var(--muted); }
+.ads .ads-chip { white-space:nowrap; }
+.ads .ads-chip.on { border-color:var(--text); color:var(--text); font-weight:600; }
 
-.ads .ads-st { display:inline-flex; align-items:center; gap:7px; font:500 12px var(--sans); color:var(--text-2); }
-.ads .ads-st i { width:7px; height:7px; border-radius:50%; background:var(--neutral); }
-.ads .ads-st.on { color:var(--text); }
-.ads .ads-st.on i { background:var(--text); }
-.ads .ads-st.off { color:var(--muted); }
-.ads .ads-st.warn i { background:transparent; box-shadow:inset 0 0 0 1.5px var(--text); }
+/* spend with its share bar */
+.ads .ads-spw { display:inline-flex; align-items:center; gap:8px; justify-content:flex-end; }
+.ads .ads-spb { display:block; width:44px; height:6px; border-radius:3px; background:var(--raise); overflow:hidden; }
+.ads .ads-spb i { display:block; height:100%; background:var(--c1); border-radius:3px; }
 
-.ads td.up { color:var(--pos-ink); }
-.ads td.dn { color:var(--neg-ink); }
+.ads td.up, .ads td.dn { color:var(--text); }
+.ads td.up::before, .ads td.dn::before { font-size:9px; margin-right:5px; vertical-align:1px; }
+.ads td.up::before { content:"▲"; color:var(--up); } .ads td.dn::before { content:"▼"; color:var(--down); }
+.ads .ads-sk { width:84px; padding-top:4px; padding-bottom:4px; }
+.ads .ads-sk .spark { width:72px; height:18px; display:block; }
+@media (max-width:860px) { .ads table.ads-t td.ads-sk { display:none; } }
 .ads .ads-btn { text-align:right; }
 .ads .ads-act svg { width:13px; height:13px; }
 .ads .ads-na { display:inline-block; min-width:84px; text-align:center; }
 .ads .ads-none { padding:var(--sp-4) var(--sp-5); font:var(--t-small); color:var(--muted); }
 
-.ads .ads-recent ul { list-style:none; display:grid; }
-.ads .ads-recent li { display:flex; align-items:center; gap:var(--sp-3); padding:8px 0; border-top:1px solid var(--line); font:var(--t-small); flex-wrap:wrap; }
-.ads .ads-recent li:first-child { border-top:0; }
+/* recent changes */
+.ads .ads-rc { list-style:none; display:grid; margin:0; padding:0; }
+.ads .ads-rc li { display:flex; align-items:center; gap:var(--sp-3); padding:8px 0; border-top:1px solid var(--line); font:var(--t-small); flex-wrap:wrap; }
+.ads .ads-rc li:first-child { border-top:0; }
 .ads .ads-w { font:400 11.5px var(--mono); color:var(--muted); min-width:84px; }
-.ads .ads-rt { flex:1; min-width:200px; }
+.ads .ads-rt { flex:1; min-width:180px; }
 
 /* the confirm (rendered in the modal, outside .ads) */
 .ads-m-name { font:600 15px/1.35 var(--sans); margin-bottom:var(--sp-3); word-break:break-word; }
@@ -75,10 +84,20 @@
 .ads-m-safe { margin-top:var(--sp-3); font:500 12.5px/1.45 var(--sans); }
 .ads-m-safe.dry { padding:8px 10px; border-left:3px solid var(--text); background:var(--panel-2); }
 
-@media (max-width: 720px) {
-  .ads .ads-name { min-width:200px; }
-  .ads .ads-banner { align-items:flex-start; }
+/* under 860px the tree rows stack as cards: name, then status and the numbers in a labelled grid */
+@media (max-width:860px) {
+  .ads .ads-main > .card-h, .ads .ads-bar { padding:0 var(--sp-4); }
+  .ads .ads-tblw { overflow:visible; padding:0 var(--sp-3); }
+  .ads table.ads-t, .ads table.ads-t tbody { display:block; }
+  .ads table.ads-t thead { display:none; }
+  .ads table.ads-t tr.ads-r { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px var(--sp-3); padding:10px var(--sp-2); border-top:1px solid var(--line); }
+  .ads table.ads-t td { display:block; padding:0; border:0; text-align:left; }
+  .ads table.ads-t td.ads-name { grid-column:1 / -1; min-width:0; max-width:none; }
+  .ads table.ads-t td.ads-stc { grid-column:1 / -1; }
+  .ads table.ads-t td.n[data-l]::before { content:attr(data-l); display:block; font:var(--t-label); font-size:11px; color:var(--muted); }
+  .ads table.ads-t td.n .ads-spw { justify-content:flex-start; }
+  .ads table.ads-t td.ads-btn { grid-column:1 / -1; text-align:left; }
+  .ads table.ads-t td.ads-btn .ads-na { display:none; }
+  .ads .ads-ind { padding-left:calc(var(--d, 0) * 14px); }
+  .ads .ads-spc .bars .br { grid-template-columns:minmax(90px,1fr) minmax(0,1.2fr) 70px; }
 }
-.ads .ads-ref-t.ok { color:var(--pos-ink); }
-.ads .ads-ref-t.bad { color:var(--neg-ink); }
-.ads .card-h .ads-ref + .ads-ref { margin-left:var(--sp-3); }

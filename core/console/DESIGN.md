@@ -1,12 +1,19 @@
 # Console design brief
 
-> **Current look (28 Nov 2026), chosen by the owner from AI mock-ups: a trading desk crossed with a private-bank ledger.**
+> **Current look (28 Nov 2026, second pass): the Linear direction, section 7.** One font (Inter, tabular figures),
+> near-monochrome surfaces with hairlines, one muted indigo accent, good/bad shown only as ▲/▼ arrows, metric headers
+> instead of sentences, data-science charts, everything descriptive behind (i). Section 7 wins over everything below,
+> including the note that follows (kept for history).
+>
+> **Earlier look (28 Nov 2026), chosen by the owner from AI mock-ups: a trading desk crossed with a private-bank ledger.**
 > Black, white and greys; the only colours are trading green `#0ECB81` (profit) and trading red `#F6465D` (loss), on money only.
 > Space Grotesk for text and display numbers, JetBrains Mono for table numbers and IDs. Shell: labelled sidebar, top bar with
 > the Ctrl+K menu, the agent tape (its latest moves from `/api/log`, scrolling), a sticky page head with the date range, and a
 > status bar (agent, last pull, dry run, Meta API version). Every screen leads with one chart and a one-line takeaway built
 > from the data; explanations sit behind (i) tips. Series use the grey ramp `--c1..--c6`. Tokens live at the top of
 > `ui/app.css`. Sections below describe the earlier design and its reasoning; where they disagree, this note wins.
+> **New screens and redesigns use the kit (`ui/kit.js`, section 7):** takeaway first, tiles, a big chart, cards the
+> person can move or hide, help behind "?" tips. Today and Profit are the worked examples.
 
 The owner's console for the Meta ads agent. Plain HTML, CSS and JS, served by the small Python server.
 No build step, no frameworks, no CDN. Charts are hand-drawn inline SVG. Fonts come from `/static/`
@@ -643,3 +650,122 @@ turning on), and Run a pass now. While a pass runs or a question waits, the scre
 - Every colour has a word or icon beside it. Every chart has hover and a table view.
 - Counted text: no label over 4 words, no helper over one line.
 - Reduced motion: gauge and count-ups appear at their final value.
+
+## 7. The Linear direction (28 Nov): how every screen is built
+
+The owner's brief, in short: much sleeker, ONE font, very consistent, few reds and greens (arrows instead), no dynamic
+sentences, many more metrics and graphs. We are data scientists for ads: an analytics platform in Linear's style, where
+anything descriptive sits behind an (i) tooltip. This section wins over every earlier section (palette, fonts, takeaway).
+Reference screens: **Today, Profit, Ads** (`ui/screens/today.js`, `profit.js`, `ads.js`). The full kit API is the comment at
+the top of `ui/kit.js`. Tokens: top of `ui/app.css`; the chosen values and validator results: section 7.9.
+
+### 7.1 Foundation (do not override in screen CSS)
+- **One family: Inter** 400/500/600 (Google Fonts link in `index.html`, system sans fallback). `--mono` is the same
+  family; every number gets tabular figures from `body` (`font-feature-settings: "cv11","ss01","tnum"`). Never set
+  Space Grotesk, JetBrains Mono, a monospace stack, weight 300 or 700, or tracking tighter than `-0.02em`.
+- **Type scale** 11 / 12 / 13 / 14 / 16 / 20 / 24 / 32 px. UI text 13px. Labels 12px 500 `--muted`. Card titles 13px 600.
+  Page title 14px 600. Headline metrics 24px 500. A hero number at most 32px 500.
+- **Surfaces**: `--bg` (sidebar), `--panel` (page and cards), `--panel-2` (row hover, wells), `--raise` (selected nav,
+  chips, tracks). 1px hairlines `--line` / `--line-2`. Radius 6 (controls) and 8 (cards). Shadows only on floating
+  things (tooltip, menu, modal, drawer: `--sh-float`). Spacing on the 4px grid (`--sp-1..--sp-12`); card padding 16px.
+- **One accent** `--accent` (muted indigo): focus ring, selection, the active nav icon, the primary chart series and
+  profit marks, sparklines. Nothing else is coloured.
+- **Good/bad = an arrow.** `K.delta` prints `▲ +12%` with the number in ink and only the glyph tinted (`--up` muted
+  green, `--down` muted red). Status = a 7px dot + a word. **Never**: green/red numbers, filled red/green chips, banners,
+  or red buttons. `.pos-t` / `.neg-t` are now ink (kept for old markup); `--pos-soft` / `--neg-soft` are neutral.
+- **Charts**: profit marks `--pos` (= the accent), loss marks `--neg` (muted red), everything else greys `--s1..--s7`
+  with a legend; magnitude uses the single-hue ramp `--seq1..--seq5` (low → high), never a rainbow.
+
+### 7.2 The shell (lib.js + index.html)
+Linear-style full-height sidebar: brand switcher (avatar + name; agencies get a menu) and the Ctrl+K search at the top;
+grouped nav with group labels (lib.js `GROUPS`: Performance, Data, Agent, Workspace); at the foot the agent status, money
+on the table, who is signed in (access.js) and the **theme switch** (also Settings > Appearance). Then the slim agent tape,
+the one-row page header (breadcrumb brand › group, title, the screen's (i), then "Edit layout" and the date range on the
+right) and the status bar. Under 1180px the sidebar collapses to icons; under 768px it becomes a top bar + bottom tab bar.
+
+### 7.3 A screen, in order
+```js
+window.SCREENS.push({ id: "thing", label: "Thing", icon, render, dates: true,
+  about: "What this screen answers, in one or two plain sentences." });   // shown behind the (i) by the page title
+
+async function render(el, ctx) {
+  K.skeleton(el, "dashboard");
+  const d = await ctx.api(`/api/thing?from=${ctx.range.from}&to=${ctx.range.to}`);
+  el.replaceChildren();
+  el.append(K.takeaway({                                   // 1. the METRIC HEADER, always first
+    verdict: "bad",                                        //    good | bad | attention | neutral -> the status dot
+    status: "43% below break-even",                        //    ONE short label, never a sentence
+    numbers: [                                             //    3-5 headline metrics
+      { id: "pa", label: K.term("pa"), num: pa, fmt: (v) => fmt.inr(v, { sign: true }), delta: 0.34, sub: "₹8.2L GP",
+        spark: days.map((x) => x.profit), labels: days.map((x) => x.date), help: "How it is worked out." },
+      { id: "roas", label: K.term("roas"), value: fmt.roas(r, { exact: true }), delta: 0.24, sub: "b/e 5.82×" },
+    ],
+    say: "Optional old sentence: only ever shown inside the status (i).",
+    notes: ["Pixel lost 18% of purchases"],                //    quiet "N alerts" marker; the text sits in the (i)
+    action: { label: "Biggest drag", onClick },            //    one action, optional (a line button)
+    more: { title: "How profit is worked out", body: (b) => b.append(…) },
+  }));
+  K.layout(el, "thing", [                                  // 2. cards; "Edit layout" (move, hide) is automatic
+    K.card({ id: "bubble", title: "Profit and loss by size", span: 8, hero: true, help: "…", tools: [seg.el], body: box }),
+    K.card({ id: "dist", title: "ROAS distribution", span: 4, help: "…", body: box2 }),
+  ]);
+}
+```
+
+### 7.4 Rules
+1. **No sentences on the page.** Headline numbers, labels, charts. Explanations go behind (i): the screen's `about`
+   (or `K.pageInfo(text)`), a card's `help`, `K.tip(el, text)` on column headers and labels, `K.term(key)` for jargon,
+   long how-tos in `K.details` / the header's `more` drawer. A card may carry one short `sub` (e.g. "7/11 losing").
+2. **Metric header first** (`K.takeaway`): 3-5 numbers, each with an arrow delta vs the previous period where one exists,
+   a sparkline where a daily series exists, and a short sub line (≤ 3 words + a number). One status label. No KPI-tile
+   row underneath that repeats the same numbers.
+3. **Pick the chart for the question** (all in `K.charts`, all with hover, a Table toggle and axis labels):
+   | Question | Chart |
+   |---|---|
+   | Is it getting better? | `trend` (daily columns + 7-day rolling average + ±1 sd band); `UI.charts.line` for 2-3 series |
+   | How is it spread? Outliers? | `hist` (bins, mean solid, median dashed, `split` at break-even in red) or `box` per group |
+   | Where is the money made and lost? | `bubble` (x spend, y ROAS, size = \|profit\|, quadrants at break-even and median spend) |
+   | When does it pay? | `heatmap` weekday × week (single hue, losses muted red) or `calendar` |
+   | What share? | `donut` (centre number) / `pie`; ≤ 5 parts, legend with value and share |
+   | How is it built up? | `waterfall` (accent adds, red takes away, grey totals) |
+   | Who is biggest? | `UI.charts.bars` (ranked; `diverging: true` for profit/loss) or `vbars` |
+   | Same shape across many? | `multiples` (shared y scale) |
+   | Per-row trend in a table | `UI.charts.spark(values, {w, h, labels, fmt})` in a cell (Today's campaigns, Ads' "By day") |
+4. **Tables are dense**: 13px rows ~36px, numbers right-aligned in tabular figures, quiet row hover, header tooltips,
+   a ▲/▼ glyph (not a coloured number) beside a value that beats or misses its line. Under 860px they stack as cards.
+5. **Cards**: `K.card` with a stable `id`; spans 12 / 8 / 6 / 4 / 3. Main chart `span: 8, hero: true`; secondary 4 or 3.
+   Fill rows (8+4, 6+6, 6+3+3) so the grid has no holes at 1440.
+6. **Status and chips**: `K.chip(text, kind)` is a neutral pill whose icon is tinted; prefer a dot + word.
+7. **Empty states**: `K.emptyState(el, {art, title, action})`: one line, one button, a small line drawing. No hint paragraph.
+8. **Motion** only enhances: entrances move 4px and never start invisible (a background tab must show every card);
+   count-ups land on the value by timer; reduced motion and "Less motion" turn all of it off.
+9. **Check** every screen at 1440 and 390, light and dark: no console errors, no horizontal page scroll, the metric header
+   above the fold. `node --check` every JS file you touch.
+
+### 7.5 Do / don't
+- Do: `fmt.inr(v, { sign: true })` with an arrow delta. Don't: `h("b", { class: "neg-t" }, …)` to make a loss red.
+- Do: `status: "43% below break-even"`. Don't: `say: "Ads lost ₹2.7L after costs in 30 days. ROAS is 43% under…"` on the page.
+- Do: put the definition in `help`. Don't: a `<p>` under a card title.
+- Do: `K.charts.hist(box, values, { split: be })`. Don't: a table of 40 ROAS values when the question is "how spread".
+
+### 7.6 Kit API added 28 Nov (Linear direction)
+`K.takeaway` (now a metric header; `status`, numbers with `spark`/`num`+`fmt`; `say`/`notes` only in the (i)), `K.metric(n)`,
+`K.pageInfo(content)`, SCREENS `about`, `K.charts.hist | heatmap | box | bubble | pie | trend | multiples`,
+`scatter` options `vline`, `quads`, `rMax`, `bubble`; `K.help` shows "i"; `K.kpi` ignores `tone`; span 3 in the grid.
+
+### 7.7 What changed for existing screens
+Every screen picked up the new tokens, font and shell automatically. Old `K.takeaway({say, numbers})` calls render as a
+metric header (their sentence moves into the status (i)); old `tone` colouring is dropped. Screens still using their own
+headers, big 300-weight numbers (now 500) or `--pos`/`--neg` text should move to the pattern above during the rollout.
+
+### 7.8 Checklist for a rollout agent
+Read this section and the three reference screens; give your screen an `about`; replace any prose block with metrics and
+a chart from 7.4; move every explanation behind (i); remove coloured numbers; screenshot 1440 + 390, light + dark.
+
+### 7.9 Tokens and validator results (28 Nov)
+Light / dark: `--bg #f7f7f8 / #0b0c0e`, `--panel #fff / #111214`, `--panel-2 #f9f9fa / #16171a`, `--raise #f0f0f2 / #1d1e22`,
+`--line` 8% / 7% ink, `--text #16171a / #eceef1`, `--muted #6b6f76 / #8a8f98`, `--accent #5e6ad2 / #7c86e0`,
+`--neg #c94d52 / #e5676c`, `--up #2f8f5f / #4cb782`, `--down #c94d52 / #e5676c`, `--seq1..5` indigo ramp (reversed in dark).
+dataviz validator: accent vs loss red PASS in both modes (CVD ΔE 20.2 light, 17.4 dark); sequential ramps PASS both modes;
+greys as series 2+ fail the chroma check by design (near-monochrome), so grey series always have a legend; `--up`/`--down`
+fail CVD (ΔE 3.7), so they only ever tint a ▲/▼ glyph or a dot next to a word, never carry meaning alone.

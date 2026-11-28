@@ -2,7 +2,9 @@
 
    window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover }
    UI.why(el, {id, label, what, why}) puts a rule's own "what it checks / why it matters" on any rule or check element.
-   window.SCREENS = [{ id, label, icon, render(el, ctx), badge?(ctx) }]  (each screens/*.js pushes one)
+   window.SCREENS = [{ id, label, icon, render(el, ctx), badge?(ctx), about? }]  (each screens/*.js pushes one)
+   about: one or two plain sentences on what the screen answers; the page header shows it behind an (i) by the title.
+   The header also shows a breadcrumb (brand › nav group); the nav groups are GROUPS below (labels in the sidebar).
    ctx = { api, fmt, range: {from, to, days, preset}, brand, go(hash), refreshBadges(), params, impact() }
 
    Least text: anything explanatory goes behind UI.info(text) -> an accessible (i) button; hover or focus shows the
@@ -10,8 +12,8 @@
    UI.drawer({title, sub, tags:[{label, kind}], body(el)}) opens a right-side panel (record detail); returns close().
    UI.modal({title, body(el), actions:[{label, kind, onClick({close, el}) -> false keeps it open}]}) returns close().
    UI.toast(msg, "ok"|"warn"|"err", {action:{label, onClick}}).
-   Nav order: lib.js ORDER, in five groups: Today, Ads, Actions, Agent | Profit, Goals, Budget, Simulator, Signals, Lessons |
-   Data, Sources, Input costs, Costs | Memory, Learning, Rules, Log, Traces | Settings, People, Setup at the foot. A screen that reads the date range
+   Nav order: lib.js ORDER, in five groups: Today, Ads, Actions, Agent | Profit, Goals, Budget, Simulator, Signals, Lift, Lessons |
+   Data, Sources, Input costs, Shipping, Costs | Memory, Learning, Rules, Log, Traces | Settings, People, Setup at the foot. A screen that reads the date range
    sets dates: true (Today, Profit, Costs); every other screen hides the range bar. keywords: "..." widens its Ctrl+K match.
    Wide tables (table.led, table.t, table.costs-table) get data-label on each cell, so under 860px they stack as cards
    (opt out with class "wide", as the warehouse browser and heat tables do). The top bar's
@@ -426,7 +428,7 @@
   /* ------------------------------------------------------------------ sparkline (string) */
   /** spark(values, {w, h, color, labels, fmt, label, zero}) -> SVG string. Ink by default: the chip says good or bad.
       Hover anywhere on it shows a crosshair and that day's value (delegated listener below). */
-  function spark(values, { w = 120, h: H = 32, color = "var(--text)", labels, fmt: f = fmt.num, label, zero } = {}) {
+  function spark(values, { w = 120, h: H = 32, color = "var(--accent)", labels, fmt: f = fmt.num, label, zero } = {}) {
     const v = (values || []).map((x) => (ok(x) ? +x : null));
     const pts = v.map((y, i) => [i, y]).filter((p) => p[1] !== null);
     if (pts.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${H}" role="img" aria-label="${esc(label || "Not enough days to draw a trend")}"></svg>`;
@@ -460,7 +462,7 @@
   }, { passive: true });
 
   /* ------------------------------------------------------------------ line chart */
-  /** line(el, [{name, color?, points:[{x,y}], area?, kind?: "target"}], {yFmt, xFmt, marks:[{y,label}], bands:[{from,to}], height, label, yMin})
+  /** line(el, [{name, color?, points:[{x,y}], area?, kind?: "target"}], {yFmt, xFmt, marks:[{y,label}], bands:[{from,to}], notes:[{x,label}], height, label, yMin})
       x may be an ISO date or a number. One axis only. Crosshair snaps to the nearest x and lists every series. */
   function line(el, series, opts = {}) {
     const S = series.map((sr, i) => ({ ...sr, color: sr.kind === "target" ? "var(--text)" : sr.color || colors.vars.series[i % 6],
@@ -530,6 +532,13 @@
       for (const m of opts.marks || []) {
         svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Y(+m.y), y2: Y(+m.y) }));
         if (m.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Y(+m.y) - 6, "text-anchor": "end" }, m.label));
+      }
+      // notes: [{x, label}] a dashed day line with a short label at the top (a launch, a price change)
+      for (const n of opts.notes || []) {
+        const px = X(xNum(n.x));
+        if (!(px >= ml && px <= W - mr)) continue;
+        svg.append(s("line", { class: "note", x1: px, x2: px, y1: mt, y2: H - mb }));
+        if (n.label) svg.append(s("text", { class: "note-l", x: px + 4, y: mt + 10 }, n.label));
       }
       // hover layer
       const hair = s("line", { class: "hair", y1: mt, y2: H - mb, style: "display:none" });
@@ -773,8 +782,8 @@
         const p = Math.round(30 + (Math.abs(v) / amax) * 70);
         return `color-mix(in oklab, var(${v > 0 ? "--pos" : "--neg"}) ${p}%, var(--panel))`;
       }
-      const l = hi === lo ? 4 : 1 + Math.round(((v - lo) / (hi - lo)) * 6);
-      return `var(--s${l})`;
+      const l = hi === lo ? 3 : 1 + Math.round(((v - lo) / (hi - lo)) * 4);
+      return `var(--seq${l})`;   // single-hue sequential ramp (app.css --seq1..5)
     };
     const cols = Math.max(0, ...grid.map((r) => r.cells.length));
     const { body } = frame(el, { label: opts.label, table: () => ({ cols: [{ label: "Day" }, { label: "Value", n: true }],
@@ -795,7 +804,7 @@
     wrap.append(labels, g);
     const sw = div
       ? ["--neg", null, "--pos"].flatMap((k, j) => (k ? [70, 40].map((p) => (j === 0 ? p : 110 - p)).map((p) => `color-mix(in oklab, var(${k}) ${p}%, var(--panel))`) : ["color-mix(in oklab, var(--neutral) 55%, var(--panel))"]))
-      : [1, 3, 5, 6, 7].map((l) => `var(--s${l})`);
+      : [1, 2, 3, 4, 5].map((l) => `var(--seq${l})`);
     body.append(wrap, h("div", { class: "scale" }, h("span", null, opts.low || (div ? "Loss" : "Low")), sw.map((c) => h("i", { style: { background: c } })),
       h("span", null, opts.high || (div ? "Profit" : "High")), grid.some((r) => r.cells.some((c) => c && c.sale)) ? h("span", { style: { marginLeft: "10px" } }, "• sale day") : null));
   }
@@ -869,9 +878,16 @@
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  const ORDER = ["today", "ads", "actions", "agent", "profit", "goals", "budget", "simulator", "signals", "lessons",
-    "data", "sources", "inputs", "costs", "memory", "learn", "rules", "log", "traces", "settings", "people", "setup"];
-  const BREAK_AFTER = new Set(["agent", "lessons", "costs", "traces"]);
+  const ORDER = ["today", "ads", "actions", "approvals", "agent", "profit", "mix", "goals", "pacing", "budget", "stock", "simulator", "signals", "lift", "lessons",
+    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "settings", "people", "setup"];
+  const BREAK_AFTER = new Set(["agent", "lessons", "capi", "traces"]);
+  /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group has none */
+  const GROUPS = [null, "Performance", "Data", "Agent", "Workspace"];
+  function groupOf(id) {
+    let g = 0;
+    for (const x of ORDER) { if (x === id) return GROUPS[g]; if (BREAK_AFTER.has(x)) g++; }
+    return null;
+  }
   const PRESETS = { "7d": 7, "30d": 30, "90d": 90, "12m": 365 };
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined };
 
@@ -910,12 +926,14 @@
   function buildRail() {
     const rail = document.getElementById("rail");
     rail.replaceChildren();
+    rail.dataset.groups = JSON.stringify(GROUPS);   // kit.js K.rail prints these as group labels
     for (const sc of sorted()) {
       rail.append(h("a", { href: "#" + sc.id, class: sc.id === "settings" ? "end" : null, dataset: { id: sc.id }, title: sc.label },
         h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }), h("span", { class: "lbl" }, sc.label),
         h("b", { class: "badge", hidden: true, "aria-hidden": "true" })));
       if (BREAK_AFTER.has(sc.id)) rail.append(h("hr", { "aria-hidden": "true" }));
     }
+    if (window.K && window.K.rail) window.K.rail(rail);   // kit.js: the person's favourites, hidden and reordered items
   }
 
   /** GET /api/impact, shared by the top-bar pill and Today. null when the endpoint is missing or fails. Cached 30s. */
@@ -966,6 +984,11 @@
     const my = ++state.token, changed = state.screen !== id;
     state.screen = id;
     document.getElementById("screen-title").textContent = sc.label;
+    // the page header: breadcrumb (brand › group) and the screen's (i); screens may replace the (i) with K.pageInfo()
+    const crumbs = document.getElementById("crumbs"), grp = groupOf(id);
+    if (crumbs) crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
+    const sinfo = document.getElementById("screen-info");
+    if (sinfo) sinfo.replaceChildren(...(sc.about ? [info(sc.about, { label: "About this screen" })] : []));
     const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
     document.title = `${sc.label} · ${state.brand ? state.brand.name : "Console"}`;
@@ -1202,6 +1225,7 @@
     const nm = document.getElementById("brand-name");
     if (!mark || !nm) return;
     const btn = h("button", { class: "bsw", type: "button", "aria-haspopup": "menu", "aria-label": "Switch brand" },
+      h("span", { class: "mk-av", id: "brand-av", "aria-hidden": "true" }, (nm.textContent || "C").trim().charAt(0).toUpperCase()),
       h("span", { class: "brand-name", id: "brand-name" }, nm.textContent),
       h("span", { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>', style: { display: "contents" } }));
     mark.replaceWith(h("div", { class: "mark" }, btn));
@@ -1251,6 +1275,8 @@
     }
     const nm = document.getElementById("brand-name");
     if (nm && state.brand && state.brand.name) nm.textContent = state.brand.name;
+    const av = document.getElementById("brand-av");
+    if (av && state.brand && state.brand.name) av.textContent = state.brand.name.trim().charAt(0).toUpperCase();
     brandSwitcher();
     if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
       if (!location.hash || location.hash === "#today") location.hash = "#setup";

@@ -1,15 +1,17 @@
-/* Profit: which campaigns make money after ads, and is the account above break-even? Leads with the desk: profit
-   after ads (huge, with a day line and a one-line read-out), the account ROAS gauge against break-even, and spend.
-   Then saved views and the campaign rows (spend bar, ROAS dot against the break-even mark, profit-after-ads
-   diverging bar, and a column per day of profit or loss). A row opens its detail in a side drawer
-   (#profit/<campaign_id> opens one directly). Below: Meta vs store by day and the period's funnel.
-   Reads /api/profit only. Styles: the Profit section of app.css plus screens/profit.css (prefix pfx-). */
+/* Profit: which campaigns make money after ads, and where is the profit and loss? An analytics view (Linear direction,
+   28 Nov): the metric header (profit after ads, ROAS, spend, gross profit, what the losers lost; one status label), then
+   cards the person can move or hide: profit and loss by size (bubble scatter: spend vs ROAS, bubble = |profit|, quadrants
+   at break-even and median spend; campaigns, or ad sets over 7 days), the ROAS distribution (histogram with mean, median
+   and break-even), a weekday x week heatmap of daily profit, spend by profitable vs losing campaigns (donut), the profit
+   waterfall, the spread of each campaign's daily profit (box plots), the campaign rows, Meta vs store and the funnel.
+   A campaign opens its detail in a side drawer (#profit/<campaign_id> opens one directly). Reads /api/profit, and
+   /api/ads for the ad-set views (optional). Styles: the Profit section of app.css plus screens/profit.css (prefix pfx-). */
 (() => {
   "use strict";
   const { h, s: svgEl, fmt, charts, info, icons, hover, tip, campaignColor, dates } = window.UI;
+  const K = window.K;
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="9" cy="17.5" rx="5.5" ry="2.2"/><path d="M3.5 17.5v-3c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v3"/><path d="M3.5 14.5v-3c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v3"/><ellipse cx="9" cy="11.5" rx="5.5" ry="2.2"/><path d="M15.5 8.5 20 4M16.5 4H20v3.5"/></svg>';
-  const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   const SORT = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 8 1 2h8z"/></svg>';
   const html = (s) => h("span", { html: s, style: { display: "contents" } });
   const ok = (v) => v !== null && v !== undefined && Number.isFinite(+v);
@@ -17,9 +19,10 @@
     POAS_ESTIMATED: ["Estimated costs", "warn", "Profit uses category margins, not exact product costs. Add SKU costs for exact profit."],
     ROAS_MER_FALLBACK: ["No costs yet", "neg", "No product costs yet, so profit is a rough guess. Add SKU costs in Costs."] };
   const STAGE = { TOF: "New buyers", MOF: "Warm buyers", BOF: "Retarget" };
+  const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
   // keep the owner's choices while they move between screens
-  const st = { view: "all", sort: "spend", dir: -1, days: "all" };
+  const st = { view: "all", sort: "spend", dir: -1, days: "all", size: "campaign", dist: null };
 
   /** "BL - TOF - Diwali Sale - Foundation campaign - 24/10" -> {name: "Diwali Sale - Foundation campaign", stage: "TOF", made: "24/10"} */
   function parseName(full) {
@@ -29,8 +32,9 @@
     if (parts.length > 1 && /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(parts[parts.length - 1])) made = parts.pop();
     return { name: parts.join(" - ") || full, stage, made };
   }
+  const median = (a) => { const v = a.filter(ok).map(Number).sort((x, y) => x - y); if (!v.length) return null; const m = (v.length - 1) / 2; return (v[Math.floor(m)] + v[Math.ceil(m)]) / 2; };
 
-  /* ------------------------------------------------------------------ the desk: profit after ads, ROAS meter, spend */
+  /* ------------------------------------------------------------------ facts and the metric header */
   /** every campaign's day profit and spend added up, one point per day of the range */
   function accountDays(d) {
     const by = new Map();
@@ -40,58 +44,165 @@
     }
     return [...by.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
   }
-  function lead(d, pick) {
+  function facts(d) {
     const T = d.totals || {}, be = d.breakeven_roas, C = d.campaigns || [];
     const losers = C.filter((c) => c.profit_after_ads < 0), winners = C.filter((c) => c.profit_after_ads > 0);
-    const lost = losers.reduce((a, c) => a + c.profit_after_ads, 0);
-    const noSaleC = C.filter((c) => !(c.purchases > 0)), noSale = noSaleC.reduce((a, c) => a + (c.spend || 0), 0);
-    const tier = TIER[d.margin_tier] || [String(d.margin_tier || "Unknown costs").toLowerCase().replace(/_/g, " "), "hold", "How profit is costed for this brand."];
-    const pa = +T.profit_after_ads || 0, under = ok(be) && ok(T.roas) && T.roas < be;
-    const days = accountDays(d), lab = days.map((x) => x.date);
-    const gap = ok(be) && ok(T.roas) && be ? T.roas / be - 1 : null;
-    const drag = losers.slice().sort((a, b) => a.profit_after_ads - b.profit_after_ads)[0];
-    const star = winners.slice().sort((a, b) => b.profit_after_ads - a.profit_after_ads)[0];
+    const noSaleC = C.filter((c) => !(c.purchases > 0));
+    return { T, be, C, losers, winners, noSaleC,
+      lost: losers.reduce((a, c) => a + c.profit_after_ads, 0), noSale: noSaleC.reduce((a, c) => a + (c.spend || 0), 0),
+      pa: +T.profit_after_ads || 0, gap: ok(be) && ok(T.roas) && be ? T.roas / be - 1 : null,
+      drag: losers.slice().sort((a, b) => a.profit_after_ads - b.profit_after_ads)[0],
+      star: winners.slice().sort((a, b) => b.profit_after_ads - a.profit_after_ads)[0],
+      tier: TIER[d.margin_tier] || [String(d.margin_tier || "Unknown costs").toLowerCase().replace(/_/g, " "), "hold", "How profit is costed for this brand."] };
+  }
+  function header(d, pick) {
+    const F = facts(d), days = accountDays(d), lab = days.map((x) => x.date);
+    return K.takeaway({
+      verdict: !F.C.length ? "neutral" : F.pa < 0 ? "bad" : F.gap !== null && F.gap < 0 ? "attention" : "good",
+      status: !F.C.length ? "No spend" : F.gap === null ? (F.pa < 0 ? "Losing money" : "Making money") : F.gap < 0 ? `${Math.round(-F.gap * 100)}% below break-even` : `${Math.round(F.gap * 100)}% above break-even`,
+      say: F.C.length ? `${F.winners.length} of ${F.C.length} campaigns make money after ads. ${F.tier[2]}` : "No campaign spent in these days.",
+      notes: F.tier[1] === "pos" ? [] : [F.tier[0]],
+      numbers: [
+        { id: "pf-pa", label: K.term("pa"), num: F.pa, fmt: (v) => fmt.inr(v, { sign: true }), sub: `${days.length} days`, spark: days.map((x) => x.profit), labels: lab, sparkFmt: (v) => fmt.inr(v, { sign: true }) },
+        { id: "pf-roas", label: K.term("roas"), value: fmt.roas(F.T.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : null,
+          help: `Sales Meta credits ÷ ad spend. Below break-even (${fmt.roas(F.be, { exact: true })}) the gross profit does not cover the ads.` },
+        { id: "pf-spend", label: K.term("spend"), num: F.T.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.num(F.T.purchases)} orders`, spark: days.map((x) => x.spend), labels: lab },
+        { id: "pf-gp", label: K.term("gp"), num: F.T.gross_profit, fmt: (v) => fmt.inr(v), sub: `on ${fmt.inr(F.T.purchase_value)}` },
+        { id: "pf-lost", label: "Lost by losers", value: fmt.inr(F.lost, { sign: true }), sub: `${F.losers.length}/${F.C.length} campaigns`,
+          help: "What the campaigns whose gross profit did not cover their spend lost, added up." },
+      ],
+      action: F.drag ? { label: "Biggest drag", onClick: () => pick(F.drag) } : F.star ? { label: "Best campaign", onClick: () => pick(F.star) } : null,
+      more: { title: "How profit is worked out", body: (b) => b.append(
+        h("section", { class: "dr-sec" }, h("h3", null, "Gross profit"), h("p", null, d.how || "Gross profit minus ad spend.")),
+        h("section", { class: "dr-sec" }, h("h3", null, "Costs"), h("p", null, F.tier[2])),
+        h("section", { class: "dr-sec" }, h("h3", null, "Break-even"), h("p", null, `Below ${fmt.roas(F.be, { exact: true })} a campaign's gross profit does not cover its ad spend.`))) },
+    });
+  }
 
-    // one line in plain words, computed from the numbers
-    const pct = (g) => `${Math.round(Math.abs(g) * 100)}% ${g >= 0 ? "above" : "under"}`;
-    const say = !C.length ? h("p", { class: "pfx-say" }, "No campaign spent in these days.")
-      : pa < 0 ? h("p", { class: "pfx-say" }, "Losing ", h("b", { class: "neg-t" }, fmt.inr(-pa)), " after ads. ",
-        gap !== null ? ["ROAS is ", h("b", null, pct(gap)), " break-even; "] : "", h("b", null, `${losers.length} of ${C.length}`), " campaigns lose money.")
-      : h("p", { class: "pfx-say" }, "Making ", h("b", { class: "pos-t" }, fmt.inr(pa)), " after ads. ",
-        gap !== null ? ["ROAS is ", h("b", null, pct(gap)), " break-even; "] : "", h("b", null, `${winners.length} of ${C.length}`), " campaigns make money.");
-
-    const jump = (c, word, cls) => {
-      const n = parseName(c.campaign);
-      return h("button", { type: "button", class: "pfx-jump", onclick: () => pick(c), "aria-label": `${word}: ${n.name}, ${fmt.inr(c.profit_after_ads, { sign: true })}. Open details.` },
-        h("span", { class: "pfx-jw" }, word), h("span", { class: "pfx-jn", title: c.campaign }, n.name), h("b", { class: ["num", cls] }, fmt.inr(c.profit_after_ads, { sign: true })), html(ARROW));
+  /* ------------------------------------------------------------------ profit and loss by size (bubble) */
+  function adsetRows(ads, be) {
+    if (!ads || !ads.rows) return [];
+    return ads.rows.filter((r) => r.level === "adset" && +r.spend > 0).map((r) => {
+      const profit = ok(r.poas) ? (+r.poas - 1) * +r.spend : ok(be) && ok(r.roas) && be ? (+r.roas / be - 1) * +r.spend : null;
+      return { id: r.id, name: r.name, campaign_id: r.campaign_id || r.parent, spend: +r.spend, roas: ok(r.roas) ? +r.roas : 0, profit, purchases: +r.purchases || 0 };
+    });
+  }
+  function bubbleCard(d, ads, pick) {
+    const F = facts(d), box = h("div");
+    const sets = adsetRows(ads, F.be);
+    const draw = () => {
+      const camp = st.size !== "adset" || !sets.length;
+      const pts = camp
+        ? F.C.filter((c) => c.spend > 0).map((c) => ({ x: c.spend, y: c.roas || 0, size: c.profit_after_ads || 0, label: parseName(c.campaign).name, tone: (c.profit_after_ads || 0) < 0 ? "neg" : "pos", c,
+          extra: [{ value: fmt.num(c.purchases || 0), name: "orders", color: "transparent" }] }))
+        : sets.map((r) => ({ x: r.spend, y: r.roas, size: r.profit || 0, label: r.name, tone: (r.profit || 0) < 0 ? "neg" : "pos", r }));
+      const medSpend = median(pts.map((p) => p.x));
+      K.charts.bubble(box, pts, { xFmt: (v) => fmt.inr(v), yFmt: (v) => fmt.roas(v), sizeFmt: (v) => fmt.inr(v, { sign: true }), sizeLabel: camp ? "profit after ads" : "profit after ads, 7 days (est.)",
+        xLabel: camp ? K.word("spend") : `${K.word("spend")}, 7 days`, yLabel: K.word("roas"), logX: true, height: 340,
+        hline: ok(F.be) ? { y: F.be, label: `Break-even ${fmt.roas(F.be)}` } : null, vline: ok(medSpend) ? { x: medSpend, label: `Median ${fmt.inr(medSpend)}` } : null,
+        quads: ["Small winners", "Big winners", "Small losers", "Big losers"],
+        onClick: (p) => (p.c ? pick(p.c) : null), label: "Profit and loss by size: spend against ROAS, bubble size is profit or loss" });
     };
+    const tools = sets.length ? [K.seg([{ value: "campaign", label: `Campaigns ${F.C.filter((c) => c.spend > 0).length}` }, { value: "adset", label: `Ad sets ${sets.length}` }], st.size,
+      (v) => { st.size = v; draw(); }, { small: true, label: "Level" }).el] : null;
+    const card = K.card({ id: "bubble", title: "Profit and loss by size", span: 8, hero: true, body: box, tools,
+      help: "Each bubble is a campaign (or an ad set over the last 7 days): right spent more, higher earned more per ₹, bigger lost or made more. Lines: break-even ROAS and the median spend. Big bubbles in the bottom right are where the money leaks. Click a campaign for its detail." });
+    draw();
+    return card;
+  }
 
-    const gaugeBox = h("div", { class: "pfx-g" });
-    const need = gap !== null && gap < 0 ? 1 / (1 + gap) - 1 : null;
-    const stat = (label, why, value, cls, sub, spark) => h("div", { class: "pfx-st" },
-      h("span", { class: "pfx-l" }, label, why ? info(why) : null), h("b", { class: ["num", cls] }, value), sub ? h("small", null, sub) : null, spark ? html(spark) : null);
-    const hero = h("section", { class: ["card", "pfx-hero"], "aria-label": "Money in this period" },
-      h("div", { class: "pfx-main" },
-        h("span", { class: "pfx-l" }, `Profit after ads · ${days.length || "these"} days`, info(d.how || "Gross profit minus ad spend.")),
-        h("b", { class: ["pfx-big", "num", pa < 0 ? "neg-t" : "pos-t"] }, fmt.inr(pa, { sign: true })),
-        say,
-        days.length > 1 ? html(charts.spark(days.map((x) => x.profit), { labels: lab, fmt: (v) => fmt.inr(v, { sign: true }), color: pa < 0 ? "var(--neg)" : "var(--pos)", w: 400, h: 56,
-          label: `Profit after ads by day, last ${fmt.inr(days[days.length - 1].profit, { sign: true })}` })) : null,
-        h("div", { class: "pfx-jumps" }, drag ? jump(drag, "Biggest drag", "neg-t") : null, star ? jump(star, "Best", "pos-t") : null,
-          h("span", { class: ["pill", tier[1]], title: tier[2] }, tier[1] === "pos" ? html(icons.check) : html(icons.warn), tier[0]))),
-      h("div", { class: "pfx-gw" },
-        h("span", { class: "pfx-l" }, "ROAS vs break-even", info(`Meta-credited sales ÷ ad spend. Break-even ${fmt.roas(be, { exact: true })}: below the mark, ads cost you profit.`)),
-        gaugeBox,
-        need !== null ? h("p", { class: "pfx-need" }, "Needs ", h("b", { class: "num" }, `+${Math.round(need * 100)}%`), " sales per ₹ of spend to break even")
-          : gap !== null ? h("p", { class: "pfx-need" }, h("b", { class: "num pos-t" }, `${Math.round(gap * 100)}%`), " headroom above break-even") : null),
-      h("div", { class: "pfx-side" },
-        stat("Spend", null, fmt.inr(T.spend), null, `${fmt.num(T.purchases)} orders · ${fmt.inr(T.purchases ? T.spend / T.purchases : null)} each`,
-          days.length > 1 ? charts.spark(days.map((x) => x.spend), { labels: lab, fmt: (v) => fmt.inr(v), w: 200, h: 30, label: "Spend by day" }) : null),
-        stat("Lost by losers", `${losers.length} campaign${losers.length === 1 ? "" : "s"} spent more than they made back in gross profit.`, fmt.inr(lost, { sign: true }), lost < 0 ? "neg-t" : null,
-          `${losers.length} of ${C.length} campaigns`),
-        stat("Spend, no sale", "Spend on campaigns with zero purchases in these days.", fmt.inr(noSale), null, noSaleC.length ? `${noSaleC.length} campaign${noSaleC.length === 1 ? "" : "s"}` : "None")));
-    if (ok(T.roas)) charts.gauge(gaugeBox, { value: T.roas, mark: be, key: "pf-account", label: "Account ROAS", word: ok(be) ? (under ? "Under break-even" : "Above break-even") : "" });
-    return hero;
+  /* ------------------------------------------------------------------ distributions */
+  function distCard(d, ads) {
+    const F = facts(d), box = h("div"), sets = adsetRows(ads, F.be);
+    // campaign-days: profit per ₹1 of spend each day (gross profit ÷ spend); 1.0 is break-even
+    const cdays = F.C.flatMap((c) => (c.daily || []).filter((x) => +x.spend > 0).map((x) => ({ value: (+x.profit + +x.spend) / +x.spend, label: `${parseName(c.campaign).name} · ${fmt.date(x.date)}` })));
+    if (!st.dist) st.dist = sets.length >= 6 ? "adset" : "cday";
+    const draw = () => {
+      if (st.dist === "adset" && sets.length) K.charts.hist(box, sets.map((r) => ({ value: r.roas, label: r.name })), { fmt: (v) => fmt.roas(v), xLabel: `${K.word("roas")}, 7 days`, unit: "ad sets",
+        split: F.be, splitLabel: "Below break-even", marks: ok(F.be) ? [{ value: F.be, label: "b/e" }] : [], label: "ROAS across ad sets", height: 230 });
+      else K.charts.hist(box, cdays, { fmt: (v) => "₹" + v.toFixed(1), xLabel: "Gross profit per ₹1 of spend, per campaign-day", unit: "campaign-days", split: 1, splitLabel: "Loses money",
+        marks: [{ value: 1, label: "b/e" }], label: "Profit per rupee across campaign-days", height: 230 });
+    };
+    const tools = [K.seg([...(sets.length ? [{ value: "adset", label: "Ad sets" }] : []), { value: "cday", label: "Campaign-days" }], st.dist === "adset" && !sets.length ? "cday" : st.dist,
+      (v) => { st.dist = v; draw(); }, { small: true, label: "Distribution" }).el];
+    const card = K.card({ id: "dist", title: `${K.word("roas")} distribution`, span: 4, body: box, tools,
+      help: "How returns spread. Solid line: mean; dashed: median; red bars sit below break-even. A long tail on the left is spend that never paid back." });
+    draw();
+    return card;
+  }
+
+  function heatCard(d) {
+    const days = accountDays(d), box = h("div");
+    const card = K.card({ id: "heat", title: "Daily profit by weekday", span: 8, body: box,
+      help: "One cell per day: columns are weeks, rows are weekdays. Blue made money after ads (darker is more), red lost it. Hover for the day." });
+    if (!days.length) { K.emptyState(box, { art: "chart", title: "No days in this range" }); return card; }
+    const first = dates.add(days[0].date, -dates.dow(days[0].date));
+    const weeks = Math.ceil(dates.days(first, days[days.length - 1].date) / 7);
+    const by = new Map(days.map((x) => [x.date, x]));
+    const cols = [], values = WD.map(() => []), notes = WD.map(() => []);
+    for (let w = 0; w < weeks; w++) {
+      const ws = dates.add(first, w * 7); cols.push(fmt.date(ws));
+      for (let k = 0; k < 7; k++) { const iso = dates.add(ws, k), x = by.get(iso); values[k].push(x ? x.profit : null); notes[k].push(x ? `${fmt.date(iso)} · ${fmt.inr(x.spend)} spend` : null); }
+    }
+    K.charts.heatmap(box, { rows: WD, cols, values, notes }, { fmt: (v) => fmt.inr(v, { sign: true }), rowLabel: "Weekday", label: "Profit after ads by weekday and week", name: "profit after ads" });
+    return card;
+  }
+
+  function splitCard(d) {
+    const F = facts(d), box = h("div");
+    const win = F.C.filter((c) => (c.profit_after_ads || 0) >= 0 && c.purchases > 0), lose = F.C.filter((c) => (c.profit_after_ads || 0) < 0 && c.purchases > 0);
+    const parts = [{ name: `Profit (${win.length})`, value: win.reduce((a, c) => a + (c.spend || 0), 0), color: "var(--pos)" },
+      { name: `Loss (${lose.length})`, value: lose.reduce((a, c) => a + (c.spend || 0), 0), color: "var(--neg)" },
+      { name: `No sale (${F.noSaleC.length})`, value: F.noSale, color: "var(--s4)" }];
+    const tot = parts.reduce((a, p) => a + p.value, 0);
+    const card = K.card({ id: "split", title: "Where the spend went", span: 4, body: box, help: "Ad spend split by campaigns that made money after ads, lost money, or sold nothing." });
+    if (!tot) K.emptyState(box, { art: "chart", title: "No spend" });
+    else K.charts.donut(box, parts, { center: fmt.pct(parts[0].value / tot).replace(/\.\d+%/, "%"), sub: "profitable", fmt: (v) => fmt.inr(v), size: 116, label: "Spend by profitable and losing campaigns" });
+    return card;
+  }
+
+  function waterfallCard(d) {
+    const T = d.totals || {}, box = h("div");
+    const card = K.card({ id: "waterfall", title: "Profit build-up", span: 6, body: box,
+      help: "From the sales Meta credits to profit after ads: product, shipping, fees and returns come off, then the ad spend." });
+    if (!ok(T.purchase_value)) { K.emptyState(box, { art: "chart", title: "No sales yet" }); return card; }
+    K.charts.waterfall(box, [
+      { label: "Meta sales", value: T.purchase_value, total: true },
+      { label: "Costs", value: -(T.purchase_value - (T.gross_profit || 0)), note: "product, shipping, fees, returns" },
+      { label: "Gross profit", value: T.gross_profit, total: true },
+      { label: "Ad spend", value: -(T.spend || 0) },
+      { label: "After ads", value: T.profit_after_ads, total: true },
+    ], { height: 240, label: "From Meta sales to profit after ads" });
+    return card;
+  }
+
+  function spreadCard(d) {
+    const F = facts(d), box = h("div");
+    const top = F.C.filter((c) => (c.daily || []).filter((x) => +x.spend > 0).length >= 3).sort((a, b) => b.spend - a.spend).slice(0, 8);
+    const card = K.card({ id: "spread", title: "Daily profit spread", span: 6, body: box,
+      help: "Each row is a campaign's days (biggest spend first): the box holds the middle half of its days, the thick line is the median day, whiskers reach the best and worst day, the dot is the mean. Right of the zero line made money." });
+    if (!top.length) { K.emptyState(box, { art: "chart", title: "Not enough days" }); return card; }
+    K.charts.box(box, top.map((c) => ({ label: parseName(c.campaign).name, values: c.daily.filter((x) => +x.spend > 0).map((x) => +x.profit) })),
+      { fmt: (v) => fmt.inr(v, { sign: true }), mark: { value: 0 }, label: "Spread of daily profit after ads per campaign" });
+    return card;
+  }
+
+  function mvsCard(d) {
+    const ms = d.meta_vs_store || [], box = h("div");
+    const metaT = ms.reduce((a, x) => a + (x.meta_revenue || 0), 0), storeT = ms.reduce((a, x) => a + (x.store_revenue || 0), 0);
+    const card = K.card({ id: "mvs", title: "Meta says vs store", span: 8, body: box, sub: storeT ? `Meta claims ${fmt.pct(metaT / storeT).replace(/\.\d+%/, "%")}` : null,
+      help: "Store = every order in the till. Meta = sales it links to an ad. A wide gap means Meta sees only part of what ads drive, or other channels sell too." });
+    charts.line(box, [
+      { name: "Store sales", color: "var(--c1)", area: true, points: ms.map((x) => ({ x: x.date, y: x.store_revenue })) },
+      { name: "Meta says", color: "var(--c2)", points: ms.map((x) => ({ x: x.date, y: x.meta_revenue })) },
+    ], { yFmt: (v) => fmt.inr(v), height: 220, label: "Store sales and Meta-credited sales by day" });
+    return card;
+  }
+  function funnelCard(d) {
+    const box = h("div");
+    const card = K.card({ id: "funnel", title: "Funnel", span: 4, body: box, help: "Every campaign together. Each number between bars is the share that moved on to the next step." });
+    charts.funnel(box, (d.funnel || []).filter((x) => ok(x.value)), { label: "Funnel for all campaigns" });
+    return card;
   }
 
   /* ------------------------------------------------------------------ saved views */
@@ -100,15 +211,7 @@
     { id: "losing", label: "Losing money", test: (c) => c.profit_after_ads < 0 },
     { id: "best", label: "Best ROAS", test: (c, be) => ok(c.roas) && c.purchases > 0, top: 5 },
     { id: "live", label: "Live now", test: (c) => c.live },
-    { id: "sale", label: "Sale days", test: () => true, days: "sale" },
   ];
-  const VIEW_ICON = {
-    all: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
-    losing: '<svg viewBox="0 0 24 24"><path d="m4 7 6 6 4-4 6 6M20 10v5h-5"/></svg>',
-    best: '<svg viewBox="0 0 24 24"><path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6z"/></svg>',
-    live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></svg>',
-    sale: '<svg viewBox="0 0 24 24"><path d="M3.5 12.5 11 5h8v8l-7.5 7.5z"/><circle cx="15.5" cy="8.5" r="1.3"/></svg>',
-  };
 
   /* ------------------------------------------------------------------ a campaign's days: one column each, up for profit, down for loss */
   function lastDays(d, n = 30) {
@@ -258,60 +361,40 @@
 
   /* ------------------------------------------------------------------ render */
   async function render(el, ctx) {
-    UI.skeleton(el, ["tile", "big", "big"]);
+    K.skeleton(el, "dashboard");
     const q = `from=${encodeURIComponent(ctx.range.from)}&to=${encodeURIComponent(ctx.range.to)}&days=${st.days}`;
-    const d = await ctx.api(`/api/profit?${q}`);
+    const [d, ads] = await Promise.all([ctx.api(`/api/profit?${q}`), ctx.api("/api/ads").catch(() => null)]);
     UI.campaignColor.seed((d.campaigns || []).map((c) => c.campaign_id)); // spend order: biggest campaigns get the first colours
     el.replaceChildren();
     el.classList.add("pfx");
     const pick = (c) => openCampaign(c, d);
+    el.append(header(d, pick));
     if (!d.campaigns || !d.campaigns.length) {
-      el.append(lead(d, pick));
-      const e = h("section", { class: "card" });
-      UI.empty(e, { title: "No campaign spent in these days", hint: "Pick a longer range or all days.", action: st.days !== "all" ? { label: "Show all days", onClick: () => { st.days = "all"; st.view = "all"; render(el, ctx); } } : null });
+      const e = K.card({ id: "none", title: "Campaigns" });
+      K.emptyState(e.querySelector(".k-body"), { art: "search", title: "No campaign spent in these days",
+        action: st.days !== "all" ? { label: "Show all days", onClick: () => { st.days = "all"; st.view = "all"; render(el, ctx); } } : null });
       el.append(e);
       return;
     }
-    el.append(lead(d, pick));
 
-    // filter row: day type + sort, above everything it scopes
-    const daysBox = h("div"), sortBox = h("div");
-    el.append(h("div", { class: "pf-filters" }, daysBox, h("span", { class: "grow" }), h("span", { class: "pf-fl" }, "Sort"), sortBox));
-    charts.segmented(daysBox, [{ value: "all", label: "All days" }, { value: "sale", label: "Sale" }, { value: "nonsale", label: "Non-sale" }], st.days, (v) => {
-      st.days = v; if (st.view === "sale" && v !== "sale") st.view = "all"; render(el, ctx);
-    }, { label: "Day type" });
-    const sortSeg = charts.segmented(sortBox, [{ value: "spend", label: "Spend" }, { value: "profit", label: "Profit" }, { value: "roas", label: "ROAS" }], st.sort, (v) => {
-      st.sort = v; st.dir = -1; rows(listEl, d, pick, sync);
-    }, { small: true, label: "Sort by" });
-
-    // saved views + campaign rows
+    // the campaign rows: views, day type and sort sit in the card's head, above the rows they scope
     const listEl = h("div", { class: "cmp" });
+    const counts = Object.fromEntries(VIEWS.map((v) => [v.id, v.id === "best" ? Math.min(v.top, d.campaigns.filter((c) => v.test(c)).length) : d.campaigns.filter((c) => v.test(c, d.breakeven_roas)).length]));
+    if (!VIEWS.some((v) => v.id === st.view)) st.view = "all";
+    const viewSeg = K.seg(VIEWS.map((v) => ({ value: v.id, label: `${v.label.replace(" campaigns", "")} ${counts[v.id]}` })), st.view,
+      (v) => { st.view = v; rows(listEl, d, pick, sync); }, { small: true, label: "Saved views" });
+    const daysSeg = K.seg([{ value: "all", label: "All days" }, { value: "sale", label: "Sale" }, { value: "nonsale", label: "Non-sale" }], st.days,
+      (v) => { st.days = v; render(el, ctx); }, { small: true, label: "Day type" });
+    const sortSeg = K.seg([{ value: "spend", label: "Spend" }, { value: "profit", label: "Profit" }, { value: "roas", label: "ROAS" }], st.sort,
+      (v) => { st.sort = v; st.dir = -1; rows(listEl, d, pick, sync); }, { small: true, label: "Sort by" });
     const sync = () => sortSeg.set(st.sort);
-    const counts = Object.fromEntries(VIEWS.map((v) => [v.id, v.id === "best" ? Math.min(v.top, d.campaigns.filter((c) => v.test(c)).length) : v.days ? null : d.campaigns.filter((c) => v.test(c, d.breakeven_roas)).length]));
-    const nav = h("nav", { class: "views", "aria-label": "Saved views" }, VIEWS.map((v) =>
-      h("button", { type: "button", "aria-pressed": String(st.view === v.id), dataset: { v: v.id }, onclick: () => {
-        st.view = v.id;
-        if (v.days) { st.days = v.days; render(el, ctx); return; }
-        for (const b of nav.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.v === v.id));
-        rows(listEl, d, pick, sync);
-      } }, h("span", { class: "vi", html: VIEW_ICON[v.id], "aria-hidden": "true" }), h("span", { class: "vl" }, v.label), counts[v.id] !== null ? h("b", { class: "num" }, counts[v.id]) : null)));
-    el.append(h("section", { class: ["card", "pf-list"] }, nav, listEl));
+    const camps = K.card({ id: "campaigns", title: "Campaigns", span: 12, body: listEl, cls: "pfx-camps",
+      help: "Spend bar, ROAS dot against the break-even mark, profit after ads (right is profit, left is loss) and a column per day. Click a row for its detail.",
+      tools: [viewSeg.el, daysSeg.el, sortSeg.el] });
     rows(listEl, d, pick, sync);
 
-    // Meta vs store by day + the period's funnel
-    const mvs = h("div"), fun = h("div");
-    const ms = d.meta_vs_store || [];
-    const metaT = ms.reduce((a, x) => a + (x.meta_revenue || 0), 0), storeT = ms.reduce((a, x) => a + (x.store_revenue || 0), 0);
-    el.append(h("div", { class: "pf-row" },
-      h("section", { class: "card" }, h("div", { class: "card-h" }, h("h2", null, "Meta says vs store says"),
-        info("Store = every order in the till. Meta = sales it links to an ad. A wide gap means Meta sees only part of what ads drive, or other channels sell too."),
-        h("span", { class: "grow" }), storeT ? h("span", { class: "pill signal", title: "Share of store sales that Meta claims" }, `Meta claims ${fmt.pct(metaT / storeT).replace(/\.\d+%/, "%")}`) : null), mvs),
-      h("section", { class: "card" }, h("div", { class: "card-h" }, h("h2", null, "Funnel"), info("Every campaign together. Each number between bars is the share that moved on to the next step.")), fun)));
-    charts.line(mvs, [
-      { name: "Store sales", color: "var(--c1)", area: true, points: ms.map((x) => ({ x: x.date, y: x.store_revenue })) },
-      { name: "Meta says", color: "var(--c2)", points: ms.map((x) => ({ x: x.date, y: x.meta_revenue })) },
-    ], { yFmt: (v) => fmt.inr(v), height: 240, label: "Store sales and Meta-credited sales by day" });
-    charts.funnel(fun, (d.funnel || []).filter((s) => ok(s.value)), { label: "Funnel for all campaigns" });
+    K.layout(el, "profit", [bubbleCard(d, ads, pick), distCard(d, ads), heatCard(d), splitCard(d), waterfallCard(d), spreadCard(d), camps, mvsCard(d), funnelCard(d)]);
+
     // #profit/<campaign_id> (from Today's table or the Ctrl+K menu) opens that campaign's drawer
     const want = ctx.params && ctx.params[0] ? decodeURIComponent(ctx.params[0]) : null;
     const hit = want && d.campaigns.find((c) => String(c.campaign_id) === want);
@@ -319,5 +402,6 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "profit", label: "Profit", icon: ICON, render, dates: true, keywords: "campaigns roas" });
+  window.SCREENS.push({ id: "profit", label: "Profit", icon: ICON, render, dates: true, keywords: "campaigns roas",
+    about: "Which campaigns make money after ads and which lose it: profit and loss by size, how returns are spread, which days pay, and how each campaign's profit is built." });
 })();

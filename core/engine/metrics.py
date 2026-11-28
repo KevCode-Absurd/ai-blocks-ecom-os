@@ -3,8 +3,12 @@
 Gross profit per order (PRD formula, store-agnostic):
     net revenue  = price / (1 + tax included in price)
     product GP   = net revenue - COGS            (POAS_EXACT: SKU cost; POAS_ESTIMATED: net x category margin)
-    order GP     = product GP - shipping - packaging - gateway fee (prepaid only) - expected RTO cost (COD only)
-    after returns: minus product GP lost on refunds and reverse shipping per returned item
+    order GP     = product GP - shipping - packaging - gateway fee (prepaid only)
+                   - the losses after the sale that are switched on (core/engine/post_purchase.py):
+                     expected RTO cost (COD only), expected chargebacks (prepaid only), refunds where the item is kept
+    after returns (when returns are on): minus product GP lost on refunds, reverse shipping and any restock write-off
+                   per returned item
+A loss that is switched off is zero here: its numbers are loaded as 0, so every caller drops it without a check.
 
 Every function takes plain numbers or DataFrames and returns numbers; nothing reads the network.
 """
@@ -30,10 +34,27 @@ class CostAssumptions:
     rto_cost: float = 0.0
     reverse_shipping: float = 0.0
     source: str = "default"
+    # losses after the sale (post_purchase block); defaults = a brand with no switch rows, exactly as before
+    returns_on: bool = True
+    return_rate: float | None = None      # expected share of sales refunded (only for orders too new to tell)
+    restock_loss_pct: float = 0.0         # share of a returned item's product cost written off
+    chargeback_rate: float = 0.0          # share of prepaid orders charged back
+    chargeback_fee: float = 0.0
+    chargeback_goods_lost: bool = True
+    refund_no_return_rate: float = 0.0    # share of orders refunded while the customer keeps the item
+    losses: tuple = ("cod_rto", "returns")
 
     @property
     def per_order_fixed(self) -> float:
         return self.shipping + self.packaging
+
+    def on(self, loss: str) -> bool:
+        return loss in self.losses
+
+
+def current(c):
+    """The cost assumptions in force today: the last period of a dated list, or the one set itself."""
+    return c[-1][1] if isinstance(c, list) else c
 
 
 def load_cost_assumptions(path: str | Path | dict, source: str = "brand") -> CostAssumptions:
@@ -50,15 +71,26 @@ def load_cost_assumptions(path: str | Path | dict, source: str = "brand") -> Cos
         except (TypeError, ValueError):
             return default
 
+    from core.engine.post_purchase import state, truthy  # noqa: PLC0415
+    on = state(rows)
+    rto, ret, cb, rnr = on["cod_rto"], on["returns"], on["chargebacks"], on["refunds_no_return"]
     return CostAssumptions(
         tax_pct=num("tax_pct_included_in_price") / 100,
         shipping=num("shipping_per_order"),
         packaging=num("packaging_per_order"),
         gateway_pct=num("gateway_fee_pct_prepaid") / 100,
-        rto_rate_of_cod=num("rto_rate_of_cod_pct") / 100,
-        rto_cost=num("rto_cost_per_rto_order"),
-        reverse_shipping=num("reverse_shipping_per_return"),
+        rto_rate_of_cod=num("rto_rate_of_cod_pct") / 100 if rto else 0.0,
+        rto_cost=num("rto_cost_per_rto_order") if rto else 0.0,
+        reverse_shipping=num("reverse_shipping_per_return") if ret else 0.0,
         source=source,
+        returns_on=ret,
+        return_rate=(num("return_rate_pct") / 100 if "return_rate_pct" in rows else None) if ret else 0.0,
+        restock_loss_pct=num("restock_loss_pct") / 100 if ret else 0.0,
+        chargeback_rate=num("chargeback_rate_pct_prepaid") / 100 if cb else 0.0,
+        chargeback_fee=num("chargeback_fee") if cb else 0.0,
+        chargeback_goods_lost=truthy(rows.get("chargeback_goods_lost"), True),
+        refund_no_return_rate=num("refund_no_return_rate_pct") / 100 if rnr else 0.0,
+        losses=tuple(k for k, v in on.items() if v),
     )
 
 
@@ -114,10 +146,13 @@ def order_gross_profit(price: float, margin: float, is_cod: bool, c: CostAssumpt
     product_gp = net * margin
     gateway = 0.0 if is_cod else price * c.gateway_pct
     rto = c.rto_rate_of_cod * c.rto_cost if is_cod else 0.0
-    gp = product_gp - c.per_order_fixed - gateway - rto
+    chargeback = 0.0 if is_cod else c.chargeback_rate * (c.chargeback_fee + (net if c.chargeback_goods_lost else product_gp))
+    kept = c.refund_no_return_rate * net
+    gp = product_gp - c.per_order_fixed - gateway - rto - chargeback - kept
     return {
         "price": price, "net_revenue": net, "product_gp": product_gp, "shipping_packaging": c.per_order_fixed,
-        "gateway_fee": gateway, "expected_rto": rto, "gross_profit": gp,
+        "gateway_fee": gateway, "expected_rto": rto, "expected_chargeback": chargeback, "expected_refund_kept": kept,
+        "gross_profit": gp,
     }
 
 

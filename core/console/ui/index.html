@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Console · Meta agent · AI Blocks</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/static/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<!-- one family: Inter (Google Fonts); offline the console falls back to the system sans with tabular figures -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <script>
   // Theme before first paint: saved choice, else the computer's setting. No light flash in dark mode.
   (function () {
@@ -16,15 +18,28 @@
     document.documentElement.setAttribute("data-theme", t);
   })();
 </script>
+<script>
+  // kit.js preferences before first paint: density and motion (no jump when the page draws)
+  (function () {
+    try { var p = JSON.parse(localStorage.getItem("aib-prefs") || "{}") || {};
+      if (p.density === "compact") document.documentElement.setAttribute("data-density", "compact");
+      if (p.motion === "less") document.documentElement.setAttribute("data-motion", "less"); } catch (e) {}
+  })();
+</script>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="screens/today.css">
 <link rel="stylesheet" href="screens/profit.css">
+<link rel="stylesheet" href="screens/mix.css">
 <link rel="stylesheet" href="screens/costs.css">
 <link rel="stylesheet" href="screens/actions.css">
+<link rel="stylesheet" href="screens/approvals.css">
 <link rel="stylesheet" href="screens/ads.css">
 <link rel="stylesheet" href="screens/settings.css">
 <link rel="stylesheet" href="screens/simulator.css">
 <link rel="stylesheet" href="screens/budget.css">
 <link rel="stylesheet" href="screens/signals.css">
+<link rel="stylesheet" href="screens/lift.css">
 <link rel="stylesheet" href="screens/log.css">
 <link rel="stylesheet" href="screens/traces.css">
 <link rel="stylesheet" href="screens/goals.css">
@@ -37,16 +52,24 @@
 <link rel="stylesheet" href="screens/channels.css">
 <link rel="stylesheet" href="screens/sources.css">
 <link rel="stylesheet" href="screens/inputs.css">
+<link rel="stylesheet" href="screens/stock.css">
+<link rel="stylesheet" href="screens/pacing.css">
+<link rel="stylesheet" href="screens/shipping.css">
+<link rel="stylesheet" href="screens/capi.css">
 <link rel="stylesheet" href="screens/memory.css">
 <link rel="stylesheet" href="screens/people.css">
 <script defer src="lib.js"></script>
+<script defer src="kit.js"></script>
 <script defer src="screens/today.js"></script>
 <script defer src="screens/profit.js"></script>
+<script defer src="screens/mix.js"></script>
 <script defer src="screens/actions.js"></script>
+<script defer src="screens/approvals.js"></script>
 <script defer src="screens/ads.js"></script>
 <script defer src="screens/budget.js"></script>
 <script defer src="screens/simulator.js"></script>
 <script defer src="screens/signals.js"></script>
+<script defer src="screens/lift.js"></script>
 <script defer src="screens/costs.js"></script>
 <script defer src="screens/log.js"></script>
 <script defer src="screens/traces.js"></script>
@@ -58,6 +81,10 @@
 <script defer src="screens/data.js"></script>
 <script defer src="screens/sources.js"></script>
 <script defer src="screens/inputs.js"></script>
+<script defer src="screens/stock.js"></script>
+<script defer src="screens/pacing.js"></script>
+<script defer src="screens/shipping.js"></script>
+<script defer src="screens/capi.js"></script>
 <script defer src="screens/rules.js"></script>
 <script defer src="screens/channels.js"></script>
 <script defer src="screens/settings.js"></script>
@@ -68,29 +95,33 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
-  <header class="top">
-    <a class="mark" href="#today" aria-label="Home"><span class="brand-name" id="brand-name">Console</span></a>
-    <button class="cmd" id="cmd" type="button" aria-label="Jump to a screen, campaign or action (Ctrl K)" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
-      <span class="cmd-t">Ask the agent, or jump to a screen or campaign</span>
-      <span class="cmd-k" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span>
-    </button>
-    <span class="grow"></span>
-    <div class="hdr-right" id="hdr-right">
-    <a class="table-pill" id="on-table" href="#actions" hidden></a>
-    <a class="agent-pill" id="agent-pill" href="#agent"><i></i><span>Agent</span></a>
-    <span class="clock" id="clock" aria-hidden="true"></span>
-    <button class="icon-btn" id="theme" type="button" aria-label="Switch theme" title="Switch theme">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" class="fill"/></svg>
-    </button>
-    </div>
-    <i class="progress" id="progress" aria-hidden="true"></i>
-  </header>
+  <aside class="side" aria-label="Navigation">
+    <header class="top">
+      <a class="mark" href="#today" aria-label="Home"><span class="mk-av" id="brand-av" aria-hidden="true">C</span><span class="brand-name" id="brand-name">Console</span></a>
+      <button class="cmd" id="cmd" type="button" aria-label="Jump to a screen, campaign or action (Ctrl K)" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+        <span class="cmd-t">Search or jump</span>
+        <span class="cmd-k" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+      </button>
+      <i class="progress" id="progress" aria-hidden="true"></i>
+    </header>
+    <nav class="rail" id="rail" aria-label="Screens"></nav>
+    <footer class="side-f hdr-right" id="hdr-right">
+      <a class="agent-pill" id="agent-pill" href="#agent"><i></i><span>Agent</span></a>
+      <span class="grow"></span>
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch theme" title="Switch light or dark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" class="fill"/></svg>
+      </button>
+      <a class="table-pill" id="on-table" href="#actions" hidden></a>
+      <span class="clock" id="clock" aria-hidden="true"></span>
+    </footer>
+  </aside>
   <div class="tape" id="tape" role="region" aria-label="The agent's latest moves"><div class="tape-track" id="tape-track"></div></div>
-  <nav class="rail" id="rail" aria-label="Screens"></nav>
   <main class="screen" id="main" tabindex="-1">
     <div class="head">
+      <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
       <h1 id="screen-title">Today</h1>
+      <span id="screen-info"></span>
       <span class="span num" id="range-text" aria-live="polite"></span>
       <div class="range" id="range" role="group" aria-label="Date range"></div>
     </div>

@@ -4,8 +4,11 @@ Each paid order becomes up to two custom events in the brand's Meta dataset, bes
 event, which is never touched (rules.md R14):
 
     AIB_GrossProfit              value = the order's gross profit after product cost, shipping, packaging,
-                                 gateway fee (prepaid), expected return-to-origin cost (cash on delivery) and
-                                 expected returns (the brand's refund rate x the order's product profit + pickup)
+                                 gateway fee (prepaid), and the losses after the sale the brand has switched on
+                                 (core/engine/post_purchase.py): expected return-to-origin cost (cash on delivery;
+                                 the order's own postcode-area rate when shipping data exists, else the account rate),
+                                 expected returns (the brand's refund rate x the order's product profit + pickup +
+                                 any restock write-off), expected chargebacks (prepaid) and refunds where the item is kept
     AIB_GrossProfit_NewCustomer  the same, only for a customer's first order
 
 event_id = aib_gp_{order_id} (and aib_gpnc_{order_id}), so a webhook that fires three times is one event in Meta.
@@ -51,9 +54,9 @@ def build_config(root: str | Path) -> dict:
     root = Path(root)
     brain = json.loads((root / "brand_brain.json").read_text(encoding="utf-8")) if (root / "brand_brain.json").exists() else {}
     eco = brain.get("economics") or {}
-    ca = {}
-    if (root / "inputs/cost_assumptions.csv").exists():
-        ca = {r["key"]: r["value"] for r in csv.DictReader(open(root / "inputs/cost_assumptions.csv", encoding="utf-8"))}
+    from core.engine import post_purchase as pp  # noqa: PLC0415
+    ca = pp.from_csv(root / "inputs/cost_assumptions.csv")   # latest value per key (dated edits: the newest wins)
+    on = pp.state(ca)
 
     def num(k, d=0.0):
         try:
@@ -68,9 +71,15 @@ def build_config(root: str | Path) -> dict:
         "tax_pct": num("tax_pct_included_in_price") / 100,
         "shipping": shipping, "packaging": num("packaging_per_order"),
         "gateway_pct": num("gateway_fee_pct_prepaid", eco.get("payment_gateway_fee_pct") or 0) / 100,
-        "rto_rate_of_cod": num("rto_rate_of_cod_pct", eco.get("cod_rto_pct") or 0) / 100,
-        "rto_cost": num("rto_cost_per_rto_order"),
-        "return_rate": None, "reverse_shipping": num("reverse_shipping_per_return"),
+        "rto_rate_of_cod": num("rto_rate_of_cod_pct", eco.get("cod_rto_pct") or 0) / 100 if on["cod_rto"] else 0.0,
+        "rto_cost": num("rto_cost_per_rto_order") if on["cod_rto"] else 0.0,
+        "return_rate": None, "reverse_shipping": num("reverse_shipping_per_return") if on["returns"] else 0.0,
+        "restock_loss_pct": num("restock_loss_pct") / 100 if on["returns"] else 0.0,
+        "chargeback_rate": num("chargeback_rate_pct_prepaid") / 100 if on["chargebacks"] else 0.0,
+        "chargeback_fee": num("chargeback_fee") if on["chargebacks"] else 0.0,
+        "chargeback_goods_lost": pp.truthy(ca.get("chargeback_goods_lost"), True),
+        "refund_no_return_rate": num("refund_no_return_rate_pct") / 100 if on["refunds_no_return"] else 0.0,
+        "rto_by_region": None, "losses": [k for k, v in on.items() if v],
         "category_margins": [], "default_margin": None, "sku_costs": {}, "derive": {}, "overrides": [],
         "action_sources": ["website"], "default_country_code": "",
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "costs_priced_for": None,
@@ -83,7 +92,9 @@ def build_config(root: str | Path) -> dict:
     # expected returns: an order is priced when it is paid, before any return, so the share of sales refunded over the
     # last 12 months (or the owner's return_rate_pct) is taken off as product profit that will come back
     sm = root / "inputs/store_monthly.csv"
-    if "return_rate_pct" in ca:
+    if not on["returns"]:
+        pass
+    elif "return_rate_pct" in ca:
         cfg["return_rate"] = num("return_rate_pct") / 100
     elif sm.exists():
         import pandas as pd  # noqa: PLC0415
@@ -98,6 +109,12 @@ def build_config(root: str | Path) -> dict:
                 base = float(conf) if conf > 0 else base
             cfg["return_rate"] = round(float(m.refunds.sum()) / base, 4)
     cfg["return_rate"] = cfg["return_rate"] or 0.0
+    if on["cod_rto"]:   # region-aware RTO: each order's pincode / ZIP area rate, when the brand has shipping data
+        try:
+            from core.engine import shipping  # noqa: PLC0415
+            cfg["rto_by_region"] = shipping.capi_rates(root, cfg["rto_rate_of_cod"])
+        except Exception:  # noqa: BLE001  (no shipping data, or it cannot be read: the account rate stands)
+            cfg["rto_by_region"] = None
     # category margins: brand brain {"Gold/Chain": 17.3, "*/*": 19.2, "default": 19.2} or inputs/category_margins.csv
     cm = eco.get("category_margins_pct") or {}
     for k, v in cm.items():
@@ -209,14 +226,48 @@ def order_profit(order: dict, cfg: dict) -> dict:
         lines.append({"sku": sku, "quantity": qty, "price": r2(gross), "product_gp": r2(gp), "basis": basis})
     cod = order.get("payment") == "cod"
     gateway = 0.0 if cod else revenue * cfg.get("gateway_pct", 0.0)
-    rto = cfg.get("rto_rate_of_cod", 0.0) * cfg.get("rto_cost", 0.0) if cod else 0.0
+    rto_rate, rto_basis = region_rto_rate(order, cfg) if cod else (0.0, None)
+    rto = rto_rate * cfg.get("rto_cost", 0.0) if cod else 0.0
     rr = cfg.get("return_rate", 0.0)
-    returns = rr * (product_gp + cfg.get("reverse_shipping", 0.0)) if product_gp > 0 else 0.0
+    net = revenue / (1 + tax)
+    restock = (cfg.get("restock_loss_pct") or 0.0) * (net - product_gp)
+    returns = rr * (product_gp + cfg.get("reverse_shipping", 0.0) + restock) if product_gp > 0 else 0.0
+    cbr = 0.0 if cod else (cfg.get("chargeback_rate") or 0.0)
+    chargeback = cbr * ((cfg.get("chargeback_fee") or 0.0) + (net if cfg.get("chargeback_goods_lost", True) else product_gp))
+    kept = (cfg.get("refund_no_return_rate") or 0.0) * net
     ship_in = float(order.get("shipping_charged") or 0) / (1 + tax)
-    gp = product_gp + ship_in - cfg.get("shipping", 0.0) - cfg.get("packaging", 0.0) - gateway - rto - returns
-    return {"order_id": str(order["order_id"]), "revenue": r2(revenue), "product_gp": r2(product_gp),
-            "shipping_packaging": r2(cfg.get("shipping", 0.0) + cfg.get("packaging", 0.0)), "gateway_fee": r2(gateway),
-            "expected_rto": r2(rto), "expected_returns": r2(returns), "gross_profit": r2(gp), "margin_tier": TIERS[worst] if lines else TIERS[2], "lines": lines}
+    gp = product_gp + ship_in - cfg.get("shipping", 0.0) - cfg.get("packaging", 0.0) - gateway - rto - returns - chargeback - kept
+    out = {"order_id": str(order["order_id"]), "revenue": r2(revenue), "product_gp": r2(product_gp),
+           "shipping_packaging": r2(cfg.get("shipping", 0.0) + cfg.get("packaging", 0.0)), "gateway_fee": r2(gateway),
+           "expected_rto": r2(rto), "expected_returns": r2(returns), "gross_profit": r2(gp), "margin_tier": TIERS[worst] if lines else TIERS[2], "lines": lines}
+    if chargeback or kept:
+        out["expected_chargeback"], out["expected_refund_kept"] = r2(chargeback), r2(kept)
+    if rto_basis:
+        out["rto_basis"] = rto_basis
+    return out
+
+
+def postal_prefix(code, n: int = 3) -> str | None:
+    """The area part of a postcode: the first n digits of an Indian pincode or a US ZIP (ZIP3); for letter postcodes
+    (UK, Canada) the first n letters and digits. None when there is no code."""
+    s = re.sub(r"[^0-9A-Za-z]", "", str(code or "")).upper()
+    if not s or s in ("NAN", "NONE"):
+        return None
+    return s[:n] if len(s) >= n else None
+
+
+def region_rto_rate(order: dict, cfg: dict) -> tuple[float, str | None]:
+    """The COD return-to-origin rate for this order: its postcode area's rate when the brand's shipping data has
+    enough orders there (cfg.rto_by_region, built by core/engine/shipping.capi_rates), else the account rate."""
+    acct = cfg.get("rto_rate_of_cod", 0.0)
+    reg = cfg.get("rto_by_region") or {}
+    rates = reg.get("rates") or {}
+    if not rates or not cfg.get("rto_cost"):
+        return acct, None
+    pre = postal_prefix((order.get("customer") or {}).get("zip"), int(reg.get("len") or 3))
+    if pre and pre in rates:
+        return float(rates[pre]), f"region {pre}"
+    return acct, "account"
 
 
 # ---- customer data: normalised then SHA-256, as Meta asks -------------------------------------------------------
@@ -303,5 +354,6 @@ def orders_from_lines(root: str | Path, days: int = 7) -> list[dict]:
                     "payment": "cod" if COD.search(pm) else "prepaid",
                     "lines": [{"sku": r.sku, "title": r.product_name, "quantity": r.quantity, "price": r.price} for r in g.itertuples()],
                     "customer": {"id": g.customer_id.iloc[0]} if pd.notna(g.customer_id.iloc[0]) else {},
-                    "customer_order_index": int(idx.get(oid, 0)) or None})
+                    # a row with no customer id has no order index (NaN): not known to be a first order
+                    "customer_order_index": int(idx.get(oid)) if pd.notna(idx.get(oid)) and idx.get(oid) else None})
     return out

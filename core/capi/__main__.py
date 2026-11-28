@@ -1,4 +1,4 @@
-"""python -m core.capi config|dry-run <brand> — see core/capi/__init__.py."""
+"""python -m core.capi config|dry-run|gates|send <brand> — see core/capi/__init__.py and core/capi/send.py."""
 
 from __future__ import annotations
 
@@ -13,13 +13,21 @@ import core.capi as capi
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m core.capi")
-    ap.add_argument("cmd", choices=["config", "dry-run"])
+    ap.add_argument("cmd", choices=["config", "dry-run", "gates", "send"])
     ap.add_argument("brand")
     ap.add_argument("--days", type=int, default=7)
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     root = Path(a.brand)
+    if a.cmd in ("gates", "send"):   # the switch's checklist, or one batch pass (nothing is sent while capi.send is false)
+        from core.capi import send  # noqa: PLC0415
+        if a.cmd == "gates":
+            send.run_gate_dry_run(root, a.days, by="cli")
+            print(json.dumps({**send.settings(root), **send.gates(root)}, indent=1, ensure_ascii=False))
+        else:
+            print(json.dumps(send.run(root), indent=1, ensure_ascii=False))
+        return 0
     out = root / "capi"
     out.mkdir(parents=True, exist_ok=True)
     cfg = capi.build_config(root)

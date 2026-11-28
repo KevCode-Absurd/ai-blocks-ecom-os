@@ -27,6 +27,7 @@ ACTIONS = {
     "launch": "Publish a new campaign, ad set or ad",
     "placements": "Exclude or include placements",
     "enhancements": "Switch Meta's automatic creative extras on or off",
+    "locations": "Exclude or bid down on a region or postcode area (from shipping data)",
 }
 MODES = ("ask", "auto", "never")
 CONTROL_MODES = {"view_only": 1, "drafts_paused": 1, "approve": 2}
@@ -40,6 +41,7 @@ DEFAULT_LIMITS = {
     "bid_strategy": {"max_cap_step_pct": 10, "max_per_day": 2},
     "launch": {"max_per_day": 0},          # never auto: a launch always asks
     "placements": {"max_per_day": 0},
+    "locations": {"max_per_day": 0},        # never auto: the owner says yes to every location change
     "enhancements": {"only_turn_off": True, "max_per_day": 10},
 }
 HARD_CEILING = {"budget": {"max_step_pct": 20}, "bid_strategy": {"max_cap_step_pct": 20}}
@@ -51,6 +53,7 @@ TICKET_ACTION = {
     "bid_strategy": "bid_strategy", "cost_cap": "bid_strategy", "bid_cap": "bid_strategy",
     "launch": "launch", "relaunch": "launch", "refresh_creative": "launch",
     "exclude_placements": "placements", "enhancements_off": "enhancements",
+    "exclude_locations": "locations",
 }
 
 

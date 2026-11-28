@@ -65,8 +65,10 @@ def questions(root: Path, today: str) -> list[dict]:
             qs.append({"type": "current_value", "entities": [r["subject"]],
                        "question": f"What is the current daily budget of '{_name(con, r['subject'])}' (id {r['subject']})?",
                        "expected": {"answer_type": "number", "value": _val(r), "tolerance": 0.01}, "from": f"F{r['id']}"})
+        from core.engine import post_purchase as pp  # noqa: PLC0415
+        rto_on = pp.state(pp.for_brand(root))["cod_rto"]   # a loss switched off is never asked about
         for metric, q in (("target_roas", "What is the brand's break-even (target) ROAS right now?"),
-                          ("cod_rto_pct", "What share of cash-on-delivery orders come back undelivered (RTO), in percent?"),
+                          *((("cod_rto_pct", "What share of cash-on-delivery orders come back undelivered (RTO), in percent?"),) if rto_on else ()),
                           ("max_daily_spend", "What is the most the account may spend in one day?")):
             r = con.execute("SELECT * FROM facts WHERE status='active' AND valid_to IS NULL AND value LIKE ?",
                             (f'%"metric": "{metric}"%',)).fetchone()
