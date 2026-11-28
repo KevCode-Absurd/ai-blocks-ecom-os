@@ -211,10 +211,23 @@ def serve(root: Path, port: int) -> None:
             try:
                 if u.path == "/slack":
                     r = approvals.handle_slack(con, body, dict(self.headers), e["SLACK_SIGNING_SECRET"],
-                                               cfg.get("slack_approvers", []), _tickets(root))
+                                               cfg.get("slack_approvers", []), _tickets(root), root=root)
+                    bot = {"Authorization": f"Bearer {e.get('SLACK_BOT_TOKEN', '')}"}
+                    if r.get("open_modal"):   # Reject: ask why first (the trigger is valid for 3 seconds)
+                        try:
+                            notify._post("https://slack.com/api/views.open", r.pop("open_modal"), bot)  # noqa: SLF001
+                        except Exception:  # noqa: BLE001
+                            pass
                     if r.get("slack_reply") and str(r.get("response_url", "")).startswith("https://hooks.slack.com/"):
                         try:   # swap the card for the decided one (buttons gone), so nobody taps a stale card
                             notify._post(r["response_url"], r["slack_reply"], {})  # noqa: SLF001
+                        except Exception:  # noqa: BLE001
+                            pass
+                    tr = r.pop("thread_reply", None)
+                    if tr and tr.get("channel"):   # the reason was saved: say so under the card
+                        try:
+                            notify._post("https://slack.com/api/chat.postMessage",  # noqa: SLF001
+                                         {k: v for k, v in tr.items() if v}, bot)
                         except Exception:  # noqa: BLE001
                             pass
                 elif u.path == "/whatsapp":

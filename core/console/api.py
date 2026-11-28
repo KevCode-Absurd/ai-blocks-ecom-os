@@ -155,6 +155,10 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         cur, prev = _with_gp(cur, r1, w1), _with_gp(prev, r0, w0)
         store = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
                             [frm, to]).fetchone()
+        store0 = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
+                             [pfrm, pto]).fetchone()
+        sday = {str(r[0])[:10]: (r[1], r[2]) for r in con.execute(
+            "SELECT date, sum(revenue), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ? GROUP BY date", [frm, to]).fetchall()}
     finally:
         con.close()
     be = breakeven(root)
@@ -164,13 +168,22 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         return {"spend": _num(s, 0), "revenue": _num(v, 0), "roas": _num(_div(v, s)), "purchases": _num(p, 0),
                 "cpa": _num(_div(s, p), 0), "gross_profit": _num(gp, 0), "profit_after_ads": _num(gp - s, 0),
                 "profit_roas": _num(_div(gp, s)), "cpm": _num(_div(s * 1000, df.impressions.sum()), 0),
-                "cpc": _num(_div(s, df.link_clicks.sum()), 1)}
+                "cpc": _num(_div(s, df.link_clicks.sum()), 1), "aov": _num(_div(v, p), 0)}
 
     k, kp = kpis(cur), kpis(prev)
     change = {key: (_num((k[key] - kp[key]) / abs(kp[key]), 3) if k[key] is not None and kp[key] else None) for key in k}
     series = [{"date": r.date, "spend": _num(r.spend, 0), "revenue": _num(r.purchase_value, 0),
-               "gross_profit": _num(r.gross_profit, 0), "roas": _num(_div(r.purchase_value, r.spend)), "sale_day": bool(r.is_promo_day)}
+               "gross_profit": _num(r.gross_profit, 0), "roas": _num(_div(r.purchase_value, r.spend)), "purchases": _num(r.purchases, 0),
+               "store_revenue": _num((sday.get(str(r.date)[:10]) or (None, None))[0], 0),
+               "store_orders": _num((sday.get(str(r.date)[:10]) or (None, None))[1], 0), "sale_day": bool(r.is_promo_day)}
               for r in cur.itertuples()]
+
+    def _chg(a, b):
+        return _num((a - b) / abs(b), 3) if a is not None and b else None
+    st = {"revenue": _num(store[0], 0), "gross_profit": _num(store[1], 0), "orders": _num(store[2], 0), "mer": _num(_div(store[0] or 0, k["spend"]))}
+    st0 = {"revenue": _num(store0[0], 0), "gross_profit": _num(store0[1], 0), "orders": _num(store0[2], 0), "mer": _num(_div(store0[0] or 0, kp["spend"]))}
+    st["aov"], st0["aov"] = _num(_div(st["revenue"] or 0, st["orders"]), 0), _num(_div(st0["revenue"] or 0, st0["orders"]), 0)
+    st["change"] = {key: _chg(st[key], st0[key]) for key in ("revenue", "gross_profit", "orders", "mer", "aov")}
     act = actions(root)
     waiting = [a for a in act["items"] if a["status"] == "waiting"]
     alerts = []
@@ -185,8 +198,7 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         alerts.append({"level": "warn", "text": f"{len(overdue)} proposal(s) overdue"})
     return {"from": frm, "to": to, "prev_from": pfrm, "prev_to": pto, "breakeven_roas": be, "kpis": k, "previous": kp,
             "change": change, "series": series,
-            "store": {"revenue": _num(store[0], 0), "gross_profit": _num(store[1], 0), "orders": _num(store[2], 0),
-                      "mer": _num(_div(store[0] or 0, k["spend"]))},
+            "store": st,
             "waiting": len(waiting), "waiting_gp_at_stake": _num(sum(a.get("gp_at_stake") or 0 for a in waiting), 0),
             "alerts": alerts}
 

@@ -224,6 +224,11 @@ def h_question(root: Path, events: list, k: dict, con=None) -> str:
               "know when memory does not say):\n"
               f"{mem}" + (f"\n\n{tc}" if tc else "") + f"\n\nThe owner asks:\n{q}")
     trace.current().step("working memory", {"chars": len(prompt) - len(q)})
+    from core import models  # noqa: PLC0415
+    c = models.choice(root, "questions")
+    k = {**k, "model": c["model"] or k["model"]}
+    if not models.on_plan(c):    # another provider (or Claude by API key): it answers from the memory put in front of it
+        return _ask_other(root, prompt, q, c)
     with trace.meter("model", "Claude ask (read-only)", root=root, model=k["model"], via="core.runtime.ask") as m:
         try:
             rec = ask(root, prompt, model=k["model"])
@@ -243,6 +248,24 @@ def h_question(root: Path, events: list, k: dict, con=None) -> str:
     if PLAN_LIMIT.search(ans[:300]):
         raise Deferred("the Claude plan's limit", store.now() + timedelta(hours=1))
     return ans
+
+
+OTHER_SYSTEM = ("You are this brand's Meta media-buying agent, answering the owner. You cannot open files or call tools: use "
+                "only what is written below (your memory, past episodes, playbook cards and the latest summaries). Write "
+                "plainly, for a busy owner, short paragraphs, no jargon. Name the source and date of every number you use. "
+                "If what is below does not say, say you do not know and what the owner could check. Never invent numbers.")
+
+
+def _ask_other(root: Path, prompt: str, q: str, c: dict) -> str:
+    from core import models  # noqa: PLC0415
+    with trace.meter("model", f"{models.PROVIDERS[c['provider']]['label']} ask (memory only)", root=root, model=c["model"],
+                     via="core.models.complete") as m:
+        r = models.complete(root, "questions", OTHER_SYSTEM, prompt)
+        m.set(usd=r.get("usd"), ok=r["ok"], tokens_in=r.get("tokens_in"), tokens_out=r.get("tokens_out"), error=r.get("error"),
+              args={"model": c["model"], "provider": c["provider"], "question": q[:300]}, result={"answer_chars": len(r["text"])})
+    if not r["ok"]:
+        raise RuntimeError(f"{c['provider']} {c['model']}: {r.get('error')}")
+    return r["text"]
 
 
 HANDLERS = {"job:daily": h_daily, "job:memory_reflect": h_reflect, "watch:approvals": h_watch_approvals, "approval": h_approval,

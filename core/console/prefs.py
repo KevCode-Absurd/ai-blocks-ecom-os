@@ -13,6 +13,7 @@ Known keys (anything else is dropped):
   motion       "full" | "less"
   rail         {"pinned": [screen id], "hidden": [screen id], "order": [screen id]}
   layout       {"<screen id>": {"order": [card id], "hidden": [card id]}}
+  metrics      {"<screen id>": [metric id]}   the headline numbers the person chose for that screen, in their order
 """
 
 from __future__ import annotations
@@ -72,6 +73,9 @@ def clean(d) -> dict:
             if ID.match(str(sid)) and isinstance(v, dict):
                 lay[str(sid)] = {"order": _ids(v.get("order")), "hidden": _ids(v.get("hidden"))}
         out["layout"] = lay
+    metrics = d.get("metrics")
+    if isinstance(metrics, dict):
+        out["metrics"] = {str(sid): _ids(v)[:8] for sid, v in list(metrics.items())[:MAX_IDS] if ID.match(str(sid))}
     return out
 
 

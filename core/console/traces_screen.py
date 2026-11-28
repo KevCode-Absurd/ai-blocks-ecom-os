@@ -125,8 +125,10 @@ def review(root: Path, tid: str, by: str = "owner", runner=None, claude_bin: str
     rec = trace.get_run(root, tid)
     if rec is None:
         raise ValueError("no such run")
+    from core import models  # noqa: PLC0415
+    mc = models.choice(root, "run_reviews")
     claude = mcp_runner.find_claude(claude_bin)
-    if not claude:
+    if not claude and models.on_plan(mc):
         raise ValueError("the Claude CLI was not found on this computer")
     gate = trace.budget_gate(root, "the run review")
     if gate:
@@ -138,7 +140,17 @@ def review(root: Path, tid: str, by: str = "owner", runner=None, claude_bin: str
                           for s in rec.get("steps") or [] if s.get("type") == "proposal"][:20],
             "checks": [{k: c.get(k) for k in ("id", "passed", "detail")} for c in rec.get("checks") or []]}
     body = json.dumps(trace.redact(keep), ensure_ascii=False, default=str)[:24000]
-    model = mcp_runner.model_for(root)
+    model = mc["model"] or mcp_runner.model_for(root)
+    if not models.on_plan(mc):   # another provider: one plain call, no tools, same prompt
+        r = models.complete(root, "run_reviews", "You review one run of an ads agent for its owner.", REVIEW_PROMPT + body)
+        out = {"label": "a model's view", "at": datetime.now().isoformat(timespec="seconds"), "by": by, "model": model,
+               "provider": mc["provider"], "text": trace.redact_text(r["text"], 3000) if r["ok"] else None, "usd": r.get("usd"),
+               "ok": r["ok"], "error": r.get("error")}
+        with trace.meter("model", f"{mc['provider']}: run review", root=root, standalone_kind="button:review", model=model,
+                         via="traces/review", trace=tid) as m:
+            m.set(usd=r.get("usd"), ok=r["ok"], error=r.get("error"), tokens_in=r.get("tokens_in"), tokens_out=r.get("tokens_out"))
+        trace.update_run(root, tid, lambda x: x.update(review=out))
+        return out
     argv = [claude, "-p", REVIEW_PROMPT + body, "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
             "--output-format", "json", "--no-session-persistence", "--model", model]
     env = {k: v for k, v in os.environ.items() if k not in API_ENV}

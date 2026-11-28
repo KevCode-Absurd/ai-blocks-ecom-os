@@ -84,9 +84,10 @@ DEFAULT_MODEL = "claude-sonnet-5-5"   # the brand can set act.claude_model in it
 
 
 def model_for(root) -> str:
+    """The Claude model for Meta reads: Settings > Models (core/models.py), else act.claude_model."""
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
-        m = str(Tuning(root).get("act.claude_model", DEFAULT_MODEL) or DEFAULT_MODEL)
+        from core import models  # noqa: PLC0415
+        m = models.choice(root, "meta_reads")["model"] or DEFAULT_MODEL
     except Exception:  # noqa: BLE001
         m = DEFAULT_MODEL
     return m if re.fullmatch(r"[A-Za-z0-9._\[\]-]{2,64}", m) else DEFAULT_MODEL
@@ -113,7 +114,7 @@ def _reply_json(text: str):
     return None
 
 
-NOT_READY = re.compile(r"still connecting|tool not available|no such tool|not connected yet", re.I)
+NOT_READY = re.compile(r"still connecting|tool not available|no such tool|not connected yet|isn't available to me|returned no match", re.I)
 
 
 def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin: str | None = None, timeout: int = 180,

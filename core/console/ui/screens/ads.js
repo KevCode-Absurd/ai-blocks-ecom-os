@@ -262,10 +262,11 @@
     const notes = [];
     if (d.dry_run) notes.push("Dry run: Pause and Turn on only record a ticket");
     if (F.issues.length) notes.push(`${plural(F.issues.length, "item has", "items have")} issues`);
+    const noBe = !!d.money_hidden && !ok(F.be);   // the owner hides break-even from this person: no verdict against it
     return K.takeaway({
-      verdict: !F.spend ? "neutral" : pct >= 50 ? "bad" : pct > 0 ? "attention" : "good",
-      status: !F.spend ? "No spend" : pct > 0 ? `${pct}% of spend below break-even` : "All spend above break-even",
-      say: F.spend ? `${fmt.inr(F.underSpend)} of this week's ${fmt.inr(F.spend)} went to ${plural(F.under.length, "campaign", "campaigns")} under break-even ${fmt.roas(F.be, { exact: true })}.` : "Nothing spent in the last 7 days.",
+      verdict: !F.spend || noBe ? "neutral" : pct >= 50 ? "bad" : pct > 0 ? "attention" : "good",
+      status: !F.spend ? "No spend" : noBe ? "Break-even hidden by the owner" : pct > 0 ? `${pct}% of spend below break-even` : "All spend above break-even",
+      say: noBe ? `${fmt.inr(F.spend)} spent in the last 7 days.` : F.spend ? `${fmt.inr(F.underSpend)} of this week's ${fmt.inr(F.spend)} went to ${plural(F.under.length, "campaign", "campaigns")} under break-even ${fmt.roas(F.be, { exact: true })}.` : "Nothing spent in the last 7 days.",
       notes,
       numbers: [
         { id: "ads-spend", label: `${K.word("spend")}, 7d`, num: F.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.inr(F.day)} on ${fmt.date(d.to)}`, spark: daySpend, labels: days },

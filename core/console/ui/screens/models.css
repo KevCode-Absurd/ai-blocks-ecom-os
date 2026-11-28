@@ -1,0 +1,29 @@
+/* Settings, Models panel (screens/models.js). Ink only, like Channels: a filled dot is ready, a ring is not. */
+
+.mdl-wrap { display:grid; gap:var(--sp-4); }
+.mdl-grid { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:var(--sp-3); }
+.mdl-p { display:grid; align-content:start; gap:8px; padding:14px 16px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); min-width:0; }
+.mdl-p.ok { border-color:var(--line-2, var(--line)); }
+.mdl-ph { display:flex; align-items:center; gap:8px; }
+.mdl-ph b { font:600 14px var(--sans); }
+.mdl-dot { width:8px; height:8px; flex:none; border-radius:50%; box-shadow:inset 0 0 0 1.5px var(--muted); }
+.mdl-dot.on { background:var(--text); box-shadow:none; }
+.mdl-kl { list-style:none; margin:0; padding:0; display:grid; gap:4px; }
+.mdl-kl li { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0; }
+.mdl-wrap code { font:500 11px var(--mono); color:var(--text); overflow-wrap:anywhere; }
+.mdl-set { font:400 11px var(--mono); color:var(--faint); }
+.mdl-set.on { color:var(--text); }
+.mdl-small { margin:0; font:400 12px/1.45 var(--sans); color:var(--muted); }
+.mdl-act { display:flex; gap:6px; }
+
+.mdl-rows { display:grid; border-top:1px solid var(--line); }
+.mdl-row { display:grid; grid-template-columns:minmax(180px, 1.1fr) minmax(0, 2fr) minmax(200px, 1.3fr); gap:var(--sp-3) var(--sp-4); align-items:start; padding:14px 0; border-bottom:1px solid var(--line); }
+.mdl-job { display:grid; gap:3px; }
+.mdl-job b { font:600 13px var(--sans); }
+.mdl-pick { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.mdl-sel { max-width:190px; }
+.mdl-in { flex:1 1 200px; min-width:160px; }
+.mdl-note { margin:0; font:400 12px/1.45 var(--sans); color:var(--text-2); }
+
+@media (max-width:1280px) { .mdl-grid { grid-template-columns:repeat(3, minmax(0,1fr)); } .mdl-row { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:767px) { .mdl-grid { grid-template-columns:minmax(0,1fr); } }

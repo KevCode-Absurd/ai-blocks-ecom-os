@@ -874,7 +874,9 @@
   const charts = { spark, line, columns, bars, funnel, gauge, ring, heat, slider, segmented, toggle, redraw: redrawAll, ticks };
 
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
-    scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); } };
+    scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
+    /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
+    get moneyHidden() { return state.money === false; } };
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
@@ -889,11 +891,14 @@
     return null;
   }
   const PRESETS = { "7d": 7, "30d": 30, "90d": 90, "12m": 365 };
-  const state = { brand: null, range: null, screen: null, token: 0, impact: undefined };
+  const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
+  /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
+  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi"]);
+  const moneyOff = (id) => state.money === false && MONEY_SCREENS.has(id);
 
-  function sorted() {
+  function sorted({ all = false } = {}) {
     const seen = new Set();
-    return window.SCREENS.filter((x) => x && x.id && !seen.has(x.id) && seen.add(x.id))
+    return window.SCREENS.filter((x) => x && x.id && !seen.has(x.id) && seen.add(x.id) && (all || !moneyOff(x.id)))
       .sort((a, b) => (ORDER.indexOf(a.id) < 0 ? 8.5 : ORDER.indexOf(a.id)) - (ORDER.indexOf(b.id) < 0 ? 8.5 : ORDER.indexOf(b.id)));
   }
 
@@ -973,11 +978,12 @@
   function routeId() {
     const id = location.hash.slice(1).split("/")[0];
     const list = sorted();
+    if (moneyOff(id) && sorted({ all: true }).some((x) => x.id === id)) return id;   // a link to a hidden screen says so
     return list.some((x) => x.id === id) ? id : (list[0] && list[0].id);
   }
 
   async function show({ keep = false } = {}) {
-    const id = routeId(), sc = sorted().find((x) => x.id === id);
+    const id = routeId(), sc = sorted({ all: true }).find((x) => x.id === id);
     const main = document.getElementById("view") || document.getElementById("main");
     if (!sc) { empty(main, { title: "No screens loaded", hint: "The screen files did not load. Reload the page.", icon: "error" }); return; }
     if (location.hash.slice(1).split("/")[0] !== id) history.replaceState(null, "", "#" + id);
@@ -1000,7 +1006,10 @@
     const soft = keep && !changed && old;
     if (soft) { old.classList.add("stale"); page.classList.add("next"); main.append(page); }
     else { main.replaceChildren(page); if (changed) scrollTop(); }
-    try { await sc.render(page, ctx()); }
+    try {
+      if (moneyOff(id)) empty(page, { title: "Hidden by the owner", hint: "Costs and profit are private on this console.", icon: "empty" });
+      else await sc.render(page, ctx());
+    }
     catch (e) {
       if (my === state.token) {
         console.warn(e);
@@ -1278,6 +1287,7 @@
     const av = document.getElementById("brand-av");
     if (av && state.brand && state.brand.name) av.textContent = state.brand.name.trim().charAt(0).toUpperCase();
     brandSwitcher();
+    try { const me = await api("/api/me"); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
     if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
       if (!location.hash || location.hash === "#today") location.hash = "#setup";
     }

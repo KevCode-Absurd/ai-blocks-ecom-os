@@ -80,8 +80,36 @@ def why_text(tickets: dict, ticket_id: str) -> str:
     if not t:
         return f"{ticket_id} is not in the current run."
     c = notify.card(t)
-    checks = [f"{x['rule']}: {x['reason']}" for x in (t.get("validator") or {}).get("checks", []) if x["status"] != "SKIP"]
-    return "\n".join([c["title"], c["why"], *c["facts"], c["money"], "Checks passed:", *checks])
+    checks = [CHECK_WORDS.get(x["rule"]) or x["reason"] for x in (t.get("validator") or {}).get("checks", [])
+              if x["status"] == "PASS"]
+    lines = [f"*Why the agent suggests: {c['title']}*", c["why"]]
+    if c.get("detail"):
+        lines += ["", "*The numbers*", *[f"• {d}" for d in c["detail"]]]
+    if c.get("money"):
+        lines += ["", c["money"]]
+    if c.get("happens"):
+        lines += ["", f"*If you approve:* {c['happens']}"]
+    lines += [f"*To undo:* {c['undo']}"]
+    if c.get("sure"):
+        lines += [f"*How sure:* {c['sure']}"]
+    if checks:
+        lines += ["", "*Safety checks it passed*", *[f"✓ {x}" for x in dict.fromkeys(checks)]]
+    return "\n".join(lines)
+
+
+# The agent's rule checks, said the way an owner or media buyer would say them (rules.md has the full rule text)
+CHECK_WORDS = {
+    "R2 owner approval": "Nothing goes live in Meta without your yes.",
+    "R3 max daily spend": "Stays under your daily spend limit.",
+    "R4 max scale step": "Raises budget by no more than the step you allow (20%).",
+    "R5 kill floor": "Doesn't pause anything that is still earning above your floor.",
+    "R6 signal gate": "Your tracking is good enough for this kind of change.",
+    "R8 margin tier named": "Profit is worked out from your real product costs.",
+    "R16 no simulated evidence": "Based on your real account data, not estimates.",
+    "R10-13 Meta API payload": "The change is in a form Meta accepts.",
+    "R21-22 compliance": "The ad text passes Meta's ad rules.",
+    "R23 sale-only winners": "Not based on results that only happened during a sale.",
+}
 
 
 # ------------------------------------------------------------------ Slack
@@ -96,26 +124,103 @@ def slack_signature_ok(secret: str, headers: dict, body: bytes, now: float | Non
     return hmac.compare_digest(good, sig)
 
 
+REJECT_REASONS = [
+    ("numbers", "The numbers look wrong"),
+    ("timing", "Bad timing (a sale, launch or stock issue is coming)"),
+    ("strategy", "I don't agree with the approach"),
+    ("done", "We already did this, or are doing it"),
+    ("other", "Something else"),
+]
+
+
+def reason_modal(ticket_id: str, title: str, channel: str = "", ts: str = "") -> dict:
+    """The Slack form that opens after Reject: why not? The answer goes to the agent's memory."""
+    return {"type": "modal", "callback_id": "aib_reject_reason",
+            "private_metadata": json.dumps({"t": ticket_id, "c": channel, "ts": ts}),
+            "title": {"type": "plain_text", "text": "Why not?"},
+            "submit": {"type": "plain_text", "text": "Save reason"},
+            "close": {"type": "plain_text", "text": "Skip"},
+            "blocks": [
+                {"type": "section", "text": {"type": "mrkdwn", "text": f"You rejected *{title[:200]}*. Tell the agent why, so it "
+                                                                         "learns what you want and suggests better next time."}},
+                {"type": "input", "block_id": "kind", "label": {"type": "plain_text", "text": "Main reason"},
+                 "element": {"type": "radio_buttons", "action_id": "v", "options": [
+                     {"text": {"type": "plain_text", "text": label}, "value": key} for key, label in REJECT_REASONS]}},
+                {"type": "input", "block_id": "note", "optional": True, "label": {"type": "plain_text", "text": "In your words"},
+                 "element": {"type": "plain_text_input", "action_id": "v", "multiline": True,
+                             "placeholder": {"type": "plain_text", "text": "e.g. Men 25-34 buy gifts in December, keep them for now"}}},
+            ]}
+
+
+def save_reject_reason(root, ticket: dict | None, ticket_id: str, kind: str, note: str, who: str) -> dict:
+    """Keep the owner's reason: one dated episode (what was rejected and why) and, when they wrote something, one
+    owner fact the agent reads before suggesting something similar again."""
+    from datetime import date  # noqa: PLC0415
+    from core.memory import agent_memory as mem  # noqa: PLC0415
+    label = dict(REJECT_REASONS).get(kind, "No reason picked")
+    title = notify.card(ticket)["title"] if ticket else ticket_id
+    why = label + (f": {note.strip()}" if note and note.strip() else "")
+    out = {"label": label, "why": why}
+    mem.record_episode(root, key=f"reject-reason:{ticket_id}", date=date.today(), kind="decision",
+                       what=f"Owner rejected: {title}", why=why, source="owner", who=who, actor_type="owner",
+                       action=(ticket or {}).get("action"), entities=[(ticket or {}).get("entity_id") or ""])
+    if note and note.strip():
+        f = mem.remember_fact(root, f"When the agent suggested \"{title}\", the owner said no: {note.strip()}",
+                              source="owner", kind="preference", subject=(ticket or {}).get("entity_id") or "account", by=who)
+        out["fact"] = f.get("id")
+    return out
+
+
 def handle_slack(con, body: bytes, headers: dict, secret: str, approvers: list[str], tickets: dict,
-                 now: float | None = None) -> dict:
+                 now: float | None = None, root=None) -> dict:
     if not slack_signature_ok(secret, headers, body, now):
         return {"ok": False, "status": 401, "message": "bad Slack signature"}
     payload = json.loads(parse_qs(body.decode())["payload"][0])
     user = payload.get("user", {}).get("id", "")
+    if payload.get("type") == "view_submission" and (payload.get("view") or {}).get("callback_id") == "aib_reject_reason":
+        if user not in approvers:
+            return {"ok": False, "status": 403, "message": "You are not on this brand's approver list."}
+        v = payload["view"]
+        meta = json.loads(v.get("private_metadata") or "{}")
+        vals = (v.get("state") or {}).get("values") or {}
+        kind = ((vals.get("kind") or {}).get("v") or {}).get("selected_option") or {}
+        note = ((vals.get("note") or {}).get("v") or {}).get("value") or ""
+        tid = meta.get("t", "")
+        saved = save_reject_reason(root, tickets.get(tid), tid, kind.get("value", ""), note, f"slack:{user}") if root else {}
+        reply = (f"Thanks <@{user}>. Noted why you said no: _{saved.get('why', '')}_\n"
+                 "The agent keeps this in its memory and checks it before suggesting something similar again.")
+        return {"ok": True, "status": 200, "message": "", "thread_reply": {"channel": meta.get("c"), "thread_ts": meta.get("ts"), "text": reply}}
     act = (payload.get("actions") or [{}])[0]
     ticket_id, aid = act.get("value", ""), act.get("action_id", "")
-    if aid == "aib_why":
-        return {"ok": True, "status": 200, "message": why_text(tickets, ticket_id)}
+    if aid == "aib_why":   # Slack ignores a button's HTTP reply body: the answer goes back through response_url,
+        txt = why_text(tickets, ticket_id)   # only to the person who tapped, and the card stays as it is
+        return {"ok": True, "status": 200, "message": txt, "response_url": payload.get("response_url", ""),
+                "slack_reply": {"response_type": "ephemeral", "replace_original": False, "text": txt}}
     if user not in approvers:
         return {"ok": False, "status": 403, "message": "You are not on this brand's approver list."}
     decision = {"aib_approve": "approved", "aib_reject": "rejected"}.get(aid)
     if not decision:
         return {"ok": False, "status": 400, "message": "unknown button"}
-    r = record(con, ticket_id, decision, f"slack:{user}", "slack")
+    r = record(con, ticket_id, decision, f"slack:{user}", "slack", root=root)
     if r["ok"] and ticket_id in tickets:      # what the serve step posts to response_url: the card, buttons gone
-        r["slack_reply"] = notify.slack_after(notify.card(tickets[ticket_id]), decision, user)
+        r["slack_reply"] = notify.slack_after(notify.card(tickets[ticket_id]), decision, user,
+                                              dry_run=_dry_run(root), action=tickets[ticket_id].get("action"))
         r["response_url"] = payload.get("response_url", "")
+        if decision == "rejected" and payload.get("trigger_id"):   # ask why, in a small form
+            msg = payload.get("container") or {}
+            r["open_modal"] = {"trigger_id": payload["trigger_id"],
+                               "view": reason_modal(ticket_id, notify.card(tickets[ticket_id])["title"],
+                                                    msg.get("channel_id") or (payload.get("channel") or {}).get("id", ""),
+                                                    msg.get("message_ts", ""))}
     return r
+
+
+def _dry_run(root) -> bool:
+    try:
+        from core.engine.tuning import Tuning  # noqa: PLC0415
+        return bool(Tuning(root).get("act.dry_run", True)) if root else True
+    except Exception:  # noqa: BLE001
+        return True
 
 
 # ------------------------------------------------------------------ WhatsApp

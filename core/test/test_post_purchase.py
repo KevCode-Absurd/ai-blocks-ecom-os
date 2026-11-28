@@ -218,11 +218,11 @@ def test_prompts_carry_the_brands_losses(tmp_path):
 # ------------------------------------------------------------------ brand-01: the numbers do not move
 
 @pytest.mark.skipif(not (BRAND01 / "inputs" / "cost_assumptions.csv").exists(), reason="brand-01 is gitignored")
-def test_brand01_keeps_cod_rto_at_20pct_and_its_gross_profit():
+def test_brand01_keeps_cod_rto_at_5pct_and_its_gross_profit():   # owner set 20% -> 5% on 28 Nov
     rows = pp.for_brand(BRAND01)
     assert not pp.has_switches(rows) or pp.state(rows) == pp.state({}), "brand-01 should keep today's switches"
     c = load_cost_assumptions(BRAND01 / "inputs" / "cost_assumptions.csv")
-    assert c.on("cod_rto") and c.rto_rate_of_cod == 0.2 and c.losses == ("cod_rto", "returns")
+    assert c.on("cod_rto") and c.rto_rate_of_cod == 0.05 and c.losses == ("cod_rto", "returns")
     ws = Workspace(BRAND01)
     g, _ = ws.lines_with_gp()
     explicit = {**rows, "cod_rto_on": "1", "returns_on": "1", "chargebacks_on": "0", "refunds_no_return_on": "0"}

@@ -3,11 +3,14 @@
 // the two switches, the role ladder (how many changes each role may make, a bar each) and what each change needs
 // (route chips per role, the meaning on hover).
 // GET /api/people; POST /api/people/add {email, role} | role {email, role} | remove {email} | new_link {email} |
-// settings {editor_can_pause?, require_key_on_localhost?}. A new link is shown once, with a copy button; only its
-// hash is kept. Non-owners see their own role and what it can do (from /api/me). Styles: screens/people.css (ppl-).
+// settings {editor_can_pause?, require_key_on_localhost?, money_visible_to?} | money {email, see_money: true|false|null}.
+// Who can see costs and profit: one setting (everyone by default) and a per-person override; the server takes the
+// numbers out for everyone else. A new link is shown once, with a copy button; only its hash is kept. Non-owners see
+// their own role and what it can do (from /api/me). Styles: screens/people.css (ppl-).
 (function () {
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9.5" r="2.4"/><path d="M15.5 14.2c2.4-.3 4.4 1.2 5 4.3"/></svg>';
   const ROLES = ["viewer", "editor", "guide", "owner"];
+  const MONEY = [["viewer", "Everyone"], ["editor", "Editors and up"], ["guide", "Agent guides and owners"], ["owner", "Owners only"]];
 
   async function render(el, ctx) {
     const h = UI.h, api = ctx.api || UI.api, K = window.K;
@@ -23,6 +26,8 @@
         numbers: [
           { id: "pp-me", label: "Your role", value: me && me.role ? me.label : "—", sub: me && me.role ? `${ROLES.indexOf(me.role) + 1} of ${ROLES.length}` : "no link", help: me && me.can },
           { id: "pp-roles", label: "Roles", value: String(roles.length || ROLES.length), sub: "owner adds people" },
+          me && me.role ? { id: "pp-money", label: "Costs and profit", value: me.see_money === false ? "Hidden" : "Shown",
+            sub: me.see_money === false ? "hidden by the owner" : "you can see them", help: "The owner chooses who sees product costs, margins and profit." } : null,
         ],
       }));
       K.layout(el, "people", [ladderCard(h, K, roles, null, me && me.role)]);
@@ -46,6 +51,7 @@
         h("span", { class: "ppl-av", "aria-hidden": "true" }, String(p.email || "?").slice(0, 1).toUpperCase()),
         h("span", { class: "ppl-email" }, p.email, p.added ? h("small", { class: "muted" }, `added ${String(p.added).slice(0, 10)}${p.added_by ? " by " + p.added_by : ""}`) : null),
         roleSel(p.role, (v, s) => act("role", { email: p.email, role: v }, `${p.email} is now ${label(v)}.`).catch(() => { s.value = p.role; })),
+        moneySel(p),
         h("span", { class: "ppl-acts" },
           h("button", { class: "btn line sm", type: "button", title: "Make a new link. The old one stops working.", onclick: () => act("new_link", { email: p.email }) }, "New link"),
           h("button", { class: "btn text sm", type: "button", onclick: () => remove(p) }, "Remove"))))
@@ -62,6 +68,12 @@
       } }, "Add and make link");
       email.addEventListener("keydown", (e) => { if (e.key === "Enter") add.click(); });
 
+      const money = h("select", { class: "field ppl-sel", "aria-label": "Who can see costs and profit" },
+        MONEY.map(([r, l]) => h("option", { value: r, selected: r === (P.money_visible_to || "viewer") || null }, l)));
+      money.addEventListener("change", () => act("settings", { money_visible_to: money.value }, `Costs and profit: ${MONEY.find((m) => m[0] === money.value)[1].toLowerCase()}.`).catch(() => {}));
+      const moneyBox = h("label", { class: "ppl-money" }, h("b", null, "Who can see costs and profit"), money,
+        h("small", { class: "muted" }, "Product costs, margins and profit. Everyone else still sees spend, sales and ROAS."));
+
       const pause = h("span");
       UI.charts.toggle(pause, { on: P.editor_can_pause, label: "Editors may pause and turn on ads", onChange: (on) => act("settings", { editor_can_pause: on }, on ? "Editors may now pause and turn on ads." : "Only the owner pauses and turns on ads.") });
       const reqKey = h("span");
@@ -76,6 +88,8 @@
           { id: "pp-own", label: "Owners", value: String(byRole.owner || 0), sub: "add people, make links" },
           { id: "pp-pause", label: "Editors pause ads", value: P.editor_can_pause ? "Yes" : "No", sub: P.editor_can_pause ? "editors may pause" : "owner only", help: "Whether editors may pause and turn on ads. Everything else that touches Meta stays owner-only." },
           { id: "pp-pc", label: "This computer", value: P.require_key_on_localhost ? "Link" : "Owner", sub: P.require_key_on_localhost ? "needs an owner link" : "opens as owner", help: "Off: anyone at this computer is the owner. On: even this computer needs a link." },
+          { id: "pp-money", label: "Costs and profit", value: { viewer: "Everyone", editor: "Editor+", guide: "Guide+", owner: "Owners" }[P.money_visible_to] || "Everyone", sub: n ? `${P.people.filter((p) => p.sees_money).length} of ${n} see them` : "who can see them",
+            help: "Who sees product costs, margins and profit. For everyone else the console takes those numbers out; owners always see them." },
         ],
         action: { label: "Add a person", onClick: () => { email.scrollIntoView({ behavior: "smooth", block: "center" }); email.focus(); } },
       }));
@@ -85,10 +99,26 @@
           body: h("div", { class: "ppl-body" }, list, h("div", { class: "ppl-add" }, email, role, add)) }),
         K.card({ id: "switches", title: "Switches", span: 4,
           help: "Turn on the second switch only after you have an Owner link for yourself; the console refuses otherwise.",
-          body: h("div", { class: "ppl-sw" }, pause, reqKey) }),
+          body: h("div", { class: "ppl-sw" }, moneyBox, pause, reqKey) }),
         ladderCard(h, K, P.roles, P.matrix, "owner", byRole),
         matrixCard(),
       ]);
+    }
+
+    /* one person's costs and profit: follow the setting, or always show or hide them for this person (owners always see) */
+    function moneySel(p) {
+      if (p.role === "owner") return h("span", { class: "ppl-msel muted ppl-small", title: "Owners always see costs and profit" }, "Sees costs");
+      const cur = p.see_money_override === true ? "show" : p.see_money_override === false ? "hide" : "auto";
+      const s = h("select", { class: "field ppl-sel ppl-msel", "aria-label": `Costs and profit for ${p.email}`, title: "Costs and profit for this person" },
+        h("option", { value: "auto", selected: cur === "auto" || null }, `As set · ${p.sees_money ? "sees" : "hidden"}`),
+        h("option", { value: "show", selected: cur === "show" || null }, "Sees costs"),
+        h("option", { value: "hide", selected: cur === "hide" || null }, "Costs hidden"));
+      s.addEventListener("change", () => {
+        const v = s.value === "show" ? true : s.value === "hide" ? false : null;
+        act("money", { email: p.email, see_money: v }, v === null ? `${p.email} follows the setting.` : v ? `${p.email} sees costs and profit.` : `Costs and profit hidden from ${p.email}.`)
+          .catch(() => { s.value = cur; });
+      });
+      return s;
     }
 
     async function act(what, body, ok) {
@@ -123,7 +153,7 @@
       const by = {};
       for (const m of P.matrix) (by[m.role] = by[m.role] || []).push(m);
       return K.card({ id: "matrix", title: "What each change needs", span: 12,
-        help: "The lowest role that may make each change. A higher role can do everything below it. Every screen can be seen by every role; a change not listed is owner-only. Hover a change for what it does.",
+        help: "The lowest role that may make each change. A higher role can do everything below it. Every screen can be seen by every role, except costs and profit when you hide them; a change not listed is owner-only. Hover a change for what it does.",
         body: h("div", { class: "ppl-mx" }, ROLES.map((r) => h("div", { class: "ppl-mx-c" },
           h("div", { class: "ppl-mx-h" }, h("b", {}, label(r)), h("span", { class: "num muted" }, String((by[r] || []).length))),
           (by[r] || []).length ? h("div", { class: "ppl-mx-l" }, (by[r] || []).map((m) => K.tip(h("code", { class: "ppl-rt" }, m.route), m.what)))

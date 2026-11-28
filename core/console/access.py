@@ -6,8 +6,10 @@
     require_key_on_localhost: false     # true: even 127.0.0.1 needs a personal link (default true when the
                                         #   console is bound to anything other than 127.0.0.1)
     editor_can_pause: false             # true: editors may also Pause / Turn on ads
+    money_visible_to: viewer            # who sees costs and profit: viewer (everyone, the default) | editor | guide | owner
     people:
       - {email: a@brand.com, role: editor, key_hash: "hmac-sha256:salt:...", added: 2026-11-28T10:00, added_by: owner}
+      - {email: b@agency.com, role: editor, see_money: false}   # optional: this person only, either way
 
 Personal links are http://127.0.0.1:<port>/?k=<key>. The key is random, shown once, and only its HMAC-SHA256 is kept
 (keyed with APPROVAL_LINK_SECRET from the brand's .env when it is set, else a random per-brand salt file,
@@ -21,7 +23,13 @@ Who is asking:
   - anyone else: nobody (every API call but GET /api/me answers 403).
 
 Roles, each one including the ones above it: viewer < editor < guide < owner. POST_ROLES maps every POST route to the
-role it needs; a POST that is not in the table is owner-only. Every POST is written to
+role it needs; a POST that is not in the table is owner-only.
+
+Costs and profit: a person below money_visible_to (or with see_money: false) gets every /api JSON answer with the
+money fields taken out (scrub(): COGS, unit costs, gross profit, profit after ads, POAS, margins, break-even, GP at
+stake, metal prices and hedges); the screens that are mostly money answer 403 (MONEY_GET, money tables in Data) and
+so do the POSTs that touch costs, goals or Profit to Meta (MONEY_POST). Ad spend, revenue, ROAS, orders, CPA, CPM and CTR
+stay. This computer (no key) and every Owner always see everything. Every POST is written to
 <brand>/outputs/console/access_log.jsonl with the person's email (masked wherever the console shows it). Keys are
 never logged.
 """
@@ -69,6 +77,8 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "settings/control_mode": ("owner", "How far the agent goes overall (real ad changes)"),
     "settings/autonomy": ("owner", "What the agent may do alone"),
     "settings/enhancement": ("owner", "Meta's creative extras for new launches"),
+    "models/set": ("owner", "Pick the model and connection for one of the agent's jobs (Settings > Models)"),
+    "models/load": ("editor", "Ask a provider which models its key can use (a free call; the list is saved)"),
     "brands/switch": ("owner", "Switch the brand this console shows (for everyone)"),
     "versions/promote": ("owner", "Make a rule version live"),
     "versions/rollback": ("owner", "Roll the rules back"),
@@ -76,7 +86,8 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "people/role": ("owner", "Change a person's role"),
     "people/remove": ("owner", "Remove a person (their link stops working)"),
     "people/new_link": ("owner", "Make a new link for a person (the old one stops working)"),
-    "people/settings": ("owner", "require_key_on_localhost and editor_can_pause"),
+    "people/settings": ("owner", "require_key_on_localhost, editor_can_pause and money_visible_to (who sees costs and profit)"),
+    "people/money": ("owner", "Let one person see costs and profit, or not, whatever their role"),
     # guide: instructions and notes to the agent
     "agent/say": ("guide", "Ask the agent, or give it a note (a note is saved to memory with your email)"),
     "agent/memory": ("guide", "Standing instructions (a guide's are saved as memory facts with their email)"),
@@ -124,6 +135,7 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "lessons/refresh": ("editor", "Rebuild the lessons"),
     "ads/refresh": ("editor", "Read-only Meta pull, then the sync"),
     "refresh/meta": ("editor", "Read-only Meta pull, then the sync"),
+    "today/live": ("editor", "Read today's numbers so far from Meta (read only, not stored)"),
     "ads/rebuild": ("editor", "Rebuild the local tables"),
     "controls/check": ("editor", "Read-only check that Claude reaches the Meta connector"),
     # viewer: what-ifs that save nothing
@@ -151,7 +163,11 @@ def load(root: Path) -> dict:
         x["role"] = str(x.get("role") or "viewer").strip().lower()
         if x["role"] not in RANK:
             x["role"] = "viewer"   # an unknown role gets the least, never more
+        if "see_money" in x and not isinstance(x["see_money"], bool):
+            x.pop("see_money")     # only a real true/false is an override
     d["people"] = ppl
+    mv = str(d.get("money_visible_to") or "viewer").strip().lower()
+    d["money_visible_to"] = mv if mv in RANK else "owner"   # a typo hides money, never shows it
     return d
 
 
@@ -161,7 +177,9 @@ def save(root: Path, d: dict) -> None:
     for k in ("require_key_on_localhost", "editor_can_pause"):
         if k in d:
             out[k] = bool(d[k])
-    out["people"] = [{k: x.get(k) for k in ("email", "role", "key_hash", "added", "added_by") if x.get(k) is not None}
+    if d.get("money_visible_to") in RANK:
+        out["money_visible_to"] = d["money_visible_to"]
+    out["people"] = [{k: x.get(k) for k in ("email", "role", "key_hash", "added", "added_by", "see_money") if x.get(k) is not None}
                      for x in d.get("people") or []]
     for k, v in d.items():          # keep anything else the owner wrote
         if k not in out:
@@ -304,7 +322,85 @@ def me(root: Path, who: dict) -> dict:
             "via": who.get("via"), "can": CAN.get(role or "", "Nothing yet: open the console with your personal link."),
             "roles": [{"role": r, "label": LABEL[r], "can": CAN[r]} for r in ROLES],
             "routes": {k: needed(k, {"save": True}, d) for k in POST_ROLES},
-            "editor_can_pause": bool(d.get("editor_can_pause")), "people": len(d["people"])}
+            "editor_can_pause": bool(d.get("editor_can_pause")), "people": len(d["people"]),
+            "see_money": sees_money(root, who, d), "money_visible_to": d["money_visible_to"]}
+
+
+# ------------------------------------------------------------------ who sees costs and profit
+MONEY_LABEL = {"viewer": "Everyone", "editor": "Editors and up", "guide": "Agent guides and owners", "owner": "Owners only"}
+
+# Keys taken out of every /api JSON answer for a person who may not see money (at any depth). Ad metrics stay: spend,
+# revenue, ROAS, orders, CPA and every cost_per_*, CPM, CPC, CTR, and the model's own cost_usd.
+MONEY_KEY = re.compile(r"""^(?:
+      .*cogs.*                                  # cogs, unit_cogs, share_of_cogs, cogs_source
+    | .*profit.*                                # gross_profit, profit, profit_after_ads, profit_roas, net_profit_effect
+    | gp | gp_.* | .*_gp | .*_gp_.*             # gp_rate, gp_at_stake, waiting_gp_at_stake, product_gp
+    | .*poas.*                                  # poas, POAS_EXACT, campaign_retro_poas
+    | .*margin(?!al).*                          # margin_tier, gross_margin_pct, margins (not marginal_roas)
+    | .*break_?even.* | be | be_.*               # breakeven_roas, share_of_breakeven, ad_below_breakeven
+    | cost | costs | unit_cost.* | .*_cost | .*_costs | cost_month | cost_index.* | cost_edit | landed_cost.*
+    | .*hedge.*                                 # hedges, hedged, unhedged, has_hedge, hedged_vs_unhedged
+    | gold | silver | metal_price.* | exposure
+    | loss | losses | losses_off | .*_loss | .*_losses
+)$""", re.X | re.I)
+MONEY_KEEP = re.compile(r"^(?:cost_per_.*|cost_usd|.*_cost_usd)$", re.I)
+
+# GET /api/<path> that are mostly money: 403 for such a person (and money tables in Data, checked apart).
+MONEY_GET = {"costs": "Costs", "inputs": "Input costs", "profit": "Profit", "capi": "Profit to Meta",
+             "capi/guide": "Profit to Meta", "goals": "Goals (they trade revenue against gross profit)",
+             "goals/report": "The goals report", "versions/scorecard": "The rule scorecard"}
+# POSTs that touch costs, hedges, goals or Profit to Meta: refused for such a person, whatever their role.
+MONEY_POST = ("costs/", "inputs/hedge", "capi/", "goals/")
+MONEY_TABLE = re.compile(r"cogs|cost|margin|poas|profit|hedge", re.I)
+
+
+def is_money_key(k) -> bool:
+    k = str(k)
+    return bool(MONEY_KEY.match(k)) and not MONEY_KEEP.match(k)
+
+
+def scrub(x):
+    """A copy of an API answer with every money key taken out, at any depth. A dict at the top gets money_hidden."""
+    def go(v):
+        if isinstance(v, dict):
+            return {k: go(w) for k, w in v.items() if not is_money_key(k)}
+        if isinstance(v, (list, tuple)):   # a cost edit in a log or history is dropped whole: its words carry the numbers
+            return [go(w) for w in v if not (isinstance(w, dict) and "cost_edit" in (w.get("kind"), w.get("event_type")))]
+        return v
+    out = go(x)
+    if isinstance(out, dict):
+        out["money_hidden"] = True
+    return out
+
+
+def _person_sees_money(x: dict, d: dict) -> bool:
+    if x.get("role") == "owner":
+        return True
+    if isinstance(x.get("see_money"), bool):
+        return x["see_money"]
+    return allowed(x.get("role"), d.get("money_visible_to") or "viewer")
+
+
+def sees_money(root: Path, who: dict, d: dict | None = None) -> bool:
+    """This computer and every Owner: yes. Nobody: no. Else the person's own switch, then money_visible_to."""
+    role = (who or {}).get("role")
+    if role not in RANK:
+        return False
+    if role == "owner" or who.get("via") == "this computer":
+        return True
+    d = d if d is not None else load(root)
+    x = next((p for p in d["people"] if p["email"] == str(who.get("email") or "").lower()), {})
+    return _person_sees_money({**x, "role": role}, d)
+
+
+def money_table(name: str, columns=()) -> bool:
+    """A warehouse table or view that holds costs or profit: by its name, or any column scrub() would take out."""
+    return bool(MONEY_TABLE.search(str(name or ""))) or any(is_money_key(c) for c in columns or ())
+
+
+def money_denied(what: str = "This") -> dict:
+    return {"error": f"{what} is hidden by the owner: costs and profit are private on this console.",
+            "needs": "money", "needs_label": "Costs and profit", "money_hidden": True}
 
 
 # ------------------------------------------------------------------ the log
@@ -355,8 +451,10 @@ def people(root: Path) -> dict:
     d = load(root)
     return {"owner": d.get("owner"), "require_key_on_localhost": d.get("require_key_on_localhost"),
             "editor_can_pause": bool(d.get("editor_can_pause")),
+            "money_visible_to": d["money_visible_to"], "money_label": MONEY_LABEL[d["money_visible_to"]],
             "people": [{"email": x["email"], "role": x["role"], "label": LABEL[x["role"]], "has_link": bool(x.get("key_hash")),
-                        "added": x.get("added"), "added_by": x.get("added_by")} for x in d["people"]],
+                        "added": x.get("added"), "added_by": x.get("added_by"), "see_money_override": x.get("see_money"),
+                        "sees_money": _person_sees_money(x, d)} for x in d["people"]],
             "roles": [{"role": r, "label": LABEL[r], "can": CAN[r]} for r in ROLES],
             "matrix": [{"route": k, "role": needed(k, {"save": True}, d), "what": v[1]} for k, v in POST_ROLES.items()],
             "file": f"clients/{Path(root).name}/people.yaml", "exists": path(root).exists()}
@@ -391,6 +489,11 @@ def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "12
             for k in ("require_key_on_localhost", "editor_can_pause"):
                 if k in b:
                     d[k] = bool(b[k])
+            if "money_visible_to" in b:
+                mv = str(b.get("money_visible_to") or "").strip().lower()
+                if mv not in RANK:
+                    raise ValueError(f"money_visible_to must be one of {', '.join(ROLES)}")
+                d["money_visible_to"] = mv
             _keep_owner(d, host)
             save(root, d)
             return people(root)
@@ -410,6 +513,14 @@ def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "12
             raise ValueError(f"no one with the email {mask(e)}")
         elif action == "role":
             hit["role"] = _role(b)
+        elif action == "money":   # {email, see_money: true | false | null (follow the setting)}
+            v = b.get("see_money")
+            if v is None:
+                hit.pop("see_money", None)
+            elif isinstance(v, bool):
+                hit["see_money"] = v
+            else:
+                raise ValueError("see_money is true, false or null")
         elif action == "remove":
             d["people"] = [x for x in d["people"] if x["email"] != e]
         elif action == "new_link":
@@ -417,7 +528,7 @@ def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "12
             hit["key_hash"] = hash_key(root, key)
             out = {"link": link(port, key, host), "shown_once": True}
         else:
-            raise ValueError("action is add, role, remove, new_link or settings")
+            raise ValueError("action is add, role, remove, new_link, money or settings")
         _keep_owner(d, host)
         save(root, d)
     return {**people(root), **out, "email": e, "done": action}

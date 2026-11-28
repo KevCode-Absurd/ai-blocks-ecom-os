@@ -32,7 +32,8 @@ from core.runtime.tools import agent_dir, autonomy_level, make_tools
 
 DEFAULT_MODEL = {"history_review": "claude-opus-5-5", "weekly_review": "claude-opus-5-5",
                  "daily_check": "claude-sonnet-5-5"}
-KEY_FOR = {"anthropic": "ANTHROPIC_API_KEY", "google_genai": "GOOGLE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
+KEY_FOR = {"anthropic": "ANTHROPIC_API_KEY", "google_genai": "GOOGLE_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
+           "openai": "OPENAI_API_KEY"}
 
 
 def load_dotenv(path: Path) -> None:
@@ -79,11 +80,29 @@ class Recorder(BaseCallbackHandler):
                 u["cache_creation"] += d.get("cache_creation", 0)
 
 
+def _picked(root: Path, a) -> dict:
+    """Settings > Models for the long reviews (core/models.py), unless --engine / --model were given. Sets a.engine."""
+    try:
+        from core import models  # noqa: PLC0415
+        c = models.choice(root, "deep_jobs")
+    except Exception:  # noqa: BLE001
+        c = {"provider": "anthropic", "connection": "plan", "model": ""}
+    if a.engine is None:
+        a.engine = "subscription" if c["provider"] == "anthropic" and c["connection"] == "plan" else "deepagents"
+    if a.model or not c.get("model"):
+        return {}
+    if a.engine == "subscription":
+        return {"model": c["model"]} if c["provider"] == "anthropic" else {}
+    from core import models  # noqa: PLC0415
+    return {"model": models.langchain_id(c), "provider": c["provider"]}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("workspace")
     ap.add_argument("--job", default="history_review")
-    ap.add_argument("--engine", choices=["subscription", "deepagents"], default="subscription")
+    ap.add_argument("--engine", choices=["subscription", "deepagents"], default=None,
+                    help="default: from Settings > Models (models.yaml): Claude on the plan -> subscription, else deepagents")
     ap.add_argument("--model", default=None, help="e.g. claude-opus-5-5 (deepagents takes provider:model too)")
     ap.add_argument("--scripts-only", action="store_true", help="no model: run every step through the tools")
     ap.add_argument("--max-model-calls", type=int, default=None,
@@ -108,7 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"scripts-only {ctx.run_id}: {len(audit['steps_run'])}/{len(steps)} steps; tools available: {sorted(tools)}")
         return 0
 
-    model = a.model or DEFAULT_MODEL.get(a.job, "claude-sonnet-5-5")
+    picked = _picked(ws.root, a)
+    model = a.model or picked.get("model") or DEFAULT_MODEL.get(a.job, "claude-sonnet-5-5")
     brand = ctx.brain.get("identity", {}).get("name", ws.root.name)
     ask = (f"Run the {a.job} job for {brand}: {ctx.job.get('purpose', '')} "
            f"Autonomy level {autonomy_level(ctx)}. Follow your instructions step by step and finish with the brief, "
@@ -135,7 +155,11 @@ def main(argv: list[str] | None = None) -> int:
         if rec.get("result") and rec["result"].get("is_error"):
             status = f"error: {rec['result'].get('subtype')}"
     else:
+        load_dotenv(ws.root / ".env")     # the brand's keys first, then the repo's
         load_dotenv(REPO / ".env")
+        if picked.get("provider") == "custom":   # an OpenAI-compatible service: point the OpenAI client at it
+            os.environ["OPENAI_API_KEY"] = os.environ.get("CUSTOM_LLM_API_KEY", "")
+            os.environ["OPENAI_BASE_URL"] = os.environ["OPENAI_API_BASE"] = os.environ.get("CUSTOM_LLM_BASE_URL", "")
         model = model if ":" in model else f"anthropic:{model}"
         key = KEY_FOR.get(model.split(":", 1)[0])
         if key and not os.environ.get(key):

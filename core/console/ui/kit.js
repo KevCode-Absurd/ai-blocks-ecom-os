@@ -10,7 +10,8 @@
 
    METRIC HEADER AND NUMBERS
      K.takeaway({numbers:[{id?, label, value | num+fmt, delta?, good?, help?, sub?, spark?, labels?, sparkFmt?}], verdict?, status?, chip?,
-                 say?, notes?, action?:{label, href|onClick}, more?})
+                 say?, notes?, action?:{label, href|onClick}, more?, tools?: [Node], max = 5})
+         tools: extra small buttons beside the action (Today: Refresh, Edit metrics). max: how many numbers fit (Today allows 6).
          numbers: up to 5, each a big number + label (i) + ▲▼ delta + a short sub line + an optional sparkline.
          status: ONE short label ("Below break-even"); else chip; else by verdict (good | bad | attention | neutral -> a small dot).
          say (old callers' sentence) and notes are never printed: they show only in the status label's (i) tooltip
@@ -106,7 +107,7 @@
 
   /* ================================================================== preferences */
   const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", motion: "full",
-    rail: { pinned: [], hidden: [], order: [] }, layout: {} };
+    rail: { pinned: [], hidden: [], order: [] }, layout: {}, metrics: {} };
   const PKEY = "aib-prefs";
   let P = load();
   const subs = new Set();
@@ -120,6 +121,7 @@
     const o = { ...a, ...(b || {}) };
     o.rail = { ...DEFAULTS.rail, ...(a.rail || {}), ...((b && b.rail) || {}) };
     o.layout = b && b.layout && typeof b.layout === "object" ? b.layout : a.layout || {};   // a patch sends the whole layout map
+    o.metrics = b && b.metrics && typeof b.metrics === "object" ? b.metrics : a.metrics || {};   // and the whole metrics map
     return o;
   }
   let postT = 0, pending = {};
@@ -297,10 +299,18 @@
   /** plain text of a say (string | Node | array of both): the old sentence now lives only in the status (i) tooltip */
   const textOf = (x) => (x === null || x === undefined || x === false ? "" : Array.isArray(x) ? x.map(textOf).join("")
     : x instanceof Node ? x.textContent : String(x)).replace(/\s+/g, " ").trim();
+  /** a money number the server took out for this person (UI.moneyHidden): a quiet "Hidden by the owner", not a dash */
+  const MONEY_WORDS = /profit|\bcosts?\b(?! per)|margin|break-?even|\bb\/e\b|\bgp\b|poas|cogs|hedge|\bgold\b|\bsilver\b|at stake/i;
+  function hid(el, label, num, value) {
+    if (!(UI.moneyHidden && !ok(num) && (value === undefined || value === null || value === "—") && MONEY_WORDS.test(textOf(label)))) return false;
+    el.classList.add("k-hid"); el.textContent = "Hidden by the owner"; el.title = "The owner keeps costs and profit private.";
+    return true;
+  }
   /** one headline metric: label (i), big number, ▲▼ delta, a short sub line, an optional sparkline */
   function metric(n) {
     const v = h("b", { class: "num" });
-    if (ok(n.num) && n.fmt) countUp(v, +n.num, n.fmt, { key: n.id ? "tk-" + n.id : null }); else v.textContent = n.value ?? "—";
+    if (hid(v, n.label, n.num, n.value)) { /* shown as hidden */ }
+    else if (ok(n.num) && n.fmt) countUp(v, +n.num, n.fmt, { key: n.id ? "tk-" + n.id : null }); else v.textContent = n.value ?? "—";
     const sp = n.spark && n.spark.filter(ok).length > 1
       ? html(UI.charts.spark(n.spark, { labels: n.labels, fmt: n.sparkFmt || n.fmt || fmt.num, w: 132, h: 26, color: "var(--accent)" })) : null;
     return h("div", { class: "k-tn", dataset: n.id ? { metric: n.id } : null },
@@ -310,8 +320,8 @@
   }
   /** K.takeaway: the screen's metric header. 3-5 headline metrics + at most one short status label with an (i).
       Backward compatible: `say` (a sentence) is never printed; it shows only inside the status (i) tooltip, with notes. */
-  function takeaway({ say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id } = {}) {
-    const nums = numbers.filter(Boolean).slice(0, 5).map(metric);
+  function takeaway({ say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5 } = {}) {
+    const nums = numbers.filter(Boolean).slice(0, max).map(metric);
     const label = status || word0 || VERDICT[verdict] || VERDICT.neutral;
     const noteText = notes.slice(0, 3).map((n) => (typeof n === "string" ? n : n && n.text)).filter(Boolean);
     const why = [textOf(say), ...noteText].filter(Boolean);
@@ -324,7 +334,7 @@
       h("div", { class: "k-tnums", style: { "--n": Math.max(1, nums.length) } }, nums),
       h("div", { class: "k-tside" }, st,
         noteText.length ? h("span", { class: "k-tnote" }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
-        act || more ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null) : null));
+        act || more || tools.length ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null, ...tools) : null));
   }
   /** K.pageInfo(text | {title, body}): the (i) beside the page title explains the screen (replaces the screen's `about`) */
   function pageInfo(c) {
@@ -336,7 +346,8 @@
   /* ================================================================== KPI tiles and stats */
   function kpi({ id, label: lab, help: hp, value, num, fmt: f, delta: d, good = "up", spark, labels, sparkFmt, sub, tone, onClick, hero } = {}) {
     const v = h("b", { class: "kpi-v num" });
-    if (ok(num) && f) countUp(v, +num, f, { key: id ? "kpi-" + id : null }); else v.textContent = value ?? "—";
+    if (hid(v, lab, num, value)) { /* shown as hidden */ }
+    else if (ok(num) && f) countUp(v, +num, f, { key: id ? "kpi-" + id : null }); else v.textContent = value ?? "—";
     const sp = spark && spark.filter(ok).length > 1
       ? html(UI.charts.spark(spark, { labels, fmt: sparkFmt || f || fmt.num, color: "var(--accent)", w: hero ? 240 : 160, h: hero ? 40 : 30 }))
       : null;
@@ -348,8 +359,11 @@
     return el;
   }
   const kpis = (tiles, { cols } = {}) => h("div", { class: "k-kpis", style: cols ? { "--cols": cols } : null }, tiles.filter(Boolean));
-  const stats = (rows) => h("dl", { class: "k-stats" }, rows.filter(Boolean).map((r) =>
-    h("div", null, h("dt", null, r.label, r.help ? help(r.help) : null), h("dd", { class: ["num", r.tone === "pos" && "pos-t", r.tone === "neg" && "neg-t"] }, r.value), r.sub ? h("small", null, r.sub) : null)));
+  const stats = (rows) => h("dl", { class: "k-stats" }, rows.filter(Boolean).map((r) => {
+    const dd = h("dd", { class: ["num", r.tone === "pos" && "pos-t", r.tone === "neg" && "neg-t"] }, r.value);
+    hid(dd, r.label, null, r.value);
+    return h("div", null, h("dt", null, r.label, r.help ? help(r.help) : null), dd, r.sub ? h("small", null, r.sub) : null);
+  }));
 
   function seg(options, value, onChange, opts = {}) { const box = h("div", { class: "k-seg" }); const r = UI.charts.segmented(box, options, value, onChange, opts); return { ...r, el: box }; }
 

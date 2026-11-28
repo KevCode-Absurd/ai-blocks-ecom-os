@@ -19,6 +19,7 @@ API (JSON):
   GET  /api/shipping   (where orders fail after the sale; empty state without shipping data)
                     GET /api/shipping/cod_off.csv   (the store proposal: pincodes to switch COD off on, a download)
   GET  /api/actions             POST /api/actions/decide {ticket_id, decision: approved|rejected, why}
+  GET  /api/models              POST /api/models/set {task, provider, model, connection}   POST /api/models/load {provider}
   GET  /api/settings            POST /api/settings/control_mode {mode, why}   POST /api/settings/autonomy {action, mode, why}
                                 POST /api/settings/channel {channel, email_to?}   POST /api/settings/enhancement {name, on}
   GET  /api/sim/info  GET /api/sim/now[?fresh=1]   POST /api/sim/run {test_from, test_to?, money?, efficiency?, scenarios?, write?}
@@ -59,6 +60,9 @@ API (JSON):
                     POST /api/people/add|role|remove|new_link|settings (owner; core/console/access.py)
                     Every request checks the role first (403 names the role needed); every POST goes to
                     outputs/console/access_log.jsonl with the person's email. ?k=<key> becomes an HttpOnly cookie.
+                    Who sees costs and profit (people.yaml money_visible_to, a person's see_money): for anyone else every
+                    JSON answer goes through access.scrub(), access.MONEY_GET and money tables in Data answer 403, money
+                    columns leave Data tables and CSVs, and access.MONEY_POST is refused.
   GET  /api/curves?from=&to=    POST /api/curves/plan {budget_change, from?, to?, keep?: [campaign_id], pause?: [campaign_id]}
   GET  /api/lift?share=&days=&holdout=   POST /api/lift/design {share, days, holdout} (saves nothing)
                     POST /api/lift/test {id?, kind, start, end, test_regions?, control_regions?, off_days?, spend_saved?, meta_result?}
@@ -107,6 +111,8 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype="application/json"):
+            if getattr(self, "_nomoney", False) and not isinstance(body, bytes):   # costs and profit hidden by the owner
+                body = access.scrub(body)
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
             self._code = code
             self.send_response(code)
@@ -123,6 +129,7 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
             key, src = access.key_from(self.headers, q, self.server.server_address[1])
             who = access.identify(R(), self.client_address[0], key, src, host)
             self._extra = []
+            self._nomoney = False
             if key and not who["bad_key"] and src == "link":
                 self._extra = [("Set-Cookie", f"{access.cookie_name(self.server.server_address[1])}={key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")]
             self._by = owner if who.get("via") == "this computer" else (who.get("email") or owner)
@@ -150,7 +157,39 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 return self._send(403, access.denied("viewer", who))
             if u.path == "/api/people" and not access.allowed(who["role"], "owner"):
                 return self._send(403, access.denied("owner", who))
+            if u.path.startswith("/api/"):
+                self._nomoney = not access.sees_money(R(), who)
+                if self._nomoney and u.path[5:] in access.MONEY_GET:
+                    return self._send(403, access.money_denied(access.MONEY_GET[u.path[5:]]))
             return who
+
+        def _data_nomoney(self, p: str, q: dict):
+            """The Data screen for a person who may not see money: no cost tables, no money columns, no money filters."""
+            from core.console import explore  # noqa: PLC0415
+            if p == "data":
+                d = explore.catalog(R())
+                d["tables"] = [t for t in d["tables"] if not access.money_table(t["id"])]
+                for x in d.get("schemas") or []:
+                    x["tables"] = sum(t["schema"] == x["schema"] for t in d["tables"])
+                d["schemas"] = [x for x in d.get("schemas") or [] if x["tables"]]
+                return self._send(200, d)
+            name = q.get("name", "")
+            if access.money_table(name) or any(access.is_money_key(q.get(k) or "") for k in ("col", "sort")):
+                return self._send(403, access.money_denied("This table"))
+            if p == "data/table":
+                t = explore.table(R(), name, q.get("col"), q.get("q"), q.get("sort"), q.get("desc", ""), q.get("limit", 200))
+                keep = [i for i, c in enumerate(t["columns"]) if not access.is_money_key(c["name"])]
+                t["columns"] = [t["columns"][i] for i in keep]
+                t["rows"] = [[r[i] for i in keep] for r in t["rows"]]
+                return self._send(200, t)
+            import csv  # noqa: PLC0415
+            import io  # noqa: PLC0415
+            body, ctype, fname = explore.table_csv(R(), name, q.get("col"), q.get("q"), q.get("sort"), q.get("desc", ""))
+            rows = list(csv.reader(io.StringIO(body.decode("utf-8-sig"))))
+            keep = [i for i, c in enumerate(rows[0] if rows else []) if not access.is_money_key(c)]
+            buf = io.StringIO()
+            csv.writer(buf).writerows([[r[i] for i in keep if i < len(r)] for r in rows])
+            return self._download(buf.getvalue().encode("utf-8-sig"), ctype, fname)
 
         def _download(self, data: bytes, ctype: str, fname: str):
             self.send_response(200)
@@ -182,6 +221,8 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 if not u.path.startswith("/api/"):
                     return self._static(u.path)
                 p = u.path[5:]
+                if self._nomoney and p in ("data", "data/table", "data/csv"):
+                    return self._data_nomoney(p, q)
                 if p == "prefs":   # this person's look and layout (core/console/prefs.py)
                     from core.console import prefs  # noqa: PLC0415
                     return self._send(200, prefs.get(R(), self._by))
@@ -209,6 +250,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(200, api.actions(R()))
                 if p == "settings":
                     return self._send(200, api.settings(R()))
+                if p == "models":   # Settings > Models (core/models.py): which model does each job; key set or not, never its value
+                    from core import models  # noqa: PLC0415
+                    return self._send(200, models.info(R()))
                 if p == "impact":
                     with lock:
                         return self._send(200, api.impact(R(), sim()))
@@ -219,6 +263,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(200, api.bench_info(R()))
                 if p == "learn":
                     return self._send(200, api.learn_info(R()))
+                if p == "today/live":   # today so far, read-only snapshot (core/console/live_today.py)
+                    from core.console import live_today  # noqa: PLC0415
+                    return self._send(200, live_today.snapshot(R()))
                 if p in ("ads", "controls", "ads/refresh", "agent/state"):   # owner controls (core/console/controls.py)
                     from core.console import controls  # noqa: PLC0415
                     fn = {"ads": controls.ads, "controls": controls.controls, "ads/refresh": controls.refresh_status,
@@ -322,6 +369,7 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 body = {}
             body = body if isinstance(body, dict) else {}
             need = access.needed(p, body, access.load(R()))
+            self._nomoney = not access.sees_money(R(), who)
             self._code = 500
             try:
                 origin = self.headers.get("Origin")
@@ -331,6 +379,8 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(403, {"error": "This link is not valid any more. Ask the owner for a new one.", "needs": need})
                 if not access.allowed(who["role"], need):
                     return self._send(403, access.denied(need, who))
+                if self._nomoney and p.startswith(access.MONEY_POST):   # costs, hedges, Profit to Meta
+                    return self._send(403, access.money_denied("This change"))
                 if p.startswith("people/"):
                     return self._send(200, access.manage(R(), p.split("/", 1)[1], body, self._by, self.server.server_address[1], host))
                 r = access.guide_post(R(), p, body, who)
@@ -365,6 +415,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     if p == "ads/rebuild":                     # the local rebuild only
                         return self._send(200, controls.refresh(R(), local=True))
                     return self._send(200, controls.set_agent_state(R(), bool(b.get("on")), by))
+                if p == "today/live":   # read today's numbers so far from Meta (read only, not stored in the warehouse)
+                    from core.console import live_today  # noqa: PLC0415
+                    return self._send(200, live_today.refresh(R()))
                 if p == "prefs":   # save this person's look and layout (theme, density, rail, cards)
                     from core.console import prefs  # noqa: PLC0415
                     return self._send(200, prefs.save(R(), by, b))
@@ -385,6 +438,13 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(200, api.set_autonomy(R(), b["action"], b["mode"], by, b.get("why", "")))
                 if p == "settings/channel":
                     return self._send(200, api.set_channel(R(), b["channel"], b.get("email_to"), by))
+                if p == "models/set":
+                    from core import models  # noqa: PLC0415
+                    return self._send(200, models.set_task(R(), str(b.get("task", "")), str(b.get("provider", "")),
+                                                           str(b.get("model", "")), str(b.get("connection", "api")), by))
+                if p == "models/load":
+                    from core import models  # noqa: PLC0415
+                    return self._send(200, models.load_models(R(), str(b.get("provider", ""))))
                 if p == "channels/test":
                     from core.console import explore  # noqa: PLC0415
                     return self._send(200, explore.channel_test(R(), str(b.get("channel", ""))))

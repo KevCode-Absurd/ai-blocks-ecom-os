@@ -248,3 +248,5 @@
 .k-seg { display:inline-flex; min-width:0; max-width:100%; overflow-x:auto; scrollbar-width:none; }
 .k-seg::-webkit-scrollbar { display:none; }
 .k-seg .seg { flex:none; }
+/* a money number the owner hides from this person (kit.js hid): quiet words where the number was */
+.k-tn > b.k-hid, .k-kpis .kpi .kpi-v.k-hid, .k-stats dd.k-hid { font:500 12px/1.4 var(--sans); letter-spacing:0; color:var(--text-2); white-space:normal; }

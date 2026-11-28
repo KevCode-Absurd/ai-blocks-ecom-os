@@ -54,3 +54,15 @@ def test_kit_loads_before_the_screens_and_hooks_the_rail():
     for screen in ("today", "profit"):
         js = (UI / "screens" / f"{screen}.js").read_text(encoding="utf-8")
         assert "K.takeaway(" in js and f'K.layout(el, "{screen}"' in js
+
+
+def test_today_headline_metrics_are_saved_in_order_and_cleaned(tmp_path):
+    root = tmp_path / "brand"
+    root.mkdir()
+    d = prefs.save(root, "owner", {"prefs": {"metrics": {"today": ["revenue", "poas", "bad id!", "revenue", "pa"], "Bad Screen": ["x"]}}})
+    assert d["prefs"]["metrics"] == {"today": ["revenue", "poas", "pa"]}      # order kept, duplicates and odd ids dropped
+    d = prefs.save(root, "owner", {"prefs": {"metrics": {"today": [f"m{i}" for i in range(12)]}}})
+    assert len(d["prefs"]["metrics"]["today"]) == 8                           # never more than 8 kept
+    js = (UI / "screens" / "today.js").read_text(encoding="utf-8")
+    assert '"revenue"' in js.split("const DEFAULT")[1].split("\n")[0]           # revenue is a default headline number
+    assert "/api/today/live" in js and "Edit metrics" in js

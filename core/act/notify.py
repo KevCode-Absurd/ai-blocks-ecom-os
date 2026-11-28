@@ -44,6 +44,82 @@ def _money(t: dict, stake) -> str:
     return f"About {inr(stake)} of gross profit a month at stake" if stake else ""
 
 
+
+# ------------------------------------------------------------------ plain words for the owner (28 Nov: cards must read
+# like a note from a media buyer, not a log: no rule codes, no field names, every number explained)
+
+def _who(cell: str) -> str:
+    """'25-34 male' -> 'Men 25–34'."""
+    parts = str(cell).split()
+    if len(parts) == 2 and parts[1] in ("male", "female", "unknown"):
+        g = {"male": "Men", "female": "Women", "unknown": "Unknown gender"}[parts[1]]
+        return f"{g} {parts[0].replace('-', '–')}"
+    return str(cell)
+
+
+def _pct(x) -> str:
+    try:
+        v = float(x) * 100
+    except (TypeError, ValueError):
+        return "?"
+    return f"{v:.0f}%" if v >= 10 else f"{v:.1f}%".replace(".0%", "%")
+
+
+def _per_rupee(x) -> str:
+    try:
+        return f"{inr(float(x))[:1]}{float(x):.2f}"
+    except (TypeError, ValueError):
+        return "?"
+
+
+HAPPENS = {
+    "pause": "It stops spending as soon as you approve.",
+    "restart": "It starts spending again with its old budget.",
+    "scale": "The new budget starts from the next day.",
+    "reduce": "The lower budget starts from the next day.",
+    "launch_test": "The agent sets up a paused draft. Nothing spends until you switch it on in Ads Manager.",
+    "duplicate_draft": "The agent makes a paused copy. Nothing spends until you switch it on.",
+    "refresh_creative": "Nothing changes in your ads. The agent adds new ad briefs to your list for the team to make.",
+    "exclude_placements": "Ads stop showing in those places from the next delivery.",
+    "exclude_locations": "Ads stop showing in those areas from the next delivery.",
+}
+SURE = {"low": "Not sure yet: worth testing, not worth a big change.", "medium": "Fairly sure.", "high": "Sure: the numbers are clear."}
+
+
+def plain(t: dict) -> dict:
+    """Title, reason, detail lines and 'what happens' in plain words. Falls back to the ticket's own text."""
+    ev = t.get("evidence", {}) or {}
+    a = t.get("action")
+    cells = ev.get("cells") or []
+    out = {"title": None, "why": None, "detail": [], "happens": HAPPENS.get(a, ""), "sure": SURE.get(str(t.get("confidence") or "").lower(), "")}
+    if cells:
+        spend = sum(float(c.get("spend_share") or 0) for c in cells)
+        value = sum(float(c.get("value_share") or 0) for c in cells)
+        who = ", ".join(_who(c["cell"]) for c in cells)
+        if a == "launch_test":
+            out["title"] = f"Test showing fewer ads to {len(cells)} groups that buy less"
+            out["why"] = (f"{who} get {_pct(spend)} of your ad money but bring in only {_pct(value)} of the sales from ads. "
+                          "A test shows whether cutting them back makes more money.")
+        for c in cells:
+            out["detail"].append(f"{_who(c['cell'])}: {_pct(c.get('spend_share'))} of spend, {_pct(c.get('value_share'))} of sales, "
+                                 f"{_per_rupee(c.get('roas'))} back for every ₹1")
+        if t.get("test"):
+            out["detail"].append("How the test works: the agent copies your main ad set for new customers without these groups, "
+                                 "splits the budget 50/50 with the original for 21 days, then compares cost per order and store sales.")
+    if a == "refresh_creative":
+        n, top = ev.get("new_ads_per_month"), ev.get("top10_share")
+        out["title"] = "Make new ads: a few ads carry the account"
+        if n is not None and top is not None:
+            out["why"] = (f"You launch about {float(n):.0f} new ads a month, yet your 10 best ads take {_pct(top)} of spend. "
+                          "Fresh ads in the styles that work keep costs from creeping up.")
+    if ev.get("roas_window") is not None and ev.get("breakeven_roas"):
+        out["detail"].append(f"Last {ev.get('window_days', 7)} days: {_per_rupee(ev['roas_window'])} back for every ₹1 spent. "
+                             f"You need {_per_rupee(ev['breakeven_roas'])} to break even.")
+    if ev.get("spend") is not None:
+        out["detail"].append(f"Spent {inr(ev['spend'])} for {ev.get('purchases', 0):.0f} orders.")
+    return out
+
+
 def card(t: dict, route_reason: str = "") -> dict:
     """The channel-neutral card for one ticket."""
     ev = t.get("evidence", {}) or {}
@@ -66,7 +142,11 @@ def card(t: dict, route_reason: str = "") -> dict:
         "pause": "Undo switches it back on with the same budget.",
         "scale": "Undo puts the budget back.", "reduce": "Undo puts the budget back.",
         "bid_strategy": "Undo puts the previous bid strategy and cap back.",
-    }.get(t.get("action"), "Undo restores the saved before-state.")
+        "launch_test": "Delete the paused draft. Nothing else was changed.",
+        "duplicate_draft": "Delete the paused copy. Nothing else was changed.",
+        "refresh_creative": "Nothing to undo: no ads change, the briefs can be dropped.",
+        "restart": "Undo pauses it again.",
+    }.get(t.get("action"), "Undo puts everything back the way it was before.")
     facts = []
     if ev.get("roas_window") is not None and ev.get("breakeven_roas"):
         facts.append(f"{ev.get('window_days', 7)}-day ROAS {float(ev['roas_window']):.2f} against break-even {float(ev['breakeven_roas']):.2f}")
@@ -76,11 +156,15 @@ def card(t: dict, route_reason: str = "") -> dict:
         facts.append(f"{t['days_overdue']} days overdue under your rules")
     if t.get("sim_note"):
         facts.append(t["sim_note"])
+    pl = plain(t)
     return {
         "ticket_id": t.get("ticket_id"),
-        "title": change,
-        "why": t.get("why", ""),
+        "title": pl["title"] or change,
+        "why": pl["why"] or t.get("why", ""),
         "facts": facts,
+        "detail": pl["detail"] or facts,
+        "happens": pl["happens"],
+        "sure": pl["sure"],
         "money": _money(t, stake),
         "margin_tier": ev.get("margin_mode"),
         "undo": undo,
@@ -90,10 +174,16 @@ def card(t: dict, route_reason: str = "") -> dict:
 
 
 def _text(c: dict) -> str:
+    """The card a person reads: the change, why in one or two sentences, what happens if they approve, how sure."""
     lines = [f"*{c['title']}*", c["why"]]
-    lines += [f"• {f}" for f in c["facts"]]
-    lines += [x for x in (c["money"], f"Undo: {c['undo']}", c["override"]) if x]
-    lines.append(f"Ticket {c['ticket_id']}" + (f" · profit basis {c['margin_tier']}" if c.get("margin_tier") else ""))
+    if c.get("money"):
+        lines.append(c["money"])
+    if c.get("happens"):
+        lines.append(f"*If you approve:* {c['happens']}")
+    if c.get("sure"):
+        lines.append(f"*How sure:* {c['sure']}")
+    if c.get("override"):
+        lines.append(c["override"])
     return "\n".join(x for x in lines if x)
 
 
@@ -133,16 +223,34 @@ def slack(c: dict, channel_id: str) -> dict:
         {"type": "section", "text": {"type": "mrkdwn", "text": _text(c)[:2900]}},
         {"type": "actions", "block_id": f"aib:{c['ticket_id']}"[:255],
          "elements": [approve, btn("Reject", "aib_reject", "danger"), btn("Why", "aib_why")]},
-        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Ticket {c['ticket_id']} · Undo: {c['undo']}"[:300]}]},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Undo any time: {c['undo']} · Tap Why for the numbers · ref {c['ticket_id']}"[:300]}]},
     ]}
 
 
-def slack_after(c: dict, decision: str, who: str) -> dict:
-    """The reply to a button tap (sent to the tap's response_url): the card again, buttons gone, the decision shown."""
-    word = {"approved": "Approved", "rejected": "Rejected"}.get(decision, decision.capitalize())
-    return {"replace_original": True, "text": f"{word}: {c['title']}"[:150], "blocks": [
+AFTER_YES = {
+    "launch_test": "The agent will set up the test as a paused draft. Switch it on in Ads Manager when you are ready.",
+    "refresh_creative": "The new ad briefs go on your to-make list.",
+    "pause": "The agent pauses it.", "restart": "The agent switches it back on.",
+    "scale": "The agent raises the budget.", "reduce": "The agent lowers the budget.",
+}
+
+
+def slack_after(c: dict, decision: str, who: str, dry_run: bool = True, action: str | None = None) -> dict:
+    """The reply to a button tap (sent to the tap's response_url): the card again, buttons gone, and in plain words
+    what the decision means now."""
+    if decision == "approved":
+        head = f"✅ *Approved by <@{who}>.*"
+        nxt = ("Practice mode is on, so nothing changes in Meta: the agent records your yes and shows the exact change "
+               "it would make on the Actions screen." if dry_run else AFTER_YES.get(action or "", "The agent makes the change and checks it took."))
+    elif decision == "rejected":
+        head = f"✋ *Rejected by <@{who}>.*"
+        nxt = "Nothing changes. A short form asks why, so the agent learns what you want."
+    else:
+        head, nxt = f"*{decision.capitalize()}* by <@{who}>.", ""
+    return {"replace_original": True, "text": f"{decision.capitalize()}: {c['title']}"[:150], "blocks": [
         {"type": "section", "text": {"type": "mrkdwn", "text": _text(c)[:2900]}},
-        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"*{word}* by <@{who}> · Ticket {c['ticket_id']}"[:300]}]},
+        {"type": "section", "text": {"type": "mrkdwn", "text": f"{head} {nxt}"[:2900]}},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text": f"ref {c['ticket_id']}"[:300]}]},
     ]}
 
 

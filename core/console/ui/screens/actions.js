@@ -282,7 +282,7 @@
       const box = h("div");
       const card = K.card({ id: "money", title: "Money at stake", span: 4, sub: `${vals.length} priced`, body: box,
         help: "Every priced proposal (waiting and decided) by what it is worth a month. Solid line: mean; dashed: median. Below zero costs money. " + EST_NOTE });
-      if (!vals.length) K.emptyState(box, { art: "chart", title: "No priced proposals yet" });
+      if (!vals.length) K.emptyState(box, UI.moneyHidden ? { art: "calm", title: "Hidden by the owner", hint: "Profit at stake is private." } : { art: "chart", title: "No priced proposals yet" });
       else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: "₹ a month", split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
       return card;
     }

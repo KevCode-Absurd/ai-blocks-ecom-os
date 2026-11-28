@@ -20,6 +20,8 @@ dependencies = [
 llm = ["litellm", "dspy"]
 # The agent on the owner's Claude plan (Claude Code login; no API key) and the Deep Agents runtime it shares tools with.
 agent = ["claude-agent-sdk>=0.2.187", "deepagents>=0.7.41,<0.8", "langchain-anthropic>=1.7", "langgraph-checkpoint-sqlite>=3.1"]
+# Other providers for Settings > Models when a job runs through Deep Agents (OpenAI, DeepSeek, Gemini, OpenAI-compatible).
+models = ["langchain-openai>=1.0", "langchain-deepseek>=1.0", "langchain-google-genai>=2.0"]
 dev = ["pytest>=8"]
 
 [build-system]
