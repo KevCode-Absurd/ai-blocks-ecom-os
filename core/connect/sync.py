@@ -28,6 +28,21 @@ import pandas as pd
 from core.connect import calendar_draft, connections, meta_mcp
 from core.connect.landing import merge_rows, read
 
+
+def metered(name: str, root: Path, fn, *a, **k):
+    """One fetch step through the meter (core/trace.py): its time, ok or error. The fetch's own result and exceptions
+    pass through unchanged."""
+    from core import trace  # noqa: PLC0415
+    with trace.meter("tool", name, root=root, standalone_kind="sync_fetch") as m:
+        r = fn(*a, **k)
+        err = None
+        if isinstance(r, dict):
+            err = r.get("error") or next((v.get("error") for v in r.values() if isinstance(v, dict) and v.get("error")), None)
+            m.set(result={k2: (v if isinstance(v, (str, int, float, bool)) or v is None else type(v).__name__)
+                          for k2, v in list(r.items())[:10]})
+        m.set(ok=not err, error=str(err)[:300] if err else None)
+        return r
+
 # ------------------------------------------------------------------ fetch
 
 
@@ -83,9 +98,16 @@ def fetch_store(root: Path, conn: dict) -> dict:
     if route == "csv_drop":
         drop = root / "inputs" / "drop"
         if not (root / "inputs" / "store_mapping.yaml").exists() or not drop.exists() or not any(drop.iterdir()):
+            if conn["store"].get("metabase"):
+                from core.connect import metabase
+                return {"route": route, "metabase": metered("Metabase daily pull", root, metabase.fetch, root, conn, date.today())}
             return {"route": route, "skipped": "no export in inputs/drop/ (or no store_mapping.yaml)"}
         from core.connect import store_map
-        return {"route": route, **store_map.run(root)}
+        res = {"route": route, **store_map.run(root)}
+        if conn["store"].get("metabase"):  # daily numbers after the last export, from the store's Metabase
+            from core.connect import metabase
+            res["metabase"] = metered("Metabase daily pull", root, metabase.fetch, root, conn, date.today())
+        return res
     from core.connect import store_api
     if route == "shopify_api":
         if not keys.get("SHOPIFY_ACCESS_TOKEN"):
@@ -98,20 +120,68 @@ def fetch_store(root: Path, conn: dict) -> dict:
 
 
 def fetch_costs(root: Path, conn: dict) -> dict:
-    if conn["costs"]["route"] != "google_sheet" or not conn["costs"].get("google_sheet_id"):
+    """Costs from the owner's Google Sheet. The sheet may show today's metal-adjusted cost, but the warehouse keeps the
+    base cost (costs.columns maps unit_cogs to the base column, costs.valid_from is the date those costs were set), and
+    the engine re-costs each order with the metal price of its own week (core/engine/cost_index.py). So a gold move is
+    counted once. A private sheet can't be read by URL: the nightly AI run saves it to inputs/cogs_sheet_export.csv."""
+    c = conn["costs"]
+    if c["route"] != "google_sheet" or not c.get("google_sheet_id"):
         return {"route": "csv"}
-    import httpx
-    url = f"https://docs.google.com/spreadsheets/d/{conn['costs']['google_sheet_id']}/export?format=csv"
-    r = httpx.get(url, follow_redirects=True, timeout=60)
-    r.raise_for_status()
-    tmp = root / "inputs" / "sku_cogs.csv.download"
-    tmp.write_bytes(r.content)
-    df = pd.read_csv(tmp, dtype=str)
-    tmp.unlink()
+    local = root / "inputs" / "cogs_sheet_export.csv"
+    src = "local export"
+    if local.exists() and (datetime.now().timestamp() - local.stat().st_mtime) < 36 * 3600:
+        df = pd.read_csv(local, dtype=str)
+    else:
+        import httpx
+        url = f"https://docs.google.com/spreadsheets/d/{c['google_sheet_id']}/export?format=csv"
+        try:
+            r = httpx.get(url, follow_redirects=True, timeout=60)
+            r.raise_for_status()
+            if "text/csv" not in r.headers.get("content-type", ""):
+                raise ValueError("the sheet is private (Google returned a sign-in page)")
+        except Exception as e:  # noqa: BLE001 - costs stay as they were; the report says why
+            return {"route": "google_sheet", "skipped": f"could not read the sheet: {e}. Costs kept from inputs/sku_cogs.csv"}
+        from io import StringIO
+        df, src = pd.read_csv(StringIO(r.text), dtype=str), "sheet link"
+    for std, col in (c.get("columns") or {}).items():
+        if col in df.columns:
+            df[std] = df[col]
+    if c.get("valid_from"):
+        df["valid_from"] = str(c["valid_from"])
     missing = {"sku", "unit_cogs", "valid_from"} - set(df.columns)
     if missing:
         return {"route": "google_sheet", "error": f"sheet needs columns sku, unit_cogs, valid_from (missing {sorted(missing)})"}
-    return {"route": "google_sheet", **merge_rows(root / "inputs" / "sku_cogs.csv", df, ["sku", "valid_from"])}
+    gold = gold_check(root, df)
+    df = df[pd.to_numeric(df.unit_cogs, errors="coerce").notna() & df.sku.fillna("").ne("")]
+    keep = [x for x in ("sku", "product_title", "product_group", "product_type", "unit_cogs", "valid_from") if x in df.columns]
+    out = {"route": "google_sheet", "from": src, **merge_rows(root / "inputs" / "sku_cogs.csv", df[keep], ["sku", "valid_from"])}
+    if gold:
+        out["gold_check"] = gold
+    return out
+
+
+def gold_check(root: Path, sheet: pd.DataFrame, tolerance_pct: float = 3.0) -> dict | None:
+    """Cross-check the metal rate the owner's sheet used today against the agent's own daily price.
+    Both should move together; a gap means the sheet's live price failed, an owner override is stale, or the agent's
+    price feed is off. Written to the sync report and shown as waiting-on-owner when it is out of tolerance."""
+    if "rate_today" not in sheet.columns or "index" not in sheet.columns:
+        return None
+    w = root / "inputs" / "cost_index_weekly.csv"
+    if not w.exists():
+        return None
+    series = pd.read_csv(w, parse_dates=["week"]).set_index("week").sort_index()
+    out = {}
+    for idx in sorted(set(sheet["index"].dropna()) & set(series.columns)):
+        rows = sheet[sheet["index"] == idx]
+        rate = pd.to_numeric(rows["rate_today"], errors="coerce").dropna()
+        source = str(rows["rate_source"].dropna().iloc[0]) if "rate_source" in rows and rows["rate_source"].notna().any() else ""
+        agent = float(series[idx].dropna().iloc[-1])
+        sheet_rate = float(rate.median()) if len(rate) else None
+        gap = None if sheet_rate is None else round(100 * (sheet_rate / agent - 1), 2)
+        out[idx] = {"sheet_rate": sheet_rate, "sheet_source": source or ("none" if sheet_rate is None else "?"),
+                    "agent_rate": round(agent, 2), "agent_day": f"{series[idx].dropna().index[-1]:%Y-%m-%d}", "gap_pct": gap,
+                    "ok": gap is not None and abs(gap) <= tolerance_pct and source != "none"}
+    return out or None
 
 
 # ------------------------------------------------------------------ checks
@@ -198,6 +268,10 @@ def report_md(brand: str, run: dict) -> str:
     L.append(f"- **warehouse**: {sum(run['loaded'].values()):,} new or changed rows loaded "
              f"({', '.join(f'{t} {n:,}' for t, n in sorted(run['loaded'].items())) or 'nothing new'})")
     L += ["", "## Checks"]
+    for idx, g in (c.get("gold_check") or {}).items():
+        sheet = "no live price" if g["sheet_rate"] is None else f"{g['sheet_rate']:,.0f} ({g['sheet_source']})"
+        verdict = "agree" if g["ok"] else (f"{g['gap_pct']:+.1f}% apart, check" if g["gap_pct"] is not None else "not checked")
+        L.append(f"- COGS sheet {idx}: sheet {sheet}, market {g['agent_rate']:,.0f} on {g['agent_day']}: {verdict}.")
     mu = c.get("meta_days_add_up", {})
     if mu:
         L.append(f"- Meta: campaigns add up to the account on {mu['days'] - mu['days_off_by_more_than_0_5pct']} of {mu['days']} days "
@@ -242,6 +316,13 @@ def waiting(root: Path, conn: dict, c: dict) -> list[str]:
             w.append("Ad-level days are not loaded yet: run the ad batches in outputs/sync/meta_mcp_plan.json (small calls, checked ad by ad).")
         elif retry:
             w.append(f"{retry} ad(s) came back short from the connector and are queued to fetch one at a time in the next plan.")
+    for idx, g in ((c.get("gold_check") or {}).items()):
+        if not g.get("ok"):
+            why = ("the sheet has no live price today (Google Finance gave none), so its unit_cogs use the 25 Nov rate; the "
+                   "agent costs orders with its own daily price" if g.get("sheet_rate") is None or g.get("sheet_source") == "none"
+                   else f"the sheet uses {g['sheet_rate']:,.0f} ({g['sheet_source']}) but the market price was {g['agent_rate']:,.0f} "
+                        f"on {g['agent_day']} ({g['gap_pct']:+.1f}%): update or clear your own rate in the sheet")
+            w.append(f"COGS sheet {idx}: {why}.")
     if (c.get("freshness") or {}).get("meta_days_behind", 0) > 2:
         w.append("Meta data is more than 2 days old: run the connector plan in outputs/sync/meta_mcp_plan.json.")
     return w
@@ -249,6 +330,22 @@ def waiting(root: Path, conn: dict, c: dict) -> list[str]:
 
 def sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full: bool = False, today: date | None = None,
          only: list[str] | None = None) -> dict:
+    """The sync (see _sync). Its fetch steps are metered onto the running trace (the daily run's); a sync started on its
+    own (the console's Refresh data, the CLI) gets one trace of its own, kind "sync"."""
+    from core import trace  # noqa: PLC0415
+    if plan_only or no_fetch or trace.current().active:
+        return _sync(brand_root, plan_only, no_fetch, full, today, only)
+    with trace.run(brand_root, "sync", {"full": full, "only": only}) as t:
+        r = _sync(brand_root, plan_only, no_fetch, full, today, only)
+        try:
+            t.outcome("done", f"{sum((r.get('loaded') or {}).values())} rows loaded")
+        except Exception:  # noqa: BLE001
+            pass
+        return r
+
+
+def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full: bool = False, today: date | None = None,
+          only: list[str] | None = None) -> dict:
     from core.connect.dlt_sources import load
     from core.memory.models import build
     root = Path(brand_root).resolve()
@@ -259,9 +356,11 @@ def sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full
     run: dict = {"brand": root.name, "started": datetime.now().isoformat(timespec="seconds"),
                  "mode": "reload only" if no_fetch else ("full reload" if full else "incremental"), "fetch": {}}
     if not no_fetch:
-        run["fetch"]["meta"] = fetch_meta(root, conn, today)
-        run["fetch"]["store"] = fetch_store(root, conn)
-        run["fetch"]["costs"] = fetch_costs(root, conn)
+        run["fetch"]["meta"] = metered("Meta pull", root, fetch_meta, root, conn, today)
+        run["fetch"]["store"] = metered("store export", root, fetch_store, root, conn)
+        from core.engine.cost_index import update_daily  # yesterday's orders at yesterday's gold / silver price
+        run["fetch"]["metal_prices"] = metered("cost index (daily metal price)", root, update_daily, root)
+        run["fetch"]["costs"] = metered("Sheets export read (COGS)", root, fetch_costs, root, conn)
         if (root / "warehouse.duckdb").exists():
             run["fetch"]["calendar"] = calendar_draft.write(root)
     run["loaded"] = load(root, only=only, full=full)
@@ -270,6 +369,8 @@ def sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full
         run["loaded"] |= {f"calendar:{k}": v for k, v in load(root, only=["calendar"]).items()}
         run["built"] = build(root)
     run["checks"] = checks(root, conn, today)
+    if (run["fetch"].get("costs") or {}).get("gold_check"):  # sheet gold rate vs the agent's own daily price
+        run["checks"]["gold_check"] = run["fetch"]["costs"]["gold_check"]
     run["waiting_on_owner"] = waiting(root, conn, run["checks"])
     run["finished"] = datetime.now().isoformat(timespec="seconds")
     out = root / "outputs" / "sync"

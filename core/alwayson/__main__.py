@@ -65,17 +65,42 @@ def init(root: Path) -> dict:
     from core.act import notify  # noqa: PLC0415
     channel = notify.load_config(root).get("channel")
     made = []
+    from core.connect import connections  # noqa: PLC0415
+    daily_at = (connections.load(Path(root)).get("schedule") or {}).get("daily_at")  # the brand's own sync time
     for t in spec.get("timers", []):
         if t.get("only_if_channel") and t["only_if_channel"] != channel:
             continue
+        if t["name"] == "daily_run" and daily_at:
+            t = {**t, "at": str(daily_at)}
         timers.add(con, t["kind"], name=t["name"], note=t.get("note", ""), repeat=t["repeat"], at_time=t.get("at"),
                    tz=_tz(root))
         made.append(t["name"])
+        if t["name"] == "daily_run":      # the nightly memory pass, just before the daily run (scripts only, no AI)
+            timers.add(con, "job:memory_reflect", name="memory_reflect", repeat=t["repeat"],
+                       at_time=_before(str(t.get("at") or "07:00"), REFLECT_LEAD_MIN), tz=_tz(root),
+                       note="Memory reflect: fill episode outcomes now due, merge duplicate facts, retire stale "
+                            "candidates, promote repeated patterns to candidates, rewrite memory/facts.md.")
+            made.append("memory_reflect")
     return {"memory": str(Path(root) / "memory"), "timers": made}
+
+
+REFLECT_LEAD_MIN = 15   # memory_reflect runs this many minutes before daily_run
+
+
+def _before(hhmm: str, minutes: int) -> str:
+    h, m = (int(x) for x in hhmm.split(":")[:2])
+    t = (h * 60 + m - minutes) % (24 * 60)
+    return f"{t // 60:02d}:{t % 60:02d}"
 
 
 def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_runs: int = 50) -> dict:
     con = con or store.connect(root)
+    d = Path(root) / "outputs" / "alwayson"
+    d.mkdir(parents=True, exist_ok=True)
+    if not store.is_on(con):   # the owner switched the agent off (console Agent screen): no timers, no runs, no sending
+        out = {"at": store.iso(store.now()), "skipped": "the agent is off", "timers_fired": 0, "runs": [], "outbox": {}}
+        (d / "last_tick.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+        return out
     k = k or worker.knobs(root)
     fired = timers.fire_due(con)
     runs = []
@@ -83,8 +108,6 @@ def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_ru
         runs.append(r)
     sent = outbox.dispatch(con, root, send=k["send"])
     out = {"at": store.iso(store.now()), "timers_fired": len(fired), "runs": runs, "outbox": sent}
-    d = Path(root) / "outputs" / "alwayson"
-    d.mkdir(parents=True, exist_ok=True)
     (d / "last_tick.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     return out
 
@@ -176,14 +199,50 @@ def serve(root: Path, port: int) -> None:
         wake.clear()
 
 
+EVERY_CHOICES = (5, 15, 30, 60)   # minutes between checks; setup offers these, 15 is the default
+
+
+def _launchers(root: Path) -> tuple[Path, Path]:
+    """Write run_tick.cmd and run_tick_hidden.vbs for Windows. Task Scheduler runs the .vbs through wscript, which starts
+    the .cmd with its window hidden: no black box every few minutes. Writes two small files and installs nothing."""
+    agency = root.name == "all"
+    home = REPO / "agency" if agency else root
+    log = home / "tick.log" if agency else root / "outputs" / "alwayson" / "tick.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    py = Path(sys.executable).resolve()
+    try:
+        py_s = str(py.relative_to(REPO))   # relative to the install, so the folder can move
+    except ValueError:
+        py_s = str(py)
+    target = "all" if agency else str(root.relative_to(REPO)) if root.is_relative_to(REPO) else str(root)
+    cmd = home / "run_tick.cmd"
+    cmd.write_text(
+        "@echo off\n"
+        "rem Wakes the always-on agent. Task Scheduler runs this through run_tick_hidden.vbs, so no window opens.\n"
+        "rem The agent's own timers decide what runs (daily sync, Monday review, approvals).\n"
+        f'cd /d "{REPO}"\n'
+        "set PYTHONIOENCODING=utf-8\n"
+        f'"{py_s}" -m core.alwayson tick "{target}" >> "{log}" 2>&1\n', encoding="utf-8")
+    vbs = home / "run_tick_hidden.vbs"
+    vbs.write_text(
+        "' Runs run_tick.cmd with its window hidden (0), and waits for it to finish.\n"
+        "Set fso = CreateObject(\"Scripting.FileSystemObject\")\n"
+        "here = fso.GetParentFolderName(WScript.ScriptFullName)\n"
+        "CreateObject(\"WScript.Shell\").Run \"\"\"\" & here & \"\\run_tick.cmd\"\"\", 0, True\n", encoding="utf-8")
+    return cmd, vbs
+
+
 def install_hint(root: Path, every: int) -> str:
-    py = sys.executable
-    cmd = f'"{py}" -m core.alwayson tick ' + ("all" if root.name == "all" else f'"{root}"')
+    """The one command the owner runs to schedule checks every `every` minutes. On Windows it also writes the hidden
+    launcher next to the brand. Free local runs happen only while this computer is on and awake."""
+    name = f"AIBlocks always-on {root.name}"
     if os.name == "nt":
-        return (f'schtasks /Create /TN "AIBlocks always-on {root.name}" /SC MINUTE /MO {every} '
-                f'/TR "cmd /c cd /d \\"{REPO}\\" && {cmd.replace(chr(34), chr(92) + chr(34))}" /F')
+        _, vbs = _launchers(root)
+        return f'schtasks /Create /TN "{name}" /SC MINUTE /MO {every} /TR "wscript.exe \\"{vbs}\\"" /F'
+    cmd = f'"{sys.executable}" -m core.alwayson tick ' + ("all" if root.name == "all" else f'"{root}"')
     log = REPO / "agency" if root.name == "all" else root / "outputs" / "alwayson"
-    return f"*/{every} * * * * cd '{REPO}' && {cmd} >> '{log}/tick.log' 2>&1"
+    step = "0 * * * *" if every == 60 else f"*/{every} * * * *"
+    return f"{step} cd '{REPO}' && {cmd} >> '{log}/tick.log' 2>&1"
 
 
 def main(argv=None) -> int:
@@ -197,7 +256,7 @@ def main(argv=None) -> int:
     ap.add_argument("--in", dest="in_")
     ap.add_argument("--note", default="")
     ap.add_argument("--name")
-    ap.add_argument("--every", type=int, default=5)
+    ap.add_argument("--every", type=int, default=15, choices=EVERY_CHOICES, help="minutes between checks (install)")
     a = ap.parse_args(argv)
     if a.brand == "all":   # an agency: one scheduled task wakes every brand in turn, each behind its own brand wall and lock
         from core.pack.agency import Agency  # noqa: PLC0415

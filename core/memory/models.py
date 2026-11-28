@@ -179,9 +179,14 @@ def build_meta(con, raw: set[str]) -> dict:
         c = _raw_cols(con, "meta_activity_log")
         rest = ["event_type", "actor_id", "actor_name", "application_name", "object_id", "object_name", "campaign_id",
                 "change_type", "old_value", "new_value", "extra_data"]
+        # The file holds the account's own clock time with no offset ("2026-11-27 19:39" IST). The loader may type it as
+        # a UTC timestamp-with-zone; read it back as the wall-clock value it was, never shifted by the machine's zone.
+        typ = con.execute("""SELECT data_type FROM information_schema.columns WHERE table_schema = 'raw'
+                             AND table_name = 'meta_activity_log' AND column_name = 'datetime_ist'""").fetchone()
+        ts = "timezone('UTC', datetime_ist)" if typ and "TIME ZONE" in typ[0] else "TRY_CAST(datetime_ist AS TIMESTAMP)"
         con.execute(f"""INSERT INTO meta_activity_log
-            SELECT _row_key, TRY_CAST(datetime_ist AS TIMESTAMP), {', '.join(_col(c, x) for x in rest)}
-            FROM raw.meta_activity_log WHERE TRY_CAST(datetime_ist AS TIMESTAMP) IS NOT NULL""")
+            SELECT _row_key, {ts}, {', '.join(_col(c, x) for x in rest)}
+            FROM raw.meta_activity_log WHERE {ts} IS NOT NULL""")
     out["meta_activity_log"] = con.execute("SELECT count(*) FROM meta_activity_log").fetchone()[0]
     return out
 

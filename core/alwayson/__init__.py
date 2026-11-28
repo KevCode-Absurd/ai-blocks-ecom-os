@@ -10,7 +10,8 @@
     python -m core.alwayson say     <brand> "text"    put a question for the agent in the inbox
     python -m core.alwayson remember <brand> "text"   save a note to memory/notes
     python -m core.alwayson timer   <brand> <kind> --repeat daily --at 07:00 | --in 2h  [--note ...] [--name ...]
-    python -m core.alwayson install <brand> [--every 5]   print the scheduler command for this machine (runs nothing)
+    python -m core.alwayson install <brand> [--every 5|15|30|60]   print the scheduler command (default 15 min); on
+                                                  Windows also writes a hidden launcher so no window opens (installs nothing)
 
 Design notes and hosting choices: docs/always-on.md in the agent folder.
 """

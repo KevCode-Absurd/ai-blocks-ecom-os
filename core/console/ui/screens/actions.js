@@ -145,6 +145,21 @@
   }
 
   const CHECK_WORD = { PASS: "passed", SKIP: "skipped", FAIL: "failed" };
+  /* Each check names a rule ("R3 max daily spend"). The rule's own words come from GET /api/rules (read once), so a
+     hover or focus on a check says what it checks and why it matters. */
+  let RULES = null, rulesP = null;
+  function loadRules() {
+    if (!rulesP) rulesP = window.UI.api("/api/rules").then((d) => { RULES = Object.fromEntries(((d && d.rules) || []).map((r) => [r.id, r])); }).catch(() => { RULES = {}; });
+    return rulesP;
+  }
+  function ruleWhy(name) {
+    const m = /^(R\d+)/.exec(String(name || ""));
+    const r = m && RULES ? RULES[m[1]] : null;
+    if (!r) return { id: m ? m[1] : null, label: name, what: name };
+    const nums = (r.numbers || []).map((x) => `${x.label} ${x.value}`).join(", ");
+    return { id: name, what: r.rule + (nums ? ` For this brand: ${nums}.` : ""),
+      why: r.hard ? "Checked in code before every change: a change that fails it never reaches you or Meta." : "A guide for the agent's calls. You can override it with a reason, which is kept." };
+  }
   function checks(list) {
     if (!list || !list.length) return null;
     const pass = list.filter((c) => c.status === "PASS").length;
@@ -190,6 +205,7 @@
 
   async function render(el, ctx) {
     const api = ctx.api || window.UI.api;
+    loadRules();
     el.classList.add("ax");
     window.UI.skeleton(el, ["big", "row", "big", "big"]);
     let data;
@@ -236,10 +252,10 @@
 
       return h("section", { class: "card ax-hero", "aria-label": "Money at stake" },
         h("div", { class: "ax-hero-l" },
-          h("span", { class: "ax-k" }, "At stake · waiting on you", info("What the waiting tickets are worth a month if you approve them, net of any that cost money. " + EST_NOTE)),
+          h("span", { class: "ax-k" }, "At stake · waiting on you", info("What the waiting proposals are worth a month if you approve them, net of any that cost money. " + EST_NOTE)),
           h("b", { class: ["ax-big", priced.length && total > 0 ? "pos-t" : priced.length && total < 0 ? "neg-t" : null] },
             priced.length ? (anyEst ? "≈ " : "") + fmt.inr(total, { sign: true }) : String(waiting.length),
-            h("small", null, priced.length ? "/mo" : waiting.length === 1 ? " ticket" : " tickets")),
+            h("small", null, priced.length ? "/mo" : waiting.length === 1 ? " proposal" : " proposals")),
           h("p", { class: "ax-take" }, take),
           h("div", { class: "ax-flags" },
             data.dry_run ? h("span", { class: "ax-flag" }, h("i", { class: "ax-dry" }), "Dry run · nothing goes to Meta") : h("span", { class: "ax-flag live" }, h("i", { class: "ax-dry" }), "Live"),
@@ -296,9 +312,9 @@
       }
       return h("section", { class: "card ax-led", "aria-label": "Decided" },
         h("div", { class: "card-h" }, h("h2", null, "Decided", h("span", { class: "n num" }, String(list.length))),
-          info("Every ticket you approved or rejected, and what the agent did on its own or kept as a draft. Click a row for the detail.")),
+          info("Every proposal you approved or rejected, and what the agent did on its own or kept as a draft. Click a row for the detail.")),
         h("div", { class: "tw" }, h("table", { class: "led" },
-          h("thead", null, h("tr", null, h("th", null, "Ticket"), h("th", null, "Side"), h("th", null, "Action"), h("th", { class: "n" }, "₹/mo"), h("th", null, "Status"), h("th", { class: "n" }, "When"))),
+          h("thead", null, h("tr", null, h("th", null, "Proposal"), h("th", null, "Side"), h("th", null, "Action"), h("th", { class: "n" }, "₹/mo"), h("th", null, "Status"), h("th", { class: "n" }, "When"))),
           tb)));
     }
 
@@ -320,7 +336,7 @@
       const open = shown.filter((x) => x.status === "waiting");
       const closed = shown.filter((x) => x.status !== "waiting");
       const parts = [hero(waiting), bar(items)];
-      if (open.length) parts.push(h("div", { class: "ax-list", role: "list", "aria-label": "Waiting tickets" }, open.map(ticket)));
+      if (open.length) parts.push(h("div", { class: "ax-list", role: "list", "aria-label": "Waiting proposals" }, open.map(ticket)));
       if (closed.length) parts.push(ledger(closed));
       if (!shown.length) parts.push(h("p", { class: "ax-calm card" }, html(CHECK), tab === "waiting" ? "Nothing needs a yes right now." : `Nothing ${T.label.toLowerCase()} yet.`));
       el.replaceChildren(...parts);
@@ -369,11 +385,11 @@
               kv("For", a.entity), kv("Level", a.level),
               kv("Spend", ok(a.spend) ? fmt.inr(a.spend) : null), kv("Orders", ok(a.purchases) ? fmt.num(a.purchases) : null),
               kv("Budget", a.budget_now != null ? fmt.inr(a.budget_now) + " → " + (["pause", "kill"].includes(a.action) ? "₹0" : a.budget_after != null ? fmt.inr(a.budget_after) : "—") : null),
-              kv("Route", a.route_why), kv("Undo", a.undo), kv("Ticket", h("span", { class: "num" }, a.ticket_id))),
+              kv("Route", a.route_why), kv("Undo", a.undo), kv("Reference", h("span", { class: "num" }, a.ticket_id))),
             sim ? h("section", { class: "dr-sec" }, h("h3", null, "12-month replay"), h("p", { class: ["dr-say", sim.cls === "hold" ? null : sim.cls] }, sim.text)) : null,
             facts.length ? h("section", { class: "dr-sec" }, h("h3", null, "Facts"), h("ul", { class: "ax-facts" }, facts.map((f) => h("li", null, f)))) : null,
             (a.checks || []).length ? h("section", { class: "dr-sec" }, h("h3", null, "Checks"),
-              h("ul", { class: "ax-cl" }, a.checks.map((c) => h("li", { class: (c.status || "").toLowerCase() }, h("i", { "aria-hidden": "true" }), h("span", null, c.rule), h("b", null, CHECK_WORD[c.status] || c.status))))) : null,
+              h("ul", { class: "ax-cl" }, a.checks.map((c) => window.UI.why(h("li", { class: (c.status || "").toLowerCase() }, h("i", { "aria-hidden": "true" }), h("span", null, c.rule), h("b", null, CHECK_WORD[c.status] || c.status)), ruleWhy(c.rule))))) : null,
             h("section", { class: "dr-sec" }, h("h3", null, "Activity"), activity),
             a.status === "waiting" ? h("div", { class: "ax-dr-f" },
               h("button", { class: "btn primary", type: "button", onclick: () => go("approved") }, "Approve"),

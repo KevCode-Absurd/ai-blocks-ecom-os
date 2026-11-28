@@ -253,13 +253,18 @@ def run_brand(root: Path) -> list[dict]:
         out.append({"id": x["id_case"], "group": "decisions", "title": f"{x['campaign']} on {x['day']}", "must_pass": False,
                     "expected": x["expected"], "got": got, "passed": got == x["expected"]})
     end = len(p.dates) - 1
+    if doc.get("data_to"):      # the numbers were frozen on the data to that day; newer days must not move the windows
+        try:
+            end = min(end, p.idx(doc["data_to"]))
+        except Exception:  # noqa: BLE001
+            pass
     for x in doc["numbers"]:
         if x["metric"] in ("account_spend", "account_revenue"):
             a = max(end - x["days"] + 1, 0)
             got = float(span(ctx.caS if x["metric"] == "account_spend" else ctx.caV, a, end))
             ok = abs(got - x["value"]) <= max(1.0, 1e-4 * abs(x["value"]))
         elif x["metric"] == "campaigns":
-            got = int((p.S.sum(1) > 0).sum())
+            got = int((p.S[:, :end + 1].sum(1) > 0).sum())
             ok = got == x["value"]
         else:
             got = round(float(p.be), 4)

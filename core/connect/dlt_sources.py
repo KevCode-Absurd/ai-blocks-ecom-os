@@ -47,6 +47,7 @@ BREAKDOWN_DIMS = ["month", "date_start", "campaign_id", "adset_id", "ad_id", "ag
 STORE_FILES = {
     "order_lines.csv": ("store_order_lines", ["order_id", "line_id"]),
     "store_monthly.csv": ("store_monthly_report", ["month"]),
+    "store_daily.csv": ("store_daily_report", ["date"]),                 # daily truth from the store's Metabase
     "sales_by_category_monthly.csv": ("store_sales_by_category_monthly", ["month", "product_group", "product_type"]),
 }
 COST_FILES = {
@@ -187,4 +188,34 @@ def load(brand_root: Path, only: list[str] | None = None, full: bool = False) ->
         for table, n in (pipe.last_trace.last_normalize_info.row_counts or {}).items():
             if not table.startswith("_dlt"):
                 counts[table] = counts.get(table, 0) + n
+        if name == "store":
+            counts |= prune(brand_root, db)
     return counts
+
+
+def prune(brand_root: Path, db: Path) -> dict[str, int]:
+    """Store files are the truth for orders: a row that left the file (an order re-pulled under a fixed id, a
+    cancelled order the store no longer reports) leaves the warehouse too. merge alone never deletes."""
+    out = {}
+    if not db.exists():
+        return out
+    con = duckdb.connect(str(db))
+    try:
+        for rel, (table, key) in STORE_FILES.items():
+            path = brand_root / "inputs" / rel
+            if table in REPLACE_TABLES or not path.exists():
+                continue
+            ok = con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema='raw' AND table_name=?", [table]).fetchone()
+            df = read(path)
+            if not ok or df is None or df.empty:
+                continue
+            keys = pd.DataFrame({"k": prepare(df, key)["_row_key"]})
+            con.register("_keep", keys)
+            gone = con.execute(f'SELECT count(*) FROM raw."{table}" WHERE _row_key NOT IN (SELECT k FROM _keep)').fetchone()[0]
+            if gone:
+                con.execute(f'DELETE FROM raw."{table}" WHERE _row_key NOT IN (SELECT k FROM _keep)')
+                out[f"removed:{table}"] = int(gone)
+            con.unregister("_keep")
+    finally:
+        con.close()
+    return out

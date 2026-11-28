@@ -156,3 +156,12 @@ def get(con, k: str, default: str | None = None) -> str | None:
 
 def put(con, k: str, v: str) -> None:
     con.execute("INSERT INTO kv(k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
+
+
+# ------------------------------------------------------------------ the owner's on/off switch (kv agent_on, on by default)
+def is_on(con) -> bool:
+    return get(con, "agent_on", "1") != "0"
+
+
+def set_on(con, on: bool) -> None:
+    put(con, "agent_on", "1" if on else "0")

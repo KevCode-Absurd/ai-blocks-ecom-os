@@ -10,7 +10,7 @@
       revenue_truth: inputs/store_monthly.csv
       revenue_basis: ""     # what that report counts, in the owner's words (GST, returns, cancellations)
     costs:
-      route: csv            # csv | google_sheet
+      route: csv            # csv | google_sheet | crm_api | store (crm_api, store: the nightly AI run fills inputs/sku_cogs.csv)
       google_sheet_id: ""
     schedule:
       daily_at: "06:00"     # local time of the daily sync
@@ -33,7 +33,7 @@ DEFAULTS = {
     "costs": {"route": "csv", "google_sheet_id": ""},
     "schedule": {"daily_at": "06:00", "lookback_days": 28},
 }
-ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocommerce_api"}, "costs": {"csv", "google_sheet"}}
+ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocommerce_api"}, "costs": {"csv", "google_sheet", "crm_api", "store"}}
 
 
 def load(brand_root: Path) -> dict:

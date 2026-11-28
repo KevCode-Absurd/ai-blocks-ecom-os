@@ -26,14 +26,38 @@ from core.pack.contracts import CURRENCIES, STORES
 
 REPO = Path(__file__).resolve().parents[2]
 WHO = {"owner": "I run my own brand", "agency": "I run ads for several brands (agency or freelancer)"}
+ORDERS = {"key": "a read-only key from my store (Shopify or WooCommerce)",
+          "connector": "a connector in my Claude (Shopify, Metabase or another MCP)",
+          "metabase": "my Metabase or BI tool (a key, or the browser I am signed in to)",
+          "export": "I will drop an orders export"}
 ACCOUNT = re.compile(r"^(act_)?\d{5,20}$")
 ENV_SLOTS = ("# Keys for this brand only. Git ignores this file. Never paste these into chat or code.\n"
              "# Read-only Meta token (ads_read). How to make one: docs/PERMISSIONS.md, section 2.\n"
              "META_ACCESS_TOKEN=\n"
              "# Optional: Shopify Admin API read token (read_orders, read_products), if you are not dropping CSV exports.\n"
              "SHOPIFY_ACCESS_TOKEN=\n"
+             "# Optional: WooCommerce REST key with Read permission.\n"
+             "WOO_CONSUMER_KEY=\nWOO_CONSUMER_SECRET=\n"
+             "# Optional: your Metabase, read-only (an API key, or a read-only user). Option 3 in CONNECT_DATA.md.\n"
+             "METABASE_API_KEY=\nMETABASE_USERNAME=\nMETABASE_PASSWORD=\n"
              "# Optional: labels every ad's creative (shot type, hook, offer). A few cents per hundred ads.\n"
              "GEMINI_API_KEY=\n")
+
+
+def _orders_cmd(ws: Path, b: str) -> str:
+    conn = yaml.safe_load((ws / "connections.yaml").read_text(encoding="utf-8")) if (ws / "connections.yaml").exists() else {}
+    store = (conn or {}).get("store") or {}
+    route, access = store.get("route", "csv_drop"), store.get("access", "export")
+    if route == "shopify_api":
+        return f"put SHOPIFY_ACCESS_TOKEN (read_orders) in clients/{b}/.env and the shop domain in connections.yaml, then sync"
+    if route == "woocommerce_api":
+        return f"put WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET (Read) in clients/{b}/.env, then sync"
+    if store.get("metabase") or access == "metabase":
+        return (f"add METABASE_API_KEY to clients/{b}/.env, or sign in to Metabase in Claude's browser "
+                f"(python -m core.connect.metabase clients/{b} --browser-js)")
+    if access == "connector":
+        return f"add your store's connector in Claude (Settings > Connectors), then in Claude Code: /onboard {b}"
+    return f"drop your order export in clients/{b}/inputs/drop/ (docs/DATA_CONTRACT.md)"
 
 
 def slug(name: str) -> str:
@@ -90,12 +114,18 @@ def ask_missing(a: Namespace, adding: bool) -> Namespace:
     a.brand_id = a.brand_id or slug(a.brand_name)
     if interactive and not a.store:
         a.store = _ask("Store platform (" + ", ".join(STORES) + ")", "shopify", list(STORES))
+    if interactive and not getattr(a, "orders", None):
+        print("How can the agent read your orders? (CONNECT_DATA.md, 'Your store', has the steps for each)")
+        for k, v in ORDERS.items():
+            print(f"  {k:<10} {v}")
+        a.orders = _ask("Orders", "key" if a.store in ("shopify", "woocommerce") else "export", list(ORDERS))
     if interactive and not a.currency:
         a.currency = _ask("Currency (" + ", ".join(CURRENCIES) + ")", "INR", list(CURRENCIES))
     if interactive and a.account is None:
         a.account = _ask("Meta ad account id (act_..., in Ads Manager's URL; Enter to add later)", "",
                          check=lambda v: None if not v or ACCOUNT.match(v) else "it looks like act_1234567890")
     a.store, a.currency = a.store or "shopify", a.currency or "INR"
+    a.orders = getattr(a, "orders", None) or ("key" if a.store in ("shopify", "woocommerce") else "export")
     return a
 
 
@@ -141,7 +171,9 @@ def make_brand(a: Namespace, repo: Path = REPO) -> dict:
             acct = "act_" + acct
         conn.write_text("# How this brand's data gets in. Keys go in .env in this folder, never here.\n" + yaml.safe_dump({
             "meta": {"route": "api", "account_id": acct},
-            "store": {"route": "csv_drop", "platform": a.store, "domain": a.website or ""},
+            "store": {"route": {"shopify": "shopify_api", "woocommerce": "woocommerce_api"}.get(a.store, "csv_drop")
+                      if getattr(a, "orders", "export") == "key" else "csv_drop",
+                      "platform": a.store, "domain": a.website or "", "access": getattr(a, "orders", "export")},
             "costs": {"route": "csv"},
             "schedule": {"daily_at": "07:00", "lookback_days": 28}}, sort_keys=False), encoding="utf-8")
     env = ws / ".env"
@@ -197,7 +229,8 @@ def checklist(ws: Path) -> dict:
         {"id": "meta_history", "title": "Ad history pulled", "gives": "every campaign, ad set and ad, by day",
          "status": st(len(meta_files) > 0), "cmd": f"python -m core.pack pull {b} --account {acct}"},
         {"id": "orders", "title": "Store orders", "gives": "real sales, not just what Meta claims",
-         "status": st(has_orders), "cmd": f"drop your order export in clients/{b}/inputs/drop/ (docs/DATA_CONTRACT.md)"},
+         "status": st(has_orders), "cmd": _orders_cmd(ws, b),
+         "note": "other ways in: a store key, a Claude connector, your Metabase, or an export (CONNECT_DATA.md, 'Your store')"},
         {"id": "costs", "title": "Product costs", "gives": "profit after ads, not just ROAS",
          "status": st(has_costs), "cmd": f"python -m core.pack costs {b} costs.csv --activate"},
         {"id": "warehouse", "title": "First sync", "gives": "one warehouse every screen reads",
@@ -212,7 +245,7 @@ def checklist(ws: Path) -> dict:
          "status": st((ws / "alwayson.db").exists() and (ws / "memory").exists()), "cmd": f"python -m core.alwayson init {b}"},
         {"id": "schedule", "title": "Wakes on its own", "gives": "runs with no terminal open",
          "status": st((ws / "outputs" / "alwayson" / "last_tick.json").exists()),
-         "cmd": f"python -m core.alwayson install {b}  (prints one command for you to run)"},
+         "cmd": f"python -m core.alwayson install {b} --every 15  (5, 15, 30 or 60 min; prints one command for you to run)"},
         {"id": "approvals", "title": "Approvals channel", "gives": "yes or no from email, Slack or WhatsApp",
          "status": st((ws / "approvals.yaml").exists()), "optional": True,
          "cmd": f"copy agents/d2c-meta-media-buyer/templates/approvals.example.yaml to clients/{b}/approvals.yaml"},
@@ -300,6 +333,7 @@ def add_parsers(sub) -> None:
         p.add_argument("--brand-name")
         p.add_argument("--brand-id", help="short id, e.g. lumen-skin (made from the name if left out)")
         p.add_argument("--store")
+        p.add_argument("--orders", choices=list(ORDERS), help="how the agent reads orders: key, connector, metabase, export")
         p.add_argument("--currency")
         p.add_argument("--account", help="Meta ad account id, act_...")
         p.add_argument("--website")

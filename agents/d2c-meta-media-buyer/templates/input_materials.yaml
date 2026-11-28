@@ -1,0 +1,86 @@
+# Input materials: what your product cost follows. Copy to clients/<brand>/inputs/input_materials.yaml and keep only
+# the inputs that matter for your brand. The Input costs screen (and core/engine/input_costs.py) reads this file.
+#
+# Each input needs:
+#   name                 what you call it
+#   series               a column in inputs/cost_index_weekly.csv (the cost index keeps gold, silver ...), or a new
+#                        name whose prices come from source.primary.symbol (run: python -m core.engine.input_costs
+#                        clients/<brand> --refresh, which writes inputs/input_prices.csv)
+#   unit                 what the price is per (10 g, kg, lb, tonne, barrel)
+#   qty_unit             the unit you think in for quantities and hedges; qty_per_price_unit converts (10 g -> 10 g)
+#   how much of cost it drives, one of:
+#     share: rules       each SKU's indexed share from inputs/cost_index_rules.yaml (your booked costs follow the price)
+#     share: 0.35        a fixed part of product cost (COGS); add match: {product_group: Cotton} to limit it
+#     weight_column: x   the quantity per unit from column x of inputs/sku_cogs.csv (e.g. gold_g, cotton_kg)
+#   source               primary feed, then fallback, then your own rate, which always wins when set
+#
+# Example symbols are Yahoo Finance tickers; any public daily series works. Check the unit maths for your market.
+inputs:
+  # ---- jewellery
+  - name: Gold
+    key: gold
+    series: gold_inr_10g
+    unit: 10 g
+    qty_unit: g
+    qty_per_price_unit: 10
+    share: rules
+    source:
+      primary: {kind: exchange, symbol: GC=F, fx: USDINR=X, per_troy_oz: 0.32151}
+      fallback: {kind: etf, symbol: GLD, fx: USDINR=X, multiplier: 3.2151}
+      owner_rate: {value: null, as_of: null}
+      tolerance_pct: 3
+  - name: Silver
+    key: silver
+    series: silver_inr_kg
+    unit: kg
+    qty_unit: kg
+    qty_per_price_unit: 1
+    share: rules
+    source:
+      primary: {kind: exchange, symbol: SI=F, fx: USDINR=X, per_troy_oz: 32.1507}
+      fallback: {kind: etf, symbol: SLV, fx: USDINR=X, multiplier: 35.27}
+      owner_rate: {value: null, as_of: null}
+
+  # ---- apparel (remove the jewellery entries above)
+  # - name: Cotton
+  #   key: cotton
+  #   series: cotton_inr_kg
+  #   unit: kg
+  #   qty_unit: kg
+  #   share: 0.35                       # about 35% of product cost is fabric that follows cotton
+  #   match: {product_group: Apparel}
+  #   source:
+  #     primary: {kind: exchange, symbol: CT=F, fx: USDINR=X, multiplier: 0.022046}   # US cents/lb -> INR/kg
+  #     owner_rate: {value: null, as_of: null}
+
+  # ---- food
+  # - name: Milk
+  #   key: milk
+  #   series: milk_inr_l
+  #   unit: litre
+  #   qty_unit: litre
+  #   share: 0.40
+  #   source:
+  #     primary: {kind: exchange, symbol: DC=F, fx: USDINR=X, multiplier: 0.0227}     # Class III milk $/cwt -> per litre, rough
+  #     owner_rate: {value: 58, as_of: 2026-11-01}   # the dairy's rate card usually beats an exchange proxy
+  # - name: Sugar
+  #   key: sugar
+  #   series: sugar_inr_kg
+  #   unit: kg
+  #   qty_unit: kg
+  #   share: 0.15
+  #   source:
+  #     primary: {kind: exchange, symbol: SB=F, fx: USDINR=X, multiplier: 0.022046}   # US cents/lb -> INR/kg
+  #     owner_rate: {value: null, as_of: null}
+
+  # ---- packaging that follows crude oil (plastics, films, poly mailers)
+  # - name: Packaging (crude-linked)
+  #   key: packaging
+  #   series: brent_inr_bbl
+  #   unit: barrel of Brent
+  #   qty_unit: barrel-equivalent
+  #   share: 0.05                       # packaging as a part of product cost; plastics follow crude with a lag
+  #   source:
+  #     primary: {kind: exchange, symbol: BZ=F, fx: USDINR=X}
+  #     fallback: {kind: exchange, symbol: CL=F, fx: USDINR=X}
+  #     owner_rate: {value: null, as_of: null}

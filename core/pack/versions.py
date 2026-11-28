@@ -423,7 +423,10 @@ def scorecard_md(c: dict) -> str:
 
 # ------------------------------------------------------------------ promote and roll back
 
-def promote(brand_root: Path, version: str, by: str, why: str, force: bool = False) -> dict:
+def promote(brand_root: Path, version: str, by: str, why: str, force: bool = False, force_gate: bool = False,
+            gate_tests="recorded") -> dict:
+    """Make an installed, replayed version active. The release gate (core/eval/release_gate.py: unit tests, saved
+    cases, 7 days of run checks) must pass, or force_gate is given; either way its result is kept with the version."""
     brand_root = Path(brand_root).resolve()
     if not (why or "").strip():
         raise ValueError("say why (it goes in the log)")
@@ -440,6 +443,12 @@ def promote(brand_root: Path, version: str, by: str, why: str, force: bool = Fal
             raise ValueError(f"replay {version} on this brand first (python -m core.pack replay-eval {brand_root.name})")
         if card["verdict"] == "hold":
             raise ValueError("the replay says hold: " + "; ".join(card["blocks"]) + " (use --force with a reason to override)")
+    from core.eval import release_gate  # noqa: PLC0415
+    gate = release_gate.check(brand_root, tests=gate_tests, by=by, for_version=version)
+    if not gate["passed"] and not force_gate:
+        raise ValueError(gate["say"] + " (python -m core.eval.release_gate <brand> --run-tests, or --force-gate with a reason)")
+    gate_note = {"passed": gate["passed"], "at": gate["at"], "forced": bool(force_gate and not gate["passed"]),
+                 "say": gate["say"], "version_hash": gate.get("version")}
     t0 = time.perf_counter()
     doc = _ws(brand_root)
     prev = doc.get("pack_version")
@@ -447,11 +456,13 @@ def promote(brand_root: Path, version: str, by: str, why: str, force: bool = Fal
     if doc.get("pack_staged") == version:
         doc.pop("pack_staged")
     doc.setdefault("pack_history", []).append({"version": version, "from": prev, "at": datetime.now().isoformat(timespec="seconds"),
-                                               "by": by, "why": why, "forced": bool(force and (card is None or card["verdict"] == "hold"))})
+                                               "by": by, "why": why, "forced": bool(force and (card is None or card["verdict"] == "hold")),
+                                               "gate": gate_note})
     _ws_write(brand_root, doc)
     ms = (time.perf_counter() - t0) * 1000
-    _ledger(brand_root, by, {"kind": "version_promoted", "version": version, "from": prev, "why": why, "forced": force})
-    return {"active": version, "previous": prev, "ms": round(ms, 2), "runs_from": _rel(resolve(brand_root))}
+    _ledger(brand_root, by, {"kind": "version_promoted", "version": version, "from": prev, "why": why, "forced": force,
+                             "gate": gate_note})
+    return {"active": version, "previous": prev, "ms": round(ms, 2), "runs_from": _rel(resolve(brand_root)), "gate": gate_note}
 
 
 def rollback(brand_root: Path, by: str, why: str, to: str | None = None) -> dict:
@@ -529,7 +540,10 @@ def add_parser(sub) -> None:
     p.add_argument("--why", required=True)
     p.add_argument("--by", default="owner")
     p.add_argument("--force", action="store_true")
-    p.set_defaults(fn=lambda a: _print(promote(CLIENTS / a.brand, a.version, a.by, a.why, a.force)))
+    p.add_argument("--force-gate", action="store_true", help="promote although the release gate did not pass (recorded)")
+    p.add_argument("--run-tests", action="store_true", help="run the unit tests for the gate now (else the recorded result)")
+    p.set_defaults(fn=lambda a: _print(promote(CLIENTS / a.brand, a.version, a.by, a.why, a.force, a.force_gate,
+                                               "run" if a.run_tests else "recorded")))
     p = sub.add_parser("rollback", help="go back to the version before")
     p.add_argument("brand")
     p.add_argument("--why", required=True)

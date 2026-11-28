@@ -629,5 +629,5 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "costs", label: "Costs", icon: ICON, render });
+  window.SCREENS.push({ id: "costs", label: "Costs", icon: ICON, render, dates: true, keywords: "cogs sku product cost shipping" });
 })();

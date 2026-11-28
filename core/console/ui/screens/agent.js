@@ -268,8 +268,31 @@
     stopPoll();
     el.classList.add("ag");
     if (!el.childElementCount) window.UI.skeleton(el, ["big", "row", "row"]);
-    return Promise.all([ctx.api("/api/agent"), ctx.api("/api/actions").catch(() => null), ctx.api("/api/log?limit=200").catch(() => null)])
-      .then(([d, act, log]) => draw(el, d, act, log, ctx), (e) => window.UI.empty(el, { title: "Could not load your agent", hint: e.message, icon: "error" }));
+    return Promise.all([ctx.api("/api/agent"), ctx.api("/api/actions").catch(() => null), ctx.api("/api/log?limit=200").catch(() => null),
+      ctx.api("/api/agent/state").catch(() => null)])
+      .then(([d, act, log, st]) => { draw(el, d, act, log, ctx); if (st && st.ready && d.ready) el.prepend(switchBar(st, el, ctx)); },
+        (e) => window.UI.empty(el, { title: "Could not load your agent", hint: e.message, icon: "error" }));
+  }
+
+  /* ------------------------------------------------------------------ 0. the on/off switch and the status line (GET|POST /api/agent/state) */
+  function switchBar(st, el, ctx) {
+    const sw = h("span", { class: "ag-onw" });
+    window.UI.charts.toggle(sw, { on: st.on, label: st.on ? "Agent on" : "Agent off", onChange: async (on) => {
+      if (!on && !confirm("Turn the always-on agent off? Timers and runs stop until you turn it back on. Nothing in Meta changes.")) { render(el, ctx); return; }
+      try { await ctx.api("/api/agent/state", { method: "POST", body: { on } }); toast(on ? "The agent is on." : "The agent is off. Its runs are skipped."); render(el, ctx); }
+      catch (e) { toast(e.message, "err"); render(el, ctx); }
+    } });
+    const bit = (k, v, cls) => h("span", { class: ["ag-onb", cls] }, h("span", null, k), h("b", null, v));
+    const lt = st.last_tick;
+    const nx = st.next_daily || st.next_run;
+    return h("section", { class: ["card", "ag-onbar", !st.on && "off"], "aria-label": "Agent switch" },
+      sw,
+      bit("Agent", st.on ? "on" : "off", st.on ? "on" : "off"),
+      bit("Dry run", st.dry_run ? "on" : "off"),
+      bit("Sending", st.send ? "on" : "off"),
+      bit("Last tick", lt ? when(lt.at) + (lt.skipped ? " · skipped" : "") : "—"),
+      bit("Next run", !st.on ? "skipped while off" : nx ? `${nx.label.toLowerCase()} ${when(nx.at)}` : "no timer"),
+      info("Off: each tick does nothing (no timers fire, no runs, nothing sent) until you turn it back on. Dry run and sending are shown here only; sending has its own switch below."));
   }
 
   function draw(el, d, act, log, ctx) {

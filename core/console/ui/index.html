@@ -20,31 +20,50 @@
 <link rel="stylesheet" href="screens/profit.css">
 <link rel="stylesheet" href="screens/costs.css">
 <link rel="stylesheet" href="screens/actions.css">
+<link rel="stylesheet" href="screens/ads.css">
 <link rel="stylesheet" href="screens/settings.css">
 <link rel="stylesheet" href="screens/simulator.css">
 <link rel="stylesheet" href="screens/budget.css">
 <link rel="stylesheet" href="screens/signals.css">
 <link rel="stylesheet" href="screens/log.css">
+<link rel="stylesheet" href="screens/traces.css">
 <link rel="stylesheet" href="screens/goals.css">
 <link rel="stylesheet" href="screens/learn.css">
 <link rel="stylesheet" href="screens/lessons.css">
 <link rel="stylesheet" href="screens/agent.css">
 <link rel="stylesheet" href="screens/setup.css">
+<link rel="stylesheet" href="screens/data.css">
+<link rel="stylesheet" href="screens/rules.css">
+<link rel="stylesheet" href="screens/channels.css">
+<link rel="stylesheet" href="screens/sources.css">
+<link rel="stylesheet" href="screens/inputs.css">
+<link rel="stylesheet" href="screens/memory.css">
+<link rel="stylesheet" href="screens/people.css">
 <script defer src="lib.js"></script>
 <script defer src="screens/today.js"></script>
 <script defer src="screens/profit.js"></script>
 <script defer src="screens/actions.js"></script>
+<script defer src="screens/ads.js"></script>
 <script defer src="screens/budget.js"></script>
 <script defer src="screens/simulator.js"></script>
 <script defer src="screens/signals.js"></script>
 <script defer src="screens/costs.js"></script>
 <script defer src="screens/log.js"></script>
+<script defer src="screens/traces.js"></script>
 <script defer src="screens/goals.js"></script>
 <script defer src="screens/learn.js"></script>
+<script defer src="screens/memory.js"></script>
 <script defer src="screens/lessons.js"></script>
 <script defer src="screens/agent.js"></script>
+<script defer src="screens/data.js"></script>
+<script defer src="screens/sources.js"></script>
+<script defer src="screens/inputs.js"></script>
+<script defer src="screens/rules.js"></script>
+<script defer src="screens/channels.js"></script>
 <script defer src="screens/settings.js"></script>
 <script defer src="screens/setup.js"></script>
+<script defer src="screens/people.js"></script>
+<script defer src="access.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -57,12 +76,14 @@
       <span class="cmd-k" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span>
     </button>
     <span class="grow"></span>
+    <div class="hdr-right" id="hdr-right">
     <a class="table-pill" id="on-table" href="#actions" hidden></a>
     <a class="agent-pill" id="agent-pill" href="#agent"><i></i><span>Agent</span></a>
     <span class="clock" id="clock" aria-hidden="true"></span>
     <button class="icon-btn" id="theme" type="button" aria-label="Switch theme" title="Switch theme">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" class="fill"/></svg>
     </button>
+    </div>
     <i class="progress" id="progress" aria-hidden="true"></i>
   </header>
   <div class="tape" id="tape" role="region" aria-label="The agent's latest moves"><div class="tape-track" id="tape-track"></div></div>

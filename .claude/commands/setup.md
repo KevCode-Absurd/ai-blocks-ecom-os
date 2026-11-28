@@ -31,9 +31,19 @@ to 9), and check each step before moving on. Follow `docs/START_HERE.md`; this i
    - **Margins and targets:** run `/onboard <brand>`.
    - **First history review:** it is the heaviest run on their plan (20 to 40 minutes). Say so, then run
      `python -m core.runtime.run clients/<brand> --job history_review --engine subscription --model claude-opus-5-5`.
-   - **Always-on:** `python -m core.alwayson init <brand>`. For the schedule, run `python -m core.alwayson install <brand>`
-     (or `install all` for an agency) and show them the command it prints. They run it themselves; you never install a
-     scheduled task.
+   - **Always-on:** `python -m core.alwayson init <brand>`. Then ask two things in one message (a choice box if you have one):
+     1. **Where should it run?**
+        - **On this computer, in the background (free).** No windows pop up. It checks only while this computer is on
+          and awake, and uses their own Claude plan. If the laptop is shut or asleep, checks wait until it wakes.
+        - **Hosted by AI Blocks (paid, coming soon).** Runs all day and night with the laptop off, and sends approvals to
+          their phone. It is not live yet: say so, offer to note their interest, and set up the free option for now.
+        - **Only when I open it.** No schedule. Nothing runs until they open the console or ask here.
+     2. **How often should it check?** Every 5, 15, 30 or 60 minutes. Suggest 15: enough for ad checks, lighter on
+        battery and their plan. The daily sync and Monday review keep their own times either way.
+     For the free option, run `python -m core.alwayson install <brand> --every <minutes>` (or `install all` for an agency)
+     and show them the command it prints. On Windows it also writes `run_tick_hidden.vbs`, so the task runs with no
+     window. They run the command themselves; you never install a scheduled task. To change how often later, run
+     install again with a new `--every` and they run the new command (it replaces the old task).
 4. After each step, run `python -m core.pack next` again and say what is done and what is next.
 5. When it is all done, tell them to open the console (`open-console.cmd`, `bash open-console.sh`, or
    `python -m core.console`) at http://127.0.0.1:8767, and to read this week's plan in `clients/<brand>/outputs/agent/brief.md`.

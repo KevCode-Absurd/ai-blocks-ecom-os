@@ -1,6 +1,7 @@
 /* Owner console: shared helpers, hand-drawn SVG charts and the app shell. No frameworks, no build step.
 
-   window.UI = { api, fmt, h, s, toast, modal, drawer, info, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover }
+   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover }
+   UI.why(el, {id, label, what, why}) puts a rule's own "what it checks / why it matters" on any rule or check element.
    window.SCREENS = [{ id, label, icon, render(el, ctx), badge?(ctx) }]  (each screens/*.js pushes one)
    ctx = { api, fmt, range: {from, to, days, preset}, brand, go(hash), refreshBadges(), params, impact() }
 
@@ -9,7 +10,11 @@
    UI.drawer({title, sub, tags:[{label, kind}], body(el)}) opens a right-side panel (record detail); returns close().
    UI.modal({title, body(el), actions:[{label, kind, onClick({close, el}) -> false keeps it open}]}) returns close().
    UI.toast(msg, "ok"|"warn"|"err", {action:{label, onClick}}).
-   Nav order: Today, Profit, Actions, Goals, Budget, Simulator, Signals, Costs, Log, Learning, Lessons, Settings. The top bar's
+   Nav order: lib.js ORDER, in five groups: Today, Ads, Actions, Agent | Profit, Goals, Budget, Simulator, Signals, Lessons |
+   Data, Sources, Input costs, Costs | Memory, Learning, Rules, Log, Traces | Settings, People, Setup at the foot. A screen that reads the date range
+   sets dates: true (Today, Profit, Costs); every other screen hides the range bar. keywords: "..." widens its Ctrl+K match.
+   Wide tables (table.led, table.t, table.costs-table) get data-label on each cell, so under 860px they stack as cards
+   (opt out with class "wide", as the warehouse browser and heat tables do). The top bar's
    "₹X/mo on the table" pill comes from GET /api/impact (hidden while that endpoint is missing); ctx.impact() reads it.
 
    Chart rules (DESIGN.md section 4): one axis, 2px lines, bars <= 24px with 4px rounded data ends, recessive grid,
@@ -259,6 +264,19 @@
     b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); show(); });
     b.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
     return b;
+  }
+
+  /** UI.why(el, w) -> el. A "why" tooltip on a rule or check: w = {id, label, what, why} from the rule's own text (the
+      API's why_rule / rubric items), or a plain string. Hover or focus shows what it checks and why it matters. */
+  function why(el, w) {
+    if (!el || !w) return el;
+    const o = typeof w === "string" ? { why: w } : w;
+    el.classList.add("has-why");
+    if (!el.hasAttribute("tabindex") && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(el.tagName)) el.tabIndex = 0;
+    el.setAttribute("aria-description", [o.what && "Checks: " + o.what, o.why && "Why: " + o.why].filter(Boolean).join(" "));
+    return hover(el, () => [o.id || o.label ? h("div", { class: "t-h" }, [o.id, o.label && o.label !== o.id ? o.label.replace(/^R[\d-]+\s*/, "") : null].filter(Boolean).join(" · ")) : null,
+      o.what ? h("div", { class: "t-p" }, h("b", null, "Checks: "), o.what) : null,
+      o.why && o.why !== o.what ? h("div", { class: "t-p" }, h("b", null, "Why: "), o.why) : null]);
   }
 
   /** UI.drawer({title, sub, tags:[{label, kind}], body(el), width}) -> close(). A record opens beside the list, not on a new page. */
@@ -846,13 +864,14 @@
 
   const charts = { spark, line, columns, bars, funnel, gauge, ring, heat, slider, segmented, toggle, redraw: redrawAll, ticks };
 
-  window.UI = { api, fmt, h, s, toast, modal, drawer, info, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
+  window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); } };
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  const ORDER = ["today", "agent", "actions", "profit", "goals", "budget", "simulator", "signals", "costs", "log", "learn", "lessons", "settings", "setup"];
-  const BREAK_AFTER = new Set(["profit", "simulator", "log", "lessons"]);
+  const ORDER = ["today", "ads", "actions", "agent", "profit", "goals", "budget", "simulator", "signals", "lessons",
+    "data", "sources", "inputs", "costs", "memory", "learn", "rules", "log", "traces", "settings", "people", "setup"];
+  const BREAK_AFTER = new Set(["agent", "lessons", "costs", "traces"]);
   const PRESETS = { "7d": 7, "30d": 30, "90d": 90, "12m": 365 };
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined };
 
@@ -947,6 +966,8 @@
     const my = ++state.token, changed = state.screen !== id;
     state.screen = id;
     document.getElementById("screen-title").textContent = sc.label;
+    const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
+    for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
     document.title = `${sc.label} · ${state.brand ? state.brand.name : "Console"}`;
     for (const a of document.querySelectorAll("#rail a")) a.dataset.id === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     tip.hide();
@@ -1023,8 +1044,35 @@
   /** Scroll the page area to the top (the page scrolls inside .screen on desktop, the window on a phone). */
   function scrollTop() { const m = document.getElementById("main"); if (m) m.scrollTop = 0; scrollTo({ top: 0 }); }
 
+  /* ------------------------------------------------------------------ narrow screens: wide tables stack as cards */
+  /** Copies each column's header onto its cells (data-label), so the CSS under 860px can show a row as a card of
+      label / value pairs instead of a table that scrolls sideways. Opt out with class "wide" on the table. */
+  const STACK = "table.led:not(.wide), table.t:not(.wide), table.costs-table:not(.wide)";
+  function labelTables(root) {
+    for (const t of root.querySelectorAll(STACK)) {
+      const hr = t.tHead && t.tHead.rows[t.tHead.rows.length - 1];
+      if (!hr) continue;
+      const names = [];
+      for (const c of hr.cells) for (let i = 0; i < (c.colSpan || 1); i++) names.push((c.textContent || "").trim());
+      t.classList.add("stk");
+      for (const body of t.tBodies) for (const tr of body.rows) {
+        if (tr.dataset.lb === "1" && tr.cells.length === +tr.dataset.lbn) continue;
+        let i = 0;
+        for (const c of tr.cells) { if ((c.colSpan || 1) === 1 && names[i]) c.dataset.label = names[i]; else c.removeAttribute("data-label"); i += c.colSpan || 1; }
+        tr.dataset.lb = "1"; tr.dataset.lbn = tr.cells.length;
+      }
+    }
+  }
+  let lbQueued = false;
+  function watchTables() {
+    const v = document.getElementById("view");
+    if (!v || !("MutationObserver" in window)) return;
+    new MutationObserver(() => { if (lbQueued) return; lbQueued = true; setTimeout(() => { lbQueued = false; labelTables(v); }, 30); })   // a timer: rAF pauses in a background tab
+      .observe(v, { childList: true, subtree: true });
+  }
+
   /* ------------------------------------------------------------------ the agent tape, the status bar, the clock */
-  const KIND = { sync: "PULLED", daily_run: "RAN", run: "RAN", proposal: "PROPOSED", check: "CHECKED", approval: "APPROVED", rejection: "SKIPPED",
+  const KIND = { sync: "PULLED", daily_run: "RAN", run: "RAN", tick: "WOKE", meta_change: "CHANGED", proposal: "PROPOSED", check: "CHECKED", approval: "APPROVED", rejection: "SKIPPED",
     executed: "DONE", outcome: "MEASURED", autonomy: "SET", rule: "RULE", cost_edit: "COST" };
   const shortTime = (iso) => {
     const d = new Date(iso); if (isNaN(d)) return "";
@@ -1108,7 +1156,7 @@
     let sel = 0, items = [];
     const close = () => { scrim.remove(); if (prev && prev.focus) prev.focus(); };
     const all = () => [
-      ...sorted().map((sc) => ({ g: "Screen", t: sc.label, run: () => (location.hash = "#" + sc.id) })),
+      ...sorted().map((sc) => ({ g: "Screen", t: sc.label, k: sc.keywords || "", run: () => (location.hash = "#" + sc.id) })),
       ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#actions") })),
       ...(palCampaigns || []).map((c) => ({ g: "Campaign", t: c.campaign, v: fmt.inr(c.profit_after_ads, { sign: true }), vc: c.profit_after_ads < 0 ? "neg-t" : "pos-t",
         run: () => (location.hash = "#profit/" + encodeURIComponent(c.campaign_id)) })),
@@ -1116,7 +1164,7 @@
     ];
     const draw = () => {
       const q = input.value.trim().toLowerCase();
-      items = all().filter((x) => !q || (x.g + " " + x.t).toLowerCase().includes(q));
+      items = all().filter((x) => !q || (x.g + " " + x.t + " " + (x.k || "")).toLowerCase().includes(q));
       if (q && !items.length) items = [{ g: "Ask", t: `Ask the agent: “${input.value.trim()}”`, run: () => { store.set("aib-ask", input.value.trim()); location.hash = "#agent"; } }];
       sel = Math.min(sel, Math.max(0, items.length - 1));
       list.replaceChildren(...items.slice(0, 60).map((x, i) => h("li", { role: "option", "aria-selected": String(i === sel), onclick: () => { close(); x.run(); },
@@ -1193,7 +1241,7 @@
   }
 
   async function boot() {
-    theme(); keys(); clock(); setInterval(clock, 30000);
+    theme(); keys(); clock(); setInterval(clock, 30000); watchTables();
     try { state.brand = await api("/api/brand"); }
     catch (e) {
       state.brand = null;

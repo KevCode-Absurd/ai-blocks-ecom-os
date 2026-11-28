@@ -203,3 +203,4 @@ p.ax-calm.card { padding:var(--sp-5); justify-content:center; }
   .ax-btns .btn.primary, .ax-btns .btn.line { flex:1; height:36px; }
   .ax-act li { grid-template-columns:72px minmax(0,1fr); }
 }
+@media (max-width:480px) { .ax-tabs .seg button { padding:0 7px; font-size:12px; } }

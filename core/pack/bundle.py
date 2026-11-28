@@ -279,7 +279,11 @@ def scan(stage: Path, names: list[str], brand_dir: str | None) -> list[str]:
 # ------------------------------------------------------------------ main
 
 def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bool = True, with_media: bool = False,
-          names: list[str] | None = None, zip_it: bool = True) -> dict:
+          names: list[str] | None = None, zip_it: bool = True, force_gate: bool = False, gate_tests="recorded") -> dict:
+    gate = release_gate_for(brand, gate_tests)
+    if not gate["passed"] and not force_gate:
+        raise SystemExit("pack NOT built: the release gate did not pass. " + gate["say"]
+                         + " Run python -m core.eval.release_gate <brand> --run-tests, or pass --force-gate (recorded).")
     if brand:
         wsy = CLIENTS / brand / "workspace.yaml"
         agent = agent or ((yaml.safe_load(wsy.read_text(encoding="utf-8")) or {}).get("agent") if wsy.exists() else None)
@@ -344,7 +348,9 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
                 "install": ["unzip into an empty folder", "Windows: double-click setup.cmd. Mac or Linux: bash setup.sh. Claude Code: /setup",
                             "or by hand: python -m venv .venv, activate it, pip install -e .[dev,agent], python -m core.pack setup",
                             "then read docs/START_HERE.md"],
-                "scan": {"clean": not hits, "hits": hits}}
+                "scan": {"clean": not hits, "hits": hits},
+                "release_gate": {"passed": gate["passed"], "at": gate.get("at"), "say": gate.get("say"),
+                                 "forced": bool(force_gate and not gate["passed"]), "version_hash": gate.get("version")}}
     allf = sorted(p for p in stage.rglob("*") if p.is_file())
     manifest["files"] = len(allf)
     manifest["bytes"] = sum(p.stat().st_size for p in allf)
@@ -368,6 +374,19 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
     return manifest
 
 
+def release_gate_for(brand: str | None, tests="recorded") -> dict:
+    """The release gate (core/eval/release_gate.py) for a brand pack; a generic pack has no brand runs or cases, so
+    only its unit tests count."""
+    from core.eval import release_gate  # noqa: PLC0415
+    if brand:
+        return release_gate.check(CLIENTS / brand, tests=tests, by="bundle")
+    ut = release_gate.run_tests() if tests == "run" else release_gate.recorded_tests()
+    ok = bool(ut.get("passed"))
+    return {"passed": ok, "at": ut.get("at"), "version": None, "parts": {"unit_tests": ut},
+            "say": "Gate passed: unit tests pass (generic pack: no brand cases or runs)." if ok
+                   else f"Gate not passed: unit tests ({ut.get('why') or 'failed'})"}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("brand", nargs="?", help="brand folder under clients/ (leave out with --generic)")
@@ -378,12 +397,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--with-media", action="store_true", help="include ad images and videos and raw Meta responses (large)")
     ap.add_argument("--forbid-name", action="append", default=[], help="a name that must not appear outside the brand's own data (repeatable)")
     ap.add_argument("--no-zip", action="store_true")
+    ap.add_argument("--force-gate", action="store_true", help="build although the release gate did not pass (recorded in PACK.json)")
+    ap.add_argument("--run-tests", action="store_true", help="run the unit tests for the gate now (else the recorded result)")
     a = ap.parse_args(argv)
     if bool(a.brand) == a.generic:
         ap.error("give a brand folder or --generic, not both")
     names = a.forbid_name or [n for n in (os.environ.get("AIB_FORBID_NAMES", "").split(",")) if n]
-    m = build(None if a.generic else a.brand, a.agent, Path(a.out), not a.no_practitioner_cards, a.with_media, names, not a.no_zip)
-    print(json.dumps({k: m[k] for k in ("pack", "files", "bytes", "cards", "scan") if k in m} | {"zip": m.get("zip"), "zip_bytes": m.get("zip_bytes")}, indent=1))
+    m = build(None if a.generic else a.brand, a.agent, Path(a.out), not a.no_practitioner_cards, a.with_media, names, not a.no_zip,
+              force_gate=a.force_gate, gate_tests="run" if a.run_tests else "recorded")
+    print(json.dumps({k: m[k] for k in ("pack", "files", "bytes", "cards", "scan", "release_gate") if k in m} | {"zip": m.get("zip"), "zip_bytes": m.get("zip_bytes")}, indent=1))
     return 0
 
 

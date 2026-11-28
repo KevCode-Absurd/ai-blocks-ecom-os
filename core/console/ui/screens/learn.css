@@ -57,6 +57,7 @@
 
 /* ---------------------------------------------------------------- scoreboard */
 .ln-sb { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); overflow:hidden; }
+.ln-sb.three { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .ln-sc { position:relative; display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto 1fr; align-content:start; gap:6px 10px; padding:14px 16px; min-width:0; }
 .ln-sc + .ln-sc { border-left:1px solid var(--line); }
 .ln-sc-l { grid-column:1/-1; display:flex; align-items:center; gap:6px; font:var(--t-label); color:var(--muted); }
@@ -237,6 +238,7 @@
   .ln-hero-l { border-right:0; border-bottom:1px solid var(--line); }
   .ln-sb { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .ln-sc:nth-child(3) { border-left:0; } .ln-sc:nth-child(n+3) { border-top:1px solid var(--line); }
+  .ln-sb.three { grid-template-columns:repeat(3,minmax(0,1fr)); } .ln-sb.three .ln-sc:nth-child(3) { border-left:1px solid var(--line); border-top:0; }
   .ln-two { grid-template-columns:minmax(0,1fr); }
   .ln-grades-h, .ln-grade { grid-template-columns:1fr; gap:6px; }
   .ln-grades-h { display:none; }
@@ -246,6 +248,7 @@
   .ln-pair { grid-template-columns:1fr; }
 }
 @media (max-width:767px) {
+  .ln-sb.three { grid-template-columns:minmax(0,1fr); } .ln-sb.three .ln-sc + .ln-sc { border-left:0; border-top:1px solid var(--line); }
   .ln-hero-l, .ln-hero-r { padding:var(--sp-4); }
   .ln-sc { padding:12px; }
   .ln-sc-v { font-size:18px; }

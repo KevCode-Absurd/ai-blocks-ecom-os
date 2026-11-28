@@ -99,3 +99,14 @@
   .lg .lg-m { width:auto; }
   .lg .lg-tw { margin:0 calc(-1 * var(--sp-5)); }
 }
+
+/* dates filter in the ledger head; 5 money cells now (Ads Manager changes) */
+.lg .lg-dates { display:inline-flex; align-items:center; gap:6px; font:var(--t-small); }
+.lg .lg-d { height:30px; width:132px; padding:0 6px; font:400 12px var(--mono); }
+.lg .lg-who-t.w-brand { color:var(--text-2); }
+@media (max-width:1100px) { .lg .lg-ks { grid-template-columns:repeat(5, minmax(0,1fr)); } }
+@media (max-width:767px) {
+  .lg .lg-ks { grid-template-columns:repeat(2, minmax(0,1fr)); }
+  .lg .lg-k:nth-child(5) { border-left:0; padding-left:0; border-top:1px solid var(--line); margin-top:12px; }
+  .lg .lg-dates { order:10; width:100%; } .lg .lg-d { flex:1; width:auto; }
+}

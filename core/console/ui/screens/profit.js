@@ -319,5 +319,5 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "profit", label: "Profit", icon: ICON, render });
+  window.SCREENS.push({ id: "profit", label: "Profit", icon: ICON, render, dates: true, keywords: "campaigns roas" });
 })();

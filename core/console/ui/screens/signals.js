@@ -323,7 +323,7 @@
       return h("article", { class: ["sg-fact", "st-" + f.status], role: "listitem" },
         h("header", null, h("span", { class: "sg-glyph" }, html(G[f.status] || G.missing)), h("b", { class: "sg-st" }, st.w), h("span", { class: "grow" }),
           fresh ? h("span", { class: ["sg-fresh", "num", f.freshness_days > 365 && "old"], title: "Since the source was last checked" }, fresh) : null, info(why, { label: "Why and source" })),
-        h("p", { class: "sg-fact-t" }, f.fact),
+        window.UI.why(h("p", { class: "sg-fact-t" }, f.fact), { id: f.rule || f.card || null, label: f.rule ? `Rule ${f.rule}` : null, what: f.brand_check, why: f.why }),
         h("p", { class: "sg-fact-b num" }, f.brand_check));
     };
     const live = F.filter((f) => f.status !== "ok"), fine = F.filter((f) => f.status === "ok");
@@ -344,7 +344,7 @@
   /* ------------------------------------------------------------------ refresh plan and attribution */
   function openRefresh(sig) {
     window.UI.drawer({
-      title: "Refresh tracking data", sub: "Read-only connector calls the agent runs",
+      title: "Refresh tracking data", sub: "What the agent reads from Meta, read-only",
       body(el) {
         el.append(h("ol", { class: "sg-calls" }, (sig.refresh || []).map((r) => h("li", null,
           h("div", null, h("code", null, r.tool), h("span", { class: "pill line" }, r.every)),

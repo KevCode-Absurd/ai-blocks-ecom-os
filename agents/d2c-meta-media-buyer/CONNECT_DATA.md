@@ -45,13 +45,19 @@ Two things the sync checks for you on this route:
 
 ## Your store
 
-Pick the simplest option that works for you. Each one below needs more set-up than the one before it.
+The agent needs each day's orders: what sold, for how much, and what was refunded. Setup asks how it can read them.
+Pick the first option you can do; each one after it is more work or less exact.
 
-| Option | Who can do it | What you do |
-|---|---|---|
-| 1. Drop an export (any store) | Anyone | Download your orders export (Shopify, WooCommerce, Magento, your own site, Metabase, Excel) and drop it in `inputs/drop/` (route `csv_drop`). Describe its columns once in `inputs/store_mapping.yaml` (start from `preset: shopify_orders_export` or the example in `core/connect/store_map.py`). Do it weekly, or nightly if your store can email or save a scheduled export. |
-| 2. Read-only key (Shopify, WooCommerce) | Anyone, 5 minutes | **Shopify** (`shopify_api`): Settings, Apps, Develop apps: make an app with `read_orders` only. Put `SHOPIFY_ACCESS_TOKEN=` in `.env` and `domain: yourshop.myshopify.com` in `connections.yaml`. **WooCommerce** (`woocommerce_api`): Settings, Advanced, REST API: add a key with Read permission. Put `WOO_CONSUMER_KEY=` and `WOO_CONSUMER_SECRET=` in `.env`. The sync then pulls new orders every day by itself. |
-| 3. Direct feed from your order system | A developer (yours, or ask us to set it up) | Your system posts each confirmed order as it happens, or the sync reads a read-only database view. Needed only for live profit events (below) on stores that are not Shopify. |
+| Option | Route in `connections.yaml` | What you do | How fresh |
+|---|---|---|---|
+| 1. A read-only key from your store | `shopify_api` or `woocommerce_api` | **Shopify:** Settings > Apps > Develop apps > Create an app, give it `read_orders` (and `read_products`) only, install it, copy the Admin API token. Put `SHOPIFY_ACCESS_TOKEN=` in the brand's `.env` and `domain: yourshop.myshopify.com` in `connections.yaml`. **WooCommerce:** Settings > Advanced > REST API > Add key, permission Read. Put `WOO_CONSUMER_KEY=` and `WOO_CONSUMER_SECRET=` in `.env`. | Every night by itself |
+| 2. A connector in your Claude | store route stays as it is, the nightly Claude run reads through the connector | If your store or BI tool has an MCP connector (Shopify, Metabase and others), add it in Claude (Settings > Connectors) and sign in once. The nightly Claude run reads yesterday's orders through it. No key on this computer. | Every night, while the Claude app is open |
+| 3. Your Metabase (or another BI tool), by key | `csv_drop` plus a `store.metabase` block | Ask your Metabase admin for an API key in a read-only group, or a read-only user. Put `METABASE_API_KEY=` (or `METABASE_USERNAME=` and `METABASE_PASSWORD=`) in `.env`. In `store.metabase`, list the dashboard and the saved questions for daily sales, orders by payment mode, refunds and SKUs sold (see `core/connect/metabase.py`). | Every night by itself |
+| 4. Your Metabase, through the browser you are signed in to | the same `store.metabase` block, no key | If you are signed in to Metabase in the browser Claude uses, the nightly Claude run opens it, runs the same saved questions for yesterday, and lands the result (`python -m core.connect.metabase <brand> --browser-js`, then `--from-json`). The first time, it pulls your whole history. | Every night, while the Claude app is open |
+| 5. Drop an export | `csv_drop` | Download your orders export (any store or BI tool) and drop it in `inputs/drop/`. Describe its columns once in `inputs/store_mapping.yaml` (start from `preset: shopify_orders_export`). | Whenever you drop one |
+| 6. A direct feed | ask us | Your developer posts each confirmed order, or gives a read-only database view. Needed only for live profit events to Meta on stores that are not Shopify. | Live |
+
+You can combine them: an export for the full history (with order ids and customers), then option 1, 3 or 4 for each new day.
 
 The sync never asks your store for names, emails, phones or addresses. Customer ids are scrambled with your brand id
 before they are saved, so they cannot be matched across brands.
@@ -61,8 +67,13 @@ and the sync checks every other number against it.
 
 ## Product costs
 
-- **Best (exact profit):** a sheet with `sku, unit_cogs, valid_from`. Save it as `inputs/sku_cogs.csv`, or share a
-  Google Sheet ("anyone with the link can view") and put its id in `connections.yaml` under `costs.google_sheet_id`.
+- **Best (exact profit):** a sheet with `sku, unit_cogs, valid_from`. Save it as `inputs/sku_cogs.csv`, or keep it in a
+  Google Sheet and put its id in `connections.yaml` under `costs.google_sheet_id`. A private sheet is read each night
+  by the Claude run through the Google Drive connector; a sheet shared "anyone with the link can view" is also read by
+  the sync on its own.
+- **Costs that follow a market price** (gold, silver, cotton, a currency): keep the sheet's costs at one day's price
+  and describe the link in `inputs/cost_index_rules.yaml` (share of each cost that moves, and which price). Every
+  night the sync adds the day's price and costs each order at the price of its own day (`core/engine/cost_index.py`).
 - **Good (estimated profit):** margin by category in `inputs/category_margins.csv`.
 - **None yet:** the agent works on ROAS and MER, and says so on every number.
 
@@ -86,9 +97,17 @@ It ships switched off (dry run). Test events and going live each need your yes.
 - In the cloud: the deploy files (coming in Phase 10) run the same command on a schedule.
 - With the connector route, the morning sync loads what your AI fetched the last time it ran the plan.
 
-## Making changes to ads (coming in Phase 7)
+## Making changes to ads
 
-This does not need the Conversions API token. Changes go through the Meta Ads connector (sign in, no token) or a
-Marketing API token with `ads_management`. The sync only reads. Pausing, restarting, publishing or deleting ads through the connector or the API arrives in
-Phase 7, behind control modes: view only, drafts that stay paused, owner-approved publish with a before-and-after
-preview and one-click undo, and capped low-risk automation. Until then the agent proposes changes as tickets you approve.
+The sync only reads. Changes come from tickets: the agent proposes one, or you press Pause or Turn on in the console's
+Ads screen. Each one is approved by you first. What happens next depends on two settings:
+
+| `act.dry_run` | Meta route | What a yes does |
+|---|---|---|
+| true (the default) | any | Records "would pause ..." in the log. Nothing reaches Meta. |
+| false | `mcp` (the Meta Ads connector in your Claude) | Starts Claude on this computer (`claude -p`), allowed to use only the one Meta tool the change needs. It makes the change, reads the status back to check it took, and the result lands in the log. If Claude Code is not installed, the change waits for the next Claude run. |
+| false | `api` | Uses a Marketing API token with `ads_management` (not built yet; the change waits). |
+
+The Ads screen has a "Check Meta connection" button that makes one read-only call the same way, so you can see it work
+before you turn dry run off. Turn dry run off only by asking Claude to do it, and only after a week of dry-run tickets
+you agree with.

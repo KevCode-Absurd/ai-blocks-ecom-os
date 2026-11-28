@@ -10,7 +10,8 @@ outputs, and the warehouse (read-only, one call). Nothing here talks to Meta, fe
     knowledge(root)     what Meta's delivery rewards now (facts from the cards, each checked against the brand's own
                         numbers: ok | watch | act), the pinned API version and the docs sync freshness
     compliance(root)    core/governance/compliance_check over every live ad: PASS / WARN / BLOCK and the flagged ads
-    log(root, limit, kind)   the agent's log: ledger events, cost edits, syncs and daily runs, newest first
+    log(root, limit, kind)   the agent's log: ledger events, cost edits, syncs, daily runs, always-on ticks and (on ask)
+                        Meta's activity log, newest first
 
 Money is given only where it is a direct figure (Meta claiming more than the store took, spend on days tracking was
 dark, spend on ads a check blocks). Estimates such as "sales lost to weak matching" are never turned into rupees.
@@ -673,7 +674,8 @@ def compliance(root, today=None, **_) -> dict:
 ACTION_WORD = {"pause": "pause", "kill": "pause", "restart": "restart", "budget": "budget change", "scale": "scale up",
                "reduce": "budget cut", "launch_test": "test", "launch": "launch", "duplicate_draft": "draft copy",
                "refresh_creative": "new creative", "placements": "placement change", "bid_strategy": "bid change"}
-KINDS = ("approval", "rejection", "proposal", "check", "autonomy", "rule", "outcome", "executed", "run", "cost_edit", "sync", "daily_run")
+KINDS = ("approval", "rejection", "proposal", "check", "autonomy", "rule", "outcome", "executed", "run", "cost_edit", "sync", "daily_run",
+         "tick", "meta_change")
 
 
 def _local(ts) -> str:
@@ -686,7 +688,8 @@ def _local(ts) -> str:
 
 def _who(actor: str | None) -> str:
     a = str(actor or "")
-    return "owner" if a == "owner" or a.startswith("owner") else "autonomy" if a == "autonomy" else "agent"
+    # a person with a console link acts under their email (core/console/access.py): a person, not the agent
+    return "owner" if a == "owner" or a.startswith("owner") or "@" in a else "autonomy" if a == "autonomy" else "agent"
 
 
 def _ledger(root: Path) -> list[dict]:
@@ -724,8 +727,10 @@ def _ledger(root: Path) -> list[dict]:
                         "detail": "; ".join(c.get("reason", "") for c in blk) or f"{sum(c.get('status') == 'PASS' for c in checks)} rules passed"})
         elif et in ("approved", "rejected"):
             word = ACTION_WORD.get(prop.get("action"), "change")
+            if p.get("source") == "owner_control":   # the owner's Pause / Turn on on the Ads screen (core/console/controls.py)
+                word = ("pause" if p.get("action") == "pause" else "turn on") + f" {p.get('entity_name') or ''}"
             out.append({**e, "kind": "approval" if et == "approved" else "rejection",
-                        "title": _words(("Approved " if et == "approved" else "Rejected ") + word + f" {tid}", 8),
+                        "title": _words(("Approved " if et == "approved" else "Rejected ") + word + ("" if p.get("source") == "owner_control" else f" {tid}"), 8),
                         "detail": p.get("why") or p.get("standing_approval") or "", "channel": p.get("channel"), "money": gp})
         elif et in ("executed", "rolled_back"):
             out.append({**e, "kind": "executed", "title": _words(("Rolled back " if et == "rolled_back" else "Sent to Meta: ") + tid, 8),
@@ -745,6 +750,9 @@ def _ledger(root: Path) -> list[dict]:
                         "detail": p.get("why") or "", "knobs": p.get("knobs")})
         elif p.get("kind") == "queued":
             out.append({**e, "kind": "executed", "title": _words(f"Queued for Meta: {tid}", 8), "detail": f"{p.get('calls')} connector call(s)"})
+        elif p.get("kind") == "owner_control":   # the executor's result for an owner change: dry run, waiting, not sent
+            out.append({**e, "kind": "executed", "title": _words((lambda t: t[:1].upper() + t[1:])(str(p.get("result") or "Owner change")), 10),
+                        "detail": f"{tid} · {p.get('status')}", "status": p.get("status")})
         else:   # run notes: one entry per run, however many skills wrote into it
             g = runs.get(tid)
             if g is None:
@@ -812,9 +820,16 @@ def _daily(root: Path) -> list[dict]:
              "money": None, "control_mode": (d.get("autonomy") or {}).get("control_mode")}]
 
 
-def log(root, limit=200, kind=None, **_) -> dict:
+def log(root, limit=200, kind=None, activity_days=0, **_) -> dict:
+    """The one timeline. activity_days > 0 adds that many days of Meta's activity log (the Log screen asks for 30)."""
+    from core.console import explore  # noqa: PLC0415  (always-on ticks and Meta's activity log)
     root = Path(root)
-    items = _ledger(root) + _cost_edits(root) + _syncs(root) + _daily(root)
+    try:
+        adays = max(0, int(activity_days))
+    except (TypeError, ValueError):
+        adays = 0
+    items = _ledger(root) + _cost_edits(root) + _syncs(root) + _daily(root) + explore.tick_items(root) + (
+        explore.activity_items(root, adays) if adays else [])
     items.sort(key=lambda x: (x["at"], x.get("seq", 0)), reverse=True)
     counts = {k: sum(1 for x in items if x["kind"] == k) for k in KINDS}
     kinds = set(str(kind).split(",")) if kind else None

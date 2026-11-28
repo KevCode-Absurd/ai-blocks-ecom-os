@@ -1,0 +1,95 @@
+/* Input costs screen (screens/inputs.js): the lead chart, trends, the swing split, the media buyer's signal, exposure,
+   hedges. Ink on panel. The only colours are trading green and red, on money and price moves only: green when the
+   owner gains (profit up, an input getting cheaper), red when the owner loses. Text stays in ink elsewhere. */
+
+.ic { display:grid; gap:var(--sp-4); }
+.ic .grow { flex:1; }
+.ic .ic-top { margin:0; font:var(--t-small); color:var(--text-2); }
+.ic .ic-take { margin:0; font:500 15px/1.45 var(--sans); color:var(--text); max-width:90ch; }
+.ic .ic-take .ic-asof { font:var(--t-mono); color:var(--faint); }
+.ic .ic-sub { font:400 11.5px var(--mono); color:var(--muted); }
+.ic .ic-n { cursor:help; border-bottom:1px dotted transparent; outline:none; }
+.ic .ic-n:hover, .ic .ic-n:focus-visible { border-bottom-color:var(--line-2); }
+.ic .ic-say { margin:0 0 var(--sp-3); font:500 14.5px/1.5 var(--sans); max-width:78ch; }
+.ic .ic-note { margin:var(--sp-2) 0; font:var(--t-small); color:var(--muted); }
+.ic .ic-two { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:var(--sp-4); align-items:start; }
+.ic .ic-tw { overflow-x:auto; margin:0 calc(-1 * var(--sp-5)); }
+.ic table.led tbody tr { cursor:default; }
+.ic table.led td small { display:block; margin-top:2px; font:400 11px var(--mono); color:var(--muted); }
+.ic table.led td.nm b { display:block; font:500 13px var(--sans); }
+
+/* ------------------------------------------------------------------ lead chart */
+.ic .ic-lead .card-h { row-gap:var(--sp-2); }
+.ic .ic-chip { display:inline-flex; align-items:baseline; gap:6px; padding:3px 8px; border-radius:var(--r-sm); background:var(--panel-2); box-shadow:var(--sh-inset); font:500 12px var(--mono); }
+.ic .ic-chip b { font:500 12px var(--sans); color:var(--muted); }
+.ic .ic-chart { position:relative; min-height:260px; }
+.ic .ic-chart svg { display:block; max-width:100%; height:auto; overflow:visible; }
+.ic .ic-bar.up { fill:var(--pos); }
+.ic .ic-bar.dn { fill:var(--neg); }
+.ic .ic-ln { fill:none; stroke:var(--text); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.ic .ic-zero { stroke:var(--text); stroke-width:1; shape-rendering:crispEdges; }
+.ic .ic-chart .hair { stroke:var(--line-2); stroke-width:1; }
+.ic .ic-chart .gridline { stroke:var(--grid); stroke-width:1; }
+
+/* ------------------------------------------------------------------ trends */
+.ic .ic-sp { display:inline-block; width:120px; height:30px; color:var(--text); }
+.ic .ic-sp svg { width:120px; height:30px; }
+
+/* ------------------------------------------------------------------ swing split */
+.ic .ic-parts { display:grid; gap:8px; margin-bottom:var(--sp-3); }
+.ic .ic-part { display:grid; grid-template-columns:minmax(140px, 1fr) auto minmax(80px, 1.2fr); align-items:center; gap:var(--sp-3); font:var(--t-small); }
+.ic .ic-part:first-child { padding-bottom:8px; border-bottom:1px solid var(--line); font-weight:500; }
+.ic .ic-part .ic-n { font:500 13px var(--mono); text-align:right; }
+.ic .ic-pbar { position:relative; display:block; height:8px; border-radius:var(--r-xs); background:var(--panel-2); overflow:hidden; }
+.ic .ic-pbar i { position:absolute; left:0; top:0; bottom:0; border-radius:var(--r-xs); }
+.ic .ic-pbar i.up { background:var(--pos); }
+.ic .ic-pbar i.dn { background:var(--neg); }
+
+/* ------------------------------------------------------------------ signal */
+.ic .ic-kv { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:var(--sp-3); margin-bottom:var(--sp-3); }
+.ic .ic-kv > div { display:grid; gap:4px; padding:var(--sp-2) var(--sp-3); border:1px solid var(--line); border-radius:var(--r-md); }
+.ic .ic-kv span { font:var(--t-label); color:var(--muted); }
+.ic .ic-kv .ic-n { font:var(--t-num); font-size:19px; }
+.ic .ic-camps h3 { display:flex; align-items:center; gap:6px; margin:var(--sp-3) 0 var(--sp-2); font:600 12.5px var(--sans); }
+.ic .ic-camps ul { list-style:none; margin:0; padding:0; }
+.ic .ic-camps li { display:flex; justify-content:space-between; gap:var(--sp-3); padding:6px 0; border-top:1px solid var(--line); font:var(--t-small); }
+.ic .ic-camps li span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ------------------------------------------------------------------ exposure */
+.ic .ic-exg { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 600px), 1fr)); gap:var(--sp-4); }
+.ic .ic-exp h3 { display:flex; align-items:baseline; gap:var(--sp-3); margin:0 0 var(--sp-2); font:600 13.5px var(--sans); }
+.ic .ic-et { margin-bottom:var(--sp-3); }
+.ic .ic-et th:first-child, .ic .ic-et td:first-child { padding-left:0; }
+.ic .ic-et th:last-child, .ic .ic-et td:last-child { padding-right:0; }
+.ic .ic-moves { display:grid; gap:4px; overflow-x:auto; }
+.ic .ic-moves > div { display:grid; grid-template-columns:minmax(120px, 1.3fr) repeat(6, minmax(64px, 1fr)); gap:6px; align-items:center; font:400 12px var(--mono); }
+.ic .ic-moves .ic-mh span { font:500 11.5px var(--sans); color:var(--muted); }
+.ic .ic-moves .ic-mh span.num, .ic .ic-moves .ic-n { text-align:right; }
+.ic .ic-moves [role=rowheader] { font:500 12px var(--sans); }
+
+/* ------------------------------------------------------------------ hedges */
+.ic .ic-disc { margin:0 0 var(--sp-3); padding:var(--sp-2) var(--sp-3); border-radius:var(--r-md); background:var(--panel-2); box-shadow:var(--sh-inset); font:500 12.5px/1.45 var(--sans); }
+.ic .ic-opg { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap:var(--sp-3); }
+.ic .ic-o { padding:var(--sp-3) var(--sp-4); border:1px solid var(--line); border-radius:var(--r-md); }
+.ic .ic-o h3 { margin:0 0 6px; font:600 13.5px var(--sans); }
+.ic .ic-how { margin:0 0 var(--sp-2); font:var(--t-small); color:var(--text-2); }
+.ic .ic-o dl { margin:0; display:grid; gap:2px; }
+.ic .ic-o dt { margin-top:6px; font:var(--t-label); color:var(--muted); }
+.ic .ic-o dd { margin:0; font:var(--t-small); }
+.ic .ic-form { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:var(--sp-3); align-items:end; }
+.ic .ic-fl { display:grid; gap:4px; font:var(--t-label); color:var(--muted); }
+.ic .ic-fl .field { width:100%; color:var(--text); }
+.ic .ic-act { display:flex; align-items:end; }
+.ic .ic-hlist { list-style:none; margin:var(--sp-3) 0 0; padding:0; }
+.ic .ic-hlist li { display:flex; flex-wrap:wrap; align-items:center; gap:6px var(--sp-3); padding:8px 0; border-top:1px solid var(--line); font:var(--t-small); }
+
+@media (max-width: 980px) {
+  .ic .ic-two { grid-template-columns:minmax(0,1fr); }
+  .ic .ic-exg { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width: 860px) {
+  .ic .ic-tw { margin:0; }
+  .ic .ic-moves { overflow:visible; }
+  .ic .ic-moves > div { grid-template-columns:repeat(3, minmax(0,1fr)); gap:4px 10px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  .ic .ic-moves > div > :first-child { grid-column:1 / -1; }
+}

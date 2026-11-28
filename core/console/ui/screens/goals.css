@@ -288,7 +288,7 @@
 /* month by month */
 .goals-months { display:grid; align-content:start; gap:var(--sp-3); min-width:0; }
 .goals-months .card-h { margin-bottom:0; }
-.goals-strip { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(52px,1fr); gap:4px; overflow-x:auto; padding:2px 2px 6px; }
+.goals-strip { display:grid; grid-template-columns:repeat(auto-fill, minmax(56px,1fr)); gap:4px; padding:2px 2px 6px; }
 .goals-mo { position:relative; display:grid; justify-items:center; gap:6px; padding:8px 4px; border-radius:var(--r-sm); background:var(--panel-2); border:1px solid var(--line); cursor:default; }
 .goals-mo:hover, .goals-mo:focus-visible { border-color:var(--text); }
 .goals-mo.next { background:var(--panel); border:1.5px solid var(--text); }

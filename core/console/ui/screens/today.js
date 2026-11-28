@@ -51,7 +51,7 @@
       return h("article", { class: ["kpi", hero && "hero", cls] },
         h("span", { class: "kpi-l" }, label, why ? info(why) : null),
         h("b", { class: "kpi-v num" }, value),
-        Number.isFinite(change) ? h("span", { class: ["delta", dir], title: "vs the same number of days before", "aria-label": `${fmt.delta(change)} vs the days before` }, fmt.delta(change)) : h("span"),
+        Number.isFinite(change) ? h("span", { class: ["delta", dir, change < 0 ? "fall" : "rise"], title: "vs the same number of days before", "aria-label": `${fmt.delta(change)} vs the days before` }, fmt.delta(change)) : h("span"),
         sub ? h("small", { class: "kpi-s" }, sub) : null,
         spark ? html(spark) : null);
     };
@@ -299,5 +299,5 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "today", label: "Today", icon: ICON, render });
+  window.SCREENS.push({ id: "today", label: "Today", icon: ICON, render, dates: true, keywords: "home overview" });
 })();

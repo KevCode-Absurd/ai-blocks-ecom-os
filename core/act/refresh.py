@@ -65,6 +65,20 @@ def _breakeven(root: Path, brain: dict) -> float | None:
 
 
 def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool = False) -> dict:
+    """The daily run, traced (core/trace.py: outputs/traces/): its steps, each ticket's rule checks, routes, outcome."""
+    from core import trace  # noqa: PLC0415
+    with trace.run(root, "daily_run", {"day": str(today or date.today()), "sync": do_sync, "send": send}) as t:
+        r = _run(root, today, do_sync, send)
+        tp = Path(root) / "outputs" / "act" / "tickets.json"
+        try:
+            tk = json.loads(tp.read_text(encoding="utf-8")) if tp.exists() else []
+        except (OSError, ValueError):
+            tk = []
+        trace.from_daily(t, r, tk if isinstance(tk, list) else [])
+        return r
+
+
+def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool = False) -> dict:
     from core.engine.workspace import Workspace  # noqa: PLC0415
     from core.memory.warehouse import connect, init_schema  # noqa: PLC0415
     root = Path(root).resolve()
@@ -72,6 +86,8 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
     cfg = settings(root)
     report: dict = {"brand": root.name, "day": str(today), "started": datetime.now().isoformat(timespec="seconds"),
                     "dry_run": cfg["dry_run"], "steps": {}}
+    from core import trace  # noqa: PLC0415
+    laps = trace.Laps(report)       # each phase's real start and duration, for the trace (report["timing"])
     if do_sync:
         try:
             from core.connect.sync import sync  # noqa: PLC0415
@@ -79,9 +95,11 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
             report["steps"]["sync"] = {"ok": True, "loaded": sum(s.get("loaded", {}).values())}
         except Exception as e:  # noqa: BLE001
             report["steps"]["sync"] = {"ok": False, "error": str(e)[:300]}
+        laps.lap("sync")
     r = subprocess.run([sys.executable, str(DP / "build_tickets.py"), str(root)], capture_output=True, text=True,
                        encoding="utf-8", cwd=REPO)
     report["steps"]["rules"] = {"ok": r.returncode == 0, "tail": (r.stdout or r.stderr)[-300:]}
+    laps.lap("rules")
     ws = Workspace(root)
     brain = ws.brain()
     be = _breakeven(root, brain) or 0
@@ -106,10 +124,13 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
             t["ticket_id"] = f"T-{today}-B{i:02d}"
             t["validator"] = validators.run_all(t, brain, signal_status=signal, brand_root=root, today=str(today))
         tickets = tickets + ladder
+        laps.lap("ladder")
         preset = launch_defaults.load(root)
         report["steps"]["placements"] = launch_defaults.placement_review(con, preset, be) if be else []
+        laps.lap("placements")
         report["steps"]["structure"] = {"consolidation": structure.consolidation(con, today),
                                         "diversity": structure.diversity(con, root)}
+        laps.lap("structure")
         df = early_read.launches(con, be) if be else None
         if df is not None and not df.empty:
             info = early_read.train(df)
@@ -117,6 +138,7 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
             report["steps"]["early_read"]["live"] = early_read.score_live(con, df, info, today)
             tickets += early_read_tickets(con, report["steps"]["early_read"], tickets, today, margin_mode, be, brain,
                                           signal, root)
+        laps.lap("early_read")
         state_p = root / "outputs" / "sync" / "reconcile.json"
         done = set(json.loads(state_p.read_text(encoding="utf-8")).get("windows", {})) if state_p.exists() else set()
         acct = str((_conn(root).get("meta") or {}).get("account_id", ""))
@@ -125,6 +147,7 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
             q = root / "outputs" / "sync" / "reconcile_plan.json"
             q.write_text(json.dumps({"read_only": True, "items": reconcile.plan_items(acct, today, done),
                                      "save_results_to": "meta/incoming/"}, indent=2), encoding="utf-8")
+        laps.lap("reconcile_due")
         routed = []
         e = env(root)
         ncfg = notify.load_config(root)
@@ -164,6 +187,7 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
         if waiting:
             report["approval_email"] = notify.send_batch(root, waiting, e, dry_run=not send)
         report["autonomy"] = autonomy.current(con)
+        laps.lap("route")
     finally:
         con.close()
     try:    # what the agent optimises for, and the drivers the owner asked it to watch (core/sim)
@@ -173,6 +197,7 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
         report["tracked_drivers"] = bench.watch(root)
     except Exception as ex:  # noqa: BLE001
         report["tracked_drivers_error"] = str(ex)[:200]
+    laps.lap("goal")
     try:    # learning loops: calls scored at 7/14/30 days (card weights), and owner rejections drafted as changes
         from core.knowledge import card_outcomes  # noqa: PLC0415
         from core.learn import rejections  # noqa: PLC0415
@@ -183,6 +208,7 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
                               "open_drafts": len(dr["open"])}
     except Exception as ex:  # noqa: BLE001
         report["learning_error"] = str(ex)[:200]
+    laps.lap("learning")
     try:    # blindspots: what a rupee-only read misses (buyers vs prices, line break-evens, untested lift, stale numbers)
         sys.path.insert(0, str(AGENT_DIR / "skills" / "account-auditor" / "scripts"))
         import blindspots  # noqa: PLC0415
@@ -190,6 +216,7 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
         report["blindspots"] = {"flags": bs["flags"], "say": bs["say"][:8]}
     except Exception as ex:  # noqa: BLE001
         report["blindspots_error"] = str(ex)[:200]
+    laps.lap("blindspots")
     try:    # Meta's quality, engagement and conversion rankings, newest snapshot (meta/ad_rankings.csv)
         from core.sim import bench  # noqa: PLC0415
         rk = bench.rankings(root)
@@ -197,11 +224,13 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
             report["rankings"] = {"snapshot": rk["snapshot"], "say": rk["say"], "flags": rk["flags"][:10]}
     except Exception as ex:  # noqa: BLE001
         report["rankings_error"] = str(ex)[:200]
+    laps.lap("rankings")
     out = root / "outputs" / "act"
     out.mkdir(parents=True, exist_ok=True)
     (out / "tickets.json").write_text(json.dumps(tickets, indent=2, default=str, ensure_ascii=False), encoding="utf-8")
     (out / "daily_run.json").write_text(json.dumps(report, indent=2, default=str, ensure_ascii=False), encoding="utf-8")
     (out / "daily_run.md").write_text(summary_md(report), encoding="utf-8")
+    laps.lap("write")
     return report
 
 

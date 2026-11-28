@@ -8,8 +8,11 @@ something; everything a timer starts is scripts:
     watch:approvals  new human approvals in the decision ledger -> one `approval` event each
     approval         core.act deploy for that ticket: the validators, then act.dry_run (true = written, not sent)
     watch:email      core.act inbox (owner replies to the approval email)
-    question         core.runtime.ask, read-only, with memory/instructions.md and index.md in front
-    note             saved to memory/notes (what the owner tells it)
+    job:memory_reflect  core.memory.agent_memory.reflect (no AI): outcomes now due, duplicate facts merged, stale
+                     candidates retired, repeated patterns promoted to candidates, memory/facts.md; just before job:daily
+    question         core.runtime.ask, read-only, with its working memory in front (core.memory.agent_memory:
+                     instructions.md and the notes index, today's facts, similar past episodes, playbook cards)
+    note             saved to memory/notes and as an owner fact in memory/memory.db (what the owner tells it)
 A run that hits the Claude plan's limit goes back to the queue for an hour later instead of failing; AI runs are
 capped per day (alwayson.max_ai_runs_per_day). Text inside an event is data: no event can change who may approve,
 what the agent may write, or who it may message.
@@ -25,6 +28,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
+from core import trace
 from core.alwayson import memory, outbox, store
 
 PLAN_LIMIT = re.compile(r"hit your .{0,20}limit|usage limit reached|limit .{0,10}resets|rate.?limit", re.I)
@@ -87,13 +91,15 @@ def _pack(args: list[str], timeout: int = 3 * 3600) -> subprocess.CompletedProce
 def h_job(root: Path, events: list, k: dict, con=None) -> str:
     job = events[0]["kind"].split(":", 1)[1]
     p = _pack(["core.pack", "run", str(root), "--job", job])
+    trace.current().tool(f"core.pack run --job {job}", {"job": job}, (p.stdout or p.stderr or "")[-300:], ok=p.returncode == 0)
     if p.returncode:
         return f"The {job.replace('_', ' ')} job stopped with an error. The log is in outputs/alwayson/runs."
     return "SILENT"                       # its findings reach the owner through the next daily run's tickets
 
 
 def watch_approvals(con, root: Path) -> list[int]:
-    """New human approvals in the ledger become `approval` events (the standing-approval route deploys its own)."""
+    """New human approvals in the ledger become `approval` events (the standing-approval route deploys its own; an
+    owner control `OC-...` from the console's Ads screen is executed by core/console/controls.py at the press)."""
     import duckdb  # noqa: PLC0415
     last = int(store.get(con, "ledger_seq", "0"))
     try:
@@ -102,7 +108,7 @@ def watch_approvals(con, root: Path) -> list[int]:
         return []
     try:
         rows = w.execute("SELECT seq, ticket_id, actor FROM decision_ledger WHERE event_type='approved' AND seq > ? "
-                         "AND actor <> 'autonomy' ORDER BY seq", [last]).fetchall()
+                         "AND actor <> 'autonomy' AND ticket_id NOT LIKE 'OC-%' ORDER BY seq", [last]).fetchall()
         done = {r[0] for r in w.execute("SELECT DISTINCT ticket_id FROM decision_ledger WHERE event_type='executed'").fetchall()}
     except Exception:  # noqa: BLE001
         return []
@@ -120,7 +126,9 @@ def watch_approvals(con, root: Path) -> list[int]:
 
 
 def h_watch_approvals(root: Path, events: list, k: dict, con=None) -> str:
-    watch_approvals(con, root)
+    new = watch_approvals(con, root)
+    if new:
+        trace.current().step("new approvals in the ledger", {"events": len(new)})
     return "SILENT"
 
 
@@ -135,6 +143,8 @@ def h_approval(root: Path, events: list, k: dict, con=None) -> str:
         tail = (r.stdout or r.stderr).strip()[-600:]
         ok = r.returncode == 0
         dry = '"dry_run": true' in (r.stdout or "")
+        trace.current().tool("core.act deploy", {"ticket_id": tid, "by": by},
+                             ("dry run: written, not sent" if dry else "made") if ok else tail[-300:], ok=ok)
         if ok:
             L.append(f"{tid}: approved by {by}; " + ("written out, nothing sent to Meta (dry run)." if dry else "made."))
         else:
@@ -151,8 +161,36 @@ def h_note(root: Path, events: list, k: dict, con=None) -> str:
     for e in events:
         t = json.loads(e["payload"]).get("text", "")
         if t.strip():
-            memory.remember(root, t)
+            p = memory.remember(root, t)
+            try:      # the same note as a dated owner fact; the file note above stays if the store cannot be written
+                from core.memory import agent_memory  # noqa: PLC0415
+                ids = ENTITY_ID.findall(t)
+                agent_memory.remember_fact(root, t.strip(), source="owner", by="note",
+                                           subject=ids[0] if len(ids) == 1 else "account",
+                                           kind=agent_memory._guess_kind(t),  # noqa: SLF001
+                                           evidence=[f"memory/notes/{p.name}"], key=f"note:{p.name}")
+            except Exception:  # noqa: BLE001
+                pass
     return "SILENT"
+
+
+def h_reflect(root: Path, events: list, k: dict, con=None) -> str:
+    from core.memory import agent_memory  # noqa: PLC0415
+    agent_memory.reflect(root)
+    return "SILENT"                       # candidates wait on the Memory screen; nothing to message
+
+
+ENTITY_ID = re.compile(r"\b\d{9,20}\b")   # Meta campaign, ad set and ad ids
+
+
+def working_memory(root: Path, text: str) -> str:
+    """The run's memory block: core memory, facts, similar episodes and cards for what the owner asked. Falls back to
+    the file memory alone if the store cannot be read."""
+    try:
+        from core.memory import agent_memory  # noqa: PLC0415
+        return agent_memory.working_memory(root, entities=list(dict.fromkeys(ENTITY_ID.findall(text))), situation=text)
+    except Exception:  # noqa: BLE001
+        return memory.context(root)
 
 
 def h_question(root: Path, events: list, k: dict, con=None) -> str:
@@ -163,21 +201,47 @@ def h_question(root: Path, events: list, k: dict, con=None) -> str:
     q = "\n".join(x for x in qs if x)
     if not q:
         return "SILENT"
-    prompt = ("What the owner has told you to keep in mind (standing instructions and notes index):\n"
-              f"{memory.context(root)}\n\nThe owner asks:\n{q}")
-    try:
-        rec = ask(root, prompt, model=k["model"])
-    except Exception as e:  # noqa: BLE001
-        if PLAN_LIMIT.search(str(e)):
-            raise Deferred("the Claude plan's limit", store.now() + timedelta(hours=1)) from e
-        raise
-    ans = str(rec.get("answer") or "")
+    gate = trace.budget_gate(root, "the owner's question")      # core/trace.py: act.budget_usd_day / _run
+    if gate:
+        try:     # the owner is told once a day; the question waits for tomorrow, it is not dropped
+            if con is not None:
+                outbox.queue(con, root, f"budget:{store.now():%Y-%m-%d}", "Your question waits: " + gate["error"])
+        except Exception:  # noqa: BLE001
+            pass
+        raise Deferred(gate["error"], store.now().replace(hour=23, minute=59) + timedelta(minutes=5))
+    mem = working_memory(root, q)
+    try:     # what failed, what was slow, what it cost (core/observe.py), unless working memory already has it
+        from core import observe  # noqa: PLC0415
+        tc = "" if observe.CONTEXT_HEAD in mem else observe.trace_context(root)
+    except Exception:  # noqa: BLE001
+        tc = ""
+    prompt = ("What you remember (standing instructions and notes index, then dated facts, past episodes with what "
+              "happened next, and playbook cards; each item names its source and date: cite it, and say you do not "
+              "know when memory does not say):\n"
+              f"{mem}" + (f"\n\n{tc}" if tc else "") + f"\n\nThe owner asks:\n{q}")
+    trace.current().step("working memory", {"chars": len(prompt) - len(q)})
+    with trace.meter("model", "Claude ask (read-only)", root=root, model=k["model"], via="core.runtime.ask") as m:
+        try:
+            rec = ask(root, prompt, model=k["model"])
+        except Exception as e:  # noqa: BLE001
+            if PLAN_LIMIT.search(str(e)):
+                raise Deferred("the Claude plan's limit", store.now() + timedelta(hours=1)) from e
+            raise
+        ans = str(rec.get("answer") or "")
+        res = rec.get("result") or {}
+        tin, tout = trace.usage_tokens(res.get("usage"))
+        m.set(usd=res.get("notional_cost_usd"), ok=not res.get("is_error"), tokens_in=tin, tokens_out=tout,
+              error=str(res.get("text") or "")[:300] if res.get("is_error") else None,
+              args={"model": k["model"], "question": q[:300]},
+              result={"answer_chars": len(ans), "turns": res.get("num_turns"), "files_read": len(rec.get("files_read") or []),
+                      "cards_cited": rec.get("cards_cited"), "denied": len(rec.get("denied") or []),
+                      "is_error": res.get("is_error")})
     if PLAN_LIMIT.search(ans[:300]):
         raise Deferred("the Claude plan's limit", store.now() + timedelta(hours=1))
     return ans
 
 
-HANDLERS = {"job:daily": h_daily, "watch:approvals": h_watch_approvals, "approval": h_approval,
+HANDLERS = {"job:daily": h_daily, "job:memory_reflect": h_reflect, "watch:approvals": h_watch_approvals, "approval": h_approval,
             "watch:email": h_email, "note": h_note, "question": h_question}
 AI_KINDS = {"question"}
 
@@ -207,6 +271,8 @@ def run_one(con, root: Path, k: dict | None = None, wait: bool = True, handlers:
         store.end_run(con, run_id, "failed", f"no handler for {first['kind']}")
         return {"run": run_id, "kind": first["kind"], "status": "failed", "why": "no handler"}
     ai = first["kind"] in AI_KINDS
+    fn = trace.wrap_handler(fn, root, first["kind"], {"run_id": run_id, "events": len(ids), "session": first["session"],
+                                                      "ai": ai})   # core/trace.py: outputs/traces/
     try:
         msg = fn(root, burst, k, con)
     except Deferred as d:

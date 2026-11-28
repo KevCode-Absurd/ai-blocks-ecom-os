@@ -126,6 +126,36 @@ def build_weekly(spec: dict, start: str = "2019-01-01", fetch=_yahoo_weekly) -> 
     return out.round(2)
 
 
+def _yahoo_daily(symbol: str, start: str) -> pd.Series:
+    p1 = int(pd.Timestamp(start).timestamp())
+    p2 = int(pd.Timestamp.now().timestamp()) + 86400
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&period1={p1}&period2={p2}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    r = json.load(urllib.request.urlopen(req, timeout=30))["chart"]["result"][0]
+    s = pd.Series(r["indicators"]["quote"][0]["close"], index=pd.to_datetime(r["timestamp"], unit="s").normalize())
+    return s.dropna().groupby(level=0).last()
+
+
+def update_daily(root: str | Path, days: int = 35, fetch=_yahoo_daily) -> dict:
+    """The nightly run: add one row per market day for the last `days` days to the series, so yesterday's orders are
+    costed at yesterday's metal price, not the week's. Rows are dated by day; value() takes the latest on or before."""
+    inputs = Path(root) / "inputs"
+    if not (inputs / RULES).exists():
+        return {"skipped": "no cost_index_rules.yaml"}
+    cfg = yaml.safe_load((inputs / RULES).read_text(encoding="utf-8")) or {}
+    start = (pd.Timestamp.now().normalize() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        d = build_weekly(cfg.get("fetch") or {}, start, fetch=fetch)
+    except Exception as e:  # noqa: BLE001 - keep yesterday's series; the sync report says why
+        return {"skipped": f"metal prices not reachable: {e}"}
+    old = pd.read_csv(inputs / WEEKLY, parse_dates=["week"]).set_index("week") if (inputs / WEEKLY).exists() else None
+    out = d if old is None else pd.concat([old[old.index < d.index.min()], d]).sort_index()
+    out.index.name = "week"
+    out.round(2).to_csv(inputs / WEEKLY)
+    last = d.iloc[-1]
+    return {"days": len(d), "last": f"{d.index.max():%Y-%m-%d}", **{k: round(float(v), 2) for k, v in last.items()}}
+
+
 # ---- fitting and bands -----------------------------------------------------------------------------
 def fit(ci: CostIndex, lines: pd.DataFrame, cogs: pd.Series) -> list[dict]:
     """For each rule, the share that keeps today's-cost / list-price flattest across half-years."""
@@ -175,6 +205,8 @@ def cmd_cost_index(a) -> int:
     cfg = yaml.safe_load((inputs / RULES).read_text(encoding="utf-8")) if (inputs / RULES).exists() else None
     if cfg is None:
         raise SystemExit(f"Write {inputs / RULES} first (see the example in core/engine/cost_index.py).")
+    if getattr(a, "daily", False):
+        print(json.dumps(update_daily(root), indent=2))
     if a.fetch:
         w = build_weekly(cfg.get("fetch") or {}, a.start)
         w.to_csv(inputs / WEEKLY)
@@ -203,6 +235,7 @@ def add_parser(sub) -> None:
     p = sub.add_parser("cost-index", help="re-cost past orders with a weekly input-price index")
     p.add_argument("brand")
     p.add_argument("--fetch", action="store_true", help="build inputs/cost_index_weekly.csv from market prices")
+    p.add_argument("--daily", action="store_true", help="add the last 35 days of daily metal prices (the nightly run)")
     p.add_argument("--start", default="2019-01-01")
     p.add_argument("--fit", action="store_true", help="suggest a share per rule from sales history")
     p.add_argument("--bands", action="store_true", help="monthly gross profit at low / base / high shares")

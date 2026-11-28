@@ -764,7 +764,8 @@ def bench_rule(root: Path, body: dict, by: str) -> dict:
 
 def learn_info(root: Path) -> dict:
     """Everything the Learning screen shows: the pack versions (active, staged, replay scorecards), the golden suite's
-    last run, every past call scored at 7/14/30 days, the drafts from the owner's rejections, and the blind bench."""
+    last run, every past call scored at 7/14/30 days and the drafts from the owner's rejections. (The blind bench and the
+    owner's grading sheet left the screen on 28 Nov; _bench_summary, grade_sheet and grade_save stay for the CLI.)"""
     from core.pack import versions  # noqa: PLC0415
     root = Path(root)
     st = versions.status(root)
@@ -788,8 +789,7 @@ def learn_info(root: Path) -> dict:
     return {"versions": {**st, "scorecards": cards},
             "golden": json.loads(gold.read_text(encoding="utf-8")) if gold.exists() else None,
             "outcomes": outcomes,
-            "drafts": json.loads(dr.read_text(encoding="utf-8"))["drafts"] if dr.exists() else [],
-            "bench": _bench_summary(root)}
+            "drafts": json.loads(dr.read_text(encoding="utf-8"))["drafts"] if dr.exists() else []}
 
 
 _BENCH_CACHE: dict = {}    # (run, judge files, newest mtime) -> that run's summary; judge files hold whole transcripts
@@ -881,7 +881,8 @@ def versions_action(root: Path, action: str, body: dict, by: str) -> dict:
         c.pop("detail", None)
         return c
     if action == "promote":
-        return {**versions.promote(root, body["version"], by, body.get("why", ""), bool(body.get("force"))),
+        return {**versions.promote(root, body["version"], by, body.get("why", ""), bool(body.get("force")),
+                                         bool(body.get("force_gate"))),
                 "note": "The daily run uses it from its next start; restart the console to see its screens on it."}
     if action == "rollback":
         return {**versions.rollback(root, by, body.get("why", ""), body.get("to")),

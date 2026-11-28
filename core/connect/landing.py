@@ -38,7 +38,7 @@ def read(path: Path) -> pd.DataFrame | None:
 
 def row_hash(df: pd.DataFrame) -> pd.Series:
     cols = sorted(c for c in df.columns if not c.startswith("_"))
-    joined = df[cols].astype(str).agg("\x1f".join, axis=1)
+    joined = df[cols].fillna("").astype(str).agg("\x1f".join, axis=1)
     return joined.map(lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()[:24])
 
 
@@ -48,7 +48,7 @@ def merge_rows(path: Path, new: pd.DataFrame, key: list[str], window: tuple[str,
     bad = PII_COLUMNS & {c.lower() for c in new.columns}
     if bad:
         raise ValueError(f"refused: personal data columns {sorted(bad)} may not land in {path.name}")
-    new = new.astype(str).replace({"nan": "", "None": "", "NaT": ""})
+    new = new.astype(object).where(new.notna(), "").astype(str).replace({"nan": "", "None": "", "NaT": "", "<NA>": ""})  # pandas 3 keeps NaN through astype(str)
     old = read(path)
     if old is None or old.empty:
         out, stats = new, {"added": len(new), "changed": 0, "dropped": 0}

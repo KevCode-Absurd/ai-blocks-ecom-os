@@ -196,7 +196,8 @@ Now give it a way to wake itself:
 
 | Choose | Do this | It runs |
 |---|---|---|
-| **This computer, on a schedule** (simplest) | `python -m core.alwayson install my-brand` prints one command. Paste it into a terminal: on Windows it sets up Task Scheduler; on Mac or Linux it prints a cron line | every 5 minutes while the computer is on; a missed 07:00 run catches up within 12 hours |
+| **This computer, in the background** (free, simplest) | `python -m core.alwayson install my-brand --every 15` prints one command (pick 5, 15, 30 or 60 minutes; 15 is the default). Paste it into a terminal: on Windows it sets up Task Scheduler with a hidden launcher, so no window pops up; on Mac or Linux it prints a cron line | at the gap you picked, only while the computer is on and awake; a missed 07:00 run catches up within 12 hours |
+| **Hosted by AI Blocks** (paid, coming soon) | nothing to install | all day and night with the laptop off, approvals to your phone |
 | **This computer, always running** | `python -m core.alwayson serve my-brand` in a terminal you leave open | continuously |
 | **A server or the cloud** | see [ALWAYS_ON.md](../agents/d2c-meta-media-buyer/ALWAYS_ON.md): a mini PC, a $5–20 cloud server, or AWS | always, with the laptop closed |
 

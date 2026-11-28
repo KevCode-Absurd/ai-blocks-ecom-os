@@ -203,6 +203,32 @@ act:
     why: >-
       connector = changes go through the Meta Ads connector (the AI runs the queued calls). token = a Marketing API
       token with ads_management in the brand's .env (META_WRITE_TOKEN). Neither uses the Conversions API token.
+  claude_model:
+    value: claude-sonnet-5-5
+    why: >-
+      The model for the console's headless Claude runs (core/act/mcp_runner.py): a pause or turn-on, its read-back, the
+      connection check and the Refresh data pull. Each run does one fixed job, so the cheaper model is enough.
+  budget_usd_day:
+    value: 5
+    min: 0
+    max: 500
+    why: >-
+      The most the agent may spend on Claude in one day, in dollars, as Claude itself reports it (total_cost_usd, the
+      notional price on a subscription), summed by the meter from the traces. At or over it, a Claude run does not
+      start: it waits, the trace shows "waiting: budget" and the owner is told. 0 = no Claude runs.
+  budget_usd_run:
+    value: 1
+    min: 0
+    max: 100
+    why: >-
+      The most one run (a tick, a button press, a daily run with its child runs) may spend on Claude, in dollars. A
+      run at or over it starts no further Claude call.
+  review_runs:
+    value: false
+    choices: [true, false]
+    why: >-
+      true = the owner may ask Claude (on the owner's plan, never an API key) to review one run's reply and tool
+      outputs from the Traces screen. Labelled a model's view; it costs a Claude call. false (default) = off.
 
 alwayson:
   send:

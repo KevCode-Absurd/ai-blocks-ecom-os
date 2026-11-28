@@ -31,6 +31,8 @@ def queue(con, root: Path, key: str, text: str, session: str = "owner") -> int |
 def _owner_message(cfg: dict, env: dict, text: str) -> tuple[str, str, dict, dict]:
     """(channel, url, body, headers) for one plain-text message to the owner's channel."""
     ch = cfg.get("channel") or "file"
+    if ch == "slack" and env.get("SLACK_WEBHOOK_URL") and not env.get("SLACK_BOT_TOKEN"):   # an incoming webhook only
+        return ch, env["SLACK_WEBHOOK_URL"], {"text": text}, {}
     if ch == "slack":
         return ch, "https://slack.com/api/chat.postMessage", {"channel": cfg.get("slack_channel_id"), "text": text}, \
             {"Authorization": f"Bearer {env.get('SLACK_BOT_TOKEN', '')}"}

@@ -110,7 +110,8 @@ async def _ask(ctx, question: str, model: str, today: str | None = None) -> dict
                         texts.append(b.text)
             elif isinstance(msg, ResultMessage):
                 result = {"num_turns": msg.num_turns, "duration_ms": msg.duration_ms, "is_error": msg.is_error,
-                          "notional_cost_usd": msg.total_cost_usd, "text": msg.result}
+                          "notional_cost_usd": msg.total_cost_usd, "text": msg.result,
+                          "usage": getattr(msg, "usage", None) if isinstance(getattr(msg, "usage", None), dict) else None}
     raw = (result or {}).get("text") or (texts[-1] if texts else "")
     # The owner reads plain words; the card ids the answer used ride in a trailing comment, kept for the record.
     answer = SOURCES_NOTE.sub("", raw).rstrip()

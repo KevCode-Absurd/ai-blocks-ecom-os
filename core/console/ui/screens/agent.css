@@ -160,3 +160,11 @@
   .ag .ag-kbd { display:none; }
 }
 @media (prefers-reduced-motion: reduce) { .ag .ag-pulse.on, .ag .ag-loop.live .ag-stn .ag-ico { animation:none; } }
+
+/* ------------------------------------------------------------------ the on/off switch bar (owner controls) */
+.ag .ag-onbar { display:flex; align-items:center; gap:var(--sp-3) var(--sp-5); flex-wrap:wrap; padding:var(--sp-3) var(--sp-5); }
+.ag .ag-onbar.off { border-color:var(--text); }
+.ag .ag-onw .sw { font:600 13px var(--sans); }
+.ag .ag-onb { display:inline-flex; align-items:baseline; gap:6px; font:400 11.5px var(--mono); color:var(--muted); }
+.ag .ag-onb b { font:500 12px var(--mono); color:var(--text); }
+.ag .ag-onb.off b { text-decoration:underline; text-underline-offset:3px; }

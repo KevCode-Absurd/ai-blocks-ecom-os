@@ -23,10 +23,33 @@ API (JSON):
   GET  /api/learn   GET /api/versions/scorecard?version=   POST /api/learn/draft {ticket_id, accept, why}
                     POST /api/versions/stage|replay|promote|rollback {version?, why?, last_n?, force?}   POST /api/golden/run
   GET  /api/agent    (always-on loop, conversation, memory, what it learned)   POST /api/agent/say|run|timer|cancel|memory|send|setup
+  GET  /api/agent/state   POST /api/agent/state {on}   (the always-on agent's switch; off = the tick skips work)
+  GET  /api/ads   GET /api/controls   POST /api/controls {level, entity_id, action: pause|restart}   GET|POST /api/ads/refresh
+                    POST /api/controls/check   (read-only: does a headless Claude reach the Meta connector?)
+                    POST /api/refresh/meta   (Claude reads the sync plan from Meta, read-only; then the sync)   POST /api/ads/rebuild
   GET  /api/lessons   (kill or scale, budget steps, audiences, creative elements)   POST /api/lessons/refresh
-  GET  /api/grade[?run=]  (blind sheet: answers A and B)   POST /api/grade {run, qid, A: {G1..G6}, B: {G1..G6}, note?}
+  GET  /api/data   (every warehouse table and view: rows, newest date; the pipeline strip)   (core/console/explore.py)
+  GET  /api/data/table?name=schema.table&col=&q=&sort=&desc=   (first 200 rows; only a name the warehouse lists)
+  GET  /api/data/csv?name=...   (the same rows as a download)   GET /api/rules   (the rules now, this brand's numbers)
+  GET  /api/channels   POST /api/channels/test {channel}   (sent only while the brand's sending switch is on)
+  GET  /api/inputs   (input costs: trends, daily GP swing, media-buyer signal, exposure, hedges, options)
+                    POST /api/inputs/hedge {input, kind, quantity, locked_rate, start, end, note?}   (inputs/hedges.yaml, keeps a .bak)
+  GET  /api/sources   (every source: route, status, last good day, rows, landing file, tables, screens; connectors; admin)
+                    GET /api/sources/connectors   POST /api/sources/connectors/refresh   (claude mcp list, in the background)
+                    POST /api/sources/add {kind, route, fields, save?}   (what to give; then merges connections.yaml, keeps a .bak)
+  GET  /api/memory?kind=&source=&subject=&offset=&limit=&eps_offset=&episode_kind=   (counts, candidates with evidence,
+                    facts the agent knows, things that happened)   GET /api/memory/search?q=   GET /api/memory/fact/<id>/history
+                    GET /api/memory/preview?entity=&situation=   (the exact working memory a run reads; core/console/memory_screen.py)
+                    POST /api/memory/confirm|reject|retire {id, why?}   POST /api/memory/edit {id, statement}
+                    POST /api/memory/add {statement, kind?, subject?}   (all through core/memory/agent_memory.py; facts.md follows)
+  GET  /api/traces?kind=&status=&day=&q=&offset=&limit=   GET /api/trace/<id>   GET /api/history?kind=&who=&q=&from=&to=&offset=&limit=
+                    GET  /api/evals   POST /api/evals/run {seed?}   POST /api/traces/dry_run   (core/console/traces_screen.py)
   GET  /api/bench   POST /api/bench/run {preset | outcome, drivers, level, months?}
                     POST /api/bench/track {same + track: [driver], on?}   POST /api/bench/rule {same + driver, text}
+  GET  /api/me   (who is asking: masked email, role, what the role can do)   GET /api/people (owner)
+                    POST /api/people/add|role|remove|new_link|settings (owner; core/console/access.py)
+                    Every request checks the role first (403 names the role needed); every POST goes to
+                    outputs/console/access_log.jsonl with the person's email. ?k=<key> becomes an HttpOnly cookie.
   GET  /api/curves?from=&to=    POST /api/curves/plan {budget_change, from?, to?, keep?: [campaign_id], pause?: [campaign_id]}
 """
 
@@ -39,7 +62,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from core.console import api
+from core.console import access, api
 from core.pack import setup
 
 UI = Path(__file__).with_name("ui")
@@ -48,7 +71,7 @@ TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".s
          ".woff2": "font/woff2", ".txt": "text/plain", ".json": "application/json"}
 
 
-def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
+def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1") -> None:
     lock = threading.Lock()
     state: dict = {"root": Path(root).resolve()}
 
@@ -73,12 +96,49 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype="application/json"):
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
+            self._code = code
             self.send_response(code)
             self.send_header("Content-Type", ctype + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in getattr(self, "_extra", []):
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
+
+        # ---- people and access (core/console/access.py): who is asking, and may they?
+        def _who(self, q: dict) -> dict:
+            key, src = access.key_from(self.headers, q, self.server.server_address[1])
+            who = access.identify(R(), self.client_address[0], key, src, host)
+            self._extra = []
+            if key and not who["bad_key"] and src == "link":
+                self._extra = [("Set-Cookie", f"{access.cookie_name(self.server.server_address[1])}={key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")]
+            self._by = owner if who.get("via") == "this computer" else (who.get("email") or owner)
+            return who
+
+        def _gate_get(self, u, q: dict):
+            """None: answered here (bad key 403, the ?k= redirect, nobody, GET /api/me). Else who."""
+            who = self._who(q)
+            if who["bad_key"]:
+                return self._send(403, {"error": "This link is not valid any more. Ask the owner for a new one.", "needs": "viewer"})
+            if "k" in q and not u.path.startswith("/api/"):   # the key leaves the address bar: cookie, then redirect
+                rest = "&".join(f"{k}={x}" for k, v in parse_qs(u.query).items() if k != "k" for x in v)
+                self._code = 302
+                self.send_response(302)
+                self.send_header("Location", (u.path or "/") + (f"?{rest}" if rest else ""))
+                for k, v in self._extra:
+                    self.send_header(k, v)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return None
+            if u.path == "/api/me":
+                return self._send(200, access.me(R(), who))
+            if u.path.startswith("/api/") and not access.allowed(who["role"], "viewer"):
+                return self._send(403, access.denied("viewer", who))
+            if u.path == "/api/people" and not access.allowed(who["role"], "owner"):
+                return self._send(403, access.denied("owner", who))
+            return who
 
         def _download(self, data: bytes, ctype: str, fname: str):
             self.send_response(200)
@@ -101,7 +161,12 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
         def do_GET(self):  # noqa: N802
             u = urlparse(self.path)
             q = {k: v[-1] for k, v in parse_qs(u.query).items()}
+            if self._gate_get(u, q) is None:
+                return
+            q.pop("k", None)
             try:
+                if u.path == "/api/people":
+                    return self._send(200, access.people(R()))
                 if not u.path.startswith("/api/"):
                     return self._static(u.path)
                 p = u.path[5:]
@@ -131,6 +196,11 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                     return self._send(200, api.bench_info(R()))
                 if p == "learn":
                     return self._send(200, api.learn_info(R()))
+                if p in ("ads", "controls", "ads/refresh", "agent/state"):   # owner controls (core/console/controls.py)
+                    from core.console import controls  # noqa: PLC0415
+                    fn = {"ads": controls.ads, "controls": controls.controls, "ads/refresh": controls.refresh_status,
+                          "agent/state": controls.agent_state}[p]
+                    return self._send(200, fn(R()))
                 if p == "agent":
                     from core.console import agent  # noqa: PLC0415
                     return self._send(200, agent.info(R()))
@@ -138,8 +208,34 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                     from core.console import lessons  # noqa: PLC0415
                     with lock:
                         return self._send(200, lessons.lessons(R()))
-                if p == "grade":
-                    return self._send(200, api.grade_sheet(R(), q.get("run")))
+                if p in ("data", "data/table", "rules", "channels"):   # Data, Rules, Settings channels (core/console/explore.py)
+                    from core.console import explore  # noqa: PLC0415
+                    if p == "data":
+                        return self._send(200, explore.catalog(R()))
+                    if p == "data/table":
+                        return self._send(200, explore.table(R(), q.get("name", ""), q.get("col"), q.get("q"), q.get("sort"),
+                                                             q.get("desc", ""), q.get("limit", 200)))
+                    return self._send(200, explore.rules(R()) if p == "rules" else explore.channels(R()))
+                if p in ("sources", "sources/connectors"):   # Sources screen (core/console/sources.py)
+                    from core.console import sources  # noqa: PLC0415
+                    if p == "sources":
+                        return self._send(200, sources.sources(R(), conns=sources.connectors(R(), auto=True)))
+                    return self._send(200, sources.connectors(R()))
+                if p == "inputs":   # Input costs screen: trends, GP swing, signal, exposure, hedges (core/engine/input_costs.py)
+                    from core.engine import input_costs  # noqa: PLC0415
+                    return self._send(200, input_costs.inputs(R()))
+                if p in ("traces", "history", "evals", "traces/overview", "evals/gate") or p.startswith("trace/"):   # Traces screen (core/console/traces_screen.py)
+                    from core.console import traces_screen  # noqa: PLC0415
+                    r = traces_screen.get(R(), p, q)
+                    return self._send(200, r) if r is not None else self._send(404, {"error": "not found"})
+                if p == "memory" or p.startswith("memory/"):   # Memory screen (core/console/memory_screen.py)
+                    from core.console import memory_screen  # noqa: PLC0415
+                    r = memory_screen.get(R(), p, q)
+                    return self._send(200, r) if r is not None else self._send(404, {"error": "not found"})
+                if p == "data/csv":
+                    from core.console import explore  # noqa: PLC0415
+                    body, ctype, fname = explore.table_csv(R(), q.get("name", ""), q.get("col"), q.get("q"), q.get("sort"), q.get("desc", ""))
+                    return self._download(body, ctype, fname)
                 if p == "versions/scorecard":
                     body, ctype, fname = api.versions_scorecard(R(), q.get("version", ""))
                     return self._download(body, ctype, fname)
@@ -171,11 +267,62 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
         def do_POST(self):  # noqa: N802
+            """The role check, people/*, a guide's words to memory, then the routes below; every POST is logged."""
             n = int(self.headers.get("Content-Length") or 0)
+            self._raw = self.rfile.read(n) if n else b""
+            u = urlparse(self.path)
+            q = {k: v[-1] for k, v in parse_qs(u.query).items()}
+            p = u.path[5:] if u.path.startswith("/api/") else u.path
+            who = self._who(q)
             try:
-                b = json.loads(self.rfile.read(n) or b"{}")
+                body = json.loads(self._raw or b"{}")
+            except ValueError:
+                body = {}
+            body = body if isinstance(body, dict) else {}
+            need = access.needed(p, body, access.load(R()))
+            self._code = 500
+            try:
+                origin = self.headers.get("Origin")
+                if origin and urlparse(origin).netloc != (self.headers.get("Host") or ""):   # another site posting here
+                    return self._send(403, {"error": "A page from another site may not change this console.", "needs": need})
+                if who["bad_key"]:
+                    return self._send(403, {"error": "This link is not valid any more. Ask the owner for a new one.", "needs": need})
+                if not access.allowed(who["role"], need):
+                    return self._send(403, access.denied(need, who))
+                if p.startswith("people/"):
+                    return self._send(200, access.manage(R(), p.split("/", 1)[1], body, self._by, self.server.server_address[1], host))
+                r = access.guide_post(R(), p, body, who)
+                if r is not None:
+                    return self._send(200, r)
+                return self._do_post()
+            except (ValueError, KeyError, TypeError) as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+            finally:
+                try:
+                    access.log_action(R(), who, p, body, getattr(self, "_code", 500), need)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+
+        def _do_post(self):
+            try:
+                b = json.loads(self._raw or b"{}")
                 p = urlparse(self.path).path[5:]
-                by = owner
+                by = self._by
+                if p in ("controls", "controls/check", "ads/refresh", "refresh/meta", "ads/rebuild", "agent/state"):   # owner controls
+                    from core.console import controls  # noqa: PLC0415
+                    if p == "controls/check":   # read-only connector check through a headless Claude
+                        return self._send(200, controls.check(R()))
+                    if p == "controls":
+                        with lock:
+                            return self._send(200, controls.create(R(), b, by))
+                    if p in ("ads/refresh", "refresh/meta"):   # read-only Meta pull (mcp + claude CLI), then the sync
+                        return self._send(200, controls.refresh(R()))
+                    if p == "ads/rebuild":                     # the local rebuild only
+                        return self._send(200, controls.refresh(R(), local=True))
+                    return self._send(200, controls.set_agent_state(R(), bool(b.get("on")), by))
                 if p == "brands/switch":
                     return self._send(200, switch(b["brand"]))
                 if p == "costs/sku":
@@ -191,8 +338,24 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
                     return self._send(200, api.set_autonomy(R(), b["action"], b["mode"], by, b.get("why", "")))
                 if p == "settings/channel":
                     return self._send(200, api.set_channel(R(), b["channel"], b.get("email_to"), by))
-                if p == "grade":
-                    return self._send(200, api.grade_save(R(), b, by))
+                if p == "channels/test":
+                    from core.console import explore  # noqa: PLC0415
+                    return self._send(200, explore.channel_test(R(), str(b.get("channel", ""))))
+                if p in ("sources/add", "sources/connectors/refresh"):
+                    from core.console import sources  # noqa: PLC0415
+                    if p == "sources/add":
+                        return self._send(200, sources.add_source(R(), b))
+                    return self._send(200, sources.refresh_connectors(R()))
+                if p == "inputs/hedge":   # record one hedge in inputs/hedges.yaml (keeps a .bak)
+                    from core.engine import input_costs  # noqa: PLC0415
+                    return self._send(200, input_costs.record_hedge(R(), b, by))
+                if p in ("evals/run", "traces/dry_run", "evals/gate/run", "evals/gate/ack") or (
+                        p.startswith("traces/") and p.endswith("/review")):   # Traces screen: evals, dry run, gate, review
+                    from core.console import traces_screen  # noqa: PLC0415
+                    return self._send(200, traces_screen.post(R(), p, b, by))
+                if p.startswith("memory/"):   # confirm, reject, retire, edit, add: the owner's word on a memory
+                    from core.console import memory_screen  # noqa: PLC0415
+                    return self._send(200, memory_screen.write(R(), p.split("/", 1)[1], b, by))
                 if p == "learn/draft":
                     return self._send(200, api.learn_draft(R(), b, by))
                 if p.startswith("versions/"):
@@ -259,8 +422,10 @@ def serve(root: Path, port: int = 8767, owner: str = "owner") -> None:
         def log_message(self, *a):
             pass
 
-    print(f"Console for {R().name}: http://127.0.0.1:{port}  (Ctrl+C to stop)")
-    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+    print(f"Console for {R().name}: http://{host}:{port}  (Ctrl+C to stop)")
+    if host not in ("127.0.0.1", "localhost") and not access.load(R())["people"]:
+        print("  Bound beyond this computer with no people.yaml: only this computer can use it. Add people for links.")
+    ThreadingHTTPServer((host, port), H).serve_forever()
 
 
 def main(argv=None) -> int:
@@ -268,6 +433,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m core.console")
     ap.add_argument("brand_folder", nargs="?", help="clients/<brand>; leave out to open the active brand")
     ap.add_argument("--port", type=int, default=8767)
+    ap.add_argument("--host", default="127.0.0.1", help="127.0.0.1 (default). Anything else needs personal links, even here")
     a = ap.parse_args(argv)
     folder = a.brand_folder
     if not folder:
@@ -278,5 +444,5 @@ def main(argv=None) -> int:
             print("no brand yet: run  python -m core.pack setup")
             return 1
         folder = str(ag.clients / b)
-    serve(Path(folder), a.port)
+    serve(Path(folder), a.port, host=a.host)
     return 0

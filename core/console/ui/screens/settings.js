@@ -3,7 +3,7 @@
 //    with the control-mode dial beside them. A one-line set-up checklist sits under it (ticks from the real state).
 // 2. The permission matrix: one row per action, columns Never / Ask / Auto; the lit cell is today's rule. Click another
 //    cell to change it (Auto asks first and shows the limits). Actions that must always ask show a lock in the Auto column.
-// 3. Approvals channel, 4. launch defaults (Meta's creative extras, placements, tracking tags).
+// 3. Channels (screens/channels.js: connected or not, the .env lines, Send test while sending is on), 4. launch defaults (Meta's creative extras, placements, tracking tags).
 // Writes: /api/settings/control_mode, /autonomy, /channel, /enhancement. Sending stays off (dry run) whatever is chosen here.
 (function () {
   const SVGNS = "http://www.w3.org/2000/svg";
@@ -242,26 +242,12 @@
 
     // ------------------------------------------------------------ 3. approval channel
 
-    function channels() {
+    function channels() {   // the panel itself is screens/channels.js (GET /api/channels, POST /api/channels/test)
       const cur = S.channel.current;
-      const tiles = Object.keys(CH).map((k) => {
-        const av = (S.channel.available || {})[k] || { keys: {}, ready: false };
-        const keys = Object.entries(av.keys || {});
-        const have = keys.filter(([, ok]) => ok).length;
-        const missing = keys.filter(([, ok]) => !ok).map(([n]) => n);
-        const sel = k === cur;
-        return h("button", { type: "button", class: "settings-ch" + (sel ? " sel" : "") + (av.ready ? " ready" : ""), "aria-pressed": String(sel),
-          onclick: () => { if (!sel) pickChannel(k); } },
-          h("span", { class: "settings-ch-h" }, h("span", { class: "settings-ch-ico" }, svgIcon(CH[k].icon)), h("b", {}, CH[k].label),
-            sel ? h("span", { class: "settings-ch-sel" }, "IN USE") : null),
-          h("span", { class: "settings-keybar", role: "img", "aria-label": `${have} of ${keys.length} keys set` }, keys.map(([, ok]) => h("i", { class: ok ? "ok" : "" }))),
-          av.ready ? h("span", { class: "settings-ready ok" }, svgIcon(TICK, "settings-ti"), "Ready") : h("span", { class: "settings-ready" }, `${missing.length} of ${keys.length} keys missing`),
-          missing.length ? h("span", { class: "settings-keys" }, missing.map((n) => h("code", {}, n))) : null,
-          k === "email" && S.channel.email_to ? h("span", { class: "settings-to num", title: S.channel.email_to }, S.channel.email_to) : null);
-      });
-      return section("channel", "Approvals go to", h("span", { class: "settings-sh-x" }, info("Missing keys go in the brand's .env file. Only key names show here, never values. Sending stays off until you switch it on."),
+      const panel = window.ChannelsPanel ? window.ChannelsPanel((k) => pickChannel(k)) : h("p", { class: "settings-none" }, "The channels panel did not load. Reload the page.");
+      return section("channel", "Channels", h("span", { class: "settings-sh-x" }, info("Where the agent writes to you, and where approvals go. Keys go in the brand's .env file; only whether each one is set shows here, never its value."),
         h("span", { class: "grow" }), h("span", { class: "settings-cnt num" }, h("i", { class: sending ? "on" : "" }), sending ? "sending on" : "sending off")),
-        h("div", { class: "settings-chs" }, tiles),
+        panel,
         cur === "email" ? h("div", { class: "settings-chrow" }, h("button", { class: "btn text sm", type: "button", onclick: editEmail }, "Change email address")) : null);
     }
     async function pickChannel(k, email) {
@@ -356,6 +342,12 @@
     }
     for (const id of Object.keys(parts)) slots[id] = parts[id]();
     el.replaceChildren(...Object.values(slots));
+    // Who can open the console lives on its own screen (screens/people.js); point to it from here.
+    if ((window.SCREENS || []).some((x) => x && x.id === "people")) {
+      el.append(h("section", { class: "card settings-people", "aria-label": "People" },
+        h("div", { class: "card-h" }, h("h2", null, "People"), info("Who can open this console and what each person may do: view, edit or own."),
+          h("span", { class: "grow" }), h("a", { class: "btn line sm", href: "#people" }, "Manage people"))));
+    }
   }
 
   window.SCREENS = window.SCREENS || [];

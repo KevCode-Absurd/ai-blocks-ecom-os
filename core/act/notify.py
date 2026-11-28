@@ -4,7 +4,7 @@ One card per ticket, in plain English: the change, the reason, the money at stak
 Approve and Reject (and Why where the channel allows a third button).
 
     channel config  clients/<brand>/approvals.yaml   (which channel, who may approve; see approvals.example.yaml)
-    secrets         clients/<brand>/.env              SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, TEAMS_WEBHOOK_URL,
+    secrets         clients/<brand>/.env              SLACK_WEBHOOK_URL (plain messages), SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, TEAMS_WEBHOOK_URL,
                                                        WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET,
                                                        APPROVAL_LINK_SECRET, AGENT_EMAIL + AGENT_EMAIL_APP_PASSWORD (or SMTP_URL, IMAP_URL)
 
@@ -216,6 +216,49 @@ def _post(url: str, body: dict, headers: dict) -> dict:
         return json.loads(txt)
     except json.JSONDecodeError:
         return {"text": txt[:200]}
+
+
+def owner_text(cfg: dict, env: dict, channel: str, text: str) -> tuple[str, dict, dict]:
+    """(url, body, headers) for one plain-text message to the owner on Slack, WhatsApp or Teams. Slack goes through the
+    incoming webhook (SLACK_WEBHOOK_URL) when there is one, else chat.postMessage with the bot token. Email is _smtp."""
+    if channel == "slack":
+        if env.get("SLACK_WEBHOOK_URL"):
+            return env["SLACK_WEBHOOK_URL"], {"text": text}, {}
+        return "https://slack.com/api/chat.postMessage", {"channel": cfg.get("slack_channel_id"), "text": text}, \
+            {"Authorization": f"Bearer {env.get('SLACK_BOT_TOKEN', '')}"}
+    if channel == "whatsapp":
+        ver = cfg.get("graph_version", "v25.0")
+        return f"https://graph.facebook.com/{ver}/{env.get('WHATSAPP_PHONE_NUMBER_ID', '')}/messages", \
+            {"messaging_product": "whatsapp", "to": env.get("WHATSAPP_OWNER_NUMBER"), "type": "text",
+             "text": {"body": text[:4000]}}, {"Authorization": f"Bearer {env.get('WHATSAPP_TOKEN', '')}"}
+    if channel == "teams":
+        return env.get("TEAMS_WEBHOOK_URL", ""), {"text": text}, {}
+    raise ValueError(f"no plain-text sender for {channel}")
+
+
+def send_test(root: Path, channel: str, env: dict, *, send: bool, post=None, smtp=None) -> dict:
+    """One test message to the owner on `channel`, from the console's Settings. Guarded by the same switch as every
+    other message (tuning alwayson.send): while it is off nothing leaves this computer."""
+    if not send:
+        return {"sent": False, "channel": channel, "why": "Sending is off for this brand (alwayson.send). Nothing was sent."}
+    if channel not in CHANNELS:
+        raise ValueError(f"channel must be one of {', '.join(CHANNELS)}")
+    cfg = load_config(root)
+    brand = cfg.get("brand_name") or Path(root).name
+    text = (f"Test from your media buyer for {brand}. If you can read this, {channel.capitalize()} works. "
+            "Nothing else was sent.")
+    if channel == "email":
+        if not cfg.get("email_to"):
+            return {"sent": False, "channel": channel, "why": "No owner address in approvals.yaml (email_to)."}
+        r = (smtp or _smtp)(env, cfg, {"subject": f"Test from your media buyer ({brand})", "body": text})
+    else:
+        url, body, headers = owner_text(cfg, env, channel, text)
+        if not url:
+            return {"sent": False, "channel": channel, "why": "The channel's address is missing from .env."}
+        r = (post or _post)(url, body, headers)
+        if isinstance(r, dict) and r.get("ok") is False:
+            return {"sent": False, "channel": channel, "why": str(r.get("error") or "the channel said no")[:200]}
+    return {"sent": True, "channel": channel, "response": r}
 
 
 def mail_settings(env: dict) -> dict:

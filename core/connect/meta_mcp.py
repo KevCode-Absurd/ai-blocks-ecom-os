@@ -558,8 +558,8 @@ def ingest(brand_root: Path) -> dict:
             df = pd.DataFrame(rows).drop_duplicates()
             old = read(meta / spec["file"])
             if old is not None:  # whole-row key: append only rows we do not hold yet
-                df = df.astype(str).replace({"None": ""})
-                seen = set(old.astype(str).agg("\x1f".join, axis=1))
+                df = df.fillna("").astype(str).replace({"None": "", "nan": ""})  # pandas 3 keeps None as NaN
+                seen = set(old.fillna("").astype(str).replace({"None": "", "nan": ""}).agg("\x1f".join, axis=1))
                 df = df[~df[old.columns].agg("\x1f".join, axis=1).isin(seen)]
                 stats[item] = {"added": len(df), "changed": 0, "dropped": 0, "total": len(old) + len(df)}
                 if len(df):

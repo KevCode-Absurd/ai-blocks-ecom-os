@@ -529,7 +529,7 @@ table.t tr:last-child td { border-bottom:0; }
   .pf-sum { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .pf-sum > div:nth-child(3) { border-left:0; } .pf-sum > div:nth-child(n+3) { border-top:1px solid var(--line); }
   .pf-list { grid-template-columns:minmax(0,1fr); }
-  .views { display:flex; gap:6px; overflow-x:auto; padding:0 0 var(--sp-3); border-right:0; border-bottom:1px solid var(--line); }
+  .views { display:flex; flex-wrap:wrap; gap:6px; padding:0 0 var(--sp-3); border-right:0; border-bottom:1px solid var(--line); }
   .views button { flex:none; height:34px; border-radius:var(--r-pill); box-shadow:var(--sh-inset); grid-template-columns:18px auto auto; gap:6px; }
   .views button[aria-pressed="true"] { box-shadow:none; }
 }
@@ -658,3 +658,32 @@ table.led td.nm small { flex:none; padding:0 5px; border:1px solid var(--line-2)
   .td-side { grid-template-columns:minmax(0,1fr); }
   .tw { margin:0 calc(-1 * var(--sp-4)); }
 }
+
+/* ------------------------------------------------------------------ narrow screens: wide tables stack as cards
+   lib.js copies each header onto its cells (data-label); a row becomes a title line plus a grid of label / value pairs,
+   so no table scrolls sideways. Opt out with class "wide" (the warehouse browser, heat tables). */
+@media (max-width:860px) {
+  .tw, :has(> table.stk) { margin-left:0 !important; margin-right:0 !important; overflow-x:visible !important; }
+  table.stk, table.stk tbody { display:block; width:100% !important; min-width:0 !important; }
+  table.stk thead, table.stk colgroup { display:none; }
+  table.stk tfoot { display:block; }
+  table.stk tr { display:grid; grid-template-columns:repeat(auto-fill, minmax(132px, 1fr)); gap:8px 16px; padding:12px 2px; border-bottom:1px solid var(--line); }
+  table.stk tbody tr:last-child { border-bottom:0; }
+  table.stk td, table.stk tbody th, table.stk tfoot td { display:block; min-width:0 !important; width:auto !important; max-width:none !important; padding:0 !important; border:0 !important;
+    text-align:left !important; white-space:normal; overflow-wrap:anywhere; }
+  table.stk td:first-child, table.stk tbody th:first-child, table.stk td[colspan], table.stk th[colspan] { grid-column:1 / -1; }
+  table.stk td:first-child { font-weight:500; }
+  table.stk td[data-label]:not(:first-child)::before { content:attr(data-label); display:block; margin-bottom:2px; font:var(--t-label); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  table.stk td:empty { display:none; }
+  table.stk .pf-w, table.stk .nm-w { justify-content:flex-start; }
+}
+
+/* the date range bar only shows on screens that read it (lib.js, dates: true) */
+.head .range[hidden], .head .span[hidden] { display:none; }
+
+/* #hdr-right: a stable slot at the right of the top bar for other parts of the shell (the signed-in role from access.js) */
+.hdr-right { display:contents; }
+
+/* a change chip's arrow follows the number's sign; its colour says good or bad (cost per order down is green with ▼) */
+.delta.up.fall::before, .delta.down.fall::before { content:"\25BC  "; }
+.delta.up.rise::before, .delta.down.rise::before { content:"\25B2  "; }

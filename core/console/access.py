@@ -1,0 +1,457 @@
+"""People and access for the local owner console: who is asking, what their role lets them do, and the log.
+
+<brand>/people.yaml (any brand; the file is optional):
+
+    owner: owner@brand.com              # who "this computer" is when no key is given
+    require_key_on_localhost: false     # true: even 127.0.0.1 needs a personal link (default true when the
+                                        #   console is bound to anything other than 127.0.0.1)
+    editor_can_pause: false             # true: editors may also Pause / Turn on ads
+    people:
+      - {email: a@brand.com, role: editor, key_hash: "hmac-sha256:salt:...", added: 2026-11-28T10:00, added_by: owner}
+
+Personal links are http://127.0.0.1:<port>/?k=<key>. The key is random, shown once, and only its HMAC-SHA256 is kept
+(keyed with APPROVAL_LINK_SECRET from the brand's .env when it is set, else a random per-brand salt file,
+<brand>/.people_salt). The console swaps ?k= for an HttpOnly cookie and redirects so the key leaves the address bar.
+
+Who is asking:
+  - a valid key (link, cookie or X-Console-Key header): that person and their role;
+  - no people yet (no file, or an empty list): this computer is the owner, as before;
+  - people exist, request from this computer, no key: still the owner, unless require_key_on_localhost is on AND at
+    least one owner-role person has a link (so the owner is never locked out);
+  - anyone else: nobody (every API call but GET /api/me answers 403).
+
+Roles, each one including the ones above it: viewer < editor < guide < owner. POST_ROLES maps every POST route to the
+role it needs; a POST that is not in the table is owner-only. Every POST is written to
+<brand>/outputs/console/access_log.jsonl with the person's email (masked wherever the console shows it). Keys are
+never logged.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+from datetime import datetime
+from http.cookies import SimpleCookie
+from pathlib import Path
+
+import yaml
+
+ROLES = ("viewer", "editor", "guide", "owner")
+RANK = {r: i for i, r in enumerate(ROLES)}
+LABEL = {"viewer": "Viewer", "editor": "Editor", "guide": "Agent guide", "owner": "Owner"}
+CAN = {
+    "viewer": "See every screen and the data; try what-ifs that save nothing.",
+    "editor": "Also change goals, rules, costs, channels, sources and hedges; confirm, edit or add memories; approve the agent's proposed changes.",
+    "guide": "Also give the agent instructions, notes and corrections, saved to its memory with your email on them.",
+    "owner": "Everything, including people and links, the agent and sending switches, Pause / Turn on ads, and real ad changes.",
+}
+LOCAL = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+SALT_FILE = ".people_salt"
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_lock = threading.Lock()
+
+# Every POST route the console has, and the least role that may call it. Unknown routes: owner.
+POST_ROLES: dict[str, tuple[str, str]] = {
+    # owner controls
+    "controls": ("owner", "Pause / Turn on an ad, ad set or campaign (editor too when people.yaml sets editor_can_pause)"),
+    "agent/state": ("owner", "Turn the always-on agent on or off"),
+    "agent/send": ("owner", "Turn the agent's sending on or off"),
+    "agent/setup": ("owner", "Set up the always-on agent"),
+    "settings/control_mode": ("owner", "How far the agent goes overall (real ad changes)"),
+    "settings/autonomy": ("owner", "What the agent may do alone"),
+    "settings/enhancement": ("owner", "Meta's creative extras for new launches"),
+    "brands/switch": ("owner", "Switch the brand this console shows (for everyone)"),
+    "versions/promote": ("owner", "Make a rule version live"),
+    "versions/rollback": ("owner", "Roll the rules back"),
+    "people/add": ("owner", "Add a person and make their link"),
+    "people/role": ("owner", "Change a person's role"),
+    "people/remove": ("owner", "Remove a person (their link stops working)"),
+    "people/new_link": ("owner", "Make a new link for a person (the old one stops working)"),
+    "people/settings": ("owner", "require_key_on_localhost and editor_can_pause"),
+    # guide: instructions and notes to the agent
+    "agent/say": ("guide", "Ask the agent, or give it a note (a note is saved to memory with your email)"),
+    "agent/memory": ("guide", "Standing instructions (a guide's are saved as memory facts with their email)"),
+    "agent/run": ("guide", "Ask the agent to run a pass now"),
+    "agent/timer": ("guide", "Set a follow-up for the agent"),
+    "agent/cancel": ("guide", "Cancel a pending message or timer"),
+    # editor: goals, rules, costs, channels, sources, hedges, memory, approvals
+    "actions/decide": ("editor", "Approve or reject the agent's proposed change"),
+    "goals/set": ("editor", "Set a goal"),
+    "costs/sku": ("editor", "Change a product cost"),
+    "costs/assumption": ("editor", "Change a cost assumption"),
+    "settings/channel": ("editor", "Pick the channel the agent writes to"),
+    "channels/test": ("editor", "Send a test message (only while sending is on)"),
+    "sources/add": ("editor", "Save a source to connections.yaml (a preview without save is viewer)"),
+    "sources/connectors/refresh": ("editor", "Re-read which Claude connectors exist"),
+    "inputs/hedge": ("editor", "Record a hedge"),
+    "memory/confirm": ("editor", "Confirm a memory"),
+    "memory/reject": ("editor", "Reject a memory"),
+    "memory/retire": ("editor", "Retire a memory"),
+    "memory/edit": ("editor", "Edit a memory"),
+    "memory/add": ("editor", "Add a memory (a guide's carries their email as the source)"),
+    "learn/draft": ("editor", "Accept or drop a rule draft from a rejection"),
+    "versions/stage": ("editor", "Stage a rule version"),
+    "versions/replay": ("editor", "Replay a rule version on past days"),
+    "bench/track": ("editor", "Track a driver on the bench"),
+    "bench/rule": ("editor", "Write a bench rule"),
+    "bench/run": ("editor", "Run the bench (saves the result)"),
+    "sim/run": ("editor", "Run the simulator and save the replay (write:false is viewer)"),
+    "golden/run": ("editor", "Run the golden suite"),
+    "evals/run": ("editor", "Run the saved evals"),
+    "traces/dry_run": ("editor", "A dry-run daily run (nothing reaches Meta)"),
+    "evals/gate/run": ("editor", "Run the release gate (unit tests, saved cases, 7 days of run checks)"),
+    "evals/gate/ack": ("editor", "Accept one failed run check so the release gate skips it (with a reason)"),
+    "traces/review": ("owner", "Ask Claude to review one run (a model's view, on the owner's plan; off unless act.review_runs)"),
+    "lessons/refresh": ("editor", "Rebuild the lessons"),
+    "ads/refresh": ("editor", "Read-only Meta pull, then the sync"),
+    "refresh/meta": ("editor", "Read-only Meta pull, then the sync"),
+    "ads/rebuild": ("editor", "Rebuild the local tables"),
+    "controls/check": ("editor", "Read-only check that Claude reaches the Meta connector"),
+    # viewer: what-ifs that save nothing
+    "sim/whatif": ("viewer", "A what-if on one rule (saves nothing)"),
+    "goals/test": ("viewer", "Test a goal (saves nothing)"),
+    "curves/plan": ("viewer", "A budget plan on the curves (saves nothing)"),
+}
+
+
+# ------------------------------------------------------------------ people.yaml
+def path(root: Path) -> Path:
+    return Path(root) / "people.yaml"
+
+
+def load(root: Path) -> dict:
+    p = path(root)
+    try:
+        d = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, yaml.YAMLError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    ppl = [x for x in (d.get("people") if isinstance(d.get("people"), list) else []) if isinstance(x, dict) and x.get("email")]
+    for x in ppl:
+        x["email"] = str(x["email"]).strip().lower()
+        x["role"] = str(x.get("role") or "viewer").strip().lower()
+        if x["role"] not in RANK:
+            x["role"] = "viewer"   # an unknown role gets the least, never more
+    d["people"] = ppl
+    return d
+
+
+def save(root: Path, d: dict) -> None:
+    p = path(root)
+    out = {"owner": d.get("owner") or None}
+    for k in ("require_key_on_localhost", "editor_can_pause"):
+        if k in d:
+            out[k] = bool(d[k])
+    out["people"] = [{k: x.get(k) for k in ("email", "role", "key_hash", "added", "added_by") if x.get(k) is not None}
+                     for x in d.get("people") or []]
+    for k, v in d.items():          # keep anything else the owner wrote
+        if k not in out:
+            out[k] = v
+    head = ("# People and access for this console (core/console/access.py). Keys are never stored here: key_hash is an\n"
+            "# HMAC-SHA256 of the key. Roles: viewer < editor < guide < owner.\n")
+    tmp = p.with_suffix(".yaml.tmp")
+    tmp.write_text(head + yaml.safe_dump(out, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    tmp.replace(p)
+
+
+def mask(email) -> str:
+    s = str(email or "").strip()
+    if "@" not in s:
+        return s or ""
+    user, dom = s.split("@", 1)
+    return (user[:1] or "*") + "***@" + dom
+
+
+# ------------------------------------------------------------------ keys
+def _secret(root: Path, kind: str, create: bool = False) -> bytes | None:
+    if kind == "env":
+        from core.connect.connections import env  # noqa: PLC0415
+        s = env(root).get("APPROVAL_LINK_SECRET", "")
+        return s.encode() if s else None
+    f = Path(root) / SALT_FILE
+    if f.exists():
+        return f.read_text(encoding="utf-8").strip().encode() or None
+    if not create:
+        return None
+    f.write_text(secrets.token_hex(32), encoding="utf-8")
+    return f.read_text(encoding="utf-8").strip().encode()
+
+
+def hash_key(root: Path, key: str) -> str:
+    """The stored form of a new key: hmac-sha256:<env|salt>:<hex>. Never the key itself."""
+    from core.connect.connections import env  # noqa: PLC0415
+    kind = "env" if env(root).get("APPROVAL_LINK_SECRET") else "salt"
+    sec = _secret(root, kind, create=True)
+    return f"hmac-sha256:{kind}:" + hmac.new(sec, key.encode(), hashlib.sha256).hexdigest()
+
+
+def _matches(root: Path, key: str, stored: str) -> bool:
+    try:
+        algo, kind, hexd = str(stored).split(":", 2)
+    except ValueError:
+        return False
+    if algo != "hmac-sha256":
+        return False
+    sec = _secret(root, kind)
+    if not sec:
+        return False
+    return hmac.compare_digest(hmac.new(sec, key.encode(), hashlib.sha256).hexdigest(), hexd)
+
+
+def by_key(root: Path, key: str, d: dict | None = None) -> dict | None:
+    if not key or len(key) > 200:
+        return None
+    d = d if d is not None else load(root)
+    for x in d["people"]:
+        if x.get("key_hash") and _matches(root, key, x["key_hash"]):
+            return x
+    return None
+
+
+# ------------------------------------------------------------------ who is asking
+def cookie_name(port: int) -> str:
+    return f"aib_console_k_{int(port or 0)}"   # cookies ignore the port, so each console gets its own name
+
+
+def key_from(headers, query: dict, port: int) -> tuple[str | None, str]:
+    """(key, where it came from: link | header | cookie | '')."""
+    if query.get("k"):
+        return query["k"], "link"
+    if headers.get("X-Console-Key"):
+        return headers.get("X-Console-Key"), "header"
+    c = SimpleCookie()
+    try:
+        c.load(headers.get("Cookie") or "")
+    except Exception:  # noqa: BLE001
+        return None, ""
+    m = c.get(cookie_name(port))
+    return (m.value, "cookie") if m and m.value else (None, "")
+
+
+def require_key_on_localhost(d: dict, host: str) -> bool:
+    v = d.get("require_key_on_localhost")
+    return bool(v) if v is not None else host not in ("127.0.0.1", "localhost")
+
+
+def identify(root: Path, client_ip: str, key: str | None, src: str, host: str = "127.0.0.1") -> dict:
+    """{email, role, via, bad_key}. role None = nobody."""
+    d = load(root)
+    owner_email = str(d.get("owner") or "").strip() or "owner"
+    if key:
+        p = by_key(root, key, d)
+        if p:
+            return {"email": p["email"], "role": p["role"], "via": src, "bad_key": False}
+        if src in ("link", "header"):
+            return {"email": None, "role": None, "via": src, "bad_key": True}
+        # a stale cookie (removed person, new link) is ignored: the rules below decide
+    local = client_ip in LOCAL
+    if not d["people"]:
+        return {"email": owner_email, "role": "owner" if local else None, "via": "this computer" if local else "", "bad_key": False}
+    owner_links = any(x["role"] == "owner" and x.get("key_hash") for x in d["people"])
+    if local and not (require_key_on_localhost(d, host) and owner_links):
+        return {"email": owner_email, "role": "owner", "via": "this computer", "bad_key": False}
+    return {"email": None, "role": None, "via": "", "bad_key": False}
+
+
+def needed(p: str, body: dict | None, d: dict | None = None) -> str:
+    """The least role a POST to /api/<p> needs."""
+    body = body if isinstance(body, dict) else {}
+    if p == "controls":
+        return "editor" if (d or {}).get("editor_can_pause") else "owner"
+    if p == "sim/run" and body.get("write") is False:
+        return "viewer"
+    if p == "sources/add" and not body.get("save"):
+        return "viewer"
+    if re.fullmatch(r"traces/[^/]+/review", str(p)):
+        return POST_ROLES["traces/review"][0]
+    return POST_ROLES.get(p, ("owner", ""))[0]
+
+
+def allowed(role: str | None, need: str) -> bool:
+    return role in RANK and RANK[role] >= RANK[need]
+
+
+def denied(need: str, who: dict) -> dict:
+    have = LABEL.get(who.get("role") or "", "nobody")
+    msg = (f"This needs the {LABEL[need]} role; you are signed in as {have}." if who.get("role")
+           else "Open the console with your personal link (ask the owner for one).")
+    return {"error": msg, "needs": need, "needs_label": LABEL[need], "role": who.get("role")}
+
+
+def me(root: Path, who: dict) -> dict:
+    d = load(root)
+    role = who.get("role")
+    return {"email": mask(who.get("email")) if who.get("email") else None, "role": role, "label": LABEL.get(role or "", None),
+            "via": who.get("via"), "can": CAN.get(role or "", "Nothing yet: open the console with your personal link."),
+            "roles": [{"role": r, "label": LABEL[r], "can": CAN[r]} for r in ROLES],
+            "routes": {k: needed(k, {"save": True}, d) for k in POST_ROLES},
+            "editor_can_pause": bool(d.get("editor_can_pause")), "people": len(d["people"])}
+
+
+# ------------------------------------------------------------------ the log
+def log_path(root: Path) -> Path:
+    return Path(root) / "outputs" / "console" / "access_log.jsonl"
+
+
+SAFE_FIELDS = ("ticket_id", "decision", "action", "level", "entity_id", "mode", "channel", "on", "kind", "id", "sku", "key",
+               "name", "version", "input", "role")
+
+
+def log_action(root: Path, who: dict, p: str, body: dict | None, status: int, need: str) -> None:
+    body = body if isinstance(body, dict) else {}
+    rec = {"at": datetime.now().isoformat(timespec="seconds"), "email": who.get("email"), "role": who.get("role"),
+           "via": who.get("via"), "path": p, "needs": need, "status": int(status)}
+    what = {k: body[k] for k in SAFE_FIELDS if k in body and isinstance(body[k], (str, int, float, bool)) and k != "k"}
+    if p == "costs/assumption":
+        what.pop("key", None); what["assumption"] = str(body.get("key", ""))[:80]
+    if p.startswith("people/") and body.get("email"):
+        what["person"] = mask(body.get("email"))
+    if what:
+        rec["what"] = {k: (str(v)[:120] if isinstance(v, str) else v) for k, v in what.items()}
+    f = log_path(root)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with _lock, f.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def read_log(root: Path, limit: int = 5000) -> list[dict]:
+    f = log_path(root)
+    if not f.is_file():
+        return []
+    out = []
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+# ------------------------------------------------------------------ people management (owner only)
+def link(port: int, key: str, host: str = "127.0.0.1") -> str:
+    return f"http://{host if host not in ('0.0.0.0', '', '::') else '127.0.0.1'}:{port}/?k={key}"
+
+
+def people(root: Path) -> dict:
+    d = load(root)
+    return {"owner": d.get("owner"), "require_key_on_localhost": d.get("require_key_on_localhost"),
+            "editor_can_pause": bool(d.get("editor_can_pause")),
+            "people": [{"email": x["email"], "role": x["role"], "label": LABEL[x["role"]], "has_link": bool(x.get("key_hash")),
+                        "added": x.get("added"), "added_by": x.get("added_by")} for x in d["people"]],
+            "roles": [{"role": r, "label": LABEL[r], "can": CAN[r]} for r in ROLES],
+            "matrix": [{"route": k, "role": needed(k, {"save": True}, d), "what": v[1]} for k, v in POST_ROLES.items()],
+            "file": f"clients/{Path(root).name}/people.yaml", "exists": path(root).exists()}
+
+
+def _email(b: dict) -> str:
+    e = str((b or {}).get("email") or "").strip().lower()
+    if not EMAIL.match(e) or len(e) > 200:
+        raise ValueError("give a valid email")
+    return e
+
+
+def _role(b: dict) -> str:
+    r = str((b or {}).get("role") or "").strip().lower()
+    if r not in RANK:
+        raise ValueError(f"role must be one of {', '.join(ROLES)}")
+    return r
+
+
+def _keep_owner(d: dict, host: str) -> None:
+    """With require_key_on_localhost on, the last owner-role link may not go: the owner is never locked out."""
+    if d.get("require_key_on_localhost") and not any(x["role"] == "owner" and x.get("key_hash") for x in d["people"]):
+        raise ValueError("require_key_on_localhost is on: keep at least one Owner with a link, or turn that off first")
+
+
+def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "127.0.0.1") -> dict:
+    """POST people/<action>. add {email, role} and new_link {email} return the link once; it is never shown again."""
+    b = b or {}
+    with _lock:
+        d = load(root)
+        if action == "settings":
+            for k in ("require_key_on_localhost", "editor_can_pause"):
+                if k in b:
+                    d[k] = bool(b[k])
+            _keep_owner(d, host)
+            save(root, d)
+            return people(root)
+        e = _email(b)
+        hit = next((x for x in d["people"] if x["email"] == e), None)
+        out: dict = {}
+        if action == "add":
+            if hit:
+                raise ValueError(f"{mask(e)} is already here; change their role or make a new link")
+            key = secrets.token_urlsafe(24)
+            d["people"].append({"email": e, "role": _role(b), "key_hash": hash_key(root, key),
+                                "added": datetime.now().isoformat(timespec="minutes"), "added_by": by})
+            if not d.get("owner") and by and "@" in str(by):
+                d["owner"] = by
+            out = {"link": link(port, key, host), "shown_once": True}
+        elif hit is None:
+            raise ValueError(f"no one with the email {mask(e)}")
+        elif action == "role":
+            hit["role"] = _role(b)
+        elif action == "remove":
+            d["people"] = [x for x in d["people"] if x["email"] != e]
+        elif action == "new_link":
+            key = secrets.token_urlsafe(24)
+            hit["key_hash"] = hash_key(root, key)
+            out = {"link": link(port, key, host), "shown_once": True}
+        else:
+            raise ValueError("action is add, role, remove, new_link or settings")
+        _keep_owner(d, host)
+        save(root, d)
+    return {**people(root), **out, "email": e, "done": action}
+
+
+# ------------------------------------------------------------------ an agent guide's words become memory facts
+def guide_note(root: Path, text: str, email: str, subject: str = "account", kind: str | None = None) -> dict:
+    """One guide instruction or note as an active memory fact: source guide:<email>, source_by <email>."""
+    from core.console import memory_screen  # noqa: PLC0415
+    return memory_screen.write(root, "add", {"statement": text, "kind": kind or "", "subject": subject},
+                               by=email, source=f"guide:{email}")
+
+
+def guide_post(root: Path, p: str, b: dict, who: dict) -> dict | None:
+    """A guide's agent/say note, agent/memory and memory/add go to memory with their email. None: use the normal route."""
+    if who.get("role") != "guide":
+        return None
+    email = who["email"]
+    if p == "memory/add":
+        return guide_note(root, str(b.get("statement") or ""), email, str(b.get("subject") or "account"), b.get("kind") or None)
+    if p == "agent/memory":     # a guide never overwrites the owner's standing instructions; each line is a fact
+        text = str(b.get("instructions") or "").strip()
+        if not text:
+            raise ValueError("write the instruction first")
+        if len(text) > 20000:
+            raise ValueError("keep instructions under 20,000 characters")
+        lines = [re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", ln).strip() for ln in text.splitlines()]
+        lines = [ln for ln in lines if ln and not ln.startswith("#")][:50]
+        facts = [guide_note(root, ln, email) for ln in lines]
+        _instructions_log(root, f"{len(facts)} instruction(s) from {mask(email)} (agent guide) saved to memory")
+        return {"saved": True, "as": "memory facts", "facts": [f.get("id") for f in facts]}
+    if p == "agent/say" and str(b.get("kind") or "question") == "note":
+        text = str(b.get("text") or "").strip()
+        if not text:
+            raise ValueError("write something, as a question or a note")
+        fact = guide_note(root, text[:2000], email)
+        from core.console import agent  # noqa: PLC0415
+        r = agent.say(root, text, "note")
+        return {**r, "fact": fact.get("id")}
+    return None
+
+
+def _instructions_log(root: Path, line: str) -> None:
+    try:
+        from core.alwayson import memory  # noqa: PLC0415
+        f = memory.folder(root) / "progress" / "_instructions_log.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {line}\n")
+    except Exception:  # noqa: BLE001  (the log is a courtesy; the facts are the record)
+        pass

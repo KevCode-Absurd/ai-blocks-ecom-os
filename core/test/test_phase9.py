@@ -25,6 +25,8 @@ def brand(ws, tmp_path_factory, monkeypatch):  # noqa: F811
     con.close()
     (root / "workspace.yaml").write_text(yaml.safe_dump({"agent": AGENT, "brand": "brand-t"}), encoding="utf-8")
     monkeypatch.setattr(V, "PV", tmp_path_factory.mktemp("pv"))
+    from core.eval import release_gate      # the gate itself is tested in test_observability.py
+    monkeypatch.setattr(release_gate, "check", lambda *a, **k: {"passed": True, "at": "now", "say": "Gate passed.", "version": None})
     return root
 
 
