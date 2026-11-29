@@ -5,10 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Console · Meta agent · AI Blocks</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<!-- one family: Inter (Google Fonts); offline the console falls back to the system sans with tabular figures -->
+<!-- one family: Inter (Google Fonts, no copy in the repo yet); offline the console falls back to the system sans with
+     tabular figures. Loaded without blocking the first paint: preload, then the print-media swap; text shows at once
+     in the fallback and swaps to Inter when it arrives (display=swap). To self-host, put inter.woff2 in ui/fonts/. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"></noscript>
 <script>
   // Theme before first paint: saved choice, else the computer's setting. No light flash in dark mode.
   (function () {
@@ -28,6 +32,7 @@
 </script>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="screens/levers.css">
 <link rel="stylesheet" href="screens/today.css">
 <link rel="stylesheet" href="screens/profit.css">
 <link rel="stylesheet" href="screens/mix.css">
@@ -61,8 +66,13 @@
 <link rel="stylesheet" href="screens/capi.css">
 <link rel="stylesheet" href="screens/memory.css">
 <link rel="stylesheet" href="screens/people.css">
+<link rel="stylesheet" href="screens/launch.css">
+<link rel="stylesheet" href="screens/analysis.css">
+<link rel="stylesheet" href="screens/plan.css">
+<link rel="stylesheet" href="screens/experiments.css">
 <script defer src="lib.js"></script>
 <script defer src="kit.js"></script>
+<script defer src="screens/levers.js"></script>
 <script defer src="screens/today.js"></script>
 <script defer src="screens/profit.js"></script>
 <script defer src="screens/mix.js"></script>
@@ -96,6 +106,10 @@
 <script defer src="screens/settings.js"></script>
 <script defer src="screens/setup.js"></script>
 <script defer src="screens/people.js"></script>
+<script defer src="screens/launch.js"></script>
+<script defer src="screens/analysis.js"></script>
+<script defer src="screens/plan.js"></script>
+<script defer src="screens/experiments.js"></script>
 <script defer src="access.js"></script>
 </head>
 <body>

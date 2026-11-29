@@ -27,6 +27,8 @@
    EXPLAIN WITHOUT PARAGRAPHS
      K.help(text | {title, body})           a "?" button: hover or focus shows the tip, click pins it, Esc hides it.
      K.tip(el, text | {title, body} | () => content)   hover/focus explanation on any label, number or column header.
+     Learn more: K.help(c, {more: "poas"}), K.tip(el, c, {more}), K.label(text, c, {more}), {title, body, more}, or a text
+                                            ending in [[poas]] adds a "Learn more" link to /guide#poas (new tab).
      K.label(text, help?)                   a label with its "?".
      K.term(key, {cap?, help?})             a jargon word in the person's words: "ROAS" (expert) or "Return on ad spend" (plain),
                                             with a tooltip giving the other name and the meaning. K.word(key) is the bare string.
@@ -224,6 +226,10 @@
     store: ["Store sales", "Store sales", "Every order in the store, from any channel."],
     meta: ["Meta-attributed sales", "Meta says", "Sales Meta links to an ad click or view."],
   };
+  /** each term's section in the reference guide (/guide#...): its tooltip ends with "Learn more" */
+  const TERM_GUIDE = { roas: "roas", poas: "poas", mer: "mer", cpa: "cpa", cpm: "cpm", cpc: "cpc", ctr: "ctr", aov: "aov",
+    lpv: "landing-page-views", atc: "add-to-cart", gp: "gross-profit", pa: "profit-after-ads", be: "break-even-roas",
+    spend: "ad-spend", store: "store-sales", meta: "revenue-from-ads" };
   const word = (key, { cap = true } = {}) => {
     const t = TERMS[key]; if (!t) return key;
     const w = P.terms === "expert" ? t[0] : t[1];
@@ -234,27 +240,75 @@
     const el = h("span", { class: "k-term" }, word(key, { cap }));
     if (t && help) {
       const other = P.terms === "expert" ? t[1] : t[0];
-      tipOn(el, { title: other !== word(key) ? other : null, body: t[2] });
+      tipOn(el, { title: other !== word(key) ? other : null, body: t[2] }, { more: TERM_GUIDE[key] });
     }
     return el;
   }
 
   /* ================================================================== explain without paragraphs */
   const content = (c) => (typeof c === "function" ? c() : typeof c === "string" ? tip.text(null, c) : Array.isArray(c) || c instanceof Node ? c : tip.text(c.title || null, c.body || ""));
-  function tipOn(el, c) {
+  /* "Learn more": a tip may carry a guide anchor, as {more: "poas"} (option or field) or a text ending in [[poas]].
+     It then ends with a "Learn more" link to /guide#poas (new tab). Tips without one behave exactly as before. */
+  const MORE = /\s*\[\[([a-z0-9][a-z0-9-]*)\]\]/g;
+  function moreOf(c, more) {
+    const pick = (s) => { let a = null; const t = String(s).replace(MORE, (m, id) => { a = a || id; return ""; }).trim(); return [t, a]; };
+    if (typeof c === "string") { const [t, a] = pick(c); return { c: t, more: more || a }; }
+    if (c && typeof c === "object" && !Array.isArray(c) && !(c instanceof Node)) {
+      const [t, a] = pick(c.body || ""); const [ti, b] = pick(c.title || "");
+      return { c: { ...c, title: ti || null, body: t }, more: more || c.more || a || b };
+    }
+    return { c, more: more || null };
+  }
+  const guideLink = (id) => h("div", { style: { marginTop: "6px" } },
+    h("a", { href: "/guide#" + id, target: "_blank", rel: "noopener", class: "k-learn", style: { color: "var(--violet)", font: "500 12px var(--sans)", textDecoration: "none" } }, "Learn more"));
+  const withMore = (c, more) => (more ? [content(c), guideLink(more)] : content(c));
+  const flat = (x) => [].concat(x).flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false)
+    .map((n) => (n instanceof Node ? n : document.createTextNode(String(n))));
+  /* a hover tip with a link has to stay open while the pointer moves onto it: its own popup, placed once above the label */
+  let morePop = null, moreAt = null, moreT = 0;
+  function hideMore() { clearTimeout(moreT); if (morePop) morePop.hidden = true; moreAt = null; }
+  function hideMoreSoon() { clearTimeout(moreT); moreT = setTimeout(hideMore, 200); }
+  function showMore(el, nodes) {
+    clearTimeout(moreT); tip.hide();
+    if (!morePop) {
+      morePop = h("div", { class: "tip help-pop k-tip-more", role: "tooltip", onpointerenter: () => clearTimeout(moreT), onpointerleave: hideMoreSoon });
+      document.body.append(morePop);
+      addEventListener("scroll", (e) => { if (e.target !== morePop) hideMore(); }, { passive: true, capture: true });
+      document.addEventListener("pointerdown", (e) => { if (moreAt && !moreAt.contains(e.target) && !morePop.contains(e.target)) hideMore(); }, true);
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideMore(); });
+    }
+    moreAt = el;
+    morePop.replaceChildren(...flat(nodes)); morePop.hidden = false;
+    const a = el.getBoundingClientRect(), b = morePop.getBoundingClientRect();
+    const left = clamp(a.left + (a.width - b.width) / 2, 10, innerWidth - b.width - 10);
+    const above = a.top - b.height - 4;
+    morePop.style.left = `${left}px`; morePop.style.top = `${clamp(above >= 10 ? above : a.bottom + 4, 10, innerHeight - b.height - 10)}px`;
+  }
+  function tipOn(el, c0, { more: more0 } = {}) {
+    const { c, more } = moreOf(c0, more0);
     if (!el.hasAttribute("tabindex") && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) el.tabIndex = 0;
     el.classList.add("k-tipped");
     const txt = typeof c === "string" ? c : c && c.body ? [c.title, c.body].filter(Boolean).join(": ") : "";
     if (txt) el.setAttribute("aria-description", txt);
-    hover(el, () => content(c));
-    el.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
+    if (!more) {
+      hover(el, () => content(c));
+      el.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
+      return el;
+    }
+    const show = () => { if (moreAt !== el) showMore(el, withMore(c, more)); else clearTimeout(moreT); };
+    el.addEventListener("pointerenter", show);
+    el.addEventListener("pointerleave", () => { if (moreAt === el) hideMoreSoon(); });
+    el.addEventListener("focus", show);
+    el.addEventListener("blur", (e) => { if (moreAt === el && !(morePop && morePop.contains(e.relatedTarget))) hideMoreSoon(); });
+    el.addEventListener("keydown", (e) => { if (e.key === "Escape") hideMore(); });
     return el;
   }
-  function help(c, { label = "What this means" } = {}) {
+  function help(c0, { label = "What this means", more: more0 } = {}) {
+    const { c, more } = moreOf(c0, more0);
     const text = typeof c === "string" ? c : [c.title, c.body].filter(Boolean).join(". ");
-    return UI.info(text, { label, className: "k-help", render: () => content(c) });
+    return UI.info(text, { label, className: "k-help", render: () => withMore(c, more) });
   }
-  const label = (text, c) => h("span", { class: "k-label" }, text, c ? help(c) : null);
+  const label = (text, c, o) => h("span", { class: "k-label" }, text, c ? help(c, o) : null);
   function details({ title, sub, body }, text = "How it works") {
     return h("button", { type: "button", class: "k-more", onclick: () => UI.drawer({ title, sub, body }) },
       h("span", null, text), html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'));

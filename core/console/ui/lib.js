@@ -24,6 +24,13 @@
    Colours are CSS variables, so a theme switch repaints marks by itself; charts also redraw on theme and resize. */
 (() => {
   "use strict";
+  /* Script files that failed to arrive or to run, so a broken screen can say which one (see show()). */
+  const LOAD_ERRORS = [];
+  addEventListener("error", (ev) => {
+    const t = ev.target;
+    if (t && t.tagName === "SCRIPT") LOAD_ERRORS.push(`${(t.src || "").split("/").pop()} did not download`);
+    else if (ev.filename && /\.js(\?|$)/.test(ev.filename)) LOAD_ERRORS.push(`${ev.filename.split("/").pop()}: ${ev.message}`);
+  }, true);
 
   const NS = "http://www.w3.org/2000/svg";
   const MINUS = "−";
@@ -235,7 +242,7 @@
     const scrim = h("div", { class: "scrim", onclick: (e) => { if (e.target === scrim) close(); } }, box);
     function close() {
       if (!scrim.isConnected) return;
-      scrim.remove(); document.removeEventListener("keydown", key, true);
+      scrim.remove(); document.removeEventListener("keydown", key, true); removeEventListener("hashchange", close);
       if (before && before.focus) before.focus();
     }
     function key(e) {
@@ -259,6 +266,7 @@
     }
     document.body.append(scrim);
     document.addEventListener("keydown", key, true);
+    addEventListener("hashchange", close);   // moving to another screen closes it (a sheet must not float over the next screen)
     if (body) typeof body === "function" ? body(content) : append(content, [body]);
     (initialFocus && foot.querySelector(initialFocus) || box.querySelector("input, textarea") ||
       foot.querySelector(".btn.primary") || foot.querySelector("button") || box).focus?.();
@@ -934,9 +942,11 @@
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  const ORDER = ["today", "manager", "ads", "actions", "approvals", "agent", "profit", "mix", "goals", "pacing", "budget", "stock", "simulator", "signals", "lift", "lessons",
+  /* The buyer's desk first (PRD-buyer-desk.md section 5): the screens a media buyer runs the account from. */
+  const ORDER = ["today", "analysis", "plan", "experiments", "launch", "manager", "actions",
+    "ads", "approvals", "agent", "profit", "mix", "goals", "pacing", "budget", "stock", "simulator", "signals", "lift", "lessons",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "settings", "people", "setup"];
-  const BREAK_AFTER = new Set(["agent", "lessons", "capi", "traces"]);
+  const BREAK_AFTER = new Set(["actions", "lessons", "capi", "traces"]);
   /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group has none */
   const GROUPS = [null, "Performance", "Data", "Agent", "Workspace"];
   function groupOf(id) {
@@ -1114,8 +1124,14 @@
     catch (e) {
       if (my === state.token) {
         console.warn(e);
+        // A core file (kit.js) that did not arrive whole leaves window.K empty and every screen fails. Reload the page
+        // once to fetch it again; if it is still missing, name the file and the browser's error instead.
+        const coreMissing = !window.K;
+        const lastReload = Number(sess.get("aib-core-reload") || 0);
+        if (coreMissing && Date.now() - lastReload > 60000) { sess.set("aib-core-reload", String(Date.now())); location.reload(); return; }
+        const why = coreMissing ? `A console file did not load (${LOAD_ERRORS.join("; ") || "kit.js"}). Reload the page to fetch it again.` : e.message;
         empty(page, { title: e.code === "warehouse_busy" ? "Reports are temporarily busy" : "This screen could not load",
-          hint: e.message, icon: "error", action: { label: "Try again", onClick: () => show() } });
+          hint: why, icon: "error", action: { label: coreMissing ? "Reload page" : "Try again", onClick: () => coreMissing ? location.reload() : show() } });
       }
     }
     if (my !== state.token) { page.remove(); return; }

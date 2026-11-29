@@ -1,0 +1,96 @@
+/* Levers component (screens/levers.js): dense rows, a footer, the confirm sheet and the skip popover.
+   Green/red only on the money effect; violet tones for confidence and the mode. Tokens from app.css. */
+.lv { display:grid; gap:0; min-width:0; outline:none; }
+.lv-list { display:grid; min-width:0; border-top:1px solid var(--line); }
+.lv-row { display:grid; grid-template-columns:28px minmax(150px,1.25fr) minmax(190px,auto) 118px 64px minmax(0,2fr) auto;
+  align-items:center; gap:10px; min-height:40px; padding:4px 8px; border-bottom:1px solid var(--line); font:var(--t-body);
+  border-radius:0; outline:none; }
+.lv-row:hover { background:var(--panel-2); }
+.lv-row:focus-visible { box-shadow:inset 0 0 0 2px var(--focus); }
+.lv-row.blocked, .lv-row.covered { color:var(--muted); }
+.lv-row.blocked .lv-change, .lv-row.blocked .lv-eff, .lv-row.covered .lv-change, .lv-row.covered .lv-eff { opacity:.6; }
+.lv-c { display:grid; place-items:center; }
+.lv-check { width:15px; height:15px; margin:0; accent-color:var(--violet); cursor:pointer; }
+.lv-check[disabled] { cursor:not-allowed; }
+.lv-what { display:flex; flex-direction:column; min-width:0; line-height:1.25; }
+.lv-verb { font-weight:500; color:var(--text); white-space:nowrap; }
+.lv-target { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lv-change { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.lv-cur { color:var(--muted); }
+.lv-arrow { color:var(--faint); }
+.lv-new { color:var(--text); font-weight:500; }
+.lv-per { color:var(--muted); font-size:12px; }
+.lv-field { display:inline-flex; align-items:center; height:26px; padding:0 6px; border-radius:var(--r-md, 6px); box-shadow:var(--sh-inset); background:var(--panel); }
+.lv-field:focus-within { box-shadow:inset 0 0 0 1px var(--violet), 0 0 0 2px color-mix(in oklab, var(--violet) 25%, transparent); }
+.lv-rs { color:var(--muted); margin-right:2px; }
+.lv-money { width:72px; border:0; outline:none; background:transparent; font:500 13px var(--sans); font-variant-numeric:tabular-nums; padding:0; -moz-appearance:textfield; appearance:textfield; }
+.lv-money::-webkit-outer-spin-button, .lv-money::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+.lv-stepper { display:inline-flex; align-items:center; gap:4px; }
+.lv-pct { min-width:36px; text-align:center; font-weight:500; }
+.lv-eff { display:flex; flex-direction:column; align-items:flex-end; line-height:1.25; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.lv-eff-n { font-weight:500; color:var(--text); }
+.lv-eff-sub { font-size:12px; color:var(--muted); }
+.lv-eff-n.pos, .lv-eff-sub.pos { color:var(--up); }
+.lv-eff-n.neg, .lv-eff-sub.neg { color:var(--down); }
+.lv-eff-n.none { color:var(--faint); font-weight:400; }
+.lv-unit { font-weight:400; font-size:12px; color:var(--muted); }
+.lv-cf { display:flex; }
+.lv-conf { display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:10px; font:500 11px var(--sans); white-space:nowrap; cursor:default; }
+.lv-conf.strong { background:var(--violet); color:#fff; }
+.lv-conf.likely { background:color-mix(in oklab, var(--violet) 16%, var(--panel)); color:var(--violet); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--violet) 40%, transparent); }
+.lv-conf.early { background:transparent; color:var(--muted); box-shadow:inset 0 0 0 1px var(--line-2); }
+.lv-why { display:flex; align-items:center; gap:6px; min-width:0; color:var(--muted); font-size:12px; }
+.lv-why-t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lv-skip { visibility:hidden; }
+.lv-row:hover .lv-skip, .lv-row:focus-within .lv-skip, .lv-skip:focus-visible { visibility:visible; }
+.lv-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 8px 2px; }
+.lv-count { color:var(--muted); font-size:12px; display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.lv-actions { display:inline-flex; gap:8px; margin-left:auto; }
+.lv-mode { display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:10px; font:500 11px var(--sans); color:var(--violet);
+  background:color-mix(in oklab, var(--violet) 12%, var(--panel)); white-space:nowrap; }
+.lv-mode.publish { background:var(--violet); color:#fff; }
+.lv-muted { color:var(--faint); }
+.lv-empty, .lv-err { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:14px 8px; color:var(--muted); border-top:1px solid var(--line); }
+.lv-skel span { display:block; height:10px; border-radius:4px; background:var(--raise); }
+.lv-skel { grid-template-columns:28px 1.2fr 1fr 2fr; }
+@media (prefers-reduced-motion: no-preference) { .lv-skel span { animation:lv-pulse 1.2s ease-in-out infinite alternate; } }
+@keyframes lv-pulse { from { opacity:.55; } to { opacity:1; } }
+
+/* the confirm sheet (UI.modal) */
+.lv-sheet { display:grid; gap:12px; }
+.lv-sheet-mode { margin:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap; color:var(--text-2); font-size:12px; }
+.lv-sheet-list { margin:0; padding:0; list-style:none; display:grid; gap:0; border-top:1px solid var(--line); counter-reset:lv; }
+.lv-sheet-list li { display:grid; grid-template-columns:20px minmax(0,1fr) auto; grid-template-areas:"n t e" ". r r"; column-gap:8px; row-gap:2px;
+  padding:8px 0; border-bottom:1px solid var(--line); counter-increment:lv; }
+.lv-sheet-list li::before { content:counter(lv); grid-area:n; color:var(--faint); font-size:12px; line-height:20px; }
+.lv-s-t { grid-area:t; line-height:20px; overflow-wrap:anywhere; }
+.lv-s-eff { grid-area:e; line-height:20px; }
+.lv-s-res { grid-area:r; display:flex; gap:6px; align-items:flex-start; font-size:12px; color:var(--muted); min-height:0; }
+.lv-s-res:empty { display:none; }
+.lv-s-res.ok .lv-s-i { color:var(--violet); }
+.lv-s-res.bad { color:var(--neg-ink); }
+.lv-s-res.wait .lv-s-i { color:var(--faint); }
+.lv-s-i { display:inline-flex; flex:none; }
+.lv-s-i svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.lv-s-i svg[viewBox="0 0 12 12"] { fill:currentColor; stroke:none; }
+
+/* the skip popover */
+.lv-pop { position:fixed; z-index:60; display:grid; gap:8px; padding:12px; background:var(--panel); border-radius:var(--r-lg, 8px); box-shadow:var(--sh-float); }
+.lv-pop-h { margin:0; font:var(--t-label); color:var(--text); }
+.lv-pop textarea { width:100%; box-sizing:border-box; resize:vertical; min-height:48px; padding:6px 8px; border:0; border-radius:var(--r-md, 6px); box-shadow:var(--sh-inset); background:var(--panel); font:var(--t-body); }
+.lv-pop textarea:focus { outline:none; box-shadow:inset 0 0 0 1px var(--violet); }
+.lv-pop-f { display:flex; justify-content:flex-end; gap:6px; }
+
+/* narrow: each lever stacks into a small card */
+@media (max-width: 860px) {
+  .lv-row { grid-template-columns:24px minmax(0,1fr) auto; grid-template-areas:"c what eff" "c change cf" "c why skip"; row-gap:4px; padding:8px 4px; }
+  .lv-c { grid-area:c; align-self:start; padding-top:2px; }
+  .lv-what { grid-area:what; }
+  .lv-change { grid-area:change; flex-wrap:wrap; }
+  .lv-eff { grid-area:eff; align-self:start; }
+  .lv-cf { grid-area:cf; justify-content:flex-end; }
+  .lv-why { grid-area:why; }
+  .lv-why-t { white-space:normal; }
+  .lv-skip { grid-area:skip; visibility:visible; }
+  .lv-target { white-space:normal; overflow-wrap:anywhere; }
+}

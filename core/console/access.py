@@ -298,7 +298,7 @@ def identify(root: Path, client_ip: str, key: str | None, src: str, host: str = 
 def needed(p: str, body: dict | None, d: dict | None = None) -> str:
     """The least role a POST to /api/<p> needs."""
     body = body if isinstance(body, dict) else {}
-    if p == "controls":
+    if p in ("controls", "desk/levers/apply"):   # levers apply through controls: same rule
         return "editor" if (d or {}).get("editor_can_pause") else "owner"
     if p == "sim/run" and body.get("write") is False:
         return "viewer"
@@ -306,6 +306,9 @@ def needed(p: str, body: dict | None, d: dict | None = None) -> str:
         return "viewer"
     if re.fullmatch(r"traces/[^/]+/review", str(p)):
         return POST_ROLES["traces/review"][0]
+    if str(p).startswith("desk/"):   # the buyer's desk routes declare their own role (core/console/desk_routes.py)
+        from core.console import desk_routes  # noqa: PLC0415
+        return desk_routes.post_role(p) or "owner"
     return POST_ROLES.get(p, ("owner", ""))[0]
 
 

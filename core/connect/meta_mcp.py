@@ -81,6 +81,50 @@ RANKING_COLS = ["snapshot_date", "since", "ad_id", "ad_name", "spend", "impressi
                 "engagement_rate_ranking", "conversion_rate_ranking"]
 BACKFILL_ITEMS = ("ad_daily", "placement_daily")
 ITEMS["campaign_daily_repair"] = ITEMS["campaign_daily"]  # same file, its own window
+# What is switched on right now, at every level (the structure CSVs are a snapshot from the last full pull, so a campaign
+# launched since then, or one paused since, would be wrong without this). Written to outputs/console/live_status.json,
+# which the desk's live-campaign list prefers over the structure tables (core/console/insights.py campaign_sets).
+ITEMS["live_status"] = {"file": None, "key": [], "level": None, "extra": []}
+LIVE_FIELDS = {"campaign": ["id", "name", "status", "effective_status", "daily_budget", "lifetime_budget", "objective", "amount_spent"],
+               "adset": ["id", "name", "status", "effective_status", "daily_budget", "campaign_id", "amount_spent"],
+               "ad": ["id", "name", "status", "effective_status", "campaign_id", "adset_id", "creative_id", "amount_spent"]}
+
+
+def live_status_items(account_id: str) -> list[dict]:
+    """Three read-only calls: every ACTIVE campaign, ad set and ad, with its spend over the last 7 days."""
+    out = []
+    for i, lvl in enumerate(("campaign", "adset", "ad"), start=1):
+        args = {"ad_account_id": account_id.removeprefix("act_"), "level": lvl, "date_preset": "last_7d",
+                "fields": LIVE_FIELDS[lvl], "filtering": [{"field": "effective_status", "operator": "IN", "value": ["ACTIVE"]}],
+                "object_state": "live", "limit": 1000, "include_additional_context": False,
+                "reporting_purpose": ["entity_lookup"], "advertiser_job": "report_measure_or_look_up"}
+        out.append({"item": "live_status", "part": i, "tool": "ads_get_ad_entities", "args": args, "window": ["last_7d", "now"],
+                    "why": f"which {lvl}s are switched on right now (the structure snapshot can be days old)"})
+    return out
+
+
+def ingest_live_status(brand_root: Path, raws: list[dict]) -> dict:
+    """Write outputs/console/live_status.json from the three live_status results (newest pull wins as a whole)."""
+    lv = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}
+    out = {"as_of": datetime.now().astimezone().isoformat(timespec="seconds"), "source": "meta_live",
+           "campaigns": [], "adsets": [], "ads": []}
+    for raw in raws:
+        level = (raw.get("input") or {}).get("level")
+        if level not in lv:
+            continue
+        for e in _entities(raw):
+            if str(e.get("effective_status") or "").upper() != "ACTIVE":   # the filter also returns CAMPAIGN_PAUSED children
+                continue
+            row = {k: e.get(k) for k in LIVE_FIELDS[level] if k != "amount_spent"}
+            row["spend_7d"] = _num(e.get("amount_spent"))
+            for k in ("daily_budget", "lifetime_budget"):
+                if k in row:
+                    row[k] = _num(row[k])
+            out[lv[level]].append(row)
+    f = Path(brand_root) / "outputs" / "console" / "live_status.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return {"campaigns": len(out["campaigns"]), "adsets": len(out["adsets"]), "ads": len(out["ads"])}
 
 
 # ------------------------------------------------------------------ plan
@@ -322,6 +366,7 @@ def plan(brand_root: Path, account_id: str, today: date | None = None, include_a
                 "advertiser_job": "report_measure_or_look_up"}
         items.append({"item": "ad_rankings", "tool": "ads_get_ad_entities", "args": args, "window": [str(s7), str(until)],
                       "why": "today's snapshot of Meta's quality, engagement and conversion rankings (Meta keeps no history)"})
+    items.extend(live_status_items(account_id))
     act = read(meta / ITEMS["activity_log"]["file"])
     start = (pd.to_datetime(act.datetime_ist).max() - timedelta(days=1)) if act is not None and not act.empty else datetime(today.year - 3, 1, 1)
     items.append({"item": "activity_log", "tool": "ads_account_get_activity_logs",
@@ -550,6 +595,9 @@ def ingest(brand_root: Path) -> dict:
     stats = {}
     for item, raws in sorted(groups.items(), key=lambda kv: list(ITEMS).index(kv[0])):
         spec = ITEMS[item]
+        if item == "live_status":
+            stats[item] = ingest_live_status(brand_root, raws)
+            continue
         if item == "activity_log":
             rows = [r for raw in raws for r in activity_rows(raw)]
             if not rows:

@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -83,12 +84,18 @@ from urllib.parse import parse_qs, urlparse
 from duckdb import IOException
 
 from core.console import access, api
+from core.console import bundle as speed
 from core.pack import setup
 
 UI = Path(__file__).with_name("ui")
 FONTS = Path(__file__).resolve().parents[1] / "sim" / "static"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".txt": "text/plain", ".json": "application/json"}
+# Speed (PRD-buyer-desk.md section 6; core/console/bundle.py): HTTP/1.1 keep-alive, gzip, one CSS and one JS bundle at
+# /b/<hash>.css|js (index.html rewritten; ?nobundle=1 serves the original), ETag/304 on other files, and an in-memory
+# cache of these pure read GETs (X-Cache: hit|miss). A desk GET opts out with `fn.nocache = True` or "live" in its path.
+CACHED_GET = {"today", "profit", "manager", "manager/breakdown", "manager/workbench", "actions", "brand"}
+CACHE_TTL = {"core": 600.0, "desk": 120.0}   # a backstop only: the key already carries the data version
 
 
 def _warehouse_busy(error: IOException) -> bool:
@@ -120,20 +127,71 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
             state.pop("sim", None)
         return setup.brands(R())
 
+    cache = speed.ApiCache()
+    try:
+        bundles = speed.Bundles(UI)
+        bundles.fresh()
+        print(f"  bundles: {bundles.info.get('files')} files in {len(bundles.info.get('bundles', []))} bundles, "
+              f"{bundles.info.get('gzip_bytes', 0) // 1024} KB gzipped ({bundles.info.get('ms')} ms)")
+    except Exception:  # noqa: BLE001  (a bundling fault must not stop the console: it serves the files one by one)
+        traceback.print_exc()
+        bundles = None
+
+    def cacheable(p: str) -> str | None:
+        """'core' or 'desk' for a pure read GET whose answer may be cached, else None."""
+        if p in CACHED_GET:
+            return "core"
+        if p.startswith("desk/") and "live" not in p:
+            from core.console import desk_routes  # noqa: PLC0415
+            desk_routes.load()
+            fn = desk_routes.GET.get(p)
+            if fn is not None and not getattr(fn, "nocache", False) and not getattr(fn, "live", False):
+                return "desk"
+        return None
+
     class H(BaseHTTPRequestHandler):
-        def _send(self, code, body, ctype="application/json"):
+        protocol_version = "HTTP/1.1"   # keep-alive: every answer carries its Content-Length
+        timeout = 75                    # an idle kept-alive connection closes after this many seconds
+        _head = False                   # a HEAD request: headers only
+        _ckey = None                    # this GET's API cache key while it is a miss
+        _xcache = None
+        _t0 = 0.0
+
+        def _write(self, data: bytes):
+            if not self._head:
+                self.wfile.write(data)
+
+        def _send(self, code, body, ctype="application/json", cache_control="no-store", gz_body=None, headers=()):
+            data = None
+            if code == 200 and self._ckey is not None and not isinstance(body, bytes):   # cached as JSON, before scrub
+                data = json.dumps(body, ensure_ascii=False, default=str).encode()
+                cache.put(self._ckey, data, self._cgen)
+            self._ckey = None
             if getattr(self, "_nomoney", False) and not isinstance(body, bytes):   # costs and profit hidden by the owner
-                body = access.scrub(body)
-            data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
+                body, data = access.scrub(body), None
+            if data is None:
+                data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
+            enc = None
+            if (gz_body is not None or speed.compressible(ctype, len(data))) and speed.accepts_gzip(self.headers):
+                data, enc = (gz_body if gz_body is not None else speed.gz(data)), "gzip"
             self._code = code
             self.send_response(code)
             self.send_header("Content-Type", ctype + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            for k, v in getattr(self, "_extra", []):
+            self.send_header("Cache-Control", cache_control)
+            if enc:
+                self.send_header("Content-Encoding", enc)
+            if enc or gz_body is not None or speed.compressible(ctype, len(data)):
+                self.send_header("Vary", "Accept-Encoding")
+            if self._xcache:
+                self.send_header("X-Cache", self._xcache)
+            if self._t0:   # the server's own time for this answer (the browser shows it under Timing)
+                self.send_header("Server-Timing", f"app;dur={(time.perf_counter() - self._t0) * 1000:.1f}"
+                                                  + (f', cache;desc="{self._xcache}"' if self._xcache else ""))
+            for k, v in [*headers, *getattr(self, "_extra", [])]:
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(data)
+            self._write(data)
 
         # ---- people and access (core/console/access.py): who is asking, and may they?
         def _who(self, q: dict) -> dict:
@@ -240,18 +298,49 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
             self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(data)
+            self._write(data)
 
-        def _static(self, path: str):
+        def _static(self, path: str, q: dict | None = None):
             rel = path.lstrip("/") or "index.html"
+            if bundles is not None and rel == "index.html" and not (q or {}).get("nobundle"):   # the shell, two bundles
+                try:
+                    html, html_gz = bundles.page()
+                    return self._send(200, html, "text/html", gz_body=html_gz)
+                except Exception:  # noqa: BLE001  (fall back to the page with one tag per file)
+                    traceback.print_exc()
+            if bundles is not None and rel.startswith("b/"):   # /b/<hash>.css|js: content-named, cached for a year
+                a = bundles.asset(rel[2:])
+                if a is None:
+                    return self._send(404, {"error": "not found"})
+                return self._send(200, a[0], a[2], "private, max-age=31536000, immutable", gz_body=a[1])
             base = FONTS if rel.startswith("static/") else UI
             rel = rel[7:] if rel.startswith("static/") else rel
             f = (base / rel).resolve()
             if base.resolve() not in f.parents or not f.is_file() or f.suffix not in TYPES:   # no way out of the folder
                 return self._send(404, {"error": "not found"})
-            return self._send(200, f.read_bytes(), TYPES[f.suffix])
+            if rel == "index.html":   # ?nobundle=1: the original page, never cached
+                return self._send(200, f.read_bytes(), TYPES[f.suffix])
+            tag = speed.etag(f.stat())   # a file outside the bundles: the browser asks again, 304 when unchanged
+            if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+                self._code = 304
+                self.send_response(304)
+                self.send_header("ETag", tag)
+                self.send_header("Cache-Control", "no-cache")
+                for k, v in getattr(self, "_extra", []):
+                    self.send_header(k, v)
+                self.end_headers()
+                return None
+            return self._send(200, f.read_bytes(), TYPES[f.suffix], "no-cache", headers=[("ETag", tag)])
+
+        def do_HEAD(self):  # noqa: N802
+            self._head = True
+            try:
+                self.do_GET()
+            finally:
+                self._head = False
 
         def do_GET(self):  # noqa: N802
+            self._ckey, self._xcache, self._t0 = None, None, time.perf_counter()
             u = urlparse(self.path)
             q = {k: v[-1] for k, v in parse_qs(u.query).items()}
             if self._gate_get(u, q) is None:
@@ -261,8 +350,28 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 if u.path == "/api/people":
                     return self._send(200, access.people(R()))
                 if not u.path.startswith("/api/"):
-                    return self._static(u.path)
+                    if u.path.rstrip("/") == "/guide":   # the reference guide (core/console/guide.py via desk_routes)
+                        from core.console import desk_routes  # noqa: PLC0415
+                        page = desk_routes.handle_page(R(), "/guide")
+                        if page is not None:
+                            return self._send(200, page.encode("utf-8"), "text/html")
+                    return self._static(u.path, q)
                 p = u.path[5:]
+                kind = cacheable(p)
+                if kind:   # a pure read: answer from memory when the brand's data has not changed since
+                    key = (str(R()), p, tuple(sorted(q.items())), self._nomoney, self._by if kind == "desk" else "",
+                           cache.signature(R()))
+                    hit = cache.get(key, CACHE_TTL[kind])
+                    self._xcache = "miss" if hit is None else "hit"
+                    if hit is not None:   # scrub stays per person: a person who may not see money gets it scrubbed
+                        return self._send(200, json.loads(hit) if self._nomoney else hit)
+                    self._ckey, self._cgen = key, cache.gen
+                if p.startswith("desk/"):   # the buyer's desk (PRD-buyer-desk.md): core/console/desk_routes.py
+                    from core.console import desk_routes  # noqa: PLC0415
+                    r = desk_routes.handle_get(R(), p, q, {"by": self._by, "nomoney": self._nomoney})
+                    if isinstance(r, tuple):
+                        return self._download(*r)
+                    return self._send(200, r)
                 if self._nomoney and p in ("data", "data/table", "data/csv"):
                     return self._data_nomoney(p, q)
                 if p == "prefs":   # this person's look and layout (core/console/prefs.py)
@@ -417,6 +526,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
 
         def do_POST(self):  # noqa: N802
             """The role check, people/*, a guide's words to memory, then the routes below; every POST is logged."""
+            self._ckey, self._xcache, self._t0 = None, None, time.perf_counter()
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():   # unread body: never reuse this
+                self.close_connection = True
             n = int(self.headers.get("Content-Length") or 0)
             self._raw = self.rfile.read(n) if n else b""
             u = urlparse(self.path)
@@ -464,6 +576,8 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 traceback.print_exc()
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             finally:
+                if p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check"):   # a write may change any cached read: start afresh (these change none)
+                    cache.clear()
                 try:
                     access.log_action(R(), who, p, body, getattr(self, "_code", 500), need)
                 except Exception:  # noqa: BLE001
@@ -474,6 +588,10 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 b = json.loads(self._raw or b"{}")
                 p = urlparse(self.path).path[5:]
                 by = self._by
+                if p.startswith("desk/"):   # the buyer's desk: core/console/desk_routes.py
+                    from core.console import desk_routes  # noqa: PLC0415
+                    return self._send(200, desk_routes.handle_post(R(), p, b if isinstance(b, dict) else {},
+                                                                   {"by": by, "nomoney": self._nomoney}, lock))
                 if p in ("controls", "controls/check", "ads/refresh", "refresh/meta", "ads/rebuild", "agent/state"):   # owner controls
                     from core.console import controls  # noqa: PLC0415
                     if p == "controls/check":   # read-only connector check through a headless Claude
