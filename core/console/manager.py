@@ -46,6 +46,13 @@ def _num(v, nd=2):
     return None if f != f else round(f, nd)
 
 
+def _one_setting(frame, keys):
+    variants = frame.groupby([*keys, "attribution_setting"], as_index=False).agg(last=("date", "max"), days=("date", "nunique"))
+    chosen = (variants.sort_values(["last", "days", "attribution_setting"], ascending=[False, False, True])
+              .drop_duplicates(keys))
+    return frame.merge(chosen[[*keys, "attribution_setting"]], on=[*keys, "attribution_setting"])
+
+
 def derive(m: dict) -> dict:
     """Meta's columns from the sums: CPM, link CTR, cost per click, cost per landing page view, CPA, ROAS."""
     s, i, c, lpv, p = (float(m.get(k) or 0) for k in ("spend", "impressions", "link_clicks", "landing_page_views", "purchases"))
@@ -100,7 +107,8 @@ def _q(con, sql: str, args=()) -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | None = None, show: str = "delivery") -> dict:
+def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | None = None, show: str = "delivery",
+         include_profit: bool = True) -> dict:
     t0 = time.perf_counter()
     root = Path(root)
     if level not in LEVELS:
@@ -121,9 +129,9 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         if parent:
             mw += f" AND CAST({ 'campaign_id' if level == 'adset' else 'adset_id' } AS VARCHAR) = ?"
             margs.append(str(parent))
-        m = _q(con, f"SELECT CAST(entity_id AS VARCHAR) entity_id, any_value(entity_name) AS name, date, "
+        m = _q(con, f"SELECT CAST(entity_id AS VARCHAR) entity_id, any_value(entity_name) AS name, date, attribution_setting, "
                     + ", ".join(f"CAST(sum({k}) AS DOUBLE) {k}" for k in SUMS)
-                    + f" FROM main.meta_daily_insights WHERE {mw} GROUP BY entity_id, date", margs)  # noqa: S608
+                    + f" FROM main.meta_daily_insights WHERE {mw} GROUP BY entity_id, date, attribution_setting", margs)  # noqa: S608
         ratio, win = api._gp_ratio(con, frm, to)  # noqa: SLF001
         kids = {}
         if level in CHILD:
@@ -136,7 +144,10 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         con.close()
     poas = win is not None
     agg = {}
+    mixed_attribution = m["attribution_setting"].nunique() > 1
     if not m.empty:
+        if mixed_attribution:
+            m = _one_setting(m, ["entity_id"])
         if poas:
             m = api._with_gp(m, ratio, win)  # noqa: SLF001
         cols = list(SUMS) + (["gross_profit"] if poas and "gross_profit" in m else [])
@@ -159,7 +170,7 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
             r["children"], r["children_live"] = n, nl
         rec = recs.get((level, i))
         if rec and (level, i, rec["verdict"]) not in muted:
-            r["rec"] = rec
+            r["rec"] = rec if include_profit else {k: v for k, v in rec.items() if k not in {"why", "means", "pause_bar"}}
         out.append(r)
     for i, x in agg.items():   # spent in the dates but missing from the entity table: show, no switch
         if i not in seen:
@@ -170,7 +181,7 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         tot["gross_profit"] = sum(float((agg.get(r["id"]) or {}).get("gross_profit") or 0) for r in out)
     return {"from": frm, "to": to, "level": level, "parent": parent, "rows": out, "totals": derive(tot), "poas": poas,
             "breakeven_roas": (recs.get("_basis") or {}).get("breakeven_roas") or _breakeven(root), "mode": mode(root), "ms": round((time.perf_counter() - t0) * 1000),
-            "breakdowns": BREAKDOWNS, "rec_basis": recs.get("_basis")}
+            "breakdowns": BREAKDOWNS, "rec_basis": recs.get("_basis"), "mixed_attribution": mixed_attribution}
 
 
 # ------------------------------------------------------------------ breakdowns
@@ -269,12 +280,18 @@ def recommendations(root: Path, con=None) -> dict:
         if last is None:
             return {}
         last = str(last)[:10]
-        key = (str(root), last, _mtime(root / "tuning.yaml"))
+        key = (str(root), last, _mtime(root / "tuning.yaml"), _mtime(root / "warehouse.duckdb"))
         with _lock:
             if _cache.get("recs_key") == key:
                 return _cache["recs"]
         start = str((pd.Timestamp(last) - pd.Timedelta(days=120)).date())
-        daily = _q(con, "SELECT level, CAST(entity_id AS VARCHAR) campaign_id, entity_name campaign_name, date, "
+        settings = con.execute("""SELECT DISTINCT attribution_setting FROM main.meta_daily_insights
+                                  WHERE level='account' AND date BETWEEN ? AND ?""", [start, last]).fetchall()
+        values = {r[0] for r in settings}
+        setting = "default" if "default" in values else (next(iter(values)) if len(values) == 1 else None)
+        if setting is None:
+            return {}
+        daily = _q(con, "SELECT level, CAST(entity_id AS VARCHAR) campaign_id, entity_name campaign_name, date, attribution_setting, "
                         "CAST(spend AS DOUBLE) spend, CAST(purchase_value AS DOUBLE) purchase_value, CAST(purchases AS DOUBLE) purchases "
                         "FROM main.meta_daily_insights WHERE level IN ('campaign','adset','ad') AND date BETWEEN ? AND ?", [start, last])
         live, budgets = {}, {}
@@ -284,7 +301,8 @@ def recommendations(root: Path, con=None) -> dict:
             live[lv] = set(e[e.eff.astype(str).str.upper().eq("ACTIVE")].id) if not e.empty else set()
             budgets[lv] = {r["id"]: r["budget"] for r in e.to_dict("records") if r.get("budget") == r.get("budget") and r.get("budget")}
         acct = _q(con, "SELECT CAST(sum(spend) AS DOUBLE) s, CAST(sum(purchases) AS DOUBLE) p FROM main.meta_daily_insights "
-                       "WHERE level='account' AND date > ?", [str((pd.Timestamp(last) - pd.Timedelta(days=90)).date())])
+                       "WHERE level='account' AND date > ? AND attribution_setting=?",
+                  [str((pd.Timestamp(last) - pd.Timedelta(days=90)).date()), setting])
     finally:
         if own:
             con.close()
@@ -292,6 +310,7 @@ def recommendations(root: Path, con=None) -> dict:
     out: dict = {}
     if not be or daily.empty:
         return out
+    daily = _one_setting(daily, ["level", "campaign_id"])
     pr = _judge_mod()
     from core.engine.tuning import Tuning  # noqa: PLC0415
     k = pr.knobs(Tuning(root), root)
@@ -311,11 +330,14 @@ def recommendations(root: Path, con=None) -> dict:
             v = pr.judge(d, be, cpa, k, live[lv], cal)
         except Exception:  # noqa: BLE001  (a level the rules cannot read: no recommendation there)
             continue
+        evidence_to = str(d["date"].max())[:10]
+        by_entity = d.set_index("campaign_id")["attribution_setting"].to_dict()
         for r in v.to_dict("records"):
             rec = _rec(lv, r, budgets[lv].get(r["campaign_id"]), k)
             if rec:
-                out[(lv, r["campaign_id"])] = rec
-    out["_basis"] = {"to": last, "window_days": int(k["pause_window_days"]), "breakeven_roas": be, "target_cpa": round(cpa),
+                out[(lv, r["campaign_id"])] = {**rec, "evidence_to": evidence_to,
+                                               "evidence_attribution": by_entity.get(r["campaign_id"])}
+    out["_basis"] = {"to": last, "window_days": int(k["pause_window_days"]), "breakeven_roas": be, "target_cpa": round(cpa), "attribution_setting": setting,
                      "scale_step_pct": k["scale_step_pct"]}
     with _lock:
         _cache.update(recs_key=key, recs=out)
@@ -339,6 +361,7 @@ def _rec(level: str, r: dict, budget, k: dict) -> dict | None:
                          "the spend; you can turn it back on any time."}
     if v == "scale":
         step = float(k["scale_step_pct"])
+        base["roas_prev_window"] = _num(r.get("roas_prev_window"))
         if budget:
             new = round(float(budget) * (1 + step / 100))
             return {**base, "label": f"Raise budget {step:g}%", "action": "budget", "value": new, "tone": "good",

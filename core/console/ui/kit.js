@@ -250,20 +250,10 @@
     el.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
     return el;
   }
-  let pinned = null;
   function help(c, { label = "What this means" } = {}) {
-    const txt = typeof c === "string" ? c : [c.title, c.body].filter(Boolean).join(": ");
-    const b = h("button", { type: "button", class: "k-help", "aria-label": `${label}: ${txt}` }, "i");
-    const show = () => tip.at(b, content(c));
-    b.addEventListener("pointerenter", show);
-    b.addEventListener("pointerleave", () => { if (pinned !== b) tip.hide(); });
-    b.addEventListener("focus", show);
-    b.addEventListener("blur", () => { if (pinned === b) pinned = null; tip.hide(); });
-    b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); pinned = pinned === b ? null : b; pinned ? show() : tip.hide(); });
-    b.addEventListener("keydown", (e) => { if (e.key === "Escape") { pinned = null; tip.hide(); } });
-    return b;
+    const text = typeof c === "string" ? c : [c.title, c.body].filter(Boolean).join(". ");
+    return UI.info(text, { label, className: "k-help", render: () => content(c) });
   }
-  document.addEventListener("pointerdown", (e) => { if (pinned && !pinned.contains(e.target)) { pinned = null; tip.hide(); } });
   const label = (text, c) => h("span", { class: "k-label" }, text, c ? help(c) : null);
   function details({ title, sub, body }, text = "How it works") {
     return h("button", { type: "button", class: "k-more", onclick: () => UI.drawer({ title, sub, body }) },

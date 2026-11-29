@@ -362,6 +362,9 @@
   /* ------------------------------------------------------------------ render */
   async function render(el, ctx) {
     K.skeleton(el, "dashboard");
+    const [target, from, to] = ctx.params || [];
+    const linkedPeriod = target && location.hash.split("/")[1] === target && from === ctx.range.asked.from && to === ctx.range.asked.to;
+    if (linkedPeriod) st.days = "all";
     const q = `from=${encodeURIComponent(ctx.range.from)}&to=${encodeURIComponent(ctx.range.to)}&days=${st.days}`;
     const [d, ads] = await Promise.all([ctx.api(`/api/profit?${q}`), ctx.api("/api/ads").catch(() => null)]);
     UI.campaignColor.seed((d.campaigns || []).map((c) => c.campaign_id)); // spend order: biggest campaigns get the first colours
@@ -395,10 +398,12 @@
 
     K.layout(el, "profit", [bubbleCard(d, ads, pick), distCard(d, ads), heatCard(d), splitCard(d), waterfallCard(d), spreadCard(d), camps, mvsCard(d), funnelCard(d)]);
 
-    // #profit/<campaign_id> (from Today's table or the Ctrl+K menu) opens that campaign's drawer
-    const want = ctx.params && ctx.params[0] ? decodeURIComponent(ctx.params[0]) : null;
-    const hit = want && d.campaigns.find((c) => String(c.campaign_id) === want);
-    if (hit) { history.replaceState(null, "", "#profit"); openCampaign(hit, d); }
+    // A campaign link opens its details. Preserve report dates for later changes to the Profit view.
+    if (el.isConnected && target && location.hash.split("/")[1] === target) {
+      const hit = d.campaigns.find((c) => encodeURIComponent(c.campaign_id) === target);
+      if (linkedPeriod || hit) history.replaceState(null, "", linkedPeriod ? ["#profit", "", from, to].join("/") : "#profit");
+      if (hit) openCampaign(hit, d);
+    }
   }
 
   window.SCREENS = window.SCREENS || [];

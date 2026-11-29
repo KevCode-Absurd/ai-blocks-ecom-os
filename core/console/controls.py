@@ -315,6 +315,13 @@ def create(root: Path, body: dict, by: str = "owner", executor=None) -> dict:
         if level != "ad":
             raise ValueError("launch copies one ad: pick an ad")
     tid = f"OC-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+    if cfg0.get("mode") == "publish":
+        expected = {"pause": "Spend should stop on this item.", "restart": "Delivery should resume.",
+                    "budget": "Daily spend should move toward the new budget.",
+                    "placements": "Delivery should stop in the removed placements.",
+                    "launch": "The copy should begin delivery."}
+        break_even = api.breakeven(root)
+        extra["review"] = {"expected": expected[action], "profit_rollback_roas": break_even if break_even and action != "pause" else None}
     t = {"ticket_id": tid, "at": datetime.now().isoformat(timespec="seconds"), "by": by, "source": "owner_control",
          "action": action, "level": level, "entity_id": eid, "entity_name": ent["name"],
          "status_before": ent["status"], "effective_before": ent["effective"], "why": str(body.get("why") or "")[:300],

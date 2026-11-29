@@ -3,19 +3,32 @@
    CPM, link clicks, CTR, cost per click, landing page views, cost per view, adds to cart, purchases, cost per purchase,
    revenue, ROAS and ROAS on gross profit (POAS). A breakdown (age, gender, placement, platform, format, device, region)
    adds rows under each line and under the account total. Each row carries the agent's recommended action (its own
-   pause and scale rules): hover it for what it means and why, Accept does it, Reject asks why and the reason goes to
-   the agent's memory. Tick rows to change several at once. The switch at the top right sets what a click may do in
+   pause and scale rules). Review the recommendation to see the evidence and decide what to do. Select rows for
+   bulk changes. The mode control sets what a confirmed change may do in
    Meta: Read only (nothing is sent), Draft (staged, never published) or Publish.
    Reads GET /api/manager, /api/manager/breakdown, /api/actions. Writes POST /api/controls (the owner's change, the
-   same ticket as the Ads screen), /api/manager/reject, /api/manager/mode, /api/actions/decide.
+   same ticket as the Ads screen), /api/manager/reject, /api/manager/mode.
    Styles: screens/manager.css (prefix am-). */
 (() => {
   "use strict";
-  const { h, fmt, toast } = window.UI;
+  const { h, fmt, dates, toast } = window.UI;
   const K = window.K;
-  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 9v10.5"/></svg>';
-  const CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-  const html = (x) => h("span", { html: x, style: { display: "contents" } });
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-11 0v11m4-4h3m-3-3h3"/></svg>';
+  const GLYPHS = {
+    search: '<circle cx="10.8" cy="10.8" r="5.8"/><path d="m15 15 4 4"/>',
+    campaign: '<path d="M8 8 18 4v16l-10-4H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h3Zm0 0v8m0 0 2 5"/>',
+    adset: '<rect x="7" y="7" width="13" height="13" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>',
+    ad: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8m-8 4h5"/>',
+    chevron: '<path d="m9 6 6 6-6 6"/>',
+    arrow: '<path d="M4 12h15m-5-5 5 5-5 5"/>',
+    up: '<path d="M12 19V5m-5 5 5-5 5 5"/>',
+    down: '<path d="M12 5v14m-5-5 5 5 5-5"/>',
+    pause: '<path d="M9 6v12m6-12v12"/>',
+    trend: '<path d="m4 17 6-6 4 4 6-8m-5 0h5v5"/>',
+    clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/>',
+  };
+  const glyph = (name) => h("span", { class: "am-glyph", "aria-hidden": "true",
+    html: '<svg viewBox="0 0 24 24">' + GLYPHS[name] + "</svg>" });
   const LEVELS = [["campaign", "Campaigns"], ["adset", "Ad sets"], ["ad", "Ads"]];
   const ONE = { campaign: "campaign", adset: "ad set", ad: "ad" };
   const CHILD = { campaign: "adset", adset: "ad" };
@@ -27,7 +40,12 @@
   const x2 = (v) => (ok(v) ? (+v).toFixed(2) + "×" : "—");
   const pct = (v) => (ok(v) ? (+v).toFixed(2) + "%" : "—");
   const COLS = [
-    { k: "spend", label: "Amount spent", f: money, tip: "What Meta charged in the dates." },
+    { k: "spend", label: "Spend", f: money },
+    { k: "purchases", label: "Purchases", f: num, tip: "Purchases attributed by Meta." },
+    { k: "cpa", label: "Cost / purchase", f: money },
+    { k: "purchase_value", label: "Meta revenue", f: money, tip: "Purchase value attributed by Meta." },
+    { k: "roas", label: "ROAS", f: x2, tip: "Meta revenue divided by spend." },
+    { k: "poas", label: "POAS", f: x2, tip: "Estimated gross profit divided by spend.", poas: true },
     { k: "impressions", label: "Impressions", f: num },
     { k: "cpm", label: "CPM", f: money, tip: "Cost per 1,000 impressions." },
     { k: "link_clicks", label: "Link clicks", f: num },
@@ -36,14 +54,9 @@
     { k: "landing_page_views", label: "Landing views", f: num, tip: "Landing page views: the page loaded after the click." },
     { k: "cost_lpv", label: "Cost / view", f: money, tip: "Cost per landing page view." },
     { k: "add_to_cart", label: "Adds to cart", f: num },
-    { k: "purchases", label: "Purchases", f: num, tip: "Purchases Meta credits to the ads (its attribution setting)." },
-    { k: "cpa", label: "Cost / purchase", f: money },
-    { k: "purchase_value", label: "Revenue", f: money, tip: "Purchase value Meta credits to the ads." },
-    { k: "roas", label: "ROAS", f: x2, tip: "Revenue Meta credits, divided by spend." },
-    { k: "poas", label: "POAS", f: x2, tip: "Gross profit (after product costs) divided by spend. Over 1× the ads pay for themselves.", poas: true },
   ];
   const S = { level: "campaign", show: "delivery", q: "", by: "", sort: "spend", desc: true, sel: new Map(), open: new Set(),
-    data: {}, kids: {}, bd: null, el: null, ctx: null, prio: null, limit: 300 };
+    data: {}, kids: {}, bd: null, el: null, ctx: null, prio: null, limit: 300, renderId: 0, drawId: 0 };
   const key = (r) => r.level + ":" + r.id;
 
   /* ---------------------------------------------------------------- data */
@@ -66,89 +79,108 @@
   /* ---------------------------------------------------------------- render */
   async function render(el, ctx) {
     S.el = el; S.ctx = ctx;
+    const renderId = ++S.renderId;
     if (!el.dataset.amBuilt) { K.skeleton && K.skeleton(el, "dashboard"); }
-    let d;
+    let d, prioritiesData;
     try {
-      [d, S.prio] = await Promise.all([load(S.level), ctx.api("/api/actions").catch(() => null)]);
+      [d, prioritiesData] = await Promise.all([load(S.level), ctx.api("/api/actions").catch(() => null)]);
     } catch (e) {
-      el.replaceChildren(); K.emptyState(el, { art: "chart", title: "Ads could not load", hint: e.message, action: { label: "Try again", onClick: () => { forget(); render(el, ctx); } } });
+      if (renderId !== S.renderId || !el.isConnected) return;
+      el.replaceChildren(); K.emptyState(el, { art: "chart", title: e.code === "warehouse_busy" ? "Reports are temporarily busy" : "Ads could not load",
+        hint: e.message, action: { label: "Try again", onClick: () => { forget(); render(el, ctx); } } });
       return;
     }
+    if (renderId !== S.renderId || !el.isConnected) return;
+    S.prio = prioritiesData;
     el.dataset.amBuilt = "1";
     el.classList.add("am");
-    el.replaceChildren(head(d), priorities(d), bulkBar(d), tableBox(d));
+    const activeLevel = el.querySelector(".am-tab:focus")?.dataset.level;
+    el.replaceChildren(head(d), priorities(), bulkBar(), tableBox());
+    if (activeLevel) el.querySelector(`.am-tab[data-level="${activeLevel}"]`)?.focus({ preventScroll: true });
     draw(d);
+    if (ctx.params?.[0] === "buying") {
+      history.replaceState(null, "", "#manager");
+      openBuyingDesk(d);
+    }
   }
 
   function head(d) {
-    const tabs = h("div", { class: "am-tabs", role: "tablist", "aria-label": "Level" }, LEVELS.map(([lv, label]) =>
-      h("button", { type: "button", role: "tab", class: "am-tab", "aria-selected": String(S.level === lv),
-        onclick: () => { if (S.level === lv) return; S.level = lv; S.open.clear(); S.sel.clear(); render(S.el, S.ctx); } }, label)));
-    const q = h("input", { class: "field sm am-q", type: "search", placeholder: "Search by name or id", value: S.q, "aria-label": "Search ads" });
+    const tabs = h("div", { class: "am-tabs", role: "group", "aria-label": "Ad hierarchy" }, LEVELS.map(([lv, label]) =>
+      h("button", { type: "button", class: "am-tab", dataset: { level: lv }, "aria-pressed": String(S.level === lv),
+        onclick: () => { if (S.level === lv) return; S.level = lv; S.open.clear(); S.sel.clear(); render(S.el, S.ctx); } }, glyph(lv), label)));
+    const q = h("input", { class: "field sm am-q", type: "search", placeholder: "Search " + LEVELS.find(([lv]) => lv === S.level)[1].toLowerCase(),
+      value: S.q, "aria-label": "Search by name or ID" });
     let t0 = 0;
-    q.addEventListener("input", () => { clearTimeout(t0); t0 = setTimeout(() => { S.q = q.value.trim().toLowerCase(); draw(d); }, 80); });
-    const show = h("select", { class: "field sm", "aria-label": "Which rows" },
-      h("option", { value: "delivery", selected: S.show === "delivery" || null }, "Had delivery or on"),
-      h("option", { value: "all", selected: S.show === "all" || null }, "All, including off"));
-    show.addEventListener("change", () => { S.show = show.value; forget(); render(S.el, S.ctx); });
+    q.addEventListener("input", () => {
+      clearTimeout(t0);
+      S.sel.clear();
+      drawBulk(d);
+      t0 = setTimeout(() => {
+        if (!q.isConnected) return;
+        S.q = q.value.trim().toLowerCase();
+        draw(d);
+      }, 80);
+    });
+    const show = h("select", { class: "field sm", "aria-label": "Delivery filter" },
+      h("option", { value: "delivery", selected: S.show === "delivery" || null }, "Active or delivered"),
+      h("option", { value: "all", selected: S.show === "all" || null }, "All statuses"));
+    show.addEventListener("change", () => { S.show = show.value; S.sel.clear(); drawBulk(d); forget(); render(S.el, S.ctx); });
     const by = h("select", { class: "field sm", "aria-label": "Breakdown" },
-      h("option", { value: "" }, "Breakdown: none"),
-      Object.entries(d.breakdowns || {}).map(([k, l]) => h("option", { value: k, selected: S.by === k || null }, "By " + l.toLowerCase())));
+      h("option", { value: "" }, "No breakdown"),
+      Object.entries(d.breakdowns || {}).map(([k, l]) => h("option", { value: k, selected: S.by === k || null }, l)));
     by.addEventListener("change", () => { S.by = by.value; S.bd = null; draw(d); });
-    return h("div", { class: "am-head" }, tabs, h("div", { class: "am-tools" }, q, show, by, modeSwitch(d)));
+    return h("div", { class: "am-head" }, h("div", { class: "am-toolbar" }, tabs, modeSwitch(d)),
+      h("div", { class: "am-tools" }, h("label", { class: "am-search" }, glyph("search"), q), show, by,
+        h("button", { class: "btn line am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow"))));
   }
 
+  function openBuyingDesk(d, entity) {
+    window.BuyerDesk.open({ from: d.from, to: d.to, entity, view: entity ? "diagnose" : "review", brandId: S.ctx.brand.id, onReview: reviewRec });
+  }
+
+  const MODES = { read: "Read only", draft: "Draft", publish: "Publish" };
   function modeSwitch(d) {
-    const box = h("span", { class: "am-mode" });
-    const seg = K.seg ? null : null;
-    const opts = [["read", "Read only", "Nothing reaches Meta: every click is recorded as what would change."],
-      ["draft", "Draft", "Changes are staged in Meta's draft (new ads stay paused) and never published. Pause and Turn on need Publish."],
-      ["publish", "Publish", "Changes go live in Meta, each one only on your click, and are read back."]];
-    const g = h("div", { class: "am-seg", role: "radiogroup", "aria-label": "What a click may do in Meta" }, opts.map(([m, label, why]) => {
-      const b = h("button", { type: "button", role: "radio", "aria-checked": String(d.mode === m), class: ["am-segb", d.mode === m && "on", m === "publish" && "pub"],
-        onclick: async () => {
-          if (d.mode === m) return;
-          if (m === "publish" && !window.confirm("Publish: clicks change your live Meta ads (each one only when you click). Switch?")) return;
-          try { await S.ctx.api("/api/manager/mode", { method: "POST", body: { mode: m } }); toast(`${label}: ${why}`, "ok", { ms: 5000 }); forget(); render(S.el, S.ctx); }
-          catch (e) { toast(e.message, "err"); }
-        } }, label);
-      K.tip(b, { title: label, body: why });
-      return b;
-    }));
-    box.append(g);
-    void seg;
-    return box;
+    const select = h("select", { class: "field sm", "aria-label": "Meta mode" },
+      Object.entries(MODES).map(([m, label]) => h("option", { value: m, selected: d.mode === m || null }, label)));
+    select.addEventListener("change", async () => {
+      const m = select.value;
+      select.value = d.mode;
+      if (m === "publish" && !window.confirm("Confirmed changes will go live in Meta. Switch to Publish?")) return;
+      select.disabled = true;
+      try {
+        await S.ctx.api("/api/manager/mode", { method: "POST", body: { mode: m } });
+        toast("Meta mode set to " + MODES[m] + ".");
+        if (select.isConnected) { forget(); render(S.el, S.ctx); }
+      } catch (e) { toast(e.message, "err"); }
+      finally { select.disabled = false; }
+    });
+    return h("div", { class: ["am-mode", d.mode === "publish" && "publishing"] },
+      h("span", { "aria-hidden": "true" }, "Meta mode"), select,
+      K.help("Read only records a preview. Draft uses Meta drafts where available. Publish applies confirmed changes in Meta.", { label: "What each Meta mode does" }));
   }
 
-  function priorities(d) {
+  function priorities() {
     const items = ((S.prio && S.prio.items) || []).filter((x) => x.status === "waiting");
     if (!items.length) return h("span", { hidden: true });
     return h("section", { class: "am-prio", "aria-label": "The agent's priorities" },
-      h("div", { class: "am-prio-h" }, h("b", null, "Agent's priorities"), h("span", { class: "am-n" }, String(items.length))),
-      items.map((x) => {
-        const label = h("span", { class: "am-prio-t" }, x.title || x.action);
-        K.tip(label, { title: x.title, body: [x.why, x.undo ? "Undo: " + x.undo : null, x.confidence ? `Confidence: ${x.confidence}` : null].filter(Boolean).join("\n\n") });
-        return h("div", { class: "am-prio-r" }, label,
-          h("span", { class: "am-acts" },
-            h("button", { type: "button", class: "btn primary sm", onclick: () => decideProposal(x, "approved") }, "Accept"),
-            h("button", { type: "button", class: "btn line sm", onclick: () => rejectBox({ title: x.title, onSave: (kind, note) => decideProposal(x, "rejected", reasonText(kind, note)) }) }, "Reject")));
-      }));
+      h("div", { class: "am-prio-h" }, h("b", null, "Awaiting approval"), h("span", { class: "am-n" }, String(items.length))),
+      items.map((x) => h("a", { class: "am-prio-r", href: "#actions/" + encodeURIComponent(x.ticket_id) },
+        h("span", null, x.title || x.action), h("span", { class: "am-prio-review" }, "Review", glyph("arrow")))));
   }
-  async function decideProposal(x, decision, why = "") {
-    try {
-      const r = await S.ctx.api("/api/actions/decide", { method: "POST", body: { ticket_id: x.ticket_id, decision, why } });
-      toast(decision === "approved" ? (r.message || "Accepted.") : "Rejected. Your reason is saved for the agent.", "ok", { ms: 5000 });
-      render(S.el, S.ctx);
-    } catch (e) { toast(e.message, "err"); }
-  }
-  const reasonText = (kind, note) => (REASONS.find(([k]) => k === kind) || [, "Something else"])[1] + (note ? `: ${note}` : "");
 
-  function bulkBar(d) {
-    S.bar = h("div", { class: "am-bulk", hidden: true, role: "region", "aria-label": "Change the ticked rows" });
+  function bulkBar() {
+    S.bar = h("div", { class: "am-bulk", hidden: true, role: "region", "aria-label": "Actions for selected rows" });
     return S.bar;
   }
   function drawBulk(d) {
     const rows = [...S.sel.values()];
+    const all = S.tbl?.querySelector("thead input[type=checkbox]");
+    if (all) {
+      const keys = [...S.tbl.querySelectorAll(".am-r:not(.kid)")].map((r) => r.dataset.k);
+      const count = keys.filter((k) => S.sel.has(k)).length;
+      all.checked = !!keys.length && count === keys.length;
+      all.indeterminate = count > 0 && count < keys.length;
+    }
     S.bar.hidden = !rows.length;
     if (!rows.length) return;
     const can = (f) => rows.filter(f);
@@ -156,16 +188,16 @@
     const recs = can((r) => r.rec && r.rec.action), sets = can((r) => r.level === "adset" && r.status === "ACTIVE");
     const b = (label, list, fn) => (list.length ? h("button", { type: "button", class: "btn line sm", onclick: fn }, `${label} (${list.length})`) : null);
     S.bar.replaceChildren(...[
-      h("b", null, `${rows.length} ticked`),
+      h("b", null, `${rows.length} selected`),
       b("Pause", pausable, () => applyMany(pausable.map((r) => ({ r, action: "pause" })), "pause")),
       b("Turn on", startable, () => applyMany(startable.map((r) => ({ r, action: "restart" })), "turn on")),
-      b("Accept recommendations", recs, () => applyMany(recs.map((r) => ({ r, action: r.rec.action, value: r.rec.value })), "accept the recommendation for")),
+      b("Review recommendations", recs, () => confirmMany(recs.map((r) => ({ r, action: r.rec.action, value: r.rec.value })), "Review recommendations")),
       b("Remove placements", sets, () => placementsFor(sets)),
       h("button", { type: "button", class: "btn text sm", onclick: () => { S.sel.clear(); draw(d); } }, "Clear")].filter(Boolean));
   }
 
   function tableBox() {
-    S.tbl = h("div", { class: "am-tw" });
+    S.tbl = h("div", { class: "am-tw", tabindex: 0, role: "region", "aria-label": "Ads performance table" });
     S.foot = h("p", { class: "am-foot" });
     return h("section", { class: "card am-card" }, S.tbl, S.foot);
   }
@@ -182,40 +214,58 @@
   const match = (r) => !S.q || String(r.name).toLowerCase().includes(S.q) || String(r.id) === S.q;
 
   async function draw(d) {
+    const drawId = ++S.drawId, renderId = S.renderId;
     const cols = COLS.filter((c) => !c.poas || d.poas);
-    const th = (c) => {
-      const b = h("button", { type: "button", class: ["am-sort", S.sort === c.k && "on"], onclick: () => { S.desc = S.sort === c.k ? !S.desc : true; S.sort = c.k; draw(d); } },
-        c.label, S.sort === c.k ? (S.desc ? " ↓" : " ↑") : "");
-      if (c.tip) K.tip(b, c.tip);
-      return h("th", { class: "n", scope: "col" }, b);
+    const th = (c, cls) => {
+      const active = S.sort === c.k;
+      const b = h("button", { type: "button", class: ["am-sort", active && "on"], dataset: { sort: c.k },
+        onclick: () => { S.desc = active ? !S.desc : c.k !== "name"; S.sort = c.k; draw(d); } },
+        c.label, active ? glyph(S.desc ? "down" : "up") : null);
+      if (c.tip) { K.tip(b, c.tip); b.setAttribute("aria-description", c.tip); }
+      return h("th", { class: cls || "n", scope: "col", "aria-sort": active ? (S.desc ? "descending" : "ascending") : null }, b);
     };
     const rows = sorted((d.rows || []).filter(match));
-    const all = h("input", { type: "checkbox", "aria-label": "Tick every row", checked: rows.length && rows.every((r) => S.sel.has(key(r))) || null,
-      onchange: (e) => { rows.forEach((r) => (e.target.checked ? S.sel.set(key(r), r) : S.sel.delete(key(r)))); draw(d); } });
-    const thead = h("thead", null, h("tr", null, h("th", { class: "am-ck" }, all), h("th", { class: "am-sw", scope: "col" }, "On"),
-      h("th", { class: "am-nm", scope: "col" }, h("button", { type: "button", class: ["am-sort", S.sort === "name" && "on"], onclick: () => { S.desc = S.sort === "name" ? !S.desc : false; S.sort = "name"; draw(d); } }, ONE[S.level][0].toUpperCase() + ONE[S.level].slice(1))),
-      h("th", { class: "am-rc", scope: "col" }, "Recommended"), cols.map(th)));
-    const body = h("tbody");
-    // the account total, with its breakdown
-    body.append(h("tr", { class: "am-tot" }, h("td"), h("td"), h("td", { class: "am-nm" }, h("b", null, `Total: ${fmt.num(rows.length)} ${ONE[S.level]}${rows.length === 1 ? "" : "s"}`),
-      h("small", null, ` ${fmt.range(d.from, d.to)}`)), h("td"), cols.map((c) => h("td", { class: "n num" }, c.f(d.totals[c.k])))));
     const shown = rows.slice(0, S.limit);
+    const all = h("input", { type: "checkbox", "aria-label": "Select all displayed rows", disabled: !shown.length,
+      onchange: (e) => {
+        shown.forEach((r) => (e.target.checked ? S.sel.set(key(r), r) : S.sel.delete(key(r))));
+        for (const row of S.tbl.querySelectorAll(".am-r:not(.kid)")) row.querySelector("input").checked = e.target.checked;
+        drawBulk(d);
+      } });
+    const nameLabel = ONE[d.level][0].toUpperCase() + ONE[d.level].slice(1);
+    const thead = h("thead", null, h("tr", null, h("th", { class: "am-ck", scope: "col", "aria-label": "Select" }, all),
+      h("th", { class: "am-sw", scope: "col" }, "On"), th({ k: "name", label: nameLabel }, "am-nm"),
+      h("th", { class: "am-rc", scope: "col" }, "Recommendation", d.rec_basis ? K.help(
+        "Based on recent data through " + fmt.date(d.rec_basis.to) + ".", { label: "Recommendation dates" }) : null),
+      cols.map((c) => th(c))));
+    const body = h("tbody");
+    const period = d.from === d.to ? fmt.date(d.from) : fmt.range(d.from, d.to);
+    body.append(h("tr", { class: "am-tot" }, h("td", { class: "am-ck" }), h("td", { class: "am-sw" }), h("td", { class: "am-nm" }, h("b", null, "Account total"),
+      h("small", null, " · " + period)), h("td"), cols.map((c) => h("td", { class: "n num" }, c.f(d.totals[c.k])))));
     let bd = null;
     if (S.by) {
-      try { bd = await bdFor(d.level, shown.map((r) => r.id)); } catch (e) { toast(e.message, "err"); }
+      try { bd = await bdFor(d.level, shown.map((r) => r.id)); }
+      catch (e) { if (drawId === S.drawId && renderId === S.renderId) toast(e.message, "err"); }
+      if (drawId !== S.drawId || renderId !== S.renderId || !S.tbl.isConnected) return;
       if (bd && bd.groups.account) for (const g of bd.groups.account) body.append(subRow(g, cols, 0, "account"));
     }
     for (const r of shown) for (const tr of rowEls(r, cols, 0, bd)) body.append(tr);
+    if (!shown.length) body.append(h("tr", { class: "am-empty" },
+      h("td", { colspan: 4 }, S.q ? "No matches. Try a different name or ID." : "No rows for this date range and delivery filter."),
+      h("td", { colspan: cols.length })));
+    const visibleKeys = new Set([...body.querySelectorAll(".am-r")].map((r) => r.dataset.k));
+    for (const k of S.sel.keys()) if (!visibleKeys.has(k)) S.sel.delete(k);
+    const activeSort = S.tbl.contains(document.activeElement) && document.activeElement.dataset.sort;
+    const activeDisclosure = S.tbl.contains(document.activeElement) && document.activeElement.closest("button.am-expand")?.closest("tr")?.dataset.k;
     S.tbl.replaceChildren(h("table", { class: "am-t" }, thead, body));
-    if (S.by && bd) {
-      const later = [];
-      for (const k of S.open) if (S.kids[k]) later.push(k);
-      void later;
-    }
-    S.foot.replaceChildren(...[
-      rows.length > S.limit ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.limit += 300; draw(d); } }, `Show ${Math.min(300, rows.length - S.limit)} more of ${fmt.num(rows.length)}`) : null,
-      h("span", null, `${fmt.num((d.rows || []).length)} ${ONE[S.level]}s · read in ${d.ms} ms` + (bd && bd.note ? ` · ${bd.note}` : "")
-        + (d.rec_basis ? ` · recommendations from the agent's rules on the ${d.rec_basis.window_days} days to ${fmt.date(d.rec_basis.to)} (break-even ROAS ${(+d.rec_basis.breakeven_roas).toFixed(2)})` : ""))].filter(Boolean));
+    if (activeSort) S.tbl.querySelector(`[data-sort="${activeSort}"]`)?.focus({ preventScroll: true });
+    if (activeDisclosure) [...body.querySelectorAll(".am-r")].find((tr) => tr.dataset.k === activeDisclosure)?.querySelector(".am-expand")?.focus({ preventScroll: true });
+    S.foot.replaceChildren(
+      h("span", { role: "status" }, fmt.num(rows.length) + (S.q ? " matching " : " ") + ONE[S.level] + (rows.length === 1 ? "" : "s")),
+      rows.length > S.limit ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.limit += 300; draw(d); } },
+        "Show " + Math.min(300, rows.length - S.limit) + " more") : "",
+      d.mixed_attribution ? h("span", null, "One attribution setting per item") : null,
+      bd?.note ? h("span", null, bd.note) : "");
     drawBulk(d);
   }
   async function bdFor(level, ids) {
@@ -233,10 +283,10 @@
     h("i", { class: ["am-g", "own", last && "last"], style: { left: `${10 + (depth - 1) * IND + 10}px` } })] : [];
   function rowEls(r, cols, depth, bd, rails = [], last = false) {
     const k = key(r), open = S.open.has(k), kidLv = CHILD[r.level];
-    const tw = kidLv && r.children ? h("button", { type: "button", class: ["am-tw", open && "open"], "aria-expanded": String(open),
-      "aria-label": (open ? "Hide " : "Show ") + (kidLv === "ad" ? "ads" : "ad sets"), onclick: () => toggleOpen(r) }, html(CHEV))
-      : h("span", { class: "am-tw none", "aria-hidden": "true" });
-    const ck = h("input", { type: "checkbox", "aria-label": "Tick " + r.name, checked: S.sel.has(k) || null,
+    const tw = kidLv && r.children ? h("button", { type: "button", class: ["am-expand", open && "open"], "aria-expanded": String(open),
+      "aria-label": `${open ? "Hide" : "Show"} ${kidLv === "ad" ? "ads" : "ad sets"} for ${r.name}`, onclick: () => toggleOpen(r) }, glyph("chevron"))
+      : h("span", { class: "am-expand none", "aria-hidden": "true" });
+    const ck = h("input", { type: "checkbox", "aria-label": "Select " + r.name, checked: S.sel.has(k) || null,
       onchange: (e) => { e.target.checked ? S.sel.set(k, r) : S.sel.delete(k); drawBulk(S.cur()); } });
     const on = String(r.status || "").toUpperCase() === "ACTIVE";
     const sw = r.status && ["ACTIVE", "PAUSED"].includes(String(r.status).toUpperCase())
@@ -245,36 +295,46 @@
       : h("span", { class: "am-dim" }, r.effective === "UNKNOWN" ? "new" : "—");
     const eff = r.effective && r.effective !== r.status ? h("small", { class: "am-eff" }, String(r.effective).toLowerCase().replace(/_/g, " ")) : null;
     const name = h("td", { class: "am-nm" }, ...guides(depth, rails, last), h("span", { class: "am-ind", style: { "--d": depth } }, tw,
-      h("span", { class: "am-nmw" }, h("b", { title: r.name }, r.name),
+      h("span", { class: "am-nmw" }, h("b", null,
+        h("button", { class: "am-inspect", type: "button", title: r.name, "aria-label": "Diagnose " + r.name, onclick: () => openBuyingDesk(S.cur(), r) }, r.name)),
         h("small", null, ...[depth ? h("span", { class: "am-lv" }, LVNAME[r.level]) : null,
           (r.level === "campaign" || r.level === "adset") && r.budget ? `${money(r.budget)} a day` : null,
           kidLv && r.children ? `${r.children_live || 0} of ${r.children} on` : null, eff].filter(Boolean).flatMap((x, n) => (n ? [" · ", x] : [x]))))));
     const tr = h("tr", { class: ["am-r", "lv-" + r.level, depth && "kid", depth && "d" + depth, open && S.kids[k] && "open", last && "last"], dataset: { k } },
       h("td", { class: "am-ck" }, ck), h("td", { class: "am-sw" }, sw), name, h("td", { class: "am-rc" }, recCell(r)),
-      cols.map((c) => h("td", { class: ["n", "num", c.k === "roas" && roasCls(r.roas), c.k === "poas" && (ok(r.poas) ? (+r.poas >= 1 ? "up" : "dn") : null)] }, c.f(r[c.k]))));
+      cols.map((c) => h("td", { class: "n num" }, c.k === "roas" ? roasMark(r.roas) : null, c.f(r[c.k]))));
     const out = [tr];
     if (bd && bd.groups[r.id]) for (const g of bd.groups[r.id]) out.push(subRow(g, cols, depth + 1, r.id));
     if (open && S.kids[k]) { const ks = sorted(S.kids[k].rows || []), sub = depth ? [...rails, !last] : [];
       ks.forEach((c, i) => out.push(...rowEls(c, cols, depth + 1, S.kids[k].bd, sub, i === ks.length - 1))); }
     return out;
   }
-  function roasCls(v) {
-    const be = S.cur() && S.cur().breakeven_roas;
-    return ok(v) && be ? (+v >= be ? "up" : "dn") : null;
+  function roasMark(v) {
+    const be = S.cur()?.breakeven_roas;
+    if (!ok(v) || !be) return null;
+    const above = +v >= be;
+    const label = (above ? "At or above" : "Below") + ` break-even (${x2(be)})`;
+    return h("span", { class: "am-roas-mark", role: "img", "aria-label": label, title: label }, glyph(above ? "up" : "down"));
   }
   function subRow(g, cols, depth) {
-    return h("tr", { class: "am-sub" }, h("td"), h("td"), h("td", { class: "am-nm" }, h("span", { class: "am-ind", style: { "--d": depth } }, h("span", { class: "am-tw none" }), h("span", { class: "am-bk" }, g.key))),
+    return h("tr", { class: "am-sub" }, h("td", { class: "am-ck" }), h("td", { class: "am-sw" }), h("td", { class: "am-nm" }, h("span", { class: "am-ind", style: { "--d": depth } }, h("span", { class: "am-expand none" }), h("span", { class: "am-bk" }, g.key))),
       h("td"), cols.map((c) => h("td", { class: "n num" }, c.f(g[c.k]))));
   }
   async function toggleOpen(r) {
-    const k = key(r);
+    const k = key(r), renderId = S.renderId;
     if (S.open.has(k)) { S.open.delete(k); return draw(S.cur()); }
     S.open.add(k);
     if (!S.kids[k]) {
       try {
         const kd = await load(CHILD[r.level], r.id);
-        S.kids[k] = { rows: kd.rows, bd: S.by ? await loadBreakdown(CHILD[r.level], kd.rows.map((x) => x.id)).catch(() => null) : null };
-      } catch (e) { S.open.delete(k); toast(e.message, "err"); }
+        if (renderId !== S.renderId || !S.el.isConnected) return;
+        const bd = S.by ? await loadBreakdown(CHILD[r.level], kd.rows.map((x) => x.id)).catch(() => null) : null;
+        if (renderId !== S.renderId || !S.el.isConnected) return;
+        S.kids[k] = { rows: kd.rows, bd };
+      } catch (e) {
+        if (renderId !== S.renderId || !S.el.isConnected) return;
+        S.open.delete(k); toast(e.message, "err");
+      }
     }
     draw(S.cur());
   }
@@ -284,35 +344,74 @@
   function recCell(r) {
     const rec = r.rec;
     if (!rec) return h("span", { class: "am-dim" }, "—");
-    const chip = h("span", { class: ["am-rec", rec.tone], tabindex: "0" }, rec.label);
-    K.tip(chip, { title: rec.label, body: [rec.means, rec.why ? "Why: " + rec.why : null,
-      rec.action === "budget" && rec.value ? `New daily budget: ${money(rec.value)}.` : null,
-      rec.days_overdue ? `Due ${rec.days_overdue} day${rec.days_overdue === 1 ? "" : "s"} ago.` : null].filter(Boolean).join("\n\n") });
-    return h("span", { class: "am-recw" }, chip,
-      rec.action ? h("button", { type: "button", class: "btn icon sm am-yes", "aria-label": `Accept: ${rec.label} ${r.name}`, title: "Accept", onclick: () => acceptRec(r) }, "✓") : null,
-      h("button", { type: "button", class: "btn icon sm am-no", "aria-label": `Reject: ${rec.label} ${r.name}`, title: "Reject and say why", onclick: () => rejectRec(r) }, "✕"));
+    const symbol = { pause: "pause", scale: "trend", hold_for_sale: "clock", launch_window: "clock" }[rec.verdict] || "arrow";
+    return h("button", { type: "button", class: ["am-rec", rec.action && "actionable"], "aria-haspopup": "dialog",
+      "aria-label": `Review recommendation: ${rec.label} for ${r.name}`, onclick: () => reviewRec(r) },
+      glyph(symbol), rec.label, glyph("chevron"));
   }
-  function acceptRec(r) {
+
+  function recommendationEvidence(rec, report) {
+    const basis = report?.rec_basis;
+    const days = basis?.window_days;
+    const end = rec.evidence_to || basis?.to;
+    const start = end && Number.isInteger(days) && days > 0 ? dates.add(end, 1 - days) : null;
+    const rangeText = start && start !== end ? fmt.range(start, end) : end && fmt.date(end);
+    const differentDates = start && (start !== report.from || end !== report.to);
+    const metrics = [
+      ["Spend", rec.spend_window, money],
+      ["Meta ROAS", rec.roas_window, x2],
+      ["Prior window ROAS", rec.roas_prev_window, x2],
+      ["Account break-even ROAS", basis?.breakeven_roas, x2],
+    ].filter(([, value]) => ok(value));
+    if (!rangeText && !metrics.length) return null;
+    return h("section", { class: "am-evidence", "aria-label": "Recommendation evidence" },
+      h("div", { class: "am-evidence-head" }, h("b", null, "Recent performance"), rangeText ? h("span", null, rangeText) : null),
+      metrics.length ? h("dl", { class: "am-evidence-metrics" },
+        metrics.map(([label, value, format]) => h("div", null, h("dt", null, label), h("dd", { class: "num" }, format(value))))) : null,
+      differentDates ? h("p", { class: "am-evidence-dates" }, "Table date range: " + (report.from === report.to ? fmt.date(report.to) : fmt.range(report.from, report.to))) : null);
+  }
+
+  function reviewRec(r, report = S.cur()) {
     const rec = r.rec;
-    confirmMany([{ r, action: rec.action, value: rec.value }], `${rec.label}: ${r.name}`, rec.means);
+    const mode = report?.mode;
+    const fin = rec.action ? confirmAction(mode, [{ r, action: rec.action, value: rec.value }]) : null;
+    const budget = rec.action === "budget" && ok(r.budget) && ok(rec.value);
+    window.UI.modal({
+      title: rec.label,
+      initialFocus: ".btn.line",
+      body: (b) => b.append(...[
+        h("p", { class: "am-m-name" }, r.name),
+        budget ? h("div", { class: "am-budget num" }, h("span", null, "Daily budget"), h("b", null, money(r.budget)), glyph("arrow"), h("b", null, money(rec.value))) : null,
+        recommendationEvidence(rec, report),
+        rec.why || rec.means ? h("p", { class: "am-m-note" }, rec.why || rec.means) : null,
+        rec.verdict === "scale" && !rec.action ? h("p", { class: "am-m-note" }, "Change the budget on the parent campaign or ad set.") : null,
+        rec.action ? modeNotice(mode, [rec]) : null,
+      ].filter(Boolean)),
+      actions: [
+        { label: "Dismiss recommendation", kind: "text", onClick: ({ close }) => { close(); rejectRec(r); } },
+        { label: fin ? "Cancel" : "Done", kind: "line" },
+        ...(fin ? [fin] : []),
+      ],
+    });
   }
   function rejectRec(r) {
     rejectBox({ title: `${r.rec.label}: ${r.name}`, onSave: async (kind, note) => {
       await S.ctx.api("/api/manager/reject", { method: "POST", body: { level: r.level, id: r.id, name: r.name, verdict: r.rec.verdict, label: r.rec.label, kind, note } });
       toast("Saved for the agent. This recommendation stays hidden for 14 days.", "ok", { ms: 5000 });
       delete r.rec;
-      draw(S.cur());
+      forget();
+      render(S.el, S.ctx);
     } });
   }
   function rejectBox({ title, onSave }) {
     const radios = REASONS.map(([k, label], i) => h("label", { class: "am-rr" }, h("input", { type: "radio", name: "am-why", value: k, checked: i === 0 || null }), h("span", null, label)));
-    const note = h("textarea", { class: "field", rows: "3", placeholder: "In your words, e.g. Men 25-34 buy gifts in December, keep them for now", "aria-label": "In your words" });
+    const note = h("textarea", { class: "field", rows: "3", placeholder: "Add context (optional)", "aria-label": "Additional context (optional)" });
     window.UI.modal({
-      title: "Why not?",
+      title: "Dismiss recommendation",
       body: (b) => b.append(h("p", { class: "am-m-name" }, title),
-        h("p", { class: "am-m-note" }, "The agent keeps your reason in its memory and reads it before suggesting something like this again."),
+        h("p", { class: "am-m-note" }, "Your reason helps the agent improve future recommendations."),
         h("div", { class: "am-rrs", role: "radiogroup", "aria-label": "Main reason" }, radios), note),
-      actions: [{ label: "Cancel", kind: "line" }, { label: "Save reason", kind: "primary", onClick: async () => {
+      actions: [{ label: "Cancel", kind: "line" }, { label: "Save and dismiss", kind: "primary", onClick: async () => {
         const kind = (radios.map((x) => x.querySelector("input")).find((x) => x.checked) || {}).value || "other";
         try { await onSave(kind, note.value.trim()); return true; } catch (e) { toast(e.message, "err"); return false; }
       } }],
@@ -321,20 +420,33 @@
 
   /* ---------------------------------------------------------------- changes */
   const VERB = { pause: "Pause", restart: "Turn on", budget: "Change budget", placements: "Remove placements", launch: "Launch a copy" };
-  function modeLine() {
-    const m = (S.cur() || {}).mode;
-    return m === "read" ? "Read only: this is recorded as what would change. Nothing reaches Meta."
-      : m === "draft" ? "Draft: Claude stages it in Meta's draft through your Meta connection. Nothing is published."
-        : "Publish: Claude makes this change in your live Meta ads through your Meta connection and reads it back (about a minute each, one at a time).";
+  const needsPublish = (mode, items) => mode === "draft" && items.some(({ action }) => action === "pause" || action === "restart");
+  function modeNotice(mode, items) {
+    const text = needsPublish(mode, items) ? "Changing delivery requires Publish."
+      : { read: "Records a preview.", draft: "Meta may apply this immediately when drafts are unavailable.", publish: "Applies to live Meta ads." }[mode];
+    return h("p", { class: ["am-m-safe", mode === "publish" && "publishing"] },
+      h("b", null, MODES[mode]), h("span", null, text));
+  }
+  function confirmLabel(mode, items) {
+    if (mode === "read") return "Record preview";
+    if (mode === "draft") return "Send to Meta";
+    return items.length === 1 ? (VERB[items[0].action] || "Apply change") : `Apply ${items.length} changes`;
+  }
+  function confirmAction(mode, items) {
+    if (!MODES[mode] || needsPublish(mode, items)) return null;
+    return { label: confirmLabel(mode, items), kind: "primary", onClick: () => send(items) };
   }
   function confirmOne(r, action) { confirmMany([{ r, action }], `${VERB[action]}: ${r.name}`); }
   function confirmMany(items, title, extra) {
+    const mode = S.cur()?.mode;
+    const confirm = confirmAction(mode, items);
     window.UI.modal({
       title: items.length === 1 ? title : `${title} (${items.length})`,
+      initialFocus: ".btn.line",
       body: (b) => b.append(...[extra ? h("p", { class: "am-m-note" }, extra) : null,
         items.length > 1 ? h("ul", { class: "am-list" }, items.slice(0, 12).map((x) => h("li", null, `${VERB[x.action]}${x.value ? " to " + money(x.value) + " a day" : ""}: ${x.r.name}`)), items.length > 12 ? h("li", null, `and ${items.length - 12} more`) : null) : null,
-        h("p", { class: ["am-m-safe", (S.cur() || {}).mode === "publish" && "live"] }, modeLine())].filter(Boolean)),
-      actions: [{ label: "Cancel", kind: "line" }, { label: items.length === 1 ? (VERB[items[0].action] || "Apply") : `Apply ${items.length}`, kind: "primary", onClick: () => send(items) }],
+        modeNotice(mode, items)].filter(Boolean)),
+      actions: [{ label: confirm ? "Cancel" : "Done", kind: "line" }, ...(confirm ? [confirm] : [])],
     });
   }
   function applyMany(items, word) { confirmMany(items, word.charAt(0).toUpperCase() + word.slice(1)); }
@@ -357,20 +469,22 @@
     ["facebook:right_hand_column", "Facebook right column"], ["facebook:marketplace", "Facebook Marketplace"], ["facebook:search", "Facebook search"],
     ["facebook:instream_video", "Facebook in-stream video"], ["instagram:explore", "Instagram Explore"], ["instagram:ig_search", "Instagram search"]];
   function placementsFor(sets) {
+    const mode = S.cur()?.mode;
+    const items = sets.map((r) => ({ r, action: "placements" }));
     const boxes = PLACES.map(([id, label]) => h("label", { class: "am-rr" }, h("input", { type: "checkbox", value: id }), h("span", null, label)));
     window.UI.modal({
       title: `Remove placements from ${sets.length} ad set${sets.length === 1 ? "" : "s"}`,
       body: (b) => b.append(h("p", { class: "am-m-note" }, "Every other targeting setting stays as it is. Ad sets on Advantage+ placements switch to all placements minus these."),
-        h("div", { class: "am-rrs two" }, boxes), h("p", { class: "am-m-safe" }, modeLine())),
-      actions: [{ label: "Cancel", kind: "line" }, { label: "Remove placements", kind: "primary", onClick: () => {
+        h("div", { class: "am-rrs two" }, boxes), modeNotice(mode, items)),
+      actions: [{ label: "Cancel", kind: "line" }, { label: confirmLabel(mode, items), kind: "primary", onClick: () => {
         const ex = boxes.map((x) => x.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
         if (!ex.length) { toast("Pick at least one placement.", "warn"); return false; }
-        return send(sets.map((r) => ({ r, action: "placements", exclude: ex })));
+        return send(items.map((item) => ({ ...item, exclude: ex })));
       } }],
     });
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "manager", label: "Ads Manager", icon: ICON, render, dates: true, keywords: "ads manager campaigns ad sets breakdown age gender placement format recommendations",
-    about: "Every campaign, ad set and ad with Meta's columns for the dates you pick, breakdowns, and the agent's recommended action per row: accept it, or reject it and say why." });
+    about: "Compare performance by campaign, ad set or ad. Open a recommendation to see why it was suggested." });
 })();

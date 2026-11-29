@@ -67,6 +67,32 @@ def _call(srv, method, path, body=None, headers=None):
     return out
 
 
+@pytest.mark.parametrize(("detail", "status"), [
+    ("The process cannot access the file because it is being used by another process", 503),
+    ("Could not set lock on file: Conflicting lock is held", 503),
+    ("Permission denied", 500),
+])
+def test_report_io_errors_do_not_expose_host_paths(brand, monkeypatch, detail, status):
+    from duckdb import IOException
+
+    warehouse = brand / "warehouse.duckdb"
+    warehouse.touch()
+
+    def unavailable(*args):
+        raise IOException(f'IO Error: Cannot open file "{warehouse}": {detail} (PID 12345)')
+
+    monkeypatch.setattr("core.console.api.today", unavailable)
+    srv = _server(brand, monkeypatch)
+    try:
+        code, payload, _ = _call(srv, "GET", "/api/today")
+        assert code == status
+        assert "warehouse.duckdb" not in payload["error"] and "12345" not in payload["error"]
+        assert payload.get("code") == ("warehouse_busy" if status == 503 else None)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def _people(root, srv, roles=ROLES, **flags):
     """Add one person per role through the owner's own route; returns {role: key}."""
     if flags:

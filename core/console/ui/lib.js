@@ -152,18 +152,27 @@
   };
 
   /* ------------------------------------------------------------------ API */
+  const WAREHOUSE_RETRY_MS = [350, 850, 1800, 3000];
+
   async function api(path, { method = "GET", body } = {}) {
     const url = path.startsWith("/") ? path : "/api/" + path;
-    let r;
-    try {
-      r = await fetch(url, { method, headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined });
-    } catch (e) { throw new Error("The console server is not answering. Is it still running?"); }
-    const txt = await r.text();
-    let data = null;
-    try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
-    if (!r.ok) throw new Error((data && (data.error || data.message)) || `${r.status} ${r.statusText}`);
-    return data;
+    const options = { method, headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined };
+    for (let attempt = 0; ; attempt++) {
+      let r;
+      try { r = await fetch(url, options); }
+      catch (e) { throw new Error("The console server is not answering. Is it still running?"); }
+      const txt = await r.text();
+      let data = null;
+      try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+      if (r.ok) return data;
+      const code = data?.code;
+      if (method === "GET" && r.status === 503 && code === "warehouse_busy" && attempt < WAREHOUSE_RETRY_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, WAREHOUSE_RETRY_MS[attempt]));
+        continue;
+      }
+      throw Object.assign(new Error(data?.error || data?.message || `${r.status} ${r.statusText}`), { code });
+    }
   }
 
   /* ------------------------------------------------------------------ tooltip (one for the page; text only, never innerHTML of data) */
@@ -218,7 +227,7 @@
   }
 
   /** modal({title, body(el), actions:[{label, kind: primary|line|text|danger, onClick({close, el}) -> false keeps it open}]}) -> close() */
-  function modal({ title, body, actions = [] } = {}) {
+  function modal({ title, body, actions = [], initialFocus } = {}) {
     const before = document.activeElement;
     const content = h("div", { class: "m-body" });
     const foot = h("footer");
@@ -251,20 +260,65 @@
     document.body.append(scrim);
     document.addEventListener("keydown", key, true);
     if (body) typeof body === "function" ? body(content) : append(content, [body]);
-    (box.querySelector("input, textarea") || foot.querySelector(".btn.primary") || foot.querySelector("button") || box).focus?.();
+    (initialFocus && foot.querySelector(initialFocus) || box.querySelector("input, textarea") ||
+      foot.querySelector(".btn.primary") || foot.querySelector("button") || box).focus?.();
     return close;
   }
 
-  /** UI.info(text) -> (i) button whose hover/focus tooltip holds the explanation. Keeps screens free of paragraphs. */
-  function info(text, { label = "More about this" } = {}) {
-    const b = h("button", { type: "button", class: "info", "aria-label": label + ": " + text }, "i");
-    const show = () => tip.at(b, tip.text(null, text));
-    b.addEventListener("pointerenter", show);
-    b.addEventListener("pointerleave", () => tip.hide());
+  let helpPopup, helpAnchor, helpTimer, helpPinned = false;
+  function closeHelp() {
+    clearTimeout(helpTimer);
+    if (helpPopup) helpPopup.hidden = true;
+    helpAnchor = null;
+    helpPinned = false;
+  }
+  function leaveHelp() {
+    clearTimeout(helpTimer);
+    if (!helpPinned && !helpAnchor?.matches(":focus-visible")) helpTimer = setTimeout(closeHelp, 180);
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (helpAnchor && !helpAnchor.contains(e.target) && !helpPopup.contains(e.target)) closeHelp();
+  }, true);
+  addEventListener("scroll", (e) => { if (e.target !== helpPopup) closeHelp(); }, { passive: true, capture: true });
+  addEventListener("hashchange", closeHelp);
+  addEventListener("resize", closeHelp);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeHelp(); });
+
+  /** Explanations stay open on hover or keyboard focus. A click or tap pins them. */
+  function info(text, { label = "More about this", className = "info", trigger = "i", render = () => tip.text(null, text) } = {}) {
+    const b = h("button", { type: "button", class: className, "aria-label": label, "aria-description": text }, trigger);
+    const show = () => {
+      clearTimeout(helpTimer);
+      if (helpAnchor === b) return;
+      if (!helpPopup) {
+        helpPopup = h("div", { class: "tip help-pop", "aria-hidden": "true",
+          onpointerenter: () => clearTimeout(helpTimer), onpointerleave: leaveHelp });
+        document.body.append(helpPopup);
+      }
+      helpAnchor = b;
+      helpPinned = false;
+      helpPopup.replaceChildren();
+      append(helpPopup, [render()]);
+      helpPopup.hidden = false;
+      const anchor = b.getBoundingClientRect(), box = helpPopup.getBoundingClientRect();
+      const left = clamp(anchor.left + (anchor.width - box.width) / 2, 10, innerWidth - box.width - 10);
+      const above = anchor.top - box.height - 4;
+      const top = clamp(above >= 10 ? above : anchor.bottom + 4, 10, innerHeight - box.height - 10);
+      helpPopup.style.left = `${left}px`;
+      helpPopup.style.top = `${top}px`;
+    };
+    b.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") show(); });
+    b.addEventListener("pointerleave", () => { if (helpAnchor === b) leaveHelp(); });
     b.addEventListener("focus", show);
-    b.addEventListener("blur", () => tip.hide());
-    b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); show(); });
-    b.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hide(); });
+    b.addEventListener("blur", () => { if (helpAnchor === b) closeHelp(); });
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (helpAnchor === b && helpPinned) closeHelp();
+      else { show(); helpPinned = true; }
+    });
+    b.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && helpAnchor === b) { e.stopPropagation(); closeHelp(); }
+    });
     return b;
   }
 
@@ -946,8 +1000,16 @@
       live: asked.to >= todayIso(), clipped: asked.to > last };
   }
 
+  // Report links carry their own dates. Returning to the previous screen restores its date choice.
+  function linkedProfitRange() {
+    if (state.screen !== "profit") return null;
+    const [, , from, to] = location.hash.split("/");
+    const valid = (day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && dates.iso(Date.parse(day)) === day;
+    return valid(from) && valid(to) && from <= to ? computeRange("custom", { from, to }) : null;
+  }
+
   function ctx() {
-    return { api, fmt, range: { ...state.range }, brand: state.brand, params: (location.hash.slice(1).split("/").slice(1)), impact: loadImpact,
+    return { api, fmt, range: { ...(linkedProfitRange() || state.range) }, brand: state.brand, params: (location.hash.slice(1).split("/").slice(1)), impact: loadImpact,
       go(hash) { location.hash = hash.startsWith("#") ? hash : "#" + hash; }, refreshBadges };
   }
 
@@ -1019,10 +1081,18 @@
     if (location.hash.slice(1).split("/")[0] !== id) history.replaceState(null, "", "#" + id);
     const my = ++state.token, changed = state.screen !== id;
     state.screen = id;
-    document.getElementById("screen-title").textContent = sc.label;
-    // the page header: breadcrumb (brand › group) and the screen's (i); screens may replace the (i) with K.pageInfo()
+    const today = id === "today";
+    const title = document.getElementById("screen-title");
+    title.textContent = today ? state.brand.name : sc.label;
+    title.closest(".head").classList.toggle("head--today", today);
+    document.getElementById("head-brand-avatar").hidden = !today;
+    document.getElementById("today-ads-link").hidden = !today || !sorted().some((screen) => screen.id === "manager");
+    // Other screens keep the brand and section as breadcrumbs beside their title.
     const crumbs = document.getElementById("crumbs"), grp = groupOf(id);
-    if (crumbs) crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
+    if (crumbs) {
+      crumbs.hidden = today;
+      crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
+    }
     const sinfo = document.getElementById("screen-info");
     if (sinfo) sinfo.replaceChildren(...(sc.about ? [info(sc.about, { label: "About this screen" })] : []));
     const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
@@ -1044,7 +1114,8 @@
     catch (e) {
       if (my === state.token) {
         console.warn(e);
-        empty(page, { title: "This screen could not load", hint: e.message, icon: "error", action: { label: "Try again", onClick: () => show() } });
+        empty(page, { title: e.code === "warehouse_busy" ? "Reports are temporarily busy" : "This screen could not load",
+          hint: e.message, icon: "error", action: { label: "Try again", onClick: () => show() } });
       }
     }
     if (my !== state.token) { page.remove(); return; }
@@ -1077,15 +1148,17 @@
       h("span", { class: "dp-ic", html: DP_CAL }), h("span", { class: "dp-name num" }), h("span", { class: "dp-ic", html: DP_CARET }));
     el.replaceChildren(btn);
     const text = () => {
-      const r = state.range, a = r.asked;
-      btn.querySelector(".dp-name").textContent = `${r.label}: ${span(a.from, a.to)}`;
-      btn.title = r.clipped ? `Whole days load overnight, up to ${long(r.to)}.` : "";
+      const r = linkedProfitRange() || state.range, a = r.asked;
+      const today = state.screen === "today", live = today && r.preset === "today";
+      const requested = span(a.from, a.to), clipped = r.clipped && !live;
+      const period = clipped ? span(r.from, r.to) : requested;
+      btn.querySelector(".dp-name").textContent = live || clipped ? period : `${r.label}: ${period}`;
+      btn.setAttribute("aria-label", `Date range: ${period}`);
+      btn.title = clipped ? `Requested ${requested}. Complete data through ${long(r.to)}.` : "";
       let note = "";
-      if (r.clipped) {
+      if (clipped) {
         const after = a.from > r.to;   // nothing of the pick is in the data yet
-        if (state.screen === "today" && r.preset === "today") note = `Read live from Meta · cards below: 30 days to ${fmt.date(r.to)}`;
-        else if (after) note = `Showing ${fmt.date(r.to)}, the latest whole day · today is live on Today`;
-        else note = `Whole days to ${fmt.date(r.to)}`;
+        note = after ? "Latest complete day" : "Through last sync";
       }
       document.getElementById("range-text").textContent = note;
     };
@@ -1112,6 +1185,7 @@
     const apply = () => {
       if (!pick.from || !pick.to || pick.from > pick.to) { toast("Pick a start day on or before the end day.", "warn"); return; }
       const c = pick.preset === "custom" ? { from: pick.from, to: pick.to } : null;
+      if (linkedProfitRange()) history.replaceState(null, "", "#profit");
       state.range = computeRange(pick.preset, c);
       sess.set("aib-range-pick", pick.preset);
       if (c) sess.set("aib-range-custom", JSON.stringify(c));
@@ -1127,27 +1201,32 @@
       for (let d = 1; d <= n; d++) {
         const iso = `${ym}-${String(d).padStart(2, "0")}`, edge = iso === pick.from || iso === pick.to;
         cells.push(h("button", { type: "button", class: ["dp-d", "num", iso >= pick.from && iso <= pick.to && "in", edge && "edge", iso === t && "now"],
-          disabled: iso > t || null, "aria-pressed": String(edge), "aria-label": long(iso) + (iso === t ? ", today" : ""), onclick: () => clickDay(iso) }, String(d)));
+          "data-dp-focus": iso, disabled: iso > t || null, "aria-pressed": String(edge), "aria-label": long(iso) + (iso === t ? ", today" : ""), onclick: () => clickDay(iso) }, String(d)));
       }
       return h("div", { class: "dp-m" }, h("div", { class: "dp-grid", role: "group", "aria-label": `${MONTHS[m - 1]} ${y}` }, cells));
     }
     function list(title, items) {
       return h("div", { class: "dp-sec", role: "radiogroup", "aria-label": title },
         title ? h("p", { class: "dp-sh" }, title) : null,
-        ...items.map((p) => h("button", { type: "button", role: "radio", class: "dp-opt", "aria-checked": String(pick.preset === p), onclick: () => setPreset(p) },
+        ...items.map((p) => h("button", { type: "button", role: "radio", class: "dp-opt", "aria-checked": String(pick.preset === p),
+          "data-dp-focus": (title || "presets") + "-" + p, onclick: () => setPreset(p) },
           h("i", { "aria-hidden": "true" }), RANGE_LABEL[p])));
     }
     function draw() {
       if (!pop) return;
       const t = todayIso(), rec = recent(), right = addMonth(left, 1), b = state.brand || {};
+      const focusKey = pop.contains(document.activeElement) ? document.activeElement.dataset.dpFocus : null;
       const head = (ym) => { const [y, m] = ym.split("-").map(Number); return h("b", { class: "dp-mt" }, `${MONTHS[m - 1]} ${y}`); };
-      const nav = (k, dis) => h("button", { type: "button", class: "btn icon sm dp-nav", "aria-label": k < 0 ? "Earlier month" : "Later month", disabled: dis || null,
-        html: DP_CHEV(k), onclick: () => { left = addMonth(left, k); draw(); } });
-      const sel = h("select", { class: "field sm dp-sel", "aria-label": "Preset" },
+      const nav = (k, dis, mobile = false) => h("button", {
+        type: "button", class: ["btn icon sm dp-nav", mobile && "dp-mobile-back"], "aria-label": k < 0 ? "Earlier month" : "Later month",
+        "data-dp-focus": mobile ? "mobile-back" : k < 0 ? "earlier" : "later", disabled: dis || null,
+        html: DP_CHEV(k), onclick: () => { left = addMonth(left, k); draw(); },
+      });
+      const sel = h("select", { class: "field sm dp-sel", "aria-label": "Preset", "data-dp-focus": "preset" },
         [...RANGES, ["custom", "Custom"]].map(([p, l]) => h("option", { value: p, selected: pick.preset === p || null }, l)));
       sel.addEventListener("change", () => (sel.value === "custom" ? (pick.preset = "custom", draw()) : setPreset(sel.value)));
       const field = (k) => {
-        const f = h("input", { type: "date", class: "field sm num", value: pick[k], max: t, "aria-label": k === "from" ? "Start day" : "End day" });
+        const f = h("input", { type: "date", class: "field sm num", value: pick[k], max: t, "data-dp-focus": k, "aria-label": k === "from" ? "Start day" : "End day" });
         f.addEventListener("change", () => { if (!f.value) return; pick[k] = f.value; pick.anchor = null; pick.preset = matchPreset(pick.from, pick.to); left = addMonth(pick.to.slice(0, 7), -1); draw(); });
         return f;
       };
@@ -1157,41 +1236,50 @@
         h("div", { class: "dp-side" }, rec.length ? list("Recently used", rec) : null, list(rec.length ? "All" : null, RANGES.map(([p]) => p))),
         h("div", { class: "dp-main" },
           h("div", { class: "dp-cal" },
-            h("div", { class: "dp-mh" }, nav(-1, false), head(left), h("span")),
-            h("div", { class: "dp-mh" }, h("span"), head(right), nav(1, right >= t.slice(0, 7))),
-            month(left), month(right)),
+            h("div", { class: "dp-month dp-month-previous" }, h("div", { class: "dp-mh" }, nav(-1, false), head(left), h("span")), month(left)),
+            h("div", { class: "dp-month dp-month-current" }, h("div", { class: "dp-mh" }, nav(-1, false, true), head(right), nav(1, right >= t.slice(0, 7))), month(right))),
           h("div", { class: "dp-form" }, sel, field("from"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "–"), field("to")),
-          h("p", { class: "dp-say" }, pick.anchor ? "Now pick the last day." : `${RANGE_LABEL[pick.preset] || "Custom"}: ${span(pick.from, pick.to)}`
-            + (dataTo && pick.to > dataTo ? `. Whole days load overnight, up to ${long(dataTo)}; today is read live from Meta on Today.` : ".")),
+          h("p", { class: "dp-say", "aria-live": "polite" }, pick.anchor ? "Now pick the last day."
+            : dataTo && pick.to > dataTo ? `Daily reports through ${long(dataTo)}.` : `Selected: ${span(pick.from, pick.to)}.`),
           h("div", { class: "dp-foot" },
             h("small", null, tz ? `Dates are shown in ${tz}` : ""),
             h("button", { type: "button", class: "btn line sm", onclick: () => close(true) }, "Cancel"),
             h("button", { type: "button", class: "btn primary sm", onclick: apply }, "Update"))));
-      const on = pop.querySelector('.dp-opt[aria-checked="true"]');
-      if (on && !pop.contains(document.activeElement)) on.focus();
+      const previous = focusKey && pop.querySelector(`[data-dp-focus="${CSS.escape(focusKey)}"]:not(:disabled)`);
+      const selected = pop.querySelector('.dp-opt[aria-checked="true"]');
+      (previous?.getClientRects().length ? previous : selected || sel).focus({ preventScroll: !!previous });
     }
     btn.addEventListener("click", () => {
       if (pop) return close(true);
-      const r = state.range;
+      const r = linkedProfitRange() || state.range;
       pick = { preset: r.preset, from: r.asked.from, to: r.asked.to, anchor: null };
       left = addMonth(pick.to.slice(0, 7), -1);
       pop = h("div", { class: "dp", role: "dialog", "aria-label": "Date range" });
       pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(true); } });
       el.append(pop); btn.setAttribute("aria-expanded", "true");
       draw();
-      setTimeout(() => document.addEventListener("pointerdown", outside, true));
+      document.addEventListener("pointerdown", outside, true);
+    });
+    el.addEventListener("focusout", (e) => {
+      if (pop && e.relatedTarget && !el.contains(e.relatedTarget)) close();
     });
   }
 
   function theme() {
     const btn = document.getElementById("theme");
     if (!btn) return;
+    const current = () => document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const label = () => {
+      const text = current() === "dark" ? "Switch to light theme" : "Switch to dark theme";
+      btn.setAttribute("aria-label", text);
+      btn.title = text;
+    };
+    label();
     btn.addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-      const next = cur === "dark" ? "light" : "dark";
+      const next = current() === "dark" ? "light" : "dark";
       document.documentElement.setAttribute("data-theme", next);
       store.set("aib-theme", next);
-      btn.setAttribute("aria-label", next === "dark" ? "Switch to light theme" : "Switch to dark theme");
+      label();
       requestAnimationFrame(redrawAll);
     });
   }
@@ -1228,8 +1316,6 @@
   }
 
   /* ------------------------------------------------------------------ the agent tape, the status bar, the clock */
-  const KIND = { sync: "PULLED", daily_run: "RAN", run: "RAN", tick: "WOKE", meta_change: "CHANGED", proposal: "PROPOSED", check: "CHECKED", approval: "APPROVED", rejection: "SKIPPED",
-    executed: "DONE", outcome: "MEASURED", autonomy: "SET", rule: "RULE", cost_edit: "COST" };
   const shortTime = (iso) => {
     const d = new Date(iso); if (isNaN(d)) return "";
     const today = new Date(); const same = d.toDateString() === today.toDateString();
@@ -1238,19 +1324,14 @@
   async function buildTape() {
     const track = document.getElementById("tape-track");
     if (!track) return;
-    let items = [];
-    try { items = ((await api("/api/log?limit=24")) || {}).items || []; } catch (e) { items = []; }
-    const one = (x) => {
-      const money = x.money && ok(x.money.per_month) ? x.money.per_month : null;
-      return h("a", { href: "#log", title: x.detail || x.title },
-        shortTime(x.at), h("b", null, KIND[x.kind] || String(x.kind || "").replace(/_/g, " ").toUpperCase()),
-        String(x.title || "").replace(/\s+/g, " ").slice(0, 96),
-        money !== null ? h("span", { class: money >= 0 ? "up" : "dn" }, " " + fmt.inr(money, { sign: true }) + "/mo") : null);
-    };
-    if (!items.length) { track.replaceChildren(h("span", null, "The agent's moves show here after its first run.")); track.style.animation = "none"; return; }
-    const row = items.map(one);
-    track.replaceChildren(...row, ...items.map(one));   // twice, so the loop is seamless
-    track.style.setProperty("--tape-s", Math.max(40, items.length * 6) + "s");
+    let latest;
+    try {
+      const log = await api("/api/log?limit=1&kind=sync,daily_run,proposal,approval,rejection,meta_change,executed,outcome");
+      latest = log?.items?.[0];
+    } catch (e) { /* the rest of the console works without activity */ }
+    track.replaceChildren(latest ? h("span", { class: "tape-event" },
+      h("time", { class: "num" }, shortTime(latest.at)), latest.title) : null,
+      h("a", { href: "#log" }, "Activity log", h("span", { html: icons.arrow })));
   }
 
   let agentInfo = null;
@@ -1397,19 +1478,31 @@
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") close(); });
   }
 
+  function loadBrandAvatar(avatar, brand) {
+    const initial = brand.name.trim().charAt(0).toUpperCase();
+    avatar.textContent = initial;
+    if (!brand.logo_url) return;
+    const logo = h("img", { alt: "", referrerpolicy: "no-referrer",
+      onload: () => avatar.replaceChildren(logo),
+      onerror: () => { avatar.textContent = initial; } });
+    logo.src = brand.logo_url;
+  }
+
   async function boot() {
     theme(); keys(); clock(); setInterval(clock, 30000); watchTables();
     try { state.brand = await api("/api/brand"); }
     catch (e) {
       state.brand = null;
       buildRail(); buildRange();
-      empty(document.getElementById("main"), { title: "Can't reach the brand's data", hint: e.message, icon: "error", action: { label: "Try again", onClick: () => location.reload() } });
+      empty(document.getElementById("main"), { title: e.code === "warehouse_busy" ? "Reports are temporarily busy" : "Can't reach the brand's data",
+        hint: e.message, icon: "error", action: { label: "Try again", onClick: () => location.reload() } });
       return;
     }
     const nm = document.getElementById("brand-name");
     if (nm && state.brand && state.brand.name) nm.textContent = state.brand.name;
     const av = document.getElementById("brand-av");
     if (av && state.brand && state.brand.name) av.textContent = state.brand.name.trim().charAt(0).toUpperCase();
+    loadBrandAvatar(document.getElementById("head-brand-avatar"), state.brand);
     brandSwitcher();
     try { const me = await api("/api/me"); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
     if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step

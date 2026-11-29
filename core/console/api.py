@@ -24,6 +24,7 @@ import json
 import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import pandas as pd
 import yaml
@@ -65,6 +66,25 @@ def breakeven(root: Path) -> float | None:
         return None
 
 
+def _brand_logo_url(identity: dict) -> str | None:
+    """Use the configured brand mark or the storefront's standard site icon."""
+    for key in ("logo_url", "store_domain"):
+        value = identity.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        value = value.strip()
+        try:
+            url = urlsplit(value if "://" in value else f"https://{value}")
+            if url.scheme != "https" or not url.hostname or url.username is not None:
+                continue
+        except ValueError:
+            continue
+        if key == "logo_url":
+            return url.geturl()
+        return urlunsplit((url.scheme, url.netloc, "/favicon.ico", "", ""))
+    return None
+
+
 def brand(root: Path) -> dict:
     from core.act.notify import load_config  # noqa: PLC0415
     from core.engine.workspace import Workspace  # noqa: PLC0415
@@ -76,8 +96,9 @@ def brand(root: Path) -> dict:
     import yaml  # noqa: PLC0415
     ws = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (root / "workspace.yaml").exists() else {}
     name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or ws.get("name") or root.name
+    identity = {"id": root.name, "name": name, "logo_url": _brand_logo_url(ident)}
     if not (root / "warehouse.duckdb").exists():   # a new brand: the console still opens (Agent, Settings), data screens wait
-        return {"id": root.name, "name": name, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
+        return {**identity, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
                 "margin_tier": None, "currency": ws.get("currency") or "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}
     con = _ro(root)
     try:
@@ -92,7 +113,7 @@ def brand(root: Path) -> dict:
     except Exception:  # noqa: BLE001
         be = None
     from core.connect.meta_pull import API_VERSION  # noqa: PLC0415  (the status bar shows the pinned Meta API version)
-    out = {"id": root.name, "name": name, "breakeven_roas": be, "data_from": str(first), "data_to": str(last), "orders_to": str(orders_to),
+    out = {**identity, "breakeven_roas": be, "data_from": str(first), "data_to": str(last), "orders_to": str(orders_to),
            "margin_tier": tier, "currency": "INR", "meta_api": API_VERSION}
     if last is None:   # the warehouse exists but no Meta days are in it yet
         out.update(data_from=None, data_to=None, no_data="No Meta days in the warehouse yet. Pull the history, then sync: "

@@ -704,7 +704,7 @@ def _ro_sqlite(root: Path):
     if not p.exists():
         return None
     try:
-        con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5)
+        con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
         con.row_factory = sqlite3.Row
         return con
     except sqlite3.Error:

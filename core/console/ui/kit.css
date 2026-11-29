@@ -23,6 +23,8 @@
 /* ------------------------------------------------------------------ (i) help and tooltipped words */
 .k-help, .info { display:inline-grid; place-items:center; width:15px; height:15px; padding:0; flex:none; border:1px solid var(--line-2); border-radius:50%; background:transparent; color:var(--faint);
   font:600 9.5px/1 var(--sans); font-style:normal; cursor:help; vertical-align:middle; transition:border-color var(--d-fast), color var(--d-fast); }
+.k-help, .info { position:relative; }
+.k-help::after, .info::after { content:""; position:absolute; inset:-5px; }
 .k-help:hover, .k-help:focus-visible, .info:hover, .info:focus-visible { background:transparent; border-color:var(--accent); color:var(--accent); }
 .k-term.k-tipped, .k-tipped:not(button):not(a) { text-decoration:underline dotted color-mix(in srgb, var(--muted) 60%, transparent); text-underline-offset:3px; text-decoration-thickness:1px; cursor:help; }
 .kpi-l .k-term, .k-tl .k-term { text-decoration-color:color-mix(in srgb, var(--muted) 40%, transparent); }

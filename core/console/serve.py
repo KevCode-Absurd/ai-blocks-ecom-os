@@ -80,6 +80,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from duckdb import IOException
+
 from core.console import access, api
 from core.pack import setup
 
@@ -87,6 +89,13 @@ UI = Path(__file__).with_name("ui")
 FONTS = Path(__file__).resolve().parents[1] / "sim" / "static"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".txt": "text/plain", ".json": "application/json"}
+
+
+def _warehouse_busy(error: IOException) -> bool:
+    message = str(error).lower()
+    return "warehouse.duckdb" in message and any(
+        phrase in message for phrase in ("being used by another process", "conflicting lock", "could not set lock")
+    )
 
 
 def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1") -> None:
@@ -281,6 +290,10 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._download(body, ctype, fname)
                 if p == "actions":
                     return self._send(200, api.actions(R()))
+                if p == "manager/workbench":
+                    from core.console import buyer  # noqa: PLC0415
+                    return self._send(200, buyer.report(R(), q.get("from"), q.get("to"), q.get("view", "review"),
+                                                        q.get("level", "account"), q.get("id"), not self._nomoney))
                 if p in ("manager", "manager/breakdown"):   # Ads Manager (core/console/manager.py), read-only
                     from core.console import manager  # noqa: PLC0415
                     frm, to = q.get("from") or "", q.get("to") or ""
@@ -288,7 +301,7 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                         raise ValueError("give from and to as yyyy-mm-dd")
                     if p == "manager":
                         return self._send(200, manager.rows(R(), frm, to, q.get("level") or "campaign", q.get("parent") or None,
-                                                            show=q.get("show") or "delivery"))
+                                                            show=q.get("show") or "delivery", include_profit=not self._nomoney))
                     return self._send(200, manager.breakdown(R(), frm, to, q.get("level") or "account", q.get("by") or "",
                                                              [x for x in (q.get("ids") or "").split(",") if x]))
                 if p == "settings":
@@ -395,7 +408,11 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(409, {"error": f"No data yet. Run the first sync: python -m core.pack sync {R().name}", "no_data": True})
                 if isinstance(e, KeyboardInterrupt):
                     raise
+                if isinstance(e, IOException) and _warehouse_busy(e):
+                    return self._send(503, {"code": "warehouse_busy", "error": "The reporting database is temporarily in use."})
                 traceback.print_exc()
+                if isinstance(e, IOException):
+                    return self._send(500, {"error": "The console couldn't read the report data."})
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
         def do_POST(self):  # noqa: N802

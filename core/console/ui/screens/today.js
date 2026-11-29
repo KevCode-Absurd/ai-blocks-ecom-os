@@ -2,9 +2,7 @@
    with ▲▼ deltas and sparklines, one status label), then cards the person can move or hide: profit after ads by day with
    a 7-day rolling average and a ±1 sd band (or ROAS, sales vs spend, a calendar), the approvals queue as a dense list,
    the campaigns as a dense table with an inline profit sparkline per row (or ranked bars), money on the table and the
-   agent. Reads /api/today, /api/profit, /api/impact, /api/actions, /api/agent and /api/log. The only write is a decision,
-   through the same /api/actions/decide the Actions screen uses (J K move, Enter approve, S skip). Styles: screens/today.css
-   (prefix td-) on top of app.css and kit.css. */
+   agent. Approvals link to the proposal detail in Actions. Styles: screens/today.css on top of app.css and kit.css. */
 (() => {
   "use strict";
   const { h, fmt, charts, icons, dates } = window.UI;
@@ -97,7 +95,7 @@
   function header(t, act, imp, tools) {
     const k = t.kpis, c = t.change || {}, S = t.series || [], be = t.breakeven_roas, lab = S.map((d) => d.date);
     const st = t.store || {}, sc = st.change || {};
-    const pa = +k.profit_after_ads || 0, gap = ok(be) && ok(k.roas) && be ? k.roas / be - 1 : null;
+    const pa = ok(k.profit_after_ads) ? +k.profit_after_ads : null, gap = ok(be) && ok(k.roas) && be ? k.roas / be - 1 : null;
     const waiting = act ? act.items.filter((a) => a.status === "waiting") : [];
     const onTable = imp && imp.headline ? +imp.headline.total_per_month || 0 : null;
     const x = { k, c, S, be, st, sc, pa, onTable };
@@ -106,15 +104,16 @@
       verdict: "neutral", status: "Profit hidden by the owner", numbers, max: MAX, tools,
       say: `${K.word("roas")} ${fmt.roas(k.roas, { exact: true })} on ${fmt.inr(k.spend)} of ads in ${S.length} days.`,
       notes: (t.alerts || []).map((a) => a.text).filter((y) => !/break-even|profit/i.test(y)),
-      action: waiting.length ? { label: `${waiting.length} to approve`, onClick: () => document.querySelector('[data-card="waiting"] .td-ap')?.focus() } : null,
+      action: waiting.length ? { label: "Review actions", href: "#actions" } : null,
     });
     return K.takeaway({
-      verdict: pa < 0 ? "bad" : gap !== null && gap < 0 ? "attention" : "good",
-      status: gap === null ? (pa < 0 ? "Losing money" : "Making money") : gap < 0 ? `${Math.round(-gap * 100)}% below break-even` : `${Math.round(gap * 100)}% above break-even`,
-      say: `${pa < 0 ? "Ads lost" : "Ads made"} ${fmt.inr(Math.abs(pa))} after costs in ${S.length} days.` + (gap !== null ? ` ${K.word("roas")} ${fmt.roas(k.roas, { exact: true })} against break-even ${fmt.roas(be, { exact: true })}.` : ""),
+      verdict: pa === null ? "neutral" : pa < 0 ? "bad" : gap !== null && gap < 0 ? "attention" : "good",
+      status: gap !== null ? `${Math.round(Math.abs(gap) * 100)}% ${gap < 0 ? "below" : "above"} break-even`
+        : pa === null ? "Profit unavailable" : pa < 0 ? "Estimated loss" : pa > 0 ? "Estimated profit" : "Break-even",
+      say: pa === null ? "Profit needs Meta sales and store cost data." : `Estimated profit after ads: ${fmt.inr(pa, { sign: true })} over ${S.length} days.`,
       notes: (t.alerts || []).map((a) => a.text).filter((y) => !/under break-even/i.test(y)),
       numbers, max: MAX, tools,
-      action: waiting.length ? { label: `${waiting.length} to approve`, onClick: () => document.querySelector('[data-card="waiting"] .td-ap')?.focus() } : null,
+      action: waiting.length ? { label: "Review actions", href: "#actions" } : null,
     });
   }
 
@@ -152,17 +151,14 @@
       body: (el) => { box = h("div", { class: "td-medit" }); el.append(box); draw(); } });
   }
 
-  function headerTools(L, redrawHeader) {
+  function refreshButton(L) {
     const running = L.running();
     const ref = h("button", { type: "button", class: "btn line sm td-ref", disabled: running || null },
       html(REFRESH), h("span", null, running ? "Refreshing…" : "Refresh"));
-    const snap = L.data && L.data.fresh ? L.data.snapshot : null;
-    K.tip(ref, { title: "Refresh today", body: (snap ? `Today so far, as of ${snap.as_of.slice(11, 16)}. ` : "")
-      + "Reads today's numbers so far from Meta (read only, about a minute). Whole days load overnight; Ads → Refresh data pulls them now." });
+    K.tip(ref, "Pull today’s numbers from Meta.");
     ref.addEventListener("click", () => L.start());
     L.onState = (busy) => { ref.disabled = busy || null; ref.lastChild.textContent = busy ? "Refreshing…" : "Refresh"; };
-    const edit = h("button", { type: "button", class: "btn text sm td-edm", onclick: () => editMetrics(redrawHeader) }, html(PEN), h("span", null, "Edit metrics"));
-    return [ref, edit];
+    return ref;
   }
 
   /* ------------------------------------------------------------------ today so far: a live, read-only snapshot (not in the warehouse) */
@@ -193,33 +189,34 @@
     const asOf = h("span", { class: "td-asof num" });
     L.asOf = asOf;
     return K.card({ id: "live", title: "Today so far", span: 12, tools: [asOf, ...(extra || [])],
-      help: "Today's numbers up to the last refresh, read from Meta (read only). Kept apart from the whole days above, so half a day never moves the rules or what the agent learns.",
+      help: "Meta credits sales and orders to ads after a click or view. Store revenue covers all channels.",
       body: (el) => { L.box = el; drawLive(t, L); } });
   }
   function drawLive(t, L) {
     if (!L.box) return;
     const d = L.data || {}, s = d.fresh ? d.snapshot : null, be = t.breakeven_roas;
     L.box.replaceChildren();
-    if (L.asOf) L.asOf.textContent = s ? `as of ${s.as_of.slice(11, 16)}` + (s.meta_source ? ` · ${s.meta_source}` : "") : "";
+    if (L.asOf) L.asOf.textContent = s ? `Meta · updated ${s.as_of.slice(11, 16)}` : "";
     if (!s) {
       K.emptyState(L.box, { art: "calm", title: L.running() ? "Reading today's numbers from Meta…" : "Not read yet today",
         hint: L.data && L.data.state === "failed" && L.data.message ? L.data.message
-          : "Refresh reads today's spend, sales and orders so far from Meta. Read only, under a minute.",
+          : "Pull today’s spend, sales and orders from Meta.",
         action: L.running() ? null : { label: "Refresh today", onClick: () => L.start() } });
       return;
     }
     const m = s.meta || {}, st = s.store;
     const yd = (t.series || []).find((x) => x.date === dates.add(d.date, -1));
-    const ysub = (v, f) => (yd && ok(v) ? `yesterday ${f(v)}` : null);
+    const ysub = (v, f) => (yd && ok(v) ? `Yesterday total ${f(v)}` : null);
+    const storeOvernight = /overnight/i.test(s.store_note || "");
     L.box.append(K.kpis([
       K.kpi({ id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: ysub(yd && yd.spend, fmt.inr) }),
-      K.kpi({ id: "lv-rev", label: "Revenue from ads", value: fmt.inr(m.revenue), sub: ysub(yd && yd.revenue, fmt.inr) }),
-      K.kpi({ id: "lv-roas", label: K.term("roas"), value: ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: ok(be) ? `b/e ${fmt.roas(be, { exact: true })}` : null }),
-      K.kpi({ id: "lv-orders", label: "Orders from ads", value: fmt.num(m.purchases || 0), sub: ysub(yd && yd.purchases, fmt.num) }),
+      K.kpi({ id: "lv-rev", label: "Meta sales", value: fmt.inr(m.revenue), sub: ysub(yd && yd.revenue, fmt.inr) }),
+      K.kpi({ id: "lv-roas", label: K.term("roas"), value: ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: ok(be) ? `Break-even ${fmt.roas(be, { exact: true })}` : null }),
+      K.kpi({ id: "lv-orders", label: "Meta orders", value: fmt.num(m.purchases), sub: ysub(yd && yd.purchases, fmt.num) }),
       K.kpi({ id: "lv-cpa", label: K.term("cpa"), value: ok(m.cpa) ? fmt.inr(m.cpa) : "—" }),
       st ? K.kpi({ id: "lv-store", label: "Store revenue", value: fmt.inr(st.revenue), sub: `${fmt.num(st.orders)} orders` + (st.source ? ` · ${st.source}` : "") })
-        : K.kpi({ id: "lv-store", label: "Store revenue", value: "Overnight", sub: s.store_note || "store orders load with the nightly pull",
-          help: "Today's store orders show here when the store can be read now: Shopify, WooCommerce, your own site's orders API, or Metabase with a key (Sources > Add a source). An export, or a Metabase opened in a signed-in browser, loads overnight." }),
+        : K.kpi({ id: "lv-store", label: "Store revenue", value: "—",
+          sub: [storeOvernight ? "Loads overnight" : "Unavailable today", h("a", { class: "lnk", href: "#sources" }, "View sources")] }),
     ], { cols: 6 }));
   }
 
@@ -229,10 +226,10 @@
     const chart = h("div", { class: "td-big" });
     const views = {
       profit() {
-        K.charts.trend(chart, S.map((d) => ({ x: d.date, y: profitOf(d) })), { window: 7, yFmt: (v) => fmt.inr(v, { sign: true }), name: "Profit after ads", pl: true, height: 280, label: "Profit after ads by day with a 7-day average" });
+        K.charts.trend(chart, S.map((d) => ({ x: d.date, y: profitOf(d) })), { window: 7, band: false, yFmt: (v) => fmt.inr(v, { sign: true }), name: "Estimated profit after ads", pl: true, height: 280, label: "Estimated profit after ads by day with a 7-day average" });
       },
       roas() {
-        K.charts.trend(chart, S.map((d) => ({ x: d.date, y: d.roas })), { window: 7, yFmt: (v) => fmt.roas(v), name: K.word("roas"), height: 280,
+        K.charts.trend(chart, S.map((d) => ({ x: d.date, y: d.roas })), { window: 7, band: false, yFmt: (v) => fmt.roas(v), name: K.word("roas"), height: 280,
           marks: ok(be) ? [{ y: be, label: `Break-even ${fmt.roas(be)}` }] : [], label: "ROAS by day with a 7-day average and break-even" });
       },
       sales() {
@@ -251,82 +248,67 @@
     if (noProfit) { delete views.profit; delete views.calendar; }
     let cur = UI.store.get("aib-today-chart") || "profit";
     if (!views[cur]) cur = noProfit ? "roas" : "profit";
+    const explain = {
+      profit: "Estimated profit uses Meta sales and store margins, less ad spend. The line shows the 7-day average.",
+      roas: "The line shows the 7-day average. Above break-even, ads are expected to cover their costs.",
+      sales: "Meta sales and ad spend by day, with the sales needed to break even when available.",
+      calendar: "Each square is one day. Green shows estimated profit and red shows estimated loss.",
+    };
     const seg = K.seg([{ value: "profit", label: "Profit" }, { value: "roas", label: K.word("roas") }, { value: "sales", label: "Sales vs spend" }, { value: "calendar", label: "Calendar" }].filter((o) => views[o.value]), cur,
-      (v) => { cur = v; UI.store.set("aib-today-chart", v); views[v](); }, { small: true, label: "Chart" });
-    const card = K.card({ id: "chart", title: "By day", span: 8, hero: true, tools: [seg.el], body: chart,
-      help: "Bars are each day; the line is the 7-day rolling average and the shaded band is ±1 standard deviation around it, so one odd day does not hide the trend. Loss days are in red." });
+      (v) => {
+        UI.store.set("aib-today-chart", v);
+        views[v]();
+        card.querySelector(".card-h .k-help").replaceWith(K.help(explain[v]));
+      }, { small: true, label: "Chart" });
+    const period = t.from === t.to ? fmt.date(t.from) : fmt.range(t.from, t.to);
+    const card = K.card({ id: "chart", title: "Performance trend", sub: period, span: 8, hero: true, tools: [seg.el], body: chart, help: explain[cur] });
     views[cur]();
     return card;
   }
 
-  /* ------------------------------------------------------------------ approvals: a dense queue */
-  function waitCard(act, ctx) {
+  /* ------------------------------------------------------------------ approvals preview */
+  function waitCard(act) {
     const items = act ? act.items.filter((a) => a.status === "waiting") : [];
-    const dry = !act || act.dry_run !== false;
     const list = h("ul", { class: "td-q", role: "list" });
-    const count = h("span", { class: "td-n num" }, String(items.length));
-    const card = K.card({ id: "waiting", title: "Approvals", span: 4, tools: [count, h("a", { class: "lnk", href: "#actions" }, "All", html(ARROW))], body: list,
-      help: "The agent's proposed changes, biggest money first. Approve, or skip with a reason it learns from. Keys: J K move, Enter approve, S skip." });
-    const left = () => list.querySelectorAll(".td-ap:not(.done)").length;
-    async function decide(a, decision, el) {
-      let why = "";
-      if (decision === "rejected") {
-        why = await new Promise((res) => {
-          const ta = h("textarea", { class: "field tk-why", rows: 3, placeholder: "Why skip it? The agent learns from this." });
-          UI.modal({ title: "Skip this one", body: (b) => { b.append(h("p", { class: "muted" }, a.title || a.entity), ta); setTimeout(() => ta.focus()); },
-            actions: [{ label: "Cancel", kind: "text", onClick: () => res(null) },
-              { label: "Skip it", kind: "primary", onClick: () => { if (!ta.value.trim()) { UI.toast("Add a short reason.", "warn"); return false; } res(ta.value.trim()); } }] });
-        });
-        if (why === null) return;
-      }
-      el.classList.add("busy");
-      try { await ctx.api("/api/actions/decide", { method: "POST", body: { ticket_id: a.ticket_id, decision, why } }); }
-      catch (e) { el.classList.remove("busy"); UI.toast(e.message, "err"); return; }
-      el.classList.remove("busy"); el.classList.add("done");
-      el.querySelector(".td-ab").replaceChildren(h("span", { class: "td-st" }, decision === "approved" ? "Approved" : "Skipped"));
-      count.textContent = String(left());
-      UI.toast(decision === "approved" ? "Approved" + (dry ? ". Not live: dry run." : ".") : "Skipped. Your reason is logged.", "ok");
-      if (ctx.refreshBadges) ctx.refreshBadges();
-      if (UI.refreshTape) UI.refreshTape();
+    const tools = [act ? h("span", { class: "td-n num", "aria-label": `${items.length} waiting` }, String(items.length)) : null,
+      h("a", { class: "lnk", href: "#manager/buying" }, "Buying desk", html(ARROW))];
+    const card = K.card({ id: "waiting", title: "Approvals", span: 4, tools, body: list });
+    if (!items.length) {
+      const item = h("li");
+      K.emptyState(item, { art: "calm", title: act ? "Nothing to approve" : "Couldn’t load approvals" });
+      list.append(item);
+      return card;
     }
-    if (!items.length) { K.emptyState(list, { art: "calm", title: "Nothing to approve" }); return card; }
+
     const money = (a) => (ok(a.gp_at_stake) ? +a.gp_at_stake : ok(a.revenue_at_stake) ? +a.revenue_at_stake : null);
-    items.slice().sort((a, b) => Math.abs(money(b) || 0) - Math.abs(money(a) || 0)).slice(0, 8).forEach((a) => {
-      const m = money(a);
-      const title = h("span", { class: "td-at" }, a.title || a.entity || a.action);
-      K.tip(title, { title: a.title || a.action, body: [a.why, a.confidence === "low" ? "Low confidence: test first." : null, ok(a.days_overdue) && a.days_overdue > 0 ? `${a.days_overdue} days overdue.` : null].filter(Boolean).join(" ") || "No reason given." });
-      const el = h("li", { class: "td-ap", tabindex: "0", dataset: { id: a.ticket_id } },
-        h("span", { class: "td-ak" }, side(a)), title,
-        m !== null ? h("span", { class: "td-am num" }, fmt.inr(m, { sign: true })) : h("span", { class: "td-am0" }, a.confidence === "low" ? "Test first" : a.confidence ? `${a.confidence.charAt(0).toUpperCase() + a.confidence.slice(1)} confidence` : ""),
-        h("span", { class: "td-ab" },
-          h("button", { type: "button", class: "btn sm td-yes", onclick: () => decide(a, "approved", el), "aria-label": `Approve: ${a.title || a.action}` }, "Approve"),
-          h("button", { type: "button", class: "btn text sm td-no", onclick: () => decide(a, "rejected", el), "aria-label": `Skip: ${a.title || a.action}` }, "Skip")));
-      el.addEventListener("keydown", (e) => {
-        if (e.target !== el) return;
-        if (e.key === "Enter" && !el.classList.contains("done")) { e.preventDefault(); decide(a, "approved", el); }
-        else if ((e.key === "s" || e.key === "S") && !el.classList.contains("done")) { e.preventDefault(); decide(a, "rejected", el); }
-        else if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); el.nextElementSibling?.focus(); }
-        else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); el.previousElementSibling?.focus(); }
-      });
-      list.append(el);
+    items.sort((a, b) => Math.abs(money(b) || 0) - Math.abs(money(a) || 0)).slice(0, 4).forEach((a) => {
+      const amount = money(a), kind = side(a);
+      const status = a.confidence === "low" ? "Test first" : a.confidence ? `${a.confidence} confidence` : null;
+      list.append(h("li", null, h("a", { class: "td-ap", href: "#actions/" + encodeURIComponent(a.ticket_id) },
+        h("span", { class: "td-ak" }, kind),
+        h("span", { class: "td-at" }, a.title || a.entity || a.action),
+        amount !== null ? h("span", { class: "td-am num" }, `${fmt.inr(amount, { sign: true })}/mo ${ok(a.gp_at_stake) ? "gross profit" : "sales"}`)
+          : status ? h("span", { class: "td-am" }, status) : null,
+        h("span", { class: "td-review", "aria-hidden": "true" }, html(ARROW)))));
     });
-    if (items.length > 8) list.append(h("li", { class: "td-more" }, h("a", { class: "lnk", href: "#actions" }, `+${items.length - 8} more`)));
+    if (items.length > 4) list.append(h("li", { class: "td-more" }, h("a", { class: "lnk", href: "#actions" }, `See ${items.length - 4} more`, html(ARROW))));
     return card;
   }
 
   /* ------------------------------------------------------------------ campaigns: dense table with inline sparklines */
+  const profitLink = (t, campaign = "all") => ["#profit", encodeURIComponent(campaign), t.from, t.to].join("/");
   function ledgerTable(p, t) {
     const be = t.breakeven_roas;
     const camps = (p && p.campaigns ? p.campaigns : []).slice().sort((a, b) => b.spend - a.spend);
     const days = []; for (let d = t.from; d <= t.to; d = dates.add(d, 1)) days.push(d);
     const tb = h("tbody");
-    const open = (c) => { location.hash = "#profit/" + encodeURIComponent(c.campaign_id); };
+    const open = (c) => { location.hash = profitLink(t, c.campaign_id); };
     for (const c of camps.slice(0, 14)) {
       const n = parseName(c.campaign), by = new Map((c.daily || []).map((x) => [x.date, x]));
-      const pf = c.profit_after_ads || 0, freq = c.reach ? c.impressions / c.reach : null;
+      const pf = c.profit_after_ads, freq = c.reach ? c.impressions / c.reach : null;
       const up = ok(be) && ok(c.roas) ? c.roas >= be : null;
       tb.append(h("tr", { tabindex: "0", onclick: () => open(c), onkeydown: (e) => { if (e.key === "Enter") open(c); } },
-        h("td", { class: "nm" }, h("span", { class: "nm-w" }, h("span", { class: ["live-d", c.live && "on"], title: c.live ? "Spent on the last day" : "Not spending now" }),
+        h("td", { class: "nm" }, h("span", { class: "nm-w" },
           h("b", { title: c.campaign }, n.name), n.stage ? h("small", null, n.stage) : null)),
         h("td", { class: "n" }, fmt.inr(c.spend)),
         h("td", { class: "n" }, fmt.num(c.purchases)),
@@ -340,7 +322,7 @@
     const th = (txt, key, cls, tipText) => { const c = h("th", { class: cls || null }, key ? K.term(key) : txt); if (tipText) K.tip(c, tipText); return c; };
     return h("div", { class: "tw" }, h("table", { class: "led td-led" },
       h("thead", null, h("tr", null, th("Campaign"), th("Spend", "spend", "n"), th("Orders", null, "n"), th("CPA", "cpa", "n"),
-        th("ROAS", "roas", "n", ok(be) ? `▲ at or above break-even ${fmt.roas(be, { exact: true })}, ▼ below.` : null), th("Profit after ads", "pa", "n"), th("Freq", null, "n", "Impressions ÷ reach: how often each person saw the ads."),
+        th("ROAS", "roas", "n", ok(be) ? `▲ at or above break-even ${fmt.roas(be, { exact: true })}, ▼ below.` : null), th("Est. profit", null, "n", "Estimated gross profit from Meta sales minus ad spend."), th("Frequency", null, "n", "Average ad views per person."),
         th("Profit by day", null, null, "One point a day. Hover for the day's profit after ads."))),
       tb,
       h("tfoot", null, h("tr", null, h("td", null, camps.length > 14 ? `Total · ${camps.length}` : "Total"), h("td", { class: "n" }, fmt.inr(T.spend)), h("td", { class: "n" }, fmt.num(T.purchases)),
@@ -351,23 +333,23 @@
   function campaignsCard(p, t) {
     const camps = (p && p.campaigns ? p.campaigns : []).slice();
     const box = h("div");
-    const losing = camps.filter((c) => (c.profit_after_ads || 0) < 0).length;
+    const period = t.from === t.to ? fmt.date(t.from) : fmt.range(t.from, t.to);
     const views = {
       ledger() { box.replaceChildren(ledgerTable(p, t)); },
       bars() {
-        const rows = camps.sort((a, b) => Math.abs(b.profit_after_ads || 0) - Math.abs(a.profit_after_ads || 0)).slice(0, 12)
-          .map((c) => ({ label: parseName(c.campaign).name, value: c.profit_after_ads || 0, id: c.campaign_id, title: `${fmt.roas(c.roas, { exact: true })} · ${fmt.inr(c.spend)} spend` }))
+        const rows = camps.filter((c) => ok(c.profit_after_ads)).sort((a, b) => Math.abs(b.profit_after_ads) - Math.abs(a.profit_after_ads)).slice(0, 12)
+          .map((c) => ({ label: parseName(c.campaign).name, value: c.profit_after_ads, id: c.campaign_id, title: `${fmt.roas(c.roas, { exact: true })} · ${fmt.inr(c.spend)} spend` }))
           .sort((a, b) => b.value - a.value);
         charts.bars(box, rows, { diverging: true, label: "Profit after ads by campaign", labelCol: "Campaign", valueCol: "Profit after ads",
-          onClick: (r) => { location.hash = "#profit/" + encodeURIComponent(r.id); } });
+          onClick: (r) => { location.hash = profitLink(t, r.id); } });
       },
     };
     let cur = UI.store.get("aib-today-camps2") || "ledger";
     if (!views[cur]) cur = "ledger";
     const seg = K.seg([{ value: "ledger", label: "Table" }, { value: "bars", label: "Ranked" }], cur, (v) => { cur = v; UI.store.set("aib-today-camps2", v); views[v](); }, { small: true, label: "Campaign view" });
-    const card = K.card({ id: "campaigns", title: "Campaigns", sub: camps.length ? `${losing}/${camps.length} losing` : null, span: 12, cls: "td-camps",
-      help: "Biggest spend first. Click a row for the campaign's detail on Profit.",
-      tools: [seg.el, h("a", { class: "lnk", href: "#profit" }, "Profit", html(ARROW))], body: box });
+    const card = K.card({ id: "campaigns", title: "Campaigns", sub: period, span: 12, cls: "td-camps",
+      help: "Open a campaign to see how its profit was estimated.",
+      tools: [seg.el, h("a", { class: "lnk", href: profitLink(t) }, "Profit", html(ARROW))], body: box });
     if (!p && t.money_hidden) K.emptyState(box, { art: "calm", title: "Hidden by the owner", hint: "Campaign profit is private. Ads shows spend and ROAS." });
     else if (!camps.length) K.emptyState(box, { art: "chart", title: "No campaign spent in these days" });
     else views[cur]();
@@ -423,17 +405,22 @@
       ctx.api("/api/today/live").catch(() => null),
     ]);
     el.replaceChildren();
-    if (!t || !t.series || !t.series.length) {
+    const hasHistory = !!t?.series?.length;
+    if (!hasHistory && !liveMode) {
       K.emptyState(el, { art: "chart", title: "No ad days in this range",
         action: { label: "Show last 30 days", onClick: () => { try { sessionStorage.setItem("aib-range-pick", "30d"); } catch (e) { /* private window */ } location.reload(); } } });
       return;
     }
     el.classList.add("td2");
-    const L = liveState(t, ctx, live);
-    let hd = null, liveTools = null;
-    const drawHeader = () => { const n = header(t, act, imp, headerTools(L, drawHeader)); if (hd) hd.replaceWith(n); else el.append(n); hd = n; };
-    if (liveMode) {
-      liveTools = [headerTools(L, () => {})[0]];
+    const L = liveMode ? liveState(t || {}, ctx, live) : null;
+    let hd = null;
+    const drawHeader = () => {
+      const edit = h("button", { type: "button", class: "btn text sm td-edm", onclick: () => editMetrics(drawHeader) }, html(PEN), "Edit metrics");
+      const next = header(t, act, imp, [edit]);
+      if (hd) hd.replaceWith(next); else el.append(next);
+      hd = next;
+    };
+    if (L) {
       // read today once per tab when the last read is from an earlier day or over 30 minutes old (read only, about a minute)
       const s = live && live.fresh ? live.snapshot : null, old = !s || (Date.now() - new Date(s.as_of).getTime()) > 30 * 60e3;
       const key = "aib-live-auto-" + ((live && live.date) || "");
@@ -441,16 +428,16 @@
       if (old && !L.running() && !done) { try { sessionStorage.setItem(key, "1"); } catch (e) { /* private window */ } L.start({ quiet: true }); }
     } else drawHeader();
     K.layout(el, "today", [
-      liveCard(t, L, liveTools),
-      chartCard(t),
-      waitCard(act, ctx),
-      campaignsCard(p, t),
+      L ? liveCard(t || {}, L, [refreshButton(L)]) : null,
+      hasHistory ? chartCard(t) : K.card({ id: "chart", title: "Performance trend", span: 8,
+        body: (box) => K.emptyState(box, { art: "chart", title: "No daily reports yet" }) }),
+      waitCard(act),
+      hasHistory ? campaignsCard(p, t) : null,
       imp && imp.headline ? tableCard(imp) : null,
       agentCard(ag, log, act, p),
     ]);
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "today", label: "Today", icon: ICON, render, dates: true, keywords: "home overview",
-    about: "The account at a glance for the dates you pick: profit after ads, the trend, what waits for your yes, and how each campaign is doing." });
+  window.SCREENS.push({ id: "today", label: "Overview", icon: ICON, render, dates: true, keywords: "home today" });
 })();

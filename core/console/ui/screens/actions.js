@@ -528,7 +528,13 @@
     document.addEventListener("keydown", anywhere);
 
     draw();
-    if (data.items.some((x) => x.status !== "waiting")) loadDecisions().then(() => { if (el.isConnected) draw(); });
+    const linked = ctx.params?.[0] && data.items.find((item) => encodeURIComponent(item.ticket_id) === ctx.params[0]);
+    if (linked && el.isConnected && location.hash === "#actions/" + ctx.params[0]) {
+      el.querySelector(".ax-row" + sel(linked.ticket_id))?.focus({ preventScroll: true });
+      openDrawer(linked);
+      addEventListener("hashchange", () => closeDrawer(), { once: true });
+    }
+    if (data.items.some((x) => x.status !== "waiting")) loadDecisions().then(() => { if (el.isConnected && !linked) draw(); });
   }
 
   window.SCREENS = window.SCREENS || [];

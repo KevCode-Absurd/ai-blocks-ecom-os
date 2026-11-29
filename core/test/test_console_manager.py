@@ -46,6 +46,14 @@ def test_derive_matches_meta_columns():
     assert (m["cpm"], m["ctr"], m["cpc"], m["cost_lpv"], m["cpa"], m["roas"], m["poas"]) == (20.0, 1.0, 2.0, 2.5, 250, 6.0, 1.5)
 
 
+def test_scale_recommendation_includes_actual_prior_window_roas():
+    evidence = {"verdict": "scale", "roas_window": 4.0, "roas_prev_window": 3.56}
+    scale = manager._rec("campaign", evidence, 1000, {"scale_step_pct": 20})
+    assert scale["verdict"] == "scale"
+    assert scale["roas_window"] == 4.0 and scale["roas_prev_window"] == 3.56
+    assert scale["action"] == "budget" and scale["value"] == 1200
+
+
 def test_a_rejected_recommendation_is_remembered_and_muted(tmp_path, monkeypatch):
     root = _brand(tmp_path)
     rec = {"verdict": "pause", "label": "Pause", "action": "pause", "tone": "bad", "why": "losing", "means": "x"}

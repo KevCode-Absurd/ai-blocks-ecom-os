@@ -36,6 +36,7 @@
 <link rel="stylesheet" href="screens/approvals.css">
 <link rel="stylesheet" href="screens/ads.css">
 <link rel="stylesheet" href="screens/manager.css">
+<link rel="stylesheet" href="screens/buyer.css">
 <link rel="stylesheet" href="screens/settings.css">
 <link rel="stylesheet" href="screens/simulator.css">
 <link rel="stylesheet" href="screens/budget.css">
@@ -68,6 +69,7 @@
 <script defer src="screens/actions.js"></script>
 <script defer src="screens/approvals.js"></script>
 <script defer src="screens/ads.js"></script>
+<script defer src="screens/buyer.js"></script>
 <script defer src="screens/manager.js"></script>
 <script defer src="screens/budget.js"></script>
 <script defer src="screens/simulator.js"></script>
@@ -113,8 +115,9 @@
     <footer class="side-f hdr-right" id="hdr-right">
       <a class="agent-pill" id="agent-pill" href="#agent"><i></i><span>Agent</span></a>
       <span class="grow"></span>
-      <button class="icon-btn" id="theme" type="button" aria-label="Switch theme" title="Switch light or dark">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" class="fill"/></svg>
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch theme">
+        <svg class="theme-to-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+        <svg class="theme-to-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 15a8.7 8.7 0 0 1-11.4-11.4A8.8 8.8 0 1 0 20.4 15Z"/></svg>
       </button>
       <a class="table-pill" id="on-table" href="#actions" hidden></a>
       <span class="clock" id="clock" aria-hidden="true"></span>
@@ -124,10 +127,18 @@
   <main class="screen" id="main" tabindex="-1">
     <div class="head">
       <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
-      <h1 id="screen-title">Today</h1>
-      <span id="screen-info"></span>
+      <div class="head-identity">
+        <span class="mk-av" id="head-brand-avatar" aria-hidden="true" hidden></span>
+        <div class="head-copy">
+          <h1 id="screen-title"></h1>
+          <span id="screen-info"></span>
+        </div>
+      </div>
       <span class="span num" id="range-text" aria-live="polite"></span>
       <div class="range" id="range" role="group" aria-label="Date range"></div>
+      <a class="btn primary" id="today-ads-link" href="#manager" hidden>Ads Manager
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+      </a>
     </div>
     <div class="view" id="view"></div>
   </main>
