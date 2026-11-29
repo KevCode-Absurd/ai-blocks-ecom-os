@@ -121,8 +121,10 @@
       : h("span", { class: "ads-tw none", "aria-hidden": "true" });
     const lc = r.last_control;
     const act = canPause(r) ? "pause" : canStart(r) ? "restart" : null;
-    const btn = act ? h("button", { type: "button", class: ["btn", "line", "sm", "ads-act", act], onclick: (e) => { e.stopPropagation(); confirmChange(r, act, T, d, ctx); } },
+    const main = act ? h("button", { type: "button", class: ["btn", "line", "sm", "ads-act", act], onclick: (e) => { e.stopPropagation(); confirmChange(r, act, T, d, ctx); } },
       html(act === "pause" ? I.pause : I.play), act === "pause" ? "Pause" : "Turn on") : h("span", { class: "muted ads-na" }, "—");
+    const more = moreButton(r, T, d, ctx);
+    const btn = more ? h("span", { class: "ads-acts" }, main, more) : main;
     const share = maxSpend && n(r.spend) > 0 ? n(r.spend) / maxSpend : 0;
     const spendCell = h("td", { class: "n num ads-sp", dataset: { l: "Spend 7d" } },
       n(r.spend) > 0 ? h("span", { class: "ads-spw" }, h("span", { class: "ads-spb", "aria-hidden": "true" }, h("i", { style: { width: (share * 100).toFixed(1) + "%" } })), fmt.inr(r.spend))
@@ -176,6 +178,94 @@
           window.UI.refreshTape && window.UI.refreshTape();
           render(S.el, ctx);
         } }],
+    });
+  }
+
+  /* ---------------------------------------------------------------- more changes: budget, placements, launch a copy */
+  const PLACES = [
+    ["audience_network:*", "Audience Network (other apps and sites)"], ["messenger:*", "Messenger"], ["threads:*", "Threads"],
+    ["facebook:right_hand_column", "Facebook right column"], ["facebook:marketplace", "Facebook Marketplace"],
+    ["facebook:search", "Facebook search results"], ["facebook:instream_video", "Facebook in-stream video"],
+    ["facebook:notification", "Facebook notifications"], ["instagram:explore", "Instagram Explore"],
+    ["instagram:explore_home", "Instagram Explore home"], ["instagram:ig_search", "Instagram search results"]];
+  const live = (d) => (d.dry_run ? "Dry run is on: this is recorded as what would change. Nothing reaches Meta."
+    : "This changes your live ads: Claude makes it through your Meta connection now and reads it back (about a minute each).");
+  function moreButton(r, T, d, ctx) {
+    const items = [];
+    if ((r.level === "campaign" || r.level === "adset") && n(r.budget) > 0 && r.status !== "ARCHIVED")
+      items.push(["Change daily budget", () => budgetChange(r, d, ctx)]);
+    if ((r.level === "adset" || r.level === "campaign") && r.status === "ACTIVE")
+      items.push([r.level === "campaign" ? "Remove placements (all its live ad sets)" : "Remove placements", () => placementChange(r, d, ctx)]);
+    if (r.level === "ad" && r.status !== "ARCHIVED" && r.status !== "DELETED") items.push(["Launch a copy", () => launchCopy(r, d, ctx)]);
+    if (!items.length) return null;
+    const b = h("button", { type: "button", class: "btn icon sm ads-more", "aria-label": `More changes to ${r.name}`, "aria-haspopup": "menu" }, "⋯");
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      document.querySelector(".ads-menu")?.remove();
+      const m = h("div", { class: "ads-menu", role: "menu" }, items.map(([label, fn]) =>
+        h("button", { type: "button", role: "menuitem", onclick: (ev) => { ev.stopPropagation(); m.remove(); fn(); } }, label)));
+      b.parentElement.append(m);
+      m.querySelector("button")?.focus();
+      const off = (ev) => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("pointerdown", off, true); } };
+      setTimeout(() => document.addEventListener("pointerdown", off, true));
+      m.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { m.remove(); b.focus(); } });
+    });
+    return b;
+  }
+  async function send(body, ctx) {
+    try {
+      const t = await ctx.api("/api/controls", { method: "POST", body });
+      const msg = t.status === "fanned_out" ? `${t.count} ad sets: ${t.tickets[0] && t.tickets[0].status === "dry_run" ? "recorded as dry runs" : "changing one after another"}.`
+        : (t.result ? t.result.charAt(0).toUpperCase() + t.result.slice(1) : "Recorded.");
+      toast(msg, t.status === "failed" ? "err" : "ok", { ms: 6000 });
+      window.UI.refreshTape && window.UI.refreshTape();
+      render(S.el, ctx);
+      return true;
+    } catch (e) { toast(e.message, "err", { ms: 7000 }); return false; }
+  }
+  function budgetChange(r, d, ctx) {
+    const cur = n(r.budget);
+    const inp = h("input", { class: "field num", type: "number", min: "1", step: "1", value: String(Math.round(cur)), "aria-label": "New daily budget" });
+    const say = h("p", { class: "ads-m-note" });
+    const upd = () => { const v = +inp.value; say.textContent = v > 0 ? `${v >= cur ? "Up" : "Down"} ${Math.abs(Math.round((v / cur - 1) * 100))}% from ${fmt.inr(cur)} a day.` : ""; };
+    inp.addEventListener("input", upd); upd();
+    window.UI.modal({
+      title: `Daily budget for this ${LEVEL[r.level].toLowerCase()}`,
+      body: (b) => b.append(h("p", { class: "ads-m-name" }, r.name),
+        h("label", { class: "ads-fl" }, h("span", null, "New daily budget"), inp), say,
+        h("p", { class: "ads-m-note" }, "Big jumps can restart Meta's learning; the agent's rules suggest steps of 20% or less."),
+        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, live(d))),
+      actions: [{ label: "Cancel", kind: "line" },
+        { label: d.dry_run ? "Record budget change" : "Change budget", kind: "primary",
+          onClick: () => send({ level: r.level, entity_id: r.id, action: "budget", value: inp.value }, ctx) }],
+    });
+    setTimeout(() => inp.focus(), 50);
+  }
+  function placementChange(r, d, ctx, account = false) {
+    const boxes = PLACES.map(([id, label]) => h("label", { class: "ads-pl" }, h("input", { type: "checkbox", value: id }), h("span", null, label)));
+    const where = account ? "every live ad set in the account" : r.level === "campaign" ? "every live ad set in this campaign" : "this ad set";
+    window.UI.modal({
+      title: "Remove placements",
+      body: (b) => b.append(account ? null : h("p", { class: "ads-m-name" }, r.name),
+        h("p", { class: "ads-m-note" }, `Pick where the ads should stop showing, for ${where}. Every other targeting setting stays as it is; ad sets on Advantage+ placements switch to all placements minus these.`),
+        h("div", { class: "ads-pls" }, boxes),
+        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, live(d))),
+      actions: [{ label: "Cancel", kind: "line" },
+        { label: d.dry_run ? "Record placement change" : "Remove placements", kind: "primary", onClick: () => {
+          const ex = boxes.map((x) => x.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
+          if (!ex.length) { toast("Pick at least one placement.", "warn"); return false; }
+          return send(account ? { level: "account", action: "placements", exclude: ex } : { level: r.level, entity_id: r.id, action: "placements", exclude: ex }, ctx);
+        } }],
+    });
+  }
+  function launchCopy(r, d, ctx) {
+    window.UI.modal({
+      title: "Launch a copy of this ad?",
+      body: (b) => b.append(h("p", { class: "ads-m-name" }, r.name),
+        h("p", { class: "ads-m-note" }, "Meta copies the ad into the same ad set (same creative, text and link) and switches the copy on. The original keeps running."),
+        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, live(d))),
+      actions: [{ label: "Cancel", kind: "line" },
+        { label: d.dry_run ? "Record launch" : "Launch copy", kind: "primary", onClick: () => send({ level: "ad", entity_id: r.id, action: "launch" }, ctx) }],
     });
   }
 
@@ -353,10 +443,11 @@
     const segBox = h("span", { class: "k-seg" });
     S.seg = window.UI.charts.segmented(segBox, FILTERS, S.filter, (v) => { S.filter = v; window.UI.store.set(KEY, v); drawTree(S.d, ctx); }, { small: true, label: "Status" });
     const bar = h("div", { class: "ads-bar" }, h("span", { class: "ads-qw" }, html(I.search), q), segBox, h("span", { class: "grow" }),
+      h("button", { type: "button", class: "btn line sm", onclick: () => placementChange(null, S.d, ctx, true) }, "Remove placements everywhere"),
       h("button", { type: "button", class: "btn text sm", onclick: () => { S.open.clear(); drawTree(S.d, ctx); } }, "Collapse all"));
     const card = K.card({ id: "tree", title: "Every ad", span: 12, cls: "ads-main",
       sub: `${fmt.num(d.counts.campaign)} campaigns · ${fmt.num(d.counts.adset)} ad sets · ${fmt.num(d.counts.ad)} ads`,
-      help: `Status is the latest Meta reported at the last sync. Numbers are ${fmt.range(d.from, d.to)} from the warehouse. Pause or Turn on makes a ticket you approve.`,
+      help: `Status is the latest Meta reported at the last sync. Numbers are ${fmt.range(d.from, d.to)} from the warehouse. Pause, Turn on and the ⋯ menu (budget, placements, launch a copy) each make a ticket that runs on your click.`,
       tools: [refreshLine(d), checkBox(d, ctx), refreshBox(d, ctx)], body: (b) => b.append(bar, S.treeBody) });
     drawTree(d, ctx);
     return card;

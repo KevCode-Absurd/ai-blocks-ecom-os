@@ -39,7 +39,49 @@ OPS = {"pause": "pause", "kill": "pause", "restart": "restart", "unpause": "rest
        "reduce": "budget", "reallocate_in": "budget", "reallocate_out": "budget", "bid_strategy": "bid_strategy",
        "cost_cap": "bid_strategy", "bid_cap": "bid_strategy", "duplicate": "duplicate_draft",
        "duplicate_draft": "duplicate_draft", "launch_test": "duplicate_draft", "enhancements_off": "enhancements_off",
-       "exclude_placements": "placements", "restore_targeting": "restore_targeting"}
+       "exclude_placements": "placements", "restore_targeting": "restore_targeting",
+       "budget": "budget", "placements": "placements", "launch": "duplicate_draft"}
+
+
+# Every placement Meta offers, by platform (Advantage+ placements = all of them). Excluding one from an ad set on
+# Advantage+ placements writes this list minus the excluded ones as manual placements.
+ALL_POSITIONS = {
+    "facebook": ["feed", "profile_feed", "marketplace", "video_feeds", "right_hand_column", "story", "facebook_reels",
+                 "facebook_reels_overlay", "instream_video", "search", "notification"],
+    "instagram": ["stream", "profile_feed", "explore", "explore_home", "story", "reels", "profile_reels", "ig_search"],
+    "audience_network": ["classic", "rewarded_video"],
+    "messenger": ["messenger_home", "story", "sponsored_messages"],
+    "threads": ["threads_stream"],
+}
+PLACEMENT_KEYS = {"publisher_platforms", "device_platforms", *(f"{k}_positions" for k in ALL_POSITIONS)}
+
+
+def exclude_placements(targeting: dict, drop: list[str]) -> dict:
+    """targeting with the given placements removed ("audience_network:*" a whole platform, "facebook:right_hand_column"
+    one position). Every other key is carried over unchanged. An ad set on Advantage+ placements starts from all of them."""
+    tgt = json.loads(json.dumps(targeting or {}))
+    gone = {tuple(x.split(":", 1)) if ":" in x else (x, "*") for x in drop}
+    plats = list(tgt.get("publisher_platforms") or ALL_POSITIONS)
+    for plat in plats:
+        k = f"{plat}_positions"
+        if plat in ALL_POSITIONS and not tgt.get(k):
+            tgt[k] = list(ALL_POSITIONS[plat])
+    keep = []
+    for plat in plats:
+        k = f"{plat}_positions"
+        if (plat, "*") in gone:
+            tgt.pop(k, None)
+            continue
+        if tgt.get(k):
+            tgt[k] = [x for x in tgt[k] if (plat, x) not in gone]
+            if not tgt[k]:
+                tgt.pop(k)
+                continue
+        keep.append(plat)
+    if not keep:
+        raise ValueError("that would remove every placement; keep at least one")
+    tgt["publisher_platforms"] = keep
+    return tgt
 
 
 def minor(rupees) -> int:
@@ -137,17 +179,10 @@ def build(ticket: dict, live: dict, account_id: str, preset: dict | None = None)
                   "learning. The ad keeps delivering until the new one passes.")
         p.readback = {"enhancements_on": []}
     elif op == "placements":
-        drop = {tuple(x.split(":", 1)) for x in ticket.get("placements") or []}
-        tgt = dict(live.get("targeting") or {})
-        p.before = {"targeting": json.loads(json.dumps(tgt))}
-        for plat in ("facebook", "instagram"):
-            k = f"{plat}_positions"
-            if tgt.get(k):
-                tgt[k] = [x for x in tgt[k] if (plat, x) not in drop]
-        if tgt.get("publisher_platforms"):
-            tgt["publisher_platforms"] = [x for x in tgt["publisher_platforms"] if (x, "*") not in drop]
-        if not tgt.get("publisher_platforms"):
-            raise ValueError("placement edits need the ad set's manual placements; it is on Advantage+ placements")
+        if et != "ad_set":
+            raise ValueError("placements are set per ad set")
+        p.before = {"targeting": json.loads(json.dumps(live.get("targeting") or {}))}
+        tgt = exclude_placements(live.get("targeting") or {}, list(ticket.get("placements") or []))
         p.after = {"targeting": tgt}
         p.mcp = [{"tool": "ads_update_entity", "args": {**base, "fields": json.dumps({"targeting": tgt})}}]
         p.api = [{"method": "POST", "path": eid, "data": {"targeting": json.dumps(tgt)}}]

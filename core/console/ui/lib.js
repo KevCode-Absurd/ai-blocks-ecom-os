@@ -880,7 +880,7 @@
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  const ORDER = ["today", "ads", "actions", "approvals", "agent", "profit", "mix", "goals", "pacing", "budget", "stock", "simulator", "signals", "lift", "lessons",
+  const ORDER = ["today", "manager", "ads", "actions", "approvals", "agent", "profit", "mix", "goals", "pacing", "budget", "stock", "simulator", "signals", "lift", "lessons",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "settings", "people", "setup"];
   const BREAK_AFTER = new Set(["agent", "lessons", "capi", "traces"]);
   /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group has none */
@@ -890,7 +890,6 @@
     for (const x of ORDER) { if (x === id) return GROUPS[g]; if (BREAK_AFTER.has(x)) g++; }
     return null;
   }
-  const PRESETS = { "7d": 7, "30d": 30, "90d": 90, "12m": 365 };
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
   const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi"]);
@@ -902,18 +901,49 @@
       .sort((a, b) => (ORDER.indexOf(a.id) < 0 ? 8.5 : ORDER.indexOf(a.id)) - (ORDER.indexOf(b.id) < 0 ? 8.5 : ORDER.indexOf(b.id)));
   }
 
+  /** The date presets, as in Ads Manager. "Last N days" ends yesterday. Today is read live from Meta: the warehouse
+      holds whole days only, up to the brand's data_to. */
+  const RANGES = [
+    ["today", "Today"], ["yesterday", "Yesterday"], ["today_yesterday", "Today and yesterday"],
+    ["7d", "Last 7 days"], ["14d", "Last 14 days"], ["28d", "Last 28 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"],
+    ["this_week", "This week"], ["last_week", "Last week"], ["this_month", "This month"], ["last_month", "Last month"],
+    ["12m", "Last 12 months"], ["max", "Maximum"]];
+  const RANGE_LABEL = Object.fromEntries([...RANGES, ["custom", "Custom"]]);
+  /** today in this browser's time zone, yyyy-mm-dd */
+  const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  /** the days a preset asks for, before they are clipped to the data: {from, to} */
+  function presetDays(preset, custom) {
+    const t = todayIso(), y = dates.add(t, -1), b = state.brand || {};
+    const n = { "7d": 7, "14d": 14, "28d": 28, "30d": 30, "90d": 90, "12m": 365 }[preset];
+    if (n) return { from: dates.add(t, -n), to: y };
+    const mon = dates.add(t, -dates.dow(t)), first = t.slice(0, 8) + "01";
+    switch (preset) {
+      case "today": return { from: t, to: t };
+      case "yesterday": return { from: y, to: y };
+      case "today_yesterday": return { from: y, to: t };
+      case "this_week": return { from: mon, to: t };
+      case "last_week": return { from: dates.add(mon, -7), to: dates.add(mon, -1) };
+      case "this_month": return { from: first, to: t };
+      case "last_month": { const e = dates.add(first, -1); return { from: e.slice(0, 8) + "01", to: e }; }
+      case "max": return { from: (b.data_from && b.data_from !== "None") ? b.data_from : dates.add(t, -365), to: t };
+      case "custom": if (custom && custom.from && custom.to) return { from: custom.from, to: custom.to }; break;
+    }
+    return null;
+  }
+  /** {preset, label, from, to, days, asked:{from,to}, live, clipped}. from/to are the whole days the warehouse holds
+      (what every screen reads); asked is what was picked; live = the pick includes today (read live on Today);
+      clipped = the data stops before the pick does. A pick wholly after the data falls back to the last day there is. */
   function computeRange(preset, custom) {
     const b = state.brand || {};
     const last = (b.data_to && b.data_to !== "None") ? b.data_to : dates.iso(Date.now() - 864e5);
     const first = (b.data_from && b.data_from !== "None") ? b.data_from : "2000-01-01";
-    if (preset === "custom" && custom && custom.from && custom.to) {
-      const from = custom.from < first ? first : custom.from, to = custom.to > last ? last : custom.to;
-      return { preset, from, to, days: dates.days(from, to) };
-    }
-    const n = PRESETS[preset] || 30;
-    let from = dates.add(last, -(n - 1));
-    if (from < first) from = first;
-    return { preset: PRESETS[preset] ? preset : "30d", from, to: last, days: dates.days(from, last) };
+    let asked = presetDays(preset, custom);
+    if (!asked) { preset = "30d"; asked = presetDays(preset); }
+    let from = asked.from < first ? first : asked.from;
+    const to = asked.to > last ? last : asked.to;
+    if (from > to) from = to;
+    return { preset, label: RANGE_LABEL[preset] || "Custom", from, to, days: dates.days(from, to), asked,
+      live: asked.to >= todayIso(), clipped: asked.to > last };
   }
 
   function ctx() {
@@ -996,6 +1026,7 @@
     const sinfo = document.getElementById("screen-info");
     if (sinfo) sinfo.replaceChildren(...(sc.about ? [info(sc.about, { label: "About this screen" })] : []));
     const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
+    if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
     document.title = `${sc.label} · ${state.brand ? state.brand.name : "Console"}`;
     for (const a of document.querySelectorAll("#rail a")) a.dataset.id === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
@@ -1021,42 +1052,135 @@
     progress(false);
   }
 
+  const sess = {
+    get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* private window */ } },
+  };
+  const DP_CAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>';
+  const DP_CARET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  const DP_CHEV = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d < 0 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"}"/></svg>`;
+  const addMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + k, 1)); return d.toISOString().slice(0, 7); };
+
+  /** The date picker in the page header, laid out like Ads Manager's: a button naming the range ("Today: 29 Nov 2026")
+      opens a panel with recently used and all presets on the left, a two-month calendar on the right (click a start
+      day, then an end day), a preset menu with two date fields, and Cancel / Update. Update applies it to every screen
+      that reads dates. It opens on Settings > Appearance > "Opens on" (Today unless changed); a pick lasts for this tab. */
   function buildRange() {
     const el = document.getElementById("range");
     let custom = null;
-    try { custom = JSON.parse(store.get("aib-range-custom") || "null"); } catch (e) { custom = null; }
-    const saved = store.get("aib-range") || "30d";
-    state.range = computeRange(saved, custom);
-    const text = () => { document.getElementById("range-text").textContent = fmt.range(state.range.from, state.range.to); };
-    text();
-    let pop = null;
-    const closePop = () => { if (pop) { pop.remove(); pop = null; document.removeEventListener("pointerdown", outside, true); } };
-    const outside = (e) => { if (pop && !pop.contains(e.target) && !el.contains(e.target)) { closePop(); seg.set(state.range.preset); } };
-    const apply = (preset, c) => {
-      state.range = computeRange(preset, c);
-      store.set("aib-range", state.range.preset);
-      if (c) store.set("aib-range-custom", JSON.stringify(c));
-      seg.set(state.range.preset); text(); show({ keep: true });
+    try { custom = JSON.parse(sess.get("aib-range-custom") || "null"); } catch (e) { custom = null; }
+    const opens = (window.K && window.K.prefs && window.K.prefs.get("opens")) || "today";
+    state.range = computeRange(sess.get("aib-range-pick") || opens, custom);
+    const long = (iso) => fmt.date(iso, { year: true });
+    const span = (a, b) => (a === b ? long(a) : fmt.range(a, b));
+    const btn = h("button", { type: "button", class: "btn line sm dp-btn", "aria-haspopup": "dialog", "aria-expanded": "false" },
+      h("span", { class: "dp-ic", html: DP_CAL }), h("span", { class: "dp-name num" }), h("span", { class: "dp-ic", html: DP_CARET }));
+    el.replaceChildren(btn);
+    const text = () => {
+      const r = state.range, a = r.asked;
+      btn.querySelector(".dp-name").textContent = `${r.label}: ${span(a.from, a.to)}`;
+      btn.title = r.clipped ? `Whole days load overnight, up to ${long(r.to)}.` : "";
+      let note = "";
+      if (r.clipped) {
+        const after = a.from > r.to;   // nothing of the pick is in the data yet
+        if (state.screen === "today" && r.preset === "today") note = `Read live from Meta · cards below: 30 days to ${fmt.date(r.to)}`;
+        else if (after) note = `Showing ${fmt.date(r.to)}, the latest whole day · today is live on Today`;
+        else note = `Whole days to ${fmt.date(r.to)}`;
+      }
+      document.getElementById("range-text").textContent = note;
     };
-    const seg = segmented(el, [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }, { value: "12m", label: "12m" },
-      { value: "custom", label: "Custom", always: true }], state.range.preset, (v) => {
-      closePop();
-      if (v !== "custom") return apply(v);
-      const b = state.brand || {};
-      const from = h("input", { type: "date", class: "field", value: state.range.from, min: b.data_from, max: b.data_to });
-      const to = h("input", { type: "date", class: "field", value: state.range.to, min: b.data_from, max: b.data_to });
-      pop = h("div", { class: "pop", role: "dialog", "aria-label": "Custom dates" },
-        h("label", null, "From", from), h("label", null, "To", to),
-        h("div", { class: "row" },
-          h("button", { type: "button", class: "btn text sm", onclick: () => { closePop(); seg.set(state.range.preset); } }, "Cancel"),
-          h("button", { type: "button", class: "btn primary sm", onclick: () => {
-            if (!from.value || !to.value || from.value > to.value) { toast("Pick a start day before the end day.", "warn"); return; }
-            closePop(); apply("custom", { from: from.value, to: to.value });
-          } }, "Apply")));
-      pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePop(); seg.set(state.range.preset); } });
-      el.append(pop); from.focus();
+    state.rangeText = text;
+    text();
+
+    let pop = null, pick = null, left = null;   // pick: {preset, from, to, anchor}; left: the first month shown (yyyy-mm)
+    const recent = () => { try { return JSON.parse(store.get("aib-range-recent") || "[]").filter((p) => RANGE_LABEL[p] && p !== "custom").slice(0, 3); } catch (e) { return []; } };
+    const remember = (p) => { if (p !== "custom") store.set("aib-range-recent", JSON.stringify([p, ...recent().filter((x) => x !== p)].slice(0, 3))); };
+    const close = (refocus) => {
+      if (!pop) return;
+      pop.remove(); pop = null; btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", outside, true);
+      if (refocus) btn.focus();
+    };
+    const outside = (e) => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(); };
+    const matchPreset = (from, to) => (RANGES.find(([p]) => { const d = presetDays(p); return d && d.from === from && d.to === to; }) || ["custom"])[0];
+    const setPreset = (p) => { const d = presetDays(p, { from: pick.from, to: pick.to }); if (!d) return; pick = { preset: p, from: d.from, to: d.to, anchor: null }; left = addMonth(d.to.slice(0, 7), -1); draw(); };
+    const clickDay = (iso) => {
+      if (!pick.anchor) pick = { preset: "custom", from: iso, to: iso, anchor: iso };
+      else { const [a, b] = pick.anchor <= iso ? [pick.anchor, iso] : [iso, pick.anchor]; pick = { preset: matchPreset(a, b), from: a, to: b, anchor: null }; }
+      draw();
+    };
+    const apply = () => {
+      if (!pick.from || !pick.to || pick.from > pick.to) { toast("Pick a start day on or before the end day.", "warn"); return; }
+      const c = pick.preset === "custom" ? { from: pick.from, to: pick.to } : null;
+      state.range = computeRange(pick.preset, c);
+      sess.set("aib-range-pick", pick.preset);
+      if (c) sess.set("aib-range-custom", JSON.stringify(c));
+      remember(pick.preset);
+      close(true); text(); show({ keep: true });
+    };
+
+    function month(ym) {
+      const [y, m] = ym.split("-").map(Number), t = todayIso();
+      const n = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+      const cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => h("span", { class: "dp-w", "aria-hidden": "true" }, w));
+      for (let i = 0; i < lead; i++) cells.push(h("span", { class: "dp-d pad", "aria-hidden": "true" }));
+      for (let d = 1; d <= n; d++) {
+        const iso = `${ym}-${String(d).padStart(2, "0")}`, edge = iso === pick.from || iso === pick.to;
+        cells.push(h("button", { type: "button", class: ["dp-d", "num", iso >= pick.from && iso <= pick.to && "in", edge && "edge", iso === t && "now"],
+          disabled: iso > t || null, "aria-pressed": String(edge), "aria-label": long(iso) + (iso === t ? ", today" : ""), onclick: () => clickDay(iso) }, String(d)));
+      }
+      return h("div", { class: "dp-m" }, h("div", { class: "dp-grid", role: "group", "aria-label": `${MONTHS[m - 1]} ${y}` }, cells));
+    }
+    function list(title, items) {
+      return h("div", { class: "dp-sec", role: "radiogroup", "aria-label": title },
+        title ? h("p", { class: "dp-sh" }, title) : null,
+        ...items.map((p) => h("button", { type: "button", role: "radio", class: "dp-opt", "aria-checked": String(pick.preset === p), onclick: () => setPreset(p) },
+          h("i", { "aria-hidden": "true" }), RANGE_LABEL[p])));
+    }
+    function draw() {
+      if (!pop) return;
+      const t = todayIso(), rec = recent(), right = addMonth(left, 1), b = state.brand || {};
+      const head = (ym) => { const [y, m] = ym.split("-").map(Number); return h("b", { class: "dp-mt" }, `${MONTHS[m - 1]} ${y}`); };
+      const nav = (k, dis) => h("button", { type: "button", class: "btn icon sm dp-nav", "aria-label": k < 0 ? "Earlier month" : "Later month", disabled: dis || null,
+        html: DP_CHEV(k), onclick: () => { left = addMonth(left, k); draw(); } });
+      const sel = h("select", { class: "field sm dp-sel", "aria-label": "Preset" },
+        [...RANGES, ["custom", "Custom"]].map(([p, l]) => h("option", { value: p, selected: pick.preset === p || null }, l)));
+      sel.addEventListener("change", () => (sel.value === "custom" ? (pick.preset = "custom", draw()) : setPreset(sel.value)));
+      const field = (k) => {
+        const f = h("input", { type: "date", class: "field sm num", value: pick[k], max: t, "aria-label": k === "from" ? "Start day" : "End day" });
+        f.addEventListener("change", () => { if (!f.value) return; pick[k] = f.value; pick.anchor = null; pick.preset = matchPreset(pick.from, pick.to); left = addMonth(pick.to.slice(0, 7), -1); draw(); });
+        return f;
+      };
+      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return ""; } })();
+      const dataTo = b.data_to && b.data_to !== "None" ? b.data_to : null;
+      pop.replaceChildren(
+        h("div", { class: "dp-side" }, rec.length ? list("Recently used", rec) : null, list(rec.length ? "All" : null, RANGES.map(([p]) => p))),
+        h("div", { class: "dp-main" },
+          h("div", { class: "dp-cal" },
+            h("div", { class: "dp-mh" }, nav(-1, false), head(left), h("span")),
+            h("div", { class: "dp-mh" }, h("span"), head(right), nav(1, right >= t.slice(0, 7))),
+            month(left), month(right)),
+          h("div", { class: "dp-form" }, sel, field("from"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "–"), field("to")),
+          h("p", { class: "dp-say" }, pick.anchor ? "Now pick the last day." : `${RANGE_LABEL[pick.preset] || "Custom"}: ${span(pick.from, pick.to)}`
+            + (dataTo && pick.to > dataTo ? `. Whole days load overnight, up to ${long(dataTo)}; today is read live from Meta on Today.` : ".")),
+          h("div", { class: "dp-foot" },
+            h("small", null, tz ? `Dates are shown in ${tz}` : ""),
+            h("button", { type: "button", class: "btn line sm", onclick: () => close(true) }, "Cancel"),
+            h("button", { type: "button", class: "btn primary sm", onclick: apply }, "Update"))));
+      const on = pop.querySelector('.dp-opt[aria-checked="true"]');
+      if (on && !pop.contains(document.activeElement)) on.focus();
+    }
+    btn.addEventListener("click", () => {
+      if (pop) return close(true);
+      const r = state.range;
+      pick = { preset: r.preset, from: r.asked.from, to: r.asked.to, anchor: null };
+      left = addMonth(pick.to.slice(0, 7), -1);
+      pop = h("div", { class: "dp", role: "dialog", "aria-label": "Date range" });
+      pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(true); } });
+      el.append(pop); btn.setAttribute("aria-expanded", "true");
+      draw();
       setTimeout(() => document.addEventListener("pointerdown", outside, true));
-    }, { label: "Date range" });
+    });
   }
 
   function theme() {
@@ -1143,7 +1267,7 @@
     const errs = log ? (log.items || []).filter((x) => (x.status === "FAIL" || (+x.errors || 0) > 0) && (!x.at || Date.parse(x.at) >= dayAgo)).length : 0;
     if (pillEl) {
       pillEl.classList.toggle("on", online);
-      pillEl.querySelector("span").textContent = `Agent ${online ? (ag.running ? "working" : "online") : "off"}${dry ? " · dry run" : ""}`;
+      pillEl.querySelector("span").textContent = `Agent ${online ? (ag.running ? "working" : "online") : "off"}${act && act.mode === "draft" ? " · drafts only" : dry ? " · dry run" : ""}`;
       pillEl.title = dry ? "Dry run: approved changes are recorded, nothing is sent to Meta." : "Live: approved changes go to Meta.";
     }
     if (!st) return;
@@ -1151,7 +1275,7 @@
     st.replaceChildren(...[   // replaceChildren would print a null as the word "null": drop the parts a new brand lacks
       h("span", { class: online ? "on" : null }, h("i", { class: "st-dot" }), online ? (ag.running ? "Agent working" : "Agent online") : "Agent off"),
       pull ? h("a", { href: "#log" }, "last pull " + shortTime(pull.at)) : null,
-      h("span", null, dry ? "dry run" : "live"),
+      h("span", null, act && act.mode === "draft" ? "drafts only" : dry ? "dry run" : "live"),
       b.meta_api ? h("span", null, "Meta API " + b.meta_api) : null,
       b.data_to ? h("span", null, "data to " + fmt.date(b.data_to)) : null,
       h("span", null, errs ? `${errs} errors` : "0 errors"),

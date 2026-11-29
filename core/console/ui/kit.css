@@ -134,12 +134,15 @@
 .k-chart .k-quad { font:500 11px var(--sans); fill:var(--faint); }
 .k-chart .k-mean { stroke:var(--text); stroke-width:1.25; }
 .k-chart .k-median { stroke:var(--text); stroke-width:1.25; stroke-dasharray:3 3; }
-.k-chart .k-band { fill:var(--accent); opacity:.1; }
-.k-chart .k-tcol { fill:var(--s3); }
-:root[data-theme="dark"] .k-chart .k-tcol:not(.neg) { fill:var(--s4); }
+.k-chart .k-band { fill:var(--violet); opacity:.12; }
+.k-chart .k-tcol { fill:var(--violet-soft); }
+.k-chart.pl .k-band { fill:var(--accent); opacity:.1; }
+.k-chart.pl .k-tcol:not(.neg) { fill:var(--pos); opacity:.55; }   /* profit charts: green and red only */
 .k-chart .k-tcol.neg { fill:var(--neg); opacity:.55; }
-.k-chart .k-avg { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
-.k-chart .k-avgdot { fill:var(--accent); stroke:var(--panel); stroke-width:2; }
+.k-chart .k-avg { fill:none; stroke:var(--violet); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.k-chart.pl .k-avg { stroke:var(--accent); }
+.k-chart.pl .k-avgdot { fill:var(--accent); }
+.k-chart .k-avgdot { fill:var(--violet); stroke:var(--panel); stroke-width:2; }
 .k-chart .k-bxl { fill:var(--text-2); font-weight:500; }
 .k-box .k-wh { stroke:var(--s4); stroke-width:1.25; }
 .k-box .k-bx { fill:var(--accent-soft); stroke:var(--accent); stroke-width:1.25; }

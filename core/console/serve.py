@@ -19,6 +19,8 @@ API (JSON):
   GET  /api/shipping   (where orders fail after the sale; empty state without shipping data)
                     GET /api/shipping/cod_off.csv   (the store proposal: pincodes to switch COD off on, a download)
   GET  /api/actions             POST /api/actions/decide {ticket_id, decision: approved|rejected, why}
+  GET  /api/manager?from&to&level[&parent][&show=all]   GET /api/manager/breakdown?from&to&level&by[&ids]
+                    POST /api/manager/reject {level, id, verdict, label, kind, note}   POST /api/manager/mode {mode}
   GET  /api/models              POST /api/models/set {task, provider, model, connection}   POST /api/models/load {provider}
   GET  /api/settings            POST /api/settings/control_mode {mode, why}   POST /api/settings/autonomy {action, mode, why}
                                 POST /api/settings/channel {channel, email_to?}   POST /api/settings/enhancement {name, on}
@@ -127,17 +129,48 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
         # ---- people and access (core/console/access.py): who is asking, and may they?
         def _who(self, q: dict) -> dict:
             key, src = access.key_from(self.headers, q, self.server.server_address[1])
-            who = access.identify(R(), self.client_address[0], key, src, host)
+            self._ip = access.client_ip(self.headers, self.client_address[0], self.headers.get("Host"))   # a tunnel is remote
+            self._key = key
+            who = access.identify(R(), self._ip, key, src, host)
             self._extra = []
             self._nomoney = False
             if key and not who["bad_key"] and src == "link":
-                self._extra = [("Set-Cookie", f"{access.cookie_name(self.server.server_address[1])}={key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")]
+                self._extra = [("Set-Cookie", self._cookie(key, 31536000))]
             self._by = owner if who.get("via") == "this computer" else (who.get("email") or owner)
             return who
 
+        def _cookie(self, value: str, max_age: int) -> str:
+            sec = "; Secure" if access.is_https(self.headers) else ""
+            return f"{access.cookie_name(self.server.server_address[1])}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{sec}"
+
+        def _redirect(self, where: str):
+            self._code = 302
+            self.send_response(302)
+            self.send_header("Location", where)
+            for k, v in getattr(self, "_extra", []):
+                self.send_header(k, v)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
         def _gate_get(self, u, q: dict):
-            """None: answered here (bad key 403, the ?k= redirect, nobody, GET /api/me). Else who."""
+            """None: answered here (bad key 403, the ?k= redirect, nobody, GET /api/me, sign-in and sign-out). Else who."""
             who = self._who(q)
+            if u.path == "/logout":   # the web link's sign-out: end this session, clear the cookie
+                access.end_session(R(), self._key)
+                self._extra = [("Set-Cookie", self._cookie("", 0))]
+                self._redirect("/login")
+                return None
+            if not u.path.startswith("/api/") and not who["bad_key"]:
+                if who["role"] is None and access.password_info(R())["set"]:   # not signed in on the web link: sign-in page only
+                    if u.path == "/login":
+                        self._send(200, access.LOGIN_PAGE.encode("utf-8"), "text/html")
+                    else:
+                        self._redirect("/login")
+                    return None
+                if u.path == "/login":
+                    self._redirect("/")
+                    return None
             if who["bad_key"]:
                 return self._send(403, {"error": "This link is not valid any more. Ask the owner for a new one.", "needs": "viewer"})
             if "k" in q and not u.path.startswith("/api/"):   # the key leaves the address bar: cookie, then redirect
@@ -248,6 +281,16 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._download(body, ctype, fname)
                 if p == "actions":
                     return self._send(200, api.actions(R()))
+                if p in ("manager", "manager/breakdown"):   # Ads Manager (core/console/manager.py), read-only
+                    from core.console import manager  # noqa: PLC0415
+                    frm, to = q.get("from") or "", q.get("to") or ""
+                    if not (len(frm) == 10 and len(to) == 10):
+                        raise ValueError("give from and to as yyyy-mm-dd")
+                    if p == "manager":
+                        return self._send(200, manager.rows(R(), frm, to, q.get("level") or "campaign", q.get("parent") or None,
+                                                            show=q.get("show") or "delivery"))
+                    return self._send(200, manager.breakdown(R(), frm, to, q.get("level") or "account", q.get("by") or "",
+                                                             [x for x in (q.get("ids") or "").split(",") if x]))
                 if p == "settings":
                     return self._send(200, api.settings(R()))
                 if p == "models":   # Settings > Models (core/models.py): which model does each job; key set or not, never its value
@@ -375,6 +418,17 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                 origin = self.headers.get("Origin")
                 if origin and urlparse(origin).netloc != (self.headers.get("Host") or ""):   # another site posting here
                     return self._send(403, {"error": "A page from another site may not change this console.", "needs": need})
+                if u.path == "/login":   # the web link's sign-in: the console password, a few tries per address
+                    if not access.password_info(R())["set"]:
+                        return self._send(403, {"error": "No console password is set. On the computer that runs the console: "
+                                                         "python -m core.console.access password <brand folder>"})
+                    if not access.may_try(self._ip):
+                        return self._send(429, {"error": "Too many tries. Wait 10 minutes and try again."})
+                    role = access.check_password(R(), str(body.get("password") or ""))
+                    if not role:
+                        return self._send(401, {"error": "That password is not right."})
+                    self._extra = [("Set-Cookie", self._cookie(access.new_session(R(), role), access.SESSION_DAYS * 86400))]
+                    return self._send(200, {"ok": True, "role": role})
                 if who["bad_key"]:
                     return self._send(403, {"error": "This link is not valid any more. Ask the owner for a new one.", "needs": need})
                 if not access.allowed(who["role"], need):
@@ -429,6 +483,11 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
                     return self._send(200, api.edit_assumption(R(), b["key"], float(b["value"]), by, b.get("from"), b.get("why", "")))
                 if p == "costs/post_purchase":
                     return self._send(200, api.edit_post_purchase(R(), b, by))
+                if p in ("manager/reject", "manager/mode"):   # Ads Manager: the owner's no, and the permission level
+                    from core.console import manager  # noqa: PLC0415
+                    if p == "manager/reject":
+                        return self._send(200, manager.reject(R(), b, by))
+                    return self._send(200, manager.set_mode(R(), str(b.get("mode") or ""), by))
                 if p == "actions/decide":
                     r = api.decide(R(), b["ticket_id"], b["decision"], by, b.get("why", ""), b.get("edit"))
                     return self._send(r.get("status", 200), r)

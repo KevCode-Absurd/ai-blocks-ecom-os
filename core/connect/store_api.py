@@ -1,4 +1,6 @@
-"""Read-only order pulls from store APIs into inputs/order_lines.csv: Shopify Admin GraphQL and WooCommerce REST.
+"""Read-only order pulls from store APIs into inputs/order_lines.csv: Shopify Admin GraphQL, WooCommerce REST, and any
+other store's own orders API (custom_api: its own site, an ERP or an order hub, mapped field by field). today_totals()
+reads today's orders so far from whichever of these the brand uses, for the Today screen.
 
 Incremental: only orders created or changed since the last pull (minus a 3-day overlap, because a refund or a status
 change touches an old order). State lives in inputs/.store_pull_state.json. Customers come in as an id that is hashed
@@ -121,6 +123,16 @@ SETUP = {
                   "For Meta vs other channels per order, use WooCommerce 8.5 or newer with Order Attribution on "
                   "(WooCommerce > Settings > Advanced > Features).",
                   "Run the sync. The first pull reads every order; after that only orders that changed."],
+    },
+    "custom_api": {
+        "label": "Own site or any orders API", "env": ["STORE_API_KEY"],
+        "scopes": [("read orders", "a key that can only read orders")],
+        "steps": ["Ask whoever runs the site for a read-only key to its orders API (any address that answers orders as JSON).",
+                  "Put the key in the brand's .env as STORE_API_KEY= (or name another slot in store.custom_api.key_env).",
+                  "In connections.yaml set store: {route: custom_api, custom_api: {url: https://shop.example.com/api/orders}}.",
+                  "If the answer's field names differ, map them under store.custom_api.fields and line_fields (id, created_at, "
+                  "total, status, payment_method, line_items...).",
+                  "Run the sync. With since_param set, later pulls read only orders that changed."],
     },
 }
 
@@ -391,6 +403,9 @@ def setup_status(brand_root: Path, conn: dict | None = None) -> dict:
         done = [True, on and env_ok, on and env_ok, on and bool(conn["store"].get("domain")), on and bool(state.get("pulled_at"))]
         if rid == "woocommerce_api":
             done = [on and env_ok, on and env_ok, on and bool(conn["store"].get("domain")), on and n_chan > 0, on and bool(state.get("pulled_at"))]
+        elif rid == "custom_api":
+            url = bool((conn["store"].get("custom_api") or {}).get("url"))
+            done = [on, on and env_ok, on and url, on and url, on and bool(state.get("pulled_at"))]
         else:
             done[0] = on
         out["routes"][rid] = {"label": spec["label"], "in_use": on,
@@ -398,3 +413,251 @@ def setup_status(brand_root: Path, conn: dict | None = None) -> dict:
                               "scopes": [{"name": s, "why": w} for s, w in spec["scopes"]],
                               "steps": [{"text": t, "done": bool(d)} for t, d in zip(spec["steps"], done)]}
     return out
+
+
+# ------------------------------------------------------------------ any other store: the brand's own orders API
+
+CUSTOM_DEFAULTS = {
+    "key_env": "STORE_API_KEY", "key_header": "Authorization", "key_prefix": "Bearer ",
+    "list": "orders", "since_param": "", "page_param": "page", "per_page_param": "per_page", "per_page": 100, "next": "",
+    "fields": {"id": "id", "created": "created_at", "updated": "updated_at", "status": "status", "payment": "payment_method",
+               "customer": "customer_id", "total": "total", "refund": "refund_total", "lines": "line_items",
+               "utm_source": "utm_source", "utm_medium": "utm_medium", "utm_campaign": "utm_campaign", "utm_content": "utm_content",
+               "source": "source", "landing": "landing_page", "referrer": "referrer"},
+    "line_fields": {"sku": "sku", "name": "name", "quantity": "quantity", "price": "total", "discount": "discount",
+                    "product_type": "product_type"},
+}
+CANCELLED = ("cancel", "void", "fail", "trash", "draft", "abandon")
+
+
+def custom_cfg(store: dict) -> dict:
+    """store.custom_api from connections.yaml over the defaults (fields and line_fields merge key by key)."""
+    c = dict(store.get("custom_api") or {})
+    out = {**CUSTOM_DEFAULTS, **{k: v for k, v in c.items() if k not in ("fields", "line_fields")}}
+    out["fields"] = {**CUSTOM_DEFAULTS["fields"], **(c.get("fields") or {})}
+    out["line_fields"] = {**CUSTOM_DEFAULTS["line_fields"], **(c.get("line_fields") or {})}
+    return out
+
+
+def pick(obj, path: str):
+    """A value by dotted path ("customer.id", "items.0.sku"); None when any step is missing."""
+    if not path:
+        return obj
+    cur = obj
+    for part in str(path).split("."):
+        if isinstance(cur, list) and part.isdigit():
+            cur = cur[int(part)] if int(part) < len(cur) else None
+        elif isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            return None
+        if cur is None:
+            return None
+    return cur
+
+
+def _num(x) -> float:
+    try:
+        return float(str(x).replace(",", "")) if x not in (None, "") else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _custom_base(url: str) -> tuple[str, str]:
+    u = urlparse(str(url or "").strip())
+    local = u.hostname in ("localhost", "127.0.0.1", "::1")
+    if not u.netloc or (u.scheme != "https" and not (local and u.scheme == "http")):
+        raise ValueError("store.custom_api.url must be an https:// address (http only for a local test server)")
+    return f"{u.scheme}://{u.netloc}{u.path}", u.netloc
+
+
+def custom_orders(cfg: dict, keys: dict, since: str | None = None, transport: Transport | None = None,
+                  max_pages: int = 2000) -> list[dict]:
+    """Every order the brand's own API returns (GET only), following page numbers or a next-page link on the same host."""
+    transport = transport or _http
+    base, host = _custom_base(cfg.get("url"))
+    headers = {"Accept": "application/json"}
+    key = keys.get(cfg["key_env"]) if cfg.get("key_env") else None
+    if cfg.get("key_env") and not key:
+        raise RuntimeError(f"no {cfg['key_env']} in this brand's .env")
+    if key:   # in a header, never in the address, so it cannot end up in a log
+        headers[cfg.get("key_header") or "Authorization"] = f"{cfg.get('key_prefix') or ''}{key}"
+    params = dict(parse_qsl(urlparse(cfg["url"]).query))
+    if since and cfg.get("since_param"):
+        params[cfg["since_param"]] = since
+    if cfg.get("per_page_param"):
+        params[cfg["per_page_param"]] = str(cfg.get("per_page") or 100)
+    out, page, url = [], 1, base
+    while page <= max_pages:
+        q = dict(params)
+        if cfg.get("page_param") and not cfg.get("next"):
+            q[cfg["page_param"]] = str(page)
+        body = transport("GET", url + ("?" + urlencode(q) if q else ""), headers, None)
+        batch = pick(body, cfg.get("list") or "") if isinstance(body, dict) else body
+        if not isinstance(batch, list):
+            raise RuntimeError(f"the orders API did not answer a list at '{cfg.get('list') or '(top level)'}'")
+        out += batch
+        if cfg.get("next"):
+            nxt = pick(body, cfg["next"]) if isinstance(body, dict) else None
+            if not nxt:
+                break
+            n = urlparse(str(nxt))
+            if n.netloc and n.netloc != host:
+                raise RuntimeError("the orders API's next page points at another site; stopped")
+            url, params = (f"{n.scheme or 'https'}://{n.netloc or host}{n.path}", dict(parse_qsl(n.query)))
+        elif not cfg.get("page_param") or len(batch) < int(cfg.get("per_page") or 100) or not batch:
+            break
+        page += 1
+    return out
+
+
+def custom_rows(order: dict, cfg: dict, brand: str) -> list[dict]:
+    f, lf = cfg["fields"], cfg["line_fields"]
+    oid = str(pick(order, f["id"]) or "")
+    status = str(pick(order, f["status"]) or "").lower()
+    pay = str(pick(order, f["payment"]) or "").lower()
+    refund = _num(pick(order, f["refund"]))
+    lines = pick(order, f["lines"]) if f.get("lines") else None
+    if not isinstance(lines, list) or not lines:   # no lines in the answer: one line for the whole order
+        lines = [{"__total": pick(order, f["total"])}]
+        lf = {**lf, "price": "__total"}
+    rows = []
+    for i, li in enumerate(lines, start=1):
+        rows.append({
+            "order_id": oid, "line_id": i, "customer_id": _hash(brand, pick(order, f["customer"])),
+            "order_ts": str(pick(order, f["created"]) or ""), "sku": str(pick(li, lf["sku"]) or ""),
+            "product_name": str(pick(li, lf["name"]) or ""), "product_group": "All",
+            "product_type": str(pick(li, lf["product_type"]) or "Other"), "quantity": _num(pick(li, lf["quantity"])) or 1,
+            "price": _num(pick(li, lf["price"])), "discount": _num(pick(li, lf["discount"])),
+            "payment_mode": "cod" if ("cod" in pay.split() or "cash" in pay or pay == "cod") else "prepaid",
+            "status": "cancelled" if any(w in status for w in CANCELLED) else status,
+            "returned": refund > 0, "refund": round(refund, 2) if i == 1 else 0.0,
+            "utm_source": str(pick(order, f["utm_source"]) or ""), "utm_medium": str(pick(order, f["utm_medium"]) or ""),
+            "utm_campaign": str(pick(order, f["utm_campaign"]) or ""), "utm_content": str(pick(order, f["utm_content"]) or "")})
+    return rows
+
+
+def pull_custom(brand_root: Path, store: dict, keys: dict, transport: Transport | None = None) -> dict:
+    """The brand's own orders API (its own site, an ERP, an order hub) into the same order lines as Shopify and WooCommerce."""
+    cfg = custom_cfg(store)
+    p, state = _state(brand_root)
+    since = _since(state, "custom_updated")
+    orders = custom_orders(cfg, keys, since, transport)
+    brand, f = Path(brand_root).name, cfg["fields"]
+    rows, chans, newest = [], [], state.get("custom_updated")
+    for o in orders:
+        rows += custom_rows(o, cfg, brand)
+        ts = str(pick(o, f["created"]) or "")
+        chans.append(_channel_row(str(pick(o, f["id"]) or ""), ts, "custom", pick(o, f["source"]), pick(o, f["source"]),
+                                  pick(o, f["landing"]), pick(o, f["referrer"]),
+                                  {}, {"source": pick(o, f["utm_source"]), "medium": pick(o, f["utm_medium"]),
+                                       "campaign": pick(o, f["utm_campaign"]), "content": pick(o, f["utm_content"])}))
+        up = str(pick(o, f["updated"]) or ts or "")
+        if up:
+            newest = max(newest or up, up)
+    out = _land(brand_root, rows, p, state, "custom_updated", newest, chans)
+    out["orders_read"] = len(orders)
+    return out
+
+
+# ------------------------------------------------------------------ today so far, from whichever store the brand uses
+
+def _local_midnight(day) -> str:
+    """The day's start in this computer's time zone, as an ISO time with offset (2026-11-29T00:00:00+05:30)."""
+    off = datetime.now().astimezone().utcoffset() or timedelta(0)
+    return datetime.combine(day, datetime.min.time(), tzinfo=timezone(off)).isoformat()
+
+
+def _sum_today(day, items) -> dict:
+    """items: (created_iso, total, cancelled) per order -> {revenue, orders} for orders created on day (local time)."""
+    rev, n = 0.0, 0
+    for ts, total, cancelled in items:
+        try:
+            t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            d = (t.astimezone() if t.tzinfo else t).date()
+        except ValueError:
+            d = None
+        if d == day and not cancelled:
+            rev += _num(total)
+            n += 1
+    return {"revenue": round(rev, 2), "orders": n}
+
+
+def today_shopify(domain: str, token: str, day, transport: Transport | None = None) -> dict:
+    transport = transport or _http
+    url = f"https://{domain}/admin/api/{SHOPIFY_API_VERSION}/graphql.json"
+    headers = {"X-Shopify-Access-Token": token, "Content-Type": "application/json"}
+    q = ("query T($cursor: String, $q: String) { orders(first: 250, after: $cursor, query: $q) { pageInfo { hasNextPage endCursor } "
+         "nodes { createdAt cancelledAt test totalPriceSet { shopMoney { amount } } } } }")
+    items, cursor = [], None
+    while True:
+        data = transport("POST", url, headers, {"query": q, "variables": {"cursor": cursor, "q": f"created_at:>='{_local_midnight(day)}'"}})
+        if data.get("errors"):
+            raise RuntimeError(f"Shopify refused the query: {str(data['errors'])[:200]}")
+        page = data["data"]["orders"]
+        items += [(o["createdAt"], _money(o.get("totalPriceSet")), bool(o.get("cancelledAt"))) for o in page["nodes"] if not o.get("test")]
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"]["endCursor"]
+    return _sum_today(day, items)
+
+
+def today_woocommerce(site: str, key: str, secret: str, day, transport: Transport | None = None) -> dict:
+    transport = transport or _http
+    auth = {"Authorization": "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode()}
+    base = f"https://{site.removeprefix('https://').removeprefix('http://').rstrip('/')}/wp-json/wc/v3/orders"
+    items, page = [], 1
+    while page <= 50:
+        batch = transport("GET", base + f"?per_page=100&page={page}&status=any&after={day.isoformat()}T00:00:00"
+                          "&_fields=id,total,status,date_created", auth, None)
+        if isinstance(batch, dict):
+            raise RuntimeError(f"WooCommerce refused the request: {batch.get('message') or batch.get('code') or batch}")
+        items += [(o.get("date_created"), o.get("total"), any(w in str(o.get("status") or "") for w in CANCELLED)) for o in batch]
+        if len(batch) < 100:
+            break
+        page += 1
+    return _sum_today(day, items)
+
+
+def today_custom(store: dict, keys: dict, day, transport: Transport | None = None) -> dict:
+    cfg = custom_cfg(store)
+    f = cfg["fields"]
+    orders = custom_orders(cfg, keys, _local_midnight(day), transport)
+    def total(o):
+        t = pick(o, f["total"])
+        if t not in (None, ""):
+            return t
+        lines = pick(o, f["lines"]) or []
+        return sum(_num(pick(li, cfg["line_fields"]["price"])) for li in lines) if isinstance(lines, list) else 0
+    return _sum_today(day, [(pick(o, f["created"]), total(o), any(w in str(pick(o, f["status"]) or "").lower() for w in CANCELLED))
+                            for o in orders])
+
+
+STORE_LABEL = {"shopify_api": "Shopify", "woocommerce_api": "WooCommerce", "custom_api": "your store's API", "metabase": "Metabase"}
+
+
+def today_totals(brand_root: Path, conn: dict, day, transport: Transport | None = None) -> dict | None:
+    """Today's store orders so far from whichever source the brand uses: Shopify, WooCommerce, its own API or Metabase
+    with a key. None when the source can only be read later (an export, or a Metabase opened in a signed-in browser)."""
+    from core.connect import connections  # noqa: PLC0415
+    root, store = Path(brand_root), conn.get("store") or {}
+    route, keys = store.get("route", "csv_drop"), connections.env(Path(brand_root))
+    if route == "shopify_api" and keys.get("SHOPIFY_ACCESS_TOKEN") and store.get("domain"):
+        res = today_shopify(store["domain"], keys["SHOPIFY_ACCESS_TOKEN"], day, transport)
+    elif route == "woocommerce_api" and keys.get("WOO_CONSUMER_KEY") and keys.get("WOO_CONSUMER_SECRET") and store.get("domain"):
+        res = today_woocommerce(store["domain"], keys["WOO_CONSUMER_KEY"], keys["WOO_CONSUMER_SECRET"], day, transport)
+    elif route == "custom_api" and (store.get("custom_api") or {}).get("url"):
+        res = today_custom(store, keys, day, transport)
+    elif store.get("metabase"):
+        from core.connect import metabase  # noqa: PLC0415
+        try:
+            payload = metabase.pull(store["metabase"], keys, day, day)
+        except PermissionError:   # a Metabase read in a signed-in browser, no key here: it loads overnight
+            return None
+        rows = [r for r in (payload.get("daily") or []) if str(r[0])[:10] == day.isoformat()]   # [date, sales, orders, ...]
+        if not rows:
+            return None
+        res, route = {"revenue": round(sum(_num(r[1]) for r in rows), 2), "orders": int(sum(_num(r[2]) for r in rows))}, "metabase"
+    else:
+        return None
+    return {**res, "source": STORE_LABEL.get(route, route)}

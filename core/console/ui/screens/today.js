@@ -177,22 +177,22 @@
         UI.toast(L.data.state === "failed" ? "Could not read today: " + (L.data.message || "") : "Today's numbers are up to date.", L.data.state === "failed" ? "err" : "ok");
       } catch (e) { L.onState && L.onState(false); }
     }, 2000); };
-    L.start = async () => {
+    L.start = async ({ quiet = false } = {}) => {
       if (L.running()) return;
       try {
         L.data = await ctx.api("/api/today/live", { method: "POST", body: {} });
         L.onState && L.onState(L.running()); drawLive(t, L);
-        if (L.running()) { UI.toast("Reading today's numbers from Meta (read only)…"); poll(); }
-        else if (L.data.state === "failed") UI.toast(L.data.message || "Could not read today.", "err");
-      } catch (e) { UI.toast(e.message, "err"); }
+        if (L.running()) { if (!quiet) UI.toast("Reading today's numbers from Meta (read only)…"); poll(); }
+        else if (L.data.state === "failed" && !quiet) UI.toast(L.data.message || "Could not read today.", "err");
+      } catch (e) { if (!quiet) UI.toast(e.message, "err"); }
     };
     if (L.running()) poll();
     return L;
   }
-  function liveCard(t, L) {
+  function liveCard(t, L, extra) {
     const asOf = h("span", { class: "td-asof num" });
     L.asOf = asOf;
-    return K.card({ id: "live", title: "Today so far", span: 12, tools: [asOf],
+    return K.card({ id: "live", title: "Today so far", span: 12, tools: [asOf, ...(extra || [])],
       help: "Today's numbers up to the last refresh, read from Meta (read only). Kept apart from the whole days above, so half a day never moves the rules or what the agent learns.",
       body: (el) => { L.box = el; drawLive(t, L); } });
   }
@@ -200,10 +200,11 @@
     if (!L.box) return;
     const d = L.data || {}, s = d.fresh ? d.snapshot : null, be = t.breakeven_roas;
     L.box.replaceChildren();
-    if (L.asOf) L.asOf.textContent = s ? `as of ${s.as_of.slice(11, 16)}` : "";
+    if (L.asOf) L.asOf.textContent = s ? `as of ${s.as_of.slice(11, 16)}` + (s.meta_source ? ` · ${s.meta_source}` : "") : "";
     if (!s) {
       K.emptyState(L.box, { art: "calm", title: L.running() ? "Reading today's numbers from Meta…" : "Not read yet today",
-        hint: "Refresh reads today's spend, sales and orders so far from Meta. Read only, about a minute.",
+        hint: L.data && L.data.state === "failed" && L.data.message ? L.data.message
+          : "Refresh reads today's spend, sales and orders so far from Meta. Read only, under a minute.",
         action: L.running() ? null : { label: "Refresh today", onClick: () => L.start() } });
       return;
     }
@@ -216,9 +217,9 @@
       K.kpi({ id: "lv-roas", label: K.term("roas"), value: ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: ok(be) ? `b/e ${fmt.roas(be, { exact: true })}` : null }),
       K.kpi({ id: "lv-orders", label: "Orders from ads", value: fmt.num(m.purchases || 0), sub: ysub(yd && yd.purchases, fmt.num) }),
       K.kpi({ id: "lv-cpa", label: K.term("cpa"), value: ok(m.cpa) ? fmt.inr(m.cpa) : "—" }),
-      st ? K.kpi({ id: "lv-store", label: "Store revenue", value: fmt.inr(st.revenue), sub: `${fmt.num(st.orders)} orders` })
-        : K.kpi({ id: "lv-store", label: "Store revenue", value: "Overnight", sub: "store orders load with the nightly pull",
-          help: "The store is read through a signed-in browser in the nightly run, so today's store orders show tomorrow. With Metabase keys in .env they show here too." }),
+      st ? K.kpi({ id: "lv-store", label: "Store revenue", value: fmt.inr(st.revenue), sub: `${fmt.num(st.orders)} orders` + (st.source ? ` · ${st.source}` : "") })
+        : K.kpi({ id: "lv-store", label: "Store revenue", value: "Overnight", sub: s.store_note || "store orders load with the nightly pull",
+          help: "Today's store orders show here when the store can be read now: Shopify, WooCommerce, your own site's orders API, or Metabase with a key (Sources > Add a source). An export, or a Metabase opened in a signed-in browser, loads overnight." }),
     ], { cols: 6 }));
   }
 
@@ -228,7 +229,7 @@
     const chart = h("div", { class: "td-big" });
     const views = {
       profit() {
-        K.charts.trend(chart, S.map((d) => ({ x: d.date, y: profitOf(d) })), { window: 7, yFmt: (v) => fmt.inr(v, { sign: true }), name: "Profit after ads", height: 280, label: "Profit after ads by day with a 7-day average" });
+        K.charts.trend(chart, S.map((d) => ({ x: d.date, y: profitOf(d) })), { window: 7, yFmt: (v) => fmt.inr(v, { sign: true }), name: "Profit after ads", pl: true, height: 280, label: "Profit after ads by day with a 7-day average" });
       },
       roas() {
         K.charts.trend(chart, S.map((d) => ({ x: d.date, y: d.roas })), { window: 7, yFmt: (v) => fmt.roas(v), name: K.word("roas"), height: 280,
@@ -408,7 +409,10 @@
   /* ------------------------------------------------------------------ render */
   async function render(el, ctx) {
     K.skeleton(el, "dashboard");
-    const r = ctx.range;
+    // Today picked in the date menu: the headline is today so far, read live from Meta (the warehouse holds whole days
+    // only); the cards below show the last 30 whole days for context.
+    const liveMode = ctx.range.preset === "today";
+    const r = liveMode ? { from: dates.add(ctx.range.to, -29), to: ctx.range.to } : ctx.range;
     const [t, p, imp, act, ag, log, live] = await Promise.all([
       ctx.api(`/api/today?${qs(r)}`),
       ctx.api(`/api/profit?${qs(r)}`).catch(() => null),
@@ -421,16 +425,23 @@
     el.replaceChildren();
     if (!t || !t.series || !t.series.length) {
       K.emptyState(el, { art: "chart", title: "No ad days in this range",
-        action: { label: "Show last 30 days", onClick: () => { UI.store.set("aib-range", "30d"); location.reload(); } } });
+        action: { label: "Show last 30 days", onClick: () => { try { sessionStorage.setItem("aib-range-pick", "30d"); } catch (e) { /* private window */ } location.reload(); } } });
       return;
     }
     el.classList.add("td2");
     const L = liveState(t, ctx, live);
-    let hd = null;
+    let hd = null, liveTools = null;
     const drawHeader = () => { const n = header(t, act, imp, headerTools(L, drawHeader)); if (hd) hd.replaceWith(n); else el.append(n); hd = n; };
-    drawHeader();
+    if (liveMode) {
+      liveTools = [headerTools(L, () => {})[0]];
+      // read today once per tab when the last read is from an earlier day or over 30 minutes old (read only, about a minute)
+      const s = live && live.fresh ? live.snapshot : null, old = !s || (Date.now() - new Date(s.as_of).getTime()) > 30 * 60e3;
+      const key = "aib-live-auto-" + ((live && live.date) || "");
+      let done = null; try { done = sessionStorage.getItem(key); } catch (e) { done = "1"; }
+      if (old && !L.running() && !done) { try { sessionStorage.setItem(key, "1"); } catch (e) { /* private window */ } L.start({ quiet: true }); }
+    } else drawHeader();
     K.layout(el, "today", [
-      liveCard(t, L),
+      liveCard(t, L, liveTools),
       chartCard(t),
       waitCard(act, ctx),
       campaignsCard(p, t),

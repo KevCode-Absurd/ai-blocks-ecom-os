@@ -11,7 +11,7 @@
   --bg:#f7f7f8; --panel:#ffffff; --panel-2:#f9f9fa; --raise:#f0f0f2;
   --line:rgba(0,0,0,.08); --line-2:rgba(0,0,0,.14); --grid:rgba(0,0,0,.05);
   --text:#16171a; --text-2:#3c3f45; --muted:#6b6f76; --faint:#80848b;
-  --btn:#16171a; --btn-text:#ffffff; --btn-2:#f0f0f2; --focus:#16171a;
+  --btn:#16171a; --btn-text:#ffffff; --btn-2:#f0f0f2; --focus:var(--violet);
   --accent:#16171a; --accent-ink:#16171a; --accent-soft:color-mix(in srgb, #16171a 7%, transparent);
   --up:#2f8f5f; --down:#c94d52;                                  /* arrow glyphs and status dots only */
   --signal:var(--raise); --signal-ink:var(--text);
@@ -20,9 +20,10 @@
   --pos-soft:var(--raise); --neg-soft:var(--raise); --warn-soft:var(--raise);
   --target:var(--text);
   /* series: the accent first, then greys (identity also from the legend and hover) */
-  --c1:#16171a; --c2:#8a8f98; --c3:#3c3f45; --c4:#b8bcc3; --c5:#16171a; --c6:#6b6f76;
+  --violet:#5e6ad2; --violet-soft:color-mix(in oklab, var(--violet) 42%, var(--panel));   /* Linear purple: marks that are not profit or loss */
+  --c1:var(--violet); --c2:#8a8f98; --c3:#3c3f45; --c4:#b8bcc3; --c5:#16171a; --c6:#6b6f76;
   --s1:#f0f0f2; --s2:#dcdde1; --s3:#c2c4ca; --s4:#9fa2a9; --s5:#74777e; --s6:#4a4d53; --s7:#1f2024;
-  --seq1:#d9dade; --seq2:#b3b6bc; --seq3:#868a92; --seq4:#55595f; --seq5:#1f2125;   /* single-hue sequential, low -> high */
+  --seq1:#e4e6f8; --seq2:#c3c7ef; --seq3:#959ce2; --seq4:#6770d4; --seq5:#3d45a8;   /* single-hue sequential (purple), low -> high */
   --sans:"Inter", "Inter var", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono:var(--sans);   /* one family: codes and numbers are Inter with tabular figures */
   --feat:"cv11", "ss01", "tnum";
@@ -50,12 +51,12 @@
   --bg:#0b0c0e; --panel:#111214; --panel-2:#16171a; --raise:#1d1e22;
   --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12); --grid:rgba(255,255,255,.05);
   --text:#eceef1; --text-2:#b4b8bf; --muted:#8a8f98; --faint:#6b7079;
-  --btn:#eceef1; --btn-text:#0b0c0e; --btn-2:#1d1e22; --focus:#eceef1;
+  --btn:#eceef1; --btn-text:#0b0c0e; --btn-2:#1d1e22; --focus:var(--violet);
   --accent:#eceef1; --accent-ink:#eceef1; --accent-soft:color-mix(in srgb, #eceef1 9%, transparent); --pos:#4cb782;
   --up:#4cb782; --down:#e5676c; --neg:#e5676c; --neg-ink:#ea8a8e; --warn:#c9a43c; --neutral:#5b5f67;
-  --c1:#eceef1; --c2:#80858e; --c3:#b4b8bf; --c4:#4a4d54; --c5:#eceef1; --c6:#6b7079;
+  --violet:#7c83ec; --c1:var(--violet); --c2:#80858e; --c3:#b4b8bf; --c4:#4a4d54; --c5:#eceef1; --c6:#6b7079;
   --s1:#16171a; --s2:#232428; --s3:#34363b; --s4:#50535a; --s5:#787b83; --s6:#a9acb3; --s7:#e3e5e8;
-  --seq1:#2a2c31; --seq2:#45484f; --seq3:#6c7078; --seq4:#a3a7ae; --seq5:#e6e7ea;
+  --seq1:#262845; --seq2:#373b6b; --seq3:#4f56a3; --seq4:#6f77dc; --seq5:#a7acf5;
   --sh-float:0 10px 32px -6px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.08);
 } }
 :root[data-theme="dark"] {
@@ -63,12 +64,12 @@
   --bg:#0b0c0e; --panel:#111214; --panel-2:#16171a; --raise:#1d1e22;
   --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12); --grid:rgba(255,255,255,.05);
   --text:#eceef1; --text-2:#b4b8bf; --muted:#8a8f98; --faint:#6b7079;
-  --btn:#eceef1; --btn-text:#0b0c0e; --btn-2:#1d1e22; --focus:#eceef1;
+  --btn:#eceef1; --btn-text:#0b0c0e; --btn-2:#1d1e22; --focus:var(--violet);
   --accent:#eceef1; --accent-ink:#eceef1; --accent-soft:color-mix(in srgb, #eceef1 9%, transparent); --pos:#4cb782;
   --up:#4cb782; --down:#e5676c; --neg:#e5676c; --neg-ink:#ea8a8e; --warn:#c9a43c; --neutral:#5b5f67;
-  --c1:#eceef1; --c2:#80858e; --c3:#b4b8bf; --c4:#4a4d54; --c5:#eceef1; --c6:#6b7079;
+  --violet:#7c83ec; --c1:var(--violet); --c2:#80858e; --c3:#b4b8bf; --c4:#4a4d54; --c5:#eceef1; --c6:#6b7079;
   --s1:#16171a; --s2:#232428; --s3:#34363b; --s4:#50535a; --s5:#787b83; --s6:#a9acb3; --s7:#e3e5e8;
-  --seq1:#2a2c31; --seq2:#45484f; --seq3:#6c7078; --seq4:#a3a7ae; --seq5:#e6e7ea;
+  --seq1:#262845; --seq2:#373b6b; --seq3:#4f56a3; --seq4:#6f77dc; --seq5:#a7acf5;
   --sh-float:0 10px 32px -6px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.08);
 }
 
@@ -729,3 +730,47 @@ table.led td.nm small { flex:none; padding:0 5px; border:1px solid var(--line-2)
 /* a change chip's arrow follows the number's sign; its colour says good or bad (cost per order down is green with ▼) */
 .delta.up.fall::before, .delta.down.fall::before { content:"\25BC\00a0"; }
 .delta.up.rise::before, .delta.down.rise::before { content:"\25B2\00a0"; }
+
+/* the date picker in the page header (lib.js buildRange): Ads Manager's layout in the console's ink */
+.dp-btn { gap:6px; font-variant-numeric:tabular-nums; }
+.dp-btn .dp-ic { display:inline-flex; width:15px; height:15px; color:var(--muted); }
+.dp-btn .dp-ic svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.dp { position:absolute; right:0; top:calc(100% + 6px); z-index:45; display:grid; grid-template-columns:190px minmax(0,1fr); width:min(720px, calc(100vw - 32px));
+  max-height:min(560px, calc(100vh - 120px)); background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--sh-float); overflow:hidden; }
+.dp-side { overflow:auto; padding:10px 8px; border-right:1px solid var(--line); display:grid; align-content:start; gap:6px; }
+.dp-sec { display:grid; gap:1px; }
+.dp-sec + .dp-sec { border-top:1px solid var(--line); padding-top:6px; }
+.dp-sh { margin:2px 8px 4px; font:600 12px var(--sans); color:var(--text); }
+.dp-opt { display:flex; align-items:center; gap:10px; padding:6px 8px; border:0; border-radius:6px; background:none; color:var(--text-2, var(--text)); font:400 13px var(--sans); text-align:left; cursor:pointer; }
+.dp-opt:hover { background:var(--hover, rgba(127,127,127,.08)); }
+.dp-opt i { width:14px; height:14px; flex:none; border-radius:50%; box-shadow:inset 0 0 0 1.5px var(--muted); }
+.dp-opt[aria-checked="true"] { color:var(--text); font-weight:500; }
+.dp-opt[aria-checked="true"] i { box-shadow:inset 0 0 0 4px var(--text); }
+.dp-main { display:grid; align-content:start; gap:12px; padding:12px 16px 14px; overflow:auto; }
+.dp-cal { display:grid; grid-template-columns:1fr 1fr; column-gap:24px; row-gap:6px; }
+.dp-mh { display:grid; grid-template-columns:28px 1fr 28px; align-items:center; text-align:center; }
+.dp-mt { font:600 13px var(--sans); }
+.dp-nav svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.dp-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:2px 0; }
+.dp-w { font:500 11px var(--sans); color:var(--faint); text-align:center; padding:2px 0 4px; }
+.dp-d { height:30px; border:0; background:none; color:var(--text); font:400 13px var(--sans); cursor:pointer; border-radius:0; }
+.dp-d.pad { pointer-events:none; }
+.dp-d:hover:not(:disabled) { background:var(--hover, rgba(127,127,127,.12)); border-radius:6px; }
+.dp-d:disabled { color:var(--faint); opacity:.45; cursor:default; }
+.dp-d.in { background:rgba(127,127,127,.16); }
+.dp-d.edge { background:var(--text); color:var(--bg); border-radius:6px; font-weight:600; }
+.dp-d.now:not(.edge) { box-shadow:inset 0 -2px 0 var(--text); }
+.dp-form { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.dp-sel { flex:1 1 160px; max-width:210px; }
+.dp-form input[type=date] { flex:1 1 130px; min-width:0; }
+.dp-dash { color:var(--muted); }
+.dp-say { margin:0; font:400 12px/1.45 var(--sans); color:var(--muted); min-height:17px; }
+.dp-foot { display:flex; align-items:center; gap:8px; }
+.dp-foot small { margin-right:auto; font:400 11px var(--sans); color:var(--faint); }
+@media (max-width:760px) {
+  .dp { position:fixed; left:12px; right:12px; top:72px; width:auto; grid-template-columns:minmax(0,1fr); max-height:calc(100vh - 96px); }
+  .dp-side { border-right:0; border-bottom:1px solid var(--line); grid-auto-flow:column; grid-auto-columns:max-content; overflow-x:auto; }
+  .dp-sec { grid-auto-flow:column; } .dp-sec + .dp-sec { border-top:0; padding-top:0; border-left:1px solid var(--line); padding-left:6px; } .dp-sh { display:none; }
+  .dp-cal { grid-template-columns:1fr; } .dp-cal > .dp-mh:nth-child(2), .dp-cal > .dp-m:last-child { display:none; }
+  .dp-cal > .dp-mh:first-child { grid-template-columns:28px 1fr 28px; }
+}

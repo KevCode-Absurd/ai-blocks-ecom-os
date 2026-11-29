@@ -127,7 +127,7 @@
     const box = h("div");
     const card = K.card({ id: "swing", title: "Daily profit swing", span: 8, body: box, sub: "vs 28-day average",
       help: "Each day's profit after ads (store gross profit minus Meta spend) against the average of the 28 days before it, with a 7-day average and its ±1 sd band. The Table has the day's parts." });
-    K.charts.trend(box, d.swing.days.map((r) => ({ x: r.date, y: r.change })), { window: 7, yFmt: money, name: "Change vs 28-day avg", height: 260, label: "Daily change in profit after ads" });
+    K.charts.trend(box, d.swing.days.map((r) => ({ x: r.date, y: r.change })), { window: 7, yFmt: money, name: "Change vs 28-day avg", pl: true, height: 260, label: "Daily change in profit after ads" });
     return card;
   }
   function splitCard(d) {

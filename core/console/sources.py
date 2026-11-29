@@ -482,6 +482,11 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
             route, detail, keys = "api_key", "Shopify read-only app token in .env", ["SHOPIFY_ACCESS_TOKEN"]
         elif s_route == "woocommerce_api":
             route, detail, keys = "api_key", "WooCommerce read-only key in .env", ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"]
+        elif s_route == "custom_api":
+            ck = (store.get("custom_api") or {}).get("key_env", "STORE_API_KEY")
+            route, detail, keys = "api_key", "Your store's own orders API, read-only key in .env", [ck] if ck else []
+        elif s_route == "metabase":
+            route, detail, keys = "api_key", "Daily totals from your store's Metabase", []
         else:
             src = ((last.get("fetch") or {}).get("store") or {}).get("source")
             route, detail, keys = "file", "An orders export you drop in inputs/drop/" + (f" (last: {src})" if src else ""), []
@@ -831,6 +836,10 @@ ADD_SPEC = {"kinds": [
     {"id": "store", "label": "Store orders", "routes": [
         {"id": "shopify", "label": "Shopify", "fields": [_f("domain", "Shop address", placeholder="yourshop.myshopify.com")]},
         {"id": "woocommerce", "label": "WooCommerce", "fields": [_f("domain", "Shop address", placeholder="shop.example.com")]},
+        {"id": "custom", "label": "Own site or any orders API", "fields": [
+            _f("url", "Orders address", placeholder="https://shop.example.com/api/orders", hint="Any address that answers orders as JSON"),
+            _f("list", "Where the orders sit in the answer", False, "Blank if the answer is the list itself", "orders"),
+            _f("key_env", "Name of the key in .env", False, "Blank for STORE_API_KEY", "STORE_API_KEY")]},
         {"id": "metabase", "label": "Metabase", "fields": [_f("url", "Metabase address", placeholder="https://metabase.example.com"),
                                                             _f("dashboard", "Dashboard number", False, placeholder="6"),
                                                             _f("date_param", "Date filter id", False, placeholder="a82b2b5d")]},
@@ -985,6 +994,22 @@ def _plan(root: Path, kind: str, route: str, fields: dict, env: set[str]) -> dic
                 slots += ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"]
                 steps.append("WooCommerce: Settings > Advanced > REST API > Add key, permission Read.")
             write = {"store": {"route": f"{route}_api", "domain": dom}} if dom else {}
+        elif route == "custom":
+            url = g.get("url", "")
+            base = _clean_url(url, "url") if url else None
+            if not url:
+                missing.append("url")
+            slot = g.get("key_env") or "STORE_API_KEY"
+            if not re.match(r"^[A-Z][A-Z0-9_]{2,60}$", slot):
+                raise ValueError("key_env: a name like STORE_API_KEY (capital letters, digits and _)")
+            slots.append(slot)
+            lst = g.get("list", "orders")
+            if lst and not re.match(r"^[A-Za-z0-9_.]{1,80}$", lst):
+                raise ValueError("list: a field name like orders or data.orders")
+            steps.append("Ask whoever runs the site for a read-only key to the orders address, and put it in .env.")
+            steps.append("If the order fields have other names, map them under store.custom_api.fields "
+                         "(id, created_at, total, status, payment_method, line_items) in connections.yaml.")
+            write = {"store": {"route": "custom_api", "custom_api": {"url": base, "list": lst, "key_env": slot}}} if base else {}
         elif route == "metabase":
             url = g.get("url", "")
             base = _clean_url(url, "url") if url else None

@@ -27,7 +27,7 @@ from core.pack.contracts import CURRENCIES, STORES
 
 REPO = Path(__file__).resolve().parents[2]
 WHO = {"owner": "I run my own brand", "agency": "I run ads for several brands (agency or freelancer)"}
-ORDERS = {"key": "a read-only key from my store (Shopify or WooCommerce)",
+ORDERS = {"key": "a read-only key from my store (Shopify, WooCommerce, or my own site's orders API)",
           "connector": "a connector in my Claude (Shopify, Metabase or another MCP)",
           "metabase": "my Metabase or BI tool (a key, or the browser I am signed in to)",
           "export": "I will drop an orders export"}
@@ -42,6 +42,8 @@ ENV_SLOTS = ("# Keys for this brand only. Git ignores this file. Never paste the
              "SHOPIFY_ACCESS_TOKEN=\n"
              "# Optional: WooCommerce REST key with Read permission.\n"
              "WOO_CONSUMER_KEY=\nWOO_CONSUMER_SECRET=\n"
+             "# Optional: your own site's orders API, read-only key (store.custom_api in connections.yaml).\n"
+             "STORE_API_KEY=\n"
              "# Optional: your Metabase, read-only (an API key, or a read-only user). Option 3 in CONNECT_DATA.md.\n"
              "METABASE_API_KEY=\nMETABASE_USERNAME=\nMETABASE_PASSWORD=\n"
              "# Optional: labels every ad's creative (shot type, hook, offer). A few cents per hundred ads.\n"
@@ -56,6 +58,9 @@ def _orders_cmd(ws: Path, b: str) -> str:
         return f"put SHOPIFY_ACCESS_TOKEN (read_orders) in clients/{b}/.env and the shop domain in connections.yaml, then sync"
     if route == "woocommerce_api":
         return f"put WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET (Read) in clients/{b}/.env, then sync"
+    if route == "custom_api":
+        return (f"put your orders API's read-only key in clients/{b}/.env as STORE_API_KEY and its address under "
+                f"store.custom_api.url in connections.yaml, then sync")
     if store.get("metabase") or access == "metabase":
         return (f"add METABASE_API_KEY to clients/{b}/.env, or sign in to Metabase in Claude's browser "
                 f"(python -m core.connect.metabase clients/{b} --browser-js)")

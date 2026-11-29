@@ -238,7 +238,7 @@ def test_admin_reports_env_slots_by_name_only_and_masks_addresses(tmp_path, monk
 
 
 def test_mask_email():
-    assert src.mask_email("kevin@gmail.com") == "k***@gmail.com"
+    assert src.mask_email("owner@gmail.com") == "o***@gmail.com"
     assert src.mask_email("") == "" and src.mask_email("not-an-address") == "***"
 
 

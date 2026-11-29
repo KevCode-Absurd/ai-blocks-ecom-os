@@ -603,7 +603,12 @@ def actions(root: Path) -> dict:
                           "override_allowed": bool(t.get("override_allowed", True))})
     finally:
         con.close()
-    return {"day": run.get("day"), "dry_run": run.get("dry_run", True), "items": items}
+    try:   # what a click does now (Ads Manager: read / draft / publish), not what the last daily run had
+        from core.console import manager  # noqa: PLC0415
+        mode = manager.mode(root)
+    except Exception:  # noqa: BLE001
+        mode = "read" if run.get("dry_run", True) else "publish"
+    return {"day": run.get("day"), "dry_run": mode == "read", "mode": mode, "run_dry_run": run.get("dry_run", True), "items": items}
 
 
 def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "", edit: dict | None = None) -> dict:

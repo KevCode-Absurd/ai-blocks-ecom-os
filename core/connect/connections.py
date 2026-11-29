@@ -4,9 +4,17 @@
       route: mcp            # mcp = the Meta Ads connector in the owner's AI (no token), api = a read-only token
       account_id: act_123
     store:
-      route: csv_drop       # csv_drop | shopify_api | woocommerce_api
+      route: csv_drop       # csv_drop | shopify_api | woocommerce_api | custom_api | metabase
       mapping: inputs/store_mapping.yaml   # how this store's export maps to standard order lines (csv_drop)
       domain: ""            # shop.myshopify.com or the WooCommerce site (api routes)
+      custom_api:           # custom_api: the brand's own orders API (own site, ERP, order hub), read only, GET over HTTPS
+        url: https://shop.example.com/api/orders
+        key_env: STORE_API_KEY          # the key's slot in .env, sent as "Authorization: Bearer <key>" (key_header, key_prefix)
+        list: orders                    # where the list of orders sits in the answer ("" = the answer is the list)
+        since_param: updated_after      # optional: only orders changed since the last pull
+        page_param: page                # or next: <path to the next page's address>
+        fields: {id: id, created: created_at, total: total, status: status, lines: line_items}   # map other names here
+      metabase: {...}       # metabase route, or a csv_drop's later days: daily totals from the store's Metabase (metabase.py)
       revenue_truth: inputs/store_monthly.csv
       revenue_basis: ""     # what that report counts, in the owner's words (GST, returns, cancellations)
     costs:
@@ -47,7 +55,7 @@ DEFAULTS = {
     "costs": {"route": "csv", "google_sheet_id": ""},
     "schedule": {"daily_at": "06:00", "lookback_days": 28},
 }
-ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocommerce_api"}, "costs": {"csv", "google_sheet", "crm_api", "store"}}
+ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocommerce_api", "custom_api", "metabase"}, "costs": {"csv", "google_sheet", "crm_api", "store"}}
 # Optional sections: checked only when the brand has them (never added to a new connections.yaml by default).
 OPTIONAL_ROUTES = {"shipping": {"csv", "aggregator", "store"},
                    "stock": {"csv", "shopify_api", "woocommerce_api", "none"}}   # stock: core/engine/stock.py

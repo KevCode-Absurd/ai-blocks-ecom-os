@@ -63,7 +63,7 @@
 
    PREFERENCES (per person: localStorage "aib-prefs" + GET/POST /api/prefs -> outputs/console/prefs/<person>.json)
      K.prefs.get(key) | .all() | .set(patch) | .on(fn) -> off() | .reset()
-       theme system|light|dark, density comfortable|compact, numbers indian|intl, terms plain|expert, range 7d|30d|90d|12m,
+       theme system|light|dark, density comfortable|compact, numbers indian|intl, terms plain|expert, range 7d|30d|90d|12m (old), opens today|yesterday|7d|30d|90d,
        motion full|less, rail {pinned, hidden, order}, layout {screenId: {order, hidden}}
      Number style and currency (from the brand) are applied inside UI.fmt.inr / inrFull / num, so every screen follows.
      K.appearance() -> the Settings > Appearance card.   K.rail(railEl) is called by lib.js after it builds the rail.
@@ -106,7 +106,7 @@
   };
 
   /* ================================================================== preferences */
-  const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", motion: "full",
+  const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", opens: "today", motion: "full",
     rail: { pinned: [], hidden: [], order: [] }, layout: {}, metrics: {} };
   const PKEY = "aib-prefs";
   let P = load();
@@ -527,7 +527,7 @@
       row("Density", "Compact fits more on the screen.", segOf("density", [{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }])),
       row("Numbers", "Lakh and crore, or thousand and million. The currency comes from the brand.", segOf("numbers", [{ value: "indian", label: `${symbol}1.2L · ${symbol}3.4Cr` }, { value: "intl", label: `${symbol}120K · ${symbol}34M` }])),
       row("Words", "Plain words spell things out; expert terms use the short names.", segOf("terms", [{ value: "plain", label: "Plain words" }, { value: "expert", label: "Expert terms" }])),
-      row("Opens on", "The date range a screen starts with.", segOf("range", [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }, { value: "12m", label: "12m" }])),
+      row("Opens on", "The dates the console opens on. A pick in the date menu lasts until the tab is closed.", segOf("opens", [{ value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "90d", label: "90 days" }])),
       row("Motion", "Less motion turns off count-ups and slides.", segOf("motion", [{ value: "full", label: "Full" }, { value: "less", label: "Less" }])));
     const list = h("ul", { class: "k-rl", "aria-label": "Sidebar screens" });
     const drawList = () => {
@@ -1057,9 +1057,10 @@
     const P = pts.filter((p) => ok(p.y)).map((p) => ({ ...p, y: +p.y })).sort((a, b) => (a.x < b.x ? -1 : 1));
     const n = o.window || 7, f = o.yFmt || fmt.num, name = o.name || "Daily", avgName = `${n}-day average`;
     const R = P.map((p, i) => { const w = P.slice(Math.max(0, i - n + 1), i + 1).map((q) => q.y); const st = statsOf(w); return { ...p, avg: st.mean, sd: w.length > 2 ? st.sd : 0, full: w.length >= n }; });
-    const legend = [{ name, color: "var(--s3)" }, { name: avgName, color: "var(--c1)", kind: "line" }];
+    const pl = !!o.pl, barC = pl ? "var(--pos)" : "var(--violet-soft)", lineC = pl ? "var(--accent)" : "var(--violet)";   // pl: a profit/loss series stays green/red
+    const legend = [{ name, color: barC }, { name: avgName, color: lineC, kind: "line" }];
     if (o.band !== false) legend.push({ name: "±1 sd", kind: "band" });
-    const body = frame(el, { label: o.label, legend, table: () => ({ cols: [{ label: "Day" }, { label: name, n: true }, { label: avgName, n: true }], rows: R.map((r) => [fmt.date(r.x), f(r.y), f(r.avg)]) }) });
+    const body = frame(el, { label: o.label, legend, table: () => ({ cols: [{ label: "Day" }, { label: name, n: true }, { label: avgName, n: true }], rows: R.map((r) => [fmt.date(r.x), f(r.y), f(r.avg)]) }) }); el.classList.toggle("pl", pl);
     mount(body, () => {
       body.replaceChildren();
       if (!R.length) { body.append(h("p", { class: "muted" }, "No days in this range.")); return; }
@@ -1092,7 +1093,7 @@
         cur = clamp(i, 0, R.length - 1); const r = R[cur], px = X(cur);
         hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.style.display = ""; dot.setAttribute("cx", px); dot.setAttribute("cy", Y(r.avg)); dot.style.display = "";
         const b = svg.getBoundingClientRect(), k = b.width / W;
-        tip.show(tip.rows(`${fmt.weekday(r.x)} ${fmt.date(r.x)}`, [{ value: f(r.y), name, color: r.y < 0 ? "var(--neg)" : "var(--s3)" }, { value: f(r.avg), name: avgName, color: "var(--c1)" },
+        tip.show(tip.rows(`${fmt.weekday(r.x)} ${fmt.date(r.x)}`, [{ value: f(r.y), name, color: r.y < 0 ? "var(--neg)" : barC }, { value: f(r.avg), name: avgName, color: lineC },
           ...(o.band !== false && r.sd ? [{ value: `${f(r.avg - r.sd)} – ${f(r.avg + r.sd)}`, name: "±1 sd", color: "transparent" }] : [])]), cx ?? b.left + px * k, cy ?? b.top + mt * k);
       };
       hit.addEventListener("pointermove", (e) => { const b = svg.getBoundingClientRect(); at(Math.floor(((e.clientX - b.left) * (W / b.width) - ml) / step), e.clientX, e.clientY); });

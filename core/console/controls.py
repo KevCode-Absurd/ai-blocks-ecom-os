@@ -2,7 +2,10 @@
 row), the refresh button, and the always-on agent's on/off switch.
 
     GET  /api/ads                       the tree: status, spend last day / 7 days, purchases, ROAS, POAS; recent changes
-    POST /api/controls {level, entity_id, action: pause|restart, why?}   the owner's change: a ticket, approved, executed
+    POST /api/controls {level, entity_id, action, why?}   the owner's change: a ticket, approved, executed. action:
+        pause | restart (turn on) | budget {value: new daily budget in the account currency, campaign or ad set}
+        | placements {exclude: ["audience_network:*", "facebook:right_hand_column", ...], an ad set; level "campaign"
+          or "account" makes one ticket per live ad set under it} | launch (an ad: copy it and switch the copy on)
     GET  /api/controls                  recent owner changes (newest first)
     POST /api/ads/refresh               rebuild the warehouse from the files on disk (background); GET /api/ads/refresh
     POST /api/refresh/meta              the same pull, for any screen; POST /api/ads/rebuild: the local rebuild only
@@ -41,11 +44,17 @@ from core import trace
 from core.console import api
 
 LEVELS = {"campaign": "campaign", "adset": "adset", "ad_set": "adset", "ad": "ad"}
-ACTIONS = {"pause": "pause", "restart": "restart", "turn_on": "restart", "unpause": "restart"}
-VERB = {"pause": "pause", "restart": "turn on"}
-BANNER = ("Dry run is on. Buttons record what would change. With dry run off, a click starts Claude, which pauses or "
-          "turns on the ad through your Meta connector and checks it took.")
+ACTIONS = {"pause": "pause", "restart": "restart", "turn_on": "restart", "unpause": "restart", "budget": "budget",
+           "placements": "placements", "exclude_placements": "placements", "launch": "launch", "duplicate": "launch"}
+VERB = {"pause": "pause", "restart": "turn on", "budget": "change the daily budget of", "placements": "change placements of",
+        "launch": "launch a copy of"}
+DONE = {"pause": "Paused", "restart": "Turned on", "budget": "Changed the budget of", "placements": "Changed placements of",
+        "launch": "Launched a copy of"}
+MAX_BUDGET_STEP = 3.0   # a new daily budget more than 3x (or under a third of) the current one is refused as a likely typo
+BANNER = ("Dry run is on. Buttons record what would change. With dry run off, a click starts Claude, which makes the "
+          "change through your Meta connector and checks it took.")
 RUNNING: dict[str, threading.Thread] = {}     # ticket id -> the live call's thread (tests join it)
+_LIVE = threading.Lock()   # live changes run one at a time: a bulk apply queues, it never starts ten Claude sessions
 _log_lock = threading.Lock()
 REFRESH = {"state": "idle", "started": None, "finished": None, "message": "", "mode": None}
 
@@ -65,7 +74,9 @@ def config(root: Path) -> dict:
         meta = {}
     r = str(meta.get("route") or s.get("route") or "mcp").lower()
     route = "api" if r in ("api", "token") else "mcp"
-    return {"dry_run": bool(s.get("dry_run", True)), "route": route, "account_id": str(meta.get("account_id") or "")}
+    from core.console import manager  # noqa: PLC0415  (read / draft / publish, set on the Ads Manager)
+    m = manager.mode(root)
+    return {"dry_run": m == "read", "mode": m, "route": route, "account_id": str(meta.get("account_id") or "")}
 
 
 # ------------------------------------------------------------------ the Ads screen's data
@@ -193,14 +204,59 @@ def ads(root: Path) -> dict:
 def _entity(root: Path, level: str, entity_id: str) -> dict:
     tbl, idc, namec = {"campaign": ("meta_campaigns", "campaign_id", "campaign_name"),
                        "adset": ("meta_adsets", "adset_id", "adset_name"), "ad": ("meta_ads", "ad_id", "ad_name")}[level]
+    bud = "try_cast(daily_budget AS DOUBLE)" if level != "ad" else "NULL"
     con = api._ro(root)  # noqa: SLF001
     try:
-        r = con.execute(f"SELECT {namec}, status, effective_status FROM raw.{tbl} WHERE {idc} = ?", [entity_id]).fetchone()  # noqa: S608
+        r = con.execute(f"SELECT {namec}, status, effective_status, {bud} FROM raw.{tbl} WHERE {idc} = ?", [entity_id]).fetchone()  # noqa: S608
     finally:
         con.close()
     if not r:
         raise ValueError(f"no {level} {entity_id} in the warehouse")
-    return {"name": r[0] or entity_id, "status": r[1], "effective": r[2]}
+    return {"name": r[0] or entity_id, "status": r[1], "effective": r[2], "budget": float(r[3]) if r[3] else None}
+
+
+def fmt_money(v) -> str:
+    return f"{float(v):,.0f}"
+
+
+PLACEMENT = __import__("re").compile(r"^(facebook|instagram|audience_network|messenger|threads):(\*|[a-z_]{2,40})$")
+
+
+def _drop_list(body: dict) -> list[str]:
+    drop = body.get("exclude") or body.get("placements") or []
+    if isinstance(drop, str):
+        drop = [x.strip() for x in drop.split(",") if x.strip()]
+    if not drop or not all(isinstance(x, str) and PLACEMENT.match(x) for x in drop):
+        raise ValueError("exclude: placements like audience_network:* (a whole platform) or facebook:right_hand_column")
+    return sorted(set(drop))
+
+
+def _placements_fanout(root: Path, body: dict, by: str, executor=None) -> dict:
+    """Remove placements across every live ad set of a campaign, or of the whole account: one ticket per ad set."""
+    drop = _drop_list(body)
+    lv = str(body.get("level", ""))
+    con = api._ro(root)  # noqa: SLF001
+    try:
+        sql = "SELECT adset_id FROM raw.meta_adsets WHERE upper(status) = 'ACTIVE'"
+        args: list = []
+        if lv == "campaign":
+            cid = str(body.get("entity_id") or "")
+            if not cid.isdigit():
+                raise ValueError("give the campaign's numeric entity_id")
+            sql += " AND campaign_id = ?"
+            args.append(cid)
+        ids = [str(r[0]) for r in con.execute(sql, args).fetchall()]
+    finally:
+        con.close()
+    if not ids:
+        raise ValueError("no live ad sets there")
+    if len(ids) > 60:
+        raise ValueError(f"{len(ids)} live ad sets: pick a campaign, or change at most 60 at once")
+    tickets = [create(root, {"level": "adset", "entity_id": i, "action": "placements", "exclude": drop,
+                             "why": body.get("why") or f"Remove {', '.join(drop)} across {'the account' if lv == 'account' else 'the campaign'}"},
+                      by, executor) for i in ids]
+    return {"ticket_id": None, "status": "fanned_out", "tickets": tickets, "count": len(tickets),
+            "result": f"{len(tickets)} ad sets: one change each, run one after another"}
 
 
 def _seven(root: Path, level: str, entity_id: str) -> dict:
@@ -214,29 +270,61 @@ def create(root: Path, body: dict, by: str = "owner", executor=None) -> dict:
     """The owner pressed Pause or Turn on: write the ticket, approve it (the owner pressed it), run the executor."""
     from core.memory.episodic_ledger import append_event  # noqa: PLC0415
     root = Path(root)
-    level = LEVELS.get(str(body.get("level", "")))
     action = ACTIONS.get(str(body.get("action", "")))
+    if action == "placements" and str(body.get("level", "")) in ("account", "campaign") or \
+            (action == "placements" and LEVELS.get(str(body.get("level", ""))) == "campaign"):
+        return _placements_fanout(root, body, by, executor)
+    level = LEVELS.get(str(body.get("level", "")))
     eid = str(body.get("entity_id") or "").strip()
     if not level or not action or not eid.isdigit():
-        raise ValueError("give level (campaign, adset, ad), a numeric entity_id and action pause or restart")
+        raise ValueError("give level (campaign, adset, ad), a numeric entity_id and an action: pause, restart, budget, placements or launch")
     ent = _entity(root, level, eid)
     if str(ent["status"]).upper() in ("ARCHIVED", "DELETED"):
-        raise ValueError(f"{ent['name']} is {str(ent['status']).lower()}: it cannot be paused or turned on")
+        raise ValueError(f"{ent['name']} is {str(ent['status']).lower()}: it cannot be changed")
+    extra: dict = {}
+    cfg0 = config(root)
+    if cfg0.get("mode") == "draft" and action in ("pause", "restart"):
+        raise ValueError("Draft permission: pausing or turning on changes live delivery at once, so it needs Publish "
+                         "(Ads Manager, top right). Budget, placement and new-ad changes are staged as drafts.")
     if action == "pause" and str(ent["status"]).upper() == "PAUSED":
         raise ValueError(f"{ent['name']} is already paused")
     if action == "restart" and str(ent["status"]).upper() == "ACTIVE":
         raise ValueError(f"{ent['name']} is already on")
+    if action == "budget":
+        if level == "ad":
+            raise ValueError("budgets are set on a campaign or an ad set")
+        try:
+            new = round(float(str(body.get("value", "")).replace(",", "")), 2)
+        except ValueError:
+            raise ValueError("value: the new daily budget as a number, for example 15000") from None
+        cur = ent.get("budget")
+        if not cur:
+            raise ValueError(f"{ent['name']} has no daily budget of its own (it may use a lifetime budget or its campaign's)")
+        if new <= 0 or new > cur * MAX_BUDGET_STEP or new < cur / MAX_BUDGET_STEP:
+            raise ValueError(f"{fmt_money(new)} is more than {MAX_BUDGET_STEP:g}x away from today's {fmt_money(cur)}; "
+                             "make the change in steps, or in Ads Manager")
+        if abs(new - cur) < 1:
+            raise ValueError(f"{ent['name']} already has a daily budget of {fmt_money(cur)}")
+        extra = {"value": new, "budget_before": cur, "proposed_daily_budget": new}
+    if action == "placements":
+        if level != "adset":
+            raise ValueError("placements are changed on an ad set (or pick a campaign or the account to change every live ad set)")
+        drop = _drop_list(body)
+        extra = {"placements": drop}
+    if action == "launch":
+        if level != "ad":
+            raise ValueError("launch copies one ad: pick an ad")
     tid = f"OC-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     t = {"ticket_id": tid, "at": datetime.now().isoformat(timespec="seconds"), "by": by, "source": "owner_control",
          "action": action, "level": level, "entity_id": eid, "entity_name": ent["name"],
          "status_before": ent["status"], "effective_before": ent["effective"], "why": str(body.get("why") or "")[:300],
-         "seven_day": _seven(root, level, eid)}
+         "seven_day": _seven(root, level, eid), "mode": cfg0.get("mode", "publish"), **extra}
     con = api._rw(root)  # noqa: SLF001
     try:
         append_event(con, ticket_id=tid, event_type="approved", actor=by,
-                     payload={"why": t["why"] or f"Owner pressed {VERB[action].capitalize()} on the Ads screen",
+                     payload={"why": t["why"] or f"Owner chose to {VERB[action]} it on the Ads screen",
                               "channel": "console", "source": "owner_control", "action": action, "level": level,
-                              "entity_id": eid, "entity_name": ent["name"]})
+                              "entity_id": eid, "entity_name": ent["name"], **extra})
         try:
             t.update(execute(con, root, t, executor=executor))
         except Exception as e:  # noqa: BLE001  (the ticket is kept, marked failed, never retried blindly)
@@ -268,8 +356,10 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
         r = deploy.execute(con, root, prepared, dry_run=True, actor=t.get("by", "owner"), entity_name=t["entity_name"])
         if not r.get("dry_run"):
             return {"status": "failed", "dry_run": True, "route": cfg["route"], "calls": calls, "result": f"not recorded: {r.get('why')}"}
+        say = {"budget": lambda: f" to {fmt_money(t['value'])} a day (now {fmt_money(t['budget_before'])})",
+               "placements": lambda: f": remove {', '.join(t['placements'])}"}.get(t["action"], lambda: "")()
         return {"status": "dry_run", "dry_run": True, "route": cfg["route"], "calls": calls,
-                "result": f"dry run: would {verb} {t['entity_name']}"}
+                "result": f"dry run: would {verb} {t['entity_name']}{say}"}
     if cfg["route"] == "mcp":
         r = deploy.execute(con, root, prepared, dry_run=False, executor=None, actor=t.get("by", "owner"),
                            entity_name=t["entity_name"])
@@ -279,7 +369,7 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
         from core.act import mcp_runner  # noqa: PLC0415
         if mcp_runner.find_claude():         # a click starts Claude now (background thread, see _finish_live)
             return {"status": "running", "dry_run": False, "route": "mcp", "calls": calls,
-                    "result": f"running: Claude is {('pausing' if t['action'] == 'pause' else 'turning on')} {t['entity_name']} in Meta"}
+                    "result": f"running: Claude is about to {verb} {t['entity_name']} in Meta"}
         return {"status": "waiting_for_agent", "dry_run": False, "route": "mcp", "calls": calls,
                 "result": f"waiting for the agent: {c.get('tool')} on {t['level']} {t['entity_id']}"
                           f"{' ' + c['args'].get('fields', '') if c.get('args', {}).get('fields') else ''}"}
@@ -457,51 +547,152 @@ def set_agent_state(root: Path, on: bool, by: str = "owner") -> dict:
 # ------------------------------------------------------------------ dry run off + route mcp: Claude makes the call now
 
 @trace.traced("button:owner_control_live", inputs=lambda root, t, *a, **k: {k2: t.get(k2) for k2 in ("ticket_id", "action", "level", "entity_id")})
+class _Stop(Exception):
+    """A step failed: the change stops there and the ticket says which step."""
+
+
 def _finish_live(root: Path, t: dict, runner=None) -> dict:
-    """Run the queued call through `claude -p`, read the entity back, record the receipt. Never raises."""
+    with _LIVE:
+        return _finish_live_one(root, t, runner)
+
+
+def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
+    """Run the owner's change through `claude -p` (one allowed connector tool per call), step by step, then read the
+    entity back from Meta and record the receipt. Never raises.
+      pause       ads_update_entity status PAUSED (live at once, even in Meta's draft mode)
+      restart     ads_activate_entity
+      budget      ads_update_entity daily_budget; if Meta staged it as a draft edit, ads_activate_entity publishes it
+                  as it is (publish_as_active false, so the status never changes)
+      placements  read the ad set's live targeting, remove the placements (every other key unchanged, checked), write
+                  it, publish the staged edit the same way
+      launch      ads_duplicate_entity (one copy of the ad, paused), then ads_activate_entity on the copy"""
     from core.act import deploy, mcp_runner  # noqa: PLC0415
     from core.memory.episodic_ledger import append_event  # noqa: PLC0415
     run = runner or mcp_runner
     root = Path(root)
-    tid, name = t["ticket_id"], t["entity_name"]
-    done_word = "Paused" if t["action"] == "pause" else "Turned on"
+    tid, name, act = t["ticket_id"], t["entity_name"], t["action"]
+    steps: list = []
+    model = mcp_runner.model_for(root)
+
+    def call(tool: str, args: dict) -> dict:
+        r = run.run_call(tool, args, cwd=root, model=model)
+        steps.append({k: r.get(k) for k in ("ok", "tool", "error", "seconds", "cost_usd")} | {"response": str(r.get("response"))[:2000]})
+        if not r.get("ok"):
+            raise _Stop(f"{tool} failed: {r.get('error')}")
+        return r
+
+    draft_only = t.get("mode") == "draft"
+    notes: list = []
+
+    def publish_if_staged(r: dict, base: dict) -> None:
+        staged = mcp_runner.find_key(r.get("response"), "is_draft") is True
+        if draft_only:   # draft permission: leave it in Meta's draft for a person to publish
+            notes.append("staged in Meta's draft: publish it in Ads Manager" if staged
+                         else "Meta applied it at once (this ad account has no draft mode)")
+            return
+        if staged:
+            call("ads_activate_entity", {**base, "publish_as_active": False})
+
+    shows, live = None, {}
     try:
-        call = (t.get("calls") or [None])[0]
-        if not call:
+        first = (t.get("calls") or [None])[0]
+        if not first:
             raise ValueError("no call in the plan")
-        acct = call["args"]["ad_account_id"]
-        model = mcp_runner.model_for(root)
-        r = run.run_call(call["tool"], call["args"], cwd=root, model=model)
-        rb = run.read_status(acct, t["level"], t["entity_id"], cwd=root, model=model)
+        acct = str(first["args"]["ad_account_id"])
+        et = deploy.ENTITY[t["level"]]
+        base = {"ad_account_id": acct, "entity_id": t["entity_id"], "entity_type": et}
+        target, extra, check = t["entity_id"], (), {}
+        if act == "pause":
+            call("ads_update_entity", {**base, "fields": json.dumps({"status": "PAUSED"})})
+            check = {"status": "PAUSED"}
+        elif act == "restart":
+            call("ads_activate_entity", dict(base))
+            check = {"status": "ACTIVE"}
+        elif act == "budget":
+            r = call("ads_update_entity", {**base, "fields": json.dumps({"daily_budget": deploy.minor(t["value"])})})
+            publish_if_staged(r, base)
+            extra, check = ("daily_budget",), {"daily_budget": float(t["value"])}
+        elif act == "placements":
+            rb0 = run.read_status(acct, t["level"], t["entity_id"], extra=("targeting",), cwd=root, model=model)
+            now = mcp_runner.as_json((rb0.get("live") or {}).get("targeting"))
+            if not rb0.get("ok") or not isinstance(now, dict):
+                raise _Stop("could not read the ad set's live targeting from Meta, so nothing was changed")
+            tgt = deploy.exclude_placements(now, t["placements"])
+            changed = {k for k in set(now) | set(tgt) if now.get(k) != tgt.get(k)}
+            if not changed <= deploy.PLACEMENT_KEYS:
+                raise _Stop(f"refused: the new targeting would also change {sorted(changed - deploy.PLACEMENT_KEYS)}")
+            if not changed:
+                raise _Stop("those placements are already off for this ad set")
+            t["targeting_before"] = now
+            r = call("ads_update_entity", {**base, "fields": json.dumps({"targeting": tgt})})
+            publish_if_staged(r, base)
+            extra, check = ("targeting",), {"publisher_platforms": tgt["publisher_platforms"]}
+        elif act == "launch":
+            r = call("ads_duplicate_entity", {"ad_account_id": acct, "entity_type": "ad", "copy_requests": [{"entity_id": t["entity_id"]}]})
+            new = mcp_runner.copy_id(r.get("response"), t["entity_id"])
+            if not new:
+                raise _Stop("Meta made the copy but its id was not in the reply, so it was not switched on; see Ads Manager")
+            t["new_ad_id"] = new
+            if draft_only:   # draft permission: the copy stays paused (or staged) for a person to switch on
+                notes.append("the copy is paused, not switched on")
+                target, check = new, {}
+            else:
+                call("ads_activate_entity", {"ad_account_id": acct, "entity_id": new, "entity_type": "ad", "publish_as_active": True})
+                target, check = new, {"status": "ACTIVE"}
+        else:
+            raise ValueError(f"no live steps for {act}")
+        if draft_only:
+            check = {}   # nothing is live yet, so there is nothing to compare; the read-back still records Meta's state
+        rb = run.read_status(acct, t["level"], target, extra=extra, cwd=root, model=model)
         live = rb.get("live") or {}
         shows = live.get("effective_status") or live.get("status")
-        receipt = {"call": {k: r.get(k) for k in ("ok", "tool", "response", "error", "seconds", "cost_usd")},
-                   "readback": {k: rb.get(k) for k in ("ok", "live", "error", "seconds")}}
+        raw = {k: v for k, v in live.items() if k != "targeting"}
+        if isinstance(raw.get("daily_budget"), dict):   # the connector may answer {"value": "7500", "unit": "INR"}: whole rupees
+            raw["daily_budget"], raw["_minor_units"] = raw["daily_budget"].get("value"), False
+        got = deploy.normalise_live(raw)
+        if "publisher_platforms" in check:
+            got["publisher_platforms"] = (mcp_runner.as_json(live.get("targeting")) or {}).get("publisher_platforms") \
+                if isinstance(mcp_runner.as_json(live.get("targeting")), dict) else None
+        bad = deploy.mismatches(check, got) if rb.get("ok") else ["not read back"]
+        receipt = {"steps": steps, "readback": {k: rb.get(k) for k in ("ok", "live", "error", "seconds")}}
         con = api._rw(root)  # noqa: SLF001
         try:
-            if r["ok"]:
-                v = deploy.record_receipt(con, root, tid, receipt, {"status": live.get("status"),
-                                                                    "effective_status": live.get("effective_status")})
-                if rb["ok"] and v.get("verified"):
-                    t.update(status="done", result=f"{done_word} {name} in Meta (checked: {shows})")
-                elif rb["ok"]:
-                    t.update(status="done", result=f"{done_word} {name} in Meta, but the check shows {shows}")
-                else:
-                    t.update(status="done", result=f"{done_word} {name} in Meta (not checked: {rb.get('error')})")
+            deploy.record_receipt(con, root, tid, receipt, {k: got.get(k) for k in ("status", "effective_status", "daily_budget")})
+            what = {"budget": lambda: f" to {fmt_money(t.get('value'))} a day",
+                    "placements": lambda: f": removed {', '.join(t.get('placements') or [])}",
+                    "launch": lambda: f" (new ad {t.get('new_ad_id')})"}.get(act, lambda: "")()
+            what += f" ({'; '.join(notes)})" if notes else ""
+            if not bad:
+                t.update(status="done", result=f"{DONE[act]} {name}{what} in Meta (checked{': ' + shows if shows else ''})")
+            elif rb.get("ok"):
+                t.update(status="done", result=f"{DONE[act]} {name}{what} in Meta, but the check shows {'; '.join(bad)}")
             else:
-                q = root / "outputs" / "act" / "mcp_queue.json"   # failed: off the queue, so no later run repeats it unasked
-                if q.exists():
-                    items = json.loads(q.read_text(encoding="utf-8"))
-                    q.write_text(json.dumps([i for i in items if i.get("ticket_id") != tid], indent=2), encoding="utf-8")
-                t.update(status="failed", result=f"not made: {r.get('error')}" + (f" (Meta shows {shows})" if shows else ""))
+                t.update(status="done", result=f"{DONE[act]} {name}{what} in Meta (not checked: {rb.get('error')})")
             t["receipt"] = receipt
             append_event(con, ticket_id=tid, event_type="note", actor="owner_control",
-                         payload={"kind": "owner_control", "status": t["status"], "result": t["result"],
-                                  "action": t["action"], "entity_name": name, "calls": 1, "readback": live})
+                         payload={"kind": "owner_control", "status": t["status"], "result": t["result"], "action": act,
+                                  "entity_name": name, "calls": len(steps), "readback": live})
         finally:
             con.close()
-    except Exception as e:  # noqa: BLE001
-        t.update(status="failed", result=f"not made: {type(e).__name__}: {str(e)[:200]}")
+    except Exception as e:  # noqa: BLE001  (_Stop or anything else: off the queue, so no later run repeats it unasked)
+        q = root / "outputs" / "act" / "mcp_queue.json"
+        try:
+            if q.exists():
+                items = json.loads(q.read_text(encoding="utf-8"))
+                q.write_text(json.dumps([i for i in items if i.get("ticket_id") != tid], indent=2), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+        done_steps = [x["tool"] for x in steps if x.get("ok")]
+        if steps and not shows:   # a Meta call ran: say what Meta shows now, so the owner knows where it stands
+            try:
+                acct0 = str(((t.get("calls") or [{}])[0].get("args") or {}).get("ad_account_id") or "")
+                rbf = run.read_status(acct0, t["level"], t.get("new_ad_id") or t["entity_id"], cwd=root, model=model) if acct0 else {}
+                lv = rbf.get("live") or {}
+                shows = lv.get("effective_status") or lv.get("status")
+            except Exception:  # noqa: BLE001
+                shows = None
+        t.update(status="failed", result=f"not made: {str(e)[:300]}" + (f" (done before it stopped: {', '.join(done_steps)})" if done_steps else "")
+                 + (f" (Meta shows {shows})" if shows else ""), receipt={"steps": steps})
     t["finished"] = datetime.now().isoformat(timespec="seconds")
     _append(root, t)
     RUNNING.pop(tid, None)

@@ -101,3 +101,15 @@
   .ads .ads-ind { padding-left:calc(var(--d, 0) * 14px); }
   .ads .ads-spc .bars .br { grid-template-columns:minmax(90px,1fr) minmax(0,1.2fr) 70px; }
 }
+
+/* more changes: the row's ⋯ menu and its forms */
+.ads-acts { display:inline-flex; gap:4px; align-items:center; position:relative; }
+.ads-more { min-width:28px; font:600 15px/1 var(--sans); }
+.ads-menu { position:absolute; right:0; top:calc(100% + 4px); z-index:30; display:grid; min-width:230px; padding:4px; background:var(--panel);
+  border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--sh-float); }
+.ads-menu button { text-align:left; padding:7px 10px; border:0; border-radius:6px; background:none; color:var(--text); font:400 13px var(--sans); cursor:pointer; }
+.ads-menu button:hover, .ads-menu button:focus-visible { background:var(--panel-2); outline:none; }
+.ads-fl { display:grid; gap:4px; margin-top:var(--sp-2); font:var(--t-label); color:var(--muted); }
+.ads-pls { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:6px 16px; margin-top:var(--sp-3); }
+.ads-pl { display:flex; gap:8px; align-items:center; font:400 13px var(--sans); color:var(--text); cursor:pointer; }
+@media (max-width:640px) { .ads-pls { grid-template-columns:minmax(0,1fr); } }

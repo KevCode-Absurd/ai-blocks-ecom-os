@@ -108,7 +108,16 @@ def fetch_store(root: Path, conn: dict) -> dict:
             from core.connect import metabase
             res["metabase"] = metered("Metabase daily pull", root, metabase.fetch, root, conn, date.today())
         return res
+    if route == "metabase":   # the store's own Metabase: daily totals (and SKU lines where its cards have them)
+        if not conn["store"].get("metabase"):
+            return {"route": route, "skipped": "no store.metabase block in connections.yaml"}
+        from core.connect import metabase
+        return {"route": route, "metabase": metered("Metabase daily pull", root, metabase.fetch, root, conn, date.today())}
     from core.connect import store_api
+    if route == "custom_api":   # the brand's own orders API: its own site, an ERP or an order hub
+        if not (conn["store"].get("custom_api") or {}).get("url"):
+            return {"route": route, "skipped": "no store.custom_api.url in connections.yaml"}
+        return {"route": route, **store_api.pull_custom(root, conn["store"], keys)}
     if route == "shopify_api":
         if not keys.get("SHOPIFY_ACCESS_TOKEN"):
             return {"route": route, "skipped": "no SHOPIFY_ACCESS_TOKEN in this brand's .env"}

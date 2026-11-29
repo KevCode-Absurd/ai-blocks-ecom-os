@@ -96,6 +96,8 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "agent/cancel": ("guide", "Cancel a pending message or timer"),
     # editor: goals, rules, costs, channels, sources, hedges, memory, approvals
     "actions/decide": ("editor", "Approve or reject the agent's proposed change"),
+    "manager/reject": ("editor", "Say no to an Ads Manager recommendation, with the reason (saved to the agent's memory)"),
+    "manager/mode": ("owner", "Set what a click may do in Meta: read only, draft (staged, never published) or publish"),
     "goals/set": ("editor", "Set a goal"),
     "costs/sku": ("editor", "Change a product cost"),
     "costs/assumption": ("editor", "Change a cost assumption"),
@@ -280,6 +282,9 @@ def identify(root: Path, client_ip: str, key: str | None, src: str, host: str = 
             return {"email": p["email"], "role": p["role"], "via": src, "bad_key": False}
         if src in ("link", "header"):
             return {"email": None, "role": None, "via": src, "bad_key": True}
+        role = session_role(root, key) if src == "cookie" else None
+        if role:   # signed in with the console password (the web link)
+            return {"email": "password sign-in", "role": role, "via": "password", "bad_key": False}
         # a stale cookie (removed person, new link) is ignored: the rules below decide
     local = client_ip in LOCAL
     if not d["people"]:
@@ -580,3 +585,215 @@ def _instructions_log(root: Path, line: str) -> None:
             fh.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {line}\n")
     except Exception:  # noqa: BLE001  (the log is a courtesy; the facts are the record)
         pass
+
+
+# ------------------------------------------------------------------ the web link: tunnels, a password, sessions
+# When the console is opened from the internet through a tunnel (Cloudflare Tunnel, ngrok) or a reverse proxy, the
+# tunnel connects from this computer, so the peer address is 127.0.0.1. Such a request carries the proxy's headers or a
+# public Host name; client_ip() then answers "remote:..." so it is never taken for this computer. A remote person signs
+# in with the brand's console password (one password, one role, set on this computer) or with a personal link.
+#
+#   python -m core.console.access password <brand folder> [--role owner|editor|guide|viewer]   (asks twice, hides input)
+#   python -m core.console.access password <brand folder> --off                                (turns password sign-in off)
+#
+# <brand>/.console_password.json keeps only a PBKDF2-SHA256 hash (310,000 rounds, random salt) and the role.
+# <brand>/.console_sessions.json keeps only SHA-256 hashes of session tokens, each with its role and an expiry (30 days).
+# Setting or turning off the password ends every session. Sign-in tries: 8 per 10 minutes per address.
+
+FORWARD_HEADERS = ("Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "X-Real-Ip", "Forwarded", "Ngrok-Trace-Id")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "")
+PW_FILE, SESS_FILE = ".console_password.json", ".console_sessions.json"
+SESSION_DAYS = 30
+PW_ROUNDS = 310_000
+_tries: dict[str, list[float]] = {}
+
+
+def client_ip(headers, peer: str, host_header: str | None) -> str:
+    """The address that is asking. Anything that came through a tunnel or proxy, or asked for a public host name, is
+    remote, even though the tunnel itself connects from 127.0.0.1."""
+    for h in FORWARD_HEADERS:
+        v = headers.get(h)
+        if v:
+            return "remote:" + str(v).split(",")[0].strip()[:64]
+    hh = str(host_header or "").rsplit(":", 1)[0].strip("[]").lower() if not str(host_header or "").startswith("[") \
+        else str(host_header).split("]")[0].strip("[").lower()
+    if hh not in LOCAL_HOSTS:
+        return "remote:host:" + hh[:100]
+    return peer
+
+
+def is_https(headers) -> bool:
+    return str(headers.get("X-Forwarded-Proto") or "").lower() == "https" or "https" in str(headers.get("Cf-Visitor") or "")
+
+
+def _pw_hash(password: str, salt: bytes, rounds: int = PW_ROUNDS) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds).hex()
+
+
+def password_info(root: Path) -> dict:
+    p = Path(root) / PW_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except ValueError:
+        d = {}
+    return {"set": bool(d.get("hash")), "role": d.get("role"), "set_at": d.get("set_at")}
+
+
+def set_password(root: Path, password: str | None, role: str = "owner") -> dict:
+    """Set (or with None turn off) the console password. Every session ends either way."""
+    root = Path(root)
+    if role not in RANK:
+        raise ValueError(f"role must be one of {', '.join(ROLES)}")
+    p = root / PW_FILE
+    if password is None:
+        p.unlink(missing_ok=True)
+    else:
+        if len(password) < 10:
+            raise ValueError("use at least 10 characters")
+        salt = secrets.token_bytes(16)
+        p.write_text(json.dumps({"hash": _pw_hash(password, salt), "salt": salt.hex(), "rounds": PW_ROUNDS, "role": role,
+                                 "set_at": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+    (root / SESS_FILE).unlink(missing_ok=True)
+    return password_info(root)
+
+
+def check_password(root: Path, password: str) -> str | None:
+    """The role the password signs in as, or None."""
+    p = Path(root) / PW_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except ValueError:
+        return None
+    if not d.get("hash") or not isinstance(password, str) or not password:
+        return None
+    got = _pw_hash(password, bytes.fromhex(d["salt"]), int(d.get("rounds") or PW_ROUNDS))
+    if not hmac.compare_digest(got, d["hash"]):
+        return None
+    return d.get("role") or "owner"
+
+
+def may_try(ip: str, now: float | None = None, limit: int = 8, window: float = 600) -> bool:
+    """Rate limit for sign-in tries, per address (in memory: a restart forgets)."""
+    now = now or time.time()
+    with _lock:
+        xs = [t for t in _tries.get(ip, []) if now - t < window]
+        if len(xs) >= limit:
+            _tries[ip] = xs
+            return False
+        xs.append(now)
+        _tries[ip] = xs
+        return True
+
+
+def _sessions(root: Path) -> dict:
+    p = Path(root) / SESS_FILE
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except ValueError:
+        return {}
+
+
+def _save_sessions(root: Path, d: dict) -> None:
+    (Path(root) / SESS_FILE).write_text(json.dumps(d), encoding="utf-8")
+
+
+def new_session(root: Path, role: str) -> str:
+    token = secrets.token_urlsafe(32)
+    with _lock:
+        d = {k: v for k, v in _sessions(root).items() if v.get("expires", 0) > time.time()}
+        d[hashlib.sha256(token.encode()).hexdigest()] = {"role": role, "created": int(time.time()),
+                                                         "expires": int(time.time() + SESSION_DAYS * 86400)}
+        _save_sessions(root, d)
+    return token
+
+
+def session_role(root: Path, token: str | None) -> str | None:
+    if not token:
+        return None
+    s = _sessions(root).get(hashlib.sha256(token.encode()).hexdigest())
+    if not s or s.get("expires", 0) < time.time() or not password_info(root)["set"]:
+        return None
+    return s.get("role")
+
+
+def end_session(root: Path, token: str | None) -> None:
+    if not token:
+        return
+    with _lock:
+        d = _sessions(root)
+        if d.pop(hashlib.sha256(token.encode()).hexdigest(), None) is not None:
+            _save_sessions(root, d)
+
+
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Meta media buyer</title><meta name="robots" content="noindex,nofollow">
+<style>
+:root{color-scheme:light dark;--bg:#fafafa;--fg:#111;--muted:#6b6b6b;--line:#dedede;--panel:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0c0e;--fg:#f2f3f5;--muted:#9aa0a8;--line:#24272c;--panel:#131519}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+form{width:min(360px,calc(100vw - 32px));display:grid;gap:14px;padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+h1{margin:0;font-size:18px;font-weight:600}p{margin:0;color:var(--muted);font-size:13px}
+label{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--fg)}
+input:focus-visible,button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+button{font:inherit;font-weight:600;padding:10px 12px;border:0;border-radius:8px;background:var(--fg);color:var(--bg);cursor:pointer}
+button[disabled]{opacity:.6;cursor:default}.err{color:#d98a92;min-height:20px}
+</style></head><body>
+<form id="f"><h1>Meta media buyer</h1><p>Sign in with the console password.</p>
+<label>Password<input id="pw" type="password" autocomplete="current-password" required autofocus></label>
+<button id="b" type="submit">Sign in</button><p class="err" id="e" role="alert"></p></form>
+<script>
+document.getElementById("f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const b = document.getElementById("b"), e = document.getElementById("e");
+  b.disabled = true; e.textContent = "";
+  try {
+    const r = await fetch("/login", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({password: document.getElementById("pw").value})});
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { location.replace("/"); return; }
+    e.textContent = j.error || "That did not work. Try again.";
+  } catch (x) { e.textContent = "The console did not answer. Is the computer on?"; }
+  b.disabled = false;
+});
+</script></body></html>"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+    import getpass  # noqa: PLC0415
+    ap = argparse.ArgumentParser(prog="python -m core.console.access", description="The console's web password.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    pw = sub.add_parser("password", help="set, show or turn off the console password for a brand")
+    pw.add_argument("brand", help="the brand folder, e.g. clients/brand-01")
+    pw.add_argument("--role", default="owner", choices=ROLES)
+    pw.add_argument("--off", action="store_true", help="turn password sign-in off (ends every session)")
+    pw.add_argument("--status", action="store_true", help="only say whether a password is set")
+    a = ap.parse_args(argv)
+    root = Path(a.brand)
+    if not root.is_dir():
+        print(f"no folder {root}")
+        return 2
+    if a.status:
+        print(json.dumps(password_info(root)))
+        return 0
+    if a.off:
+        set_password(root, None)
+        print("Password sign-in is off; every session has ended.")
+        return 0
+    p1 = getpass.getpass("New console password (10+ characters): ")
+    p2 = getpass.getpass("Same again: ")
+    if p1 != p2:
+        print("They did not match; nothing changed.")
+        return 1
+    try:
+        info = set_password(root, p1, a.role)
+    except ValueError as e:
+        print(f"Not set: {e}")
+        return 1
+    print(f"Set. It signs in as {LABEL[info['role']]}. Every older session has ended.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
