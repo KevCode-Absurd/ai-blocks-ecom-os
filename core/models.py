@@ -67,6 +67,18 @@ TASKS = {
                   "other": "Runs through the Deep Agents runtime with the same tools and checks. Billed by the provider."},
     "run_reviews": {"label": "Checking a run", "default": "claude-sonnet-5-5",
                     "what": "\"A model's view\" of one run on the Traces screen: what looks wrong or risky."},
+    "creative_briefs": {
+        "label": "Creative & strategy briefs",
+        "default": "claude-opus-5-5",
+        "what": "Detailed on-demand creative, media-buyer, and designer briefs generated from Creative Studio ideas.",
+        "other": "Runs through the selected model with your brand's 13 Playbooks, Gemini visual analysis, and warehouse data.",
+    },
+    "creative_analysis": {
+        "label": "Creative studio analysis & ideas",
+        "default": "claude-sonnet-5-5",
+        "what": "Historical creative intelligence synthesis and 15–20 campaign/creative strategy recommendations.",
+        "other": "When Google Gemini is configured (e.g. gemini-4-hydrogen or gemini-4-neon), runs fast batched JSON analysis directly.",
+    },
 }
 
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/@\[\]-]{2,120}")
@@ -145,6 +157,26 @@ def choice(root, task: str) -> dict:
     if not MODEL_ID.fullmatch(out["model"]):
         out["model"] = TASKS[task]["default"] if out["provider"] == "anthropic" else ""
     return out
+
+
+def creative_analysis_choice(root) -> dict:
+    """Model choice for Creative Studio analysis & ideation.
+
+    Uses the explicit models.yaml setting when saved; otherwise defaults to Gemini 4 Hydrogen/Neon when a Google
+    Gemini API key is configured in .env, falling back to choice(root, 'creative_analysis').
+    """
+    root = Path(root)
+    if (_load(root).get("tasks") or {}).get("creative_analysis"):
+        return choice(root, "creative_analysis")
+    if key_for("google", _env(root)):
+        return {
+            "provider": "google",
+            "connection": "api",
+            "model": "gemini-4-hydrogen",
+            "fallback_models": ["gemini-4-neon", "gemini-flash-latest", "gemini-3-flash-preview"],
+            "implicit": True,
+        }
+    return choice(root, "creative_analysis")
 
 
 def on_plan(c: dict) -> bool:
@@ -306,9 +338,12 @@ def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 400
             elif c["provider"] == "google":
                 j = send(f"{base}/models/{c['model']}:generateContent", h,
                          {"systemInstruction": {"parts": [{"text": system}]},
-                          "contents": [{"role": "user", "parts": [{"text": prompt}]}]}, timeout)
+                          "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                          "generationConfig": {"maxOutputTokens": max(max_tokens, 4096)}}, timeout)
                 cand = (j.get("candidates") or [{}])[0]
-                out["text"] = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts") or [])
+                parts = (cand.get("content") or {}).get("parts") or []
+                non_thought = [p.get("text", "") for p in parts if not p.get("thought")]
+                out["text"] = "".join(non_thought or [p.get("text", "") for p in parts])
                 u = j.get("usageMetadata") or {}
                 out["tokens_in"], out["tokens_out"] = u.get("promptTokenCount"), u.get("candidatesTokenCount")
             else:   # OpenAI, DeepSeek and every OpenAI-compatible service

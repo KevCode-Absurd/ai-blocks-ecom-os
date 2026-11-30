@@ -5,9 +5,10 @@ Stored per brand under clients/<brand>/playbooks/ (gitignored):
   ad_copy_doc.md         local export of the brand's master ad copy Google Doc (via gdrive CLI or public link)
   ad_copy_repo.json      scraped ad copies (last 60d + all-time winners/losers) enriched with visual archetype & audience tags
   website_context.json   live promos, offers, categories & trust signals scraped from the brand's website
-  <playbook_id>.md       10 living, editable playbooks:
+  <playbook_id>.md       13 living, editable playbooks:
                            ad_copy, creative_archetypes, creative_formats, campaign_structure,
-                           audiences, demographics, placements, enhancements, learnings, live_context
+                           optimization_goal, launch_placement, audiences, demographics,
+                           placements, enhancements, landing_pages, learnings, live_context
 
 Routes:
   GET  /api/desk/playbooks                all playbooks, config, staleness, repo summary & top copies
@@ -24,6 +25,7 @@ import math
 import re
 import shutil
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -45,6 +47,7 @@ PLAYBOOK_META = [
     ("demographics", "Demographics", "Age × gender winners vs spend bleeders and top vs worst regions from account data"),
     ("placements", "Placements", "Winning vs bleeding placements per format and permanent placement exclusions"),
     ("enhancements", "Enhancements", "Empirical Enhancements ON vs OFF ROAS proof + all 22 Meta Advantage+ Creative & translation toggles locked OFF"),
+    ("landing_pages", "Landing Pages & Routing", "Homepage vs Category/Collection vs Product PDP vs Sale LP ROAS, AOV, CVR, funnel-stage routing & untested URL gaps"),
     ("learnings", "What Worked vs Didn't", "Top winning ads vs biggest spend bleeders, anti-patterns to avoid & past launch results"),
     ("live_context", "Live Website & Offers", "Live website promos, trust signals, sales calendar & category gross margins"),
 ]
@@ -366,6 +369,101 @@ def _url_slug_title(url: str) -> str:
     if not segs:
         return "Homepage"
     return re.sub(r"[-_]+", " ", urllib.parse.unquote(segs[-1])).strip().title()[:60]
+
+
+LP_TYPE_LABELS: dict[str, str] = {
+    "homepage_general": "Homepage / General",
+    "category_collection": "Category / Collection",
+    "product_pdp": "Product Page (PDP)",
+    "sale_event_lp": "Sale / Event LP",
+    "search_or_other": "Search / Other",
+}
+
+_LP_SALE_RE = re.compile(
+    r"(?:^|[/\-_])(sale|offers?|deals?|festive|bfcm|black-friday|diwali|valentines?|akshaya|clearance|discount|promo|flash|bundles?)(?:$|[/\-_])",
+    re.I,
+)
+_LP_PDP_PREFIX_RE = re.compile(r"/(?:p|product|products|item|items|sku|pd|dp)(?:/|$)", re.I)
+_LP_SKU_NUM_RE = re.compile(r"-\d{3,}(?:$|/)")
+_LP_CATALOG_ROOTS = {
+    "m", "c", "cat", "category", "categories", "collection", "collections",
+    "product-category", "shop", "store", "catalog", "catalogue", "women", "men", "kids",
+}
+_LP_NON_LANDING_ROOTS = {
+    "search", "tsearch", "s", "cart", "checkout", "account", "login", "register",
+    "signup", "wishlist", "track", "faq", "faqs", "contact", "about", "privacy",
+    "terms", "policy", "refund", "shipping", "blog", "blogs", "messenger_doc",
+    "cdn-cgi", "wp-content", "static", "assets",
+}
+
+
+def _norm_lp_path(url: str) -> str:
+    """Normalize a URL or path to a lowercase, query-free, trailing-slash-free path ('/' for root)."""
+    raw = str(url or "").strip()
+    if "|||" in raw:
+        raw = raw.split("|||", 1)[0].strip()
+    if not raw or raw == "/":
+        return "/"
+    if re.match(r"^[a-z][a-z0-9+.-]*://", raw, re.I):
+        raw_path = urllib.parse.urlsplit(raw).path or ""
+    else:
+        raw_path = urllib.parse.urlsplit(raw if raw.startswith("/") else f"/{raw}").path or ""
+    cleaned = re.sub(r"/+", "/", urllib.parse.unquote(raw_path)).rstrip("/").lower()
+    return cleaned or "/"
+
+
+def classify_landing_page_type(url: str, *, product_paths: set[str] | None = None) -> tuple[str, str]:
+    """Generic, brand-agnostic URL classifier returning (lp_type, lp_label).
+
+    Types:
+      - ('homepage_general', 'Homepage / General')
+      - ('sale_event_lp', 'Sale / Event LP')
+      - ('product_pdp', 'Product Page (PDP)')
+      - ('category_collection', 'Category / Collection')
+      - ('search_or_other', 'Search / Other')
+    """
+    raw = str(url or "").strip()
+    if "|||" in raw:
+        raw = raw.split("|||", 1)[0].strip()
+    if not raw or raw == "/":
+        return ("homepage_general", LP_TYPE_LABELS["homepage_general"])
+
+    path = _norm_lp_path(raw)
+    if path in ("", "/", "/index.html", "/index.htm", "/index.php", "/home", "/homepage"):
+        return ("homepage_general", LP_TYPE_LABELS["homepage_general"])
+
+    segs = [s for s in path.split("/") if s]
+    if segs and segs[0] in _LP_NON_LANDING_ROOTS:
+        return ("search_or_other", LP_TYPE_LABELS["search_or_other"])
+
+    # Promo / seasonal / event landing pages (checked before category/pages so /m/diwali-sale or /pages/bfcm classify cleanly)
+    if _LP_SALE_RE.search(path):
+        return ("sale_event_lp", LP_TYPE_LABELS["sale_event_lp"])
+
+    # Product detail pages (PDPs)
+    if product_paths and path in product_paths:
+        return ("product_pdp", LP_TYPE_LABELS["product_pdp"])
+    if _LP_PDP_PREFIX_RE.search(path):
+        return ("product_pdp", LP_TYPE_LABELS["product_pdp"])
+    if path.endswith((".html", ".htm")):
+        return ("product_pdp", LP_TYPE_LABELS["product_pdp"])
+    if _LP_SKU_NUM_RE.search(path):
+        return ("product_pdp", LP_TYPE_LABELS["product_pdp"])
+    if len(segs) >= 3 and segs[0] in _LP_CATALOG_ROOTS and len(segs[-1]) >= 4:
+        return ("product_pdp", LP_TYPE_LABELS["product_pdp"])
+    # Root-level descriptive SKU slugs (e.g. /emerald-and-pearl-18k-gold-earrings -> >=5 words) vs concise category slugs
+    if len(segs) == 1 and segs[0] != "pages":
+        slug_words = [w for w in re.split(r"[-_]+", segs[0]) if w]
+        if len(slug_words) >= 5:
+            return ("product_pdp", LP_TYPE_LABELS["product_pdp"])
+
+    # Category / collection pages
+    if segs and segs[0] in _LP_CATALOG_ROOTS:
+        return ("category_collection", LP_TYPE_LABELS["category_collection"])
+    if len(segs) == 1 and segs[0] != "pages" and re.fullmatch(r"[a-z0-9][a-z0-9\-_]{1,64}", segs[0]):
+        return ("category_collection", LP_TYPE_LABELS["category_collection"])
+
+    return ("search_or_other", LP_TYPE_LABELS["search_or_other"])
 
 
 def _extract_warehouse_urls_and_utm(root: Path, site_host: str = "") -> tuple[list[dict], str]:
@@ -950,9 +1048,406 @@ def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: l
     return None
 
 
+_LP_STATS_CACHE: dict[tuple, tuple[float, dict]] = {}
+_LP_CACHE_TTL_S = 60.0
+
+
+def _catalog_product_paths_and_counts(root: Path) -> tuple[set[str], dict[str, int]]:
+    """Read indexed catalog URLs (site_catalog.json fallback website_context.json) to detect known product PDPs and page counts by LP type."""
+    pdir = _dir(root)
+    cat = _read_json(pdir / "site_catalog.json", {})
+    site = _read_json(pdir / "website_context.json", {})
+    pages = (cat.get("pages") if isinstance(cat, dict) else None) or (site.get("pages") if isinstance(site, dict) else None) or []
+    product_paths: set[str] = set()
+    counts: dict[str, int] = {k: 0 for k in LP_TYPE_LABELS}
+    for pg in pages:
+        if not isinstance(pg, dict):
+            continue
+        u = str(pg.get("url") or "").strip()
+        if not u:
+            continue
+        src = str(pg.get("source") or "")
+        np = _norm_lp_path(u)
+        if src == "sitemap_product":
+            product_paths.add(np)
+            counts["product_pdp"] += 1
+        elif src == "homepage":
+            counts["homepage_general"] += 1
+        else:
+            t, _ = classify_landing_page_type(u, product_paths=product_paths)
+            counts[t] = counts.get(t, 0) + 1
+    if not counts["product_pdp"] and isinstance(site, dict) and _num(site.get("products_count")) > 0:
+        counts["product_pdp"] = int(_num(site.get("products_count")))
+    return product_paths, counts
+
+
+def _warehouse_landing_page_stats(root: Path, *, bypass_cache: bool = False) -> dict:
+    """Aggregate destination landing page performance by LP type, funnel stage, audience, top winners, bleeders, and untested catalog gaps."""
+    root = Path(root)
+    cfg = load_config(root)
+    lm = str(cfg.get("lookback_mode") or "all_time")
+    pdir = _dir(root)
+    cat_p = pdir / "site_catalog.json"
+    site_p = pdir / "website_context.json"
+    db_p = root / "memory" / "warehouse.duckdb"
+    cache_key = (
+        str(root.resolve()),
+        lm,
+        cat_p.stat().st_mtime if cat_p.exists() else 0.0,
+        site_p.stat().st_mtime if site_p.exists() else 0.0,
+        db_p.stat().st_mtime if db_p.exists() else 0.0,
+    )
+    now_t = time.monotonic()
+    if not bypass_cache and cache_key in _LP_STATS_CACHE:
+        ts, cached = _LP_STATS_CACHE[cache_key]
+        if (now_t - ts) <= _LP_CACHE_TTL_S:
+            return cached
+
+    empty = {
+        "lp_by_type": [],
+        "lp_by_stage": [],
+        "lp_by_audience": [],
+        "lp_top_urls": [],
+        "lp_bleeding_urls": [],
+        "lp_untested_types": [],
+        "lp_url_index": {},
+        "lp_catalog_counts": {},
+    }
+    product_paths, cat_counts = _catalog_product_paths_and_counts(root)
+    empty["lp_catalog_counts"] = cat_counts
+
+    rows: list[tuple] = []
+    try:
+        con = api._ro(root)  # noqa: SLF001
+    except Exception:  # noqa: BLE001
+        return empty
+
+    try:
+        tbls = {
+            r[0] for r in con.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+            ).fetchall()
+        }
+        if "meta_creatives" not in tbls or "meta_daily_insights" not in tbls:
+            return empty
+        mc_cols = {
+            r[0] for r in con.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'main' AND table_name = 'meta_creatives'"
+            ).fetchall()
+        }
+        di_cols = {
+            r[0] for r in con.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'main' AND table_name = 'meta_daily_insights'"
+            ).fetchall()
+        }
+        if "destination_url" not in mc_cols or "ad_id" not in mc_cols or "entity_id" not in di_cols:
+            return empty
+
+        has_aud = "adset_audiences" in tbls and "adset_id" in mc_cols
+        aud_cols: set[str] = set()
+        if has_aud:
+            aud_cols = {
+                r[0] for r in con.execute(
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = 'main' AND table_name = 'adset_audiences'"
+                ).fetchall()
+            }
+            if "adset_id" not in aud_cols:
+                has_aud = False
+
+        date_where = ""
+        if lm != "all_time" and "date" in di_cols:
+            days = 730 if lm == "24m" else 365
+            date_where = f"AND TRY_CAST(m.date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {days} DAY FROM main.meta_daily_insights)"
+
+        level_where = "AND m.level = 'ad'" if "level" in di_cols else ""
+        lpv_expr = "SUM(TRY_CAST(m.landing_page_views AS DOUBLE))" if "landing_page_views" in di_cols else "0.0"
+        clk_expr = "SUM(TRY_CAST(m.link_clicks AS DOUBLE))" if "link_clicks" in di_cols else "0.0"
+        rev_expr = "SUM(TRY_CAST(m.purchase_value AS DOUBLE))" if "purchase_value" in di_cols else "0.0"
+        pur_expr = "SUM(TRY_CAST(m.purchases AS DOUBLE))" if "purchases" in di_cols else "0.0"
+        adset_sel = "ANY_VALUE(c.adset_id) AS adset_id" if "adset_id" in mc_cols else "NULL AS adset_id"
+
+        if has_aud:
+            fs_sel = "ANY_VALUE(funnel_stage) AS funnel_stage" if "funnel_stage" in aud_cols else "'TOF' AS funnel_stage"
+            au_sel = "ANY_VALUE(audience_type) AS audience_type" if "audience_type" in aud_cols else "'broad' AS audience_type"
+            aud_cte = f"""
+                , aud_meta AS (
+                    SELECT adset_id, {fs_sel}, {au_sel}
+                    FROM main.adset_audiences
+                    GROUP BY adset_id
+                )
+            """
+            aud_join = "LEFT JOIN aud_meta aud ON aud.adset_id = am.adset_id"
+            stage_sel = "COALESCE(NULLIF(trim(CAST(aud.funnel_stage AS VARCHAR)), ''), 'TOF') AS funnel_stage"
+            aud_type_sel = "COALESCE(NULLIF(trim(CAST(aud.audience_type AS VARCHAR)), ''), 'broad') AS audience_type"
+        else:
+            aud_cte = ""
+            aud_join = ""
+            stage_sel = "'TOF' AS funnel_stage"
+            aud_type_sel = "'broad' AS audience_type"
+
+        sql = f"""
+            WITH ad_meta AS (
+                SELECT c.ad_id,
+                       ANY_VALUE(c.destination_url) AS destination_url,
+                       {adset_sel}
+                FROM main.meta_creatives c
+                WHERE c.destination_url IS NOT NULL AND length(trim(c.destination_url)) > 0
+                GROUP BY c.ad_id
+            )
+            {aud_cte}
+            SELECT am.ad_id,
+                   am.destination_url,
+                   {stage_sel},
+                   {aud_type_sel},
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   {rev_expr} AS rev,
+                   {pur_expr} AS purchases,
+                   {lpv_expr} AS lpvs,
+                   {clk_expr} AS clicks
+            FROM ad_meta am
+            JOIN main.meta_daily_insights m ON m.entity_id = am.ad_id {level_where}
+            {aud_join}
+            WHERE 1=1 {date_where}
+            GROUP BY am.ad_id, am.destination_url, 3, 4
+            HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) > 0
+        """
+        rows = con.execute(sql).fetchall()
+    except Exception:  # noqa: BLE001
+        rows = []
+    finally:
+        con.close()
+
+    by_type_agg: dict[str, dict] = {}
+    by_stage_agg: dict[tuple[str, str], dict] = {}
+    by_aud_agg: dict[tuple[str, str], dict] = {}
+    by_url_agg: dict[str, dict] = {}
+    total_spend = 0.0
+    total_rev = 0.0
+
+    for ad_id, raw_u, f_stage, a_type, sp_v, rv_v, pu_v, lpv_v, clk_v in rows:
+        sp = _num(sp_v)
+        if sp <= 0:
+            continue
+        rv = _num(rv_v)
+        pu = _num(pu_v)
+        lpv = _num(lpv_v)
+        clk = _num(clk_v)
+        base_u = _norm_base_url(str(raw_u or ""))
+        path = _norm_lp_path(str(raw_u or ""))
+        lp_type, lp_label = classify_landing_page_type(str(raw_u or ""), product_paths=product_paths)
+        stg = (str(f_stage or "TOF").strip() or "TOF").upper()
+        aud = (str(a_type or "broad").strip() or "broad").lower()
+        ad_key = str(ad_id)
+
+        total_spend += sp
+        total_rev += rv
+
+        # Per LP type
+        t_cur = by_type_agg.setdefault(lp_type, {
+            "lp_type": lp_type, "label": lp_label, "ads": set(), "urls": set(),
+            "spend": 0.0, "rev": 0.0, "purchases": 0.0, "lpvs": 0.0, "clicks": 0.0,
+            "path_spend": Counter(),
+        })
+        t_cur["ads"].add(ad_key)
+        t_cur["urls"].add(path)
+        t_cur["spend"] += sp
+        t_cur["rev"] += rv
+        t_cur["purchases"] += pu
+        t_cur["lpvs"] += lpv
+        t_cur["clicks"] += clk
+        t_cur["path_spend"][path] += sp
+
+        # Per (stage, lp_type)
+        s_cur = by_stage_agg.setdefault((stg, lp_type), {
+            "stage": stg, "lp_type": lp_type, "label": lp_label, "ads": set(),
+            "spend": 0.0, "rev": 0.0, "purchases": 0.0,
+        })
+        s_cur["ads"].add(ad_key)
+        s_cur["spend"] += sp
+        s_cur["rev"] += rv
+        s_cur["purchases"] += pu
+
+        # Per (audience, lp_type)
+        a_cur = by_aud_agg.setdefault((aud, lp_type), {
+            "audience": aud, "lp_type": lp_type, "label": lp_label, "ads": set(),
+            "spend": 0.0, "rev": 0.0, "purchases": 0.0,
+        })
+        a_cur["ads"].add(ad_key)
+        a_cur["spend"] += sp
+        a_cur["rev"] += rv
+        a_cur["purchases"] += pu
+
+        # Per normalized path
+        u_cur = by_url_agg.setdefault(path, {
+            "path": path, "url": base_u or path, "url_spend": 0.0,
+            "lp_type": lp_type, "label": lp_label, "ads": set(),
+            "spend": 0.0, "rev": 0.0, "purchases": 0.0,
+        })
+        if base_u and (not u_cur["url"].startswith("http") or sp > u_cur["url_spend"]):
+            u_cur["url"] = base_u
+            u_cur["url_spend"] = sp
+        u_cur["ads"].add(ad_key)
+        u_cur["spend"] += sp
+        u_cur["rev"] += rv
+        u_cur["purchases"] += pu
+
+    lp_by_type = []
+    for t in by_type_agg.values():
+        sp, rv, pu, lpv, clk = t["spend"], t["rev"], t["purchases"], t["lpvs"], t["clicks"]
+        lp_by_type.append({
+            "lp_type": t["lp_type"],
+            "label": t["label"],
+            "n_ads": len(t["ads"]),
+            "n_urls": len(t["urls"]),
+            "spend": round(sp, 0),
+            "rev": round(rv, 0),
+            "purchases": int(round(pu)),
+            "lpvs": int(round(lpv)),
+            "clicks": int(round(clk)),
+            "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+            "aov": int(round(rv / pu)) if pu > 0 else 0,
+            "cpa": int(round(sp / pu)) if pu > 0 else 0,
+            "lpv_cvr_pct": round(pu * 100.0 / lpv, 3) if lpv > 0 else 0.0,
+            "sample_paths": [p for p, _ in t["path_spend"].most_common(3)],
+        })
+    lp_by_type.sort(key=lambda x: -x["spend"])
+
+    slice_min = 1000.0 if total_spend >= 20000 else 0.0
+    lp_by_stage = []
+    for s in by_stage_agg.values():
+        if s["spend"] < slice_min:
+            continue
+        sp, rv, pu = s["spend"], s["rev"], s["purchases"]
+        lp_by_stage.append({
+            "stage": s["stage"],
+            "lp_type": s["lp_type"],
+            "label": s["label"],
+            "n_ads": len(s["ads"]),
+            "spend": round(sp, 0),
+            "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+            "aov": int(round(rv / pu)) if pu > 0 else 0,
+            "purchases": int(round(pu)),
+        })
+    lp_by_stage.sort(key=lambda x: (x["stage"], -x["spend"]))
+
+    lp_by_audience = []
+    for a in by_aud_agg.values():
+        if a["spend"] < slice_min:
+            continue
+        sp, rv, pu = a["spend"], a["rev"], a["purchases"]
+        lp_by_audience.append({
+            "audience": a["audience"],
+            "lp_type": a["lp_type"],
+            "label": a["label"],
+            "n_ads": len(a["ads"]),
+            "spend": round(sp, 0),
+            "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+            "aov": int(round(rv / pu)) if pu > 0 else 0,
+            "purchases": int(round(pu)),
+        })
+    lp_by_audience.sort(key=lambda x: (x["audience"], -x["spend"]))
+
+    lp_url_index: dict[str, dict] = {}
+    all_urls_list: list[dict] = []
+    for u in by_url_agg.values():
+        sp, rv, pu = u["spend"], u["rev"], u["purchases"]
+        rec = {
+            "path": u["path"],
+            "url": u["url"],
+            "lp_type": u["lp_type"],
+            "label": u["label"],
+            "n_ads": len(u["ads"]),
+            "spend": round(sp, 0),
+            "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+            "aov": int(round(rv / pu)) if pu > 0 else 0,
+            "purchases": int(round(pu)),
+        }
+        lp_url_index[u["path"]] = rec
+        all_urls_list.append(rec)
+
+    top_min_spend = 10000.0 if total_spend >= 100000 else 1000.0
+    lp_top_urls = sorted(
+        [u for u in all_urls_list if u["spend"] >= top_min_spend and u["purchases"] >= 1],
+        key=lambda x: (-x["roas"], -x["spend"]),
+    )[:12]
+    if not lp_top_urls and all_urls_list:
+        lp_top_urls = sorted(
+            [u for u in all_urls_list if u["purchases"] >= 1],
+            key=lambda x: (-x["roas"], -x["spend"]),
+        )[:12]
+
+    blended_roas = (total_rev / total_spend) if total_spend > 0 else 0.0
+    bleed_roas_cut = min(2.0, max(1.0, blended_roas * 0.65)) if blended_roas > 0 else 1.5
+    bleed_min_spend = 10000.0 if total_spend >= 100000 else 5000.0
+    lp_bleeding_urls = sorted(
+        [u for u in all_urls_list if u["spend"] >= bleed_min_spend and (u["purchases"] == 0 or u["roas"] < bleed_roas_cut)],
+        key=lambda x: (x["roas"], -x["spend"]),
+    )[:8]
+    if not lp_bleeding_urls and total_spend < 100000:
+        lp_bleeding_urls = sorted(
+            [u for u in all_urls_list if u["spend"] >= 1000.0 and (u["purchases"] == 0 or u["roas"] < bleed_roas_cut)],
+            key=lambda x: (x["roas"], -x["spend"]),
+        )[:8]
+
+    # Detect untested or severely under-tested LP types vs indexed site catalog
+    tested_map = {r["lp_type"]: r for r in lp_by_type}
+    lp_untested_types: list[dict] = []
+    for lpt in ("product_pdp", "sale_event_lp", "category_collection", "homepage_general"):
+        lbl = LP_TYPE_LABELS[lpt]
+        cat_n = int(cat_counts.get(lpt, 0))
+        rec = tested_map.get(lpt)
+        n_ads = int(rec["n_ads"]) if rec else 0
+        n_urls = int(rec["n_urls"]) if rec else 0
+        sp = float(rec["spend"]) if rec else 0.0
+        sp_share = round(sp * 100.0 / total_spend, 2) if total_spend > 0 else 0.0
+
+        if n_ads == 0 and (cat_n > 0 or lpt in ("product_pdp", "sale_event_lp")):
+            lp_untested_types.append({
+                "lp_type": lpt,
+                "label": lbl,
+                "status": "untested",
+                "tested_ads": 0,
+                "tested_urls": 0,
+                "catalog_urls": cat_n,
+                "spend_share_pct": 0.0,
+                "recommendation": (
+                    f"0 ads tested to {lbl} despite {cat_n:,} indexed pages in the site catalog — run a controlled ABO split test routing hero single-SKU creatives directly to their matching {lbl} vs the parent collection."
+                    if cat_n > 0 else
+                    f"0 ads tested to {lbl} — test a dedicated {lbl} when launching a focused hero product or promo campaign."
+                ),
+            })
+        elif lpt == "product_pdp" and cat_n >= 20 and (n_urls < 10 or sp_share < 1.0):
+            lp_untested_types.append({
+                "lp_type": lpt,
+                "label": lbl,
+                "status": "under_tested",
+                "tested_ads": n_ads,
+                "tested_urls": n_urls,
+                "catalog_urls": cat_n,
+                "spend_share_pct": sp_share,
+                "recommendation": (
+                    f"Only {n_urls} of {cat_n:,} indexed product PDPs tested ({n_ads} ads, {sp_share:.2f}% of spend) — "
+                    "test top-converting hero SKUs directly to their exact PDP in an isolated ABO test vs the parent collection/homepage."
+                ),
+            })
+
+    result = {
+        "lp_by_type": lp_by_type,
+        "lp_by_stage": lp_by_stage,
+        "lp_by_audience": lp_by_audience,
+        "lp_top_urls": lp_top_urls,
+        "lp_bleeding_urls": lp_bleeding_urls,
+        "lp_untested_types": lp_untested_types,
+        "lp_url_index": lp_url_index,
+        "lp_catalog_counts": cat_counts,
+    }
+    _LP_STATS_CACHE[cache_key] = (now_t, result)
+    return result
+
+
 def _warehouse_playbook_stats(root: Path) -> dict:
     """Query DuckDB once for real ABO/CBO, Demographics, Placements, Creative Visual Archetypes,
-    Category Gross Profit / Order, Sales Calendar, and Winners vs Flops (every query safely guarded)."""
+    Category Gross Profit / Order, Sales Calendar, Landing Pages, and Winners vs Flops (every query safely guarded)."""
     out: dict = {
         "budget_levels": [], "audiences": [], "adv_audience": [],
         "age_gender": [], "regions_win": [], "regions_lose": [],
@@ -962,7 +1457,12 @@ def _warehouse_playbook_stats(root: Path) -> dict:
         "category_margins": [], "sales_cal": [],
         "existing_vs_new": [], "existing_uplift": [], "live_campaigns": [], "enhancements_impact": [],
         "opt_overall": [], "opt_by_audience": [], "opt_by_format": [], "opt_by_stage": [],
+        "lp_by_type": [], "lp_by_stage": [], "lp_by_audience": [],
+        "lp_top_urls": [], "lp_bleeding_urls": [], "lp_untested_types": [],
     }
+    lp_st = _warehouse_landing_page_stats(root)
+    for k in ("lp_by_type", "lp_by_stage", "lp_by_audience", "lp_top_urls", "lp_bleeding_urls", "lp_untested_types"):
+        out[k] = lp_st.get(k, [])
     try:
         con = api._ro(root)  # noqa: SLF001
     except Exception:  # noqa: BLE001
@@ -1746,6 +2246,130 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         *(["| Meta Enhancement Key | Default | Reason |", "|---|---|---|", *enh_rows] if enh_rows else ["- All Advantage+ creative enhancements set to `OPT_OUT`."]),
     ])
 
+    # 8b. Landing Pages & Routing Playbook (#13)
+    lp_sum = landing_page_summary(root)
+    lp_by_type = lp_sum.get("by_type") or []
+    lp_by_stage = lp_sum.get("by_stage") or []
+    lp_by_aud = lp_sum.get("by_audience") or []
+    lp_top = lp_sum.get("top_urls") or []
+    lp_bleed = lp_sum.get("bleeding_urls") or []
+    lp_untested = lp_sum.get("untested_types") or []
+
+    def _fmt_cvr(v: float) -> str:
+        if v <= 0:
+            return "—"
+        return f"{v:.3f}%" if v < 0.1 else f"{v:.2f}%"
+
+    lp_type_rows = [
+        f"| {r['label']} | {int(r['n_ads'])} | {int(r['n_urls'])} | ₹{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} | {_fmt_cvr(_num(r['lpv_cvr_pct']))} |"
+        for r in lp_by_type
+    ]
+
+    lp_stage_rows = [
+        f"| {r['stage']} | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        for r in lp_by_stage[:14]
+    ]
+
+    lp_aud_rows = [
+        f"| {str(r['audience']).replace('_', ' ').title()} | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        for r in sorted(lp_by_aud, key=lambda x: -_num(x.get("spend")))[:12]
+    ]
+
+    lp_top_rows = [
+        f"| `{r['path']}` | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        for r in lp_top[:12]
+    ]
+
+    lp_bleed_rows = [
+        f"| `{r['path']}` | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        for r in lp_bleed[:8]
+    ]
+
+    lp_type_map = {r["lp_type"]: r for r in lp_by_type}
+    hp_r = lp_type_map.get("homepage_general")
+    cat_r = lp_type_map.get("category_collection")
+    pdp_r = lp_type_map.get("product_pdp")
+    sale_r = lp_type_map.get("sale_event_lp")
+    exec_bullets = []
+    if hp_r:
+        exec_bullets.append(
+            f"- **Homepage / General (`/`)**: **{hp_r['roas']:.2f}× ROAS**, **₹{hp_r['aov']:,} AOV** across ₹{int(round(hp_r['spend'])):,} ({hp_r['n_ads']} ads, {hp_r['purchases']:,} orders) — "
+            "best for broad brand discovery, multi-category showcases, and cold prospecting where shoppers browse across collections."
+        )
+    if cat_r:
+        exec_bullets.append(
+            f"- **Category / Collection Pages**: **{cat_r['roas']:.2f}× ROAS**, **₹{cat_r['aov']:,} AOV** across ₹{int(round(cat_r['spend'])):,} ({cat_r['n_ads']} ads, {cat_r['n_urls']} unique URLs) — "
+            "use when the creative spotlights a clear product family or collection and you want higher category intent or higher AOV."
+        )
+    if sale_r:
+        exec_bullets.append(
+            f"- **Sale / Event Landing Pages**: **{sale_r['roas']:.2f}× ROAS**, **₹{sale_r['aov']:,} AOV** across ₹{int(round(sale_r['spend'])):,} ({sale_r['n_ads']} ads, {sale_r['n_urls']} URLs) — "
+            "reserve strictly for active promo windows, deal drops, and urgency retargeting; never leave expired holiday URLs running."
+        )
+    if pdp_r:
+        exec_bullets.append(
+            f"- **Product Pages (PDP)**: **{pdp_r['roas']:.2f}× ROAS**, **₹{pdp_r['aov']:,} AOV** across ₹{int(round(pdp_r['spend'])):,} ({pdp_r['n_ads']} ads, {pdp_r['n_urls']} unique SKUs) — "
+            "use for single-SKU hero creatives or warm BOF retargeting when exact price/spec match reduces bounce."
+        )
+    else:
+        exec_bullets.append(
+            "- **Product Pages (PDP)**: **0 historical ads tested** — high-priority controlled ABO split-test opportunity for hero single-SKU creatives."
+        )
+
+    untested_lines = [
+        f"- **{u['label']} (`{u['status'].replace('_', ' ')}`)**: {u['recommendation']}"
+        for u in lp_untested
+    ]
+
+    landing_pages_md = "\n".join([
+        "# Landing Pages & Routing Playbook",
+        "",
+        f"> **Executive Recommendation**: {lp_sum.get('summary_line') or 'Match destination landing page type to creative scope, funnel stage, and historical URL ROAS/AOV.'}",
+        "",
+        "## When to Route to Homepage vs Category vs Product PDP vs Sale LP",
+        *exec_bullets,
+        "",
+        "## Performance by Landing Page Type",
+        *(["| Type | Ads | Unique URLs | Spend | ROAS | Purchases | AOV | LPV→Purchase CVR |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|", *lp_type_rows]
+          if lp_type_rows else ["- No historical destination URL spend recorded yet; sync Meta creatives and daily insights to populate benchmarks."]),
+        "",
+        "## Landing Page Type × Funnel Stage",
+        *(["| Funnel Stage | LP Type | Ads | Spend | ROAS | Purchases | AOV |",
+           "|---|---|---:|---:|---:|---:|---:|", *lp_stage_rows]
+          if lp_stage_rows else ["- No funnel-stage landing page breakdown available yet."]),
+        "",
+        "## Landing Page Type × Audience",
+        *(["| Audience | LP Type | Ads | Spend | ROAS | Purchases | AOV |",
+           "|---|---|---:|---:|---:|---:|---:|", *lp_aud_rows]
+          if lp_aud_rows else ["- No audience-level landing page breakdown available yet."]),
+        "",
+        "## Top Winning Destination URLs",
+        *(["| Destination Path | Type | Ads | Spend | ROAS | Purchases | AOV |",
+           "|---|---|---:|---:|---:|---:|---:|", *lp_top_rows]
+          if lp_top_rows else ["- No qualifying winning destination URLs with purchases yet."]),
+        "",
+        "## Bleeding / Avoid Destination URLs",
+        *(["| Destination Path | Type | Ads | Spend | ROAS | Purchases | AOV |",
+           "|---|---|---:|---:|---:|---:|---:|", *lp_bleed_rows]
+          if lp_bleed_rows else ["- No high-spend bleeding destination URLs detected."]),
+        "",
+        "## Untested Landing Page Opportunities",
+        *(untested_lines or ["- All major landing page types have historical test coverage; continue testing fresh hero SKUs and high-margin collections."]),
+        "",
+        "## Routing Rules (Applied Automatically by Creative Studio & Autonomous Launch)",
+        "- **Brand / Multi-Category / General Prospecting**: Route to the highest-ROAS proven **Homepage** or best-seller collection URL with brand Meta UTMs.",
+        "- **Single-Category / Collection Creative**: Route to the exact matching **Category / Collection** URL (skipping any known bleeding/0-ROAS URLs unless explicitly overridden).",
+        "- **Hero Single-SKU Creative**: Offer direct **Product Page (PDP)** routing from the indexed site catalog (especially for warm BOF or controlled ABO PDP-vs-Collection tests).",
+        "- **Active Sale / Offer Creative**: Route to the active/proven **Sale / Event LP** matching the current promo — never route evergreen ads to expired seasonal URLs.",
+        "- **Never Route Paid Ads To**: Internal site search URLs (`/search`, `/tsearch`), broken filter pages, cart/checkout, or 0-ROAS historical bleeders.",
+    ])
+
     # 9. What Worked vs What Didn't Work (Post-Mortems & Anti-Patterns)
     win_tbl = [
         f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | ₹{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
@@ -1827,6 +2451,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "demographics": demographics_md,
         "placements": placements_md,
         "enhancements": enhancements_md,
+        "landing_pages": landing_pages_md,
         "learnings": learnings_md,
         "live_context": live_md,
     }
@@ -1960,6 +2585,334 @@ def existing_vs_new_summary(root: Path) -> dict:
     }
 
 
+def landing_page_summary(root: Path) -> dict:
+    """Structured Playbook #13 summary of landing page performance by type, funnel stage, audience, winners, bleeders, and untested gaps."""
+    st = _warehouse_landing_page_stats(Path(root))
+    by_type = list(st.get("lp_by_type") or [])
+    by_stage = list(st.get("lp_by_stage") or [])
+    by_audience = list(st.get("lp_by_audience") or [])
+    top_urls = list(st.get("lp_top_urls") or [])
+    bleeding_urls = list(st.get("lp_bleeding_urls") or [])
+    untested_types = list(st.get("lp_untested_types") or [])
+
+    total_spend = sum(_num(r.get("spend")) for r in by_type)
+    core_types = [r for r in by_type if r.get("lp_type") != "search_or_other"]
+    sig_types = [r for r in core_types if _num(r.get("spend")) >= max(5000.0, total_spend * 0.03)] or core_types or by_type
+    best_type = max(sig_types, key=lambda r: (_num(r.get("roas")), _num(r.get("spend")))) if sig_types else None
+
+    aov_pool = [r for r in core_types if int(_num(r.get("purchases"))) >= 5] or [r for r in core_types if int(_num(r.get("purchases"))) >= 1]
+    highest_aov_type = max(aov_pool, key=lambda r: (_num(r.get("aov")), _num(r.get("purchases")))) if aov_pool else None
+
+    parts: list[str] = []
+    if best_type:
+        parts.append(
+            f"{best_type['label']} leads ROAS at {best_type['roas']:.2f}× (₹{int(best_type['aov']):,} AOV on ₹{int(round(_num(best_type['spend']))):,} spend)"
+        )
+    if highest_aov_type and (not best_type or highest_aov_type["lp_type"] != best_type["lp_type"]):
+        parts.append(
+            f"{highest_aov_type['label']} drives the highest AOV at ₹{int(highest_aov_type['aov']):,} ({highest_aov_type['roas']:.2f}× ROAS)"
+        )
+    pdp_gap = next((u for u in untested_types if u.get("lp_type") == "product_pdp"), None)
+    if pdp_gap:
+        if pdp_gap.get("status") == "untested":
+            parts.append(f"Product PDPs are completely untested (0 ads vs {int(pdp_gap.get('catalog_urls') or 0):,} indexed SKUs)")
+        else:
+            parts.append(
+                f"Product PDPs are severely under-tested ({int(pdp_gap.get('tested_urls') or 0)} of {int(pdp_gap.get('catalog_urls') or 0):,} SKUs, {pdp_gap.get('spend_share_pct', 0):.2f}% spend)"
+            )
+    summary_line = (
+        "; ".join(parts) + "."
+        if parts else
+        "Sync Meta destination URLs and website sitemap to unlock landing page ROAS, AOV, and routing recommendations."
+    )
+
+    return {
+        "by_type": by_type,
+        "by_stage": by_stage,
+        "by_audience": by_audience,
+        "top_urls": top_urls,
+        "bleeding_urls": bleeding_urls,
+        "untested_types": untested_types,
+        "best_type": best_type,
+        "highest_aov_type": highest_aov_type,
+        "summary_line": summary_line,
+    }
+
+
+_LP_SCOPE_ALIASES: dict[str, str] = {
+    "homepage": "homepage_general",
+    "homepage_general": "homepage_general",
+    "home": "homepage_general",
+    "brand": "homepage_general",
+    "general": "homepage_general",
+    "category": "category_collection",
+    "collection": "category_collection",
+    "category_collection": "category_collection",
+    "product": "product_pdp",
+    "pdp": "product_pdp",
+    "sku": "product_pdp",
+    "single_product": "product_pdp",
+    "hero_sku": "product_pdp",
+    "product_pdp": "product_pdp",
+    "sale": "sale_event_lp",
+    "promo": "sale_event_lp",
+    "offer": "sale_event_lp",
+    "event": "sale_event_lp",
+    "sale_event_lp": "sale_event_lp",
+}
+_SEASONAL_TOKENS = ("valentine", "akshaya", "rakhi", "diwali", "mother", "holi", "christmas", "new-year", "bfcm", "black-friday")
+
+
+def recommend_landing_page(
+    root: Path,
+    *,
+    scope: str = "category",
+    query: str = "",
+    audience: str = "broad",
+    stage: str = "TOF",
+    objective: str = "roas",
+    lp_type_hint: str | None = None,
+) -> dict:
+    """Recommend the best destination URL + UTM string using Playbook #13 empirical ROAS/AOV,
+    resolve_destination_url(), and the brand's indexed site_catalog.json."""
+    root = Path(root)
+    lp_st = _warehouse_landing_page_stats(root)
+    lp_sum = landing_page_summary(root)
+    site = _read_json(_dir(root) / "website_context.json", {})
+    catalog = _read_json(_dir(root) / "site_catalog.json", {})
+    utm_tpl = str(catalog.get("utm_template") or site.get("utm_template") or DEFAULT_UTM_TEMPLATE)
+    pages = (catalog.get("pages") if isinstance(catalog, dict) else None) or (site.get("pages") if isinstance(site, dict) else None) or []
+    product_paths, _ = _catalog_product_paths_and_counts(root)
+
+    home = _norm_base_url(str(site.get("url") or ""))
+    if not home:
+        try:
+            home = _norm_base_url(str((launch.defaults(root).get("ad") or {}).get("link_url") or ""))
+        except Exception:  # noqa: BLE001
+            home = ""
+
+    type_map = {r["lp_type"]: r for r in (lp_sum.get("by_type") or [])}
+    url_index: dict[str, dict] = lp_st.get("lp_url_index") or {}
+    bleeding_paths = {r["path"] for r in (lp_sum.get("bleeding_urls") or [])}
+    stage_u = (str(stage or "TOF").strip() or "TOF").upper()
+    aud_l = (str(audience or "broad").strip() or "broad").lower()
+    obj_l = (str(objective or "roas").strip() or "roas").lower()
+    query_s = str(query or "").strip()
+    query_l = query_s.lower()
+    q_stems = {_stem(w) for w in _tokens(query_s) if len(w) >= 3}
+
+    def _slice_stat(lp_t: str) -> tuple[dict | None, dict | None]:
+        st_m = next((r for r in lp_sum["by_stage"] if r["lp_type"] == lp_t and r["stage"] == stage_u), None)
+        if not st_m:
+            st_m = next((r for r in lp_sum["by_stage"] if r["lp_type"] == lp_t and stage_u in r["stage"]), None)
+        au_m = next((r for r in lp_sum["by_audience"] if r["lp_type"] == lp_t and r["audience"] == aud_l), None)
+        if not au_m:
+            au_m = next((r for r in lp_sum["by_audience"] if r["lp_type"] == lp_t and aud_l in r["audience"]), None)
+        return st_m, au_m
+
+    def _type_metrics(lp_t: str) -> tuple[float, int, str]:
+        st_m, au_m = _slice_stat(lp_t)
+        tm = type_map.get(lp_t)
+        if st_m and _num(st_m.get("spend")) >= 10000:
+            return float(st_m["roas"]), int(st_m["aov"]), f"{st_m['stage']} {st_m['label']} {st_m['roas']:.2f}× ROAS (₹{int(st_m['aov']):,} AOV)"
+        if au_m and _num(au_m.get("spend")) >= 10000:
+            return float(au_m["roas"]), int(au_m["aov"]), f"{au_m['audience'].title()} {au_m['label']} {au_m['roas']:.2f}× ROAS (₹{int(au_m['aov']):,} AOV)"
+        if tm:
+            return float(tm["roas"]), int(tm["aov"]), f"Account {tm['label']} {tm['roas']:.2f}× ROAS (₹{int(tm['aov']):,} AOV)"
+        return 0.0, 0, ""
+
+    # Determine target LP type from explicit hint -> scope -> data-driven auto
+    hint_key = _LP_SCOPE_ALIASES.get(str(lp_type_hint or "").strip().lower())
+    scope_key = _LP_SCOPE_ALIASES.get(str(scope or "").strip().lower())
+    target_type = hint_key or scope_key
+    if not target_type:
+        # Auto mode: pick best type for stage/objective unless query strongly targets a collection or sale
+        if _LP_SALE_RE.search(query_l):
+            target_type = "sale_event_lp"
+        elif obj_l in ("aov", "gp_per_order") and lp_sum.get("highest_aov_type"):
+            target_type = lp_sum["highest_aov_type"]["lp_type"]
+        else:
+            stage_pool = [
+                r for r in lp_sum["by_stage"]
+                if r["lp_type"] not in ("search_or_other", "sale_event_lp")
+                and (r["stage"] == stage_u or stage_u in r["stage"])
+                and _num(r.get("spend")) >= 10000
+            ]
+            if stage_pool:
+                target_type = max(stage_pool, key=lambda r: (_num(r.get("roas")), _num(r.get("spend"))))["lp_type"]
+            elif lp_sum.get("best_type") and lp_sum["best_type"].get("lp_type") != "sale_event_lp":
+                target_type = lp_sum["best_type"]["lp_type"]
+            else:
+                target_type = "category_collection" if query_s else "homepage_general"
+
+    def _score_pages(allowed_types: set[str], *, require_query_overlap: bool = True, prefer_product_src: bool = False) -> tuple[dict | None, list[str]]:
+        best_pg = None
+        best_sc = -1e9
+        best_ov: list[str] = []
+        active_offers_l = " ".join(str(x).lower() for x in (site.get("offers") or []))
+        for pg in pages:
+            u = str(pg.get("url") or "").strip()
+            if not u:
+                continue
+            base_u = _norm_base_url(u) or u
+            path = _norm_lp_path(base_u)
+            src_p = str(pg.get("source") or "")
+            lpt, _ = classify_landing_page_type(base_u, product_paths=product_paths)
+            if prefer_product_src and src_p == "sitemap_product":
+                lpt = "product_pdp"
+            if lpt not in allowed_types:
+                continue
+            path_txt = path.replace("/", " ").replace("-", " ").replace("_", " ")
+            p_stems = {_stem(w) for w in _tokens(f"{pg.get('title', '')} {path_txt}") if len(w) >= 3}
+            ov = sorted(q_stems & p_stems) if q_stems else []
+            if require_query_overlap and q_stems and not ov:
+                continue
+            sc = 0.0
+            if q_stems:
+                sc += len(ov) * 3.0 + (len(ov) / max(1, len(p_stems))) * 2.5
+            if prefer_product_src and src_p == "sitemap_product":
+                sc += 1.5
+            elif src_p == "site_nav":
+                sc += 0.8
+            elif src_p == "sitemap_collection":
+                sc += 0.4
+            hist = url_index.get(path)
+            if hist:
+                h_roas = _num(hist.get("roas"))
+                h_sp = _num(hist.get("spend"))
+                h_aov = _num(hist.get("aov"))
+                if h_sp >= 10000:
+                    sc += min(2.5, h_roas * 0.45)
+                elif h_sp >= 2000:
+                    sc += min(1.2, h_roas * 0.25)
+                if obj_l in ("aov", "gp_per_order") and h_aov > 0:
+                    sc += min(1.5, h_aov / 30000.0)
+            if path in bleeding_paths:
+                sc -= 3.5
+            # Penalize mismatched seasonal pages unless requested in query or active on live website
+            for tok in _SEASONAL_TOKENS:
+                if tok in path and tok not in query_l and tok not in active_offers_l:
+                    sc -= 4.0
+                    break
+            if sc > best_sc:
+                best_sc = sc
+                best_pg = pg
+                best_ov = ov
+        if best_pg is not None and (not q_stems or best_ov or not require_query_overlap):
+            return best_pg, best_ov
+        return None, []
+
+    chosen_url = ""
+    chosen_title = ""
+    why_parts: list[str] = []
+
+    if target_type == "homepage_general":
+        chosen_url = home
+        chosen_title = "Homepage"
+        t_roas, t_aov, proof = _type_metrics("homepage_general")
+        if proof:
+            why_parts.append(f"Playbook #13 proof: {proof}.")
+        else:
+            why_parts.append("Routed to brand Homepage for broad discovery.")
+    elif target_type == "product_pdp":
+        pg, matched = _score_pages({"product_pdp"}, require_query_overlap=bool(q_stems), prefer_product_src=True)
+        if pg:
+            chosen_url = _norm_base_url(pg["url"]) or pg["url"]
+            chosen_title = pg.get("title") or _url_slug_title(chosen_url)
+            if matched:
+                why_parts.append(f"Matched hero product SKU ({', '.join(matched[:4])}) from indexed catalog.")
+            else:
+                why_parts.append("Selected product PDP from indexed catalog.")
+            pdp_gap = next((u for u in lp_sum["untested_types"] if u.get("lp_type") == "product_pdp"), None)
+            if pdp_gap:
+                why_parts.append(f"Playbook #13 note: PDPs are {pdp_gap['status'].replace('_', ' ')} ({pdp_gap['tested_urls']} of {pdp_gap['catalog_urls']:,} SKUs) — high-leverage test.")
+        else:
+            res = resolve_destination_url(root, query_s)
+            chosen_url = res.get("base_url") or home
+            chosen_title = res.get("page_title") or _url_slug_title(chosen_url)
+            why_parts.append("No exact SKU PDP matched the query in site_catalog.json; fell back to closest resolved destination.")
+    elif target_type == "sale_event_lp":
+        pg, matched = _score_pages({"sale_event_lp"}, require_query_overlap=False)
+        if pg:
+            chosen_url = _norm_base_url(pg["url"]) or pg["url"]
+            chosen_title = pg.get("title") or _url_slug_title(chosen_url)
+            if matched:
+                why_parts.append(f"Matched Sale / Event LP ({', '.join(matched[:3])}).")
+            else:
+                why_parts.append("Selected highest-performing non-expired Sale / Event LP.")
+        else:
+            top_sale = next((u for u in lp_sum["top_urls"] if u["lp_type"] == "sale_event_lp"), None)
+            if top_sale:
+                chosen_url = top_sale["url"]
+                chosen_title = _url_slug_title(chosen_url)
+                why_parts.append(f"Selected top historical Sale LP ({top_sale['roas']:.2f}× ROAS).")
+            else:
+                res = resolve_destination_url(root, query_s)
+                chosen_url = res.get("base_url") or home
+                chosen_title = res.get("page_title") or _url_slug_title(chosen_url)
+                why_parts.append("No active Sale / Event LP found in catalog; fell back to best matching destination.")
+    else:
+        # category_collection
+        pg, matched = _score_pages({"category_collection"}, require_query_overlap=bool(q_stems))
+        if pg:
+            chosen_url = _norm_base_url(pg["url"]) or pg["url"]
+            chosen_title = pg.get("title") or _url_slug_title(chosen_url)
+            if matched:
+                why_parts.append(f"Matched Category / Collection ({', '.join(matched[:3])}).")
+            else:
+                why_parts.append("Selected top-performing Category / Collection page.")
+        else:
+            res = resolve_destination_url(root, query_s)
+            cand = res.get("base_url") or ""
+            cand_type, _ = classify_landing_page_type(cand, product_paths=product_paths)
+            if cand and cand_type == "category_collection" and _norm_lp_path(cand) not in bleeding_paths:
+                chosen_url = cand
+                chosen_title = res.get("page_title") or _url_slug_title(cand)
+                why_parts.append(res.get("reason") or "Auto-matched category destination.")
+            else:
+                top_cat = next((u for u in lp_sum["top_urls"] if u["lp_type"] == "category_collection"), None)
+                if top_cat and not query_s:
+                    chosen_url = top_cat["url"]
+                    chosen_title = _url_slug_title(chosen_url)
+                    why_parts.append(f"Top proven category page ({top_cat['roas']:.2f}× ROAS).")
+                else:
+                    chosen_url = cand or home
+                    chosen_title = (res.get("page_title") if cand else "Homepage") or _url_slug_title(chosen_url)
+                    why_parts.append("No exact healthy category matched query; routed to fallback destination.")
+
+    if not chosen_url:
+        chosen_url = home
+        chosen_title = chosen_title or "Homepage"
+
+    chosen_path = _norm_lp_path(chosen_url)
+    final_type, final_label = classify_landing_page_type(chosen_url, product_paths=product_paths)
+    hist_url = url_index.get(chosen_path)
+    t_roas, t_aov, t_proof = _type_metrics(final_type)
+    if hist_url and _num(hist_url.get("spend")) >= 1000:
+        lp_roas = float(hist_url["roas"])
+        lp_aov = int(hist_url["aov"])
+        why_parts.append(
+            f"URL history: {lp_roas:.2f}× ROAS, ₹{lp_aov:,} AOV across ₹{int(round(_num(hist_url['spend']))):,} ({hist_url['n_ads']} ads)."
+        )
+    else:
+        lp_roas = t_roas
+        lp_aov = t_aov
+        if t_proof and t_proof not in " ".join(why_parts):
+            why_parts.append(f"Benchmark ({final_label}): {t_proof}.")
+
+    utm_url, _ = _apply_utm(chosen_url, utm_tpl)
+    return {
+        "url": chosen_url,
+        "title": chosen_title or _url_slug_title(chosen_url),
+        "lp_type": final_type,
+        "lp_type_label": final_label,
+        "lp_roas": round(lp_roas, 2),
+        "lp_aov": int(lp_aov),
+        "why": " ".join(p.strip() for p in why_parts if p.strip()),
+        "utm_url": utm_url,
+    }
+
+
 def refresh_if_due(root: Path) -> dict:
     """Auto-build playbooks on client onboarding or when older than auto_refresh_days (never overwrites custom edits)."""
     root = Path(root)
@@ -1981,9 +2934,10 @@ def refresh_if_due(root: Path) -> dict:
 
 
 def refresh_all(root: Path, body: dict | None = None) -> dict:
-    """Pull Ad Copy Doc + scrape warehouse ad copies + scrape website + regenerate all 6 playbooks."""
+    """Pull Ad Copy Doc + scrape warehouse ad copies + scrape website + regenerate all 13 playbooks."""
     root = Path(root)
     body = body or {}
+    _LP_STATS_CACHE.clear()
     cfg = load_config(root)
     if any(body.get(k) is not None for k in ("ad_copy_doc_url", "website_url", "primary_metric", "lookback_mode",
                                              "min_spend", "max_spend", "analysis_min_spend", "require_purchase", "ad_copy_limit")):

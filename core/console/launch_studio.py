@@ -47,6 +47,7 @@ FEED_POS = ["instagram:stream", "facebook:feed", "instagram:explore", "instagram
             "instagram:profile_feed", "facebook:profile_feed", "facebook:marketplace", "facebook:video_feeds"]
 
 GEMINI_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
+GEMINI_ANALYSIS_MODELS = ("gemini-4-hydrogen", "gemini-4-neon", "gemini-flash-latest", "gemini-3-flash-preview")
 AUTONOMY_LEVELS = ("draft_only", "human_review", "autonomous_guardrailed")
 
 DRIVE_FOLDER_RE = re.compile(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]{10,})")
@@ -75,40 +76,69 @@ def _gemini_key(root: Path) -> str | None:
     return os.environ.get("GEMINI_API_KEY") or None
 
 
-def _gemini_json(key: str, parts: list[dict], *, timeout: int = 45, max_tokens: int = 2400) -> dict | None:
-    """Call Gemini Flash REST API directly (zero SDK needed — works inside PyInstaller .exe). Returns parsed JSON dict."""
+def _gemini_json(
+    key: str,
+    parts: list[dict],
+    *,
+    timeout: int = 45,
+    max_tokens: int = 2400,
+    models: tuple[str, ...] | list[str] | None = None,
+    return_meta: bool = False,
+    thinking_budget: int | None = 512,
+) -> dict | None:
+    """Call Gemini REST API directly (zero SDK needed — works inside PyInstaller .exe). Returns parsed JSON dict."""
     if not key:
         return None
-    payload = json.dumps({
-        "contents": [{"parts": parts}],
-        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": max_tokens},
-    }).encode("utf-8")
-    for model in GEMINI_MODELS:
+    for model in (models or GEMINI_MODELS):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                raw = json.loads(r.read().decode("utf-8", "replace"))
-            cands = raw.get("candidates") or []
-            if not cands:
-                continue
-            txt = "".join(p.get("text", "") for p in (cands[0].get("content") or {}).get("parts") or []).strip()
-            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
-            return json.loads(txt)
-        except Exception:  # noqa: BLE001
-            continue
+        ml = str(model or "").lower()
+        use_tb = thinking_budget is not None and any(k in ml for k in ("gemini-4", "gemini-3", "2.5"))
+        attempts = [True, False] if use_tb else [False]
+        for with_tb in attempts:
+            gc = {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": max_tokens}
+            if with_tb:
+                gc["thinkingConfig"] = {"thinkingBudget": int(thinking_budget)}
+            payload = json.dumps({"contents": [{"parts": parts}], "generationConfig": gc}).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    raw = json.loads(r.read().decode("utf-8", "replace"))
+                cands = raw.get("candidates") or []
+                if not cands:
+                    break
+                cparts = (cands[0].get("content") or {}).get("parts") or []
+                non_thought = [p.get("text", "") for p in cparts if not p.get("thought")]
+                txt = "".join(non_thought or [p.get("text", "") for p in cparts]).strip()
+                txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt).strip()
+                parsed = json.loads(txt)
+                if return_meta:
+                    return {"data": parsed, "model": model, "usage": raw.get("usageMetadata") or {}}
+                return parsed
+            except urllib.error.HTTPError as e:
+                if with_tb and e.code == 400:
+                    continue
+                break
+            except Exception:  # noqa: BLE001
+                break
     return None
 
 
-def _gemini_text(key: str, parts: list[dict], *, timeout: int = 35, max_tokens: int = 600) -> str | None:
-    """Call Gemini Flash REST API for plain-text output (e.g. voice brief transcription)."""
+def _gemini_text(
+    key: str,
+    parts: list[dict],
+    *,
+    timeout: int = 35,
+    max_tokens: int = 600,
+    models: tuple[str, ...] | list[str] | None = None,
+) -> str | None:
+    """Call Gemini REST API for plain-text output (e.g. voice brief transcription)."""
     if not key:
         return None
     payload = json.dumps({
         "contents": [{"parts": parts}],
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens},
     }).encode("utf-8")
-    for model in GEMINI_MODELS:
+    for model in (models or GEMINI_MODELS):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
         req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         try:
@@ -117,7 +147,9 @@ def _gemini_text(key: str, parts: list[dict], *, timeout: int = 35, max_tokens: 
             cands = raw.get("candidates") or []
             if not cands:
                 continue
-            txt = "".join(p.get("text", "") for p in (cands[0].get("content") or {}).get("parts") or []).strip()
+            cparts = (cands[0].get("content") or {}).get("parts") or []
+            non_thought = [p.get("text", "") for p in cparts if not p.get("thought")]
+            txt = "".join(non_thought or [p.get("text", "") for p in cparts]).strip()
             if txt:
                 return txt
         except Exception:  # noqa: BLE001

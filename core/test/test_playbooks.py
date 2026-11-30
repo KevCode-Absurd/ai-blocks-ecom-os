@@ -57,9 +57,9 @@ def test_playbooks_build_edit_and_rag(tmp_path: Path, monkeypatch):
 
     res = playbooks.refresh_all(tmp_path, {"use_claude": False})
     assert res["ok"] is True
-    assert len(res["written"]) == 12
+    assert len(res["written"]) == 13
     assert {"ad_copy", "creative_archetypes", "creative_formats", "campaign_structure", "optimization_goal", "launch_placement",
-            "audiences", "demographics", "placements", "enhancements", "learnings", "live_context"} == set(res["written"])
+            "audiences", "demographics", "placements", "enhancements", "landing_pages", "learnings", "live_context"} == set(res["written"])
 
     # Owner edit persists across non-forced refresh
     playbooks.save_playbook(tmp_path, {"id": "ad_copy", "content": "# Custom Rule\nAlways lead with trust."})
@@ -157,17 +157,19 @@ def test_percentage_budget_and_creative_studio_closed_loop(tmp_path: Path, monke
     assert r_pct["draft"]["setup"]["optimization_goal"] == "OFFSITE_CONVERSIONS"
     assert r_pct["optimization_recommendation"]["goal"] == "OFFSITE_CONVERSIONS"
 
-    # 2. Creative Studio: 2yr analysis -> 5 test campaigns -> designer brief -> closed-loop creative attach!
+    # 2. Creative Studio: 2yr analysis -> 18 test campaigns -> designer brief -> closed-loop creative attach!
+    from core import models as core_models
+    monkeypatch.setattr(core_models, "complete", lambda *a, **kw: {"ok": False, "error": "mocked offline"})
     an = creative_studio.analyze_historical_creatives(tmp_path)
     assert "synthesis" in an and "customer_avatars" in an["synthesis"]
 
     gen = creative_studio.generate_test_campaigns(tmp_path, {"objective": "gp_per_order", "note": "BFCM gifting"})
-    assert len(gen["campaigns"]) == 5
+    assert len(gen["campaigns"]) == 18
     cid = gen["campaigns"][0]["id"]
 
     br = creative_studio.build_designer_brief(tmp_path, {"campaign_id": cid})
     assert br["ok"] is True
-    assert "# Creative Designer Brief" in br["brief_md"]
+    assert "## 1. The Idea & Why" in br["brief_md"] or "# Creative" in br["brief_md"]
     assert br["campaign"]["status"] == "brief_sent"
 
     att = creative_studio.attach_and_plan(tmp_path, {"campaign_id": cid, "uploads": ["studio_asset.png"]})
@@ -218,3 +220,75 @@ def test_launch_history_reads_jsonl(tmp_path: Path):
     h = launch_studio.launch_history(tmp_path)
     assert len(h["items"]) == 1
     assert h["items"][0]["campaign_name"] == "BL - TOF - BFCM - 30/11"
+
+
+def test_landing_page_playbook_and_studio_v6_lifecycle(tmp_path: Path, monkeypatch):
+    from core import models as core_models
+
+    # 1. Generic landing page classifier
+    assert playbooks.classify_landing_page_type("https://store.example.com/")[0] == "homepage_general"
+    assert playbooks.classify_landing_page_type("https://store.example.com/collections/bracelets")[0] == "category_collection"
+    assert playbooks.classify_landing_page_type("https://store.example.com/products/gold-hoop-101")[0] == "product_pdp"
+    assert playbooks.classify_landing_page_type("https://store.example.com/m/diwali-flash-sale")[0] == "sale_event_lp"
+    assert playbooks.classify_landing_page_type("https://store.example.com/tsearch/rings")[0] == "search_or_other"
+
+    monkeypatch.setattr(launch, "defaults", lambda root: _mock_defaults())
+    monkeypatch.setattr(launch_studio, "_gemini_key", lambda root: None)
+    monkeypatch.setattr(playbooks, "sync_website_context", lambda root, url=None: {
+        "url": "https://shop.example.com",
+        "offers": ["Festive 15% Off"],
+        "trust_signals": ["Certified purity"],
+        "pages": [
+            {"url": "https://shop.example.com/", "title": "Homepage", "source": "homepage", "spend": 100000, "roas": 3.8},
+            {"url": "https://shop.example.com/collections/earrings", "title": "Earrings", "source": "site_nav", "spend": 60000, "roas": 3.1},
+            {"url": "https://shop.example.com/products/everyday-stud-1024", "title": "Everyday Stud", "source": "product", "spend": 0, "roas": 0},
+        ],
+    })
+
+    # 2. 18 diverse Creative Studio ideas with suggested landing pages
+    gen = creative_studio.generate_test_campaigns(tmp_path, {"objective": "roas", "count": 18})
+    camps = gen["campaigns"]
+    assert len(camps) == 18
+    assert {"video", "static", "carousel"} <= {c["format_kind"] for c in camps}
+    assert all(c.get("suggested_landing_page", {}).get("url") for c in camps)
+    assert len({c["strategy_track"] for c in camps}) >= 4
+
+    # 3. On-demand AI brief via configured creative_briefs model (Opus 5.5) + 0ms cache on 2nd call
+    calls = []
+    def fake_complete(root, task, system, prompt, **kw):
+        calls.append(task)
+        return {
+            "ok": True,
+            "text": (
+                "# Creative & Campaign Brief — Test\n\n"
+                "## 1. The Idea & Why We're Launching This (Hypothesis)\n"
+                "Strong data-backed thesis grounded in account ROAS, visual elements, and landing page routing proof.\n\n"
+                "## 2. Media Buyer Setup Sheet\n- Broad Women 35-54, CBO, Value optimization."
+            ),
+            "model": "claude-opus-5-5",
+            "provider": "anthropic",
+            "connection": "plan",
+            "seconds": 1.2,
+        }
+    monkeypatch.setattr(core_models, "complete", fake_complete)
+    cid = camps[0]["id"]
+    br1 = creative_studio.build_designer_brief(tmp_path, {"campaign_id": cid})
+    assert br1["ok"] and br1["ai"] is True and br1["model"] == "claude-opus-5-5"
+    assert calls == ["creative_briefs"]
+    br2 = creative_studio.build_designer_brief(tmp_path, {"campaign_id": cid})
+    assert br2["ok"] and len(calls) == 1  # cached, zero extra model call
+
+    # 4. 1-Click Google Docs export fallback when gdrive is absent
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    exp = creative_studio.export_brief_gdoc(tmp_path, {"campaign_id": cid})
+    assert exp["ok"] is True and exp["mode"] == "clipboard_and_docs_new"
+    assert exp["url"] == "https://docs.new" and "<h1" in exp["html"]
+
+    # 5. Mark launched & auto-replenish keeps active queue at 18 and archives launched item
+    st_res = creative_studio.update_campaign_status(tmp_path, {"campaign_id": cid, "status": "launched", "auto_replenish": True})
+    assert st_res["ok"] is True
+    assert st_res["replacement"] is not None
+    assert len(st_res["campaigns"]) == 18
+    assert any(a["id"] == cid and a["status"] == "launched" for a in st_res["archived_campaigns"])
+    assert not any(c["id"] == cid for c in st_res["campaigns"])
+

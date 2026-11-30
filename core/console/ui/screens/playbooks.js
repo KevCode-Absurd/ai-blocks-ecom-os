@@ -71,7 +71,8 @@
     draw();
     try {
       const r = await CTX.api("/api/desk/playbooks/refresh", { method: "POST", body: { use_claude: useClaude, force: useClaude } });
-      K.toast(r.claude_used ? "All 12 playbooks refreshed (Ad Copy synthesized via Claude)." : `Refreshed ${r.written.length} playbooks (${r.repo_total} ads indexed).`, "ok");
+      const nBooks = (r.written && r.written.length) || (S.data?.playbooks || []).length || 13;
+      K.toast(r.claude_used ? `All ${nBooks} playbooks refreshed (Ad Copy synthesized via Claude).` : `Refreshed ${r.written.length} playbooks (${r.repo_total} ads indexed).`, "ok");
       S.data = await CTX.api("/api/desk/playbooks");
       S.editing = false;
     } catch (e) { K.toast(e.message, "err"); }
@@ -126,7 +127,8 @@
     const reqPurchChk = h("input", { type: "checkbox", checked: cfg.require_purchase !== false || null });
 
     const applyFilters = async () => {
-      S.busy = "Applying filter thresholds & refreshing all 12 Playbooks…";
+      const nBooks = (d.playbooks || []).length || 13;
+      S.busy = `Applying filter thresholds & refreshing all ${nBooks} Playbooks…`;
       draw();
       try {
         const payload = {
@@ -273,5 +275,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "playbooks", label: "Playbooks", icon: ICON, render, about: ABOUT.body,
-    keywords: "playbooks ad copy rag rules placements audiences budgets formats website promos" });
+    keywords: "playbooks ad copy rag rules placements audiences budgets formats website promos landing pages routing urls pdp" });
 })();
