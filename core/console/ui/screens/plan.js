@@ -148,6 +148,7 @@
     drawRoot();
     try {
       for (const f of (files || [])) {
+        if (f.size > 120 * 1024 * 1024) { K.toast(`${f.name}: over 120 MB limit`, "err"); continue; }
         const data = await new Promise((resolve, reject) => {
           const fr = new FileReader();
           fr.onload = () => resolve(String(fr.result || ""));
@@ -247,7 +248,7 @@
       const av = c.avatar || {};
       const sc = c.bare_bones_script || {};
       const busyMsg = S.cardBusy[c.id];
-      const fInp = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,video/mp4,video/quicktime", hidden: true });
+      const fInp = h("input", { type: "file", multiple: true, accept: "image/*,video/*,.jpg,.jpeg,.png,.webp,.gif,.avif,.heic,.heif,.bmp,.mp4,.mov,.m4v,.webm,.mkv,.avi,.mpeg,.mpg,.3gp,.wmv,.flv", hidden: true });
       fInp.addEventListener("change", () => { if (fInp.files && fInp.files.length) attachCreativeToCard(c, Array.from(fInp.files), ""); fInp.value = ""; });
       const drvInp = h("input", { class: "field sm pn-cs-drv", type: "url", placeholder: "Or paste finished Drive link…" });
       const dropEl = h("div", {
@@ -258,7 +259,7 @@
         onclick: () => !busyMsg && fInp.click(),
       },
         h("strong", null, busyMsg || "Drop finished creative(s) here → Auto-build & Publish"),
-        h("small", { class: "muted" }, "Carries this campaign's avatar, script, placements & ABO/CBO context directly into Launch"),
+        h("small", { class: "muted" }, "JPG, PNG, WEBP, GIF, MP4, MOV, WEBM & any video — single or multiple catalog images together"),
         fInp);
 
       const briefBtn = h("button", { type: "button", class: "btn line sm", disabled: !!busyMsg, onclick: async () => {

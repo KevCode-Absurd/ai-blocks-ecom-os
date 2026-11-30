@@ -141,3 +141,45 @@ def test_desktop_build_stages_agents_cleanly(tmp_path: Path):
     assert any(p.endswith("d2c-meta-media-buyer/launch_defaults.yaml") for p in staged)
     assert any(p.endswith("d2c-meta-media-buyer/agent.yaml") for p in staged)
     assert not any(".env" in p or ".duckdb" in p for p in staged)
+
+
+def test_upload_all_image_video_formats_and_catalog_batch(tmp_path: Path):
+    import base64
+    import pytest
+
+    payload = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode()
+    cases = [
+        ("hero.jpg", "image/jpeg", "image", ".jpg"),
+        ("story.png", "image/png", "image", ".png"),
+        ("packshot.webp", "image/webp", "image", ".webp"),
+        ("promo.gif", "image/gif", "image", ".gif"),
+        ("lookbook.avif", "image/avif", "image", ".avif"),
+        ("iphone_shot.heic", "", "image", ".heic"),
+        ("reel.mp4", "video/mp4", "video", ".mp4"),
+        ("cut.mov", "video/quicktime", "video", ".mov"),
+        ("clip.webm", "video/webm", "video", ".webm"),
+        ("master.mkv", "video/x-matroska", "video", ".mkv"),
+        ("legacy.avi", "", "video", ".avi"),
+        ("mobile.m4v", "video/x-m4v", "video", ".m4v"),
+        ("raw_cam.3gp", "video/3gpp", "video", ".3gp"),
+    ]
+    uploaded_names = []
+    for fname, mime, expected_kind, expected_ext in cases:
+        res = launch.save_upload(tmp_path, {"name": fname, "type": mime, "data": f"data:{mime or 'application/octet-stream'};base64,{payload}"})
+        assert res["kind"] == expected_kind
+        assert res["upload"].endswith(expected_ext)
+        raw, served_mime, _ = launch.read_upload(tmp_path, {"name": res["upload"]})
+        assert len(raw) > 0 and served_mime.startswith(expected_kind + "/")
+        uploaded_names.append(res["upload"])
+
+    # Unsafe non-media & SVG must still be rejected
+    with pytest.raises(ValueError):
+        launch.save_upload(tmp_path, {"name": "bad.svg", "type": "image/svg+xml", "data": payload})
+    with pytest.raises(ValueError):
+        launch.save_upload(tmp_path, {"name": "bad.exe", "type": "application/octet-stream", "data": payload})
+
+    # Multiple catalog images scanned together (up to 24 files, well above old 6/12 caps)
+    scans = launch_studio.scan_creatives(tmp_path, {"uploads": uploaded_names})
+    assert len(scans["scans"]) == len(cases)
+    assert any(s["kind"] == "video" and s["upload"].endswith(".mkv") for s in scans["scans"])
+    assert any(s["kind"] == "image" and s["upload"].endswith(".webp") for s in scans["scans"])

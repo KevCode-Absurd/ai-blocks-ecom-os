@@ -23,6 +23,9 @@
     profile_feed: "Profile", stream: "Feed", explore: "Explore", explore_home: "Explore home", right_hand_column: "Right column", search: "Search",
     instream_video: "In-stream video", facebook_reels_overlay: "Reels overlay", notification: "Notifications", profile_reels: "Profile reels", ig_search: "Search" };
   const GOAL = { OFFSITE_CONVERSIONS: "Purchases", VALUE: "Purchase value" };
+  const MEDIA_ACCEPT = "image/*,video/*,.jpg,.jpeg,.jfif,.png,.webp,.gif,.avif,.heic,.heif,.bmp,.tif,.tiff,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mpeg,.mpg,.3gp,.3g2,.wmv,.flv,.ogv,.ts";
+  const VIDEO_RE = /\.(mp4|m4v|mov|webm|mkv|avi|mpeg|mpg|3gp|3g2|wmv|flv|ogv|ts)$/i;
+  const MAX_UPLOAD_BYTES = 120 * 1024 * 1024;
   const LS = "aib-launch-draft";
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const ls = { get: () => { try { return localStorage.getItem(LS); } catch (e) { return null; } }, set: (v) => { try { v ? localStorage.setItem(LS, v) : localStorage.removeItem(LS); } catch (e) { /* private */ } } };
@@ -403,13 +406,13 @@
         h("small", { class: "la-fs" }, "A past creative keeps its own text, link and settings.")));
       return;
     }
-    const file = h("input", { type: "file", accept: "image/jpeg,image/png,video/mp4,video/quicktime", class: "la-file", id: `la-file-${k}` });
+    const file = h("input", { type: "file", accept: MEDIA_ACCEPT, class: "la-file", id: `la-file-${k}` });
     const drop = h("label", { class: ["la-drop", ad.upload && "has"], for: `la-file-${k}` },
       ad.upload ? media(ad, "la-dropm") : null,
-      h("span", null, ad.upload ? "Replace file" : "Add an image or video"), h("small", { class: "muted" }, "JPG, PNG, MP4 or MOV, up to 30 MB"));
+      h("span", null, ad.upload ? "Replace file" : "Add an image or video"), h("small", { class: "muted" }, "JPG, PNG, WEBP, GIF, MP4, MOV, WEBM, MKV, AVI & more, up to 120 MB"));
     const up = async (f) => {
       if (!f) return;
-      if (f.size > 30 * 1024 * 1024) { K.toast("That file is over 30 MB.", "err"); return; }
+      if (f.size > MAX_UPLOAD_BYTES) { K.toast("That file is over 120 MB.", "err"); return; }
       drop.classList.add("busy");
       try {
         const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
@@ -575,7 +578,7 @@
       } }, st.listening ? "Listening…" : "Speak");
 
     // 2. Multi-creative dropzone + Google Drive link importer
-    const fileInput = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime", hidden: true });
+    const fileInput = h("input", { type: "file", multiple: true, accept: MEDIA_ACCEPT, hidden: true });
     const readDataUrl = (f) => new Promise((resolve, reject) => {
       const fr = new FileReader();
       fr.onload = () => resolve(String(fr.result || ""));
@@ -589,6 +592,7 @@
       renderStudio(host);
       const added = [];
       for (const f of arr) {
+        if (f.size > MAX_UPLOAD_BYTES) { K.toast(`${f.name}: over 120 MB limit`, "err"); continue; }
         try {
           const data = await readDataUrl(f);
           const j = await CTX.api("/api/desk/launch/upload", { method: "POST", body: { name: f.name, type: f.type || "", data } });
@@ -610,7 +614,7 @@
       ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); uploadMany(e.dataTransfer?.files); },
       onclick: () => fileInput.click() },
       h("strong", null, "Drop images or videos here"),
-      h("span", { class: "muted" }, "1:1, 4:5, or 9:16 — auto-scanned with Gemini Vision & routed by aspect ratio"),
+      h("span", { class: "muted" }, "MP4, MOV, WEBM, MKV, AVI, JPG, PNG, WEBP, GIF — single or multiple catalog images together"),
       fileInput);
 
     const driveInp = h("input", { class: "field sm la-st-drive", type: "url",
@@ -1136,7 +1140,7 @@
 
   function renderDropHero(autoHost, manualWrap) {
     const A = S.auto;
-    const fileInp = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime", hidden: true });
+    const fileInp = h("input", { type: "file", multiple: true, accept: MEDIA_ACCEPT, hidden: true });
     const readFileData = (f) => new Promise((resolve, reject) => {
       const fr = new FileReader();
       fr.onload = () => resolve(String(fr.result || ""));
@@ -1149,11 +1153,12 @@
       A.busy = `Uploading ${arr.length} file${arr.length > 1 ? "s" : ""}…`;
       renderAutoView(autoHost, manualWrap);
       for (const f of arr) {
+        if (f.size > MAX_UPLOAD_BYTES) { K.toast(`${f.name}: over 120 MB limit`, "err"); continue; }
         try {
           const data = await readFileData(f);
           const j = await CTX.api("/api/desk/launch/upload", { method: "POST", body: { name: f.name, type: f.type || "", data } });
           const upName = j.upload || j.file;
-          A.uploads.push({ file: upName, name: f.name, url: `/api/desk/launch/upload?name=${encodeURIComponent(upName)}`, video: j.kind === "video" || /\.(mp4|mov)$/i.test(upName) });
+          A.uploads.push({ file: upName, name: f.name, url: `/api/desk/launch/upload?name=${encodeURIComponent(upName)}`, video: j.kind === "video" || VIDEO_RE.test(upName) });
         } catch (e) { K.toast(`${f.name}: ${e.message}`, "err"); }
       }
       A.busy = "";
@@ -1168,7 +1173,7 @@
       onclick: () => !A.busy && fileInp.click() },
       h("span", { class: "la-hero-ic", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>' }),
       h("strong", null, "Drop creatives here or click to upload"),
-      h("span", { class: "muted" }, "Images or videos (1:1, 4:5, 9:16) — drop one or a full folder batch"),
+      h("span", { class: "muted" }, "MP4, MOV, WEBM, MKV, AVI, JPG, PNG, WEBP, GIF & more — drop one or multiple catalog images together"),
       fileInp);
 
     const driveInp = h("input", { class: "field la-hero-drive", type: "url",

@@ -33,9 +33,14 @@ from core.console import api, controls, launch
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
 
-MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov"}
-IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-VID_EXTS = {".mp4", ".mov"}
+IMG_EXTS = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp", ".avif", ".heic", ".heif", ".tif", ".tiff"}
+VID_EXTS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".3gp", ".3g2", ".wmv", ".flv", ".ogv", ".ts"}
+MEDIA_EXTS = IMG_EXTS | VID_EXTS
+GEMINI_INLINE_MIMES = {
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif",
+    "video/mp4", "video/quicktime", "video/webm", "video/mpeg", "video/3gpp",
+    "video/x-flv", "video/x-ms-wmv", "video/avi", "video/x-msvideo",
+}
 
 REELS_STORIES_POS = ["instagram:reels", "instagram:story", "facebook:facebook_reels", "facebook:story"]
 FEED_POS = ["instagram:stream", "facebook:feed", "instagram:explore", "instagram:explore_home",
@@ -277,7 +282,7 @@ def inspect_media(path: Path) -> dict:
         "placement_family": fam,
         "recommended_positions": positions,
         "format_note": format_note,
-        "url": f"/api/desk/launch/upload?file={urllib.parse.quote(path.name)}",
+        "url": f"/api/desk/launch/upload?name={urllib.parse.quote(path.name)}",
     }
 
 
@@ -433,7 +438,7 @@ def drive_import(root: Path, body: dict) -> dict:
             with urllib.request.urlopen(urllib.request.Request(folder_url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
                 html = r.read().decode("utf-8", "replace")
             seen_ids = set()
-            for m in re.finditer(r'\["([A-Za-z0-9_-]{20,50})",\s*\["' + re.escape(item_id) + r'"\],\s*"([^"]+\.(?:jpg|jpeg|png|webp|mp4|mov))"', html, re.I):
+            for m in re.finditer(r'\["([A-Za-z0-9_-]{20,50})",\s*\["' + re.escape(item_id) + r'"\],\s*"([^"]+\.(?:jpg|jpeg|jfif|png|webp|gif|bmp|avif|heic|heif|tif|tiff|mp4|m4v|mov|webm|mkv|avi|mpeg|mpg|3gp|3g2|wmv|flv|ogv|ts))"', html, re.I):
                 fid, fn = m.group(1), m.group(2)
                 if fid not in seen_ids:
                     seen_ids.add(fid)
@@ -525,7 +530,7 @@ def scan_creatives(root: Path, body: dict) -> dict:
     dirty = False
     results = []
 
-    for name in uploads[:12]:
+    for name in uploads[:24]:
         nm = str(name or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9_.-]{3,140}", nm) or ".." in nm:
             continue
@@ -540,8 +545,8 @@ def scan_creatives(root: Path, body: dict) -> dict:
             continue
 
         ai_tags = None
-        if key and p.stat().st_size <= 15 * 1024 * 1024:
-            mime = mimetypes.guess_type(nm)[0] or ("video/mp4" if meta["kind"] == "video" else "image/jpeg")
+        mime = launch._upload_mime(nm) or mimetypes.guess_type(nm)[0] or ("video/mp4" if meta["kind"] == "video" else "image/jpeg")  # noqa: SLF001
+        if key and mime in GEMINI_INLINE_MIMES and p.stat().st_size <= 15 * 1024 * 1024:
             b64 = base64.b64encode(p.read_bytes()).decode("ascii")
             prompt = (
                 "Analyze this D2C Meta ad creative concisely. Return ONLY JSON with keys: "
@@ -1268,7 +1273,8 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
     for bkey, idxs in buckets.items():
         is_reels = bkey.startswith("reels")
-        fmt_tag = "Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed"
+        is_catalog_batch = (bkey == "feeds_image" and len(idxs) >= 3)
+        fmt_tag = "Catalog / Multi-Image" if is_catalog_batch else ("Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed")
         pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
         grp = {
             **base_adset,
@@ -1278,6 +1284,10 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "aspect_group": "9:16" if is_reels else "feed",
             "creative_indexes": idxs,
             "playbook_why": (
+                f"{len(idxs)} catalog/multi-image feed creatives grouped together into dedicated Feeds & Explore "
+                f"placements ({len(pos)} placements, losers excluded) targeting {base_adset.get('gender','women')} "
+                f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
+                if is_catalog_batch else
                 f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creatives grouped into dedicated "
                 f"{'Reels & Stories' if is_reels else 'Feeds & Explore'} placements ({len(pos)} placements, losers excluded) "
                 f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} "
@@ -1302,7 +1312,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "upload", "kind", "aspect", "product", "category", "visual_archetype",
                 "has_human_face", "talent", "shot_type", "body_area", "angle", "hook", "offer_visible", "visual_summary"
             ) if s.get(k) is not None}
-            for s in scans[:8]
+            for s in scans[:12]
         ]
         rag_examples = [
             {

@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import base64
 import json
+import mimetypes
 import re
 import secrets
 import statistics
@@ -70,11 +71,35 @@ from core.console.desk_routes import get, post
 LIMITS = {"primary_text": (125, 2200), "headline": (40, 255), "description": (30, 255)}   # (shown before "See more", hard max)
 LEARNING_EVENTS_WEEK = 50          # Meta's learning phase wants about 50 optimisation events a week per ad set
 MIN_DAILY_BUDGET = 100             # account currency; Meta's own minimum is higher for some currencies
-MAX_ADSETS, MAX_ADS = 3, 6
+MAX_ADSETS, MAX_ADS = 3, 24
 CREATE_TOOLS = ("ads_create_campaign", "ads_create_ad_set", "ads_create_creative", "ads_create_ad")
-UPLOAD_TYPES = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4", "video/quicktime": ".mov"}
-EXT_TO_UPLOAD_TYPE = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".mp4": "video/mp4", ".mov": "video/quicktime"}
-MAX_UPLOAD = 30 * 1024 * 1024
+UPLOAD_TYPES = {
+    # Images
+    "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/pjpeg": ".jpg",
+    "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
+    "image/bmp": ".bmp", "image/x-ms-bmp": ".bmp",
+    "image/avif": ".avif", "image/heic": ".heic", "image/heif": ".heif",
+    "image/tiff": ".tiff",
+    # Videos
+    "video/mp4": ".mp4", "video/x-m4v": ".m4v", "video/quicktime": ".mov",
+    "video/webm": ".webm", "video/x-matroska": ".mkv", "video/avi": ".avi",
+    "video/x-msvideo": ".avi", "video/mpeg": ".mpeg", "video/3gpp": ".3gp",
+    "video/3gpp2": ".3g2", "video/x-ms-wmv": ".wmv", "video/x-flv": ".flv",
+    "video/ogg": ".ogv", "video/mp2t": ".ts",
+}
+EXT_TO_UPLOAD_TYPE = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jfif": "image/jpeg",
+    ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif",
+    ".bmp": "image/bmp", ".avif": "image/avif", ".heic": "image/heic",
+    ".heif": "image/heif", ".tif": "image/tiff", ".tiff": "image/tiff",
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".webm": "video/webm", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+    ".mpeg": "video/mpeg", ".mpg": "video/mpeg", ".3gp": "video/3gpp",
+    ".3g2": "video/3gpp2", ".wmv": "video/x-ms-wmv", ".flv": "video/x-flv",
+    ".ogv": "video/ogg", ".ts": "video/mp2t",
+}
+VIDEO_EXTS = tuple(e for e, t in EXT_TO_UPLOAD_TYPE.items() if t.startswith("video/"))
+MAX_UPLOAD = 120 * 1024 * 1024
 OBJECTIVES = {"OUTCOME_SALES": "OFFSITE_CONVERSIONS", "OUTCOME_TRAFFIC": "LINK_CLICKS", "OUTCOME_ENGAGEMENT": "POST_ENGAGEMENT",
               "OUTCOME_AWARENESS": "REACH", "OUTCOME_LEADS": "OFFSITE_CONVERSIONS"}
 PRESETS = {"broad": "Broad", "lookalike": "Lookalike", "retargeting": "Retargeting"}
@@ -782,7 +807,7 @@ def build_plan(draft: dict, d: dict, ticket_id: str, preset: dict | None = None,
             continue
         new_k += 1
         up = str(a.get("upload") or "")
-        video = up.lower().endswith((".mp4", ".mov"))
+        video = up.lower().endswith(VIDEO_EXTS) or str(a.get("kind") or "").lower() == "video"
         p_texts = [str(x).strip() for x in (a.get("primary_texts") or []) if str(x).strip()][:5] or [a.get("primary_text") or ""]
         h_texts = [str(x).strip() for x in (a.get("headlines") or []) if str(x).strip()][:5] or ([a["headline"]] if a.get("headline") else [])
         d_texts = [str(x).strip() for x in (a.get("descriptions") or []) if str(x).strip()][:5] or ([a["description"]] if a.get("description") else [])
@@ -876,13 +901,27 @@ def drafts(root: Path, q: dict | None = None) -> dict:
     return {"drafts": out}
 
 
+def _upload_mime(name: str) -> str | None:
+    ext = Path(str(name or "")).suffix.lower()
+    if ext in EXT_TO_UPLOAD_TYPE:
+        return EXT_TO_UPLOAD_TYPE[ext]
+    guess = mimetypes.guess_type(name)[0]
+    if guess and guess.startswith(("image/", "video/")) and guess != "image/svg+xml":
+        return guess
+    return None
+
+
 def save_upload(root: Path, body: dict) -> dict:
     typ = str(body.get("type") or "").split(";")[0].strip().lower()
-    if typ not in UPLOAD_TYPES:
-        ext = Path(str(body.get("name") or "")).suffix.lower()
-        typ = EXT_TO_UPLOAD_TYPE.get(ext, "")
-    if typ not in UPLOAD_TYPES:
-        raise ValueError("upload a JPG, PNG, WEBP, or GIF image, or an MP4 or MOV video")
+    fn_ext = Path(str(body.get("name") or "")).suffix.lower()
+    ext = UPLOAD_TYPES.get(typ)
+    if not ext and fn_ext in EXT_TO_UPLOAD_TYPE:
+        typ = EXT_TO_UPLOAD_TYPE[fn_ext]
+        ext = UPLOAD_TYPES.get(typ, fn_ext)
+    if not ext and ((typ.startswith("image/") and typ != "image/svg+xml") or typ.startswith("video/")):
+        ext = fn_ext if re.fullmatch(r"\.[a-z0-9]{2,5}", fn_ext) else (".mp4" if typ.startswith("video/") else ".jpg")
+    if not ext:
+        raise ValueError("upload an image (JPG, PNG, WEBP, GIF, AVIF, HEIC) or video (MP4, MOV, WEBM, MKV, AVI, M4V, etc.)")
     data = body.get("data") or ""
     if "," in data[:100]:
         data = data.split(",", 1)[1]
@@ -894,7 +933,7 @@ def save_upload(root: Path, body: dict) -> dict:
         raise ValueError(f"the file must be under {MAX_UPLOAD // (1024 * 1024)} MB")
     stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(str(body.get("name") or "file")).stem).strip("-")[:40] or "file"
     stem = re.sub(r"(?i)active", "actv", stem)   # the file name goes to Meta, where a launch may not say "active"
-    name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}-{stem}{UPLOAD_TYPES[typ]}"
+    name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}-{stem}{ext}"
     (_dir(root, "uploads") / name).write_bytes(raw)
     return {"upload": name, "file": name, "kind": "video" if typ.startswith("video") else "image", "bytes": len(raw)}
 
@@ -906,7 +945,7 @@ def read_upload(root: Path, q: dict):
     p = _dir(root, "uploads") / name
     if not p.is_file():
         raise ValueError("no such upload")
-    typ = next((t for t, ext in UPLOAD_TYPES.items() if name.lower().endswith(ext)), "application/octet-stream")
+    typ = _upload_mime(name) or "application/octet-stream"
     return (p.read_bytes(), typ, name)
 
 
@@ -1170,7 +1209,7 @@ def upload_media(root: Path, account_id: str, calls: list[dict], runner, *, post
         if on_step:
             on_step(f"upload {n} of {len(todo)}, the {kind}")
         raw = files[name].read_bytes()
-        mime = next((t for t, ext in UPLOAD_TYPES.items() if name.lower().endswith(ext)), None)
+        mime = _upload_mime(name)
         if not mime or mime.split("/")[0] != kind:
             raise LaunchError(f"{name}: not an image or video the Launch screen takes")
         resp = call("ads_create_upload_url", {"ad_account_id": acct, "file_name": name, "mime_type": mime, "file_size": len(raw)})
