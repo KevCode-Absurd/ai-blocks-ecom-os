@@ -158,28 +158,54 @@
     error: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16"/><path d="M24 15v11M24 31.5v.5"/></svg>',
   };
 
-  /* ------------------------------------------------------------------ API */
+  /* ------------------------------------------------------------------ API (deduped in-flight + instant read cache) */
   const WAREHOUSE_RETRY_MS = [350, 850, 1800, 3000];
+  const INFLIGHT = new Map();
+  const READ_CACHE = new Map();
+  const READ_CACHE_MS = 25000;
+  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|setup|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress)/;
 
-  async function api(path, { method = "GET", body } = {}) {
+  async function api(path, { method = "GET", body, fresh = false } = {}) {
     const url = path.startsWith("/") ? path : "/api/" + path;
+    const isGet = method === "GET" && body === undefined;
+    if (!isGet) {
+      READ_CACHE.clear();
+    } else if (!fresh && !NO_CLIENT_CACHE.test(url)) {
+      const hit = READ_CACHE.get(url);
+      if (hit && Date.now() - hit.at < READ_CACHE_MS) return hit.data;
+    }
+    if (isGet && !fresh && INFLIGHT.has(url)) return INFLIGHT.get(url);
+
     const options = { method, headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined };
-    for (let attempt = 0; ; attempt++) {
-      let r;
-      try { r = await fetch(url, options); }
-      catch (e) { throw new Error("The console server is not answering. Is it still running?"); }
-      const txt = await r.text();
-      let data = null;
-      try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
-      if (r.ok) return data;
-      const code = data?.code;
-      if (method === "GET" && r.status === 503 && code === "warehouse_busy" && attempt < WAREHOUSE_RETRY_MS.length) {
-        await new Promise((resolve) => setTimeout(resolve, WAREHOUSE_RETRY_MS[attempt]));
-        continue;
+    const req = (async () => {
+      for (let attempt = 0; ; attempt++) {
+        let r;
+        try { r = await fetch(url, options); }
+        catch (e) { throw new Error("The console server is not answering. Is it still running?"); }
+        const txt = await r.text();
+        let data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+        if (r.ok) {
+          if (isGet && !NO_CLIENT_CACHE.test(url)) {
+            READ_CACHE.set(url, { data, at: Date.now() });
+            if (READ_CACHE.size > 120) READ_CACHE.delete(READ_CACHE.keys().next().value);
+          }
+          return data;
+        }
+        const code = data?.code;
+        if (isGet && r.status === 503 && code === "warehouse_busy" && attempt < WAREHOUSE_RETRY_MS.length) {
+          await new Promise((resolve) => setTimeout(resolve, WAREHOUSE_RETRY_MS[attempt]));
+          continue;
+        }
+        throw Object.assign(new Error(data?.error || data?.message || `${r.status} ${r.statusText}`), { code });
       }
-      throw Object.assign(new Error(data?.error || data?.message || `${r.status} ${r.statusText}`), { code });
+    })();
+    if (isGet && !fresh) {
+      INFLIGHT.set(url, req);
+      req.finally(() => { if (INFLIGHT.get(url) === req) INFLIGHT.delete(url); });
     }
+    return req;
   }
 
   /* ------------------------------------------------------------------ tooltip (one for the page; text only, never innerHTML of data) */

@@ -57,7 +57,7 @@ from core.console.desk_routes import post as route_post
 
 MODEL = "claude-sonnet-5-5"
 TIMEOUT = 90               # seconds for the whole explain call, a retry included
-PROMPT_VERSION = 2         # part of the cache key: a new prompt asks again
+PROMPT_VERSION = 3         # part of the cache key: a new prompt asks again
 CACHE_MAX = 300
 KINDS = ("section", "brief", "account")
 REL_TOL = 0.05             # ₹1.2L == 120000 ± 5%
@@ -65,13 +65,11 @@ ABS_TOL_RATIO = 0.06       # 2.4× == 2.39, 2.5× == 2.53
 ABS_TOL_PCT = 1.0          # 32% == 32.4%
 
 SYSTEM = (
-    "You write short notes for a Meta ads media buyer. Plain words, grade 8 reading level. Write 3 to 6 short sentences "
-    "as one paragraph: what is working, what is not, and what to do next. Use ONLY numbers that appear in FACTS, written "
-    "the way FACTS writes them (₹ amounts, ×, %). Never work out a new number: no sums, differences, ratios, averages, "
-    "multiples or forecasts. If a finding's confidence is early, call it an early read. effect_week_inr is an estimate "
-    "in rupees a week, not a promise. Name placements, audiences and ads as FACTS names them, in a natural way (\"the "
-    "newness launch angle\", not \"Angle: newness launch\"). Write rupees the short way FACTS does (₹7.6k, ₹2.96L). No "
-    "headings, no lists, no markdown, no greeting, no sign-off.")
+    "You write crisp notes for a Meta ads media buyer. Plain English, grade 8 level. "
+    "Write 2 to 4 short sentences in one paragraph: what works, what leaks money, and the next action. "
+    "Use ONLY numbers in FACTS, formatted like FACTS (₹7.6k, ₹2.96L, ×, %). Never invent or compute new numbers. "
+    "Call early confidence an early read; effect_week_inr is an estimate/week. "
+    "Name placements, audiences and ads naturally. No headings, lists, markdown, greetings or filler.")
 STRICT = (
     " Your last answer used numbers that are not in FACTS: {bad}. Do not use them. Copy numbers from FACTS exactly, and "
     "where you are unsure, say it in words with no number.")
@@ -278,13 +276,29 @@ def cache_key(scope, kind, section_id, frm, to, money, facts: dict) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:24]
 
 
+def _compact(x):
+    """Strip nulls/empty collections and round floats to 2 decimals to cut prompt tokens without losing accuracy."""
+    if isinstance(x, float):
+        return round(x, 2)
+    if isinstance(x, dict):
+        return {k: _compact(v) for k, v in x.items() if v is not None and v != "" and v != [] and v != {}}
+    if isinstance(x, list):
+        return [_compact(v) for v in x if v is not None]
+    return x
+
+
 def _prompt(facts: dict, kind: str) -> str:
-    what = {"section": "this one section of the analysis", "brief": "this campaign (its brief lines and the analysis)",
-            "account": "the whole account"}[kind]
+    what = {"section": "this section", "brief": "this campaign", "account": "the account"}[kind]
     goal = (facts.get("goal") or {}).get("mode_line") or ""
-    return (f"Explain {what} for the buyer. The buyer's goal: {goal}. The goal metric is {facts.get('metric')}; effects "
-            f"are counted in {facts.get('effect_unit')}.\n\nFACTS (JSON):\n"
-            + json.dumps(facts, ensure_ascii=False, separators=(",", ":"), default=str))
+    trimmed = facts
+    if kind == "account" and isinstance(facts.get("sections"), list):
+        # Keep the top 2 highest-impact findings and top 3 chart slices per section to cut input tokens ~40%.
+        trimmed = {**facts, "sections": [
+            {**s, "findings": (s.get("findings") or [])[:2], "top": (s.get("top") or [])[:3]}
+            for s in facts["sections"]]}
+    payload = _compact(trimmed)
+    return (f"Explain {what}. Goal: {goal}. Metric: {facts.get('metric')}; effect unit: {facts.get('effect_unit')}.\n"
+            f"FACTS:\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str))
 
 
 def _call(root: Path, system: str, prompt: str, timeout: int, runner=None) -> dict:

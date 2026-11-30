@@ -94,7 +94,11 @@ TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".s
 # Speed (PRD-buyer-desk.md section 6; core/console/bundle.py): HTTP/1.1 keep-alive, gzip, one CSS and one JS bundle at
 # /b/<hash>.css|js (index.html rewritten; ?nobundle=1 serves the original), ETag/304 on other files, and an in-memory
 # cache of these pure read GETs (X-Cache: hit|miss). A desk GET opts out with `fn.nocache = True` or "live" in its path.
-CACHED_GET = {"today", "profit", "manager", "manager/breakdown", "manager/workbench", "actions", "brand"}
+CACHED_GET = {
+    "today", "profit", "manager", "manager/breakdown", "manager/workbench", "actions", "brand",
+    "ads", "impact", "rules", "signals", "knowledge", "compliance", "mix", "stock", "pacing",
+    "lessons", "lift", "curves",
+}
 CACHE_TTL = {"core": 600.0, "desk": 120.0}   # a backstop only: the key already carries the data version
 
 
@@ -309,6 +313,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
         def _static(self, path: str, q: dict | None = None):
             rel = path.lstrip("/") or "index.html"
+            if rel == "favicon.ico":   # browsers ask for /favicon.ico even with <link rel="icon">; answer fast from memory
+                fav = FONTS / "favicon.svg"
+                if fav.is_file():
+                    return self._send(200, fav.read_bytes(), "image/svg+xml", "public, max-age=86400")
+                return self._send(204, b"", "image/x-icon", "public, max-age=86400")
             if bundles is not None and rel == "index.html" and not (q or {}).get("nobundle"):   # the shell, two bundles
                 try:
                     html, html_gz = bundles.page()

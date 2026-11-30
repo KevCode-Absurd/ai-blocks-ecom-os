@@ -56,22 +56,17 @@
       tier: TIER[d.margin_tier] || [String(d.margin_tier || "Unknown costs").toLowerCase().replace(/_/g, " "), "hold", "How profit is costed for this brand."] };
   }
   function profitHeadline(d, F, days, pick) {
-    if (!F.C.length) return { text: "No campaigns spent in this date range." };
-    const when = days.length === 1 ? `on ${fmt.date(days[0].date)}` : `over ${days.length} days`;
-    const main = F.pa < 0
-      ? `You lost ${fmt.inr(Math.abs(F.pa))} after ads ${when}`
-      : F.pa > 0
-        ? `You made ${fmt.inr(F.pa, { sign: true })} after ads ${when}`
-        : `You broke even after ads ${when}`;
-    const cause = F.pa < 0 && F.losers.length
-      ? `${F.losers.length} campaign${F.losers.length === 1 ? "" : "s"} caused it${F.drag ? ` — ${parseName(F.drag.campaign).name} lost ${fmt.inr(Math.abs(F.drag.profit_after_ads))}${!(F.drag.purchases > 0) ? " with 0 sales" : ""}` : ""}`
-      : F.star
-        ? `${parseName(F.star.campaign).name} led with ${fmt.inr(F.star.profit_after_ads, { sign: true })}`
-        : `${F.winners.length} of ${F.C.length} campaigns made money`;
+    if (!F.C.length) return { text: "No spend in this range" };
+    const when = days.length === 1 ? fmt.date(days[0].date) : `${days.length}d`;
+    const parts = [`${fmt.inr(F.pa, { sign: true })} after ads (${when})`];
+    if (F.pa < 0 && F.losers.length) parts.push(`${F.losers.length}/${F.C.length} losing`);
+    else if (F.winners.length) parts.push(`${F.winners.length}/${F.C.length} profitable`);
+    if (F.drag && F.pa < 0) parts.push(`worst: ${parseName(F.drag.campaign).name} (${fmt.inr(F.drag.profit_after_ads, { sign: true })})`);
+    else if (F.star) parts.push(`top: ${parseName(F.star.campaign).name} (${fmt.inr(F.star.profit_after_ads, { sign: true })})`);
     return {
-      text: `${main} — ${cause}.`,
-      action: F.drag ? { label: "Inspect biggest drag", onClick: () => pick(F.drag) }
-        : F.star ? { label: "Inspect top campaign", onClick: () => pick(F.star) } : null,
+      text: parts.join(" · "),
+      action: F.drag ? { label: "Inspect worst", onClick: () => pick(F.drag) }
+        : F.star ? { label: "Inspect top", onClick: () => pick(F.star) } : null,
     };
   }
   function header(d, pick) {
@@ -126,9 +121,7 @@
           h("b", { class: ["pfx-rk-val", "num", loss ? "neg-t" : "pos-t"] }, fmt.inr(p.size, { sign: true })));
         return row;
       }));
-    box.replaceChildren(
-      h("p", { class: "pfx-rk-note" }, `Showing ranked list (${pts.length} ${camp ? "campaign" : "ad set"}${pts.length === 1 ? "" : "s"} — scatter works best with 5+).`),
-      list);
+    box.replaceChildren(list);
   }
   function bubbleCard(d, ads, pick) {
     const F = facts(d), box = h("div");

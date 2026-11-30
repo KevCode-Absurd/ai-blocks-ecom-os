@@ -61,9 +61,23 @@
 .ov-nums div:has(small) { align-self:start; }
 .ov-ar { margin-right:4px; font-size:9px; vertical-align:2px; color:var(--violet); }
 .ov-ar.up { color:var(--up); } .ov-ar.dn { color:var(--down); }
-.ov-bar { display:block; width:100%; max-width:96px; height:3px; margin-top:4px; border-radius:2px; background:var(--raise); overflow:hidden; }
+.ov-bar { position:relative; display:block; width:100%; max-width:104px; height:4px; margin-top:5px; border-radius:2px; background:var(--raise); overflow:visible; }
 .ov-bar i { display:block; height:100%; border-radius:2px; background:var(--violet); }
 .ov-bar i.up { background:var(--up); } .ov-bar i.dn { background:var(--down); }
+.ov-bar-mk { position:absolute; top:-2px; bottom:-2px; width:1.5px; background:var(--text-2); pointer-events:none; }
+
+/* live spend health bar: visual split of spend on target vs below target */
+.ov-mix { display:grid; gap:6px; padding:10px var(--sp-4) 12px; border-top:1px solid var(--line); background:var(--panel-2); }
+.ov-mix-bar { display:flex; gap:2px; height:6px; border-radius:3px; overflow:hidden; background:var(--raise); }
+.ov-mix-bar i { display:block; height:100%; min-width:3px; }
+.ov-mix-bar i.pos { background:var(--pos); }
+.ov-mix-bar i.neg { background:var(--neg); }
+.ov-mix-bar i.oth { background:var(--s4); }
+.ov-mix-leg { display:flex; flex-wrap:wrap; gap:6px 16px; font:500 11.5px var(--sans); color:var(--muted); }
+.ov-mix-leg span { display:inline-flex; align-items:center; gap:6px; }
+.ov-mix-leg i { width:7px; height:7px; border-radius:2px; display:inline-block; }
+.ov-mix-leg i.pos { background:var(--pos); }
+.ov-mix-leg i.neg { background:var(--neg); }
 .ov-tr { display:grid; gap:2px; justify-items:end; }
 .ov-tr small { font:400 11px var(--sans); color:var(--faint); }
 .ov-spark { width:112px; height:28px; overflow:visible; }

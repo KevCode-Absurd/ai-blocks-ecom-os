@@ -40,20 +40,20 @@
   const x2 = (v) => (ok(v) ? (+v).toFixed(2) + "×" : "—");
   const pct = (v) => (ok(v) ? (+v).toFixed(2) + "%" : "—");
   const COLS = [
-    { k: "spend", label: "Spend", f: money },
-    { k: "purchases", label: "Purchases", f: num, tip: "Purchases attributed by Meta." },
-    { k: "cpa", label: "Cost / purchase", f: money },
-    { k: "purchase_value", label: "Meta revenue", f: money, tip: "Purchase value attributed by Meta." },
-    { k: "roas", label: "ROAS", f: x2, tip: "Meta revenue divided by spend." },
-    { k: "poas", label: "POAS", f: x2, tip: "Estimated gross profit divided by spend.", poas: true },
+    { k: "spend", label: "Spend", f: money, tip: "Ad spend charged by Meta. [[ad-spend]]" },
+    { k: "purchases", label: "Purchases", f: num, tip: "Orders attributed by Meta. [[orders]]" },
+    { k: "cpa", label: "Cost / purchase", f: money, tip: "Ad spend ÷ purchases. [[cpa]]" },
+    { k: "purchase_value", label: "Meta revenue", f: money, tip: "Sales value attributed by Meta. [[revenue-from-ads]]" },
+    { k: "roas", label: "ROAS", f: x2, tip: "Meta revenue ÷ spend. [[roas]]" },
+    { k: "poas", label: "POAS", f: x2, tip: "Gross profit ÷ spend. [[poas]]", poas: true },
     { k: "impressions", label: "Impressions", f: num },
-    { k: "cpm", label: "CPM", f: money, tip: "Cost per 1,000 impressions." },
+    { k: "cpm", label: "CPM", f: money, tip: "Cost per 1,000 views. [[cpm]]" },
     { k: "link_clicks", label: "Link clicks", f: num },
-    { k: "ctr", label: "CTR (link)", f: pct, tip: "Link clicks out of impressions." },
-    { k: "cpc", label: "CPC (link)", f: money, tip: "Cost per link click." },
-    { k: "landing_page_views", label: "Landing views", f: num, tip: "Landing page views: the page loaded after the click." },
-    { k: "cost_lpv", label: "Cost / view", f: money, tip: "Cost per landing page view." },
-    { k: "add_to_cart", label: "Adds to cart", f: num },
+    { k: "ctr", label: "CTR (link)", f: pct, tip: "Link clicks ÷ impressions. [[ctr]]" },
+    { k: "cpc", label: "CPC (link)", f: money, tip: "Ad spend ÷ link clicks. [[cpc]]" },
+    { k: "landing_page_views", label: "Landing views", f: num, tip: "People who loaded your page after clicking. [[landing-page-views]]" },
+    { k: "cost_lpv", label: "Cost / view", f: money },
+    { k: "add_to_cart", label: "Adds to cart", f: num, tip: "People who added a product to cart. [[add-to-cart]]" },
   ];
   const S = { level: "campaign", show: "spent", q: "", by: "", sort: "spend", desc: true, sel: new Map(), open: new Set(),
     data: {}, kids: {}, bd: null, el: null, ctx: null, prio: null, limit: 300, renderId: 0, drawId: 0 };
@@ -117,13 +117,13 @@
     const below = ok(t.roas) && ok(be) && +t.roas < +be;
     const tone = !spentRows.length ? "neutral" : below ? "bad" : ok(be) ? "good" : "neutral";
     const text = spentRows.length
-      ? `${spentRows.length} ${unit} spent ${money(t.spend)} ${period} for ${money(t.purchase_value)} in Meta sales${roas ? ` (${roas} ROAS${ok(be) ? ` vs ${x2(be)} break-even` : ""})` : ""}.`
-      : `No ${ONE[d.level]}s spent ${period}.`;
+      ? `${spentRows.length} ${unit} spent ${money(t.spend)} (${period})${roas ? ` · ${roas} ROAS${ok(be) ? ` vs ${x2(be)} b/e` : ""}` : ""}`
+      : `No ${ONE[d.level]}s spent (${period})`;
     return h("div", { class: ["am-verdict", "k-" + tone] },
       h("i", { class: "k-hd-dot", "aria-hidden": "true" }),
-      h("p", { class: "am-v-text" }, text),
+      h("p", { class: "am-v-text num" }, text),
       hiddenZero > 0 ? h("button", { type: "button", class: "btn text sm am-v-btn", onclick: () => { S.show = "delivery"; render(S.el, S.ctx); } },
-        `Show ${hiddenZero} with ₹0 spend`) : null);
+        `+${hiddenZero} at ₹0`) : null);
   }
 
   function head(d) {

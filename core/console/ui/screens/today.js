@@ -93,27 +93,20 @@
   function overviewHeadline(t, ov, liveMode, S, pa, be) {
     const live = (ov && ov.campaigns && ov.campaigns.live) || [];
     const waiting = +(ov && ov.waiting) || 0;
-    const spanWord = liveMode ? `over the last ${S.length} days` : S.length === 1 ? `on ${fmt.date(S[0].date)}` : `over ${S.length} days`;
+    const span = liveMode ? `${S.length}d` : S.length === 1 ? fmt.date(S[0].date) : `${S.length}d`;
     const under = live.filter((c) => ok(c.value) && ok(c.target) && (c.metric === "cpa" ? c.value > c.target : c.value < c.target));
     const parts = [];
     if (!t.money_hidden && pa !== null) {
-      parts.push(pa < 0
-        ? `You lost ${fmt.inr(Math.abs(pa))} after ads ${spanWord}`
-        : pa > 0
-          ? `You made ${fmt.inr(pa, { sign: true })} after ads ${spanWord}`
-          : `You broke even after ads ${spanWord}`);
+      parts.push(`${fmt.inr(pa, { sign: true })} after ads (${span})`);
     } else if (ok(t.kpis && t.kpis.spend)) {
-      parts.push(`Meta spent ${fmt.inr(t.kpis.spend)} for ${fmt.inr(t.kpis.revenue)} in ad sales ${spanWord}`);
+      parts.push(`${fmt.inr(t.kpis.spend)} spent → ${fmt.inr(t.kpis.revenue)} sales (${span})`);
     }
     if (live.length) {
-      if (under.length === live.length) parts.push(`${live.length === 1 ? "your 1 live campaign is" : `all ${live.length} live campaigns are`} below target${ok(be) ? ` (${fmt.roas(be, { exact: true })} break-even)` : ""}`);
-      else if (under.length) parts.push(`${under.length} of ${live.length} live campaigns ${under.length === 1 ? "is" : "are"} below target`);
-      else parts.push(`${live.length === 1 ? "1 live campaign is" : `all ${live.length} live campaigns are`} on track`);
+      if (under.length) parts.push(`${under.length}/${live.length} live below target${ok(be) ? ` (${fmt.roas(be, { exact: true })} b/e)` : ""}`);
+      else parts.push(`${live.length} live on target`);
     }
-    if (waiting) parts.push(`${waiting} proposal${waiting === 1 ? " waits" : "s wait"} for your yes`);
     if (!parts.length) return null;
-    const text = parts.length === 1 ? parts[0] + "." : parts[0] + " — " + parts.slice(1).join("; ") + ".";
-    return { text, action: waiting ? { label: `Review ${waiting} waiting`, href: "#actions" } : null };
+    return { text: parts.join(" · "), action: waiting ? { label: `${waiting} waiting`, href: "#actions" } : null };
   }
 
   function header(t, tools, ov, liveMode) {
@@ -199,7 +192,7 @@
     ref.addEventListener("click", () => L.start());
     L.onState = (busy) => { ref.disabled = busy || null; ref.lastChild.textContent = busy ? "Refreshing…" : "Refresh"; };
     L.earlyPill = h("span", { class: "pill hold td-early-pill", hidden: true }, "Too early to judge");
-    K.tip(L.earlyPill, "Early in the day or low spend: Meta purchases often lag 2 to 4 hours, so 0 sales right after midnight is normal.");
+    K.tip(L.earlyPill, "Meta purchases lag 2–4h early in the day, so ₹0 sales right after midnight is normal. [[attribution]]");
     L.asOf = h("span", { class: "td-asof num" });
     L.box = h("div");
     const sec = h("section", { class: "card td-live", "aria-label": "Today so far" },
@@ -232,15 +225,11 @@
     const m = s.meta || {}, st = s.store;
     L.box.append(K.kpis([
       K.kpi({ id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: early ? "Day just started" : null }),
-      K.kpi({ id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Attribution lags 2–4h" : "from ads" }),
-      K.kpi({ id: "lv-roas", label: K.term("roas"), value: early ? "—" : ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: early ? "Too early to judge" : null }),
-      K.kpi({ id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Waiting for first sales" : null }),
+      K.kpi({ id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Lags 2–4h" : "from ads" }),
+      K.kpi({ id: "lv-roas", label: K.term("roas"), value: early ? "—" : ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: early ? "Too early" : null }),
+      K.kpi({ id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Early read" : null }),
       K.kpi({ id: "lv-store", label: "Store revenue", value: st ? fmt.inr(st.revenue) : "—", sub: st ? `${fmt.num(st.orders)} orders` : "Loads overnight" }),
     ], { cols: 5 }));
-    if (early) {
-      L.box.append(h("p", { class: "td-early-note" },
-        `Updated ${s.as_of.slice(11, 16)} — too early in the day to judge ROAS. Meta purchase attribution settles over the next few hours.`));
-    }
   }
 
   /* ------------------------------------------------------------------ the goal line and its sheet */
@@ -321,18 +310,25 @@
     const stage = n.stage ? h("span", { class: "ov-stage" }, n.stage) : null;
     if (stage) K.tip(stage, { body: { TOF: "Top of funnel: reaching new people.", MOF: "Middle of funnel: people who engaged.", BOF: "Bottom of funnel: people close to buying." }[n.stage], more: "funnel-stage" });
     const pctOfTarget = ok(c.value) && ok(c.target) && +c.target > 0
-      ? Math.max(0, Math.min(100, (c.metric === "cpa" ? +c.target / Math.max(1, +c.value) : +c.value / +c.target) * 100))
+      ? Math.max(0, Math.min(100, (c.metric === "cpa" ? +c.target / Math.max(1, +c.value) : +c.value / (+c.target * 1.25)) * 100))
       : null;
+    const barEl = pctOfTarget !== null
+      ? h("span", { class: "ov-bar", "aria-hidden": "true" },
+          h("i", { class: under ? "dn" : "up", style: { width: Math.max(4, pctOfTarget).toFixed(0) + "%" } }),
+          h("b", { class: "ov-bar-mk", style: { left: c.metric === "cpa" ? "100%" : "80%" } }))
+      : null;
+    if (barEl) K.tip(barEl, `${f(c.value)} vs ${ov.target_label || "target"} ${f(c.target)}. [[break-even-roas]]`);
     const mv = h("dd", { class: "num" }, under === null ? null : h("span", { class: ["ov-ar", under ? "dn" : "up"], "aria-label": under ? "under target" : "at or over target" }, under ? "▼" : "▲"), ok(c.value) ? f(c.value) : "—",
-      ok(c.target) ? h("small", null, `${ov.target_label || "target"} ${f(c.target)}`) : null,
-      pctOfTarget !== null ? h("span", { class: "ov-bar", "aria-hidden": "true" }, h("i", { class: under ? "dn" : "up", style: { width: Math.max(3, pctOfTarget).toFixed(0) + "%" } })) : null);
+      ok(c.target) ? h("small", null, `${ov.target_label || "target"} ${f(c.target)}`) : null, barEl);
     const st = c.stance || {};
     const doing = h("span", { class: ["ov-doing", "t-" + (st.tone || "neutral")] }, h("i", { "aria-hidden": "true" }), st.href ? h("a", { href: st.href }, st.text) : st.text);
     if (st.detail) K.tip(doing, { body: st.detail, more: "stance" });
     const lever = h("span", { class: "ov-next" }, h("span", { class: "ov-k" }, "Top lever"), leverNode(c.top_lever, ov.effect_unit, c.lever_pending));
     const x = h("div", { class: "ov-x", hidden: true });
     let open = null;
-    const aBtn = btn("Analyse", () => toggle("brief")), pBtn = btn("Review levers", () => toggle("apply"), "primary");
+    const aBtn = btn("Why", () => toggle("brief")), pBtn = btn("Levers", () => toggle("apply"), "primary");
+    K.tip(aBtn, "Short breakdown of what works and what leaks. [[inline-brief]]");
+    K.tip(pBtn, "Review and apply changes — nothing hits Meta until you confirm. [[levers]]");
     aBtn.setAttribute("aria-expanded", "false"); pBtn.setAttribute("aria-expanded", "false");
     function toggle(kind) {
       if (open === kind) { open = null; x.hidden = true; x.replaceChildren(); }
@@ -416,17 +412,44 @@
       h("div", { class: "ov-x-tools" }, h("a", { class: "btn line sm", href: `#analysis/${encodeURIComponent(c.id)}` }, "Open in Analysis", html(ARROW))));
   }
 
+  function spendMixStrip(live) {
+    let win = 0, lose = 0, other = 0;
+    for (const c of live) {
+      const sp = +c.spend || 0;
+      if (!sp) continue;
+      if (ok(c.value) && ok(c.target)) {
+        const under = c.metric === "cpa" ? c.value > c.target : c.value < c.target;
+        under ? (lose += sp) : (win += sp);
+      } else { other += sp; }
+    }
+    const tot = win + lose + other;
+    if (!tot) return null;
+    const pWin = (win / tot) * 100, pLose = (lose / tot) * 100, pOth = (other / tot) * 100;
+    const el = h("div", { class: "ov-mix", role: "img", "aria-label": `${Math.round(pWin)}% of live spend on target, ${Math.round(pLose)}% below target` },
+      h("div", { class: "ov-mix-bar" },
+        win > 0 ? h("i", { class: "pos", style: { width: pWin.toFixed(1) + "%" } }) : null,
+        lose > 0 ? h("i", { class: "neg", style: { width: pLose.toFixed(1) + "%" } }) : null,
+        other > 0 ? h("i", { class: "oth", style: { width: pOth.toFixed(1) + "%" } }) : null),
+      h("div", { class: "ov-mix-leg num" },
+        h("span", null, h("i", { class: "pos" }), `${Math.round(pWin)}% on target`, win > 0 ? ` (${fmt.inr(win)})` : ""),
+        h("span", null, h("i", { class: "neg" }), `${Math.round(pLose)}% below target`, lose > 0 ? ` (${fmt.inr(lose)})` : "")));
+    K.tip(el, "Share of live campaign spend above vs below your target floor. [[break-even-roas]]");
+    return el;
+  }
+
   function liveCard(ov, ctx, redraw) {
     const live = (ov.campaigns && ov.campaigns.live) || [];
-    const src = ov.status_source === "meta_live" ? "Meta" : "the last full pull";
-    const fresh = h("span", { class: "ov-fresh" }, `Status from ${src}${ov.status_as_of ? ", " + ago(ov.status_as_of) : ""}`);
-    K.tip(fresh, { body: "Which campaigns are on, re-read from Meta on each daily pull and on Refresh.", more: "live-campaigns" });
+    const src = ov.status_source === "meta_live" ? "Meta" : "last pull";
+    const fresh = h("span", { class: "ov-fresh" }, `${src}${ov.status_as_of ? " · " + ago(ov.status_as_of) : ""}`);
+    K.tip(fresh, { body: "Live status from Meta on each pull and Refresh.", more: "live-campaigns" });
     const list = h("div", { class: "ov-list" });
     const cards = live.map((c) => campCard(c, ov, ctx, redraw));
+    const mix = spendMixStrip(live);
+    if (mix) list.append(mix);
     if (cards.length) list.append(...cards);
-    else K.emptyState(list, { art: "calm", title: "No live sales campaigns", hint: "Nothing is switched on and spending in the last 7 days." });
+    else K.emptyState(list, { art: "calm", title: "No live sales campaigns", hint: "No active campaign spent in the last 7 days." });
     const card = K.card({ id: "ov-live", title: `Live campaigns${live.length ? ` (${live.length})` : ""}`, span: 12, cls: "ov-livecard",
-      help: { body: "On in Meta, with an ad set and ad on, and spend in the last 7 days. Sales campaigns only.", more: "live-campaigns" },
+      help: { body: "Active in Meta with spend in the last 7 days. Sales campaigns only.", more: "live-campaigns" },
       tools: [fresh], body: list });
     card._cards = cards;
     return card;

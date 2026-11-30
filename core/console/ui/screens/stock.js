@@ -44,9 +44,9 @@
         h("span", { class: "sk-gb", style: { width: (w * 100).toFixed(0) + "%" } },
           h("b", { class: "so", style: { flex: [0.5, 2.4, 0.3, 1, 0][i] } }), h("b", { class: "lo", style: { flex: 1 } }), h("b", { class: "he", style: { flex: 4 } }), h("b", { class: "sl", style: { flex: 1.2 } })))));
     const box = h("div", { class: "sk-emptyw" });
-    K.emptyState(box, { art: "box", title: e.title || "Connect a stock source to stop spend on sold-out products",
-      hint: e.say || "Upload a stock CSV or connect your store so the agent can flag ads still promoting sold-out or low-cover SKUs.",
-      action: { label: "Connect stock source", onClick: () => ctx.go(e.link || "#sources") } });
+    K.emptyState(box, { art: "box", title: e.title || "No stock source connected",
+      hint: e.say || "Connect stock to stop ad spend on sold-out products.",
+      action: { label: "Connect stock", onClick: () => ctx.go(e.link || "#sources") } });
     const steps = h("ol", { class: "sk-steps" },
       h("li", null, h("b", null, "1"), h("span", null, "Add stock.csv or a store")),
       h("li", null, h("b", null, "2"), h("span", null, "Cover per product")),

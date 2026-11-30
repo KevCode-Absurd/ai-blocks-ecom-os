@@ -122,12 +122,49 @@ class Server:
         self.httpd.serve_forever(poll_interval=0.25)
 
     def _warm(self) -> None:
-        """Fetch what the first screen asks for first, so the reads and the database file are warm."""
+        """Warm the brand metadata at once, then quietly pre-warm the core buyer-desk screens on a single keep-alive
+        connection after Overview has rendered, so switching screens hits the in-memory cache in milliseconds."""
         import http.client  # noqa: PLC0415
+        from datetime import date, timedelta  # noqa: PLC0415
         try:
             c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
-            c.request("GET", "/api/brand", headers={"Accept-Encoding": "gzip"})
-            c.getresponse().read()
+            hdrs = {"Accept-Encoding": "gzip"}
+            c.request("GET", "/api/brand", headers=hdrs)
+            r = c.getresponse()
+            raw = r.read()
+            if r.getheader("Content-Encoding") == "gzip":
+                import gzip  # noqa: PLC0415
+                raw = gzip.decompress(raw)
+            brand = json.loads(raw.decode("utf-8")) if r.status == 200 and raw else {}
+            data_to = brand.get("data_to")
+            # Let Overview's own first-paint reads run uncontested before warming the other tabs
+            time.sleep(1.4)
+            paths = ["/api/actions", "/api/ads"]
+            if data_to and data_to != "None":
+                try:
+                    d_to = date.fromisoformat(str(data_to)[:10])
+                    d_from = (d_to - timedelta(days=29)).isoformat()
+                    d_to_s = d_to.isoformat()
+                    paths = [
+                        f"/api/manager?from={d_to_s}&to={d_to_s}&level=campaign&show=delivery",
+                        "/api/actions",
+                        f"/api/profit?from={d_to_s}&to={d_to_s}&days=all",
+                        "/api/ads",
+                        "/api/desk/analysis?scope=account",
+                        "/api/desk/plan",
+                        "/api/signals",
+                        f"/api/today?from={d_from}&to={d_to_s}",
+                    ]
+                except ValueError:
+                    pass
+            for p in paths:
+                if self.httpd is None:
+                    break
+                try:
+                    c.request("GET", p, headers=hdrs)
+                    c.getresponse().read()
+                except Exception:  # noqa: BLE001
+                    break
             c.close()
         except Exception:  # noqa: BLE001
             pass

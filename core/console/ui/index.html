@@ -5,14 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Console · Meta agent · AI Blocks</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<!-- one family: Inter (Google Fonts, no copy in the repo yet); offline the console falls back to the system sans with
-     tabular figures. Loaded without blocking the first paint: preload, then the print-media swap; text shows at once
-     in the fallback and swaps to Inter when it arrives (display=swap). To self-host, put inter.woff2 in ui/fonts/. -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"></noscript>
+<!-- Offline-first, zero CDN round-trips: uses local Inter if installed, else the system UI sans with tabular figures. -->
 <script>
   // Theme before first paint: saved choice, else the computer's setting. No light flash in dark mode.
   (function () {
