@@ -293,26 +293,214 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
     return payload
 
 
-# ------------------------------------------------------------------ 3. Live Website Context Scraper
+# ------------------------------------------------------------------ 3. Live Website Context, Site Map & UTM Indexer
+
+DEFAULT_UTM_TEMPLATE = "utm_source=Meta&utm_medium=Ads&utm_campaign={{campaign.name}}&utm_content={{ad.name}}"
+
+
+def _norm_base_url(u: str) -> str:
+    s = str(u or "").strip()
+    if "|||" in s:
+        s = s.split("|||", 1)[0].strip()
+    if not re.match(r"^https?://", s, re.I):
+        return ""
+    p = urllib.parse.urlsplit(s)
+    scheme = "https"
+    host = p.netloc.lower()
+    path = re.sub(r"/+", "/", p.path or "/").rstrip("/") or "/"
+    return f"{scheme}://{host}{'' if path == '/' else path}"
+
+
+def _url_slug_title(url: str) -> str:
+    p = urllib.parse.urlsplit(url)
+    segs = [s for s in (p.path or "").split("/") if s and s.lower() not in ("m", "collections", "collection", "category", "product-category", "shop", "pages", "products", "en")]
+    if not segs:
+        return "Homepage"
+    return re.sub(r"[-_]+", " ", urllib.parse.unquote(segs[-1])).strip().title()[:60]
+
+
+def _extract_warehouse_urls_and_utm(root: Path, site_host: str = "") -> tuple[list[dict], str]:
+    """Pull historical destination URLs (with spend & ROAS) and detect the brand's real Meta UTM convention."""
+    pages: dict[str, dict] = {}
+    utm_counts: Counter = Counter()
+    try:
+        con = api._ro(root)  # noqa: SLF001
+        try:
+            rows = con.execute("""
+                SELECT c.destination_url,
+                       COUNT(DISTINCT c.ad_id) AS n_ads,
+                       SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                       SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev
+                FROM main.meta_creatives c
+                JOIN main.meta_daily_insights m ON m.entity_id = c.ad_id AND m.level = 'ad'
+                WHERE c.destination_url IS NOT NULL AND length(trim(c.destination_url)) > 8
+                GROUP BY 1
+                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 1000
+                ORDER BY spend DESC LIMIT 120
+            """).fetchall()
+            for raw_u, n_ads, sp, rv in rows:
+                s = str(raw_u or "").split("|||", 1)[0].strip()
+                base = _norm_base_url(s)
+                if not base:
+                    continue
+                if site_host and urllib.parse.urlsplit(base).netloc.lower().lstrip("www.") != site_host.lstrip("www."):
+                    continue
+                q = urllib.parse.urlsplit(s).query
+                if q and "utm_source=" in q.lower():
+                    utm_counts[q] += max(1, int(_num(n_ads)))
+                cur = pages.get(base)
+                spf, rvf = _num(sp), _num(rv)
+                if cur:
+                    cur["spend"] += spf
+                    cur["rev"] += rvf
+                    cur["n_ads"] += int(_num(n_ads))
+                else:
+                    pages[base] = {
+                        "url": base, "title": _url_slug_title(base), "source": "historical_ad",
+                        "spend": spf, "rev": rvf, "n_ads": int(_num(n_ads)),
+                    }
+            # Also inspect raw.meta_creatives.url_tags if present
+            try:
+                tag_rows = con.execute("""
+                    SELECT url_tags, COUNT(*) AS cnt
+                    FROM raw.meta_creatives
+                    WHERE url_tags IS NOT NULL AND lower(url_tags) LIKE '%utm_source=%'
+                    GROUP BY 1 ORDER BY 2 DESC LIMIT 10
+                """).fetchall()
+                for ut, cnt in tag_rows:
+                    u_clean = str(ut or "").strip().lstrip("?&")
+                    if u_clean:
+                        utm_counts[u_clean] += int(_num(cnt))
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+    out_pages = []
+    for pg in pages.values():
+        sp, rv = pg["spend"], pg["rev"]
+        out_pages.append({
+            "url": pg["url"],
+            "title": pg["title"],
+            "source": pg["source"],
+            "spend": round(sp, 0),
+            "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+            "n_ads": pg["n_ads"],
+        })
+    out_pages.sort(key=lambda x: -x["spend"])
+
+    # Prefer a UTM template containing dynamic {{campaign.name}} macro if the brand uses one
+    utm_tpl = DEFAULT_UTM_TEMPLATE
+    if utm_counts:
+        ranked = sorted(utm_counts.items(), key=lambda kv: (1 if "{{" in kv[0] else 0, kv[1]), reverse=True)
+        utm_tpl = ranked[0][0]
+    return out_pages[:50], utm_tpl
+
+
+def _crawl_site_pages(site_url: str, html: str) -> list[dict]:
+    """Extract live collection/category/sale pages from homepage navigation links + sitemap.xml (fast, bounded)."""
+    p = urllib.parse.urlsplit(site_url)
+    origin = f"https://{p.netloc.lower()}"
+    host_bare = p.netloc.lower().lstrip("www.")
+    found: dict[str, dict] = {}
+    skip_pat = re.compile(
+        r"/(cart|checkout|account|login|register|signup|wishlist|search|privacy|terms|policy|refund|shipping|contact|about|faq|blog|cdn-cgi|wp-content|static|assets)\b|\.(?:jpg|jpeg|png|webp|svg|pdf|css|js|xml|ico)$",
+        re.I,
+    )
+
+    # 1. Homepage navigation & collection links
+    for m in re.finditer(r'<a[^>]+href=["\']([^"\'#]+)["\'][^>]*>(.*?)</a>', html, re.I | re.S):
+        href, raw_lbl = m.group(1).strip(), m.group(2)
+        if not href or href.startswith(("mailto:", "tel:", "javascript:")):
+            continue
+        full = urllib.parse.urljoin(origin + "/", href)
+        base = _norm_base_url(full)
+        if not base or urllib.parse.urlsplit(base).netloc.lower().lstrip("www.") != host_bare:
+            continue
+        path = urllib.parse.urlsplit(base).path
+        if not path or path == "/" or skip_pat.search(path):
+            continue
+        lbl = re.sub(r"<[^>]+>", " ", raw_lbl)
+        lbl = re.sub(r"\s+", " ", lbl).strip()
+        if not lbl or len(lbl) > 65:
+            lbl = _url_slug_title(base)
+        if base not in found:
+            found[base] = {"url": base, "title": lbl[:60], "source": "site_nav", "spend": 0, "roas": 0.0, "n_ads": 0}
+        if len(found) >= 60:
+            break
+
+    # 2. Fast sitemap.xml / Shopify collections.json lookup (1–2 lightweight fetches max)
+    try:
+        req = urllib.request.Request(f"{origin}/sitemap.xml", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            sm = r.read().decode("utf-8", "replace")
+        locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm, re.I)
+        sub_maps = [u for u in locs if u.lower().endswith(".xml")]
+        if sub_maps:
+            # Prefer category / collection / static sub-sitemaps
+            prio = sorted(sub_maps, key=lambda u: 0 if any(k in u.lower() for k in ("categ", "collect", "static", "menu")) else 1)
+            for sub_u in prio[:2]:
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(sub_u, headers={"User-Agent": "Mozilla/5.0"}), timeout=5) as r2:
+                        sm2 = r2.read().decode("utf-8", "replace")
+                    locs.extend(re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm2, re.I))
+                except Exception:  # noqa: BLE001
+                    pass
+        for loc in locs:
+            if loc.lower().endswith(".xml"):
+                continue
+            base = _norm_base_url(loc)
+            if not base or base in found:
+                continue
+            path = urllib.parse.urlsplit(base).path
+            if not path or path == "/" or skip_pat.search(path) or path.count("/") > 3:
+                continue
+            found[base] = {"url": base, "title": _url_slug_title(base), "source": "sitemap", "spend": 0, "roas": 0.0, "n_ads": 0}
+            if len(found) >= 120:
+                break
+    except Exception:  # noqa: BLE001
+        pass
+
+    return list(found.values())
+
 
 def sync_website_context(root: Path, url: str | None = None) -> dict:
-    """Pull active offers, sale banners, trust props & categories from the brand's website."""
+    """Pull active offers, sale banners, trust props, live site map & historical UTM template for the brand."""
+    import html as _html  # noqa: PLC0415
     cfg = load_config(root)
     site = str(url if url is not None else cfg.get("website_url") or "").strip()
+    site_host = urllib.parse.urlsplit(site).netloc.lower() if re.match(r"^https?://", site, re.I) else ""
+    wh_pages, utm_tpl = _extract_warehouse_urls_and_utm(Path(root), site_host)
+
     if not site or not re.match(r"^https?://", site, re.I):
-        return _read_json(_dir(root) / "website_context.json", {"url": site, "offers": [], "trust_signals": [], "categories": []})
-    out = {"url": site, "synced_at": datetime.now().isoformat(timespec="seconds"), "title": "", "description": "",
-           "offers": [], "trust_signals": [], "categories": []}
+        prev = _read_json(_dir(root) / "website_context.json", {"url": site, "offers": [], "trust_signals": [], "categories": [], "pages": wh_pages, "utm_template": utm_tpl})
+        if not prev.get("pages") and wh_pages:
+            prev["pages"] = wh_pages
+        if not prev.get("utm_template"):
+            prev["utm_template"] = utm_tpl
+        return prev
+
+    out = {
+        "url": _norm_base_url(site) or site,
+        "synced_at": datetime.now().isoformat(timespec="seconds"),
+        "title": "", "description": "",
+        "offers": [], "trust_signals": [], "categories": [],
+        "pages": [], "utm_template": utm_tpl,
+    }
+    crawled: list[dict] = []
     try:
         req = urllib.request.Request(site, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=15) as r:
-            html = r.read().decode("utf-8", "replace")
-        if m := re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S):
-            out["title"] = re.sub(r"\s+", " ", m.group(1)).strip()[:160]
-        if m := re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']', html, re.I):
-            out["description"] = re.sub(r"\s+", " ", m.group(1)).strip()[:320]
-        txt = re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", html, flags=re.I | re.S)
-        txt = re.sub(r"&amp;", "&", re.sub(r"\s+", " ", txt))
+            html_txt = r.read().decode("utf-8", "replace")
+        if m := re.search(r"<title[^>]*>(.*?)</title>", html_txt, re.I | re.S):
+            out["title"] = _html.unescape(re.sub(r"\s+", " ", m.group(1)).strip())[:160]
+        if m := re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']', html_txt, re.I):
+            out["description"] = _html.unescape(re.sub(r"\s+", " ", m.group(1)).strip())[:320]
+        crawled = _crawl_site_pages(site, html_txt)
+        txt = re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", html_txt, flags=re.I | re.S)
+        txt = _html.unescape(re.sub(r"\s+", " ", txt))
         seen = set()
         for m in re.finditer(r"[^.!?•|]{0,55}(?:%\s*off|black friday|bfcm|sale|diwali|festive|flat\s+₹|discount|free\s+gift|promo|code)[^.!?•|]{0,75}", txt, re.I):
             s = m.group(0).strip(" -•|")
@@ -331,14 +519,144 @@ def sync_website_context(root: Path, url: str | None = None) -> dict:
                 out["trust_signals"].append(s[:130])
             if len(out["trust_signals"]) >= 8:
                 break
-        _write_json(_dir(root) / "website_context.json", out)
-        save_config(root, {"website_url": site, "website_synced_at": out["synced_at"]})
     except Exception as e:  # noqa: BLE001
         prev = _read_json(_dir(root) / "website_context.json", None)
-        if prev:
-            return prev
+        if prev and prev.get("offers"):
+            out.update({k: prev[k] for k in ("title", "description", "offers", "trust_signals") if prev.get(k)})
         out["error"] = str(e)[:160]
+
+    # Merge historical winning URLs + live crawled site pages (historical spend/ROAS takes metadata precedence)
+    merged: dict[str, dict] = {}
+    home_u = _norm_base_url(site)
+    if home_u:
+        merged[home_u] = {"url": home_u, "title": "Homepage", "source": "homepage", "spend": 0, "roas": 0.0, "n_ads": 0}
+    for pg in crawled:
+        merged[pg["url"]] = pg
+    for pg in wh_pages:
+        if pg["url"] in merged:
+            merged[pg["url"]].update({
+                "spend": pg["spend"], "roas": pg["roas"], "n_ads": pg["n_ads"],
+                "title": merged[pg["url"]]["title"] if merged[pg["url"]]["source"] == "site_nav" else pg["title"],
+            })
+        else:
+            merged[pg["url"]] = pg
+    pages_list = sorted(merged.values(), key=lambda x: (0 if x["source"] == "homepage" else 1, -x.get("spend", 0), 0 if x["source"] == "site_nav" else 1, x["title"]))
+    out["pages"] = pages_list[:120]
+    out["categories"] = [p["title"] for p in pages_list if p["source"] != "homepage"][:25]
+    _write_json(_dir(root) / "website_context.json", out)
+    save_config(root, {"website_url": out["url"], "website_synced_at": out["synced_at"]})
     return out
+
+
+def _apply_utm(url: str, utm_template: str) -> tuple[str, str]:
+    """Attach the brand's UTM parameters to a URL unless it already contains utm_ params."""
+    u = str(url or "").strip()
+    if not u:
+        return "", ""
+    if "utm_" in u.lower():
+        q = urllib.parse.urlsplit(u).query
+        return u, q
+    tpl = str(utm_template or DEFAULT_UTM_TEMPLATE).strip().lstrip("?&")
+    sep = "&" if "?" in u else "?"
+    return f"{u}{sep}{tpl}", tpl
+
+
+def _stem(w: str) -> str:
+    w = w.lower()
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 3 and w.endswith("es") and not w.endswith(("ces", "ses")):
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def resolve_destination_url(root: Path, query: str, override_url: str | None = None) -> dict:
+    """Resolve the best destination landing page + brand UTMs for a creative.
+    1. If override_url is pasted, keep it and append brand UTMs (if missing).
+    2. Otherwise cross-reference creative product/category/summary against the brand's live site map + historical winning URLs.
+    3. Fall back to the brand's homepage + UTMs."""
+    site = _read_json(_dir(root) / "website_context.json", {})
+    utm_tpl = str(site.get("utm_template") or DEFAULT_UTM_TEMPLATE)
+    home = str(site.get("url") or "").strip()
+    if not home:
+        try:
+            home = str((launch.defaults(root).get("ad") or {}).get("link_url") or "")
+        except Exception:  # noqa: BLE001
+            home = ""
+    home = _norm_base_url(home) or home
+
+    # 1. Explicit media buyer override URL
+    ov = str(override_url or "").strip()
+    if ov and re.match(r"^https?://", ov, re.I):
+        final_u, utm_used = _apply_utm(ov, utm_tpl)
+        return {
+            "base_url": _norm_base_url(ov) or ov,
+            "utm_params": utm_used,
+            "final_url": final_u,
+            "page_title": _url_slug_title(ov),
+            "source": "user_override",
+            "reason": "Custom URL pasted by media buyer + brand UTMs applied.",
+        }
+
+    # 2. Cross-reference creative query against indexed site pages (nav + sitemap + historical ads)
+    pages = site.get("pages") or []
+    q_stems = {_stem(w) for w in _tokens(query) if len(w) >= 3}
+    best = None
+    best_score = 0.0
+    for pg in pages:
+        u = str(pg.get("url") or "")
+        if not u or pg.get("source") == "homepage" or _norm_base_url(u) == home:
+            continue
+        path_txt = urllib.parse.urlsplit(u).path.replace("/", " ").replace("-", " ").replace("_", " ")
+        p_stems = {_stem(w) for w in _tokens(f"{pg.get('title','')} {path_txt}") if len(w) >= 3}
+        if not p_stems:
+            continue
+        overlap = q_stems & p_stems
+        if not overlap:
+            continue
+        # Higher score for direct collection/nav pages + more matched tokens + historical spend/ROAS confidence
+        score = len(overlap) * 2.5 + (len(overlap) / max(1, len(p_stems))) * 2.0
+        if pg.get("source") == "site_nav":
+            score += 0.8
+        if _num(pg.get("spend")) >= 50000:
+            score += 1.0
+        elif _num(pg.get("spend")) >= 5000:
+            score += 0.5
+        if _num(pg.get("roas")) >= 2.5:
+            score += 0.4
+        # Slight penalty for old seasonal sale slugs unless the query explicitly mentions that season
+        u_l = u.lower()
+        if any(s in u_l for s in ("valentine", "akshaya", "rakhi", "diwali", "mother")) and not any(s in (query or "").lower() for s in ("valentine", "akshaya", "rakhi", "diwali", "mother")):
+            score -= 3.0
+        if score > best_score:
+            best_score = score
+            best = (pg, sorted(overlap))
+
+    if best and best_score >= 2.5:
+        pg, matched = best
+        final_u, utm_used = _apply_utm(pg["url"], utm_tpl)
+        src = "historical_winner" if _num(pg.get("spend")) > 0 else "auto_matched_site"
+        return {
+            "base_url": pg["url"],
+            "utm_params": utm_used,
+            "final_url": final_u,
+            "page_title": pg.get("title") or _url_slug_title(pg["url"]),
+            "source": src,
+            "reason": f"Auto-matched creative ({', '.join(matched[:3])}) → {pg.get('title')} page + brand Meta UTMs.",
+        }
+
+    # 3. Fallback to brand homepage + UTMs
+    final_u, utm_used = _apply_utm(home, utm_tpl)
+    return {
+        "base_url": home,
+        "utm_params": utm_used,
+        "final_url": final_u,
+        "page_title": "Homepage",
+        "source": "homepage",
+        "reason": "General brand creative → brand homepage + Meta UTMs (editable below).",
+    }
 
 
 # ------------------------------------------------------------------ 4. Similarity Search / RAG over Ad Copy Repo & Doc
@@ -1350,21 +1668,37 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "- Avoid generic lifestyle filler headlines with zero proof, product specificity, or offer clarity.",
     ])
 
-    # 10. Live Website, Promos & Seasonal Calendar
+    # 10. Live Website, Promos, Site Map & UTM Convention
     offers = site.get("offers") or []
     trust = site.get("trust_signals") or []
+    pages = site.get("pages") or []
+    utm_tpl = str(site.get("utm_template") or DEFAULT_UTM_TEMPLATE)
     cal_lines = [
         f"- **{r['event_name']}** ({str(r.get('start_date',''))[:10]} → {str(r.get('end_date',''))[:10]})" + (f" · {r['discount_pct']}% off" if r.get("discount_pct") else "")
         for r in st["sales_cal"]
     ]
+    page_rows = [
+        f"| {p.get('title', 'Page')} | `{p.get('url', '')}` | {p.get('source', '').replace('_', ' ')} | "
+        + (f"₹{int(round(_num(p.get('spend')))):,}" if _num(p.get("spend")) > 0 else "—")
+        + " | "
+        + (f"**{_num(p.get('roas')):.2f}×**" if _num(p.get("roas")) > 0 else "—")
+        + " |"
+        for p in pages[:18]
+    ]
     live_md = "\n".join([
-        "# Live Website, Promos & Seasonal Context",
+        "# Live Website, Promos, Site Map & UTMs",
         "",
         f"- **Website**: {site.get('url') or 'Not set'}",
+        f"- **Indexed Landing Pages**: **{len(pages)}** pages (used to auto-route creatives to matching collection/product pages)",
+        f"- **Active Meta UTM Template**: `{utm_tpl}`",
         f"- **Synced**: {site.get('synced_at') or 'Never'}",
         "",
         "## Active Website Promos & Seasonal Framing",
         *([f"- {o}" for o in offers] or ["- No explicit sale banner detected on homepage right now; use evergreen positioning."]),
+        "",
+        "## Indexed Site Pages & Historical Landing Page Performance",
+        *(["| Page | URL | Source | Spend | ROAS |", "|---|---|---|---:|---:|", *page_rows]
+          if page_rows else ["- Sync website URL above to index collection and product landing pages."]),
         "",
         "## Sales Calendar (Active & Upcoming 60d)",
         *(cal_lines or ["- No scheduled events in sales calendar for the next 60 days."]),

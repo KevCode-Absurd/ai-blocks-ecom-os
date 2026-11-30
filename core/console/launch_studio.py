@@ -1104,6 +1104,8 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     drive_url = str(body.get("drive_url") or "").strip()
     note = str(body.get("note") or "").strip()
     sample_copy = str(body.get("sample_copy") or "").strip()[:3000]
+    destination_url = str(body.get("destination_url") or "").strip()
+    creative_urls = body.get("creative_urls") if isinstance(body.get("creative_urls"), dict) else {}
     emoji_style = str(body.get("emoji_style") or "tasteful").lower()
     if emoji_style not in ("tasteful", "rich", "none"):
         emoji_style = "tasteful"
@@ -1445,6 +1447,10 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     ads = []
     for idx, sc in enumerate(scans):
         adset_idxs = [gi for gi, g in enumerate(groups) if idx in (g.get("creative_indexes") or [])] or [0]
+        # Resolve per-creative destination URL + UTMs (pasted per-creative URL > campaign URL > auto-matched site page > homepage)
+        ov_u = str(creative_urls.get(sc["upload"]) or "").strip() or destination_url
+        url_q = f"{sc.get('product', '')} {sc.get('category', '')} {sc.get('visual_summary', '')} {sc.get('upload', '')} {note}"
+        url_info = playbooks.resolve_destination_url(root, url_q, override_url=ov_u or None)
         ads.append({
             "source": "upload",
             "upload": sc["upload"],
@@ -1460,7 +1466,12 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "headlines": h_list,
             "descriptions": d_list,
             "cta": (d.get("ad") or {}).get("cta") or "SHOP_NOW",
-            "link_url": (d.get("ad") or {}).get("link_url") or (site.get("url") or ""),
+            "link_url": url_info["final_url"] or ((d.get("ad") or {}).get("link_url") or (site.get("url") or "")),
+            "base_url": url_info["base_url"],
+            "utm_params": url_info["utm_params"],
+            "url_page_title": url_info["page_title"],
+            "url_source": url_info["source"],
+            "url_reason": url_info["reason"],
             "adset_indexes": adset_idxs,
         })
 
@@ -1518,6 +1529,8 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "directives_applied": directives["applied"],
         "placement_recommendation": placement_rec,
         "optimization_recommendation": opt_rec,
+        "site_pages": [{"title": p.get("title"), "url": p.get("url")} for p in (site.get("pages") or [])[:40]],
+        "utm_template": str(site.get("utm_template") or playbooks.DEFAULT_UTM_TEMPLATE),
         "avoid_patterns": avoid_patterns[:4],
         "rag_matches": [
             {

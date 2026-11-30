@@ -258,6 +258,18 @@
 .la-hero-drop strong { font:600 14px var(--sans); color:var(--text); }
 .la-hero-drop span { font:400 12.5px var(--sans); }
 .la-up-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.la-up-list { display:grid; gap:7px; }
+.la-up-row { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--line-2); border-radius:9px; background:var(--bg); flex-wrap:wrap; }
+.la-up-row img, .la-up-row video { width:32px; height:32px; border-radius:6px; object-fit:cover; background:var(--panel-2); flex:none; }
+.la-up-nm { font:500 12px var(--sans); color:var(--text); max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.la-up-url { flex:1; min-width:200px; height:30px; font-size:12px; }
+.la-up-rm { border:0; background:none; color:var(--muted); cursor:pointer; font-size:16px; line-height:1; padding:0 4px; }
+.la-up-rm:hover { color:var(--text); }
+.la-dest-url { width:100%; height:34px; font-size:12.5px; }
+.la-ad-urlrow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:4px; }
+.la-ad-url { flex:1; min-width:210px; height:29px; font-size:12px; }
+.la-pg-sel { max-width:170px; height:29px; font-size:12px; }
+.la-url-open { height:29px; padding:0 8px; flex:none; text-decoration:none; }
 .la-up-chip { display:inline-flex; align-items:center; gap:8px; padding:4px 8px 4px 4px; border:1px solid var(--line-2); border-radius:8px; background:var(--bg); font:500 12px var(--sans); max-width:240px; }
 .la-up-chip img, .la-up-chip video { width:26px; height:26px; border-radius:5px; object-fit:cover; background:var(--panel-2); flex:none; }
 .la-up-chip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

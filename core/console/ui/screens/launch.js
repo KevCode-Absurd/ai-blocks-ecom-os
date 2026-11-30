@@ -1211,10 +1211,26 @@
       { value: "gp_per_order", label: "Gross profit / order" },
     ], A.optimizeFor, (v) => { A.optimizeFor = v; }, { small: true });
 
-    const chips = A.uploads.length ? h("div", { class: "la-up-chips" }, A.uploads.map((u, idx) => h("span", { class: "la-up-chip" },
-      u.video ? h("video", { src: u.url, muted: true }) : h("img", { src: u.url, alt: u.name }),
-      h("span", null, u.name),
-      h("button", { type: "button", "aria-label": "Remove", onclick: (e) => { e.stopPropagation(); A.uploads.splice(idx, 1); renderAutoView(autoHost, manualWrap); } }, "×")))) : null;
+    const chips = A.uploads.length ? h("div", { class: "la-up-list" }, A.uploads.map((u, idx) => {
+      const uInp = h("input", {
+        class: "field sm la-up-url", type: "url",
+        placeholder: "Landing URL (leave blank to auto-match site page + UTMs)…",
+        value: u.destUrl || "",
+      });
+      uInp.addEventListener("input", () => { u.destUrl = uInp.value; });
+      return h("div", { class: "la-up-row" },
+        u.video ? h("video", { src: u.url, muted: true }) : h("img", { src: u.url, alt: u.name }),
+        h("span", { class: "la-up-nm", title: u.name }, u.name),
+        uInp,
+        h("button", { type: "button", class: "la-up-rm", "aria-label": "Remove", onclick: (e) => { e.stopPropagation(); A.uploads.splice(idx, 1); renderAutoView(autoHost, manualWrap); } }, "×"));
+    })) : null;
+
+    const destUrlInp = h("input", {
+      class: "field sm la-dest-url", type: "url",
+      placeholder: "Optional landing page URL (leave blank to auto-match each creative to the right site page + UTMs)…",
+      value: A.destinationUrl || "",
+    });
+    destUrlInp.addEventListener("input", () => { A.destinationUrl = destUrlInp.value; });
 
     const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy || !!A.recording || !!A.transcribing, onclick: () => runAutonomous(autoHost, manualWrap) },
       A.busy ? A.busy : "Create campaign");
@@ -1268,6 +1284,7 @@
         optSeg.el),
       h("div", { class: "la-voice-row" }, noteInp, micBtn),
       quickBar,
+      !A.uploads.length ? destUrlInp : null,
       sampleDrop,
       prog,
       h("div", { class: "la-hero-foot" },
@@ -1284,6 +1301,10 @@
     A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 12 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 12 Playbooks…";
     renderAutoView(autoHost, manualWrap);
     try {
+      const creativeUrls = {};
+      for (const u of A.uploads) {
+        if ((u.destUrl || "").trim()) creativeUrls[u.file] = u.destUrl.trim();
+      }
       const res = await CTX.api("/api/desk/launch/autonomous", {
         method: "POST",
         body: {
@@ -1293,6 +1314,8 @@
           n_headlines: A.nHeadlines,
           optimize_for: A.optimizeFor,
           note: (A.note || "").trim(),
+          destination_url: (A.destinationUrl || "").trim() || undefined,
+          creative_urls: Object.keys(creativeUrls).length ? creativeUrls : undefined,
           sample_copy: (A.sampleCopy || "").trim() || undefined,
           emoji_style: A.emojiStyle || "tasteful",
           sample_mode: A.sampleMode || "preserve",
@@ -1473,19 +1496,48 @@
             h("span", null, h("b", null, "Placements: "), (a.positions || []).map(posLabel).join(", ")),
             h("span", null, h("b", null, "Excluded: "), `${(a.exclusions || []).length} past-buyer audience(s) + all losing placements`)),
           edBox,
-          h("div", { class: "la-as-ads" }, boundAds.map((ad) => h("div", { class: "la-as-ad" },
-            ad.kind === "video"
-              ? h("video", { class: "la-sc-th", src: ad.url, muted: true, preload: "metadata" })
-              : h("img", { class: "la-sc-th", src: ad.url, alt: ad.name }),
-            h("div", { class: "la-as-adi" },
-              h("div", { class: "la-sc-top" },
-                h("strong", null, ad.name),
-                ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
-                ad.scan?.visual_archetype ? h("span", { class: "la-tag ai" }, String(ad.scan.visual_archetype).replace(/_/g, " ")) : null,
-                ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null,
-                ad.scan?.angle ? h("span", { class: "la-tag" }, String(ad.scan.angle).replace(/_/g, " ")) : null,
-                ad.scan?.hook ? h("span", { class: "la-tag" }, String(ad.scan.hook).replace(/_/g, " ")) : null),
-              ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null))))));
+          h("div", { class: "la-as-ads" }, boundAds.map((ad) => {
+            const sitePages = P.site_pages || [];
+            const utmTpl = P.utm_template || "utm_source=Meta&utm_medium=Ads&utm_campaign={{campaign.name}}&utm_content={{ad.name}}";
+            const urlInp = h("input", { class: "field sm la-ad-url", type: "url", value: ad.link_url || "", placeholder: "Destination URL + UTMs…" });
+            urlInp.addEventListener("input", () => { ad.link_url = urlInp.value.trim(); ad.url_source = "user_override"; S.dirty = true; });
+            const pagePick = sitePages.length ? h("select", { class: "field sm la-pg-sel", "aria-label": "Pick brand site page" },
+              h("option", { value: "" }, "Switch site page…"),
+              ...sitePages.map((pg) => h("option", { value: pg.url, selected: pg.url === ad.base_url || null }, pg.title))) : null;
+            if (pagePick) {
+              pagePick.addEventListener("change", () => {
+                if (!pagePick.value) return;
+                const sep = pagePick.value.includes("?") ? "&" : "?";
+                ad.base_url = pagePick.value;
+                ad.link_url = `${pagePick.value}${sep}${utmTpl}`;
+                ad.url_page_title = pagePick.options[pagePick.selectedIndex]?.text || "";
+                ad.url_source = "user_override";
+                urlInp.value = ad.link_url;
+                S.dirty = true;
+                save();
+              });
+            }
+            const openLnk = h("a", { class: "btn line sm la-url-open", href: ad.base_url || ad.link_url || "#", target: "_blank", rel: "noopener noreferrer", title: "Preview landing page" }, "↗");
+            const srcBadge = ad.url_source === "user_override" ? "Custom URL" : ad.url_page_title ? `Auto: ${ad.url_page_title}` : "Homepage";
+            return h("div", { class: "la-as-ad" },
+              ad.kind === "video"
+                ? h("video", { class: "la-sc-th", src: ad.url, muted: true, preload: "metadata" })
+                : h("img", { class: "la-sc-th", src: ad.url, alt: ad.name }),
+              h("div", { class: "la-as-adi" },
+                h("div", { class: "la-sc-top" },
+                  h("strong", null, ad.name),
+                  ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
+                  ad.scan?.visual_archetype ? h("span", { class: "la-tag ai" }, String(ad.scan.visual_archetype).replace(/_/g, " ")) : null,
+                  ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null,
+                  ad.scan?.angle ? h("span", { class: "la-tag" }, String(ad.scan.angle).replace(/_/g, " ")) : null,
+                  ad.scan?.hook ? h("span", { class: "la-tag" }, String(ad.scan.hook).replace(/_/g, " ")) : null),
+                ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null,
+                h("div", { class: "la-ad-urlrow" },
+                  h("span", { class: "la-tag ai", title: ad.url_reason || "" }, `${srcBadge} + UTMs`),
+                  urlInp,
+                  pagePick,
+                  openLnk)));
+          })))));
       return det;
     });
 
@@ -1622,7 +1674,7 @@
     catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the launch defaults", action: { label: "Try again", onClick: () => render(el, ctx) } }); return; }
     S = { step: 0, sel: 0, live: [], urls: {}, drafts: [], checks: null, dirty: false, savedText: "", publishLive: false,
       viewMode: "auto", history: null,
-      auto: { uploads: [], driveUrl: "", note: "", sampleCopy: "", emojiStyle: "tasteful", sampleMode: "preserve", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
+      auto: { uploads: [], driveUrl: "", destinationUrl: "", note: "", sampleCopy: "", emojiStyle: "tasteful", sampleMode: "preserve", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
       studio: { collapsed: true, prompt: "", driveUrl: "", copyBank: "", showCopy: false, scans: [], selected: new Set(), variants: [], routing: null, busy: "", listening: false } };
     S.draft = freshDraft();
     const topSlot = h("div", { class: "la-top-slot" });

@@ -190,6 +190,23 @@ def test_percentage_budget_and_creative_studio_closed_loop(tmp_path: Path, monke
     })
     assert "✨" not in v_no["primary_texts"][0]["text"]
 
+    # 4. Site-map auto-URL + UTM resolution vs explicit per-creative override
+    (tmp_path / "playbooks" / "website_context.json").write_text(json.dumps({
+        "url": "https://shop.example.com",
+        "utm_template": "utm_source=Facebook&utm_medium=Ads&utm_campaign={{campaign.name}}&utm_content={{ad.name}}",
+        "pages": [
+            {"url": "https://shop.example.com", "title": "Homepage", "source": "homepage", "spend": 0, "roas": 0},
+            {"url": "https://shop.example.com/m/bracelets", "title": "Bracelets", "source": "site_nav", "spend": 500000, "roas": 3.2},
+            {"url": "https://shop.example.com/m/earrings", "title": "Earrings", "source": "site_nav", "spend": 400000, "roas": 3.6},
+        ],
+    }), encoding="utf-8")
+    auto_u = playbooks.resolve_destination_url(tmp_path, "18K Gold Bracelet everyday wear")
+    assert auto_u["base_url"] == "https://shop.example.com/m/bracelets"
+    assert "utm_source=Facebook" in auto_u["final_url"] and "{{campaign.name}}" in auto_u["final_url"]
+    custom_u = playbooks.resolve_destination_url(tmp_path, "anything", override_url="https://shop.example.com/m/special-drop")
+    assert custom_u["source"] == "user_override"
+    assert custom_u["final_url"].startswith("https://shop.example.com/m/special-drop?utm_source=Facebook")
+
 
 def test_launch_history_reads_jsonl(tmp_path: Path):
     lp = tmp_path / "outputs" / "launch"
