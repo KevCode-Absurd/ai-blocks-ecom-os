@@ -159,7 +159,7 @@ def test_plan_asks_only_for_new_days_plus_lookback_and_repairs_short_days(tmp_pa
     c.to_csv(root / "meta" / "insights_campaign_daily.csv", index=False)
     p = meta_mcp.plan(root, "act_123", today=date(2026, 11, 20))
     items = {i["item"]: i for i in p["items"]}
-    assert items["account_daily"]["window"] == ["2026-09-23", "2026-11-19"]  # last held day 10-20 minus 27, to yesterday
+    assert items["account_daily"]["window"] == ["2026-10-14", "2026-11-19"]  # last held day 10-20 minus 6 (7-day lookback), to yesterday
     assert items["campaign_daily_repair"]["window"] == ["2026-10-03", "2026-10-03"]
     assert all(i["tool"] in ("ads_get_ad_entities", "ads_account_get_activity_logs") for i in p["items"])
 

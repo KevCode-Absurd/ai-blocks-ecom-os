@@ -28,6 +28,7 @@ ACTIONS = {
     "placements": "Exclude or include placements",
     "enhancements": "Switch Meta's automatic creative extras on or off",
     "locations": "Exclude or bid down on a region or postcode area (from shipping data)",
+    "catalog_visibility": "Hide sold-out products in the catalogue, and show them again when back in stock",
 }
 MODES = ("ask", "auto", "never")
 CONTROL_MODES = {"view_only": 1, "drafts_paused": 1, "approve": 2}
@@ -43,6 +44,7 @@ DEFAULT_LIMITS = {
     "placements": {"max_per_day": 0},
     "locations": {"max_per_day": 0},        # never auto: the owner says yes to every location change
     "enhancements": {"only_turn_off": True, "max_per_day": 10},
+    "catalog_visibility": {"max_per_day": 2},   # the nightly run: one hide and one show-again ticket
 }
 HARD_CEILING = {"budget": {"max_step_pct": 20}, "bid_strategy": {"max_cap_step_pct": 20}}
 
@@ -54,6 +56,7 @@ TICKET_ACTION = {
     "launch": "launch", "relaunch": "launch", "refresh_creative": "launch",
     "exclude_placements": "placements", "enhancements_off": "enhancements",
     "exclude_locations": "locations",
+    "catalog_hide": "catalog_visibility", "catalog_show": "catalog_visibility",
 }
 
 

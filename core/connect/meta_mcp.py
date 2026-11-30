@@ -16,8 +16,19 @@ to the campaigns' own spend on every day; the plan asks again for any month that
 nightly plan asks only for the last AD_LOOKBACK_DAYS, one call each. So the history is pulled once, never again.
 
 Only new days are asked for, plus the last LOOKBACK_DAYS again, because Meta keeps adding late purchases to recent
-days (a sale clicked on day 1 and bought on day 6 lands back on day 1). The token route (core/connect/meta_pull.py)
-uses the same plan and the same lookback, so both routes keep the warehouse identical.
+days (a sale clicked on day 1 and bought on day 6 lands back on day 1). Meta credits a purchase up to 7 days after the
+click, so a day older than that does not change: LOOKBACK_DAYS is 7 (it was 28 until 30 Nov 2026). Days that do not
+add up are fetched again on their own (campaign_daily_repair, reconcile repull windows). The token route
+(core/connect/meta_pull.py) uses the same plan and the same lookback, so both routes keep the warehouse identical.
+
+Structure, creatives and media (core/connect/meta_structure.py): only what is new or changed, each thing stored once.
+Their ids are only known after the first calls come back, so after the plan's calls the nightly task runs
+
+    python -m core.connect.meta_mcp media-plan <brand>     writes outputs/sync/meta_mcp_media_plan.json (and adds its
+                                                           calls to meta_mcp_plan.json): the creatives and images and
+                                                           videos the saved results make known
+
+makes those calls too, saves them to meta/incoming/ the same way, and runs it again until it lists nothing.
 """
 
 from __future__ import annotations
@@ -29,9 +40,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from core.connect import meta_catalog, meta_structure
 from core.connect.landing import merge_rows, read
 
-LOOKBACK_DAYS = 28
+LOOKBACK_DAYS = 7          # Meta's attribution window: 7 days after the click (was 28)
+FIRST_PULL_DAYS = 84       # a brand with no days yet starts this far back
 INSIGHT_FIELDS = ["amount_spent", "impressions", "reach", "frequency", "link_click", "omni_landing_page_view", "omni_add_to_cart",
                   "omni_initiated_checkout", "omni_purchase", "omni_purchase_values", "3_second_video_plays",
                   "video_thruplay_watched_actions"]
@@ -85,6 +98,14 @@ ITEMS["campaign_daily_repair"] = ITEMS["campaign_daily"]  # same file, its own w
 # launched since then, or one paused since, would be wrong without this). Written to outputs/console/live_status.json,
 # which the desk's live-campaign list prefers over the structure tables (core/console/insights.py campaign_sets).
 ITEMS["live_status"] = {"file": None, "key": [], "level": None, "extra": []}
+# New or edited campaigns, ad sets and ads by id; creatives of new ads; their new images and videos (meta_structure.py).
+for _name in ("structure", "creatives", "media_images", "media_videos"):
+    ITEMS[_name] = {"file": None, "key": [], "level": None, "extra": []}
+# Catalogue ads and stock (core/connect/meta_catalog.py): delivery per product for live catalogue campaigns, the catalogue
+# rows of those products and of the ones we hid, and a weekly snapshot.
+for _name in meta_catalog.ITEMS:
+    ITEMS[_name] = {"file": None, "key": [], "level": None, "extra": []}
+FOLLOWUP_ITEMS = ("creatives", "media_images", "media_videos", "catalog_lookup")
 LIVE_FIELDS = {"campaign": ["id", "name", "status", "effective_status", "daily_budget", "lifetime_budget", "objective", "amount_spent"],
                "adset": ["id", "name", "status", "effective_status", "daily_budget", "campaign_id", "amount_spent"],
                "ad": ["id", "name", "status", "effective_status", "campaign_id", "adset_id", "creative_id", "amount_spent"]}
@@ -158,8 +179,7 @@ def last_day(meta: Path, file: str, col: str = "date_start") -> date | None:
 # The connector returns at most about this many real ad-days per call and pads the rest of an ad x day answer with zeros
 # (measured 25 Nov 2026: 3 ads x 31 days came back whole, 10 ads x 31 days did not). Ad-level calls are packed under it.
 AD_ROWS_PER_CALL = 90
-# Ads re-read only the last week: purchases land within the 7-day click window, and campaign and account days (which
-# re-read 28 days) already catch anything later. A week keeps the daily top-up to about a dozen ads per call.
+# Ads re-read only the last week: purchases land within the 7-day click window, like campaign and account days. A week keeps the daily top-up to about a dozen ads per call.
 AD_LOOKBACK_DAYS = 7
 
 
@@ -289,7 +309,7 @@ def plan(brand_root: Path, account_id: str, today: date | None = None, include_a
     for name in ("account_daily", "campaign_daily"):
         spec = ITEMS[name]
         last = last_day(meta, spec["file"])
-        since = (last - timedelta(days=LOOKBACK_DAYS - 1)) if last else until - timedelta(days=LOOKBACK_DAYS * 3)
+        since = (last - timedelta(days=LOOKBACK_DAYS - 1)) if last else until - timedelta(days=FIRST_PULL_DAYS)
         if since > until:
             continue
         args = {"ad_account_id": account_id.removeprefix("act_"), "level": spec["level"], "time_increment": "1",
@@ -367,6 +387,15 @@ def plan(brand_root: Path, account_id: str, today: date | None = None, include_a
         items.append({"item": "ad_rankings", "tool": "ads_get_ad_entities", "args": args, "window": [str(s7), str(until)],
                       "why": "today's snapshot of Meta's quality, engagement and conversion rankings (Meta keeps no history)"})
     items.extend(live_status_items(account_id))
+    # Structure, creatives and media: only new or edited objects and new assets (each item says why; none when nothing is new).
+    items.extend(meta_structure.structure_items(brand_root, account_id, today))
+    items.extend(meta_structure.followup_items(brand_root, account_id, today))
+    # Catalogue stock: delivery by product (once a day), our hidden products, the weekly snapshot; the shown products'
+    # rows come in the media-plan hop once the delivery result is saved (here only when no delivery call is due).
+    cat_items = meta_catalog.plan_items(brand_root, account_id, today)
+    items.extend(cat_items)
+    if not any(i["item"] == "catalog_delivery" for i in cat_items):
+        items.extend(meta_catalog.followup_items(brand_root, account_id, today))
     act = read(meta / ITEMS["activity_log"]["file"])
     start = (pd.to_datetime(act.datetime_ist).max() - timedelta(days=1)) if act is not None and not act.empty else datetime(today.year - 3, 1, 1)
     items.append({"item": "activity_log", "tool": "ads_account_get_activity_logs",
@@ -376,8 +405,10 @@ def plan(brand_root: Path, account_id: str, today: date | None = None, include_a
     return {"account_id": account_id, "made": str(today), "lookback_days": LOOKBACK_DAYS, "read_only": True, "items": items,
             "save_results_to": "meta/incoming/",
             "rules": ["Call only the tools listed here; every one is read-only.",
-                      "Follow pagination.next_cursor until it is gone, resending every other argument unchanged; save each page "
-                      "as <item>_p1.json, <item>_p2.json, ...",
+                      "After these calls, run `python -m core.connect.meta_mcp media-plan <brand folder>` and make the calls "
+                      "it lists the same way (new creatives, images and videos); run it again until it lists none.",
+                      "Follow pagination.next_cursor (ads_catalog_list_products: page_info.after_cursor, sent as cursor) until "
+                      "it is gone, resending every other argument unchanged; save each page as <item>_p1.json, <item>_p2.json, ...",
                       "Save each result exactly as returned: {\"plan_item\": item, \"input\": args, \"result_raw\": <result text>}. "
                       "Copy the saved tool output file; never retype numbers."]}
 
@@ -577,8 +608,12 @@ def ingest_placement_daily(meta: Path, raws: list[dict], tolerance: float = 0.00
     return stats
 
 
-def ingest(brand_root: Path) -> dict:
-    """Fold every result in meta/incoming/ into the landing files. Processed files move to meta/raw/mcp_sync/<stamp>/."""
+def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
+    """Fold every result in meta/incoming/ into the landing files. Processed files move to meta/raw/mcp_sync/<stamp>/.
+
+    Structure, creatives and media go first, in that order (a creative row needs its ad, an image its creative), and
+    before this run's activity log (the structure stamp is the newest event the plan could see). `download(url, cap)`
+    fetches media bytes (tests pass a fake; the default is meta_structure.urllib_download)."""
     meta = Path(brand_root) / "meta"
     inc = meta / "incoming"
     # reconcile_*.json belong to `python -m core.act reconcile`, which reads and keeps them.
@@ -593,6 +628,16 @@ def ingest(brand_root: Path) -> dict:
             raise ValueError(f"{f.name}: unknown plan item {item!r}")
         groups.setdefault(item, []).append(raw)
     stats = {}
+    if "structure" in groups:
+        stats["structure"] = meta_structure.ingest_structure(brand_root, groups.pop("structure"), today)
+    if "creatives" in groups:
+        stats["creatives"] = meta_structure.ingest_creatives(brand_root, groups.pop("creatives"), today)
+    if "media_images" in groups or "media_videos" in groups:
+        stats["media"] = meta_structure.ingest_media(brand_root, groups.pop("media_images", []), groups.pop("media_videos", []),
+                                                     download=download, today=today)
+    cat = {k: groups.pop(k) for k in meta_catalog.ITEMS if k in groups}
+    if cat:
+        stats.update(meta_catalog.ingest(brand_root, cat, today))
     for item, raws in sorted(groups.items(), key=lambda kv: list(ITEMS).index(kv[0])):
         spec = ITEMS[item]
         if item == "live_status":
@@ -650,3 +695,60 @@ def ingest(brand_root: Path) -> dict:
     for f in files:
         shutil.move(str(f), done / f.name)
     return stats
+
+
+# ------------------------------------------------------------------ the second hop
+
+def media_plan(brand_root: Path, account_id: str, today: date | None = None) -> dict:
+    """The creatives, images and videos that the results saved to meta/incoming/ so far make known (not yet asked).
+
+    Written to outputs/sync/meta_mcp_media_plan.json, and its calls are added to meta_mcp_plan.json so
+    core/connect/mcp_capture.py can save their results like any plan call."""
+    root = Path(brand_root)
+    today = today or date.today()
+    items = meta_structure.followup_items(root, account_id, today) + meta_catalog.followup_items(root, account_id, today)
+    out = {"account_id": account_id, "made": str(today), "read_only": True, "items": items,
+           "save_results_to": "meta/incoming/",
+           "rules": ["Call only the tools listed here; every one is read-only.",
+                     "Save each result exactly as returned: {\"plan_item\": item, \"input\": args, \"result_raw\": <result text>} "
+                     "as meta/incoming/<item>_p<part>.json. Copy the saved tool output file; never retype anything.",
+                     "Then run this command again: images and videos are known only once their creatives are saved. Stop "
+                     "when it lists no items (at most three rounds)."]}
+    sync_dir = root / "outputs" / "sync"
+    sync_dir.mkdir(parents=True, exist_ok=True)
+    (sync_dir / "meta_mcp_media_plan.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    main = sync_dir / "meta_mcp_plan.json"
+    if items and main.exists():
+        plan_ = json.loads(main.read_text(encoding="utf-8"))
+        new = {(i["item"], i.get("part")) for i in items}      # the same part asked again replaces the older ask
+        plan_["items"] = [i for i in plan_.get("items", []) if (i["item"], i.get("part")) not in new] + items
+        main.write_text(json.dumps(plan_, indent=2), encoding="utf-8")
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+    ap = argparse.ArgumentParser(prog="python -m core.connect.meta_mcp")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    mp = sub.add_parser("media-plan", help="creatives, images and videos the saved results make known")
+    mp.add_argument("brand_folder")
+    mp.add_argument("--account-id", help="defaults to meta.account_id in the brand's connections.yaml")
+    a = ap.parse_args(argv)
+    root = Path(a.brand_folder)
+    acct = a.account_id
+    if not acct:
+        from core.connect import connections  # noqa: PLC0415
+        acct = (connections.load(root).get("meta") or {}).get("account_id")
+    if not acct:
+        print("set meta.account_id in connections.yaml first (or pass --account-id)", file=sys.stderr)
+        return 2
+    out = media_plan(root, str(acct))
+    print(json.dumps({"file": str(root / "outputs" / "sync" / "meta_mcp_media_plan.json"),
+                      "items": [{"item": i["item"], "part": i["part"], "tool": i["tool"], "why": i["why"]} for i in out["items"]]},
+                     indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -153,17 +153,19 @@ def _tags(root: Path) -> dict[str, dict]:
 
 
 def _assets_by_ad(root: Path) -> dict[str, list[str]]:
-    p = root / "creative_library" / "manifest.csv"
-    if not p.exists():
-        return {}
-    out = {}
-    for r in pd.read_csv(p, dtype=str).to_dict("records"):
+    """Asset stems per ad: the library manifest, plus media/ad_media.csv (ads whose media the nightly pull saved)."""
+    files = [root / "creative_library" / "manifest.csv", root / "creative_library" / "media" / "ad_media.csv"]
+    rows = [r for p in files if p.exists() for r in pd.read_csv(p, dtype=str).to_dict("records")]
+    out: dict[str, list[str]] = {}
+    for r in rows:
         stems = []
         for col in ("local_files", "poster_files"):
             v = r.get(col)
             if isinstance(v, str):
                 stems += [Path(x).stem for x in v.split("|") if x and not Path(x).name.startswith("dpa_preview_")]
-        out[str(r["ad_id"])] = stems
+        if r.get("ad_id"):
+            out.setdefault(str(r["ad_id"]), [])
+            out[str(r["ad_id"])] += [x for x in stems if x not in out[str(r["ad_id"])]]
     return out
 
 

@@ -33,6 +33,10 @@ The owner's no. Skipping a lever (with or without a reason) goes to memory throu
 when there are words, and manager_rejects.jsonl), and the same lever is not proposed for 14 days. A lever from the pause
 or scale rule is muted under the rule's own verdict, so the Ads Manager stops showing it too.
 
+Catalogue stock (core/engine/catalog_stock.py). On a live catalogue campaign, "Hide N sold-out products in the catalogue
+(₹X/week of spend)" and "Show N products again: back in stock" come first, from the products that campaign showed in the
+last 7 days; applying one is one catalog_stock ticket (ads_catalog_update_product in batches of 25, read back after).
+
 Applying. Every lever is checked again (the floors, the step, the editor's bounds) and goes through controls.create, the
 only path to Meta: budget -> action budget, pause/restart, exclude_placement -> action placements on the campaign (one
 ticket per live ad set), shift_budget -> two budget changes (down, then up), test -> experiments.create_from_lever when
@@ -58,7 +62,7 @@ MAX_LEVERS = 10
 CHECK_AFTER_DAYS = 7
 HALF = insights.CONSERVATIVE          # share of a gap (or of a return) counted, as in insights.py
 DEFAULT_WINDOW = 14                   # the pause rule's window when the rules give none
-KINDS = ("budget", "pause", "restart", "exclude_placement", "shift_budget", "test")
+KINDS = ("budget", "pause", "restart", "exclude_placement", "shift_budget", "test", "catalog_hide", "catalog_show")
 CONF_RANK = insights.CONF_RANK
 LEVEL_WORD = {"campaign": "campaign", "adset": "ad set", "ad": "ad", "account": "account"}
 # Meta's placement breakdown (publisher_platform, platform_position) -> the targeting position controls/deploy write
@@ -659,6 +663,11 @@ def _build(root: Path, campaign_id: str, money: bool = True, include_muted: bool
     b.pulled = _pulled(b)
     cands = _from_rules(b) + _from_step(b) + _from_findings(b)
     levers, n_muted = _finish(b, cands, include_muted)
+    try:   # catalogue campaigns: hide what is sold out, show ours again (first: it is money on nothing to buy)
+        from core.engine import catalog_stock  # noqa: PLC0415
+        levers = catalog_stock.levers_for(root, cid, lambda *k: lever_id(*k)) + levers
+    except Exception:  # noqa: BLE001  (a catalogue problem never takes the other levers down)
+        pass
     camp = {"id": cid, "name": (b.camp or {}).get("name") or b.a["scope_name"], "group": group,
             "budget_level": (b.camp or {}).get("budget_level"), "daily_budget": _r(b.budgets.get(("campaign", cid)), 0)}
     cfg = controls.config(root)
@@ -723,6 +732,11 @@ def _apply_one(root: Path, b: dict, lv: dict, item: dict, by: str) -> tuple[list
     why = f"Lever: {lv['why']}"[:300]
     if kind == "test":
         return [_test(root, {**lv, "campaign_id": b["campaign"]["id"]}, by)], lv.get("proposed")
+    if kind in ("catalog_hide", "catalog_show"):
+        from core.engine import catalog_stock  # noqa: PLC0415
+        t = catalog_stock.apply(root, {"action": "hide" if kind == "catalog_hide" else "show", "campaign_id": b["campaign"]["id"],
+                                       "retailer_ids": lv.get("retailer_ids"), "why": why}, by)
+        return [_ticket(t)], lv["proposed"]
     if kind in ("pause", "restart"):
         return _create(root, {"level": lv["level"], "entity_id": lv["target_id"], "action": kind, "why": why}, by), lv["proposed"]
     if kind == "exclude_placement":

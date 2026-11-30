@@ -22,7 +22,7 @@
   const K = () => window.K || {};
   const MINUS = "−";
 
-  const LEVEL = { campaign: "campaign", adset: "ad set", ad: "ad", account: "account" };
+  const LEVEL = { campaign: "campaign", adset: "ad set", ad: "ad", account: "account", catalog: "catalogue" };
   const UNIT = { "gross profit": "GP", revenue: "revenue", "ad spend": "spend" };
   const CONF = { strong: "Strong", likely: "Likely", early: "Early" };
   const CONF_TIP = {
@@ -38,7 +38,9 @@
   const GUIDE = {
     budget: { more: "lever-budget" }, pause: { more: "lever-pause" }, restart: { more: "lever-restart" },
     exclude_placement: { more: "lever-exclude-placement" }, shift_budget: { more: "lever-shift-budget" }, test: { more: "lever-test" },
+    catalog_hide: { more: "lever-catalog-hide" }, catalog_show: { more: "lever-catalog-show" },
   };
+  const isCat = (lv) => lv.kind === "catalog_hide" || lv.kind === "catalog_show";
   const anchor = (kind) => (GUIDE[kind] || { more: "levers" }).more;
   const money = (v) => fmt.inrFull(v);
 
@@ -59,6 +61,8 @@
       case "exclude_placement": return `Stop showing ${camp || "this campaign"} on ${n} (every live ad set)`;
       case "shift_budget": return `Move ${money(value)} a day from ${lv.from_name} to ${n}`;
       case "test": return `Save "${n}" as a test idea`;
+      case "catalog_hide": return `Hide ${n} in the catalogue: no catalogue ad shows them until you show them again`;
+      case "catalog_show": return `Show ${n} again in the catalogue`;
       default: return `${verb(lv)}: ${n}`;
     }
   }
@@ -75,6 +79,30 @@
       ? h("span", { class: ["lv-eff-sub", tone(profit)] }, fmt.inr(+profit, { sign: true }), h("span", { class: "lv-unit" }, " profit/wk"))
       : null;
     return h("span", { class: "lv-eff" }, main, sub);
+  }
+
+  /* A catalogue lever's number is the spend at stake (money on products nobody can buy), not an effect estimate. */
+  function spendEl(lv) {
+    return isNum(lv.spend_week_inr)
+      ? h("span", { class: "lv-eff" }, h("span", { class: "lv-eff-n" }, fmt.inr(+lv.spend_week_inr), h("span", { class: "lv-unit" }, " spend/wk")))
+      : h("span", { class: "lv-eff" }, h("span", { class: "lv-eff-n none" }, "—"));
+  }
+
+  /* "Do this every night by itself": the autonomy dial's catalog_visibility (owner only; off by default). */
+  function autoEl(lv) {
+    if (!lv.auto) return null;
+    const box = h("input", { type: "checkbox", checked: !!lv.auto.on, "aria-label": lv.auto.label });
+    box.addEventListener("change", async () => {
+      box.disabled = true;
+      try {
+        await UI.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on: box.checked } });
+        UI.toast(box.checked ? "On: every night it hides sold-out products and shows them again when back." : "Off: nothing changes without your click.", "ok");
+      } catch (e) { box.checked = !box.checked; UI.toast(e.message, "err"); }
+      box.disabled = false;
+    });
+    const lab = h("label", { class: "lv-auto", "data-role": "owner" }, box, " ", lv.auto.label);
+    K().tip && K().tip(lab, { body: "Off by default. When on, the nightly run hides sold-out products and shows ours again by itself, and logs a ticket each time.", more: "catalog-auto" });
+    return lab;
   }
 
   function confEl(c) {
@@ -114,7 +142,8 @@
       }
       return box;
     }
-    const words = { pause: ["On", "Paused"], restart: ["Paused", "On"], exclude_placement: ["On", "Off"], test: [null, "Draft test"] }[lv.kind];
+    const words = { pause: ["On", "Paused"], restart: ["Paused", "On"], exclude_placement: ["On", "Off"], test: [null, "Draft test"],
+      catalog_hide: ["Shown", "Hidden"], catalog_show: ["Hidden", "Shown"] }[lv.kind];
     if (words) {
       if (words[0]) box.append(h("span", { class: "lv-cur" }, words[0]), h("span", { class: "lv-arrow", "aria-hidden": "true" }, "→"));
       box.append(h("span", { class: "lv-new" }, words[1]));
@@ -218,10 +247,10 @@
           h("span", { class: "lv-c" }, box),
           h("span", { class: "lv-what" }, h("span", { class: "lv-verb" }, verb(lv)), h("span", { class: "lv-target", title: lv.target_name }, lv.target_name)),
           changeEl(lv, st),
-          effectEl(lv.effect_week_inr, unit, lv.profit_week_inr),
+          isCat(lv) ? spendEl(lv) : effectEl(lv.effect_week_inr, unit, lv.profit_week_inr),
           h("span", { class: "lv-cf" }, confEl(lv.confidence)),
           h("span", { class: "lv-why" }, h("span", { class: "lv-why-t", title: lv.blocked || lv.why },
-            cov.has(lv.id) ? "Not needed if the campaign is paused" : (lv.blocked || lv.why)), tipBtn),
+            cov.has(lv.id) ? "Not needed if the campaign is paused" : (lv.blocked || lv.why)), tipBtn, autoEl(lv)),
           skipBtn);
         row.addEventListener("keydown", (e) => {
           if (e.target !== row) return;
@@ -289,7 +318,7 @@
           for (const lv of picks) {
             const st = state.get(lv.id);
             const li = h("li", null, h("span", { class: "lv-s-t" }, sentence(lv, st.value, camp)),
-              h("span", { class: "lv-s-eff" }, effectEl(lv.effect_week_inr, data.goal && data.goal.unit, lv.profit_week_inr)),
+              h("span", { class: "lv-s-eff" }, isCat(lv) ? spendEl(lv) : effectEl(lv.effect_week_inr, data.goal && data.goal.unit, lv.profit_week_inr)),
               h("span", { class: "lv-s-res", "aria-live": "polite" }));
             rows.set(lv.id, li);
             ol.append(li);

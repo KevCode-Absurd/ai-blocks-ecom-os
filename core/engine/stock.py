@@ -9,9 +9,12 @@ and make money.
 
 The source (connections.yaml, optional; no block and no file = the feature is off and the screen says how to add it):
     stock:
-      route: csv            # csv | shopify_api | woocommerce_api | none
+      route: csv            # csv | csv_url | shopify_api | woocommerce_api | none
       file: inputs/stock.csv
+      url: https://...      # csv_url only: a shared file that refreshes itself (a Google Sheet link or any https CSV),
+                            # read again on each nightly sync (pull) into the file above
 inputs/stock.csv columns: sku, on_hand, incoming, incoming_date, lead_time_days (only sku and on_hand are needed).
+An uploaded or linked file may use any of the usual column names (ALIASES); map_columns() turns it into these.
 Shopify (read_inventory + read_products) and WooCommerce (Read) readers land the same file; their HTTP layer is
 injectable (transport=), so tests never touch a real store. Keys come from the brand's own .env only.
 
@@ -203,12 +206,116 @@ def woo_stock(site: str, key: str, secret: str, transport: Transport | None = No
     return rows
 
 
-def pull(root: Path, transport: Transport | None = None) -> dict:
-    """Read the store's stock into inputs/stock.csv (the old file is kept as a .bak). Read only on the store."""
+# ------------------------------------------------------------------ a stock file from an upload or a shared link
+
+MAX_STOCK_BYTES = 20 * 1024 * 1024
+Fetch = Callable[[str], bytes]
+
+
+def sheet_csv_url(url: str) -> str:
+    """An https link to a CSV. A Google Sheet's own link (.../spreadsheets/d/<id>/edit#gid=N) becomes its CSV export."""
+    import re  # noqa: PLC0415
+    from urllib.parse import urlparse  # noqa: PLC0415
+    u = str(url or "").strip()
+    pu = urlparse(u)
+    if pu.scheme != "https" or not pu.hostname or "@" in pu.netloc or len(u) > 2000 or any(c.isspace() for c in u):
+        raise ValueError("url: give an https link (a Google Sheet shared as anyone with the link, or a CSV file)")
+    host = pu.hostname.lower()
+    if host == "localhost" or host.endswith((".local", ".internal")) or re.fullmatch(r"[\d.]+", host) or ":" in host or "." not in host:
+        raise ValueError("url: give the file's public web address, not a local or numeric one")
+    m = re.match(r"^/spreadsheets/d/([A-Za-z0-9_-]{20,})", pu.path) if host == "docs.google.com" else None
+    if m and "/export" not in pu.path and "output=csv" not in pu.query:
+        gid = re.search(r"gid=(\d+)", pu.fragment + "&" + pu.query)
+        return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv" + (f"&gid={gid.group(1)}" if gid else "")
+    return u
+
+
+def fetch_url(url: str, timeout: int = 30) -> bytes:
+    """GET an https file, at most MAX_STOCK_BYTES. Redirects must stay on https."""
+    import urllib.request  # noqa: PLC0415
+
+    class _Https(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not str(newurl).lower().startswith("https://"):
+                raise ValueError("the link redirected away from https")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    req = urllib.request.Request(sheet_csv_url(url), headers={"User-Agent": "stock-reader/1.0", "Accept": "text/csv,*/*"})
+    with urllib.request.build_opener(_Https).open(req, timeout=timeout) as r:   # noqa: S310  (https only, checked above)
+        data = r.read(MAX_STOCK_BYTES + 1)
+    if len(data) > MAX_STOCK_BYTES:
+        raise ValueError("the stock file is over 20 MB")
+    return data
+
+
+def table_from_bytes(data: bytes, name: str = "") -> pd.DataFrame:
+    """A CSV (comma, semicolon or tab) or an Excel sheet, every cell as text."""
+    if not data:
+        raise ValueError("the file is empty")
+    if name.lower().endswith((".xlsx", ".xlsm", ".xls")) or data[:2] == b"PK":
+        try:
+            return pd.read_excel(io.BytesIO(data), dtype=str)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"could not read that Excel file: {type(e).__name__}") from None
+    text = None
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None or "<html" in text[:500].lower():
+        raise ValueError("that is not a CSV file (a web page came back: is the sheet shared as anyone with the link?)")
+    head = text.split("\n", 1)[0]
+    sep = max((",", ";", "\t"), key=head.count)
+    return pd.read_csv(io.StringIO(text), dtype=str, sep=sep)
+
+
+def map_columns(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Any of the usual column names -> sku, on_hand, incoming, incoming_date, lead_time_days; and which column was used."""
+    import re  # noqa: PLC0415
+    raw = raw.rename(columns=lambda c: re.sub(r"[\s.-]+", "_", str(c).strip().lower()))   # "Variant SKU" -> variant_sku
+    used = {std: _pick(raw.columns, names) for std, names in ALIASES.items()}
+    if used["sku"] is None:
+        raise ValueError(f"no SKU column: name one sku (or variant_sku, retailer_id, code). Columns seen: {list(raw.columns)[:12]}")
+    if used["on_hand"] is None:
+        raise ValueError("no stock column: name one on_hand (or available, stock, qty, quantity, inventory). "
+                         f"Columns seen: {list(raw.columns)[:12]}")
+    out = pd.DataFrame({std: (raw[c] if c is not None else "") for std, c in used.items()})[COLUMNS]
+    out = out[out.sku.fillna("").astype(str).str.strip().ne("")]
+    if out.empty:
+        raise ValueError("no rows with a SKU")
+    return out, {k: (str(v) if v is not None else None) for k, v in used.items()}
+
+
+def save_stock(root: Path, df: pd.DataFrame, file: str = "inputs/stock.csv") -> str | None:
+    """Write the stock file (the old one kept as .bak); returns the backup's name."""
+    p = Path(root) / file
+    p.parent.mkdir(parents=True, exist_ok=True)
+    bak = None
+    if p.exists():
+        bak = p.with_name(p.name + ".bak")
+        shutil.copy2(p, bak)
+    tmp = p.with_name(p.name + ".tmp")
+    df[COLUMNS].to_csv(tmp, index=False)
+    tmp.replace(p)
+    read_stock(p)   # it must read back
+    return bak.name if bak else None
+
+
+def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = None) -> dict:
+    """Read the store's stock (or the shared stock file) into inputs/stock.csv (the old file is kept as a .bak).
+    Read only on the store."""
     from core.connect import connections  # noqa: PLC0415
     root = Path(root)
     src = source(root)
     route = src["route"]
+    if route == "csv_url":
+        url = str(src.get("url") or "")
+        df, used = map_columns(table_from_bytes((fetch or fetch_url)(url), url.split("?")[0]))
+        bak = save_stock(root, df, src["file"])
+        return {"pulled": True, "route": route, "skus": int(df.sku.nunique()), "file": src["file"], "backup": bak,
+                "columns": used, "at": datetime.now().isoformat(timespec="seconds")}
     if route in ("none", "csv"):
         return {"pulled": False, "route": route,
                 "why": "The stock source is a file you keep; nothing to pull." if route == "csv" else "No stock source yet."}
@@ -243,6 +350,9 @@ def pull(root: Path, transport: Transport | None = None) -> dict:
 ADD_ROUTES = [
     {"id": "csv", "label": "CSV file", "fields": [{"name": "path", "label": "File in inputs/", "required": False, "hint": "",
                                                   "placeholder": "inputs/stock.csv"}]},
+    {"id": "csv_url", "label": "Shared file (link)", "fields": [{"name": "url", "label": "Link to the file", "required": True,
+                                                                 "hint": "A Google Sheet shared as anyone with the link, or any https CSV",
+                                                                 "placeholder": "https://docs.google.com/spreadsheets/d/..."}]},
     {"id": "shopify_api", "label": "Shopify", "fields": [{"name": "domain", "label": "Shop address", "required": False,
                                                           "hint": "Leave empty to use the store's", "placeholder": "yourshop.myshopify.com"}]},
     {"id": "woocommerce_api", "label": "WooCommerce", "fields": [{"name": "domain", "label": "Shop address", "required": False,
@@ -257,6 +367,7 @@ def source_info(root: Path, env_names: set[str]) -> dict:
     used = route != "none"
     keys = {"shopify_api": ["SHOPIFY_ACCESS_TOKEN"], "woocommerce_api": ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"]}.get(route, [])
     detail = {"csv": f"A stock file you keep in {src['file']}",
+              "csv_url": "A shared stock file (link), read again on each nightly sync into " + src["file"],
               "shopify_api": f"Shopify stock levels (read only), saved to {src['file']} from the Stock screen",
               "woocommerce_api": f"WooCommerce stock levels (read only), saved to {src['file']} from the Stock screen",
               "none": "Not set: optional, so ads stop selling products that are sold out"}[route]
@@ -267,7 +378,8 @@ def source_info(root: Path, env_names: set[str]) -> dict:
             rows = int(len(read_stock(f)))
         except (ValueError, OSError):
             rows = None
-    return {"used": used, "route": {"csv": "file", "shopify_api": "api_key", "woocommerce_api": "api_key"}.get(route, "none"),
+    return {"used": used, "route": {"csv": "file", "csv_url": "link", "shopify_api": "api_key",
+                                    "woocommerce_api": "api_key"}.get(route, "none"),
             "detail": detail, "file": src["file"], "newest": newest, "rows": rows,
             "env": [{"name": k, "set": k in env_names} for k in keys], "signin": bool(keys) and not all(k in env_names for k in keys),
             "notes": (["Only sku and on_hand are needed; incoming, incoming_date and lead_time_days make the cover better."]
@@ -287,6 +399,14 @@ def plan_source(root: Path, route: str, fields: dict) -> dict:
         steps.append(f"Save {path} with columns sku and on_hand (incoming, incoming_date, lead_time_days help). "
                      "Update it as often as you can; the Stock screen reads the newest file.")
         write = {"stock": {"route": "csv", "file": path}}
+    elif route == "csv_url":
+        if not g.get("url"):
+            raise ValueError("url: the link to the stock file")
+        url = sheet_csv_url(g["url"])
+        steps.append("The file needs a SKU column and a stock column (any of the usual names). It is read again on each "
+                     "nightly sync; press Pull stock now on the Stock screen to read it at once.")
+        files.append("inputs/stock.csv")
+        write = {"stock": {"route": "csv_url", "url": url, "file": "inputs/stock.csv"}}
     else:
         dom = re.sub(r"^https?://", "", g.get("domain", "").lower()).split("/")[0]
         if dom and not re.match(r"^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", dom):

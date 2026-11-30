@@ -541,6 +541,22 @@ Start an experiment instead of making a change.
 
 **How to use it.** Use it when you want proof before you move real budget.
 
+### Hide sold-out products {#lever-catalog-hide}
+
+On a catalogue campaign: take sold-out products out of the catalogue, so no catalogue ad shows them.
+
+**How we work it out.** The products this campaign showed in the last 7 days that are sold out by your stock or by the product page, while Meta still shows them as in stock. The number is the spend on them in those 7 days. See [Sold out but still advertised](#sold-out-advertised).
+
+**How to use it.** Apply hides them in batches of 25 and reads them back from Meta to check. Hidden is not deleted: Show again puts them back.
+
+### Show products again {#lever-catalog-show}
+
+Put products back in the catalogue once they are in stock again.
+
+**How we work it out.** Only products the agent hid, and only when your stock or the product page says they are in stock.
+
+**How to use it.** Apply shows them again and checks it in Meta. Products hidden by hand in Commerce Manager are never touched.
+
 ### Accept, reject or modify {#lever-decisions}
 
 What each choice on a lever does.
@@ -587,7 +603,7 @@ What a click may do in Meta.
 
 **How we work it out.** **Read** (dry run): nothing reaches Meta. **Draft**: budget, placement and new ad changes are staged as drafts in Meta. Pause and turn on need Publish, because they change delivery at once. **Publish**: changes go live. Only the owner sets the mode, on [Settings](#screen-settings).
 
-**How to use it.** Start in Read to learn the console. Move to Publish only when you trust the proposals.
+**How to use it.** The owner switches the mode from the mode menu on [Ads Manager](#screen-ads-manager). Start in Read to learn the console. Move to Publish only when you trust the proposals.
 
 ## Plan next {#plan-next}
 
@@ -627,7 +643,7 @@ Tests built from gaps in the data.
 
 **How we work it out.** From things never tried (an angle, an audience type) or with no clean read (a placement mixed with others). Each states a hypothesis, the metric, and the size and length the account can afford.
 
-**How to use it.** Click Create draft. The test is built in Meta as a draft for you to check.
+**How to use it.** Click Create draft to save the test plan. Nothing is sent to Meta: you set the test up yourself, or build it from Launch.
 
 ### Running and finished tests {#test-readout}
 
@@ -843,6 +859,30 @@ Ads that spend on products that are sold out, running low or slow to sell.
 
 **How to use it.** Move money away from ads for products about to run out.
 
+### Sold out but still advertised {#sold-out-advertised}
+
+Catalogue ads that still show products that are sold out, and ads whose link goes to a sold-out page, with the money spent on them.
+
+**How we work it out.** Each night the agent reads which catalogue products your live catalogue campaigns showed in the last 7 days, and the catalogue rows of only those products (the whole catalogue at most once a week). A product is sold out by the first source that knows: your stock (nothing on hand), then the product page itself (its "in stock" or "out of stock" mark), then Meta's own catalogue. The list says which source decided. Money at stake is the last 7 days' spend on those products.
+
+**How to use it.** Press Hide to take them out of the catalogue. Show again puts back only the products the agent hid, once they are in stock. For an ad that links to a sold-out page, press Pause ad. If Meta warns that your feed may undo a hide on its next sync, set the product out of stock in your store or feed too.
+
+### Every night by itself {#catalog-auto}
+
+Let the agent hide sold-out products and show them again by itself, each night.
+
+**How we work it out.** Off by default. When on, the nightly run makes the same hide and show-again changes you would click, at most twice a day, and logs a ticket for each one, checked against Meta after ([read-back](#read-back)). With dry run on, it only writes the plan.
+
+**How to use it.** Turn it on once the list has looked right for a few days. Turn it off any time; nothing changes without your click while it is off.
+
+### Connect your stock {#stock-connect}
+
+Make every sold-out verdict exact by giving the agent your stock.
+
+**How we work it out.** Three ways: upload a stock file (CSV or Excel, any column names: it finds the SKU and stock columns), link a shared file that refreshes itself (a Google Sheet or any https CSV, read again every night), or connect Shopify or WooCommerce (read only). Store keys go in this brand's .env file only, never in the page. Until then, the product page and Meta's catalogue decide.
+
+**How to use it.** The file needs one row per SKU, matching the retailer ID in your Meta catalogue.
+
 ### Pacing {#screen-pacing}
 
 Is this month's spend and sales on track for the target?
@@ -1001,7 +1041,7 @@ How far this brand is from a working agent: every step in order and the next com
 
 What the agent may do on its own, whether anything can reach Meta or anyone else, launch defaults, and how the console looks to you.
 
-**How to use it.** The owner sets the mode (Read, Draft, Publish) and sending here. Your own look (theme, number style, words) is saved to you.
+**How to use it.** The owner sets the control mode here (View only, Drafts paused or Owner approves), and what may run by itself. The Meta mode (Read, Draft, Publish) is switched on [Ads Manager](#screen-ads-manager). Your own look (theme, number style, words) is saved to you.
 
 ### People and access {#screen-people}
 

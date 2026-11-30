@@ -30,7 +30,7 @@
       env: []               # api_key: the .env slot names, never the values
       mcp: ""               # mcp: the connector's name in Claude
     stock:                  # optional: what is on the shelf, so ads stop selling sold-out products (core/engine/stock.py)
-      route: csv            # csv (inputs/stock.csv) | shopify_api | woocommerce_api | none (feature off)
+      route: csv            # csv (inputs/stock.csv) | csv_url (a shared file, url: https://...) | shopify_api | woocommerce_api | none
       file: inputs/stock.csv
       domain: ""            # api routes: the shop's address (defaults to store.domain)
     ad_channels:            # optional: ad spend outside Meta, read only (core/connect/ad_channels.py)
@@ -58,7 +58,7 @@ DEFAULTS = {
 ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocommerce_api", "custom_api", "metabase"}, "costs": {"csv", "google_sheet", "crm_api", "store"}}
 # Optional sections: checked only when the brand has them (never added to a new connections.yaml by default).
 OPTIONAL_ROUTES = {"shipping": {"csv", "aggregator", "store"},
-                   "stock": {"csv", "shopify_api", "woocommerce_api", "none"}}   # stock: core/engine/stock.py
+                   "stock": {"csv", "csv_url", "shopify_api", "woocommerce_api", "none"}}   # stock: core/engine/stock.py
 SHIPPING_PROVIDERS = {"shiprocket": ("SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"), "delhivery": ("DELHIVERY_API_TOKEN",),
                       "shipstation": ("SHIPSTATION_API_KEY", "SHIPSTATION_API_SECRET"), "aftership": ("AFTERSHIP_API_KEY",),
                       "shopify": ("SHOPIFY_ACCESS_TOKEN",)}

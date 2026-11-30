@@ -349,6 +349,15 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
   .k-help:hover::before, .k-help:focus-visible::before, .info:hover::before, .info:focus-visible::before { border-color:var(--accent); }
   .k-help::after, .info::after { inset:0; }
   table.t a, table.led a, table.costs-table a { display:inline-flex; align-items:center; min-height:32px; }
+  /* the same floor for the newer controls: custom selects, text fields, Launch chips, Studio links, Ads Manager rows */
+  .k-sel-btn, .field { min-height:34px; }
+  .la-qchip { min-height:34px; padding:4px 12px; }
+  .pn-cs-mlnk { display:inline-flex; align-items:center; min-height:32px; }
+  .am-inspect { min-height:32px; }
+  main .am-expand { width:32px; height:32px; }
+  main .am-rec { min-height:32px; }
+  .am-switch::after { content:""; position:absolute; inset:-6px -2px; }   /* 32px hit area, same 20px look */
+  main input[type=checkbox] { width:18px; height:18px; }
 }
 
 

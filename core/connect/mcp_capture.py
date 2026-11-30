@@ -28,7 +28,7 @@ def _is_connector_result(t: str) -> bool:
         d = json.loads(t)
     except ValueError:
         return False
-    return isinstance(d, dict) and bool({"ad_entities", "result", "ad_images", "ad_videos", "help_articles"} & set(d))
+    return isinstance(d, dict) and bool({"ad_entities", "result", "ad_images", "ad_videos", "ad_creatives", "help_articles"} & set(d))
 
 
 def from_transcript(path: Path, match: str) -> str:

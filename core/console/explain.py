@@ -430,15 +430,20 @@ def _asset_files(root: Path) -> dict[str, Path]:
 
 
 def _manifest(root: Path) -> dict[str, dict]:
-    p = Path(root) / "creative_library" / "manifest.csv"
-    if not p.is_file():
-        return {}
+    """ad -> its saved files: the creative library's manifest, plus media/ad_media.csv for ads the nightly pull has
+    mapped since (core/connect/meta_structure.py; same local_files column)."""
     import pandas as pd  # noqa: PLC0415
-    try:
-        m = pd.read_csv(p, dtype=str)
-    except (OSError, ValueError):
-        return {}
-    return {str(r["ad_id"]): r for r in m.to_dict("records") if r.get("ad_id")}
+    out: dict[str, dict] = {}
+    for name in ("media/ad_media.csv", "manifest.csv"):          # the manifest wins where both hold an ad
+        p = Path(root) / "creative_library" / name
+        if not p.is_file():
+            continue
+        try:
+            m = pd.read_csv(p, dtype=str)
+        except (OSError, ValueError):
+            continue
+        out.update({str(r["ad_id"]): r for r in m.to_dict("records") if r.get("ad_id")})
+    return out
 
 
 def _stems(v) -> list[str]:
@@ -543,8 +548,11 @@ def status(root: Path) -> dict:
         con.close()
     toks = _usage_tokens(root, pl["files"])
     est = 0.0
+    tags1, tags2 = root / "creative_library" / "tags", root / "creative_library" / "tags_v2"
     for a in pl["taggable"][:MAX_RUN]:
         for s in a["assets"]:
+            if (tags1 / f"{s}.json").exists() and (tags2 / f"{s}.json").exists():
+                continue                                               # labelled once already: never asked again
             kind = "video" if pl["files"][s].suffix.lower() in VID_EXT else "image"
             tin, tout = toks[kind]
             est += 2 * (tin * PRICE_IN + tout * PRICE_OUT) / 1e6       # two calls an asset: v1 fields and visual fields

@@ -370,6 +370,11 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
         from core.engine.cost_index import update_daily  # yesterday's orders at yesterday's gold / silver price
         run["fetch"]["metal_prices"] = metered("cost index (daily metal price)", root, update_daily, root)
         run["fetch"]["costs"] = metered("Sheets export read (COGS)", root, fetch_costs, root, conn)
+        try:   # stock from a shared file or the store, product-page checks, and the catalogue auto mode when it is on
+            from core.engine import catalog_stock
+            run["fetch"]["catalog_stock"] = metered("catalogue stock check", root, catalog_stock.nightly, root)
+        except Exception as e:  # noqa: BLE001  (never stops the sync)
+            run["fetch"]["catalog_stock"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
         from core.connect import ad_channels  # other ad channels' spend (Google Ads, the channel CSV); nothing when unset
         if conn.get("ad_channels") or (root / ad_channels.CSV_FILE).exists():
             run["fetch"]["ad_channels"] = metered("other ad channels' spend", root, ad_channels.fetch, root, conn, today)

@@ -9,6 +9,9 @@
      products  days of cover, status, margin and band (dense table, header tooltips)
      ads       ads selling sold-out or low products, and how their products were found
      sets      product sets by margin band for catalogue ads (bars), as a CSV download
+     catalog   "Sold out but still advertised" (core/engine/catalog_stock.py, first card on both views): sold-out
+               catalogue products Meta still shows and ads to sold-out pages, ₹ at stake, Hide / Show again, the
+               nightly switch; with no stock source, the three ways to connect it (upload, shared link, store)
    No stock source: one line, one button (Sources), three steps and a faint preview of what the screen will show.
    Reads GET /api/stock. Writes POST /api/stock/propose and /api/stock/pull (editor). Styles: screens/stock.css (sk-). */
 (() => {
@@ -259,10 +262,231 @@
       tools: s.length ? [h("a", { class: "btn line sm", href: "/api/stock/sets.csv", download: "" }, "Download CSV")] : null, body });
   }
 
+  /* ------------------------------------------------------------ sold out but still advertised (catalog_stock.py)
+     GET /api/desk/catalog-stock; Hide / Show again POST /api/desk/catalog-stock/apply (owner); the nightly switch
+     POST .../auto; with no stock source the three ways to connect it: .../upload, .../link, .../store. */
+  function catalogCard(ctx, redraw) {
+    const box = h("div", { class: "sk-cat" });
+    const sub = h("span");
+    const card = K.card({ id: "catalog", title: "Sold out but still advertised", span: 12, sub, body: box,
+      help: { body: "Catalogue ads that still show sold-out products, and ads whose link goes to a sold-out page, with the last 7 days' spend on them. Hide takes the products out of the catalogue, so no catalogue ad shows them; Show again puts back only products the agent hid. The source column says what decided each verdict: your stock, the product page, or Meta's catalogue.", more: "sold-out-advertised" } });
+    box.append(h("div", { class: "sk-cat-load", "aria-busy": "true" }, "Checking…"));
+    ctx.api("/api/desk/catalog-stock").then((d) => fillCatalog(box, sub, d, ctx, redraw),
+      (e) => { box.replaceChildren(); K.emptyState(box, { art: "box", title: "Could not read the catalogue check: " + e.message }); });
+    return card;
+  }
+
+  function srcEl(r) {
+    const e = h("span", { class: "sk-stw" }, dot(r.source === "store" ? "healthy" : "slow"), r.source_label || "not known");
+    K.tip(e, r.source === "store" ? "Decided by your own stock: nothing on hand." : r.source === "page"
+      ? "Decided by the product page itself" + (r.how ? ` (${r.how})` : "") + ". Connecting your stock makes it exact." : "Decided by Meta's own catalogue (what the feed says).");
+    return e;
+  }
+
+  async function postApply(ctx, action, ids, n) {
+    const r = await ctx.api("/api/desk/catalog-stock/apply", { method: "POST", body: { action, retailer_ids: ids } });
+    window.UI.toast(r.result || (action === "hide" ? `Hid ${n}` : `Showed ${n} again`), r.status === "failed" || r.status === "not_sent" ? "err" : "ok");
+    return r;
+  }
+
+  function confirmApply(ctx, d, action, rows, redraw) {
+    const n = rows.length, word = action === "hide" ? "Hide" : "Show again";
+    const live = d.mode && !d.mode.dry_run;
+    window.UI.modal({
+      title: `${word} ${n} product${n === 1 ? "" : "s"}`,
+      body: (b) => {
+        b.append(h("p", null, live ? "Live: this changes your Meta catalogue now, then reads it back to check."
+          : "Dry run: nothing changes in Meta. The plan is written down."));
+        b.append(h("ul", { class: "sk-cat-ul" }, rows.slice(0, 12).map((r) => h("li", null, r.name, h("small", null, ` ${r.retailer_id}`))),
+          n > 12 ? h("li", null, `and ${n - 12} more`) : null));
+      },
+      actions: [{ label: "Cancel", kind: "line" },
+        { label: `${word} ${n}`, kind: "primary", onClick: async ({ close }) => {
+          try { await postApply(ctx, action, rows.map((r) => r.retailer_id), n); close(); redraw(); } catch (e) { window.UI.toast(e.message, "err"); }
+          return false;
+        } }],
+    });
+  }
+
+  function productTable(rows, restore) {
+    return h("div", { class: "sk-tw" }, h("table", { class: "led" },
+      h("thead", null, h("tr", null, ["Product", "Sold out per", restore ? "Hidden" : "Spend 7d", ""].map((c, i) => h("th", { scope: "col", class: i === 2 ? "n" : null }, c)))),
+      h("tbody", null, rows.slice(0, 60).map((r) => h("tr", null,
+        h("td", { "data-label": "Product" }, h("b", null, r.name || r.retailer_id), h("small", null, r.retailer_id)),
+        h("td", { "data-label": "Sold out per" }, srcEl(r)),
+        h("td", { class: "n", "data-label": restore ? "Hidden" : "Spend 7d" }, restore ? fmt.date(String(r.hidden_at || "").slice(0, 10)) : fmt.inr(r.spend_7d)),
+        h("td", { "data-label": "" }, r.url ? h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", class: "btn text sm" }, "Page") : null))))));
+  }
+
+  function connectBox(d, ctx, redraw) {
+    const c = d.connect || {};
+    const wrap = h("div", { class: "sk-conn" });
+    // 1 upload: CSV or Excel, any column names
+    const file = h("input", { type: "file", accept: ".csv,.xlsx,.xls,text/csv", "aria-label": "Stock file", hidden: true });
+    const fname = h("small", { class: "sk-fname" }, "No file chosen");
+    const pick = h("button", { type: "button", class: "btn line sm" }, "Choose file");
+    pick.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      fname.textContent = f.name;
+      const rd = new FileReader();
+      rd.onload = async () => {
+        try {
+          const r = await ctx.api("/api/desk/catalog-stock/upload", { method: "POST", body: { name: f.name, data: String(rd.result).split(",").pop() } });
+          window.UI.toast(`Saved ${fmt.num(r.skus)} SKUs (${fmt.num(r.sold_out)} sold out) as ${r.file}.`, "ok"); redraw();
+        } catch (e) { window.UI.toast(e.message, "err"); }
+      };
+      rd.readAsDataURL(f);
+    });
+    const up = h("div", { class: "sk-conn-o", "data-role": "owner" }, h("b", null, "Upload a stock file"), h("small", null, "CSV or Excel"),
+      h("span", { class: "sk-conn-r" }, pick, fname), file);
+    K.tip(up, `Any column names: it needs ${c.upload ? c.upload.needs : "a SKU and a stock column"}. Saved as inputs/stock.csv.`);
+    // 2 link: a shared file that refreshes itself
+    const url = h("input", { type: "url", placeholder: "https://docs.google.com/spreadsheets/d/…", "aria-label": "Link to the stock file", class: "sk-url" });
+    const go = h("button", { type: "button", class: "btn line sm" }, "Link");
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try {
+        const r = await ctx.api("/api/desk/catalog-stock/link", { method: "POST", body: { url: url.value.trim() } });
+        window.UI.toast(`Linked: ${fmt.num(r.skus)} SKUs. Read again every night.`, "ok"); redraw();
+      } catch (e) { window.UI.toast(e.message, "err"); go.disabled = false; }
+    });
+    const ln = h("div", { class: "sk-conn-o", "data-role": "owner" }, h("b", null, "Link a shared file"), h("small", null, "refreshes itself"), h("span", { class: "sk-conn-r" }, url, go));
+    K.tip(ln, (c.link && c.link.hint) || "A Google Sheet or any https CSV.");
+    // 3 store: Shopify or WooCommerce, keys only in .env
+    const routes = c.store || [];
+    const sel = h("select", { "aria-label": "Store" }, routes.map((r) => h("option", { value: r.route }, r.label)));
+    const dom = h("input", { type: "text", placeholder: "yourshop.myshopify.com", "aria-label": "Shop address", class: "sk-url" });
+    const keys = h("small", { class: "sk-keys" });
+    const showKeys = () => {
+      const r = routes.find((x) => x.route === sel.value);
+      keys.textContent = r ? `Keys go in ${r.env_file} only: ${r.keys.map((k) => k.name + (k.set ? " (set)" : "")).join(", ")}` : "";
+    };
+    sel.addEventListener("change", showKeys);
+    showKeys();
+    const st = h("button", { type: "button", class: "btn line sm" }, "Connect");
+    st.addEventListener("click", async () => {
+      st.disabled = true;
+      try {
+        const r = await ctx.api("/api/desk/catalog-stock/store", { method: "POST", body: { route: sel.value, domain: dom.value.trim() } });
+        const miss = (r.env || []).filter((k) => !k.set).map((k) => k.name);
+        window.UI.toast(miss.length ? `Saved. Now put ${miss.join(", ")} in ${r.env_file}, then Pull stock now.` : "Connected. Pull stock now on this screen.", "ok"); redraw();
+      } catch (e) { window.UI.toast(e.message, "err"); st.disabled = false; }
+    });
+    const so = h("div", { class: "sk-conn-o", "data-role": "owner" }, h("b", null, "Connect the store"), h("small", null, "read only"), h("span", { class: "sk-conn-r" }, sel, dom, st), keys);
+    wrap.append(up, ln, so);
+    return wrap;
+  }
+
+  function catalogHeadline(d, hide, back, ads, ctx, redraw) {
+    const pl = (n, w) => `${fmt.num(n)} ${w}${n === 1 ? "" : "s"}`;
+    let text = "", verdict = "neutral", act = null;
+    if (hide.length) {
+      verdict = "bad";
+      text = `${fmt.inr(d.spend_week || 0)} a week goes to ${pl(hide.length, "sold-out product")} that Meta still shows.`;
+      act = { label: `Hide ${hide.length}`, onClick: () => confirmApply(ctx, d, "hide", hide, redraw) };
+    } else if (ads.length) {
+      verdict = "bad";
+      text = `${fmt.inr(d.ads_spend_week || 0)} a week goes to ${pl(ads.length, "ad")} whose page is sold out.`;
+    } else if (back.length) {
+      verdict = "attention";
+      text = `${pl(back.length, "product")} the agent hid ${back.length === 1 ? "is" : "are"} back in stock.`;
+      act = { label: `Show again ${back.length}`, onClick: () => confirmApply(ctx, d, "show", back, redraw) };
+    } else if (d.has_catalogue) {
+      verdict = "good";
+      text = "Nothing sold out is being advertised.";
+    }
+    if (!text) return null;
+    const btn = act ? h("button", { type: "button", class: "k-hd-act", "data-role": "owner", onclick: act.onClick }, act.label) : null;
+    return h("div", { class: ["k-headline", "k-" + verdict, "sk-cat-hd"] },
+      h("i", { class: "k-hd-dot", "aria-hidden": "true" }), h("p", { class: "k-hd-text" }, text), btn);
+  }
+
+  function fillCatalog(box, sub, d, ctx, redraw) {
+    box.replaceChildren();
+    const hide = d.hide || [], back = d.restore || [], ads = d.ads || [];
+    sub.textContent = d.count ? `${d.count} · ${fmt.inr(d.spend_week)}/week` : (d.mode && d.mode.dry_run ? "dry run" : "");
+    // the one-sentence verdict first, like every screen's headline strip (K.takeaway's k-headline)
+    const lead = catalogHeadline(d, hide, back, ads, ctx, redraw);
+    if (lead) box.append(lead);
+    box.append(K.stats([
+      { label: "Sold out, still shown", value: fmt.num(d.count || 0), help: "Catalogue products that are sold out (your stock or the product page) while Meta still shows them as in stock." },
+      { label: "Spend a week", value: fmt.inr(d.spend_week || 0), sub: `${fmt.inr(d.spend_day || 0)}/day`, help: `Last ${(d.window && d.window.days) || 7} days of catalogue spend on those products.` },
+      { label: "Ads to sold-out pages", value: fmt.num(d.ads_count || 0), sub: d.ads_count ? `${fmt.inr(d.ads_spend_week || 0)}/week` : null },
+      { label: "Back in stock", value: fmt.num(back.length), help: "Products the agent hid that are in stock again." },
+    ]));
+    const tools = h("div", { class: "sk-cat-tools" });
+    if (hide.length) {
+      const b = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, `Hide ${hide.length}`);
+      b.addEventListener("click", () => confirmApply(ctx, d, "hide", hide, redraw));
+      tools.append(b);
+    }
+    if (back.length) {
+      const b = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, `Show again ${back.length}`);
+      b.addEventListener("click", () => confirmApply(ctx, d, "show", back, redraw));
+      tools.append(b);
+    }
+    if (d.has_catalogue || ads.length) {
+      const ck = h("button", { type: "button", class: "btn text sm", "data-role": "owner" }, "Check pages now");
+      K.tip(ck, "Read the product pages of the products and ads that spent this week now (the nightly run does it anyway).");
+      ck.addEventListener("click", async () => {
+        ck.disabled = true;
+        try { const r = await ctx.api("/api/desk/catalog-stock/check", { method: "POST", body: {} }); window.UI.toast(`Read ${fmt.num(r.read || 0)} pages.`, "ok"); redraw(); }
+        catch (e) { window.UI.toast(e.message, "err"); ck.disabled = false; }
+      });
+      tools.append(ck);
+    }
+    if (d.has_catalogue && d.auto) {
+      const cb = h("input", { type: "checkbox", checked: !!d.auto.on, "aria-label": d.auto.label });
+      cb.addEventListener("change", async () => {
+        cb.disabled = true;
+        try {
+          await ctx.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on: cb.checked } });
+          window.UI.toast(cb.checked ? "On: every night it hides sold-out products and shows them again when back." : "Off: nothing changes without your click.", "ok");
+        } catch (e) { cb.checked = !cb.checked; window.UI.toast(e.message, "err"); }
+        cb.disabled = false;
+      });
+      const lab = h("label", { class: "sk-auto", "data-role": "owner" }, cb, " ", d.auto.label);
+      K.tip(lab, { body: "Off by default. When on, the nightly run hides sold-out products and shows the ones it hid again when back in stock, and logs a ticket each time.", more: "catalog-auto" });
+      tools.append(lab);
+    }
+    if (tools.childElementCount) box.append(tools);
+    if (hide.length) box.append(productTable(hide, false));
+    if (back.length) box.append(h("h4", { class: "sk-cat-h" }, "Back in stock"), productTable(back, true));
+    if (ads.length) {
+      box.append(h("h4", { class: "sk-cat-h" }, "Ads to sold-out pages"), h("div", { class: "sk-tw" }, h("table", { class: "led" },
+        h("thead", null, h("tr", null, ["Ad", "Sold out per", "Spend 7d", ""].map((c, i) => h("th", { scope: "col", class: i === 2 ? "n" : null }, c)))),
+        h("tbody", null, ads.slice(0, 30).map((a) => {
+          const p = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, "Pause ad");
+          p.addEventListener("click", async () => {
+            p.disabled = true;
+            try {
+              const t = await ctx.api("/api/controls", { method: "POST", body: { level: "ad", entity_id: a.ad_id, action: "pause", why: "Its page is sold out" } });
+              window.UI.toast(t.result || "Done", t.status === "failed" ? "err" : "ok");
+            } catch (e) { window.UI.toast(e.message, "err"); p.disabled = false; }
+          });
+          return h("tr", null, h("td", { "data-label": "Ad" }, h("b", null, a.ad_name || a.ad_id), a.url ? h("small", null, a.url.replace(/^https:\/\//, "").slice(0, 60)) : null),
+            h("td", { "data-label": "Sold out per" }, srcEl(a)), h("td", { class: "n", "data-label": "Spend 7d" }, fmt.inr(a.spend_7d)), h("td", null, p));
+        })))));
+    }
+    if (!hide.length && !back.length && !ads.length) {
+      const e = h("div");
+      K.emptyState(e, { art: "calm", title: d.has_catalogue || (d.checked && (d.checked.page || d.checked.store)) ? "Nothing sold out is being advertised" : "No catalogue ads seen yet" });
+      box.append(e);
+    }
+    if (d.connect) {
+      const note = h("p", { class: "sk-cat-note" }, "Verdicts come from product pages and Meta's catalogue. Connect your stock to make them exact:");
+      K.tip(note, { body: d.note || "", more: "stock-connect" });
+      box.append(note, connectBox(d, ctx, redraw));
+    }
+  }
+
   function draw(el, d, ctx) {
     el.replaceChildren();
     el.classList.add("sk-scr");
-    if (!d.configured) { K.layout(el, "stock-empty", [emptyView(d, ctx)], { edit: false }); return; }
+    const redraw = () => render(el, ctx);
+    if (!d.configured) { K.layout(el, "stock-empty", [catalogCard(ctx, redraw), emptyView(d, ctx)], { edit: false }); return; }
     let pull = null;
     if (d.route !== "csv") pull = async (e) => {
       const b = e && e.currentTarget; if (b) b.disabled = true;
@@ -271,7 +495,7 @@
     };
     el.append(header(d, pull));
     const ads = adsCard(d);
-    K.layout(el, "stock", [leadCard(d), mixCard(d), coverCard(d), marginCard(d), proposalsCard(d, ctx), productsCard(d), ads, setsCard(d, ads ? 4 : 12)].filter(Boolean));
+    K.layout(el, "stock", [catalogCard(ctx, redraw), leadCard(d), mixCard(d), coverCard(d), marginCard(d), proposalsCard(d, ctx), productsCard(d), ads, setsCard(d, ads ? 4 : 12)].filter(Boolean));
   }
 
   window.SCREENS = window.SCREENS || [];
