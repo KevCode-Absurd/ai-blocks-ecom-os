@@ -104,8 +104,10 @@ table.mem-tbl tr:hover .mem-ra .btn, table.mem-tbl tr:focus-within .mem-ra .btn 
 @media (max-width:767px) {
   .mem-cand { grid-template-columns:minmax(0,1fr); }
   .mem-act { justify-content:flex-end; }
+  .mem-evb, .mem-ra .btn { min-height:34px; height:auto; padding:6px 10px; }
+  .mem-oc { min-height:32px; height:auto; padding:4px 8px; }
   .mem-el li { grid-template-columns:56px minmax(0,1fr); grid-template-areas:"t k" "t w" "t o"; gap:4px 10px; }
   .mem-el time { grid-area:t; } .mem-ek { grid-area:k; } .mem-ewt { grid-area:w; white-space:normal; } .mem-el .mem-ocs { grid-area:o; }
   .modal .mem-two { grid-template-columns:minmax(0,1fr); }
-  .mem-bar select.field { max-width:none; flex:1 1 140px; }
+  .mem-bar select.field { max-width:none; flex:1 1 140px; min-height:36px; }
 }

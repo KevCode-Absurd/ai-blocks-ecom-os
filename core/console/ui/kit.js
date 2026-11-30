@@ -362,9 +362,9 @@
       ok(n.delta) || n.sub ? h("span", { class: "k-tm" }, ok(n.delta) ? delta(n.delta, n.good || "up", n.deltaTitle ? { title: n.deltaTitle } : undefined) : null, n.sub ? h("small", null, n.sub) : null) : null,
       sp);
   }
-  /** K.takeaway: the screen's metric header. 3-5 headline metrics + at most one short status label with an (i).
-      Backward compatible: `say` (a sentence) is never printed; it shows only inside the status (i) tooltip, with notes. */
-  function takeaway({ say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5 } = {}) {
+  /** K.takeaway: the screen's metric header. Optional plain-English `headline` strip sits above 3-6 headline metrics +
+      one short status label with an (i). Backward compatible: `say` stays inside the status (i) tooltip. */
+  function takeaway({ headline, say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5 } = {}) {
     const nums = numbers.filter(Boolean).slice(0, max).map(metric);
     const label = status || word0 || VERDICT[verdict] || VERDICT.neutral;
     const noteText = notes.slice(0, 3).map((n) => (typeof n === "string" ? n : n && n.text)).filter(Boolean);
@@ -374,7 +374,22 @@
     const act = action ? (action.href
       ? h("a", { class: "btn line sm k-ta", href: action.href }, action.label, html(icons.arrow))
       : h("button", { type: "button", class: "btn line sm k-ta", onclick: action.onClick }, action.label, html(icons.arrow))) : null;
-    return h("section", { class: ["k-take", "k-" + verdict, "k-in"], "aria-label": "Headline metrics", dataset: id ? { card: id } : null },
+    let hdNode = null;
+    if (headline) {
+      const hd = typeof headline === "string" ? { text: headline } : headline;
+      const hdText = hd && hd.text ? hd.text : "";
+      const hdAct = hd && hd.action ? (hd.action.href
+        ? h("a", { class: "k-hd-act", href: hd.action.href }, hd.action.label, html(icons.arrow))
+        : h("button", { type: "button", class: "k-hd-act", onclick: hd.action.onClick }, hd.action.label, html(icons.arrow))) : null;
+      if (hdText) {
+        hdNode = h("div", { class: ["k-headline", "k-" + (hd.verdict || verdict)] },
+          h("i", { class: "k-hd-dot", "aria-hidden": "true" }),
+          h("p", { class: "k-hd-text" }, hdText),
+          hdAct);
+      }
+    }
+    return h("section", { class: ["k-take", "k-" + verdict, hdNode && "has-hd", "k-in"], "aria-label": "Headline metrics", dataset: id ? { card: id } : null },
+      hdNode,
       h("div", { class: "k-tnums", style: { "--n": Math.max(1, nums.length) } }, nums),
       h("div", { class: "k-tside" }, st,
         noteText.length ? h("span", { class: "k-tnote" }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
@@ -521,10 +536,18 @@
     return { grid, redraw: draw };
   }
 
-  /* ================================================================== the rail: favourites, hidden, order */
+  /* ================================================================== the rail: 3-tier collapsible groups, favourites, hidden, order */
   const FIXED = new Set(["settings"]);   // always reachable (Appearance lives there)
+  const RAIL_OPEN_KEY = "aib-rail-open";
+  const RAIL_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+  function railOpenState() {
+    try { return JSON.parse(ls.get(RAIL_OPEN_KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveRailOpen(map) { ls.set(RAIL_OPEN_KEY, JSON.stringify(map)); }
+
   function rail(r) {
     const anchors = [...r.querySelectorAll("a[data-id]")];
+    const moreBtn = r.querySelector("#rail-more");
     if (!anchors.length) return;
     if (!r.dataset.kGroups || anchors.some((a) => a.dataset.grp === undefined)) {   // remember lib.js's groups once (the hairlines between them)
       let g = 0;
@@ -535,7 +558,7 @@
     const pins = (P.rail.pinned || []).filter((id) => anchors.some((a) => a.dataset.id === id));
     const hid = new Set((P.rail.hidden || []).filter((id) => !FIXED.has(id) && !pins.includes(id)));
     const order = P.rail.order || [];
-    const cur = location.hash.slice(1).split("/")[0];
+    const cur = location.hash.slice(1).split("/")[0] || "today";
     const groups = Array.from({ length: +r.dataset.kGroups }, () => []);
     for (const a of anchors) {
       a.hidden = hid.has(a.dataset.id) && a.dataset.id !== cur;
@@ -551,13 +574,35 @@
     }
     let names = [];
     try { names = JSON.parse(r.dataset.groups || "[]"); } catch (e) { names = []; }
+    const savedOpen = railOpenState();
     groups.forEach((g, i) => {
       g.sort((a, b) => (FIXED.has(a.dataset.id) ? 1 : 0) - (FIXED.has(b.dataset.id) ? 1 : 0) || rank(a.dataset.id) - rank(b.dataset.id));
-      if (!g.some((a) => !a.hidden)) { kids.push(...g); return; }
-      if (names[i]) kids.push(h("span", { class: "k-grph", "aria-hidden": "true" }, names[i]));   // a Linear-style group label
-      else if (i > 0) kids.push(h("hr", { "aria-hidden": "true" }));
-      kids.push(...g);
+      const visible = g.filter((a) => !a.hidden);
+      if (!visible.length) { kids.push(...g); return; }
+      const gname = names[i];
+      if (!gname) {
+        if (i > 0) kids.push(h("hr", { "aria-hidden": "true" }));
+        kids.push(...g);
+        return;
+      }
+      const hasCurrent = g.some((a) => a.dataset.id === cur);
+      const isOpen = hasCurrent || savedOpen[gname] === true;
+      const body = h("div", { class: "rail-sec-body" }, ...g);
+      const toggle = h("button", { type: "button", class: "rail-toggle", "aria-expanded": String(isOpen) },
+        h("span", { class: "rail-chev", html: RAIL_CHEV, "aria-hidden": "true" }),
+        h("span", { class: "rail-gn" }, gname),
+        h("span", { class: "rail-gcnt num" }, String(visible.length)),
+        h("b", { class: "badge rail-gbadge", hidden: true, "aria-hidden": "true" }));
+      const sec = h("div", { class: ["rail-sec", isOpen && "open"], dataset: { group: gname } }, toggle, body);
+      toggle.addEventListener("click", () => {
+        const next = !sec.classList.contains("open");
+        sec.classList.toggle("open", next);
+        toggle.setAttribute("aria-expanded", String(next));
+        const st = railOpenState(); st[gname] = next; saveRailOpen(st);
+      });
+      kids.push(sec);
     });
+    if (moreBtn) kids.push(moreBtn);
     r.replaceChildren(...kids);
   }
 

@@ -142,11 +142,14 @@
 .sg-calls p { margin:0; font:400 13px var(--sans); color:var(--muted); }
 
 @media (max-width:860px) {
-  .sg .sg-ck { grid-template-columns:70px minmax(0,1fr) 40px 32px; grid-template-areas:"s l p g" "s v v g"; row-gap:2px; padding-top:6px; padding-bottom:6px; }
+  .sg > *, .sg .card, .sg .k-body { min-width:0; max-width:100%; }
+  .sg .sg-ck { grid-template-columns:70px minmax(0,1fr) 40px 32px; grid-template-areas:"s l p g" "s v v g"; row-gap:2px; padding-top:8px; padding-bottom:8px; min-height:44px; }
   .sg .sg-ck .sg-sd { grid-area:s; } .sg .sg-ck-l { grid-area:l; } .sg .sg-ck-v { grid-area:v; } .sg .sg-ck-p { grid-area:p; } .sg .sg-ck-go { grid-area:g; } .sg .sg-ck-b { display:none; }
-  .sg .sg-fix { grid-template-columns:70px minmax(0,1fr) 18px; grid-template-areas:"s t c" "s w c"; row-gap:4px; padding-top:8px; padding-bottom:8px; }
+  .sg .sg-fix { grid-template-columns:70px minmax(0,1fr) 18px; grid-template-areas:"s t c" "s w c"; row-gap:4px; padding-top:10px; padding-bottom:10px; min-height:48px; }
   .sg .sg-fix .sg-sd { grid-area:s; align-self:start; padding-top:2px; } .sg .sg-fix-t { grid-area:t; white-space:normal; } .sg .sg-chev { grid-area:c; }
-  .sg .sg-fix > .sg-who { grid-area:w; justify-self:start; } .sg .sg-fix-mo, .sg .sg-fix > span:empty, .sg .sg-fix-n { display:none; }
-  .sg .sg-fact { grid-template-columns:70px minmax(0,1fr) 22px; grid-template-areas:"s t i" "s b i"; row-gap:2px; }
+  .sg .sg-fix > .sg-who { grid-area:w; justify-self:start; min-height:28px; } .sg .sg-fix-mo, .sg .sg-fix > span:empty, .sg .sg-fix-n { display:none; }
+  .sg .sg-fact { grid-template-columns:70px minmax(0,1fr) 32px; grid-template-areas:"s t i" "s b i"; row-gap:2px; padding-top:8px; padding-bottom:8px; }
   .sg .sg-fact .sg-sd { grid-area:s; align-self:start; padding-top:2px; } .sg .sg-fact-t { grid-area:t; } .sg .sg-fact-b { grid-area:b; } .sg .sg-fact > button { grid-area:i; } .sg .sg-fresh { display:none; }
+  .sg .sg-chip { min-height:32px; padding:4px 10px; }
+  .sg .sg-more > summary { min-height:36px; }
 }

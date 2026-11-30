@@ -1,5 +1,12 @@
 /* Ads Manager (screens/manager.js). The console's ink: black and white, green and red only for money up and down. */
 .am { display:grid; gap:var(--sp-3); min-width:0; }
+.am-verdict { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel-2); }
+.am-verdict.k-good .k-hd-dot { background:var(--up); }
+.am-verdict.k-bad .k-hd-dot { background:var(--down); }
+.am-verdict.k-attention .k-hd-dot { background:var(--warn); }
+.am-v-text { margin:0; flex:1; min-width:200px; font:500 13.5px/1.4 var(--sans); color:var(--text); }
+.am-v-btn { color:var(--violet); flex:none; }
+.am-v-btn:hover { color:var(--text); }
 .am-head { display:grid; gap:var(--sp-3); }
 .am-toolbar, .am-tools { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2); }
 .am-toolbar { justify-content:space-between; }
@@ -68,9 +75,12 @@
 .am-g.own.last::after { top:auto; bottom:-.5px; }
 .am-lv { color:var(--violet); font-weight:500; }
 .am-nmw { display:grid; min-width:0; }
-.am-nmw b { font:500 13px var(--sans); overflow:hidden; text-overflow:ellipsis; }
+.am-nmw b { font:500 13px/1.3 var(--sans); overflow:hidden; text-overflow:ellipsis; }
+.am-inspect { max-width:100%; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.am-inspect:hover { color:var(--violet); text-decoration:underline; text-underline-offset:2px; }
 .am-nmw small { font:400 11px var(--sans); color:var(--muted); overflow:hidden; text-overflow:ellipsis; }
 .am-nmw small:empty { display:none; }
+.am-new { display:inline-block; padding:1px 6px; border-radius:4px; background:var(--raise); font:500 11px/16px var(--sans); color:var(--muted); }
 .am-eff { color:var(--faint); }
 .am-expand { width:26px; height:26px; flex:none; display:inline-grid; place-items:center; border:0; border-radius:var(--r-sm);
   background:transparent; padding:0; color:var(--muted); cursor:pointer; }
@@ -140,9 +150,10 @@ button.am-expand:hover, .am-expand.open { color:var(--text); background:var(--ra
 .am-list { margin:0 0 6px; padding-left:18px; font:400 12.5px/1.5 var(--sans); }
 @media (max-width:760px) {
   .am-tabs { max-width:100%; }
-  .am-tab { padding-inline:8px; }
+  .am-tab { padding-inline:8px; min-height:36px; }
   .am-search { flex:1 1 100%; }
-  .am-tools > select { min-width:0; flex:1 1 120px; }
-  .am-nm { min-width:205px; max-width:250px; }
+  .am-tools > select { min-width:0; flex:1 1 120px; min-height:36px; }
+  .am-nm { min-width:210px; max-width:260px; white-space:normal; }
+  .am-inspect { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:1.3; }
   .am-rrs.two { grid-template-columns:minmax(0,1fr); }
 }

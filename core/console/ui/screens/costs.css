@@ -356,4 +356,8 @@ td.costs-cost input { width:100%; height:34px; box-sizing:border-box; border:1.5
   .costs .costs-flow { padding:var(--sp-4); }
   .costs .costs-ed .card-h .seg { width:100%; }
   .costs .costs-tbox { margin:0 calc(-1 * var(--sp-4)); }
+  .costs-title { min-height:34px; display:inline-flex; align-items:center; white-space:normal; }
+  .costs-histbtn { min-height:34px; padding:4px 8px; }
+  .costs-tag { min-height:26px; }
+  .costs .costs-loss-m .field { min-height:36px; height:auto; }
 }

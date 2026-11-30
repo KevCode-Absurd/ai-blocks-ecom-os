@@ -18,10 +18,29 @@
 .pfx-dc rect.p { fill:var(--pos); } .pfx-dc rect.l { fill:var(--neg); } .pfx-dc rect.off { fill:var(--line-2); }
 .pfx-dc-z { stroke:var(--line-2); stroke-width:1; vector-effect:non-scaling-stroke; }
 
+/* ------------------------------------------------------------------ sparse ranked list (< 5 items in Profit and loss by size) */
+.pfx-viz-slot[hidden] { display:none; }
+.pfx-rk-note { margin:0 0 10px; font:400 12px var(--sans); color:var(--muted); }
+.pfx-rk { display:grid; margin:0 calc(-1 * var(--sp-4)); }
+.pfx-rk-r { display:grid; grid-template-columns:minmax(140px,1.5fr) minmax(80px,1fr) 88px; align-items:center; gap:var(--sp-3); width:100%; padding:10px var(--sp-4); border:0; border-top:1px solid var(--line); background:transparent; color:inherit; text-align:left; font:inherit; }
+.pfx-rk-r.click { cursor:pointer; }
+.pfx-rk-r.click:hover, .pfx-rk-r.click:focus-visible { background:var(--panel-2); }
+.pfx-rk-n { display:grid; gap:2px; min-width:0; }
+.pfx-rk-n b { font:500 13px/1.35 var(--sans); color:var(--text); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.pfx-rk-n small { font:400 11.5px var(--sans); color:var(--muted); }
+.pfx-rk-bar { min-width:0; }
+.pfx-rk-trk { display:block; height:10px; border-radius:var(--r-xs); background:var(--raise); overflow:hidden; }
+.pfx-rk-trk i { display:block; height:100%; border-radius:var(--r-xs); }
+.pfx-rk-trk i.pos { background:var(--pos); }
+.pfx-rk-trk i.neg { background:var(--neg); }
+.pfx-rk-val { font:600 13px var(--sans); text-align:right; white-space:nowrap; }
+
 @media (max-width:860px) {
   .pfx .cmp-r { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 16px; grid-template-areas:"n n c" "s r c" "p p c" "d d c"; }
   .pfx-days { grid-area:d; }
   .pfx-days::before { content:"Last 30 days"; display:block; margin-bottom:4px; font:var(--t-label); font-size:11px; color:var(--muted); }
+  .pfx-rk-r { grid-template-columns:minmax(0,1fr) auto; gap:6px var(--sp-3); }
+  .pfx-rk-bar { grid-column:1 / -1; }
 }
 @media (max-width:767px) {
   .pfx-camps .card-h .k-seg { max-width:100%; overflow-x:auto; }

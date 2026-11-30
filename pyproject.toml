@@ -22,6 +22,8 @@ llm = ["litellm", "dspy"]
 agent = ["claude-agent-sdk>=0.2.187", "deepagents>=0.7.41,<0.8", "langchain-anthropic>=1.7", "langgraph-checkpoint-sqlite>=3.1"]
 # Other providers for Settings > Models when a job runs through Deep Agents (OpenAI, DeepSeek, Gemini, OpenAI-compatible).
 models = ["langchain-openai>=1.0", "langchain-deepseek>=1.0", "langchain-google-genai>=2.0"]
+# The console as a desktop app (core/desktop): the window (Edge WebView2 on Windows) and the builder of the .exe.
+desktop = ["pywebview>=6.2,<7", "pyinstaller>=6.22"]
 dev = ["pytest>=8"]
 
 [build-system]

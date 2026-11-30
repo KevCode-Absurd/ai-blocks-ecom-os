@@ -386,6 +386,11 @@
   .goals-do li > .info { grid-column:3; }
   .goals-do li > .goals-was, .goals-do li > .goals-same { grid-column:2; grid-row:2; justify-self:start; margin:-6px 0 6px; }
 }
+@media (max-width:767px) {
+  .goals-chip, .goals-chips.sm .goals-chip { min-height:34px; height:auto; padding:4px 10px 4px 4px; }
+  .goals-ib { width:34px; height:34px; }
+  .goals-preset { min-height:44px; }
+}
 @media (max-width:420px) {
   .goals-tiles { grid-template-columns:minmax(0,1fr); }
   .goals-tiles { gap:var(--sp-2); }
@@ -393,7 +398,7 @@
   .goals-dv { grid-template-columns:auto minmax(24px,1fr) auto; gap:4px 6px; }
   .goals-r { grid-template-columns:28px minmax(0,1fr) auto auto; gap:8px; padding-left:10px; }
   .goals-grip { display:none; }
-  .goals-ib { width:30px; height:30px; }
+  .goals-ib { width:34px; height:34px; }
 }
 
 /* ------------------------------------------------------------------ kit layout (28 Nov): every block is a K.card */

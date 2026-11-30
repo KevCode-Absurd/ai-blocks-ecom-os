@@ -234,7 +234,13 @@
       const allChecks = waiting.flatMap((x) => x.checks || []);
       const nPass = allChecks.filter((c) => c.status === "PASS").length, nFail = allChecks.filter((c) => c.status === "FAIL").length, nRun = allChecks.filter((c) => c.status !== "SKIP").length;
       const decided = data.items.filter((x) => x.status === "approved" || x.status === "rejected");
+      const headlineText = !waiting.length
+        ? "All clear — nothing is waiting for your approval right now."
+        : priced.length
+          ? `${waiting.length} proposal${waiting.length === 1 ? " waits" : "s wait"} for your yes, worth ${anyEst ? "about " : ""}${fmt.inr(total, { sign: true })}/mo if approved${nFail ? ` (${nFail} failed safety checks)` : nRun ? ` · ${nPass}/${nRun} checks passed` : ""}.`
+          : `${waiting.length} proposal${waiting.length === 1 ? " waits" : "s wait"} for your yes (tests and creative refreshes — priced once they run)${nRun ? ` · ${nPass}/${nRun} safety checks passed` : ""}.`;
       return K.takeaway({
+        headline: { text: headlineText, action: top ? { label: "Review first", onClick: () => jump(top.ticket_id) } : null },
         verdict: !waiting.length ? "good" : nFail ? "bad" : "attention",
         status: waiting.length ? `${waiting.length} need${waiting.length === 1 ? "s" : ""} you` : "All clear",
         say: waiting.length ? (priced.length ? `Worth ${anyEst ? "about " : ""}${fmt.inr(total)} a month if you approve the priced ones.` : "None of the waiting proposals moves money yet: tests and new creative are judged when they read out.") : "Nothing needs a yes. The agent checks again at its next run.",
@@ -282,7 +288,10 @@
       const box = h("div");
       const card = K.card({ id: "money", title: "Money at stake", span: 4, sub: `${vals.length} priced`, body: box,
         help: "Every priced proposal (waiting and decided) by what it is worth a month. Solid line: mean; dashed: median. Below zero costs money. " + EST_NOTE });
-      if (!vals.length) K.emptyState(box, UI.moneyHidden ? { art: "calm", title: "Hidden by the owner", hint: "Profit at stake is private." } : { art: "chart", title: "No priced proposals yet" });
+      if (!vals.length) K.emptyState(box, UI.moneyHidden ? { art: "calm", title: "Hidden by the owner", hint: "Profit at stake is private." }
+        : { art: "chart", title: "No rupee-priced proposals yet",
+          hint: "Tests and creative refreshes don't carry a monthly rupee estimate until they run. Budget and pause levers are priced automatically.",
+          action: { label: "Inspect campaign levers", href: "#analysis" } });
       else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: "₹ a month", split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
       return card;
     }
@@ -311,7 +320,7 @@
       const d = S.decisions[a.ticket_id];
       const at = S.decidedAt[a.ticket_id] || (d && d.at ? fmt.date(d.at) : "");
       const bar = h("span", { class: "ax-imp" }, e ? h("i", { class: ["k-anim", e.kind === "cost" && "cost"], style: { width: Math.max(3, (e.value / maxV) * 100) + "%" } }) : h("i", { class: "na" }));
-      const nm = h("span", { class: "ax-nm" }, h("b", null, sn.name), sn.stage ? h("small", null, sn.stage) : null);
+      const nm = h("span", { class: "ax-nm" }, h("b", { title: a.title || sn.name }, sn.name), sn.stage ? h("small", null, sn.stage) : null);
       const mv = h("span", { class: "ax-mv" }, bar, h("b", { class: ["num", !e && "none"] }, e ? (e.est ? "≈ " : "") + fmt.inr(signed(e), { sign: true }) : "—"));
       const r = h("li", { class: ["ax-row", st, a.ticket_id === justDecided && "just"], tabindex: "0", "data-id": a.ticket_id, role: "listitem",
         "aria-label": `${shortId(a.ticket_id)} ${side(a)}: ${a.title}. ${e ? fmt.inr(signed(e), { sign: true }) + " a month" : "not priced"}.` },

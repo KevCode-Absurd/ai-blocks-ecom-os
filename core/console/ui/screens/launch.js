@@ -2,8 +2,11 @@
    starts from the brand's launch defaults and its own history (GET /api/desk/launch/defaults); a "From your data" tag
    carries where each value came from, and Reset puts it back. Drafts autosave (POST /api/desk/launch/draft). Ads pick
    past creatives (GET /api/desk/launch/creatives) or a new upload (POST /api/desk/launch/upload, kept on this computer).
-   The preview is drawn here, not by Meta. Review lists every check and "Create in Meta as paused"
-   (POST /api/desk/launch/create, owner): with dry run on, the plan is written and nothing is sent.
+   The preview is drawn here, not by Meta. Review lists every check and "Create in Meta as a draft"
+   (POST /api/desk/launch/create, owner): with dry run on, the plan is written and nothing is sent. Live, Claude builds
+   it in Meta at once (uploads, campaign, ad sets, creatives, ads) as an Ads Manager draft, or paused when the account
+   has no draft mode; the Review card polls GET /api/desk/launch/status every 3 s for the step it is on. Nothing is
+   published: a person does that in Ads Manager.
    Keys: Alt+Left / Alt+Right step back and on, Ctrl+Enter next step, Ctrl+S save now. */
 (() => {
   "use strict";
@@ -11,7 +14,7 @@
   if (!UI || !K) return;
   const { h, fmt } = UI;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c1.5-4 4-7 9-9l4-4 1 1-4 4c-2 5-5 7.5-9 9z"/><path d="M14 10l-4-4M7 14l-2-2M10 17l2 2"/></svg>';
-  const ABOUT = { title: "Launch", body: "Build a new campaign from your own best settings, check it, and create it in Meta paused. Nothing spends until you switch it on in Ads Manager.", more: "launch" };
+  const ABOUT = { title: "Launch", body: "Build a new campaign from your own best settings, check it, and stage it in Meta as a draft (or paused). Nothing spends until someone publishes it in Ads Manager.", more: "launch" };
   const STEPS = [["campaign", "Campaign"], ["adsets", "Ad sets"], ["ads", "Ads"], ["review", "Review"]];
   const OBJ = { OUTCOME_SALES: "Sales", OUTCOME_TRAFFIC: "Traffic", OUTCOME_ENGAGEMENT: "Engagement", OUTCOME_AWARENESS: "Awareness", OUTCOME_LEADS: "Leads" };
   const CTA = { SHOP_NOW: "Shop now", BUY_NOW: "Buy now", ORDER_NOW: "Order now", LEARN_MORE: "Learn more", SEE_MORE: "See more", SIGN_UP: "Sign up", GET_OFFER: "Get offer", CONTACT_US: "Contact us" };
@@ -159,7 +162,7 @@
     slot.replaceChildren(K.takeaway({
       verdict: ck.errors.length ? "attention" : "neutral",
       status,
-      say: D.mode === "read" ? "Dry run is on: Create writes the plan and sends nothing." : "Create queues the calls for the agent; everything is made paused.",
+      say: D.mode === "read" ? "Dry run is on: Create writes the plan and sends nothing." : "Create stages the campaign in Ads Manager as a draft (or paused). Nothing spends until someone publishes it there.",
       notes: ck.errors.length ? [`${ck.errors.length} to fix before you create`] : [],
       numbers: [
         { id: "la-b", label: "Daily budget", value: fmt.inr(dailyTotal()), sub: cbo() ? "campaign" : "all ad sets", help: { body: "What the new campaign may spend a day.", more: "launch-budget" } },
@@ -400,10 +403,10 @@
         h("small", { class: "la-fs" }, "A past creative keeps its own text, link and settings.")));
       return;
     }
-    const file = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp,video/mp4,video/quicktime", class: "la-file", id: `la-file-${k}` });
+    const file = h("input", { type: "file", accept: "image/jpeg,image/png,video/mp4,video/quicktime", class: "la-file", id: `la-file-${k}` });
     const drop = h("label", { class: ["la-drop", ad.upload && "has"], for: `la-file-${k}` },
       ad.upload ? media(ad, "la-dropm") : null,
-      h("span", null, ad.upload ? "Replace file" : "Add an image or video"), h("small", { class: "muted" }, "JPG, PNG, WebP, MP4 or MOV, up to 30 MB"));
+      h("span", null, ad.upload ? "Replace file" : "Add an image or video"), h("small", { class: "muted" }, "JPG, PNG, MP4 or MOV, up to 30 MB"));
     const up = async (f) => {
       if (!f) return;
       if (f.size > 30 * 1024 * 1024) { K.toast("That file is over 30 MB.", "err"); return; }
@@ -554,14 +557,14 @@
       h("h3", { class: "la-h3" }, `Ads (${d.ads.length} creatives, ${d.ads.length * d.adsets.length} ads)`),
       d.ads.length ? h("div", { class: "la-rads" }, d.ads.map((ad) => h("div", { class: "la-rad" }, media(ad, "la-th"), h("span", null, ad.name || ad.label || "New creative"),
         h("small", { class: "muted" }, ad.source === "existing" ? "Past creative" : "New")))) : h("p", { class: "la-none" }, "No ads yet"),
-      h("h3", { class: "la-h3" }, "Meta calls", K.help({ body: "The exact calls the plan holds, in order. Each one creates an object paused.", more: "launch-create-paused" })), callsBox);
-    const btn = h("button", { type: "button", class: "btn primary la-go", disabled: true }, "Create in Meta as paused");
+      h("h3", { class: "la-h3" }, "Meta calls", K.help({ body: "The exact calls the plan holds, in order. Each one stages its object in the Ads Manager draft, or makes it paused. None publishes.", more: "launch-create-paused" })), callsBox);
+    const btn = h("button", { type: "button", class: "btn primary la-go", disabled: true }, "Create in Meta as a draft");
     const result = h("div", { class: "la-result" });
     btn.addEventListener("click", () => confirmCreate(btn, result));
     K.layout(box, "launch-review", [
       K.card({ id: "la-sum", title: "Everything", span: 8, body: summary }),
       K.card({ id: "la-ck", title: "Checks", span: 4, help: { body: "Red dots stop the create. The rest are worth a look.", more: "launch-checks" },
-        body: h("div", null, checksBox, btn, h("small", { class: "la-fs" }, D.mode === "read" ? "Dry run: the plan is saved, nothing is sent." : "Everything is created paused."), result) }),
+        body: h("div", null, checksBox, btn, h("small", { class: "la-fs" }, D.mode === "read" ? "Dry run: the plan is saved, nothing is sent." : "Staged as a draft in Ads Manager. Nothing spends until someone publishes it there."), result) }),
     ], { edit: false });
     if (S.dirty) await save();
     let r;
@@ -578,30 +581,74 @@
     if (r.calls) {
       const by = {};
       r.calls.forEach((x) => { by[x.tool] = (by[x.tool] || 0) + 1; });
-      callsBox.replaceChildren(h("dl", { class: "la-kv" }, Object.entries(by).map(([t, n]) => kv(t.replace("ads_create_", "Create ").replace("_", " "), `${n} × paused`))),
+      callsBox.replaceChildren(h("dl", { class: "la-kv" }, Object.entries(by).map(([t, n]) => kv(t.replace("ads_create_", "Create ").replace("_", " "), `${n} × draft`))),
         (r.pending || []).length ? h("small", { class: "la-fs" }, `${r.pending.length} new file${r.pending.length > 1 ? "s" : ""} to upload to Meta first`) : null);
     } else callsBox.replaceChildren(h("p", { class: "la-none" }, "Fix the red checks to see the calls"));
   }
   function confirmCreate(btn, result) {
     const d = S.draft;
     UI.modal({
-      title: "Create in Meta as paused",
+      title: "Create in Meta as a draft",
       body(b) {
+        const news = d.ads.filter((a) => a.source !== "existing").length;
         b.append(h("dl", { class: "la-kv" }, kv("Campaign", fullName()), kv("Ad sets", String(d.adsets.length)), kv("Ads", String(d.ads.length * d.adsets.length)),
-          kv("Daily budget", fmt.inr(dailyTotal())), kv("Status", "Paused"), kv("Mode", D.mode === "read" ? "Dry run, nothing sent" : D.mode === "draft" ? "Meta draft" : "Live account")));
+          kv("New files", String(news)), kv("Daily budget", fmt.inr(dailyTotal())), kv("Status", "Draft in Ads Manager (or paused)"),
+          kv("Mode", D.mode === "read" ? "Dry run, nothing sent" : D.mode === "draft" ? "Meta draft" : "Live account")),
+          h("p", { class: "la-fs" }, D.mode === "read" ? "Dry run: the plan is written, nothing goes to Meta."
+            : "Claude builds it in Meta now. Nothing spends until someone publishes it in Ads Manager."));
       },
-      actions: [{ label: "Cancel" }, { label: D.mode === "read" ? "Write the plan" : "Create paused", kind: "primary", onClick: () => { create(btn, result); } }],
+      actions: [{ label: "Cancel" }, { label: D.mode === "read" ? "Write the plan" : "Create draft", kind: "primary", onClick: () => { create(btn, result); } }],
     });
   }
   async function create(btn, result) {
     btn.disabled = true;
     try {
       const r = await CTX.api("/api/desk/launch/create", { method: "POST", body: { draft: S.draft } });
+      if (r.status === "running") { follow(r, result); loadDrafts(); return; }
       result.replaceChildren(h("div", { class: "la-done" }, h("b", null, r.status === "dry_run" ? "Plan written" : r.status === "waiting_for_agent" ? "Queued for the agent" : "Not made"),
         h("small", null, r.result), h("small", { class: "muted num" }, `${r.ticket_id} · ${r.plan_file}`)));
       K.toast(r.status === "dry_run" ? "Dry run: plan written, nothing sent." : r.result, r.status === "failed" ? "err" : "ok");
       loadDrafts();
     } catch (e) { K.toast(e.message, "err"); btn.disabled = false; }
+  }
+  /** live create: a dot + one line, polled every 3 s until Meta has it (or it stopped) */
+  function follow(r, result) {
+    const dot = h("i", { "aria-hidden": "true" }), line = h("b", null, "Creating in Meta"), sub = h("small", null, ""), foot = h("small", { class: "muted num" }, r.ticket_id);
+    const box = h("div", { class: "la-done la-run", "data-state": "running", role: "status", "aria-live": "polite" }, h("div", { class: "la-runl" }, dot, line), sub, foot);
+    result.replaceChildren(box);
+    const paint = (st) => {
+      box.dataset.state = st.status;
+      if (st.status === "running") {
+        line.textContent = st.step ? `Creating in Meta: step ${st.step} of ${st.of}, ${st.label}` : "Creating in Meta: starting";
+        sub.textContent = "Nothing spends until someone publishes it in Ads Manager.";
+        return false;
+      }
+      if (st.status === "created") {
+        line.textContent = st.staged_as_draft ? "Staged in Ads Manager as a draft" : "Created paused";
+        sub.textContent = st.staged_as_draft ? "Review and publish it there. Nothing spends until then." : "Switch it on in Ads Manager when ready.";
+        foot.replaceChildren(`Campaign ${st.campaign_id} · ${r.ticket_id} · `,
+          h("a", { href: st.ads_manager, target: "_blank", rel: "noopener noreferrer" }, "Open Ads Manager"));
+        K.toast(st.staged_as_draft ? "Staged in Ads Manager as a draft." : "Created paused in Meta.", "ok");
+      } else {
+        line.textContent = "Not made";
+        sub.textContent = st.result || st.error || "It stopped.";
+        K.toast("The create stopped. See the Review card.", "err");
+      }
+      loadDrafts();
+      return true;
+    };
+    let fails = 0;
+    const tick = async () => {
+      if (!result.isConnected) return;                       // left the screen: the run carries on in Meta
+      try {
+        const st = await CTX.api(`/api/desk/launch/status?id=${encodeURIComponent(r.ticket_id)}`);
+        fails = 0;
+        if (paint(st)) return;
+      } catch (e) { if (++fails >= 5) { line.textContent = "Lost track of the create"; sub.textContent = e.message; return; } }
+      setTimeout(tick, 3000);
+    };
+    paint({ status: "running", step: 0 });
+    setTimeout(tick, 1500);
   }
 
   /* ------------------------------------------------------------------ screen */
@@ -665,5 +712,5 @@
     addEventListener("keydown", keys);
   }
 
-  window.SCREENS.push({ id: "launch", label: "Launch", icon: ICON, render, about: ABOUT.body, keywords: "new campaign create launch builder ad set creative paused" });
+  window.SCREENS.push({ id: "launch", label: "Launch", icon: ICON, render, about: ABOUT.body, keywords: "new campaign create launch builder ad set creative paused draft" });
 })();

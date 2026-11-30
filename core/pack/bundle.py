@@ -3,6 +3,7 @@
     python -m core.pack.bundle --generic                       # any business: code, agent, playbook, docs, a blank brand
     python -m core.pack.bundle brand-01                         # one business: the above plus its workspace, report and memory
     python -m core.pack.bundle brand-01 --with-media --out dist/
+    python -m core.pack.bundle --generic --with-app            # also the Windows app (python -m core.desktop build first)
 
 What goes in (same layout as this repo, so every command works unchanged after unzipping):
   README.md, CLAUDE.md, docs/              start here, setup, permissions, data contract, how it works, memory, the
@@ -258,6 +259,8 @@ def scan(stage: Path, names: list[str], brand_dir: str | None) -> list[str]:
         if not p.is_file() or (p.suffix.lower() not in TEXT_SUFFIX and p.name != ".env.example") or p.stat().st_size > 60_000_000:
             continue
         rel = p.relative_to(stage).as_posix()
+        if rel.startswith("app/") and not rel.startswith("app/core/"):
+            continue   # the Windows app's bundled Python runtime and libraries; its core/ copy is scanned like core/
         try:
             text = p.read_text(encoding="utf-8", errors="ignore")
         except OSError:
@@ -279,7 +282,8 @@ def scan(stage: Path, names: list[str], brand_dir: str | None) -> list[str]:
 # ------------------------------------------------------------------ main
 
 def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bool = True, with_media: bool = False,
-          names: list[str] | None = None, zip_it: bool = True, force_gate: bool = False, gate_tests="recorded") -> dict:
+          names: list[str] | None = None, zip_it: bool = True, force_gate: bool = False, gate_tests="recorded",
+          with_app: Path | None = None) -> dict:
     gate = release_gate_for(brand, gate_tests)
     if not gate["passed"] and not force_gate:
         raise SystemExit("pack NOT built: the release gate did not pass. " + gate["say"]
@@ -327,6 +331,16 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
     # Docs: the hand-written guides, plus the generated data contract and handoff.
     (stage / "docs").mkdir(exist_ok=True)
     files["root"] = copy_tree(DOCS / "root", stage)   # one-click setup scripts and the Claude Code commands (.claude/commands/)
+    if with_app:   # the Windows app (core/desktop/build.py): "AI Blocks Media Buyer.exe" and its app/ folder at the root
+        with zipfile.ZipFile(with_app) as zf:
+            top = "AIBlocks-MediaBuyer/"
+            files["app"] = []
+            for n in zf.namelist():
+                if n.startswith(top) and not n.endswith("/"):
+                    t = stage / n[len(top):]
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    t.write_bytes(zf.read(n))
+                    files["app"].append(n[len(top):])
     for p in sorted(DOCS.glob("*.md")):
         if p.name in ("README.md", "CLAUDE.md"):
             shutil.copy2(p, stage / p.name)
@@ -340,7 +354,8 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
         "!/pack_versions/README.md\n*_PRIVATE.*\n__pycache__/\n.venv/\ndist/\nnode_modules/\n", encoding="utf-8")
     hits = scan(stage, names or [], brand)
     manifest = {"pack": label, "agent": agent, "agent_name": meta.get("name"), "agent_version": meta.get("version"), "brand": brand,
-                "built": str(date.today()), "cards": cards, "media_included": with_media, "practitioner_cards_included": with_practitioner,
+                "built": str(date.today()), "cards": cards, "media_included": with_media,
+                "app_included": Path(with_app).name if with_app else None, "practitioner_cards_included": with_practitioner,
                 "left_out": {"always": ["keys and .env", "agent transcripts", "internal evals",
                                         "simulated and test-value files", "superseded brand files", "raw source spreadsheets",
                                         "private card source list"],
@@ -397,14 +412,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--with-media", action="store_true", help="include ad images and videos and raw Meta responses (large)")
     ap.add_argument("--forbid-name", action="append", default=[], help="a name that must not appear outside the brand's own data (repeatable)")
     ap.add_argument("--no-zip", action="store_true")
+    ap.add_argument("--with-app", nargs="?", const="auto", help="include the Windows app: its zip, or the newest "
+                    "dist/AIBlocks-MediaBuyer-*-win64.zip (build it with python -m core.desktop build)")
     ap.add_argument("--force-gate", action="store_true", help="build although the release gate did not pass (recorded in PACK.json)")
     ap.add_argument("--run-tests", action="store_true", help="run the unit tests for the gate now (else the recorded result)")
     a = ap.parse_args(argv)
     if bool(a.brand) == a.generic:
         ap.error("give a brand folder or --generic, not both")
+    app = None
+    if a.with_app:
+        app = Path(a.with_app) if a.with_app != "auto" else max(
+            (REPO / "dist").glob("AIBlocks-MediaBuyer-*-win64.zip"), key=lambda p: p.stat().st_mtime, default=None)
+        if app is None or not app.is_file():
+            ap.error("no app zip: run python -m core.desktop build first, or give its path")
     names = a.forbid_name or [n for n in (os.environ.get("AIB_FORBID_NAMES", "").split(",")) if n]
     m = build(None if a.generic else a.brand, a.agent, Path(a.out), not a.no_practitioner_cards, a.with_media, names, not a.no_zip,
-              force_gate=a.force_gate, gate_tests="run" if a.run_tests else "recorded")
+              force_gate=a.force_gate, gate_tests="run" if a.run_tests else "recorded", with_app=app)
     print(json.dumps({k: m[k] for k in ("pack", "files", "bytes", "cards", "scan", "release_gate") if k in m} | {"zip": m.get("zip"), "zip_bytes": m.get("zip_bytes")}, indent=1))
     return 0
 

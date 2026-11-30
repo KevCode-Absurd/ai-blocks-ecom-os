@@ -22,7 +22,7 @@
   const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
   // keep the owner's choices while they move between screens
-  const st = { view: "all", sort: "spend", dir: -1, days: "all", size: "campaign", dist: null };
+  const st = { view: "all", sort: "spend", dir: -1, days: "all", size: "campaign", sizeViz: "auto", dist: null };
 
   /** "BL - TOF - Diwali Sale - Foundation campaign - 24/10" -> {name: "Diwali Sale - Foundation campaign", stage: "TOF", made: "24/10"} */
   function parseName(full) {
@@ -55,15 +55,35 @@
       star: winners.slice().sort((a, b) => b.profit_after_ads - a.profit_after_ads)[0],
       tier: TIER[d.margin_tier] || [String(d.margin_tier || "Unknown costs").toLowerCase().replace(/_/g, " "), "hold", "How profit is costed for this brand."] };
   }
+  function profitHeadline(d, F, days, pick) {
+    if (!F.C.length) return { text: "No campaigns spent in this date range." };
+    const when = days.length === 1 ? `on ${fmt.date(days[0].date)}` : `over ${days.length} days`;
+    const main = F.pa < 0
+      ? `You lost ${fmt.inr(Math.abs(F.pa))} after ads ${when}`
+      : F.pa > 0
+        ? `You made ${fmt.inr(F.pa, { sign: true })} after ads ${when}`
+        : `You broke even after ads ${when}`;
+    const cause = F.pa < 0 && F.losers.length
+      ? `${F.losers.length} campaign${F.losers.length === 1 ? "" : "s"} caused it${F.drag ? ` — ${parseName(F.drag.campaign).name} lost ${fmt.inr(Math.abs(F.drag.profit_after_ads))}${!(F.drag.purchases > 0) ? " with 0 sales" : ""}` : ""}`
+      : F.star
+        ? `${parseName(F.star.campaign).name} led with ${fmt.inr(F.star.profit_after_ads, { sign: true })}`
+        : `${F.winners.length} of ${F.C.length} campaigns made money`;
+    return {
+      text: `${main} — ${cause}.`,
+      action: F.drag ? { label: "Inspect biggest drag", onClick: () => pick(F.drag) }
+        : F.star ? { label: "Inspect top campaign", onClick: () => pick(F.star) } : null,
+    };
+  }
   function header(d, pick) {
     const F = facts(d), days = accountDays(d), lab = days.map((x) => x.date);
     return K.takeaway({
+      headline: profitHeadline(d, F, days, pick),
       verdict: !F.C.length ? "neutral" : F.pa < 0 ? "bad" : F.gap !== null && F.gap < 0 ? "attention" : "good",
       status: !F.C.length ? "No spend" : F.gap === null ? (F.pa < 0 ? "Losing money" : "Making money") : F.gap < 0 ? `${Math.round(-F.gap * 100)}% below break-even` : `${Math.round(F.gap * 100)}% above break-even`,
       say: F.C.length ? `${F.winners.length} of ${F.C.length} campaigns make money after ads. ${F.tier[2]}` : "No campaign spent in these days.",
       notes: F.tier[1] === "pos" ? [] : [F.tier[0]],
       numbers: [
-        { id: "pf-pa", label: K.term("pa"), num: F.pa, fmt: (v) => fmt.inr(v, { sign: true }), sub: `${days.length} days`, spark: days.map((x) => x.profit), labels: lab, sparkFmt: (v) => fmt.inr(v, { sign: true }) },
+        { id: "pf-pa", label: K.term("pa"), num: F.pa, fmt: (v) => fmt.inr(v, { sign: true }), sub: days.length === 1 ? fmt.date(days[0].date) : `${days.length} days`, spark: days.map((x) => x.profit), labels: lab, sparkFmt: (v) => fmt.inr(v, { sign: true }) },
         { id: "pf-roas", label: K.term("roas"), value: fmt.roas(F.T.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : null,
           help: `Sales Meta credits ÷ ad spend. Below break-even (${fmt.roas(F.be, { exact: true })}) the gross profit does not cover the ads.` },
         { id: "pf-spend", label: K.term("spend"), num: F.T.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.num(F.T.purchases)} orders`, spark: days.map((x) => x.spend), labels: lab },
@@ -87,15 +107,48 @@
       return { id: r.id, name: r.name, campaign_id: r.campaign_id || r.parent, spend: +r.spend, roas: ok(r.roas) ? +r.roas : 0, profit, purchases: +r.purchases || 0 };
     });
   }
+  function rankedSizeList(box, pts, F, camp, pick) {
+    const sortedPts = pts.slice().sort((a, b) => (a.size || 0) - (b.size || 0));
+    const maxAbs = Math.max(1, ...sortedPts.map((p) => Math.abs(p.size || 0)));
+    const list = h("div", { class: "pfx-rk", role: "list", "aria-label": "Ranked profit and loss" },
+      sortedPts.map((p) => {
+        const loss = (p.size || 0) < 0;
+        const pct = Math.max(3, (Math.abs(p.size || 0) / maxAbs) * 100);
+        const orders = p.c ? p.c.purchases || 0 : p.r ? p.r.purchases || 0 : 0;
+        const clickable = !!p.c;
+        const row = h(clickable ? "button" : "div", { type: clickable ? "button" : null, class: ["pfx-rk-r", clickable && "click"], role: "listitem",
+          onclick: clickable ? () => pick(p.c) : null },
+          h("div", { class: "pfx-rk-n" },
+            h("b", { title: p.c ? p.c.campaign : p.label }, p.label),
+            h("small", { class: "num" }, `${fmt.inr(p.x)} spend · ${fmt.num(orders)} order${orders === 1 ? "" : "s"} · ${fmt.roas(p.y, { exact: true })}${ok(F.be) ? ` (b/e ${fmt.roas(F.be, { exact: true })})` : ""}`)),
+          h("div", { class: "pfx-rk-bar", "aria-hidden": "true" },
+            h("span", { class: "pfx-rk-trk" }, h("i", { class: loss ? "neg" : "pos", style: { width: pct.toFixed(1) + "%" } }))),
+          h("b", { class: ["pfx-rk-val", "num", loss ? "neg-t" : "pos-t"] }, fmt.inr(p.size, { sign: true })));
+        return row;
+      }));
+    box.replaceChildren(
+      h("p", { class: "pfx-rk-note" }, `Showing ranked list (${pts.length} ${camp ? "campaign" : "ad set"}${pts.length === 1 ? "" : "s"} — scatter works best with 5+).`),
+      list);
+  }
   function bubbleCard(d, ads, pick) {
     const F = facts(d), box = h("div");
     const sets = adsetRows(ads, F.be);
+    let vizSlot = null;
     const draw = () => {
       const camp = st.size !== "adset" || !sets.length;
       const pts = camp
         ? F.C.filter((c) => c.spend > 0).map((c) => ({ x: c.spend, y: c.roas || 0, size: c.profit_after_ads || 0, label: parseName(c.campaign).name, tone: (c.profit_after_ads || 0) < 0 ? "neg" : "pos", c,
           extra: [{ value: fmt.num(c.purchases || 0), name: "orders", color: "transparent" }] }))
         : sets.map((r) => ({ x: r.spend, y: r.roas, size: r.profit || 0, label: r.name, tone: (r.profit || 0) < 0 ? "neg" : "pos", r }));
+      const useList = pts.length > 0 && pts.length < 5 && st.sizeViz !== "scatter";
+      if (vizSlot) {
+        vizSlot.hidden = !(pts.length > 0 && pts.length < 5);
+        if (!vizSlot.hidden) {
+          vizSlot.replaceChildren(K.seg([{ value: "list", label: "Ranked" }, { value: "scatter", label: "Scatter" }],
+            useList ? "list" : "scatter", (v) => { st.sizeViz = v; draw(); }, { small: true, label: "Chart type" }).el);
+        }
+      }
+      if (useList) { rankedSizeList(box, pts, F, camp, pick); return; }
       const medSpend = median(pts.map((p) => p.x));
       K.charts.bubble(box, pts, { xFmt: (v) => fmt.inr(v), yFmt: (v) => fmt.roas(v), sizeFmt: (v) => fmt.inr(v, { sign: true }), sizeLabel: camp ? "profit after ads" : "profit after ads, 7 days (est.)",
         xLabel: camp ? K.word("spend") : `${K.word("spend")}, 7 days`, yLabel: K.word("roas"), logX: true, height: 340,
@@ -103,10 +156,11 @@
         quads: ["Small winners", "Big winners", "Small losers", "Big losers"],
         onClick: (p) => (p.c ? pick(p.c) : null), label: "Profit and loss by size: spend against ROAS, bubble size is profit or loss" });
     };
-    const tools = sets.length ? [K.seg([{ value: "campaign", label: `Campaigns ${F.C.filter((c) => c.spend > 0).length}` }, { value: "adset", label: `Ad sets ${sets.length}` }], st.size,
-      (v) => { st.size = v; draw(); }, { small: true, label: "Level" }).el] : null;
+    vizSlot = h("span", { class: "pfx-viz-slot", hidden: true });
+    const tools = [vizSlot, ...(sets.length ? [K.seg([{ value: "campaign", label: `Campaigns ${F.C.filter((c) => c.spend > 0).length}` }, { value: "adset", label: `Ad sets ${sets.length}` }], st.size,
+      (v) => { st.size = v; st.sizeViz = "auto"; draw(); }, { small: true, label: "Level" }).el] : [])];
     const card = K.card({ id: "bubble", title: "Profit and loss by size", span: 8, hero: true, body: box, tools,
-      help: "Each bubble is a campaign (or an ad set over the last 7 days): right spent more, higher earned more per ₹, bigger lost or made more. Lines: break-even ROAS and the median spend. Big bubbles in the bottom right are where the money leaks. Click a campaign for its detail." });
+      help: "Shows each campaign (or 7-day ad set) by spend, ROAS and profit after ads. Below 5 items, a ranked list is shown automatically; switch to Scatter anytime. Click a campaign for its detail." });
     draw();
     return card;
   }
@@ -264,7 +318,7 @@
       ...[["spend", "Spend"], ["roas", "ROAS vs break-even"], ["profit", "Profit after ads"]].map(([k, l]) =>
         h("button", { type: "button", "aria-sort": st.sort === k ? (st.dir < 0 ? "descending" : "ascending") : "none",
           onclick: () => { if (st.sort === k) st.dir *= -1; else { st.sort = k; st.dir = -1; } if (onSort) onSort(); rows(listEl, d, onPick, onSort); } }, l, html(SORT))),
-      h("span", { class: "pfx-dh" }, `Last ${days.length} days`, info("One column a day: up and green made money after ads, down and red lost it, a flat tick did not spend. Taller is more (same scale on every row).")),
+      h("span", { class: "pfx-dh" }, days.length === 1 ? fmt.date(days[0]) : `Last ${days.length} days`, info("One column a day: up and green made money after ads, down and red lost it, a flat tick did not spend. Taller is more (same scale on every row).")),
       h("span"));
     const list = h("div", { class: "cmp-list", role: "list" });
     for (const c of C) {

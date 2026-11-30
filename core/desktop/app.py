@@ -1,0 +1,520 @@
+"""The console in its own window (core/desktop/PRD.md, "How it works").
+
+Order, for speed: take the single-copy lock, start the console server in a background thread (the heavy imports run
+there), then open the window at once on a still "Opening <brand>" page; the window moves to the console as soon as the
+server answers. Closing the window stops the server and saves the brand, the port and the window's place.
+
+    python -m core.desktop [brand_folder] [--port N] [--debug] [--timing FILE] [--add-shortcut]
+
+--timing FILE writes when each moment happened (ms after the process started): window shown, server ready, the
+overview's data answered and drawn, then a few screen switches. core/desktop/smoke.py --measure reads it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from pathlib import Path
+
+from core.desktop import APP_NAME, state
+
+
+def process_start() -> float:
+    """When this process started (epoch seconds): the moment of the double-click, as near as the system knows."""
+    if sys.platform == "win32":
+        try:
+            import ctypes  # noqa: PLC0415
+            from ctypes import wintypes as w  # noqa: PLC0415
+            k = ctypes.windll.kernel32
+            k.GetCurrentProcess.restype = w.HANDLE
+            k.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
+            ft = [w.FILETIME() for _ in range(4)]
+            if k.GetProcessTimes(k.GetCurrentProcess(), *[ctypes.byref(f) for f in ft]):
+                return ((ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime) / 1e7 - 11644473600
+        except Exception:  # noqa: BLE001
+            pass
+    return time.time()
+
+
+T0 = process_start()
+
+
+class Timing:
+    def __init__(self, path: str | None):
+        self.path = Path(path) if path else None
+        self.marks: dict = {}
+        self._lock = threading.Lock()
+
+    def mark(self, name: str, at: float | None = None, **extra) -> None:
+        if self.path is None:
+            return
+        with self._lock:
+            self.marks[name] = round(((at if at is not None else time.time()) - T0) * 1000, 1)
+            self.marks.update(extra)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.marks, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+
+
+class Server:
+    """The console server (core/console/serve.py make_server) in a background thread of this process."""
+
+    def __init__(self, port: int, timing: Timing):
+        self.port = port
+        self.timing = timing
+        self.httpd = None
+        self.error: str | None = None
+        self.ready = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def brand_root(self) -> Path | None:
+        return self.httpd.brand_root() if self.httpd is not None else None
+
+    def start(self, brand: Path) -> None:
+        self.ready.clear()
+        self.error = None
+        self.thread = threading.Thread(target=self._run, args=(Path(brand),), name="console-server", daemon=True)
+        self.thread.start()
+
+    @staticmethod
+    def _bundle(out: dict) -> None:
+        """The page's two bundles (core/console/bundle.py), built while the slow imports run: the build is mostly a
+        node syntax check (another process) and gzip, which both leave Python free."""
+        try:
+            from core.console import bundle as speed  # noqa: PLC0415  (light: standard library only)
+            b = speed.Bundles(Path(speed.__file__).with_name("ui"))
+            b.fresh()
+            out["bundles"] = b
+        except Exception:  # noqa: BLE001  (make_server builds them itself)
+            traceback.print_exc()
+
+    def _run(self, brand: Path) -> None:
+        try:
+            pre: dict = {}
+            tb = threading.Thread(target=self._bundle, args=(pre,), name="console-bundles", daemon=True)
+            tb.start()
+            from core.console.serve import make_server  # noqa: PLC0415  (pandas, duckdb: the slow imports, off the window's thread)
+            self.timing.mark("server_imported")
+            tb.join(15)
+            try:
+                self.httpd = make_server(brand, self.port, host="127.0.0.1", bundles=pre.get("bundles"))
+            except OSError:   # the port was taken between the check and the bind: any free one
+                self.port = state.choose_port(None)
+                self.httpd = make_server(brand, self.port, host="127.0.0.1", bundles=pre.get("bundles"))
+            self.timing.mark("server_ready")
+        except BaseException as e:  # noqa: BLE001
+            traceback.print_exc()
+            self.error = f"{type(e).__name__}: {e}"
+            self.ready.set()
+            return
+        self.ready.set()
+        threading.Thread(target=self._warm, name="console-warm", daemon=True).start()
+        self.httpd.serve_forever(poll_interval=0.25)
+
+    def _warm(self) -> None:
+        """Fetch what the first screen asks for first, so the reads and the database file are warm."""
+        import http.client  # noqa: PLC0415
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+            c.request("GET", "/api/brand", headers={"Accept-Encoding": "gzip"})
+            c.getresponse().read()
+            c.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def stop(self) -> None:
+        """Stop answering, let answers already being written finish (a second at most), then free the port."""
+        if self.httpd is not None:
+            self.httpd.handle_error = lambda *a: None   # the window is gone: broken connections are expected now
+            self.httpd.shutdown()
+            for t in threading.enumerate():
+                if t.daemon and "process_request" in t.name:
+                    t.join(1.0)
+            self.httpd.server_close()
+        if self.thread is not None:
+            self.thread.join(5)
+
+
+def dark_mode() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg  # noqa: PLC0415
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def _esc(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>
+:root{{color-scheme:light dark;--bg:#fff;--fg:#0b0b0c;--mute:#6b6b70;--line:#e4e4e7}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#0b0b0c;--fg:#f4f4f5;--mute:#a1a1aa;--line:#27272a}}}}
+html,body{{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.5 "Segoe UI",system-ui,sans-serif}}
+main{{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;text-align:center}}
+h1{{font-size:18px;font-weight:600;margin:0}} p{{margin:0;color:var(--mute);max-width:440px}}
+.bar{{width:160px;height:2px;background:var(--line);overflow:hidden;border-radius:2px}}
+.bar i{{display:block;width:40%;height:100%;background:var(--fg);animation:m 1.1s ease-in-out infinite}}
+@keyframes m{{0%{{transform:translateX(-100%)}}100%{{transform:translateX(250%)}}}}
+button{{font:inherit;font-weight:600;padding:8px 16px;border-radius:8px;border:1px solid var(--fg);background:var(--fg);color:var(--bg);cursor:pointer}}
+button.line{{background:transparent;color:var(--fg)}} code{{font:12px ui-monospace,Consolas,monospace}} #err{{color:#dc2626}}
+</style></head><body><main>{body}</main><script>{script}</script></body></html>"""
+
+
+def loading_page(label: str) -> str:
+    return PAGE.format(title=_esc(APP_NAME), script="", body=f"<h1>Opening {_esc(label)}</h1><div class='bar'><i></i></div>")
+
+
+def first_run_page() -> str:
+    body = ("<h1>Choose your brand</h1><p>Pick the brand's folder: <code>clients/&lt;brand&gt;</code> inside the pack. "
+            "No brand yet? Double-click <b>setup.cmd</b> in the pack folder first, then open this app again.</p>"
+            "<button id='pick'>Choose the brand folder</button><p id='err'></p>")
+    script = ("document.getElementById('pick').onclick=async()=>{const e=document.getElementById('err');e.textContent='';"
+              "const r=await window.pywebview.api.pick_brand();if(r&&r.error)e.textContent=r.error;};")
+    return PAGE.format(title=_esc(APP_NAME), body=body, script=script)
+
+
+def error_page(msg: str) -> str:
+    body = (f"<h1>The console could not start</h1><p id='err'>{_esc(msg)}</p>"
+            "<button id='again'>Try again</button><button id='pick' class='line'>Choose another brand folder</button>")
+    script = ("document.getElementById('again').onclick=()=>window.pywebview.api.retry();"
+              "document.getElementById('pick').onclick=async()=>{const r=await window.pywebview.api.pick_brand();"
+              "if(r&&r.error)document.getElementById('err').textContent=r.error;};")
+    return PAGE.format(title=_esc(APP_NAME), body=body, script=script)
+
+
+# Links: another site opens in the normal browser; a console page meant for a new tab (the guide) opens in a second
+# window. Downloads (attachment answers, blob: links) stay with the window engine, which asks where to save.
+LINKS_JS = r"""(function(){if(window.__aibDesk)return;window.__aibDesk=1;
+document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;
+if(!a||a.hasAttribute('download'))return;var u;try{u=new URL(a.getAttribute('href'),location.href)}catch(x){return}
+var web=u.protocol==='http:'||u.protocol==='https:';
+if((web&&u.origin!==location.origin)||u.protocol==='mailto:'){e.preventDefault();window.pywebview.api.open_external(u.href);return}
+if(web&&a.target==='_blank'){e.preventDefault();window.pywebview.api.open_window(u.href)}},true);})();"""
+
+SHORTCUT_JS = r"""(function(){if(document.getElementById('aib-sc'))return;var b=document.createElement('div');b.id='aib-sc';
+b.setAttribute('role','status');b.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99999;'+
+'display:flex;gap:10px;align-items:center;padding:10px 12px 10px 16px;border-radius:10px;font:13px "Segoe UI",system-ui,sans-serif;'+
+'background:#0b0b0c;color:#f4f4f5;box-shadow:0 8px 24px rgba(0,0,0,.25)';
+b.innerHTML='<span>Add @APP@ to the Start menu?</span>';
+function btn(t,main,f){var x=document.createElement('button');x.textContent=t;x.style.cssText='font:inherit;font-weight:600;cursor:pointer;'+
+'padding:5px 12px;border-radius:7px;border:1px solid #f4f4f5;'+(main?'background:#f4f4f5;color:#0b0b0c':'background:transparent;color:#f4f4f5');
+x.onclick=f;b.appendChild(x)}
+btn('Add',1,async function(){var r=await window.pywebview.api.add_shortcut();b.firstChild.textContent=r&&r.ok?'Added to the Start menu.':'Could not add it: '+((r&&r.error)||'');
+setTimeout(function(){b.remove()},2500);while(b.children.length>1)b.lastChild.remove()});
+btn('Not now',0,function(){window.pywebview.api.dismiss_shortcut();b.remove()});document.body.appendChild(b)})();""".replace("@APP@", APP_NAME)
+
+# --timing: the overview's data and drawing, then screen switches, timed by the console's own progress bar (lib.js
+# show(): #progress turns "done" when a screen has rendered).
+TIMING_JS = r"""(function(){if(window.__aibTiming)return;window.__aibTiming=1;var T=performance.timeOrigin;
+function now(){return T+performance.now()}
+function done(id){var p=document.getElementById('progress');var pg=document.querySelector('.page[data-screen="'+id+'"]:not(.next)');
+return !!(p&&/\bdone\b/.test(p.className)&&pg)}
+function until(f,cb,lim){var t=now();(function tick(){if(f())return requestAnimationFrame(function(){requestAnimationFrame(function(){cb(now())})});
+if(now()-t>(lim||60000))return cb(null);requestAnimationFrame(tick)})()}
+function api(cb){if(window.pywebview&&window.pywebview.api&&window.pywebview.api.timing)cb();else window.addEventListener('pywebviewready',cb,{once:true})}
+var first=(location.hash.slice(1).split('/')[0])||'today';
+until(function(){return done('today')||done(first)},function(t){
+ var ov=performance.getEntriesByType('resource').filter(function(e){return e.name.indexOf('/api/desk/overview')>=0})[0];
+ var out={page_start:T,overview_rendered:t,overview_api:ov?T+ov.responseEnd:null,first_screen:document.querySelector('.page')&&document.querySelector('.page').dataset.screen};
+ var seq=['actions','manager','agent','profit','today'],sw={};
+ function next(i){if(i>=seq.length){out.switches=sw;out.res=performance.getEntriesByType('resource').map(function(e){var u=new URL(e.name);
+  return [u.pathname+u.search.slice(0,40),Math.round(e.startTime),Math.round(e.responseEnd)]});api(function(){window.pywebview.api.timing(out)});return}
+  var id=seq[i],t0=now();location.hash='#'+id;until(function(){return done(id)},function(t1){sw[id]=t1?Math.round(t1-t0):null;setTimeout(function(){next(i+1)},300)},20000)}
+ setTimeout(function(){next(0)},4000);   // switches once the first screen's follow-up reads have settled
+});})();"""
+
+
+class Api:
+    """What the pages in the window may ask the app for (pywebview's js_api). Attributes stay private: pywebview
+    exposes every public one to the page."""
+
+    def __init__(self, app: "App"):
+        self._app = app
+
+    def open_external(self, url: str) -> bool:
+        if state.is_external(url, self._app.server.url) and str(url).split(":", 1)[0].lower() in state.OPEN_OUTSIDE:
+            webbrowser.open(str(url))
+            return True
+        return False
+
+    def open_window(self, url: str) -> bool:
+        if not state.is_own(url, self._app.server.url):
+            return self.open_external(url)
+        import webview  # noqa: PLC0415
+        w = webview.create_window(f"{APP_NAME} — Guide" if "/guide" in str(url) else APP_NAME, str(url),
+                                  width=1100, height=820, js_api=self, background_color=self._app.bg)
+        w.events.loaded += lambda: w.run_js(LINKS_JS)
+        return True
+
+    def pick_brand(self):
+        import webview  # noqa: PLC0415
+        got = self._app.window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not got:
+            return {"cancelled": True}
+        folder = Path(got[0] if isinstance(got, (list, tuple)) else got)
+        if not state.is_brand(folder):
+            return {"error": f"{folder.name} is not a brand folder (it has no workspace.yaml). Pick clients/<brand> "
+                             "inside the pack, or run setup.cmd first."}
+        self._app.open_brand(folder)
+        return {"ok": True}
+
+    def retry(self):
+        self._app.open_brand(self._app.brand)
+        return {"ok": True}
+
+    def add_shortcut(self):
+        from core.desktop import shortcut  # noqa: PLC0415
+        r = shortcut.add(state.repo_root(), self._app.home)
+        self._app.settings["shortcut_offered"] = True
+        return r
+
+    def dismiss_shortcut(self):
+        self._app.settings["shortcut_offered"] = True
+        return True
+
+    def timing(self, data: dict):
+        """The page's own clock (epoch ms) turned into ms after the process started."""
+        ms = lambda v: round(float(v) - T0 * 1000, 1) if v else None  # noqa: E731
+        self._app.timing.mark("timing_done", page_start=ms(data.get("page_start")), overview_api=ms(data.get("overview_api")),
+                              overview_rendered=ms(data.get("overview_rendered")), first_screen=data.get("first_screen"),
+                              switch_ms=data.get("switches") or {}, resources=data.get("res") or [])
+        return True
+
+
+class App:
+    def __init__(self, args):
+        self.args = args
+        self.home = state.app_home()
+        self.timing = Timing(args.timing or os.environ.get("AIB_DESKTOP_TIMING"))
+        self.settings = state.load_settings(self.home)
+        self.brand: Path | None = None
+        self.window = None
+        self.place: dict = {}
+        self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
+        self.server = Server(state.choose_port(args.port or self.settings.get("port")), self.timing)
+
+    # ---- brand and server
+    def open_brand(self, folder: Path | None) -> None:
+        """Start (or restart) the server for a brand and move the window to it when it answers."""
+        if folder is None:
+            return
+        self.brand = Path(folder).resolve()
+        if self.server.httpd is not None:
+            self.server.stop()
+            self.server.httpd = None
+        if self.window is not None:
+            self.window.load_html(loading_page(state.brand_label(self.brand)))
+            self.window.set_title(state.title(self.brand))
+        self.server.start(self.brand)
+        threading.Thread(target=self._go, name="desktop-go", daemon=True).start()
+
+    def _go(self) -> None:
+        self.server.ready.wait(120)
+        if self.window is None:
+            return
+        if self.server.error or self.server.httpd is None:
+            self.window.load_html(error_page(self.server.error or "The console did not answer."))
+            return
+        self.window.load_url(self.server.url + "/")
+
+    # ---- window events
+    def on_loaded(self) -> None:
+        w = self.window
+        try:
+            url = w.get_current_url() or ""
+        except Exception:  # noqa: BLE001
+            url = ""
+        if not state.is_own(url, self.server.url):
+            return
+        self.timing.mark("console_loaded")
+        w.run_js(LINKS_JS)
+        if self.timing.path is not None:
+            w.run_js(TIMING_JS)
+        root = self.server.brand_root()
+        if root is not None and root != self.brand:   # the console's brand menu switched brands
+            self.brand = root
+        w.set_title(state.title(self.brand))
+        if sys.platform == "win32" and not self.settings.get("shortcut_offered") and not getattr(self, "_offered", False):
+            self._offered = True
+            w.run_js(SHORTCUT_JS)
+
+    def on_moved(self, x, y) -> None:
+        if not self.place.get("maximized"):
+            self.place.update(x=int(x), y=int(y))
+
+    def on_resized(self, width, height) -> None:
+        if not self.place.get("maximized"):
+            self.place.update(width=int(width), height=int(height))
+
+    def focus(self) -> None:
+        w = self.window
+        if w is None:
+            return
+        try:
+            w.restore()
+            w.show()
+            w.on_top = True
+            w.on_top = False
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
+    def quit(self) -> None:
+        w = self.window
+        if w is not None:
+            w.events.shown.wait(20)   # a close asked for while the window is still being made waits for it
+            w.destroy()
+
+    # ---- run
+    def run(self) -> int:
+        inst = state.Instance(self.home)
+        if not inst.acquire():   # another copy runs: bring it forward (it may still be starting) and leave
+            for _ in range(40):
+                if state.Instance.send(self.home, "focus"):
+                    return 0
+                time.sleep(0.1)
+            print(f"{APP_NAME} is already running.")
+            return 0
+        try:
+            return self._run(inst)
+        finally:
+            inst.release()
+
+    def _run(self, inst: state.Instance) -> int:
+        from core.desktop import splash  # noqa: PLC0415
+        brand, why = state.choose_brand(self.args.brand_folder, self.settings, state.repo_root())
+        self.brand = brand.resolve() if brand is not None else None
+        place = state.window_place(self.settings.get("window"), splash.screens())
+        self.place = dict(place)
+        # 1. a plain window at once (the real one needs .NET and WebView2: about half a second)
+        label = state.brand_label(self.brand)
+        sp = splash.Splash(state.title(self.brand), f"Opening {label}" if self.brand else "Opening",
+                           place, bg=self.bg, fg="#A1A1AA" if self.bg != "#FFFFFF" else "#6B6B70").open()
+        self.timing.mark("splash_shown")
+        # 2. the server: its slow imports overlap with the real window loading
+        if self.brand is not None:
+            self.server.start(self.brand)
+        import webview  # noqa: PLC0415
+        webview.settings["ALLOW_DOWNLOADS"] = True
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        html = loading_page(label) if self.brand else first_run_page()
+        self.window = w = webview.create_window(
+            state.title(self.brand), html=html, js_api=Api(self), width=place["width"], height=place["height"],
+            x=place["x"], y=place["y"], min_size=state.MIN_SIZE, maximized=place["maximized"], background_color=self.bg,
+            text_select=True, zoomable=True)
+        def shown():
+            self.timing.mark("window_shown")
+            sp.close()
+
+        w.events.shown += shown
+        w.events.loaded += self.on_loaded
+        w.events.moved += self.on_moved
+        w.events.resized += self.on_resized
+        w.events.maximized += lambda: self.place.update(maximized=True)
+        w.events.restored += lambda: self.place.update(maximized=False)
+        inst.listen(self.focus, self.quit, console_port=self.server.port, brand=str(self.brand or ""), why=why)
+
+        def started():
+            if self.brand is not None:
+                threading.Thread(target=self._go, name="desktop-go", daemon=True).start()
+            inst.update(console_port=self.server.port)
+
+        self.home.mkdir(parents=True, exist_ok=True)
+        webview.start(started, gui="edgechromium" if sys.platform == "win32" else None, debug=bool(self.args.debug),
+                      private_mode=False, storage_path=str(self.home / "webview"))
+        # the window is closed: stop the server, remember the brand, the port and the window's place
+        self.window = None
+        try:   # a safety net: if anything below hangs, name the threads in the log and end the process anyway
+            import faulthandler  # noqa: PLC0415
+            faulthandler.dump_traceback_later(15, exit=True, file=sys.stderr)
+        except Exception:  # noqa: BLE001  (no real stderr file)
+            pass
+        root = self.server.brand_root() or self.brand
+        self.server.stop()
+        self.timing.mark("closed")
+        self.settings.update(window=self.place, port=self.server.port)
+        if root is not None:
+            self.settings["brand"] = str(root)
+        state.save_settings(self.home, self.settings)
+        return 0
+
+
+def _log_to_file(home: Path) -> None:
+    """A windowed exe has no console: print() and tracebacks go to desktop.log in the app's folder."""
+    if sys.stdout is None or sys.stderr is None:
+        home.mkdir(parents=True, exist_ok=True)
+        f = open(home / "desktop.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stdout or f
+        sys.stderr = sys.stderr or f
+
+
+def quiet_children() -> bool:
+    """Windows: a window app has no console, so each console program the console starts (node, claude, powershell,
+    python jobs) would open a black console window of its own. Start them without one. True when applied."""
+    if sys.platform != "win32":
+        return False
+    import ctypes  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    if ctypes.windll.kernel32.GetConsoleWindow() or getattr(subprocess.Popen, "_aib_quiet", False):
+        return False   # started from a terminal: children share it, as they would from the command line
+    orig = subprocess.Popen.__init__
+    no_window, own = 0x08000000, 0x00000008 | 0x00000010   # CREATE_NO_WINDOW; DETACHED_PROCESS, CREATE_NEW_CONSOLE
+
+    def init(self, *a, **k):
+        flags = k.get("creationflags", 0) or 0
+        if not flags & own:
+            k["creationflags"] = flags | no_window
+        orig(self, *a, **k)
+
+    subprocess.Popen.__init__ = init
+    subprocess.Popen._aib_quiet = True
+    return True
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m core.desktop", description=f"{APP_NAME}: the console in its own window")
+    ap.add_argument("brand_folder", nargs="?", help="a brand folder or brand id; leave out for the last one used")
+    ap.add_argument("--port", type=int, help="the local port (default: the last one, else any free one)")
+    ap.add_argument("--debug", action="store_true", help="the window engine's developer tools")
+    ap.add_argument("--timing", help="write timings (ms after start) to this JSON file")
+    ap.add_argument("--add-shortcut", action="store_true", help="add the app to the Start menu (Windows) and exit")
+    a = ap.parse_args(argv)
+    home = state.app_home()
+    _log_to_file(home)
+    quiet_children()
+    if a.add_shortcut:
+        from core.desktop import shortcut  # noqa: PLC0415
+        r = shortcut.add(state.repo_root(), home)
+        s = state.load_settings(home)
+        s["shortcut_offered"] = True
+        state.save_settings(home, s)
+        print(r.get("path") or r.get("error"))
+        return 0 if r.get("ok") else 1
+    code = App(a).run()
+    # The window and server are closed and the settings saved. Leave now: daemon threads (a request still being
+    # answered, the window engine's own) must not run while Python shuts down.
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    if sys.platform == "win32":   # not ExitProcess: the window engine's .NET parts can hang a normal exit
+        import ctypes  # noqa: PLC0415
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        k.TerminateProcess(k.GetCurrentProcess(), code)
+    os._exit(code)

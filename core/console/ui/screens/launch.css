@@ -162,6 +162,14 @@
 .la-result:empty { display:none; }
 .la-done { display:grid; gap:4px; margin-top:var(--sp-3); padding:10px 12px; border-radius:var(--r-md); background:var(--panel-2); box-shadow:var(--sh-inset); }
 .la-done b { font:600 13px var(--sans); } .la-done small { font:400 12px/1.45 var(--sans); overflow-wrap:anywhere; }
+.la-runl { display:flex; align-items:center; gap:8px; min-width:0; }
+.la-runl i { flex:none; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.la-run[data-state="running"] .la-runl i { animation:la-pulse 1.4s ease-in-out infinite; }
+.la-run[data-state="created"] .la-runl i { background:var(--up); }
+.la-run[data-state="failed"] .la-runl i { background:var(--down); }
+.la-run a { color:var(--accent); }
+@keyframes la-pulse { 50% { opacity:.35; } }
+@media (prefers-reduced-motion: reduce) { .la-run .la-runl i { animation:none; } }
 
 @media (max-width:860px) {
   .la-form, .la-row, .la-data.wide { grid-template-columns:minmax(0,1fr); }

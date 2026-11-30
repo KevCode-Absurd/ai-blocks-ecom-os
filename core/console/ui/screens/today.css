@@ -37,6 +37,8 @@
 .td-live .card-h { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; }
 .td-live .k-empty { padding:6px 0; min-height:0; }
 .td-live .k-empty svg { display:none; }
+.td-early-pill { margin-left:4px; }
+.td-early-note { margin:8px 2px 2px; font:400 12px/1.45 var(--sans); color:var(--muted); }
 .td-asof { font-size:12px; color:var(--muted); margin-left:auto; }
 @media (max-width:760px) { .td-live .k-kpis { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 
@@ -47,17 +49,21 @@
 .ov-c { display:grid; gap:10px; padding:14px var(--sp-4); border-top:1px solid var(--line); min-width:0; }
 .ov-c-top { display:grid; grid-template-columns:minmax(180px,1.4fr) minmax(0,1.6fr) 128px; align-items:center; gap:16px; min-width:0; }
 .ov-nm { display:grid; gap:3px; min-width:0; }
-.ov-nm-1 { display:flex; align-items:center; gap:8px; min-width:0; }
-.ov-nm-1 b { font:600 13px/1.35 var(--sans); color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-.ov-stage { flex:none; padding:1px 6px; border-radius:4px; background:var(--raise); color:var(--text-2); font:500 11px/16px var(--sans); }
+.ov-nm-1 { display:flex; align-items:flex-start; gap:8px; min-width:0; }
+.ov-nm-1 b { font:600 13px/1.35 var(--sans); color:var(--text); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-width:0; }
+.ov-stage { flex:none; margin-top:1px; padding:1px 6px; border-radius:4px; background:var(--raise); color:var(--text-2); font:500 11px/16px var(--sans); }
 .ov-st { font:400 12px var(--sans); color:var(--muted); justify-self:start; }
 .ov-nums { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; margin:0; }
 .ov-nums div { display:grid; gap:2px; min-width:0; }
 .ov-nums dt { font:500 12px var(--sans); color:var(--muted); white-space:nowrap; }
 .ov-nums dd { margin:0; font:500 16px/1.25 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ov-nums dd small { display:block; margin-top:1px; font:400 12px var(--sans); color:var(--faint); }
+.ov-nums dd small { display:block; margin-top:1px; font:400 11.5px var(--sans); color:var(--faint); }
 .ov-nums div:has(small) { align-self:start; }
 .ov-ar { margin-right:4px; font-size:9px; vertical-align:2px; color:var(--violet); }
+.ov-ar.up { color:var(--up); } .ov-ar.dn { color:var(--down); }
+.ov-bar { display:block; width:100%; max-width:96px; height:3px; margin-top:4px; border-radius:2px; background:var(--raise); overflow:hidden; }
+.ov-bar i { display:block; height:100%; border-radius:2px; background:var(--violet); }
+.ov-bar i.up { background:var(--up); } .ov-bar i.dn { background:var(--down); }
 .ov-tr { display:grid; gap:2px; justify-items:end; }
 .ov-tr small { font:400 11px var(--sans); color:var(--faint); }
 .ov-spark { width:112px; height:28px; overflow:visible; }

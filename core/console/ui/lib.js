@@ -942,13 +942,18 @@
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  /* The buyer's desk first (PRD-buyer-desk.md section 5): the screens a media buyer runs the account from. */
-  const ORDER = ["today", "analysis", "plan", "experiments", "launch", "manager", "actions",
-    "ads", "approvals", "agent", "profit", "mix", "goals", "pacing", "budget", "stock", "simulator", "signals", "lift", "lessons",
-    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "settings", "people", "setup"];
-  const BREAK_AFTER = new Set(["actions", "lessons", "capi", "traces"]);
-  /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group has none */
-  const GROUPS = [null, "Performance", "Data", "Agent", "Workspace"];
+  /* Simpler 3-tier nav (HANDOFF.md #1):
+     1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch
+     2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
+     3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
+  const ORDER = ["today", "manager", "actions", "analysis", "plan", "launch",
+    "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "ads", "agent", "approvals", "goals",
+    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings"];
+  const BREAK_AFTER = new Set(["launch", "goals"]);
+  /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group is the daily desk */
+  const GROUPS = [null, "Weekly review", "Setup & data"];
+  const MOBILE_PRIMARY = new Set(["today", "manager", "actions", "analysis"]);
+  const SHORT_LABELS = { today: "Overview", manager: "Ads", actions: "Actions", analysis: "Analysis" };
   function groupOf(id) {
     let g = 0;
     for (const x of ORDER) { if (x === id) return GROUPS[g]; if (BREAK_AFTER.has(x)) g++; }
@@ -1030,23 +1035,111 @@
     else { p.className = "progress done"; }
   }
 
+  function openMobileMenu() {
+    const cur = state.screen;
+    const grouped = [
+      { title: "Daily desk", items: sorted().filter((sc) => !groupOf(sc.id)) },
+      { title: "Weekly review", items: sorted().filter((sc) => groupOf(sc.id) === "Weekly review") },
+      { title: "Setup & data", items: sorted().filter((sc) => groupOf(sc.id) === "Setup & data") },
+    ].filter((g) => g.items.length);
+    const close = drawer({
+      title: "All screens",
+      sub: state.brand ? state.brand.name : "Console",
+      body(el) {
+        el.classList.add("rail-sheet");
+        for (const g of grouped) {
+          el.append(
+            h("section", { class: "rail-sh-sec" },
+              h("h3", null, g.title),
+              h("div", { class: "rail-sh-grid" }, g.items.map((sc) => {
+                const a = h("a", { href: "#" + sc.id, class: ["rail-sh-item", sc.id === cur && "on"], "aria-current": sc.id === cur ? "page" : null,
+                  onclick: () => close() },
+                  h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }),
+                  h("span", { class: "lbl" }, sc.label));
+                const badgeEl = document.querySelector(`#rail a[data-id="${sc.id}"] .badge`);
+                if (badgeEl && !badgeEl.hidden && badgeEl.textContent) a.append(h("b", { class: "badge" }, badgeEl.textContent));
+                return a;
+              }))));
+        }
+      },
+    });
+  }
+
+  function syncRailGroupBadges() {
+    for (const sec of document.querySelectorAll("#rail .rail-sec")) {
+      const gb = sec.querySelector(".rail-gbadge");
+      if (!gb) continue;
+      let sum = 0;
+      for (const b of sec.querySelectorAll(".rail-sec-body a .badge")) {
+        if (!b.hidden) sum += parseInt(b.textContent, 10) || 1;
+      }
+      gb.hidden = !sum;
+      gb.textContent = sum > 99 ? "99+" : String(sum);
+    }
+    const moreBtn = document.getElementById("rail-more");
+    if (moreBtn) {
+      const mb = moreBtn.querySelector(".badge");
+      let sum = 0;
+      for (const a of document.querySelectorAll("#rail a[data-id]")) {
+        if (MOBILE_PRIMARY.has(a.dataset.id)) continue;
+        const b = a.querySelector(".badge");
+        if (b && !b.hidden) sum += parseInt(b.textContent, 10) || 1;
+      }
+      if (mb) { mb.hidden = !sum; mb.textContent = sum > 99 ? "99+" : String(sum); }
+    }
+  }
+
   function buildRail() {
     const rail = document.getElementById("rail");
     rail.replaceChildren();
-    rail.dataset.groups = JSON.stringify(GROUPS);   // kit.js K.rail prints these as group labels
+    rail.dataset.groups = JSON.stringify(GROUPS);   // kit.js K.rail prints these as collapsible groups
     for (const sc of sorted()) {
-      rail.append(h("a", { href: "#" + sc.id, class: sc.id === "settings" ? "end" : null, dataset: { id: sc.id }, title: sc.label },
+      const mob = MOBILE_PRIMARY.has(sc.id);
+      rail.append(h("a", { href: "#" + sc.id, class: [sc.id === "settings" && "end", mob && "mob-main"], dataset: { id: sc.id, short: SHORT_LABELS[sc.id] || sc.label }, title: sc.label },
         h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }), h("span", { class: "lbl" }, sc.label),
+        h("span", { class: "lbl-mob", "aria-hidden": "true" }, SHORT_LABELS[sc.id] || sc.label),
         h("b", { class: "badge", hidden: true, "aria-hidden": "true" })));
       if (BREAK_AFTER.has(sc.id)) rail.append(h("hr", { "aria-hidden": "true" }));
     }
-    if (window.K && window.K.rail) window.K.rail(rail);   // kit.js: the person's favourites, hidden and reordered items
+    const more = h("button", { type: "button", id: "rail-more", class: "rail-more-btn", "aria-label": "More screens", onclick: openMobileMenu },
+      h("span", { class: "ico", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>' }),
+      h("span", { class: "lbl-mob" }, "More"),
+      h("b", { class: "badge", hidden: true, "aria-hidden": "true" }));
+    rail.append(more);
+    if (window.K && window.K.rail) window.K.rail(rail);   // kit.js: collapsible groups, favourites, hidden and reordered items
+    // Hover-prefetch: warm the server's API cache when hovering a nav item so screen switches stay under 300 ms
+    const prefetched = new Set();
+    const prefetchFor = (id) => {
+      const r = state.range || {};
+      const qs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
+      const urls = {
+        manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
+        actions: ["/api/actions"],
+        profit: qs ? [`/api/profit?${qs}&days=all`, "/api/ads"] : [],
+        analysis: ["/api/desk/campaigns", "/api/desk/analysis?scope=account"],
+        plan: ["/api/desk/plan"],
+        signals: ["/api/signals"],
+      }[id] || [];
+      for (const u of urls) {
+        if (prefetched.has(u)) continue;
+        prefetched.add(u);
+        api(u).catch(() => prefetched.delete(u));
+      }
+    };
+    let pfTimer = 0;
+    rail.addEventListener("pointerover", (e) => {
+      const a = e.target.closest?.("a[data-id]");
+      if (!a || a.dataset.id === state.screen) return;
+      clearTimeout(pfTimer);
+      pfTimer = setTimeout(() => prefetchFor(a.dataset.id), 90);
+    });
+    rail.addEventListener("pointerout", () => clearTimeout(pfTimer));
   }
 
   /** GET /api/impact, shared by the top-bar pill and Today. null when the endpoint is missing or fails. Cached 30s. */
   let impactAt = 0, impactP = null;
   function loadImpact({ fresh = false } = {}) {
-    if (!fresh && impactP && Date.now() - impactAt < 30000) return impactP;
+    if (impactP && Date.now() - impactAt < (fresh ? 5000 : 30000)) return impactP;   // one simulator run at a time at boot
     impactAt = Date.now();
     impactP = api("/api/impact").catch(() => null).then((d) => { state.impact = d; pill(d); return d; });
     return impactP;
@@ -1075,6 +1168,7 @@
       b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n);
       a.setAttribute("aria-label", n ? `${sc.label}, ${n} waiting` : sc.label);
     }));
+    syncRailGroupBadges();
   }
 
   function routeId() {
@@ -1109,7 +1203,20 @@
     if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
     document.title = `${sc.label} · ${state.brand ? state.brand.name : "Console"}`;
-    for (const a of document.querySelectorAll("#rail a")) a.dataset.id === id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+    for (const a of document.querySelectorAll("#rail a")) {
+      const cur = a.dataset.id === id;
+      cur ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+      if (cur) {
+        const sec = a.closest(".rail-sec");
+        if (sec && !sec.classList.contains("open")) {
+          sec.classList.add("open");
+          const btn = sec.querySelector(".rail-toggle");
+          if (btn) btn.setAttribute("aria-expanded", "true");
+        }
+      }
+    }
+    const moreBtn = document.getElementById("rail-more");
+    if (moreBtn) moreBtn.classList.toggle("on", !MOBILE_PRIMARY.has(id));
     tip.hide();
     progress(true);
     const page = h("div", { class: "page", "data-screen": id });
@@ -1409,7 +1516,7 @@
     let sel = 0, items = [];
     const close = () => { scrim.remove(); if (prev && prev.focus) prev.focus(); };
     const all = () => [
-      ...sorted().map((sc) => ({ g: "Screen", t: sc.label, k: sc.keywords || "", run: () => (location.hash = "#" + sc.id) })),
+      ...sorted().map((sc) => ({ g: groupOf(sc.id) || "Daily", t: sc.label, k: (sc.keywords || "") + " " + (groupOf(sc.id) || "daily"), run: () => (location.hash = "#" + sc.id) })),
       ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#actions") })),
       ...(palCampaigns || []).map((c) => ({ g: "Campaign", t: c.campaign, v: fmt.inr(c.profit_after_ads, { sign: true }), vc: c.profit_after_ads < 0 ? "neg-t" : "pos-t",
         run: () => (location.hash = "#profit/" + encodeURIComponent(c.campaign_id)) })),
@@ -1526,8 +1633,13 @@
     }
     buildRail(); buildRange();
     addEventListener("hashchange", () => show());
-    buildTape(); buildStatus();
+    // The first screen's own reads go first; the ticker and the status line ask right after it has drawn (or after
+    // 1.5 s), so their reads do not share the server's time with the screen's (core/desktop/PRD.md speed budget).
+    let chromeDone = false;
+    const chrome = () => { if (!chromeDone) { chromeDone = true; buildTape(); buildStatus(); } };
+    const chromeTimer = setTimeout(chrome, 1500);
     await show();
+    clearTimeout(chromeTimer); chrome();
     refreshBadges();
     setInterval(() => { if (!document.hidden) { buildTape(); buildStatus(); } }, 120000);
     setInterval(() => { if (!document.hidden) refreshBadges(); }, 60000);

@@ -165,7 +165,11 @@
     const summary = h("div", { class: "an-summary", hidden: true });
     aiBtn.addEventListener("click", () => explain(aiBtn, summary, { scope: a.scope, kind: a.scope === "account" ? "account" : "brief" }));
     K.tip(aiBtn, "Claude puts these numbers into plain sentences. It may not add a number. [[explain-ai]]");
-    const head = K.takeaway({ verdict: "neutral", status: goalLabel ? goalLabel + " first" : a.scope_name, say: [a.scope_name, a.goal && a.goal.mode_line].filter(Boolean).join(" · "),
+    const lead = (a.sections || []).find((s) => s.takeaway);
+    const hdText = lead
+      ? `${lead.title}: ${lead.takeaway}`
+      : `${a.scope_name || "Account"} — ${fmt.inr(t.spend)} spent for ${fmt.inr(t.revenue)} in Meta sales (${x2(t.roas)} ROAS).`;
+    const head = K.takeaway({ headline: hdText, verdict: "neutral", status: goalLabel ? goalLabel + " first" : a.scope_name, say: [a.scope_name, a.goal && a.goal.mode_line].filter(Boolean).join(" · "),
       numbers: nums, tools: [aiBtn] });
     const main = h("div", { class: "an-main" });
     const side = h("section", { class: "an-side", "aria-label": "Levers" });   // the levers' rows need the full width

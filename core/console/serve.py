@@ -106,6 +106,13 @@ def _warehouse_busy(error: IOException) -> bool:
 
 
 def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1") -> None:
+    make_server(root, port, owner, host).serve_forever()
+
+
+def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1",
+                bundles: speed.Bundles | None = None) -> ThreadingHTTPServer:
+    """The console's server, bound and ready; the caller runs serve_forever() (the desktop app does it in a thread,
+    and passes bundles it built while the slow imports ran)."""
     lock = threading.Lock()
     state: dict = {"root": Path(root).resolve()}
 
@@ -129,7 +136,7 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
 
     cache = speed.ApiCache()
     try:
-        bundles = speed.Bundles(UI)
+        bundles = bundles or speed.Bundles(UI)
         bundles.fresh()
         print(f"  bundles: {bundles.info.get('files')} files in {len(bundles.info.get('bundles', []))} bundles, "
               f"{bundles.info.get('gzip_bytes', 0) // 1024} KB gzipped ({bundles.info.get('ms')} ms)")
@@ -747,7 +754,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
     print(f"Console for {R().name}: http://{host}:{port}  (Ctrl+C to stop)")
     if host not in ("127.0.0.1", "localhost") and not access.load(R())["people"]:
         print("  Bound beyond this computer with no people.yaml: only this computer can use it. Add people for links.")
-    ThreadingHTTPServer((host, port), H).serve_forever()
+    httpd = ThreadingHTTPServer((host, port), H)
+    httpd.brand_root = R   # the brand being shown (the brand menu may switch it); the desktop app remembers it
+    return httpd
 
 
 def main(argv=None) -> int:

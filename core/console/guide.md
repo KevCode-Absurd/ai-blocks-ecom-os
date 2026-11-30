@@ -771,19 +771,19 @@ Problems found before the campaign is created.
 
 **How to use it.** Fix every red dot. Read each warning and decide.
 
-### Created as paused {#create-paused}
+### Created as a draft {#create-paused}
 
-New campaigns go to Meta switched off.
+New campaigns go to Meta as a draft, never live.
 
-**How we work it out.** "Create in Meta as paused" builds everything with status PAUSED. Nothing spends until you turn it on. In Read mode (dry run), the plan is saved and nothing is sent.
+**How we work it out.** "Create in Meta as a draft" builds the whole campaign in one click: it uploads your new images and videos, then makes the campaign, the ad sets, the new creatives and the ads. When your ad account has Meta's draft mode, all of it waits in the Ads Manager draft. When it does not, Meta makes each one paused. Nothing is published or switched on from here. In Read mode (dry run), the plan is saved and nothing is sent.
 
-**How to use it.** Check the campaign in Ads Manager, then turn it on there or from the console.
+**How to use it.** Watch the line under the button: it shows the step it is on. When it says "Staged in Ads Manager as a draft", open Ads Manager, check the campaign, and publish it there. Nothing spends until someone does. If it stops, the line says why and what it made before it stopped.
 
 ### The calls to Meta {#launch-create-paused}
 
 The exact steps the create runs, in order.
 
-**How we work it out.** One call makes the campaign, one call per ad set, one per new creative, and one per ad in each ad set. Each makes its object paused. The plan never holds a call that turns anything on.
+**How we work it out.** First one upload per new image or video (a video waits until Meta has processed it). Then one call makes the campaign, one call per ad set, one per new creative, and one per ad in each ad set. Each one stages its object in the draft, or makes it paused. Claude runs each call on its own, and the console checks every call before it goes: it may not publish, turn anything on, or set a status. Because of that rule, the word "active" can't be in a name or ad text.
 
 **How to use it.** Read the list on Review if you want to know exactly what will happen in Meta.
 

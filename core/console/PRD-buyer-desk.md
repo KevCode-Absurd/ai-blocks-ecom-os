@@ -172,7 +172,7 @@ board:
 2. **Ad sets:** audience presets (broad, LAL, retargeting), age, gender, placements (suggested), exclusions.
 3. **Ads:** pick existing creatives or upload new ones, plus primary text and headline, with a preview per
    placement (Meta's ad preview).
-4. **Review:** one screen with everything, and "Create in Meta as paused". Nothing goes live until the buyer
+4. **Review:** one screen with everything, and "Create in Meta as a draft". Nothing goes live until the buyer
    turns it on.
 
 ### 5.7 Reference guide

@@ -73,7 +73,12 @@
     };
     const fz = n.per_month ? { id: "per_month", label: "New creatives a month", value: fmt.num(n.per_month), sub: ok(n.life_days) ? `winners last ${n.life_days} days` : "",
       help: "Enough new ads to keep replacing winners as they fade, capped by what the budget can test." } : null;
+    const topNext = (d.blocks || []).flatMap((b) => b.next || []).slice(0, 2);
+    const hdText = topNext.length
+      ? `From ${d.window.days} days of history (${fmt.inr(n.spend)} spend): ${topNext.join(" ")}`
+      : `Built from ${d.window.days} days of account history (${fmt.inr(n.spend)} spend across ${fmt.num(n.campaigns)} campaigns).`;
     return K.takeaway({
+      headline: { text: hdText, action: { label: "Start draft in Launch", href: "#launch" } },
       verdict: "neutral", status: `Last ${d.window.days} days`, say: d.goal && d.goal.mode_line,
       numbers: [
         { id: "spend", label: K.term("spend"), value: fmt.inr(n.spend), sub: `${fmt.num(n.campaigns)} campaigns` },
