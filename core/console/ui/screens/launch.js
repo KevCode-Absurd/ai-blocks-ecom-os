@@ -1020,9 +1020,10 @@
     const topBar = h("div", { class: "la-topbar" },
       h("div", { class: "la-tb-left" },
         h("span", { class: "la-st-badge" }, "Autonomous"),
-        h("span", { class: "muted sm" }, "Powered by your 10 Playbooks · Gemini Vision & Voice · Claude + Meta MCP")),
+        h("span", { class: "muted sm" }, "Powered by your 11 Playbooks · Gemini Vision & Voice · Claude + Meta MCP")),
       h("div", { class: "la-tb-right" },
-        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit 10 Playbooks →"),
+        h("a", { href: "#plan", class: "btn line sm" }, "Creative Studio →"),
+        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit 11 Playbooks →"),
         h("button", { type: "button", class: "btn text sm", onclick: () => {
           S.viewMode = isManual ? "auto" : "manual";
           renderAutoView(autoHost, manualWrap);
@@ -1164,7 +1165,7 @@
     driveInp.addEventListener("input", () => { A.driveUrl = driveInp.value; });
 
     const noteInp = h("input", { class: "field sm la-hero-note", type: "text",
-      placeholder: "Speak or type extra context (e.g. 'This is a BFCM ad, use ABO, exclude 18-24, push gross profit/order')…", value: A.note || "" });
+      placeholder: "Speak or type extra context (e.g. 'BFCM ad, start with 5% budget, use ABO, exclude 18-24, push gross profit/order')…", value: A.note || "" });
     noteInp.addEventListener("input", () => { A.note = noteInp.value; });
 
     const micIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/></svg>';
@@ -1172,7 +1173,7 @@
       type: "button",
       class: ["btn", A.recording ? "la-mic-btn rec" : "line sm la-mic-btn"],
       disabled: !!A.busy || !!A.transcribing,
-      title: A.recording ? "Stop recording & transcribe" : "Speak additional campaign context (BFCM, ABO/CBO, ages, offer…)",
+      title: A.recording ? "Stop recording & transcribe" : "Speak additional campaign context (BFCM, 5% budget, ABO/CBO, ages, existing campaign…)",
       onclick: () => toggleAutoVoice(autoHost, manualWrap),
     },
       h("i", { class: "la-mic-ic", html: micIcon }),
@@ -1180,10 +1181,11 @@
 
     const quickTags = [
       ["BFCM ad", "This is a BFCM ad"],
+      ["5% daily budget", "start with a budget of 5%"],
       ["Exclude 18–24", "exclude 18-24"],
       ["Use ABO", "use ABO"],
       ["High GP / order", "maximize gross profit per order"],
-      ["Retargeting (BOF)", "BOF retargeting"],
+      ["Add to existing", "add to existing campaign"],
     ];
     const quickBar = h("div", { class: "la-quick-ctx" },
       h("small", { class: "muted" }, "Quick context:"),
@@ -1225,7 +1227,7 @@
       h("div", { class: "la-hero-head" },
         h("div", null,
           h("h2", null, "Launch your next campaign"),
-          h("p", { class: "muted" }, "Drop creatives or paste a Drive link, and optionally speak or type extra context. The agent scans visual archetypes, applies all 10 Playbooks (what worked vs didn't), and builds the highest-chance-of-success campaign.")),
+          h("p", { class: "muted" }, "Drop creatives or paste a Drive link, and optionally speak or type extra context. The agent scans visual archetypes, applies all 11 Playbooks (including Existing vs New Campaign & what worked vs didn't), and builds the highest-chance-of-success campaign.")),
         h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
       drop,
       chips,
@@ -1239,7 +1241,7 @@
       quickBar,
       prog,
       h("div", { class: "la-hero-foot" },
-        h("small", { class: "muted" }, "Uses all 10 Playbooks (Visual Archetypes, ABO/CBO, Demographics, Placements, Enhancements, What Worked vs Didn't) + Master Ad Copy Doc."),
+        h("small", { class: "muted" }, "Uses all 11 Playbooks (Visual Archetypes, Existing vs New Campaign, ABO/CBO, Demographics, Placements, Enhancements, What Worked vs Didn't) + Master Ad Copy Doc."),
         goBtn));
   }
 
@@ -1249,7 +1251,7 @@
       K.toast("Drop at least one creative or paste a Google Drive link first.", "err");
       return;
     }
-    A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 10 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 10 Playbooks…";
+    A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 11 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 11 Playbooks…";
     renderAutoView(autoHost, manualWrap);
     try {
       const res = await CTX.api("/api/desk/launch/autonomous", {
@@ -1327,17 +1329,50 @@
       h("small", { class: "muted" }, "Buyer brief applied:"),
       ...(P.directives_applied || []).map((t) => h("span", { class: "la-tag ai" }, t))) : null;
 
+    // Playbook #11: Existing Running Campaign vs New Campaign selector
+    const prec = P.placement_recommendation || {};
+    const runList = prec.running_campaigns || [];
+    let placeBar = null;
+    if (prec.reason) {
+      const modeSel = K.seg([
+        { value: "new_campaign", label: "Launch as New Campaign" },
+        ...(runList.length ? [{ value: "existing_campaign", label: "Add to Existing Campaign" }] : []),
+      ], c.launch_mode || prec.mode || "new_campaign", (v) => {
+        c.launch_mode = v;
+        if (v === "existing_campaign" && runList.length && !c.target_campaign_id) {
+          c.target_campaign_id = runList[0].campaign_id;
+          c.target_campaign_name = runList[0].name;
+        }
+        S.dirty = true;
+        renderAutoView(autoHost, manualWrap);
+      }, { small: true });
+      const targetSel = (c.launch_mode === "existing_campaign" && runList.length)
+        ? h("select", { class: "field sm la-ex-sel", "aria-label": "Target running campaign", onchange: (e) => {
+          const hit = runList.find((x) => x.campaign_id === e.target.value);
+          if (hit) { c.target_campaign_id = hit.campaign_id; c.target_campaign_name = hit.name; S.dirty = true; }
+        } }, runList.map((rc) => h("option", { value: rc.campaign_id, selected: rc.campaign_id === c.target_campaign_id || null },
+          `${rc.name} (${fmt.inr(rc.daily_spend)}/day · ${rc.roas_7d}× ROAS)`)))
+        : null;
+      placeBar = h("div", { class: "la-place-rec" },
+        h("div", { class: "la-pr-top" },
+          h("span", { class: "la-tag" }, "Playbook #11 · Existing vs New"),
+          modeSel.el,
+          targetSel),
+        h("small", { class: "muted" }, prec.reason));
+    }
+
     const campCard = h("section", { class: "card la-prop-camp" },
       h("div", { class: "la-pc-top" },
         h("div", { class: "la-pc-id" },
           h("span", { class: "la-st-badge" }, c.stage || "TOF"),
-          h("h2", null, fullName()),
+          h("h2", null, c.launch_mode === "existing_campaign" && c.target_campaign_name ? `Add to: ${c.target_campaign_name}` : fullName()),
           h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
         h("div", { class: "la-pc-acts" },
           h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit"),
           h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
       P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
       dirTags,
+      placeBar,
       h("div", { class: "la-pc-kpis" },
         h("div", null, h("small", { class: "muted" }, "Budget & Structure"), h("strong", { class: "num" }, `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`)),
         h("div", null, h("small", { class: "muted" }, "Visual Archetype"), h("strong", null, P.rationale?.visual_archetype || `${d.ads.length} creative(s)`)),
@@ -1511,6 +1546,24 @@
     const studioHost = h("div", { class: "la-studio-host" });
     const manualWrap = h("div", { class: "la-manual-wrap", hidden: true }, h("div", { class: "la-head" }), studioHost, steps(), h("div", { class: "la-body" }));
     el.replaceChildren(topSlot, autoHost, manualWrap);
+
+    // Check for closed-loop Creative Studio proposal handoff (finished creative dropped onto a test campaign card)
+    let stProp = null;
+    try { const rawSp = sessionStorage.getItem("aib-studio-proposal"); if (rawSp) { stProp = JSON.parse(rawSp); sessionStorage.removeItem("aib-studio-proposal"); } } catch (e) { stProp = null; }
+    if (stProp && stProp.draft) {
+      S.auto.proposal = stProp;
+      S.auto.optimizeFor = (stProp.draft.autonomous && stProp.draft.autonomous.optimize_for) || "roas";
+      S.draft = {
+        ...freshDraft(),
+        ...(stProp.draft || {}),
+        campaign: { ...clone(D.campaign), ...((stProp.draft || {}).campaign || {}) },
+        adsets: ((stProp.draft || {}).adsets || []).length ? stProp.draft.adsets : [freshAdset()],
+        ads: (stProp.draft || {}).ads || [],
+        setup: { optimization_goal: D.setup.optimization_goal, ...((stProp.draft || {}).setup || {}) },
+      };
+      S.dirty = true;
+      save();
+    }
 
     // Check for 1-click blueprint handoff from Plan next
     let bp = null;

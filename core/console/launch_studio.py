@@ -70,13 +70,13 @@ def _gemini_key(root: Path) -> str | None:
     return os.environ.get("GEMINI_API_KEY") or None
 
 
-def _gemini_json(key: str, parts: list[dict], *, timeout: int = 45) -> dict | None:
+def _gemini_json(key: str, parts: list[dict], *, timeout: int = 45, max_tokens: int = 2400) -> dict | None:
     """Call Gemini Flash REST API directly (zero SDK needed — works inside PyInstaller .exe). Returns parsed JSON dict."""
     if not key:
         return None
     payload = json.dumps({
         "contents": [{"parts": parts}],
-        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": 2400},
+        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": max_tokens},
     }).encode("utf-8")
     for model in GEMINI_MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
@@ -992,11 +992,12 @@ def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> 
 # ------------------------------------------------------------------ Autonomous Playbook-Driven Launch (v4.1)
 
 def _parse_buyer_directives(note: str) -> dict:
-    """Extract structured campaign overrides spoken or typed by the media buyer (e.g. BFCM, ABO/CBO, exclude 18-24, GP/order)."""
+    """Extract structured campaign overrides spoken or typed by the media buyer (e.g. BFCM, ABO/CBO, 5% budget, existing vs new campaign, exclude 18-24, GP/order)."""
     p = (note or "").strip()
     pl = p.lower()
     out: dict = {
-        "budget_level": None, "age_min": None, "age_max": None, "gender": None,
+        "budget_level": None, "budget_pct": None, "launch_mode": None,
+        "age_min": None, "age_max": None, "gender": None,
         "optimize_for": None, "occasion": None, "placement_hint": None, "applied": [],
     }
     if not p:
@@ -1009,6 +1010,21 @@ def _parse_buyer_directives(note: str) -> dict:
     elif re.search(r"\bcbo\b|campaign\s*budget", pl):
         out["budget_level"] = "CBO"
         out["applied"].append("CBO (campaign budget)")
+
+    # Percentage budget directive (e.g., "budget of 5%", "start with 5%", "10% of daily spend")
+    if m := re.search(r"(?:budget(?:\s+of)?|start\s+with|allocate|spend)\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*(?:of\s+)?(?:daily\s+)?(?:budget|spend)", pl):
+        pct = float(m.group(1) or m.group(2))
+        if 1.0 <= pct <= 100.0:
+            out["budget_pct"] = pct
+            out["applied"].append(f"Budget: {pct:g}% of active daily spend")
+
+    # Launch mode: existing campaign vs new campaign
+    if re.search(r"add\s+(?:to|into)\s+(?:an?\s+)?existing|inside\s+(?:an?\s+)?existing|existing\s+campaign|same\s+campaign", pl):
+        out["launch_mode"] = "existing_campaign"
+        out["applied"].append("Add to existing campaign")
+    elif re.search(r"new\s+campaign|separate\s+campaign|fresh\s+campaign", pl):
+        out["launch_mode"] = "new_campaign"
+        out["applied"].append("New campaign")
 
     # Objective override from spoken/typed note
     if re.search(r"gross\s*profit\s*(?:per|/)\s*order|\bgp\s*(?:per|/)\s*order\b|profit\s*per\s*order|higher\s*aov", pl):
@@ -1130,13 +1146,66 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     site = pb.get("website") or {}
     books = pb.get("playbooks") or {}
 
-    # 3. Determine optimal campaign architecture from all 10 Playbooks + spoken buyer directives
+    # 3. Determine optimal campaign architecture from all 11 Playbooks + spoken buyer directives + optional studio_context
+    studio_ctx = body.get("studio_context") if isinstance(body.get("studio_context"), dict) else None
+    evn = playbooks.existing_vs_new_summary(root)
     d = launch.defaults(root)
     stage, aud_preset = _infer_stage_and_audience(note, scans, d)
+    if studio_ctx and str(studio_ctx.get("audience_preset") or "").lower() in ("broad", "retargeting", "lookalike"):
+        aud_preset = str(studio_ctx["audience_preset"]).lower()
+    if studio_ctx and str(studio_ctx.get("stage") or "").upper() in ("TOF", "MOF", "BOF"):
+        stage = str(studio_ctx["stage"]).upper()
+
     base_budget = int((d.get("campaign") or {}).get("daily_budget") or 5000)
-    bud_mult = 0.8 if optimize_for == "poas" else 1.0
-    budget = _extract_budget(note, int(round(base_budget * bud_mult / 500) * 500))
-    budget_level = directives.get("budget_level") or str((d.get("campaign") or {}).get("budget_level") or "CBO")
+    active_daily_total = sum(int(c.get("daily_spend") or 0) for c in (evn.get("running_campaigns") or []))
+    if directives.get("budget_pct") and active_daily_total > 0:
+        pct_val = max(500, int(round(active_daily_total * (directives["budget_pct"] / 100.0) / 100) * 100))
+        budget = pct_val
+    else:
+        bud_mult = 0.8 if optimize_for == "poas" else 1.0
+        studio_bud = int(studio_ctx.get("daily_budget") or 0) if studio_ctx else 0
+        budget = _extract_budget(note, studio_bud or int(round(base_budget * bud_mult / 500) * 500))
+    budget_level = (
+        directives.get("budget_level")
+        or (str(studio_ctx.get("budget_level") or "").upper() if studio_ctx and str(studio_ctx.get("budget_level") or "").upper() in ("CBO", "ABO") else None)
+        or str((d.get("campaign") or {}).get("budget_level") or "CBO")
+    )
+
+    # Playbook #11: Existing Running Campaign vs New Campaign recommendation
+    running = evn.get("running_campaigns") or []
+    occ_l = str(directives.get("occasion") or "").lower()
+    matched_camp = None
+    if running:
+        if occ_l:
+            matched_camp = next((c for c in running if occ_l.split("/")[0].strip() in c["name"].lower()), None)
+        if not matched_camp:
+            matched_camp = max(running, key=lambda c: (c.get("roas_7d") or 0, c.get("daily_spend") or 0))
+    rec_mode = directives.get("launch_mode") or (
+        str(studio_ctx.get("launch_mode")) if studio_ctx and studio_ctx.get("launch_mode") in ("existing_campaign", "new_campaign") else None
+    ) or evn.get("default_mode") or "new_campaign"
+    ex_starve = evn.get("existing_starvation_pct")
+    if rec_mode == "existing_campaign" and matched_camp:
+        place_reason = (
+            f"Recommended adding into running campaign '{matched_camp['name']}' "
+            f"(₹{matched_camp['daily_spend']:,}/day, {matched_camp['roas_7d']}× 7d ROAS)."
+        )
+    else:
+        rec_mode = "new_campaign"
+        place_reason = (
+            f"Recommended launching a NEW campaign: in the last 24m, {ex_starve:.0f}% of ads added into existing campaigns "
+            f"starved under ₹1,000 (median spend ₹{evn.get('existing_median_spend', 0):,} vs ₹{evn.get('new_median_spend', 0):,} in new campaigns)."
+            if ex_starve is not None else
+            "Recommended launching a NEW campaign for clean learning and guaranteed spend delivery."
+        )
+    placement_rec = {
+        "mode": rec_mode,
+        "target_campaign_id": matched_camp["campaign_id"] if (rec_mode == "existing_campaign" and matched_camp) else None,
+        "target_campaign_name": matched_camp["name"] if (rec_mode == "existing_campaign" and matched_camp) else None,
+        "reason": place_reason,
+        "existing_starvation_pct": ex_starve,
+        "existing_sustained_scale_pct": evn.get("existing_sustained_scale_pct"),
+        "running_campaigns": running[:6],
+    }
     losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
 
     def _clean_pos(pos_list: list[str]) -> list[str]:
@@ -1250,11 +1319,14 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "objective": opt_label,
             "buyer_spoken_or_typed_brief": note or None,
             "parsed_buyer_directives": directives["applied"],
+            "creative_studio_campaign_brief": studio_ctx,
+            "existing_vs_new_decision": {"mode": placement_rec["mode"], "reason": placement_rec["reason"]},
             "creatives": compact_scans,
             "playbooks": {
                 "ad_copy": books.get("ad_copy", "")[:1800],
                 "creative_archetypes": books.get("creative_archetypes", "")[:1200],
                 "campaign_structure_and_margins": books.get("campaign_structure", "")[:900],
+                "existing_vs_new_campaign": books.get("launch_placement", "")[:800],
                 "demographics": books.get("demographics", "")[:700],
                 "learnings_winners_vs_flops": books.get("learnings", "")[:900],
                 "live_promos": books.get("live_context", "")[:900],
@@ -1350,6 +1422,9 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "budget_level": budget_level,
             "daily_budget": budget,
             "date": date.today().strftime("%d/%m"),
+            "launch_mode": placement_rec["mode"],
+            "target_campaign_id": placement_rec["target_campaign_id"],
+            "target_campaign_name": placement_rec["target_campaign_name"],
         },
         "adsets": groups,
         "ads": ads,
@@ -1360,6 +1435,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "n_headlines": n_headlines,
             "buyer_brief": note,
             "directives_applied": directives["applied"],
+            "studio_campaign_id": studio_ctx.get("id") if studio_ctx else None,
         },
     }
     full_name = launch.campaign_name(draft, d.get("naming") or {})
@@ -1374,6 +1450,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "descriptions": d_list,
         "enhancements_off": enh_off,
         "directives_applied": directives["applied"],
+        "placement_recommendation": placement_rec,
         "avoid_patterns": avoid_patterns[:4],
         "rag_matches": [
             {
@@ -1385,6 +1462,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         ],
         "rationale": {
             "summary": strat_summary,
+            "launch_placement": placement_rec["reason"],
             "visual_archetype": f"{arch_lbl} ({'Face visible' if lead_scan.get('has_human_face') else 'Product / no face'} · talent: {str(lead_scan.get('talent') or 'none').replace('_', ' ')})",
             "budget": f"₹{budget:,}/day {budget_level} ({opt_label.split('(')[0].strip()})",
             "demographics": f"{str(base_adset.get('gender','women')).title()} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} · Advantage+ Audience OFF",

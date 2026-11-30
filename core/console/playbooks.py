@@ -39,10 +39,11 @@ PLAYBOOK_META = [
     ("creative_archetypes", "Creative Visuals", "Model face vs product-only vs founder/UGC vs review static: what worked, what flopped & best paired copy"),
     ("creative_formats", "Formats & Ratios", "Video vs Static vs Carousel, video length buckets & 9:16 vs 4:5/1:1 ad set grouping"),
     ("campaign_structure", "ABO vs CBO & Budgets", "CBO vs ABO performance, launch daily budgets, scaling caps, margin & gross profit/order targets"),
+    ("launch_placement", "Existing vs New Campaign", "When to add new creatives into a running campaign vs launch a fresh campaign: spend starvation & pre/post ROAS uplift"),
     ("audiences", "Audiences & Funnel", "Broad, Lookalike, Interest & Retargeting ROAS, Advantage+ Audience ON/OFF & buyer exclusions"),
     ("demographics", "Demographics", "Age × gender winners vs spend bleeders and top vs worst regions from account data"),
     ("placements", "Placements", "Winning vs bleeding placements per format and permanent placement exclusions"),
-    ("enhancements", "Enhancements", "All 22 Meta Advantage+ Creative enhancements & auto-translations locked OFF + rationale"),
+    ("enhancements", "Enhancements", "Empirical Enhancements ON vs OFF ROAS proof + all 22 Meta Advantage+ Creative & translation toggles locked OFF"),
     ("learnings", "What Worked vs Didn't", "Top winning ads vs biggest spend bleeders, anti-patterns to avoid & past launch results"),
     ("live_context", "Live Website & Offers", "Live website promos, trust signals, sales calendar & category gross margins"),
 ]
@@ -555,6 +556,7 @@ def _warehouse_playbook_stats(root: Path) -> dict:
         "face_split": [], "talent_split": [], "shot_split": [], "body_area_split": [], "length_split": [],
         "archetype_top_copy": {},
         "category_margins": [], "sales_cal": [],
+        "existing_vs_new": [], "existing_uplift": [], "live_campaigns": [], "enhancements_impact": [],
     }
     try:
         con = api._ro(root)  # noqa: SLF001
@@ -720,6 +722,109 @@ def _warehouse_playbook_stats(root: Path) -> dict:
             WHERE TRY_CAST(start_date AS DATE) >= CURRENT_DATE - INTERVAL 30 DAY
               AND TRY_CAST(start_date AS DATE) <= CURRENT_DATE + INTERVAL 60 DAY
             ORDER BY TRY_CAST(start_date AS DATE) ASC LIMIT 8
+        """)
+
+        # 7. Existing Campaign vs New Campaign launches (24m spend starvation & ROAS)
+        out["existing_vs_new"] = _q("""
+            WITH camp_span AS (
+                SELECT campaign_id, MIN(TRY_CAST(date AS DATE)) AS camp_start
+                FROM main.meta_daily_insights
+                WHERE level = 'campaign' AND TRY_CAST(spend AS DOUBLE) > 0
+                GROUP BY 1
+            ),
+            ad_span AS (
+                SELECT entity_id AS ad_id, ANY_VALUE(campaign_id) AS campaign_id,
+                       MIN(TRY_CAST(date AS DATE)) AS ad_start,
+                       SUM(TRY_CAST(spend AS DOUBLE)) AS ad_spend,
+                       SUM(TRY_CAST(purchase_value AS DOUBLE)) AS ad_rev
+                FROM main.meta_daily_insights
+                WHERE level = 'ad' AND TRY_CAST(spend AS DOUBLE) > 0
+                GROUP BY 1
+            )
+            SELECT CASE WHEN DATE_DIFF('day', c.camp_start, a.ad_start) > 7 THEN 'Added to Existing Campaign' ELSE 'Launched in New Campaign' END AS label,
+                   COUNT(*) AS n_ads,
+                   SUM(CASE WHEN a.ad_spend >= 3000 THEN 1 ELSE 0 END) AS got_3k_spend,
+                   SUM(CASE WHEN a.ad_spend < 1000 THEN 1 ELSE 0 END) AS starved_under_1k,
+                   AVG(a.ad_spend) AS avg_spend,
+                   MEDIAN(a.ad_spend) AS med_spend,
+                   SUM(a.ad_spend) AS spend,
+                   SUM(a.ad_rev) AS rev
+            FROM ad_span a
+            JOIN camp_span c ON c.campaign_id = a.campaign_id
+            WHERE a.ad_start >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL 730 DAY FROM main.meta_daily_insights)
+            GROUP BY 1 ORDER BY 1
+        """)
+
+        # 8. Campaign Pre-7d vs Post-14d ROAS & daily spend uplift when adding ads into an existing running campaign
+        out["existing_uplift"] = _q("""
+            WITH camp_start AS (
+                SELECT campaign_id, MIN(TRY_CAST(date AS DATE)) AS c_start
+                FROM main.meta_daily_insights WHERE level = 'campaign' AND TRY_CAST(spend AS DOUBLE) > 0
+                GROUP BY 1
+            ),
+            add_events AS (
+                SELECT a.campaign_id, a.ad_start AS ev_date, COUNT(*) AS n_added
+                FROM (
+                    SELECT entity_id, ANY_VALUE(campaign_id) AS campaign_id, MIN(TRY_CAST(date AS DATE)) AS ad_start
+                    FROM main.meta_daily_insights WHERE level = 'ad' AND TRY_CAST(spend AS DOUBLE) > 0
+                    GROUP BY 1
+                ) a
+                JOIN camp_start c ON c.campaign_id = a.campaign_id
+                WHERE DATE_DIFF('day', c.c_start, a.ad_start) > 14
+                  AND a.ad_start >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL 730 DAY FROM main.meta_daily_insights)
+                GROUP BY 1, 2
+            ),
+            pre_post AS (
+                SELECT e.campaign_id, e.ev_date, e.n_added,
+                       SUM(CASE WHEN TRY_CAST(m.date AS DATE) BETWEEN e.ev_date - INTERVAL 7 DAY AND e.ev_date - INTERVAL 1 DAY THEN TRY_CAST(m.spend AS DOUBLE) ELSE 0 END) AS pre_spend,
+                       SUM(CASE WHEN TRY_CAST(m.date AS DATE) BETWEEN e.ev_date - INTERVAL 7 DAY AND e.ev_date - INTERVAL 1 DAY THEN TRY_CAST(m.purchase_value AS DOUBLE) ELSE 0 END) AS pre_rev,
+                       SUM(CASE WHEN TRY_CAST(m.date AS DATE) BETWEEN e.ev_date AND e.ev_date + INTERVAL 13 DAY THEN TRY_CAST(m.spend AS DOUBLE) ELSE 0 END) AS post_spend,
+                       SUM(CASE WHEN TRY_CAST(m.date AS DATE) BETWEEN e.ev_date AND e.ev_date + INTERVAL 13 DAY THEN TRY_CAST(m.purchase_value AS DOUBLE) ELSE 0 END) AS post_rev
+                FROM add_events e
+                JOIN main.meta_daily_insights m ON m.campaign_id = e.campaign_id AND m.level = 'campaign'
+                WHERE TRY_CAST(m.date AS DATE) BETWEEN e.ev_date - INTERVAL 7 DAY AND e.ev_date + INTERVAL 13 DAY
+                GROUP BY 1, 2, 3
+                HAVING pre_spend >= 5000 AND post_spend >= 5000
+            )
+            SELECT COUNT(*) AS n_events,
+                   SUM(CASE WHEN (post_rev/post_spend) > (pre_rev/pre_spend) THEN 1 ELSE 0 END) AS roas_improved,
+                   SUM(CASE WHEN (post_spend/14.0) > (pre_spend/7.0) THEN 1 ELSE 0 END) AS daily_spend_scaled,
+                   SUM(CASE WHEN (post_spend/14.0) > (pre_spend/7.0) AND (post_rev/post_spend) >= (pre_rev/pre_spend) * 0.95 THEN 1 ELSE 0 END) AS scaled_and_sustained,
+                   AVG(pre_rev / NULLIF(pre_spend, 0)) AS avg_pre_roas,
+                   AVG(post_rev / NULLIF(post_spend, 0)) AS avg_post_roas,
+                   AVG(pre_spend / 7.0) AS avg_pre_daily_spend,
+                   AVG(post_spend / 14.0) AS avg_post_daily_spend
+            FROM pre_post
+        """)
+
+        # 9. Currently live running campaigns (last 7d)
+        out["live_campaigns"] = _q("""
+            SELECT CAST(entity_id AS VARCHAR) AS campaign_id,
+                   ANY_VALUE(entity_name) AS name,
+                   MIN(TRY_CAST(date AS DATE)) AS first_7d,
+                   SUM(TRY_CAST(spend AS DOUBLE)) AS spend_7d,
+                   SUM(TRY_CAST(spend AS DOUBLE)) / 7.0 AS daily_spend,
+                   SUM(TRY_CAST(purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(spend AS DOUBLE)), 0) AS roas_7d,
+                   SUM(TRY_CAST(purchases AS DOUBLE)) AS purch_7d
+            FROM main.meta_daily_insights
+            WHERE level = 'campaign'
+              AND TRY_CAST(date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL 6 DAY FROM main.meta_daily_insights WHERE level='campaign')
+            GROUP BY 1
+            HAVING SUM(TRY_CAST(spend AS DOUBLE)) >= 500
+            ORDER BY spend_7d DESC LIMIT 8
+        """)
+
+        # 10. Meta Advantage+ Creative Enhancements ON vs OFF empirical ROAS proof
+        out["enhancements_impact"] = _q("""
+            SELECT CASE WHEN LOWER(CAST(rc.advantage_plus_creative_on AS VARCHAR)) = 'true' THEN 'Enhancements ON' ELSE 'Enhancements OFF' END AS label,
+                   COUNT(DISTINCT rc.ad_id) AS n_ads,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM raw.meta_creatives rc
+            JOIN main.meta_daily_insights m ON m.entity_id = rc.ad_id AND m.level = 'ad'
+            WHERE rc.advantage_plus_creative_on IS NOT NULL
+            GROUP BY 1 ORDER BY spend DESC
         """)
     finally:
         con.close()
@@ -901,7 +1006,74 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         f"- {(ins.get('budget') or {}).get('text') or 'Keep budget raises within 20% per step.'}",
     ])
 
-    # 5. Audiences & Funnel Playbook
+    # 5. Existing vs New Campaign Playbook (Playbook #11: spend starvation, ROAS & pre/post uplift)
+    evn_rows = []
+    ex_starve_pct = None
+    new_starve_pct = None
+    ex_med = 0
+    new_med = 0
+    for r in st["existing_vs_new"]:
+        n_ads = max(1, int(_num(r.get("n_ads"))))
+        got3k = int(_num(r.get("got_3k_spend")))
+        starv = int(_num(r.get("starved_under_1k")))
+        starv_pct = round(starv * 100.0 / n_ads, 1)
+        got3k_pct = round(got3k * 100.0 / n_ads, 1)
+        med = int(round(_num(r.get("med_spend"))))
+        sp = _num(r.get("spend"))
+        rv = _num(r.get("rev"))
+        roas = round(rv / sp, 2) if sp > 0 else 0.0
+        if "Existing" in str(r.get("label")):
+            ex_starve_pct, ex_med = starv_pct, med
+        else:
+            new_starve_pct, new_med = starv_pct, med
+        evn_rows.append(f"| {r['label']} | {n_ads} | {got3k_pct:.0f}% | {starv_pct:.0f}% | ₹{med:,} | ₹{int(round(sp)):,} | **{roas:.2f}×** |")
+
+    up = st["existing_uplift"][0] if st["existing_uplift"] else None
+    up_lines = []
+    if up and int(_num(up.get("n_events"))) > 0:
+        n_ev = int(_num(up.get("n_events")))
+        imp = int(_num(up.get("roas_improved")))
+        scl = int(_num(up.get("daily_spend_scaled")))
+        sus = int(_num(up.get("scaled_and_sustained")))
+        up_lines = [
+            f"- **Injection Events Audited (Pre-7d vs Post-14d, ≥₹5k spend)**: **{n_ev}** events",
+            f"- **Campaign ROAS Improved**: **{imp}/{n_ev}** ({round(imp*100/n_ev)}%) — avg Pre ROAS **{_num(up.get('avg_pre_roas')):.2f}×** → Post ROAS **{_num(up.get('avg_post_roas')):.2f}×**",
+            f"- **Daily Spend Scaled Up**: **{scl}/{n_ev}** ({round(scl*100/n_ev)}%) — avg daily spend **₹{int(round(_num(up.get('avg_pre_daily_spend')))):,}** → **₹{int(round(_num(up.get('avg_post_daily_spend')))):,}**",
+            f"- **Scaled Spend AND Sustained ROAS (≥95% of pre-ROAS)**: **{sus}/{n_ev}** ({round(sus*100/n_ev)}%)",
+        ]
+    live_rows = [
+        f"| {str(r.get('name') or '')[:55]} | ₹{int(round(_num(r.get('daily_spend')))):,}/day | ₹{int(round(_num(r.get('spend_7d')))):,} | **{_num(r.get('roas_7d')):.2f}×** |"
+        for r in st["live_campaigns"]
+    ]
+    starv_rule = (
+        f"**Default to a NEW Campaign (or isolated ABO test)**: Adding new ads into old existing campaigns starved **{ex_starve_pct:.0f}%** of ads under ₹1,000 (median spend ₹{ex_med:,} vs ₹{new_med:,} in new campaigns)."
+        if (ex_starve_pct is not None and ex_starve_pct >= 50) else
+        "Adding new creatives into an existing high-ROAS campaign gets healthy spend — prefer adding into an existing matching-theme CBO unless testing a radically new format, audience, or offer."
+    )
+    launch_placement_md = "\n".join([
+        "# Existing Campaign vs New Campaign Playbook",
+        "",
+        f"> **Core Rule**: {starv_rule}",
+        "",
+        "## 24-Month Historical Proof: Added to Existing vs Launched in New Campaign",
+        *(["| Launch Path | Ads | Got ≥₹3k Spend | Starved (<₹1k) | Median Spend | Total Spend | Blended ROAS |",
+           "|---|---:|---:|---:|---:|---:|---:|", *evn_rows]
+          if evn_rows else ["- Not enough 24-month campaign history yet; default to New Campaign for isolated testing."]),
+        "",
+        "## Did Adding Ads to an Existing Campaign Lift Overall Campaign ROAS & Scale?",
+        *(up_lines or ["- No qualifying ≥₹5k pre/post existing-campaign injection events recorded yet."]),
+        "",
+        "## Decision Rules (Autonomous Launch Applies Automatically)",
+        "- **Launch a NEW Campaign when**: testing a new visual archetype, new product category, new promo theme (e.g. BFCM / Festive), or when historical existing-campaign starvation exceeds 50%.",
+        "- **Add to an EXISTING Running Campaign when**: refreshing a young (<14d) high-ROAS matching-theme campaign with the same format & audience, OR when the media buyer explicitly toggles 'Add to Existing Campaign'.",
+        "- **Protect Spend**: When adding into a running CBO that already has dominant winners, prefer creating a dedicated new ad set or using ABO / minimum ad set spend so Meta cannot starve the new creative.",
+        "",
+        "## Currently Active Running Campaigns (Last 7d)",
+        *(["| Running Campaign | Daily Spend | 7d Spend | 7d ROAS |", "|---|---:|---:|---:|", *live_rows]
+          if live_rows else ["- No currently active campaigns detected in the last 7 days."]),
+    ])
+
+    # 6. Audiences & Funnel Playbook
     aud_rows = [_fmt_roas_row(r) for r in st["audiences"]]
     adv_rows = [_fmt_roas_row(r) for r in st["adv_audience"]]
     audiences_md = "\n".join([
@@ -972,14 +1144,36 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "- Audience Network, Messenger, Threads, WhatsApp Status, Right Column, Search, In-Stream Video, Reels Overlay, Notifications.",
     ])
 
-    # 8. Enhancements & Brand Guardrails Playbook
+    # 8. Enhancements & Brand Guardrails Playbook (with empirical ON vs OFF ROAS proof!)
     preset = launch_defaults.load(root)
     enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
     enh_rows = [f"| `{e}` | **OPT_OUT (OFF)** | Protects brand typography, framing, music & exact copy |" for e in enh_off]
+    imp_rows = []
+    roas_off = roas_on = None
+    for r in st["enhancements_impact"]:
+        sp = _num(r.get("spend"))
+        rv = _num(r.get("rev"))
+        roas = round(rv / sp, 2) if sp > 0 else 0.0
+        if "OFF" in str(r.get("label")):
+            roas_off = roas
+        else:
+            roas_on = roas
+        imp_rows.append(f"| {r['label']} | {int(_num(r.get('n_ads')))} | ₹{int(round(sp)):,} | {int(_num(r.get('purch')))} | **{roas:.2f}×** |")
+    imp_verdict = (
+        f"**Empirical Verdict**: Turning Meta Advantage+ Creative Enhancements **ON hurt ROAS by {round((roas_off - roas_on) * 100 / roas_off)}%** ({roas_on:.2f}× ON vs **{roas_off:.2f}× OFF**). Keeping all {len(enh_off)} enhancements locked OFF is proven by this brand's own data."
+        if (roas_off and roas_on and roas_off > roas_on) else
+        f"**Empirical Verdict**: Enhancements OFF averaged {roas_off:.2f}× vs ON {roas_on:.2f}× — keep brand-distorting enhancements locked OFF unless explicitly A/B tested."
+        if (roas_off and roas_on) else
+        f"All **{len(enh_off)} Meta Advantage+ Creative enhancements & auto-translations are LOCKED OFF** on every ad created through Autonomous Launch."
+    )
     enhancements_md = "\n".join([
         "# Meta Enhancements & Guardrails Playbook",
         "",
-        f"> **Policy**: All **{len(enh_off)} Meta Advantage+ Creative enhancements & auto-translations are LOCKED OFF** on every ad created through Autonomous Launch.",
+        f"> {imp_verdict}",
+        "",
+        "## Did Meta Creative Enhancements Help or Hurt? (Brand Account Proof)",
+        *(["| Setting | Ads | Total Spend | Purchases | ROAS |", "|---|---:|---:|---:|---:|", *imp_rows]
+          if imp_rows else ["- No historical Advantage+ Creative enhancement split recorded yet; keep enhancements OFF by default."]),
         "",
         "## Why Enhancements Are Turned Off",
         "- Prevents Meta from auto-translating copy, overlaying stock music, distorting colour/brightness, cropping jewellery/product framing, or rewriting headlines off-brand.",
@@ -1046,6 +1240,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "creative_archetypes": archetypes_md,
         "creative_formats": creative_md,
         "campaign_structure": structure_md,
+        "launch_placement": launch_placement_md,
         "audiences": audiences_md,
         "demographics": demographics_md,
         "placements": placements_md,
@@ -1053,6 +1248,56 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "learnings": learnings_md,
         "live_context": live_md,
     }
+
+
+def existing_vs_new_summary(root: Path) -> dict:
+    """Fast structured summary of Existing vs New campaign starvation, uplift & active 7d running campaigns."""
+    st = _warehouse_playbook_stats(Path(root))
+    ex_row = next((r for r in st["existing_vs_new"] if "Existing" in str(r.get("label"))), None)
+    new_row = next((r for r in st["existing_vs_new"] if "New" in str(r.get("label"))), None)
+    ex_starve = round(_num(ex_row["starved_under_1k"]) * 100.0 / max(1, _num(ex_row["n_ads"])), 1) if ex_row else None
+    ex_med = int(round(_num(ex_row["med_spend"]))) if ex_row else 0
+    new_med = int(round(_num(new_row["med_spend"]))) if new_row else 0
+    up = st["existing_uplift"][0] if st["existing_uplift"] else None
+    sustained_pct = round(_num(up["scaled_and_sustained"]) * 100.0 / max(1, _num(up["n_events"])), 1) if up and _num(up.get("n_events")) > 0 else None
+    live = [
+        {
+            "campaign_id": str(r.get("campaign_id") or ""),
+            "name": str(r.get("name") or ""),
+            "daily_spend": int(round(_num(r.get("daily_spend")))),
+            "spend_7d": int(round(_num(r.get("spend_7d")))),
+            "roas_7d": round(_num(r.get("roas_7d")), 2),
+        }
+        for r in st["live_campaigns"]
+    ]
+    return {
+        "existing_starvation_pct": ex_starve,
+        "existing_median_spend": ex_med,
+        "new_median_spend": new_med,
+        "existing_sustained_scale_pct": sustained_pct,
+        "default_mode": "new_campaign" if (ex_starve is None or ex_starve >= 50) else "existing_campaign",
+        "running_campaigns": live,
+    }
+
+
+def refresh_if_due(root: Path) -> dict:
+    """Auto-build playbooks on client onboarding or when older than auto_refresh_days (never overwrites custom edits)."""
+    root = Path(root)
+    pdir = _dir(root)
+    missing = any(not (pdir / f"{pid}.md").exists() for pid, _, _ in PLAYBOOK_META)
+    cfg = load_config(root)
+    stale = False
+    if cfg.get("last_refreshed_at"):
+        try:
+            age_d = (datetime.now() - datetime.fromisoformat(str(cfg["last_refreshed_at"]))).days
+            stale = age_d >= int(cfg.get("auto_refresh_days") or 7)
+        except ValueError:
+            stale = True
+    else:
+        stale = True
+    if missing or stale:
+        return refresh_all(root, {"use_claude": False, "force": False})
+    return {"ok": True, "skipped": True, "reason": "fresh"}
 
 
 def refresh_all(root: Path, body: dict | None = None) -> dict:

@@ -7,7 +7,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from core.console import launch, launch_studio, playbooks
+from core.console import creative_studio, launch, launch_studio, playbooks
 
 
 def _png(w: int, h: int) -> bytes:
@@ -57,9 +57,9 @@ def test_playbooks_build_edit_and_rag(tmp_path: Path, monkeypatch):
 
     res = playbooks.refresh_all(tmp_path, {"use_claude": False})
     assert res["ok"] is True
-    assert len(res["written"]) == 10
-    assert {"ad_copy", "creative_archetypes", "creative_formats", "campaign_structure", "audiences",
-            "demographics", "placements", "enhancements", "learnings", "live_context"} == set(res["written"])
+    assert len(res["written"]) == 11
+    assert {"ad_copy", "creative_archetypes", "creative_formats", "campaign_structure", "launch_placement",
+            "audiences", "demographics", "placements", "enhancements", "learnings", "live_context"} == set(res["written"])
 
     # Owner edit persists across non-forced refresh
     playbooks.save_playbook(tmp_path, {"id": "ad_copy", "content": "# Custom Rule\nAlways lead with trust."})
@@ -129,6 +129,49 @@ def test_autonomous_launch_mixed_formats_and_profit_mode(tmp_path: Path, monkeyp
     assert r_poas["draft"]["campaign"]["daily_budget"] == 4000
     assert len(r_poas["primary_texts"]) == 3
     assert len(r_poas["headlines"]) == 3
+
+
+def test_percentage_budget_and_creative_studio_closed_loop(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(launch, "defaults", lambda root: _mock_defaults())
+    monkeypatch.setattr(launch_studio, "_gemini_key", lambda root: None)
+    monkeypatch.setattr(playbooks, "sync_website_context", lambda root, url=None: {
+        "url": "https://example.com", "offers": ["BFCM 15% Off"], "trust_signals": ["7-day returns"],
+    })
+    monkeypatch.setattr(playbooks, "existing_vs_new_summary", lambda root: {
+        "existing_starvation_pct": 76.6, "existing_median_spend": 224, "new_median_spend": 5194,
+        "existing_sustained_scale_pct": 20.0, "default_mode": "new_campaign",
+        "running_campaigns": [{"campaign_id": "123", "name": "BL - TOF - BFCM - 27/11", "daily_spend": 40000, "spend_7d": 280000, "roas_7d": 3.5}],
+    })
+    up = tmp_path / "outputs" / "launch" / "uploads"
+    up.mkdir(parents=True)
+    (up / "studio_asset.png").write_bytes(_png(1080, 1920))
+
+    # 1. % budget directive: 5% of ₹40,000 active daily spend = ₹2,000
+    r_pct = launch_studio.autonomous_plan(tmp_path, {
+        "uploads": ["studio_asset.png"],
+        "note": "start with a budget of 5%, add to existing campaign",
+    })
+    assert r_pct["draft"]["campaign"]["daily_budget"] == 2000
+    assert r_pct["placement_recommendation"]["mode"] == "existing_campaign"
+    assert r_pct["placement_recommendation"]["target_campaign_id"] == "123"
+
+    # 2. Creative Studio: 2yr analysis -> 5 test campaigns -> designer brief -> closed-loop creative attach!
+    an = creative_studio.analyze_historical_creatives(tmp_path)
+    assert "synthesis" in an and "customer_avatars" in an["synthesis"]
+
+    gen = creative_studio.generate_test_campaigns(tmp_path, {"objective": "gp_per_order", "note": "BFCM gifting"})
+    assert len(gen["campaigns"]) == 5
+    cid = gen["campaigns"][0]["id"]
+
+    br = creative_studio.build_designer_brief(tmp_path, {"campaign_id": cid})
+    assert br["ok"] is True
+    assert "# Creative Designer Brief" in br["brief_md"]
+    assert br["campaign"]["status"] == "brief_sent"
+
+    att = creative_studio.attach_and_plan(tmp_path, {"campaign_id": cid, "uploads": ["studio_asset.png"]})
+    assert att["ok"] is True
+    assert att["campaign"]["status"] == "creative_ready"
+    assert att["proposal"]["draft"]["autonomous"]["studio_campaign_id"] == cid
 
 
 def test_launch_history_reads_jsonl(tmp_path: Path):

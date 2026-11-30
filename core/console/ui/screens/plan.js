@@ -26,7 +26,7 @@
     launch_budget: "Launch budget", scale_step: "Budget step" };
   const CONF = { strong: "Strong", likely: "Likely", early: "Early" };
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
-  const S = { el: null, ctx: null, period: "all", token: 0, redraw: [] };
+  const S = { el: null, ctx: null, period: "all", token: 0, redraw: [], view: "studio", planData: null, studio: null, studioBusy: "", genObj: "roas", genNote: "", cardBusy: {} };
 
   const x2 = (v) => (ok(v) ? (+v).toFixed(2) + "×" : "—");
   function mfmt(metric) {
@@ -43,17 +43,46 @@
     const my = ++S.token;
     K.pageInfo({ title: "Plan next", body: ABOUT, more: "plan-next" });
     K.skeleton(el, "dashboard");
-    let d;
-    try { d = await ctx.api("/api/desk/plan"); } catch (e) {
+    let d, st;
+    try {
+      [d, st] = await Promise.all([
+        ctx.api("/api/desk/plan"),
+        ctx.api("/api/desk/studio/state").catch(() => ({ analysis: null, campaigns: [], existing_vs_new: null })),
+      ]);
+    } catch (e) {
       if (my !== S.token) return;
       el.replaceChildren();
       K.emptyState(el, { art: "chart", title: e.message || "The plan did not load.", action: { label: "Try again", onClick: () => render(el, ctx) } });
       return;
     }
     if (my !== S.token || !el.isConnected) return;
+    S.planData = d;
+    S.studio = st;
+    S.genObj = (st && st.objective) || S.genObj || "roas";
     if (!d.periods[S.period]) S.period = "all";
+    drawRoot();
+  }
+
+  function drawRoot() {
+    const el = S.el, d = S.planData;
+    if (!el || !d) return;
     S.redraw = [];
-    el.replaceChildren(header(d), periodBar(d));
+    const viewSeg = K.seg([
+      { value: "studio", label: "Creative Studio" },
+      { value: "patterns", label: "Account Patterns" },
+    ], S.view, (v) => { S.view = v; drawRoot(); }, { small: true });
+    const topNav = h("div", { class: "pn-vbar" },
+      viewSeg.el,
+      h("span", { class: "grow" }),
+      h("a", { href: "#playbooks", class: "btn line sm" }, "11 Playbooks →"),
+      h("a", { href: "#launch", class: "btn line sm" }, "Launch →"));
+
+    if (S.view === "studio") {
+      el.replaceChildren(topNav, renderStudio());
+      return;
+    }
+
+    el.replaceChildren(topNav, header(d), periodBar(d));
     const blocks = Object.fromEntries((d.blocks || []).map((b) => [b.id, b]));
     const cards = [];
     if ((d.blueprints || []).length) cards.push(blueprintsCard(d));
@@ -61,6 +90,236 @@
     if ((d.production_queue || []).length) cards.push(productionQueueCard(d));
     if (blocks.what) cards.push(gapsCard(blocks.what), fatigueCard(blocks.what, d));
     K.layout(el, "plan", cards);
+  }
+
+  /* ---------------------------------------------------------------- Creative Studio (Reverse-Engineered Next Creatives) */
+  function openStudioBrief(camp, briefMd) {
+    UI.drawer({ title: `Designer Brief · ${camp.title}`, sub: `${camp.format} · ${camp.category_or_product}`, width: "min(800px, 100vw)", body: (el) => {
+      const copy = h("button", { type: "button", class: "btn primary sm" }, "Copy brief for designer");
+      const dl = h("button", { type: "button", class: "btn line sm" }, "Download (.md)");
+      copy.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(briefMd); K.toast("Designer brief copied — ready to paste in WhatsApp, Slack, or Notion.", "ok"); }
+        catch (e) {
+          const t = h("textarea", { style: { position: "fixed", opacity: "0" } }, briefMd);
+          document.body.append(t); t.select();
+          try { document.execCommand("copy"); K.toast("Designer brief copied.", "ok"); } catch (e2) { K.toast("Copy failed — use Download (.md)", "warn"); }
+          t.remove();
+        }
+      });
+      dl.addEventListener("click", () => {
+        const slug = String(camp.title || "brief").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+        const a = h("a", { href: URL.createObjectURL(new Blob([briefMd], { type: "text/markdown;charset=utf-8" })), download: `designer-brief-${slug}.md` });
+        document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      });
+      el.append(h("div", { class: "pn-btools" }, copy, dl), h("article", { class: "pn-md" }, md(briefMd)));
+    } });
+  }
+
+  async function runAnalyze() {
+    S.studioBusy = "Analyzing last 24 months of ads & visual elements with Gemini…";
+    drawRoot();
+    try {
+      const res = await S.ctx.api("/api/desk/studio/analyze", { method: "POST", body: { lookback_days: 730 } });
+      S.studio = { ...(S.studio || {}), analysis: res };
+      K.toast(`Analyzed ${fmt.num(res.stats?.total_ads_analyzed || 0)} ads across 2 years.`, "ok");
+    } catch (e) { K.toast(e.message || "Analysis failed", "err"); }
+    S.studioBusy = "";
+    drawRoot();
+  }
+
+  async function runGenerate() {
+    S.studioBusy = "Reverse-engineering 5 Creative Test Campaigns from your 11 Playbooks & 2-year Gemini analysis…";
+    drawRoot();
+    try {
+      const res = await S.ctx.api("/api/desk/studio/generate", {
+        method: "POST",
+        body: { objective: S.genObj, note: (S.genNote || "").trim() },
+      });
+      S.studio = await S.ctx.api("/api/desk/studio/state");
+      K.toast(`Generated ${(res.campaigns || []).length} data-backed creative test campaigns.`, "ok");
+    } catch (e) { K.toast(e.message || "Generation failed", "err"); }
+    S.studioBusy = "";
+    drawRoot();
+  }
+
+  async function attachCreativeToCard(camp, files, driveUrl) {
+    const uploads = [];
+    S.cardBusy[camp.id] = driveUrl ? "Importing Drive asset & building campaign…" : `Uploading ${files.length} file(s) & building campaign…`;
+    drawRoot();
+    try {
+      for (const f of (files || [])) {
+        const r = await fetch(`/api/desk/launch/upload?name=${encodeURIComponent(f.name)}`, {
+          method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f,
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || "Upload failed");
+        uploads.push(j.file);
+      }
+      if (!uploads.length && !driveUrl) {
+        K.toast("Drop a creative file or paste a Drive link first.", "err");
+        delete S.cardBusy[camp.id];
+        drawRoot();
+        return;
+      }
+      const res = await S.ctx.api("/api/desk/studio/attach", {
+        method: "POST",
+        body: { campaign_id: camp.id, uploads, drive_url: driveUrl || undefined },
+      });
+      try { sessionStorage.setItem("aib-studio-proposal", JSON.stringify(res.proposal || {})); } catch (e) { /* private */ }
+      K.toast(`Campaign ready for '${camp.title}' — opening Launch for 1-click publish.`, "ok");
+      delete S.cardBusy[camp.id];
+      location.hash = "#launch";
+    } catch (e) {
+      K.toast(e.message || "Could not build campaign from creative", "err");
+      delete S.cardBusy[camp.id];
+      drawRoot();
+    }
+  }
+
+  function renderStudio() {
+    const st = S.studio || {};
+    const an = st.analysis;
+    const syn = (an && an.synthesis) || null;
+    const stats = (an && an.stats) || null;
+    const camps = st.campaigns || [];
+    const evn = st.existing_vs_new || {};
+
+    // 1. Top Hero / Generator Control Card
+    const objSeg = K.seg([
+      { value: "roas", label: "ROAS first" },
+      { value: "poas", label: "Profit margin" },
+      { value: "gp_per_order", label: "Gross profit / order" },
+    ], S.genObj, (v) => { S.genObj = v; }, { small: true });
+    const noteInp = h("input", { class: "field sm pn-cs-note", type: "text",
+      placeholder: "Optional focus (e.g. 'BFCM gifting reels', 'high-margin gold necklaces', 'women 35-54')…", value: S.genNote || "" });
+    noteInp.addEventListener("input", () => { S.genNote = noteInp.value; });
+
+    const heroCard = h("section", { class: "card pn-cs-hero" },
+      h("div", { class: "pn-cs-htop" },
+        h("div", null,
+          h("div", { class: "pn-cs-htitle" },
+            h("span", { class: "pn-bp-tag" }, "Two-Way Creative Studio"),
+            h("h2", null, "What creatives to build next")),
+          h("p", { class: "muted" }, "Reverse-engineers 5 high-probability creative test campaigns from your 11 Playbooks & 2-year Gemini ad analysis — complete with customer avatars, winning elements, bare-bones scripts, 1-click designer briefs, and drop-in publishing.")),
+        h("div", { class: "pn-cs-hacts" },
+          h("button", { type: "button", class: "btn line sm", disabled: !!S.studioBusy, onclick: runAnalyze }, an ? "Refresh 2yr Gemini Analysis" : "Run 2yr Gemini Analysis"),
+          h("button", { type: "button", class: "btn primary sm", disabled: !!S.studioBusy, onclick: runGenerate }, camps.length ? "Regenerate 5 Test Campaigns" : "Generate 5 Test Campaigns"))),
+      h("div", { class: "pn-cs-bar" }, objSeg.el, noteInp),
+      S.studioBusy ? h("div", { class: "pn-cs-prog" }, h("i", { class: "pn-cs-dot" }), h("span", null, S.studioBusy)) : null);
+
+    // 2. 2-Year Gemini Creative Analysis Summary Card
+    let analysisCard = null;
+    if (an && syn) {
+      const boosters = (syn.must_include_elements || []).slice(0, 6);
+      const killers = (syn.avoid_elements || []).slice(0, 5);
+      const avatars = (syn.customer_avatars || []).slice(0, 3);
+      analysisCard = h("details", { class: "card pn-cs-an", open: !camps.length },
+        h("summary", { class: "pn-cs-ansum" },
+          h("div", { class: "pn-cs-ant" },
+            h("strong", null, "2-Year Gemini Creative Intelligence"),
+            h("span", { class: "pn-cs-pill" }, `${fmt.num(stats?.total_ads_analyzed || 0)} ads · ${fmt.inr(stats?.total_spend || 0)}`),
+            h("span", { class: "pn-cs-pill" }, `Baseline ${stats?.baseline_roas || "—"}× ROAS`),
+            evn.existing_starvation_pct != null ? h("span", { class: "pn-cs-pill" }, `Existing-camp starvation: ${evn.existing_starvation_pct}%`) : null),
+          h("small", { class: "muted" }, an.analyzed_at ? `Updated ${fmt.date(an.analyzed_at)}` : "")),
+        h("div", { class: "pn-cs-anbody" },
+          syn.executive_summary ? h("p", { class: "pn-cs-exec" }, syn.executive_summary) : null,
+          h("div", { class: "pn-cs-2col" },
+            h("div", { class: "pn-cs-box win" },
+              h("h4", null, "Proven ROAS Boosters (Include)"),
+              h("ul", null, boosters.map((b) => h("li", null, h("strong", null, b.element), " — ", b.why_it_lifts_roas, b.proof ? h("small", { class: "muted" }, ` (${b.proof})`) : null)))),
+            h("div", { class: "pn-cs-box lose" },
+              h("h4", null, "Proven ROAS Killers (Avoid)"),
+              h("ul", null, killers.map((k) => h("li", null, h("strong", null, k.element), " — ", k.why_it_hurts, k.proof ? h("small", { class: "muted" }, ` (${k.proof})`) : null))))),
+          avatars.length ? h("div", { class: "pn-cs-avs" },
+            h("h4", { class: "pn-cs-subh" }, "Target Customer Avatars (Demographics & Psychographics)"),
+            h("div", { class: "pn-cs-avgrid" }, avatars.map((av) => h("article", { class: "pn-cs-av" },
+              h("strong", null, av.name),
+              h("small", { class: "pn-cs-demo" }, av.demographics),
+              h("p", null, av.psychographics),
+              h("small", { class: "muted" }, h("b", null, "Desire: "), av.core_desire || ""),
+              h("small", { class: "muted" }, h("b", null, "Objection: "), av.main_objection || ""))))) : null));
+    }
+
+    // 3. 5 Ready-to-Produce Test Campaign Cards (with Brief + Drop Finished Creative -> Publish!)
+    const cardsList = camps.length ? h("div", { class: "pn-cs-grid" }, camps.map((c) => {
+      const av = c.avatar || {};
+      const sc = c.bare_bones_script || {};
+      const busyMsg = S.cardBusy[c.id];
+      const fInp = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,video/mp4,video/quicktime", hidden: true });
+      fInp.addEventListener("change", () => { if (fInp.files && fInp.files.length) attachCreativeToCard(c, Array.from(fInp.files), ""); fInp.value = ""; });
+      const drvInp = h("input", { class: "field sm pn-cs-drv", type: "url", placeholder: "Or paste finished Drive link…" });
+      const dropEl = h("div", {
+        class: "pn-cs-drop",
+        ondragover: (e) => { e.preventDefault(); dropEl.classList.add("over"); },
+        ondragleave: () => dropEl.classList.remove("over"),
+        ondrop: (e) => { e.preventDefault(); dropEl.classList.remove("over"); if (e.dataTransfer?.files?.length) attachCreativeToCard(c, Array.from(e.dataTransfer.files), ""); },
+        onclick: () => !busyMsg && fInp.click(),
+      },
+        h("strong", null, busyMsg || "Drop finished creative(s) here → Auto-build & Publish"),
+        h("small", { class: "muted" }, "Carries this campaign's avatar, script, placements & ABO/CBO context directly into Launch"),
+        fInp);
+
+      const briefBtn = h("button", { type: "button", class: "btn line sm", disabled: !!busyMsg, onclick: async () => {
+        if (c.brief_md) { openStudioBrief(c, c.brief_md); return; }
+        briefBtn.disabled = true; briefBtn.textContent = "Building brief…";
+        try {
+          const r = await S.ctx.api("/api/desk/studio/brief", { method: "POST", body: { campaign_id: c.id } });
+          c.brief_md = r.brief_md; c.status = r.campaign.status;
+          openStudioBrief(c, r.brief_md);
+          drawRoot();
+        } catch (e) { K.toast(e.message || "Could not build brief", "err"); briefBtn.disabled = false; briefBtn.textContent = "Build Designer Brief"; }
+      } }, c.brief_md ? "View Designer Brief" : "Build Designer Brief");
+
+      const statusLabel = { planned: "Planned", brief_sent: "Brief ready", creative_ready: "Creative attached", launched: "Launched" }[c.status] || "Planned";
+      return h("article", { class: "card pn-cs-card" },
+        h("div", { class: "pn-cs-ch" },
+          h("div", { class: "pn-cs-ct" },
+            h("span", { class: "pn-cs-rank num" }, `#${c.rank || 1}`),
+            h("h3", null, c.title),
+            h("span", { class: ["pn-cs-st", c.status] }, statusLabel)),
+          h("div", { class: "pn-cs-badges" },
+            h("span", { class: "pn-cs-pill" }, `${c.scope?.toUpperCase() || "CATEGORY"}: ${c.category_or_product}`),
+            h("span", { class: "pn-cs-pill" }, c.format),
+            h("span", { class: "pn-cs-pill" }, `${c.stage} · ${c.audience_preset}`),
+            h("span", { class: "pn-cs-pill num" }, `${c.budget_level} · ${fmt.inr(c.daily_budget)}/day`),
+            h("span", { class: ["pn-cs-pill", c.launch_mode === "existing_campaign" ? "ex" : "new"] },
+              c.launch_mode === "existing_campaign" ? `Existing: ${(c.target_campaign_name || "running").slice(0, 26)}` : "New Campaign"))),
+        h("p", { class: "pn-cs-why" }, c.why_it_will_win),
+        h("div", { class: "pn-cs-meta2" },
+          h("div", { class: "pn-cs-avb" },
+            h("small", { class: "pn-cs-lbl" }, "Customer Avatar (Demographics & Psychographics)"),
+            h("strong", null, `${av.name || "Core Buyer"} · ${String(av.gender || "women").replace(/^./, (x) => x.toUpperCase())} ${av.age_range || "25-54"}`),
+            h("p", null, av.psychographics || ""),
+            av.key_objection ? h("small", { class: "muted" }, h("b", null, "Overcome: "), av.key_objection) : null),
+          h("div", { class: "pn-cs-elb" },
+            h("small", { class: "pn-cs-lbl" }, "Winning Elements to Include"),
+            h("div", { class: "pn-cs-tags" }, (c.winning_elements || []).map((t) => h("span", { class: "pn-cs-tag win" }, t))),
+            (c.avoid_elements || []).length ? h("div", { class: "pn-cs-tags" }, (c.avoid_elements || []).map((t) => h("span", { class: "pn-cs-tag lose" }, `Avoid: ${t}`))) : null)),
+        h("details", { class: "pn-cs-scr" },
+          h("summary", null, `Bare-bones script & starter hooks (${c.angle || "creative skeleton"})`),
+          h("ol", { class: "pn-cs-beats" },
+            h("li", null, h("b", null, "0–3s Hook: "), sc.hook_0_3s || ""),
+            h("li", null, h("b", null, "3–12s Story / Product: "), sc.body_3_12s || ""),
+            h("li", null, h("b", null, "12–20s Proof & Offer: "), sc.proof_offer_12_20s || ""),
+            h("li", null, h("b", null, "End CTA: "), sc.cta_end || "")),
+          (sc.starter_headlines || []).length ? h("div", { class: "pn-cs-hls" },
+            h("small", { class: "muted" }, "Starter headlines: "),
+            ...(sc.starter_headlines || []).map((hl) => h("span", { class: "pn-cs-pill" }, hl))) : null),
+        h("div", { class: "pn-cs-foot" },
+          h("div", { class: "pn-cs-fleft" }, briefBtn,
+            h("div", { class: "pn-cs-drvrow" }, drvInp,
+              h("button", { type: "button", class: "btn line sm", disabled: !!busyMsg, onclick: () => {
+                const u = drvInp.value.trim();
+                if (!u) { K.toast("Paste a Google Drive link first.", "err"); return; }
+                attachCreativeToCard(c, [], u);
+              } }, "Import & Launch →"))),
+          dropEl));
+    })) : h("section", { class: "card pn-cs-empty" },
+      h("h3", null, "Ready to reverse-engineer your next 5 creative tests"),
+      h("p", { class: "muted" }, "Click 'Generate 5 Test Campaigns' above. The agent reads all 11 Playbooks + your 2-year Gemini creative analysis to propose 5 complete campaigns with avatars, bare-bones scripts, and 1-click designer briefs."),
+      h("button", { type: "button", class: "btn primary", disabled: !!S.studioBusy, onclick: runGenerate }, "Generate 5 Test Campaigns"));
+
+    return h("div", { class: "pn-cs-wrap" }, heroCard, analysisCard, cardsList);
   }
 
   function blueprintsCard(d) {
@@ -325,42 +584,62 @@
     } });
   }
 
-  /** A small Markdown reader for the briefs: headings, paragraphs, lists (two levels) and tables. Text only. */
+  /** Rich Markdown reader for briefs: headings, blockquotes, inline bold/italic/code, ordered & unordered lists, and tables. */
   function md(text) {
     const out = h("div", { class: "pn-mdb" });
-    const lines = String(text).split("\n");
-    let list = null, sub = null, table = null, para = [];
+    const lines = String(text || "").split(/\r?\n/);
+    let list = null, olist = null, sub = null, table = null, para = [];
+    const inline = (txt) => {
+      const frag = document.createDocumentFragment();
+      const parts = String(txt).split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+      for (const p of parts) {
+        if (!p) continue;
+        if (p.startsWith("**") && p.endsWith("**")) frag.append(h("strong", null, p.slice(2, -2)));
+        else if (p.startsWith("`") && p.endsWith("`")) frag.append(h("code", { class: "pn-code" }, p.slice(1, -1)));
+        else if (p.startsWith("*") && p.endsWith("*")) frag.append(h("em", null, p.slice(1, -1)));
+        else frag.append(document.createTextNode(p));
+      }
+      return frag;
+    };
     const flush = () => {
-      if (para.length) { out.append(h("p", null, para.join(" "))); para = []; }
+      if (para.length) { out.append(h("p", null, inline(para.join(" ")))); para = []; }
       if (table) { out.append(h("div", { class: "pn-tw" }, table)); table = null; }
-      list = null; sub = null;
+      list = null; olist = null; sub = null;
     };
     for (const raw of lines) {
       const line = raw.replace(/\s+$/, "");
-      if (!line.trim()) { flush(); continue; }
+      if (!line.trim() || /^---+$/.test(line.trim())) { flush(); continue; }
       if (/^\|/.test(line)) {
-        if (/^\|\s*-/.test(line) || /^\|(-+\|)+$/.test(line.replace(/\s/g, ""))) continue;
+        if (/^\|\s*:?-/.test(line) || /^\|(:?-+:?\|)+$/.test(line.replace(/\s/g, ""))) continue;
         const cells = line.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
         if (!table) {
           flush();
-          table = h("table", { class: "t pn-tbl" }, h("thead", null, h("tr", null, cells.map((c) => h("th", { scope: "col" }, c)))), h("tbody"));
+          table = h("table", { class: "t pn-tbl" }, h("thead", null, h("tr", null, cells.map((c) => h("th", { scope: "col" }, inline(c))))), h("tbody"));
           table._cols = cells;
-        } else table.tBodies[0].append(h("tr", null, cells.map((c, i) => h("td", { "data-label": table._cols[i] || "" }, c))));
+        } else table.tBodies[0].append(h("tr", null, cells.map((c, i) => h("td", { "data-label": table._cols[i] || "" }, inline(c)))));
         continue;
       }
       if (table) { out.append(h("div", { class: "pn-tw" }, table)); table = null; }
       let m;
-      if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); out.append(h(m[1].length === 1 ? "h3" : "h4", { class: "pn-mh" }, m[2])); continue; }
+      if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); out.append(h(m[1].length === 1 ? "h3" : "h4", { class: "pn-mh" }, inline(m[2]))); continue; }
+      if ((m = line.match(/^>\s+(.*)$/))) { flush(); out.append(h("blockquote", { class: "pn-bq" }, inline(m[1]))); continue; }
       if ((m = line.match(/^ {2,}- (.*)$/)) && list) {
         if (!sub) { sub = h("ul"); list.lastChild && list.lastChild.append(sub); }
-        sub.append(h("li", null, m[1])); continue;
+        sub.append(h("li", null, inline(m[1]))); continue;
       }
       if ((m = line.match(/^- (.*)$/))) {
-        if (para.length) { out.append(h("p", null, para.join(" "))); para = []; }
+        if (para.length) { out.append(h("p", null, inline(para.join(" ")))); para = []; }
+        olist = null;
         if (!list) { list = h("ul"); out.append(list); }
-        sub = null; list.append(h("li", null, m[1])); continue;
+        sub = null; list.append(h("li", null, inline(m[1]))); continue;
       }
-      list = null; sub = null; para.push(line.trim());
+      if ((m = line.match(/^\d+\.\s+(.*)$/))) {
+        if (para.length) { out.append(h("p", null, inline(para.join(" ")))); para = []; }
+        list = null; sub = null;
+        if (!olist) { olist = h("ol"); out.append(olist); }
+        olist.append(h("li", null, inline(m[1]))); continue;
+      }
+      list = null; olist = null; sub = null; para.push(line.trim());
     }
     flush();
     return out;

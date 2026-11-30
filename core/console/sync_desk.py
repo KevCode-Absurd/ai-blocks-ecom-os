@@ -130,6 +130,13 @@ def trigger_all(root: Path, body: dict | None = None) -> dict:
             live_today.refresh(Path(root))
         except Exception:  # noqa: BLE001
             pass
+    # Auto-create or weekly-refresh brand playbooks in background (non-blocking)
+    try:
+        import threading  # noqa: PLC0415
+        from core.console import playbooks  # noqa: PLC0415
+        threading.Thread(target=lambda: playbooks.refresh_if_due(Path(root)), daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
     return {**res, **_source_freshness(Path(root))}
 
 

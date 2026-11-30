@@ -277,6 +277,9 @@
 .la-qchip { border:1px solid var(--line); background:var(--bg); color:var(--text-2); border-radius:999px; padding:2px 9px; font:500 11.5px/1.6 var(--sans); cursor:pointer; transition:border-color var(--d-fast), color var(--d-fast), background var(--d-fast); }
 .la-qchip:hover { border-color:var(--violet); color:var(--text); background:color-mix(in srgb, var(--violet) 9%, var(--bg)); }
 .la-dir-tags { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.la-place-rec { display:grid; gap:6px; padding:10px 12px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
+.la-pr-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.la-ex-sel { max-width:360px; flex:1; min-width:200px; }
 .la-hero-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--line); }
 .la-hero-go { height:38px; padding:0 22px; font-size:13.5px; font-weight:600; }
 .la-auto-prog { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; background:color-mix(in srgb, var(--violet) 10%, var(--bg)); border:1px solid color-mix(in srgb, var(--violet) 30%, transparent); font:500 13px var(--sans); }
