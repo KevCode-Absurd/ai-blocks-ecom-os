@@ -367,19 +367,35 @@ def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 400
     return out
 
 
+_PLAN_STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+
+
 def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int, runner=None) -> dict:
     import os  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
     from core.act import mcp_runner  # noqa: PLC0415
-    from core.runtime.subscription import API_ENV  # noqa: PLC0415
     claude = mcp_runner.find_claude()
     if not claude and not runner:
         raise RuntimeError("the Claude CLI was not found on this computer")
-    argv = [claude or "claude", "-p", prompt, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
-            "--permission-mode", "dontAsk", "--output-format", "json", "--no-session-persistence", "--model", model]
-    env = {k: v for k, v in os.environ.items() if k not in API_ENV}
-    p = (runner or subprocess.run)(argv, cwd=str(root), capture_output=True, text=True, timeout=timeout, encoding="utf-8",
-                                   errors="replace", stdin=subprocess.DEVNULL, env=env)
+    env = {k: v for k, v in os.environ.items() if k not in _PLAN_STRIP_ENV}
+    # On Windows, long prompts (>8 KB) can exceed CreateProcess's 32 KB argv limit; pipe via stdin when running live.
+    use_stdin = runner is None and len(prompt) > 8000
+    if use_stdin:
+        argv = [claude or "claude", "-p", "--system-prompt", system, "--tools", "", "--strict-mcp-config",
+                "--permission-mode", "dontAsk", "--output-format", "json", "--no-session-persistence", "--model", model]
+    else:
+        argv = [claude or "claude", "-p", prompt, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
+                "--permission-mode", "dontAsk", "--output-format", "json", "--no-session-persistence", "--model", model]
+    kw: dict = {"cwd": str(root), "capture_output": True, "text": True, "timeout": timeout,
+                "encoding": "utf-8", "errors": "replace", "env": env}
+    if use_stdin:
+        kw["input"] = prompt
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    if runner is None and sys.platform == "win32":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    p = (runner or subprocess.run)(argv, **kw)
     j = json.loads(p.stdout or "{}")
     u = j.get("usage") or {}
     ok = not j.get("is_error") and bool(str(j.get("result") or "").strip())
