@@ -1138,6 +1138,116 @@
     renderAutoView(autoHost, manualWrap);
   }
 
+  function moveItem(arr, from, to) {
+    if (!Array.isArray(arr) || from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return false;
+    const [item] = arr.splice(from, 1);
+    arr.splice(to, 0, item);
+    return true;
+  }
+
+  async function runOrganize(autoHost, manualWrap, opts = {}) {
+    const A = S.auto;
+    if (!A.uploads.length) { A.orgMeta = null; return; }
+    A.organizing = true;
+    renderAutoView(autoHost, manualWrap);
+    try {
+      const names = {};
+      for (const u of A.uploads) names[u.file] = u.name;
+      const r = await CTX.api("/api/desk/launch/organize", {
+        method: "POST",
+        body: {
+          uploads: A.uploads.map((u) => u.file),
+          names,
+          note: (A.note || "").trim(),
+          force_format: opts.forceFormat || (A.userFormatLocked ? A.adFormat : ""),
+        },
+      });
+      const byFile = new Map(A.uploads.map((u) => [u.file, u]));
+      const next = [];
+      for (const it of (r.items || [])) {
+        const prev = byFile.get(it.upload);
+        if (!prev) continue;
+        byFile.delete(it.upload);
+        next.push({
+          ...prev,
+          aspect: it.aspect || prev.aspect || "",
+          role: it.role || prev.role || "",
+          headline: prev.userEditedHeadline ? prev.headline : (it.headline || prev.headline || ""),
+          subheadline: prev.userEditedSubheadline ? prev.subheadline : (it.subheadline || prev.subheadline || ""),
+          destUrl: (prev.userEditedUrl && prev.destUrl) ? prev.destUrl : (it.link_url || prev.destUrl || ""),
+          urlPageTitle: it.url_page_title || prev.urlPageTitle || "",
+          urlSource: it.url_source || prev.urlSource || "",
+        });
+      }
+      for (const rem of byFile.values()) next.push(rem);
+      A.uploads = next;
+      if (!A.userFormatLocked || opts.forceFormat) {
+        A.adFormat = opts.forceFormat || r.recommended_format || (A.uploads.length >= 2 ? "individual" : "individual");
+      }
+      A.orgMeta = {
+        recommended_format: r.recommended_format,
+        confidence: r.confidence,
+        format_reason: r.format_reason,
+        has_defined_order: !!r.has_defined_order,
+        order_reason: r.order_reason,
+        ai: !!r.ai,
+      };
+    } catch (e) {
+      K.toast(`Could not auto-order creatives: ${e.message}`, "warn");
+    }
+    A.organizing = false;
+    renderAutoView(autoHost, manualWrap);
+  }
+
+  async function loadDriveIntoTray(autoHost, manualWrap) {
+    const A = S.auto;
+    const url = (A.driveUrl || "").trim();
+    if (!url) { K.toast("Paste a Google Drive folder, file, or Google Doc link first.", "err"); return; }
+    A.busy = "Loading creatives from Google Drive…";
+    renderAutoView(autoHost, manualWrap);
+    try {
+      const r = await CTX.api("/api/desk/launch/drive_import", { method: "POST", body: { url } });
+      const files = r.files || [];
+      let added = 0;
+      for (const f of files) {
+        if (!f.upload || A.uploads.some((x) => x.file === f.upload)) continue;
+        A.uploads.push({
+          file: f.upload,
+          name: f.original_name || f.upload,
+          url: `/api/desk/launch/upload?name=${encodeURIComponent(f.upload)}`,
+          video: f.kind === "video" || VIDEO_RE.test(f.upload),
+          aspect: f.aspect || "",
+          role: "",
+          headline: "",
+          subheadline: "",
+          destUrl: "",
+        });
+        added += 1;
+      }
+      if (r.copy_text && !(A.sampleCopy || "").trim()) {
+        A.sampleCopy = r.copy_text;
+      }
+      if (added) {
+        A.driveUrl = "";
+        K.toast(`Loaded ${added} creative${added > 1 ? "s" : ""} from Drive${r.copy_text ? " + ad copy doc" : ""}.`, "ok");
+      } else if (r.copy_text) {
+        A.driveUrl = "";
+        K.toast("Imported ad copy from Google Doc into Sample Copy.", "ok");
+      } else {
+        K.toast("No new media files found in that Drive link.", "warn");
+      }
+      A.busy = "";
+      renderAutoView(autoHost, manualWrap);
+      if (A.uploads.length >= 2) {
+        await runOrganize(autoHost, manualWrap);
+      }
+    } catch (e) {
+      A.busy = "";
+      K.toast(e.message || "Drive import failed", "err");
+      renderAutoView(autoHost, manualWrap);
+    }
+  }
+
   function renderDropHero(autoHost, manualWrap) {
     const A = S.auto;
     const fileInp = h("input", { type: "file", multiple: true, accept: MEDIA_ACCEPT, hidden: true });
@@ -1152,17 +1262,27 @@
       if (!arr.length) return;
       A.busy = `Uploading ${arr.length} file${arr.length > 1 ? "s" : ""}…`;
       renderAutoView(autoHost, manualWrap);
+      let added = 0;
       for (const f of arr) {
         if (f.size > MAX_UPLOAD_BYTES) { K.toast(`${f.name}: over 120 MB limit`, "err"); continue; }
         try {
           const data = await readFileData(f);
           const j = await CTX.api("/api/desk/launch/upload", { method: "POST", body: { name: f.name, type: f.type || "", data } });
           const upName = j.upload || j.file;
-          A.uploads.push({ file: upName, name: f.name, url: `/api/desk/launch/upload?name=${encodeURIComponent(upName)}`, video: j.kind === "video" || VIDEO_RE.test(upName) });
+          A.uploads.push({
+            file: upName, name: f.name,
+            url: `/api/desk/launch/upload?name=${encodeURIComponent(upName)}`,
+            video: j.kind === "video" || VIDEO_RE.test(upName),
+            aspect: "", role: "", headline: "", subheadline: "", destUrl: "",
+          });
+          added += 1;
         } catch (e) { K.toast(`${f.name}: ${e.message}`, "err"); }
       }
       A.busy = "";
       renderAutoView(autoHost, manualWrap);
+      if (added && A.uploads.length >= 2) {
+        await runOrganize(autoHost, manualWrap);
+      }
     }
     fileInp.addEventListener("change", () => { handleFiles(fileInp.files); fileInp.value = ""; });
 
@@ -1173,15 +1293,22 @@
       onclick: () => !A.busy && fileInp.click() },
       h("span", { class: "la-hero-ic", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>' }),
       h("strong", null, "Drop creatives here or click to upload"),
-      h("span", { class: "muted" }, "MP4, MOV, WEBM, MKV, AVI, JPG, PNG, WEBP, GIF & more — drop one or multiple catalog images together"),
+      h("span", { class: "muted" }, "MP4, MOV, WEBM, MKV, AVI, JPG, PNG, WEBP, GIF & more — drop one or multiple catalog/carousel creatives together"),
       fileInp);
 
     const driveInp = h("input", { class: "field la-hero-drive", type: "url",
-      placeholder: "Or paste a Google Drive folder or file link…", value: A.driveUrl || "" });
+      placeholder: "Or paste a Google Drive folder, file, or Google Doc link…", value: A.driveUrl || "" });
     driveInp.addEventListener("input", () => { A.driveUrl = driveInp.value; });
+    driveInp.addEventListener("keydown", (e) => { if (e.key === "Enter" && (A.driveUrl || "").trim()) { e.preventDefault(); loadDriveIntoTray(autoHost, manualWrap); } });
+    const driveLoadBtn = h("button", {
+      type: "button", class: "btn line sm la-drv-btn",
+      disabled: !!A.busy || !!A.organizing,
+      onclick: () => loadDriveIntoTray(autoHost, manualWrap),
+    }, "Load Drive files");
+    const driveRow = h("div", { class: "la-drv-row" }, driveInp, driveLoadBtn);
 
     const noteInp = h("input", { class: "field sm la-hero-note", type: "text",
-      placeholder: "Speak or type extra context (e.g. 'BFCM ad, start with 5% budget, use ABO, exclude 18-24, push gross profit/order')…", value: A.note || "" });
+      placeholder: "Speak or type extra context (e.g. 'BFCM carousel, start with 5% budget, use ABO, exclude 18-24, push gross profit/order')…", value: A.note || "" });
     noteInp.addEventListener("input", () => { A.note = noteInp.value; });
 
     const micIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/></svg>';
@@ -1189,7 +1316,7 @@
       type: "button",
       class: ["btn", A.recording ? "la-mic-btn rec" : "line sm la-mic-btn"],
       disabled: !!A.busy || !!A.transcribing,
-      title: A.recording ? "Stop recording & transcribe" : "Speak additional campaign context (BFCM, 5% budget, ABO/CBO, ages, existing campaign…)",
+      title: A.recording ? "Stop recording & transcribe" : "Speak additional campaign context (BFCM, 5% budget, ABO/CBO, ages, carousel, existing campaign…)",
       onclick: () => toggleAutoVoice(autoHost, manualWrap),
     },
       h("i", { class: "la-mic-ic", html: micIcon }),
@@ -1197,6 +1324,7 @@
 
     const quickTags = [
       ["BFCM ad", "This is a BFCM ad"],
+      ["Carousel ad", "make this a carousel"],
       ["5% daily budget", "start with a budget of 5%"],
       ["Exclude 18–24", "exclude 18-24"],
       ["Use ABO", "use ABO"],
@@ -1213,6 +1341,10 @@
             A.note = cur ? `${cur}, ${phrase}` : phrase;
             noteInp.value = A.note;
           }
+          if (phrase.includes("carousel") && A.uploads.length >= 2) {
+            A.adFormat = "carousel"; A.userFormatLocked = true;
+            renderAutoView(autoHost, manualWrap);
+          }
         },
       }, `+ ${lbl}`)));
 
@@ -1227,18 +1359,111 @@
       { value: "gp_per_order", label: "Gross profit / order" },
     ], A.optimizeFor, (v) => { A.optimizeFor = v; }, { small: true });
 
-    const chips = A.uploads.length ? h("div", { class: "la-up-list" }, A.uploads.map((u, idx) => {
+    const isCarousel = A.adFormat === "carousel" && A.uploads.length >= 2;
+    let orgBar = null;
+    if (A.uploads.length >= 2) {
+      const fmtSeg = K.seg([
+        { value: "carousel", label: `Carousel (${Math.min(A.uploads.length, 10)} cards)` },
+        { value: "individual", label: `Individual Ads (${A.uploads.length})` },
+      ], isCarousel ? "carousel" : "individual", (v) => {
+        A.adFormat = v;
+        A.userFormatLocked = true;
+        renderAutoView(autoHost, manualWrap);
+      }, { small: true });
+      const reorgBtn = h("button", {
+        type: "button", class: "btn line sm",
+        disabled: !!A.organizing || !!A.busy,
+        onclick: () => runOrganize(autoHost, manualWrap, { forceFormat: isCarousel ? "carousel" : "individual" }),
+      }, A.organizing ? "Checking order…" : "Re-auto-order");
+      const meta = A.orgMeta;
+      const badgeTxt = A.organizing
+        ? "Analyzing sequence, format & card copy…"
+        : meta?.has_defined_order
+          ? "Sequence detected · Drag to reorder"
+          : meta?.ai
+            ? "AI auto-ordered · Drag to reorder"
+            : "Drag cards to set order";
+      orgBar = h("div", { class: "la-org-bar" },
+        h("div", { class: "la-org-top" },
+          fmtSeg.el,
+          h("span", { class: "la-tag ai" }, badgeTxt),
+          reorgBtn),
+        meta ? h("small", { class: "muted la-org-why" }, [meta.format_reason, meta.order_reason].filter(Boolean).join(" ")) : null);
+    }
+
+    const chips = A.uploads.length ? h("div", { class: ["la-up-list", isCarousel && "carousel"] }, A.uploads.map((u, idx) => {
+      const hlInp = isCarousel ? h("input", {
+        class: "field sm la-card-hl", type: "text", maxLength: 60,
+        placeholder: `Card ${idx + 1} headline (1 per card, ≤ 40 chars)…`,
+        value: u.headline || "",
+      }) : null;
+      if (hlInp) hlInp.addEventListener("input", () => { u.headline = hlInp.value; u.userEditedHeadline = true; });
+
+      const subInp = isCarousel ? h("input", {
+        class: "field sm la-card-sub", type: "text", maxLength: 45,
+        placeholder: "Sub-headline (≤ 30 chars)…",
+        value: u.subheadline || "",
+      }) : null;
+      if (subInp) subInp.addEventListener("input", () => { u.subheadline = subInp.value; u.userEditedSubheadline = true; });
+
       const uInp = h("input", {
         class: "field sm la-up-url", type: "url",
-        placeholder: "Landing URL (leave blank to auto-match site page + UTMs)…",
+        placeholder: u.urlPageTitle ? `Auto: ${u.urlPageTitle} (+ UTMs) — or paste URL…` : "Landing URL (leave blank to auto-match site page + UTMs)…",
         value: u.destUrl || "",
       });
-      uInp.addEventListener("input", () => { u.destUrl = uInp.value; });
-      return h("div", { class: "la-up-row" },
-        u.video ? h("video", { src: u.url, muted: true }) : h("img", { src: u.url, alt: u.name }),
-        h("span", { class: "la-up-nm", title: u.name }, u.name),
-        uInp,
-        h("button", { type: "button", class: "la-up-rm", "aria-label": "Remove", onclick: (e) => { e.stopPropagation(); A.uploads.splice(idx, 1); renderAutoView(autoHost, manualWrap); } }, "×"));
+      uInp.addEventListener("input", () => { u.destUrl = uInp.value; u.userEditedUrl = true; });
+
+      const row = h("div", {
+        class: ["la-up-row", "la-drag-row", isCarousel && "la-car-card"],
+        draggable: A.uploads.length >= 2,
+      },
+        A.uploads.length >= 2 ? h("div", { class: "la-drag-ctl" },
+          h("span", { class: "la-drag-grip", title: "Drag to reorder" }, "⋮⋮"),
+          h("span", { class: "la-ord-num" }, `#${idx + 1}`),
+          h("div", { class: "la-ord-btns" },
+            h("button", { type: "button", class: "la-mv-btn", disabled: idx === 0, title: "Move up", onclick: (e) => { e.stopPropagation(); if (moveItem(A.uploads, idx, idx - 1)) renderAutoView(autoHost, manualWrap); } }, "↑"),
+            h("button", { type: "button", class: "la-mv-btn", disabled: idx === A.uploads.length - 1, title: "Move down", onclick: (e) => { e.stopPropagation(); if (moveItem(A.uploads, idx, idx + 1)) renderAutoView(autoHost, manualWrap); } }, "↓"))) : null,
+        u.video ? h("video", { class: "la-up-th", src: u.url, muted: true }) : h("img", { class: "la-up-th", src: u.url, alt: u.name }),
+        h("div", { class: "la-up-body" },
+          h("div", { class: "la-up-head" },
+            h("span", { class: "la-up-nm", title: u.name }, u.name),
+            u.role ? h("span", { class: "la-tag ai" }, u.role) : null,
+            u.aspect ? h("span", { class: "la-tag" }, u.aspect) : null,
+            isCarousel && idx >= 10 ? h("span", { class: "la-tag" }, "Extra ad (past 10-card limit)") : null),
+          isCarousel ? h("div", { class: "la-card-copy" }, hlInp, subInp) : null,
+          uInp),
+        h("button", { type: "button", class: "la-up-rm", "aria-label": "Remove", onclick: (e) => {
+          e.stopPropagation();
+          A.uploads.splice(idx, 1);
+          if (A.uploads.length < 2) { A.adFormat = "auto"; A.orgMeta = null; A.userFormatLocked = false; }
+          renderAutoView(autoHost, manualWrap);
+        } }, "×"));
+
+      if (A.uploads.length >= 2) {
+        row.addEventListener("mousedown", (e) => {
+          row.draggable = !e.target.closest("input,select,textarea,button");
+        });
+        row.addEventListener("mouseup", () => { row.draggable = true; });
+        row.addEventListener("dragstart", (e) => {
+          A.dragIdx = idx;
+          row.classList.add("dragging");
+          e.dataTransfer.effectAllowed = "move";
+          try { e.dataTransfer.setData("text/plain", String(idx)); } catch (err) { /* ignore */ }
+        });
+        row.addEventListener("dragend", () => { A.dragIdx = null; row.classList.remove("dragging"); });
+        row.addEventListener("dragover", (e) => { e.preventDefault(); if (A.dragIdx !== null && A.dragIdx !== idx) row.classList.add("over"); });
+        row.addEventListener("dragleave", () => row.classList.remove("over"));
+        row.addEventListener("drop", (e) => {
+          e.preventDefault();
+          row.classList.remove("over");
+          const from = A.dragIdx;
+          A.dragIdx = null;
+          if (from !== null && from !== idx && moveItem(A.uploads, from, idx)) {
+            renderAutoView(autoHost, manualWrap);
+          }
+        });
+      }
+      return row;
     })) : null;
 
     const destUrlInp = h("input", {
@@ -1248,12 +1473,12 @@
     });
     destUrlInp.addEventListener("input", () => { A.destinationUrl = destUrlInp.value; });
 
-    const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy || !!A.recording || !!A.transcribing, onclick: () => runAutonomous(autoHost, manualWrap) },
-      A.busy ? A.busy : "Create campaign");
+    const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy || !!A.recording || !!A.transcribing || !!A.organizing, onclick: () => runAutonomous(autoHost, manualWrap) },
+      A.busy ? A.busy : isCarousel ? `Build ${Math.min(A.uploads.length, 10)}-card Carousel campaign` : "Create campaign");
 
-    const prog = A.busy ? h("div", { class: "la-auto-prog" },
+    const prog = (A.busy || A.organizing) ? h("div", { class: "la-auto-prog" },
       h("i", { class: "la-prog-dot" }),
-      h("span", null, A.busy)) : null;
+      h("span", null, A.busy || "Running quick creative intelligence check (Carousel vs Individual + sequence order + card headlines)…")) : null;
 
     // Collapsible Sample Ad Copy + Emoji Style dropdown (optional — stays neatly tucked away when unused)
     const sampleTa = h("textarea", {
@@ -1288,15 +1513,18 @@
       h("div", { class: "la-hero-head" },
         h("div", null,
           h("h2", null, "Launch your next campaign"),
-          h("p", { class: "muted" }, "Drop creatives or paste a Drive link, and optionally speak or type extra context. The agent scans visual archetypes, applies all 11 Playbooks (including Existing vs New Campaign & what worked vs didn't), and builds the highest-chance-of-success campaign.")),
+          h("p", { class: "muted" }, "Drop creatives or load a Google Drive folder. The agent automatically detects Carousel vs Individual Ads, arranges any sequence order (drag-and-drop to tweak), writes per-card headlines & sub-headlines, and applies all 12 Playbooks.")),
         h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
       drop,
+      orgBar,
       chips,
       h("div", { class: "la-hero-or" }, h("span", null, "or import from Drive")),
-      driveInp,
+      driveRow,
       h("div", { class: "la-hero-opts" },
         selN(A.nPrimary, "primary copies", (v) => { A.nPrimary = v; }),
-        selN(A.nHeadlines, "headlines", (v) => { A.nHeadlines = v; }),
+        isCarousel
+          ? h("span", { class: "la-tag ai" }, "1 headline + sub-headline per carousel card")
+          : selN(A.nHeadlines, "headlines", (v) => { A.nHeadlines = v; }),
         optSeg.el),
       h("div", { class: "la-voice-row" }, noteInp, micBtn),
       quickBar,
@@ -1314,18 +1542,28 @@
       K.toast("Drop at least one creative or paste a Google Drive link first.", "err");
       return;
     }
-    A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 12 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 12 Playbooks…";
+    A.busy = A.driveUrl ? "Importing from Drive, detecting Carousel/order, scanning visual archetypes & applying all 12 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 12 Playbooks…";
     renderAutoView(autoHost, manualWrap);
     try {
       const creativeUrls = {};
+      const cardSpecs = [];
       for (const u of A.uploads) {
         if ((u.destUrl || "").trim()) creativeUrls[u.file] = u.destUrl.trim();
+        cardSpecs.push({
+          upload: u.file,
+          role: u.role || "",
+          headline: (u.headline || "").trim(),
+          subheadline: (u.subheadline || "").trim(),
+          link_url: (u.destUrl || "").trim(),
+        });
       }
       const res = await CTX.api("/api/desk/launch/autonomous", {
         method: "POST",
         body: {
           uploads: A.uploads.map((u) => u.file),
           drive_url: (A.driveUrl || "").trim() || undefined,
+          ad_format: A.uploads.length >= 2 && (A.adFormat === "carousel" || A.adFormat === "individual") ? A.adFormat : "auto",
+          card_specs: cardSpecs.length ? cardSpecs : undefined,
           n_primary: A.nPrimary,
           n_headlines: A.nHeadlines,
           optimize_for: A.optimizeFor,
@@ -1371,8 +1609,15 @@
       for (const ad of d.ads || []) {
         ad.primary_texts = pList.length ? pList : [ad.primary_text || ""];
         ad.primary_text = ad.primary_texts[0];
-        ad.headlines = hList.length ? hList : [ad.headline || ""];
-        ad.headline = ad.headlines[0];
+        if (ad.format === "carousel" && Array.isArray(ad.cards) && ad.cards.length) {
+          ad.headlines = ad.cards.map((cd) => String(cd.headline || "").trim());
+          ad.descriptions = ad.cards.map((cd) => String(cd.description || "").trim());
+          ad.headline = ad.headlines[0] || "";
+          ad.description = ad.descriptions[0] || "";
+        } else {
+          ad.headlines = hList.length ? hList : [ad.headline || ""];
+          ad.headline = ad.headlines[0];
+        }
       }
       S.dirty = true;
     };
@@ -1459,7 +1704,7 @@
           h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
         h("div", { class: "la-pc-acts" },
           h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit"),
-          h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
+          h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; A.adFormat = "auto"; A.orgMeta = null; A.userFormatLocked = false; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
       P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
       dirTags,
       placeBar,
@@ -1494,6 +1739,41 @@
           h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editAdset.delete(ai); save(); renderAutoView(autoHost, manualWrap); } }, "Done"));
       }
 
+      const canCombineCarousel = boundAds.length >= 2 && boundAds.every((x) => x.source === "upload" && x.format !== "carousel");
+      const combineBtn = canCombineCarousel ? h("button", {
+        type: "button", class: "btn line sm",
+        onclick: (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const slice = boundAds.slice(0, 10);
+          const cards = slice.map((x, ci) => ({
+            position: ci + 1, upload: x.upload, kind: x.kind, aspect: x.aspect, url: x.url,
+            role: ci === 0 ? "Hook / Cover" : `Card ${ci + 1}`,
+            headline: (x.headline || (P.headlines || [])[ci] || x.scan?.product || `Card ${ci + 1}`).slice(0, 40),
+            description: (x.description || (P.descriptions || [])[0] || "Shop now").slice(0, 30),
+            link_url: x.link_url, base_url: x.base_url, url_page_title: x.url_page_title,
+            url_source: x.url_source, url_reason: x.url_reason, scan: x.scan,
+          }));
+          const first = slice[0];
+          const carAd = {
+            source: "upload", format: "carousel", upload: cards[0].upload,
+            name: `${c.name || "Ad"} - Carousel (${cards.length} cards)`.slice(0, 80),
+            aspect: cards[0].aspect, kind: cards[0].kind, url: cards[0].url, scan: cards[0].scan,
+            primary_text: first.primary_text, primary_texts: first.primary_texts,
+            headline: cards[0].headline, description: cards[0].description,
+            headlines: cards.map((cd) => cd.headline), descriptions: cards.map((cd) => cd.description),
+            cta: first.cta || "SHOP_NOW", link_url: cards[0].link_url, base_url: cards[0].base_url,
+            url_page_title: cards[0].url_page_title, url_source: cards[0].url_source, url_reason: cards[0].url_reason,
+            cards, multi_share_optimized: false, adset_indexes: [ai],
+          };
+          const toDrop = new Set(slice);
+          const firstIdx = d.ads.findIndex((x) => toDrop.has(x));
+          d.ads = d.ads.filter((x) => !toDrop.has(x));
+          d.ads.splice(Math.max(0, firstIdx), 0, carAd);
+          S.dirty = true; save();
+          renderAutoView(autoHost, manualWrap);
+        },
+      }, `Combine into Carousel (${Math.min(boundAds.length, 10)})`) : null;
+
       const det = h("details", { class: "card la-as-det", open: true },
         h("summary", { class: "la-as-sum" },
           h("div", { class: "la-as-title" },
@@ -1501,11 +1781,13 @@
             h("strong", null, a.name || autoName(a)),
             h("span", { class: "la-tag" }, `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`),
             h("span", { class: "la-tag" }, `${(a.positions || []).length} placements`)),
-          h("button", { type: "button", class: "btn line sm", onclick: (e) => {
-            e.preventDefault(); e.stopPropagation();
-            if (editing) A.editAdset.delete(ai); else A.editAdset.add(ai);
-            renderAutoView(autoHost, manualWrap);
-          } }, editing ? "Close edit" : "Edit")),
+          h("div", { class: "la-pc-acts" },
+            combineBtn,
+            h("button", { type: "button", class: "btn line sm", onclick: (e) => {
+              e.preventDefault(); e.stopPropagation();
+              if (editing) A.editAdset.delete(ai); else A.editAdset.add(ai);
+              renderAutoView(autoHost, manualWrap);
+            } }, editing ? "Close edit" : "Edit"))),
         h("div", { class: "la-as-body" },
           a.playbook_why ? h("p", { class: "la-st-note" }, a.playbook_why) : null,
           h("div", { class: "la-as-meta" },
@@ -1515,6 +1797,110 @@
           h("div", { class: "la-as-ads" }, boundAds.map((ad) => {
             const sitePages = P.site_pages || [];
             const utmTpl = P.utm_template || "utm_source=Meta&utm_medium=Ads&utm_campaign={{campaign.name}}&utm_content={{ad.name}}";
+
+            if (ad.format === "carousel" && Array.isArray(ad.cards) && ad.cards.length >= 2) {
+              const syncCards = () => {
+                ad.cards.forEach((cd, i) => { cd.position = i + 1; });
+                ad.upload = ad.cards[0].upload;
+                ad.url = ad.cards[0].url;
+                ad.link_url = ad.cards[0].link_url;
+                ad.headlines = ad.cards.map((cd) => cd.headline || "");
+                ad.descriptions = ad.cards.map((cd) => cd.description || "");
+                ad.headline = ad.cards[0].headline || "";
+                ad.description = ad.cards[0].description || "";
+                S.dirty = true;
+              };
+              const splitBtn = h("button", {
+                type: "button", class: "btn line sm",
+                onclick: () => {
+                  const idxInDraft = d.ads.indexOf(ad);
+                  if (idxInDraft < 0) return;
+                  const splitAds = ad.cards.map((cd, ci) => ({
+                    source: "upload", format: "individual", upload: cd.upload,
+                    name: `${c.name || "Ad"} - Card #${ci + 1}`, aspect: cd.aspect, kind: cd.kind, url: cd.url, scan: cd.scan,
+                    primary_text: ad.primary_text, primary_texts: ad.primary_texts,
+                    headline: cd.headline, headlines: [cd.headline], description: cd.description, descriptions: [cd.description],
+                    cta: ad.cta, link_url: cd.link_url, base_url: cd.base_url, url_page_title: cd.url_page_title,
+                    url_source: cd.url_source, url_reason: cd.url_reason, adset_indexes: ad.adset_indexes,
+                  }));
+                  d.ads.splice(idxInDraft, 1, ...splitAds);
+                  S.dirty = true; save();
+                  renderAutoView(autoHost, manualWrap);
+                },
+              }, "Split into Individual Ads");
+
+              return h("div", { class: "la-car-deck" },
+                h("div", { class: "la-car-head" },
+                  h("div", { class: "la-sc-top" },
+                    h("strong", null, ad.name || `Carousel (${ad.cards.length} cards)`),
+                    h("span", { class: "la-tag ai" }, "Carousel · 1 headline + sub-headline per card"),
+                    h("span", { class: "la-tag" }, "Card order locked · Drag to reorder")),
+                  splitBtn),
+                P.carousel_meta?.order_reason ? h("small", { class: "muted" }, P.carousel_meta.order_reason) : null,
+                h("div", { class: "la-car-cards" }, ad.cards.map((cd, ci) => {
+                  const hlI = h("input", { class: "field sm la-card-hl", type: "text", maxLength: 60, value: cd.headline || "", placeholder: `Card ${ci + 1} headline (≤ 40 chars)…` });
+                  hlI.addEventListener("input", () => { cd.headline = hlI.value; syncCards(); });
+                  const subI = h("input", { class: "field sm la-card-sub", type: "text", maxLength: 45, value: cd.description || "", placeholder: "Sub-headline (≤ 30 chars)…" });
+                  subI.addEventListener("input", () => { cd.description = subI.value; syncCards(); });
+                  const uI = h("input", { class: "field sm la-ad-url", type: "url", value: cd.link_url || "", placeholder: "Card destination URL + UTMs…" });
+                  uI.addEventListener("input", () => { cd.link_url = uI.value.trim(); cd.url_source = "user_override"; syncCards(); });
+                  const pgSel = sitePages.length ? h("select", { class: "field sm la-pg-sel", "aria-label": "Pick card site page" },
+                    h("option", { value: "" }, "Switch site page…"),
+                    ...sitePages.map((pg) => h("option", { value: pg.url, selected: pg.url === cd.base_url || null }, pg.title))) : null;
+                  if (pgSel) {
+                    pgSel.addEventListener("change", () => {
+                      if (!pgSel.value) return;
+                      const sep = pgSel.value.includes("?") ? "&" : "?";
+                      cd.base_url = pgSel.value;
+                      cd.link_url = `${pgSel.value}${sep}${utmTpl}`;
+                      cd.url_page_title = pgSel.options[pgSel.selectedIndex]?.text || "";
+                      cd.url_source = "user_override";
+                      uI.value = cd.link_url;
+                      syncCards(); save();
+                    });
+                  }
+                  const srcLbl = cd.url_source === "user_override" ? "Custom URL" : cd.url_page_title ? `Auto: ${cd.url_page_title}` : "Homepage";
+                  const cRow = h("div", { class: "la-as-ad la-drag-row la-car-card", draggable: true },
+                    h("div", { class: "la-drag-ctl" },
+                      h("span", { class: "la-drag-grip", title: "Drag to reorder card" }, "⋮⋮"),
+                      h("span", { class: "la-ord-num" }, `#${ci + 1}`),
+                      h("div", { class: "la-ord-btns" },
+                        h("button", { type: "button", class: "la-mv-btn", disabled: ci === 0, title: "Move up", onclick: () => { if (moveItem(ad.cards, ci, ci - 1)) { syncCards(); save(); renderAutoView(autoHost, manualWrap); } } }, "↑"),
+                        h("button", { type: "button", class: "la-mv-btn", disabled: ci === ad.cards.length - 1, title: "Move down", onclick: () => { if (moveItem(ad.cards, ci, ci + 1)) { syncCards(); save(); renderAutoView(autoHost, manualWrap); } } }, "↓"))),
+                    cd.kind === "video"
+                      ? h("video", { class: "la-sc-th", src: cd.url, muted: true, preload: "metadata" })
+                      : h("img", { class: "la-sc-th", src: cd.url, alt: cd.headline || `Card ${ci + 1}` }),
+                    h("div", { class: "la-as-adi" },
+                      h("div", { class: "la-sc-top" },
+                        h("strong", null, `Card ${ci + 1}`),
+                        cd.role ? h("span", { class: "la-tag ai" }, cd.role) : null,
+                        cd.aspect ? h("span", { class: "la-tag" }, cd.aspect) : null,
+                        cd.scan?.visual_archetype ? h("span", { class: "la-tag" }, String(cd.scan.visual_archetype).replace(/_/g, " ")) : null),
+                      h("div", { class: "la-card-copy" }, hlI, subI),
+                      h("div", { class: "la-ad-urlrow" },
+                        h("span", { class: "la-tag ai", title: cd.url_reason || "" }, `${srcLbl} + UTMs`),
+                        uI, pgSel,
+                        h("a", { class: "btn line sm la-url-open", href: cd.base_url || cd.link_url || "#", target: "_blank", rel: "noopener noreferrer", title: "Preview landing page" }, "↗"))));
+                  cRow.addEventListener("mousedown", (e) => { cRow.draggable = !e.target.closest("input,select,textarea,button,a"); });
+                  cRow.addEventListener("mouseup", () => { cRow.draggable = true; });
+                  cRow.addEventListener("dragstart", (e) => {
+                    A.propDrag = { ad, ci };
+                    cRow.classList.add("dragging");
+                    e.dataTransfer.effectAllowed = "move";
+                  });
+                  cRow.addEventListener("dragend", () => { A.propDrag = null; cRow.classList.remove("dragging"); });
+                  cRow.addEventListener("dragover", (e) => { e.preventDefault(); if (A.propDrag && A.propDrag.ad === ad && A.propDrag.ci !== ci) cRow.classList.add("over"); });
+                  cRow.addEventListener("dragleave", () => cRow.classList.remove("over"));
+                  cRow.addEventListener("drop", (e) => {
+                    e.preventDefault(); cRow.classList.remove("over");
+                    if (A.propDrag && A.propDrag.ad === ad && moveItem(ad.cards, A.propDrag.ci, ci)) {
+                      A.propDrag = null; syncCards(); save(); renderAutoView(autoHost, manualWrap);
+                    }
+                  });
+                  return cRow;
+                })));
+            }
+
             const urlInp = h("input", { class: "field sm la-ad-url", type: "url", value: ad.link_url || "", placeholder: "Destination URL + UTMs…" });
             urlInp.addEventListener("input", () => { ad.link_url = urlInp.value.trim(); ad.url_source = "user_override"; S.dirty = true; });
             const pagePick = sitePages.length ? h("select", { class: "field sm la-pg-sel", "aria-label": "Pick brand site page" },
@@ -1589,11 +1975,12 @@
       h("summary", { class: "la-sample-sum" }, h("span", null, "Paste sample copy to regenerate variations & add emojis")),
       h("div", { class: "la-sample-body" }, pSampleTa, h("div", { class: "la-sample-opts" }, pEmojiSel, regenBtn)));
 
+    const hasOnlyCarousel = (d.ads || []).length > 0 && (d.ads || []).every((x) => x.format === "carousel");
     const copyCard = h("details", { class: "card la-as-det", open: true },
       h("summary", { class: "la-as-sum" },
         h("div", { class: "la-as-title" },
           h("span", { class: "la-as-n" }, "Copy"),
-          h("strong", null, `${(P.primary_texts || []).length} Primary texts & ${(P.headlines || []).length} Headlines`),
+          h("strong", null, hasOnlyCarousel ? `${(P.primary_texts || []).length} Primary texts (Carousel cards have 1 headline each)` : `${(P.primary_texts || []).length} Primary texts & ${(P.headlines || []).length} Headlines`),
           h("span", { class: "la-tag ai" }, (A.sampleCopy || "").trim() ? "From Sample Copy + Playbooks" : "From Ad Copy Playbook + RAG"))),
       h("div", { class: "la-as-body" },
         sampleInline,
@@ -1609,13 +1996,15 @@
               h("small", { class: "muted" }, pt.inspired_by || "")),
             ta);
         })),
-        h("div", { class: "la-hl-row" },
-          h("span", { class: "la-pub-lbl" }, "Headlines (click to edit)"),
-          h("div", { class: "la-hl-grid" }, (P.headlines || []).map((hl, hi) => {
-            const inp = h("input", { class: "field sm", value: hl || "" });
-            inp.addEventListener("input", () => { P.headlines[hi] = inp.value; syncCopyToAds(); });
-            return inp;
-          }))),
+        hasOnlyCarousel
+          ? h("small", { class: "muted" }, "Headlines & sub-headlines are configured 1 per card inside the Carousel deck above.")
+          : h("div", { class: "la-hl-row" },
+            h("span", { class: "la-pub-lbl" }, "Headlines (click to edit)"),
+            h("div", { class: "la-hl-grid" }, (P.headlines || []).map((hl, hi) => {
+              const inp = h("input", { class: "field sm", value: hl || "" });
+              inp.addEventListener("input", () => { P.headlines[hi] = inp.value; syncCopyToAds(); });
+              return inp;
+            }))),
         (P.rag_matches || []).length ? h("details", { class: "la-rag-det" },
           h("summary", null, `See ${(P.rag_matches || []).length} archetype-matched winners & doc examples used (RAG)`),
           h("ul", { class: "la-rag-ul" }, P.rag_matches.map((m) => h("li", null,
@@ -1690,7 +2079,7 @@
     catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the launch defaults", action: { label: "Try again", onClick: () => render(el, ctx) } }); return; }
     S = { step: 0, sel: 0, live: [], urls: {}, drafts: [], checks: null, dirty: false, savedText: "", publishLive: false,
       viewMode: "auto", history: null,
-      auto: { uploads: [], driveUrl: "", destinationUrl: "", note: "", sampleCopy: "", emojiStyle: "tasteful", sampleMode: "preserve", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
+      auto: { uploads: [], driveUrl: "", destinationUrl: "", note: "", sampleCopy: "", emojiStyle: "tasteful", sampleMode: "preserve", adFormat: "auto", userFormatLocked: false, orgMeta: null, organizing: false, dragIdx: null, propDrag: null, nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
       studio: { collapsed: true, prompt: "", driveUrl: "", copyBank: "", showCopy: false, scans: [], selected: new Set(), variants: [], routing: null, busy: "", listening: false } };
     S.draft = freshDraft();
     const topSlot = h("div", { class: "la-top-slot" });

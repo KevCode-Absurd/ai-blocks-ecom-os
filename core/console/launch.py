@@ -686,6 +686,29 @@ def check(draft: dict, d: dict) -> dict:
         if a.get("source") == "existing":
             if not str(a.get("creative_id") or "").strip():
                 errs.append({"where": w, "text": f"Ad {k}: pick a creative."})
+        elif a.get("format") == "carousel":
+            cards = a.get("cards") if isinstance(a.get("cards"), list) else []
+            if len(cards) < 2:
+                errs.append({"where": w, "text": f"Ad {k}: a carousel needs at least 2 cards."})
+            elif len(cards) > 10:
+                errs.append({"where": w, "text": f"Ad {k}: Meta carousels allow up to 10 cards."})
+            if not str(a.get("primary_text") or "").strip():
+                errs.append({"where": w, "text": f"Ad {k}: write the primary text."})
+            if not setup.get("page_id"):
+                errs.append({"where": w, "text": "No Facebook Page found for new creatives; pull the account first."})
+            if a.get("cta") and a["cta"] not in CTAS:
+                errs.append({"where": w, "text": f"Ad {k}: pick a button."})
+            for ci, cd in enumerate(cards, 1):
+                if not cd.get("upload"):
+                    errs.append({"where": w, "text": f"Ad {k} card {ci}: add an image or video."})
+                if not re.match(r"^https?://\S+\.\S+", str(cd.get("link_url") or a.get("link_url") or "")):
+                    errs.append({"where": w, "text": f"Ad {k} card {ci}: add a website link."})
+                for cf, (soft, hard) in (("headline", LIMITS["headline"]), ("description", LIMITS["description"])):
+                    cn = len(str(cd.get(cf) or ""))
+                    if cn > hard:
+                        errs.append({"where": w, "text": f"Ad {k} card {ci}: {cf} is {cn} characters; Meta allows {hard}."})
+                    elif cn > soft:
+                        warns.append({"where": w, "text": f"Ad {k} card {ci}: {cf} is {cn} characters; people see about {soft}."})
         else:
             if not a.get("upload"):
                 errs.append({"where": w, "text": f"Ad {k}: add an image or video."})
@@ -709,8 +732,12 @@ def check(draft: dict, d: dict) -> dict:
     # The safety rule that keeps a launch from switching anything on refuses the word "active" in what goes to Meta.
     said = [("campaign", "The campaign name", c.get("name"))] + \
         [(f"adset:{i}", f"Ad set {i}'s name", a.get("name")) for i, a in enumerate(adsets, 1)] + \
-        [(f"ad:{k}", f"Ad {k}", " ".join([str(a.get("name") or a.get("label") or "")] + ([] if a.get("source") == "existing" else
-                                          [str(a.get(f) or "") for f in ("primary_text", "headline", "description", "link_url")])))
+        [(f"ad:{k}", f"Ad {k}", " ".join(
+            [str(a.get("name") or a.get("label") or "")]
+            + ([] if a.get("source") == "existing" else
+               [str(a.get(f) or "") for f in ("primary_text", "headline", "description", "link_url")]
+               + [str(cd.get(cf) or "") for cd in (a.get("cards") or []) if isinstance(cd, dict) for cf in ("headline", "description", "link_url")])
+        ))
          for k, a in enumerate(ads, 1)]
     for where, what, v in said:
         if _says_active(v):
@@ -806,14 +833,44 @@ def build_plan(draft: dict, d: dict, ticket_id: str, preset: dict | None = None,
             ad_creative.append(json.dumps({"creative_id": str(a["creative_id"])}))
             continue
         new_k += 1
+        p_texts = [str(x).strip() for x in (a.get("primary_texts") or []) if str(x).strip()][:5] or [a.get("primary_text") or ""]
+        cta_type = a.get("cta") or "SHOP_NOW"
+        if a.get("format") == "carousel" and isinstance(a.get("cards"), list) and len(a["cards"]) >= 2:
+            cards = a["cards"][:10]
+            child_att = []
+            for cd in cards:
+                c_up = str(cd.get("upload") or "")
+                c_vid = c_up.lower().endswith(VIDEO_EXTS) or str(cd.get("kind") or "").lower() == "video"
+                c_link = str(cd.get("link_url") or a.get("link_url") or "")
+                att = {
+                    "link": c_link,
+                    "name": str(cd.get("headline") or a.get("headline") or "")[:255],
+                    "description": str(cd.get("description") or a.get("description") or "")[:255],
+                    "call_to_action": {"type": cta_type, "value": {"link": c_link}},
+                    ("video_id" if c_vid else "image_hash"): f"{{{{upload:{c_up}}}}}",
+                }
+                child_att.append(att)
+                pending.append({"upload": c_up, "kind": "video" if c_vid else "image",
+                                "what": f"Upload outputs/launch/uploads/{c_up} to the ad account's {'videos' if c_vid else 'images'} first; its "
+                                        f"{'video id' if c_vid else 'image hash'} replaces {{{{upload:{c_up}}}}}."})
+            args = {"ad_account_id": acct, "page_id": str(setup.get("page_id") or ""), "name": str(a.get("name") or f"{name} - carousel {k}")[:120],
+                    "link_url": str(a.get("link_url") or cards[0].get("link_url") or ""), "primary_texts": p_texts,
+                    "call_to_action_type": cta_type, "url_tags": fields["url_tags"],
+                    "child_attachments": json.dumps(child_att),
+                    "multi_share_optimized": False, "multi_share_end_card": False,
+                    "degrees_of_freedom_spec": json.dumps(dof)}
+            if setup.get("instagram_user_id"):
+                args["instagram_user_id"] = str(setup["instagram_user_id"])
+            calls.append({"ref": f"creative:{new_k}", "tool": "ads_create_creative", "args": args, "status_after": "PAUSED"})
+            ad_creative.append(json.dumps({"creative_id": f"{{{{creative_id:{new_k}}}}}"}))
+            continue
         up = str(a.get("upload") or "")
         video = up.lower().endswith(VIDEO_EXTS) or str(a.get("kind") or "").lower() == "video"
-        p_texts = [str(x).strip() for x in (a.get("primary_texts") or []) if str(x).strip()][:5] or [a.get("primary_text") or ""]
         h_texts = [str(x).strip() for x in (a.get("headlines") or []) if str(x).strip()][:5] or ([a["headline"]] if a.get("headline") else [])
         d_texts = [str(x).strip() for x in (a.get("descriptions") or []) if str(x).strip()][:5] or ([a["description"]] if a.get("description") else [])
         args = {"ad_account_id": acct, "page_id": str(setup.get("page_id") or ""), "name": str(a.get("name") or f"{name} - ad {k}")[:120],
                 "link_url": a.get("link_url") or "", "primary_texts": p_texts,
-                "call_to_action_type": a.get("cta") or "SHOP_NOW", "url_tags": fields["url_tags"],
+                "call_to_action_type": cta_type, "url_tags": fields["url_tags"],
                 "degrees_of_freedom_spec": json.dumps(dof)}
         if h_texts:
             args["headlines"] = h_texts
@@ -1132,12 +1189,26 @@ class LaunchError(RuntimeError):
 def pending_uploads(calls: list[dict]) -> list[dict]:
     """The new files a plan still needs in Meta, in order: [{"upload": <file>, "kind": image|video}]."""
     out, seen = [], set()
+    def _take(val, key: str):
+        m = UPLOAD_SLOT.fullmatch(str(val or ""))
+        if m and m.group(1) not in seen:
+            seen.add(m.group(1))
+            out.append({"upload": m.group(1), "kind": "video" if key == "video_id" else "image"})
     for c in calls:
+        args = c.get("args") or {}
         for key in ("image_hash", "video_id"):
-            m = UPLOAD_SLOT.fullmatch(str((c.get("args") or {}).get(key) or ""))
-            if m and m.group(1) not in seen:
-                seen.add(m.group(1))
-                out.append({"upload": m.group(1), "kind": "video" if key == "video_id" else "image"})
+            _take(args.get(key), key)
+        ca = args.get("child_attachments")
+        if isinstance(ca, str) and ca.strip().startswith("["):
+            try:
+                ca = json.loads(ca)
+            except ValueError:
+                ca = None
+        if isinstance(ca, list):
+            for att in ca:
+                if isinstance(att, dict):
+                    for key in ("image_hash", "video_id"):
+                        _take(att.get(key), key)
     return out
 
 

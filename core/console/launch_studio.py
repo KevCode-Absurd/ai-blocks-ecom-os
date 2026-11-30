@@ -614,6 +614,312 @@ def scan_creatives(root: Path, body: dict) -> dict:
     return {"scans": results, "routing": routing, "gemini_configured": bool(key)}
 
 
+# ------------------------------------------------------------------ Intelligent Carousel Detection & Auto-Ordering
+
+_UPLOAD_PREFIX_RE = re.compile(r"^(?:\d{8}-\d{6}-[0-9a-f]{4}-|drv_\d{8}_[0-9a-f]{4}_)", re.I)
+_SEQ_NAMED_RE = re.compile(r"(?:slide|card|frame|part|step|carousel|panel|page|countdown|day|img|pic|shot|v|p)[_\-\s#]*0*(\d{1,2})(?!\d)", re.I)
+_SEQ_LEAD_RE = re.compile(r"^0*(\d{1,2})(?:[_\-\s.]|$)")
+_SEQ_TRAIL_RE = re.compile(r"(?:[_\-\s#(])0*(\d{1,2})\)?$")
+_CAROUSEL_CUE_RE = re.compile(r"\b(?:carousel|slide|slides|card|cards|swipe|step|steps|part|panel|catalog|catalogue|countdown|collection)\b", re.I)
+
+
+def _clean_orig_stem(name: str) -> str:
+    base = _UPLOAD_PREFIX_RE.sub("", Path(str(name or "")).name)
+    return Path(base).stem
+
+
+def _extract_seq_num(name: str) -> tuple[int | None, bool]:
+    """Return (sequence_number, explicit_keyword) from an uploaded filename stem."""
+    stem = _clean_orig_stem(name)
+    if m := _SEQ_NAMED_RE.search(stem):
+        return int(m.group(1)), True
+    if m := _SEQ_LEAD_RE.search(stem):
+        return int(m.group(1)), False
+    if m := _SEQ_TRAIL_RE.search(stem):
+        return int(m.group(1)), False
+    return None, False
+
+
+def _role_priority(sc: dict) -> int:
+    """Deterministic thumb-stop ordering when no explicit sequence exists:
+    0 = Hook / Model face / Intro -> 1 = Product / Lifestyle -> 2 = Detail / Proof -> 3 = Offer / Price / CTA."""
+    arch = str(sc.get("visual_archetype") or "").lower()
+    hook = str(sc.get("hook") or "").lower()
+    offer = sc.get("offer_visible")
+    if arch in ("price_drop_offer", "explainer_graphic") or hook == "offer_first" or (offer and "face" not in arch and not sc.get("has_human_face")):
+        return 3
+    if arch in ("review_social_proof",) or hook == "testimonial_review":
+        return 2
+    if sc.get("has_human_face") or arch in ("model_face_portrait", "founder_talking_head", "ugc_creator") or hook in ("model_wearing", "founder_or_maker", "text_question"):
+        return 0
+    return 1
+
+
+def _default_role_label(idx: int, total: int, sc: dict) -> str:
+    if idx == 0:
+        return "Hook / Cover"
+    if idx == total - 1 and total >= 3:
+        return "Offer / CTA" if sc.get("offer_visible") or _role_priority(sc) == 3 else "Final Spotlight"
+    arch = str(sc.get("visual_archetype") or "").lower()
+    if arch == "review_social_proof":
+        return "Social Proof"
+    if arch == "hands_try_on":
+        return "Try-On View"
+    if arch == "product_macro_studio":
+        return "Close-Up Detail"
+    return f"Card {idx + 1}"
+
+
+def _clean_card_headline(sc: dict, fallback_idx: int) -> str:
+    prod = str(sc.get("product") or "").strip()
+    if prod and prod.lower() not in ("featured product", "d2c product", "file"):
+        hl = prod[:38].strip()
+    else:
+        stem = re.sub(r"[_-]+", " ", _clean_orig_stem(sc.get("upload") or "")).strip()
+        hl = stem.title()[:38].strip() if stem else f"Featured Pick #{fallback_idx}"
+    return hl[:40]
+
+
+def _clean_card_subheadline(sc: dict, trust_line: str) -> str:
+    offer = str(sc.get("offer_visible") or "").strip()
+    if offer:
+        return offer[:30]
+    cat = str(sc.get("category") or "").strip()
+    if cat and cat.lower() not in ("d2c product", "product", "unknown"):
+        return f"{cat[:20]} · Shop now"[:30]
+    return (trust_line or "Handcrafted · Shop now")[:30]
+
+
+def organize_creatives(root: Path, body: dict) -> dict:
+    """Quick intelligence check on uploaded / Drive-imported creatives:
+    1) Detects whether the batch fits a Carousel Ad vs Individual Ads.
+    2) Checks for an explicit/visual sequence order (or suggests highest-converting order).
+    3) Generates 1 tailored Headline + 1 Sub-headline + auto-matched site Landing URL per card.
+    """
+    from core.console import playbooks  # noqa: PLC0415
+
+    root = Path(root)
+    body = body or {}
+    uploads = list(body.get("uploads") or [])
+    orig_names = body.get("names") if isinstance(body.get("names"), dict) else {}
+    note = str(body.get("note") or "").strip()
+    force_fmt = str(body.get("force_format") or "").strip().lower()
+    drive_url = str(body.get("drive_url") or "").strip()
+    extra_copy = ""
+
+    if drive_url and not uploads:
+        di = drive_import(root, {"url": drive_url})
+        for f in di.get("files") or []:
+            if f.get("upload"):
+                uploads.append(f["upload"])
+                if f.get("original_name"):
+                    orig_names[f["upload"]] = f["original_name"]
+        extra_copy = str(di.get("copy_text") or "")
+
+    uploads = list(dict.fromkeys([str(u) for u in uploads if u]))
+    if not uploads:
+        raise ValueError("Upload or import at least one creative to organize.")
+
+    scanned = scan_creatives(root, {"uploads": uploads})
+    scans = scanned.get("scans") or []
+    if not scans:
+        raise ValueError("No readable uploaded creatives found.")
+
+    site = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}  # noqa: SLF001
+    trust_line = (site.get("trust_signals") or ["Free insured delivery"])[0][:30]
+    note_l = note.lower()
+
+    # Deterministic sequence & carousel heuristics
+    seq_info: list[tuple[int, int | None, bool, str]] = []
+    carousel_name_hits = 0
+    for idx, sc in enumerate(scans):
+        nm = str(orig_names.get(sc["upload"]) or sc["upload"])
+        num, explicit_kw = _extract_seq_num(nm)
+        if _CAROUSEL_CUE_RE.search(_clean_orig_stem(nm)):
+            carousel_name_hits += 1
+        seq_info.append((idx, num, explicit_kw, nm))
+
+    numbered = [(idx, num, kw) for idx, num, kw, _ in seq_info if num is not None]
+    distinct_nums = {num for _, num, _ in numbered}
+    has_file_sequence = len(numbered) >= 2 and len(distinct_nums) >= 2
+
+    feed_count = sum(1 for s in scans if s.get("aspect") in ("1:1", "4:5"))
+    aspects_set = {s.get("aspect") for s in scans}
+    n_total = len(scans)
+
+    # Heuristic format choice
+    if force_fmt in ("carousel", "individual"):
+        rec_fmt = force_fmt
+        conf = "high"
+        fmt_reason = f"Set to {'Carousel Ad' if rec_fmt == 'carousel' else 'Individual Ads'} per your selection."
+    elif n_total < 2:
+        rec_fmt = "individual"
+        conf = "high"
+        fmt_reason = "Single creative — runs as an Individual Ad (drop 2+ creatives to unlock Carousel)."
+    elif re.search(r"\b(?:carousel|swipe|multi.?card)\b", note_l):
+        rec_fmt = "carousel"
+        conf = "high"
+        fmt_reason = f"Carousel requested in brief — organizing {min(n_total, 10)} cards in sequence with 1 headline + sub-headline per card."
+    elif re.search(r"\b(?:separate ads?|individual ads?|not a carousel|single image ads?)\b", note_l):
+        rec_fmt = "individual"
+        conf = "high"
+        fmt_reason = "Individual Ads requested in brief."
+    elif n_total <= 10 and (carousel_name_hits >= 2 or (has_file_sequence and feed_count >= 2) or (feed_count == n_total and len(aspects_set) == 1 and n_total >= 3)):
+        rec_fmt = "carousel"
+        conf = "high" if (carousel_name_hits >= 2 or has_file_sequence) else "medium"
+        fmt_reason = (
+            f"Detected {n_total} sequenced/carousel feed creatives ({', '.join(sorted(aspects_set))}) — "
+            f"auto-grouped as a {n_total}-card Carousel with 1 tailored headline & sub-headline per card."
+        )
+    else:
+        rec_fmt = "individual"
+        conf = "medium"
+        fmt_reason = (
+            f"{n_total} mixed creatives ({', '.join(sorted(aspects_set))}) — defaulted to Individual Ads so each format routes cleanly "
+            f"(switch to Carousel anytime with 1 click)."
+        )
+
+    # Try fast Gemini call to refine format detection, narrative ordering, and per-card headlines/sub-headlines
+    key = _gemini_key(root)
+    ai_org = None
+    if key and n_total >= 2:
+        compact = [
+            {
+                "upload": sc["upload"],
+                "original_name": orig_names.get(sc["upload"]) or _clean_orig_stem(sc["upload"]),
+                "detected_seq_num": seq_info[i][1],
+                "kind": sc.get("kind"),
+                "aspect": sc.get("aspect"),
+                "product": sc.get("product"),
+                "category": sc.get("category"),
+                "visual_archetype": sc.get("visual_archetype"),
+                "has_human_face": sc.get("has_human_face"),
+                "hook": sc.get("hook"),
+                "offer_visible": sc.get("offer_visible"),
+                "visual_summary": sc.get("visual_summary"),
+            }
+            for i, sc in enumerate(scans[:12])
+        ]
+        prompt = (
+            "You are a senior Meta Ads creative strategist. Given these uploaded ad creatives, decide:\n"
+            "1) Whether they work best as a 'carousel' (2-10 cohesive/sequenced cards) or 'individual' separate ads.\n"
+            "2) Whether there is a DEFINED order (numbered filenames like 1,2,3 or visual story like Countdown/Step/Intro->Details->Offer). "
+            "If yes, preserve that exact defined order! Otherwise arrange them in the highest-converting swipe order "
+            "(strongest thumb-stop hook / model face first -> product showcase / detail cards -> social proof -> offer/CTA last).\n"
+            "3) For EVERY creative, write 1 punchy card headline (<= 38 chars) and 1 concise sub-headline/description (<= 28 chars) tailored specifically to that creative.\n"
+            "Return ONLY valid JSON with keys:\n"
+            "- recommended_format: 'carousel' | 'individual'\n"
+            "- confidence: 'high' | 'medium' | 'low'\n"
+            "- format_reason: 1 concise sentence (<= 22 words)\n"
+            "- has_defined_order: boolean\n"
+            "- order_reason: 1 concise sentence explaining the sequence (<= 22 words)\n"
+            "- ordered_items: array containing EVERY upload exactly once in the recommended order: "
+            "[{upload, role (2-3 words e.g. 'Hook / Cover', 'Product Spotlight', 'Close-Up Detail', 'Offer / CTA'), headline (<= 38 chars), subheadline (<= 28 chars)}]"
+        )
+        blob = json.dumps({"buyer_note": note or None, "force_format": force_fmt or None, "creatives": compact}, ensure_ascii=False)
+        ai_org = _gemini_json(key, [{"text": prompt + "\n\nDATA:\n" + blob}], timeout=22, max_tokens=1600)
+
+    by_upload = {sc["upload"]: sc for sc in scans}
+    ordered_items: list[dict] = []
+    ai_used = False
+    has_defined_order = has_file_sequence
+    order_reason = ""
+
+    if isinstance(ai_org, dict) and isinstance(ai_org.get("ordered_items"), list) and ai_org["ordered_items"]:
+        ai_used = True
+        if force_fmt not in ("carousel", "individual"):
+            af = str(ai_org.get("recommended_format") or "").lower()
+            if af in ("carousel", "individual") and not (af == "carousel" and n_total < 2):
+                rec_fmt = af
+            if ai_org.get("confidence") in ("high", "medium", "low"):
+                conf = str(ai_org["confidence"])
+            if str(ai_org.get("format_reason") or "").strip():
+                fmt_reason = str(ai_org["format_reason"]).strip()[:180]
+        has_defined_order = bool(ai_org.get("has_defined_order")) or has_file_sequence
+        order_reason = str(ai_org.get("order_reason") or "").strip()[:180]
+        seen = set()
+        for it in ai_org["ordered_items"]:
+            if not isinstance(it, dict):
+                continue
+            up = str(it.get("upload") or "").strip()
+            if up in by_upload and up not in seen:
+                seen.add(up)
+                sc = by_upload[up]
+                ordered_items.append({
+                    "upload": up,
+                    "role": str(it.get("role") or "")[:32],
+                    "headline": str(it.get("headline") or _clean_card_headline(sc, len(ordered_items) + 1)).strip()[:40],
+                    "subheadline": str(it.get("subheadline") or _clean_card_subheadline(sc, trust_line)).strip()[:30],
+                })
+        # Append any creatives Gemini omitted
+        for sc in scans:
+            if sc["upload"] not in seen:
+                ordered_items.append({
+                    "upload": sc["upload"],
+                    "role": f"Card {len(ordered_items) + 1}",
+                    "headline": _clean_card_headline(sc, len(ordered_items) + 1),
+                    "subheadline": _clean_card_subheadline(sc, trust_line),
+                })
+    else:
+        # Deterministic ordering
+        if has_file_sequence:
+            ranked = sorted(range(n_total), key=lambda i: (0 if seq_info[i][1] is not None else 1, seq_info[i][1] if seq_info[i][1] is not None else 999, i))
+            nums_sorted = [seq_info[i][1] for i in ranked if seq_info[i][1] is not None]
+            order_reason = f"Auto-ordered by detected file sequence ({' → '.join(str(x) for x in nums_sorted[:6])})."
+        else:
+            ranked = sorted(range(n_total), key=lambda i: (_role_priority(scans[i]), i))
+            order_reason = (
+                "Suggested high-converting order: strongest hook / hero first → product details → offer/CTA last. Drag cards to adjust."
+                if n_total >= 2 else "Single creative ready to launch."
+            )
+        for pos, i in enumerate(ranked):
+            sc = scans[i]
+            ordered_items.append({
+                "upload": sc["upload"],
+                "role": _default_role_label(pos, n_total, sc),
+                "headline": _clean_card_headline(sc, pos + 1),
+                "subheadline": _clean_card_subheadline(sc, trust_line),
+            })
+
+    # Enrich each ordered item with media metadata + auto-matched site page URL + UTMs
+    final_items = []
+    for pos, it in enumerate(ordered_items, 1):
+        sc = by_upload[it["upload"]]
+        q = f"{sc.get('product', '')} {sc.get('category', '')} {it['headline']} {sc.get('visual_summary', '')} {orig_names.get(it['upload'], it['upload'])} {note}"
+        url_info = playbooks.resolve_destination_url(root, q)
+        final_items.append({
+            "position": pos,
+            "upload": it["upload"],
+            "original_name": orig_names.get(it["upload"]) or _clean_orig_stem(it["upload"]),
+            "kind": sc.get("kind"),
+            "aspect": sc.get("aspect"),
+            "url": sc.get("url"),
+            "role": it["role"] or _default_role_label(pos - 1, len(ordered_items), sc),
+            "headline": it["headline"],
+            "subheadline": it["subheadline"],
+            "link_url": url_info["final_url"],
+            "base_url": url_info["base_url"],
+            "url_page_title": url_info["page_title"],
+            "url_source": url_info["source"],
+            "url_reason": url_info["reason"],
+            "product": sc.get("product"),
+            "visual_archetype": sc.get("visual_archetype"),
+            "visual_summary": sc.get("visual_summary"),
+        })
+
+    return {
+        "ok": True,
+        "recommended_format": rec_fmt,
+        "confidence": conf,
+        "format_reason": fmt_reason,
+        "has_defined_order": has_defined_order,
+        "order_reason": order_reason or "Ready — drag cards anytime to customize order.",
+        "items": final_items,
+        "copy_text": extra_copy,
+        "ai": ai_used,
+    }
+
+
 # ------------------------------------------------------------------ Copy Bank + Campaign Auto-Ideation
 
 def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
@@ -1111,6 +1417,15 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     sample_copy = str(body.get("sample_copy") or "").strip()[:3000]
     destination_url = str(body.get("destination_url") or "").strip()
     creative_urls = body.get("creative_urls") if isinstance(body.get("creative_urls"), dict) else {}
+    req_ad_format = str(body.get("ad_format") or "auto").strip().lower()
+    if req_ad_format not in ("auto", "carousel", "individual"):
+        req_ad_format = "auto"
+    raw_card_specs = body.get("card_specs") if isinstance(body.get("card_specs"), list) else []
+    card_spec_by_up = {
+        str(x.get("upload") or "").strip(): x
+        for x in raw_card_specs
+        if isinstance(x, dict) and str(x.get("upload") or "").strip()
+    }
     emoji_style = str(body.get("emoji_style") or "tasteful").lower()
     if emoji_style not in ("tasteful", "rich", "none"):
         emoji_style = "tasteful"
@@ -1142,6 +1457,34 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     scans = scanned.get("scans") or []
     routing = scanned.get("routing") or {}
 
+    # 1b. Carousel vs Individual detection & card order/copy intelligence
+    org_meta = None
+    if len(scans) >= 2 and (req_ad_format == "auto" or (req_ad_format == "carousel" and not card_spec_by_up)):
+        try:
+            org_meta = organize_creatives(root, {
+                "uploads": uploads,
+                "note": note,
+                "force_format": req_ad_format if req_ad_format in ("carousel", "individual") else "",
+            })
+        except Exception:  # noqa: BLE001
+            org_meta = None
+
+    resolved_ad_format = req_ad_format if req_ad_format in ("carousel", "individual") else (
+        (org_meta or {}).get("recommended_format") or "individual"
+    )
+    if resolved_ad_format == "carousel" and len(scans) < 2:
+        resolved_ad_format = "individual"
+
+    # If user did not pre-arrange cards via card_specs and organize_creatives returned an order, apply that order!
+    if org_meta and not card_spec_by_up:
+        org_order = [it["upload"] for it in (org_meta.get("items") or []) if it.get("upload")]
+        if org_order:
+            scan_map = {s["upload"]: s for s in scans}
+            scans = [scan_map[u] for u in org_order if u in scan_map] + [s for s in scans if s["upload"] not in set(org_order)]
+        for it in (org_meta.get("items") or []):
+            if it.get("upload"):
+                card_spec_by_up[it["upload"]] = it
+
     # 2. Extract visual archetype hints from the scanned creatives for archetype-aware RAG
     lead_scan = scans[0] if scans else {}
     archetype_hints = {
@@ -1157,7 +1500,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         f"{s.get('angle','')} {s.get('hook','')} {s.get('visual_summary','')}"
         for s in scans[:6]
     ]
-    primary_fmt = "video" if any(s.get("kind") == "video" for s in scans) else "single_image"
+    primary_fmt = "carousel" if resolved_ad_format == "carousel" else ("video" if any(s.get("kind") == "video" for s in scans) else "single_image")
     pb = playbooks.compact_context_for_launch(
         root, " ".join(query_parts), fmt=primary_fmt, k_rag=6, archetype_hints=archetype_hints,
     )
@@ -1254,49 +1597,68 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         lal = (d.get("audiences") or {}).get("lookalike") or []
         base_adset["include"] = [x["id"] for x in lal[:2]]
 
-    # Smart grouping: organize creatives by aspect ratio AND video vs static when multiple types are dropped
+    # Smart grouping: Carousel keeps all cards together in one Feeds & Explore ad set; Individual groups by aspect & media type
     groups: list[dict] = []
-    buckets: dict[str, list[int]] = {}
-    for idx, sc in enumerate(scans):
-        aspect = sc.get("aspect") or "1:1"
-        kind = sc.get("kind") or "image"
-        bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
-        buckets.setdefault(bkey, []).append(idx)
-
-    if len(buckets) > 3:
-        buckets = {
-            "reels_all": [i for i, s in enumerate(scans) if s.get("aspect") == "9:16"],
-            "feeds_all": [i for i, s in enumerate(scans) if s.get("aspect") != "9:16"],
-        }
-        buckets = {k: v for k, v in buckets.items() if v}
-
-    per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
-    for bkey, idxs in buckets.items():
-        is_reels = bkey.startswith("reels")
-        is_catalog_batch = (bkey == "feeds_image" and len(idxs) >= 3)
-        fmt_tag = "Catalog / Multi-Image" if is_catalog_batch else ("Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed")
-        pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
+    if resolved_ad_format == "carousel" and len(scans) >= 2:
+        car_pos = _clean_pos(FEED_POS)
         grp = {
             **base_adset,
-            "name": f"{aud_preset.title()} - {'Reels & Stories 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
+            "name": f"{aud_preset.title()} - Feeds & Explore (Carousel · {min(len(scans), 10)} cards)",
             "placements": "manual",
-            "positions": pos,
-            "aspect_group": "9:16" if is_reels else "feed",
-            "creative_indexes": idxs,
+            "positions": car_pos,
+            "aspect_group": "feed",
+            "creative_indexes": list(range(len(scans))),
             "playbook_why": (
-                f"{len(idxs)} catalog/multi-image feed creatives grouped together into dedicated Feeds & Explore "
-                f"placements ({len(pos)} placements, losers excluded) targeting {base_adset.get('gender','women')} "
+                f"{min(len(scans), 10)}-card Carousel routed to Feeds & Explore ({len(car_pos)} placements, losers excluded) "
+                f"with card order locked (Meta auto-reorder OFF), targeting {base_adset.get('gender','women')} "
                 f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
-                if is_catalog_batch else
-                f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creatives grouped into dedicated "
-                f"{'Reels & Stories' if is_reels else 'Feeds & Explore'} placements ({len(pos)} placements, losers excluded) "
-                f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} "
-                f"with {len(base_adset.get('exclusions') or [])} buyer exclusions."
             ),
         }
         if budget_level == "ABO":
-            grp["daily_budget"] = per_as_budget
+            grp["daily_budget"] = max(500, int(round(budget / 100) * 100))
         groups.append(grp)
+    else:
+        buckets: dict[str, list[int]] = {}
+        for idx, sc in enumerate(scans):
+            aspect = sc.get("aspect") or "1:1"
+            kind = sc.get("kind") or "image"
+            bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
+            buckets.setdefault(bkey, []).append(idx)
+
+        if len(buckets) > 3:
+            buckets = {
+                "reels_all": [i for i, s in enumerate(scans) if s.get("aspect") == "9:16"],
+                "feeds_all": [i for i, s in enumerate(scans) if s.get("aspect") != "9:16"],
+            }
+            buckets = {k: v for k, v in buckets.items() if v}
+
+        per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
+        for bkey, idxs in buckets.items():
+            is_reels = bkey.startswith("reels")
+            is_catalog_batch = (bkey == "feeds_image" and len(idxs) >= 3)
+            fmt_tag = "Catalog / Multi-Image" if is_catalog_batch else ("Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed")
+            pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
+            grp = {
+                **base_adset,
+                "name": f"{aud_preset.title()} - {'Reels & Stories 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
+                "placements": "manual",
+                "positions": pos,
+                "aspect_group": "9:16" if is_reels else "feed",
+                "creative_indexes": idxs,
+                "playbook_why": (
+                    f"{len(idxs)} catalog/multi-image feed creatives grouped together into dedicated Feeds & Explore "
+                    f"placements ({len(pos)} placements, losers excluded) targeting {base_adset.get('gender','women')} "
+                    f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
+                    if is_catalog_batch else
+                    f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creatives grouped into dedicated "
+                    f"{'Reels & Stories' if is_reels else 'Feeds & Explore'} placements ({len(pos)} placements, losers excluded) "
+                    f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} "
+                    f"with {len(base_adset.get('exclusions') or [])} buyer exclusions."
+                ),
+            }
+            if budget_level == "ABO":
+                grp["daily_budget"] = per_as_budget
+            groups.append(grp)
 
     # 4. Generate on-brand ad copies grounded in ALL 10 Playbooks + Archetype RAG + Avoid Flops + Spoken Buyer Brief
     key = _gemini_key(root)
@@ -1455,35 +1817,117 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     d_list = descriptions[:5] or ["Shop now"]
 
     ads = []
-    for idx, sc in enumerate(scans):
-        adset_idxs = [gi for gi, g in enumerate(groups) if idx in (g.get("creative_indexes") or [])] or [0]
-        # Resolve per-creative destination URL + UTMs (pasted per-creative URL > campaign URL > auto-matched site page > homepage)
-        ov_u = str(creative_urls.get(sc["upload"]) or "").strip() or destination_url
-        url_q = f"{sc.get('product', '')} {sc.get('category', '')} {sc.get('visual_summary', '')} {sc.get('upload', '')} {note}"
+    trust_short = (site.get("trust_signals") or ["Free insured delivery"])[0][:30]
+    cta_default = (d.get("ad") or {}).get("cta") or "SHOP_NOW"
+    fallback_site_url = (d.get("ad") or {}).get("link_url") or (site.get("url") or "")
+
+    def _resolve_card(idx: int, sc: dict) -> dict:
+        spec = card_spec_by_up.get(sc["upload"]) or {}
+        ov_u = str(spec.get("link_url") or creative_urls.get(sc["upload"]) or "").strip() or destination_url
+        url_q = f"{sc.get('product', '')} {sc.get('category', '')} {spec.get('headline', '')} {sc.get('visual_summary', '')} {sc.get('upload', '')} {note}"
         url_info = playbooks.resolve_destination_url(root, url_q, override_url=ov_u or None)
-        ads.append({
-            "source": "upload",
+        c_hl = str(spec.get("headline") or "").strip()[:40] or _clean_card_headline(sc, idx + 1)
+        c_sub = str(spec.get("subheadline") or spec.get("description") or "").strip()[:30] or _clean_card_subheadline(sc, trust_short)
+        return {
+            "position": idx + 1,
             "upload": sc["upload"],
-            "name": f"{short_name} - {sc.get('aspect', 'ad')} #{idx + 1}"[:80],
-            "aspect": sc.get("aspect"),
             "kind": sc.get("kind"),
+            "aspect": sc.get("aspect"),
             "url": sc.get("url"),
-            "scan": {k: sc.get(k) for k in ("product", "visual_archetype", "has_human_face", "talent", "angle", "hook", "shot_type", "visual_summary", "ai")},
-            "primary_text": p_list[0] if p_list else "",
-            "headline": h_list[0] if h_list else "",
-            "description": d_list[0] if d_list else "",
-            "primary_texts": p_list,
-            "headlines": h_list,
-            "descriptions": d_list,
-            "cta": (d.get("ad") or {}).get("cta") or "SHOP_NOW",
-            "link_url": url_info["final_url"] or ((d.get("ad") or {}).get("link_url") or (site.get("url") or "")),
+            "role": str(spec.get("role") or _default_role_label(idx, len(scans), sc))[:32],
+            "headline": c_hl,
+            "description": c_sub,
+            "link_url": url_info["final_url"] or fallback_site_url,
             "base_url": url_info["base_url"],
             "utm_params": url_info["utm_params"],
             "url_page_title": url_info["page_title"],
             "url_source": url_info["source"],
             "url_reason": url_info["reason"],
-            "adset_indexes": adset_idxs,
+            "scan": {k: sc.get(k) for k in ("product", "visual_archetype", "has_human_face", "talent", "angle", "hook", "shot_type", "visual_summary", "ai")},
+        }
+
+    if resolved_ad_format == "carousel" and len(scans) >= 2:
+        cards = [_resolve_card(i, sc) for i, sc in enumerate(scans[:10])]
+        ads.append({
+            "source": "upload",
+            "format": "carousel",
+            "upload": cards[0]["upload"],
+            "name": f"{short_name} - Carousel ({len(cards)} cards)"[:80],
+            "aspect": cards[0].get("aspect") or "1:1",
+            "kind": cards[0].get("kind") or "image",
+            "url": cards[0].get("url"),
+            "scan": cards[0].get("scan"),
+            "primary_text": p_list[0] if p_list else "",
+            "headline": cards[0]["headline"],
+            "description": cards[0]["description"],
+            "primary_texts": p_list,
+            "headlines": [c["headline"] for c in cards],
+            "descriptions": [c["description"] for c in cards],
+            "cta": cta_default,
+            "link_url": cards[0]["link_url"],
+            "base_url": cards[0]["base_url"],
+            "url_page_title": cards[0]["url_page_title"],
+            "url_source": cards[0]["url_source"],
+            "url_reason": cards[0]["url_reason"],
+            "cards": cards,
+            "multi_share_optimized": False,
+            "adset_indexes": [0],
         })
+        # If more than 10 creatives were dropped, keep cards 11+ as individual ads so nothing is lost
+        for idx, sc in enumerate(scans[10:], 10):
+            cd = _resolve_card(idx, sc)
+            ads.append({
+                "source": "upload",
+                "format": "individual",
+                "upload": sc["upload"],
+                "name": f"{short_name} - {sc.get('aspect', 'ad')} #{idx + 1}"[:80],
+                "aspect": sc.get("aspect"),
+                "kind": sc.get("kind"),
+                "url": sc.get("url"),
+                "scan": cd["scan"],
+                "primary_text": p_list[0] if p_list else "",
+                "headline": cd["headline"],
+                "description": cd["description"],
+                "primary_texts": p_list,
+                "headlines": h_list,
+                "descriptions": d_list,
+                "cta": cta_default,
+                "link_url": cd["link_url"],
+                "base_url": cd["base_url"],
+                "utm_params": cd["utm_params"],
+                "url_page_title": cd["url_page_title"],
+                "url_source": cd["url_source"],
+                "url_reason": cd["url_reason"],
+                "adset_indexes": [0],
+            })
+    else:
+        for idx, sc in enumerate(scans):
+            adset_idxs = [gi for gi, g in enumerate(groups) if idx in (g.get("creative_indexes") or [])] or [0]
+            cd = _resolve_card(idx, sc)
+            ads.append({
+                "source": "upload",
+                "format": "individual",
+                "upload": sc["upload"],
+                "name": f"{short_name} - {sc.get('aspect', 'ad')} #{idx + 1}"[:80],
+                "aspect": sc.get("aspect"),
+                "kind": sc.get("kind"),
+                "url": sc.get("url"),
+                "scan": cd["scan"],
+                "primary_text": p_list[0] if p_list else "",
+                "headline": h_list[0] if h_list else cd["headline"],
+                "description": d_list[0] if d_list else cd["description"],
+                "primary_texts": p_list,
+                "headlines": h_list,
+                "descriptions": d_list,
+                "cta": cta_default,
+                "link_url": cd["link_url"],
+                "base_url": cd["base_url"],
+                "utm_params": cd["utm_params"],
+                "url_page_title": cd["url_page_title"],
+                "url_source": cd["url_source"],
+                "url_reason": cd["url_reason"],
+                "adset_indexes": adset_idxs,
+            })
 
     preset = launch_defaults.load(root)
     enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
@@ -1530,6 +1974,13 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     return {
         "draft": draft,
         "full_name": full_name,
+        "ad_format": resolved_ad_format,
+        "carousel_meta": {
+            "recommended_format": (org_meta or {}).get("recommended_format") or resolved_ad_format,
+            "format_reason": (org_meta or {}).get("format_reason") or "",
+            "has_defined_order": bool((org_meta or {}).get("has_defined_order")),
+            "order_reason": (org_meta or {}).get("order_reason") or "",
+        },
         "scans": scans,
         "routing": routing,
         "primary_texts": primary_items,
@@ -1737,6 +2188,11 @@ def generate_copy_from_sample(root: Path, body: dict) -> dict:
     hl_em = "" if emoji_style == "none" else " ✨"
     hls = [f"Shop Now{hl_em}", f"Handcrafted Fine Detail{hl_em}", f"Limited-Time Offer{hl_em}", f"Certified Purity{hl_em}", f"Explore the Collection{hl_em}"][:n_headlines]
     return {"ok": True, "ai": False, "primary_texts": items, "headlines": hls}
+
+
+@route_post("desk/launch/organize", role="owner")
+def _r_organize(root, body, ctx):
+    return organize_creatives(root, body)
 
 
 @route_post("desk/launch/autonomous", role="owner")

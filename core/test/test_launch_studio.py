@@ -183,3 +183,69 @@ def test_upload_all_image_video_formats_and_catalog_batch(tmp_path: Path):
     assert len(scans["scans"]) == len(cases)
     assert any(s["kind"] == "video" and s["upload"].endswith(".mkv") for s in scans["scans"])
     assert any(s["kind"] == "image" and s["upload"].endswith(".webp") for s in scans["scans"])
+
+
+def test_organize_creatives_detects_carousel_sequence_and_builds_carousel_plan(tmp_path: Path, monkeypatch):
+    import base64
+    monkeypatch.setattr(launch_studio, "_gemini_key", lambda root: None)
+
+    # Create 3 square (1080x1080) PNG headers uploaded OUT OF ORDER: Slide 3, Slide 1, Slide 2
+    sq_png = _make_png(1080, 1080)
+    b64 = base64.b64encode(sq_png).decode()
+    u3 = launch.save_upload(tmp_path, {"name": "Slide_3_Offer.png", "type": "image/png", "data": b64})["upload"]
+    u1 = launch.save_upload(tmp_path, {"name": "Slide_1_Hook.png", "type": "image/png", "data": b64})["upload"]
+    u2 = launch.save_upload(tmp_path, {"name": "Slide_2_Detail.png", "type": "image/png", "data": b64})["upload"]
+
+    org = launch_studio.organize_creatives(tmp_path, {
+        "uploads": [u3, u1, u2],
+        "names": {u3: "Slide_3_Offer.png", u1: "Slide_1_Hook.png", u2: "Slide_2_Detail.png"},
+    })
+    assert org["ok"] is True
+    assert org["recommended_format"] == "carousel"
+    assert org["has_defined_order"] is True
+    ordered_uploads = [it["upload"] for it in org["items"]]
+    assert ordered_uploads == [u1, u2, u3]
+    for it in org["items"]:
+        assert it["headline"] and len(it["headline"]) <= 40
+        assert it["subheadline"] and len(it["subheadline"]) <= 30
+
+    # Verify launch.check, launch.build_plan, and launch.pending_uploads for Carousel ad
+    d_unit = {
+        "account_id": "123456",
+        "naming": {"prefix": "TST", "stages": ["TOF"]},
+        "setup": {"pixel_id": "999", "page_id": "555", "countries": ["IN"], "optimization_goal": "OFFSITE_CONVERSIONS", "event": "PURCHASE"},
+        "audiences": {"buyers": []},
+        "data": {"account": {"cpa": 1000}},
+    }
+    draft = {
+        "campaign": {"name": "Festive Carousel", "stage": "TOF", "objective": "OUTCOME_SALES", "budget_level": "CBO", "daily_budget": 5000, "date": "30/11"},
+        "adsets": [{"preset": "broad", "age_min": 25, "age_max": 54, "gender": "women", "placements": "manual", "positions": ["instagram:stream", "facebook:feed"], "exclusions": []}],
+        "ads": [{
+            "source": "upload",
+            "format": "carousel",
+            "upload": u1,
+            "name": "Festive Carousel (3 cards)",
+            "primary_text": "Discover our handcrafted festive collection.",
+            "cta": "SHOP_NOW",
+            "link_url": "https://example.com/collections/festive",
+            "cards": [
+                {"upload": u1, "kind": "image", "headline": "Card 1 Hook", "description": "Sub 1", "link_url": "https://example.com/p1"},
+                {"upload": u2, "kind": "image", "headline": "Card 2 Detail", "description": "Sub 2", "link_url": "https://example.com/p2"},
+                {"upload": u3, "kind": "image", "headline": "Card 3 Offer", "description": "Sub 3", "link_url": "https://example.com/p3"},
+            ],
+        }],
+    }
+    chk = launch.check(draft, d_unit)
+    assert chk["ok"] is True, chk["errors"]
+    plan = launch.build_plan(draft, d_unit, "LA-20261130-193000-car1")
+    assert plan["status_after"] == "PAUSED"
+    creatives = [c for c in plan["mcp"] if c["tool"] == "ads_create_creative"]
+    assert len(creatives) == 1
+    c_args = creatives[0]["args"]
+    assert c_args["multi_share_optimized"] is False and c_args["multi_share_end_card"] is False
+    child_att = json.loads(c_args["child_attachments"])
+    assert [a["name"] for a in child_att] == ["Card 1 Hook", "Card 2 Detail", "Card 3 Offer"]
+    assert [a["description"] for a in child_att] == ["Sub 1", "Sub 2", "Sub 3"]
+    assert [a["link"] for a in child_att] == ["https://example.com/p1", "https://example.com/p2", "https://example.com/p3"]
+    pend = launch.pending_uploads(plan["mcp"])
+    assert [p["upload"] for p in pend] == [u1, u2, u3]
