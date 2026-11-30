@@ -369,6 +369,7 @@ def generate_test_campaigns(root: Path, body: dict | None = None) -> dict:
                 "ad_copy": books.get("ad_copy", "")[:1100],
                 "creative_archetypes": books.get("creative_archetypes", "")[:1100],
                 "campaign_structure": books.get("campaign_structure", "")[:1000],
+                "optimization_goal": books.get("optimization_goal", "")[:900],
                 "launch_placement": books.get("launch_placement", "")[:900],
                 "demographics": books.get("demographics", "")[:900],
                 "placements": books.get("placements", "")[:700],
@@ -433,22 +434,30 @@ def generate_test_campaigns(root: Path, body: dict | None = None) -> dict:
         cid = f"CS-{datetime.now().strftime('%m%d')}-{idx}-{secrets.token_hex(2)}"
         av = c.get("avatar") if isinstance(c.get("avatar"), dict) else {}
         sc = c.get("bare_bones_script") if isinstance(c.get("bare_bones_script"), dict) else {}
+        fmt_str = str(c.get("format") or "Video (9:16)")[:60]
+        fmt_key = "carousel" if "carousel" in fmt_str.lower() else "video" if "video" in fmt_str.lower() or "reel" in fmt_str.lower() else "single_image"
+        aud_p = str(c.get("audience_preset") or "broad").lower()
+        stg_p = str(c.get("stage") or "TOF").upper() if str(c.get("stage") or "").upper() in ("TOF", "MOF", "BOF") else "TOF"
+        opt_rec = playbooks.recommend_optimization_goal(root, audience=aud_p, fmt=fmt_key, stage=stg_p, optimize_for=objective)
         normalized.append({
             "id": cid,
             "rank": idx,
             "created_at": now,
             "objective": objective,
+            "optimization_goal": opt_rec["goal"],
+            "optimization_label": opt_rec["label"],
+            "optimization_reason": opt_rec["reason"],
             "status": "planned",
             "title": str(c.get("title") or f"Creative Test #{idx}")[:90],
             "scope": str(c.get("scope") or "category"),
             "category_or_product": str(c.get("category_or_product") or "Core Collection")[:80],
-            "stage": str(c.get("stage") or "TOF").upper() if str(c.get("stage") or "").upper() in ("TOF", "MOF", "BOF") else "TOF",
-            "audience_preset": str(c.get("audience_preset") or "broad").lower(),
+            "stage": stg_p,
+            "audience_preset": aud_p,
             "launch_mode": "existing_campaign" if c.get("launch_mode") == "existing_campaign" else "new_campaign",
             "target_campaign_name": c.get("target_campaign_name"),
             "budget_level": "ABO" if str(c.get("budget_level") or "").upper() == "ABO" else "CBO",
             "daily_budget": max(500, int(_num(c.get("daily_budget"), base_budget))),
-            "format": str(c.get("format") or "Video (9:16)")[:60],
+            "format": fmt_str,
             "aspect_ratio": str(c.get("aspect_ratio") or "4:5")[:10],
             "placements": list(c.get("placements") or ["Instagram Feed", "Facebook Feed"])[:5],
             "avatar": {
@@ -520,6 +529,7 @@ def _render_brief_md(camp: dict, site: dict, rag_winners: list[dict]) -> str:
         f"- **Aspect Ratio & Safe Zone**: {safe_zone}",
         f"- **Target Placements**: {', '.join(camp.get('placements') or [])}",
         f"- **Funnel Stage & Campaign Objective**: {camp['stage']} ({camp.get('audience_preset', 'broad').title()}) · Optimize for **{camp.get('objective', 'roas').replace('_', ' ').upper()}**",
+        f"- **Meta Conversion Goal**: **{camp.get('optimization_label') or 'Maximise value of conversions'}** (`{camp.get('optimization_goal') or 'VALUE'}`) — {camp.get('optimization_reason') or ''}",
         f"- **Launch Plan**: {'Add to existing campaign: ' + str(camp.get('target_campaign_name') or '') if camp.get('launch_mode') == 'existing_campaign' else 'Launch as dedicated New Campaign'} ({camp.get('budget_level', 'CBO')}, ₹{int(camp.get('daily_budget') or 5000):,}/day)",
         "",
         "## 2. Target Customer Avatar (Demographics & Psychographics)",

@@ -71,7 +71,7 @@
     draw();
     try {
       const r = await CTX.api("/api/desk/playbooks/refresh", { method: "POST", body: { use_claude: useClaude, force: useClaude } });
-      K.toast(r.claude_used ? "All 11 playbooks refreshed (Ad Copy synthesized via Claude)." : `Refreshed ${r.written.length} playbooks (${r.repo_total} ads indexed).`, "ok");
+      K.toast(r.claude_used ? "All 12 playbooks refreshed (Ad Copy synthesized via Claude)." : `Refreshed ${r.written.length} playbooks (${r.repo_total} ads indexed).`, "ok");
       S.data = await CTX.api("/api/desk/playbooks");
       S.editing = false;
     } catch (e) { K.toast(e.message, "err"); }

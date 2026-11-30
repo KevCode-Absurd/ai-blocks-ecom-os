@@ -39,6 +39,7 @@ PLAYBOOK_META = [
     ("creative_archetypes", "Creative Visuals", "Model face vs product-only vs founder/UGC vs review static: what worked, what flopped & best paired copy"),
     ("creative_formats", "Formats & Ratios", "Video vs Static vs Carousel, video length buckets & 9:16 vs 4:5/1:1 ad set grouping"),
     ("campaign_structure", "ABO vs CBO & Budgets", "CBO vs ABO performance, launch daily budgets, scaling caps, margin & gross profit/order targets"),
+    ("optimization_goal", "Value vs Conversions", "Maximise value of conversions (VALUE) vs Maximise number of conversions (OFFSITE_CONVERSIONS) by audience, creative format & funnel stage"),
     ("launch_placement", "Existing vs New Campaign", "When to add new creatives into a running campaign vs launch a fresh campaign: spend starvation & pre/post ROAS uplift"),
     ("audiences", "Audiences & Funnel", "Broad, Lookalike, Interest & Retargeting ROAS, Advantage+ Audience ON/OFF & buyer exclusions"),
     ("demographics", "Demographics", "Age × gender winners vs spend bleeders and top vs worst regions from account data"),
@@ -557,6 +558,7 @@ def _warehouse_playbook_stats(root: Path) -> dict:
         "archetype_top_copy": {},
         "category_margins": [], "sales_cal": [],
         "existing_vs_new": [], "existing_uplift": [], "live_campaigns": [], "enhancements_impact": [],
+        "opt_overall": [], "opt_by_audience": [], "opt_by_format": [], "opt_by_stage": [],
     }
     try:
         con = api._ro(root)  # noqa: SLF001
@@ -826,6 +828,57 @@ def _warehouse_playbook_stats(root: Path) -> dict:
             WHERE rc.advantage_plus_creative_on IS NOT NULL
             GROUP BY 1 ORDER BY spend DESC
         """)
+
+        # 11. Conversion Optimization Goal: VALUE (Maximise value) vs OFFSITE_CONVERSIONS (Maximise conversions)
+        out["opt_overall"] = _q("""
+            SELECT a.optimisation AS opt,
+                   COUNT(DISTINCT a.adset_id) AS n_adsets,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM main.adset_audiences a
+            JOIN main.meta_daily_insights m ON m.entity_id = a.adset_id AND m.level = 'adset'
+            WHERE a.optimisation IN ('VALUE', 'OFFSITE_CONVERSIONS')
+            GROUP BY 1 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 2000
+            ORDER BY spend DESC
+        """)
+        out["opt_by_audience"] = _q("""
+            SELECT COALESCE(a.audience_type, 'unknown') AS slice, a.optimisation AS opt,
+                   COUNT(DISTINCT a.adset_id) AS n_adsets,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM main.adset_audiences a
+            JOIN main.meta_daily_insights m ON m.entity_id = a.adset_id AND m.level = 'adset'
+            WHERE a.optimisation IN ('VALUE', 'OFFSITE_CONVERSIONS')
+            GROUP BY 1, 2 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 5000
+            ORDER BY 1, spend DESC
+        """)
+        out["opt_by_format"] = _q("""
+            SELECT COALESCE(c.format, 'unknown') AS slice, a.optimisation AS opt,
+                   COUNT(DISTINCT c.ad_id) AS n_ads,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM main.meta_creatives c
+            JOIN main.adset_audiences a ON a.adset_id = c.adset_id
+            JOIN main.meta_daily_insights m ON m.entity_id = c.ad_id AND m.level = 'ad'
+            WHERE a.optimisation IN ('VALUE', 'OFFSITE_CONVERSIONS')
+            GROUP BY 1, 2 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 5000
+            ORDER BY 1, spend DESC
+        """)
+        out["opt_by_stage"] = _q("""
+            SELECT COALESCE(a.funnel_stage, 'unknown') AS slice, a.optimisation AS opt,
+                   COUNT(DISTINCT a.adset_id) AS n_adsets,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM main.adset_audiences a
+            JOIN main.meta_daily_insights m ON m.entity_id = a.adset_id AND m.level = 'adset'
+            WHERE a.optimisation IN ('VALUE', 'OFFSITE_CONVERSIONS')
+            GROUP BY 1, 2 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 5000
+            ORDER BY 1, spend DESC
+        """)
     finally:
         con.close()
     return out
@@ -1006,7 +1059,95 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         f"- {(ins.get('budget') or {}).get('text') or 'Keep budget raises within 20% per step.'}",
     ])
 
-    # 5. Existing vs New Campaign Playbook (Playbook #11: spend starvation, ROAS & pre/post uplift)
+    # 5. Conversion Optimization Goal Playbook (Maximise Value vs Maximise Number of Conversions)
+    def _opt_label(code: str) -> str:
+        return "Maximise value (`VALUE`)" if code == "VALUE" else "Maximise conversions (`OFFSITE_CONVERSIONS`)"
+
+    def _opt_row(r: dict, include_slice: bool = False) -> str:
+        sp = _num(r.get("spend"))
+        rv = _num(r.get("rev"))
+        pu = _num(r.get("purch"))
+        roas = round(rv / sp, 2) if sp > 0 else 0.0
+        aov = int(round(rv / pu)) if pu > 0 else 0
+        cpa = int(round(sp / pu)) if pu > 0 else 0
+        opt_l = _opt_label(str(r.get("opt") or ""))
+        if include_slice:
+            sl = str(r.get("slice") or "—").replace("_", " ").title()
+            return f"| {sl} | {opt_l} | ₹{int(round(sp)):,} | {int(round(pu))} | ₹{aov:,} | **{roas:.2f}×** |"
+        return f"| {opt_l} | {int(_num(r.get('n_adsets')))} | ₹{int(round(sp)):,} | {int(round(pu))} | ₹{aov:,} | ₹{cpa:,} | **{roas:.2f}×** |"
+
+    opt_ov_rows = [_opt_row(r, False) for r in st["opt_overall"]]
+    opt_aud_rows = [_opt_row(r, True) for r in st["opt_by_audience"]]
+    opt_fmt_rows = [_opt_row(r, True) for r in st["opt_by_format"]]
+    opt_stg_rows = [_opt_row(r, True) for r in st["opt_by_stage"]]
+
+    val_r = next((r for r in st["opt_overall"] if r.get("opt") == "VALUE"), None)
+    conv_r = next((r for r in st["opt_overall"] if r.get("opt") == "OFFSITE_CONVERSIONS"), None)
+    if val_r and conv_r:
+        v_roas = round(_num(val_r["rev"]) / max(1, _num(val_r["spend"])), 2)
+        c_roas = round(_num(conv_r["rev"]) / max(1, _num(conv_r["spend"])), 2)
+        v_aov = int(round(_num(val_r["rev"]) / max(1, _num(val_r["purch"]))))
+        c_aov = int(round(_num(conv_r["rev"]) / max(1, _num(conv_r["purch"]))))
+        opt_summary = (
+            f"**Account Proof**: `VALUE` (Maximise value of conversions) delivers **{v_roas:.2f}× ROAS** and **₹{v_aov:,} AOV** vs "
+            f"`OFFSITE_CONVERSIONS` (Maximise number of conversions) at **{c_roas:.2f}× ROAS** and **₹{c_aov:,} AOV**."
+        )
+    else:
+        opt_summary = "Compare `VALUE` (Maximise value of conversions) vs `OFFSITE_CONVERSIONS` (Maximise number of conversions) by audience and format to pick the right bidding signal."
+
+    # Build crisp per-slice winners (audience & format)
+    def _slice_rules(rows: list[dict], heading: str) -> list[str]:
+        by_s: dict[str, dict[str, dict]] = {}
+        for r in rows:
+            s = str(r.get("slice") or "").lower()
+            sp, rv, pu = _num(r.get("spend")), _num(r.get("rev")), _num(r.get("purch"))
+            by_s.setdefault(s, {})[str(r.get("opt"))] = {
+                "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+                "aov": int(round(rv / pu)) if pu > 0 else 0,
+                "spend": sp,
+            }
+        lines = []
+        for s, mp in by_s.items():
+            if "VALUE" in mp and "OFFSITE_CONVERSIONS" in mp:
+                v, c = mp["VALUE"], mp["OFFSITE_CONVERSIONS"]
+                win = "Maximise value (`VALUE`)" if v["roas"] >= c["roas"] else "Maximise conversions (`OFFSITE_CONVERSIONS`)"
+                lines.append(
+                    f"- **{heading} — {s.replace('_', ' ').title()}**: Use **{win}** "
+                    f"(`VALUE` {v['roas']:.2f}× · ₹{v['aov']:,} AOV vs `OFFSITE_CONVERSIONS` {c['roas']:.2f}× · ₹{c['aov']:,} AOV)."
+                )
+        return lines
+
+    slice_rule_lines = _slice_rules(st["opt_by_format"], "Format") + _slice_rules(st["opt_by_audience"], "Audience")
+    optimization_goal_md = "\n".join([
+        "# Conversion Goal Playbook: Maximise Value vs Maximise Conversions",
+        "",
+        f"> {opt_summary}",
+        "",
+        "## Account-Wide Performance: Maximise Value vs Maximise Number of Conversions",
+        *(["| Conversion Goal | Ad Sets | Spend | Purchases | Avg Order Value | CPA | ROAS |",
+           "|---|---:|---:|---:|---:|---:|---:|", *opt_ov_rows]
+          if opt_ov_rows else ["- Not enough historical conversion optimization data yet."]),
+        "",
+        "## Data-Backed Rules by Creative Format & Audience",
+        *(slice_rule_lines or [
+            "- Use **Maximise value (`VALUE`)** for high-AOV / Gross Profit per Order objectives and Video/Broad campaigns.",
+            "- Use **Maximise number of conversions (`OFFSITE_CONVERSIONS`)** when testing new lower-ticket creatives, Carousels, or when purchase volume is needed to exit Meta's learning phase.",
+        ]),
+        "",
+        "## Breakdown by Creative Format",
+        *(["| Format | Conversion Goal | Spend | Purchases | AOV | ROAS |", "|---|---|---:|---:|---:|---:|", *opt_fmt_rows]
+          if opt_fmt_rows else ["- No format-level optimization split available."]),
+        "",
+        "## Breakdown by Audience Type",
+        *(["| Audience | Conversion Goal | Spend | Purchases | AOV | ROAS |", "|---|---|---:|---:|---:|---:|", *opt_aud_rows]
+          if opt_aud_rows else ["- No audience-level optimization split available."]),
+        "",
+        "## Breakdown by Funnel Stage",
+        *(["| Stage | Conversion Goal | Spend | Purchases | AOV | ROAS |", "|---|---|---:|---:|---:|---:|", *opt_stg_rows]
+          if opt_stg_rows else ["- No funnel-stage optimization split available."]),
+    ])
+
+    # 6. Existing vs New Campaign Playbook (Playbook #11: spend starvation, ROAS & pre/post uplift)
     evn_rows = []
     ex_starve_pct = None
     new_starve_pct = None
@@ -1240,6 +1381,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "creative_archetypes": archetypes_md,
         "creative_formats": creative_md,
         "campaign_structure": structure_md,
+        "optimization_goal": optimization_goal_md,
         "launch_placement": launch_placement_md,
         "audiences": audiences_md,
         "demographics": demographics_md,
@@ -1247,6 +1389,104 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "enhancements": enhancements_md,
         "learnings": learnings_md,
         "live_context": live_md,
+    }
+
+
+def recommend_optimization_goal(
+    root: Path,
+    *,
+    audience: str = "broad",
+    fmt: str = "video",
+    stage: str = "TOF",
+    optimize_for: str = "roas",
+) -> dict:
+    """Data-backed recommendation between Meta's VALUE (Maximise value of conversions) and
+    OFFSITE_CONVERSIONS (Maximise number of conversions) using the brand's own format × audience × stage history."""
+    st = _warehouse_playbook_stats(Path(root))
+    fmt_l = str(fmt or "video").lower()
+    aud_l = str(audience or "broad").lower()
+    stg_l = str(stage or "TOF").upper()
+
+    def _pair(rows: list[dict], target: str) -> tuple[dict | None, dict | None]:
+        v = c = None
+        for r in rows:
+            sl = str(r.get("slice") or "").lower()
+            if sl == target or target in sl:
+                sp, rv, pu = _num(r.get("spend")), _num(r.get("rev")), _num(r.get("purch"))
+                d = {"roas": round(rv / sp, 2) if sp > 0 else 0.0, "aov": int(round(rv / pu)) if pu > 0 else 0, "spend": sp}
+                if r.get("opt") == "VALUE" and (v is None or sp > v["spend"]):
+                    v = d
+                elif r.get("opt") == "OFFSITE_CONVERSIONS" and (c is None or sp > c["spend"]):
+                    c = d
+        return v, c
+
+    # 1. Check format-level proof first (strongest separator on Meta — e.g. Video VALUE vs Carousel/Catalogue CONVERSIONS)
+    fv, fc = _pair(st["opt_by_format"], fmt_l)
+    av, ac = _pair(st["opt_by_audience"], aud_l)
+    ov_v = next((r for r in st["opt_overall"] if r.get("opt") == "VALUE"), None)
+    ov_c = next((r for r in st["opt_overall"] if r.get("opt") == "OFFSITE_CONVERSIONS"), None)
+
+    goal = "VALUE"
+    reason = "Maximise value of conversions (VALUE) prioritizes higher-value buyers."
+    evidence = {}
+
+    if fv and fc:
+        evidence["format"] = {"format": fmt_l, "VALUE": fv, "OFFSITE_CONVERSIONS": fc}
+        # If carousel/catalogue strongly favors OFFSITE_CONVERSIONS, honor that unless GP/order explicitly demands VALUE and VALUE isn't disastrous
+        if fc["roas"] > fv["roas"] * 1.15:
+            goal = "OFFSITE_CONVERSIONS"
+            reason = (
+                f"For {fmt_l.replace('_', ' ')} creatives, Maximise number of conversions averaged {fc['roas']:.2f}× ROAS "
+                f"vs {fv['roas']:.2f}× on Maximise value — use Conversions here."
+            )
+        else:
+            goal = "VALUE"
+            reason = (
+                f"For {fmt_l.replace('_', ' ')} creatives, Maximise value of conversions averaged {fv['roas']:.2f}× ROAS "
+                f"(₹{fv['aov']:,} AOV) vs {fc['roas']:.2f}× (₹{fc['aov']:,} AOV) on Max Conversions."
+            )
+    elif av and ac:
+        evidence["audience"] = {"audience": aud_l, "VALUE": av, "OFFSITE_CONVERSIONS": ac}
+        if ac["roas"] > av["roas"] * 1.12 and optimize_for != "gp_per_order":
+            goal = "OFFSITE_CONVERSIONS"
+            reason = (
+                f"For {aud_l} audiences, Maximise number of conversions averaged {ac['roas']:.2f}× ROAS "
+                f"vs {av['roas']:.2f}× on Maximise value."
+            )
+        else:
+            goal = "VALUE"
+            reason = (
+                f"For {aud_l} audiences, Maximise value of conversions delivered {av['roas']:.2f}× ROAS "
+                f"and ₹{av['aov']:,} AOV vs ₹{ac['aov']:,} AOV on Max Conversions."
+            )
+    elif ov_v and ov_c:
+        vr = round(_num(ov_v["rev"]) / max(1, _num(ov_v["spend"])), 2)
+        cr = round(_num(ov_c["rev"]) / max(1, _num(ov_c["spend"])), 2)
+        va = int(round(_num(ov_v["rev"]) / max(1, _num(ov_v["purch"]))))
+        ca = int(round(_num(ov_c["rev"]) / max(1, _num(ov_c["purch"]))))
+        evidence["overall"] = {"VALUE": {"roas": vr, "aov": va}, "OFFSITE_CONVERSIONS": {"roas": cr, "aov": ca}}
+        if vr >= cr or optimize_for == "gp_per_order":
+            goal = "VALUE"
+            reason = f"Account-wide Maximise value averaged {vr:.2f}× ROAS (₹{va:,} AOV) vs {cr:.2f}× (₹{ca:,} AOV) on Max Conversions."
+        else:
+            goal = "OFFSITE_CONVERSIONS"
+            reason = f"Account-wide Maximise number of conversions averaged {cr:.2f}× ROAS vs {vr:.2f}× on Maximise value."
+
+    # Audience caveat when format & audience both have data
+    if av and ac and "format" in evidence:
+        evidence["audience"] = {"audience": aud_l, "VALUE": av, "OFFSITE_CONVERSIONS": ac}
+        if aud_l == "lookalike" and ac["roas"] > av["roas"] * 1.1 and goal == "VALUE" and optimize_for != "gp_per_order":
+            goal = "OFFSITE_CONVERSIONS"
+            reason = (
+                f"Lookalike audiences performed better on Maximise number of conversions ({ac['roas']:.2f}× vs {av['roas']:.2f}× on Value) — switching to Max Conversions."
+            )
+
+    return {
+        "goal": goal,
+        "label": "Maximise value of conversions" if goal == "VALUE" else "Maximise number of conversions",
+        "reason": reason,
+        "evidence": evidence,
+        "slice": {"audience": aud_l, "format": fmt_l, "stage": stg_l},
     }
 
 

@@ -57,8 +57,8 @@ def test_playbooks_build_edit_and_rag(tmp_path: Path, monkeypatch):
 
     res = playbooks.refresh_all(tmp_path, {"use_claude": False})
     assert res["ok"] is True
-    assert len(res["written"]) == 11
-    assert {"ad_copy", "creative_archetypes", "creative_formats", "campaign_structure", "launch_placement",
+    assert len(res["written"]) == 12
+    assert {"ad_copy", "creative_archetypes", "creative_formats", "campaign_structure", "optimization_goal", "launch_placement",
             "audiences", "demographics", "placements", "enhancements", "learnings", "live_context"} == set(res["written"])
 
     # Owner edit persists across non-forced refresh
@@ -146,14 +146,16 @@ def test_percentage_budget_and_creative_studio_closed_loop(tmp_path: Path, monke
     up.mkdir(parents=True)
     (up / "studio_asset.png").write_bytes(_png(1080, 1920))
 
-    # 1. % budget directive: 5% of ₹40,000 active daily spend = ₹2,000
+    # 1. % budget directive: 5% of ₹40,000 active daily spend = ₹2,000 + conversion goal override
     r_pct = launch_studio.autonomous_plan(tmp_path, {
         "uploads": ["studio_asset.png"],
-        "note": "start with a budget of 5%, add to existing campaign",
+        "note": "start with a budget of 5%, add to existing campaign, maximise number of conversions",
     })
     assert r_pct["draft"]["campaign"]["daily_budget"] == 2000
     assert r_pct["placement_recommendation"]["mode"] == "existing_campaign"
     assert r_pct["placement_recommendation"]["target_campaign_id"] == "123"
+    assert r_pct["draft"]["setup"]["optimization_goal"] == "OFFSITE_CONVERSIONS"
+    assert r_pct["optimization_recommendation"]["goal"] == "OFFSITE_CONVERSIONS"
 
     # 2. Creative Studio: 2yr analysis -> 5 test campaigns -> designer brief -> closed-loop creative attach!
     an = creative_studio.analyze_historical_creatives(tmp_path)

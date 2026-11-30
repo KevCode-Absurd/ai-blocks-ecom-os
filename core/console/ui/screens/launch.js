@@ -1020,10 +1020,10 @@
     const topBar = h("div", { class: "la-topbar" },
       h("div", { class: "la-tb-left" },
         h("span", { class: "la-st-badge" }, "Autonomous"),
-        h("span", { class: "muted sm" }, "Powered by your 11 Playbooks · Gemini Vision & Voice · Claude + Meta MCP")),
+        h("span", { class: "muted sm" }, "Powered by your 12 Playbooks · Gemini Vision & Voice · Claude + Meta MCP")),
       h("div", { class: "la-tb-right" },
         h("a", { href: "#plan", class: "btn line sm" }, "Creative Studio →"),
-        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit 11 Playbooks →"),
+        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit 12 Playbooks →"),
         h("button", { type: "button", class: "btn text sm", onclick: () => {
           S.viewMode = isManual ? "auto" : "manual";
           renderAutoView(autoHost, manualWrap);
@@ -1271,7 +1271,7 @@
       sampleDrop,
       prog,
       h("div", { class: "la-hero-foot" },
-        h("small", { class: "muted" }, "Uses all 11 Playbooks (Visual Archetypes, Existing vs New Campaign, ABO/CBO, Demographics, Placements, Enhancements, What Worked vs Didn't) + Master Ad Copy Doc."),
+        h("small", { class: "muted" }, "Uses all 12 Playbooks (Value vs Conversions, Existing vs New Campaign, Visual Archetypes, ABO/CBO, Demographics, Placements, Enhancements) + Master Ad Copy Doc."),
         goBtn));
   }
 
@@ -1281,7 +1281,7 @@
       K.toast("Drop at least one creative or paste a Google Drive link first.", "err");
       return;
     }
-    A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 11 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 11 Playbooks…";
+    A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 12 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 12 Playbooks…";
     renderAutoView(autoHost, manualWrap);
     try {
       const res = await CTX.api("/api/desk/launch/autonomous", {
@@ -1394,6 +1394,24 @@
         h("small", { class: "muted" }, prec.reason));
     }
 
+    // Playbook #12: Meta Conversion Goal (Maximise value vs Maximise number of conversions)
+    const orec = P.optimization_recommendation || {};
+    const curGoal = (d.setup && d.setup.optimization_goal) || orec.goal || "VALUE";
+    const goalSeg = K.seg([
+      { value: "VALUE", label: "Maximise value of conversions" },
+      { value: "OFFSITE_CONVERSIONS", label: "Maximise number of conversions" },
+    ], curGoal, (v) => {
+      d.setup = { ...(d.setup || {}), optimization_goal: v };
+      S.dirty = true;
+      save();
+      renderAutoView(autoHost, manualWrap);
+    }, { small: true });
+    const optBar = h("div", { class: "la-place-rec" },
+      h("div", { class: "la-pr-top" },
+        h("span", { class: "la-tag ai" }, "Playbook #12 · Conversion Goal"),
+        goalSeg.el),
+      h("small", { class: "muted" }, orec.reason || "Matched to your brand's historical VALUE vs Max Conversions performance."));
+
     const campCard = h("section", { class: "card la-prop-camp" },
       h("div", { class: "la-pc-top" },
         h("div", { class: "la-pc-id" },
@@ -1406,6 +1424,7 @@
       P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
       dirTags,
       placeBar,
+      optBar,
       h("div", { class: "la-pc-kpis" },
         h("div", null, h("small", { class: "muted" }, "Budget & Structure"), h("strong", { class: "num" }, `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`)),
         h("div", null, h("small", { class: "muted" }, "Visual Archetype"), h("strong", null, P.rationale?.visual_archetype || `${d.ads.length} creative(s)`)),

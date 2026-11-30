@@ -996,7 +996,7 @@ def _parse_buyer_directives(note: str) -> dict:
     p = (note or "").strip()
     pl = p.lower()
     out: dict = {
-        "budget_level": None, "budget_pct": None, "launch_mode": None,
+        "budget_level": None, "budget_pct": None, "launch_mode": None, "optimization_goal": None,
         "age_min": None, "age_max": None, "gender": None,
         "optimize_for": None, "occasion": None, "placement_hint": None, "applied": [],
     }
@@ -1025,6 +1025,14 @@ def _parse_buyer_directives(note: str) -> dict:
     elif re.search(r"new\s+campaign|separate\s+campaign|fresh\s+campaign", pl):
         out["launch_mode"] = "new_campaign"
         out["applied"].append("New campaign")
+
+    # Meta Conversion Goal override: Maximise value vs Maximise number of conversions
+    if re.search(r"maximi[sz]e\s+(?:the\s+)?value|value\s+optimi[sz]ation|highest\s+value|\bvalue\s+goal\b", pl):
+        out["optimization_goal"] = "VALUE"
+        out["applied"].append("Maximise value of conversions (VALUE)")
+    elif re.search(r"maximi[sz]e\s+(?:the\s+)?(?:number\s+of\s+)?conversions?|max\s+conversions?|purchase\s+volume", pl):
+        out["optimization_goal"] = "OFFSITE_CONVERSIONS"
+        out["applied"].append("Maximise number of conversions")
 
     # Objective override from spoken/typed note
     if re.search(r"gross\s*profit\s*(?:per|/)\s*order|\bgp\s*(?:per|/)\s*order\b|profit\s*per\s*order|higher\s*aov", pl):
@@ -1458,7 +1466,19 @@ def autonomous_plan(root: Path, body: dict) -> dict:
 
     preset = launch_defaults.load(root)
     enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
-    opt_goal = "VALUE" if optimize_for in ("roas", "gp_per_order") else ((d.get("setup") or {}).get("optimization_goal") or "VALUE")
+    # Playbook #12: Data-backed Conversion Goal (VALUE vs OFFSITE_CONVERSIONS) matched to format × audience × stage
+    opt_rec = playbooks.recommend_optimization_goal(
+        root, audience=aud_preset, fmt=primary_fmt, stage=stage, optimize_for=optimize_for,
+    )
+    req_goal = str(body.get("optimization_goal") or "").upper()
+    opt_goal = (
+        directives.get("optimization_goal")
+        or (req_goal if req_goal in ("VALUE", "OFFSITE_CONVERSIONS") else None)
+        or (str(studio_ctx.get("optimization_goal") or "").upper() if studio_ctx and str(studio_ctx.get("optimization_goal") or "").upper() in ("VALUE", "OFFSITE_CONVERSIONS") else None)
+        or opt_rec["goal"]
+    )
+    opt_rec["goal"] = opt_goal
+    opt_rec["label"] = "Maximise value of conversions" if opt_goal == "VALUE" else "Maximise number of conversions"
     draft = {
         "campaign": {
             **(d.get("campaign") or {}),
@@ -1476,6 +1496,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "setup": {"optimization_goal": opt_goal},
         "autonomous": {
             "optimize_for": optimize_for,
+            "optimization_goal": opt_goal,
             "n_primary": n_primary,
             "n_headlines": n_headlines,
             "buyer_brief": note,
@@ -1496,6 +1517,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "enhancements_off": enh_off,
         "directives_applied": directives["applied"],
         "placement_recommendation": placement_rec,
+        "optimization_recommendation": opt_rec,
         "avoid_patterns": avoid_patterns[:4],
         "rag_matches": [
             {
@@ -1508,6 +1530,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "rationale": {
             "summary": strat_summary,
             "launch_placement": placement_rec["reason"],
+            "optimization_goal": opt_rec["reason"],
             "visual_archetype": f"{arch_lbl} ({'Face visible' if lead_scan.get('has_human_face') else 'Product / no face'} · talent: {str(lead_scan.get('talent') or 'none').replace('_', ' ')})",
             "budget": f"₹{budget:,}/day {budget_level} ({opt_label.split('(')[0].strip()})",
             "demographics": f"{str(base_adset.get('gender','women')).title()} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} · Advantage+ Audience OFF",

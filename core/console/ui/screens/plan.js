@@ -74,7 +74,7 @@
     const topNav = h("div", { class: "pn-vbar" },
       viewSeg.el,
       h("span", { class: "grow" }),
-      h("a", { href: "#playbooks", class: "btn line sm" }, "11 Playbooks →"),
+      h("a", { href: "#playbooks", class: "btn line sm" }, "12 Playbooks →"),
       h("a", { href: "#launch", class: "btn line sm" }, "Launch →"));
 
     if (S.view === "studio") {
@@ -282,6 +282,7 @@
             h("span", { class: "pn-cs-pill" }, c.format),
             h("span", { class: "pn-cs-pill" }, `${c.stage} · ${c.audience_preset}`),
             h("span", { class: "pn-cs-pill num" }, `${c.budget_level} · ${fmt.inr(c.daily_budget)}/day`),
+            h("span", { class: "pn-cs-pill" }, c.optimization_goal === "OFFSITE_CONVERSIONS" ? "Max Conversions" : "Max Value"),
             h("span", { class: ["pn-cs-pill", c.launch_mode === "existing_campaign" ? "ex" : "new"] },
               c.launch_mode === "existing_campaign" ? `Existing: ${(c.target_campaign_name || "running").slice(0, 26)}` : "New Campaign"))),
         h("p", { class: "pn-cs-why" }, c.why_it_will_win),
