@@ -379,6 +379,11 @@
     return wrap;
   }
 
+  /** true once the nightly pull has read which products the catalogue ads showed (a delivery window exists) */
+  function catalogRead(d) {
+    return !!(d.window && d.window.from);
+  }
+
   function catalogHeadline(d, hide, back, ads, ctx, redraw) {
     const pl = (n, w) => `${fmt.num(n)} ${w}${n === 1 ? "" : "s"}`;
     let text = "", verdict = "neutral", act = null;
@@ -393,6 +398,8 @@
       verdict = "attention";
       text = `${pl(back.length, "product")} the agent hid ${back.length === 1 ? "is" : "are"} back in stock.`;
       act = { label: `Show again ${back.length}`, onClick: () => confirmApply(ctx, d, "show", back, redraw) };
+    } else if (d.has_catalogue && !catalogRead(d)) {
+      text = "Your catalogue ads have not been read yet. The next Meta data pull reads them.";
     } else if (d.has_catalogue) {
       verdict = "good";
       text = "Nothing sold out is being advertised.";
@@ -472,7 +479,9 @@
     }
     if (!hide.length && !back.length && !ads.length) {
       const e = h("div");
-      K.emptyState(e, { art: "calm", title: d.has_catalogue || (d.checked && (d.checked.page || d.checked.store)) ? "Nothing sold out is being advertised" : "No catalogue ads seen yet" });
+      const read = catalogRead(d) || (d.checked && (d.checked.page || d.checked.store));
+      K.emptyState(e, { art: "calm", title: !d.has_catalogue ? "No catalogue ads seen yet"
+        : read ? "Nothing sold out is being advertised" : "Catalogue not read yet" });
       box.append(e);
     }
     if (d.connect) {
