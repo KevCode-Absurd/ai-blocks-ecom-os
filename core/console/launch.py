@@ -72,7 +72,8 @@ LEARNING_EVENTS_WEEK = 50          # Meta's learning phase wants about 50 optimi
 MIN_DAILY_BUDGET = 100             # account currency; Meta's own minimum is higher for some currencies
 MAX_ADSETS, MAX_ADS = 3, 6
 CREATE_TOOLS = ("ads_create_campaign", "ads_create_ad_set", "ads_create_creative", "ads_create_ad")
-UPLOAD_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "video/mp4": ".mp4", "video/quicktime": ".mov"}
+UPLOAD_TYPES = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4", "video/quicktime": ".mov"}
+EXT_TO_UPLOAD_TYPE = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".mp4": "video/mp4", ".mov": "video/quicktime"}
 MAX_UPLOAD = 30 * 1024 * 1024
 OBJECTIVES = {"OUTCOME_SALES": "OFFSITE_CONVERSIONS", "OUTCOME_TRAFFIC": "LINK_CLICKS", "OUTCOME_ENGAGEMENT": "POST_ENGAGEMENT",
               "OUTCOME_AWARENESS": "REACH", "OUTCOME_LEADS": "OFFSITE_CONVERSIONS"}
@@ -876,9 +877,12 @@ def drafts(root: Path, q: dict | None = None) -> dict:
 
 
 def save_upload(root: Path, body: dict) -> dict:
-    typ = str(body.get("type") or "").lower()
+    typ = str(body.get("type") or "").split(";")[0].strip().lower()
     if typ not in UPLOAD_TYPES:
-        raise ValueError("upload a JPG or PNG image, or an MP4 or MOV video")
+        ext = Path(str(body.get("name") or "")).suffix.lower()
+        typ = EXT_TO_UPLOAD_TYPE.get(ext, "")
+    if typ not in UPLOAD_TYPES:
+        raise ValueError("upload a JPG, PNG, WEBP, or GIF image, or an MP4 or MOV video")
     data = body.get("data") or ""
     if "," in data[:100]:
         data = data.split(",", 1)[1]
@@ -892,11 +896,11 @@ def save_upload(root: Path, body: dict) -> dict:
     stem = re.sub(r"(?i)active", "actv", stem)   # the file name goes to Meta, where a launch may not say "active"
     name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}-{stem}{UPLOAD_TYPES[typ]}"
     (_dir(root, "uploads") / name).write_bytes(raw)
-    return {"upload": name, "kind": "video" if typ.startswith("video") else "image", "bytes": len(raw)}
+    return {"upload": name, "file": name, "kind": "video" if typ.startswith("video") else "image", "bytes": len(raw)}
 
 
 def read_upload(root: Path, q: dict):
-    name = str(q.get("name") or "")
+    name = str(q.get("name") or q.get("file") or "")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{5,120}", name) or ".." in name:
         raise ValueError("bad file name")
     p = _dir(root, "uploads") / name

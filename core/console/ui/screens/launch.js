@@ -576,6 +576,12 @@
 
     // 2. Multi-creative dropzone + Google Drive link importer
     const fileInput = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime", hidden: true });
+    const readDataUrl = (f) => new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("Could not read file"));
+      fr.readAsDataURL(f);
+    });
     async function uploadMany(fileList) {
       const arr = Array.from(fileList || []);
       if (!arr.length) return;
@@ -584,10 +590,9 @@
       const added = [];
       for (const f of arr) {
         try {
-          const r = await fetch(`/api/desk/launch/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f });
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || "Upload failed");
-          added.push(j.file);
+          const data = await readDataUrl(f);
+          const j = await CTX.api("/api/desk/launch/upload", { method: "POST", body: { name: f.name, type: f.type || "", data } });
+          added.push(j.upload || j.file);
         } catch (e) { K.toast(`${f.name}: ${e.message}`, "err"); }
       }
       st.busy = "";
@@ -1132,6 +1137,12 @@
   function renderDropHero(autoHost, manualWrap) {
     const A = S.auto;
     const fileInp = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime", hidden: true });
+    const readFileData = (f) => new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("Could not read file"));
+      fr.readAsDataURL(f);
+    });
     async function handleFiles(fileList) {
       const arr = Array.from(fileList || []);
       if (!arr.length) return;
@@ -1139,10 +1150,10 @@
       renderAutoView(autoHost, manualWrap);
       for (const f of arr) {
         try {
-          const r = await fetch(`/api/desk/launch/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f });
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || "Upload failed");
-          A.uploads.push({ file: j.file, name: f.name, url: `/api/desk/launch/upload?file=${encodeURIComponent(j.file)}`, video: /\.(mp4|mov)$/i.test(j.file) });
+          const data = await readFileData(f);
+          const j = await CTX.api("/api/desk/launch/upload", { method: "POST", body: { name: f.name, type: f.type || "", data } });
+          const upName = j.upload || j.file;
+          A.uploads.push({ file: upName, name: f.name, url: `/api/desk/launch/upload?name=${encodeURIComponent(upName)}`, video: j.kind === "video" || /\.(mp4|mov)$/i.test(upName) });
         } catch (e) { K.toast(`${f.name}: ${e.message}`, "err"); }
       }
       A.busy = "";

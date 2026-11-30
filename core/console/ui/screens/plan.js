@@ -148,12 +148,14 @@
     drawRoot();
     try {
       for (const f of (files || [])) {
-        const r = await fetch(`/api/desk/launch/upload?name=${encodeURIComponent(f.name)}`, {
-          method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f,
+        const data = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result || ""));
+          fr.onerror = () => reject(new Error("Could not read file"));
+          fr.readAsDataURL(f);
         });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "Upload failed");
-        uploads.push(j.file);
+        const j = await S.ctx.api("/api/desk/launch/upload", { method: "POST", body: { name: f.name, type: f.type || "", data } });
+        uploads.push(j.upload || j.file);
       }
       if (!uploads.length && !driveUrl) {
         K.toast("Drop a creative file or paste a Drive link first.", "err");
