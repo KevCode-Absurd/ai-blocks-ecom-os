@@ -46,7 +46,7 @@ def _source_freshness(root: Path) -> dict:
     if live_p.exists():
         try:
             lv = json.loads(live_p.read_text(encoding="utf-8"))
-            live_at = lv.get("fetched_at") or lv.get("at")
+            live_at = lv.get("as_of") or lv.get("fetched_at") or lv.get("at")
             live_date = str(lv.get("date") or "")[:10] or None
         except (OSError, ValueError):
             pass

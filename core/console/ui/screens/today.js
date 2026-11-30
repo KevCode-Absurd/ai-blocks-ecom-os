@@ -527,7 +527,16 @@
     el.classList.add("td2");
     K.pageInfo({ body: "Am I making money, and what do I do to each live campaign?", more: "overview" });
     const redraw = () => render(el, ctx);
-    if (ov && !ov.error) el.append(goalLine(ov, ctx, redraw));
+    // When Today is selected, put Today so far RIGHT AT THE TOP and auto-refresh live Meta MCP + Metabase on launch!
+    if (liveMode) {
+      const L = liveState(ctx, live);
+      el.append(liveBlock(L));
+      const s = live && live.fresh ? live.snapshot : null;
+      const old = !s || (Date.now() - new Date(s.as_of).getTime()) > 5 * 60e3;
+      const key = "aib-live-auto-launch";
+      let done = null; try { done = sessionStorage.getItem(key); } catch (e) { done = "1"; }
+      if (old && !L.running() && !done) { try { sessionStorage.setItem(key, "1"); } catch (e) { /* private window */ } L.start({ quiet: true }); }
+    }
     if (t && t.series && t.series.length) {   // the tiles: the picked dates (the last 30 whole days when Today is picked)
       let hd = null;
       const drawHeader = () => {
@@ -545,14 +554,7 @@
       el.append(K.card({ id: "ov-none", title: "No ad days in these dates", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No ad days in this range",
         action: { label: "Show last 30 days", onClick: () => { try { sessionStorage.setItem("aib-range-pick", "30d"); } catch (e) { /* private window */ } location.reload(); } } }) }));
     }
-    if (liveMode) {   // Today picked: today so far, read live from Meta (read only), under the tiles
-      const L = liveState(ctx, live);
-      el.append(liveBlock(L));
-      const s = live && live.fresh ? live.snapshot : null, old = !s || (Date.now() - new Date(s.as_of).getTime()) > 30 * 60e3;
-      const key = "aib-live-auto-" + ((live && live.date) || "");
-      let done = null; try { done = sessionStorage.getItem(key); } catch (e) { done = "1"; }
-      if (old && !L.running() && !done) { try { sessionStorage.setItem(key, "1"); } catch (e) { /* private window */ } L.start({ quiet: true }); }
-    }
+    if (ov && !ov.error) el.append(goalLine(ov, ctx, redraw));
     if (!ov || ov.error) {
       el.append(K.card({ id: "ov-live", title: "Live campaigns", span: 12, body: (b) => K.emptyState(b, { art: "plug", title: "Couldn't load the campaigns", hint: ov && ov.error }) }));
       return;

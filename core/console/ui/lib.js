@@ -1472,13 +1472,48 @@
   };
   let syncPollTimer = 0;
   let syncRunning = false;
+  async function startLiveTodaySync() {
+    if (syncRunning) return;
+    syncRunning = true;
+    buildTape();
+    try {
+      await api("/api/today/live", { method: "POST", body: {} });
+      toast("Refreshing today's live numbers from Meta MCP & Metabase…", "ok");
+      pollLiveTodaySync();
+    } catch (e) {
+      syncRunning = false;
+      toast(e.message || "Could not refresh today's live numbers", "err");
+      buildTape();
+    }
+  }
+  async function pollLiveTodaySync() {
+    clearTimeout(syncPollTimer);
+    try {
+      const lv = await api("/api/today/live");
+      const running = lv && lv.state === "running";
+      syncRunning = running;
+      if (running) {
+        syncPollTimer = setTimeout(pollLiveTodaySync, 2000);
+      } else {
+        READ_CACHE.clear();
+        await buildTape();
+        buildStatus();
+        if (lv && lv.state === "failed") toast(lv.message || "Today refresh stopped.", "err");
+        else toast("Today's live Meta & Store numbers updated.", "ok");
+        show();
+      }
+    } catch (e) {
+      syncRunning = false;
+      buildTape();
+    }
+  }
   async function startGlobalSync() {
     if (syncRunning) return;
     syncRunning = true;
     buildTape();
     try {
       await api("/api/desk/sync/all", { method: "POST", body: { include_today: true } });
-      toast("Sync started — pulling Meta (via Claude), Metabase & COGS…", "ok");
+      toast("Full sync started — pulling Meta (via Claude), Metabase & COGS…", "ok");
       pollGlobalSync();
     } catch (e) {
       syncRunning = false;
@@ -1545,30 +1580,48 @@
     const metaD = src.meta && src.meta.latest ? fmt.date(src.meta.latest) : "—";
     const storeD = src.store && src.store.latest ? fmt.date(src.store.latest) : "—";
     const cogsN = src.cogs && src.cogs.skus ? `${fmt.num(src.cogs.skus)} SKUs` : "—";
-    const liveT = src.meta && src.meta.today_live_at ? ` · Today live ${shortTime(src.meta.today_live_at)}` : "";
-    const freshText = isRunning ? (syncInfo.stage || "Syncing…") : `Meta ${metaD} · Store ${storeD}${liveT}`;
+    const liveT = src.meta && src.meta.today_live_at ? `Updated today at ${shortTime(src.meta.today_live_at)}` : `Meta ${metaD} · Store ${storeD}`;
+    const freshText = isRunning ? (syncInfo && syncInfo.stage ? `Updating ${syncInfo.stage}…` : "Updating today…") : liveT;
     const freshTip = [
-      `Meta Ads: complete through ${metaD}${liveT}`,
+      `Meta Ads: complete through ${metaD}${src.meta && src.meta.today_live_at ? ` · Today live ${shortTime(src.meta.today_live_at)}` : ""}`,
       `Store / Metabase: complete through ${storeD}`,
       `COGS Sheet: ${cogsN}`,
       syncInfo && syncInfo.last_sync_at ? `Last full sync: ${shortTime(syncInfo.last_sync_at)}` : null,
+      "Click Refresh for fast Today live Meta MCP + Metabase update; right-click or use menu for Full Sync.",
     ].filter(Boolean).join("\n");
 
+    const refWrap = h("div", { class: "tape-ref-wrap" });
+    let refMenu = null;
+    const closeRefMenu = () => { if (refMenu) { refMenu.remove(); refMenu = null; } };
     const refBtn = h("button", {
       type: "button",
       class: ["tape-ref", isRunning && "spinning"],
       disabled: isRunning,
-      title: isRunning ? "Syncing Meta, Metabase & COGS…" : "Refresh all data sources (Meta via Claude, Metabase, COGS)",
-      "aria-label": "Refresh all data sources",
-      onclick: startGlobalSync,
+      title: isRunning ? "Updating live numbers from Meta MCP & Metabase…" : "Refresh today's live numbers from Meta MCP & Metabase (~10s). Right-click for Full Sync.",
+      "aria-label": "Refresh today's live numbers",
+      onclick: () => { closeRefMenu(); stale ? startGlobalSync() : startLiveTodaySync(); },
+      oncontextmenu: (ev) => {
+        ev.preventDefault();
+        if (isRunning) return;
+        if (refMenu) { closeRefMenu(); return; }
+        refMenu = h("div", { class: "tape-ref-menu", role: "menu" },
+          h("button", { type: "button", onclick: () => { closeRefMenu(); startLiveTodaySync(); } },
+            h("span", null, "Refresh today live (~10s)"), h("small", null, "Pulls today's Meta MCP + Metabase store numbers")),
+          h("button", { type: "button", onclick: () => { closeRefMenu(); startGlobalSync(); } },
+            h("span", null, "Full sync all days (~45s)"), h("small", null, "Pulls complete yesterday + 28d Meta, Metabase & COGS")));
+        refWrap.append(refMenu);
+        const onOut = (e) => { if (refMenu && !refWrap.contains(e.target)) { closeRefMenu(); document.removeEventListener("pointerdown", onOut); } };
+        setTimeout(() => document.addEventListener("pointerdown", onOut), 0);
+      },
     }, h("span", { class: "tape-ref-ic", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>' }),
-      h("span", { class: "tape-ref-lbl" }, isRunning ? "Syncing" : "Refresh"));
+      h("span", { class: "tape-ref-lbl" }, isRunning ? "Updating" : "Refresh"));
+    refWrap.append(refBtn);
 
     track.replaceChildren(
-      h("span", { class: ["tape-dot", isRunning ? "live" : stale ? "warn" : "ok"], title: isRunning ? "Live action running" : stale ? "Data behind by >1 day" : "All sources up to date" }),
+      h("span", { class: ["tape-dot", isRunning ? "live" : stale ? "warn" : "ok"], title: isRunning ? "Live refresh running" : stale ? "Data behind by >1 day" : "All sources up to date" }),
       marquee,
       h("span", { class: ["tape-fresh", stale && "stale"], title: freshTip }, freshText),
-      refBtn,
+      refWrap,
       h("a", { href: "#log", class: "tape-log" }, "Log", h("span", { html: icons.arrow }))
     );
   }
@@ -1748,9 +1801,11 @@
   }
 
   async function boot() {
+    const hideBoot = () => { const b = document.getElementById("aib-boot"); if (b) { b.classList.add("done"); setTimeout(() => b.remove(), 320); } };
     theme(); keys(); clock(); setInterval(clock, 30000); watchTables();
     try { state.brand = await api("/api/brand"); }
     catch (e) {
+      hideBoot();
       state.brand = null;
       buildRail(); buildRange();
       empty(document.getElementById("main"), { title: e.code === "warehouse_busy" ? "Reports are temporarily busy" : "Can't reach the brand's data",
@@ -1775,6 +1830,7 @@
     const chrome = () => { if (!chromeDone) { chromeDone = true; buildTape(); buildStatus(); } };
     const chromeTimer = setTimeout(chrome, 1500);
     await show();
+    hideBoot();
     clearTimeout(chromeTimer); chrome();
     refreshBadges();
     setInterval(() => { if (!document.hidden) { buildTape(); buildStatus(); } }, 120000);
