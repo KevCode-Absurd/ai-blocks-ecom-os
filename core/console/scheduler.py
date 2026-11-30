@@ -290,7 +290,7 @@ def execute_job(root: Path, job_id: str, *, by: str = "owner", executor=None) ->
                 "entity_id": job["entity_id"],
                 "action": action,
                 **({"value": job["value"]} if action == "budget" else {}),
-                "why": job.get("why") or f"Scheduled Copilot action ({job['id']})",
+                "why": job.get("why") or f"Scheduled Atlas AI action ({job['id']})",
             }
             t = controls.create(root, body, by=by, executor=executor)
             now_iso = _now_iso()

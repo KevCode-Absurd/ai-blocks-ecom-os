@@ -1180,7 +1180,7 @@ def _build_system_prompt(ctx: dict) -> str:
         f"The account is currently in {mode.upper()} live mode: confirming an action executes through the audited Meta controls pipeline."
     )
 
-    return f"""You are a sharp, calm, senior D2C Meta media buyer copilot embedded inside the brand's live Ads & Analytics console.
+    return f"""You are Atlas AI, a sharp, calm, senior D2C Meta media buyer embedded inside the brand's live Ads & Analytics console.
 
 STYLE & PRECISION RULES:
 - Reply in crisp, plain Markdown: concise bullet points, short markdown tables when comparing campaigns/metrics, and exact figures from the live JSON context ({currency}). Zero generic fluff or filler.
@@ -1427,7 +1427,7 @@ def _fallback_reply(ctx: dict, error_msg: str | None) -> str:
     scheds = [j for j in (ctx.get("scheduled_actions") or []) if str(j.get("status") or "").lower() in ("pending", "scheduled")]
 
     lines = [
-        f"**Copilot model unavailable right now** (`{error_msg or 'model error'}`). Here is your live **{b.get('name') or 'brand'}** snapshot so you aren't blocked:",
+        f"**Atlas AI model unavailable right now** (`{error_msg or 'model error'}`). Here is your live **{b.get('name') or 'brand'}** snapshot so you aren't blocked:",
         "",
     ]
     if tl_meta.get("spend") is not None:
@@ -1458,7 +1458,7 @@ def _fallback_reply(ctx: dict, error_msg: str | None) -> str:
                 f"- `{c['id']}` **{c['name']}** — Spend {cur} {c.get('spend') or 0:,.0f}, ROAS {c.get('roas') or '—'}×"
             )
     lines.append("")
-    lines.append("Check **Settings → Models** (Copilot job) or your Claude CLI connection, then retry your message.")
+    lines.append("Check **Settings → Models** (Atlas AI job) or your Claude CLI connection, then retry your message.")
     return "\n".join(lines)
 
 
@@ -1663,7 +1663,7 @@ def execute_action(root: Path, body: dict, by: str = "owner", executor=None) -> 
                 "value": val,
                 "run_at": run_dt.isoformat(timespec="seconds"),
                 "title": title or f"{atype.title()} {ename}",
-                "why": why or title or f"Scheduled via Copilot: {atype} {ename}",
+                "why": why or title or f"Scheduled via Atlas AI: {atype} {ename}",
                 "source": "copilot",
                 "thread_id": thread_id,
                 "action_id": action_id,
@@ -1693,7 +1693,7 @@ def execute_action(root: Path, body: dict, by: str = "owner", executor=None) -> 
             "level": level,
             "entity_id": eid,
             "action": atype,
-            "why": why or title or f"Copilot action: {atype} {ename}",
+            "why": why or title or f"Atlas AI action: {atype} {ename}",
         }
         if atype == "budget":
             ctrl_body["value"] = val
@@ -1728,7 +1728,7 @@ def execute_action(root: Path, body: dict, by: str = "owner", executor=None) -> 
         spec = {
             "action": "reminder",
             "title": title or (note or why or "Reminder")[:90],
-            "note": note or why or title or "Copilot reminder",
+            "note": note or why or title or "Atlas AI reminder",
             "why": why or note or title,
             "run_at": run_dt.isoformat(timespec="seconds"),
             "entity_id": str(body.get("entity_id") or "").strip() or None,

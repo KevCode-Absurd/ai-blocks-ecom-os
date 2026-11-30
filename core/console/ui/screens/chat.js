@@ -42,7 +42,7 @@
     "</svg>";
 
   const ABOUT =
-    "Ask anything about your ad account, audit live performance, or schedule Meta actions like pausing campaigns at midnight. Press Ctrl+J on any screen to open Copilot as a slide-over dock.";
+    "Ask anything about your ad account, audit live performance, or schedule Meta actions like pausing campaigns at midnight. Press Ctrl+J on any screen to open Atlas AI as a slide-over dock.";
 
   const DEFAULT_STARTERS = [
     "Turn off all BFCM campaigns at midnight tonight",
@@ -459,7 +459,7 @@
       const data = await UI.api("/api/desk/copilot/state", { fresh: true });
       applyStatePayload(data);
     } catch (e) {
-      if (!silent) toast(e.message || "Could not load Copilot state", "err");
+      if (!silent) toast(e.message || "Could not load Atlas AI state", "err");
       throw e;
     } finally {
       S.loading = false;
@@ -576,12 +576,12 @@
         {
           id: "MSG-ERR-" + Date.now(),
           role: "assistant",
-          text: `**Could not reach Copilot:** ${e.message || "Request failed."}`,
+          text: `**Could not reach Atlas AI:** ${e.message || "Request failed."}`,
           at: new Date().toISOString(),
           actions: [],
         },
       ];
-      toast(e.message || "Copilot request failed", "err");
+      toast(e.message || "Atlas AI request failed", "err");
     } finally {
       S.sending = false;
       stopThinkingTicker();
@@ -649,12 +649,12 @@
         act.state = "executed";
         act.result = "Opened in Launch";
         const seed = res.draft_seed || {
-          title: act.title || act.entity_name || "Copilot Launch Draft",
+          title: act.title || act.entity_name || "Atlas AI Launch Draft",
           prompt: act.note || act.why || act.title || "",
           optimize_for: act.optimize_for || "roas",
           destination_url: act.destination_url || "",
           campaign: {
-            name: act.entity_name || act.title || "Copilot Launch",
+            name: act.entity_name || act.title || "Atlas AI Launch",
             stage: "TOF",
             daily_budget: act.value || undefined,
           },
@@ -664,9 +664,9 @@
           sessionStorage.setItem("aib-copilot-launch", JSON.stringify(seed));
           // Also populate Launch's standard blueprint handoff key so #launch loads it automatically
           const bp = seed.campaign ? seed : {
-            title: seed.title || act.title || "Copilot Draft",
+            title: seed.title || act.title || "Atlas AI Draft",
             prompt: seed.prompt || seed.note || act.note || act.why || "",
-            campaign: { name: seed.name || seed.title || act.title || "Copilot Launch" },
+            campaign: { name: seed.name || seed.title || act.title || "Atlas AI Launch" },
             adsets: seed.adsets || [],
           };
           sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp));
@@ -792,7 +792,7 @@
     try {
       _recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
-      toast("Allow microphone access to speak to Copilot.", "err");
+      toast("Allow microphone access to speak to Atlas AI.", "err");
       return;
     }
 
@@ -899,7 +899,7 @@
     if (!active.length) {
       nodes.push(
         h("p", { class: "cp-sched-empty" },
-          "No armed actions yet. Ask Copilot to schedule a pause, restart, budget change, or reminder (e.g. “pause BFCM campaigns at midnight”).")
+          "No armed actions yet. Ask Atlas AI to schedule a pause, restart, budget change, or reminder (e.g. “pause BFCM campaigns at midnight”).")
       );
     } else {
       for (const job of active) {
@@ -1220,7 +1220,7 @@
     const prompts = (S.starterPrompts && S.starterPrompts.length ? S.starterPrompts : DEFAULT_STARTERS).slice(0, compact ? 4 : 6);
     return h("div", { class: "cp-empty" },
       h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
-      h("h2", null, "Ask your Media Buyer Copilot"),
+      h("h2", null, "Ask Atlas AI"),
       h("p", null,
         "Connected to Claude, Meta MCP, your warehouse, live today numbers, and all 13 Playbooks. Ask questions, plan next moves, or schedule actions like turning off BFCM campaigns at midnight."),
       h("div", { class: "cp-starters" }, prompts.map((p) => {
@@ -1260,7 +1260,7 @@
           h("article", { class: "cp-msg assistant" },
             h("div", { class: "cp-asst-head" },
               h("span", { class: "cp-asst-av", html: SPARK_ICON }),
-              h("span", { class: "cp-asst-name" }, "Copilot"),
+              h("span", { class: "cp-asst-name" }, "Atlas AI"),
               msg.at ? h("span", { class: "cp-asst-time num" }, fmt.time(msg.at)) : null),
             h("div", { class: "cp-asst-body" },
               msg.text ? renderMarkdown(msg.text) : null,
@@ -1280,7 +1280,7 @@
         h("div", { class: "cp-msg assistant" },
           h("div", { class: "cp-asst-head" },
             h("span", { class: "cp-asst-av", html: SPARK_ICON }),
-            h("span", { class: "cp-asst-name" }, "Copilot")),
+            h("span", { class: "cp-asst-name" }, "Atlas AI")),
           h("div", { class: "cp-thinking", role: "status", "aria-live": "polite" },
             h("span", { class: "cp-dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
             h("span", { class: "cp-think-txt" },
@@ -1327,7 +1327,7 @@
       placeholder: isDock
         ? `Ask about #${currentScreenId()} or schedule an action…`
         : "Ask anything about your account, or schedule an action (e.g. 'turn off BFCM campaigns at midnight')…",
-      "aria-label": "Message Copilot",
+      "aria-label": "Message Atlas AI",
     });
     ta.value = S.draftText || "";
 
@@ -1373,7 +1373,7 @@
       h("div", { class: "cp-comp" }, ta, micBtn, sendBtn),
       h("div", { class: "cp-comp-hint" },
         h("span", null, isDock ? "Enter to send · Esc to close" : "Enter to send · Shift+Enter for new line"),
-        h("span", null, isDock ? `Context: #${currentScreenId()}` : "Ctrl+J opens Copilot on any screen")));
+        h("span", null, isDock ? `Context: #${currentScreenId()}` : "Ctrl+J opens Atlas AI on any screen")));
 
     requestAnimationFrame(() => {
       autoGrow(ta);
@@ -1475,7 +1475,7 @@
       M.dockHead.replaceChildren(
         h("div", { class: "cp-dock-title" },
           h("span", { class: "cp-asst-av", html: SPARK_ICON }),
-          h("strong", null, "Copilot"),
+          h("strong", null, "Atlas AI"),
           h("span", { class: "cp-ctx-chip", title: `Attaching context from #${scr}` }, `Viewing #${scr}`)),
         h("div", { class: "cp-dock-acts" },
           h("button", {
@@ -1500,8 +1500,8 @@
           h("button", {
             type: "button",
             class: "icon-btn",
-            title: "Close Copilot dock (Esc)",
-            "aria-label": "Close Copilot dock",
+            title: "Close Atlas AI (Esc)",
+            "aria-label": "Close Atlas AI",
             onclick: closeDock,
           }, h("span", { html: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>', style: { display: "contents" } })))
       );
@@ -1598,7 +1598,7 @@
     M.dockEl = h("aside", {
       class: "cp-dock",
       role: "dialog",
-      "aria-label": "Media Buyer Copilot",
+      "aria-label": "Atlas AI",
       "aria-modal": "false",
     }, M.dockHead, M.dockSubbar, M.dockSched, M.dockStream, M.dockComp);
 
@@ -1616,7 +1616,7 @@
       M.dockStream.replaceChildren(
         h("div", { class: "cp-empty" },
           h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
-          h("p", { class: "muted" }, "Loading Copilot & active schedules…"))
+          h("p", { class: "muted" }, "Loading Atlas AI & active schedules…"))
       );
       try {
         await loadCopilotState({ silent: false });
@@ -1679,11 +1679,11 @@
       type: "button",
       id: "cp-mobile-fab",
       class: "cp-fab",
-      "aria-label": "Open Copilot dock",
+      "aria-label": "Open Atlas AI",
       onclick: toggleDock,
     },
       h("span", { html: SPARK_ICON, style: { display: "contents" } }),
-      h("span", null, "Copilot"),
+      h("span", null, "Atlas AI"),
       h("span", { class: "cp-tr-badge", hidden: true }));
     document.body.append(M.fab);
     updateFabVisibility();
@@ -1714,13 +1714,13 @@
   async function render(el) {
     M.pageEl = el;
     if (S.dockOpen) closeDock();
-    if (K && K.pageInfo) K.pageInfo({ title: "Copilot", body: ABOUT });
+    if (K && K.pageInfo) K.pageInfo({ title: "Atlas AI", body: ABOUT });
 
     M.pageSide = h("aside", { class: "cp-side", "aria-label": "Conversations and Scheduled Actions" });
     M.pageMobBar = h("div", { class: "cp-mob-bar" });
     M.pageStream = h("div", { class: "cp-stream" });
     M.pageComp = h("div", { class: "cp-comp-host" });
-    const main = h("section", { class: "cp-main", "aria-label": "Copilot conversation" },
+    const main = h("section", { class: "cp-main", "aria-label": "Atlas AI conversation" },
       M.pageMobBar, M.pageStream, M.pageComp);
     M.pageShell = h("div", { class: "cp-shell" }, M.pageSide, main);
 
@@ -1731,7 +1731,7 @@
       M.pageStream.replaceChildren(
         h("div", { class: "cp-empty" },
           h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
-          h("p", { class: "muted" }, "Connecting to Media Buyer Copilot & Scheduled Actions…"))
+          h("p", { class: "muted" }, "Connecting to Atlas AI & Scheduled Actions…"))
       );
       try {
         await loadCopilotState({ silent: false });
@@ -1740,7 +1740,7 @@
         M.pageStream.replaceChildren(
           h("div", { class: "cp-empty" },
             h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
-            h("h2", null, "Could not connect to Copilot"),
+            h("h2", null, "Could not connect to Atlas AI"),
             h("p", null, e.message || "Check that the console server is running."),
             h("button", { type: "button", class: "btn primary sm", onclick: () => render(el) }, "Try again"))
         );
@@ -1782,10 +1782,10 @@
 
   const SCREEN_DEF = {
     id: "chat",
-    label: "Copilot",
+    label: "Atlas AI",
     icon: SPARK_CHAT_ICON,
     about: ABOUT,
-    keywords: "chat copilot claude schedule midnight pause launch ask",
+    keywords: "atlas ai chat copilot claude schedule midnight pause launch ask",
     render,
     badge,
   };

@@ -80,7 +80,7 @@ TASKS = {
         "other": "When Google Gemini is configured (e.g. gemini-4-hydrogen or gemini-4-neon), runs fast batched JSON analysis directly.",
     },
     "copilot": {
-        "label": "Copilot chat & actions",
+        "label": "Atlas AI (chat & actions)",
         "default": "claude-opus-5-5",
         "what": "Interactive chat across all your data, playbooks, live campaigns, and scheduled Meta actions.",
         "other": "Uses the selected model with live account data, 13 Playbooks, and campaign tables in context. Meta execution always runs through Claude Meta MCP.",

@@ -1675,7 +1675,7 @@
       h("span", null, errs ? `${errs} errors` : "0 errors"),
       ag && ag.pack ? h("span", null, "pack " + ag.pack) : null,
       h("span", { class: "grow" }),
-      h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "J"), " copilot"),
+      h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "J"), " Atlas AI"),
       h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " jump"),
       h("span", null, h("kbd", null, "/"), " search")].filter(Boolean));
   }
@@ -1741,12 +1741,12 @@
       type: "button",
       id: "copilot-dock-btn",
       class: "cp-trigger",
-      title: "Open Copilot dock (Ctrl+J)",
-      "aria-label": "Open Copilot dock (Ctrl+J)",
+      title: "Open Atlas AI (Ctrl+J)",
+      "aria-label": "Open Atlas AI (Ctrl+J)",
       onclick: () => (window.CopilotDock && typeof window.CopilotDock.toggle === "function" ? window.CopilotDock.toggle() : (location.hash = "#chat")),
     },
       h("span", { class: "cp-tr-ic", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24"><path d="M12 3l1.7 4.6L18.3 9.3l-4.6 1.7L12 15.6l-1.7-4.6-4.6-1.7 4.6-1.7z"/><path d="M19 15l.9 2.2 2.1.8-2.1.8L19 21l-.9-2.2-2.1-.8 2.1-.8z"/></svg>' }),
-      h("span", { class: "cp-tr-lbl" }, "Ask Copilot"),
+      h("span", { class: "cp-tr-lbl" }, "Ask Atlas AI"),
       h("span", { class: "cp-tr-badge", id: "copilot-armed-badge", hidden: true }),
       h("span", { class: "cp-tr-k", "aria-hidden": "true" }, h("kbd", null, "Ctrl"), h("kbd", null, "J")));
     foot.prepend(btn);
