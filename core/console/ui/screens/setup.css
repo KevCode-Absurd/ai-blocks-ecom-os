@@ -68,13 +68,16 @@
 
 /* ------------------------------------------------------------------ brands */
 .su-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:var(--sp-3); }
-.su-b { display:grid; gap:8px; padding:14px; text-align:left; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel); color:var(--text); font:inherit; cursor:pointer; }
-.su-b:hover:not([disabled]), .su-b:focus-visible { border-color:var(--text); }
-.su-b.cur { border-color:var(--text); cursor:default; }
-.su-b b { font:600 14px/1.2 var(--sans); }
-.su-b small { font:400 11px var(--mono); color:var(--muted); }
-.su-bar { display:block; height:4px; border-radius:2px; background:var(--line); overflow:hidden; }
-.su-bar i { display:block; height:100%; background:var(--text); }
+.su-b { display:grid; gap:10px; padding:12px 14px; text-align:left; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2); color:var(--text); font:inherit; cursor:pointer; transition:border-color var(--d-fast), background var(--d-fast); }
+.su-b:hover:not([disabled]), .su-b:focus-visible { border-color:var(--text-2); background:var(--panel); }
+.su-b.cur { border-color:var(--line-2); background:var(--panel); cursor:default; }
+.su-b-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.su-b b { font:600 13.5px/1.2 var(--sans); }
+.su-b small { font:500 11px var(--mono); color:var(--muted); }
+.su-b.cur small { color:var(--up); }
+.su-bar { display:block; height:3px; border-radius:2px; background:var(--line); overflow:hidden; }
+.su-bar i { display:block; height:100%; background:var(--accent); border-radius:2px; }
+.su-b.rdy .su-bar i { background:var(--up); }
 
 /* the brand switcher in the top bar (agencies) */
 .top .bsw { display:flex; align-items:center; gap:6px; max-width:100%; padding:0; border:0; background:none; color:inherit; font:inherit; letter-spacing:inherit; cursor:pointer; }

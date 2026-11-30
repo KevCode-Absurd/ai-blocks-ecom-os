@@ -1360,4 +1360,12 @@ def upload_file(root: Path, body: dict) -> dict:
         dest = inputs / "channel_spend.csv"
         dest.write_text(text, encoding="utf-8")
         return {"ok": True, "target": target, "path": "inputs/channel_spend.csv", "bytes": len(text.encode("utf-8"))}
-    raise ValueError("target must be cogs_csv, shipments_csv, orders_csv, stock_csv, channel_spend_csv, or brand_logo")
+    if target == "custom_csv":
+        cust = inputs / "custom"
+        cust.mkdir(parents=True, exist_ok=True)
+        if not fname.lower().endswith(".csv"):
+            fname += ".csv"
+        dest = cust / fname
+        dest.write_text(text, encoding="utf-8")
+        return {"ok": True, "target": target, "path": f"inputs/custom/{fname}", "bytes": len(text.encode("utf-8"))}
+    raise ValueError("target must be cogs_csv, shipments_csv, orders_csv, stock_csv, channel_spend_csv, custom_csv, or brand_logo")

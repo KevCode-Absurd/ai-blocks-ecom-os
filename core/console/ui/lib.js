@@ -163,13 +163,17 @@
   const INFLIGHT = new Map();
   const READ_CACHE = new Map();
   const READ_CACHE_MS = 25000;
-  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|setup|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot|desk\/sync\/)/;
+  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot|desk\/sync\/)/;
+  const PREFETCHED = new Set();
 
   async function api(path, { method = "GET", body, fresh = false } = {}) {
     const url = path.startsWith("/") ? path : "/api/" + path;
     const isGet = method === "GET" && body === undefined;
     if (!isGet) {
-      READ_CACHE.clear();
+      if (!(url === "/api/sources/add" && body && !body.save)) {
+        READ_CACHE.clear();
+        PREFETCHED.clear();
+      }
     } else if (!fresh && !NO_CLIENT_CACHE.test(url)) {
       const hit = READ_CACHE.get(url);
       if (hit && Date.now() - hit.at < READ_CACHE_MS) return hit.data;
@@ -1136,23 +1140,39 @@
       h("b", { class: "badge", hidden: true, "aria-hidden": "true" }));
     rail.append(more);
     if (window.K && window.K.rail) window.K.rail(rail);   // kit.js: collapsible groups, favourites, hidden and reordered items
-    // Hover-prefetch: warm the server's API cache when hovering a nav item so screen switches stay under 300 ms
-    const prefetched = new Set();
+    // Hover-prefetch: warm server + client cache on pointer hover so screen switches feel instantaneous
     const prefetchFor = (id) => {
       const r = state.range || {};
       const qs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
+        today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
         manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
         actions: ["/api/actions"],
         profit: qs ? [`/api/profit?${qs}&days=all`, "/api/ads"] : [],
         analysis: ["/api/desk/campaigns", "/api/desk/analysis?scope=account"],
         plan: ["/api/desk/plan"],
+        playbooks: ["/api/desk/playbooks"],
         signals: ["/api/signals"],
+        sources: ["/api/sources"],
+        setup: ["/api/setup", "/api/brands"],
+        data: ["/api/data"],
+        shipping: ["/api/shipping"],
+        inputs: ["/api/inputs"],
+        costs: ["/api/costs"],
+        capi: ["/api/capi"],
+        mix: ["/api/mix"],
+        stock: ["/api/stock"],
+        pacing: ["/api/pacing"],
+        lift: ["/api/lift"],
+        goals: ["/api/goals"],
+        memory: ["/api/memory"],
+        rules: ["/api/rules"],
+        settings: ["/api/settings", "/api/models"],
       }[id] || [];
       for (const u of urls) {
-        if (prefetched.has(u)) continue;
-        prefetched.add(u);
-        api(u).catch(() => prefetched.delete(u));
+        if (PREFETCHED.has(u)) continue;
+        PREFETCHED.add(u);
+        api(u).catch(() => PREFETCHED.delete(u));
       }
     };
     let pfTimer = 0;
@@ -1160,7 +1180,7 @@
       const a = e.target.closest?.("a[data-id]");
       if (!a || a.dataset.id === state.screen) return;
       clearTimeout(pfTimer);
-      pfTimer = setTimeout(() => prefetchFor(a.dataset.id), 90);
+      pfTimer = setTimeout(() => prefetchFor(a.dataset.id), 50);
     });
     rail.addEventListener("pointerout", () => clearTimeout(pfTimer));
   }

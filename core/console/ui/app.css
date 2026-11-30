@@ -311,8 +311,12 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
 .ab-logo-prev img { width:100%; height:100%; object-fit:contain; padding:3px; }
 .ab-note { margin:0; padding:8px 10px; border-radius:var(--r-sm); background:var(--panel-2); border:1px solid var(--line); font:400 12px/1.45 var(--sans); color:var(--muted); }
 .src-env-box { display:grid; gap:8px; margin-top:8px; padding:10px; border-radius:var(--r-md); background:var(--panel-2); border:1px solid var(--line); }
+.src-env-box[hidden], .ab-fl[hidden] { display:none !important; }
 .src-env-h { font:600 11.5px var(--sans); color:var(--text-2); }
 .src-up-grid { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; align-items:end; }
+input[type="file"].field { padding:4px 8px; height:auto; min-height:36px; display:flex; align-items:center; cursor:pointer; }
+input[type="file"].field::file-selector-button { margin-right:10px; padding:5px 11px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--raise); color:var(--text); font:500 12px var(--sans); cursor:pointer; transition:background var(--d-fast), border-color var(--d-fast); }
+input[type="file"].field::file-selector-button:hover { background:var(--panel); border-color:var(--text-2); }
 @media (max-width:680px) { .ab-grid, .src-up-grid { grid-template-columns:1fr; } }
 
 @media (max-width:1180px) {

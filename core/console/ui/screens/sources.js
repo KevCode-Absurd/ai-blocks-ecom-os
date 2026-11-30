@@ -392,6 +392,7 @@
       h("option", { value: "orders_csv" }, "Store orders export (.csv)"),
       h("option", { value: "stock_csv" }, "Inventory / Stock levels (.csv)"),
       h("option", { value: "channel_spend_csv" }, "Other ad channel spend — Google / TikTok / Influencers (.csv)"),
+      h("option", { value: "custom_csv" }, "Any other custom dataset — Razorpay / Amazon / Retail / KPIs (.csv)"),
       h("option", { value: "brand_logo" }, "Brand logo (.svg, .png, .webp)"));
     const fileIn = h("input", { class: "field", type: "file", accept: ".csv,.svg,.png,.webp,.jpg,.jpeg" });
     const btn = h("button", { type: "button", class: "btn line sm" }, "Upload file");
@@ -445,6 +446,6 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "sources", label: "Sources", icon: ICON, render, keywords: "connections feeds store shopify metabase",
-    about: "Where every number comes from: each source, how it arrives, where it lands, the checks it passes and the screens that use it. Add a new source at the bottom." });
+  window.SCREENS.push({ id: "sources", label: "Sources", icon: ICON, render, keywords: "connections feeds store shopify woocommerce shiprocket cogs metabase",
+    about: "Connect any source your brand uses (Meta, Shopify, WooCommerce, Custom API, COGS Sheet, Shiprocket, or any CSV), upload files directly, and inspect pipeline health." });
 })();

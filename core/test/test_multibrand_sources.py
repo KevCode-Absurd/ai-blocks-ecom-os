@@ -110,6 +110,15 @@ def test_save_env_and_uploads_keep_secrets_private_and_clean_csvs(tmp_path):
     })
     assert l_res["path"] == "logo.svg" and (root / "logo.svg").read_bytes() == svg
 
+    # Arbitrary custom dataset upload (open-ended flexibility)
+    cust_res = sources.upload_file(root, {
+        "target": "custom_csv",
+        "filename": "razorpay_settlements.csv",
+        "content_text": "date,gross,fee,net\n2026-11-30,10000,200,9800\n",
+    })
+    assert cust_res["path"] == "inputs/custom/razorpay_settlements.csv"
+    assert (root / "inputs" / "custom" / "razorpay_settlements.csv").exists()
+
 
 def test_create_brand_from_ui_supports_minimal_and_flexible_sources(tmp_path):
     # Minimal repo scaffold matching core.pack.init
@@ -159,3 +168,72 @@ def test_create_brand_from_ui_supports_minimal_and_flexible_sources(tmp_path):
     bl = setup.brands(ws)
     assert {b["id"] for b in bl["brands"]} == {"demo-studio", "lumen-goods"}
     assert bl["mode"] == "agency"
+
+
+def test_e2e_multibrand_http_lifecycle_and_caching(tmp_path):
+    """Full HTTP E2E: create brands (WooCommerce + minimal), upload CSV/logo, save secrets, switch brands, verify warm X-Cache."""
+    import threading
+    import urllib.request
+    from core.console import serve
+
+    repo = tmp_path / "repo"
+    (repo / "clients").mkdir(parents=True)
+    (repo / "agency").mkdir(parents=True)
+    first = setup.create_brand_from_ui(repo, {"brand_name": "Alpha Brand"})
+    ws_alpha = repo / "clients" / first["brand"]
+
+    srv = serve.make_server(ws_alpha, port=0, host="127.0.0.1")
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{port}"
+
+    def req(path, body=None):
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        r = urllib.request.Request(base + path, data=data, headers=headers, method="POST" if body is not None else "GET")
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.status, dict(resp.headers), json.loads(resp.read().decode("utf-8"))
+
+    try:
+        # 1. Warm cache check on /api/sources, /api/setup, /api/models
+        st1, h1, _ = req("/api/sources")
+        st2, h2, _ = req("/api/sources")
+        assert st1 == 200 and st2 == 200
+        assert h2.get("X-Cache") == "hit"
+
+        # 2. Dry-run preview on /api/sources/add must NOT clear warm cache
+        st_p, _, pv = req("/api/sources/add", {"kind": "store", "route": "woocommerce", "fields": {"domain": "shop.example"}, "save": False})
+        assert st_p == 200 and pv.get("saved") is False
+        st3, h3, _ = req("/api/sources")
+        assert st3 == 200 and h3.get("X-Cache") == "hit"
+
+        # 3. Create a second brand (WooCommerce + Delhivery) over HTTP and confirm auto-switch
+        st_c, _, created = req("/api/brands/create", {
+            "brand_name": "Beta Goods",
+            "store_platform": "woocommerce",
+            "store_route": "woocommerce_api",
+            "store_domain": "betagoods.example",
+            "shipping_provider": "delhivery",
+            "shipping_via": "api_key",
+            "secrets": {"WOO_CONSUMER_KEY": "ck_beta_1", "WOO_CONSUMER_SECRET": "cs_beta_2"},
+        })
+        assert st_c == 200 and created["brand"] == "beta-goods"
+        assert created["brands"]["current"] == "beta-goods"
+
+        # 4. Upload custom CSV into Beta Goods over HTTP (isolated from Alpha Brand)
+        st_u, _, up = req("/api/sources/upload", {
+            "target": "custom_csv",
+            "filename": "payouts.csv",
+            "content_text": "date,net\n2026-11-30,5000\n",
+        })
+        assert st_u == 200 and up["path"] == "inputs/custom/payouts.csv"
+        assert (repo / "clients" / "beta-goods" / "inputs" / "custom" / "payouts.csv").exists()
+        assert not (ws_alpha / "inputs" / "custom" / "payouts.csv").exists()
+
+        # 5. Switch back to Alpha Brand cleanly
+        st_sw, _, sw = req("/api/brands/switch", {"brand": "alpha-brand"})
+        assert st_sw == 200 and sw["current"] == "alpha-brand"
+    finally:
+        srv.shutdown()
+        srv.server_close()

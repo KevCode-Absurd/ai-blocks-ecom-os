@@ -98,8 +98,10 @@ CACHED_GET = {
     "today", "profit", "manager", "manager/breakdown", "manager/workbench", "actions", "brand",
     "ads", "impact", "rules", "signals", "knowledge", "compliance", "mix", "stock", "pacing",
     "lessons", "lift", "curves",
+    "capi", "data", "inputs", "shipping", "costs", "sources", "models", "setup", "goals", "bench", "learn",
 }
-CACHE_TTL = {"core": 600.0, "desk": 120.0}   # a backstop only: the key already carries the data version
+SHORT_CACHED_GET = {"approvals", "memory", "traces/overview"}   # short TTL so background worker updates stay fresh while rapid nav is instant
+CACHE_TTL = {"core": 600.0, "desk": 120.0, "short": 12.0}   # a backstop only: the key already carries the data version
 
 
 def _warehouse_busy(error: IOException) -> bool:
@@ -155,9 +157,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         bundles = None
 
     def cacheable(p: str) -> str | None:
-        """'core' or 'desk' for a pure read GET whose answer may be cached, else None."""
+        """'core', 'short', or 'desk' for a pure read GET whose answer may be cached, else None."""
         if p in CACHED_GET:
             return "core"
+        if p in SHORT_CACHED_GET:
+            return "short"
         if p.startswith("desk/") and "live" not in p:
             from core.console import desk_routes  # noqa: PLC0415
             desk_routes.load()
@@ -603,7 +607,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 traceback.print_exc()
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             finally:
-                if p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check"):   # a write may change any cached read: start afresh (these change none)
+                is_preview = p == "sources/add" and not body.get("save")
+                if not is_preview and p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check"):   # a write may change any cached read: start afresh (these change none)
                     cache.clear()
                 try:
                     access.log_action(R(), who, p, body, getattr(self, "_code", 500), need)
