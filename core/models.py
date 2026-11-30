@@ -81,7 +81,7 @@ TASKS = {
     },
     "copilot": {
         "label": "Copilot chat & actions",
-        "default": "claude-sonnet-5-5",
+        "default": "claude-opus-5-5",
         "what": "Interactive chat across all your data, playbooks, live campaigns, and scheduled Meta actions.",
         "other": "Uses the selected model with live account data, 13 Playbooks, and campaign tables in context. Meta execution always runs through Claude Meta MCP.",
     },

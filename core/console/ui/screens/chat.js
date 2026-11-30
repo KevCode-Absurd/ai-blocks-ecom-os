@@ -984,7 +984,7 @@
 
   function buildLeftRail() {
     const activeId = S.activeThread && S.activeThread.id;
-    const modelText = formatModelMeta(S.model || { model: "claude-sonnet-5-5", connection: "plan" });
+    const modelText = formatModelMeta(S.model || { model: "claude-opus-5-5", connection: "plan" });
 
     return [
       h("div", { class: "cp-side-top" },
@@ -1515,7 +1515,7 @@
         const sel = h("select", { class: "field sm cp-dock-thsel", "aria-label": "Switch conversation" },
           ...threads.map((th) => h("option", { value: th.id, selected: th.id === activeId || null }, th.title || "New chat")));
         sel.addEventListener("change", () => { if (sel.value && sel.value !== activeId) threadOp("select", { thread_id: sel.value }); });
-        const modelText = formatModelMeta(S.model || { model: "claude-sonnet-5-5", connection: "plan" });
+        const modelText = formatModelMeta(S.model || { model: "claude-opus-5-5", connection: "plan" });
         M.dockSubbar.replaceChildren(sel, h("span", { class: "muted", style: { fontSize: "11px", whiteSpace: "nowrap" } }, modelText));
       } else {
         M.dockSubbar.hidden = true;

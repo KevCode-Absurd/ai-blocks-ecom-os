@@ -251,7 +251,7 @@ def _model_info(root: Path) -> dict:
         try:
             return models.choice(root, "questions")
         except Exception:  # noqa: BLE001
-            return {"provider": "anthropic", "connection": "plan", "model": "claude-sonnet-5-5"}
+            return {"provider": "anthropic", "connection": "plan", "model": "claude-opus-5-5"}
 
 
 # ------------------------------------------------------------------ 1. Multi-Thread Conversation Store

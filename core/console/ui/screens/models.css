@@ -17,13 +17,17 @@
 .mdl-act { display:flex; gap:6px; }
 
 .mdl-rows { display:grid; border-top:1px solid var(--line); }
-.mdl-row { display:grid; grid-template-columns:minmax(180px, 1.1fr) minmax(0, 2fr) minmax(200px, 1.3fr); gap:var(--sp-3) var(--sp-4); align-items:start; padding:14px 0; border-bottom:1px solid var(--line); }
-.mdl-job { display:grid; gap:3px; }
+.mdl-row { display:grid; grid-template-columns:minmax(180px, 1.05fr) minmax(470px, 2.2fr) minmax(200px, 1.2fr); gap:var(--sp-3) var(--sp-4); align-items:center; padding:14px 0; border-bottom:1px solid var(--line); }
+.mdl-job { display:grid; gap:3px; align-self:start; }
 .mdl-job b { font:600 13px var(--sans); }
-.mdl-pick { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
-.mdl-sel { max-width:190px; }
-.mdl-in { flex:1 1 200px; min-width:160px; }
-.mdl-note { margin:0; font:400 12px/1.45 var(--sans); color:var(--text-2); }
+.mdl-pick { display:grid; grid-template-columns:minmax(145px, 1fr) minmax(135px, 0.92fr) minmax(150px, 1fr) 68px; gap:8px; align-items:center; min-width:0; }
+.mdl-pick .mdl-sel { width:100%; max-width:none; min-width:0; }
+.mdl-pick .mdl-in { width:100%; min-width:0; grid-column:3 / 4; }
+.mdl-pick .mdl-sel[hidden], .mdl-pick .mdl-in[hidden] { display:none; }
+.mdl-pick:has(> .mdl-sel:nth-child(2)[hidden]) .mdl-msel,
+.mdl-pick:has(> .mdl-sel:nth-child(2)[hidden]) .mdl-in { grid-column:2 / 4; }
+.mdl-pick .btn { grid-column:4 / 5; justify-self:stretch; width:100%; justify-content:center; }
+.mdl-note { margin:0; font:400 12px/1.45 var(--sans); color:var(--text-2); align-self:start; }
 
-@media (max-width:1280px) { .mdl-grid { grid-template-columns:repeat(3, minmax(0,1fr)); } .mdl-row { grid-template-columns:minmax(0,1fr); } }
-@media (max-width:767px) { .mdl-grid { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:1280px) { .mdl-grid { grid-template-columns:repeat(3, minmax(0,1fr)); } .mdl-row { grid-template-columns:minmax(0,1fr); align-items:start; } }
+@media (max-width:767px) { .mdl-grid { grid-template-columns:minmax(0,1fr); } .mdl-pick { grid-template-columns:minmax(0,1fr); } .mdl-pick .mdl-in, .mdl-pick .btn, .mdl-pick:has(> .mdl-sel:nth-child(2)[hidden]) .mdl-msel, .mdl-pick:has(> .mdl-sel:nth-child(2)[hidden]) .mdl-in { grid-column:auto; } }
