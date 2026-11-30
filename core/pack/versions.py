@@ -87,6 +87,9 @@ def active(brand_root: Path) -> str | None:
     return _ws(brand_root).get("pack_version")
 
 
+_WARNED_MISSING: set[tuple[str, str]] = set()
+
+
 def resolve(brand_root: Path) -> Path:
     """The agent folder this brand runs: its pinned version if installed, else the working copy."""
     agent = agent_of(brand_root)
@@ -94,8 +97,11 @@ def resolve(brand_root: Path) -> Path:
     if v and (vdir(agent, v) / "agent.yaml").exists():
         return vdir(agent, v)
     if v:
-        print(f"[pack] {Path(brand_root).name} pins version {v}, which is not installed; using agents/{agent}",
-              file=sys.stderr)
+        key = (str(Path(brand_root).resolve()), str(v))
+        if key not in _WARNED_MISSING:
+            _WARNED_MISSING.add(key)
+            print(f"[pack] {Path(brand_root).name} pins version {v}, which is not installed; using agents/{agent}",
+                  file=sys.stderr)
     return dev_dir(agent)
 
 
