@@ -1095,6 +1095,11 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     uploads = list(body.get("uploads") or [])
     drive_url = str(body.get("drive_url") or "").strip()
     note = str(body.get("note") or "").strip()
+    sample_copy = str(body.get("sample_copy") or "").strip()[:3000]
+    emoji_style = str(body.get("emoji_style") or "tasteful").lower()
+    if emoji_style not in ("tasteful", "rich", "none"):
+        emoji_style = "tasteful"
+    sample_mode = "reimagine" if str(body.get("sample_mode") or "preserve").lower() == "reimagine" else "preserve"
     n_primary = max(1, min(5, int(body.get("n_primary") or 5)))
     n_headlines = max(1, min(5, int(body.get("n_headlines") or 5)))
     req_opt = str(body.get("optimize_for") or "roas").lower()
@@ -1297,8 +1302,23 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             }
             for x in rag_copies[:6]
         ]
+        emoji_rule = {
+            "tasteful": "Add tasteful, on-brand emojis (2–4 per primary text, 0–1 on headlines, e.g. ✨ 💛 🎁 ✅) to boost scannability without looking spammy.",
+            "rich": "Use expressive, engaging emojis throughout hooks, trust bullets, and CTAs (4–7 per primary text, 1 per headline) to stop the scroll.",
+            "none": "Use ZERO emojis anywhere in primary_texts, headlines, or descriptions.",
+        }[emoji_style]
+        sample_rule = (
+            "6. SAMPLE COPY PROVIDED (HIGHEST COPY PRIORITY): Treat `sample_copy` as the anchor! "
+            + (
+                "Variant #1 MUST be a polished, scannable version of the exact sample copy with the requested emoji style; Variants #2..N MUST be distinct high-converting variations of that sample copy (different hooks, bullet cadence, urgency/proof emphasis) while keeping its core offer & message intact."
+                if sample_mode == "preserve" else
+                "Use the sample copy's core offer and product theme, then reimagine all variants using the brand's Ad Copy Playbook & top-ROAS winning structures with the requested emoji style."
+            )
+            if sample_copy else
+            f"6. EMOJI STYLE: {emoji_rule}"
+        )
         prompt = (
-            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's 10 Playbooks. Today's date is {date.today().isoformat()}.\n"
+            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's 11 Playbooks. Today's date is {date.today().isoformat()}.\n"
             f"PRIMARY BUSINESS OBJECTIVE: {opt_label}.\n"
             f"Generate EXACTLY {n_primary} primary_texts and {n_headlines} headlines (and {min(3, n_headlines)} descriptions).\n"
             "Return ONLY valid JSON with keys:\n"
@@ -1313,11 +1333,16 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "2. MATCH THE CREATIVE'S VISUAL ARCHETYPE (e.g. model face portrait vs founder video vs product macro) using the Creative Visuals Playbook & archetype-matched RAG winners.\n"
             "3. EXPLICITLY AVOID the hooks/patterns listed in `avoid_past_flops`.\n"
             "4. Mirror the exact voice, formatting, trust signals, and structure of the Ad Copy Playbook & RAG examples.\n"
-            "5. Never fabricate discount percentages not present in Live Promos, RAG examples, or buyer brief."
+            "5. Never fabricate discount percentages not present in Live Promos, RAG examples, sample copy, or buyer brief.\n"
+            f"{sample_rule}\n"
+            f"EMOJI INSTRUCTION: {emoji_rule}"
         )
         ctx_blob = json.dumps({
             "objective": opt_label,
             "buyer_spoken_or_typed_brief": note or None,
+            "sample_copy": sample_copy or None,
+            "emoji_style": emoji_style,
+            "sample_mode": sample_mode,
             "parsed_buyer_directives": directives["applied"],
             "creative_studio_campaign_brief": studio_ctx,
             "existing_vs_new_decision": {"mode": placement_rec["mode"], "reason": placement_rec["reason"]},
@@ -1335,7 +1360,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "avoid_past_flops": avoid_patterns[:4],
             "extra_drive_doc": extra_copy[:1000] if extra_copy else None,
         }, ensure_ascii=False)
-        ai_out = _gemini_json(key, [{"text": prompt + "\n\nCONTEXT:\n" + ctx_blob}], timeout=55)
+        ai_out = _gemini_json(key, [{"text": prompt + "\n\nCONTEXT:\n" + ctx_blob}], timeout=55, max_tokens=3200)
 
     if isinstance(ai_out, dict) and isinstance(ai_out.get("primary_texts"), list) and ai_out["primary_texts"]:
         short_name = str(ai_out.get("campaign_short_name") or "").strip()[:50] or (scans[0].get("product") or "Autonomous Launch")
@@ -1354,8 +1379,13 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else "10 Playbooks + Archetype RAG")[:80],
                 "selected": True,
             })
-        headlines = [str(x).strip()[:60] for x in (ai_out.get("headlines") or []) if str(x).strip()][:n_headlines]
-        descriptions = [str(x).strip()[:45] for x in (ai_out.get("descriptions") or []) if str(x).strip()][:3]
+        def _hl_str(x) -> str:
+            if isinstance(x, dict):
+                return str(x.get("text") or x.get("headline") or "").strip()[:60]
+            return str(x or "").strip()[:60]
+
+        headlines = [_hl_str(x) for x in (ai_out.get("headlines") or []) if _hl_str(x)][:n_headlines]
+        descriptions = [_hl_str(x)[:45] for x in (ai_out.get("descriptions") or []) if _hl_str(x)][:3]
         strat_summary = str(ai_out.get("strategy_summary") or "")
         ai_used = True
     else:
@@ -1365,16 +1395,31 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         trust_line = (site.get("trust_signals") or ["Certified quality · Easy returns"])[0][:90]
         offer_line = (site.get("offers") or [""])[0][:80]
         primary_items = []
-        for idx, ex in enumerate(rag_copies[:n_primary], 1):
-            pt = str(ex.get("primary_text") or "").strip()[:320]
-            primary_items.append({
-                "id": f"p{idx}",
-                "label": f"Winner Pattern #{idx}" + (f" ({ex.get('roas')}×)" if ex.get("roas") else " (Brand Doc)"),
-                "text": pt,
-                "angle": scans[0].get("angle") or "craft_quality",
-                "inspired_by": f"RAG match ({ex.get('source')})" + (f" · {ex.get('roas')}× ROAS" if ex.get("roas") else ""),
-                "selected": True,
-            })
+        if sample_copy:
+            em_l = "" if emoji_style == "none" else ("✨ " if emoji_style == "tasteful" else "✨💛 ")
+            em_r = "" if emoji_style == "none" else (" ✨" if emoji_style == "tasteful" else " 🛍️✨")
+            em_ok = "" if emoji_style == "none" else "✅ "
+            base_s = sample_copy.strip()
+            sample_vars = [
+                ("Sample Copy (Polished)", f"{em_l}{base_s}{em_r}"),
+                ("Hook-First Variation", f"{em_l}Don't miss this: {base_s}\n\n{em_ok}{trust_line}{em_r}"),
+                ("Short & Punchy Variation", f"{em_l}{base_s[:180].rstrip('.')}.{em_r}\n{em_ok}{trust_line}"),
+                ("Benefit + Proof Variation", f"{em_l}{offer_line + ' — ' if offer_line else ''}{base_s}\n\n{em_ok}Shop direct today.{em_r}"),
+                ("Urgency + CTA Variation", f"{em_l}Ready to upgrade? {base_s}\n\n{em_ok}Limited pieces available.{em_r}"),
+            ]
+            for idx, (lbl, txt) in enumerate(sample_vars[:n_primary], 1):
+                primary_items.append({"id": f"p{idx}", "label": lbl, "text": txt[:750], "angle": scans[0].get("angle") or "sample_variant", "inspired_by": f"Pasted sample copy ({emoji_style} emojis)", "selected": True})
+        else:
+            for idx, ex in enumerate(rag_copies[:n_primary], 1):
+                pt = str(ex.get("primary_text") or "").strip()[:320]
+                primary_items.append({
+                    "id": f"p{idx}",
+                    "label": f"Winner Pattern #{idx}" + (f" ({ex.get('roas')}×)" if ex.get("roas") else " (Brand Doc)"),
+                    "text": pt,
+                    "angle": scans[0].get("angle") or "craft_quality",
+                    "inspired_by": f"RAG match ({ex.get('source')})" + (f" · {ex.get('roas')}× ROAS" if ex.get("roas") else ""),
+                    "selected": True,
+                })
         while len(primary_items) < n_primary:
             k_i = len(primary_items) + 1
             txt = f"{offer_line + ' — ' if offer_line else ''}Discover {short_name}. {trust_line}."
@@ -1565,9 +1610,97 @@ def _r_ideate(root, body, ctx):
     return ideate(root, body)
 
 
+def generate_copy_from_sample(root: Path, body: dict) -> dict:
+    """Fast standalone endpoint to turn a pasted sample copy into N variations + headlines with chosen emoji style."""
+    from core.console import playbooks  # noqa: PLC0415
+    root = Path(root)
+    body = body or {}
+    sample = str(body.get("sample_copy") or "").strip()[:3000]
+    if not sample:
+        raise ValueError("Paste a sample ad copy first.")
+    n_primary = max(1, min(5, int(body.get("n_primary") or 5)))
+    n_headlines = max(1, min(5, int(body.get("n_headlines") or 5)))
+    emoji_style = str(body.get("emoji_style") or "tasteful").lower()
+    if emoji_style not in ("tasteful", "rich", "none"):
+        emoji_style = "tasteful"
+    sample_mode = "reimagine" if str(body.get("sample_mode") or "preserve").lower() == "reimagine" else "preserve"
+    note = str(body.get("note") or "").strip()
+
+    pb = playbooks.compact_context_for_launch(root, f"{sample[:240]} {note}", k_rag=4)
+    site = pb.get("website") or {}
+    books = pb.get("playbooks") or {}
+    key = _gemini_key(root)
+    ai_out = None
+    emoji_rule = {
+        "tasteful": "Add tasteful, on-brand emojis (2–4 per primary text, 0–1 on headlines, e.g. ✨ 💛 🎁 ✅).",
+        "rich": "Use expressive, scroll-stopping emojis across hooks, bullets & CTAs (4–7 per primary text, 1 per headline).",
+        "none": "Use ZERO emojis anywhere.",
+    }[emoji_style]
+    if key:
+        prompt = (
+            f"You are a senior D2C Meta direct-response copywriter. Generate EXACTLY {n_primary} primary_texts and {n_headlines} headlines from the pasted sample copy.\n"
+            "Return ONLY valid JSON: {\"primary_texts\": [{\"label\", \"text\", \"angle\", \"inspired_by\"}], \"headlines\": [...]}.\n"
+            + (
+                "Variant #1 must polish the exact sample copy with clean line breaks and the requested emojis; Variants #2..N must be distinct high-converting variations keeping the sample's core offer & message.\n"
+                if sample_mode == "preserve" else
+                "Reimagine the sample copy's offer & product across diverse winning angles from the brand's Ad Copy Playbook.\n"
+            )
+            + f"EMOJI RULE: {emoji_rule}\nHeadlines <= 40 chars each. Never fabricate unapproved discounts."
+        )
+        ctx_blob = json.dumps({
+            "sample_copy": sample, "note": note or None,
+            "ad_copy_playbook": books.get("ad_copy", "")[:1400],
+            "live_promos": books.get("live_context", "")[:600],
+        }, ensure_ascii=False)
+        ai_out = _gemini_json(key, [{"text": prompt + "\n\nCONTEXT:\n" + ctx_blob}], timeout=45, max_tokens=2600)
+
+    if isinstance(ai_out, dict) and isinstance(ai_out.get("primary_texts"), list) and ai_out["primary_texts"]:
+        items = []
+        for idx, it in enumerate(ai_out["primary_texts"][:n_primary], 1):
+            txt = str(it.get("text") if isinstance(it, dict) else it).strip()[:800]
+            if not txt:
+                continue
+            items.append({
+                "id": f"p{idx}",
+                "label": str(it.get("label") if isinstance(it, dict) else f"Variation {idx}")[:40],
+                "text": txt,
+                "angle": str(it.get("angle") if isinstance(it, dict) else "sample_variant")[:30],
+                "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else f"Sample copy · {emoji_style} emojis")[:80],
+                "selected": True,
+            })
+        def _hl_s(x) -> str:
+            if isinstance(x, dict):
+                return str(x.get("text") or x.get("headline") or "").strip()[:60]
+            return str(x or "").strip()[:60]
+        hls = [_hl_s(x) for x in (ai_out.get("headlines") or []) if _hl_s(x)][:n_headlines]
+        return {"ok": True, "ai": True, "primary_texts": items, "headlines": hls}
+
+    trust_line = (site.get("trust_signals") or ["Certified quality · Easy returns"])[0][:90]
+    em_l = "" if emoji_style == "none" else ("✨ " if emoji_style == "tasteful" else "✨💛 ")
+    em_r = "" if emoji_style == "none" else (" ✨" if emoji_style == "tasteful" else " 🛍️✨")
+    em_ok = "" if emoji_style == "none" else "✅ "
+    raw_vars = [
+        ("Sample Copy (Polished)", f"{em_l}{sample}{em_r}"),
+        ("Hook-First Variation", f"{em_l}Discover why buyers love this: {sample}\n\n{em_ok}{trust_line}{em_r}"),
+        ("Short & Punchy", f"{em_l}{sample[:180].rstrip('.')}.{em_r}\n{em_ok}{trust_line}"),
+        ("Social Proof Variation", f"{em_l}{sample}\n\n{em_ok}{trust_line} · Shop direct today.{em_r}"),
+        ("Direct Offer Variation", f"{em_l}Limited-time pick — {sample}{em_r}"),
+    ]
+    items = [{"id": f"p{i}", "label": lbl, "text": txt[:750], "angle": "sample_variant", "inspired_by": f"Sample copy · {emoji_style} emojis", "selected": True}
+             for i, (lbl, txt) in enumerate(raw_vars[:n_primary], 1)]
+    hl_em = "" if emoji_style == "none" else " ✨"
+    hls = [f"Shop Now{hl_em}", f"Handcrafted Fine Detail{hl_em}", f"Limited-Time Offer{hl_em}", f"Certified Purity{hl_em}", f"Explore the Collection{hl_em}"][:n_headlines]
+    return {"ok": True, "ai": False, "primary_texts": items, "headlines": hls}
+
+
 @route_post("desk/launch/autonomous", role="owner")
 def _r_autonomous(root, body, ctx):
     return autonomous_plan(root, body)
+
+
+@route_post("desk/launch/copy_variants", role="owner")
+def _r_copy_variants(root, body, ctx):
+    return generate_copy_from_sample(root, body)
 
 
 @route_post("desk/launch/transcribe", role="owner")

@@ -276,6 +276,16 @@
 .la-quick-ctx { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:-4px; }
 .la-qchip { border:1px solid var(--line); background:var(--bg); color:var(--text-2); border-radius:999px; padding:2px 9px; font:500 11.5px/1.6 var(--sans); cursor:pointer; transition:border-color var(--d-fast), color var(--d-fast), background var(--d-fast); }
 .la-qchip:hover { border-color:var(--violet); color:var(--text); background:color-mix(in srgb, var(--violet) 9%, var(--bg)); }
+.la-sample-det { border:1px solid var(--line); border-radius:9px; background:var(--bg); padding:8px 12px; }
+.la-sample-det[open] { border-color:color-mix(in srgb, var(--violet) 38%, var(--line)); }
+.la-sample-sum { display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; font:500 12.5px var(--sans); color:var(--text-2); list-style:none; }
+.la-sample-sum::-webkit-details-marker { display:none; }
+.la-sample-sum::before { content:"▸"; color:var(--faint); margin-right:6px; display:inline-block; transition:transform var(--d-fast); }
+.la-sample-det[open] > .la-sample-sum::before { transform:rotate(90deg); color:var(--violet); }
+.la-sample-sum:hover { color:var(--text); }
+.la-sample-body { display:grid; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
+.la-sample-ta { width:100%; font:400 12.5px/1.5 var(--sans); resize:vertical; }
+.la-sample-opts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .la-dir-tags { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .la-place-rec { display:grid; gap:6px; padding:10px 12px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
 .la-pr-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }

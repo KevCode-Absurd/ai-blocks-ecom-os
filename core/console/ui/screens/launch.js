@@ -1223,6 +1223,35 @@
       h("i", { class: "la-prog-dot" }),
       h("span", null, A.busy)) : null;
 
+    // Collapsible Sample Ad Copy + Emoji Style dropdown (optional — stays neatly tucked away when unused)
+    const sampleTa = h("textarea", {
+      class: "field la-sample-ta", rows: 3,
+      placeholder: "Paste a sample ad copy from your client or writer… The agent will polish it, generate variations, and add emojis automatically.",
+    });
+    sampleTa.value = A.sampleCopy || "";
+    sampleTa.addEventListener("input", () => { A.sampleCopy = sampleTa.value; });
+
+    const emojiSel = h("select", { class: "field sm", "aria-label": "Emoji style" }, [
+      ["tasteful", "Add tasteful emojis ✨"],
+      ["rich", "Expressive emojis ✨💛🛍️"],
+      ["none", "No emojis"],
+    ].map(([v, l]) => h("option", { value: v, selected: (A.emojiStyle || "tasteful") === v || null }, l)));
+    emojiSel.addEventListener("change", () => { A.emojiStyle = emojiSel.value; });
+
+    const modeSel = h("select", { class: "field sm", "aria-label": "Sample copy variation style" }, [
+      ["preserve", "Keep sample core + variations"],
+      ["reimagine", "Reimagine using Ad Copy Playbook"],
+    ].map(([v, l]) => h("option", { value: v, selected: (A.sampleMode || "preserve") === v || null }, l)));
+    modeSel.addEventListener("change", () => { A.sampleMode = modeSel.value; });
+
+    const sampleDrop = h("details", { class: "la-sample-det", open: !!(A.sampleCopy || "").trim() || null },
+      h("summary", { class: "la-sample-sum" },
+        h("span", null, "Paste sample ad copy (optional — create variations & add emojis)"),
+        (A.sampleCopy || "").trim() ? h("span", { class: "la-tag ai" }, "Sample added") : null),
+      h("div", { class: "la-sample-body" },
+        sampleTa,
+        h("div", { class: "la-sample-opts" }, emojiSel, modeSel)));
+
     return h("section", { class: "card la-hero" },
       h("div", { class: "la-hero-head" },
         h("div", null,
@@ -1239,6 +1268,7 @@
         optSeg.el),
       h("div", { class: "la-voice-row" }, noteInp, micBtn),
       quickBar,
+      sampleDrop,
       prog,
       h("div", { class: "la-hero-foot" },
         h("small", { class: "muted" }, "Uses all 11 Playbooks (Visual Archetypes, Existing vs New Campaign, ABO/CBO, Demographics, Placements, Enhancements, What Worked vs Didn't) + Master Ad Copy Doc."),
@@ -1263,6 +1293,9 @@
           n_headlines: A.nHeadlines,
           optimize_for: A.optimizeFor,
           note: (A.note || "").trim(),
+          sample_copy: (A.sampleCopy || "").trim() || undefined,
+          emoji_style: A.emojiStyle || "tasteful",
+          sample_mode: A.sampleMode || "preserve",
         },
       });
       A.proposal = res;
@@ -1437,14 +1470,46 @@
       return det;
     });
 
-    // 3. Ad Copies & Headlines Card (generated from Playbook + RAG, inline-editable)
+    // 3. Ad Copies & Headlines Card (generated from Playbook + RAG, inline-editable + sample-copy regenerator)
+    const pSampleTa = h("textarea", { class: "field la-sample-ta", rows: 2, placeholder: "Paste a sample ad copy here to regenerate variations & add emojis…" });
+    pSampleTa.value = A.sampleCopy || "";
+    pSampleTa.addEventListener("input", () => { A.sampleCopy = pSampleTa.value; });
+    const pEmojiSel = h("select", { class: "field sm", "aria-label": "Emoji style" }, [
+      ["tasteful", "Tasteful emojis ✨"],
+      ["rich", "Expressive emojis ✨💛🛍️"],
+      ["none", "No emojis"],
+    ].map(([v, l]) => h("option", { value: v, selected: (A.emojiStyle || "tasteful") === v || null }, l)));
+    pEmojiSel.addEventListener("change", () => { A.emojiStyle = pEmojiSel.value; });
+    const regenBtn = h("button", { type: "button", class: "btn primary sm", onclick: async () => {
+      const s = (A.sampleCopy || "").trim();
+      if (!s) { K.toast("Paste a sample copy first.", "err"); return; }
+      regenBtn.disabled = true; regenBtn.textContent = "Generating variations…";
+      try {
+        const r = await CTX.api("/api/desk/launch/copy_variants", {
+          method: "POST",
+          body: { sample_copy: s, n_primary: A.nPrimary, n_headlines: A.nHeadlines, emoji_style: A.emojiStyle || "tasteful", sample_mode: A.sampleMode || "preserve", note: A.note || "" },
+        });
+        P.primary_texts = r.primary_texts || P.primary_texts;
+        if ((r.headlines || []).length) P.headlines = r.headlines;
+        syncCopyToAds();
+        await save();
+        K.toast(`Generated ${P.primary_texts.length} variations with ${A.emojiStyle || "tasteful"} emojis.`, "ok");
+        renderAutoView(autoHost, manualWrap);
+      } catch (e) { K.toast(e.message || "Could not generate variations", "err"); regenBtn.disabled = false; regenBtn.textContent = "Generate variations"; }
+    } }, "Generate variations");
+
+    const sampleInline = h("details", { class: "la-sample-det" },
+      h("summary", { class: "la-sample-sum" }, h("span", null, "Paste sample copy to regenerate variations & add emojis")),
+      h("div", { class: "la-sample-body" }, pSampleTa, h("div", { class: "la-sample-opts" }, pEmojiSel, regenBtn)));
+
     const copyCard = h("details", { class: "card la-as-det", open: true },
       h("summary", { class: "la-as-sum" },
         h("div", { class: "la-as-title" },
           h("span", { class: "la-as-n" }, "Copy"),
           h("strong", null, `${(P.primary_texts || []).length} Primary texts & ${(P.headlines || []).length} Headlines`),
-          h("span", { class: "la-tag ai" }, "From Ad Copy Playbook + RAG"))),
+          h("span", { class: "la-tag ai" }, (A.sampleCopy || "").trim() ? "From Sample Copy + Playbooks" : "From Ad Copy Playbook + RAG"))),
       h("div", { class: "la-as-body" },
+        sampleInline,
         h("div", { class: "la-cp-list" }, (P.primary_texts || []).map((pt) => {
           const ta = h("textarea", { class: "field la-cp-ta", rows: 3 });
           ta.value = pt.text || "";
@@ -1538,7 +1603,7 @@
     catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the launch defaults", action: { label: "Try again", onClick: () => render(el, ctx) } }); return; }
     S = { step: 0, sel: 0, live: [], urls: {}, drafts: [], checks: null, dirty: false, savedText: "", publishLive: false,
       viewMode: "auto", history: null,
-      auto: { uploads: [], driveUrl: "", note: "", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
+      auto: { uploads: [], driveUrl: "", note: "", sampleCopy: "", emojiStyle: "tasteful", sampleMode: "preserve", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
       studio: { collapsed: true, prompt: "", driveUrl: "", copyBank: "", showCopy: false, scans: [], selected: new Set(), variants: [], routing: null, busy: "", listening: false } };
     S.draft = freshDraft();
     const topSlot = h("div", { class: "la-top-slot" });

@@ -173,6 +173,21 @@ def test_percentage_budget_and_creative_studio_closed_loop(tmp_path: Path, monke
     assert att["campaign"]["status"] == "creative_ready"
     assert att["proposal"]["draft"]["autonomous"]["studio_campaign_id"] == cid
 
+    # 3. Sample copy variations + emoji toggle (tasteful vs none)
+    v_em = launch_studio.generate_copy_from_sample(tmp_path, {
+        "sample_copy": "Flat 15% off 18K gold bracelets this Black Friday.",
+        "n_primary": 4, "n_headlines": 3, "emoji_style": "tasteful",
+    })
+    assert v_em["ok"] is True and len(v_em["primary_texts"]) == 4
+    assert "Flat 15% off" in v_em["primary_texts"][0]["text"]
+    assert "✨" in v_em["primary_texts"][0]["text"]
+
+    v_no = launch_studio.generate_copy_from_sample(tmp_path, {
+        "sample_copy": "Flat 15% off 18K gold bracelets this Black Friday.",
+        "n_primary": 3, "n_headlines": 2, "emoji_style": "none",
+    })
+    assert "✨" not in v_no["primary_texts"][0]["text"]
+
 
 def test_launch_history_reads_jsonl(tmp_path: Path):
     lp = tmp_path / "outputs" / "launch"
