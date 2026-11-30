@@ -1222,8 +1222,195 @@
   const toast = (...a) => UI.toast(...a);
   const charts = Object.assign({}, UI.charts, { vbars, stacked, waterfall, donut, bullet, calendar, scatter, hist, heatmap, box, bubble, pie, trend, multiples });
 
+  /* ------------------------------------------------------------------ Premium Linear-grade custom Select
+     Transparently upgrades every native <select> in the console into a rounded, glassmorphic, keyboard-accessible
+     popover menu while keeping the real <select> synced underneath so all existing listeners and tests work unchanged. */
+  const CHEV_SVG = '<svg class="k-sel-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const CHK_SVG = '<svg class="k-sel-chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg>';
+  let openSelMenu = null;
+  function closeSelMenu(returnFocus = false) {
+    if (!openSelMenu) return;
+    const { menu, btn, onKey, onDown, onScroll } = openSelMenu;
+    openSelMenu = null;
+    btn.setAttribute("aria-expanded", "false");
+    btn.classList.remove("open");
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("pointerdown", onDown, true);
+    window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("resize", onScroll);
+    menu.remove();
+    if (returnFocus && btn.isConnected) btn.focus({ preventScroll: true });
+  }
+  window.addEventListener("hashchange", () => closeSelMenu(false));
+
+  function enhanceSelect(sel) {
+    if (!sel || sel.tagName !== "SELECT" || sel.multiple || sel.size > 1) return;
+    if (sel.dataset.kSel === "1" || sel.dataset.nativeSelect === "1") return;
+    if (sel.closest(".k-sel-wrap")) return;
+    sel.dataset.kSel = "1";
+
+    const wrap = document.createElement("span");
+    wrap.className = "k-sel-wrap";
+    if (sel.classList.contains("la-sel") || sel.classList.contains("dp-sel")) wrap.classList.add("k-sel-full");
+    if (sel.classList.contains("sm") || sel.classList.contains("pn-dim") || sel.classList.contains("la-drafts")) wrap.classList.add("k-sel-sm");
+    if (sel.classList.contains("pn-dim")) wrap.classList.add("k-sel-dim");
+    if (sel.classList.contains("la-drafts")) wrap.classList.add("k-sel-drafts");
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "k-sel-btn";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    if (sel.getAttribute("aria-label")) btn.setAttribute("aria-label", sel.getAttribute("aria-label"));
+    const lbl = document.createElement("span");
+    lbl.className = "k-sel-lbl";
+    const ic = document.createElement("span");
+    ic.className = "k-sel-ic";
+    ic.innerHTML = CHEV_SVG;
+    btn.append(lbl, ic);
+
+    const sync = () => {
+      const opt = sel.options[sel.selectedIndex] || sel.options[0];
+      lbl.textContent = opt ? opt.textContent : "";
+      btn.disabled = !!sel.disabled;
+      wrap.hidden = !!sel.hidden;
+    };
+
+    sel.parentNode.insertBefore(wrap, sel);
+    sel.classList.add("k-nat-sel");
+    sel.tabIndex = -1;
+    sel.setAttribute("aria-hidden", "true");
+    wrap.append(sel, btn);
+    sync();
+
+    sel.addEventListener("change", sync);
+    // Keep trigger in sync if options or disabled/hidden attributes change dynamically
+    const mo = new MutationObserver(sync);
+    mo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "hidden"] });
+
+    // Intercept programmatic sel.value = ... assignments cleanly
+    const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+    if (desc && desc.set && desc.get) {
+      try {
+        Object.defineProperty(sel, "value", {
+          configurable: true,
+          get() { return desc.get.call(this); },
+          set(v) { desc.set.call(this, v); sync(); },
+        });
+      } catch (e) { /* non-configurable in strict env */ }
+    }
+
+    const open = () => {
+      if (btn.disabled) return;
+      if (openSelMenu && openSelMenu.btn === btn) { closeSelMenu(true); return; }
+      closeSelMenu(false);
+      sync();
+      const opts = Array.from(sel.options);
+      if (!opts.length) return;
+      const menu = document.createElement("div");
+      menu.className = "k-sel-menu";
+      menu.setAttribute("role", "listbox");
+      if (sel.getAttribute("aria-label")) menu.setAttribute("aria-label", sel.getAttribute("aria-label"));
+
+      let active = Math.max(0, sel.selectedIndex);
+      const rows = opts.map((o, idx) => {
+        const it = document.createElement("button");
+        it.type = "button";
+        it.className = "k-sel-opt";
+        it.setAttribute("role", "option");
+        it.setAttribute("aria-selected", String(idx === sel.selectedIndex));
+        if (o.disabled) it.disabled = true;
+        const chk = document.createElement("span");
+        chk.className = "k-sel-c";
+        chk.innerHTML = idx === sel.selectedIndex ? CHK_SVG : "";
+        const txt = document.createElement("span");
+        txt.className = "k-sel-t";
+        txt.textContent = o.textContent;
+        it.append(chk, txt);
+        it.addEventListener("pointerenter", () => { if (!o.disabled) { active = idx; paintActive(); } });
+        it.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (o.disabled) return;
+          const prev = sel.selectedIndex;
+          sel.selectedIndex = idx;
+          sync();
+          closeSelMenu(true);
+          if (prev !== idx) {
+            sel.dispatchEvent(new Event("input", { bubbles: true }));
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        });
+        menu.append(it);
+        return it;
+      });
+
+      const paintActive = () => {
+        rows.forEach((r, i) => r.classList.toggle("hi", i === active));
+        if (rows[active]) rows[active].scrollIntoView({ block: "nearest" });
+      };
+
+      document.body.append(menu);
+      const br = btn.getBoundingClientRect();
+      const mw = Math.max(br.width, 176);
+      menu.style.minWidth = `${Math.min(mw, window.innerWidth - 20)}px`;
+      menu.style.maxWidth = `${Math.min(Math.max(mw, 280), window.innerWidth - 20)}px`;
+      const mr = menu.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - br.bottom - 12;
+      const spaceAbove = br.top - 12;
+      const flip = spaceBelow < Math.min(mr.height, 240) && spaceAbove > spaceBelow;
+      const left = clamp(br.left, 10, window.innerWidth - mr.width - 10);
+      const top = flip ? Math.max(10, br.top - mr.height - 6) : Math.min(window.innerHeight - mr.height - 10, br.bottom + 6);
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      if (flip) menu.classList.add("flip");
+      btn.setAttribute("aria-expanded", "true");
+      btn.classList.add("open");
+      paintActive();
+
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSelMenu(true); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); active = (active + 1) % rows.length; paintActive(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); active = (active - 1 + rows.length) % rows.length; paintActive(); }
+        else if (e.key === "Home") { e.preventDefault(); active = 0; paintActive(); }
+        else if (e.key === "End") { e.preventDefault(); active = rows.length - 1; paintActive(); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rows[active] && rows[active].click(); }
+        else if (e.key === "Tab") { closeSelMenu(false); }
+      };
+      const onDown = (e) => { if (!menu.contains(e.target) && !btn.contains(e.target)) closeSelMenu(false); };
+      const onScroll = (e) => { if (!e || (e.target !== menu && !menu.contains(e.target))) closeSelMenu(false); };
+      document.addEventListener("keydown", onKey, true);
+      document.addEventListener("pointerdown", onDown, true);
+      window.addEventListener("scroll", onScroll, true);
+      window.addEventListener("resize", onScroll);
+      openSelMenu = { menu, btn, onKey, onDown, onScroll };
+    };
+
+    btn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); open(); });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    });
+  }
+
+  function enhanceAllSelects(node) {
+    if (!node || !(node instanceof Element)) return;
+    if (node.tagName === "SELECT") enhanceSelect(node);
+    const list = node.querySelectorAll ? node.querySelectorAll("select:not([data-k-sel])") : [];
+    for (const s of list) enhanceSelect(s);
+  }
+  if ("MutationObserver" in window) {
+    const startSelObs = () => {
+      if (!document.body) return;
+      enhanceAllSelects(document.body);
+      new MutationObserver((recs) => {
+        for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1) enhanceAllSelects(n);
+      }).observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startSelObs);
+    else startSelObs();
+  }
+
   const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, seg,
-    emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS };
+    emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS, enhanceSelect };
   window.K = K;
   UI.kit = K;
 
