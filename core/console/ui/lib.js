@@ -163,7 +163,7 @@
   const INFLIGHT = new Map();
   const READ_CACHE = new Map();
   const READ_CACHE_MS = 25000;
-  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|setup|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress)/;
+  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|setup|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot)/;
 
   async function api(path, { method = "GET", body, fresh = false } = {}) {
     const url = path.startsWith("/") ? path : "/api/" + path;
@@ -963,19 +963,20 @@
 
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
+    getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
     get moneyHidden() { return state.money === false; } };
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
   /* Simpler 3-tier nav (HANDOFF.md #1):
-     1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch
+     1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  const ORDER = ["today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
+  const ORDER = ["today", "manager", "actions", "analysis", "plan", "launch", "playbooks", "chat",
     "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "ads", "agent", "approvals", "goals",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings"];
-  const BREAK_AFTER = new Set(["playbooks", "goals"]);
+  const BREAK_AFTER = new Set(["chat", "goals"]);
   /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group is the daily desk */
   const GROUPS = [null, "Weekly review", "Setup & data"];
   const MOBILE_PRIMARY = new Set(["today", "manager", "actions", "analysis"]);
@@ -1674,6 +1675,7 @@
       h("span", null, errs ? `${errs} errors` : "0 errors"),
       ag && ag.pack ? h("span", null, "pack " + ag.pack) : null,
       h("span", { class: "grow" }),
+      h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "J"), " copilot"),
       h("span", null, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " jump"),
       h("span", null, h("kbd", null, "/"), " search")].filter(Boolean));
   }
@@ -1732,11 +1734,34 @@
     document.body.append(scrim); draw(); input.focus();
     palData().then(() => { if (scrim.isConnected) draw(); });
   }
+  function buildCopilotTrigger() {
+    const foot = document.getElementById("hdr-right");
+    if (!foot || document.getElementById("copilot-dock-btn")) return;
+    const btn = h("button", {
+      type: "button",
+      id: "copilot-dock-btn",
+      class: "cp-trigger",
+      title: "Open Copilot dock (Ctrl+J)",
+      "aria-label": "Open Copilot dock (Ctrl+J)",
+      onclick: () => (window.CopilotDock && typeof window.CopilotDock.toggle === "function" ? window.CopilotDock.toggle() : (location.hash = "#chat")),
+    },
+      h("span", { class: "cp-tr-ic", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24"><path d="M12 3l1.7 4.6L18.3 9.3l-4.6 1.7L12 15.6l-1.7-4.6-4.6-1.7 4.6-1.7z"/><path d="M19 15l.9 2.2 2.1.8-2.1.8L19 21l-.9-2.2-2.1-.8 2.1-.8z"/></svg>' }),
+      h("span", { class: "cp-tr-lbl" }, "Ask Copilot"),
+      h("span", { class: "cp-tr-badge", id: "copilot-armed-badge", hidden: true }),
+      h("span", { class: "cp-tr-k", "aria-hidden": "true" }, h("kbd", null, "Ctrl"), h("kbd", null, "J")));
+    foot.prepend(btn);
+  }
   function keys() {
     const btn = document.getElementById("cmd");
     if (btn) btn.addEventListener("click", palette);
     document.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); const open = document.querySelector(".pal-scrim"); open ? open.remove() : palette(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        if (window.CopilotDock && typeof window.CopilotDock.toggle === "function") window.CopilotDock.toggle();
+        else location.hash = "#chat";
+        return;
+      }
       if (e.key === "/" && !/input|textarea|select/i.test(e.target.tagName) && !e.target.isContentEditable) { e.preventDefault(); palette(); }
     });
   }
@@ -1812,7 +1837,7 @@
 
   async function boot() {
     const hideBoot = () => { const b = document.getElementById("aib-boot"); if (b) { b.classList.add("done"); setTimeout(() => b.remove(), 320); } };
-    theme(); keys(); clock(); setInterval(clock, 30000); watchTables();
+    theme(); keys(); buildCopilotTrigger(); clock(); setInterval(clock, 30000); watchTables();
     try { state.brand = await api("/api/brand"); }
     catch (e) {
       hideBoot();

@@ -123,6 +123,12 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
     def R() -> Path:  # the brand folder being shown; an agency switches it from the top bar
         return state["root"]
 
+    try:
+        from core.console import scheduler as _scheduler  # noqa: PLC0415
+        _scheduler.start_daemon(R, interval_sec=15)
+    except Exception:  # noqa: BLE001
+        pass
+
     def sim():
         if "sim" not in state:
             from core.sim.run import Sim  # noqa: PLC0415

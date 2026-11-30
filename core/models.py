@@ -79,6 +79,12 @@ TASKS = {
         "what": "Historical creative intelligence synthesis and 15–20 campaign/creative strategy recommendations.",
         "other": "When Google Gemini is configured (e.g. gemini-4-hydrogen or gemini-4-neon), runs fast batched JSON analysis directly.",
     },
+    "copilot": {
+        "label": "Copilot chat & actions",
+        "default": "claude-sonnet-5-5",
+        "what": "Interactive chat across all your data, playbooks, live campaigns, and scheduled Meta actions.",
+        "other": "Uses the selected model with live account data, 13 Playbooks, and campaign tables in context. Meta execution always runs through Claude Meta MCP.",
+    },
 }
 
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/@\[\]-]{2,120}")

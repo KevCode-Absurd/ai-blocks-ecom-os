@@ -22,7 +22,7 @@ import importlib
 from collections.abc import Callable
 from pathlib import Path
 
-MODULES = ["desk", "insights", "explain", "levers", "plan_next", "experiments", "launch", "launch_studio", "playbooks", "creative_studio", "sync_desk", "guide", "goal_prefs", "catalog_screen"]
+MODULES = ["desk", "insights", "explain", "levers", "plan_next", "experiments", "launch", "launch_studio", "playbooks", "creative_studio", "sync_desk", "guide", "goal_prefs", "catalog_screen", "copilot"]
 
 GET: dict[str, Callable] = {}
 POST: dict[str, dict] = {}
