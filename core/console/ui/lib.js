@@ -1464,23 +1464,133 @@
       .observe(v, { childList: true, subtree: true });
   }
 
-  /* ------------------------------------------------------------------ the agent tape, the status bar, the clock */
+  /* ------------------------------------------------------------------ the stock-ticker activity bar, global sync refresh, status bar */
   const shortTime = (iso) => {
     const d = new Date(iso); if (isNaN(d)) return "";
     const today = new Date(); const same = d.toDateString() === today.toDateString();
     return same ? d.toTimeString().slice(0, 5) : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
   };
+  let syncPollTimer = 0;
+  let syncRunning = false;
+  async function startGlobalSync() {
+    if (syncRunning) return;
+    syncRunning = true;
+    buildTape();
+    try {
+      await api("/api/desk/sync/all", { method: "POST", body: { include_today: true } });
+      toast("Sync started — pulling Meta (via Claude), Metabase & COGS…", "ok");
+      pollGlobalSync();
+    } catch (e) {
+      syncRunning = false;
+      toast(e.message || "Could not start sync", "err");
+      buildTape();
+    }
+  }
+  async function pollGlobalSync() {
+    clearTimeout(syncPollTimer);
+    try {
+      const st = await api("/api/desk/sync/status");
+      const running = st && st.state === "running";
+      syncRunning = running;
+      renderTapeFromData(null, st);
+      if (running) {
+        syncPollTimer = setTimeout(pollGlobalSync, 3000);
+      } else {
+        READ_CACHE.clear();
+        await buildTape();
+        buildStatus();
+        if (st && st.state === "done") {
+          toast(st.message || "All sources synced.", "ok");
+          state.brand = await api("/api/brand").catch(() => state.brand);
+          show();
+        } else if (st && st.state === "failed") {
+          toast(st.message || "Sync finished with a warning.", "err");
+        }
+      }
+    } catch (e) {
+      syncRunning = false;
+      buildTape();
+    }
+  }
+
+  let _lastTapeItems = [];
+  function renderTapeFromData(items, syncInfo) {
+    const track = document.getElementById("tape-track");
+    if (!track) return;
+    if (items) _lastTapeItems = items;
+    const list = _lastTapeItems;
+    const isRunning = syncRunning || (syncInfo && syncInfo.state === "running");
+    const src = (syncInfo && syncInfo.sources) || {};
+    const stale = !!(syncInfo && syncInfo.stale);
+
+    const tickerItems = [];
+    if (isRunning && syncInfo && syncInfo.message) {
+      tickerItems.push({ at: new Date().toISOString(), title: syncInfo.message, live: true });
+    }
+    for (const it of list.slice(0, 10)) {
+      tickerItems.push({ at: it.at, title: it.title, live: false });
+    }
+    if (!tickerItems.length) {
+      tickerItems.push({ at: null, title: "Ready — all sources connected", live: false });
+    }
+
+    const mkSeg = (it) => h("a", { href: "#log", class: ["tape-item", it.live && "is-live"] },
+      it.at ? h("time", { class: "num" }, shortTime(it.at)) : null,
+      h("span", null, it.title));
+
+    const dup = tickerItems.length > 1 ? [...tickerItems, ...tickerItems] : tickerItems;
+    const marquee = h("div", { class: ["tape-marquee", tickerItems.length > 1 && "scrolls"], "aria-label": "Recent activity" },
+      h("div", { class: "tape-rail" }, dup.map((it) => [mkSeg(it), h("span", { class: "tape-sep", "aria-hidden": "true" }, "·")]).flat()));
+
+    const metaD = src.meta && src.meta.latest ? fmt.date(src.meta.latest) : "—";
+    const storeD = src.store && src.store.latest ? fmt.date(src.store.latest) : "—";
+    const cogsN = src.cogs && src.cogs.skus ? `${fmt.num(src.cogs.skus)} SKUs` : "—";
+    const liveT = src.meta && src.meta.today_live_at ? ` · Today live ${shortTime(src.meta.today_live_at)}` : "";
+    const freshText = isRunning ? (syncInfo.stage || "Syncing…") : `Meta ${metaD} · Store ${storeD}${liveT}`;
+    const freshTip = [
+      `Meta Ads: complete through ${metaD}${liveT}`,
+      `Store / Metabase: complete through ${storeD}`,
+      `COGS Sheet: ${cogsN}`,
+      syncInfo && syncInfo.last_sync_at ? `Last full sync: ${shortTime(syncInfo.last_sync_at)}` : null,
+    ].filter(Boolean).join("\n");
+
+    const refBtn = h("button", {
+      type: "button",
+      class: ["tape-ref", isRunning && "spinning"],
+      disabled: isRunning,
+      title: isRunning ? "Syncing Meta, Metabase & COGS…" : "Refresh all data sources (Meta via Claude, Metabase, COGS)",
+      "aria-label": "Refresh all data sources",
+      onclick: startGlobalSync,
+    }, h("span", { class: "tape-ref-ic", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>' }),
+      h("span", { class: "tape-ref-lbl" }, isRunning ? "Syncing" : "Refresh"));
+
+    track.replaceChildren(
+      h("span", { class: ["tape-dot", isRunning ? "live" : stale ? "warn" : "ok"], title: isRunning ? "Live action running" : stale ? "Data behind by >1 day" : "All sources up to date" }),
+      marquee,
+      h("span", { class: ["tape-fresh", stale && "stale"], title: freshTip }, freshText),
+      refBtn,
+      h("a", { href: "#log", class: "tape-log" }, "Log", h("span", { html: icons.arrow }))
+    );
+  }
+
   async function buildTape() {
     const track = document.getElementById("tape-track");
     if (!track) return;
-    let latest;
+    let items = [], syncInfo = null;
     try {
-      const log = await api("/api/log?limit=1&kind=sync,daily_run,proposal,approval,rejection,meta_change,executed,outcome");
-      latest = log?.items?.[0];
+      const [log, sy] = await Promise.all([
+        api("/api/log?limit=10&kind=sync,daily_run,proposal,approval,rejection,meta_change,executed,outcome").catch(() => null),
+        api("/api/desk/sync/status").catch(() => null),
+      ]);
+      items = (log && log.items) || [];
+      syncInfo = sy;
+      if (sy && sy.state === "running" && !syncRunning) {
+        syncRunning = true;
+        clearTimeout(syncPollTimer);
+        syncPollTimer = setTimeout(pollGlobalSync, 3000);
+      }
     } catch (e) { /* the rest of the console works without activity */ }
-    track.replaceChildren(latest ? h("span", { class: "tape-event" },
-      h("time", { class: "num" }, shortTime(latest.at)), latest.title) : null,
-      h("a", { href: "#log" }, "Activity log", h("span", { html: icons.arrow })));
+    renderTapeFromData(items, syncInfo);
   }
 
   let agentInfo = null;

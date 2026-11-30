@@ -62,6 +62,25 @@ def stage_core(dst: Path) -> list[str]:
     return out
 
 
+def stage_agents(dst: Path) -> list[str]:
+    """A clean copy of agents/ (launch_defaults.yaml, pause_rules.py, signal_check.py, agent.yaml) — zero brand files."""
+    if dst.exists():
+        shutil.rmtree(dst)
+    out = []
+    src = REPO / "agents"
+    if not src.is_dir():
+        return out
+    for p in sorted(src.rglob("*")):
+        rel = p.relative_to(src)
+        if not p.is_file() or set(rel.parts) & SKIP_DIRS or SKIP_FILE.search(rel.as_posix()):
+            continue
+        t = dst / rel
+        t.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, t)
+        out.append(rel.as_posix())
+    return out
+
+
 def version_file(path: Path, version: str) -> Path:
     v = tuple(int(x) for x in version.split(".")) + (0,)
     path.write_text(f"""VSVersionInfo(
@@ -82,7 +101,7 @@ SRC = {src!r}
 sys.path.insert(0, SRC)
 hidden = [m for m in collect_submodules("core") if ".test" not in m]
 a = Analysis([{entry!r}], pathex=[SRC], hiddenimports=hidden + ["webview.platforms.winforms", "webview.platforms.edgechromium"],
-             excludes={excludes!r}, datas=[({core!r}, "core")], noarchive=False)
+             excludes={excludes!r}, datas=[({core!r}, "core"), ({agents!r}, "agents")], noarchive=False)
 # core/ ships as source files beside the exe (datas above), not in its archive: entry.py can then prefer the pack's copy
 a.pure = [x for x in a.pure if not (x[0] == "core" or x[0].startswith("core."))]
 pyz = PYZ(a.pure)
@@ -96,11 +115,12 @@ def check(folder: Path) -> dict:
     """The built folder has the exe, the console's files and core, and nothing that must not ship."""
     files = [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()]
     core = f"{CONTENTS}/core"
+    agents = f"{CONTENTS}/agents"
     need = [f"{APP_NAME}.exe", f"{core}/console/serve.py", f"{core}/console/ui/index.html", f"{core}/console/guide.md",
             f"{core}/desktop/app.py", f"{core}/sim/static"]
     missing = [n for n in need if not any(f == n or f.startswith(n + "/") for f in files)]
-    bad = [f for f in files if FORBIDDEN.search(f) and not f.startswith(f"{core}/")]
-    bad += [f for f in files if f.startswith(f"{core}/") and SKIP_FILE.search(f) and not f.endswith(".pyc")]
+    bad = [f for f in files if FORBIDDEN.search(f) and not f.startswith(f"{core}/") and not f.startswith(f"{agents}/")]
+    bad += [f for f in files if (f.startswith(f"{core}/") or f.startswith(f"{agents}/")) and SKIP_FILE.search(f) and not f.endswith(".pyc")]
     return {"files": len(files), "bytes": sum((folder / f).stat().st_size for f in files), "missing": missing, "forbidden": bad}
 
 
@@ -120,6 +140,7 @@ def build(version: str | None = None, keep: bool = False, runner=subprocess.run)
     WORK.mkdir(parents=True, exist_ok=True)
     src = WORK / "src"
     staged = stage_core(src / "core")
+    staged_agents = stage_agents(src / "agents")
     import compileall  # noqa: PLC0415  (bytecode next to the sources: the first start need not compile 270 files)
     import py_compile  # noqa: PLC0415
     compileall.compile_dir(str(src / "core"), quiet=1, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
@@ -127,8 +148,8 @@ def build(version: str | None = None, keep: bool = False, runner=subprocess.run)
     ver = version_file(WORK / "version.txt", version)
     spec = WORK / "app.spec"
     spec.write_text(SPEC.format(src=str(src), entry=str(src / "core" / "desktop" / "entry.py"), excludes=EXCLUDES,
-                                core=str(src / "core"), name=APP_NAME, icon=str(ico), ver=str(ver), contents=CONTENTS,
-                                folder=FOLDER), encoding="utf-8")
+                                core=str(src / "core"), agents=str(src / "agents"), name=APP_NAME, icon=str(ico),
+                                ver=str(ver), contents=CONTENTS, folder=FOLDER), encoding="utf-8")
     out = WORK / "dist"
     r = runner([sys.executable, "-m", "PyInstaller", str(spec), "--noconfirm", "--clean", "--log-level", "WARN",
                 "--distpath", str(out), "--workpath", str(WORK / "work")], cwd=str(WORK))

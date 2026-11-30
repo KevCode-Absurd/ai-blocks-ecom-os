@@ -469,7 +469,7 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False) ->
                         note = f"Meta pull failed ({r.get('error')}); rebuilt from the files here instead."
                     elif not r.get("ok"):
                         note = f"Meta pull partly worked ({saved} of {len(items)}): {r.get('error')}."
-                step("Loading the warehouse…", "loading")
+                step("Loading store orders, COGS & rebuilding warehouse…", "loading")
                 s = sync(root, no_fetch=local_only or fell_back)
                 after = _max_dates(root)
                 rows = sum((s.get("loaded") or {}).values()) if isinstance(s.get("loaded"), dict) else None

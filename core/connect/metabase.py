@@ -52,12 +52,13 @@ from core.connect.landing import merge_rows, read
 def _client(cfg: dict, keys: dict):
     import httpx
     c = httpx.Client(base_url=cfg["url"].rstrip("/"), timeout=60)
+    user = keys.get("METABASE_USERNAME") or keys.get("METABASE_USER")
     if keys.get("METABASE_API_KEY"):
         c.headers["X-API-Key"] = keys["METABASE_API_KEY"]
     elif keys.get("METABASE_SESSION"):
         c.headers["X-Metabase-Session"] = keys["METABASE_SESSION"]
-    elif keys.get("METABASE_USERNAME") and keys.get("METABASE_PASSWORD"):
-        r = c.post("/api/session", json={"username": keys["METABASE_USERNAME"], "password": keys["METABASE_PASSWORD"]})
+    elif user and keys.get("METABASE_PASSWORD"):
+        r = c.post("/api/session", json={"username": user, "password": keys["METABASE_PASSWORD"]})
         r.raise_for_status()
         c.headers["X-Metabase-Session"] = r.json()["id"]
     else:

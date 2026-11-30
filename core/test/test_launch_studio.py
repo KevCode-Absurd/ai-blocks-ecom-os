@@ -1,0 +1,143 @@
+"""Tests for Speak-to-Launch Studio, multi-source sync status, Plan next blueprints, and desktop agents bundling."""
+
+from __future__ import annotations
+
+import json
+import os
+import struct
+import zlib
+from pathlib import Path
+
+import pytest
+
+from core.act import launch_defaults, mcp_runner
+from core.console import launch, launch_studio, sync_desk
+from core.desktop import build as desktop_build
+
+
+def _make_png(w: int, h: int) -> bytes:
+    """Create a minimal valid PNG of exact dimensions (w, h)."""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = b"\x00" + (b"\x00\x00\x00" * min(w, 2))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def test_parse_drive_urls():
+    assert launch_studio.parse_drive_url("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrSt") == ("folder", "1AbCdEfGhIjKlMnOpQrSt")
+    assert launch_studio.parse_drive_url("https://drive.google.com/file/d/1XyZ9876543210AbCdEf/view?usp=sharing") == ("file", "1XyZ9876543210AbCdEf")
+    assert launch_studio.parse_drive_url("https://docs.google.com/document/d/1DocId1234567890AbCd/edit") == ("doc", "1DocId1234567890AbCd")
+    assert launch_studio.parse_drive_url("https://example.com/nope") == (None, None)
+
+
+def test_inspect_media_aspect_routing(tmp_path: Path):
+    reel = tmp_path / "reel_cut.png"
+    reel.write_bytes(_make_png(1080, 1920))
+    feed = tmp_path / "feed_cut.png"
+    feed.write_bytes(_make_png(1080, 1350))
+    sq = tmp_path / "square_cut.png"
+    sq.write_bytes(_make_png(1080, 1080))
+
+    r1 = launch_studio.inspect_media(reel)
+    r2 = launch_studio.inspect_media(feed)
+    r3 = launch_studio.inspect_media(sq)
+    assert r1["aspect"] == "9:16" and r1["placement_family"] == "reels_stories"
+    assert "instagram:reels" in r1["recommended_positions"]
+    assert r2["aspect"] == "4:5" and r2["placement_family"] == "feeds"
+    assert "instagram:stream" in r2["recommended_positions"]
+    assert r3["aspect"] == "1:1" and r3["placement_family"] == "feeds"
+
+
+def test_scan_and_ideate_mixed_aspect_routing_and_enhancements_off(tmp_path: Path, monkeypatch):
+    up = tmp_path / "outputs" / "launch" / "uploads"
+    up.mkdir(parents=True)
+    (up / "vertical_ring.png").write_bytes(_make_png(1080, 1920))
+    (up / "square_ring.png").write_bytes(_make_png(1080, 1080))
+
+    # Offline deterministic mode (no external network call in unit test)
+    monkeypatch.setattr(launch_studio, "_gemini_key", lambda root: None)
+    monkeypatch.setattr(launch, "defaults", lambda root: {
+        "mode": "publish", "dry_run": False, "account_id": "577226564072364",
+        "naming": {"prefix": "BL", "stages": ["TOF", "MOF", "BOF"], "dated": True, "template": "{prefix} - {stage} - {name} - {dd/mm}"},
+        "campaign": {"objective": "OUTCOME_SALES", "budget_level": "CBO", "daily_budget": 5000, "stage": "TOF", "name": "", "bid_strategy": "LOWEST_COST_WITHOUT_CAP"},
+        "adset": {"name": "", "preset": "broad", "age_min": 25, "age_max": 65, "gender": "women", "placements": "manual",
+                  "positions": ["facebook:feed", "instagram:stream", "instagram:reels"], "include": [], "exclusions": ["111"]},
+        "ad": {"cta": "SHOP_NOW", "link_url": "https://example.com"},
+        "setup": {"optimization_goal": "VALUE", "event": "PURCHASE", "pixel_id": "999", "countries": ["IN"], "page_id": "888", "advantage_audience": 0},
+        "why": {"audience": "Broad wins"}, "data": {"placements_losing": []}, "audiences": {"retargeting": [], "lookalike": [], "buyers": []},
+    })
+
+    scanned = launch_studio.scan_creatives(tmp_path, {"uploads": ["vertical_ring.png", "square_ring.png"]})
+    assert len(scanned["scans"]) == 2
+    assert scanned["routing"]["split_by_aspect"] is True
+
+    # Re-scan hits SHA-256 cache cleanly
+    scanned2 = launch_studio.scan_creatives(tmp_path, {"uploads": ["vertical_ring.png"]})
+    assert scanned2["scans"][0]["cached"] is True
+
+    res = launch_studio.ideate(tmp_path, {
+        "prompt": "Launch festive diamond rings at ₹7,000",
+        "scans": scanned["scans"],
+        "copy_bank": "Handcrafted 18k diamond rings made to wear every single day.\nCertified natural diamonds delivered insured.",
+    })
+    draft = res["draft"]
+    assert draft["campaign"]["daily_budget"] == 7000
+    assert len(draft["adsets"]) == 2
+    assert "9:16" in draft["adsets"][0]["name"]
+    assert "Feeds" in draft["adsets"][1]["name"]
+    assert len(res["copy_variants"]) == 3
+    assert "text_translation" in res["enhancements_off"]
+    assert "standard_enhancements" in res["enhancements_off"]
+
+    # Build plan respects multi-variant copy, per-adset routing, and OPT_OUT enhancements
+    plan = launch.build_plan(draft, launch.defaults(tmp_path), "LA-TEST-01", launch_defaults.load())
+    create_ads = [c for c in plan["mcp"] if c["tool"] == "ads_create_ad"]
+    assert len(create_ads) == 2   # 1 vertical ad -> ad_set:1, 1 square ad -> ad_set:2 (not 4!)
+    creatives = [c for c in plan["mcp"] if c["tool"] == "ads_create_creative"]
+    assert len(creatives[0]["args"]["primary_texts"]) == 3
+    dof = json.loads(creatives[0]["args"]["degrees_of_freedom_spec"])
+    assert dof["creative_features_spec"]["text_translation"]["enroll_status"] == "OPT_OUT"
+    assert dof["creative_features_spec"]["standard_enhancements"]["enroll_status"] == "OPT_OUT"
+
+
+def test_claude_subscription_strips_anthropic_api_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-should-strip")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-keep-gemini")
+    env = mcp_runner.child_env()
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert env.get("GEMINI_API_KEY") == "AIza-keep-gemini"
+
+
+def test_autonomy_and_publish_live(tmp_path: Path):
+    au0 = launch_studio.get_autonomy(tmp_path)
+    assert au0["level"] == "human_review"
+    au1 = launch_studio.set_autonomy(tmp_path, {"level": "autonomous_guardrailed", "max_daily_budget": 15000})
+    assert au1["level"] == "autonomous_guardrailed" and au1["max_daily_budget"] == 15000
+
+    # Set publish mode + connections.yaml
+    (tmp_path / "connections.yaml").write_text("meta:\n  route: mcp\n  account_id: act_577226564072364\n", encoding="utf-8")
+    act = tmp_path / "outputs" / "act"
+    act.mkdir(parents=True, exist_ok=True)
+    (act / "mode.json").write_text(json.dumps({"mode": "publish"}), encoding="utf-8")
+
+    called = []
+
+    class FakeRunner:
+        def run_call(self, tool, args, cwd=None):
+            called.append((tool, args))
+            return {"ok": True, "response": {"id": args["entity_id"], "status": "ACTIVE"}}
+
+    out = launch_studio.publish_campaign(tmp_path, {"campaign_id": "1202999888777"}, runner=FakeRunner())
+    assert out["ok"] is True and out["status"] == "published"
+    assert called[0][0] == "ads_activate_entity"
+    assert called[0][1]["publish_as_active"] is True
+
+
+def test_desktop_build_stages_agents_cleanly(tmp_path: Path):
+    staged = desktop_build.stage_agents(tmp_path / "agents")
+    assert any(p.endswith("d2c-meta-media-buyer/launch_defaults.yaml") for p in staged)
+    assert any(p.endswith("d2c-meta-media-buyer/agent.yaml") for p in staged)
+    assert not any(".env" in p or ".duckdb" in p for p in staged)

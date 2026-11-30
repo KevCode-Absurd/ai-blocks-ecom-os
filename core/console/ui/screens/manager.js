@@ -152,7 +152,8 @@
       h("option", { value: "" }, "No breakdown"),
       Object.entries(d.breakdowns || {}).map(([k, l]) => h("option", { value: k, selected: S.by === k || null }, l)));
     by.addEventListener("change", () => { S.by = by.value; S.bd = null; draw(d); });
-    return h("div", { class: "am-head" }, h("div", { class: "am-toolbar" }, tabs, modeSwitch(d)),
+    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => { location.hash = "#launch"; } }, "+ Create campaign");
+    return h("div", { class: "am-head" }, h("div", { class: "am-toolbar" }, tabs, h("div", { class: "am-tbr" }, createBtn, modeSwitch(d))),
       h("div", { class: "am-tools" }, h("label", { class: "am-search" }, glyph("search"), q), show, by,
         h("button", { class: "btn line am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow"))));
   }

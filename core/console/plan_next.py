@@ -433,13 +433,140 @@ def _board(root: Path, money: bool) -> dict:
                "campaigns": int(ads.loc[ads["spend"] > 0, "campaign_id"].nunique()) if not ads.empty else 0}
     if c.money and c.win is not None:
         numbers["poas"] = _r(insights._val(tot, "poas"), 2)  # noqa: SLF001
+    bps = _blueprints(blocks, numbers, c)
+    pqueue = _production_queue(blocks, numbers)
     return {"as_of": c.last, "window": {"from": first, "to": c.to, "days": days}, "metric": c.metric,
             "effect_unit": c.unit, "goal": {"first": c.first, "mode_line": c.goal.get("mode_line")},
             "baseline": _r(insights._val(tot, c.metric), _nd(c)), "confidence_rule": insights.CONFIDENCE_RULE,  # noqa: SLF001
             "periods": periods, "period_names": PERIOD_NAMES, "numbers": numbers, "blocks": blocks,
+            "blueprints": bps, "production_queue": pqueue,
             "copy": {"takeaway": csec.get("takeaway"), "findings": [{"text": f["text"], "dir": f["direction"], "conf": f["confidence"]}
                                                                   for f in csec.get("findings") or []]},
             "ms": round((time.perf_counter() - t0) * 1000)}
+
+
+def _blueprints(blocks: list[dict], numbers: dict, c) -> list[dict]:
+    """3 concrete, ready-to-launch campaign blueprints derived from Who / Where / What / How."""
+    by_id = {b["id"]: b for b in blocks}
+    who, where, what, how = by_id.get("who") or {}, by_id.get("where") or {}, by_id.get("what") or {}, by_id.get("how") or {}
+    top_auds = _items(who, "audiences")
+    top_ages = _items(who, "age_gender")
+    top_fmts = _items(what, "formats")
+    top_hooks = _items(what, "hook_type")
+    top_angles = _items(what, "angle")
+    best_aud = next((x for x in top_auds if x.get("dir") == "good"), top_auds[0] if top_auds else None)
+    best_age = next((x for x in top_ages if x.get("dir") == "good"), top_ages[0] if top_ages else None)
+    best_fmt = next((x for x in top_fmts if x.get("dir") == "good"), top_fmts[0] if top_fmts else None)
+    best_hook = next((x for x in top_hooks if x.get("dir") == "good"), top_hooks[0] if top_hooks else None)
+    best_angle = next((x for x in top_angles if x.get("dir") == "good"), top_angles[0] if top_angles else None)
+    keep_pl = [x["label"] for x in (where.get("include") or [])[:4]] or ["Instagram feed", "Instagram reels", "Facebook feed"]
+    drop_pl = [x["label"] for x in (where.get("exclude") or [])[:3]]
+    cpa = float(numbers.get("cpa") or 5000)
+    base_budget = max(2000, min(15000, int(round(cpa * 0.6 / 500) * 500)))
+    test_budget = max(1500, min(6000, int(round(base_budget * 0.6 / 500) * 500)))
+
+    # Blueprint 1: Scale #1 proven winner
+    fmt_lbl = (best_fmt or {}).get("label", "Video / Static")
+    hook_lbl = _human("hook_type", (best_hook or {}).get("label", "Product close-up"))
+    angle_lbl = _human("angle", (best_angle or {}).get("label", "Craft quality"))
+    age_lbl = (best_age or {}).get("label", "Women 25-65")
+    eff_scale = (best_aud or {}).get("eff") or (best_fmt or {}).get("eff")
+    bp1 = {
+        "id": "bp-scale-winner",
+        "tag": "Scale winner",
+        "title": f"Scale {fmt_lbl} · {hook_lbl}",
+        "why": f"Doubles down on your highest-converting segment ({age_lbl}) on winning placements while locking out losers.",
+        "audience": f"Broad · {age_lbl} (exclude past buyers)",
+        "placements": ", ".join(keep_pl[:3]) + (f" (exclude {', '.join(drop_pl[:2])})" if drop_pl else ""),
+        "creative_spec": f"3-4 ads · {fmt_lbl} · 9:16 Reels + 4:5 Feed · Angle: {angle_lbl}",
+        "daily_budget": base_budget,
+        "weekly_upside": eff_scale,
+        "launch_payload": {
+            "title": f"Scale {fmt_lbl} ({hook_lbl})",
+            "prompt": f"Scale {fmt_lbl} with {hook_lbl} hook and {angle_lbl} angle targeting {age_lbl} at ₹{base_budget}/day",
+            "campaign": {"name": f"Scale {fmt_lbl} {hook_lbl}"[:42], "stage": "TOF", "budget_level": "CBO", "daily_budget": base_budget},
+            "adsets": [{"name": f"Broad - {age_lbl}", "preset": "broad", "gender": "women" if "women" in age_lbl.lower() else "all", "age_min": 25, "age_max": 65}],
+        },
+    }
+
+    # Blueprint 2: High-ROAS Retargeting Refresh
+    ret_row = next((x for x in top_auds if "retarget" in str(x.get("label", "")).lower()), None)
+    ret_roas = f" ({_val_txt(ret_row['value'], c.metric)})" if ret_row and ret_row.get("value") is not None else ""
+    bp2 = {
+        "id": "bp-retarget-refresh",
+        "tag": "Capture warm demand",
+        "title": f"BOF Retargeting Refresh{ret_roas}",
+        "why": "Converts website visitors, ATCs & IG engagers with fresh proof/offer creatives before ad fatigue sets in.",
+        "audience": "Retargeting (180d visitors + ATC + 365d engagers, exclude buyers)",
+        "placements": ", ".join(keep_pl[:3]),
+        "creative_spec": "3 ads · Social proof + Offer / Trust · 4:5 Feed & 9:16 Stories",
+        "daily_budget": test_budget,
+        "weekly_upside": (ret_row or {}).get("eff"),
+        "launch_payload": {
+            "title": "BOF Retargeting Refresh",
+            "prompt": f"BOF retargeting refresh for warm visitors and engagers with trust proof and offer at ₹{test_budget}/day",
+            "campaign": {"name": "BOF Retargeting Refresh", "stage": "BOF", "budget_level": "CBO", "daily_budget": test_budget},
+            "adsets": [{"name": "Retargeting - Warm Visitors & Engagers", "preset": "retargeting", "gender": "women", "age_min": 25, "age_max": 65}],
+        },
+    }
+
+    # Blueprint 3: Untapped Gap / Format Test
+    gaps = what.get("gaps") or []
+    first_gap_cat, first_gap_val = "angle", "gifting / unboxing"
+    if isinstance(gaps, dict):
+        for gk in ("hook_type", "angle", "formats", "talent"):
+            vals = gaps.get(gk) or []
+            if vals:
+                first_gap_cat, first_gap_val = gk, str(vals[0])
+                break
+    elif isinstance(gaps, list):
+        for g in gaps:
+            if isinstance(g, dict):
+                vals = g.get("never_tried") or g.get("items") or []
+                if vals:
+                    first_gap_cat = str(g.get("title") or g.get("id") or "angle").lower()
+                    v0 = vals[0]
+                    first_gap_val = str(v0.get("label") if isinstance(v0, dict) else v0)
+                    break
+    bp3 = {
+        "id": "bp-gap-test",
+        "tag": "New growth pocket",
+        "title": f"Test untested {first_gap_cat.replace('_', ' ')}: {first_gap_val}",
+        "why": "Your account has 0 spend on this proven D2C creative angle — low-cost controlled test on your best placements.",
+        "audience": f"Broad · {age_lbl} (clean test cell)",
+        "placements": ", ".join(keep_pl[:2]) + " (manual, Meta enhancements OFF)",
+        "creative_spec": f"3 new variants · {first_gap_val} · 9:16 + 4:5 cuts",
+        "daily_budget": test_budget,
+        "weekly_upside": None,
+        "launch_payload": {
+            "title": f"Test {first_gap_val}",
+            "prompt": f"Controlled test campaign for {first_gap_val} creative angle at ₹{test_budget}/day",
+            "campaign": {"name": f"Test {first_gap_val}"[:42], "stage": "TOF", "budget_level": "CBO", "daily_budget": test_budget},
+            "adsets": [{"name": f"Broad Test - {first_gap_val}"[:48], "preset": "broad", "gender": "women", "age_min": 25, "age_max": 65}],
+        },
+    }
+    return [bp1, bp2, bp3]
+
+
+def _production_queue(blocks: list[dict], numbers: dict) -> list[dict]:
+    """Concrete monthly creative deliverables based on fatigue velocity & top-performing creative elements."""
+    by_id = {b["id"]: b for b in blocks}
+    what = by_id.get("what") or {}
+    per_mo = max(6, int(numbers.get("per_month") or 8))
+    top_hooks = [_human("hook_type", x["label"]) for x in _items(what, "hook_type")[:3]] or ["Model wearing", "Text question", "Close-up detail"]
+    top_angles = [_human("angle", x["label"]) for x in _items(what, "angle")[:3]] or ["Self reward", "Festive tradition", "Craft quality"]
+    top_shots = [_human("v2_shot_type", x["label"]) for x in _items(what, "v2_shot_type")[:3]] or ["Model shot", "Close-up detail", "Hands try-on"]
+    alloc = _alloc(per_mo, {"reels": 0.45, "feed_vid": 0.25, "static": 0.30})
+    return [
+        {"deliverable": "Vertical Reels / Stories Video", "aspect": "9:16 (1080×1920)", "qty": max(2, alloc["reels"]),
+         "hook": top_hooks[0], "angle": top_angles[0], "shot": top_shots[0], "placement": "IG/FB Reels & Stories"},
+        {"deliverable": "Feed Portrait Video / Motion", "aspect": "4:5 (1080×1350)", "qty": max(2, alloc["feed_vid"]),
+         "hook": top_hooks[1] if len(top_hooks) > 1 else top_hooks[0], "angle": top_angles[1] if len(top_angles) > 1 else top_angles[0],
+         "shot": top_shots[1] if len(top_shots) > 1 else top_shots[0], "placement": "IG/FB Feed & Explore"},
+        {"deliverable": "High-Contrast Static / Carousel", "aspect": "4:5 & 1:1", "qty": max(2, alloc["static"]),
+         "hook": top_hooks[2] if len(top_hooks) > 2 else "Offer / price anchor", "angle": top_angles[2] if len(top_angles) > 2 else top_angles[0],
+         "shot": top_shots[2] if len(top_shots) > 2 else "Close-up detail", "placement": "Feeds, Explore & BOF"},
+    ]
 
 
 def _block(bid: str, title: str, charts: list, takeaway: str, nxt: list[str], **extra) -> dict:

@@ -142,14 +142,38 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
   :root:not([data-theme="light"]) #theme .theme-to-light { display:block; }
 }
 
-/* A single recent milestone with a link to the full activity log. */
+/* Live stock-ticker activity bar + global multi-source freshness & 1-click Refresh */
 .tape { grid-area:tape; align-content:center; overflow:hidden; border-bottom:1px solid var(--line); background:var(--panel); color:var(--muted); font:var(--t-small); }
-.tape-track { display:flex; align-items:center; justify-content:flex-end; gap:var(--sp-3); padding-inline:var(--gutter); min-width:0; }
-.tape-event { margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tape-event time { margin-right:8px; color:var(--faint); }
-.tape a { display:inline-flex; align-items:center; gap:4px; flex:none; padding:2px; color:var(--text-2); text-decoration:none; }
-.tape a:hover { text-decoration:underline; text-underline-offset:2px; }
-.tape a svg { display:block; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.tape-track { display:flex; align-items:center; gap:10px; padding-inline:var(--gutter); min-width:0; height:100%; }
+.tape-dot { width:7px; height:7px; flex:none; border-radius:50%; background:var(--neutral); }
+.tape-dot.ok { background:var(--up); }
+.tape-dot.warn { background:var(--warn, #e5a93c); }
+.tape-dot.live { background:var(--violet); box-shadow:0 0 0 0 color-mix(in srgb, var(--violet) 60%, transparent); animation:tape-pulse 1.5s ease-out infinite; }
+@keyframes tape-pulse { 0% { box-shadow:0 0 0 0 color-mix(in srgb, var(--violet) 55%, transparent); } 75% { box-shadow:0 0 0 6px transparent; } 100% { box-shadow:0 0 0 0 transparent; } }
+.tape-marquee { flex:1; min-width:0; overflow:hidden; position:relative; mask-image:linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%); -webkit-mask-image:linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%); }
+.tape-rail { display:inline-flex; align-items:center; gap:12px; white-space:nowrap; width:max-content; }
+.tape-marquee.scrolls .tape-rail { animation:tape-scroll 52s linear infinite; }
+.tape-marquee:hover .tape-rail, .tape-marquee:focus-within .tape-rail { animation-play-state:paused; }
+@keyframes tape-scroll { 0% { transform:translateX(0); } 100% { transform:translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .tape-marquee.scrolls .tape-rail { animation:none; } }
+.tape-item { display:inline-flex; align-items:center; gap:6px; color:var(--muted); text-decoration:none; padding:2px 0; }
+.tape-item:hover { color:var(--text); text-decoration:none; }
+.tape-item time { color:var(--faint); font-variant-numeric:tabular-nums; }
+.tape-item.is-live { color:var(--text); font-weight:500; }
+.tape-sep { color:var(--faint); opacity:.5; user-select:none; }
+.tape-fresh { flex:none; font:500 11.5px var(--sans); color:var(--muted); padding:2px 8px; border:1px solid var(--line); border-radius:999px; background:var(--bg); white-space:nowrap; }
+.tape-fresh.stale { color:var(--text); border-color:var(--line-2); }
+.tape-ref { display:inline-flex; align-items:center; gap:5px; flex:none; height:24px; padding:0 9px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--bg); color:var(--text-2); font:500 11.5px var(--sans); cursor:pointer; transition:background var(--d-fast), color var(--d-fast), border-color var(--d-fast); }
+.tape-ref:hover:not(:disabled) { background:var(--raise); color:var(--text); border-color:var(--text-2); }
+.tape-ref:disabled { opacity:.65; cursor:wait; }
+.tape-ref-ic { display:inline-grid; place-items:center; width:12px; height:12px; }
+.tape-ref-ic svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.tape-ref.spinning .tape-ref-ic svg { animation:tape-spin .9s linear infinite; }
+@keyframes tape-spin { to { transform:rotate(360deg); } }
+.tape-log { display:inline-flex; align-items:center; gap:4px; flex:none; padding:2px 4px; color:var(--text-2); text-decoration:none; font-weight:500; }
+.tape-log:hover { color:var(--text); text-decoration:underline; text-underline-offset:2px; }
+.tape-log svg { display:block; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+@media (max-width:767px) { .tape-fresh { display:none; } .tape-ref-lbl { display:none; } .tape-ref { padding:0 6px; } }
 
 /* nav: icon + label, 3-tier collapsible groups (Daily desk, Weekly review, Setup & data), obvious active item */
 .rail { flex:1; min-height:0; display:flex; flex-direction:column; gap:1px; padding:4px 10px 10px; overflow-y:auto; scrollbar-width:thin; }

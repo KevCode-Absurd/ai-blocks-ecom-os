@@ -1,5 +1,5 @@
 """Launch: a fast campaign builder (PRD-buyer-desk.md 5.6). Every field starts from the brand's launch defaults and its
-own history; the buyer can change anything; "Create in Meta as paused" turns the draft into one ticket.
+own history; the buyer can change anything; "Create in Meta as a draft" turns the draft into one ticket.
 
     GET  /api/desk/launch/defaults            the suggested values, each with where it came from ("From your data: ...")
     GET  /api/desk/launch/creatives?format=&q=&sort=spend|roas|recent&limit=   past creatives with spend and ROAS
@@ -9,6 +9,7 @@ own history; the buyer can change anything; "Create in Meta as paused" turns the
     POST /api/desk/launch/upload  {name, type, data (base64)}   a new image or video, kept on this computer only
     POST /api/desk/launch/check   {draft}     the checks and the call plan, nothing saved or sent
     POST /api/desk/launch/create  {draft}     owner only: the ticket
+    GET  /api/desk/launch/status?id=<ticket>  the live create's progress (outputs/launch/runs/<ticket>.json), not cached
 
 Where a suggestion comes from (all deterministic, from the warehouse):
     budget       median starting daily budget of the sales campaigns launched in the last 12 months that were still
@@ -25,12 +26,25 @@ When core.console.insights exists, its account findings are attached to the matc
 
 Create, one ticket `LA-...` (the same path as owner controls, core.act.deploy):
     mode read (dry run)   deploy.execute(dry_run=True): the plan goes to outputs/act/dry_run/<ticket>.json, nothing sent
-    mode draft / publish  deploy.execute(executor=None): the calls are queued in outputs/act/mcp_queue.json for a Claude
-                          session with the Meta connector (core.act.mcp_runner does not run create calls today, so the
-                          ticket waits for the agent). run_queued() is the hook that runs them with an injected runner.
+    mode draft / publish  deploy.execute(executor=None) queues the calls in outputs/act/mcp_queue.json. When the claude
+                          CLI is on this computer (mcp_runner.find_claude), a background thread then builds it in Meta
+                          at once, under controls._LIVE (live changes run one at a time):
+                            1. upload_media: each new image or video in outputs/launch/uploads/ goes up through
+                               ads_create_upload_url, an HTTPS POST of the bytes to Meta's upload host (facebook.com,
+                               fbcdn.net or meta.com only; no redirects), and ads_finalize_upload -> image hash or video
+                               id; a video is polled with ads_get_ad_videos until Meta says it is ready (bounded).
+                            2. run_queued: the plan's calls in order, each {{...}} filled from the earlier replies.
+                          Each call is one `claude -p` session with one allowed tool (core.act.mcp_runner, whose
+                          whitelist checks every argument). Progress: outputs/launch/runs/<ticket>.json {status
+                          running|created|failed, step, of, label, steps (ids), staged_as_draft, error, campaign_id,
+                          ads_manager}; GET desk/launch/status reads it. The end goes to launches.jsonl and the ledger.
+                          A failed run leaves the queue (no later run repeats it unasked); what it made stays paused or
+                          in the draft. Without the CLI the ticket waits in the queue for the agent, as before.
 The plan is ads_create_campaign, ads_create_ad_set per ad set, ads_create_creative per new creative and ads_create_ad
-per ad set x ad. Meta's create tools make every object PAUSED; the plan never holds an activate call or an ACTIVE status
-(assert_paused), so nothing spends until the buyer switches it on in Ads Manager.
+per ad set x ad. In Meta's draft mode these STAGE the campaign in the Ads Manager draft (replies say DRAFT / is_draft);
+otherwise Meta makes every object PAUSED. The plan never holds an activate call or an ACTIVE status (assert_paused, and
+mcp_runner refuses both), and this path never calls ads_activate_entity: nothing spends until a person publishes the
+draft (or switches the campaign on) in Ads Manager.
 """
 
 from __future__ import annotations
@@ -40,6 +54,11 @@ import json
 import re
 import secrets
 import statistics
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -53,7 +72,7 @@ LEARNING_EVENTS_WEEK = 50          # Meta's learning phase wants about 50 optimi
 MIN_DAILY_BUDGET = 100             # account currency; Meta's own minimum is higher for some currencies
 MAX_ADSETS, MAX_ADS = 3, 6
 CREATE_TOOLS = ("ads_create_campaign", "ads_create_ad_set", "ads_create_creative", "ads_create_ad")
-UPLOAD_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "video/mp4": ".mp4", "video/quicktime": ".mov"}
+UPLOAD_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "video/mp4": ".mp4", "video/quicktime": ".mov"}
 MAX_UPLOAD = 30 * 1024 * 1024
 OBJECTIVES = {"OUTCOME_SALES": "OFFSITE_CONVERSIONS", "OUTCOME_TRAFFIC": "LINK_CLICKS", "OUTCOME_ENGAGEMENT": "POST_ENGAGEMENT",
               "OUTCOME_AWARENESS": "REACH", "OUTCOME_LEADS": "OFFSITE_CONVERSIONS"}
@@ -65,6 +84,13 @@ GENDERS = {"all": None, "women": [2], "men": [1]}   # Meta: 1 men, 2 women
 BUYERS = re.compile(r"purchas|buyer|customer", re.I)
 NOT_BUYERS = re.compile(r"no buyer|non.?buyer|excl|without", re.I)
 SLOT = re.compile(r"\{\{(campaign_id|ad_set_id:\d+|creative_id:\d+|upload:[^}]+)\}\}")   # ids from earlier replies (not Meta's {{ad.name}})
+UPLOAD_SLOT = re.compile(r"\{\{upload:([^}]+)\}\}")
+UPLOAD_HOSTS = ("facebook.com", "fbcdn.net", "meta.com")   # where Meta's upload URL may point; anything else is refused
+VIDEO_POLLS, VIDEO_PAUSE = 12, 10.0                         # a new video: up to 12 status reads, 10 s apart
+NEW_ID_KEYS = {"ads_create_campaign": ("campaign_id", "id"), "ads_create_ad_set": ("ad_set_id", "adset_id", "id"),
+               "ads_create_creative": ("creative_id", "id"), "ads_create_ad": ("ad_id", "id")}
+TICKET = re.compile(r"LA-\d{8}-\d{6}-[0-9a-f]{4}")
+RUNS: dict[str, threading.Thread] = {}   # ticket -> the live create's thread (tests join it with wait())
 _cache: dict = {}
 
 
@@ -654,7 +680,20 @@ def check(draft: dict, d: dict) -> dict:
                 warns.append({"where": w, "text": f"Ad {k}: {label} is {n} characters; people see about {soft} before \"See more\"."})
     if c.get("objective") == "OUTCOME_SALES" and not setup.get("pixel_id"):
         errs.append({"where": "campaign", "text": "No pixel found for a sales campaign."})
+    # The safety rule that keeps a launch from switching anything on refuses the word "active" in what goes to Meta.
+    said = [("campaign", "The campaign name", c.get("name"))] + \
+        [(f"adset:{i}", f"Ad set {i}'s name", a.get("name")) for i, a in enumerate(adsets, 1)] + \
+        [(f"ad:{k}", f"Ad {k}", " ".join([str(a.get("name") or a.get("label") or "")] + ([] if a.get("source") == "existing" else
+                                          [str(a.get(f) or "") for f in ("primary_text", "headline", "description", "link_url")])))
+         for k, a in enumerate(ads, 1)]
+    for where, what, v in said:
+        if _says_active(v):
+            errs.append({"where": where, "text": f"{what} has the word \"active\", which a launch may not send to Meta. Reword it."})
     return {"errors": errs, "warnings": warns, "ok": not errs}
+
+
+def _says_active(v) -> bool:
+    return "ACTIVE" in str(v or "").upper().replace("INACTIVE", "")
 
 
 # ------------------------------------------------------------------ the plan
@@ -743,14 +782,17 @@ def build_plan(draft: dict, d: dict, ticket_id: str, preset: dict | None = None,
         new_k += 1
         up = str(a.get("upload") or "")
         video = up.lower().endswith((".mp4", ".mov"))
+        p_texts = [str(x).strip() for x in (a.get("primary_texts") or []) if str(x).strip()][:5] or [a.get("primary_text") or ""]
+        h_texts = [str(x).strip() for x in (a.get("headlines") or []) if str(x).strip()][:5] or ([a["headline"]] if a.get("headline") else [])
+        d_texts = [str(x).strip() for x in (a.get("descriptions") or []) if str(x).strip()][:5] or ([a["description"]] if a.get("description") else [])
         args = {"ad_account_id": acct, "page_id": str(setup.get("page_id") or ""), "name": str(a.get("name") or f"{name} - ad {k}")[:120],
-                "link_url": a.get("link_url") or "", "primary_texts": [a.get("primary_text") or ""],
+                "link_url": a.get("link_url") or "", "primary_texts": p_texts,
                 "call_to_action_type": a.get("cta") or "SHOP_NOW", "url_tags": fields["url_tags"],
                 "degrees_of_freedom_spec": json.dumps(dof)}
-        if a.get("headline"):
-            args["headlines"] = [a["headline"]]
-        if a.get("description"):
-            args["descriptions"] = [a["description"]]
+        if h_texts:
+            args["headlines"] = h_texts
+        if d_texts:
+            args["descriptions"] = d_texts
         if setup.get("instagram_user_id"):
             args["instagram_user_id"] = str(setup["instagram_user_id"])
         args["video_id" if video else "image_hash"] = f"{{{{upload:{up}}}}}"
@@ -760,13 +802,18 @@ def build_plan(draft: dict, d: dict, ticket_id: str, preset: dict | None = None,
         calls.append({"ref": f"creative:{new_k}", "tool": "ads_create_creative", "args": args, "status_after": "PAUSED"})
         ad_creative.append(json.dumps({"creative_id": f"{{{{creative_id:{new_k}}}}}"}))
     ads = draft.get("ads") or []
+    ad_total = 0
     for i, a in enumerate(draft.get("adsets") or [], 1):
         for k, ad in enumerate(ads, 1):
+            idxs = ad.get("adset_indexes")
+            if isinstance(idxs, list) and idxs and (i - 1) not in idxs:
+                continue
             nm = str(ad.get("name") or "").strip() or (f"Ad {k}" if ad.get("source") != "existing" else str(ad.get("label") or f"Ad {k}"))
             calls.append({"ref": f"ad:{i}.{k}", "tool": "ads_create_ad", "status_after": "PAUSED",
                           "args": {"ad_account_id": acct, "ad_set_id": f"{{{{ad_set_id:{i}}}}}", "ad_name": nm[:120], "creative": ad_creative[k - 1]}})
+            ad_total += 1
     plan = {"ticket_id": ticket_id, "op": "launch_new", "entity_type": "campaign", "entity_id": "new", "account_id": acct,
-            "before": {}, "after": {"status": "PAUSED", "campaign_name": name, "ad_sets": len(draft.get("adsets") or []), "ads": len(ads) * len(draft.get("adsets") or [])},
+            "before": {}, "after": {"status": "PAUSED", "campaign_name": name, "ad_sets": len(draft.get("adsets") or []), "ads": ad_total},
             "mcp": calls, "api": [], "readback": {"status": "PAUSED"}, "status_after": "PAUSED", "pending": pending,
             "note": "Everything is created paused. Nothing spends until someone switches the campaign on in Ads Manager."}
     assert_paused(plan)
@@ -831,7 +878,7 @@ def drafts(root: Path, q: dict | None = None) -> dict:
 def save_upload(root: Path, body: dict) -> dict:
     typ = str(body.get("type") or "").lower()
     if typ not in UPLOAD_TYPES:
-        raise ValueError("upload a JPG, PNG or WebP image, or an MP4 or MOV video")
+        raise ValueError("upload a JPG or PNG image, or an MP4 or MOV video")
     data = body.get("data") or ""
     if "," in data[:100]:
         data = data.split(",", 1)[1]
@@ -842,6 +889,7 @@ def save_upload(root: Path, body: dict) -> dict:
     if not raw or len(raw) > MAX_UPLOAD:
         raise ValueError(f"the file must be under {MAX_UPLOAD // (1024 * 1024)} MB")
     stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(str(body.get("name") or "file")).stem).strip("-")[:40] or "file"
+    stem = re.sub(r"(?i)active", "actv", stem)   # the file name goes to Meta, where a launch may not say "active"
     name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}-{stem}{UPLOAD_TYPES[typ]}"
     (_dir(root, "uploads") / name).write_bytes(raw)
     return {"upload": name, "kind": "video" if typ.startswith("video") else "image", "bytes": len(raw)}
@@ -865,9 +913,11 @@ def _log(root: Path, rec: dict) -> None:
         f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
 
 
-def create(root: Path, body: dict, by: str = "owner") -> dict:
-    """One ticket for the whole launch, approved by the person who pressed Create. Dry run writes the plan only."""
-    from core.act import deploy, launch_defaults  # noqa: PLC0415
+def create(root: Path, body: dict, by: str = "owner", runner=None, post=None, sleep=time.sleep) -> dict:
+    """One ticket for the whole launch, approved by the person who pressed Create. Dry run writes the plan only. Live,
+    with the claude CLI here, a background thread builds it in Meta now (see _run_live); `runner`, `post` and `sleep`
+    stand in for the Claude session, the upload POST and the video wait in tests."""
+    from core.act import deploy, launch_defaults, mcp_runner  # noqa: PLC0415
     from core.console import controls  # noqa: PLC0415
     from core.memory.episodic_ledger import append_event  # noqa: PLC0415
     root = Path(root)
@@ -895,8 +945,12 @@ def create(root: Path, body: dict, by: str = "owner") -> dict:
                       f"{plan['after']['ads']} ads, all paused. Nothing was sent to Meta.") if r.get("dry_run") else f"Not recorded: {r.get('why')}"
         else:
             r = deploy.execute(con, root, prepared, dry_run=False, executor=None, actor=by, entity_name=plan["after"]["campaign_name"])
-            status = "waiting_for_agent" if r.get("queued") else "failed"
-            result = (f"Queued for the agent: {len(plan['mcp'])} Meta calls create {plan['after']['campaign_name']} paused."
+            live = bool(r.get("queued")) and bool(mcp_runner.find_claude())
+            status = "running" if live else "waiting_for_agent" if r.get("queued") else "failed"
+            result = (f"Creating in Meta now: {len(plan['pending'])} uploads and {len(plan['mcp'])} calls stage "
+                      f"{plan['after']['campaign_name']} as a draft in Ads Manager (or paused). Nothing spends until someone "
+                      "publishes it there." if live else
+                      f"Queued for the agent: {len(plan['mcp'])} Meta calls create {plan['after']['campaign_name']} paused."
                       if r.get("queued") else f"Not queued: {r.get('why')}")
         append_event(con, ticket_id=tid, event_type="note", actor="launch",
                      payload={"kind": "launch", "status": status, "result": result, "calls": len(plan["mcp"])})
@@ -905,16 +959,36 @@ def create(root: Path, body: dict, by: str = "owner") -> dict:
     rec = {"ticket_id": tid, "at": datetime.now().isoformat(timespec="seconds"), "by": by, "mode": cfg["mode"], "status": status,
            "result": result, "campaign_name": plan["after"]["campaign_name"], "calls": len(plan["mcp"]), "draft_id": draft.get("id")}
     _log(root, rec)
-    if draft.get("id"):
-        try:
-            p = _dir(root, "drafts") / f"{_draft_id(draft['id'])}.json"
-            saved = json.loads(p.read_text(encoding="utf-8")) if p.exists() else dict(draft)
-            p.write_text(json.dumps({**saved, "status": status, "ticket_id": tid}, ensure_ascii=False), encoding="utf-8")
-        except (ValueError, OSError):
-            pass
+    _mark_draft(root, draft.get("id"), status, tid, dict(draft))
     plan_file = f"outputs/act/dry_run/{tid}.json" if status == "dry_run" else "outputs/act/mcp_queue.json"
-    return {**rec, "dry_run": cfg["dry_run"], "plan_file": plan_file, "warnings": chk["warnings"],
-            "calls": [{"ref": c["ref"], "tool": c["tool"]} for c in plan["mcp"]], "pending": plan["pending"]}
+    out = {**rec, "dry_run": cfg["dry_run"], "plan_file": plan_file, "warnings": chk["warnings"],
+           "calls": [{"ref": c["ref"], "tool": c["tool"]} for c in plan["mcp"]], "pending": plan["pending"]}
+    publish_live = bool(body.get("publish_live")) and cfg.get("mode") == "publish"
+    if status == "running":                     # never in dry run: only a queued live launch with the CLI here
+        st0 = _run_start(tid, plan)
+        if publish_live:
+            st0["of"] = st0["of"] + 1
+            st0["publish_live"] = True
+        _write_run(root, tid, st0)
+        th = threading.Thread(target=_run_live, args=(root, tid, plan["mcp"], plan["account_id"]),
+                              kwargs={"runner": runner, "post": post, "sleep": sleep, "draft_id": draft.get("id"),
+                                      "name": plan["after"]["campaign_name"], "publish_live": publish_live}, daemon=True)
+        RUNS[tid] = th
+        th.start()
+        out["status_url"] = f"/api/desk/launch/status?id={tid}"
+        out["publish_live"] = publish_live
+    return out
+
+
+def _mark_draft(root: Path, draft_id, status: str, tid: str, fallback: dict | None = None) -> None:
+    if not draft_id:
+        return
+    try:
+        p = _dir(root, "drafts") / f"{_draft_id(draft_id)}.json"
+        saved = json.loads(p.read_text(encoding="utf-8")) if p.exists() else dict(fallback or {})
+        p.write_text(json.dumps({**saved, "status": status, "ticket_id": tid}, ensure_ascii=False), encoding="utf-8")
+    except (ValueError, OSError):
+        pass
 
 
 def _fill(v, ids: dict):
@@ -945,10 +1019,27 @@ def _new_id(resp, keys=("id", "campaign_id", "ad_set_id", "adset_id", "creative_
     return None
 
 
-def run_queued(root: Path, ticket_id: str, runner, uploads: dict | None = None) -> dict:
+def _label(ref: str) -> str:
+    """'campaign', 'ad set 1', 'creative 2', 'ad 2 in ad set 1': what a progress line says for a plan step."""
+    kind, _, n = str(ref).partition(":")
+    if kind == "ad" and "." in n:
+        i, k = n.split(".", 1)
+        return f"ad {k} in ad set {i}"
+    return {"ad_set": "ad set", "creative": "creative", "ad": "ad"}.get(kind, kind) + (f" {n}" if n else "")
+
+
+def _is_draft(resp) -> bool:
+    """Meta's draft mode: the reply says is_draft true or status DRAFT (nothing is live until it is published)."""
+    from core.act import mcp_runner  # noqa: PLC0415
+    return mcp_runner.find_key(resp, "is_draft") is True or str(mcp_runner.find_key(resp, "status") or "").upper() == "DRAFT"
+
+
+def run_queued(root: Path, ticket_id: str, runner, uploads: dict | None = None, on_step=None, on_done=None,
+               log: bool = True) -> dict:
     """Run a queued launch through `runner.run_call(tool, args, cwd=...)` (injected: a Claude session with the Meta
     connector, or a fake in tests), filling each {{...}} from the earlier replies. Refuses in read mode, and refuses
-    any call that is not a paused create. `uploads` maps a file name to its Meta image hash or video id."""
+    any call that is not a paused create. `uploads` maps a file name to its Meta image hash or video id. `on_step(label)`
+    runs before each call and `on_done(step)` after it (the live progress file)."""
     from core.console import controls  # noqa: PLC0415
     if runner is None:
         raise ValueError("no runner")
@@ -967,18 +1058,319 @@ def run_queued(root: Path, ticket_id: str, runner, uploads: dict | None = None) 
         args = _fill(c["args"], ids)
         if SLOT.search(json.dumps(args)):
             raise ValueError(f"{c['ref']}: {json.dumps(args)[:120]} still needs an earlier id or an upload")
+        if on_step:
+            on_step(_label(c["ref"]))
         r = runner.run_call(c["tool"], args, cwd=root)
         if not r.get("ok"):
             return {"done": False, "steps": done, "why": f"{c['tool']} failed: {r.get('error')}"}
-        new = _new_id(r.get("response"))
+        new = _new_id(r.get("response"), NEW_ID_KEYS.get(c["tool"], ("id",)))
         if not new:
             return {"done": False, "steps": done, "why": f"{c['tool']} gave no id"}
         key = {"campaign": "campaign_id"}.get(c["ref"]) or c["ref"].replace("ad_set:", "ad_set_id:").replace("creative:", "creative_id:").replace("ad:", "ad_id:")
         ids[key] = new
-        done.append({"ref": c["ref"], "tool": c["tool"], "id": new})
+        step = {"ref": c["ref"], "tool": c["tool"], "id": new, "label": _label(c["ref"]), "draft": _is_draft(r.get("response"))}
+        done.append(step)
+        if on_done:
+            on_done(step)
     q.write_text(json.dumps([i for i in items if i.get("ticket_id") != ticket_id], indent=2), encoding="utf-8")
-    _log(root, {"ticket_id": ticket_id, "at": datetime.now().isoformat(timespec="seconds"), "status": "created_paused", "steps": done})
-    return {"done": True, "steps": done, "campaign_id": ids.get("campaign_id")}
+    staged = any(s["draft"] for s in done)
+    if log:
+        _log(root, {"ticket_id": ticket_id, "at": datetime.now().isoformat(timespec="seconds"),
+                    "status": "created_draft" if staged else "created_paused", "steps": done})
+    return {"done": True, "steps": done, "campaign_id": ids.get("campaign_id"), "staged_as_draft": staged}
+
+
+# ------------------------------------------------------------------ live create: uploads, then the calls
+
+class LaunchError(RuntimeError):
+    """A live create stopped; the message says where, in plain words."""
+
+
+def pending_uploads(calls: list[dict]) -> list[dict]:
+    """The new files a plan still needs in Meta, in order: [{"upload": <file>, "kind": image|video}]."""
+    out, seen = [], set()
+    for c in calls:
+        for key in ("image_hash", "video_id"):
+            m = UPLOAD_SLOT.fullmatch(str((c.get("args") or {}).get(key) or ""))
+            if m and m.group(1) not in seen:
+                seen.add(m.group(1))
+                out.append({"upload": m.group(1), "kind": "video" if key == "video_id" else "image"})
+    return out
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The upload headers carry Meta's upload key: never follow a redirect to some other host with them."""
+    def redirect_request(self, *a, **k):  # noqa: ANN002, ANN003
+        return None
+
+
+def _http_post(url: str, data: bytes, headers: dict, timeout: int = 600) -> tuple[int, str]:
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, (e.read() or b"").decode("utf-8", "replace")
+
+
+def upload_host_ok(url) -> bool:
+    """https, and a host that is Meta's own (facebook.com, fbcdn.net, meta.com or a subdomain)."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return False
+    host = (u.hostname or "").lower().rstrip(".")
+    return u.scheme == "https" and not u.username and any(host == d or host.endswith("." + d) for d in UPLOAD_HOSTS)
+
+
+def _upload_file(root: Path, name: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{5,120}", name) or ".." in name:
+        raise LaunchError(f"{name}: not a file name the Launch screen saved")
+    p = Path(root, "outputs", "launch", "uploads", name)
+    if not p.is_file():
+        raise LaunchError(f"the new file {name} is not on this computer any more; add it again on the Ads step")
+    return p
+
+
+def _video_status(resp) -> str:
+    from core.act import mcp_runner  # noqa: PLC0415
+    v = mcp_runner.find_key(resp, "video_status")
+    if v is None:
+        s = mcp_runner.find_key(resp, "status")
+        v = s.get("video_status") if isinstance(s, dict) else s
+    return str(v or "").lower()
+
+
+def upload_media(root: Path, account_id: str, calls: list[dict], runner, *, post=None, sleep=time.sleep,
+                 polls: int = VIDEO_POLLS, pause: float = VIDEO_PAUSE, on_step=None, on_done=None) -> dict:
+    """Put each new image or video the plan needs into the ad account; returns {file: image hash or video id}.
+    Per file: ads_create_upload_url (through `runner`), POST the bytes to the URL it gives (https, Meta's own host, its
+    upload_headers exactly plus Content-Type application/octet-stream and Offset 0; `post` is injectable), then
+    ads_finalize_upload. A video is read back with ads_get_ad_videos until its status is ready (at most `polls` reads,
+    `pause` seconds apart). Raises LaunchError with a plain reason; nothing is retried blindly."""
+    from core.act import mcp_runner  # noqa: PLC0415
+    acct = str(account_id).removeprefix("act_")
+    post = post or _http_post
+    todo = pending_uploads(calls)
+    files = {p["upload"]: _upload_file(root, p["upload"]) for p in todo}    # every file is here before anything is sent
+    out: dict = {}
+
+    def call(tool: str, args: dict) -> dict:
+        r = runner.run_call(tool, args, cwd=root)
+        if not r.get("ok"):
+            raise LaunchError(f"{tool} failed: {str(r.get('error'))[:300]}")
+        return mcp_runner.as_json(r.get("response"))
+
+    for n, p in enumerate(todo, 1):
+        name, kind = p["upload"], p["kind"]
+        if on_step:
+            on_step(f"upload {n} of {len(todo)}, the {kind}")
+        raw = files[name].read_bytes()
+        mime = next((t for t, ext in UPLOAD_TYPES.items() if name.lower().endswith(ext)), None)
+        if not mime or mime.split("/")[0] != kind:
+            raise LaunchError(f"{name}: not an image or video the Launch screen takes")
+        resp = call("ads_create_upload_url", {"ad_account_id": acct, "file_name": name, "mime_type": mime, "file_size": len(raw)})
+        url, hdrs = mcp_runner.find_key(resp, "upload_url"), mcp_runner.find_key(resp, "upload_headers")
+        if not upload_host_ok(url):
+            raise LaunchError(f"{name}: Meta's upload link was not an https link on Meta's own site, so the file was not sent")
+        if not isinstance(hdrs, dict) or not hdrs:
+            raise LaunchError(f"{name}: Meta gave no upload headers")
+        headers = {str(k): str(v) for k, v in hdrs.items()}
+        have = {k.lower() for k in headers}
+        headers.update({k: v for k, v in (("Content-Type", "application/octet-stream"), ("Offset", "0")) if k.lower() not in have})
+        status, body = post(url, raw, headers)
+        reply = mcp_runner.as_json(body)
+        if status != 200:
+            why = mcp_runner.find_key(reply, "error_message") if isinstance(reply, (dict, list)) else None
+            raise LaunchError(f"{name}: Meta did not take the file (HTTP {status}){': ' + str(why)[:200] if why else ''}")
+        tok = mcp_runner.find_key(reply, "completion_token") if isinstance(reply, (dict, list)) else None
+        if not isinstance(tok, str) or not tok:
+            raise LaunchError(f"{name}: the upload gave no completion token")
+        fin = call("ads_finalize_upload", {"ad_account_id": acct, "completion_token": tok})
+        if kind == "image":
+            got = mcp_runner.find_key(fin, "hash") or mcp_runner.find_key(fin, "image_hash")
+            if not (isinstance(got, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,128}", got)):
+                raise LaunchError(f"{name}: Meta gave no image hash")
+        else:
+            got = str(mcp_runner.find_key(fin, "video_id") or "")
+            if not got.isdigit():
+                raise LaunchError(f"{name}: Meta gave no video id")
+            st, tries = _video_status(fin), 0
+            while st != "ready":
+                if st in ("error", "upload_failed", "expired"):
+                    raise LaunchError(f"{name}: Meta could not process the video ({st}); add it again and retry")
+                if tries >= polls:
+                    raise LaunchError(f"{name}: the video was still processing after {polls} checks; try again in a few minutes")
+                sleep(pause)
+                tries += 1
+                st = _video_status(call("ads_get_ad_videos", {"ad_account_id": acct, "video_ids": [got], "fields": ["status"]}))
+        out[name] = got
+        if on_done:
+            on_done({"ref": f"upload:{name}", "tool": "upload", "id": got, "label": f"upload {n} of {len(todo)}", "kind": kind})
+    return out
+
+
+class _Meta:
+    """The real runner: one `claude -p` per call, with the brand's chosen model."""
+    def __init__(self, root: Path):
+        from core.act import mcp_runner  # noqa: PLC0415
+        self._m, self.model = mcp_runner, mcp_runner.model_for(root)
+
+    def run_call(self, tool: str, args: dict, cwd=None) -> dict:
+        return self._m.run_call(tool, args, cwd=cwd, model=self.model)
+
+
+def _run_path(root: Path, tid: str) -> Path:
+    if not TICKET.fullmatch(str(tid or "")):
+        raise ValueError("bad launch ticket id")
+    return _dir(root, "runs") / f"{tid}.json"
+
+
+def _write_run(root: Path, tid: str, st: dict) -> None:
+    p = _run_path(root, tid)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    for _ in range(20):           # Windows refuses the swap while a status read has the file open: try again briefly
+        try:
+            tmp.replace(p)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    p.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _run_start(tid: str, plan: dict) -> dict:
+    n = len(pending_uploads(plan["mcp"])) + len(plan["mcp"])
+    return {"ticket_id": tid, "status": "running", "step": 0, "of": n, "label": "waiting to start", "steps": [],
+            "staged_as_draft": None, "error": None, "campaign_id": None, "ads_manager": None,
+            "campaign_name": plan["after"]["campaign_name"], "started": datetime.now().isoformat(timespec="seconds"),
+            "finished": None, "result": None}
+
+
+def ads_manager_link(account_id: str, campaign_id: str | None) -> str:
+    acct = str(account_id).removeprefix("act_")
+    return f"https://adsmanager.facebook.com/adsmanager/manage/campaigns?act={acct}" + (
+        f"&selected_campaign_ids={campaign_id}" if campaign_id else "")
+
+
+def _run_live(root: Path, tid: str, calls: list[dict], account_id: str, **kw) -> dict:
+    from core.console import controls  # noqa: PLC0415  (the same lock as owner changes: one live change at a time)
+    try:
+        with controls._LIVE:  # noqa: SLF001
+            return _run_live_one(Path(root), tid, calls, account_id, **kw)
+    finally:
+        RUNS.pop(tid, None)
+
+
+def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runner=None, post=None, sleep=time.sleep,
+                  draft_id=None, name: str = "", publish_live: bool = False) -> dict:
+    """Uploads, then the plan's calls, writing the progress file after every step. Never raises. When publish_live is
+    True (explicit user choice in Publish mode), activates the new campaign via ads_activate_entity after all creates."""
+    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    st = _run_start(tid, {"mcp": calls, "after": {"campaign_name": name}})
+    if publish_live:
+        st["of"] = st["of"] + 1
+        st["publish_live"] = True
+    st["label"] = "starting"
+    _write_run(root, tid, st)
+
+    def on_step(label: str) -> None:
+        st.update(step=st["step"] + 1, label=label)
+        _write_run(root, tid, st)
+
+    def on_done(step: dict) -> None:
+        st["steps"].append(step)
+        if step.get("ref") == "campaign":
+            st["campaign_id"] = step["id"]
+        _write_run(root, tid, st)
+
+    try:
+        run = runner or _Meta(root)
+        uploads = upload_media(root, account_id, calls, run, post=post, sleep=sleep, on_step=on_step, on_done=on_done)
+        out = run_queued(root, tid, run, uploads, on_step=on_step, on_done=on_done, log=False)
+        if out["done"]:
+            cid = out.get("campaign_id")
+            if publish_live and cid:
+                on_step("publishing live in Meta")
+                act_res = run.run_call("ads_activate_entity", {
+                    "ad_account_id": str(account_id).removeprefix("act_"),
+                    "entity_type": "campaign",
+                    "entity_id": str(cid),
+                    "publish_as_active": True,
+                }, cwd=root)
+                if act_res.get("ok"):
+                    on_done({"ref": "publish", "tool": "ads_activate_entity", "id": str(cid), "label": "published live", "draft": False})
+                    st.update(status="created", staged_as_draft=False, published_live=True, campaign_id=cid)
+                else:
+                    st.update(status="created", staged_as_draft=bool(out["staged_as_draft"]), published_live=False,
+                              campaign_id=cid, publish_error=str(act_res.get("error") or "activate failed")[:240])
+            else:
+                st.update(status="created", staged_as_draft=bool(out["staged_as_draft"]), published_live=False, campaign_id=cid)
+        else:
+            st.update(status="failed", error=out["why"])
+    except Exception as e:  # noqa: BLE001  (a LaunchError, a refusal by the whitelist, anything: the run says why)
+        st.update(status="failed", error=f"{str(e)[:300]}" if isinstance(e, (LaunchError, ValueError)) else f"{type(e).__name__}: {str(e)[:300]}")
+    if st["status"] == "failed":   # off the queue, so no later run repeats a half-made launch unasked
+        q = root / "outputs" / "act" / "mcp_queue.json"
+        try:
+            if q.exists():
+                items = json.loads(q.read_text(encoding="utf-8"))
+                q.write_text(json.dumps([i for i in items if i.get("ticket_id") != tid], indent=2), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+    made = [s for s in st["steps"] if s.get("tool") != "upload"]
+    st["ads_manager"] = ads_manager_link(account_id, st.get("campaign_id"))
+    if st["status"] == "created":
+        if st.get("published_live"):
+            st["result"] = f"Published live in Meta: campaign {st['campaign_id']} is now ACTIVE."
+        elif st.get("publish_error"):
+            st["result"] = (f"Created in Meta (campaign {st['campaign_id']}), but live publish stopped: {st['publish_error']}. "
+                            "You can publish it from Review or Ads Manager.")
+        else:
+            st["result"] = (f"Staged in Ads Manager as a draft: review and publish it there. Campaign {st['campaign_id']}. "
+                            "Nothing spends until someone publishes it." if st["staged_as_draft"] else
+                            f"Created paused in Meta: campaign {st['campaign_id']}. Nothing spends until someone switches it on "
+                            "in Ads Manager.")
+    else:
+        st["result"] = (f"Not made: {st['error']}" + (f" Made before it stopped, all paused or in the draft: "
+                        + ", ".join(f"{s['label']} {s['id']}" for s in made) + ". Delete them in Ads Manager, or keep them."
+                        if made else ""))
+    st["finished"] = datetime.now().isoformat(timespec="seconds")
+    _write_run(root, tid, st)
+    _log(root, {"ticket_id": tid, "at": st["finished"], "status": "created_draft" if st["status"] == "created" and st["staged_as_draft"]
+                else "created_paused" if st["status"] == "created" else "failed", "result": st["result"],
+                "campaign_id": st.get("campaign_id"), "staged_as_draft": st.get("staged_as_draft"), "steps": st["steps"],
+                "campaign_name": name})
+    try:
+        con = api._rw(root)  # noqa: SLF001
+        try:
+            append_event(con, ticket_id=tid, event_type="note", actor="launch",
+                         payload={"kind": "launch", "status": st["status"], "result": st["result"], "campaign_id": st.get("campaign_id"),
+                                  "staged_as_draft": st.get("staged_as_draft"), "calls": len(made), "uploads": len(st["steps"]) - len(made),
+                                  "steps": [{k: s.get(k) for k in ("ref", "tool", "id", "draft")} for s in st["steps"]]})
+        finally:
+            con.close()
+    except Exception as e:  # noqa: BLE001  (the run file and launches.jsonl already hold the result)
+        st["ledger_error"] = f"{type(e).__name__}: {str(e)[:200]}"
+        _write_run(root, tid, st)
+    _mark_draft(root, draft_id, "created" if st["status"] == "created" else "failed", tid)
+    return st
+
+
+def run_status(root: Path, q: dict) -> dict:
+    p = _run_path(root, str((q or {}).get("id") or ""))
+    if not p.exists():
+        raise ValueError("no live create with that ticket")
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return {"ticket_id": p.stem, "status": "running", "label": "updating"}   # caught mid-write: the next poll reads it
+
+
+def wait(ticket_id: str, timeout: float | None = None) -> None:
+    th = RUNS.get(ticket_id)
+    if th:
+        th.join(timeout)
 
 
 # ------------------------------------------------------------------ routes
@@ -1035,3 +1427,11 @@ def _r_check(root, body, ctx):
 @post("desk/launch/create", role="owner", write=True)
 def _r_create(root, body, ctx):
     return create(root, body, ctx.get("by") or "owner")
+
+
+@get("desk/launch/status")
+def _r_status(root, q, ctx):
+    return run_status(root, q)
+
+
+_r_status.nocache = True

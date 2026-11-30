@@ -55,9 +55,48 @@
     S.redraw = [];
     el.replaceChildren(header(d), periodBar(d));
     const blocks = Object.fromEntries((d.blocks || []).map((b) => [b.id, b]));
-    const cards = ["who", "where", "what", "how"].filter((k) => blocks[k]).map((k) => blockCard(blocks[k], d));
+    const cards = [];
+    if ((d.blueprints || []).length) cards.push(blueprintsCard(d));
+    cards.push(...["who", "where", "what", "how"].filter((k) => blocks[k]).map((k) => blockCard(blocks[k], d)));
+    if ((d.production_queue || []).length) cards.push(productionQueueCard(d));
     if (blocks.what) cards.push(gapsCard(blocks.what), fatigueCard(blocks.what, d));
     K.layout(el, "plan", cards);
+  }
+
+  function blueprintsCard(d) {
+    const bps = d.blueprints || [];
+    const loadBp = (bp) => {
+      try { sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp.launch_payload || {})); } catch (e) { /* private */ }
+      location.hash = "#launch";
+    };
+    const grid = h("div", { class: "pn-bp-grid" }, bps.map((bp) => h("article", { class: "pn-bp" },
+      h("div", { class: "pn-bp-h" },
+        h("span", { class: "pn-bp-tag" }, bp.tag || "Blueprint"),
+        bp.weekly_upside ? h("span", { class: "pn-bp-up num" }, `+${fmt.inr(Math.abs(bp.weekly_upside))}/wk`) : null),
+      h("h3", { class: "pn-bp-t" }, bp.title),
+      h("p", { class: "pn-bp-why" }, bp.why),
+      h("dl", { class: "pn-bp-meta" },
+        h("div", null, h("dt", null, "Audience"), h("dd", null, bp.audience)),
+        h("div", null, h("dt", null, "Placements"), h("dd", null, bp.placements)),
+        h("div", null, h("dt", null, "Creatives"), h("dd", null, bp.creative_spec)),
+        h("div", null, h("dt", null, "Budget"), h("dd", { class: "num" }, `${fmt.inr(bp.daily_budget)}/day CBO`))),
+      h("button", { type: "button", class: "btn primary sm pn-bp-go", onclick: () => loadBp(bp) }, "Load in Launch →"))));
+    return K.card({ id: "pn-blueprints", title: "Ready-to-launch blueprints", sub: "Data-backed campaigns you can pre-fill into Launch Studio in one click", span: 12, body: grid });
+  }
+
+  function productionQueueCard(d) {
+    const rows = d.production_queue || [];
+    const tbl = h("div", { class: "pn-tw" }, h("table", { class: "t pn-tbl" },
+      h("thead", null, h("tr", null, ["Deliverable", "Aspect ratio", "Qty / mo", "Winning hook", "Angle", "Shot", "Placements"].map((x) => h("th", null, x)))),
+      h("tbody", null, rows.map((r) => h("tr", null,
+        h("td", null, h("strong", null, r.deliverable)),
+        h("td", { class: "num" }, r.aspect),
+        h("td", { class: "num" }, `${r.qty} ads`),
+        h("td", null, r.hook),
+        h("td", null, r.angle),
+        h("td", null, r.shot),
+        h("td", { class: "muted" }, r.placement))))));
+    return K.card({ id: "pn-queue", title: "Creative production queue", sub: "Exact formats, ratios, hooks & quantities to shoot/edit next", span: 12, body: tbl });
   }
 
   function header(d) {

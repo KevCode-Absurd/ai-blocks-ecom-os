@@ -14,7 +14,8 @@ creative_enhancements:
   opt_out: [inline_comment, image_brightness_and_contrast, enhance_cta, text_optimizations, image_touchups,
             image_uncrop, image_animation, music, 3d_animation, site_extensions, product_extensions,
             add_text_overlay, description_automation, image_templates, video_auto_crop, adapt_to_placement,
-            reveal_details_over_time, text_translation]
+            reveal_details_over_time, text_translation, standard_enhancements, advantage_plus_creative,
+            generate_templates, image_background_gen]
   turned_on: []          # features the owner wants on, brand-wide
 
 placements:

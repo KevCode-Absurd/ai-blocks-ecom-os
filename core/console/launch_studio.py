@@ -1,0 +1,957 @@
+"""Speak-to-Launch Studio backend: Google Drive import, Gemini creative vision scan, aspect-ratio placement routing,
+copy bank + winning-ad copy generator, campaign auto-planning, live Meta publishing (via Claude subscription + Meta MCP),
+and autonomy guardrails.
+
+    POST /api/desk/launch/drive_import   {url} -> downloads creatives (folder/file) or text (Google Doc) into local uploads
+    POST /api/desk/launch/scan           {uploads: [...]} -> Gemini vision/media scan + aspect ratio + placement routing
+    POST /api/desk/launch/ideate         {prompt, scans, copy_bank, ad_count?} -> copy variants + full campaign auto-plan
+    POST /api/desk/launch/publish        {campaign_id, adset_ids?, ad_ids?, ticket_id?} -> activates draft/paused launch live
+    GET  /api/desk/launch/autonomy       current launch autonomy level & spend guardrails
+    POST /api/desk/launch/autonomy       {level, max_daily_budget, require_enhancements_off, require_placement_guard}
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import struct
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime
+from pathlib import Path
+
+from core.console import api, controls, launch
+from core.console.desk_routes import get as route_get
+from core.console.desk_routes import post as route_post
+
+MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov"}
+IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+VID_EXTS = {".mp4", ".mov"}
+
+REELS_STORIES_POS = ["instagram:reels", "instagram:story", "facebook:facebook_reels", "facebook:story"]
+FEED_POS = ["instagram:stream", "facebook:feed", "instagram:explore", "instagram:explore_home",
+            "instagram:profile_feed", "facebook:profile_feed", "facebook:marketplace", "facebook:video_feeds"]
+
+GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash")
+AUTONOMY_LEVELS = ("draft_only", "human_review", "autonomous_guardrailed")
+
+DRIVE_FOLDER_RE = re.compile(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]{10,})")
+DRIVE_FILE_RE = re.compile(r"drive\.google\.com/file/d/([A-Za-z0-9_-]{10,})")
+DRIVE_OPEN_RE = re.compile(r"drive\.google\.com/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{10,})")
+GDOC_RE = re.compile(r"docs\.google\.com/document/d/([A-Za-z0-9_-]{10,})")
+
+
+# ------------------------------------------------------------------ Gemini key & lightweight REST helper
+
+def _gemini_key(root: Path) -> str | None:
+    try:
+        from core.connect import connections  # noqa: PLC0415
+        k = connections.env(root).get("GEMINI_API_KEY")
+        if k:
+            return k
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from core.knowledge.embed import api_key  # noqa: PLC0415
+        k = api_key(root)
+        if k:
+            return k
+    except Exception:  # noqa: BLE001
+        pass
+    return os.environ.get("GEMINI_API_KEY") or None
+
+
+def _gemini_json(key: str, parts: list[dict], *, timeout: int = 45) -> dict | None:
+    """Call Gemini Flash REST API directly (zero SDK needed — works inside PyInstaller .exe). Returns parsed JSON dict."""
+    if not key:
+        return None
+    payload = json.dumps({
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": 1200},
+    }).encode("utf-8")
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = json.loads(r.read().decode("utf-8", "replace"))
+            cands = raw.get("candidates") or []
+            if not cands:
+                continue
+            txt = "".join(p.get("text", "") for p in (cands[0].get("content") or {}).get("parts") or []).strip()
+            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
+            return json.loads(txt)
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+# ------------------------------------------------------------------ pure-Python dimension & aspect ratio inspector
+
+def _image_dims(data: bytes) -> tuple[int | None, int | None]:
+    """Read (width, height) from PNG, JPEG, GIF, or WEBP headers without external libraries."""
+    if len(data) < 24:
+        return None, None
+    # PNG
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", data[16:24])
+        return int(w), int(h)
+    # GIF
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        w, h = struct.unpack("<HH", data[6:10])
+        return int(w), int(h)
+    # WEBP
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        chunk = data[12:16]
+        if chunk == b"VP8X" and len(data) >= 30:
+            w = 1 + int.from_bytes(data[24:27], "little")
+            h = 1 + int.from_bytes(data[27:30], "little")
+            return w, h
+        if chunk == b"VP8 " and len(data) >= 30:
+            w, h = struct.unpack("<HH", data[26:30])
+            return w & 0x3FFF, h & 0x3FFF
+        if chunk == b"VP8L" and len(data) >= 25:
+            b0, b1, b2, b3 = data[21:25]
+            w = 1 + (((b1 & 0x3F) << 8) | b0)
+            h = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6))
+            return w, h
+    # JPEG
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        n = len(data)
+        while i + 9 < n:
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            while i < n and data[i] == 0xFF:
+                i += 1
+            if i >= n:
+                break
+            marker = data[i]
+            i += 1
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                continue
+            if i + 2 > n:
+                break
+            seg_len = struct.unpack(">H", data[i:i + 2])[0]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                if i + 7 <= n:
+                    h, w = struct.unpack(">HH", data[i + 3:i + 7])
+                    return int(w), int(h)
+                break
+            i += max(2, seg_len)
+    return None, None
+
+
+def _mp4_dims(data: bytes) -> tuple[int | None, int | None]:
+    """Scan MP4/MOV tkhd box for video track display width & height (16.16 fixed-point)."""
+    idx = 0
+    best = (None, None)
+    while True:
+        pos = data.find(b"tkhd", idx)
+        if pos == -1 or pos < 4:
+            break
+        idx = pos + 4
+        if pos + 88 > len(data):
+            continue
+        ver = data[pos + 4]
+        off = pos + (92 if ver == 1 else 80)
+        if off + 8 <= len(data):
+            w_raw, h_raw = struct.unpack(">II", data[off:off + 8])
+            w, h = w_raw >> 16, h_raw >> 16
+            if 100 <= w <= 8192 and 100 <= h <= 8192:
+                best = (int(w), int(h))
+                break
+    return best
+
+
+def inspect_media(path: Path) -> dict:
+    """Return local metadata: kind, size, width, height, aspect ('9:16'|'4:5'|'1:1'|'16:9'), placement_family."""
+    ext = path.suffix.lower()
+    kind = "video" if ext in VID_EXTS else "image"
+    size = path.stat().st_size if path.exists() else 0
+    w = h = None
+    try:
+        head = path.read_bytes()[:262144] if kind == "video" else path.read_bytes()
+        w, h = _mp4_dims(head) if kind == "video" else _image_dims(head)
+        if kind == "video" and w is None and size <= 25 * 1024 * 1024:
+            w, h = _mp4_dims(path.read_bytes())
+    except OSError:
+        pass
+
+    aspect = "9:16" if kind == "video" else "1:1"
+    if w and h and h > 0:
+        r = w / h
+        if r <= 0.68:
+            aspect = "9:16"
+        elif r <= 0.88:
+            aspect = "4:5"
+        elif r <= 1.18:
+            aspect = "1:1"
+        else:
+            aspect = "16:9"
+
+    if aspect == "9:16":
+        fam = "reels_stories"
+        positions = list(REELS_STORIES_POS)
+        format_note = "9:16 vertical — routed to Instagram & Facebook Reels + Stories. Add a 4:5 or 1:1 version to unlock Feed placements cleanly."
+    elif aspect in ("4:5", "1:1"):
+        fam = "feeds"
+        positions = list(FEED_POS)
+        format_note = f"{aspect} {'portrait' if aspect == '4:5' else 'square'} — routed to Instagram & Facebook Feeds + Explore. Add a 9:16 cut for full-screen Reels & Stories."
+    else:
+        fam = "feeds_landscape"
+        positions = ["facebook:feed", "instagram:stream", "facebook:video_feeds", "facebook:marketplace"]
+        format_note = "16:9 landscape — routed to Feeds & Video feeds. Consider 4:5 or 9:16 mobile cuts for higher thumb-stop."
+
+    return {
+        "upload": path.name,
+        "kind": kind,
+        "size": size,
+        "width": w,
+        "height": h,
+        "aspect": aspect,
+        "placement_family": fam,
+        "recommended_positions": positions,
+        "format_note": format_note,
+        "url": f"/api/desk/launch/upload?file={urllib.parse.quote(path.name)}",
+    }
+
+
+# ------------------------------------------------------------------ Google Drive link importer
+
+def parse_drive_url(url: str) -> tuple[str | None, str | None]:
+    """Return (kind, id) where kind is 'folder' | 'file' | 'doc'."""
+    u = str(url or "").strip()
+    if m := GDOC_RE.search(u):
+        return "doc", m.group(1)
+    if m := DRIVE_FOLDER_RE.search(u):
+        return "folder", m.group(1)
+    if m := DRIVE_FILE_RE.search(u):
+        return "file", m.group(1)
+    if m := DRIVE_OPEN_RE.search(u):
+        return "file", m.group(1)
+    return None, None
+
+
+def _safe_upload_name(orig: str, ext_hint: str = "") -> str:
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(orig).stem).strip("_")[:42] or "creative"
+    ext = Path(orig).suffix.lower() or ext_hint.lower()
+    if ext == ".jpeg":
+        ext = ".jpg"
+    if ext not in MEDIA_EXTS:
+        ext = ".jpg"
+    return f"drv_{datetime.now().strftime('%m%d%H%M')}_{secrets.token_hex(2)}_{stem}{ext}"
+
+
+def _run_gdrive(args: list[str], timeout: int = 90) -> tuple[bool, str]:
+    bin_ = shutil.which("gdrive")
+    if not bin_:
+        return False, "gdrive CLI not installed"
+    try:
+        p = subprocess.run([bin_, *args], capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        return (p.returncode == 0), (p.stdout if p.returncode == 0 else (p.stderr or p.stdout))
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)
+
+
+def _download_public_file(file_id: str, dst_dir: Path, name_hint: str = "") -> Path | None:
+    url = f"https://drive.google.com/uc?export=download&id={urllib.parse.quote(file_id)}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as r:
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if "text/html" in ctype:
+                html = r.read().decode("utf-8", "replace")
+                m = re.search(r'confirm=([0-9A-Za-z_-]+)', html)
+                if not m:
+                    return None
+                url2 = f"https://drive.google.com/uc?export=download&confirm={m.group(1)}&id={urllib.parse.quote(file_id)}"
+                with urllib.request.urlopen(urllib.request.Request(url2, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r2:
+                    ctype = (r2.headers.get("Content-Type") or "").lower()
+                    if "text/html" in ctype:
+                        return None
+                    raw = r2.read()
+                    cd = r2.headers.get("Content-Disposition") or ""
+            else:
+                raw = r.read()
+                cd = r.headers.get("Content-Disposition") or ""
+        if not raw or len(raw) > 120 * 1024 * 1024:
+            return None
+        fn = name_hint
+        if m := re.search(r'filename="?([^";]+)"?', cd):
+            fn = m.group(1)
+        ext = Path(fn).suffix.lower() or (mimetypes.guess_extension(ctype.split(";")[0].strip()) or "")
+        if ext == ".jpe":
+            ext = ".jpg"
+        if ext not in MEDIA_EXTS:
+            return None
+        out = dst_dir / _safe_upload_name(fn or f"drive_{file_id[:8]}", ext)
+        out.write_bytes(raw)
+        return out
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _download_public_doc_text(doc_id: str) -> str | None:
+    url = f"https://docs.google.com/document/d/{urllib.parse.quote(doc_id)}/export?format=txt"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if "text/plain" not in ctype:
+                return None
+            return r.read().decode("utf-8", "replace").strip()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def drive_import(root: Path, body: dict) -> dict:
+    """Import creatives from a Google Drive folder/file link or ad copy text from a Google Doc link."""
+    url = str((body or {}).get("url") or "").strip()
+    kind, item_id = parse_drive_url(url)
+    if not kind or not item_id:
+        raise ValueError("Paste a Google Drive folder link, file link, or Google Doc link.")
+
+    up_dir = Path(root) / "outputs" / "launch" / "uploads"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    imported: list[dict] = []
+    copy_text = ""
+    warnings: list[str] = []
+
+    if kind == "doc":
+        ok, out = _run_gdrive(["export", item_id, "--mime", "text/plain"])
+        if ok and out.strip():
+            copy_text = out.strip()
+        else:
+            copy_text = _download_public_doc_text(item_id) or ""
+        if not copy_text:
+            raise ValueError("Could not read that Google Doc. Share it with your connected Google account or set link sharing to 'Anyone with the link can view'.")
+        return {"kind": "doc", "source_url": url, "files": [], "copy_text": copy_text, "warnings": warnings}
+
+    if kind == "file":
+        ok, meta_out = _run_gdrive(["files", "info", item_id, "--json"])
+        fname = f"drive_{item_id[:8]}"
+        if ok:
+            try:
+                info = json.loads(meta_out)
+                fname = info.get("name") or fname
+            except ValueError:
+                pass
+        tmp_dst = up_dir / _safe_upload_name(fname)
+        ok_dl, dl_err = _run_gdrive(["files", "download", item_id, "--output", str(tmp_dst)])
+        if ok_dl and tmp_dst.exists() and tmp_dst.stat().st_size > 0:
+            imported.append({**inspect_media(tmp_dst), "original_name": fname})
+        else:
+            if tmp_dst.exists():
+                tmp_dst.unlink(missing_ok=True)
+            pub = _download_public_file(item_id, up_dir, fname)
+            if pub:
+                imported.append({**inspect_media(pub), "original_name": fname})
+            else:
+                raise ValueError(f"Could not download file from Drive ({dl_err[:120]}). Check that the link is shared or accessible.")
+        return {"kind": "file", "source_url": url, "files": imported, "copy_text": "", "warnings": warnings}
+
+    # Folder import
+    entries: list[dict] = []
+    ok, ls_out = _run_gdrive(["files", "list", "--parent", item_id, "--json"])
+    if ok and ls_out.strip():
+        try:
+            parsed = json.loads(ls_out)
+            entries = parsed if isinstance(parsed, list) else (parsed.get("files") or parsed.get("items") or [])
+        except ValueError:
+            entries = []
+
+    # Fallback: parse public Google Drive folder HTML for embedded file IDs + names
+    if not entries:
+        try:
+            folder_url = f"https://drive.google.com/drive/folders/{urllib.parse.quote(item_id)}"
+            with urllib.request.urlopen(urllib.request.Request(folder_url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
+                html = r.read().decode("utf-8", "replace")
+            seen_ids = set()
+            for m in re.finditer(r'\["([A-Za-z0-9_-]{20,50})",\s*\["' + re.escape(item_id) + r'"\],\s*"([^"]+\.(?:jpg|jpeg|png|webp|mp4|mov))"', html, re.I):
+                fid, fn = m.group(1), m.group(2)
+                if fid not in seen_ids:
+                    seen_ids.add(fid)
+                    entries.append({"id": fid, "name": fn})
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not entries:
+        raise ValueError("No readable images/videos found in that Drive folder. Make sure the folder is shared with your Google account or 'Anyone with the link'.")
+
+    for it in entries[:20]:
+        fid = str(it.get("id") or "")
+        fn = str(it.get("name") or "")
+        mime = str(it.get("mimeType") or "").lower()
+        ext = Path(fn).suffix.lower()
+        if "google-apps.document" in mime:
+            ok_d, txt = _run_gdrive(["export", fid, "--mime", "text/plain"])
+            if ok_d and txt.strip():
+                copy_text = (copy_text + "\n\n" + txt.strip()).strip()
+            continue
+        if ext not in MEDIA_EXTS and not (mime.startswith("image/") or mime.startswith("video/")):
+            continue
+        dst = up_dir / _safe_upload_name(fn or f"drive_{fid[:8]}", mimetypes.guess_extension(mime) or "")
+        ok_dl, _ = _run_gdrive(["files", "download", fid, "--output", str(dst)])
+        if ok_dl and dst.exists() and dst.stat().st_size > 0:
+            imported.append({**inspect_media(dst), "original_name": fn or dst.name})
+        else:
+            if dst.exists():
+                dst.unlink(missing_ok=True)
+            pub = _download_public_file(fid, up_dir, fn)
+            if pub:
+                imported.append({**inspect_media(pub), "original_name": fn or pub.name})
+            else:
+                warnings.append(f"Skipped {fn or fid}: could not download")
+
+    if not imported and not copy_text:
+        raise ValueError("Found items in the Drive folder, but none could be downloaded as images/videos.")
+    return {"kind": "folder", "source_url": url, "files": imported, "copy_text": copy_text, "warnings": warnings}
+
+
+# ------------------------------------------------------------------ Gemini creative vision scan
+
+def _scan_cache_path(root: Path) -> Path:
+    p = Path(root) / "outputs" / "launch" / "scan_cache.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _load_scan_cache(root: Path) -> dict:
+    p = _scan_cache_path(root)
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def _save_scan_cache(root: Path, cache: dict) -> None:
+    p = _scan_cache_path(root)
+    # Keep last 120 scans bounded
+    if len(cache) > 120:
+        keys = list(cache.keys())[-120:]
+        cache = {k: cache[k] for k in keys}
+    p.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest()[:24]
+
+
+def scan_creatives(root: Path, body: dict) -> dict:
+    """Scan 1..N uploaded creatives via local dimension detection + Gemini Vision (cached by SHA-256)."""
+    root = Path(root)
+    uploads = (body or {}).get("uploads") or []
+    if isinstance(uploads, str):
+        uploads = [uploads]
+    if not uploads:
+        raise ValueError("Select or upload at least one creative to scan.")
+    up_dir = root / "outputs" / "launch" / "uploads"
+    key = _gemini_key(root)
+    cache = _load_scan_cache(root)
+    dirty = False
+    results = []
+
+    for name in uploads[:12]:
+        nm = str(name or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,140}", nm) or ".." in nm:
+            continue
+        p = up_dir / nm
+        if not p.is_file():
+            continue
+        meta = inspect_media(p)
+        sha = _file_sha256(p)
+        cached = cache.get(sha)
+        if cached:
+            results.append({**meta, **cached, "upload": nm, "url": meta["url"], "cached": True})
+            continue
+
+        ai_tags = None
+        if key and p.stat().st_size <= 15 * 1024 * 1024:
+            mime = mimetypes.guess_type(nm)[0] or ("video/mp4" if meta["kind"] == "video" else "image/jpeg")
+            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+            prompt = (
+                "Analyze this D2C Meta ad creative concisely. Return ONLY JSON with keys: "
+                "product (2-5 words), category (1-3 words), angle (one of: self_reward, gift, craft_quality, "
+                "design_uniqueness, everyday_wear, festive_tradition, price_deal, trust_proof, newness_launch, status_luxury), "
+                "hook (one of: product_closeup, model_wearing, hand_try_on, unboxing, text_question, offer_first, "
+                "testimonial_review, founder_or_maker, lifestyle_scene, festival_moment, gifting_moment), "
+                "shot_type (model_shot, product_only_packshot, close_up_detail, hands_or_try_on, lifestyle_scene, flat_lay), "
+                "talent (model, hands_only, creator_ugc, founder_or_staff, none), "
+                "recommended_stage (TOF, MOF, or BOF), recommended_audience (broad, retargeting, or lookalike), "
+                "visual_summary (1 crisp sentence, max 18 words), suggested_hook_line (1 punchy ad opener, max 14 words)."
+            )
+            ai_tags = _gemini_json(key, [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}])
+
+        if not isinstance(ai_tags, dict):
+            # Deterministic fallback when offline or file >15 MB
+            ai_tags = {
+                "product": Path(nm).stem.replace("_", " ").strip()[:40] or "Featured product",
+                "category": "D2C product",
+                "angle": "craft_quality",
+                "hook": "model_wearing" if meta["kind"] == "video" else "product_closeup",
+                "shot_type": "model_shot" if meta["kind"] == "video" else "product_only_packshot",
+                "talent": "model" if meta["kind"] == "video" else "none",
+                "recommended_stage": "TOF",
+                "recommended_audience": "broad",
+                "visual_summary": f"{meta['aspect']} {meta['kind']} asset ready for {meta['placement_family'].replace('_', ' ')}.",
+                "suggested_hook_line": "Handcrafted pieces made to stand out every day.",
+                "ai": False,
+            }
+        else:
+            ai_tags["ai"] = True
+
+        cache[sha] = ai_tags
+        dirty = True
+        results.append({**meta, **ai_tags, "upload": nm, "url": meta["url"], "cached": False})
+
+    if dirty:
+        _save_scan_cache(root, cache)
+
+    aspects = sorted({r["aspect"] for r in results})
+    has_9_16 = "9:16" in aspects
+    has_feed = any(a in ("1:1", "4:5") for a in aspects)
+    routing = {
+        "aspects": aspects,
+        "split_by_aspect": has_9_16 and has_feed,
+        "has_reels_9_16": has_9_16,
+        "has_feed_1_1_or_4_5": has_feed,
+        "guidance": (
+            "Mixed 9:16 + Feed formats detected: Launch Studio will route 9:16 creatives to Reels & Stories and 1:1/4:5 creatives to Feeds."
+            if (has_9_16 and has_feed) else
+            "9:16 vertical creatives detected: Placements locked to Reels & Stories so ads fill full screen with no awkward Feed cropping."
+            if has_9_16 else
+            "Feed creatives (1:1 / 4:5) detected: Placements routed to Instagram & Facebook Feeds + Explore."
+        ),
+    }
+    return {"scans": results, "routing": routing, "gemini_configured": bool(key)}
+
+
+# ------------------------------------------------------------------ Copy Bank + Campaign Auto-Ideation
+
+def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
+    """Pull top-performing historical ad copy snippets from warehouse (compact, <400 tokens)."""
+    try:
+        con = api._ro(root)  # noqa: SLF001
+        try:
+            df = con.execute("""
+                SELECT c.ad_id, c.body, c.title,
+                       SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                       SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                       SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purchases
+                FROM main.meta_creatives c
+                JOIN main.meta_daily_insights m ON m.entity_id = c.ad_id AND m.level = 'ad'
+                WHERE c.body IS NOT NULL AND length(trim(c.body)) >= 20
+                GROUP BY c.ad_id, c.body, c.title
+                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 5000
+                ORDER BY (SUM(TRY_CAST(m.purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(m.spend AS DOUBLE)), 0)) DESC
+                LIMIT ?
+            """, [limit]).df()
+        finally:
+            con.close()
+        out = []
+        for r in df.to_dict("records"):
+            sp = float(r.get("spend") or 0)
+            rv = float(r.get("rev") or 0)
+            out.append({
+                "roas": round(rv / sp, 2) if sp > 0 else 0.0,
+                "spend": int(round(sp)),
+                "headline": str(r.get("title") or "")[:80],
+                "body": str(r.get("body") or "")[:240],
+            })
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _infer_stage_and_audience(prompt: str, scans: list[dict], d: dict) -> tuple[str, str]:
+    p = (prompt or "").lower()
+    if any(w in p for w in ("retarget", "bof", "cart", "visitor", "engager", "warm")):
+        return "BOF", "retargeting"
+    if any(w in p for w in ("lookalike", "lal", "mof", "similar")):
+        return "MOF", "lookalike"
+    if scans:
+        st = str(scans[0].get("recommended_stage") or "TOF").upper()
+        au = str(scans[0].get("recommended_audience") or "broad").lower()
+        if st in ("TOF", "MOF", "BOF") and au in ("broad", "retargeting", "lookalike"):
+            return st, au
+    return str((d.get("campaign") or {}).get("stage") or "TOF"), str((d.get("adset") or {}).get("preset") or "broad")
+
+
+def _extract_budget(prompt: str, default_budget: int) -> int:
+    m = re.search(r"(?:₹|rs\.?|inr|budget(?:\s+of)?|\bat)\s*([0-9][0-9,]{2,6})(k)?", prompt or "", re.I)
+    if m:
+        val = int(m.group(1).replace(",", ""))
+        if m.group(2):
+            val *= 1000
+        if 100 <= val <= 500000:
+            return val
+    return int(default_budget or 5000)
+
+
+def ideate(root: Path, body: dict) -> dict:
+    """Turn spoken/typed prompt + scanned creatives + optional Copy Bank into a complete, ready-to-review campaign draft."""
+    root = Path(root)
+    prompt = str((body or {}).get("prompt") or "").strip()
+    scans = list((body or {}).get("scans") or [])
+    copy_bank = str((body or {}).get("copy_bank") or "").strip()
+    d = launch.defaults(root)
+    winners = _top_winning_copies(root, limit=5)
+
+    stage, aud_preset = _infer_stage_and_audience(prompt, scans, d)
+    budget = _extract_budget(prompt, int((d.get("campaign") or {}).get("daily_budget") or 5000))
+
+    # Build aspect-aware ad sets (separate 9:16 Reels/Stories vs 1:1/4:5 Feeds when mixed!)
+    losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
+    reels_scans = [i for i, s in enumerate(scans) if s.get("aspect") == "9:16"]
+    feed_scans = [i for i, s in enumerate(scans) if s.get("aspect") != "9:16"]
+
+    def _clean_pos(pos_list: list[str]) -> list[str]:
+        kept = [p for p in pos_list if p not in losing]
+        return kept or list(pos_list)
+
+    base_adset = dict(d.get("adset") or {})
+    base_adset["preset"] = aud_preset
+    if aud_preset == "retargeting":
+        ret = (d.get("audiences") or {}).get("retargeting") or []
+        base_adset["include"] = [x["id"] for x in ret[:2]]
+        base_adset["exclusions"] = list((d.get("adset") or {}).get("exclusions") or [])
+    elif aud_preset == "lookalike":
+        lal = (d.get("audiences") or {}).get("lookalike") or []
+        base_adset["include"] = [x["id"] for x in lal[:2]]
+
+    adsets = []
+    if reels_scans and feed_scans:
+        adsets.append({
+            **base_adset,
+            "name": f"{aud_preset.title()} - Reels & Stories (9:16)",
+            "placements": "manual",
+            "positions": _clean_pos(REELS_STORIES_POS),
+            "aspect_group": "9:16",
+            "creative_indexes": reels_scans,
+        })
+        adsets.append({
+            **base_adset,
+            "name": f"{aud_preset.title()} - Feeds & Explore (1:1 / 4:5)",
+            "placements": "manual",
+            "positions": _clean_pos(FEED_POS),
+            "aspect_group": "feed",
+            "creative_indexes": feed_scans,
+        })
+    elif reels_scans:
+        adsets.append({
+            **base_adset,
+            "name": f"{aud_preset.title()} - Reels & Stories (9:16)",
+            "placements": "manual",
+            "positions": _clean_pos(REELS_STORIES_POS),
+            "aspect_group": "9:16",
+            "creative_indexes": reels_scans,
+        })
+    elif feed_scans:
+        adsets.append({
+            **base_adset,
+            "name": f"{aud_preset.title()} - Feeds & Explore",
+            "placements": "manual",
+            "positions": _clean_pos(FEED_POS),
+            "aspect_group": "feed",
+            "creative_indexes": feed_scans,
+        })
+    else:
+        adsets.append({
+            **base_adset,
+            "name": f"{aud_preset.title()} - Winners",
+            "placements": "manual",
+            "positions": _clean_pos(base_adset.get("positions") or FEED_POS),
+        })
+
+    # Generate tailored copy variants & campaign title via Gemini Flash (compact tokens)
+    key = _gemini_key(root)
+    ai_plan = None
+    if key:
+        compact_scans = [
+            {k: s.get(k) for k in ("upload", "kind", "aspect", "product", "angle", "hook", "visual_summary") if s.get(k)}
+            for s in scans[:6]
+        ]
+        sys_prompt = (
+            "You are a senior D2C Meta media buyer. Return ONLY valid JSON with keys:\n"
+            "- campaign_short_name: concise 2-5 word campaign name (no prefix/date, e.g. 'Festive Diamond Rings')\n"
+            "- stage: 'TOF' | 'MOF' | 'BOF'\n"
+            "- audience_rationale: 1 short sentence why this audience fits\n"
+            "- copy_variants: array of 3 objects, each with {label, primary_text (<=180 chars), headline (<=40 chars), description (<=30 chars), angle, based_on}\n"
+            "Rules: Use the user's Copy Bank tone/phrases when provided; match the scanned creative and mirror patterns from top winning ads. Keep it crisp, high-converting, zero fluff."
+        )
+        user_ctx = json.dumps({
+            "user_brief": prompt or "Launch new high-converting sales campaign",
+            "creatives": compact_scans,
+            "copy_bank": copy_bank[:2500] if copy_bank else None,
+            "top_winning_ads": winners[:4],
+            "brand_defaults": {"stage": stage, "audience": aud_preset, "daily_budget": budget},
+        }, ensure_ascii=False)
+        ai_plan = _gemini_json(key, [{"text": sys_prompt + "\n\nContext:\n" + user_ctx}])
+
+    if isinstance(ai_plan, dict) and isinstance(ai_plan.get("copy_variants"), list) and ai_plan["copy_variants"]:
+        short_name = str(ai_plan.get("campaign_short_name") or "").strip()[:50] or "New Creative Launch"
+        if str(ai_plan.get("stage") or "").upper() in ("TOF", "MOF", "BOF"):
+            stage = str(ai_plan["stage"]).upper()
+        variants = []
+        for idx, v in enumerate(ai_plan["copy_variants"][:5], 1):
+            if not isinstance(v, dict):
+                continue
+            variants.append({
+                "id": f"v{idx}",
+                "label": str(v.get("label") or f"Variant {idx}")[:36],
+                "primary_text": str(v.get("primary_text") or "").strip()[:600],
+                "headline": str(v.get("headline") or "").strip()[:80],
+                "description": str(v.get("description") or "").strip()[:60],
+                "angle": str(v.get("angle") or "")[:30],
+                "based_on": str(v.get("based_on") or "Creative + account winners")[:90],
+                "selected": idx <= 3,
+            })
+        aud_why = str(ai_plan.get("audience_rationale") or (d.get("why") or {}).get("audience") or "")
+        ai_used = True
+    else:
+        # Clean deterministic fallback grounded in scans + copy bank + winners
+        prod = (scans[0].get("product") if scans else None) or (prompt[:36] if prompt else "New Collection")
+        short_name = re.sub(r"[^A-Za-z0-9 &/-]+", "", prod).strip()[:45] or "New Collection"
+        bank_lines = [ln.strip() for ln in copy_bank.splitlines() if len(ln.strip()) >= 20]
+        w0 = winners[0] if winners else {}
+        variants = [
+            {
+                "id": "v1",
+                "label": "Hook + Craft (Top Winner Style)",
+                "primary_text": (bank_lines[0][:180] if bank_lines else f"Meet {short_name} — handcrafted to shine from everyday moments to celebrations. Shop direct today."),
+                "headline": f"Shop {short_name}"[:40],
+                "description": "Free insured delivery",
+                "angle": (scans[0].get("angle") if scans else "craft_quality"),
+                "based_on": "Copy bank + top winning ROAS pattern" if bank_lines else f"Top winning ad ({w0.get('roas', 3.5)}x ROAS)" if w0 else "Account winners",
+                "selected": True,
+            },
+            {
+                "id": "v2",
+                "label": "Direct Benefit + Social Proof",
+                "primary_text": (bank_lines[1][:180] if len(bank_lines) > 1 else f"Loved by thousands of buyers: discover {short_name} crafted in fine detail with transparent pricing."),
+                "headline": "Handcrafted Fine Jewellery"[:40],
+                "description": "Certified purity",
+                "angle": "trust_proof",
+                "based_on": "Copy bank variant" if len(bank_lines) > 1 else "Account proof pattern",
+                "selected": True,
+            },
+            {
+                "id": "v3",
+                "label": "Question Hook (High CTR)",
+                "primary_text": (bank_lines[2][:180] if len(bank_lines) > 2 else f"Looking for a timeless piece you'll wear on repeat? Explore {short_name} before this drop sells out."),
+                "headline": "Explore the New Drop"[:40],
+                "description": "Limited pieces",
+                "angle": "text_question",
+                "based_on": "Copy bank variant" if len(bank_lines) > 2 else "Question hooks lead CTR in your data",
+                "selected": True,
+            },
+        ]
+        aud_why = str((d.get("why") or {}).get("audience") or "Matched to creative funnel fit and account ROAS.")
+        ai_used = False
+
+    # Construct ready-to-apply ads list mapped to scanned uploads + generated copy variants
+    selected_vars = [v for v in variants if v.get("selected")] or variants[:1]
+    primary_list = [v["primary_text"] for v in selected_vars if v.get("primary_text")][:5]
+    headline_list = [v["headline"] for v in selected_vars if v.get("headline")][:5]
+    desc_list = [v["description"] for v in selected_vars if v.get("description")][:5]
+
+    ads = []
+    for idx, s in enumerate(scans):
+        adset_idxs = [ai for ai, aset in enumerate(adsets) if idx in (aset.get("creative_indexes") or [])] or [0]
+        ads.append({
+            "source": "upload",
+            "upload": s["upload"],
+            "name": f"{short_name} - {s.get('aspect', 'ad')} #{idx + 1}"[:80],
+            "aspect": s.get("aspect"),
+            "kind": s.get("kind"),
+            "primary_text": primary_list[0] if primary_list else "",
+            "headline": headline_list[0] if headline_list else "",
+            "description": desc_list[0] if desc_list else "",
+            "primary_texts": primary_list,
+            "headlines": headline_list,
+            "descriptions": desc_list,
+            "cta": (d.get("ad") or {}).get("cta") or "SHOP_NOW",
+            "link_url": (d.get("ad") or {}).get("link_url") or "",
+            "adset_indexes": adset_idxs,
+        })
+
+    from core.act import launch_defaults  # noqa: PLC0415
+    preset = launch_defaults.load(root)
+    enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
+
+    draft = {
+        "campaign": {
+            **(d.get("campaign") or {}),
+            "name": short_name,
+            "stage": stage,
+            "daily_budget": budget,
+            "date": date.today().strftime("%d/%m"),
+        },
+        "adsets": adsets,
+        "ads": ads,
+        "setup": {"optimization_goal": (d.get("setup") or {}).get("optimization_goal") or "VALUE"},
+        "studio": {
+            "prompt": prompt,
+            "copy_variants": variants,
+            "enhancements_locked_off": True,
+        },
+    }
+    return {
+        "draft": draft,
+        "copy_variants": variants,
+        "audience_rationale": aud_why,
+        "enhancements_off": enh_off,
+        "winning_copies_used": len(winners),
+        "ai": ai_used,
+        "full_name": launch.campaign_name(draft, d.get("naming") or {}),
+    }
+
+
+# ------------------------------------------------------------------ Live Publish & Autonomy Guardrails
+
+def autonomy_path(root: Path) -> Path:
+    p = Path(root) / "outputs" / "act" / "autonomy.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def get_autonomy(root: Path) -> dict:
+    p = autonomy_path(root)
+    default = {
+        "level": "human_review",
+        "max_daily_budget": 10000,
+        "require_enhancements_off": True,
+        "require_placement_guard": True,
+        "mode": controls.config(root).get("mode", "publish"),
+        "updated_at": None,
+    }
+    if p.exists():
+        try:
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                default.update({k: saved[k] for k in ("level", "max_daily_budget", "require_enhancements_off", "require_placement_guard", "updated_at") if k in saved})
+        except (OSError, ValueError):
+            pass
+    default["mode"] = controls.config(root).get("mode", "publish")
+    return default
+
+
+def set_autonomy(root: Path, body: dict, by: str = "owner") -> dict:
+    cur = get_autonomy(root)
+    lvl = str((body or {}).get("level") or cur["level"])
+    if lvl not in AUTONOMY_LEVELS:
+        raise ValueError(f"level must be one of {', '.join(AUTONOMY_LEVELS)}")
+    cap = (body or {}).get("max_daily_budget", cur["max_daily_budget"])
+    try:
+        cap = max(500, min(500000, int(cap)))
+    except (TypeError, ValueError):
+        raise ValueError("max_daily_budget must be a whole number") from None
+    out = {
+        "level": lvl,
+        "max_daily_budget": cap,
+        "require_enhancements_off": bool((body or {}).get("require_enhancements_off", cur["require_enhancements_off"])),
+        "require_placement_guard": bool((body or {}).get("require_placement_guard", cur["require_placement_guard"])),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "by": by,
+    }
+    autonomy_path(root).write_text(json.dumps(out, indent=2), encoding="utf-8")
+    out["mode"] = controls.config(root).get("mode", "publish")
+    return out
+
+
+def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> dict:
+    """Explicitly publish/activate a created campaign (and optional child ad sets/ads) in Meta via Claude CLI + Meta MCP."""
+    from core.act import mcp_runner  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    root = Path(root)
+    cfg = controls.config(root)
+    if cfg.get("dry_run"):
+        raise ValueError("Mode is Read-only. Switch to Publish mode in Ads Manager or Settings to publish live.")
+    acct = str(cfg.get("account_id") or "").removeprefix("act_")
+    if not acct:
+        raise ValueError("No Meta ad account configured in connections.yaml.")
+    cid = str((body or {}).get("campaign_id") or "").strip()
+    if not cid.isdigit():
+        raise ValueError("campaign_id must be a numeric Meta campaign id.")
+
+    run = runner or mcp_runner
+    if runner is None and not mcp_runner.find_claude():
+        raise ValueError("Claude CLI was not found on this computer.")
+
+    model = mcp_runner.model_for(root)
+    args = {"ad_account_id": acct, "entity_type": "campaign", "entity_id": cid, "publish_as_active": True}
+    r = run.run_call("ads_activate_entity", args, cwd=root, model=model) if runner is None else run.run_call("ads_activate_entity", args, cwd=root)
+
+    tid = str((body or {}).get("ticket_id") or f"PUB-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}")
+    status = "published" if r.get("ok") else "failed"
+    msg = f"Published campaign {cid} live in Meta via Claude." if r.get("ok") else f"Publish stopped: {r.get('error')}"
+    try:
+        con = api._rw(root)  # noqa: SLF001
+        try:
+            append_event(con, ticket_id=tid, event_type="note", actor=by,
+                         payload={"kind": "launch_publish", "status": status, "campaign_id": cid, "result": msg})
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {
+        "ok": bool(r.get("ok")),
+        "status": status,
+        "campaign_id": cid,
+        "ticket_id": tid,
+        "result": msg,
+        "error": r.get("error"),
+        "ads_manager": launch.ads_manager_link(acct, cid),
+    }
+
+
+# ------------------------------------------------------------------ routes
+
+@route_post("desk/launch/drive_import", role="owner")
+def _r_drive_import(root, body, ctx):
+    return drive_import(root, body)
+
+
+@route_post("desk/launch/scan", role="owner")
+def _r_scan(root, body, ctx):
+    return scan_creatives(root, body)
+
+
+@route_post("desk/launch/ideate", role="owner")
+def _r_ideate(root, body, ctx):
+    return ideate(root, body)
+
+
+@route_post("desk/launch/publish", role="owner", write=True)
+def _r_publish(root, body, ctx):
+    return publish_campaign(root, body, by=ctx["by"])
+
+
+@route_get("desk/launch/autonomy")
+def _r_autonomy_get(root, q, ctx):
+    return get_autonomy(root)
+
+
+_r_autonomy_get.nocache = True
+
+
+@route_post("desk/launch/autonomy", role="owner")
+def _r_autonomy_set(root, body, ctx):
+    return set_autonomy(root, body, by=ctx["by"])
