@@ -163,7 +163,7 @@
   const INFLIGHT = new Map();
   const READ_CACHE = new Map();
   const READ_CACHE_MS = 25000;
-  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|setup|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot)/;
+  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|setup|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot|desk\/sync\/)/;
 
   async function api(path, { method = "GET", body, fresh = false } = {}) {
     const url = path.startsWith("/") ? path : "/api/" + path;
@@ -963,6 +963,7 @@
 
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
+    syncLiveMeta: (opts) => startLiveTodaySync(opts),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
     get moneyHidden() { return state.money === false; } };
@@ -1299,16 +1300,24 @@
     el.replaceChildren(btn);
     const text = () => {
       const r = linkedProfitRange() || state.range, a = r.asked;
-      const today = state.screen === "today", live = today && r.preset === "today";
-      const requested = span(a.from, a.to), clipped = r.clipped && !live;
-      const period = clipped ? span(r.from, r.to) : requested;
-      btn.querySelector(".dp-name").textContent = live || clipped ? period : `${r.label}: ${period}`;
+      const requested = span(a.from, a.to);
+      const liveScreen = state.screen === "today" || state.screen === "manager";
+      const isTodayPick = r.preset === "today" || (a.from === todayIso() && a.to === todayIso());
+      const liveActive = liveScreen && r.live;
+      // Never snap the button backwards to yesterday when the user picked Today or a range ending today.
+      const showRequested = r.live || !r.clipped;
+      const period = showRequested ? requested : span(r.from, r.to);
+      btn.querySelector(".dp-name").textContent = (r.preset === "custom" || !showRequested) ? period : `${r.label}: ${period}`;
       btn.setAttribute("aria-label", `Date range: ${period}`);
-      btn.title = clipped ? `Requested ${requested}. Complete data through ${long(r.to)}.` : "";
+      btn.title = r.clipped && !liveActive
+        ? `Requested ${requested}. Warehouse daily reports are complete through ${long(r.to)}.`
+        : liveActive ? `Live Meta numbers for ${requested}.` : "";
       let note = "";
-      if (clipped) {
-        const after = a.from > r.to;   // nothing of the pick is in the data yet
-        note = after ? "Latest complete day" : "Through last sync";
+      if (liveActive) {
+        note = isTodayPick ? "Live today" : "Includes live today";
+      } else if (r.clipped) {
+        const after = a.from > r.to;   // nothing of the pick is in warehouse daily tables yet
+        note = after ? `Warehouse through ${fmt.date(r.to)}` : `Through ${fmt.date(r.to)}`;
       }
       document.getElementById("range-text").textContent = note;
     };
@@ -1473,17 +1482,26 @@
   };
   let syncPollTimer = 0;
   let syncRunning = false;
-  async function startLiveTodaySync() {
+  let syncQuiet = false;
+  async function startLiveTodaySync({ quiet = false, force = true, maxAgeSec = 300 } = {}) {
     if (syncRunning) return;
     syncRunning = true;
+    syncQuiet = !!quiet;
     buildTape();
     try {
-      await api("/api/today/live", { method: "POST", body: {} });
-      toast("Refreshing today's live numbers from Meta MCP & Metabase…", "ok");
+      const res = await api("/api/desk/sync/live", { method: "POST", body: { force, max_age_sec: maxAgeSec } });
+      if (res && res.skipped) {
+        syncRunning = false;
+        syncQuiet = false;
+        buildTape();
+        return;
+      }
+      if (!quiet) toast("Syncing live Meta campaigns & today's numbers…", "ok");
       pollLiveTodaySync();
     } catch (e) {
       syncRunning = false;
-      toast(e.message || "Could not refresh today's live numbers", "err");
+      syncQuiet = false;
+      if (!quiet) toast(e.message || "Could not refresh live Meta data", "err");
       buildTape();
     }
   }
@@ -1496,17 +1514,48 @@
       if (running) {
         syncPollTimer = setTimeout(pollLiveTodaySync, 2000);
       } else {
+        const wasQuiet = syncQuiet;
+        syncQuiet = false;
         READ_CACHE.clear();
         await buildTape();
         buildStatus();
-        if (lv && lv.state === "failed") toast(lv.message || "Today refresh stopped.", "err");
-        else toast("Today's live Meta & Store numbers updated.", "ok");
-        show();
+        try { dispatchEvent(new CustomEvent("aib:live-synced")); } catch (e) { /* noop */ }
+        if (lv && lv.state === "failed") {
+          if (!wasQuiet) toast(lv.message || "Live Meta sync stopped.", "err");
+        } else {
+          if (!wasQuiet) toast("Live Meta campaigns & today's numbers synced.", "ok");
+        }
+        show({ keep: true });
       }
     } catch (e) {
       syncRunning = false;
+      syncQuiet = false;
       buildTape();
     }
+  }
+  async function autoSyncOnOpen() {
+    if (syncRunning) return;
+    const key = "aib-live-meta-sync-at";
+    const last = Number(sess.get(key) || 0);
+    if (Date.now() - last < 5 * 60e3) return;
+    try {
+      const sy = await api("/api/desk/sync/status");
+      if (!sy) return;
+      if ((sy.live_refresh && sy.live_refresh.state === "running") || sy.state === "running") {
+        syncRunning = true;
+        syncQuiet = true;
+        buildTape();
+        pollLiveTodaySync();
+        return;
+      }
+      const needsLive = !sy.today_live_fresh || !sy.today_live_has_campaigns
+        || sy.live_status_age_sec == null || sy.live_status_age_sec > 300
+        || sy.today_live_age_sec == null || sy.today_live_age_sec > 300;
+      if (needsLive) {
+        sess.set(key, String(Date.now()));
+        startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300 });
+      }
+    } catch (e) { /* keep boot quiet */ }
   }
   async function startGlobalSync() {
     if (syncRunning) return;
@@ -1581,14 +1630,16 @@
     const metaD = src.meta && src.meta.latest ? fmt.date(src.meta.latest) : "—";
     const storeD = src.store && src.store.latest ? fmt.date(src.store.latest) : "—";
     const cogsN = src.cogs && src.cogs.skus ? `${fmt.num(src.cogs.skus)} SKUs` : "—";
-    const liveT = src.meta && src.meta.today_live_at ? `Updated today at ${shortTime(src.meta.today_live_at)}` : `Meta ${metaD} · Store ${storeD}`;
-    const freshText = isRunning ? (syncInfo && syncInfo.stage ? `Updating ${syncInfo.stage}…` : "Updating today…") : liveT;
+    const liveT = src.meta && (src.meta.live_status_at || src.meta.today_live_at)
+      ? `Synced ${shortTime(src.meta.live_status_at || src.meta.today_live_at)}`
+      : `Meta ${metaD} · Store ${storeD}`;
+    const freshText = isRunning ? (syncInfo && syncInfo.stage ? `Syncing ${syncInfo.stage}…` : "Syncing Meta…") : liveT;
     const freshTip = [
-      `Meta Ads: complete through ${metaD}${src.meta && src.meta.today_live_at ? ` · Today live ${shortTime(src.meta.today_live_at)}` : ""}`,
+      `Meta Ads: complete through ${metaD}${src.meta && src.meta.live_status_at ? ` · Live status ${shortTime(src.meta.live_status_at)}` : ""}${src.meta && src.meta.today_live_at ? ` · Today ${shortTime(src.meta.today_live_at)}` : ""}`,
       `Store / Metabase: complete through ${storeD}`,
       `COGS Sheet: ${cogsN}`,
       syncInfo && syncInfo.last_sync_at ? `Last full sync: ${shortTime(syncInfo.last_sync_at)}` : null,
-      "Click Refresh for fast Today live Meta MCP + Metabase update; right-click or use menu for Full Sync.",
+      "Click Refresh to sync live Meta campaigns + today's numbers (~18s); right-click for Full Sync.",
     ].filter(Boolean).join("\n");
 
     const refWrap = h("div", { class: "tape-ref-wrap" });
@@ -1866,6 +1917,7 @@
     await show();
     hideBoot();
     clearTimeout(chromeTimer); chrome();
+    autoSyncOnOpen();
     refreshBadges();
     setInterval(() => { if (!document.hidden) { buildTape(); buildStatus(); } }, 120000);
     setInterval(() => { if (!document.hidden) refreshBadges(); }, 60000);

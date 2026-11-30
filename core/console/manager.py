@@ -109,13 +109,18 @@ def _q(con, sql: str, args=()) -> pd.DataFrame:
 
 def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | None = None, show: str = "delivery",
          include_profit: bool = True) -> dict:
+    from core.console import controls, live_today  # noqa: PLC0415
     t0 = time.perf_counter()
     root = Path(root)
     if level not in LEVELS:
         raise ValueError("level must be campaign, adset or ad")
     tbl, idc, namec, parc = LEVELS[level]
+    today_str = date.today().isoformat()
+    includes_today = str(to)[:10] >= today_str
     con = api._ro(root)  # noqa: SLF001
     try:
+        last_wh = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
+        last_wh_str = str(last_wh)[:10] if last_wh is not None else None
         bud = "try_cast(daily_budget AS DOUBLE)" if level != "ad" else "NULL"
         camp = "campaign_id" if level != "campaign" else "campaign_id"
         where, args = "", []
@@ -132,7 +137,9 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         m = _q(con, f"SELECT CAST(entity_id AS VARCHAR) entity_id, any_value(entity_name) AS name, date, attribution_setting, "
                     + ", ".join(f"CAST(sum({k}) AS DOUBLE) {k}" for k in SUMS)
                     + f" FROM main.meta_daily_insights WHERE {mw} GROUP BY entity_id, date, attribution_setting", margs)  # noqa: S608
-        ratio, win = api._gp_ratio(con, frm, to)  # noqa: SLF001
+        gp_to = min(str(to)[:10], last_wh_str) if last_wh_str else str(to)[:10]
+        gp_frm = min(str(frm)[:10], gp_to)
+        ratio, win = api._gp_ratio(con, gp_frm, gp_to)  # noqa: SLF001
         kids = {}
         if level in CHILD:
             ctbl, cidc, _, cparc = LEVELS[CHILD[level]]
@@ -144,7 +151,7 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         con.close()
     poas = win is not None
     agg = {}
-    mixed_attribution = m["attribution_setting"].nunique() > 1
+    mixed_attribution = m["attribution_setting"].nunique() > 1 if not m.empty else False
     if not m.empty:
         if mixed_attribution:
             m = _one_setting(m, ["entity_id"])
@@ -153,9 +160,117 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         cols = list(SUMS) + (["gross_profit"] if poas and "gross_profit" in m else [])
         g = m.groupby("entity_id").agg({**{c: "sum" for c in cols}, "name": "last"})
         agg = {i: r for i, r in zip(g.index, g.to_dict("records"))}
+
+    # Overlay live Today campaign-level metrics when the requested range includes today
+    snap_info = live_today.snapshot(root) if includes_today else {}
+    snap_obj = snap_info.get("snapshot") if isinstance(snap_info, dict) and snap_info.get("fresh") else None
+    today_live_as_of = snap_obj.get("as_of") if isinstance(snap_obj, dict) else None
+    today_live_campaigns = bool(isinstance(snap_obj, dict) and isinstance(snap_obj.get("campaigns"), list))
+    if includes_today and level == "campaign" and isinstance(snap_obj, dict):
+        for tc in snap_obj.get("campaigns") or []:
+            cid = str(tc.get("id") or "").strip()
+            if not cid:
+                continue
+            cur = dict(agg.get(cid) or {k: 0.0 for k in SUMS})
+            cur["name"] = tc.get("name") or cur.get("name") or cid
+            for k in SUMS:
+                val = tc.get(k)
+                if k == "purchase_value" and val is None:
+                    val = tc.get("revenue")
+                cur[k] = float(cur.get(k) or 0.0) + float(val or 0.0)
+            if poas and win is not None:
+                rev_today = float(tc.get("purchase_value") if tc.get("purchase_value") is not None else (tc.get("revenue") or 0.0))
+                cur["gross_profit"] = float(cur.get("gross_profit") or 0.0) + (rev_today * float(win))
+            agg[cid] = cur
+
+    # Reconcile statuses & append net-new live campaigns/adsets/ads from outputs/console/live_status.json + newer controls
+    ls = controls.live_status_data(root)
+    ls_key = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}[level]
+    ls_by_id = {str(x.get("id")): x for x in ((ls or {}).get(ls_key) or []) if x.get("id")}
+    if ls is not None and level in CHILD:
+        ckey = {"adset": "adsets", "ad": "ads"}[CHILD[level]]
+        pfield = "campaign_id" if CHILD[level] == "adset" else "adset_id"
+        live_kids: dict[str, int] = {}
+        for x in ls.get(ckey) or []:
+            if str(x.get("effective_status") or x.get("status") or "ACTIVE").upper() == "ACTIVE":
+                pid = str(x.get(pfield) or "")
+                if pid:
+                    live_kids[pid] = live_kids.get(pid, 0) + 1
+        all_pids = set(kids) | set(live_kids)
+        for pid in all_pids:
+            old_n, _ = kids.get(pid, (0, 0))
+            nl = live_kids.get(pid, 0)
+            kids[pid] = (max(old_n, nl), nl)
+
+    ent_records = ents.to_dict("records")
+    seen_ent = set()
+    for e in ent_records:
+        eid = str(e["id"])
+        seen_ent.add(eid)
+        if ls is not None:
+            hit = ls_by_id.get(eid)
+            if hit is not None:
+                e["status"] = hit.get("status") or "ACTIVE"
+                e["eff"] = hit.get("effective_status") or "ACTIVE"
+                if hit.get("name"):
+                    e["name"] = str(hit["name"])
+                if level != "ad" and hit.get("daily_budget") is not None:
+                    e["budget"] = hit.get("daily_budget")
+            elif str(e.get("eff") or e.get("status") or "").upper() == "ACTIVE":
+                e["status"] = "PAUSED"
+                e["eff"] = "PAUSED"
+    # Append net-new live entities (e.g. launched today, absent from raw.meta_*)
+    if ls is not None:
+        for eid, x in ls_by_id.items():
+            if eid in seen_ent:
+                continue
+            if str(x.get("effective_status") or x.get("status") or "ACTIVE").upper() != "ACTIVE":
+                continue
+            p_val = (
+                str(x.get("campaign_id")) if level == "adset" and x.get("campaign_id")
+                else str(x.get("adset_id")) if level == "ad" and x.get("adset_id")
+                else None
+            )
+            if parent and str(p_val or "") != str(parent):
+                continue
+            ent_records.append({
+                "id": eid,
+                "name": x.get("name") or eid,
+                "parent": p_val,
+                "campaign_id": eid if level == "campaign" else (str(x.get("campaign_id")) if x.get("campaign_id") else None),
+                "status": x.get("status") or "ACTIVE",
+                "eff": x.get("effective_status") or "ACTIVE",
+                "budget": x.get("daily_budget") if level != "ad" else None,
+                "launched_today": True,
+            })
+            seen_ent.add(eid)
+
+    # Apply any verified live control ticket finished after live_status.json["as_of"]
+    as_of = str((ls or {}).get("as_of") or "")[:19]
+    latest_done: dict[tuple[str, str], dict] = {}
+    for c in controls.controls(root, 200)[::-1]:
+        if c.get("status") != "done" or c.get("dry_run"):
+            continue
+        fin = str(c.get("finished") or c.get("at") or "")[:19]
+        if as_of and fin and fin <= as_of:
+            continue
+        clv, ceid = str(c.get("level") or ""), str(c.get("entity_id") or "")
+        if clv and ceid:
+            latest_done[(clv, ceid)] = c
+    if latest_done:
+        for e in ent_records:
+            c = latest_done.get((level, str(e["id"])))
+            if c:
+                if c.get("action") == "pause":
+                    e["status"], e["eff"] = "PAUSED", "PAUSED"
+                elif c.get("action") == "restart":
+                    e["status"], e["eff"] = "ACTIVE", "ACTIVE"
+                elif c.get("action") == "budget" and c.get("value") is not None and level != "ad":
+                    e["budget"] = c.get("value")
+
     muted = _muted(root)
     out, seen = [], set()
-    for e in ents.to_dict("records"):
+    for e in ent_records:
         i = e["id"]
         seen.add(i)
         x = agg.get(i) or {}
@@ -165,6 +280,8 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         r = {"id": i, "level": level, "name": e.get("name") or x.get("name") or i, "parent": e.get("parent"),
              "campaign_id": e.get("campaign_id"), "status": e.get("status"), "effective": e.get("eff"),
              "budget": _num(e.get("budget"), 0), **derive(x)}
+        if e.get("launched_today"):
+            r["launched_today"] = True
         if level in CHILD:
             n, nl = kids.get(i, (0, 0))
             r["children"], r["children_live"] = n, nl
@@ -172,16 +289,21 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         if rec and (level, i, rec["verdict"]) not in muted:
             r["rec"] = rec if include_profit else {k: v for k, v in rec.items() if k not in {"why", "means", "pause_bar"}}
         out.append(r)
-    for i, x in agg.items():   # spent in the dates but missing from the entity table: show, no switch
+    for i, x in agg.items():   # spent in the dates but missing from the entity table: show (paused if live_status is fresh)
         if i not in seen:
-            out.append({"id": i, "level": level, "name": x.get("name") or i, "effective": "UNKNOWN", **derive(x)})
-    out.sort(key=lambda r: (-(r.get("spend") or 0), r["name"]))
+            st_fallback = "PAUSED" if (ls is not None and includes_today and level == "campaign") else None
+            eff_fallback = "PAUSED" if st_fallback else "UNKNOWN"
+            out.append({"id": i, "level": level, "name": x.get("name") or i, "status": st_fallback,
+                        "effective": eff_fallback, **derive(x)})
+    out.sort(key=lambda r: (-(r.get("spend") or 0), 0 if str(r.get("effective") or "").upper() == "ACTIVE" else 1, r["name"]))
     tot = {k: sum(float(r.get(k) or 0) for r in out) for k in SUMS}
     if poas:
         tot["gross_profit"] = sum(float((agg.get(r["id"]) or {}).get("gross_profit") or 0) for r in out)
     return {"from": frm, "to": to, "level": level, "parent": parent, "rows": out, "totals": derive(tot), "poas": poas,
             "breakeven_roas": (recs.get("_basis") or {}).get("breakeven_roas") or _breakeven(root), "mode": mode(root), "ms": round((time.perf_counter() - t0) * 1000),
-            "breakdowns": BREAKDOWNS, "rec_basis": recs.get("_basis"), "mixed_attribution": mixed_attribution}
+            "breakdowns": BREAKDOWNS, "rec_basis": recs.get("_basis"), "mixed_attribution": mixed_attribution,
+            "includes_today": includes_today, "today_live_as_of": today_live_as_of,
+            "today_live_campaigns": today_live_campaigns, "live_status_as_of": (ls or {}).get("as_of")}
 
 
 # ------------------------------------------------------------------ breakdowns

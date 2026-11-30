@@ -191,8 +191,8 @@ def ads(root: Path) -> dict:
                          "revenue": api._num(x.get("value"), 0), "roas": api._num(api._div(x.get("value"), x.get("spend"))),  # noqa: SLF001
                          "poas": api._num(api._div(x.get("gp"), x.get("spend"))) if poas else None,  # noqa: SLF001
                          "last_control": None, "d7": ser.get((level, eid))})
-    counts = {lv: sum(1 for r in rows if r["level"] == lv) for lv in ("campaign", "adset", "ad")}
     _overlay_live_status(root, rows)
+    counts = {lv: sum(1 for r in rows if r["level"] == lv) for lv in ("campaign", "adset", "ad")}
     keep = {"id", "level", "name"}
     rows = [{k: v for k, v in r.items() if k in keep or v not in (None, 0, 0.0)} for r in rows]   # a missing number is 0
     return {"to": to, "from": frm, "dry_run": cfg["dry_run"], "route": cfg["route"], "banner": BANNER if cfg["dry_run"] else None,
@@ -202,6 +202,20 @@ def ads(root: Path) -> dict:
 
 def _live_status_path(root: Path) -> Path:
     return Path(root) / "outputs" / "console" / "live_status.json"
+
+
+def live_status_data(root: Path) -> dict | None:
+    """Return parsed outputs/console/live_status.json when present and valid, else None."""
+    p = _live_status_path(root)
+    if not p.exists():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(d, dict) and any(k in d for k in ("campaigns", "adsets", "ads")):
+            return d
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def _sync_live_status_after_action(root: Path, t: dict, got: dict | None = None) -> None:
@@ -265,16 +279,15 @@ def _sync_live_status_after_action(root: Path, t: dict, got: dict | None = None)
 
 
 def _overlay_live_status(root: Path, rows: list[dict]) -> None:
-    """Reconcile raw.meta_* rows against outputs/console/live_status.json + newer live controls tickets."""
-    p = _live_status_path(root)
-    ls = None
-    if p.exists():
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(d, dict) and any(k in d for k in ("campaigns", "adsets", "ads")):
-                ls = d
-        except (OSError, ValueError):
-            ls = None
+    """Reconcile raw.meta_* rows against outputs/console/live_status.json, outputs/live/today.json, and newer live controls tickets.
+
+    Crucially, also APPENDS net-new ACTIVE campaigns/adsets/ads present in live_status.json (e.g. launched today)
+    that are not yet in raw.meta_* so Atlas AI, Overview, and Ads Manager never miss a same-day launch.
+    """
+    from core.console import live_today  # noqa: PLC0415
+    ls = live_status_data(root)
+    today_camps = live_today.fresh_campaigns(root)
+    seen: set[tuple[str, str]] = {(str(r.get("level") or ""), str(r.get("id") or "")) for r in rows}
     if ls is not None:
         key_map = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}
         live_by = {
@@ -289,11 +302,82 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
             if hit is not None:
                 r["status"] = hit.get("status") or "ACTIVE"
                 r["effective"] = hit.get("effective_status") or "ACTIVE"
+                if hit.get("name"):
+                    r["name"] = str(hit["name"])
                 if hit.get("daily_budget") is not None and lvl != "ad":
                     r["budget"] = api._num(hit.get("daily_budget"), 0)  # noqa: SLF001
             elif str(r.get("effective") or r.get("status") or "").upper() == "ACTIVE":
                 r["status"] = "PAUSED"
                 r["effective"] = "PAUSED"
+        # Append net-new live entities (e.g. campaigns/adsets/ads launched today, absent from raw.meta_*)
+        for lvl, k in key_map.items():
+            for x in ls.get(k) or []:
+                eid = str(x.get("id") or "").strip()
+                if not eid or (lvl, eid) in seen:
+                    continue
+                if str(x.get("effective_status") or x.get("status") or "ACTIVE").upper() != "ACTIVE":
+                    continue
+                parent = (
+                    str(x.get("adset_id")) if lvl == "ad" and x.get("adset_id")
+                    else str(x.get("campaign_id")) if lvl == "adset" and x.get("campaign_id")
+                    else None
+                )
+                cid = eid if lvl == "campaign" else (str(x.get("campaign_id")) if x.get("campaign_id") else None)
+                sp7 = float(x.get("spend_7d") or 0)
+                t_row = today_camps.get(eid) if lvl == "campaign" else None
+                t_sp = float((t_row or {}).get("spend") or 0)
+                t_rev = float((t_row or {}).get("revenue") or (t_row or {}).get("purchase_value") or 0)
+                t_pur = float((t_row or {}).get("purchases") or 0)
+                sp = sp7 if sp7 > 0 else t_sp
+                rows.append({
+                    "id": eid,
+                    "level": lvl,
+                    "name": _s(x.get("name")) or eid,
+                    "parent": parent,
+                    "campaign_id": cid,
+                    "status": _s(x.get("status")) or "ACTIVE",
+                    "effective": _s(x.get("effective_status")) or "ACTIVE",
+                    "budget": api._num(x.get("daily_budget"), 0) if lvl != "ad" else None,  # noqa: SLF001
+                    "y_spend": 0,
+                    "spend": api._num(sp, 0),  # noqa: SLF001
+                    "purchases": api._num(t_pur, 1) if t_pur else 0,  # noqa: SLF001
+                    "revenue": api._num(t_rev, 0) if t_rev else 0,  # noqa: SLF001
+                    "roas": api._num(api._div(t_rev, sp)) if t_rev and sp else None,  # noqa: SLF001
+                    "poas": None,
+                    "last_control": None,
+                    "launched_today": True,
+                })
+                seen.add((lvl, eid))
+    # Overlay fresh today campaign spend onto campaign rows (and append net-new same-day campaigns that were paused after spending)
+    if today_camps:
+        for r in rows:
+            if r.get("level") != "campaign":
+                continue
+            t_row = today_camps.get(str(r.get("id") or ""))
+            if not t_row:
+                continue
+            r["today_spend"] = api._num(t_row.get("spend"), 0)  # noqa: SLF001
+            r["today_revenue"] = api._num(t_row.get("revenue") or t_row.get("purchase_value"), 0)  # noqa: SLF001
+            r["today_purchases"] = api._num(t_row.get("purchases"), 1)  # noqa: SLF001
+            r["today_roas"] = api._num(t_row.get("roas"), 2)  # noqa: SLF001
+        for cid, t_row in today_camps.items():
+            if ("campaign", cid) in seen:
+                continue
+            t_sp = float(t_row.get("spend") or 0)
+            t_rev = float(t_row.get("revenue") or t_row.get("purchase_value") or 0)
+            t_pur = float(t_row.get("purchases") or 0)
+            st_val = "PAUSED" if ls is not None else "ACTIVE"
+            rows.append({
+                "id": cid, "level": "campaign", "name": _s(t_row.get("name")) or cid,
+                "parent": None, "campaign_id": cid, "status": st_val, "effective": st_val,
+                "budget": None, "y_spend": 0, "spend": api._num(t_sp, 0),  # noqa: SLF001
+                "purchases": api._num(t_pur, 1) if t_pur else 0, "revenue": api._num(t_rev, 0) if t_rev else 0,  # noqa: SLF001
+                "roas": api._num(api._div(t_rev, t_sp)) if t_rev and t_sp else None,  # noqa: SLF001
+                "poas": None, "last_control": None, "launched_today": True,
+                "today_spend": api._num(t_sp, 0), "today_revenue": api._num(t_rev, 0),  # noqa: SLF001
+                "today_purchases": api._num(t_pur, 1), "today_roas": api._num(t_row.get("roas"), 2),  # noqa: SLF001
+            })
+            seen.add(("campaign", cid))
     # Also apply any verified live control ticket finished after live_status.json["as_of"]
     as_of = str((ls or {}).get("as_of") or "")[:19]
     paused_camps: set[str] = set()
@@ -342,9 +426,32 @@ def _entity(root: Path, level: str, entity_id: str) -> dict:
         r = con.execute(f"SELECT {namec}, status, effective_status, {bud} FROM raw.{tbl} WHERE {idc} = ?", [entity_id]).fetchone()  # noqa: S608
     finally:
         con.close()
-    if not r:
-        raise ValueError(f"no {level} {entity_id} in the warehouse")
-    return {"name": r[0] or entity_id, "status": r[1], "effective": r[2], "budget": float(r[3]) if r[3] else None}
+    ls = live_status_data(root)
+    ls_bucket = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}[level]
+    ls_hit = next((x for x in ((ls or {}).get(ls_bucket) or []) if str(x.get("id")) == str(entity_id)), None)
+    if r:
+        ent = {"name": r[0] or entity_id, "status": r[1], "effective": r[2], "budget": float(r[3]) if r[3] else None}
+        if ls_hit:
+            ent["name"] = ls_hit.get("name") or ent["name"]
+            ent["status"] = ls_hit.get("status") or "ACTIVE"
+            ent["effective"] = ls_hit.get("effective_status") or "ACTIVE"
+            if level != "ad" and ls_hit.get("daily_budget") is not None:
+                ent["budget"] = float(ls_hit["daily_budget"])
+        return ent
+    if ls_hit:
+        return {
+            "name": ls_hit.get("name") or entity_id,
+            "status": ls_hit.get("status") or "ACTIVE",
+            "effective": ls_hit.get("effective_status") or "ACTIVE",
+            "budget": float(ls_hit["daily_budget"]) if level != "ad" and ls_hit.get("daily_budget") is not None else None,
+        }
+    if level == "campaign":
+        from core.console import live_today  # noqa: PLC0415
+        t_hit = live_today.fresh_campaigns(root).get(str(entity_id))
+        if t_hit:
+            st_val = "PAUSED" if ls is not None else "ACTIVE"
+            return {"name": t_hit.get("name") or entity_id, "status": st_val, "effective": st_val, "budget": None}
+    raise ValueError(f"no {level} {entity_id} in the warehouse")
 
 
 def fmt_money(v) -> str:
@@ -487,7 +594,22 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
     from core.act import deploy, refresh  # noqa: PLC0415
     cfg = cfg or config(root)
     verb = VERB[t["action"]]
-    live = refresh.live_entity(con, t["level"], t["entity_id"])
+    try:
+        live = refresh.live_entity(con, t["level"], t["entity_id"]) or {}
+    except Exception:  # noqa: BLE001
+        live = {}
+    if not live or (t.get("action") == "budget" and live.get("daily_budget") is None):
+        ls = live_status_data(root)
+        ls_bucket = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}.get(t["level"], "")
+        ls_hit = next((x for x in ((ls or {}).get(ls_bucket) or []) if str(x.get("id")) == str(t["entity_id"])), None)
+        if ls_hit:
+            live.setdefault("status", ls_hit.get("status") or "ACTIVE")
+            if t["level"] != "ad" and ls_hit.get("daily_budget") is not None:
+                live["daily_budget"] = float(ls_hit["daily_budget"])
+        if not live.get("status") and t.get("status_before"):
+            live["status"] = t["status_before"]
+        if live.get("daily_budget") is None and t.get("budget_before") is not None:
+            live["daily_budget"] = float(t["budget_before"])
     plan = deploy.build({**t, "level": t["level"]}, live, cfg["account_id"])
     prepared = {"status": "ready", "plan": asdict(plan)}
     calls = [{"tool": c["tool"], "args": {k: v for k, v in c["args"].items()}} for c in plan.mcp]

@@ -21,9 +21,12 @@
 
   /** "BL - TOF - Diwali Sale - Foundation campaign - 24/10" -> {name: "Diwali Sale - Foundation campaign", stage: "TOF"} */
   function parseName(full) {
-    const parts = String(full || "").split(/\s+[-–—]\s+/);
+    let raw = String(full || "").trim();
     let stage = null;
-    if (parts.length >= 3 && /^(TOF|MOF|BOF)$/i.test(parts[1])) { stage = parts[1].toUpperCase(); parts.splice(0, 2); }
+    const leadStage = raw.match(/^(TOF|MOF|BOF)\s*[-–—_]\s*/i);
+    if (leadStage) { stage = leadStage[1].toUpperCase(); raw = raw.slice(leadStage[0].length); }
+    const parts = raw.split(/\s+[-–—]\s+/);
+    if (!stage && parts.length >= 3 && /^(TOF|MOF|BOF)$/i.test(parts[1])) { stage = parts[1].toUpperCase(); parts.splice(0, 2); }
     if (parts.length > 1 && /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(parts[parts.length - 1])) parts.pop();
     return { name: parts.join(" - ") || full, stage };
   }
@@ -184,7 +187,7 @@
   }
 
   /* ------------------------------------------------------------------ today so far: a live, read-only snapshot (the Today date pick) */
-  function liveState(ctx, first) {
+  function liveState(ctx, first, onDone) {
     const L = { data: first, box: null, editSlot: null, onState: null, timer: null, be: null, moneyHidden: false };
     L.running = () => !!(L.data && L.data.state === "running");
     const poll = () => { clearTimeout(L.timer); L.timer = setTimeout(async () => {
@@ -192,7 +195,8 @@
         L.data = await ctx.api("/api/today/live");
         if (L.running()) return poll();
         L.onState && L.onState(false); drawLive(L);
-        UI.toast(L.data.state === "failed" ? "Could not read today: " + (L.data.message || "") : "Today's numbers are up to date.", L.data.state === "failed" ? "err" : "ok");
+        UI.toast(L.data.state === "failed" ? "Could not read today: " + (L.data.message || "") : "Live Meta campaigns & today's numbers synced.", L.data.state === "failed" ? "err" : "ok");
+        if (L.data.state !== "failed" && onDone) onDone();
       } catch (e) { L.onState && L.onState(false); }
     }, 2000); };
     L.start = async ({ quiet = false } = {}) => {
@@ -200,7 +204,7 @@
       try {
         L.data = await ctx.api("/api/today/live", { method: "POST", body: {} });
         L.onState && L.onState(L.running()); drawLive(L);
-        if (L.running()) { if (!quiet) UI.toast("Reading today's numbers from Meta (read only)…"); poll(); }
+        if (L.running()) { if (!quiet) UI.toast("Syncing live Meta campaigns & today's numbers…"); poll(); }
         else if (L.data.state === "failed" && !quiet) UI.toast(L.data.message || "Could not read today.", "err");
       } catch (e) { if (!quiet) UI.toast(e.message, "err"); }
     };
@@ -428,14 +432,16 @@
       aBtn.setAttribute("aria-expanded", String(open === "brief")); pBtn.setAttribute("aria-expanded", String(open === "apply"));
       aBtn.classList.toggle("on", open === "brief");
     }
+    const spLabel = c.metrics_source === "today_live" ? "Spend (today)" : "Spend";
+    const revLabel = c.metrics_source === "today_live" ? "Revenue (today)" : "Revenue";
     const card = h("article", { class: "ov-c", dataset: { id: c.id } },
       h("div", { class: "ov-c-top" },
         h("div", { class: "ov-nm" }, h("div", { class: "ov-nm-1" }, stage, h("b", { title: c.name }, n.name)), structEl),
         h("dl", { class: "ov-nums" },
-          h("div", null, h("dt", null, "Spend"), h("dd", { class: "num" }, fmt.inr(c.spend))),
-          h("div", null, h("dt", null, "Revenue"), h("dd", { class: "num" }, fmt.inr(c.revenue))),
+          h("div", null, h("dt", null, spLabel), h("dd", { class: "num" }, fmt.inr(c.spend))),
+          h("div", null, h("dt", null, revLabel), h("dd", { class: "num" }, fmt.inr(c.revenue))),
           h("div", null, h("dt", null, K.term(c.metric === "poas" ? "poas" : c.metric === "cpa" ? "cpa" : "roas")), mv)),
-        h("div", { class: "ov-tr" }, html(trendSvg(c.trend || [], c.target, ov.trend_days || [], f, `${n.name}: ${lab} by day, last 14 days`)), h("small", null, "14 days"))),
+        h("div", { class: "ov-tr" }, html(trendSvg(c.trend || [], c.target, ov.trend_days || [], f, `${n.name}: ${lab} by day, last 14 days`)), h("small", null, c.launched_today ? "New today" : "14 days"))),
       h("div", { class: "ov-c-bot" },
         h("span", { class: "ov-now" }, h("span", { class: "ov-k" }, "Stance"), doing),
         lever,
@@ -619,17 +625,12 @@
     el.classList.add("td2");
     K.pageInfo({ body: "Am I making money, and what do I do to each live campaign?", more: "overview" });
     const redraw = () => render(el, ctx);
-    // When Today is selected, put Today so far RIGHT AT THE TOP and auto-refresh live Meta MCP + Metabase on launch!
+    // When Today is selected, put Today so far RIGHT AT THE TOP (global boot auto-sync handles live Meta refresh across all screens).
     if (liveMode) {
-      const L = liveState(ctx, live);
+      const L = liveState(ctx, live, redraw);
       L.be = t && ok(t.breakeven_roas) ? +t.breakeven_roas : null;
       L.moneyHidden = !!(t && t.money_hidden) || !!window.UI.moneyHidden;
       el.append(liveBlock(L));
-      const s = live && live.fresh ? live.snapshot : null;
-      const old = !s || (Date.now() - new Date(s.as_of).getTime()) > 5 * 60e3;
-      const key = "aib-live-auto-launch";
-      let done = null; try { done = sessionStorage.getItem(key); } catch (e) { done = "1"; }
-      if (old && !L.running() && !done) { try { sessionStorage.setItem(key, "1"); } catch (e) { /* private window */ } L.start({ quiet: true }); }
     }
     if (t && t.series && t.series.length) {   // the tiles: the picked dates (the last 30 whole days when Today is picked)
       // Today picked: the tiles are the last 30 whole days, so say which days (the date button names today)

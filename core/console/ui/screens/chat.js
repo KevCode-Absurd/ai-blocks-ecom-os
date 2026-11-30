@@ -445,6 +445,8 @@
     if (data.mode) S.mode = data.mode;
     if (data.dry_run !== undefined) S.dryRun = !!data.dry_run;
     if (data.model) S.model = data.model;
+    if ("live_status_as_of" in data) S.liveStatusAsOf = data.live_status_as_of;
+    if ("today_live_as_of" in data) S.todayLiveAsOf = data.today_live_as_of;
     if (Array.isArray(data.starter_prompts) && data.starter_prompts.length) {
       S.starterPrompts = data.starter_prompts;
     }
@@ -1000,7 +1002,22 @@
         },
           h("i", { class: "cp-model-dot", "aria-hidden": "true" }),
           h("span", { class: "cp-model-lbl" }, modelText),
-          h("span", { class: "cp-model-chg" }, "Switch"))),
+          h("span", { class: "cp-model-chg" }, "Switch")),
+        h("button", {
+          type: "button",
+          class: "cp-model-badge",
+          style: { width: "100%", textAlign: "left", cursor: "pointer" },
+          title: "Sync live Meta campaigns & today's spend so Atlas AI sees newly launched or toggled campaigns",
+          onclick: async () => {
+            if (window.UI && window.UI.syncLiveMeta) {
+              await window.UI.syncLiveMeta({ quiet: false, force: true });
+            }
+          },
+        },
+          h("i", { class: "cp-model-dot", style: { background: "var(--pos, #10b981)" }, "aria-hidden": "true" }),
+          h("span", { class: "cp-model-lbl" },
+            S.liveStatusAsOf ? `Meta live · ${formatRelativeShort(S.liveStatusAsOf)}` : "Meta live status"),
+          h("span", { class: "cp-model-chg" }, "↻ Sync"))),
       h("div", { class: "cp-sec-h" },
         h("span", null, "Conversations"),
         h("span", { class: "num" }, String((S.threads || []).length))),
@@ -1793,7 +1810,11 @@
   if (typeof UI.register === "function") {
     UI.register(SCREEN_DEF);
   } else {
-    window.SCREENS = window.SCREENS || [];
+    addEventListener("aib:live-synced", () => {
+    loadCopilotState({ silent: true }).then(() => syncAllViews({ keepComposer: true })).catch(() => {});
+  });
+
+  window.SCREENS = window.SCREENS || [];
     window.SCREENS.push(SCREEN_DEF);
   }
 })();

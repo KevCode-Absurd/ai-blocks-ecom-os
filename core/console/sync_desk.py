@@ -42,12 +42,31 @@ def _source_freshness(root: Path) -> dict:
     # Check live-today snapshot (outputs/live/today.json)
     live_at = None
     live_date = None
+    live_age_sec = None
+    live_has_campaigns = False
     live_p = root / "outputs" / "live" / "today.json"
     if live_p.exists():
         try:
             lv = json.loads(live_p.read_text(encoding="utf-8"))
             live_at = lv.get("as_of") or lv.get("fetched_at") or lv.get("at")
             live_date = str(lv.get("date") or "")[:10] or None
+            live_has_campaigns = isinstance(lv.get("campaigns"), list)
+            live_age_sec = max(0, int(datetime.now().timestamp() - live_p.stat().st_mtime))
+        except (OSError, ValueError):
+            pass
+
+    # Check live Meta status snapshot (outputs/console/live_status.json)
+    status_at = None
+    status_age_sec = None
+    status_campaigns = 0
+    status_p = root / "outputs" / "console" / "live_status.json"
+    if status_p.exists():
+        try:
+            ls_data = json.loads(status_p.read_text(encoding="utf-8"))
+            if isinstance(ls_data, dict):
+                status_at = ls_data.get("as_of")
+                status_campaigns = len(ls_data.get("campaigns") or [])
+                status_age_sec = max(0, int(datetime.now().timestamp() - status_p.stat().st_mtime))
         except (OSError, ValueError):
             pass
 
@@ -86,6 +105,12 @@ def _source_freshness(root: Path) -> dict:
         "today": today_str,
         "yesterday": yesterday,
         "stale": stale,
+        "live_status_as_of": status_at,
+        "live_status_age_sec": status_age_sec,
+        "live_campaigns_count": status_campaigns,
+        "today_live_fresh": bool(live_date == today_str),
+        "today_live_age_sec": live_age_sec if live_date == today_str else None,
+        "today_live_has_campaigns": bool(live_date == today_str and live_has_campaigns),
         "sources": {
             "meta": {
                 "label": "Meta Ads",
@@ -93,6 +118,7 @@ def _source_freshness(root: Path) -> dict:
                 "days_behind": meta_lag,
                 "ok": meta_lag is not None and meta_lag <= 1,
                 "today_live_at": live_at if live_date == today_str else None,
+                "live_status_at": status_at,
             },
             "store": {
                 "label": "Store / Metabase",
@@ -117,7 +143,33 @@ def status(root: Path) -> dict:
     root = Path(root)
     base = controls.refresh_status(root)
     fresh = _source_freshness(root)
-    return {**base, **fresh}
+    from core.console import live_today  # noqa: PLC0415
+    live_state = dict(live_today.STATE)
+    return {**base, **fresh, "live_refresh": live_state}
+
+
+def trigger_live(root: Path, body: dict | None = None) -> dict:
+    """Fast live Meta sync: active campaigns/adsets/ads + today's account & campaign metrics + store orders.
+    Skips if already fresh within max_age_sec unless force=True."""
+    from core.console import live_today  # noqa: PLC0415
+    root = Path(root)
+    body = body or {}
+    force = bool(body.get("force", True))
+    max_age = int(body.get("max_age_sec") or 300)
+    fresh = _source_freshness(root)
+    already_fresh = (
+        not force
+        and fresh.get("today_live_fresh")
+        and fresh.get("today_live_has_campaigns")
+        and fresh.get("today_live_age_sec") is not None
+        and fresh["today_live_age_sec"] <= max_age
+        and fresh.get("live_status_age_sec") is not None
+        and fresh["live_status_age_sec"] <= max_age
+    )
+    if already_fresh:
+        return {**status(root), "started": False, "skipped": True, "reason": "already_fresh"}
+    snap = live_today.refresh(root, include_live_status=True)
+    return {**status(root), "started": snap.get("state") == "running", "skipped": False, "live": snap}
 
 
 def trigger_all(root: Path, body: dict | None = None) -> dict:
@@ -146,6 +198,11 @@ def _r_sync_status(root, q, ctx):
 
 
 _r_sync_status.nocache = True
+
+
+@route_post("desk/sync/live", role="editor")
+def _r_sync_live(root, body, ctx):
+    return trigger_live(root, body)
 
 
 @route_post("desk/sync/all", role="owner")

@@ -231,6 +231,12 @@ def _stance(cid: str, row: dict, rec: dict | None, waiting: list[dict], change: 
         detail = (change.get("result") or f"{_change_words(change)}{' ' + name if name else ''}") + (f" on {when}" if when else "")
         return {"text": _change_words(change), "tone": "neutral", "detail": detail + (" (dry run, nothing sent to Meta)." if dry else "."),
                 "at": when}
+    if row.get("launched_today"):
+        nas = row.get("live_adsets")
+        nad = row.get("live_ads")
+        kids = f" with {nas} ad set{'s' if nas != 1 else ''} and {nad} ad{'s' if nad != 1 else ''}" if nas is not None and nad is not None else ""
+        return {"text": "Launched today · live", "tone": "neutral",
+                "detail": f"Launched in Meta since the last warehouse pull{kids}. Give it a few days before judging."}
     if first_spend and first_spend > _day(last, -NEW_DAYS):
         return {"text": "Learning: new", "tone": "neutral", "detail": f"First spend on {first_spend}. Give it a week before judging it."}
     v, t, m = row.get("value"), row.get("target"), row.get("metric")
@@ -304,6 +310,7 @@ def _data_key(root: Path) -> tuple:
     root = Path(root)
     return (insights._mtime(root / "warehouse.duckdb"), insights._mtime(root / "warehouse.duckdb.wal"),  # noqa: SLF001
             insights._mtime(root / "outputs" / "console" / "live_status.json"),  # noqa: SLF001
+            insights._mtime(root / "outputs" / "live" / "today.json"),  # noqa: SLF001
             insights._mtime(goal_prefs.path(root)), insights._mtime(root / "goal.yaml"),  # noqa: SLF001
             insights._mtime(root / "outputs" / "act" / "controls.jsonl"))  # noqa: SLF001
 
@@ -443,8 +450,22 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
             if metric == "cpa":
                 return _r(x["spend"] / x["purchases"], 0) if x["purchases"] else None
             return _r(x["purchase_value"] / x["spend"])
+        t_sp = _f(c.get("today_spend"))
+        t_rev = _f(c.get("today_revenue"))
+        t_pur = _f(c.get("today_purchases"))
+        using_today = (sp == 0.0 and t_sp > 0.0)
+        if using_today:
+            sp, rev, pur = t_sp, t_rev, t_pur
+            gp = (t_rev * float(win)) if (metric == "poas" and win is not None) else None
+            val = (gp / sp if metric == "poas" and sp and gp is not None
+                   else rev / sp if metric == "roas" and sp
+                   else sp / pur if metric == "cpa" and pur else None)
         row = {"id": cid, "name": c["name"], "objective": c.get("objective"), "budget_level": c.get("budget_level"),
                "daily_budget": c.get("daily_budget"), "live_adsets": c.get("live_adsets"), "live_ads": c.get("live_ads"),
+               "launched_today": bool(c.get("launched_today")),
+               "metrics_source": "today_live" if using_today else "warehouse",
+               "today_spend": c.get("today_spend"), "today_revenue": c.get("today_revenue"),
+               "today_purchases": c.get("today_purchases"), "today_roas": c.get("today_roas"),
                "spend": _r(sp, 0), "revenue": _r(rev, 0), "purchases": _r(pur, 0), "metric": metric,
                "value": _r(val, 0 if metric == "cpa" else 2), "target": target,
                "roas": _r(rev / sp) if sp else None,

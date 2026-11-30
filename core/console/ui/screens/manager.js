@@ -55,19 +55,20 @@
     { k: "cost_lpv", label: "Cost / view", f: money },
     { k: "add_to_cart", label: "Adds to cart", f: num, tip: "People who added a product to cart. [[add-to-cart]]" },
   ];
-  const S = { level: "campaign", show: "spent", q: "", by: "", sort: "spend", desc: true, sel: new Map(), open: new Set(),
+  const S = { level: "campaign", show: "delivery", q: "", by: "", sort: "spend", desc: true, sel: new Map(), open: new Set(),
     data: {}, kids: {}, bd: null, el: null, ctx: null, prio: null, limit: 300, renderId: 0, drawId: 0 };
   const key = (r) => r.level + ":" + r.id;
   const apiShow = () => (S.show === "all" ? "all" : "delivery");
+  const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
 
   /* ---------------------------------------------------------------- data */
   const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   async function load(level, parent) {
-    const r = S.ctx.range;
+    const rd = reqDates(S.ctx.range);
     const sw = apiShow();
-    const ck = [level, parent || "", r.from, r.to, sw].join("|");
+    const ck = [level, parent || "", rd.from, rd.to, sw].join("|");
     if (S.data[ck]) return S.data[ck];
-    const d = await S.ctx.api(`/api/manager?${qs({ from: r.from, to: r.to, level, parent, show: sw })}`);
+    const d = await S.ctx.api(`/api/manager?${qs({ from: rd.from, to: rd.to, level, parent, show: sw })}`);
     S.data[ck] = d;
     return d;
   }
@@ -77,6 +78,7 @@
     return S.ctx.api(`/api/manager/breakdown?${qs({ from: r.from, to: r.to, level, by: S.by, ids: ids.join(",") })}`);
   }
   const forget = () => { S.data = {}; S.kids = {}; S.bd = null; };
+  addEventListener("aib:live-synced", forget);
 
   /* ---------------------------------------------------------------- render */
   async function render(el, ctx) {
@@ -109,6 +111,7 @@
   function summaryStrip(d) {
     const allRows = d.rows || [];
     const spentRows = allRows.filter((r) => (+r.spend || 0) > 0);
+    const activeRows = allRows.filter((r) => String(r.effective || r.status || "").toUpperCase() === "ACTIVE");
     const hiddenZero = S.show === "spent" ? allRows.length - spentRows.length : 0;
     const t = d.totals || {}, be = d.breakeven_roas;
     const period = d.from === d.to ? `on ${fmt.date(d.from)}` : `from ${fmt.range(d.from, d.to)}`;
@@ -116,12 +119,21 @@
     const roas = ok(t.roas) ? x2(t.roas) : null;
     const below = ok(t.roas) && ok(be) && +t.roas < +be;
     const tone = !spentRows.length ? "neutral" : below ? "bad" : ok(be) ? "good" : "neutral";
+    const liveNote = d.includes_today
+      ? (d.today_live_as_of ? ` · live ${String(d.today_live_as_of).slice(11, 16)}` : " · live today")
+      : "";
     const text = spentRows.length
-      ? `${spentRows.length} ${unit} spent ${money(t.spend)} (${period})${roas ? ` · ${roas} ROAS${ok(be) ? ` vs ${x2(be)} b/e` : ""}` : ""}`
-      : `No ${ONE[d.level]}s spent (${period})`;
+      ? `${spentRows.length} ${unit} spent ${money(t.spend)} (${period}${liveNote})${roas ? ` · ${roas} ROAS${ok(be) ? ` vs ${x2(be)} b/e` : ""}` : ""}`
+      : activeRows.length
+        ? `${activeRows.length} active ${ONE[d.level]}${activeRows.length === 1 ? "" : "s"} (${period}${liveNote}) · ₹0 spent so far`
+        : `No ${ONE[d.level]}s spent (${period}${liveNote})`;
     return h("div", { class: ["am-verdict", "k-" + tone] },
       h("i", { class: "k-hd-dot", "aria-hidden": "true" }),
       h("p", { class: "am-v-text num" }, text),
+      d.includes_today && window.UI.syncLiveMeta
+        ? h("button", { type: "button", class: "btn text sm am-v-btn", onclick: () => { forget(); window.UI.syncLiveMeta({ quiet: false, force: true }); } },
+            d.today_live_campaigns ? "↻ Sync live Meta" : "↻ Pull live today")
+        : null,
       hiddenZero > 0 ? h("button", { type: "button", class: "btn text sm am-v-btn", onclick: () => { S.show = "delivery"; render(S.el, S.ctx); } },
         `+${hiddenZero} at ₹0`) : null);
   }
@@ -344,7 +356,9 @@
     };
     const effText = effUp && effUp !== stUp
       ? (PLAIN_STATUS[effUp] !== undefined ? PLAIN_STATUS[effUp] : effUp.toLowerCase().replace(/_/g, " "))
-      : (stUp === "PAUSED" ? "Off" : stUp === "ACTIVE" && !(+r.spend > 0) ? "On · ₹0 spent" : null);
+      : (stUp === "PAUSED" ? "Off"
+        : r.launched_today ? (+r.spend > 0 ? "Launched today · live" : "Launched today · ₹0 so far")
+        : stUp === "ACTIVE" && !(+r.spend > 0) ? "On · ₹0 spent" : null);
     const eff = effText ? h("small", { class: "am-eff" }, effText) : null;
     const name = h("td", { class: "am-nm" }, ...guides(depth, rails, last), h("span", { class: "am-ind", style: { "--d": depth } }, tw,
       h("span", { class: "am-nmw" }, h("b", null,

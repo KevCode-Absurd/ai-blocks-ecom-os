@@ -902,6 +902,11 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
             "purchases": _num(r.get("purchases"), 1) or 0,
             "roas": _num(r.get("roas"), 2),
             "poas": _num(r.get("poas"), 2),
+            "launched_today": bool(r.get("launched_today")),
+            "today_spend": _num(r.get("today_spend"), 0),
+            "today_revenue": _num(r.get("today_revenue"), 0),
+            "today_purchases": _num(r.get("today_purchases"), 1),
+            "today_roas": _num(r.get("today_roas"), 2),
         }
         entity_index[(lv, eid)] = rec
         if lv == "campaign":
@@ -953,6 +958,11 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
             "purchases": c["purchases"],
             "roas": c["roas"],
             "poas": c["poas"],
+            **({"launched_today": True} if c.get("launched_today") else {}),
+            **({"today_spend": c["today_spend"]} if c.get("today_spend") is not None else {}),
+            **({"today_revenue": c["today_revenue"]} if c.get("today_revenue") is not None else {}),
+            **({"today_purchases": c["today_purchases"]} if c.get("today_purchases") is not None else {}),
+            **({"today_roas": c["today_roas"]} if c.get("today_roas") is not None else {}),
         }
         for c in selected_camps
     ]
@@ -1051,6 +1061,18 @@ def _build_stack_context(
                     for k in ("revenue", "orders", "gross_profit", "aov")
                     if st.get(k) is not None
                 } if st else None,
+                "campaigns": [
+                    {
+                        "id": c.get("id"),
+                        "name": c.get("name"),
+                        "spend": c.get("spend"),
+                        "revenue": c.get("revenue"),
+                        "purchases": c.get("purchases"),
+                        "roas": c.get("roas"),
+                    }
+                    for c in (snap.get("campaigns") or [])[:15]
+                    if isinstance(c, dict)
+                ],
                 "store_note": snap.get("store_note"),
             }
         else:
@@ -1079,6 +1101,8 @@ def _build_stack_context(
 
     # 5. Live & Paused Campaigns (+ Top Ad Sets)
     camps, adsets, entity_index = _extract_ads_context(root, user_msg)
+    ls_meta = controls.live_status_data(root) or {}
+    ctx["live_status_as_of"] = ls_meta.get("as_of")
     ctx["campaigns"] = camps
     ctx["top_adsets"] = adsets
 
@@ -1926,6 +1950,9 @@ def get_state(root: Path) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
+    ls_meta = controls.live_status_data(root) or {}
+    lt_meta = live_today.snapshot(root) or {}
+    lt_snap = lt_meta.get("snapshot") if isinstance(lt_meta.get("snapshot"), dict) else {}
     return {
         "threads": threads,
         "active_thread": active_thread,
@@ -1937,6 +1964,8 @@ def get_state(root: Path) -> dict:
         "route": cfg.get("route", "mcp"),
         "model": _model_info(root),
         "starter_prompts": _starter_prompts(root),
+        "live_status_as_of": ls_meta.get("as_of"),
+        "today_live_as_of": lt_snap.get("as_of") if lt_meta.get("fresh") else None,
     }
 
 

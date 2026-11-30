@@ -213,8 +213,8 @@ def _once(root: Path, name: str, fn):
 def _cache_key(root: Path, *parts) -> tuple:
     root = Path(root)
     return (str(root), *parts, _mtime(root / "warehouse.duckdb"), _mtime(root / "warehouse.duckdb.wal"),
-            _mtime(root / "outputs" / "console" / "live_status.json"), _mtime(goal_prefs.path(root)),
-            _mtime(root / "goal.yaml"), _mtime(root / "tuning.yaml"))
+            _mtime(root / "outputs" / "console" / "live_status.json"), _mtime(root / "outputs" / "live" / "today.json"),
+            _mtime(goal_prefs.path(root)), _mtime(root / "goal.yaml"), _mtime(root / "tuning.yaml"))
 
 
 def _cached(key, fn):
@@ -361,6 +361,7 @@ def _budget_level(c: dict, kids: list[dict]) -> str | None:
 
 
 def _sets(root: Path, con) -> dict:
+    from core.console import live_today  # noqa: PLC0415
     last = _last_date(con)
     status = _status(root, con)
     out = {"live": [], "not_delivering": [], "non_sales": [], "as_of": last, "status_source": status["source"],
@@ -369,6 +370,8 @@ def _sets(root: Path, con) -> dict:
         return out
     sp = _spend_by_campaign(con, last)
     spend = {r["id"]: r for r in sp.to_dict("records")} if not sp.empty else {}
+    today_camps = live_today.fresh_campaigns(root)
+    known_camps = set(status["structure"]["campaigns"]["id"]) if not status["structure"]["campaigns"].empty else set()
     fresh = status["source"] == "meta_live"
     days = LIVE_DAYS if fresh else STALE_LIVE_DAYS
     kids_as: dict = {}
@@ -378,31 +381,45 @@ def _sets(root: Path, con) -> dict:
     for a in status["ads"].values():
         kids_ad.setdefault(str(a.get("campaign_id")), []).append(a)
 
-    def item(cid, c, s, n_as, n_ad, new=False):
+    def item(cid, c, s, n_as, n_ad, new=False, launched_today=False):
         kids = kids_as.get(cid, [])
         bud = _f(c.get("daily_budget")) or sum(_f(k.get("daily_budget")) for k in kids) or None
         ls = s.get("last_spend") if s else None
-        return {"id": cid, "name": c.get("name") or (s or {}).get("name") or cid, "objective": c.get("objective"),
+        t_row = today_camps.get(cid) or {}
+        t_sp = _f(t_row.get("spend"))
+        t_rev = _f(t_row.get("revenue") or t_row.get("purchase_value"))
+        t_pur = _f(t_row.get("purchases"))
+        return {"id": cid, "name": c.get("name") or (s or {}).get("name") or t_row.get("name") or cid,
+                "objective": c.get("objective") or t_row.get("objective"),
                 "budget_level": _budget_level(c, kids), "daily_budget": _r(bud, 0), "live_adsets": n_as, "live_ads": n_ad,
                 "last_spend_date": str(ls)[:10] if ls is not None and ls == ls else None,
-                "spend_7d": _r(_f((s or {}).get("s7")) or _f(c.get("spend_7d")), 0),
-                "status": "unknown" if new else "ACTIVE", "new_since_structure": new}
+                "spend_7d": _r(_f((s or {}).get("s7")) or _f(c.get("spend_7d")) or t_sp, 0),
+                "today_spend": _r(t_sp, 0) if t_sp > 0 else None,
+                "today_revenue": _r(t_rev, 0) if t_sp > 0 else None,
+                "today_purchases": _r(t_pur, 0) if t_sp > 0 else None,
+                "today_roas": _r(t_rev / t_sp, 2) if t_sp > 0 else None,
+                "launched_today": bool(launched_today),
+                "status": "unknown" if new else "ACTIVE", "new_since_structure": new or launched_today}
 
     for cid, c in status["camps"].items():
         s = spend.get(cid) or {}
+        t_sp = _f((today_camps.get(cid) or {}).get("spend"))
         n_as = len(kids_as.get(cid, [])) if status["has_adsets"] else None
         n_ad = len(kids_ad.get(cid, [])) if status["has_ads"] else None
-        recent = _f(s.get("s7" if fresh else "s3")) > 0 or (fresh and _f(c.get("spend_7d")) > 0)
-        it = item(cid, c, s, n_as, n_ad)
-        if recent and (n_as is None or n_as > 0) and (n_ad is None or n_ad > 0):
+        has_children = (n_as is None or n_as > 0) and (n_ad is None or n_ad > 0)
+        is_brand_new = fresh and (cid not in known_camps) and (s.get("last_spend") is None or s.get("last_spend") != s.get("last_spend"))
+        recent = _f(s.get("s7" if fresh else "s3")) > 0 or (fresh and _f(c.get("spend_7d")) > 0) or (fresh and t_sp > 0)
+        it = item(cid, c, s, n_as, n_ad, launched_today=is_brand_new)
+        if (recent or is_brand_new) and has_children:
             obj = str(c.get("objective") or "").upper()
             (out["live"] if (not obj or obj in SALES_OBJECTIVES) else out["non_sales"]).append(it)
         else:
-            it["reason"] = (f"no spend in the last {days} days of data" if not recent
-                            else "no ad set switched on" if n_as == 0 else "no ad switched on")
+            it["reason"] = ("no ad set switched on" if n_as == 0
+                            else "no ad switched on" if n_ad == 0
+                            else f"no spend in the last {days} days of data")
             out["not_delivering"].append(it)
     if not fresh:   # the snapshot is old: a campaign it does not know that is spending now is new, and live
-        known = set(status["structure"]["campaigns"]["id"]) if not status["structure"]["campaigns"].empty else set()
+        known = known_camps
         kids = _new_children(con, last)
         for cid, s in spend.items():
             if cid in known or cid in status["camps"] or _f(s.get("s2")) <= 0:
@@ -411,7 +428,7 @@ def _sets(root: Path, con) -> dict:
             out["live"].append(item(cid, {"name": s.get("name")}, s, int(k.adset_id.nunique()) if not k.empty else None,
                                     int(k.ad_id.nunique()) if not k.empty else None, new=True))
     for k in ("live", "not_delivering", "non_sales"):
-        out[k].sort(key=lambda r: (-(r.get("spend_7d") or 0), str(r.get("last_spend_date") or ""), r["name"]), reverse=False)
+        out[k].sort(key=lambda r: (-(r.get("spend_7d") or 0), -(r.get("today_spend") or 0), str(r.get("last_spend_date") or ""), r["name"]), reverse=False)
     out["not_delivering"].sort(key=lambda r: str(r.get("last_spend_date") or ""), reverse=True)
     return out
 

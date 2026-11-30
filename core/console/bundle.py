@@ -348,7 +348,8 @@ class ApiCache:
         root = Path(root)
         sig = (tuple(self._scan(root, dirs=False)), tuple(self._scan(root / "inputs", True)),
                tuple(self._scan(root / "outputs" / "act")), tuple(self._scan(root / "outputs" / "console")),
-               tuple(self._scan(root / "outputs" / "desk", True)), time.strftime("%Y-%m-%d"))
+               tuple(self._scan(root / "outputs" / "desk", True)), tuple(self._scan(root / "outputs" / "live")),
+               time.strftime("%Y-%m-%d"))
         sig = (hashlib.sha1(repr(sig).encode()).hexdigest(),)
         self._sig[k] = (now, sig)
         return sig

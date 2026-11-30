@@ -65,24 +65,141 @@ def _totals(t: dict) -> dict:
 KEYS = ("spend", "purchase_value", "purchases", "impressions", "link_clicks")
 
 
+def fresh_campaigns(root: Path, day_str: str | None = None) -> dict[str, dict]:
+    """{campaign_id: today_metrics} when outputs/live/today.json is fresh for day_str (default today), else {}."""
+    want = str(day_str or date.today().isoformat())[:10]
+    p = _path(root)
+    if not p.exists():
+        return {}
+    try:
+        s = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(s, dict) or str(s.get("date") or "")[:10] != want:
+        return {}
+    out: dict[str, dict] = {}
+    for c in s.get("campaigns") or []:
+        if isinstance(c, dict) and c.get("id"):
+            out[str(c["id"])] = c
+    return out
+
+
+def _account_id(root: Path) -> str:
+    from core.connect import connections  # noqa: PLC0415
+    return str((connections.load(Path(root)).get("meta") or {}).get("account_id") or "")
+
+
 def meta_item(root: Path, day: date) -> dict:
     """The sync plan's account-level item, narrowed to one day. Read-only: the same tool and fields as the nightly pull."""
-    plan = json.loads((Path(root) / "outputs" / "sync" / "meta_mcp_plan.json").read_text(encoding="utf-8"))
-    base = next((i for i in plan["items"] if i.get("item") == "account_daily"), None)
-    if not base:
-        raise RuntimeError("the sync plan has no account_daily item; run Refresh data once first")
-    it = copy.deepcopy(base)
-    it["args"]["time_range"] = json.dumps({"since": day.isoformat(), "until": day.isoformat()})
-    it["args"]["time_increment"] = "1"
-    it["window"] = [day.isoformat(), day.isoformat()]
-    it["why"] = "today so far, for the Today screen (not stored in the warehouse)"
-    return it
+    from core.connect import meta_mcp  # noqa: PLC0415
+    plan_p = Path(root) / "outputs" / "sync" / "meta_mcp_plan.json"
+    base = None
+    if plan_p.exists():
+        try:
+            plan = json.loads(plan_p.read_text(encoding="utf-8"))
+            base = next((i for i in plan.get("items") or [] if i.get("item") == "account_daily"), None)
+        except (OSError, ValueError):
+            base = None
+    if base:
+        it = copy.deepcopy(base)
+        it["args"]["time_range"] = json.dumps({"since": day.isoformat(), "until": day.isoformat()})
+        it["args"]["time_increment"] = "1"
+        it["window"] = [day.isoformat(), day.isoformat()]
+        it["why"] = "today so far, for the Today screen (not stored in the warehouse)"
+        return it
+    acct = _account_id(root)
+    if not acct:
+        raise RuntimeError("the sync plan has no account_daily item and connections.yaml has no meta.account_id")
+    return {
+        "item": "account_daily",
+        "tool": "ads_get_ad_entities",
+        "args": {
+            "ad_account_id": acct.removeprefix("act_"),
+            "level": "ad_account",
+            "time_increment": "1",
+            "time_range": json.dumps({"since": day.isoformat(), "until": day.isoformat()}),
+            "fields": meta_mcp.FIELDS_BY_LEVEL["ad_account"],
+            "object_state": "live",
+            "limit": 100,
+            "include_additional_context": False,
+            "reporting_purpose": ["metric_lookup"],
+            "advertiser_job": "report_measure_or_look_up",
+        },
+        "window": [day.isoformat(), day.isoformat()],
+        "why": "today so far, for the Today screen (not stored in the warehouse)",
+    }
+
+
+def campaign_today_item(root: Path, day: date) -> dict | None:
+    """Read-only campaign-level insights for today so far (spend, purchases, revenue, clicks per campaign)."""
+    from core.connect import meta_mcp  # noqa: PLC0415
+    acct = _account_id(root)
+    if not acct:
+        return None
+    return {
+        "item": "campaign_today",
+        "tool": "ads_get_ad_entities",
+        "args": {
+            "ad_account_id": acct.removeprefix("act_"),
+            "level": "campaign",
+            "time_increment": "1",
+            "time_range": json.dumps({"since": day.isoformat(), "until": day.isoformat()}),
+            "fields": meta_mcp.FIELDS_BY_LEVEL["campaign"],
+            "filtering": [{"field": "amount_spent", "operator": "GREATER_THAN", "value": ["0"]}],
+            "object_state": "live",
+            "limit": 500,
+            "include_additional_context": False,
+            "reporting_purpose": ["metric_lookup"],
+            "advertiser_job": "report_measure_or_look_up",
+        },
+        "window": [day.isoformat(), day.isoformat()],
+        "why": "today's campaign-level spend and revenue so far (not stored in the warehouse)",
+    }
 
 
 def meta_totals(text: str) -> dict:
     from core.connect import meta_mcp  # noqa: PLC0415
     rows = meta_mcp.insight_rows("account_daily", {"result_raw": text})
     return _totals({k: sum(_num(r.get(k)) for r in rows) for k in KEYS})
+
+
+def campaign_totals(text: str) -> list[dict]:
+    """Parse campaign-level today insights into normalized per-campaign dicts."""
+    from core.connect import meta_mcp  # noqa: PLC0415
+    rows = meta_mcp.insight_rows("campaign_daily", {"result_raw": text})
+    by_id: dict[str, dict] = {}
+    extra_keys = ("reach", "landing_page_views", "add_to_cart")
+    for r in rows:
+        cid = str(r.get("campaign_id") or "").strip()
+        if not cid:
+            continue
+        cur = by_id.setdefault(cid, {
+            "id": cid,
+            "name": r.get("campaign_name") or cid,
+            "objective": r.get("objective") or "",
+            **{k: 0.0 for k in (*KEYS, *extra_keys)},
+        })
+        if r.get("campaign_name"):
+            cur["name"] = r.get("campaign_name")
+        if r.get("objective"):
+            cur["objective"] = r.get("objective")
+        for k in (*KEYS, *extra_keys):
+            cur[k] += _num(r.get(k))
+    out: list[dict] = []
+    for cid, cur in by_id.items():
+        t = _totals(cur)
+        out.append({
+            "id": cid,
+            "name": cur["name"],
+            "objective": cur["objective"],
+            "purchase_value": round(cur["purchase_value"], 2),
+            "reach": int(cur["reach"]),
+            "landing_page_views": int(cur["landing_page_views"]),
+            "add_to_cart": int(cur["add_to_cart"]),
+            **t,
+        })
+    out.sort(key=lambda x: (-(x.get("spend") or 0), x.get("name") or ""))
+    return out
 
 
 def meta_today_api(account_id: str, token: str, day: date, transport=None) -> dict:
@@ -98,6 +215,36 @@ def meta_today_api(account_id: str, token: str, day: date, transport=None) -> di
                                                  "fields": "spend,impressions,clicks,inline_link_clicks,actions,action_values"}))
     ms = [mp.metrics(r) for r in rows]
     return _totals({k: sum(_num(m.get(k)) for m in ms) for k in KEYS})
+
+
+def meta_campaigns_today_api(account_id: str, token: str, day: date, transport=None) -> list[dict]:
+    """Today's campaign-level totals via read-only Graph API token (best-effort)."""
+    from core.connect import meta_pull as mp  # noqa: PLC0415
+    client = mp.GraphClient(token, transport=transport, log=lambda *_: None, max_retries=2)
+    act = account_id if str(account_id).startswith("act_") else f"act_{account_id}"
+    client.step = "live_today_campaigns"
+    rows = list(client.paged(f"{act}/insights", {
+        "level": "campaign", "time_increment": "1",
+        "time_range": json.dumps({"since": day.isoformat(), "until": day.isoformat()}),
+        "fields": "campaign_id,campaign_name,objective,spend,impressions,reach,clicks,inline_link_clicks,actions,action_values",
+    }))
+    out: list[dict] = []
+    for r in rows:
+        cid = str(r.get("campaign_id") or "").strip()
+        if not cid:
+            continue
+        m = mp.metrics(r)
+        t = _totals({k: _num(m.get(k)) for k in KEYS})
+        out.append({
+            "id": cid, "name": r.get("campaign_name") or cid, "objective": r.get("objective") or "",
+            "purchase_value": round(_num(m.get("purchase_value")), 2),
+            "reach": int(_num(r.get("reach"))),
+            "landing_page_views": int(_num(m.get("landing_page_views"))),
+            "add_to_cart": int(_num(m.get("add_to_cart"))),
+            **t,
+        })
+    out.sort(key=lambda x: (-(x.get("spend") or 0), x.get("name") or ""))
+    return out
 
 
 def meta_route(root: Path, has_claude) -> dict:
@@ -128,9 +275,11 @@ def store_today(root: Path, day: date) -> tuple[dict | None, str | None]:
         return None, f"Store not read: {str(e)[:160]}"
 
 
-def refresh(root: Path, runner=None, wait: bool = False, transport=None) -> dict:
-    """Start a read of today so far. runner (tests) stands in for the Claude route, transport for the Graph API."""
+def refresh(root: Path, runner=None, wait: bool = False, transport=None, include_live_status: bool = True) -> dict:
+    """Start a read of today so far (account totals + campaign-level today metrics + live ACTIVE campaign/adset/ad status).
+    runner (tests) stands in for the Claude route, transport for the Graph API."""
     from core.act import mcp_runner  # noqa: PLC0415
+    from core.connect import meta_mcp  # noqa: PLC0415
     root = Path(root)
     run = runner or mcp_runner
     with _lock:
@@ -143,22 +292,34 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None) -> dict
         if not how["route"]:
             STATE.update(state="failed", message=how["why"], finished=datetime.now().isoformat(timespec="seconds"))
             return snapshot(root)
-        STATE.update(state="running", message=f"Reading today's numbers from Meta (read only, {how['label']})…",
+        STATE.update(state="running", message=f"Syncing live Meta campaigns & today's numbers ({how['label']})…",
                      started=datetime.now().isoformat(timespec="seconds"), finished=None)
 
     def job():
         day = date.today()
         try:
             cost, secs = None, None
+            campaigns: list[dict] = []
+            live_status_stats: dict | None = None
             if how["route"] == "api":
                 t0 = time.time()
                 meta = meta_today_api(how["account"], how["token"], day, transport)
+                try:
+                    campaigns = meta_campaigns_today_api(how["account"], how["token"], day, transport)
+                except Exception:  # noqa: BLE001
+                    campaigns = []
                 secs = round(time.time() - t0, 1)
             else:   # run_pull meters and budget-gates the Claude call itself
                 item = meta_item(root, day)
+                pull_items = [item]
+                camp_it = campaign_today_item(root, day)
+                if camp_it is not None:
+                    pull_items.append(camp_it)
+                if include_live_status and how.get("account"):
+                    pull_items.extend(meta_mcp.live_status_items(how["account"]))
                 res, r = [], {}
                 for attempt in (1, 2, 3):   # the Meta connector is sometimes still loading when a headless Claude starts
-                    r = run.run_pull([item], cwd=root, timeout=300, model=mcp_runner.model_for(root))
+                    r = run.run_pull(pull_items, cwd=root, timeout=300, model=mcp_runner.model_for(root))
                     res = r.get("results") or []
                     if res or r.get("waiting") == "budget" or runner or attempt == 3:
                         break
@@ -167,15 +328,38 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None) -> dict
                 if not res:
                     raise RuntimeError((r.get("error") or "Meta returned nothing")
                                        + ". A read-only Meta token (META_ACCESS_TOKEN) reads today without Claude.")
-                meta = meta_totals(res[0]["text"])
+                acct_res = next((x for x in res if x.get("item") == "account_daily"), None) or res[0]
+                meta = meta_totals(acct_res["text"])
+                camp_res = [x for x in res if x.get("item") == "campaign_today"]
+                if camp_res:
+                    try:
+                        campaigns = campaign_totals(camp_res[0]["text"])
+                    except Exception:  # noqa: BLE001
+                        campaigns = []
+                live_res = [x for x in res if x.get("item") == "live_status"]
+                if live_res:
+                    live_raws = []
+                    for x in live_res:
+                        idx = x.get("index")
+                        inp = (pull_items[idx].get("args") or {}) if isinstance(idx, int) and 0 <= idx < len(pull_items) else {}
+                        live_raws.append({"plan_item": "live_status", "input": inp, "result_raw": x["text"]})
+                    try:
+                        live_status_stats = meta_mcp.ingest_live_status(root, live_raws)
+                        from core.console import insights  # noqa: PLC0415
+                        insights.clear_cache()
+                    except Exception:  # noqa: BLE001
+                        live_status_stats = None
                 cost, secs = r.get("cost_usd"), r.get("seconds")
             store, note = store_today(root, day)
             snap = {"date": day.isoformat(), "as_of": datetime.now().isoformat(timespec="minutes"), "meta": meta,
+                    "campaigns": campaigns, "live_status": live_status_stats,
                     "meta_source": how["label"], "store": store, "store_note": note, "cost_usd": cost, "seconds": secs}
             p = _path(root)
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(snap, indent=2), encoding="utf-8")
-            STATE.update(state="done", message=f"Today so far, as of {snap['as_of'][11:16]}.")
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(p)
+            STATE.update(state="done", message=f"Live Meta & today's numbers synced at {snap['as_of'][11:16]}.")
         except Exception as e:  # noqa: BLE001
             STATE.update(state="failed", message=f"{type(e).__name__}: {str(e)[:240]}")
         STATE["finished"] = datetime.now().isoformat(timespec="seconds")
