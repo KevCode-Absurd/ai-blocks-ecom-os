@@ -306,12 +306,12 @@
     S.tbl.replaceChildren(h("table", { class: "am-t" }, thead, body));
     if (activeSort) S.tbl.querySelector(`[data-sort="${activeSort}"]`)?.focus({ preventScroll: true });
     if (activeDisclosure) [...body.querySelectorAll(".am-r")].find((tr) => tr.dataset.k === activeDisclosure)?.querySelector(".am-expand")?.focus({ preventScroll: true });
-    S.foot.replaceChildren(
+    S.foot.replaceChildren(...[
       h("span", { role: "status" }, fmt.num(rows.length) + (S.q ? " matching " : " ") + ONE[S.level] + (rows.length === 1 ? "" : "s")),
       rows.length > S.limit ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.limit += 300; draw(d); } },
-        "Show " + Math.min(300, rows.length - S.limit) + " more") : "",
+        "Show " + Math.min(300, rows.length - S.limit) + " more") : null,
       d.mixed_attribution ? h("span", null, "One attribution setting per item") : null,
-      bd?.note ? h("span", null, bd.note) : "");
+      bd?.note ? h("span", null, bd.note) : null].filter(Boolean));
     drawBulk(d);
   }
   async function bdFor(level, ids) {

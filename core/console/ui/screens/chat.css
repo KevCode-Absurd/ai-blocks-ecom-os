@@ -775,6 +775,15 @@
   padding: 7px 11px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+  white-space: nowrap;
+  word-break: normal;
+}
+.cp-tbl td:first-child {
+  white-space: normal;
+  min-width: 170px;
+}
+.cp-tbl td code.cp-icode {
+  white-space: nowrap;
 }
 .cp-tbl tr:last-child td { border-bottom: 0; }
 .cp-pre-wrap {
