@@ -395,6 +395,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(200, prefs.get(R(), self._by))
                 if p == "brand":
                     return self._send(200, api.brand(R()))
+                if p == "brand/logo":
+                    loc = api.local_brand_logo(R())
+                    if loc is None:
+                        return self._send(404, {"error": "no local brand logo"})
+                    return self._send(200, loc[0], loc[1])
                 if p == "brands":
                     return self._send(200, setup.brands(R()))
                 if p == "setup":

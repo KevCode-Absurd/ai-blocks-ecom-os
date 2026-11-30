@@ -1755,6 +1755,7 @@
       h("span", { class: "brand-name", id: "brand-name" }, nm.textContent),
       h("span", { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>', style: { display: "contents" } }));
     mark.replaceWith(h("div", { class: "mark" }, btn));
+    if (state.brand) loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     let menu = null;
     const close = () => { if (menu) { menu.remove(); menu = null; } };
     const go = async (b) => {
@@ -1791,12 +1792,21 @@
   }
 
   function loadBrandAvatar(avatar, brand) {
+    if (!avatar || !brand || !brand.name) return;
     const initial = brand.name.trim().charAt(0).toUpperCase();
+    avatar.classList.remove("is-logo", "is-transparent");
     avatar.textContent = initial;
     if (!brand.logo_url) return;
     const logo = h("img", { alt: "", referrerpolicy: "no-referrer",
-      onload: () => avatar.replaceChildren(logo),
-      onerror: () => { avatar.textContent = initial; } });
+      onload: () => {
+        avatar.classList.add("is-logo");
+        avatar.classList.toggle("is-transparent", !!brand.logo_transparent);
+        avatar.replaceChildren(logo);
+      },
+      onerror: () => {
+        avatar.classList.remove("is-logo", "is-transparent");
+        avatar.textContent = initial;
+      } });
     logo.src = brand.logo_url;
   }
 
@@ -1814,8 +1824,7 @@
     }
     const nm = document.getElementById("brand-name");
     if (nm && state.brand && state.brand.name) nm.textContent = state.brand.name;
-    const av = document.getElementById("brand-av");
-    if (av && state.brand && state.brand.name) av.textContent = state.brand.name.trim().charAt(0).toUpperCase();
+    loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     loadBrandAvatar(document.getElementById("head-brand-avatar"), state.brand);
     brandSwitcher();
     try { const me = await api("/api/me"); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way

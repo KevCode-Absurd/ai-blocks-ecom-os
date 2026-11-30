@@ -66,8 +66,39 @@ def breakeven(root: Path) -> float | None:
         return None
 
 
-def _brand_logo_url(identity: dict) -> str | None:
-    """Use the configured brand mark or the storefront's standard site icon."""
+_LOGO_FILES = (
+    ("logo.svg", "image/svg+xml", True),
+    ("logo.png", "image/png", True),
+    ("logo.webp", "image/webp", True),
+    ("logo.jpg", "image/jpeg", False),
+    ("logo.jpeg", "image/jpeg", False),
+    ("assets/logo.svg", "image/svg+xml", True),
+    ("assets/logo.png", "image/png", True),
+    ("assets/logo.webp", "image/webp", True),
+)
+
+
+def local_brand_logo(root: Path) -> tuple[bytes, str, bool, int] | None:
+    """Return (bytes, content_type, is_transparent, mtime_sec) if the brand folder has a local logo file."""
+    root = Path(root)
+    for rel, mime, transparent in _LOGO_FILES:
+        p = root / rel
+        if p.is_file():
+            try:
+                st = p.stat()
+                if 0 < st.st_size <= 5 * 1024 * 1024:
+                    return (p.read_bytes(), mime, transparent, int(st.st_mtime))
+            except OSError:
+                continue
+    return None
+
+
+def _brand_logo_url(identity: dict, root: Path | None = None) -> tuple[str | None, bool]:
+    """Use a local crisp brand mark if present, otherwise the configured logo_url or storefront icon."""
+    if root is not None:
+        loc = local_brand_logo(root)
+        if loc is not None:
+            return (f"/api/brand/logo?v={loc[3]}", loc[2])
     for key in ("logo_url", "store_domain"):
         value = identity.get(key)
         if not isinstance(value, str) or not value.strip():
@@ -80,9 +111,10 @@ def _brand_logo_url(identity: dict) -> str | None:
         except ValueError:
             continue
         if key == "logo_url":
-            return url.geturl()
-        return urlunsplit((url.scheme, url.netloc, "/favicon.ico", "", ""))
-    return None
+            is_svg_png = url.path.lower().endswith((".svg", ".png", ".webp"))
+            return (url.geturl(), is_svg_png)
+        return (urlunsplit((url.scheme, url.netloc, "/favicon.ico", "", "")), False)
+    return (None, False)
 
 
 def brand(root: Path) -> dict:
@@ -96,7 +128,8 @@ def brand(root: Path) -> dict:
     import yaml  # noqa: PLC0415
     ws = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (root / "workspace.yaml").exists() else {}
     name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or ws.get("name") or root.name
-    identity = {"id": root.name, "name": name, "logo_url": _brand_logo_url(ident)}
+    logo_url, logo_transparent = _brand_logo_url(ident, root)
+    identity = {"id": root.name, "name": name, "logo_url": logo_url, "logo_transparent": logo_transparent}
     if not (root / "warehouse.duckdb").exists():   # a new brand: the console still opens (Agent, Settings), data screens wait
         return {**identity, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
                 "margin_tier": None, "currency": ws.get("currency") or "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}
