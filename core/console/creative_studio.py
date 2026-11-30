@@ -90,10 +90,30 @@ def _write_json(p: Path, data) -> None:
 
 # ------------------------------------------------------------------ 1. Statistical 2-Year Element Lift + Gemini Analysis
 
-def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
-    """Compute 24-month element-level ROAS lift vs baseline across all tagged visual dimensions in DuckDB."""
+def _compute_element_lifts(root: Path, lookback_days: int | None = None, cfg: dict | None = None) -> dict:
+    """Compute element-level ROAS lift vs baseline honoring brand Playbook filters (all-time visual tags >= min_spend,
+    winning ad analysis >= analysis_min_spend & >=1 purchase when toggled ON)."""
+    cfg = cfg or playbooks.load_config(root)
+    lm = str(cfg.get("lookback_mode") or "all_time")
+    if lookback_days is None:
+        lookback_days = None if lm == "all_time" else (730 if lm == "24m" else 365)
+    min_sp = max(1000, int(cfg.get("min_spend") or 5000))
+    an_min_sp = max(1000, int(cfg.get("analysis_min_spend") or 10000))
+    max_sp = cfg.get("max_spend")
+    req_purch = bool(cfg.get("require_purchase", True))
+
+    date_w = (
+        "" if lookback_days is None else
+        f"AND TRY_CAST(date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {int(lookback_days)} DAY FROM main.meta_daily_insights)"
+    )
+    m_date_w = date_w.replace("TRY_CAST(date", "TRY_CAST(m.date")
+    max_sp_h = f" AND SUM(TRY_CAST(m.spend AS DOUBLE)) <= {int(max_sp)}" if max_sp else ""
+    purch_h = " AND SUM(TRY_CAST(m.purchases AS DOUBLE)) >= 1" if req_purch else ""
+
     out = {
+        "lookback_mode": lm,
         "lookback_days": lookback_days,
+        "filters": {"min_spend": min_sp, "analysis_min_spend": an_min_sp, "max_spend": max_sp, "require_purchase": req_purch},
         "baseline_roas": 0.0,
         "total_ads_analyzed": 0,
         "total_spend": 0.0,
@@ -114,7 +134,7 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
                    SUM(TRY_CAST(purchase_value AS DOUBLE)) AS rev
             FROM main.meta_daily_insights
             WHERE level = 'ad' AND TRY_CAST(spend AS DOUBLE) > 0
-              AND TRY_CAST(date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {int(lookback_days)} DAY FROM main.meta_daily_insights)
+              {date_w}
         """).fetchone()
         if base_row and _num(base_row[1]) > 0:
             out["total_ads_analyzed"] = int(_num(base_row[0]))
@@ -122,7 +142,6 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
             out["baseline_roas"] = round(_num(base_row[2]) / _num(base_row[1]), 2)
         base_roas = out["baseline_roas"] or 2.5
 
-        # Check which element columns exist
         existing_cols = set()
         try:
             existing_cols = {r[0] for r in con.execute("DESCRIBE main.ad_elements").fetchall()}
@@ -134,18 +153,23 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
             if col not in existing_cols:
                 continue
             try:
+                # Per-ad spend >= min_spend (default ₹5,000, including ads before 24m in all_time mode!)
                 rows = con.execute(f"""
-                    SELECT CAST(e.{col} AS VARCHAR) AS val,
-                           COUNT(DISTINCT e.ad_id) AS n_ads,
-                           SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
-                           SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
-                           SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
-                    FROM main.ad_elements e
-                    JOIN main.meta_daily_insights m ON m.entity_id = e.ad_id AND m.level = 'ad'
-                    WHERE e.{col} IS NOT NULL
-                      AND TRY_CAST(m.date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {int(lookback_days)} DAY FROM main.meta_daily_insights)
+                    WITH per_ad AS (
+                        SELECT e.ad_id, ANY_VALUE(CAST(e.{col} AS VARCHAR)) AS val,
+                               SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                               SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                               SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+                        FROM main.ad_elements e
+                        JOIN main.meta_daily_insights m ON m.entity_id = e.ad_id AND m.level = 'ad'
+                        WHERE e.{col} IS NOT NULL {m_date_w}
+                        GROUP BY 1
+                        HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= {min_sp}{max_sp_h}{purch_h}
+                    )
+                    SELECT val, COUNT(*) AS n_ads, SUM(spend) AS spend, SUM(rev) AS rev, SUM(purch) AS purch
+                    FROM per_ad
                     GROUP BY 1
-                    HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 8000 AND COUNT(DISTINCT e.ad_id) >= 3
+                    HAVING SUM(spend) >= {max(8000, min_sp)} AND COUNT(*) >= 3
                 """).fetchall()
             except Exception:  # noqa: BLE001
                 continue
@@ -171,7 +195,7 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
         out["boosters"] = [x for x in lifts if x["lift_pct"] >= 5][:12]
         out["killers"] = sorted([x for x in lifts if x["lift_pct"] <= -10], key=lambda x: x["lift_pct"])[:10]
 
-        # Top winning ads and worst high-spend flops (24m)
+        # Top winning ads (spend >= analysis_min_spend default ₹10,000 & >=1 purchase when required) + worst spend bleeders
         try:
             el_sel = ", ANY_VALUE(e.el_talent) AS talent, ANY_VALUE(e.el_hook_type) AS hook, ANY_VALUE(e.el_angle) AS angle, ANY_VALUE(e.el_v2_shot_type) AS shot" if existing_cols else ", '' AS talent, '' AS hook, '' AS angle, '' AS shot"
             el_join = "LEFT JOIN main.ad_elements e ON e.ad_id = c.ad_id" if existing_cols else ""
@@ -184,9 +208,9 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
                 FROM main.meta_creatives c
                 JOIN main.meta_daily_insights m ON m.entity_id = c.ad_id AND m.level = 'ad'
                 {el_join}
-                WHERE TRY_CAST(m.date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {int(lookback_days)} DAY FROM main.meta_daily_insights)
+                WHERE 1=1 {m_date_w}
                 GROUP BY 1, 2, 3, 4
-                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 5000
+                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= {an_min_sp}{max_sp_h}
             """).df().to_dict("records")
             for r in ad_rows:
                 sp, rv = _num(r.get("spend")), _num(r.get("rev"))
@@ -196,7 +220,8 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
                 for k in ("ad_name", "format", "headline", "excerpt", "talent", "hook", "angle", "shot"):
                     v = str(r.get(k) or "").strip()
                     r[k] = "" if v.lower() in ("nan", "none", "null") else v
-            out["top_ads"] = sorted(ad_rows, key=lambda x: -x["roas"])[:14]
+            win_pool = [r for r in ad_rows if (r["purchases"] >= 1 if req_purch else True)]
+            out["top_ads"] = sorted(win_pool, key=lambda x: -x["roas"])[:14]
             out["flop_ads"] = sorted(ad_rows, key=lambda x: (x["roas"], -x["spend"]))[:10]
         except Exception:  # noqa: BLE001
             pass
@@ -206,11 +231,13 @@ def _compute_element_lifts(root: Path, lookback_days: int = 730) -> dict:
 
 
 def analyze_historical_creatives(root: Path, body: dict | None = None) -> dict:
-    """Run 24-month creative element ROAS analysis + Gemini synthesis of winning patterns, killers & customer avatars."""
+    """Run all-time (or configured window) creative element ROAS analysis + Gemini synthesis honoring Playbook filters."""
     root = Path(root)
     body = body or {}
-    lookback_days = max(90, min(1095, int(body.get("lookback_days") or 730)))
-    stats = _compute_element_lifts(root, lookback_days=lookback_days)
+    cfg = playbooks.load_config(root)
+    req_days = body.get("lookback_days")
+    lookback_days = max(90, min(1825, int(req_days))) if req_days not in (None, "", 0) else None
+    stats = _compute_element_lifts(root, lookback_days=lookback_days, cfg=cfg)
     pb_bundle = playbooks.get_bundle(root)
     books = {b["id"]: b["content"][:1400] for b in (pb_bundle.get("playbooks") or [])}
 

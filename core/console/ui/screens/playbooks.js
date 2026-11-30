@@ -109,12 +109,68 @@
     };
 
     const docStat = d.doc && d.doc.exists ? `${Math.round(d.doc.bytes / 1024)} KB · ${d.doc.chunks} sections` : "Not linked";
+    const pagesTot = d.website?.pages_total || (d.website?.pages || []).length || 0;
+
+    // Playbook & Analysis Filters (toggles for window, min/max spend, >=1 purchase, top N ad copies)
+    const lbSeg = K.seg([
+      { value: "all_time", label: "All-time" },
+      { value: "24m", label: "24 months" },
+      { value: "12m", label: "12 months" },
+    ], cfg.lookback_mode || "all_time", (v) => { cfg.lookback_mode = v; }, { small: true });
+    const minSpInp = h("input", { class: "field sm num pb-num", type: "number", step: "1000", min: "0", value: String(cfg.min_spend ?? 5000), title: "Minimum ad spend for visual creative tags & ad copy repo" });
+    const anMinInp = h("input", { class: "field sm num pb-num", type: "number", step: "1000", min: "0", value: String(cfg.analysis_min_spend ?? 10000), title: "Minimum ad spend for Gemini top-ad analysis" });
+    const maxSpInp = h("input", { class: "field sm num pb-num", type: "number", step: "5000", min: "0", placeholder: "No max", value: cfg.max_spend ? String(cfg.max_spend) : "", title: "Optional maximum spend ceiling (leave blank for no upper limit)" });
+    const capSel = h("select", { class: "field sm", "aria-label": "Top ad copies cap" }, [
+      [250, "Top 250 copies"], [300, "Top 300 copies"], [500, "Top 500 copies"], [1500, "All copies"],
+    ].map(([v, l]) => h("option", { value: String(v), selected: +(cfg.ad_copy_limit || 300) === v || null }, l)));
+    const reqPurchChk = h("input", { type: "checkbox", checked: cfg.require_purchase !== false || null });
+
+    const applyFilters = async () => {
+      S.busy = "Applying filter thresholds & refreshing all 12 Playbooks…";
+      draw();
+      try {
+        const payload = {
+          lookback_mode: cfg.lookback_mode || "all_time",
+          min_spend: Math.max(0, +minSpInp.value || 0),
+          analysis_min_spend: Math.max(0, +anMinInp.value || 0),
+          max_spend: maxSpInp.value.trim() ? Math.max(500, +maxSpInp.value) : null,
+          ad_copy_limit: +capSel.value || 300,
+          require_purchase: !!reqPurchChk.checked,
+          use_claude: false,
+          force: false,
+        };
+        const r = await CTX.api("/api/desk/playbooks/refresh", { method: "POST", body: payload });
+        S.data = await CTX.api("/api/desk/playbooks");
+        K.toast(`Filters applied · ${r.repo_total} ads indexed across ${r.written.length} updated playbooks.`, "ok");
+      } catch (e) { K.toast(e.message || "Could not apply filters", "err"); }
+      S.busy = "";
+      draw();
+    };
+
+    const filterRow = h("details", { class: "pb-fdet" },
+      h("summary", { class: "pb-fsum" },
+        h("span", null, "Playbook & Analysis Filters"),
+        h("span", { class: "pb-pill" }, (cfg.lookback_mode || "all_time").replace("_", " ")),
+        h("span", { class: "pb-pill num" }, `Tags ≥ ${fmt.inr(cfg.min_spend ?? 5000)}`),
+        h("span", { class: "pb-pill num" }, `Analysis ≥ ${fmt.inr(cfg.analysis_min_spend ?? 10000)}`),
+        cfg.max_spend ? h("span", { class: "pb-pill num" }, `Max ≤ ${fmt.inr(cfg.max_spend)}`) : null,
+        h("span", { class: "pb-pill" }, cfg.require_purchase !== false ? "≥1 purchase ON" : "0-purchase included"),
+        h("span", { class: "pb-pill num" }, `Top ${cfg.ad_copy_limit || 300} copies`)),
+      h("div", { class: "pb-fgrid" },
+        h("div", { class: "pb-f" }, h("span", null, "History window (includes pre-24m in All-time)"), lbSeg.el),
+        h("label", { class: "pb-f" }, h("span", null, "Visual tags & repo min spend (₹)"), minSpInp),
+        h("label", { class: "pb-f" }, h("span", null, "Analysis min spend (₹)"), anMinInp),
+        h("label", { class: "pb-f" }, h("span", null, "Optional max spend (₹)"), maxSpInp),
+        h("label", { class: "pb-f" }, h("span", null, "Ad copy limit"), capSel),
+        h("label", { class: "pb-chk" }, reqPurchChk, h("span", null, "Require ≥1 purchase")),
+        h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: applyFilters }, "Apply & Refresh")));
+
     return h("section", { class: "card pb-src" },
       h("div", { class: "pb-src-top" },
         h("div", null,
           h("h2", null, "Playbook sources & autonomous defaults"),
           h("small", { class: "muted" },
-            `Indexed ${fmt.num(d.repo?.total || 0)} historical ads (${fmt.num(d.repo?.recent_60d_count || 0)} active in 60d) · Master Doc: ${docStat}` +
+            `Indexed ${fmt.num(d.repo?.total || 0)} ads (${fmt.num(d.repo?.recent_60d_count || 0)} active in 60d) · ${fmt.num(pagesTot)} site pages · Master Doc: ${docStat}` +
             (cfg.last_refreshed_at ? ` · Updated ${fmt.date(cfg.last_refreshed_at)}` : "") +
             (d.stale ? " · Refresh recommended" : ""))),
         h("div", { class: "pb-src-acts" },
@@ -124,9 +180,10 @@
       h("div", { class: "pb-src-grid" },
         h("label", { class: "pb-f" }, h("span", null, "Master Ad Copy Google Doc"), h("div", { class: "pb-frow" }, docInp,
           h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync"))),
-        h("label", { class: "pb-f" }, h("span", null, "Website URL (live promos & offers)"), h("div", { class: "pb-frow" }, siteInp,
+        h("label", { class: "pb-f" }, h("span", null, "Website URL (live promos & full SKU site map)"), h("div", { class: "pb-frow" }, siteInp,
           h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync"))),
-        h("div", { class: "pb-f" }, h("span", null, "Launch priority"), metricSeg.el)));
+        h("div", { class: "pb-f" }, h("span", null, "Launch priority"), metricSeg.el)),
+      filterRow);
   }
 
   function repoView(d) {

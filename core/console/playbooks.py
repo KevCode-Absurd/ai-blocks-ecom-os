@@ -93,11 +93,28 @@ def load_config(root: Path) -> dict:
         default_url = str((d.get("ad") or {}).get("link_url") or "")
     except Exception:  # noqa: BLE001
         pass
+    def _opt_int(v, default, lo=0, hi=10_000_000):
+        if v is None or v == "":
+            return default
+        try:
+            return max(lo, min(hi, int(float(v))))
+        except (TypeError, ValueError):
+            return default
+
+    lm = str(cfg.get("lookback_mode") or "all_time")
+    if lm not in ("all_time", "24m", "12m"):
+        lm = "all_time"
     out = {
         "ad_copy_doc_url": str(cfg.get("ad_copy_doc_url") or ""),
         "website_url": str(cfg.get("website_url") or default_url),
         "primary_metric": str(cfg.get("primary_metric") or "roas") if cfg.get("primary_metric") in VALID_METRICS else "roas",
-        "auto_refresh_days": int(cfg.get("auto_refresh_days") or 7),
+        "auto_refresh_days": _opt_int(cfg.get("auto_refresh_days"), 7, 1, 90),
+        "lookback_mode": lm,
+        "min_spend": _opt_int(cfg.get("min_spend"), 5000, 0, 5_000_000),
+        "max_spend": _opt_int(cfg.get("max_spend"), None, 500, 50_000_000) if cfg.get("max_spend") not in (None, "", 0) else None,
+        "analysis_min_spend": _opt_int(cfg.get("analysis_min_spend"), 10000, 0, 5_000_000),
+        "require_purchase": bool(cfg.get("require_purchase", True)),
+        "ad_copy_limit": _opt_int(cfg.get("ad_copy_limit"), 300, 50, 2000),
         "last_refreshed_at": cfg.get("last_refreshed_at"),
         "doc_synced_at": cfg.get("doc_synced_at"),
         "website_synced_at": cfg.get("website_synced_at"),
@@ -108,16 +125,31 @@ def load_config(root: Path) -> dict:
 
 def save_config(root: Path, patch: dict) -> dict:
     cur = load_config(root)
-    for k in ("ad_copy_doc_url", "website_url", "primary_metric", "auto_refresh_days", "last_refreshed_at",
-              "doc_synced_at", "website_synced_at"):
+    for k in ("ad_copy_doc_url", "website_url", "primary_metric", "auto_refresh_days", "lookback_mode",
+              "min_spend", "analysis_min_spend", "require_purchase", "ad_copy_limit",
+              "last_refreshed_at", "doc_synced_at", "website_synced_at"):
         if k in patch and patch[k] is not None:
             cur[k] = patch[k]
+    if "max_spend" in patch:
+        v = patch["max_spend"]
+        if v in (None, "", 0, "0"):
+            cur["max_spend"] = None
+        else:
+            try:
+                cur["max_spend"] = max(500, min(50_000_000, int(float(v))))
+            except (TypeError, ValueError):
+                cur["max_spend"] = None
     if cur["primary_metric"] not in VALID_METRICS:
         cur["primary_metric"] = "roas"
-    try:
-        cur["auto_refresh_days"] = max(1, min(90, int(cur["auto_refresh_days"])))
-    except (TypeError, ValueError):
-        cur["auto_refresh_days"] = 7
+    if cur["lookback_mode"] not in ("all_time", "24m", "12m"):
+        cur["lookback_mode"] = "all_time"
+    for k, lo, hi, df in (("auto_refresh_days", 1, 90, 7), ("min_spend", 0, 5_000_000, 5000),
+                          ("analysis_min_spend", 0, 5_000_000, 10000), ("ad_copy_limit", 50, 2000, 300)):
+        try:
+            cur[k] = max(lo, min(hi, int(float(cur[k]))))
+        except (TypeError, ValueError):
+            cur[k] = df
+    cur["require_purchase"] = bool(cur.get("require_purchase", True))
     if "edited" in patch and isinstance(patch["edited"], dict):
         cur["edited"] = patch["edited"]
     _write_json(_dir(root) / "config.json", cur)
@@ -177,15 +209,31 @@ def sync_ad_copy_doc(root: Path, url: str | None = None) -> dict:
 
 # ------------------------------------------------------------------ 2. Warehouse Ad Copy Scraper (last 60d + all-time winners)
 
-def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
-    """Pull all running/recent (last 60d) and top-performing historical ad copies from DuckDB into ad_copy_repo.json."""
+def scrape_ad_copy_repo(root: Path, days_recent: int = 60, cfg: dict | None = None) -> dict:
+    """Pull top spending ad copies from DuckDB honoring brand playbook filters (min_spend, max_spend, require_purchase, ad_copy_limit, lookback_mode)."""
     root = Path(root)
+    cfg = cfg or load_config(root)
+    min_sp = max(500, int(cfg.get("min_spend") or 5000))
+    max_sp = cfg.get("max_spend")
+    req_purch = bool(cfg.get("require_purchase", True))
+    limit_n = max(50, min(2000, int(cfg.get("ad_copy_limit") or 300)))
+    lm = str(cfg.get("lookback_mode") or "all_time")
+    date_where = (
+        "" if lm == "all_time" else
+        f"AND TRY_CAST(m.date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {730 if lm == '24m' else 365} DAY FROM main.meta_daily_insights)"
+    )
+    having_parts = [f"SUM(TRY_CAST(m.spend AS DOUBLE)) >= {min_sp}"]
+    if max_sp:
+        having_parts.append(f"SUM(TRY_CAST(m.spend AS DOUBLE)) <= {int(max_sp)}")
+    if req_purch:
+        having_parts.append("SUM(TRY_CAST(m.purchases AS DOUBLE)) >= 1")
+    having_sql = " AND ".join(having_parts)
+
     items: list[dict] = []
     recent_cutoff = (date.today() - timedelta(days=days_recent)).isoformat()
     try:
         con = api._ro(root)  # noqa: SLF001
         try:
-            # Check optional enrichment tables (ad_elements & adset_audiences) so any client schema works gracefully
             existing_tbls = {
                 r[0] for r in con.execute(
                     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
@@ -230,11 +278,12 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
                 {el_join}
                 {aud_join}
                 WHERE c.primary_text IS NOT NULL AND length(trim(c.primary_text)) >= 15
+                  {date_where}
                 GROUP BY c.ad_id, c.ad_name, c.campaign_name, c.format,
                          c.primary_text, c.headline, c.description, c.cta, c.video_lengths_s
-                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 500
+                HAVING {having_sql}
                 ORDER BY spend DESC
-                LIMIT 250
+                LIMIT {limit_n}
             """).df()
         finally:
             con.close()
@@ -431,35 +480,53 @@ def _crawl_site_pages(site_url: str, html: str) -> list[dict]:
         if len(found) >= 60:
             break
 
-    # 2. Fast sitemap.xml / Shopify collections.json lookup (1–2 lightweight fetches max)
+    # 2. Full sitemap.xml crawl (all collection, category, static & product SKU sub-sitemaps; skips duplicate image-only sitemaps)
     try:
         req = urllib.request.Request(f"{origin}/sitemap.xml", headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=6) as r:
+        with urllib.request.urlopen(req, timeout=8) as r:
             sm = r.read().decode("utf-8", "replace")
         locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm, re.I)
         sub_maps = [u for u in locs if u.lower().endswith(".xml")]
         if sub_maps:
-            # Prefer category / collection / static sub-sitemaps
-            prio = sorted(sub_maps, key=lambda u: 0 if any(k in u.lower() for k in ("categ", "collect", "static", "menu")) else 1)
-            for sub_u in prio[:2]:
+            has_prod_sm = any("product" in u.lower() for u in sub_maps)
+            # Fetch all non-duplicate sub-sitemaps (collections, tagalys, static, products — skip redundant image sitemap when products exists)
+            chosen = [u for u in sub_maps if not (has_prod_sm and "image" in u.lower())][:12]
+            prio = sorted(chosen, key=lambda u: 0 if any(k in u.lower() for k in ("categ", "collect", "tagalys", "static", "menu")) else 1)
+            for sub_u in prio:
+                is_prod_map = "product" in sub_u.lower()
                 try:
-                    with urllib.request.urlopen(urllib.request.Request(sub_u, headers={"User-Agent": "Mozilla/5.0"}), timeout=5) as r2:
+                    with urllib.request.urlopen(urllib.request.Request(sub_u, headers={"User-Agent": "Mozilla/5.0"}), timeout=10) as r2:
                         sm2 = r2.read().decode("utf-8", "replace")
-                    locs.extend(re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm2, re.I))
+                    for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm2, re.I):
+                        if loc.lower().endswith(".xml"):
+                            continue
+                        base = _norm_base_url(loc)
+                        if not base or base in found:
+                            continue
+                        path = urllib.parse.urlsplit(base).path
+                        if not path or path == "/" or skip_pat.search(path) or path.count("/") > 4:
+                            continue
+                        src_kind = "sitemap_product" if is_prod_map else "sitemap_collection"
+                        found[base] = {"url": base, "title": _url_slug_title(base), "source": src_kind, "spend": 0, "roas": 0.0, "n_ads": 0}
+                        if len(found) >= 10000:
+                            break
                 except Exception:  # noqa: BLE001
                     pass
-        for loc in locs:
-            if loc.lower().endswith(".xml"):
-                continue
-            base = _norm_base_url(loc)
-            if not base or base in found:
-                continue
-            path = urllib.parse.urlsplit(base).path
-            if not path or path == "/" or skip_pat.search(path) or path.count("/") > 3:
-                continue
-            found[base] = {"url": base, "title": _url_slug_title(base), "source": "sitemap", "spend": 0, "roas": 0.0, "n_ads": 0}
-            if len(found) >= 120:
-                break
+                if len(found) >= 10000:
+                    break
+        else:
+            for loc in locs:
+                if loc.lower().endswith(".xml"):
+                    continue
+                base = _norm_base_url(loc)
+                if not base or base in found:
+                    continue
+                path = urllib.parse.urlsplit(base).path
+                if not path or path == "/" or skip_pat.search(path) or path.count("/") > 4:
+                    continue
+                found[base] = {"url": base, "title": _url_slug_title(base), "source": "sitemap_collection", "spend": 0, "roas": 0.0, "n_ads": 0}
+                if len(found) >= 10000:
+                    break
     except Exception:  # noqa: BLE001
         pass
 
@@ -540,9 +607,22 @@ def sync_website_context(root: Path, url: str | None = None) -> dict:
             })
         else:
             merged[pg["url"]] = pg
-    pages_list = sorted(merged.values(), key=lambda x: (0 if x["source"] == "homepage" else 1, -x.get("spend", 0), 0 if x["source"] == "site_nav" else 1, x["title"]))
-    out["pages"] = pages_list[:120]
-    out["categories"] = [p["title"] for p in pages_list if p["source"] != "homepage"][:25]
+    pages_list = sorted(
+        merged.values(),
+        key=lambda x: (
+            0 if x["source"] == "homepage" else 1,
+            -x.get("spend", 0),
+            0 if x["source"] == "site_nav" else 1 if x["source"] == "sitemap_collection" else 2,
+            x["title"],
+        ),
+    )
+    # Persist full SKU + collection catalog separately so URL resolution searches ALL 2,000+ SKUs while website_context.json stays fast for UI
+    _write_json(_dir(root) / "site_catalog.json", {"url": out["url"], "utm_template": utm_tpl, "total": len(pages_list), "pages": pages_list})
+    out["pages_total"] = len(pages_list)
+    out["collections_count"] = sum(1 for p in pages_list if p.get("source") in ("site_nav", "sitemap_collection", "historical_ad"))
+    out["products_count"] = sum(1 for p in pages_list if p.get("source") == "sitemap_product")
+    out["pages"] = [p for p in pages_list if p.get("source") != "sitemap_product"][:80] or pages_list[:80]
+    out["categories"] = [p["title"] for p in out["pages"] if p["source"] != "homepage"][:30]
     _write_json(_dir(root) / "website_context.json", out)
     save_config(root, {"website_url": out["url"], "website_synced_at": out["synced_at"]})
     return out
@@ -600,8 +680,9 @@ def resolve_destination_url(root: Path, query: str, override_url: str | None = N
             "reason": "Custom URL pasted by media buyer + brand UTMs applied.",
         }
 
-    # 2. Cross-reference creative query against indexed site pages (nav + sitemap + historical ads)
-    pages = site.get("pages") or []
+    # 2. Cross-reference creative query against FULL indexed site catalog (all collections + 2,000+ product SKUs + historical ads)
+    catalog = _read_json(_dir(root) / "site_catalog.json", {})
+    pages = catalog.get("pages") or site.get("pages") or []
     q_stems = {_stem(w) for w in _tokens(query) if len(w) >= 3}
     best = None
     best_score = 0.0
@@ -616,17 +697,21 @@ def resolve_destination_url(root: Path, query: str, override_url: str | None = N
         overlap = q_stems & p_stems
         if not overlap:
             continue
-        # Higher score for direct collection/nav pages + more matched tokens + historical spend/ROAS confidence
-        score = len(overlap) * 2.5 + (len(overlap) / max(1, len(p_stems))) * 2.0
-        if pg.get("source") == "site_nav":
-            score += 0.8
+        # Collection/nav pages win broad category matches; specific multi-token SKU matches win exact product matches!
+        score = len(overlap) * 2.5 + (len(overlap) / max(1, len(p_stems))) * 2.2
+        src_p = str(pg.get("source") or "")
+        if src_p == "site_nav":
+            score += 0.9
+        elif src_p == "sitemap_collection":
+            score += 0.5
+        elif src_p == "sitemap_product" and len(overlap) >= 3:
+            score += 1.2  # specific SKU match (e.g. "paisley emerald jhumki")
         if _num(pg.get("spend")) >= 50000:
             score += 1.0
         elif _num(pg.get("spend")) >= 5000:
             score += 0.5
         if _num(pg.get("roas")) >= 2.5:
             score += 0.4
-        # Slight penalty for old seasonal sale slugs unless the query explicitly mentions that season
         u_l = u.lower()
         if any(s in u_l for s in ("valentine", "akshaya", "rakhi", "diwali", "mother")) and not any(s in (query or "").lower() for s in ("valentine", "akshaya", "rakhi", "diwali", "mother")):
             score -= 3.0
@@ -967,20 +1052,39 @@ def _warehouse_playbook_stats(root: Path) -> dict:
         out["placements_win"] = sorted(pl, key=lambda x: -x["roas"])[:7]
         out["placements_lose"] = sorted(pl, key=lambda x: x["roas"])[:6]
 
-        # 4. Creative Visual Archetypes (Face visible, Talent, Shot type, Body area, Video Length)
+        # 4. Creative Visual Archetypes (honoring brand min_spend / max_spend / require_purchase / lookback_mode — includes ads before 24m in all_time!)
+        cfg_f = load_config(root)
+        el_min_sp = max(1000, int(cfg_f.get("min_spend") or 5000))
+        el_max_sp = cfg_f.get("max_spend")
+        el_req_p = bool(cfg_f.get("require_purchase", True))
+        el_lm = str(cfg_f.get("lookback_mode") or "all_time")
+        el_date_w = (
+            "" if el_lm == "all_time" else
+            f"AND TRY_CAST(m.date AS DATE) >= (SELECT MAX(TRY_CAST(date AS DATE)) - INTERVAL {730 if el_lm == '24m' else 365} DAY FROM main.meta_daily_insights)"
+        )
+        el_having = f"HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= {el_min_sp}"
+        if el_max_sp:
+            el_having += f" AND SUM(TRY_CAST(m.spend AS DOUBLE)) <= {int(el_max_sp)}"
+        if el_req_p:
+            el_having += " AND SUM(TRY_CAST(m.purchases AS DOUBLE)) >= 1"
+
         def _el_group(col: str, limit: int = 8) -> list[dict]:
             return _q(f"""
-                SELECT CAST(e.{col} AS VARCHAR) AS label,
-                       COUNT(DISTINCT e.ad_id) AS n_ads,
-                       SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
-                       SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
-                       SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
-                FROM main.ad_elements e
-                JOIN main.meta_daily_insights m ON m.entity_id = e.ad_id AND m.level = 'ad'
-                WHERE e.{col} IS NOT NULL
+                WITH per_ad AS (
+                    SELECT e.ad_id, ANY_VALUE(CAST(e.{col} AS VARCHAR)) AS label,
+                           SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                           SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                           SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+                    FROM main.ad_elements e
+                    JOIN main.meta_daily_insights m ON m.entity_id = e.ad_id AND m.level = 'ad'
+                    WHERE e.{col} IS NOT NULL {el_date_w}
+                    GROUP BY 1
+                    {el_having}
+                )
+                SELECT label, COUNT(*) AS n_ads, SUM(spend) AS spend, SUM(rev) AS rev, SUM(purch) AS purch
+                FROM per_ad
                 GROUP BY 1
-                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 2000
-                ORDER BY (SUM(TRY_CAST(m.purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(m.spend AS DOUBLE)), 0)) DESC
+                ORDER BY (SUM(rev) / NULLIF(SUM(spend), 0)) DESC
                 LIMIT {limit}
             """)
 
@@ -1689,7 +1793,9 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "# Live Website, Promos, Site Map & UTMs",
         "",
         f"- **Website**: {site.get('url') or 'Not set'}",
-        f"- **Indexed Landing Pages**: **{len(pages)}** pages (used to auto-route creatives to matching collection/product pages)",
+        f"- **Indexed Site Catalog**: **{site.get('pages_total') or len(pages):,}** total pages "
+        + (f"({site.get('collections_count', 0):,} collections & winners + {site.get('products_count', 0):,} product SKUs)" if site.get("products_count") else "")
+        + " — used to auto-route every creative to its exact matching collection or SKU page",
         f"- **Active Meta UTM Template**: `{utm_tpl}`",
         f"- **Synced**: {site.get('synced_at') or 'Never'}",
         "",
@@ -1879,7 +1985,8 @@ def refresh_all(root: Path, body: dict | None = None) -> dict:
     root = Path(root)
     body = body or {}
     cfg = load_config(root)
-    if body.get("ad_copy_doc_url") is not None or body.get("website_url") is not None or body.get("primary_metric") is not None:
+    if any(body.get(k) is not None for k in ("ad_copy_doc_url", "website_url", "primary_metric", "lookback_mode",
+                                             "min_spend", "max_spend", "analysis_min_spend", "require_purchase", "ad_copy_limit")):
         cfg = save_config(root, body)
 
     doc_res = sync_ad_copy_doc(root, cfg.get("ad_copy_doc_url")) if cfg.get("ad_copy_doc_url") else sync_ad_copy_doc(root, "")

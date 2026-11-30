@@ -116,12 +116,12 @@
   }
 
   async function runAnalyze() {
-    S.studioBusy = "Analyzing last 24 months of ads & visual elements with Gemini…";
+    S.studioBusy = "Analyzing historical ads & visual elements with Gemini (using your Playbook filters)…";
     drawRoot();
     try {
-      const res = await S.ctx.api("/api/desk/studio/analyze", { method: "POST", body: { lookback_days: 730 } });
+      const res = await S.ctx.api("/api/desk/studio/analyze", { method: "POST", body: {} });
       S.studio = { ...(S.studio || {}), analysis: res };
-      K.toast(`Analyzed ${fmt.num(res.stats?.total_ads_analyzed || 0)} ads across 2 years.`, "ok");
+      K.toast(`Analyzed ${fmt.num(res.stats?.total_ads_analyzed || 0)} ads.`, "ok");
     } catch (e) { K.toast(e.message || "Analysis failed", "err"); }
     S.studioBusy = "";
     drawRoot();
