@@ -1011,6 +1011,356 @@
     else if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) { e.preventDefault(); S.dirty = true; save(); }
   }
 
+  /* ------------------------------------------------------------------ Autonomous Zero-Friction Launch (v4) */
+  function renderAutoView(autoHost, manualWrap) {
+    const isManual = S.viewMode === "manual";
+    manualWrap.hidden = !isManual;
+    autoHost.hidden = isManual;
+
+    const topBar = h("div", { class: "la-topbar" },
+      h("div", { class: "la-tb-left" },
+        h("span", { class: "la-st-badge" }, "Autonomous"),
+        h("span", { class: "muted sm" }, "Powered by your 6 Playbooks · Gemini Vision · Claude + Meta MCP")),
+      h("div", { class: "la-tb-right" },
+        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit Playbooks →"),
+        h("button", { type: "button", class: "btn text sm", onclick: () => {
+          S.viewMode = isManual ? "auto" : "manual";
+          renderAutoView(autoHost, manualWrap);
+          if (S.viewMode === "manual") { draw(); paintSteps(); head(); }
+        } }, isManual ? "← Back to Simple Launch" : "Manual 4-step editor")));
+
+    const barSlot = ROOT.querySelector(".la-top-slot");
+    if (barSlot) barSlot.replaceChildren(topBar);
+    if (isManual) return;
+
+    const A = S.auto;
+    const nodes = [];
+
+    if (A.proposal) {
+      nodes.push(renderProposalTree(autoHost, manualWrap));
+    } else {
+      nodes.push(renderDropHero(autoHost, manualWrap));
+    }
+    nodes.push(renderHistoryCard());
+    autoHost.replaceChildren(...nodes.filter(Boolean));
+  }
+
+  function renderDropHero(autoHost, manualWrap) {
+    const A = S.auto;
+    const fileInp = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime", hidden: true });
+    async function handleFiles(fileList) {
+      const arr = Array.from(fileList || []);
+      if (!arr.length) return;
+      A.busy = `Uploading ${arr.length} file${arr.length > 1 ? "s" : ""}…`;
+      renderAutoView(autoHost, manualWrap);
+      for (const f of arr) {
+        try {
+          const r = await fetch(`/api/desk/launch/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error || "Upload failed");
+          A.uploads.push({ file: j.file, name: f.name, url: `/api/desk/launch/upload?file=${encodeURIComponent(j.file)}`, video: /\.(mp4|mov)$/i.test(j.file) });
+        } catch (e) { K.toast(`${f.name}: ${e.message}`, "err"); }
+      }
+      A.busy = "";
+      renderAutoView(autoHost, manualWrap);
+    }
+    fileInp.addEventListener("change", () => { handleFiles(fileInp.files); fileInp.value = ""; });
+
+    const drop = h("div", { class: "la-hero-drop",
+      ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
+      ondragleave: () => drop.classList.remove("over"),
+      ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); handleFiles(e.dataTransfer?.files); },
+      onclick: () => !A.busy && fileInp.click() },
+      h("span", { class: "la-hero-ic", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>' }),
+      h("strong", null, "Drop creatives here or click to upload"),
+      h("span", { class: "muted" }, "Images or videos (1:1, 4:5, 9:16) — drop one or a full folder batch"),
+      fileInp);
+
+    const driveInp = h("input", { class: "field la-hero-drive", type: "url",
+      placeholder: "Or paste a Google Drive folder or file link…", value: A.driveUrl || "" });
+    driveInp.addEventListener("input", () => { A.driveUrl = driveInp.value; });
+
+    const noteInp = h("input", { class: "field sm la-hero-note", type: "text",
+      placeholder: "Optional client note (e.g. Black Friday focus, exclude 18-24)…", value: A.note || "" });
+    noteInp.addEventListener("input", () => { A.note = noteInp.value; });
+
+    const selN = (cur, label, onSet) => {
+      const s = h("select", { class: "field sm", "aria-label": label }, [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: n === cur || null }, `${n} ${label}`)));
+      s.addEventListener("change", () => onSet(+s.value));
+      return s;
+    };
+    const optSeg = K.seg([{ value: "roas", label: "ROAS first" }, { value: "poas", label: "Profit margin" }], A.optimizeFor, (v) => { A.optimizeFor = v; }, { small: true });
+
+    const chips = A.uploads.length ? h("div", { class: "la-up-chips" }, A.uploads.map((u, idx) => h("span", { class: "la-up-chip" },
+      u.video ? h("video", { src: u.url, muted: true }) : h("img", { src: u.url, alt: u.name }),
+      h("span", null, u.name),
+      h("button", { type: "button", "aria-label": "Remove", onclick: (e) => { e.stopPropagation(); A.uploads.splice(idx, 1); renderAutoView(autoHost, manualWrap); } }, "×")))) : null;
+
+    const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy, onclick: () => runAutonomous(autoHost, manualWrap) },
+      A.busy ? A.busy : "Create campaign");
+
+    const prog = A.busy ? h("div", { class: "la-auto-prog" },
+      h("i", { class: "la-prog-dot" }),
+      h("span", null, A.busy)) : null;
+
+    return h("section", { class: "card la-hero" },
+      h("div", { class: "la-hero-head" },
+        h("div", null,
+          h("h2", null, "Launch your next campaign"),
+          h("p", { class: "muted" }, "Drop creatives or paste a Drive link. The agent reads your playbooks, writes on-brand ad copies, sets audiences, placements & budgets, and prepares it for 1-click publish.")),
+        h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
+      drop,
+      chips,
+      h("div", { class: "la-hero-or" }, h("span", null, "or import from Drive")),
+      driveInp,
+      h("div", { class: "la-hero-opts" },
+        selN(A.nPrimary, "primary copies", (v) => { A.nPrimary = v; }),
+        selN(A.nHeadlines, "headlines", (v) => { A.nHeadlines = v; }),
+        optSeg.el,
+        noteInp),
+      prog,
+      h("div", { class: "la-hero-foot" },
+        h("small", { class: "muted" }, "Uses your Playbooks, Master Ad Copy Doc, top 60d ads & live website promos."),
+        goBtn));
+  }
+
+  async function runAutonomous(autoHost, manualWrap) {
+    const A = S.auto;
+    if (!A.uploads.length && !(A.driveUrl || "").trim()) {
+      K.toast("Drop at least one creative or paste a Google Drive link first.", "err");
+      return;
+    }
+    A.busy = A.driveUrl ? "Importing from Drive, scanning with Gemini & applying your 6 Playbooks…" : "Scanning creatives with Gemini Vision & applying your 6 Playbooks…";
+    renderAutoView(autoHost, manualWrap);
+    try {
+      const res = await CTX.api("/api/desk/launch/autonomous", {
+        method: "POST",
+        body: {
+          uploads: A.uploads.map((u) => u.file),
+          drive_url: (A.driveUrl || "").trim() || undefined,
+          n_primary: A.nPrimary,
+          n_headlines: A.nHeadlines,
+          optimize_for: A.optimizeFor,
+          note: (A.note || "").trim(),
+        },
+      });
+      A.proposal = res;
+      A.editCamp = false;
+      A.editAdset = new Set();
+      A.publishLive = false;
+      S.draft = {
+        ...freshDraft(),
+        ...(res.draft || {}),
+        campaign: { ...clone(D.campaign), ...((res.draft || {}).campaign || {}) },
+        adsets: ((res.draft || {}).adsets || []).length ? res.draft.adsets : [freshAdset()],
+        ads: (res.draft || {}).ads || [],
+        setup: { optimization_goal: D.setup.optimization_goal, ...((res.draft || {}).setup || {}) },
+      };
+      S.dirty = true;
+      await save();
+      K.toast(`Campaign ready: ${res.full_name}. Review and publish in one click.`, "ok");
+    } catch (e) {
+      K.toast(e.message || "Could not build campaign", "err");
+    }
+    A.busy = "";
+    renderAutoView(autoHost, manualWrap);
+  }
+
+  function renderProposalTree(autoHost, manualWrap) {
+    const A = S.auto, P = A.proposal, d = S.draft, c = d.campaign;
+    const pres = D.options.presets;
+    const canPublish = D.mode === "publish";
+    const resultBox = h("div", { class: "la-result" });
+
+    const syncCopyToAds = () => {
+      const pList = (P.primary_texts || []).filter((x) => x.selected !== false && (x.text || "").trim()).map((x) => x.text.trim()).slice(0, 5);
+      const hList = (P.headlines || []).map((x) => String(x || "").trim()).filter(Boolean).slice(0, 5);
+      for (const ad of d.ads || []) {
+        ad.primary_texts = pList.length ? pList : [ad.primary_text || ""];
+        ad.primary_text = ad.primary_texts[0];
+        ad.headlines = hList.length ? hList : [ad.headline || ""];
+        ad.headline = ad.headlines[0];
+      }
+      S.dirty = true;
+    };
+
+    // 1. Campaign Header Card (with inline Edit toggle)
+    let campEditor = null;
+    if (A.editCamp) {
+      const nmInp = h("input", { class: "field sm", value: c.name || "" });
+      nmInp.addEventListener("input", () => { c.name = nmInp.value; S.dirty = true; });
+      const budInp = h("input", { class: "field sm num", type: "number", step: "500", min: "500", value: String(c.daily_budget || 5000) });
+      budInp.addEventListener("input", () => { c.daily_budget = +budInp.value || 5000; S.dirty = true; });
+      const stgSel = h("select", { class: "field sm" }, ["TOF", "MOF", "BOF"].map((x) => h("option", { value: x, selected: c.stage === x || null }, x)));
+      stgSel.addEventListener("change", () => { c.stage = stgSel.value; S.dirty = true; });
+      const blSel = h("select", { class: "field sm" }, ["CBO", "ABO"].map((x) => h("option", { value: x, selected: c.budget_level === x || null }, x)));
+      blSel.addEventListener("change", () => { c.budget_level = blSel.value; S.dirty = true; });
+      campEditor = h("div", { class: "la-iedit" },
+        h("label", null, h("span", null, "Campaign name"), nmInp),
+        h("label", null, h("span", null, "Daily budget (₹)"), budInp),
+        h("label", null, h("span", null, "Stage"), stgSel),
+        h("label", null, h("span", null, "Budget level"), blSel),
+        h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editCamp = false; save(); renderAutoView(autoHost, manualWrap); } }, "Done"));
+    }
+
+    const campCard = h("section", { class: "card la-prop-camp" },
+      h("div", { class: "la-pc-top" },
+        h("div", { class: "la-pc-id" },
+          h("span", { class: "la-st-badge" }, c.stage || "TOF"),
+          h("h2", null, fullName()),
+          h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
+        h("div", { class: "la-pc-acts" },
+          h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit"),
+          h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
+      P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
+      h("div", { class: "la-pc-kpis" },
+        h("div", null, h("small", { class: "muted" }, "Budget"), h("strong", { class: "num" }, `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`)),
+        h("div", null, h("small", { class: "muted" }, "Structure"), h("strong", { class: "num" }, `${d.adsets.length} ad set${d.adsets.length === 1 ? "" : "s"} · ${d.ads.length} creative${d.ads.length === 1 ? "" : "s"}`)),
+        h("div", null, h("small", { class: "muted" }, "Optimize for"), h("strong", null, A.optimizeFor === "poas" ? "Profit margin (POAS)" : "ROAS first")),
+        P.baseline_roas ? h("div", null, h("small", { class: "muted" }, "30d baseline ROAS"), h("strong", { class: "num" }, `${P.baseline_roas}×`)) : null),
+      campEditor);
+
+    // 2. Collapsible Ad Set Tree (each with inline Edit + Ads inside)
+    const adsetNodes = d.adsets.map((a, ai) => {
+      const editing = A.editAdset.has(ai);
+      const boundAds = d.ads.filter((ad) => !Array.isArray(ad.adset_indexes) || !ad.adset_indexes.length || ad.adset_indexes.includes(ai));
+      let edBox = null;
+      if (editing) {
+        const preSel = h("select", { class: "field sm" }, Object.entries(pres).map(([k, v]) => h("option", { value: k, selected: a.preset === k || null }, v)));
+        preSel.addEventListener("change", () => { a.preset = preSel.value; S.dirty = true; });
+        const genSel = h("select", { class: "field sm" }, [["women", "Women"], ["all", "All genders"], ["men", "Men"]].map(([k, v]) => h("option", { value: k, selected: a.gender === k || null }, v)));
+        genSel.addEventListener("change", () => { a.gender = genSel.value; S.dirty = true; });
+        const aMin = h("input", { class: "field sm num", type: "number", min: "18", max: "65", value: String(a.age_min || 25) });
+        aMin.addEventListener("input", () => { a.age_min = +aMin.value || 18; S.dirty = true; });
+        const aMax = h("input", { class: "field sm num", type: "number", min: "18", max: "65", value: String(a.age_max || 65) });
+        aMax.addEventListener("input", () => { a.age_max = +aMax.value || 65; S.dirty = true; });
+        edBox = h("div", { class: "la-iedit" },
+          h("label", null, h("span", null, "Audience"), preSel),
+          h("label", null, h("span", null, "Gender"), genSel),
+          h("label", null, h("span", null, "Min age"), aMin),
+          h("label", null, h("span", null, "Max age"), aMax),
+          h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editAdset.delete(ai); save(); renderAutoView(autoHost, manualWrap); } }, "Done"));
+      }
+
+      const det = h("details", { class: "card la-as-det", open: true },
+        h("summary", { class: "la-as-sum" },
+          h("div", { class: "la-as-title" },
+            h("span", { class: "la-as-n" }, `Ad set ${ai + 1}`),
+            h("strong", null, a.name || autoName(a)),
+            h("span", { class: "la-tag" }, `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`),
+            h("span", { class: "la-tag" }, `${(a.positions || []).length} placements`)),
+          h("button", { type: "button", class: "btn line sm", onclick: (e) => {
+            e.preventDefault(); e.stopPropagation();
+            if (editing) A.editAdset.delete(ai); else A.editAdset.add(ai);
+            renderAutoView(autoHost, manualWrap);
+          } }, editing ? "Close edit" : "Edit")),
+        h("div", { class: "la-as-body" },
+          a.playbook_why ? h("p", { class: "la-st-note" }, a.playbook_why) : null,
+          h("div", { class: "la-as-meta" },
+            h("span", null, h("b", null, "Placements: "), (a.positions || []).map(posLabel).join(", ")),
+            h("span", null, h("b", null, "Excluded: "), `${(a.exclusions || []).length} past-buyer audience(s) + all losing placements`)),
+          edBox,
+          h("div", { class: "la-as-ads" }, boundAds.map((ad) => h("div", { class: "la-as-ad" },
+            ad.kind === "video"
+              ? h("video", { class: "la-sc-th", src: ad.url, muted: true, preload: "metadata" })
+              : h("img", { class: "la-sc-th", src: ad.url, alt: ad.name }),
+            h("div", { class: "la-as-adi" },
+              h("div", { class: "la-sc-top" },
+                h("strong", null, ad.name),
+                ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
+                ad.scan?.angle ? h("span", { class: "la-tag ai" }, String(ad.scan.angle).replace(/_/g, " ")) : null,
+                ad.scan?.hook ? h("span", { class: "la-tag" }, String(ad.scan.hook).replace(/_/g, " ")) : null),
+              ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null))))));
+      return det;
+    });
+
+    // 3. Ad Copies & Headlines Card (generated from Playbook + RAG, inline-editable)
+    const copyCard = h("details", { class: "card la-as-det", open: true },
+      h("summary", { class: "la-as-sum" },
+        h("div", { class: "la-as-title" },
+          h("span", { class: "la-as-n" }, "Copy"),
+          h("strong", null, `${(P.primary_texts || []).length} Primary texts & ${(P.headlines || []).length} Headlines`),
+          h("span", { class: "la-tag ai" }, "From Ad Copy Playbook + RAG"))),
+      h("div", { class: "la-as-body" },
+        h("div", { class: "la-cp-list" }, (P.primary_texts || []).map((pt) => {
+          const ta = h("textarea", { class: "field la-cp-ta", rows: 3 });
+          ta.value = pt.text || "";
+          ta.addEventListener("input", () => { pt.text = ta.value; syncCopyToAds(); });
+          return h("div", { class: ["la-cp-item", pt.selected !== false && "on"] },
+            h("div", { class: "la-cp-ih" },
+              h("label", { class: "la-cp-chk" },
+                h("input", { type: "checkbox", checked: pt.selected !== false, onchange: (e) => { pt.selected = e.target.checked; syncCopyToAds(); } }),
+                h("strong", null, pt.label || "Primary text")),
+              h("small", { class: "muted" }, pt.inspired_by || "")),
+            ta);
+        })),
+        h("div", { class: "la-hl-row" },
+          h("span", { class: "la-pub-lbl" }, "Headlines (click to edit)"),
+          h("div", { class: "la-hl-grid" }, (P.headlines || []).map((hl, hi) => {
+            const inp = h("input", { class: "field sm", value: hl || "" });
+            inp.addEventListener("input", () => { P.headlines[hi] = inp.value; syncCopyToAds(); });
+            return inp;
+          }))),
+        (P.rag_matches || []).length ? h("details", { class: "la-rag-det" },
+          h("summary", null, `See ${(P.rag_matches || []).length} past winning ads & doc examples used (RAG)`),
+          h("ul", { class: "la-rag-ul" }, P.rag_matches.map((m) => h("li", null,
+            h("b", null, m.source === "doc" ? "Master Doc" : `${m.roas || "—"}× ROAS`), " — ", m.excerpt)))) : null));
+
+    // 4. 1-Click Publish Action Bar
+    const actBtn = h("button", { type: "button", class: "btn primary la-pub-cta" },
+      D.mode === "read" ? "Write plan (dry run)" : A.publishLive && canPublish ? "Publish live to Meta" : "Create in Meta as Draft");
+    const modeSeg = canPublish ? K.seg([
+      { value: "draft", label: "Save as Meta Draft" },
+      { value: "live", label: "Publish live to Meta" },
+    ], A.publishLive ? "live" : "draft", (v) => {
+      A.publishLive = (v === "live");
+      S.publishLive = A.publishLive;
+      actBtn.textContent = A.publishLive ? "Publish live to Meta" : "Create in Meta as Draft";
+    }, { small: true }).el : null;
+
+    actBtn.addEventListener("click", async () => {
+      syncCopyToAds();
+      await save();
+      S.publishLive = A.publishLive;
+      confirmCreate(actBtn, resultBox);
+    });
+
+    const pubBar = h("section", { class: "card la-pub-bar" },
+      h("div", { class: "la-pb-info" },
+        h("strong", null, "Ready to launch via your Claude subscription + Meta MCP"),
+        h("small", { class: "muted" }, P.rationale?.placements || "Manual placements · All 22 Meta creative enhancements locked OFF.")),
+      h("div", { class: "la-pb-acts" }, modeSeg, actBtn),
+      resultBox);
+
+    return h("div", { class: "la-prop-wrap" }, campCard, ...adsetNodes, copyCard, pubBar);
+  }
+
+  function renderHistoryCard() {
+    const H = S.history;
+    if (!H || !(H.items || []).length) {
+      return h("section", { class: "card la-hist" },
+        h("div", { class: "la-hist-h" },
+          h("h2", null, "Previous launches vs baseline"),
+          H && H.baseline_roas ? h("span", { class: "la-tag" }, `30d account baseline: ${H.baseline_roas}× ROAS`) : null),
+        h("p", { class: "muted sm" }, "No campaigns launched from here yet. Every campaign you create is tracked here against your baseline ROAS so playbooks keep improving."));
+    }
+    return h("section", { class: "card la-hist" },
+      h("div", { class: "la-hist-h" },
+        h("h2", null, "Previous launches vs baseline"),
+        H.baseline_roas ? h("span", { class: "la-tag" }, `30d baseline: ${H.baseline_roas}× ROAS`) : null),
+      h("div", { class: "tw" }, h("table", { class: "t la-t" },
+        h("thead", null, h("tr", null, ["Campaign", "Date", "Status", "Spend", "ROAS", "vs Baseline"].map((x) => h("th", null, x)))),
+        h("tbody", null, H.items.slice(0, 10).map((it) => h("tr", null,
+          h("td", null, h("strong", null, it.campaign_name)),
+          h("td", { class: "num muted" }, it.at ? fmt.date(it.at) : "—"),
+          h("td", null, h("span", { class: "la-tag" }, String(it.status || "draft").replace(/_/g, " "))),
+          h("td", { class: "num" }, it.spend != null ? fmt.inr(it.spend) : "—"),
+          h("td", { class: "num" }, it.roas != null ? `${it.roas}×` : "—"),
+          h("td", { class: "num" }, it.delta_vs_baseline != null
+            ? h("span", { class: ["delta", it.beat_baseline ? "up rise" : "down fall"] }, `${it.delta_vs_baseline >= 0 ? "+" : ""}${it.delta_vs_baseline}×`)
+            : h("span", { class: "muted" }, "Waiting for delivery"))))))));
+  }
+
   async function render(el, ctx) {
     CTX = ctx; ROOT = el;
     K.pageInfo(ABOUT);
@@ -1018,11 +1368,16 @@
     try { D = await ctx.api("/api/desk/launch/defaults"); }
     catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the launch defaults", action: { label: "Try again", onClick: () => render(el, ctx) } }); return; }
     S = { step: 0, sel: 0, live: [], urls: {}, drafts: [], checks: null, dirty: false, savedText: "", publishLive: false,
-      studio: { collapsed: false, prompt: "", driveUrl: "", copyBank: "", showCopy: false, scans: [], selected: new Set(), variants: [], routing: null, busy: "", listening: false } };
+      viewMode: "auto", history: null,
+      auto: { uploads: [], driveUrl: "", note: "", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
+      studio: { collapsed: true, prompt: "", driveUrl: "", copyBank: "", showCopy: false, scans: [], selected: new Set(), variants: [], routing: null, busy: "", listening: false } };
     S.draft = freshDraft();
-    const id = ls.get();
+    const topSlot = h("div", { class: "la-top-slot" });
+    const autoHost = h("div", { class: "la-auto-host" });
     const studioHost = h("div", { class: "la-studio-host" });
-    el.replaceChildren(h("div", { class: "la-head" }), studioHost, steps(), h("div", { class: "la-body" }));
+    const manualWrap = h("div", { class: "la-manual-wrap", hidden: true }, h("div", { class: "la-head" }), studioHost, steps(), h("div", { class: "la-body" }));
+    el.replaceChildren(topSlot, autoHost, manualWrap);
+
     // Check for 1-click blueprint handoff from Plan next
     let bp = null;
     try { const rawBp = sessionStorage.getItem(STUDIO_KEY); if (rawBp) { bp = JSON.parse(rawBp); sessionStorage.removeItem(STUDIO_KEY); } } catch (e) { bp = null; }
@@ -1034,20 +1389,19 @@
         ads: [],
         setup: { optimization_goal: D.setup.optimization_goal },
       };
+      S.auto.note = bp.prompt || bp.title || "";
       S.studio.prompt = bp.prompt || bp.title || "";
       S.dirty = true;
-      K.toast(`Loaded blueprint: ${bp.title || bp.campaign.name}. Drop creatives or import from Drive to finish.`, "ok");
-    } else if (id) {
-      try {
-        const r = await ctx.api(`/api/desk/launch/drafts?id=${encodeURIComponent(id)}`);
-        if (!r.draft.status || r.draft.status === "draft") {
-          S.draft = { ...S.draft, ...r.draft, setup: { optimization_goal: D.setup.optimization_goal, ...(r.draft.setup || {}) } };
-          S.savedText = "Saved " + fmt.time(r.draft.updated);
-        } else ls.set(null);
-      } catch (e) { ls.set(null); }
+      K.toast(`Loaded blueprint: ${bp.title || bp.campaign.name}. Drop creatives or paste a Drive link to launch.`, "ok");
     }
+
+    renderAutoView(autoHost, manualWrap);
     renderStudio(studioHost);
-    draw(); paintSteps();
+    ctx.api("/api/desk/launch/history").then((hist) => {
+      if (!el.isConnected) return;
+      S.history = hist;
+      if (S.viewMode === "auto") renderAutoView(autoHost, manualWrap);
+    }).catch(() => {});
     loadDrafts();
     removeEventListener("keydown", keys);
     addEventListener("keydown", keys);

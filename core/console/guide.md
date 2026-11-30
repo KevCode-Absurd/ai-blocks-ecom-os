@@ -647,7 +647,11 @@ What the account has tried and what happened.
 
 ## Launch {#launch}
 
-A fast campaign builder that starts from the brand's defaults and the Plan next board.
+A fast campaign builder that starts from the brand's defaults, living playbooks, and the Plan next board.
+
+## Playbooks {#playbooks}
+
+Living brand strategy documents (Ad Copy, Creative Formats, Placements, Audiences & Demographics, Budgets & Structure, and Live Promos) built from your master ad copy doc, top-performing historical ads, and live website offers. Autonomous Launch reads these playbooks and your ad copy repository on every campaign build.
 
 ### The steps {#launch-steps}
 

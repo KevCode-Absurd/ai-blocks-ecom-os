@@ -972,10 +972,10 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  const ORDER = ["today", "manager", "actions", "analysis", "plan", "launch",
+  const ORDER = ["today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
     "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "ads", "agent", "approvals", "goals",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings"];
-  const BREAK_AFTER = new Set(["launch", "goals"]);
+  const BREAK_AFTER = new Set(["playbooks", "goals"]);
   /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group is the daily desk */
   const GROUPS = [null, "Weekly review", "Setup & data"];
   const MOBILE_PRIMARY = new Set(["today", "manager", "actions", "analysis"]);

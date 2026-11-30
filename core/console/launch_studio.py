@@ -41,7 +41,7 @@ REELS_STORIES_POS = ["instagram:reels", "instagram:story", "facebook:facebook_re
 FEED_POS = ["instagram:stream", "facebook:feed", "instagram:explore", "instagram:explore_home",
             "instagram:profile_feed", "facebook:profile_feed", "facebook:marketplace", "facebook:video_feeds"]
 
-GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash")
+GEMINI_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
 AUTONOMY_LEVELS = ("draft_only", "human_review", "autonomous_guardrailed")
 
 DRIVE_FOLDER_RE = re.compile(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]{10,})")
@@ -76,7 +76,7 @@ def _gemini_json(key: str, parts: list[dict], *, timeout: int = 45) -> dict | No
         return None
     payload = json.dumps({
         "contents": [{"parts": parts}],
-        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": 1200},
+        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": 2400},
     }).encode("utf-8")
     for model in GEMINI_MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
@@ -328,9 +328,11 @@ def drive_import(root: Path, body: dict) -> dict:
     warnings: list[str] = []
 
     if kind == "doc":
-        ok, out = _run_gdrive(["export", item_id, "--mime", "text/plain"])
-        if ok and out.strip():
-            copy_text = out.strip()
+        tmp_md = up_dir / f"doc_{item_id[:10]}.md"
+        ok, _ = _run_gdrive(["readonly", "export", item_id, str(tmp_md), "--format", "md"])
+        if ok and tmp_md.exists() and tmp_md.stat().st_size > 10:
+            copy_text = tmp_md.read_text(encoding="utf-8", errors="replace").strip()
+            tmp_md.unlink(missing_ok=True)
         else:
             copy_text = _download_public_doc_text(item_id) or ""
         if not copy_text:
@@ -338,7 +340,7 @@ def drive_import(root: Path, body: dict) -> dict:
         return {"kind": "doc", "source_url": url, "files": [], "copy_text": copy_text, "warnings": warnings}
 
     if kind == "file":
-        ok, meta_out = _run_gdrive(["files", "info", item_id, "--json"])
+        ok, meta_out = _run_gdrive(["readonly", "info", item_id, "--json"])
         fname = f"drive_{item_id[:8]}"
         if ok:
             try:
@@ -347,7 +349,7 @@ def drive_import(root: Path, body: dict) -> dict:
             except ValueError:
                 pass
         tmp_dst = up_dir / _safe_upload_name(fname)
-        ok_dl, dl_err = _run_gdrive(["files", "download", item_id, "--output", str(tmp_dst)])
+        ok_dl, dl_err = _run_gdrive(["readonly", "download", item_id, "--out", str(tmp_dst)])
         if ok_dl and tmp_dst.exists() and tmp_dst.stat().st_size > 0:
             imported.append({**inspect_media(tmp_dst), "original_name": fname})
         else:
@@ -362,7 +364,7 @@ def drive_import(root: Path, body: dict) -> dict:
 
     # Folder import
     entries: list[dict] = []
-    ok, ls_out = _run_gdrive(["files", "list", "--parent", item_id, "--json"])
+    ok, ls_out = _run_gdrive(["readonly", "ls", item_id, "--max", "30", "--json"])
     if ok and ls_out.strip():
         try:
             parsed = json.loads(ls_out)
@@ -394,14 +396,16 @@ def drive_import(root: Path, body: dict) -> dict:
         mime = str(it.get("mimeType") or "").lower()
         ext = Path(fn).suffix.lower()
         if "google-apps.document" in mime:
-            ok_d, txt = _run_gdrive(["export", fid, "--mime", "text/plain"])
-            if ok_d and txt.strip():
-                copy_text = (copy_text + "\n\n" + txt.strip()).strip()
+            tmp_md = up_dir / f"doc_{fid[:10]}.md"
+            ok_d, _ = _run_gdrive(["readonly", "export", fid, str(tmp_md), "--format", "md"])
+            if ok_d and tmp_md.exists():
+                copy_text = (copy_text + "\n\n" + tmp_md.read_text(encoding="utf-8", errors="replace").strip()).strip()
+                tmp_md.unlink(missing_ok=True)
             continue
         if ext not in MEDIA_EXTS and not (mime.startswith("image/") or mime.startswith("video/")):
             continue
         dst = up_dir / _safe_upload_name(fn or f"drive_{fid[:8]}", mimetypes.guess_extension(mime) or "")
-        ok_dl, _ = _run_gdrive(["files", "download", fid, "--output", str(dst)])
+        ok_dl, _ = _run_gdrive(["readonly", "download", fid, "--out", str(dst)])
         if ok_dl and dst.exists() and dst.stat().st_size > 0:
             imported.append({**inspect_media(dst), "original_name": fn or dst.name})
         else:
@@ -550,14 +554,14 @@ def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
         con = api._ro(root)  # noqa: SLF001
         try:
             df = con.execute("""
-                SELECT c.ad_id, c.body, c.title,
+                SELECT c.ad_id, c.primary_text, c.headline,
                        SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
                        SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
                        SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purchases
                 FROM main.meta_creatives c
                 JOIN main.meta_daily_insights m ON m.entity_id = c.ad_id AND m.level = 'ad'
-                WHERE c.body IS NOT NULL AND length(trim(c.body)) >= 20
-                GROUP BY c.ad_id, c.body, c.title
+                WHERE c.primary_text IS NOT NULL AND length(trim(c.primary_text)) >= 20
+                GROUP BY c.ad_id, c.primary_text, c.headline
                 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 5000
                 ORDER BY (SUM(TRY_CAST(m.purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(m.spend AS DOUBLE)), 0)) DESC
                 LIMIT ?
@@ -571,8 +575,8 @@ def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
             out.append({
                 "roas": round(rv / sp, 2) if sp > 0 else 0.0,
                 "spend": int(round(sp)),
-                "headline": str(r.get("title") or "")[:80],
-                "body": str(r.get("body") or "")[:240],
+                "headline": str(r.get("headline") or "")[:80],
+                "body": str(r.get("primary_text") or "")[:240],
             })
         return out
     except Exception:  # noqa: BLE001
@@ -922,6 +926,332 @@ def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> 
     }
 
 
+# ------------------------------------------------------------------ Autonomous Playbook-Driven Launch (v4)
+
+def autonomous_plan(root: Path, body: dict) -> dict:
+    """Drop creative(s) or paste a Drive link -> Gemini Vision scan + all 6 Living Playbooks + TF-IDF RAG over
+    winning ad copies & master doc + active website promos -> complete autonomous campaign tree ready for 1-click publish."""
+    from core.act import launch_defaults  # noqa: PLC0415
+    from core.console import playbooks  # noqa: PLC0415
+    root = Path(root)
+    body = body or {}
+    uploads = list(body.get("uploads") or [])
+    drive_url = str(body.get("drive_url") or "").strip()
+    note = str(body.get("note") or "").strip()
+    n_primary = max(1, min(5, int(body.get("n_primary") or 5)))
+    n_headlines = max(1, min(5, int(body.get("n_headlines") or 5)))
+    optimize_for = "poas" if str(body.get("optimize_for") or "roas").lower() == "poas" else "roas"
+
+    drive_info = None
+    extra_copy = ""
+    if drive_url:
+        drive_info = drive_import(root, {"url": drive_url})
+        uploads.extend([f["upload"] for f in (drive_info.get("files") or []) if f.get("upload")])
+        extra_copy = str(drive_info.get("copy_text") or "")
+
+    # Deduplicate while preserving order
+    uploads = list(dict.fromkeys([str(u) for u in uploads if u]))
+    if not uploads:
+        raise ValueError("Drop at least one creative or paste a Google Drive folder/file link.")
+
+    # 1. Gemini Vision scan on every dropped/imported creative
+    scanned = scan_creatives(root, {"uploads": uploads})
+    scans = scanned.get("scans") or []
+    routing = scanned.get("routing") or {}
+
+    # 2. Load all 6 Living Brand Playbooks + TF-IDF similarity search (RAG)
+    query_parts = [note] + [
+        f"{s.get('product','')} {s.get('category','')} {s.get('angle','')} {s.get('hook','')} {s.get('visual_summary','')}"
+        for s in scans[:6]
+    ]
+    primary_fmt = "video" if any(s.get("kind") == "video" for s in scans) else "single_image"
+    pb = playbooks.compact_context_for_launch(root, " ".join(query_parts), fmt=primary_fmt, k_rag=6)
+    rag_copies = pb.get("similar_copies") or []
+    site = pb.get("website") or {}
+
+    # 3. Determine optimal campaign architecture from Playbooks & account history
+    d = launch.defaults(root)
+    stage, aud_preset = _infer_stage_and_audience(note, scans, d)
+    base_budget = int((d.get("campaign") or {}).get("daily_budget") or 5000)
+    # Profit-first mode starts slightly more disciplined (80% of median); ROAS-first uses full surviving median
+    budget = _extract_budget(note, int(round(base_budget * (0.8 if optimize_for == "poas" else 1.0) / 500) * 500))
+    losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
+
+    def _clean_pos(pos_list: list[str]) -> list[str]:
+        kept = [p for p in pos_list if p not in losing]
+        return kept or list(pos_list)
+
+    base_adset = dict(d.get("adset") or {})
+    base_adset["preset"] = aud_preset
+    if aud_preset == "retargeting":
+        ret = (d.get("audiences") or {}).get("retargeting") or []
+        base_adset["include"] = [x["id"] for x in ret[:2]]
+    elif aud_preset == "lookalike":
+        lal = (d.get("audiences") or {}).get("lookalike") or []
+        base_adset["include"] = [x["id"] for x in lal[:2]]
+
+    # Smart grouping: organize creatives by aspect ratio AND video vs static when multiple types are dropped
+    groups: list[dict] = []
+    buckets: dict[str, list[int]] = {}
+    for idx, sc in enumerate(scans):
+        aspect = sc.get("aspect") or "1:1"
+        kind = sc.get("kind") or "image"
+        bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
+        buckets.setdefault(bkey, []).append(idx)
+
+    # Collapse if >3 buckets (keep clean max 3 ad sets)
+    if len(buckets) > 3:
+        buckets = {
+            "reels_all": [i for i, s in enumerate(scans) if s.get("aspect") == "9:16"],
+            "feeds_all": [i for i, s in enumerate(scans) if s.get("aspect") != "9:16"],
+        }
+        buckets = {k: v for k, v in buckets.items() if v}
+
+    for bkey, idxs in buckets.items():
+        is_reels = bkey.startswith("reels")
+        fmt_tag = "Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed"
+        pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
+        groups.append({
+            **base_adset,
+            "name": f"{aud_preset.title()} - {'Reels & Stories 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
+            "placements": "manual",
+            "positions": pos,
+            "aspect_group": "9:16" if is_reels else "feed",
+            "creative_indexes": idxs,
+            "playbook_why": (
+                f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creatives grouped into dedicated "
+                f"{'Reels & Stories' if is_reels else 'Feeds & Explore'} placements ({len(pos)} placements, losers excluded) "
+                f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} "
+                f"with {len(base_adset.get('exclusions') or [])} buyer exclusions."
+            ),
+        })
+
+    # 4. Generate on-brand ad copies grounded in ALL Playbooks + RAG similar winning ads + Live Website Promos
+    key = _gemini_key(root)
+    ai_out = None
+    if key:
+        compact_scans = [
+            {k: s.get(k) for k in ("upload", "kind", "aspect", "product", "category", "angle", "hook", "visual_summary") if s.get(k)}
+            for s in scans[:8]
+        ]
+        rag_examples = [
+            {"source": x.get("source"), "roas": x.get("roas"), "headline": x.get("headline", ""), "primary_text": str(x.get("primary_text") or "")[:360]}
+            for x in rag_copies[:6]
+        ]
+        prompt = (
+            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's Playbooks. Today's date is {date.today().isoformat()}.\n"
+            f"Generate EXACTLY {n_primary} primary_texts and {n_headlines} headlines (and {min(3, n_headlines)} descriptions).\n"
+            "Return ONLY valid JSON with keys:\n"
+            "- campaign_short_name: crisp 2-5 word campaign name (reflect active promo like BFCM/Festive if relevant, NEVER include a past year or prefix/date)\n"
+            "- stage: 'TOF' | 'MOF' | 'BOF'\n"
+            "- primary_texts: array of objects [{label, text (on-brand structure, line breaks, trust bullets, active offers when relevant), angle, inspired_by}]\n"
+            "- headlines: array of strings (<= 40 chars each, punchy, on-brand)\n"
+            "- descriptions: array of strings (<= 30 chars each)\n"
+            "- strategy_summary: 1 crisp sentence explaining the campaign structure & copy angle chosen.\n"
+            "STRICT RULES:\n"
+            "1. Mirror the exact voice, formatting, trust signals, and structure of the Ad Copy Playbook & RAG examples.\n"
+            "2. NEVER write generic fluff; reference the actual product seen in the creative and active website offers when relevant.\n"
+            "3. Never fabricate discount percentages not present in Live Promos, RAG examples, or user note."
+        )
+        ctx_blob = json.dumps({
+            "optimize_for": optimize_for,
+            "user_note": note or None,
+            "creatives": compact_scans,
+            "ad_copy_playbook": (pb.get("playbooks") or {}).get("ad_copy", "")[:2200],
+            "live_promos_playbook": (pb.get("playbooks") or {}).get("live_context", "")[:1200],
+            "similar_winning_copies_rag": rag_examples,
+            "extra_drive_doc": extra_copy[:1200] if extra_copy else None,
+        }, ensure_ascii=False)
+        ai_out = _gemini_json(key, [{"text": prompt + "\n\nCONTEXT:\n" + ctx_blob}], timeout=55)
+
+    if isinstance(ai_out, dict) and isinstance(ai_out.get("primary_texts"), list) and ai_out["primary_texts"]:
+        short_name = str(ai_out.get("campaign_short_name") or "").strip()[:50] or (scans[0].get("product") or "Autonomous Launch")
+        if str(ai_out.get("stage") or "").upper() in ("TOF", "MOF", "BOF"):
+            stage = str(ai_out["stage"]).upper()
+        primary_items = []
+        for idx, it in enumerate(ai_out["primary_texts"][:n_primary], 1):
+            txt = str(it.get("text") if isinstance(it, dict) else it).strip()[:800]
+            if not txt:
+                continue
+            primary_items.append({
+                "id": f"p{idx}",
+                "label": str(it.get("label") if isinstance(it, dict) else f"Copy {idx}")[:40],
+                "text": txt,
+                "angle": str(it.get("angle") if isinstance(it, dict) else "")[:30],
+                "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else "Ad Copy Playbook + RAG")[:80],
+                "selected": True,
+            })
+        headlines = [str(x).strip()[:60] for x in (ai_out.get("headlines") or []) if str(x).strip()][:n_headlines]
+        descriptions = [str(x).strip()[:45] for x in (ai_out.get("descriptions") or []) if str(x).strip()][:3]
+        strat_summary = str(ai_out.get("strategy_summary") or "")
+        ai_used = True
+    else:
+        # Playbook + RAG deterministic synthesis (grounded in real retrieved brand copies & website facts)
+        prod = str(scans[0].get("product") or "Featured Collection").strip()[:40]
+        short_name = re.sub(r"[^A-Za-z0-9 &/-]+", "", prod).strip()[:45] or "New Launch"
+        trust_line = (site.get("trust_signals") or ["Certified quality · Easy returns"])[0][:90]
+        offer_line = (site.get("offers") or [""])[0][:80]
+        primary_items = []
+        for idx, ex in enumerate(rag_copies[:n_primary], 1):
+            pt = str(ex.get("primary_text") or "").strip()[:320]
+            primary_items.append({
+                "id": f"p{idx}",
+                "label": f"Winner Pattern #{idx}" + (f" ({ex.get('roas')}×)" if ex.get("roas") else " (Brand Doc)"),
+                "text": pt,
+                "angle": scans[0].get("angle") or "craft_quality",
+                "inspired_by": f"RAG match ({ex.get('source')})" + (f" · {ex.get('roas')}× ROAS" if ex.get("roas") else ""),
+                "selected": True,
+            })
+        while len(primary_items) < n_primary:
+            k_i = len(primary_items) + 1
+            txt = f"{offer_line + ' — ' if offer_line else ''}Discover {short_name}. {trust_line}."
+            primary_items.append({"id": f"p{k_i}", "label": f"Playbook Variant {k_i}", "text": txt, "angle": "craft_quality", "inspired_by": "Brand Playbook", "selected": True})
+        rag_hls = [str(x.get("headline") or "").strip()[:40] for x in rag_copies if str(x.get("headline") or "").strip()]
+        headlines = list(dict.fromkeys(rag_hls + [f"Shop {short_name}"[:40], "Handcrafted Fine Detail", "Explore New Arrivals", "Limited Edition Picks", "Shop Direct Today"]))[:n_headlines]
+        descriptions = ["Free insured delivery", "Easy returns & exchange", "Certified authenticity"][:min(3, n_headlines)]
+        strat_summary = f"Autonomous {stage} CBO structure optimizing for {optimize_for.upper()} across {len(groups)} format-matched ad set(s)."
+        ai_used = False
+
+    p_list = [x["text"] for x in primary_items if x.get("selected")][:5]
+    h_list = headlines[:5] or [f"Shop {short_name}"[:40]]
+    d_list = descriptions[:5] or ["Shop now"]
+
+    ads = []
+    for idx, sc in enumerate(scans):
+        adset_idxs = [gi for gi, g in enumerate(groups) if idx in (g.get("creative_indexes") or [])] or [0]
+        ads.append({
+            "source": "upload",
+            "upload": sc["upload"],
+            "name": f"{short_name} - {sc.get('aspect', 'ad')} #{idx + 1}"[:80],
+            "aspect": sc.get("aspect"),
+            "kind": sc.get("kind"),
+            "url": sc.get("url"),
+            "scan": {k: sc.get(k) for k in ("product", "angle", "hook", "shot_type", "visual_summary", "ai")},
+            "primary_text": p_list[0] if p_list else "",
+            "headline": h_list[0] if h_list else "",
+            "description": d_list[0] if d_list else "",
+            "primary_texts": p_list,
+            "headlines": h_list,
+            "descriptions": d_list,
+            "cta": (d.get("ad") or {}).get("cta") or "SHOP_NOW",
+            "link_url": (d.get("ad") or {}).get("link_url") or (site.get("url") or ""),
+            "adset_indexes": adset_idxs,
+        })
+
+    preset = launch_defaults.load(root)
+    enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
+    draft = {
+        "campaign": {
+            **(d.get("campaign") or {}),
+            "name": short_name,
+            "stage": stage,
+            "daily_budget": budget,
+            "date": date.today().strftime("%d/%m"),
+        },
+        "adsets": groups,
+        "ads": ads,
+        "setup": {"optimization_goal": (d.get("setup") or {}).get("optimization_goal") or "VALUE"},
+        "autonomous": {"optimize_for": optimize_for, "n_primary": n_primary, "n_headlines": n_headlines},
+    }
+    full_name = launch.campaign_name(draft, d.get("naming") or {})
+    return {
+        "draft": draft,
+        "full_name": full_name,
+        "scans": scans,
+        "routing": routing,
+        "primary_texts": primary_items,
+        "headlines": h_list,
+        "descriptions": d_list,
+        "enhancements_off": enh_off,
+        "rag_matches": [
+            {"source": x.get("source"), "roas": x.get("roas"), "spend": x.get("spend"), "headline": x.get("headline", ""),
+             "excerpt": str(x.get("primary_text") or "")[:140], "similarity": x.get("similarity")}
+            for x in rag_copies[:5]
+        ],
+        "rationale": {
+            "summary": strat_summary,
+            "budget": f"₹{budget:,}/day {draft['campaign'].get('budget_level','CBO')} ({'profit-disciplined' if optimize_for == 'poas' else 'ROAS-first'}, {(d.get('why') or {}).get('budget','')})",
+            "grouping": routing.get("guidance") or f"{len(scans)} creative(s) organized into {len(groups)} ad set(s).",
+            "audiences": (d.get("why") or {}).get("age_gender") or "Matched to Playbooks > Audiences & Demographics.",
+            "placements": f"Manual placements only · {len(enh_off)} Meta Advantage+ creative enhancements & translations locked OFF.",
+            "live_promos": (site.get("offers") or ["Evergreen brand positioning"])[0],
+        },
+        "ai": ai_used,
+        "baseline_roas": (d.get("data") or {}).get("account", {}).get("roas"),
+    }
+
+
+def launch_history(root: Path, limit: int = 20) -> dict:
+    """Previous launches from outputs/launch/launches.jsonl enriched with live post-launch ROAS vs account baseline."""
+    root = Path(root)
+    baseline_roas = None
+    camp_stats: dict[str, dict] = {}
+    try:
+        con = api._ro(root)  # noqa: SLF001
+        try:
+            r = con.execute("""
+                SELECT SUM(TRY_CAST(spend AS DOUBLE)) s, SUM(TRY_CAST(purchase_value AS DOUBLE)) v
+                FROM main.meta_daily_insights
+                WHERE level='account' AND date >= (SELECT max(date) - INTERVAL 30 DAY FROM main.meta_daily_insights WHERE level='account')
+            """).fetchone()
+            if r and r[0] and float(r[0]) > 0:
+                baseline_roas = round(float(r[1] or 0) / float(r[0]), 2)
+            df = con.execute("""
+                SELECT CAST(entity_id AS VARCHAR) cid, any_value(entity_name) nm,
+                       SUM(TRY_CAST(spend AS DOUBLE)) spend,
+                       SUM(TRY_CAST(purchase_value AS DOUBLE)) rev,
+                       SUM(TRY_CAST(purchases AS DOUBLE)) purch
+                FROM main.meta_daily_insights
+                WHERE level='campaign'
+                GROUP BY 1
+            """).df()
+            for row in df.to_dict("records"):
+                sp = float(row.get("spend") or 0)
+                rv = float(row.get("rev") or 0)
+                camp_stats[str(row["cid"])] = {
+                    "spend": round(sp, 0), "revenue": round(rv, 0), "purchases": round(float(row.get("purch") or 0), 0),
+                    "roas": round(rv / sp, 2) if sp > 0 else None,
+                }
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+    p = root / "outputs" / "launch" / "launches.jsonl"
+    by_tid: dict[str, dict] = {}
+    if p.exists():
+        for ln in p.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            tid = rec.get("ticket_id") or secrets.token_hex(4)
+            cur = by_tid.get(tid, {})
+            cur.update({k: v for k, v in rec.items() if v is not None})
+            by_tid[tid] = cur
+
+    items = []
+    for rec in list(by_tid.values())[::-1][:limit]:
+        cid = str(rec.get("campaign_id") or "")
+        st = camp_stats.get(cid) if cid else None
+        roas = st.get("roas") if st else None
+        delta = round(roas - baseline_roas, 2) if (roas is not None and baseline_roas is not None) else None
+        items.append({
+            "ticket_id": rec.get("ticket_id"),
+            "at": rec.get("at"),
+            "campaign_name": rec.get("campaign_name") or "Untitled launch",
+            "campaign_id": cid or None,
+            "status": rec.get("status"),
+            "spend": st.get("spend") if st else None,
+            "purchases": st.get("purchases") if st else None,
+            "roas": roas,
+            "baseline_roas": baseline_roas,
+            "delta_vs_baseline": delta,
+            "beat_baseline": (delta >= 0) if delta is not None else None,
+        })
+    return {"baseline_roas": baseline_roas, "items": items}
+
+
 # ------------------------------------------------------------------ routes
 
 @route_post("desk/launch/drive_import", role="owner")
@@ -937,6 +1267,19 @@ def _r_scan(root, body, ctx):
 @route_post("desk/launch/ideate", role="owner")
 def _r_ideate(root, body, ctx):
     return ideate(root, body)
+
+
+@route_post("desk/launch/autonomous", role="owner")
+def _r_autonomous(root, body, ctx):
+    return autonomous_plan(root, body)
+
+
+@route_get("desk/launch/history")
+def _r_history(root, q, ctx):
+    return launch_history(root)
+
+
+_r_history.nocache = True
 
 
 @route_post("desk/launch/publish", role="owner", write=True)

@@ -1,0 +1,113 @@
+"""Tests for Living Brand Playbooks, TF-IDF Ad Copy RAG, Autonomous Launch (v4), and Launch History vs Baseline."""
+
+from __future__ import annotations
+
+import json
+import struct
+import zlib
+from pathlib import Path
+
+from core.console import launch, launch_studio, playbooks
+
+
+def _png(w: int, h: int) -> bytes:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = b"\x00" + (b"\x00\x00\x00" * min(w, 2))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def _mock_defaults():
+    return {
+        "mode": "publish", "dry_run": False, "account_id": "577226564072364",
+        "naming": {"prefix": "BL", "stages": ["TOF", "MOF", "BOF"], "dated": True, "template": "{prefix} - {stage} - {name} - {dd/mm}"},
+        "campaign": {"objective": "OUTCOME_SALES", "budget_level": "CBO", "daily_budget": 5000, "stage": "TOF", "name": "", "bid_strategy": "LOWEST_COST_WITHOUT_CAP"},
+        "adset": {"name": "", "preset": "broad", "age_min": 25, "age_max": 65, "gender": "women", "placements": "manual",
+                  "positions": ["facebook:feed", "instagram:stream", "instagram:reels"], "include": [], "exclusions": ["111", "222"]},
+        "ad": {"cta": "SHOP_NOW", "link_url": "https://example.com"},
+        "setup": {"optimization_goal": "VALUE", "event": "PURCHASE", "pixel_id": "999", "countries": ["IN"], "page_id": "888", "advantage_audience": 0},
+        "why": {"audience": "Broad leads scale", "budget": "Median surviving launch budget", "age_gender": "Women 25-65 lead ROAS"},
+        "insight": {"copy": {"text": "Offer-led copy wins"}, "placements": {"text": "Instagram feed wins"}},
+        "data": {"placements_losing": [], "account": {"roas": 3.3}, "breakeven_roas": 5.8},
+        "audiences": {"retargeting": [{"id": "333", "name": "ATC 180d"}], "lookalike": [], "buyers": []},
+    }
+
+
+def test_playbooks_build_edit_and_rag(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(launch, "defaults", lambda root: _mock_defaults())
+    monkeypatch.setattr(playbooks, "sync_website_context", lambda root, url=None: {
+        "url": "https://example.com", "offers": ["Black Friday Up to 15% Off"], "trust_signals": ["Certified purity", "7-day returns"],
+    })
+    pdir = tmp_path / "playbooks"
+    pdir.mkdir(parents=True)
+    (pdir / "ad_copy_doc.md").write_text(
+        "# Earrings\n\nUp to 15% OFF on handcrafted 18K gold earrings. Certified hallmarked purity with 7-day returns.\n\n"
+        "# Bracelets\n\nEveryday lightweight gold bracelets crafted for modern wear. Lifetime exchange guaranteed.",
+        encoding="utf-8",
+    )
+    (pdir / "ad_copy_repo.json").write_text(json.dumps({
+        "total": 2, "recent_60d_count": 2, "items": [
+            {"ad_id": "1", "format": "video", "headline": "Gold Earrings 15% Off", "primary_text": "Black Friday Live! Handcrafted gold earrings with hallmarked purity.", "roas": 5.4, "spend": 50000, "recent_60d": True},
+            {"ad_id": "2", "format": "single_image", "headline": "Everyday Bracelets", "primary_text": "Lightweight bracelets for daily wear with easy exchange.", "roas": 3.2, "spend": 25000, "recent_60d": True},
+        ]
+    }), encoding="utf-8")
+    monkeypatch.setattr(playbooks, "scrape_ad_copy_repo", lambda root, days_recent=60: json.loads((pdir / "ad_copy_repo.json").read_text(encoding="utf-8")))
+
+    res = playbooks.refresh_all(tmp_path, {"use_claude": False})
+    assert res["ok"] is True
+    assert len(res["written"]) == 6
+
+    # Owner edit persists across non-forced refresh
+    playbooks.save_playbook(tmp_path, {"id": "ad_copy", "content": "# Custom Rule\nAlways lead with trust."})
+    res2 = playbooks.refresh_all(tmp_path, {"use_claude": False, "force": False})
+    assert "ad_copy" not in res2["written"]
+    assert "Always lead with trust." in (pdir / "ad_copy.md").read_text(encoding="utf-8")
+
+    # TF-IDF similarity RAG retrieves matching earrings winners + doc chunks
+    hits = playbooks.retrieve_similar_copies(tmp_path, "gold earrings black friday", fmt="video", k=4)
+    assert len(hits) >= 2
+    assert any("earrings" in (h.get("primary_text") or "").lower() for h in hits)
+
+
+def test_autonomous_launch_mixed_formats_and_profit_mode(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(launch, "defaults", lambda root: _mock_defaults())
+    monkeypatch.setattr(launch_studio, "_gemini_key", lambda root: None)
+    monkeypatch.setattr(playbooks, "sync_website_context", lambda root, url=None: {
+        "url": "https://example.com", "offers": ["Black Friday 15% Off"], "trust_signals": ["7-day returns"],
+    })
+    up = tmp_path / "outputs" / "launch" / "uploads"
+    up.mkdir(parents=True)
+    (up / "bfcm_reel.png").write_bytes(_png(1080, 1920))
+    (up / "bfcm_feed.png").write_bytes(_png(1080, 1080))
+
+    # ROAS-first autonomous build
+    r_roas = launch_studio.autonomous_plan(tmp_path, {
+        "uploads": ["bfcm_reel.png", "bfcm_feed.png"], "n_primary": 5, "n_headlines": 5, "optimize_for": "roas",
+    })
+    assert len(r_roas["draft"]["adsets"]) == 2
+    assert len(r_roas["primary_texts"]) == 5
+    assert len(r_roas["headlines"]) == 5
+    assert r_roas["draft"]["campaign"]["daily_budget"] == 5000
+    assert "text_translation" in r_roas["enhancements_off"]
+
+    # Profit-first (POAS) starts more disciplined (80% of median -> 4000)
+    r_poas = launch_studio.autonomous_plan(tmp_path, {
+        "uploads": ["bfcm_reel.png"], "n_primary": 3, "n_headlines": 3, "optimize_for": "poas",
+    })
+    assert r_poas["draft"]["campaign"]["daily_budget"] == 4000
+    assert len(r_poas["primary_texts"]) == 3
+    assert len(r_poas["headlines"]) == 3
+
+
+def test_launch_history_reads_jsonl(tmp_path: Path):
+    lp = tmp_path / "outputs" / "launch"
+    lp.mkdir(parents=True)
+    (lp / "launches.jsonl").write_text(
+        json.dumps({"ticket_id": "LA-1", "at": "2026-11-30T10:00:00", "campaign_name": "BL - TOF - BFCM - 30/11", "status": "created_draft"}) + "\n",
+        encoding="utf-8",
+    )
+    h = launch_studio.launch_history(tmp_path)
+    assert len(h["items"]) == 1
+    assert h["items"][0]["campaign_name"] == "BL - TOF - BFCM - 30/11"
