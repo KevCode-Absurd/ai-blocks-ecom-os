@@ -46,6 +46,8 @@ ENV_SLOTS = ("# Keys for this brand only. Git ignores this file. Never paste the
              "STORE_API_KEY=\n"
              "# Optional: your Metabase, read-only (an API key, or a read-only user). Option 3 in CONNECT_DATA.md.\n"
              "METABASE_API_KEY=\nMETABASE_USERNAME=\nMETABASE_PASSWORD=\n"
+             "# Optional: shipping aggregator read-only credentials (e.g. Shiprocket API user or Delhivery token).\n"
+             "SHIPROCKET_EMAIL=\nSHIPROCKET_PASSWORD=\nDELHIVERY_API_TOKEN=\n"
              "# Optional: labels every ad's creative (shot type, hook, offer). A few cents per hundred ads.\n"
              "GEMINI_API_KEY=\n")
 
@@ -159,7 +161,7 @@ def make_brand(a: Namespace, repo: Path = REPO) -> dict:
     import contextlib, io  # noqa: E401,PLC0415
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):   # init's own hints are for the bare command; setup prints the checklist instead
-        rc = cmd_init(Namespace(brand=a.brand_id, agent=a.agent, currency=a.currency, store=a.store))
+        rc = cmd_init(Namespace(brand=a.brand_id, agent=a.agent, currency=a.currency, store=a.store), repo=repo)
     if rc:
         print(buf.getvalue())
         raise SystemExit(rc)
@@ -205,6 +207,131 @@ def make_brand(a: Namespace, repo: Path = REPO) -> dict:
     profile_path(repo).write_text("# Who runs this install. Git ignores it.\n" + yaml.safe_dump(prof, sort_keys=False, allow_unicode=True),
                                   encoding="utf-8")
     return {"brand": a.brand_id, "folder": ws}
+
+
+def create_brand_from_ui(repo: Path, body: dict) -> dict:
+    """Create a new isolated brand workspace directly from the console UI.
+
+    Only `brand_name` is required; every data source (Meta, Store, COGS, Shipping, Logo, Economics) is
+    optional and modular so any brand can connect whatever sources it has now and add/change more anytime.
+    """
+    from core.console import sources as src_mod  # noqa: PLC0415
+    repo = Path(repo).resolve()
+    body = body if isinstance(body, dict) else {}
+    brand_name = str(body.get("brand_name") or "").strip()
+    if not brand_name:
+        raise ValueError("Give the brand's name (at least 2 letters or digits).")
+    brand_id = str(body.get("brand_id") or "").strip().lower() or slug(brand_name)
+    check_brand_id(brand_id)
+    if (repo / "clients" / brand_id).exists():
+        raise ValueError(f"A brand with id {brand_id!r} already exists. Pick another name or brand id.")
+
+    currency = str(body.get("currency") or "INR").strip().upper()
+    if currency not in CURRENCIES:
+        raise ValueError(f"currency must be one of {', '.join(CURRENCIES)}")
+    store_platform = str(body.get("store_platform") or "shopify").strip().lower()
+    if store_platform not in STORES:
+        store_platform = "other"
+    market = str(body.get("market") or ("india_prepaid" if currency == "INR" else "global_prepaid")).strip()
+    if market not in MARKETS:
+        market = "india_prepaid" if currency == "INR" else "global_prepaid"
+    cod = body.get("cod")
+    website = str(body.get("website") or "").strip()
+    acct = str(body.get("meta_account_id") or "").strip()
+    if acct and not ACCOUNT.match(acct):
+        raise ValueError("Meta ad account id should look like act_1234567890 (or just the digits).")
+    if acct and not acct.startswith("act_"):
+        acct = "act_" + acct
+    meta_route = str(body.get("meta_route") or "mcp").strip().lower()
+    if meta_route not in ("mcp", "api"):
+        meta_route = "mcp"
+
+    store_route = str(body.get("store_route") or "csv_drop").strip().lower()
+    orders_mode = "key" if store_route in ("shopify_api", "woocommerce_api", "custom_api") else (
+        "metabase" if store_route == "metabase" else "export"
+    )
+    ns = Namespace(
+        who="agency",
+        agency_name=load_profile(repo).get("name") or "My Brands",
+        brand_name=brand_name,
+        brand_id=brand_id,
+        store=store_platform,
+        orders=orders_mode,
+        currency=currency,
+        account=acct,
+        website=website,
+        market=market,
+        cod=cod,
+        agent="d2c-meta-media-buyer",
+        yes=True,
+    )
+    res = make_brand(ns, repo=repo)
+    ws = Path(res["folder"])
+
+    # Configure Meta route & account cleanly in connections.yaml
+    src_mod.write_section(ws / "connections.yaml", "meta", {"route": meta_route, "account_id": acct})
+
+    # Optional Store configuration
+    store_domain = re.sub(r"^https?://", "", str(body.get("store_domain") or "").strip().lower()).split("/")[0]
+    store_api_url = str(body.get("store_api_url") or "").strip()
+    if store_route == "shopify_api" and store_domain:
+        src_mod.add_source(ws, {"kind": "store", "route": "shopify", "fields": {"domain": store_domain}, "save": True})
+    elif store_route == "woocommerce_api" and store_domain:
+        src_mod.add_source(ws, {"kind": "store", "route": "woocommerce", "fields": {"domain": store_domain}, "save": True})
+    elif store_route == "custom_api" and store_api_url:
+        src_mod.add_source(ws, {"kind": "store", "route": "custom", "fields": {"url": store_api_url}, "save": True})
+    elif store_route == "metabase" and store_api_url:
+        src_mod.add_source(ws, {"kind": "store", "route": "metabase", "fields": {"url": store_api_url}, "save": True})
+
+    # Optional COGS configuration
+    costs_route = str(body.get("costs_route") or "").strip().lower()
+    cogs_sheet = str(body.get("cogs_sheet") or "").strip()
+    if costs_route == "google_sheet" and cogs_sheet:
+        src_mod.add_source(ws, {"kind": "costs", "route": "google_sheet", "fields": {"sheet": cogs_sheet}, "save": True})
+    elif costs_route == "store":
+        src_mod.add_source(ws, {"kind": "costs", "route": "store", "fields": {}, "save": True})
+
+    # Optional Shipping configuration (Shiprocket, Delhivery, ShipStation, AfterShip, Shopify, CSV)
+    ship_prov = str(body.get("shipping_provider") or "").strip().lower()
+    ship_via = str(body.get("shipping_via") or "api_key").strip().lower()
+    if ship_prov in ("shiprocket", "delhivery", "shipstation", "aftership", "shopify"):
+        src_mod.add_source(ws, {"kind": "shipping", "route": ship_prov, "fields": {"via": ship_via}, "save": True})
+    elif ship_prov in ("csv", "store"):
+        src_mod.add_source(ws, {"kind": "shipping", "route": ship_prov, "fields": {}, "save": True})
+
+    # Optional secrets -> clients/<brand>/.env (write-only, never echoed)
+    secrets_in = body.get("secrets")
+    saved_keys: list[str] = []
+    if isinstance(secrets_in, dict) and any(str(v or "").strip() for v in secrets_in.values()):
+        env_res = src_mod.save_env(ws, secrets_in)
+        saved_keys = env_res.get("saved") or []
+
+    # Optional brand logo upload
+    if body.get("logo_b64") and body.get("logo_ext"):
+        src_mod.upload_file(ws, {"target": "brand_logo", "filename": f"logo.{body['logo_ext']}", "content_b64": body["logo_b64"]})
+
+    # Optional quick economics starter (so break-even ROAS works even before full COGS CSV arrives)
+    avg_margin = body.get("avg_margin_pct")
+    if avg_margin not in (None, ""):
+        try:
+            mpct = float(avg_margin)
+            if 5 <= mpct <= 95:
+                cm_p = ws / "inputs" / "category_margins.csv"
+                cm_p.write_text(f"product_group,gross_margin_pct,basis\nAll Products,{mpct:g},owner estimate during brand setup\n", encoding="utf-8")
+                econ = ws / "brand_brain" / "09_economics.md"
+                econ.parent.mkdir(parents=True, exist_ok=True)
+                be_est = round(100.0 / mpct, 2)
+                econ.write_text(
+                    f"# Economics — {brand_name}\n\n"
+                    f"- [owner] Estimated average gross margin: **{mpct:g}%** (approximate break-even ROAS: **{be_est}×** before shipping/RTO adjustments).\n"
+                    f"- [owner] Market / payment profile: `{market}` (`{currency}`).\n"
+                    f"- Refine exact SKU costs anytime in **Sources** (Google Sheet / CSV) or **Costs**.\n",
+                    encoding="utf-8",
+                )
+        except (TypeError, ValueError):
+            pass
+
+    return {"ok": True, "brand": brand_id, "name": brand_name, "saved_keys": saved_keys}
 
 
 def set_losses(ws: Path, market: str | None, cod: str | None = None, currency: str = "INR") -> dict:

@@ -639,6 +639,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(200, prefs.save(R(), by, b))
                 if p == "brands/switch":
                     return self._send(200, switch(b["brand"]))
+                if p == "brands/create":
+                    with lock:
+                        created = setup.create_brand_from_ui(R().parents[1], b)
+                    switched = switch(created["brand"])
+                    return self._send(200, {**created, "brands": switched})
                 if p == "costs/sku":
                     return self._send(200, api.edit_sku_cost(R(), b["sku"], float(b["unit_cost"]), by, b.get("from"), b.get("why", "")))
                 if p == "costs/assumption":
@@ -669,10 +674,14 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 if p == "channels/test":
                     from core.console import explore  # noqa: PLC0415
                     return self._send(200, explore.channel_test(R(), str(b.get("channel", ""))))
-                if p in ("sources/add", "sources/connectors/refresh"):
+                if p in ("sources/add", "sources/env", "sources/upload", "sources/connectors/refresh"):
                     from core.console import sources  # noqa: PLC0415
                     if p == "sources/add":
                         return self._send(200, sources.add_source(R(), b))
+                    if p == "sources/env":
+                        return self._send(200, sources.save_env(R(), b))
+                    if p == "sources/upload":
+                        return self._send(200, sources.upload_file(R(), b))
                     return self._send(200, sources.refresh_connectors(R()))
                 if p in ("capi/dry_run", "capi/test_send", "capi/switch", "capi/route"):   # Profit to Meta (capi_screen.py)
                     from core.console import capi_screen  # noqa: PLC0415

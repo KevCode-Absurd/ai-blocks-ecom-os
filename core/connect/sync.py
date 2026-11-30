@@ -128,6 +128,22 @@ def fetch_store(root: Path, conn: dict) -> dict:
                                                          keys["WOO_CONSUMER_SECRET"])}
 
 
+def fetch_shipping(root: Path, conn: dict, today: date) -> dict:
+    """Pull shipments when a live shipping aggregator API (e.g. Shiprocket) is configured with credentials in .env."""
+    sh = conn.get("shipping") or {}
+    if not isinstance(sh, dict) or sh.get("route") != "aggregator" or sh.get("via") != "api_key":
+        return {"route": sh.get("route") or "none", "skipped": "no live shipping API configured"}
+    prov = str(sh.get("provider") or "").lower()
+    keys = connections.env(root)
+    if prov == "shiprocket":
+        email, pwd = keys.get("SHIPROCKET_EMAIL"), keys.get("SHIPROCKET_PASSWORD")
+        if not (email and pwd):
+            return {"provider": "shiprocket", "skipped": "no SHIPROCKET_EMAIL / SHIPROCKET_PASSWORD in this brand's .env"}
+        from core.connect import shiprocket  # noqa: PLC0415
+        return shiprocket.pull(root, email, pwd, today=today)
+    return {"provider": prov, "skipped": f"{prov} uses CSV drop or Claude connector sync"}
+
+
 def fetch_costs(root: Path, conn: dict) -> dict:
     """Costs from the owner's Google Sheet. The sheet may show today's metal-adjusted cost, but the warehouse keeps the
     base cost (costs.columns maps unit_cogs to the base column, costs.valid_from is the date those costs were set), and
@@ -370,6 +386,11 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
         from core.engine.cost_index import update_daily  # yesterday's orders at yesterday's gold / silver price
         run["fetch"]["metal_prices"] = metered("cost index (daily metal price)", root, update_daily, root)
         run["fetch"]["costs"] = metered("Sheets export read (COGS)", root, fetch_costs, root, conn)
+        if isinstance(conn.get("shipping"), dict) and conn["shipping"].get("route") == "aggregator" and conn["shipping"].get("via") == "api_key":
+            try:
+                run["fetch"]["shipping"] = metered("shipping pull", root, fetch_shipping, root, conn, today)
+            except Exception as e:  # noqa: BLE001  (never stops the sync)
+                run["fetch"]["shipping"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
         try:   # stock from a shared file or the store, product-page checks, and the catalogue auto mode when it is on
             from core.engine import catalog_stock
             run["fetch"]["catalog_stock"] = metered("catalogue stock check", root, catalog_stock.nightly, root)

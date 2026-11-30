@@ -964,6 +964,7 @@
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
+    openAddBrand: () => openAddBrandModal(),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
     get moneyHidden() { return state.money === false; } };
@@ -1817,49 +1818,307 @@
     });
   }
 
-  /* An agency's brands: the brand name in the top bar becomes a menu. Switching only changes which brand the console
-     shows (POST /api/brands/switch); each brand's data stays in its own folder. */
+  /* Flexible in-app Add Brand modal: only Brand Name is required; every data source (Meta, Store, COGS, Shipping, Logo)
+     is optional and modular so you can connect whatever you have now and add or change sources anytime in #sources. */
+  function openAddBrandModal() {
+    const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+    let logoB64 = null, logoExt = null;
+
+    const nameIn = h("input", { class: "field", type: "text", placeholder: "e.g. Lumen Skin", autocomplete: "off" });
+    const idIn = h("input", { class: "field", type: "text", placeholder: "auto-generated (e.g. lumen-skin)", autocomplete: "off" });
+    let idTouched = false;
+    idIn.addEventListener("input", () => { idTouched = !!idIn.value.trim(); });
+    nameIn.addEventListener("input", () => { if (!idTouched) idIn.value = slugify(nameIn.value); });
+
+    const webIn = h("input", { class: "field", type: "text", placeholder: "https://yourbrand.com (optional)", autocomplete: "off" });
+    const curSel = h("select", { class: "field" },
+      ["INR", "USD", "GBP", "EUR", "AED", "AUD", "CAD"].map((c) => h("option", { value: c }, c)));
+    const mktSel = h("select", { class: "field" },
+      h("option", { value: "india_prepaid" }, "India — mostly prepaid (some COD)"),
+      h("option", { value: "india_cod_heavy" }, "India — COD heavy"),
+      h("option", { value: "global_prepaid" }, "Global / US — prepaid"));
+    curSel.addEventListener("change", () => {
+      if (curSel.value !== "INR") mktSel.value = "global_prepaid";
+      else if (mktSel.value === "global_prepaid") mktSel.value = "india_prepaid";
+    });
+
+    const logoPrev = h("div", { class: "ab-logo-prev" }, "B");
+    const logoFile = h("input", { type: "file", accept: ".svg,.png,.webp,.jpg,.jpeg", style: { display: "none" } });
+    const logoBtn = h("button", { type: "button", class: "btn line sm", onclick: () => logoFile.click() }, "Upload logo (optional)");
+    const logoLbl = h("small", { class: "muted" }, ".svg, .png, or .webp");
+    logoFile.addEventListener("change", () => {
+      const f = logoFile.files && logoFile.files[0];
+      if (!f) return;
+      const ext = (f.name.split(".").pop() || "").toLowerCase();
+      if (!["svg", "png", "webp", "jpg", "jpeg"].includes(ext)) { toast("Pick a .svg, .png, .webp, or .jpg logo.", "warn"); return; }
+      const fr = new FileReader();
+      fr.onload = () => {
+        logoB64 = String(fr.result || "");
+        logoExt = ext;
+        logoPrev.replaceChildren(h("img", { src: logoB64, alt: "" }));
+        logoLbl.textContent = f.name;
+      };
+      fr.readAsDataURL(f);
+    });
+
+    // Optional Source 1: Meta Ads
+    const metaAcct = h("input", { class: "field", type: "text", placeholder: "act_1234567890 (from Meta Ads Manager URL)" });
+    const metaRoute = h("select", { class: "field" },
+      h("option", { value: "mcp" }, "Meta connector in Claude (recommended — no token needed)"),
+      h("option", { value: "api" }, "Read-only Meta API token (ads_read)"));
+    const metaTok = h("input", { class: "field", type: "password", placeholder: "META_ACCESS_TOKEN (only if using API token)", autocomplete: "new-password" });
+    const metaTokWrap = h("label", { class: "ab-fl full", hidden: true }, h("span", null, "Read-only Meta token"), metaTok,
+      h("small", null, "Saved only to this brand's local .env file — never leaves this computer."));
+    metaRoute.addEventListener("change", () => { metaTokWrap.hidden = metaRoute.value !== "api"; });
+
+    // Optional Source 2: Store Orders (flexible: Shopify, WooCommerce, Custom API, Metabase, CSV, or Skip)
+    const storeSel = h("select", { class: "field" },
+      h("option", { value: "skip" }, "Skip for now (connect anytime in Sources)"),
+      h("option", { value: "shopify_api" }, "Shopify (Admin API read-only token)"),
+      h("option", { value: "woocommerce_api" }, "WooCommerce (REST read-only key)"),
+      h("option", { value: "custom_api" }, "Own site / Custom orders API"),
+      h("option", { value: "metabase" }, "Metabase dashboard / API"),
+      h("option", { value: "csv_drop" }, "CSV export upload"));
+    const storeDyn = h("div", { class: "ab-grid" });
+    const storeDom = h("input", { class: "field", type: "text", placeholder: "yourshop.myshopify.com" });
+    const storeUrl = h("input", { class: "field", type: "text", placeholder: "https://..." });
+    const shopTok = h("input", { class: "field", type: "password", placeholder: "shpat_... (read_orders, read_products)", autocomplete: "new-password" });
+    const wooKey = h("input", { class: "field", type: "password", placeholder: "ck_...", autocomplete: "new-password" });
+    const wooSec = h("input", { class: "field", type: "password", placeholder: "cs_...", autocomplete: "new-password" });
+    const custKey = h("input", { class: "field", type: "password", placeholder: "Read-only API key (optional)", autocomplete: "new-password" });
+    const mbKey = h("input", { class: "field", type: "password", placeholder: "Metabase API key (optional)", autocomplete: "new-password" });
+    function drawStoreFields() {
+      const v = storeSel.value;
+      storeDyn.replaceChildren();
+      if (v === "shopify_api") {
+        storeDom.placeholder = "yourshop.myshopify.com";
+        storeDyn.append(
+          h("label", { class: "ab-fl" }, h("span", null, "Shopify domain"), storeDom),
+          h("label", { class: "ab-fl" }, h("span", null, "Admin API token (optional now)"), shopTok, h("small", null, "Needs read_orders & read_products only.")));
+      } else if (v === "woocommerce_api") {
+        storeDom.placeholder = "yourstore.com";
+        storeDyn.append(
+          h("label", { class: "ab-fl full" }, h("span", null, "WooCommerce domain"), storeDom),
+          h("label", { class: "ab-fl" }, h("span", null, "Consumer key"), wooKey),
+          h("label", { class: "ab-fl" }, h("span", null, "Consumer secret"), wooSec));
+      } else if (v === "custom_api") {
+        storeUrl.placeholder = "https://yourstore.com/api/orders";
+        storeDyn.append(
+          h("label", { class: "ab-fl" }, h("span", null, "Orders API URL"), storeUrl),
+          h("label", { class: "ab-fl" }, h("span", null, "Read-only API key"), custKey));
+      } else if (v === "metabase") {
+        storeUrl.placeholder = "https://metabase.yourstore.com";
+        storeDyn.append(
+          h("label", { class: "ab-fl" }, h("span", null, "Metabase URL"), storeUrl),
+          h("label", { class: "ab-fl" }, h("span", null, "API key (optional)"), mbKey));
+      } else if (v === "csv_drop") {
+        storeDyn.append(h("p", { class: "ab-note", style: { gridColumn: "1 / -1" } }, "After creating the brand, upload any store orders CSV directly on the Sources screen."));
+      }
+    }
+    storeSel.addEventListener("change", drawStoreFields);
+
+    // Optional Source 3: Product Costs / COGS
+    const cogsSel = h("select", { class: "field" },
+      h("option", { value: "skip" }, "Skip for now (add anytime in Sources)"),
+      h("option", { value: "google_sheet" }, "Google Sheet link (SKU + unit COGS)"),
+      h("option", { value: "estimate" }, "Quick gross margin % estimate (upgrade to SKU COGS later)"),
+      h("option", { value: "store" }, "Product cost field inside Shopify / Store"),
+      h("option", { value: "csv" }, "Upload a COGS CSV after creation"));
+    const cogsDyn = h("div", { class: "ab-grid" });
+    const cogsSheet = h("input", { class: "field", type: "text", placeholder: "https://docs.google.com/spreadsheets/d/..." });
+    const marginIn = h("input", { class: "field", type: "number", min: "5", max: "95", step: "1", placeholder: "e.g. 55" });
+    function drawCogsFields() {
+      const v = cogsSel.value;
+      cogsDyn.replaceChildren();
+      if (v === "google_sheet") {
+        cogsDyn.append(h("label", { class: "ab-fl full" }, h("span", null, "COGS Google Sheet URL or ID"), cogsSheet,
+          h("small", null, "Columns: sku, unit_cogs (optional: valid_from, product_group).")));
+      } else if (v === "estimate") {
+        cogsDyn.append(h("label", { class: "ab-fl full" }, h("span", null, "Approximate average gross margin (%)"), marginIn,
+          h("small", null, "Lets profit & break-even ROAS work on day 1 before uploading exact SKU costs.")));
+      } else if (v === "csv") {
+        cogsDyn.append(h("p", { class: "ab-note", style: { gridColumn: "1 / -1" } }, "After creating the brand, drop your COGS CSV on Sources → Quick Upload."));
+      }
+    }
+    cogsSel.addEventListener("change", drawCogsFields);
+
+    // Optional Source 4: Shipping & RTO (Shiprocket, Delhivery, etc.)
+    const shipSel = h("select", { class: "field" },
+      h("option", { value: "none" }, "Skip for now (add anytime in Sources)"),
+      h("option", { value: "shiprocket_api" }, "Shiprocket (API user — automatic daily RTO & courier sync)"),
+      h("option", { value: "shiprocket_csv" }, "Shiprocket (CSV export upload)"),
+      h("option", { value: "delhivery_api" }, "Delhivery (API token)"),
+      h("option", { value: "shopify_api" }, "Shopify fulfillments"),
+      h("option", { value: "csv" }, "Any courier CSV upload"));
+    const shipDyn = h("div", { class: "ab-grid" });
+    const srEmail = h("input", { class: "field", type: "email", placeholder: "api-user@yourbrand.com", autocomplete: "off" });
+    const srPass = h("input", { class: "field", type: "password", placeholder: "Shiprocket API user password", autocomplete: "new-password" });
+    const dlvTok = h("input", { class: "field", type: "password", placeholder: "DELHIVERY_API_TOKEN", autocomplete: "new-password" });
+    function drawShipFields() {
+      const v = shipSel.value;
+      shipDyn.replaceChildren();
+      if (v === "shiprocket_api") {
+        shipDyn.append(
+          h("label", { class: "ab-fl" }, h("span", null, "Shiprocket API user email"), srEmail),
+          h("label", { class: "ab-fl" }, h("span", null, "Shiprocket API password"), srPass),
+          h("small", { class: "muted", style: { gridColumn: "1 / -1" } }, "Create a read-only API user in Shiprocket → Settings → API → Configure. PII (names, phones, addresses) is stripped automatically."));
+      } else if (v === "delhivery_api") {
+        shipDyn.append(h("label", { class: "ab-fl full" }, h("span", null, "Delhivery API token"), dlvTok));
+      } else if (v === "shiprocket_csv" || v === "csv") {
+        shipDyn.append(h("p", { class: "ab-note", style: { gridColumn: "1 / -1" } }, "Upload any courier shipments CSV on the Sources screen—columns are auto-mapped and PII is stripped."));
+      }
+    }
+    shipSel.addEventListener("change", drawShipFields);
+
+    modal({
+      title: "Add a new brand",
+      body(el) {
+        el.append(h("div", { class: "ab-wiz" },
+          h("p", { class: "ab-intro" }, "Only the brand name is required. Plug in whatever sources you have ready now—or skip them and connect Shopify, WooCommerce, Shiprocket, COGS sheets, or any CSV anytime from Sources."),
+          h("div", { class: "ab-grid" },
+            h("label", { class: "ab-fl" }, h("span", null, "Brand name *"), nameIn),
+            h("label", { class: "ab-fl" }, h("span", null, "Brand folder ID"), idIn, h("small", null, "Stored privately in clients/<id>/")),
+            h("label", { class: "ab-fl" }, h("span", null, "Website (optional)"), webIn),
+            h("label", { class: "ab-fl" }, h("span", null, "Currency"), curSel),
+            h("label", { class: "ab-fl full" }, h("span", null, "Market & payment mix"), mktSel),
+            h("div", { class: "ab-fl full" }, h("span", null, "Brand logo (optional)"),
+              h("div", { class: "ab-logo-row" }, logoPrev, logoBtn, logoLbl, logoFile))),
+          h("details", { class: "ab-sec", open: true },
+            h("summary", null, h("span", null, "1. Meta Ads"), h("small", null, "optional")),
+            h("div", { class: "ab-sec-body" },
+              h("div", { class: "ab-grid" },
+                h("label", { class: "ab-fl" }, h("span", null, "Meta Ad Account ID"), metaAcct),
+                h("label", { class: "ab-fl" }, h("span", null, "How to connect"), metaRoute),
+                metaTokWrap))),
+          h("details", { class: "ab-sec" },
+            h("summary", null, h("span", null, "2. Store Orders (Shopify / WooCommerce / Custom / Metabase / CSV)"), h("small", null, "optional")),
+            h("div", { class: "ab-sec-body" },
+              h("label", { class: "ab-fl full" }, h("span", null, "Store source"), storeSel),
+              storeDyn)),
+          h("details", { class: "ab-sec" },
+            h("summary", null, h("span", null, "3. Product Costs / COGS (Google Sheet / CSV / Margin Estimate)"), h("small", null, "optional")),
+            h("div", { class: "ab-sec-body" },
+              h("label", { class: "ab-fl full" }, h("span", null, "COGS source"), cogsSel),
+              cogsDyn)),
+          h("details", { class: "ab-sec" },
+            h("summary", null, h("span", null, "4. Shipping & RTO (Shiprocket / Delhivery / Courier CSV)"), h("small", null, "optional")),
+            h("div", { class: "ab-sec-body" },
+              h("label", { class: "ab-fl full" }, h("span", null, "Shipping source"), shipSel),
+              shipDyn)),
+          h("p", { class: "ab-note" }, "Every brand has its own isolated warehouse, memory, playbooks, and .env file. Your existing brands are never touched.")));
+      },
+      actions: [
+        { label: "Cancel", kind: "text" },
+        {
+          label: "Create brand & open",
+          kind: "primary",
+          async onClick() {
+            const bName = nameIn.value.trim();
+            if (!bName) { toast("Enter a brand name first.", "warn"); nameIn.focus(); return false; }
+            const secrets = {};
+            if (metaRoute.value === "api" && metaTok.value.trim()) secrets.META_ACCESS_TOKEN = metaTok.value.trim();
+            if (storeSel.value === "shopify_api" && shopTok.value.trim()) secrets.SHOPIFY_ACCESS_TOKEN = shopTok.value.trim();
+            if (storeSel.value === "woocommerce_api") {
+              if (wooKey.value.trim()) secrets.WOO_CONSUMER_KEY = wooKey.value.trim();
+              if (wooSec.value.trim()) secrets.WOO_CONSUMER_SECRET = wooSec.value.trim();
+            }
+            if (storeSel.value === "custom_api" && custKey.value.trim()) secrets.STORE_API_KEY = custKey.value.trim();
+            if (storeSel.value === "metabase" && mbKey.value.trim()) secrets.METABASE_API_KEY = mbKey.value.trim();
+            if (shipSel.value === "shiprocket_api") {
+              if (srEmail.value.trim()) secrets.SHIPROCKET_EMAIL = srEmail.value.trim();
+              if (srPass.value.trim()) secrets.SHIPROCKET_PASSWORD = srPass.value.trim();
+            }
+            if (shipSel.value === "delhivery_api" && dlvTok.value.trim()) secrets.DELHIVERY_API_TOKEN = dlvTok.value.trim();
+
+            const storePlatform = { shopify_api: "shopify", woocommerce_api: "woocommerce", custom_api: "custom", metabase: "custom", csv_drop: "other", skip: "other" }[storeSel.value] || "other";
+            const storeRoute = storeSel.value === "skip" ? "csv_drop" : storeSel.value;
+            let shippingProvider = "none", shippingVia = "export";
+            if (shipSel.value === "shiprocket_api") { shippingProvider = "shiprocket"; shippingVia = "api_key"; }
+            else if (shipSel.value === "shiprocket_csv") { shippingProvider = "shiprocket"; shippingVia = "export"; }
+            else if (shipSel.value === "delhivery_api") { shippingProvider = "delhivery"; shippingVia = "api_key"; }
+            else if (shipSel.value === "shopify_api") { shippingProvider = "shopify"; shippingVia = "api_key"; }
+            else if (shipSel.value === "csv") { shippingProvider = "csv"; shippingVia = "export"; }
+
+            const payload = {
+              brand_name: bName,
+              brand_id: idIn.value.trim() || undefined,
+              website: webIn.value.trim(),
+              currency: curSel.value,
+              market: mktSel.value,
+              meta_account_id: metaAcct.value.trim(),
+              meta_route: metaRoute.value,
+              store_platform: storePlatform,
+              store_route: storeRoute,
+              store_domain: storeDom.value.trim(),
+              store_api_url: storeUrl.value.trim(),
+              costs_route: cogsSel.value === "skip" ? "csv" : cogsSel.value,
+              cogs_sheet: cogsSheet.value.trim(),
+              avg_margin_pct: cogsSel.value === "estimate" && marginIn.value ? Number(marginIn.value) : undefined,
+              shipping_provider: shippingProvider,
+              shipping_via: shippingVia,
+              secrets,
+              logo_b64: logoB64 || undefined,
+              logo_ext: logoExt || undefined,
+            };
+            const res = await api("/api/brands/create", { method: "POST", body: payload });
+            toast(`Created ${res.name || bName}! Switching workspace…`, "ok");
+            location.hash = "#sources";
+            location.reload();
+          },
+        },
+      ],
+    });
+  }
+
+  /* Brand dropdown in the top-left corner: ALWAYS clickable (even with 1 brand) so you can switch brands or add a new brand right inside the app. */
   async function brandSwitcher() {
     let br;
     try { br = await api("/api/brands"); } catch (e) { return; }
-    if (!br || (br.mode !== "agency" && br.brands.length < 2)) return;
+    if (!br) return;
     const mark = document.querySelector(".top .mark");
     const nm = document.getElementById("brand-name");
     if (!mark || !nm) return;
-    const btn = h("button", { class: "bsw", type: "button", "aria-haspopup": "menu", "aria-label": "Switch brand" },
+    const btn = h("button", { class: "bsw", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": "Switch or add brand", title: "Switch brand or add a new brand" },
       h("span", { class: "mk-av", id: "brand-av", "aria-hidden": "true" }, (nm.textContent || "C").trim().charAt(0).toUpperCase()),
       h("span", { class: "brand-name", id: "brand-name" }, nm.textContent),
       h("span", { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>', style: { display: "contents" } }));
     mark.replaceWith(h("div", { class: "mark" }, btn));
     if (state.brand) loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     let menu = null;
-    const close = () => { if (menu) { menu.remove(); menu = null; } };
+    const close = () => { if (menu) { menu.remove(); menu = null; btn.setAttribute("aria-expanded", "false"); } };
     const go = async (b) => {
       close();
       if (b.id === br.current) return;
       try { await api("/api/brands/switch", { method: "POST", body: { brand: b.id } }); location.hash = "#today"; location.reload(); }
       catch (e) { toast(e.message, "err"); }
     };
-    const addBrand = () => {
-      close();
-      modal({ title: "Add a brand", body: h("div", {},
-        h("p", {}, "Run this in the pack folder. It asks for the brand's name, store and ad account, then the brand shows in this menu."),
-        h("pre", { class: "num" }, "python -m core.pack add-brand")), actions: [{ label: "Done" }] });
-    };
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (menu) return close();
       const r = btn.getBoundingClientRect();
-      const items = br.brands.map((b) => {
-        const it = h("button", { type: "button", role: "menuitem", "aria-current": String(b.id === br.current) }, b.label, h("small", {}, b.ready ? "ready" : b.setup));
+      const brandList = Array.isArray(br.brands) && br.brands.length
+        ? br.brands
+        : [{ id: br.current || "brand", label: (state.brand && state.brand.name) || nm.textContent, ready: true, setup: "" }];
+      const items = brandList.map((b) => {
+        const cur = b.id === br.current;
+        const it = h("button", { type: "button", role: "menuitem", "aria-current": String(cur) },
+          h("span", { class: "bsw-b" },
+            h("span", { class: "bsw-dot" }, String(b.label || b.id).trim().charAt(0).toUpperCase()),
+            h("span", null, b.label || b.id)),
+          h("small", null, cur ? "✓ active" : (b.ready ? "ready" : b.setup)));
         it.addEventListener("click", () => go(b));
         return it;
       });
-      const add = h("button", { type: "button", role: "menuitem" }, "Add a brand", h("small", {}, "+"));
-      add.addEventListener("click", addBrand);
-      menu = h("div", { class: "bsw-menu", role: "menu", style: { left: `${r.left}px`, top: `${r.bottom + 8}px` } },
-        h("div", { class: "h" }, br.agency || "Brands"), ...items, h("hr"), add);
+      const add = h("button", { type: "button", role: "menuitem", class: "bsw-add" },
+        h("span", null, "+ Add a new brand"), h("small", null, "in-app"));
+      add.addEventListener("click", () => { close(); openAddBrandModal(); });
+      const srcLink = h("button", { type: "button", role: "menuitem" },
+        h("span", null, "Connect & manage sources"), h("small", null, "→"));
+      srcLink.addEventListener("click", () => { close(); location.hash = "#sources"; });
+      menu = h("div", { class: "bsw-menu", role: "menu", style: { left: `${Math.max(8, r.left)}px`, top: `${r.bottom + 8}px` } },
+        h("div", { class: "h" }, br.agency || "Brands"), ...items, h("hr"), add, srcLink);
       document.body.append(menu);
+      btn.setAttribute("aria-expanded", "true");
       const first = menu.querySelector("button");
       if (first) first.focus();
     });

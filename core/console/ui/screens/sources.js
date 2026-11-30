@@ -261,19 +261,26 @@
           : h("p", { class: "src-p muted" }, "Only you for now. People and access come next.")));
   }
 
-  /* ------------------------------------------------------------ 4. add a source */
+  /* ------------------------------------------------------------ 4. add a source (flexible, in-app keys + CSV/logo upload) */
   function addPanel(d, ctx, reload, preKind) {
     const kinds = d.add.kinds;
     const kSel = h("select", { class: "field", "aria-label": "What to add" }, kinds.map((k) => h("option", { value: k.id, selected: k.id === preKind || null }, k.label)));
     const rSel = h("select", { class: "field", "aria-label": "How it comes" });
     const fieldsBox = h("div", { class: "src-ff" });
+    const envBox = h("div", { class: "src-env-box", hidden: true });
     const check = h("div", { class: "src-check", "aria-live": "polite" });
-    const save = h("button", { type: "button", class: "btn primary sm", disabled: true }, "Save");
-    let inputs = {}, token = 0, qt = 0;
+    const save = h("button", { type: "button", class: "btn primary sm", disabled: true }, "Save source");
+    let inputs = {}, secretInputs = {}, token = 0, qt = 0;
     const kind = () => kinds.find((k) => k.id === kSel.value);
     const route = () => kind().routes.find((r) => r.id === rSel.value);
-    const body = (saveIt) => ({ kind: kSel.value, route: rSel.value, save: saveIt,
-      fields: Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]).filter(([, v]) => v)) });
+    const body = (saveIt) => {
+      const secrets = Object.fromEntries(Object.entries(secretInputs).map(([k, el]) => [k, el.value.trim()]).filter(([, v]) => v));
+      return {
+        kind: kSel.value, route: rSel.value, save: saveIt,
+        fields: Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]).filter(([, v]) => v)),
+        ...(saveIt && Object.keys(secrets).length ? { secrets } : {}),
+      };
+    };
 
     function routes() {
       rSel.replaceChildren(...kind().routes.map((r) => h("option", { value: r.id }, r.label)));
@@ -281,15 +288,52 @@
     }
     function fieldsFor() {
       inputs = {};
+      secretInputs = {};
+      envBox.hidden = true;
+      envBox.replaceChildren();
       const fs = route().fields;
       fieldsBox.replaceChildren(...(fs.length ? fs.map((f) => {
         const id = `src-f-${f.name}`;
-        const el = h("input", { id, class: "field", type: "text", placeholder: f.placeholder || "", autocomplete: "off", spellcheck: "false" });
-        el.addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(preview, 300); });
+        let el;
+        if (Array.isArray(f.choices) && f.choices.length) {
+          el = h("select", { id, class: "field" },
+            f.choices.map((c) => {
+              const [val, lbl] = Array.isArray(c) ? c : [c, c];
+              return h("option", { value: val, selected: val === f.placeholder || null }, lbl);
+            }));
+          el.addEventListener("change", () => preview());
+        } else {
+          el = h("input", { id, class: "field", type: "text", placeholder: f.placeholder || "", autocomplete: "off", spellcheck: "false" });
+          el.addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(preview, 280); });
+        }
         inputs[f.name] = el;
         return h("label", { class: "src-fl", for: id }, h("span", null, f.label, f.required ? null : h("small", null, " optional")), el, f.hint ? h("small", { class: "muted" }, f.hint) : null);
-      }) : [h("p", { class: "src-p muted" }, "Nothing to type for this one.")]));
+      }) : [h("p", { class: "src-p muted" }, "No extra settings needed for this route.")]));
       preview();
+    }
+    function paintEnvInputs(envList) {
+      const want = (envList || []).map((k) => k.name);
+      const curKeys = Object.keys(secretInputs);
+      if (want.length === curKeys.length && want.every((n, i) => curKeys[i] === n)) return;
+      secretInputs = {};
+      if (!want.length) { envBox.hidden = true; envBox.replaceChildren(); return; }
+      envBox.hidden = false;
+      envBox.replaceChildren(
+        h("div", { class: "src-env-h" }, "Credentials (saved straight to this brand's local .env)"),
+        ...envList.map((k) => {
+          const isEmail = /EMAIL$/i.test(k.name);
+          const inp = h("input", {
+            class: "field sm",
+            type: isEmail ? "email" : "password",
+            autocomplete: isEmail ? "off" : "new-password",
+            placeholder: k.set ? "Already set — leave blank to keep" : `Paste ${k.name}`,
+          });
+          secretInputs[k.name] = inp;
+          return h("label", { class: "src-fl" },
+            h("span", null, h("code", null, k.name), " ", h("small", { class: k.set ? "ok" : "muted" }, k.set ? "✓ set" : "optional now")),
+            inp);
+        })
+      );
     }
     async function preview() {
       const my = ++token;
@@ -297,53 +341,106 @@
       try { r = await ctx.api("/api/sources/add", { method: "POST", body: body(false) }); }
       catch (e) { if (my === token) { check.replaceChildren(h("p", { class: "src-msg bad" }, e.message)); save.disabled = true; } return; }
       if (my !== token) return;
+      paintEnvInputs(r.env || []);
       paintCheck(r);
     }
     function paintCheck(r) {
       const li = (ok, ...kids) => h("li", null, dot(ok ? "ok" : "off", ok ? "done" : "to do"), ...kids);
       check.replaceChildren(
-        h("h3", null, "What you give"),
+        h("h3", null, "What this unlocks & needs"),
         h("ol", { class: "src-steps" },
           r.connector ? li(false, h("span", null, "Turn on ", h("b", null, r.connector), " in claude.ai, Settings > Connectors.")) : null,
-          r.env.length ? li(r.env.every((k) => k.set), h("span", null, "In ", h("code", null, d.admin.env_file), ": ",
-            r.env.map((k, i) => [i ? ", " : "", h("code", null, k.name + "="), k.set ? " (set)" : ""]))) : null,
-          r.files.map((f) => li(f.exists, h("span", null, "File ", h("code", null, f.path), f.exists ? " (there)" : " (not there yet)"))),
+          r.env.length ? li(r.env.every((k) => k.set), h("span", null, "Credentials in ", h("code", null, d.admin.env_file), ": ",
+            r.env.map((k, i) => [i ? ", " : "", h("code", null, k.name), k.set ? " (✓ set)" : " (paste on the left)"]))) : null,
+          r.files.map((f) => li(f.exists, h("span", null, "File ", h("code", null, f.path), f.exists ? " (ready)" : " (upload below or auto-synced)"))),
           r.steps.map((s) => h("li", { class: "plain" }, s))),
         r.missing.length ? h("p", { class: "src-msg" }, "Still needed: " + r.missing.map((m) => (route().fields.find((f) => f.name === m) || { label: m }).label.toLowerCase()).join(", ") + ".")
-          : h("p", { class: "src-msg" }, `Save writes this to ${r.file} and keeps a copy of the old file first.`));
+          : h("p", { class: "src-msg" }, `Save updates ${r.file} (with automatic .bak) and any credentials entered on the left.`));
       save.disabled = !r.complete;
     }
     save.addEventListener("click", async () => {
       save.disabled = true;
       try {
         const r = await ctx.api("/api/sources/add", { method: "POST", body: body(true) });
-        if (r.saved) { window.UI.toast(`Saved ${r.label} to connections.yaml.${r.backup ? " The old file is kept as " + r.backup.split("/").pop() + "." : ""}`, "ok", { ms: 6000 }); reload(); }
-        else { paintCheck(r); window.UI.toast("Not saved yet: fill in what is still needed.", "warn"); }
+        if (r.saved) {
+          const extra = r.saved_keys && r.saved_keys.length ? ` + saved ${r.saved_keys.join(", ")} to .env.` : "";
+          window.UI.toast(`Saved ${r.label}.${extra}`, "ok", { ms: 6000 });
+          reload();
+        } else { paintCheck(r); window.UI.toast("Not saved yet: fill in what is still needed.", "warn"); }
       } catch (e) { window.UI.toast(e.message, "err"); save.disabled = false; }
     });
     kSel.addEventListener("change", routes);
     rSel.addEventListener("change", fieldsFor);
     routes();
-    return h("section", { class: "card src-add", id: "src-add", "aria-label": "Add a source" },
-      h("div", { class: "card-h" }, h("h2", null, "Add a source"),
-        K.help("Pick what to add and how it comes. The list shows what you need to give. Keys always go in the brand's .env file, never here. Save merges it into connections.yaml.")),
+    return h("section", { class: "card src-add", id: "src-add", "aria-label": "Connect any source" },
+      h("div", { class: "card-h" }, h("h2", null, "Connect any source"),
+        K.help("Every source is optional and modular. Connect whatever your brand uses (Meta, Shopify, WooCommerce, Custom API, Metabase, Google Sheet COGS, Shiprocket, Delhivery, Stock, or CSV) — keys go straight to this brand's private local .env.")),
       h("div", { class: "src-addg" },
         h("div", { class: "src-form" },
-          h("label", { class: "src-fl" }, h("span", null, "What"), kSel),
-          h("label", { class: "src-fl" }, h("span", null, "How it comes"), rSel),
+          h("label", { class: "src-fl" }, h("span", null, "Source type"), kSel),
+          h("label", { class: "src-fl" }, h("span", null, "Platform / method"), rSel),
           fieldsBox,
+          envBox,
           h("div", { class: "src-act" }, save)),
         check));
+  }
+
+  function uploadPanel(ctx, reload) {
+    const tgtSel = h("select", { class: "field", "aria-label": "Upload type" },
+      h("option", { value: "cogs_csv" }, "Product costs / COGS (.csv)"),
+      h("option", { value: "shipments_csv" }, "Shipping & RTO export — Shiprocket, Delhivery, or any courier (.csv)"),
+      h("option", { value: "orders_csv" }, "Store orders export (.csv)"),
+      h("option", { value: "stock_csv" }, "Inventory / Stock levels (.csv)"),
+      h("option", { value: "channel_spend_csv" }, "Other ad channel spend — Google / TikTok / Influencers (.csv)"),
+      h("option", { value: "brand_logo" }, "Brand logo (.svg, .png, .webp)"));
+    const fileIn = h("input", { class: "field", type: "file", accept: ".csv,.svg,.png,.webp,.jpg,.jpeg" });
+    const btn = h("button", { type: "button", class: "btn line sm" }, "Upload file");
+    const statusEl = h("p", { class: "src-p muted", style: { marginTop: "6px" } },
+      "Drop any CSV or brand logo directly from your computer — Shipments exports have customer PII stripped automatically.");
+    btn.addEventListener("click", async () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) { window.UI.toast("Choose a file to upload first.", "warn"); return; }
+      btn.disabled = true; btn.textContent = "Uploading…";
+      try {
+        const target = tgtSel.value;
+        const payload = { target, filename: f.name };
+        if (target === "brand_logo") {
+          payload.content_b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result || "")); fr.onerror = rej; fr.readAsDataURL(f); });
+        } else {
+          payload.content_text = await f.text();
+        }
+        const r = await ctx.api("/api/sources/upload", { method: "POST", body: payload });
+        const infoTxt = r.rows != null ? `${fmt.num(r.rows)} rows saved to ${r.path}` : `Saved to ${r.path}`;
+        window.UI.toast(infoTxt + (r.note ? " — " + r.note : ""), "ok", { ms: 6000 });
+        statusEl.textContent = "✓ " + infoTxt + ". Click Refresh in the top bar (or Full Sync) to load it into the warehouse.";
+        fileIn.value = "";
+        if (target === "brand_logo") location.reload();
+        else reload();
+      } catch (e) {
+        window.UI.toast(e.message || "Upload failed", "err");
+      } finally {
+        btn.disabled = false; btn.textContent = "Upload file";
+      }
+    });
+    return h("section", { class: "card src-up", id: "src-upload", "aria-label": "Quick file upload" },
+      h("div", { class: "card-h" }, h("h2", null, "Quick upload (CSV or brand logo)"),
+        K.help("Upload COGS sheets, Shiprocket/Delhivery shipments reports, store exports, or your brand logo right from the app—no folder hunting.")),
+      h("div", { class: "src-up-grid" },
+        h("label", { class: "src-fl" }, h("span", null, "What are you uploading?"), tgtSel),
+        h("label", { class: "src-fl" }, h("span", null, "Choose file"), fileIn),
+        btn),
+      statusEl);
   }
 
   function draw(el, d, ctx) {
     const reload = () => render(el, ctx);
     const pre = (ctx.params || [])[0] === "add" ? (ctx.params || [])[1] : null;   // #sources/add/<kind>, e.g. from Shipping
     const add = asCard(addPanel(d, ctx, reload, d.add.kinds.some((k) => k.id === pre) ? pre : null), "add", 12);
+    const up = asCard(uploadPanel(ctx, reload), "upload", 12);
     const toAdd = () => { add.scrollIntoView({ block: "start", behavior: "smooth" }); add.querySelector("select")?.focus({ preventScroll: true }); };
     el.replaceChildren(takeaway(d, toAdd));
-    K.layout(el, "sources", [flow(d), statusCard(d), rowsCard(d), checksCard(d), table(d),
-      asCard(connectorsPanel(d.connectors, ctx, reload), "apps", 4), asCard(adminPanel(d.admin), "admin", 12), add]);
+    K.layout(el, "sources", [add, up, flow(d), statusCard(d), rowsCard(d), checksCard(d), table(d),
+      asCard(connectorsPanel(d.connectors, ctx, reload), "apps", 4), asCard(adminPanel(d.admin), "admin", 12)]);
     if (pre) requestAnimationFrame(() => add.scrollIntoView({ block: "start" }));
   }
 

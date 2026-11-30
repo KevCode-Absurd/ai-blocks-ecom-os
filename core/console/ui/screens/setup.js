@@ -109,29 +109,31 @@
           help: "Optional steps add more, like losses after the sale. The agent works without them." + (optLeft.length ? " Left: " + optLeft.map((s) => s.title).join(", ") + "." : "") },
         brands ? { id: "su-brands", label: "Brands", value: String(brands.length), sub: `${brands.filter((b) => b.ready).length} ready` } : null,
       ],
-      action: c.next ? { label: "Copy the next command", onClick: () => copy(c.next.cmd) } : null,
-      more: { title: "Walk me through it", label: "Prefer to be walked through it?", body: (b) => b.append(h("p", null, "Open Claude Code in this folder and type ", h("code", null, "/setup"),
-        ". It goes through each step with you, in order, and stops before anything that needs your key or your yes.")) },
+      action: { label: c.ready ? "Connect sources" : "Connect sources in app →", onClick: () => { location.hash = "#sources"; } },
+      more: { title: "Guided setup with Atlas AI", label: "Ask Atlas AI to help", body: (b) => b.append(
+        h("p", null, "Connect whichever sources this brand uses on ", h("a", { href: "#sources" }, "Sources"), " (Meta Ads, Shopify, WooCommerce, Shiprocket, COGS Sheet, or CSV). Every source is optional — the platform uses whatever you connect."),
+        h("p", null, "You can also open ", h("a", { href: "#chat" }, "Atlas AI"), " to ask setup questions or run ", h("code", null, "/setup"), " in Claude Code.")) },
     }));
     const cards = [track(c, nextId)];
     if (c.next) {
-      cards.push(K.card({ id: "next", title: "Next step", span: 6, help: "Copy the command and run it in a terminal in this folder. Or type /setup in Claude Code.",
+      cards.push(K.card({ id: "next", title: "Next step", span: 6, help: "Connect directly in Sources or run the command below.",
+        tools: [h("a", { class: "btn primary sm", href: "#sources" }, "Open Sources →")],
         body: h("div", { class: "su-next" },
           h("div", { class: "su-next-t" }, h("span", { class: "su-dot big", html: iconOf(c.next) }), h("div", null, h("b", null, c.next.title), h("small", null, c.next.gives))),
           cmdBox(c.next, true), c.next.note ? h("p", { class: "su-note" }, c.next.note) : null) }));
     }
     cards.push(K.card({ id: "steps", title: "Checklist", span: c.next ? 6 : 12, sub: `${c.done}/${c.total}`,
-      help: "Every step in order. Choose Command (or How) for the exact line.",
+      help: "Every step in order. Connect any source directly in Sources, or choose Command for the CLI equivalent.",
       body: h("ol", { class: "su-steps" }, ...steps.map((s) => stepRow(s, s.id === nextId))) }));
-    if (br && (br.mode === "agency" || (br.brands || []).length > 1)) {
-      cards.push(K.card({ id: "brands", title: br.agency ? `${br.agency}: brands` : "Brands", span: 12,
-        help: "Each brand's setup. Choose one to switch the console to it (for everyone).",
-        tools: [h("code", { class: "su-cmd-s" }, "python -m core.pack add-brand")],
-        body: h("div", { class: "su-grid" }, ...br.brands.map((b) => {
+    if (br) {
+      cards.push(K.card({ id: "brands", title: br.agency ? `${br.agency}: brands` : "Your brands", span: 12,
+        help: "Each brand runs in its own isolated workspace. Switch anytime or add a new brand right here.",
+        tools: [h("button", { type: "button", class: "btn primary sm", onclick: () => window.UI.openAddBrand && window.UI.openAddBrand() }, "+ Add a new brand")],
+        body: h("div", { class: "su-grid" }, ...(br.brands || []).map((b) => {
           const [d, t] = String(b.setup || "0/0").split("/").map(Number);
           const card = h("button", { class: ["su-b", b.id === br.current && "cur"], type: "button", disabled: b.id === br.current },
             h("b", {}, b.label), h("span", { class: "su-bar" }, h("i", { style: { width: `${t ? (100 * d) / t : 0}%` } })),
-            h("small", { class: "num" }, b.ready ? "ready" : `${b.setup} steps`));
+            h("small", { class: "num" }, b.id === br.current ? "active" : (b.ready ? "ready" : `${b.setup} steps`)));
           card.addEventListener("click", () => switchTo(b.id).catch((e) => toast(e.message, "err")));
           return card;
         })) }));

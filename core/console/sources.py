@@ -810,29 +810,19 @@ def _stock_entry(root: Path, env: set[str]) -> dict:
 
 # ------------------------------------------------------------------ add a source
 
-def _f(name, label, required=True, hint="", placeholder=""):
-    return {"name": name, "label": label, "required": required, "hint": hint, "placeholder": placeholder}
+def _f(name, label, required=True, hint="", placeholder="", choices=None):
+    out = {"name": name, "label": label, "required": required, "hint": hint, "placeholder": placeholder}
+    if choices:
+        out["choices"] = choices
+    return out
 
 
 from core.engine.stock import ADD_ROUTES as STOCK_ROUTES  # noqa: E402  (stock levels: core/engine/stock.py)
 
 ADD_SPEC = {"kinds": [
-    {"id": "costs", "label": "Product costs", "routes": [
-        {"id": "google_sheet", "label": "Google Sheet", "fields": [_f("sheet", "Sheet link or id", placeholder="https://docs.google.com/spreadsheets/d/...")]},
-        {"id": "csv", "label": "CSV file", "fields": [_f("path", "File in inputs/", False, placeholder="inputs/sku_cogs.csv")]},
-        {"id": "crm_api", "label": "Your CRM or ERP", "fields": [
-            _f("mcp", "Connector name in Claude", False, "Use this or the two below", "for example Zoho"),
-            _f("base_url", "API address", False, placeholder="https://api.example.com"),
-            _f("env_slot", "Name of the key in .env", False, placeholder="CRM_API_KEY")]},
-        {"id": "store", "label": "Cost field in my store", "fields": []}]},
-    {"id": "prices", "label": "Market price", "routes": [
-        {"id": "public_feed", "label": "Public price feed", "fields": [
-            _f("symbol", "Feed symbol", placeholder="GC=F"), _f("index", "Short name", False, placeholder="gold_inr_10g"),
-            _f("override", "Your own price (optional)", False, placeholder="114500"), _f("from", "Your price from", False, placeholder="2026-11-28")]}]},
-    {"id": "channels", "label": "Messages", "routes": [
-        {"id": "email", "label": "Email", "fields": [_f("to", "Your email address", placeholder="you@example.com")]},
-        {"id": "slack", "label": "Slack", "fields": [_f("channel", "Channel", False, placeholder="#ads-agent")]},
-        {"id": "whatsapp", "label": "WhatsApp", "fields": []}]},
+    {"id": "meta", "label": "Meta ads", "routes": [
+        {"id": "mcp", "label": "Meta connector in Claude", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]},
+        {"id": "api", "label": "Read-only token", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]}]},
     {"id": "store", "label": "Store orders", "routes": [
         {"id": "shopify", "label": "Shopify", "fields": [_f("domain", "Shop address", placeholder="yourshop.myshopify.com")]},
         {"id": "woocommerce", "label": "WooCommerce", "fields": [_f("domain", "Shop address", placeholder="shop.example.com")]},
@@ -844,18 +834,31 @@ ADD_SPEC = {"kinds": [
                                                             _f("dashboard", "Dashboard number", False, placeholder="6"),
                                                             _f("date_param", "Date filter id", False, placeholder="a82b2b5d")]},
         {"id": "export", "label": "Drop an export", "fields": [_f("mapping", "Column map", False, placeholder="inputs/store_mapping.yaml")]}]},
-    {"id": "shipping", "label": "Shipping", "routes": [
-        {"id": "csv", "label": "CSV file", "fields": [_f("path", "File in inputs/", False, placeholder="inputs/shipments.csv")]},
-        {"id": "shiprocket", "label": "Shiprocket", "fields": [_f("via", "How", False, "export, api_key or mcp", "export")]},
-        {"id": "delhivery", "label": "Delhivery", "fields": [_f("via", "How", False, "export, api_key or mcp", "export")]},
-        {"id": "shipstation", "label": "ShipStation", "fields": [_f("via", "How", False, "export, api_key or mcp", "export")]},
-        {"id": "aftership", "label": "AfterShip", "fields": [_f("via", "How", False, "export, api_key or mcp", "api_key")]},
-        {"id": "shopify", "label": "Shopify fulfillments", "fields": [_f("via", "How", False, "export or api_key", "api_key")]},
+    {"id": "costs", "label": "Product costs (COGS)", "routes": [
+        {"id": "google_sheet", "label": "Google Sheet", "fields": [_f("sheet", "Sheet link or id", placeholder="https://docs.google.com/spreadsheets/d/...")]},
+        {"id": "csv", "label": "CSV file", "fields": [_f("path", "File in inputs/", False, placeholder="inputs/sku_cogs.csv")]},
+        {"id": "crm_api", "label": "Your CRM or ERP", "fields": [
+            _f("mcp", "Connector name in Claude", False, "Use this or the two below", "for example Zoho"),
+            _f("base_url", "API address", False, placeholder="https://api.example.com"),
+            _f("env_slot", "Name of the key in .env", False, placeholder="CRM_API_KEY")]},
+        {"id": "store", "label": "Cost field in my store", "fields": []}]},
+    {"id": "shipping", "label": "Shipping & RTO", "routes": [
+        {"id": "shiprocket", "label": "Shiprocket", "fields": [_f("via", "Connection method", False, "API user pulls automatically; Export uses CSV upload", "api_key", choices=[("api_key", "Shiprocket API user (automatic)"), ("export", "CSV export upload"), ("mcp", "Claude connector")])]},
+        {"id": "delhivery", "label": "Delhivery", "fields": [_f("via", "Connection method", False, "API token or CSV export upload", "api_key", choices=[("api_key", "API token"), ("export", "CSV export upload"), ("mcp", "Claude connector")])]},
+        {"id": "shipstation", "label": "ShipStation", "fields": [_f("via", "Connection method", False, "API key or CSV export upload", "api_key", choices=[("api_key", "API key"), ("export", "CSV export upload"), ("mcp", "Claude connector")])]},
+        {"id": "aftership", "label": "AfterShip", "fields": [_f("via", "Connection method", False, "API key or CSV export upload", "api_key", choices=[("api_key", "API key"), ("export", "CSV export upload"), ("mcp", "Claude connector")])]},
+        {"id": "shopify", "label": "Shopify fulfillments", "fields": [_f("via", "Connection method", False, "Uses your Shopify token or CSV export", "api_key", choices=[("api_key", "Shopify API"), ("export", "CSV export upload")])]},
+        {"id": "csv", "label": "Any courier CSV", "fields": [_f("path", "File in inputs/", False, placeholder="inputs/shipments.csv")]},
         {"id": "store", "label": "My store's order addresses", "fields": []}]},
-    {"id": "stock", "label": "Stock", "routes": STOCK_ROUTES},
-    {"id": "meta", "label": "Meta ads", "routes": [
-        {"id": "mcp", "label": "Meta connector in Claude", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]},
-        {"id": "api", "label": "Read-only token", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]}]},
+    {"id": "stock", "label": "Inventory / Stock", "routes": STOCK_ROUTES},
+    {"id": "prices", "label": "Market price", "routes": [
+        {"id": "public_feed", "label": "Public price feed", "fields": [
+            _f("symbol", "Feed symbol", placeholder="GC=F"), _f("index", "Short name", False, placeholder="gold_inr_10g"),
+            _f("override", "Your own price (optional)", False, placeholder="114500"), _f("from", "Your price from", False, placeholder="2026-11-28")]}]},
+    {"id": "channels", "label": "Messages", "routes": [
+        {"id": "email", "label": "Email", "fields": [_f("to", "Your email address", placeholder="you@example.com")]},
+        {"id": "slack", "label": "Slack", "fields": [_f("channel", "Channel", False, placeholder="#ads-agent")]},
+        {"id": "whatsapp", "label": "WhatsApp", "fields": []}]},
 ]}
 _ROUTES = {k["id"]: {r["id"]: r for r in k["routes"]} for k in ADD_SPEC["kinds"]}
 
@@ -1187,4 +1190,174 @@ def add_source(root: Path, body: dict) -> dict:
             merged = {"route": "csv_drop", **merged}
         bak = write_section(cpath, section, merged)
         out.update(saved=True, backup=(f"clients/{root.name}/{bak.name}" if bak else None), section=section)
+        secrets_in = body.get("secrets")
+        if isinstance(secrets_in, dict) and any(str(v or "").strip() for v in secrets_in.values()):
+            env_res = save_env(root, secrets_in)
+            out["saved_keys"] = env_res["saved"]
+            env_now = _env_names(root)
+            out["env"] = [{"name": k["name"], "set": k["name"] in env_now} for k in out["env"]]
     return out
+
+
+def _allowed_env_slots() -> set[str]:
+    from core.connect.connections import SHIPPING_PROVIDERS  # noqa: PLC0415
+    from core.pack import setup  # noqa: PLC0415
+    slots = set(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=", setup.ENV_SLOTS))
+    for ks in SHIPPING_PROVIDERS.values():
+        slots.update(ks)
+    for c in ex.CHANNELS.values():
+        slots |= {k for k, _ in c["need"] + c.get("or", []) + c["approve"]}
+    slots |= {
+        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
+        "META_CAPI_TOKEN", "META_PIXEL_ID", "GOOGLE_ADS_DEVELOPER_TOKEN",
+        "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN",
+        "METABASE_SESSION", "CRM_API_KEY", "STOCK_API_KEY",
+    }
+    return slots
+
+
+def save_env(root: Path, body: dict) -> dict:
+    """Write-only local secret saver -> clients/<brand>/.env. Never returns secret values."""
+    root = Path(root)
+    raw = body.get("secrets") if isinstance(body, dict) and isinstance(body.get("secrets"), dict) else body
+    if not isinstance(raw, dict):
+        raise ValueError("send {secrets: {KEY: value}}")
+    allowed = _allowed_env_slots()
+    updates: dict[str, str] = {}
+    for k, v in raw.items():
+        key = str(k or "").strip()
+        if not key:
+            continue
+        if not SLOT.match(key) or (key not in allowed and not key.endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_EMAIL"))):
+            raise ValueError(f"unsupported .env key {key!r}")
+        val = str(v or "").strip()
+        if not val:
+            continue
+        if any(ch in val for ch in ("\r", "\n", "\x00")):
+            raise ValueError(f"{key}: value must be a single line")
+        if len(val) > 4000:
+            raise ValueError(f"{key}: value is too long")
+        updates[key] = val
+    if not updates:
+        raise ValueError("nothing to save: give at least one non-empty key")
+    env_p = root / ".env"
+    if env_p.exists():
+        shutil.copy2(env_p, env_p.with_name(".env.bak"))
+        lines = env_p.read_text(encoding="utf-8", errors="ignore").splitlines()
+    else:
+        from core.pack import setup  # noqa: PLC0415
+        lines = setup.ENV_SLOTS.splitlines()
+    seen: set[str] = set()
+    new_lines: list[str] = []
+    for line in lines:
+        m = re.match(r"^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=", line)
+        if m and m.group(1) in updates:
+            k = m.group(1)
+            new_lines.append(f"{k}={updates[k]}")
+            seen.add(k)
+        else:
+            new_lines.append(line)
+    for k, v in updates.items():
+        if k not in seen:
+            new_lines.append(f"{k}={v}")
+    tmp = env_p.with_name(".env.tmp")
+    tmp.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    tmp.replace(env_p)
+    return {"ok": True, "saved": sorted(updates), "env": admin(root)["env"]}
+
+
+def upload_file(root: Path, body: dict) -> dict:
+    """Save an uploaded CSV (COGS, shipments, orders, stock, channel spend) or brand logo inside clients/<brand>/."""
+    import base64  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+
+    root = Path(root)
+    if not isinstance(body, dict):
+        raise ValueError("send {target, filename, content_text | content_b64}")
+    target = str(body.get("target") or "").strip().lower()
+    fname = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(body.get("filename") or "upload.csv")).name).strip("._") or "upload.csv"
+
+    if target == "brand_logo":
+        b64 = str(body.get("content_b64") or "").strip()
+        if not b64:
+            raise ValueError("brand_logo requires content_b64")
+        if "," in b64 and b64.lower().startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        raw = base64.b64decode(b64, validate=True)
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError("logo file must be under 2 MB")
+        ext = Path(fname).suffix.lower().lstrip(".")
+        if ext not in ("svg", "png", "webp", "jpg", "jpeg"):
+            raise ValueError("logo must be .svg, .png, .webp, or .jpg")
+        for old in ("logo.svg", "logo.png", "logo.webp", "logo.jpg", "logo.jpeg"):
+            p_old = root / old
+            if p_old.exists():
+                p_old.unlink()
+        dest = root / f"logo.{ext}"
+        dest.write_bytes(raw)
+        return {"ok": True, "target": target, "path": f"logo.{ext}", "bytes": len(raw)}
+
+    text = body.get("content_text")
+    if text is None and body.get("content_b64"):
+        b64 = str(body["content_b64"]).strip()
+        if "," in b64 and b64.lower().startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        text = base64.b64decode(b64, validate=True).decode("utf-8", errors="replace")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("uploaded file is empty")
+    if len(text.encode("utf-8")) > 25 * 1024 * 1024:
+        raise ValueError("uploaded CSV must be under 25 MB")
+
+    inputs = root / "inputs"
+    inputs.mkdir(parents=True, exist_ok=True)
+    if target == "shipments_csv":
+        from core.engine import shipping  # noqa: PLC0415
+        df = pd.read_csv(io.StringIO(text), dtype=str)
+        cleaned = shipping.clean(df)
+        dest = inputs / "shipments.csv"
+        cleaned.to_csv(dest, index=False)
+        return {"ok": True, "target": target, "path": "inputs/shipments.csv", "rows": int(len(cleaned)),
+                "note": "PII stripped and statuses normalised automatically."}
+    if target == "cogs_csv":
+        from core.connect import sku_costs  # noqa: PLC0415
+        df = pd.read_csv(io.StringIO(text), dtype=str)
+        low = {}
+        for c in df.columns:
+            norm = re.sub(r"[^a-z0-9]+", "_", c.lower().strip()).strip("_")
+            low[c.lower().strip()] = c
+            low[norm] = c
+        sku_c = next((low[w] for w in sku_costs.SKU_COLS if w in low), None)
+        cost_c = next((low[w] for w in sku_costs.COST_COLS if w in low), None)
+        if not sku_c or not cost_c:
+            raise ValueError(f"COGS CSV needs a SKU column ({', '.join(sku_costs.SKU_COLS[:3])}) and a cost column ({', '.join(sku_costs.COST_COLS[:3])}). Found: {list(df.columns)}")
+        out_df = pd.DataFrame({
+            "sku": df[sku_c].astype(str).str.strip(),
+            "unit_cogs": pd.to_numeric(df[cost_c], errors="coerce"),
+            "valid_from": df[low["valid_from"]] if "valid_from" in low else date.today().isoformat(),
+        })
+        for opt in ("product_title", "product_group", "product_type"):
+            if opt in low:
+                out_df[opt] = df[low[opt]]
+        out_df = out_df.dropna(subset=["unit_cogs"])
+        out_df = out_df[out_df["sku"].ne("")]
+        dest = inputs / "sku_cogs.csv"
+        out_df.to_csv(dest, index=False)
+        return {"ok": True, "target": target, "path": "inputs/sku_cogs.csv", "rows": int(len(out_df))}
+    if target == "orders_csv":
+        drop = inputs / "drop"
+        drop.mkdir(parents=True, exist_ok=True)
+        if not fname.lower().endswith(".csv"):
+            fname += ".csv"
+        dest = drop / fname
+        dest.write_text(text, encoding="utf-8")
+        return {"ok": True, "target": target, "path": f"inputs/drop/{fname}", "bytes": len(text.encode("utf-8"))}
+    if target == "stock_csv":
+        dest = inputs / "stock.csv"
+        dest.write_text(text, encoding="utf-8")
+        return {"ok": True, "target": target, "path": "inputs/stock.csv", "bytes": len(text.encode("utf-8"))}
+    if target == "channel_spend_csv":
+        dest = inputs / "channel_spend.csv"
+        dest.write_text(text, encoding="utf-8")
+        return {"ok": True, "target": target, "path": "inputs/channel_spend.csv", "bytes": len(text.encode("utf-8"))}
+    raise ValueError("target must be cogs_csv, shipments_csv, orders_csv, stock_csv, channel_spend_csv, or brand_logo")

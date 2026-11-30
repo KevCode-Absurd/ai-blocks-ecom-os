@@ -66,9 +66,11 @@ def py(args: list[str], brand: str) -> int:
 
 # ------------------------------------------------------------------ init
 
-def cmd_init(a) -> int:
+def cmd_init(a, repo: Path | None = None) -> int:
     from core.pack.agency import Agency, BrandWallError, check_brand_id
-    agent = AGENTS / a.agent
+    target_repo = Path(repo).resolve() if repo is not None else REPO
+    clients_dir = target_repo / "clients"
+    agent = (target_repo / "agents" / a.agent) if (target_repo / "agents" / a.agent / "agent.yaml").exists() else (AGENTS / a.agent)
     if not (agent / "agent.yaml").exists():
         print(f"no agent at {agent}")
         return 1
@@ -83,7 +85,7 @@ def cmd_init(a) -> int:
     if a.currency not in CURRENCIES:
         print(f"refused: --currency must be one of {', '.join(CURRENCIES)}")
         return 1
-    ws = CLIENTS / a.brand
+    ws = clients_dir / a.brand
     for d in ("inputs", "meta", "creative_library/media/assets", "creative_library/copy", "knowledge", "outputs"):
         (ws / d).mkdir(parents=True, exist_ok=True)
     if not (ws / "brand_brain").exists():
@@ -104,11 +106,11 @@ def cmd_init(a) -> int:
     env = ws / ".env.example"
     if not env.exists():
         env.write_text("# Copy to .env (git ignores it). Never commit real keys.\nGEMINI_API_KEY=\n", encoding="utf-8")
-    ag = Agency(REPO)
+    ag = Agency(target_repo)
     added = ag.register(a.brand, currency=a.currency, store=a.store, agent=a.agent)
     print(("added to" if added else "already in") + f" agency/brands.yaml; active brand: {ag.active()}")
-    print(f"ready: {ws.relative_to(REPO)}\n"
-          f"next:\n  1. connect Meta (read-only) and pull history into {ws.relative_to(REPO)}/meta/ (see agents/{a.agent}/data_contract.yaml)\n"
+    print(f"ready: {ws.relative_to(target_repo)}\n"
+          f"next:\n  1. connect Meta (read-only) and pull history into {ws.relative_to(target_repo)}/meta/ (see agents/{a.agent}/data_contract.yaml)\n"
           f"  2. fill brand_brain/ (start with 01_identity.md, 09_economics.md) and inputs/ from inputs/_templates/\n"
           f"  3. python -m core.pack doctor {a.brand}\n  4. python -m core.pack run {a.brand}")
     return 0
