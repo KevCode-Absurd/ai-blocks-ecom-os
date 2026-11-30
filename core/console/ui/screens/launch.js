@@ -1537,7 +1537,7 @@
                   urlInp,
                   pagePick,
                   openLnk)));
-          })))));
+          }))));
       return det;
     });
 
