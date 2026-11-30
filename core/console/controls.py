@@ -192,11 +192,143 @@ def ads(root: Path) -> dict:
                          "poas": api._num(api._div(x.get("gp"), x.get("spend"))) if poas else None,  # noqa: SLF001
                          "last_control": None, "d7": ser.get((level, eid))})
     counts = {lv: sum(1 for r in rows if r["level"] == lv) for lv in ("campaign", "adset", "ad")}
+    _overlay_live_status(root, rows)
     keep = {"id", "level", "name"}
     rows = [{k: v for k, v in r.items() if k in keep or v not in (None, 0, 0.0)} for r in rows]   # a missing number is 0
     return {"to": to, "from": frm, "dry_run": cfg["dry_run"], "route": cfg["route"], "banner": BANNER if cfg["dry_run"] else None,
             "poas": poas, "breakeven_roas": api.breakeven(root), "rows": rows, "counts": counts, "days7": days7,
             "controls": controls(root, 20), "refresh": refresh_status(root), "check": last_check(root)}
+
+
+def _live_status_path(root: Path) -> Path:
+    return Path(root) / "outputs" / "console" / "live_status.json"
+
+
+def _sync_live_status_after_action(root: Path, t: dict, got: dict | None = None) -> None:
+    """Keep outputs/console/live_status.json immediately in sync after a live Meta pause, restart, or budget change."""
+    act = str(t.get("action") or "")
+    if act not in ("pause", "restart", "budget") or t.get("dry_run"):
+        return
+    p = _live_status_path(root)
+    if not p.exists():
+        return
+    try:
+        ls = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(ls, dict):
+            return
+    except (OSError, ValueError):
+        return
+    lvl = str(t.get("level") or "")
+    eid = str(t.get("entity_id") or "")
+    key_map = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}
+    if not eid or lvl not in key_map:
+        return
+    got = got or {}
+    if act == "pause":
+        ls["campaigns"] = [r for r in (ls.get("campaigns") or []) if not (lvl == "campaign" and str(r.get("id")) == eid)]
+        ls["adsets"] = [
+            r for r in (ls.get("adsets") or [])
+            if not ((lvl == "adset" and str(r.get("id")) == eid) or (lvl == "campaign" and str(r.get("campaign_id")) == eid))
+        ]
+        ls["ads"] = [
+            r for r in (ls.get("ads") or [])
+            if not (
+                (lvl == "ad" and str(r.get("id")) == eid)
+                or (lvl == "adset" and str(r.get("adset_id")) == eid)
+                or (lvl == "campaign" and str(r.get("campaign_id")) == eid)
+            )
+        ]
+    elif act == "restart":
+        bucket = key_map[lvl]
+        arr = list(ls.get(bucket) or [])
+        cur = next((r for r in arr if str(r.get("id")) == eid), None)
+        if cur is not None:
+            cur["status"] = "ACTIVE"
+            cur["effective_status"] = str(got.get("effective_status") or "ACTIVE")
+        else:
+            arr.append({
+                "id": eid, "name": t.get("entity_name") or eid, "status": "ACTIVE",
+                "effective_status": str(got.get("effective_status") or "ACTIVE"),
+                **({"daily_budget": got.get("daily_budget")} if lvl != "ad" and got.get("daily_budget") is not None else {}),
+            })
+        ls[bucket] = arr
+    elif act == "budget":
+        bucket = key_map[lvl]
+        val = got.get("daily_budget") if got.get("daily_budget") is not None else t.get("value")
+        for r in (ls.get(bucket) or []):
+            if str(r.get("id")) == eid and val is not None:
+                r["daily_budget"] = float(val)
+    ls["as_of"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(ls, indent=1, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(p)
+
+
+def _overlay_live_status(root: Path, rows: list[dict]) -> None:
+    """Reconcile raw.meta_* rows against outputs/console/live_status.json + newer live controls tickets."""
+    p = _live_status_path(root)
+    ls = None
+    if p.exists():
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and any(k in d for k in ("campaigns", "adsets", "ads")):
+                ls = d
+        except (OSError, ValueError):
+            ls = None
+    if ls is not None:
+        key_map = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}
+        live_by = {
+            lvl: {str(x.get("id")): x for x in (ls.get(k) or []) if x.get("id")}
+            for lvl, k in key_map.items()
+        }
+        for r in rows:
+            lvl, eid = r.get("level"), str(r.get("id") or "")
+            if lvl not in live_by:
+                continue
+            hit = live_by[lvl].get(eid)
+            if hit is not None:
+                r["status"] = hit.get("status") or "ACTIVE"
+                r["effective"] = hit.get("effective_status") or "ACTIVE"
+                if hit.get("daily_budget") is not None and lvl != "ad":
+                    r["budget"] = api._num(hit.get("daily_budget"), 0)  # noqa: SLF001
+            elif str(r.get("effective") or r.get("status") or "").upper() == "ACTIVE":
+                r["status"] = "PAUSED"
+                r["effective"] = "PAUSED"
+    # Also apply any verified live control ticket finished after live_status.json["as_of"]
+    as_of = str((ls or {}).get("as_of") or "")[:19]
+    paused_camps: set[str] = set()
+    paused_sets: set[str] = set()
+    latest_done: dict[tuple[str, str], dict] = {}
+    for c in controls(root, 200)[::-1]:
+        if c.get("status") != "done" or c.get("dry_run"):
+            continue
+        fin = str(c.get("finished") or c.get("at") or "")[:19]
+        if as_of and fin and fin <= as_of:
+            continue
+        lvl, eid = str(c.get("level") or ""), str(c.get("entity_id") or "")
+        if lvl and eid:
+            latest_done[(lvl, eid)] = c
+    for (lvl, eid), c in latest_done.items():
+        if c.get("action") == "pause":
+            if lvl == "campaign":
+                paused_camps.add(eid)
+            elif lvl == "adset":
+                paused_sets.add(eid)
+    if latest_done:
+        for r in rows:
+            lvl, eid = str(r.get("level") or ""), str(r.get("id") or "")
+            c = latest_done.get((lvl, eid))
+            if c:
+                if c.get("action") == "pause":
+                    r["status"], r["effective"] = "PAUSED", "PAUSED"
+                elif c.get("action") == "restart":
+                    r["status"], r["effective"] = "ACTIVE", "ACTIVE"
+                elif c.get("action") == "budget" and c.get("value") is not None:
+                    r["budget"] = api._num(c.get("value"), 0)  # noqa: SLF001
+            elif lvl == "adset" and str(r.get("campaign_id") or "") in paused_camps:
+                r["effective"] = "CAMPAIGN_PAUSED"
+            elif lvl == "ad" and (str(r.get("campaign_id") or "") in paused_camps or str(r.get("parent") or "") in paused_sets):
+                r["effective"] = "CAMPAIGN_PAUSED"
 
 
 # ------------------------------------------------------------------ the owner's change
@@ -676,6 +808,7 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
             else:
                 t.update(status="done", result=f"{DONE[act]} {name}{what} in Meta (not checked: {rb.get('error')})")
             t["receipt"] = receipt
+            _sync_live_status_after_action(root, t, got)
             append_event(con, ticket_id=tid, event_type="note", actor="owner_control",
                          payload={"kind": "owner_control", "status": t["status"], "result": t["result"], "action": act,
                                   "entity_name": name, "calls": len(steps), "readback": live})
