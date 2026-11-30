@@ -305,10 +305,10 @@
           const cLbl = connLabel(camp.brief_connection || (camp.brief_provider === defModel.provider ? defModel.connection : "") || defModel.connection);
           const secLbl = ok(camp.brief_seconds) && +camp.brief_seconds > 0 ? `${(+camp.brief_seconds).toFixed(1)}s` : "";
           const parts = [mLabel, cLbl, secLbl].filter(Boolean);
-          metaLeft.replaceChildren(
+          metaLeft.replaceChildren(...[
             h("span", { class: "pn-cs-mpill" }, busy ? `Writing with ${defModel.label}…` : parts.join(" · ")),
-            !busy && camp.brief_ai === false ? h("small", { class: "muted" }, "Template fallback") : null
-          );
+            !busy && camp.brief_ai === false ? h("small", { class: "muted" }, "Template fallback") : null,
+          ].filter(Boolean));
         };
 
         const renderBody = () => {
@@ -603,7 +603,12 @@
             ok(ref.spend) && +ref.spend > 0 ? fmt.inr(ref.spend) : null,
             ok(ref.purchases) && +ref.purchases > 0 ? `${fmt.num(ref.purchases)} orders` : null,
           ].filter(Boolean).join(" · ");
-          const imgEl = thumbSrc ? h("img", { class: "pn-cs-rthumb", src: thumbSrc, alt: "", loading: "lazy", onerror: (e) => { e.currentTarget.style.display = "none"; } }) : null;
+          let imgEl = null;
+          if (thumbSrc) {
+            imgEl = h("img", { class: "pn-cs-rthumb", src: thumbSrc, alt: "", loading: "lazy", hidden: true });
+            imgEl.addEventListener("load", () => { if (imgEl.naturalWidth > 0) imgEl.hidden = false; else imgEl.remove(); });
+            imgEl.addEventListener("error", () => { imgEl.remove(); });
+          }
           const nameNode = primaryHref
             ? h("a", { href: primaryHref, target: "_blank", rel: "noopener", class: "pn-cs-rname", title: ref.ad_name || primaryHref }, `${ref.ad_name || ref.headline || "Proven creative"} ↗`)
             : h("span", { class: "pn-cs-rname" }, ref.ad_name || ref.headline || "Proven creative");
