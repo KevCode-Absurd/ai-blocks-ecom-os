@@ -1020,9 +1020,9 @@
     const topBar = h("div", { class: "la-topbar" },
       h("div", { class: "la-tb-left" },
         h("span", { class: "la-st-badge" }, "Autonomous"),
-        h("span", { class: "muted sm" }, "Powered by your 6 Playbooks · Gemini Vision · Claude + Meta MCP")),
+        h("span", { class: "muted sm" }, "Powered by your 10 Playbooks · Gemini Vision & Voice · Claude + Meta MCP")),
       h("div", { class: "la-tb-right" },
-        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit Playbooks →"),
+        h("a", { href: "#playbooks", class: "btn line sm" }, "Edit 10 Playbooks →"),
         h("button", { type: "button", class: "btn text sm", onclick: () => {
           S.viewMode = isManual ? "auto" : "manual";
           renderAutoView(autoHost, manualWrap);
@@ -1043,6 +1043,89 @@
     }
     nodes.push(renderHistoryCard());
     autoHost.replaceChildren(...nodes.filter(Boolean));
+  }
+
+  let _autoRec = null, _autoStream = null, _autoChunks = [], _autoTick = 0;
+
+  async function toggleAutoVoice(autoHost, manualWrap) {
+    const A = S.auto;
+    // Stop active recording -> transcribe via Gemini Flash Audio
+    if (A.recording && _autoRec) {
+      try { _autoRec.stop(); } catch (e) { /* ignore */ }
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      // Fallback to browser SpeechRecognition when MediaRecorder is unavailable
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { K.toast("Microphone capture is unavailable here — type your brief in the note box.", "err"); return; }
+      const rec = new SR();
+      rec.lang = "en-IN";
+      rec.interimResults = false;
+      A.recording = true;
+      A.recSec = 0;
+      renderAutoView(autoHost, manualWrap);
+      rec.onresult = (e) => {
+        const t = Array.from(e.results).map((r) => r[0].transcript).join(" ").trim();
+        if (t) { A.note = (A.note ? A.note.trim() + " " : "") + t; K.toast("Voice brief added.", "ok"); }
+      };
+      rec.onerror = () => K.toast("Voice input stopped. Check mic permissions or type your note.", "err");
+      rec.onend = () => { A.recording = false; renderAutoView(autoHost, manualWrap); };
+      rec.start();
+      return;
+    }
+
+    try {
+      _autoStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      K.toast("Allow microphone access to speak your campaign brief.", "err");
+      return;
+    }
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || "";
+    _autoChunks = [];
+    _autoRec = mime ? new MediaRecorder(_autoStream, { mimeType: mime }) : new MediaRecorder(_autoStream);
+    _autoRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) _autoChunks.push(ev.data); };
+    _autoRec.onstop = async () => {
+      clearInterval(_autoTick);
+      if (_autoStream) { _autoStream.getTracks().forEach((tr) => tr.stop()); _autoStream = null; }
+      A.recording = false;
+      const blob = new Blob(_autoChunks, { type: (_autoRec && _autoRec.mimeType) || "audio/webm" });
+      _autoRec = null;
+      _autoChunks = [];
+      if (blob.size < 200) { renderAutoView(autoHost, manualWrap); return; }
+      A.transcribing = true;
+      renderAutoView(autoHost, manualWrap);
+      try {
+        const b64 = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result || ""));
+          fr.onerror = () => reject(new Error("Could not read recording"));
+          fr.readAsDataURL(blob);
+        });
+        const res = await CTX.api("/api/desk/launch/transcribe", {
+          method: "POST",
+          body: { audio_base64: b64, mime_type: blob.type || "audio/webm" },
+        });
+        if (res && res.text) {
+          A.note = (A.note ? A.note.trim() + " " : "") + res.text.trim();
+          K.toast("Voice brief transcribed and added.", "ok");
+        }
+      } catch (err) {
+        K.toast(err.message || "Could not transcribe voice note.", "err");
+      }
+      A.transcribing = false;
+      renderAutoView(autoHost, manualWrap);
+    };
+
+    A.recording = true;
+    A.recSec = 0;
+    _autoRec.start();
+    _autoTick = setInterval(() => {
+      A.recSec = (A.recSec || 0) + 1;
+      const btn = ROOT && ROOT.querySelector(".la-mic-btn");
+      if (btn) btn.querySelector("span").textContent = `Listening 0:${String(A.recSec).padStart(2, "0")} · Stop`;
+      if (A.recSec >= 75 && _autoRec && _autoRec.state === "recording") _autoRec.stop();
+    }, 1000);
+    renderAutoView(autoHost, manualWrap);
   }
 
   function renderDropHero(autoHost, manualWrap) {
@@ -1081,22 +1164,57 @@
     driveInp.addEventListener("input", () => { A.driveUrl = driveInp.value; });
 
     const noteInp = h("input", { class: "field sm la-hero-note", type: "text",
-      placeholder: "Optional client note (e.g. Black Friday focus, exclude 18-24)…", value: A.note || "" });
+      placeholder: "Speak or type extra context (e.g. 'This is a BFCM ad, use ABO, exclude 18-24, push gross profit/order')…", value: A.note || "" });
     noteInp.addEventListener("input", () => { A.note = noteInp.value; });
+
+    const micIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/></svg>';
+    const micBtn = h("button", {
+      type: "button",
+      class: ["btn", A.recording ? "la-mic-btn rec" : "line sm la-mic-btn"],
+      disabled: !!A.busy || !!A.transcribing,
+      title: A.recording ? "Stop recording & transcribe" : "Speak additional campaign context (BFCM, ABO/CBO, ages, offer…)",
+      onclick: () => toggleAutoVoice(autoHost, manualWrap),
+    },
+      h("i", { class: "la-mic-ic", html: micIcon }),
+      h("span", null, A.transcribing ? "Transcribing…" : A.recording ? `Listening 0:${String(A.recSec || 0).padStart(2, "0")} · Stop` : "Speak"));
+
+    const quickTags = [
+      ["BFCM ad", "This is a BFCM ad"],
+      ["Exclude 18–24", "exclude 18-24"],
+      ["Use ABO", "use ABO"],
+      ["High GP / order", "maximize gross profit per order"],
+      ["Retargeting (BOF)", "BOF retargeting"],
+    ];
+    const quickBar = h("div", { class: "la-quick-ctx" },
+      h("small", { class: "muted" }, "Quick context:"),
+      ...quickTags.map(([lbl, phrase]) => h("button", {
+        type: "button", class: "la-qchip",
+        onclick: () => {
+          const cur = (A.note || "").trim();
+          if (!cur.toLowerCase().includes(phrase.toLowerCase())) {
+            A.note = cur ? `${cur}, ${phrase}` : phrase;
+            noteInp.value = A.note;
+          }
+        },
+      }, `+ ${lbl}`)));
 
     const selN = (cur, label, onSet) => {
       const s = h("select", { class: "field sm", "aria-label": label }, [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: n === cur || null }, `${n} ${label}`)));
       s.addEventListener("change", () => onSet(+s.value));
       return s;
     };
-    const optSeg = K.seg([{ value: "roas", label: "ROAS first" }, { value: "poas", label: "Profit margin" }], A.optimizeFor, (v) => { A.optimizeFor = v; }, { small: true });
+    const optSeg = K.seg([
+      { value: "roas", label: "ROAS first" },
+      { value: "poas", label: "Profit margin" },
+      { value: "gp_per_order", label: "Gross profit / order" },
+    ], A.optimizeFor, (v) => { A.optimizeFor = v; }, { small: true });
 
     const chips = A.uploads.length ? h("div", { class: "la-up-chips" }, A.uploads.map((u, idx) => h("span", { class: "la-up-chip" },
       u.video ? h("video", { src: u.url, muted: true }) : h("img", { src: u.url, alt: u.name }),
       h("span", null, u.name),
       h("button", { type: "button", "aria-label": "Remove", onclick: (e) => { e.stopPropagation(); A.uploads.splice(idx, 1); renderAutoView(autoHost, manualWrap); } }, "×")))) : null;
 
-    const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy, onclick: () => runAutonomous(autoHost, manualWrap) },
+    const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy || !!A.recording || !!A.transcribing, onclick: () => runAutonomous(autoHost, manualWrap) },
       A.busy ? A.busy : "Create campaign");
 
     const prog = A.busy ? h("div", { class: "la-auto-prog" },
@@ -1107,7 +1225,7 @@
       h("div", { class: "la-hero-head" },
         h("div", null,
           h("h2", null, "Launch your next campaign"),
-          h("p", { class: "muted" }, "Drop creatives or paste a Drive link. The agent reads your playbooks, writes on-brand ad copies, sets audiences, placements & budgets, and prepares it for 1-click publish.")),
+          h("p", { class: "muted" }, "Drop creatives or paste a Drive link, and optionally speak or type extra context. The agent scans visual archetypes, applies all 10 Playbooks (what worked vs didn't), and builds the highest-chance-of-success campaign.")),
         h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
       drop,
       chips,
@@ -1116,11 +1234,12 @@
       h("div", { class: "la-hero-opts" },
         selN(A.nPrimary, "primary copies", (v) => { A.nPrimary = v; }),
         selN(A.nHeadlines, "headlines", (v) => { A.nHeadlines = v; }),
-        optSeg.el,
-        noteInp),
+        optSeg.el),
+      h("div", { class: "la-voice-row" }, noteInp, micBtn),
+      quickBar,
       prog,
       h("div", { class: "la-hero-foot" },
-        h("small", { class: "muted" }, "Uses your Playbooks, Master Ad Copy Doc, top 60d ads & live website promos."),
+        h("small", { class: "muted" }, "Uses all 10 Playbooks (Visual Archetypes, ABO/CBO, Demographics, Placements, Enhancements, What Worked vs Didn't) + Master Ad Copy Doc."),
         goBtn));
   }
 
@@ -1130,7 +1249,7 @@
       K.toast("Drop at least one creative or paste a Google Drive link first.", "err");
       return;
     }
-    A.busy = A.driveUrl ? "Importing from Drive, scanning with Gemini & applying your 6 Playbooks…" : "Scanning creatives with Gemini Vision & applying your 6 Playbooks…";
+    A.busy = A.driveUrl ? "Importing from Drive, scanning visual archetypes & applying all 10 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 10 Playbooks…";
     renderAutoView(autoHost, manualWrap);
     try {
       const res = await CTX.api("/api/desk/launch/autonomous", {
@@ -1203,6 +1322,11 @@
         h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editCamp = false; save(); renderAutoView(autoHost, manualWrap); } }, "Done"));
     }
 
+    const optLbl = A.optimizeFor === "poas" ? "Profit margin (POAS)" : A.optimizeFor === "gp_per_order" ? "Gross profit / order" : "ROAS first";
+    const dirTags = (P.directives_applied || []).length ? h("div", { class: "la-dir-tags" },
+      h("small", { class: "muted" }, "Buyer brief applied:"),
+      ...(P.directives_applied || []).map((t) => h("span", { class: "la-tag ai" }, t))) : null;
+
     const campCard = h("section", { class: "card la-prop-camp" },
       h("div", { class: "la-pc-top" },
         h("div", { class: "la-pc-id" },
@@ -1213,10 +1337,12 @@
           h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit"),
           h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
       P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
+      dirTags,
       h("div", { class: "la-pc-kpis" },
-        h("div", null, h("small", { class: "muted" }, "Budget"), h("strong", { class: "num" }, `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`)),
-        h("div", null, h("small", { class: "muted" }, "Structure"), h("strong", { class: "num" }, `${d.adsets.length} ad set${d.adsets.length === 1 ? "" : "s"} · ${d.ads.length} creative${d.ads.length === 1 ? "" : "s"}`)),
-        h("div", null, h("small", { class: "muted" }, "Optimize for"), h("strong", null, A.optimizeFor === "poas" ? "Profit margin (POAS)" : "ROAS first")),
+        h("div", null, h("small", { class: "muted" }, "Budget & Structure"), h("strong", { class: "num" }, `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`)),
+        h("div", null, h("small", { class: "muted" }, "Visual Archetype"), h("strong", null, P.rationale?.visual_archetype || `${d.ads.length} creative(s)`)),
+        h("div", null, h("small", { class: "muted" }, "Demographics"), h("strong", null, P.rationale?.demographics || `${d.adsets.length} ad set(s)`)),
+        h("div", null, h("small", { class: "muted" }, "Optimize for"), h("strong", null, optLbl)),
         P.baseline_roas ? h("div", null, h("small", { class: "muted" }, "30d baseline ROAS"), h("strong", { class: "num" }, `${P.baseline_roas}×`)) : null),
       campEditor);
 
@@ -1268,7 +1394,9 @@
               h("div", { class: "la-sc-top" },
                 h("strong", null, ad.name),
                 ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
-                ad.scan?.angle ? h("span", { class: "la-tag ai" }, String(ad.scan.angle).replace(/_/g, " ")) : null,
+                ad.scan?.visual_archetype ? h("span", { class: "la-tag ai" }, String(ad.scan.visual_archetype).replace(/_/g, " ")) : null,
+                ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null,
+                ad.scan?.angle ? h("span", { class: "la-tag" }, String(ad.scan.angle).replace(/_/g, " ")) : null,
                 ad.scan?.hook ? h("span", { class: "la-tag" }, String(ad.scan.hook).replace(/_/g, " ")) : null),
               ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null))))));
       return det;
@@ -1302,9 +1430,15 @@
             return inp;
           }))),
         (P.rag_matches || []).length ? h("details", { class: "la-rag-det" },
-          h("summary", null, `See ${(P.rag_matches || []).length} past winning ads & doc examples used (RAG)`),
+          h("summary", null, `See ${(P.rag_matches || []).length} archetype-matched winners & doc examples used (RAG)`),
           h("ul", { class: "la-rag-ul" }, P.rag_matches.map((m) => h("li", null,
-            h("b", null, m.source === "doc" ? "Master Doc" : `${m.roas || "—"}× ROAS`), " — ", m.excerpt)))) : null));
+            h("b", null, m.source === "doc" ? "Master Doc" : `${m.roas || "—"}× ROAS`),
+            (m.archetype_match || []).length ? h("span", { class: "la-tag ai" }, m.archetype_match.join(" · ")) : null,
+            " — ", m.excerpt)))) : null,
+        (P.avoid_patterns || []).length ? h("details", { class: "la-rag-det" },
+          h("summary", null, `Avoided ${(P.avoid_patterns || []).length} past low-ROAS flop patterns`),
+          h("ul", { class: "la-rag-ul" }, P.avoid_patterns.map((m) => h("li", null,
+            h("b", null, `${m.roas ?? 0}× ROAS (${fmt.inr(m.spend || 0)})`), " — ", m.ad_name || m.headline || m.excerpt)))) : null));
 
     // 4. 1-Click Publish Action Bar
     const actBtn = h("button", { type: "button", class: "btn primary la-pub-cta" },
@@ -1369,7 +1503,7 @@
     catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the launch defaults", action: { label: "Try again", onClick: () => render(el, ctx) } }); return; }
     S = { step: 0, sel: 0, live: [], urls: {}, drafts: [], checks: null, dirty: false, savedText: "", publishLive: false,
       viewMode: "auto", history: null,
-      auto: { uploads: [], driveUrl: "", note: "", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
+      auto: { uploads: [], driveUrl: "", note: "", nPrimary: 5, nHeadlines: 5, optimizeFor: "roas", busy: "", recording: false, transcribing: false, recSec: 0, proposal: null, editCamp: false, editAdset: new Set(), publishLive: false },
       studio: { collapsed: true, prompt: "", driveUrl: "", copyBank: "", showCopy: false, scans: [], selected: new Set(), variants: [], routing: null, busy: "", listening: false } };
     S.draft = freshDraft();
     const topSlot = h("div", { class: "la-top-slot" });

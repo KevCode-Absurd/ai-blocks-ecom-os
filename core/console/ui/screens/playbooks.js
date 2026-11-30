@@ -71,7 +71,7 @@
     draw();
     try {
       const r = await CTX.api("/api/desk/playbooks/refresh", { method: "POST", body: { use_claude: useClaude, force: useClaude } });
-      K.toast(r.claude_used ? "All 6 playbooks refreshed (Ad Copy synthesized via Claude)." : `Refreshed ${r.written.length} playbooks (${r.repo_total} ads indexed).`, "ok");
+      K.toast(r.claude_used ? "All 10 playbooks refreshed (Ad Copy synthesized via Claude)." : `Refreshed ${r.written.length} playbooks (${r.repo_total} ads indexed).`, "ok");
       S.data = await CTX.api("/api/desk/playbooks");
       S.editing = false;
     } catch (e) { K.toast(e.message, "err"); }
@@ -85,12 +85,14 @@
     const siteInp = h("input", { class: "field sm pb-url", type: "url", placeholder: "Brand website URL (for live promos)…", value: cfg.website_url || "" });
     const metricSeg = K.seg([
       { value: "roas", label: "ROAS first" },
-      { value: "poas", label: "Profit margin first" },
+      { value: "poas", label: "Profit margin" },
+      { value: "gp_per_order", label: "Gross profit / order" },
     ], cfg.primary_metric || "roas", async (v) => {
       try {
         await CTX.api("/api/desk/playbooks/config", { method: "POST", body: { primary_metric: v } });
         cfg.primary_metric = v;
-        K.toast(`Default optimization priority set to ${v === "poas" ? "Profit margin (POAS)" : "ROAS"}.`, "ok");
+        const lbl = v === "poas" ? "Profit margin (POAS)" : v === "gp_per_order" ? "Gross profit / order" : "ROAS";
+        K.toast(`Default optimization priority set to ${lbl}.`, "ok");
       } catch (e) { K.toast(e.message, "err"); }
     }, { small: true });
 

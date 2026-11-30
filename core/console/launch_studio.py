@@ -95,6 +95,60 @@ def _gemini_json(key: str, parts: list[dict], *, timeout: int = 45) -> dict | No
     return None
 
 
+def _gemini_text(key: str, parts: list[dict], *, timeout: int = 35, max_tokens: int = 600) -> str | None:
+    """Call Gemini Flash REST API for plain-text output (e.g. voice brief transcription)."""
+    if not key:
+        return None
+    payload = json.dumps({
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens},
+    }).encode("utf-8")
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = json.loads(r.read().decode("utf-8", "replace"))
+            cands = raw.get("candidates") or []
+            if not cands:
+                continue
+            txt = "".join(p.get("text", "") for p in (cands[0].get("content") or {}).get("parts") or []).strip()
+            if txt:
+                return txt
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def transcribe_audio(root: Path, body: dict) -> dict:
+    """Transcribe a spoken media-buyer brief (base64 webm/ogg/mp4/wav) via Gemini Flash multimodal audio."""
+    root = Path(root)
+    b64 = str((body or {}).get("audio_base64") or "").strip()
+    if "," in b64 and b64.startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+    if not b64 or len(b64) < 64:
+        raise ValueError("No audio was captured. Check your microphone and try speaking again.")
+    if len(b64) > 14 * 1024 * 1024:
+        raise ValueError("Voice note is too long (keep under ~90 seconds).")
+    mime = str((body or {}).get("mime_type") or "audio/webm").split(";")[0].strip().lower()
+    if mime not in ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/aac"):
+        mime = "audio/webm"
+    key = _gemini_key(root)
+    if not key:
+        raise ValueError("GEMINI_API_KEY is required for voice transcription. Add it in .env or type your note directly.")
+    prompt = (
+        "Transcribe this media buyer's voice brief verbatim into clean, concise English. "
+        "Preserve performance-marketing terms accurately: BFCM, Black Friday, Cyber Monday, ROAS, POAS, "
+        "Gross Profit per Order, ABO, CBO, TOF, MOF, BOF, Reels, Stories, Feeds, Broad, Lookalike, Retargeting, "
+        "Advantage+, age ranges (e.g. 18-24, 25-54), and budgets in INR/rupees. "
+        "Return ONLY the clean transcript text with no preamble or quotes."
+    )
+    txt = _gemini_text(key, [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}], timeout=40)
+    if not txt:
+        raise ValueError("Could not transcribe audio right now. Please try speaking again or type your note.")
+    return {"ok": True, "text": txt.strip()}
+
+
 # ------------------------------------------------------------------ pure-Python dimension & aspect ratio inspector
 
 def _image_dims(data: bytes) -> tuple[int | None, int | None]:
@@ -479,7 +533,7 @@ def scan_creatives(root: Path, body: dict) -> dict:
         if not p.is_file():
             continue
         meta = inspect_media(p)
-        sha = _file_sha256(p)
+        sha = "v2:" + _file_sha256(p)
         cached = cache.get(sha)
         if cached:
             results.append({**meta, **cached, "upload": nm, "url": meta["url"], "cached": True})
@@ -495,8 +549,13 @@ def scan_creatives(root: Path, body: dict) -> dict:
                 "design_uniqueness, everyday_wear, festive_tradition, price_deal, trust_proof, newness_launch, status_luxury), "
                 "hook (one of: product_closeup, model_wearing, hand_try_on, unboxing, text_question, offer_first, "
                 "testimonial_review, founder_or_maker, lifestyle_scene, festival_moment, gifting_moment), "
-                "shot_type (model_shot, product_only_packshot, close_up_detail, hands_or_try_on, lifestyle_scene, flat_lay), "
+                "shot_type (model_shot, product_only_packshot, close_up_detail, hands_or_try_on, lifestyle_scene, flat_lay, text_or_graphic_card), "
                 "talent (model, hands_only, creator_ugc, founder_or_staff, none), "
+                "has_human_face (boolean: true if a clear human/model/founder face is visible in frame), "
+                "visual_archetype (one of: model_face_portrait, founder_talking_head, ugc_creator, hands_try_on, "
+                "product_macro_studio, review_social_proof, price_drop_offer, lifestyle_gifting, catalogue_grid, explainer_graphic), "
+                "body_area (one of: neck_chest, ears, wrist_hand, fingers, not_worn), "
+                "offer_visible (short string of any discount/sale text on creative, or null), "
                 "recommended_stage (TOF, MOF, or BOF), recommended_audience (broad, retargeting, or lookalike), "
                 "visual_summary (1 crisp sentence, max 18 words), suggested_hook_line (1 punchy ad opener, max 14 words)."
             )
@@ -511,6 +570,10 @@ def scan_creatives(root: Path, body: dict) -> dict:
                 "hook": "model_wearing" if meta["kind"] == "video" else "product_closeup",
                 "shot_type": "model_shot" if meta["kind"] == "video" else "product_only_packshot",
                 "talent": "model" if meta["kind"] == "video" else "none",
+                "has_human_face": bool(meta["kind"] == "video"),
+                "visual_archetype": "model_face_portrait" if meta["kind"] == "video" else "product_macro_studio",
+                "body_area": "not_worn",
+                "offer_visible": None,
                 "recommended_stage": "TOF",
                 "recommended_audience": "broad",
                 "visual_summary": f"{meta['aspect']} {meta['kind']} asset ready for {meta['placement_family'].replace('_', ' ')}.",
@@ -926,11 +989,89 @@ def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> 
     }
 
 
-# ------------------------------------------------------------------ Autonomous Playbook-Driven Launch (v4)
+# ------------------------------------------------------------------ Autonomous Playbook-Driven Launch (v4.1)
+
+def _parse_buyer_directives(note: str) -> dict:
+    """Extract structured campaign overrides spoken or typed by the media buyer (e.g. BFCM, ABO/CBO, exclude 18-24, GP/order)."""
+    p = (note or "").strip()
+    pl = p.lower()
+    out: dict = {
+        "budget_level": None, "age_min": None, "age_max": None, "gender": None,
+        "optimize_for": None, "occasion": None, "placement_hint": None, "applied": [],
+    }
+    if not p:
+        return out
+
+    # Budget level: ABO vs CBO
+    if re.search(r"\babo\b|ad\s*set\s*budget", pl):
+        out["budget_level"] = "ABO"
+        out["applied"].append("ABO (ad set budget)")
+    elif re.search(r"\bcbo\b|campaign\s*budget", pl):
+        out["budget_level"] = "CBO"
+        out["applied"].append("CBO (campaign budget)")
+
+    # Objective override from spoken/typed note
+    if re.search(r"gross\s*profit\s*(?:per|/)\s*order|\bgp\s*(?:per|/)\s*order\b|profit\s*per\s*order|higher\s*aov", pl):
+        out["optimize_for"] = "gp_per_order"
+        out["applied"].append("Gross profit / order")
+    elif re.search(r"profit\s*margin|\bpoas\b|net\s*profit", pl):
+        out["optimize_for"] = "poas"
+        out["applied"].append("Profit margin (POAS)")
+
+    # Age exclusions / explicit ranges
+    if re.search(r"exclud\w*\s*18\s*(?:-|to|–)\s*24", pl):
+        out["age_min"] = 25
+        out["applied"].append("Exclude 18–24 (min age 25)")
+    elif m := re.search(r"(?:ages?|target|women|men|people)?\s*\b(2[0-9]|3[0-9]|4[0-9])\s*(?:-|to|–)\s*(3[0-9]|4[0-9]|5[0-9]|6[0-5])\b", pl):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if 18 <= lo < hi <= 65:
+            out["age_min"], out["age_max"] = lo, hi
+            out["applied"].append(f"Ages {lo}–{hi}")
+
+    # Gender
+    if re.search(r"\bwomen\s*only\b|\bfemale\s*only\b|\btarget\s*women\b", pl):
+        out["gender"] = "women"
+        out["applied"].append("Women only")
+    elif re.search(r"\bmen\s*only\b|\bmale\s*only\b|\btarget\s*men\b", pl):
+        out["gender"] = "men"
+        out["applied"].append("Men only")
+    elif re.search(r"\ball\s*genders?\b|\bboth\s*genders?\b|\bmen\s*and\s*women\b", pl):
+        out["gender"] = "all"
+        out["applied"].append("All genders")
+
+    # Placement hints
+    if re.search(r"exclud\w*\s*(?:ig\s*|instagram\s*)?reels", pl):
+        out["placement_hint"] = "exclude_reels"
+        out["applied"].append("Exclude Reels")
+    elif re.search(r"\breels\s*only\b", pl):
+        out["placement_hint"] = "reels_only"
+        out["applied"].append("Reels only")
+    elif re.search(r"\bfeeds?\s*only\b", pl):
+        out["placement_hint"] = "feeds_only"
+        out["applied"].append("Feeds only")
+
+    # Occasion / seasonal campaign theme
+    for pat, label in (
+        (r"\bbfcm\b|black\s*friday|cyber\s*monday", "BFCM"),
+        (r"\bdiwali\b|\bdhanteras\b", "Diwali / Dhanteras"),
+        (r"\bwedding\b|\bbridal\b", "Wedding / Bridal"),
+        (r"\bgift(?:ing|s)?\b", "Gifting"),
+        (r"\bvalentine", "Valentine's"),
+        (r"\bmother'?s?\s*day\b", "Mother's Day"),
+        (r"\bprice\s*drop\b|\bflash\s*sale\b", "Price Drop / Sale"),
+        (r"\bfestive\b", "Festive"),
+    ):
+        if re.search(pat, pl):
+            out["occasion"] = label
+            out["applied"].append(f"Theme: {label}")
+            break
+    return out
+
 
 def autonomous_plan(root: Path, body: dict) -> dict:
-    """Drop creative(s) or paste a Drive link -> Gemini Vision scan + all 6 Living Playbooks + TF-IDF RAG over
-    winning ad copies & master doc + active website promos -> complete autonomous campaign tree ready for 1-click publish."""
+    """Drop creative(s) or paste a Drive link + optional spoken/typed buyer context -> Gemini Vision scan
+    (with visual archetype & face detection) + all 10 Living Playbooks + Archetype-aware RAG (winners + flops to avoid)
+    -> complete autonomous campaign tree ready for 1-click publish."""
     from core.act import launch_defaults  # noqa: PLC0415
     from core.console import playbooks  # noqa: PLC0415
     root = Path(root)
@@ -940,7 +1081,13 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     note = str(body.get("note") or "").strip()
     n_primary = max(1, min(5, int(body.get("n_primary") or 5)))
     n_headlines = max(1, min(5, int(body.get("n_headlines") or 5)))
-    optimize_for = "poas" if str(body.get("optimize_for") or "roas").lower() == "poas" else "roas"
+    req_opt = str(body.get("optimize_for") or "roas").lower()
+    optimize_for = req_opt if req_opt in ("roas", "poas", "gp_per_order") else "roas"
+
+    # Parse any explicit directives the media buyer spoke or typed
+    directives = _parse_buyer_directives(note)
+    if directives.get("optimize_for") and req_opt == "roas":
+        optimize_for = directives["optimize_for"]
 
     drive_info = None
     extra_copy = ""
@@ -954,35 +1101,63 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     if not uploads:
         raise ValueError("Drop at least one creative or paste a Google Drive folder/file link.")
 
-    # 1. Gemini Vision scan on every dropped/imported creative
+    # 1. Gemini Vision scan on every dropped/imported creative (including visual_archetype & has_human_face)
     scanned = scan_creatives(root, {"uploads": uploads})
     scans = scanned.get("scans") or []
     routing = scanned.get("routing") or {}
 
-    # 2. Load all 6 Living Brand Playbooks + TF-IDF similarity search (RAG)
-    query_parts = [note] + [
-        f"{s.get('product','')} {s.get('category','')} {s.get('angle','')} {s.get('hook','')} {s.get('visual_summary','')}"
+    # 2. Extract visual archetype hints from the scanned creatives for archetype-aware RAG
+    lead_scan = scans[0] if scans else {}
+    archetype_hints = {
+        "face_visible": lead_scan.get("has_human_face"),
+        "talent": lead_scan.get("talent"),
+        "shot_type": lead_scan.get("shot_type"),
+        "hook": lead_scan.get("hook"),
+        "angle": lead_scan.get("angle"),
+        "visual_archetype": lead_scan.get("visual_archetype"),
+    }
+    query_parts = [note, directives.get("occasion") or ""] + [
+        f"{s.get('product','')} {s.get('category','')} {s.get('visual_archetype','')} {s.get('talent','')} "
+        f"{s.get('angle','')} {s.get('hook','')} {s.get('visual_summary','')}"
         for s in scans[:6]
     ]
     primary_fmt = "video" if any(s.get("kind") == "video" for s in scans) else "single_image"
-    pb = playbooks.compact_context_for_launch(root, " ".join(query_parts), fmt=primary_fmt, k_rag=6)
+    pb = playbooks.compact_context_for_launch(
+        root, " ".join(query_parts), fmt=primary_fmt, k_rag=6, archetype_hints=archetype_hints,
+    )
     rag_copies = pb.get("similar_copies") or []
+    avoid_patterns = pb.get("avoid_patterns") or []
     site = pb.get("website") or {}
+    books = pb.get("playbooks") or {}
 
-    # 3. Determine optimal campaign architecture from Playbooks & account history
+    # 3. Determine optimal campaign architecture from all 10 Playbooks + spoken buyer directives
     d = launch.defaults(root)
     stage, aud_preset = _infer_stage_and_audience(note, scans, d)
     base_budget = int((d.get("campaign") or {}).get("daily_budget") or 5000)
-    # Profit-first mode starts slightly more disciplined (80% of median); ROAS-first uses full surviving median
-    budget = _extract_budget(note, int(round(base_budget * (0.8 if optimize_for == "poas" else 1.0) / 500) * 500))
+    bud_mult = 0.8 if optimize_for == "poas" else 1.0
+    budget = _extract_budget(note, int(round(base_budget * bud_mult / 500) * 500))
+    budget_level = directives.get("budget_level") or str((d.get("campaign") or {}).get("budget_level") or "CBO")
     losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
 
     def _clean_pos(pos_list: list[str]) -> list[str]:
         kept = [p for p in pos_list if p not in losing]
+        if directives.get("placement_hint") == "exclude_reels":
+            kept = [p for p in kept if "reel" not in p]
+        elif directives.get("placement_hint") == "reels_only":
+            kept = [p for p in REELS_STORIES_POS if "reel" in p]
+        elif directives.get("placement_hint") == "feeds_only":
+            kept = [p for p in FEED_POS if p not in losing]
         return kept or list(pos_list)
 
     base_adset = dict(d.get("adset") or {})
     base_adset["preset"] = aud_preset
+    if directives.get("age_min") is not None:
+        base_adset["age_min"] = directives["age_min"]
+    if directives.get("age_max") is not None:
+        base_adset["age_max"] = directives["age_max"]
+    if directives.get("gender"):
+        base_adset["gender"] = directives["gender"]
+
     if aud_preset == "retargeting":
         ret = (d.get("audiences") or {}).get("retargeting") or []
         base_adset["include"] = [x["id"] for x in ret[:2]]
@@ -999,7 +1174,6 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
         buckets.setdefault(bkey, []).append(idx)
 
-    # Collapse if >3 buckets (keep clean max 3 ad sets)
     if len(buckets) > 3:
         buckets = {
             "reels_all": [i for i, s in enumerate(scans) if s.get("aspect") == "9:16"],
@@ -1007,11 +1181,12 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         }
         buckets = {k: v for k, v in buckets.items() if v}
 
+    per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
     for bkey, idxs in buckets.items():
         is_reels = bkey.startswith("reels")
         fmt_tag = "Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed"
         pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
-        groups.append({
+        grp = {
             **base_adset,
             "name": f"{aud_preset.title()} - {'Reels & Stories 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
             "placements": "manual",
@@ -1024,43 +1199,69 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} "
                 f"with {len(base_adset.get('exclusions') or [])} buyer exclusions."
             ),
-        })
+        }
+        if budget_level == "ABO":
+            grp["daily_budget"] = per_as_budget
+        groups.append(grp)
 
-    # 4. Generate on-brand ad copies grounded in ALL Playbooks + RAG similar winning ads + Live Website Promos
+    # 4. Generate on-brand ad copies grounded in ALL 10 Playbooks + Archetype RAG + Avoid Flops + Spoken Buyer Brief
     key = _gemini_key(root)
     ai_out = None
+    opt_label = {
+        "roas": "Maximize ROAS (revenue return per ad rupee)",
+        "poas": "Maximize Profit Margin / POAS (net contribution profit after COGS & ad spend)",
+        "gp_per_order": "Maximize Gross Profit per Order (emphasize higher-ticket / high-margin pieces, craftsmanship, gifting & bundles over cheap discounting)",
+    }[optimize_for]
     if key:
         compact_scans = [
-            {k: s.get(k) for k in ("upload", "kind", "aspect", "product", "category", "angle", "hook", "visual_summary") if s.get(k)}
+            {k: s.get(k) for k in (
+                "upload", "kind", "aspect", "product", "category", "visual_archetype",
+                "has_human_face", "talent", "shot_type", "body_area", "angle", "hook", "offer_visible", "visual_summary"
+            ) if s.get(k) is not None}
             for s in scans[:8]
         ]
         rag_examples = [
-            {"source": x.get("source"), "roas": x.get("roas"), "headline": x.get("headline", ""), "primary_text": str(x.get("primary_text") or "")[:360]}
+            {
+                "source": x.get("source"), "roas": x.get("roas"), "talent": x.get("talent"),
+                "face_visible": x.get("face_visible"), "archetype_match": x.get("archetype_match"),
+                "headline": x.get("headline", ""), "primary_text": str(x.get("primary_text") or "")[:360],
+            }
             for x in rag_copies[:6]
         ]
         prompt = (
-            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's Playbooks. Today's date is {date.today().isoformat()}.\n"
+            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's 10 Playbooks. Today's date is {date.today().isoformat()}.\n"
+            f"PRIMARY BUSINESS OBJECTIVE: {opt_label}.\n"
             f"Generate EXACTLY {n_primary} primary_texts and {n_headlines} headlines (and {min(3, n_headlines)} descriptions).\n"
             "Return ONLY valid JSON with keys:\n"
-            "- campaign_short_name: crisp 2-5 word campaign name (reflect active promo like BFCM/Festive if relevant, NEVER include a past year or prefix/date)\n"
+            "- campaign_short_name: crisp 2-5 word campaign name (reflect buyer's spoken context / active promo like BFCM if relevant, NEVER include a past year or prefix/date)\n"
             "- stage: 'TOF' | 'MOF' | 'BOF'\n"
             "- primary_texts: array of objects [{label, text (on-brand structure, line breaks, trust bullets, active offers when relevant), angle, inspired_by}]\n"
             "- headlines: array of strings (<= 40 chars each, punchy, on-brand)\n"
             "- descriptions: array of strings (<= 30 chars each)\n"
-            "- strategy_summary: 1 crisp sentence explaining the campaign structure & copy angle chosen.\n"
+            "- strategy_summary: 1 crisp sentence explaining why this structure, audience, visual-archetype copy pairing & objective give the highest chance of winning.\n"
             "STRICT RULES:\n"
-            "1. Mirror the exact voice, formatting, trust signals, and structure of the Ad Copy Playbook & RAG examples.\n"
-            "2. NEVER write generic fluff; reference the actual product seen in the creative and active website offers when relevant.\n"
-            "3. Never fabricate discount percentages not present in Live Promos, RAG examples, or user note."
+            "1. HONOR THE BUYER'S SPOKEN/TYPED BRIEF ABOVE ALL (e.g. if they say BFCM, make every hook & offer angle authentically BFCM).\n"
+            "2. MATCH THE CREATIVE'S VISUAL ARCHETYPE (e.g. model face portrait vs founder video vs product macro) using the Creative Visuals Playbook & archetype-matched RAG winners.\n"
+            "3. EXPLICITLY AVOID the hooks/patterns listed in `avoid_past_flops`.\n"
+            "4. Mirror the exact voice, formatting, trust signals, and structure of the Ad Copy Playbook & RAG examples.\n"
+            "5. Never fabricate discount percentages not present in Live Promos, RAG examples, or buyer brief."
         )
         ctx_blob = json.dumps({
-            "optimize_for": optimize_for,
-            "user_note": note or None,
+            "objective": opt_label,
+            "buyer_spoken_or_typed_brief": note or None,
+            "parsed_buyer_directives": directives["applied"],
             "creatives": compact_scans,
-            "ad_copy_playbook": (pb.get("playbooks") or {}).get("ad_copy", "")[:2200],
-            "live_promos_playbook": (pb.get("playbooks") or {}).get("live_context", "")[:1200],
-            "similar_winning_copies_rag": rag_examples,
-            "extra_drive_doc": extra_copy[:1200] if extra_copy else None,
+            "playbooks": {
+                "ad_copy": books.get("ad_copy", "")[:1800],
+                "creative_archetypes": books.get("creative_archetypes", "")[:1200],
+                "campaign_structure_and_margins": books.get("campaign_structure", "")[:900],
+                "demographics": books.get("demographics", "")[:700],
+                "learnings_winners_vs_flops": books.get("learnings", "")[:900],
+                "live_promos": books.get("live_context", "")[:900],
+            },
+            "archetype_matched_winning_copies_rag": rag_examples,
+            "avoid_past_flops": avoid_patterns[:4],
+            "extra_drive_doc": extra_copy[:1000] if extra_copy else None,
         }, ensure_ascii=False)
         ai_out = _gemini_json(key, [{"text": prompt + "\n\nCONTEXT:\n" + ctx_blob}], timeout=55)
 
@@ -1078,7 +1279,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "label": str(it.get("label") if isinstance(it, dict) else f"Copy {idx}")[:40],
                 "text": txt,
                 "angle": str(it.get("angle") if isinstance(it, dict) else "")[:30],
-                "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else "Ad Copy Playbook + RAG")[:80],
+                "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else "10 Playbooks + Archetype RAG")[:80],
                 "selected": True,
             })
         headlines = [str(x).strip()[:60] for x in (ai_out.get("headlines") or []) if str(x).strip()][:n_headlines]
@@ -1086,9 +1287,9 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         strat_summary = str(ai_out.get("strategy_summary") or "")
         ai_used = True
     else:
-        # Playbook + RAG deterministic synthesis (grounded in real retrieved brand copies & website facts)
         prod = str(scans[0].get("product") or "Featured Collection").strip()[:40]
-        short_name = re.sub(r"[^A-Za-z0-9 &/-]+", "", prod).strip()[:45] or "New Launch"
+        occ = f"{directives['occasion']} " if directives.get("occasion") else ""
+        short_name = re.sub(r"[^A-Za-z0-9 &/-]+", "", f"{occ}{prod}").strip()[:45] or "New Launch"
         trust_line = (site.get("trust_signals") or ["Certified quality · Easy returns"])[0][:90]
         offer_line = (site.get("offers") or [""])[0][:80]
         primary_items = []
@@ -1109,7 +1310,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         rag_hls = [str(x.get("headline") or "").strip()[:40] for x in rag_copies if str(x.get("headline") or "").strip()]
         headlines = list(dict.fromkeys(rag_hls + [f"Shop {short_name}"[:40], "Handcrafted Fine Detail", "Explore New Arrivals", "Limited Edition Picks", "Shop Direct Today"]))[:n_headlines]
         descriptions = ["Free insured delivery", "Easy returns & exchange", "Certified authenticity"][:min(3, n_headlines)]
-        strat_summary = f"Autonomous {stage} CBO structure optimizing for {optimize_for.upper()} across {len(groups)} format-matched ad set(s)."
+        strat_summary = f"Autonomous {stage} {budget_level} structure optimizing for {optimize_for.replace('_', ' ').upper()} across {len(groups)} format-matched ad set(s)."
         ai_used = False
 
     p_list = [x["text"] for x in primary_items if x.get("selected")][:5]
@@ -1126,7 +1327,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "aspect": sc.get("aspect"),
             "kind": sc.get("kind"),
             "url": sc.get("url"),
-            "scan": {k: sc.get(k) for k in ("product", "angle", "hook", "shot_type", "visual_summary", "ai")},
+            "scan": {k: sc.get(k) for k in ("product", "visual_archetype", "has_human_face", "talent", "angle", "hook", "shot_type", "visual_summary", "ai")},
             "primary_text": p_list[0] if p_list else "",
             "headline": h_list[0] if h_list else "",
             "description": d_list[0] if d_list else "",
@@ -1140,20 +1341,29 @@ def autonomous_plan(root: Path, body: dict) -> dict:
 
     preset = launch_defaults.load(root)
     enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
+    opt_goal = "VALUE" if optimize_for in ("roas", "gp_per_order") else ((d.get("setup") or {}).get("optimization_goal") or "VALUE")
     draft = {
         "campaign": {
             **(d.get("campaign") or {}),
             "name": short_name,
             "stage": stage,
+            "budget_level": budget_level,
             "daily_budget": budget,
             "date": date.today().strftime("%d/%m"),
         },
         "adsets": groups,
         "ads": ads,
-        "setup": {"optimization_goal": (d.get("setup") or {}).get("optimization_goal") or "VALUE"},
-        "autonomous": {"optimize_for": optimize_for, "n_primary": n_primary, "n_headlines": n_headlines},
+        "setup": {"optimization_goal": opt_goal},
+        "autonomous": {
+            "optimize_for": optimize_for,
+            "n_primary": n_primary,
+            "n_headlines": n_headlines,
+            "buyer_brief": note,
+            "directives_applied": directives["applied"],
+        },
     }
     full_name = launch.campaign_name(draft, d.get("naming") or {})
+    arch_lbl = str(lead_scan.get("visual_archetype") or lead_scan.get("shot_type") or "creative").replace("_", " ").title()
     return {
         "draft": draft,
         "full_name": full_name,
@@ -1163,17 +1373,25 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "headlines": h_list,
         "descriptions": d_list,
         "enhancements_off": enh_off,
+        "directives_applied": directives["applied"],
+        "avoid_patterns": avoid_patterns[:4],
         "rag_matches": [
-            {"source": x.get("source"), "roas": x.get("roas"), "spend": x.get("spend"), "headline": x.get("headline", ""),
-             "excerpt": str(x.get("primary_text") or "")[:140], "similarity": x.get("similarity")}
+            {
+                "source": x.get("source"), "roas": x.get("roas"), "spend": x.get("spend"),
+                "headline": x.get("headline", ""), "archetype_match": x.get("archetype_match") or [],
+                "excerpt": str(x.get("primary_text") or "")[:140], "similarity": x.get("similarity"),
+            }
             for x in rag_copies[:5]
         ],
         "rationale": {
             "summary": strat_summary,
-            "budget": f"₹{budget:,}/day {draft['campaign'].get('budget_level','CBO')} ({'profit-disciplined' if optimize_for == 'poas' else 'ROAS-first'}, {(d.get('why') or {}).get('budget','')})",
+            "visual_archetype": f"{arch_lbl} ({'Face visible' if lead_scan.get('has_human_face') else 'Product / no face'} · talent: {str(lead_scan.get('talent') or 'none').replace('_', ' ')})",
+            "budget": f"₹{budget:,}/day {budget_level} ({opt_label.split('(')[0].strip()})",
+            "demographics": f"{str(base_adset.get('gender','women')).title()} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} · Advantage+ Audience OFF",
             "grouping": routing.get("guidance") or f"{len(scans)} creative(s) organized into {len(groups)} ad set(s).",
-            "audiences": (d.get("why") or {}).get("age_gender") or "Matched to Playbooks > Audiences & Demographics.",
+            "audiences": f"{aud_preset.title()} · {len(base_adset.get('exclusions') or [])} buyer exclusions locked",
             "placements": f"Manual placements only · {len(enh_off)} Meta Advantage+ creative enhancements & translations locked OFF.",
+            "buyer_brief": note or "None provided (pure playbook defaults)",
             "live_promos": (site.get("offers") or ["Evergreen brand positioning"])[0],
         },
         "ai": ai_used,
@@ -1272,6 +1490,11 @@ def _r_ideate(root, body, ctx):
 @route_post("desk/launch/autonomous", role="owner")
 def _r_autonomous(root, body, ctx):
     return autonomous_plan(root, body)
+
+
+@route_post("desk/launch/transcribe", role="owner")
+def _r_transcribe(root, body, ctx):
+    return transcribe_audio(root, body)
 
 
 @route_get("desk/launch/history")

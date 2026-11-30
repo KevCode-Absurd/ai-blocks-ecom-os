@@ -57,7 +57,9 @@ def test_playbooks_build_edit_and_rag(tmp_path: Path, monkeypatch):
 
     res = playbooks.refresh_all(tmp_path, {"use_claude": False})
     assert res["ok"] is True
-    assert len(res["written"]) == 6
+    assert len(res["written"]) == 10
+    assert {"ad_copy", "creative_archetypes", "creative_formats", "campaign_structure", "audiences",
+            "demographics", "placements", "enhancements", "learnings", "live_context"} == set(res["written"])
 
     # Owner edit persists across non-forced refresh
     playbooks.save_playbook(tmp_path, {"id": "ad_copy", "content": "# Custom Rule\nAlways lead with trust."})
@@ -65,10 +67,38 @@ def test_playbooks_build_edit_and_rag(tmp_path: Path, monkeypatch):
     assert "ad_copy" not in res2["written"]
     assert "Always lead with trust." in (pdir / "ad_copy.md").read_text(encoding="utf-8")
 
-    # TF-IDF similarity RAG retrieves matching earrings winners + doc chunks
-    hits = playbooks.retrieve_similar_copies(tmp_path, "gold earrings black friday", fmt="video", k=4)
+    # Archetype-aware TF-IDF similarity RAG retrieves matching earrings winners + doc chunks
+    hits = playbooks.retrieve_similar_copies(
+        tmp_path, "gold earrings black friday", fmt="video", k=4,
+        archetype_hints={"face_visible": True, "talent": "model"},
+    )
     assert len(hits) >= 2
     assert any("earrings" in (h.get("primary_text") or "").lower() for h in hits)
+
+
+def test_spoken_directives_and_gp_per_order(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(launch, "defaults", lambda root: _mock_defaults())
+    monkeypatch.setattr(launch_studio, "_gemini_key", lambda root: None)
+    monkeypatch.setattr(playbooks, "sync_website_context", lambda root, url=None: {
+        "url": "https://example.com", "offers": ["BFCM Up to 15% Off"], "trust_signals": ["7-day returns"],
+    })
+    up = tmp_path / "outputs" / "launch" / "uploads"
+    up.mkdir(parents=True)
+    (up / "model_face.png").write_bytes(_png(1080, 1350))
+
+    r = launch_studio.autonomous_plan(tmp_path, {
+        "uploads": ["model_face.png"],
+        "n_primary": 4,
+        "n_headlines": 4,
+        "note": "This is a BFCM ad, use ABO, exclude 18-24, maximize gross profit per order",
+    })
+    assert r["draft"]["campaign"]["budget_level"] == "ABO"
+    assert r["draft"]["adsets"][0]["age_min"] == 25
+    assert r["draft"]["autonomous"]["optimize_for"] == "gp_per_order"
+    assert any("BFCM" in t for t in r["directives_applied"])
+    assert any("ABO" in t for t in r["directives_applied"])
+    assert "visual_archetype" in r["rationale"]
+    assert "demographics" in r["rationale"]
 
 
 def test_autonomous_launch_mixed_formats_and_profit_mode(tmp_path: Path, monkeypatch):

@@ -1,12 +1,13 @@
 """Living Brand Playbooks & Ad Copy RAG Repository for Playbook-Driven Autonomous Launch (PRD-playbook-launch-v4.md).
 
 Stored per brand under clients/<brand>/playbooks/ (gitignored):
-  config.json            source URLs (master ad copy Google Doc, website), primary metric (roas|poas), refresh cadence
+  config.json            source URLs (master ad copy Google Doc, website), primary metric (roas|poas|gp_per_order), refresh cadence
   ad_copy_doc.md         local export of the brand's master ad copy Google Doc (via gdrive CLI or public link)
-  ad_copy_repo.json      scraped ad copies from the last 60 days + all-time top performers (from main.meta_creatives)
+  ad_copy_repo.json      scraped ad copies (last 60d + all-time winners/losers) enriched with visual archetype & audience tags
   website_context.json   live promos, offers, categories & trust signals scraped from the brand's website
-  <playbook_id>.md       6 living, editable playbooks:
-                           ad_copy, creative_formats, placements, audiences, budgets_structure, live_context
+  <playbook_id>.md       10 living, editable playbooks:
+                           ad_copy, creative_archetypes, creative_formats, campaign_structure,
+                           audiences, demographics, placements, enhancements, learnings, live_context
 
 Routes:
   GET  /api/desk/playbooks                all playbooks, config, staleness, repo summary & top copies
@@ -34,14 +35,20 @@ from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
 
 PLAYBOOK_META = [
-    ("ad_copy", "Ad Copy & Structure", "Voice, hooks, formatting, length, power words, trust bullets & active promo framing"),
-    ("creative_formats", "Creative Formats & Grouping", "Video vs Static vs Carousel strategies, aspect ratios (9:16 vs 4:5/1:1) & multi-asset clustering"),
-    ("placements", "Placements & Enhancements", "Winning vs excluded placements per format; all Meta Advantage+ enhancements locked OFF"),
-    ("audiences", "Audiences & Demographics", "Broad, Retargeting & Lookalike performance, age/gender sweet spots & buyer exclusions"),
-    ("budgets_structure", "Budgets & Structure", "CBO vs ABO, surviving launch budget, scaling steps, ads per ad set & naming convention"),
-    ("live_context", "Live Promos & Website", "Active offers from the brand website & current 60-day running campaign themes"),
+    ("ad_copy", "Ad Copy", "Voice, hooks, formatting, length, power phrases, trust bullets & active promo framing"),
+    ("creative_archetypes", "Creative Visuals", "Model face vs product-only vs founder/UGC vs review static: what worked, what flopped & best paired copy"),
+    ("creative_formats", "Formats & Ratios", "Video vs Static vs Carousel, video length buckets & 9:16 vs 4:5/1:1 ad set grouping"),
+    ("campaign_structure", "ABO vs CBO & Budgets", "CBO vs ABO performance, launch daily budgets, scaling caps, margin & gross profit/order targets"),
+    ("audiences", "Audiences & Funnel", "Broad, Lookalike, Interest & Retargeting ROAS, Advantage+ Audience ON/OFF & buyer exclusions"),
+    ("demographics", "Demographics", "Age × gender winners vs spend bleeders and top vs worst regions from account data"),
+    ("placements", "Placements", "Winning vs bleeding placements per format and permanent placement exclusions"),
+    ("enhancements", "Enhancements", "All 22 Meta Advantage+ Creative enhancements & auto-translations locked OFF + rationale"),
+    ("learnings", "What Worked vs Didn't", "Top winning ads vs biggest spend bleeders, anti-patterns to avoid & past launch results"),
+    ("live_context", "Live Website & Offers", "Live website promos, trust signals, sales calendar & category gross margins"),
 ]
 PLAYBOOK_IDS = {k for k, _, _ in PLAYBOOK_META}
+PLAYBOOK_ALIASES = {"budgets_structure": "campaign_structure"}
+VALID_METRICS = ("roas", "poas", "gp_per_order")
 
 GDOC_RE = re.compile(r"docs\.google\.com/document/d/([A-Za-z0-9_-]{10,})")
 STOPWORDS = {
@@ -87,7 +94,7 @@ def load_config(root: Path) -> dict:
     out = {
         "ad_copy_doc_url": str(cfg.get("ad_copy_doc_url") or ""),
         "website_url": str(cfg.get("website_url") or default_url),
-        "primary_metric": str(cfg.get("primary_metric") or "roas") if cfg.get("primary_metric") in ("roas", "poas") else "roas",
+        "primary_metric": str(cfg.get("primary_metric") or "roas") if cfg.get("primary_metric") in VALID_METRICS else "roas",
         "auto_refresh_days": int(cfg.get("auto_refresh_days") or 7),
         "last_refreshed_at": cfg.get("last_refreshed_at"),
         "doc_synced_at": cfg.get("doc_synced_at"),
@@ -103,7 +110,7 @@ def save_config(root: Path, patch: dict) -> dict:
               "doc_synced_at", "website_synced_at"):
         if k in patch and patch[k] is not None:
             cur[k] = patch[k]
-    if cur["primary_metric"] not in ("roas", "poas"):
+    if cur["primary_metric"] not in VALID_METRICS:
         cur["primary_metric"] = "roas"
     try:
         cur["auto_refresh_days"] = max(1, min(90, int(cur["auto_refresh_days"])))
@@ -176,7 +183,35 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
     try:
         con = api._ro(root)  # noqa: SLF001
         try:
-            df = con.execute("""
+            # Check optional enrichment tables (ad_elements & adset_audiences) so any client schema works gracefully
+            existing_tbls = {
+                r[0] for r in con.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+                ).fetchall()
+            }
+            has_el = "ad_elements" in existing_tbls
+            has_aud = "adset_audiences" in existing_tbls
+            el_sel = (
+                ", any_value(e.el_first_frame_face_visible) AS face_visible"
+                ", any_value(e.el_talent) AS talent"
+                ", any_value(e.el_v2_shot_type) AS shot_type"
+                ", any_value(e.el_hook_type) AS hook_type"
+                ", any_value(e.el_angle) AS angle"
+                ", any_value(e.el_v2_shoot_style) AS shoot_style"
+                ", any_value(e.el_product_category) AS product_category"
+                ", any_value(e.el_v2_body_area) AS body_area"
+                ", any_value(e.el_length_bucket) AS length_bucket"
+                if has_el else ""
+            )
+            aud_sel = (
+                ", any_value(a.audience_type) AS audience_type"
+                ", any_value(a.funnel_stage) AS funnel_stage"
+                ", any_value(a.budget_level) AS budget_level"
+                if has_aud else ""
+            )
+            el_join = "LEFT JOIN main.ad_elements e ON e.ad_id = c.ad_id" if has_el else ""
+            aud_join = "LEFT JOIN main.adset_audiences a ON a.adset_id = c.adset_id" if has_aud else ""
+            df = con.execute(f"""
                 SELECT c.ad_id, c.ad_name, c.campaign_name, c.format,
                        c.primary_text, c.headline, c.description, c.cta, c.video_lengths_s,
                        SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
@@ -186,8 +221,12 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
                        SUM(TRY_CAST(m.impressions AS DOUBLE)) AS impressions,
                        MIN(m.date) AS first_date,
                        MAX(m.date) AS last_date
+                       {el_sel}
+                       {aud_sel}
                 FROM main.meta_creatives c
                 JOIN main.meta_daily_insights m ON m.entity_id = c.ad_id AND m.level = 'ad'
+                {el_join}
+                {aud_join}
                 WHERE c.primary_text IS NOT NULL AND length(trim(c.primary_text)) >= 15
                 GROUP BY c.ad_id, c.ad_name, c.campaign_name, c.format,
                          c.primary_text, c.headline, c.description, c.cta, c.video_lengths_s
@@ -207,6 +246,8 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
             def _clean_s(v, cap: int) -> str:
                 s = "" if (v is None or (isinstance(v, float) and v != v)) else str(v).strip()
                 return "" if s.lower() in ("nan", "none", "null") else s[:cap]
+            fv = r.get("face_visible")
+            face_vis = bool(fv) if isinstance(fv, bool) else (str(fv).lower() == "true" if fv is not None and str(fv).lower() in ("true", "false") else None)
             items.append({
                 "ad_id": str(r.get("ad_id") or ""),
                 "ad_name": _clean_s(r.get("ad_name"), 120),
@@ -224,6 +265,18 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60) -> dict:
                 "first_date": str(r.get("first_date") or "")[:10],
                 "last_date": last_d,
                 "recent_60d": bool(last_d and last_d >= recent_cutoff),
+                "face_visible": face_vis,
+                "talent": _clean_s(r.get("talent"), 40),
+                "shot_type": _clean_s(r.get("shot_type"), 40),
+                "hook_type": _clean_s(r.get("hook_type"), 40),
+                "angle": _clean_s(r.get("angle"), 40),
+                "shoot_style": _clean_s(r.get("shoot_style"), 40),
+                "product_category": _clean_s(r.get("product_category"), 40),
+                "body_area": _clean_s(r.get("body_area"), 40),
+                "length_bucket": _clean_s(r.get("length_bucket"), 24),
+                "audience_type": _clean_s(r.get("audience_type"), 40),
+                "funnel_stage": _clean_s(r.get("funnel_stage"), 24),
+                "budget_level": _clean_s(r.get("budget_level"), 32),
             })
     except Exception:  # noqa: BLE001
         pass
@@ -313,13 +366,23 @@ def _doc_chunks(root: Path) -> list[dict]:
     return out
 
 
-def retrieve_similar_copies(root: Path, query: str, fmt: str | None = None, k: int = 6) -> list[dict]:
-    """Pure-Python TF-IDF cosine similarity search across warehouse ad copies + master Google Doc chunks."""
+def retrieve_similar_copies(
+    root: Path,
+    query: str,
+    fmt: str | None = None,
+    k: int = 6,
+    archetype_hints: dict | None = None,
+) -> list[dict]:
+    """Archetype-aware TF-IDF cosine similarity search across warehouse ad copies + master Google Doc chunks."""
     repo = _read_json(_dir(root) / "ad_copy_repo.json", {}).get("items") or []
     docs = _doc_chunks(root)
     corpus = []
     for it in repo:
-        txt = f"{it.get('campaign_name','')} {it.get('ad_name','')} {it.get('headline','')} {it.get('primary_text','')} {it.get('format','')}"
+        txt = (
+            f"{it.get('campaign_name','')} {it.get('ad_name','')} {it.get('headline','')} "
+            f"{it.get('primary_text','')} {it.get('format','')} {it.get('talent','')} "
+            f"{it.get('shot_type','')} {it.get('hook_type','')} {it.get('angle','')} {it.get('product_category','')}"
+        )
         corpus.append((it, _tokens(txt), "warehouse"))
     for ch in docs:
         txt = f"{ch.get('section','')} {ch.get('primary_text','')}"
@@ -344,46 +407,106 @@ def retrieve_similar_copies(root: Path, query: str, fmt: str | None = None, k: i
     qnorm = math.sqrt(sum(v * v for v in qv.values())) or 1.0
     scored = []
     fmt_l = str(fmt or "").lower()
+    hints = archetype_hints or {}
+    h_face = hints.get("face_visible")
+    h_talent = str(hints.get("talent") or "").lower()
+    h_shot = str(hints.get("shot_type") or "").lower()
+    h_hook = str(hints.get("hook") or "").lower()
+    h_angle = str(hints.get("angle") or "").lower()
 
     for it, toks, src in corpus:
         dv = tfidf(toks)
         dnorm = math.sqrt(sum(v * v for v in dv.values())) or 1.0
         sim = sum(qv.get(t, 0.0) * v for t, v in dv.items()) / (qnorm * dnorm) if qv else 0.0
-        # Boost high-ROAS warehouse winners, recent 60d ads, and matching format
         roas = float(it.get("roas") or 0)
+        spend = float(it.get("spend") or 0)
         boost = 0.0
+        matched_tags = []
         if src == "warehouse":
-            boost += min(0.28, roas * 0.04)
+            boost += min(0.30, roas * 0.045)
+            # Penalize known spend bleeders so RAG retrieves winners, not flops
+            if spend >= 3000 and roas < 1.5:
+                boost -= 0.25
             if it.get("recent_60d"):
                 boost += 0.08
             if fmt_l and fmt_l in str(it.get("format") or "").lower():
+                boost += 0.10
+            # Visual archetype matching (e.g. model face visible, founder, product shot, hook)
+            if h_face is not None and it.get("face_visible") is not None and bool(it.get("face_visible")) == bool(h_face):
+                boost += 0.14
+                matched_tags.append("face_visible" if h_face else "no_face")
+            if h_talent and h_talent == str(it.get("talent") or "").lower():
                 boost += 0.12
+                matched_tags.append(h_talent)
+            if h_shot and h_shot in str(it.get("shot_type") or "").lower():
+                boost += 0.10
+                matched_tags.append(h_shot)
+            if h_hook and h_hook == str(it.get("hook_type") or "").lower():
+                boost += 0.08
+                matched_tags.append(h_hook)
+            if h_angle and h_angle == str(it.get("angle") or "").lower():
+                boost += 0.06
         else:
             boost += 0.05  # keep brand doc voice examples strongly represented
         score = sim + boost
-        scored.append((score, sim, src, it))
+        scored.append((score, sim, src, it, matched_tags))
 
     scored.sort(key=lambda x: -x[0])
-    # Balance: ensure both top warehouse winners and top master doc examples appear when available
     picked, seen = [], set()
     w_cnt = d_cnt = 0
-    for score, sim, src, it in scored:
+    for score, sim, src, it, mtags in scored:
         key = str(it.get("primary_text") or "")[:60].lower()
         if key in seen:
             continue
-        if src == "warehouse" and w_cnt >= max(2, k - 2) and any(s == "doc" for _, _, s, _ in scored):
+        if src == "warehouse" and w_cnt >= max(2, k - 2) and any(s == "doc" for _, _, s, _, _ in scored):
             continue
-        if src == "doc" and d_cnt >= max(2, k // 2) and any(s == "warehouse" for _, _, s, _ in scored):
+        if src == "doc" and d_cnt >= max(2, k // 2) and any(s == "warehouse" for _, _, s, _, _ in scored):
             continue
         seen.add(key)
         if src == "warehouse":
             w_cnt += 1
         else:
             d_cnt += 1
-        picked.append({**it, "source": src, "similarity": round(sim, 3), "score": round(score, 3)})
+        picked.append({**it, "source": src, "similarity": round(sim, 3), "score": round(score, 3), "archetype_match": mtags})
         if len(picked) >= k:
             break
     return picked
+
+
+def retrieve_avoid_patterns(root: Path, archetype_hints: dict | None = None, k: int = 4) -> list[dict]:
+    """Return worst-ROAS high-spend historical ads (optionally matching the same visual archetype) so the agent avoids repeating flops."""
+    repo = _read_json(_dir(root) / "ad_copy_repo.json", {}).get("items") or []
+    hints = archetype_hints or {}
+    h_face = hints.get("face_visible")
+    h_talent = str(hints.get("talent") or "").lower()
+    flops = []
+    for it in repo:
+        sp = float(it.get("spend") or 0)
+        roas = float(it.get("roas") or 0)
+        if sp < 3000 or roas >= 2.0:
+            continue
+        same_arch = (
+            (h_face is not None and it.get("face_visible") is not None and bool(it.get("face_visible")) == bool(h_face))
+            or (h_talent and h_talent == str(it.get("talent") or "").lower())
+        )
+        # Prioritize same-archetype flops with highest wasted spend & lowest ROAS
+        rank = (1 if same_arch else 0, sp * max(0.2, 2.0 - roas))
+        flops.append((rank, same_arch, it))
+    flops.sort(key=lambda x: (-x[0][0], -x[0][1]))
+    out = []
+    for _, same_arch, it in flops[:k]:
+        out.append({
+            "ad_name": it.get("ad_name") or "",
+            "format": it.get("format") or "",
+            "talent": it.get("talent") or "",
+            "face_visible": it.get("face_visible"),
+            "spend": it.get("spend"),
+            "roas": it.get("roas"),
+            "headline": it.get("headline") or "",
+            "excerpt": str(it.get("primary_text") or "")[:180],
+            "same_archetype": same_arch,
+        })
+    return out
 
 
 # ------------------------------------------------------------------ 5. Playbook Synthesis (6 Living Playbooks)
@@ -422,9 +545,212 @@ def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: l
     return None
 
 
+def _warehouse_playbook_stats(root: Path) -> dict:
+    """Query DuckDB once for real ABO/CBO, Demographics, Placements, Creative Visual Archetypes,
+    Category Gross Profit / Order, Sales Calendar, and Winners vs Flops (every query safely guarded)."""
+    out: dict = {
+        "budget_levels": [], "audiences": [], "adv_audience": [],
+        "age_gender": [], "regions_win": [], "regions_lose": [],
+        "placements_win": [], "placements_lose": [],
+        "face_split": [], "talent_split": [], "shot_split": [], "body_area_split": [], "length_split": [],
+        "archetype_top_copy": {},
+        "category_margins": [], "sales_cal": [],
+    }
+    try:
+        con = api._ro(root)  # noqa: SLF001
+    except Exception:  # noqa: BLE001
+        return out
+
+    def _q(sql: str) -> list[dict]:
+        try:
+            return con.execute(sql).df().to_dict("records")
+        except Exception:  # noqa: BLE001
+            return []
+
+    try:
+        # 1. ABO vs CBO + Audience Types + Advantage+ Audience
+        out["budget_levels"] = _q("""
+            SELECT COALESCE(a.budget_level, 'Unknown') AS label,
+                   COUNT(DISTINCT a.adset_id) AS n_adsets,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM main.adset_audiences a
+            JOIN main.meta_daily_insights m ON m.entity_id = a.adset_id AND m.level = 'adset'
+            GROUP BY 1 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 1000
+            ORDER BY spend DESC
+        """)
+        out["audiences"] = _q("""
+            SELECT COALESCE(a.audience_type, 'Unknown') AS label,
+                   COUNT(DISTINCT a.adset_id) AS n_adsets,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+            FROM main.adset_audiences a
+            JOIN main.meta_daily_insights m ON m.entity_id = a.adset_id AND m.level = 'adset'
+            GROUP BY 1 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 2000
+            ORDER BY spend DESC LIMIT 8
+        """)
+        out["adv_audience"] = _q("""
+            SELECT COALESCE(a.advantage_audience, 'unknown') AS label,
+                   COUNT(DISTINCT a.adset_id) AS n_adsets,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev
+            FROM main.adset_audiences a
+            JOIN main.meta_daily_insights m ON m.entity_id = a.adset_id AND m.level = 'adset'
+            GROUP BY 1 HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 2000
+            ORDER BY spend DESC
+        """)
+
+        # 2. Demographics (Age x Gender & Region — last 12 months)
+        out["age_gender"] = _q("""
+            SELECT age, gender,
+                   SUM(TRY_CAST(spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(purchases AS DOUBLE)) AS purch
+            FROM raw.meta_account_monthly_by_age_gender
+            WHERE TRY_CAST(date_start AS DATE) >= (SELECT max(TRY_CAST(date_start AS DATE)) - INTERVAL 365 DAY FROM raw.meta_account_monthly_by_age_gender)
+            GROUP BY 1, 2
+            HAVING SUM(TRY_CAST(spend AS DOUBLE)) >= 2000
+            ORDER BY (SUM(TRY_CAST(purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(spend AS DOUBLE)), 0)) DESC
+        """)
+        reg = _q("""
+            SELECT region,
+                   SUM(TRY_CAST(spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(purchases AS DOUBLE)) AS purch
+            FROM raw.meta_account_monthly_by_region
+            WHERE TRY_CAST(date_start AS DATE) >= (SELECT max(TRY_CAST(date_start AS DATE)) - INTERVAL 365 DAY FROM raw.meta_account_monthly_by_region)
+            GROUP BY 1
+            HAVING SUM(TRY_CAST(spend AS DOUBLE)) >= 5000
+        """)
+        for r in reg:
+            r["roas"] = round((r["rev"] or 0) / r["spend"], 2) if r.get("spend") else 0.0
+        out["regions_win"] = sorted(reg, key=lambda x: -x["roas"])[:6]
+        out["regions_lose"] = sorted(reg, key=lambda x: x["roas"])[:5]
+
+        # 3. Placements (last 12 months)
+        pl = _q("""
+            SELECT publisher_platform, platform_position,
+                   SUM(TRY_CAST(spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(purchase_value AS DOUBLE)) AS rev,
+                   SUM(TRY_CAST(purchases AS DOUBLE)) AS purch
+            FROM raw.meta_account_monthly_by_placement
+            WHERE TRY_CAST(date_start AS DATE) >= (SELECT max(TRY_CAST(date_start AS DATE)) - INTERVAL 365 DAY FROM raw.meta_account_monthly_by_placement)
+            GROUP BY 1, 2
+            HAVING SUM(TRY_CAST(spend AS DOUBLE)) >= 3000
+        """)
+        for r in pl:
+            r["roas"] = round((r["rev"] or 0) / r["spend"], 2) if r.get("spend") else 0.0
+        out["placements_win"] = sorted(pl, key=lambda x: -x["roas"])[:7]
+        out["placements_lose"] = sorted(pl, key=lambda x: x["roas"])[:6]
+
+        # 4. Creative Visual Archetypes (Face visible, Talent, Shot type, Body area, Video Length)
+        def _el_group(col: str, limit: int = 8) -> list[dict]:
+            return _q(f"""
+                SELECT CAST(e.{col} AS VARCHAR) AS label,
+                       COUNT(DISTINCT e.ad_id) AS n_ads,
+                       SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                       SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev,
+                       SUM(TRY_CAST(m.purchases AS DOUBLE)) AS purch
+                FROM main.ad_elements e
+                JOIN main.meta_daily_insights m ON m.entity_id = e.ad_id AND m.level = 'ad'
+                WHERE e.{col} IS NOT NULL
+                GROUP BY 1
+                HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 2000
+                ORDER BY (SUM(TRY_CAST(m.purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(m.spend AS DOUBLE)), 0)) DESC
+                LIMIT {limit}
+            """)
+
+        out["face_split"] = _el_group("el_first_frame_face_visible", 4)
+        out["talent_split"] = _el_group("el_talent", 8)
+        out["shot_split"] = _el_group("el_v2_shot_type", 8)
+        out["body_area_split"] = _el_group("el_v2_body_area", 8)
+        out["length_split"] = _el_group("el_length_bucket", 6)
+
+        # Best winning ad copy per talent / visual archetype
+        arch_rows = _q("""
+            SELECT COALESCE(e.el_talent, 'unknown') AS talent,
+                   CAST(e.el_first_frame_face_visible AS VARCHAR) AS face_vis,
+                   c.ad_name, c.headline, c.primary_text,
+                   SUM(TRY_CAST(m.spend AS DOUBLE)) AS spend,
+                   SUM(TRY_CAST(m.purchase_value AS DOUBLE)) AS rev
+            FROM main.ad_elements e
+            JOIN main.meta_creatives c ON c.ad_id = e.ad_id
+            JOIN main.meta_daily_insights m ON m.entity_id = e.ad_id AND m.level = 'ad'
+            WHERE c.primary_text IS NOT NULL AND length(trim(c.primary_text)) >= 20
+            GROUP BY 1, 2, 3, 4, 5
+            HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) >= 2500
+            ORDER BY (SUM(TRY_CAST(m.purchase_value AS DOUBLE)) / NULLIF(SUM(TRY_CAST(m.spend AS DOUBLE)), 0)) DESC
+            LIMIT 40
+        """)
+        for r in arch_rows:
+            t = str(r.get("talent") or "unknown")
+            sp = float(r.get("spend") or 0)
+            rv = float(r.get("rev") or 0)
+            if t not in out["archetype_top_copy"] and sp > 0:
+                out["archetype_top_copy"][t] = {
+                    "roas": round(rv / sp, 2),
+                    "spend": int(round(sp)),
+                    "face_vis": r.get("face_vis"),
+                    "headline": str(r.get("headline") or "").strip()[:80],
+                    "excerpt": str(r.get("primary_text") or "").strip().replace("\n", " ")[:150],
+                }
+
+        # 5. Category Gross Margin & Gross Profit per Order (last 90d orders joined with category_margins)
+        out["category_margins"] = _q("""
+            SELECT o.product_group AS category,
+                   COUNT(DISTINCT o.order_id) AS orders,
+                   AVG(TRY_CAST(o.net_revenue AS DOUBLE)) AS avg_rev,
+                   COALESCE(ANY_VALUE(TRY_CAST(cm.gross_margin_pct AS DOUBLE)), 0) AS margin_pct
+            FROM main.orders_enriched o
+            LEFT JOIN main.category_margins cm ON lower(cm.product_group) = lower(o.product_group)
+            WHERE TRY_CAST(o.order_date AS DATE) >= (SELECT max(TRY_CAST(order_date AS DATE)) - INTERVAL 90 DAY FROM main.orders_enriched)
+              AND o.product_group IS NOT NULL AND COALESCE(o.returned, FALSE) = FALSE
+            GROUP BY 1
+            HAVING COUNT(DISTINCT o.order_id) >= 3
+            ORDER BY (AVG(TRY_CAST(o.net_revenue AS DOUBLE)) * COALESCE(ANY_VALUE(TRY_CAST(cm.gross_margin_pct AS DOUBLE)), 25) / 100.0) DESC
+            LIMIT 10
+        """)
+
+        # 6. Sales calendar (recent/upcoming events)
+        out["sales_cal"] = _q("""
+            SELECT event_name, start_date, end_date, discount_pct, status
+            FROM main.sales_calendar
+            WHERE TRY_CAST(start_date AS DATE) >= CURRENT_DATE - INTERVAL 30 DAY
+              AND TRY_CAST(start_date AS DATE) <= CURRENT_DATE + INTERVAL 60 DAY
+            ORDER BY TRY_CAST(start_date AS DATE) ASC LIMIT 8
+        """)
+    finally:
+        con.close()
+    return out
+
+
+def _num(v, default: float = 0.0) -> float:
+    if v is None:
+        return default
+    try:
+        f = float(v)
+        return default if math.isnan(f) or math.isinf(f) else f
+    except (TypeError, ValueError):
+        return default
+
+
+def _fmt_roas_row(r: dict, label_key: str = "label") -> str:
+    sp = _num(r.get("spend"))
+    rv = _num(r.get("rev"))
+    roas = round(rv / sp, 2) if sp > 0 else 0.0
+    lbl = str(r.get(label_key) or "—").replace("_", " ")
+    n = r.get("n_ads") if r.get("n_ads") is not None else r.get("n_adsets")
+    n_txt = f"{int(_num(n))}" if n is not None else f"{int(_num(r.get('purch')))}"
+    return f"| {lbl} | {n_txt} | ₹{int(round(sp)):,} | **{roas:.2f}×** |"
+
+
 def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict) -> dict[str, str]:
-    """Generate all 6 playbooks deterministically from real DuckDB performance, ad copy repo, and website facts."""
+    """Generate all 10 playbooks deterministically from real DuckDB performance, ad copy repo, and website facts."""
+    from core.act import launch_defaults  # noqa: PLC0415
     d = launch.defaults(root)
+    st = _warehouse_playbook_stats(root)
     data = d.get("data") or {}
     ins = d.get("insight") or {}
     camp = d.get("campaign") or {}
@@ -432,10 +758,11 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     naming = d.get("naming") or {}
     items = repo.get("items") or []
     winners = sorted([x for x in items if (x.get("spend") or 0) >= 3000], key=lambda x: -(x.get("roas") or 0))[:10]
+    losers = sorted([x for x in items if (x.get("spend") or 0) >= 3000], key=lambda x: (x.get("roas") or 0))[:10]
     recent = [x for x in items if x.get("recent_60d")][:12]
     recent_camps = list(dict.fromkeys(x.get("campaign_name") for x in recent if x.get("campaign_name")))[:8]
+    acct_roas = float((data.get("account") or {}).get("roas") or 0)
 
-    # Check board data for deeper format/hook/angle breakdown
     bd = {}
     try:
         from core.console import plan_next  # noqa: PLC0415
@@ -455,7 +782,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
                 return [f"- **{x['label']}**: {x.get('value')}× ({round((x.get('share') or 0)*100)}% of spend, {x.get('conf') or 'read'})" for x in its[:n]]
         return []
 
-    # 1. Ad Copy Playbook (deterministic baseline)
+    # 1. Ad Copy Playbook
     doc_p = _dir(root) / "ad_copy_doc.md"
     doc_bytes = doc_p.stat().st_size if doc_p.exists() else 0
     win_lines = [f"- **{w.get('roas')}× ROAS** (`{w.get('format')}`, ₹{int(w.get('spend') or 0):,}): *{w.get('headline') or 'No headline'}* — {w.get('primary_text','')[:140].replace(chr(10),' ')}" for w in winners[:6]]
@@ -482,97 +809,230 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "- Never invent discount percentages or guarantees not confirmed in Live Promos or the Master Ad Copy Doc.",
     ])
 
-    # 2. Creative Formats & Grouping Playbook
+    # 2. Creative Visuals & Archetypes Playbook (Model face vs Product vs Founder/UGC — What worked & best paired copy!)
+    face_rows = [_fmt_roas_row({**r, "label": "Model / Human Face Visible" if str(r["label"]).lower() == "true" else "No Face (Product / Hands / Graphic)"}) for r in st["face_split"]]
+    talent_rows = [_fmt_roas_row(r) for r in st["talent_split"]]
+    shot_rows = [_fmt_roas_row(r) for r in st["shot_split"]]
+    body_rows = [_fmt_roas_row(r) for r in st["body_area_split"]]
+    pair_lines = []
+    for tal, info in list(st["archetype_top_copy"].items())[:6]:
+        pair_lines.append(
+            f"- **When creative has `{tal.replace('_',' ')}`** (face visible: `{info.get('face_vis')}` · top winner **{info['roas']}× ROAS**, ₹{info['spend']:,}): "
+            f"pair with headline *{info['headline'] or 'product-first'}* — \"{info['excerpt']}\""
+        )
+    archetypes_md = "\n".join([
+        "# Creative Visuals & Archetypes Playbook",
+        "",
+        "> Maps what appears in the frame (model face, founder talking head, hands try-on, product close-up, review card) directly to past ROAS and the best-matching ad copy pattern.",
+        "",
+        "## Human / Model Face in First Frame (What Worked vs Didn't)",
+        *(["| Visual Signal | Ads | Spend | ROAS |", "|---|---:|---:|---:|", *face_rows] if face_rows else ["- Tag creatives via Gemini Vision to build face-vs-product benchmarks."]),
+        "",
+        "## Performance by Talent / Subject Type",
+        *(["| Talent Type | Ads | Spend | ROAS |", "|---|---:|---:|---:|", *talent_rows] if talent_rows else ["- No talent-tagged historical ads yet."]),
+        "",
+        "## Performance by Shot Type & Body Area",
+        *(["| Shot Type | Ads | Spend | ROAS |", "|---|---:|---:|---:|", *shot_rows] if shot_rows else []),
+        "",
+        *(["| Body Area / Framing | Ads | Spend | ROAS |", "|---|---:|---:|---:|", *body_rows] if body_rows else []),
+        "",
+        "## Best Copy Pairing by Creative Visual Archetype",
+        *(pair_lines or ["- Pair model-face creatives with trust + wearability hooks; pair product macro shots with craft/spec + pricing clarity; pair review cards with social-proof headlines."]),
+    ])
+
+    # 3. Creative Formats & Aspect Ratios Playbook
     fmt_lines = _chart_lines(what_b, "formats", 6)
     hook_lines = _chart_lines(what_b, "hook_type", 5)
     angle_lines = _chart_lines(what_b, "angle", 5)
+    len_rows = [_fmt_roas_row(r) for r in st["length_split"]]
     creative_md = "\n".join([
-        "# Creative Formats & Grouping Playbook",
+        "# Formats & Aspect Ratios Playbook",
         "",
         "## Performance by Format",
         *(fmt_lines or ["- Evaluate Video, Single Image, Carousel, and Catalogue separately so Meta optimizes delivery cleanly."]),
         "",
-        "## Multi-Creative Organization Rules (Autonomous Grouping)",
+        "## Video Length & Static Buckets",
+        *(["| Length Bucket | Ads | Spend | ROAS |", "|---|---:|---:|---:|", *len_rows] if len_rows else ["- Keep hooks under 3 seconds; test concise <20s cutdowns alongside static hero frames."]),
+        "",
+        "## Multi-Creative Autonomous Grouping Rules",
         "- **9:16 Vertical (Video/Image)**: Route into dedicated **Reels & Stories** ad sets (`instagram:reels`, `instagram:story`, `facebook:facebook_reels`, `facebook:story`) so vertical media fills full screen with zero awkward feed cropping.",
         "- **4:5 & 1:1 Portrait/Square**: Route into dedicated **Feeds & Explore** ad sets (`instagram:stream`, `facebook:feed`, `instagram:explore`, `instagram:profile_feed`).",
-        "- **Mixed Formats Dropped Together**: Split Video vs Static or 9:16 vs Feed into separate ad sets under one CBO campaign when ≥ 2 aspect families are uploaded, targeting 3–6 ads per ad set.",
+        "- **Mixed Formats Dropped Together**: Split Video vs Static and 9:16 vs Feed into separate ad sets under one campaign, targeting 3–6 ads per ad set.",
         "",
         "## Top Hooks & Angles",
-        *(hook_lines[:3] or []),
-        *(angle_lines[:3] or []),
+        *(hook_lines[:4] or []),
+        *(angle_lines[:4] or []),
     ])
 
-    # 3. Placements & Enhancements Playbook
-    inc_pl = [f"- **Keep**: {x['label']} ({x.get('value')}×)" for x in (where_b.get("include") or [])[:6]]
-    exc_pl = [f"- **Exclude**: {x['label']} ({x.get('value')}×)" for x in (where_b.get("exclude") or [])[:6]]
-    losing = data.get("placements_losing") or []
-    lose_lines = [f"- **{x['placement']}**: {x.get('why')}" for x in losing[:5]]
-    placements_md = "\n".join([
-        "# Placements & Enhancements Playbook",
-        "",
-        "## Data-Backed Placement Rules",
-        f"- {(ins.get('placements') or {}).get('text') or 'Use manual placements; never leave Advantage+ Placements unrestricted.'}",
-        *inc_pl,
-        *exc_pl,
-        *lose_lines,
-        "",
-        "## Permanently Excluded Placements",
-        "- Audience Network, Messenger, Threads, WhatsApp Status, Right Column, Search, In-Stream Video, Reels Overlay, Notifications.",
-        "",
-        "## Meta Advantage+ Creative Enhancements: LOCKED OFF",
-        "- Every ad explicitly sends `degrees_of_freedom_spec` with `OPT_OUT` across all 22 Meta enhancements including `text_translation`, `text_optimizations`, `standard_enhancements`, `advantage_plus_creative`, `enhance_cta`, `music`, `image_touchups`, `image_uncrop`, `video_auto_crop`, and `adapt_to_placement`.",
-    ])
-
-    # 4. Audiences & Demographics Playbook
-    aud_lines = _chart_lines(who_b, "audiences", 5)
-    age_lines = _chart_lines(who_b, "age_gender", 6)
-    audiences_md = "\n".join([
-        "# Audiences & Demographics Playbook",
-        "",
-        "## Audience Tier Performance",
-        f"- {(ins.get('audience') or {}).get('text') or (d.get('why') or {}).get('audience') or 'Broad leads prospecting scale; Retargeting captures warm intent.'}",
-        *aud_lines,
-        "",
-        "## Demographics & Age Ranges",
-        f"- {(ins.get('age_gender') or {}).get('text') or (d.get('why') or {}).get('age_gender') or ''}",
-        f"- Default launch demographic: **{adset.get('gender', 'women').title()}**, ages **{adset.get('age_min', 25)}–{adset.get('age_max', 65)}**, Advantage+ Audience **OFF** (`ADVERTISER_REQUESTED_OFF`).",
-        *age_lines,
-        "",
-        "## Exclusions & Funnel Routing",
-        f"- Prospecting (TOF/MOF) ALWAYS excludes past-buyer custom audiences ({len(adset.get('exclusions') or [])} buyer audiences locked in defaults).",
-        "- Offer/review/urgency creatives route cleanly to **BOF Retargeting** (180d Website Visitors + ATC + 365d IG/FB Engagers, excluding buyers).",
-    ])
-
-    # 5. Budgets & Campaign Structure Playbook
+    # 4. ABO vs CBO & Budgets Playbook
+    bl_rows = [_fmt_roas_row(r) for r in st["budget_levels"]]
     how_facts = [f"- **{x['label']}**: {x['value']} ({x.get('sub','')})" for x in (how_b.get("facts") or [])]
-    budgets_md = "\n".join([
-        "# Budgets & Campaign Structure Playbook",
+    cm_rows = []
+    for r in st["category_margins"][:8]:
+        rev = _num(r.get("avg_rev"))
+        mp = _num(r.get("margin_pct"))
+        gp = rev * (mp / 100.0) if mp > 0 else 0
+        cm_rows.append(f"| {r['category']} | {int(_num(r.get('orders')))} | ₹{int(round(rev)):,} | {mp:.1f}% | **₹{int(round(gp)):,}** |")
+    metric_lbl = {"roas": "ROAS first", "poas": "Profit margin (POAS)", "gp_per_order": "Gross profit per order"}.get(cfg.get("primary_metric", "roas"), "ROAS first")
+    structure_md = "\n".join([
+        "# ABO vs CBO & Budgets Playbook",
         "",
-        "## Default Architecture",
-        f"- **Budget Level**: **{camp.get('budget_level', 'CBO')}** — {(d.get('why') or {}).get('structure') or ''}",
+        "## CBO vs ABO Historical Performance",
+        *(["| Budget Level | Ad Sets | Spend | ROAS |", "|---|---:|---:|---:|", *bl_rows] if bl_rows else ["- Default to CBO for scaling proven mixes; use ABO when isolating a new creative test or fixed per-adset budget."]),
+        "",
+        "## When to Use CBO vs ABO",
+        "- **Use CBO (Default for Scaling)**: When launching 2–3 complementary ad sets (e.g., 9:16 Reels + 4:5 Feeds) and letting Meta shift spend to the highest-return ad set.",
+        "- **Use ABO (Controlled Testing)**: When testing a brand-new visual archetype, new offer, or forcing guaranteed delivery to a small Retargeting or new-format ad set (or whenever the media buyer says *'use ABO'*).",
+        "",
+        "## Launch Budget & Naming Defaults",
+        f"- **Default Budget Level**: **{camp.get('budget_level', 'CBO')}** — {(d.get('why') or {}).get('structure') or ''}",
         f"- **Launch Daily Budget**: **₹{int(camp.get('daily_budget') or 5000):,}/day** — {(d.get('why') or {}).get('budget') or ''}",
         f"- **Optimization Goal**: **{(d.get('setup') or {}).get('optimization_goal', 'VALUE')}** — {(d.get('why') or {}).get('optimisation') or ''}",
-        f"- **Primary Metric Priority**: **{cfg.get('primary_metric', 'roas').upper()}** (secondary supporting check: {'Profit Margin / POAS' if cfg.get('primary_metric') == 'roas' else 'ROAS'})",
+        f"- **Primary Launch Priority**: **{metric_lbl}**",
         f"- **Break-even ROAS**: **{data.get('breakeven_roas', '—')}×**",
         f"- **Naming Convention**: `{naming.get('template', '{prefix} - {stage} - {name} - {dd/mm}')}` (prefix `{naming.get('prefix', '')}`)",
         *how_facts,
+        "",
+        "## Gross Profit per Order & Category Margins (Last 90d)",
+        *(["| Product Group | 90d Orders | Avg Item Rev | Gross Margin | Est. GP / Order |", "|---|---:|---:|---:|---:|", *cm_rows] if cm_rows else ["- Sync COGS & orders to unlock category-level Gross Profit per Order targets."]),
         "",
         "## Scaling & Density Guardrails",
         f"- {(ins.get('structure') or {}).get('text') or 'Prefer 3–6 ads per ad set for faster Meta learning.'}",
         f"- {(ins.get('budget') or {}).get('text') or 'Keep budget raises within 20% per step.'}",
     ])
 
-    # 6. Live Promos & Website Context Playbook
+    # 5. Audiences & Funnel Playbook
+    aud_rows = [_fmt_roas_row(r) for r in st["audiences"]]
+    adv_rows = [_fmt_roas_row(r) for r in st["adv_audience"]]
+    audiences_md = "\n".join([
+        "# Audiences & Funnel Playbook",
+        "",
+        "## Performance by Audience Type",
+        f"- {(ins.get('audience') or {}).get('text') or (d.get('why') or {}).get('audience') or 'Broad leads prospecting scale; Retargeting captures warm intent.'}",
+        "",
+        *(["| Audience Type | Ad Sets | Spend | ROAS |", "|---|---:|---:|---:|", *aud_rows] if aud_rows else []),
+        "",
+        "## Advantage+ Audience: ON vs OFF",
+        *(["| Advantage+ Audience | Ad Sets | Spend | ROAS |", "|---|---:|---:|---:|", *adv_rows] if adv_rows else ["- Keep Advantage+ Audience OFF (`ADVERTISER_REQUESTED_OFF`) so age/gender and buyer exclusions remain strict hard limits."]),
+        "",
+        "## Exclusions & Funnel Routing",
+        f"- **TOF Prospecting**: Broad (primary) or proven Lookalike; ALWAYS excludes past-buyer custom audiences ({len(adset.get('exclusions') or [])} buyer audiences locked in defaults).",
+        "- **MOF / BOF Retargeting**: Route price-drop, review/testimonial, and BFCM/urgency creatives to warm visitors (180d Website Visitors + ATC + 365d Engagers, excluding recent buyers).",
+    ])
+
+    # 6. Demographics Playbook (Age × Gender + Regions — Winners vs Bleeders!)
+    ag_win, ag_lose = [], []
+    for r in st["age_gender"]:
+        sp = _num(r.get("spend"))
+        rv = _num(r.get("rev"))
+        roas = round(rv / sp, 2) if sp > 0 else 0.0
+        row_s = f"| {r['age']} | {str(r['gender']).title()} | ₹{int(round(sp)):,} | {int(_num(r.get('purch')))} | **{roas:.2f}×** |"
+        if roas >= max(2.0, acct_roas * 0.85):
+            ag_win.append(row_s)
+        else:
+            ag_lose.append(row_s)
+    reg_win_rows = [f"| {r['region']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["regions_win"]]
+    reg_lose_rows = [f"| {r['region']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["regions_lose"]]
+    demographics_md = "\n".join([
+        "# Demographics Playbook (Age, Gender & Region)",
+        "",
+        f"- **Default Launch Demographic**: **{adset.get('gender', 'women').title()}**, ages **{adset.get('age_min', 25)}–{adset.get('age_max', 65)}** (hard limit with Advantage+ Audience OFF).",
+        f"- {(ins.get('age_gender') or {}).get('text') or (d.get('why') or {}).get('age_gender') or ''}",
+        "",
+        "## What Worked: Winning Age × Gender Segments (Last 12m)",
+        *(["| Age | Gender | Spend | Purchases | ROAS |", "|---|---|---:|---:|---:|", *ag_win[:8]] if ag_win else ["- Concentrate prospecting on core converting age brackets (25–54)."]),
+        "",
+        "## What Didn't Work: Low-ROAS / Bleeding Segments",
+        *(["| Age | Gender | Spend | Purchases | ROAS |", "|---|---|---:|---:|---:|", *ag_lose[-6:]] if ag_lose else ["- Exclude low-intent brackets (e.g. 18–24) unless running a dedicated youth/entry-price offer."]),
+        "",
+        "## Top vs Weakest Regions (Last 12m)",
+        *(["| Winning Region | Spend | Purchases | ROAS |", "|---|---:|---:|---:|", *reg_win_rows] if reg_win_rows else []),
+        "",
+        *(["| Weakest Region (Watch / Exclude) | Spend | Purchases | ROAS |", "|---|---:|---:|---:|", *reg_lose_rows] if reg_lose_rows else []),
+    ])
+
+    # 7. Placements Playbook
+    pl_win_rows = [f"| {r['publisher_platform']}:{r['platform_position']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["placements_win"]]
+    pl_lose_rows = [f"| {r['publisher_platform']}:{r['platform_position']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["placements_lose"]]
+    losing = data.get("placements_losing") or []
+    lose_lines = [f"- **{x['placement']}**: {x.get('why')}" for x in losing[:5]]
+    placements_md = "\n".join([
+        "# Placements Playbook",
+        "",
+        f"- {(ins.get('placements') or {}).get('text') or 'Use manual placements matched to creative aspect ratio; never leave Advantage+ Placements unrestricted.'}",
+        "",
+        "## What Worked: Winning Placements (Last 12m)",
+        *(["| Placement | Spend | Purchases | ROAS |", "|---|---:|---:|---:|", *pl_win_rows] if pl_win_rows else ["- Keep Instagram Feed, Facebook Feed, Instagram Explore & Reels/Stories (for 9:16 only)."]),
+        "",
+        "## What Didn't Work: Bleeding Placements (Exclude)",
+        *(["| Placement | Spend | Purchases | ROAS |", "|---|---:|---:|---:|", *pl_lose_rows] if pl_lose_rows else []),
+        *lose_lines,
+        "",
+        "## Permanently Excluded Placements",
+        "- Audience Network, Messenger, Threads, WhatsApp Status, Right Column, Search, In-Stream Video, Reels Overlay, Notifications.",
+    ])
+
+    # 8. Enhancements & Brand Guardrails Playbook
+    preset = launch_defaults.load(root)
+    enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
+    enh_rows = [f"| `{e}` | **OPT_OUT (OFF)** | Protects brand typography, framing, music & exact copy |" for e in enh_off]
+    enhancements_md = "\n".join([
+        "# Meta Enhancements & Guardrails Playbook",
+        "",
+        f"> **Policy**: All **{len(enh_off)} Meta Advantage+ Creative enhancements & auto-translations are LOCKED OFF** on every ad created through Autonomous Launch.",
+        "",
+        "## Why Enhancements Are Turned Off",
+        "- Prevents Meta from auto-translating copy, overlaying stock music, distorting colour/brightness, cropping jewellery/product framing, or rewriting headlines off-brand.",
+        "- Keeps A/B creative & copy tests scientifically clean so performance deltas reflect our actual assets.",
+        "",
+        "## Locked `degrees_of_freedom_spec` Toggles",
+        *(["| Meta Enhancement Key | Default | Reason |", "|---|---|---|", *enh_rows] if enh_rows else ["- All Advantage+ creative enhancements set to `OPT_OUT`."]),
+    ])
+
+    # 9. What Worked vs What Didn't Work (Post-Mortems & Anti-Patterns)
+    win_tbl = [
+        f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | ₹{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
+        for w in winners[:8]
+    ]
+    lose_tbl = [
+        f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | ₹{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
+        for w in losers[:8]
+    ]
+    learnings_md = "\n".join([
+        "# What Worked vs What Didn't Work (Account Learnings)",
+        "",
+        "> Autonomous Launch reads BOTH lists before drafting any campaign: it models the **Winners** and explicitly avoids repeating the **Flops**.",
+        "",
+        "## Top Winning Ads (Repeat & Iterate)",
+        *(["| Ad Name | Archetype / Format | Spend | ROAS | Headline / Hook |", "|---|---|---:|---:|---|", *win_tbl] if win_tbl else ["- No sufficient spend winners yet."]),
+        "",
+        "## Biggest Spend Bleeders / Flops (Avoid Repeating)",
+        *(["| Ad Name | Archetype / Format | Spend | ROAS | Headline / Hook |", "|---|---|---:|---:|---|", *lose_tbl] if lose_tbl else ["- No high-spend flops detected yet."]),
+        "",
+        "## Operational Anti-Patterns",
+        "- Never dump 9:16 vertical videos into Feed placements or 1:1 statics into Reels-only ad sets.",
+        "- Never run prospecting without past-buyer exclusions or with Meta auto-enhancements/translations ON.",
+        "- Avoid generic lifestyle filler headlines with zero proof, product specificity, or offer clarity.",
+    ])
+
+    # 10. Live Website, Promos & Seasonal Calendar
     offers = site.get("offers") or []
     trust = site.get("trust_signals") or []
+    cal_lines = [
+        f"- **{r['event_name']}** ({str(r.get('start_date',''))[:10]} → {str(r.get('end_date',''))[:10]})" + (f" · {r['discount_pct']}% off" if r.get("discount_pct") else "")
+        for r in st["sales_cal"]
+    ]
     live_md = "\n".join([
-        "# Live Promos & Website Context",
+        "# Live Website, Promos & Seasonal Context",
         "",
         f"- **Website**: {site.get('url') or 'Not set'}",
         f"- **Synced**: {site.get('synced_at') or 'Never'}",
         "",
         "## Active Website Promos & Seasonal Framing",
         *([f"- {o}" for o in offers] or ["- No explicit sale banner detected on homepage right now; use evergreen positioning."]),
+        "",
+        "## Sales Calendar (Active & Upcoming 60d)",
+        *(cal_lines or ["- No scheduled events in sales calendar for the next 60 days."]),
         "",
         "## Verified Brand Trust Propositions",
         *([f"- {t}" for t in trust] or ["- Keep trust claims grounded in confirmed website policies."]),
@@ -583,10 +1043,14 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
 
     return {
         "ad_copy": ad_copy_md,
+        "creative_archetypes": archetypes_md,
         "creative_formats": creative_md,
-        "placements": placements_md,
+        "campaign_structure": structure_md,
         "audiences": audiences_md,
-        "budgets_structure": budgets_md,
+        "demographics": demographics_md,
+        "placements": placements_md,
+        "enhancements": enhancements_md,
+        "learnings": learnings_md,
         "live_context": live_md,
     }
 
@@ -643,9 +1107,9 @@ def refresh_all(root: Path, body: dict | None = None) -> dict:
 
 
 def ensure_initialized(root: Path) -> None:
-    """Auto-build initial playbooks fast on first visit if none exist yet (never spawns Claude silently)."""
+    """Auto-build missing playbooks fast on first visit (never spawns Claude silently, preserves edited files)."""
     pdir = _dir(root)
-    if not (pdir / "ad_copy.md").exists():
+    if any(not (pdir / f"{pid}.md").exists() for pid, _, _ in PLAYBOOK_META):
         refresh_all(root, {"use_claude": False})
 
 
@@ -695,6 +1159,7 @@ def get_bundle(root: Path) -> dict:
 
 def save_playbook(root: Path, body: dict) -> dict:
     pid = str((body or {}).get("id") or "").strip()
+    pid = PLAYBOOK_ALIASES.get(pid, pid)
     if pid not in PLAYBOOK_IDS:
         raise ValueError(f"Unknown playbook id: {pid}")
     content = str((body or {}).get("content") or "")
@@ -709,19 +1174,26 @@ def save_playbook(root: Path, body: dict) -> dict:
     return {"ok": True, "id": pid, "updated_at": datetime.now().isoformat(timespec="seconds"), "edited": True}
 
 
-def compact_context_for_launch(root: Path, query: str, fmt: str | None = None, k_rag: int = 6) -> dict:
-    """Compact digest of all 6 playbooks + RAG-retrieved winning copies for Autonomous Launch."""
+def compact_context_for_launch(
+    root: Path,
+    query: str,
+    fmt: str | None = None,
+    k_rag: int = 6,
+    archetype_hints: dict | None = None,
+) -> dict:
+    """Compact digest of all 10 playbooks + archetype-matched winning copies + past flops to avoid for Autonomous Launch."""
     ensure_initialized(root)
     pdir = _dir(root)
     books = {}
     for pid, _, _ in PLAYBOOK_META:
         p = pdir / f"{pid}.md"
         if p.exists():
-            books[pid] = p.read_text(encoding="utf-8")[:2200]
-    rag = retrieve_similar_copies(root, query, fmt=fmt, k=k_rag)
+            books[pid] = p.read_text(encoding="utf-8")[:1800]
+    rag = retrieve_similar_copies(root, query, fmt=fmt, k=k_rag, archetype_hints=archetype_hints)
+    avoid = retrieve_avoid_patterns(root, archetype_hints=archetype_hints, k=4)
     site = _read_json(pdir / "website_context.json", {})
     cfg = load_config(root)
-    return {"playbooks": books, "similar_copies": rag, "website": site, "config": cfg}
+    return {"playbooks": books, "similar_copies": rag, "avoid_patterns": avoid, "website": site, "config": cfg}
 
 
 # ------------------------------------------------------------------ routes
