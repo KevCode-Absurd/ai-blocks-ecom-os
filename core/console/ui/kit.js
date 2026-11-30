@@ -338,11 +338,67 @@
     setTimeout(() => { el.textContent = f(to); }, dur + 150);   // a background tab pauses rAF: always land on the value
   }
 
+  /* ================================================================== metric customization engine */
+  const GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
+  const SLIDERS_ICO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>';
+  const METRIC_ID_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
+
+  function normMetricKey(raw) {
+    const v = String(raw || "").trim().toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[^a-z0-9]+/, "")
+      .slice(0, 41)
+      .replace(/[-_]+$/, "");
+    return METRIC_ID_RE.test(v) ? v : "screen";
+  }
+  function slugMetricId(raw, idx = 0) {
+    const v = String(raw || "").trim().toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[^a-z0-9]+/, "")
+      .slice(0, 41)
+      .replace(/[-_]+$/, "");
+    return METRIC_ID_RE.test(v) ? v : "m" + idx;
+  }
+  function savedMetrics(key) {
+    const k = normMetricKey(key);
+    const v = (prefs.get("metrics") || {})[k];
+    return Array.isArray(v) && v.length ? v.slice() : null;
+  }
+  function saveMetrics(key, ids) {
+    const k = normMetricKey(key);
+    const next = [];
+    for (const x of Array.isArray(ids) ? ids : []) {
+      const v = String(x || "");
+      if (METRIC_ID_RE.test(v) && !next.includes(v)) next.push(v);
+    }
+    const map = { ...(prefs.get("metrics") || {}) };
+    if (next.length) map[k] = next;
+    else delete map[k];
+    prefs.set({ metrics: map });
+    return next;
+  }
+
   /* ================================================================== takeaway */
   const VERDICT = { good: "On track", bad: "Below break-even", attention: "Needs you", neutral: "Steady" };
   /** plain text of a say (string | Node | array of both): the old sentence now lives only in the status (i) tooltip */
   const textOf = (x) => (x === null || x === undefined || x === false ? "" : Array.isArray(x) ? x.map(textOf).join("")
     : x instanceof Node ? x.textContent : String(x)).replace(/\s+/g, " ").trim();
+  /** plain label text without embedded (i) help trigger glyphs */
+  function labelTextOf(x) {
+    if (x === null || x === undefined || x === false) return "";
+    if (Array.isArray(x)) return x.map(labelTextOf).join(" ").replace(/\s+/g, " ").trim();
+    if (x instanceof Element) {
+      if (x.matches(".k-help, .info")) return "";
+      let out = "";
+      for (const ch of x.childNodes) {
+        if (ch.nodeType === 3) out += ch.textContent;
+        else if (ch.nodeType === 1 && !ch.matches(".k-help, .info")) out += labelTextOf(ch);
+      }
+      return out.replace(/\s+/g, " ").trim();
+    }
+    return textOf(x);
+  }
+  const cleanNote = (v) => textOf(v).replace(/\s*\[\[[^\]]+\]\]/g, "").trim();
   /** a money number the server took out for this person (UI.moneyHidden): a quiet "Hidden by the owner", not a dash */
   const MONEY_WORDS = /profit|\bcosts?\b(?! per)|margin|break-?even|\bb\/e\b|\bgp\b|poas|cogs|hedge|\bgold\b|\bsilver\b|at stake/i;
   function hid(el, label, num, value) {
@@ -350,6 +406,398 @@
     el.classList.add("k-hid"); el.textContent = "Hidden by the owner"; el.title = "The owner keeps costs and profit private.";
     return true;
   }
+  function metricPreview(spec) {
+    if (!spec) return "";
+    if (UI.moneyHidden && !ok(spec.num) && (spec.value === undefined || spec.value === null || spec.value === "—") && MONEY_WORDS.test(labelTextOf(spec.label))) {
+      return "Hidden";
+    }
+    if (ok(spec.num) && typeof spec.fmt === "function") {
+      try { return String(spec.fmt(+spec.num)); } catch (e) { /* fall through */ }
+    }
+    if (spec.value !== undefined && spec.value !== null) {
+      const t = textOf(spec.value);
+      if (t) return t;
+    }
+    return "";
+  }
+  function resolveMetricCatalog(items, { fallbackPrefix = "m" } = {}) {
+    const used = new Set();
+    const out = [];
+    for (let idx = 0; idx < (items || []).length; idx++) {
+      const item = items[idx];
+      if (!item) continue;
+      let spec = null;
+      if (typeof item.make === "function") {
+        try { spec = item.make() || null; } catch (e) { spec = null; }
+      } else {
+        spec = item;
+      }
+      const labelTxt = labelTextOf(spec && spec.label);
+      const rawId = item.id || (spec && spec.id) || item.name || labelTxt;
+      let cid = slugMetricId(rawId, idx);
+      if (used.has(cid)) {
+        const suf = "-" + idx;
+        cid = slugMetricId(cid.slice(0, Math.max(1, 41 - suf.length)) + suf, idx);
+        if (used.has(cid)) cid = slugMetricId(fallbackPrefix + idx + "-" + used.size, idx);
+      }
+      used.add(cid);
+      const name = textOf(item.name) || labelTxt || cid;
+      const helpBody = spec && spec.help ? (typeof spec.help === "object" ? spec.help.body : spec.help)
+        : (spec && spec.label instanceof Element ? (spec.label.querySelector(".k-help, .info")?.getAttribute("aria-description") || "") : "");
+      const note = item.note !== undefined ? cleanNote(item.note) : cleanNote(helpBody || (spec && spec.sub) || "");
+      const available = item.available !== undefined ? Boolean(item.available) : Boolean(spec);
+      const preview = item.preview !== undefined ? textOf(item.preview) : (available ? metricPreview(spec) : "");
+      out.push({ id: cid, name, note, group: item.group ? String(item.group) : null, preview, available, spec: available ? spec : null });
+    }
+    return out;
+  }
+
+  /** Direct inline HTML5 drag-and-drop reordering for rendered metric tiles (.k-tn or .k-kpi). */
+  const metricDragState = new WeakMap();
+  function wireMetricDrag(container, itemSelector, idAttr, getIds, setIds) {
+    if (!container) return;
+    const attr = String(idAttr || "data-metric").startsWith("data-") ? String(idAttr) : "data-" + String(idAttr);
+    let st = metricDragState.get(container);
+    if (!st) {
+      st = { itemSelector, attr, getIds, setIds, dragId: null, dropTarget: null, dropAfter: false, dropTile: null, downInteractive: false };
+      metricDragState.set(container, st);
+
+      const clearMarks = () => {
+        for (const el of container.querySelectorAll(".k-mdrag, .k-mdrop-l, .k-mdrop-r")) {
+          el.classList.remove("k-mdrag", "k-mdrop-l", "k-mdrop-r");
+        }
+        st.dropTile = null;
+        st.dropTarget = null;
+      };
+
+      container.addEventListener("pointerdown", (e) => {
+        const tile = e.target && e.target.closest ? e.target.closest(st.itemSelector) : null;
+        if (!tile || !container.contains(tile)) { st.downInteractive = false; return; }
+        const inter = e.target.closest("button, a, input, select, textarea, .k-help, .info");
+        st.downInteractive = Boolean(inter && inter !== tile);
+      });
+      container.addEventListener("pointerup", () => { st.downInteractive = false; });
+
+      container.addEventListener("dragstart", (e) => {
+        const tile = e.target && e.target.closest ? e.target.closest(st.itemSelector) : null;
+        if (!tile || !container.contains(tile) || !tile.draggable) return;
+        const inter = e.target && e.target.closest ? e.target.closest("button, a, input, select, textarea, .k-help, .info") : null;
+        if (st.downInteractive || (inter && inter !== tile)) {
+          e.preventDefault();
+          return;
+        }
+        const id = tile.getAttribute(st.attr);
+        if (!id) return;
+        st.dragId = id;
+        tile.classList.add("k-mdrag");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          try { e.dataTransfer.setData("text/plain", id); } catch (x) { /* old browsers */ }
+        }
+      });
+
+      container.addEventListener("dragover", (e) => {
+        if (!st.dragId) return;
+        const tile = e.target && e.target.closest ? e.target.closest(st.itemSelector) : null;
+        if (!tile || !container.contains(tile)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        const tid = tile.getAttribute(st.attr);
+        if (st.dropTile && st.dropTile !== tile) {
+          st.dropTile.classList.remove("k-mdrop-l", "k-mdrop-r");
+        }
+        if (!tid || tid === st.dragId) {
+          tile.classList.remove("k-mdrop-l", "k-mdrop-r");
+          st.dropTile = null;
+          st.dropTarget = null;
+          return;
+        }
+        const r = tile.getBoundingClientRect();
+        const after = e.clientX >= r.left + r.width / 2;
+        tile.classList.toggle("k-mdrop-r", after);
+        tile.classList.toggle("k-mdrop-l", !after);
+        st.dropTile = tile;
+        st.dropTarget = tid;
+        st.dropAfter = after;
+      });
+
+      container.addEventListener("dragleave", (e) => {
+        if (!st.dragId) return;
+        if (!e.relatedTarget || !container.contains(e.relatedTarget)) {
+          if (st.dropTile) st.dropTile.classList.remove("k-mdrop-l", "k-mdrop-r");
+          st.dropTile = null;
+          st.dropTarget = null;
+        }
+      });
+
+      container.addEventListener("drop", (e) => {
+        if (!st.dragId) return;
+        e.preventDefault();
+        const dragId = st.dragId;
+        const tile = e.target && e.target.closest ? e.target.closest(st.itemSelector) : null;
+        const tid = st.dropTarget || (tile && container.contains(tile) ? tile.getAttribute(st.attr) : null);
+        const after = st.dropAfter;
+        clearMarks();
+        st.dragId = null;
+        st.downInteractive = false;
+        if (!tid || tid === dragId) return;
+        const orig = (st.getIds && st.getIds()) || [];
+        const cur = orig.slice();
+        const fromIdx = cur.indexOf(dragId);
+        if (fromIdx < 0 || cur.indexOf(tid) < 0) return;
+        cur.splice(fromIdx, 1);
+        const toIdx = cur.indexOf(tid);
+        if (toIdx < 0) return;
+        cur.splice(toIdx + (after ? 1 : 0), 0, dragId);
+        if (cur.length === orig.length && cur.every((v, i) => v === orig[i])) return;
+        if (st.setIds) st.setIds(cur);
+      });
+
+      container.addEventListener("dragend", () => {
+        clearMarks();
+        st.dragId = null;
+        st.downInteractive = false;
+      });
+    } else {
+      st.itemSelector = itemSelector;
+      st.attr = attr;
+      st.getIds = getIds;
+      st.setIds = setIds;
+    }
+
+    const tiles = [...container.querySelectorAll(itemSelector)].filter((t) => t.getAttribute(attr));
+    const enable = tiles.length >= 2;
+    for (const tile of tiles) {
+      tile.draggable = enable;
+      tile.classList.toggle("k-mdraggable", enable);
+      const existingGrip = tile.querySelector(":scope > .k-mgrip");
+      if (enable) {
+        if (!existingGrip) {
+          tile.append(h("span", { class: "k-mgrip", html: GRIP, title: "Drag to reorder", "aria-hidden": "true" }));
+        }
+      } else if (existingGrip) {
+        existingGrip.remove();
+      }
+    }
+  }
+
+  /** Universal drag-and-drop + add/remove metric editor drawer. */
+  function openMetricEditor({ key, title = "Edit metrics", sub, catalog = [], defaults, max = 10, onChange } = {}) {
+    const mKey = normMetricKey(key || "screen");
+    const items = (Array.isArray(catalog) ? catalog : []).filter(Boolean).map((m, idx) => ({
+      id: slugMetricId(m.id || m.name, idx),
+      name: textOf(m.name) || String(m.id || "Metric"),
+      note: cleanNote(m.note || ""),
+      group: m.group ? String(m.group) : null,
+      preview: m.preview !== undefined && m.preview !== null ? textOf(m.preview) : "",
+      available: m.available !== false,
+    }));
+    const byId = new Map(items.map((m) => [m.id, m]));
+    const cap = Math.max(1, Math.min(20, Number(max) || 10));
+    const defIds = (Array.isArray(defaults) && defaults.length
+      ? defaults.map((d) => String(d)).filter((id) => byId.has(id))
+      : items.filter((m) => m.available).map((m) => m.id)
+    ).slice(0, cap);
+    if (!defIds.length && items.length) defIds.push(...items.slice(0, cap).map((m) => m.id));
+
+    const saved = savedMetrics(mKey);
+    let ids = (saved ? saved.filter((id) => byId.has(id)).slice(0, cap) : defIds.slice());
+    if (!ids.length) ids = defIds.slice();
+    let query = "";
+    let closeDrawer = null;
+
+    const shownHint = h("div", { class: "k-mhint" });
+    const activeList = h("ol", { class: "k-melist" });
+    const addHint = h("div", { class: "k-mhint" });
+    const searchInput = h("input", {
+      type: "search",
+      class: "field sm k-msearch",
+      placeholder: "Filter metrics (e.g. CPA, CTR, ROAS, AOV)…",
+      "aria-label": "Filter metrics",
+    });
+    const searchWrap = h("div", { class: "k-msearch-w" }, searchInput);
+    const addList = h("ul", { class: "k-melist" });
+    const addSection = h("div", { class: "k-msec" }, addHint, searchWrap, addList);
+
+    const commit = (next, focusSel) => {
+      const clean = [];
+      for (const id of next) {
+        if (byId.has(id) && !clean.includes(id) && clean.length < cap) clean.push(id);
+      }
+      if (!clean.length) return;
+      ids = clean;
+      saveMetrics(mKey, ids);
+      if (typeof onChange === "function") onChange(ids.slice());
+      draw();
+      if (focusSel) activeList.querySelector(focusSel)?.focus();
+    };
+
+    const move = (i, j) => {
+      if (j < 0 || j >= ids.length || i === j) return;
+      const o = ids.slice();
+      [o[i], o[j]] = [o[j], o[i]];
+      const movedId = o[j];
+      commit(o, `li[data-mid="${movedId}"] .k-mmv button[data-d="${j < i ? -1 : 1}"]`);
+    };
+
+    // HTML5 drag-and-drop inside the active metrics list
+    let dragId = null, dropTarget = null, dropAfter = false, overLi = null, downInteractive = false;
+    const clearOver = () => {
+      if (overLi) overLi.classList.remove("k-mover-top", "k-mover-bot");
+      overLi = null;
+      dropTarget = null;
+    };
+    activeList.addEventListener("pointerdown", (e) => {
+      downInteractive = Boolean(e.target && e.target.closest && e.target.closest("button, a, input, select, textarea"));
+    });
+    activeList.addEventListener("pointerup", () => { downInteractive = false; });
+    activeList.addEventListener("dragstart", (e) => {
+      const li = e.target && e.target.closest ? e.target.closest("li.k-mrow[data-mid]") : null;
+      if (!li || downInteractive || (e.target && e.target.closest && e.target.closest("button, a, input"))) {
+        e.preventDefault();
+        return;
+      }
+      dragId = li.dataset.mid;
+      li.classList.add("k-mdrag");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("text/plain", dragId); } catch (x) { /* old browsers */ }
+      }
+    });
+    activeList.addEventListener("dragover", (e) => {
+      if (!dragId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      const li = e.target && e.target.closest ? e.target.closest("li.k-mrow[data-mid]") : null;
+      if (!li || !activeList.contains(li) || li.dataset.mid === dragId) {
+        clearOver();
+        return;
+      }
+      if (overLi && overLi !== li) overLi.classList.remove("k-mover-top", "k-mover-bot");
+      const r = li.getBoundingClientRect();
+      const after = e.clientY >= r.top + r.height / 2;
+      li.classList.toggle("k-mover-bot", after);
+      li.classList.toggle("k-mover-top", !after);
+      overLi = li;
+      dropTarget = li.dataset.mid;
+      dropAfter = after;
+    });
+    activeList.addEventListener("dragleave", (e) => {
+      if (!dragId) return;
+      if (!e.relatedTarget || !activeList.contains(e.relatedTarget)) clearOver();
+    });
+    activeList.addEventListener("drop", (e) => {
+      if (!dragId) return;
+      e.preventDefault();
+      const src = dragId;
+      const li = e.target && e.target.closest ? e.target.closest("li.k-mrow[data-mid]") : null;
+      const tgt = dropTarget || (li ? li.dataset.mid : null);
+      const after = dropAfter;
+      clearOver();
+      for (const el of activeList.querySelectorAll(".k-mdrag")) el.classList.remove("k-mdrag");
+      dragId = null;
+      downInteractive = false;
+      if (!tgt || tgt === src) return;
+      const o = ids.slice();
+      const fromIdx = o.indexOf(src);
+      if (fromIdx < 0 || o.indexOf(tgt) < 0) return;
+      o.splice(fromIdx, 1);
+      const toIdx = o.indexOf(tgt);
+      o.splice(toIdx + (after ? 1 : 0), 0, src);
+      if (o.every((v, i) => v === ids[i])) return;
+      commit(o);
+    });
+    activeList.addEventListener("dragend", () => {
+      clearOver();
+      for (const el of activeList.querySelectorAll(".k-mdrag")) el.classList.remove("k-mdrag");
+      dragId = null;
+      downInteractive = false;
+    });
+
+    function previewBadge(m) {
+      if (!m.available) return h("span", { class: "k-mprev is-na" }, "No data");
+      if (m.preview) return h("span", { class: "k-mprev num" }, m.preview);
+      return null;
+    }
+
+    function drawAddList() {
+      const off = items.filter((m) => !ids.includes(m.id));
+      addHint.replaceChildren(
+        h("span", null, ids.length >= cap ? "Maximum reached — remove one to add another" : "Add metrics"),
+        h("span", { class: "k-mhint-r" }, `${off.length} available`)
+      );
+      searchWrap.hidden = off.length < 5 && !query;
+      const q = query.trim().toLowerCase();
+      const filtered = q
+        ? off.filter((m) => `${m.name} ${m.note} ${m.group || ""} ${m.id}`.toLowerCase().includes(q))
+        : off;
+
+      if (!off.length) {
+        addList.replaceChildren(h("li", { class: "k-mempty" }, "All metrics in this block are already shown."));
+        return;
+      }
+      if (!filtered.length) {
+        addList.replaceChildren(h("li", { class: "k-mempty" }, `No metrics matching “${query.trim()}”.`));
+        return;
+      }
+      addList.replaceChildren(...filtered.map((m) => h("li", { class: ["k-mrow", !m.available && "is-off"] },
+        h("span", { class: "k-minfo" },
+          h("span", { class: "k-mtitle" }, h("b", null, m.name), m.group ? h("span", { class: "k-mgrp" }, m.group) : null),
+          m.note ? h("small", null, m.note) : null),
+        previewBadge(m),
+        h("button", {
+          type: "button",
+          class: "btn line sm",
+          disabled: ids.length >= cap || null,
+          onclick: () => commit([...ids, m.id]),
+        }, "+ Add"))));
+    }
+
+    function draw() {
+      shownHint.replaceChildren(
+        h("span", null, `Shown, in this order · ${ids.length} of ${cap}`),
+        h("span", { class: "k-mhint-r" }, "Drag ⋮⋮ to reorder")
+      );
+      activeList.replaceChildren(...ids.map((id, i) => {
+        const m = byId.get(id);
+        if (!m) return null;
+        return h("li", { class: "k-mrow on", draggable: true, dataset: { mid: id } },
+          h("span", { class: "k-mgrip-row", html: GRIP, title: "Drag to reorder", "aria-hidden": "true" }),
+          h("span", { class: "k-minfo" },
+            h("span", { class: "k-mtitle" }, h("b", null, m.name), m.group ? h("span", { class: "k-mgrp" }, m.group) : null),
+            m.note ? h("small", null, m.note) : null),
+          previewBadge(m),
+          h("span", { class: "k-mmv" },
+            h("button", { type: "button", class: "icon-btn", dataset: { d: "-1" }, "aria-label": `Move ${m.name} up`, title: "Move up", disabled: i === 0 || null, onclick: () => move(i, i - 1) }, "↑"),
+            h("button", { type: "button", class: "icon-btn", dataset: { d: "1" }, "aria-label": `Move ${m.name} down`, title: "Move down", disabled: i === ids.length - 1 || null, onclick: () => move(i, i + 1) }, "↓"),
+            h("button", { type: "button", class: "btn text sm", disabled: ids.length <= 1 || null, onclick: () => commit(ids.filter((y) => y !== id)) }, "Remove")));
+      }).filter(Boolean));
+      drawAddList();
+    }
+
+    searchInput.addEventListener("input", () => {
+      query = searchInput.value;
+      drawAddList();
+    });
+
+    const foot = h("div", { class: "k-mfoot" },
+      h("button", { type: "button", class: "btn text sm", onclick: () => { query = ""; searchInput.value = ""; commit(defIds.slice()); } }, "Reset to default"),
+      h("button", { type: "button", class: "btn line sm", onclick: () => closeDrawer && closeDrawer() }, "Done"));
+
+    const wrap = h("div", { class: "k-medit" },
+      h("div", { class: "k-msec" }, shownHint, activeList),
+      addSection,
+      foot);
+
+    closeDrawer = UI.drawer({
+      title,
+      sub: sub || "Drag to rearrange, or add & remove metrics. Saved automatically for you.",
+      width: 460,
+      body: (el) => { el.append(wrap); draw(); },
+    });
+    return closeDrawer;
+  }
+
   /** one headline metric: label (i), big number, ▲▼ delta, a short sub line, an optional sparkline */
   function metric(n) {
     const v = h("b", { class: "num" });
@@ -362,10 +810,33 @@
       ok(n.delta) || n.sub ? h("span", { class: "k-tm" }, ok(n.delta) ? delta(n.delta, n.good || "up", n.deltaTitle ? { title: n.deltaTitle } : undefined) : null, n.sub ? h("small", null, n.sub) : null) : null,
       sp);
   }
-  /** K.takeaway: the screen's metric header. Optional plain-English `headline` strip sits above 3-6 headline metrics +
-      one short status label with an (i). Backward compatible: `say` stays inside the status (i) tooltip. */
-  function takeaway({ headline, say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5 } = {}) {
-    const nums = numbers.filter(Boolean).slice(0, max).map(metric);
+  /** K.takeaway: the screen's metric header. Optional plain-English `headline` strip sits above 3-6+ headline metrics +
+      one short status label with an (i). Supports direct drag-and-drop reordering and Edit metrics drawer on every screen.
+      Backward compatible: `say` stays inside the status (i) tooltip. */
+  function takeaway({ headline, say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5, metricsKey, catalog, defaults, editable = true, editLabel } = {}) {
+    const hashScreen = String(location.hash || "#today").replace(/^#/, "").split(/[/?]/)[0] || "screen";
+    const mKey = normMetricKey(metricsKey || id || ("tk-" + hashScreen));
+    const hasCatalog = Array.isArray(catalog) && catalog.length > 0;
+    const rawNums = Array.isArray(numbers) ? numbers.filter(Boolean) : [];
+    const itemsCatalog = hasCatalog ? resolveMetricCatalog(catalog) : resolveMetricCatalog(rawNums);
+    const byId = new Map(itemsCatalog.map((c) => [c.id, c]));
+    const maxCap = Math.max(max, hasCatalog ? 10 : Math.min(10, rawNums.length || 5));
+
+    let defaultIds;
+    if (Array.isArray(defaults) && defaults.length) {
+      defaultIds = defaults.map((d) => (byId.has(String(d)) ? String(d) : slugMetricId(d))).filter((cid) => byId.has(cid)).slice(0, maxCap);
+    } else if (hasCatalog) {
+      const avail = itemsCatalog.filter((c) => c.available).map((c) => c.id);
+      defaultIds = (avail.length ? avail : itemsCatalog.map((c) => c.id)).slice(0, max);
+    } else {
+      defaultIds = itemsCatalog.slice(0, max).map((c) => c.id);
+    }
+    if (!defaultIds.length && itemsCatalog.length) defaultIds = itemsCatalog.slice(0, max).map((c) => c.id);
+
+    const canEdit = editable !== false && itemsCatalog.length >= 2;
+    const toolList = (Array.isArray(tools) ? tools : [tools]).filter(Boolean);
+    const hasCustomEdit = toolList.some((t) => t instanceof Element && (t.matches(".k-medit-btn, .td-edm") || Boolean(t.querySelector(".k-medit-btn, .td-edm"))));
+
     const label = status || word0 || VERDICT[verdict] || VERDICT.neutral;
     const noteText = notes.slice(0, 3).map((n) => (typeof n === "string" ? n : n && n.text)).filter(Boolean);
     const why = [textOf(say), ...noteText].filter(Boolean);
@@ -388,12 +859,70 @@
           hdAct);
       }
     }
-    return h("section", { class: ["k-take", "k-" + verdict, hdNode && "has-hd", "k-in"], "aria-label": "Headline metrics", dataset: id ? { card: id } : null },
+
+    const numsWrap = h("div", { class: "k-tnums", style: { "--n": Math.max(1, defaultIds.length) } });
+    const getIds = () => {
+      if (!canEdit) return defaultIds.slice();
+      const sv = savedMetrics(mKey);
+      const valid = sv ? sv.filter((cid) => byId.has(cid)).slice(0, maxCap) : [];
+      return valid.length ? valid : defaultIds.slice();
+    };
+
+    const editBtn = canEdit && !hasCustomEdit
+      ? h("button", {
+        type: "button",
+        class: "btn line sm k-medit-btn",
+        onclick: () => openMetricEditor({
+          key: mKey,
+          title: editLabel || "Edit metrics",
+          catalog: itemsCatalog.map((c) => ({ id: c.id, name: c.name, note: c.note, group: c.group, preview: c.preview, available: c.available })),
+          defaults: defaultIds,
+          max: maxCap,
+          onChange: () => renderNums(),
+        }),
+      }, html(SLIDERS_ICO), h("span", null, editLabel || "Edit metrics"))
+      : null;
+
+    const sec = h("section", { class: ["k-take", "k-" + verdict, hdNode && "has-hd", "k-in"], "aria-label": "Headline metrics", dataset: id ? { card: id } : null },
       hdNode,
-      h("div", { class: "k-tnums", style: { "--n": Math.max(1, nums.length) } }, nums),
+      numsWrap,
       h("div", { class: "k-tside" }, st,
         noteText.length ? h("span", { class: "k-tnote" }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
-        act || more || tools.length ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null, ...tools) : null));
+        act || more || toolList.length || editBtn
+          ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null, ...toolList, editBtn)
+          : null));
+
+    function renderNums() {
+      const chosenIds = getIds();
+      let rendered = chosenIds.map((cid) => {
+        const c = byId.get(cid);
+        if (!c || !c.available || !c.spec) return null;
+        const tile = metric(c.spec);
+        tile.dataset.metric = cid;
+        return tile;
+      }).filter(Boolean);
+      if (!rendered.length && itemsCatalog.length) {
+        const fb = defaultIds.length ? defaultIds : itemsCatalog.map((c) => c.id);
+        rendered = fb.map((cid) => {
+          const c = byId.get(cid);
+          if (!c || !c.available || !c.spec) return null;
+          const tile = metric(c.spec);
+          tile.dataset.metric = cid;
+          return tile;
+        }).filter(Boolean);
+      }
+      numsWrap.style.setProperty("--n", String(Math.max(1, rendered.length)));
+      sec.classList.toggle("k-tmany", rendered.length > 6);
+      numsWrap.replaceChildren(...rendered);
+      if (canEdit) {
+        wireMetricDrag(numsWrap, ".k-tn", "data-metric", getIds, (next) => {
+          saveMetrics(mKey, next);
+          renderNums();
+        });
+      }
+    }
+    renderNums();
+    return sec;
   }
   /** K.pageInfo(text | {title, body}): the (i) beside the page title explains the screen (replaces the screen's `about`) */
   function pageInfo(c) {
@@ -418,6 +947,81 @@
     return el;
   }
   const kpis = (tiles, { cols } = {}) => h("div", { class: "k-kpis", style: cols ? { "--cols": cols } : null }, tiles.filter(Boolean));
+  /** K.metricStrip: customizable, drag-and-drop reorderable KPI strip for card-level metric blocks. */
+  function metricStrip({ key, title = "Edit metrics", sub, catalog = [], defaults, max = 10, cols, editable = true, onChange } = {}) {
+    const mKey = normMetricKey(key || "strip");
+    const itemsCatalog = resolveMetricCatalog(catalog);
+    const byId = new Map(itemsCatalog.map((c) => [c.id, c]));
+    const cap = Math.max(1, Math.min(20, Number(max) || 10));
+    let defIds = (Array.isArray(defaults) && defaults.length
+      ? defaults.map((d) => String(d)).filter((cid) => byId.has(cid))
+      : itemsCatalog.filter((c) => c.available).map((c) => c.id)
+    ).slice(0, cap);
+    if (!defIds.length && itemsCatalog.length) defIds = itemsCatalog.slice(0, cap).map((c) => c.id);
+
+    const canEdit = editable !== false && itemsCatalog.length >= 2;
+    const el = h("div", { class: "k-kpis" });
+    const getIds = () => {
+      if (!canEdit) return defIds.slice();
+      const sv = savedMetrics(mKey);
+      const valid = sv ? sv.filter((cid) => byId.has(cid)).slice(0, cap) : [];
+      return valid.length ? valid : defIds.slice();
+    };
+
+    function redraw() {
+      const chosenIds = getIds();
+      let shown = chosenIds.map((cid) => {
+        const c = byId.get(cid);
+        if (!c || !c.available || !c.spec) return null;
+        const tile = kpi(c.spec);
+        tile.dataset.kpi = cid;
+        return tile;
+      }).filter(Boolean);
+      if (!shown.length && itemsCatalog.length) {
+        shown = defIds.map((cid) => {
+          const c = byId.get(cid);
+          if (!c || !c.available || !c.spec) return null;
+          const tile = kpi(c.spec);
+          tile.dataset.kpi = cid;
+          return tile;
+        }).filter(Boolean);
+      }
+      const maxCols = cols || 5;
+      el.style.setProperty("--cols", String(Math.min(Math.max(1, shown.length), maxCols)));
+      el.classList.toggle("k-kpis-wrap", shown.length > maxCols);
+      el.replaceChildren(...shown);
+      if (canEdit) {
+        wireMetricDrag(el, ".k-kpi", "data-kpi", getIds, (next) => {
+          saveMetrics(mKey, next);
+          redraw();
+          if (typeof onChange === "function") onChange(next);
+        });
+      }
+    }
+
+    const openEdit = () => openMetricEditor({
+      key: mKey,
+      title,
+      sub,
+      catalog: itemsCatalog.map((c) => ({ id: c.id, name: c.name, note: c.note, group: c.group, preview: c.preview, available: c.available })),
+      defaults: defIds,
+      max: cap,
+      onChange: (next) => {
+        redraw();
+        if (typeof onChange === "function") onChange(next);
+      },
+    });
+
+    const editBtn = h("button", {
+      type: "button",
+      class: "btn line sm k-medit-btn",
+      hidden: !canEdit || null,
+      onclick: openEdit,
+    }, html(SLIDERS_ICO), h("span", null, "Edit metrics"));
+
+    redraw();
+    return { el, editBtn, openEdit, redraw };
+  }
   const stats = (rows) => h("dl", { class: "k-stats" }, rows.filter(Boolean).map((r) => {
     const dd = h("dd", { class: ["num", r.tone === "pos" && "pos-t", r.tone === "neg" && "neg-t"] }, r.value);
     hid(dd, r.label, null, r.value);
@@ -470,7 +1074,6 @@
   }
   addEventListener("hashchange", () => { const s0 = document.querySelector(".k-head"); if (s0) s0.replaceChildren(); });
 
-  const GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
   const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
   const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M10 6c.6-.1 1.3-.2 2-.2 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.8M6.6 7.6A17 17 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1"/></svg>';
   const LAYOUT_ICO = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="4" rx="1.5"/><rect x="13.5" y="11" width="7" height="9" rx="1.5"/><rect x="3.5" y="14" width="7" height="6" rx="1.5"/></svg>';
@@ -1409,7 +2012,7 @@
     else startSelObs();
   }
 
-  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, seg,
+  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg,
     emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS, enhanceSelect };
   window.K = K;
   UI.kit = K;

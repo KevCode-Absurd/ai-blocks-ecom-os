@@ -35,24 +35,69 @@
     const sp = d.spend || {}, rv = d.revenue || {}, pf = d.profit || null, st = STATE[sp.state] || STATE.none;
     const days = sp.days || [];
     const lab = days.filter((r) => ok(r.actual)).map((r) => r.date);
+    const rvDays = rv.days || [];
+    const rvLab = rvDays.filter((r) => ok(r.actual)).map((r) => r.date);
     const status = ok(sp.gap_pct) && sp.state !== "on_pace" ? `${Math.round(Math.abs(sp.gap_pct) * 100)}% ${sp.gap_pct < 0 ? "under" : "over"} target` : st[0];
+    const proposals = d.proposals || [];
+    const playbooks = d.playbooks || [];
+    const remBudget = ok(sp.target) && ok(sp.to_date) ? +sp.target - +sp.to_date : null;
+    const totalDays = (ok(sp.days_done) ? +sp.days_done : 0) + (ok(sp.days_left) ? +sp.days_left : 0);
+    const catalog = [
+      { id: "to_date", name: "Spend to date", group: "Spend", note: "Month-to-date ad spend against target",
+        make: () => ({ id: "pc-to", label: `${K.word("spend")} to date`, num: sp.to_date, fmt: (v) => fmt.inr(v), sub: ok(sp.target) ? `of ${fmt.inr(sp.target)}` : null,
+          spark: days.filter((r) => ok(r.actual)).map((r) => r.cum_actual), labels: lab,
+          help: `${K.word("spend")} this month so far, against the month's target. ${d.targets && d.targets.source ? "Target: " + d.targets.source + "." : ""}` }) },
+      { id: "projected", name: "Projected spend", group: "Spend", note: "Month-end spend at the last 7 days' rate",
+        make: () => ({ id: "pc-proj", label: "Projected", num: sp.projected, fmt: (v) => fmt.inr(v), delta: sp.gap_pct, good: "none", deltaTitle: "vs the month's target",
+          sub: "month-end", help: "Where the month lands at the last 7 days' rate. The arrow compares it with the target." }) },
+      { id: "need_day", name: "Needed a day", group: "Pace", note: "Daily spend needed over remaining days to hit target",
+        make: () => ({ id: "pc-need", label: "Needed a day", value: ok(sp.need_day) ? fmt.inr(sp.need_day) : "—", sub: ok(sp.run_rate_day) ? `now ${fmt.inr(sp.run_rate_day)}` : null,
+          help: `What each of the ${sp.days_left || 0} days left would have to spend to land on the target.` }) },
+      { id: "revenue", name: "Store sales", group: "Sales", note: "Month-to-date store sales vs target",
+        make: () => ({ id: "pc-rev", label: "Store sales", num: rv.to_date, fmt: (v) => fmt.inr(v), delta: rv.gap_pct, deltaTitle: "projected vs the sales target",
+          sub: ok(rv.target) ? `of ${fmt.inr(rv.target)}` : null, spark: rvDays.filter((r) => ok(r.actual)).map((r) => r.cum_actual), labels: rvLab }) },
+      { id: "profit", name: "Profit after ads", group: "Profit", note: "Month-to-date gross profit minus ad spend",
+        make: () => (pf ? { id: "pc-pf", label: "Profit after ads", num: pf.to_date, fmt: (v) => fmt.inr(v, { sign: true }), sub: ok(pf.projected) ? `${fmt.inr(pf.projected, { sign: true })} proj.` : null,
+          help: ok(pf.target) ? `Gross profit after ad spend, against ${fmt.inr(pf.target)}.` : "Gross profit after ad spend so far. Set a profit target in inputs/pacing.yaml to pace it." } : null) },
+      { id: "remaining", name: "Remaining budget", group: "Budget", note: "Month spend target minus spend to date",
+        make: () => (remBudget !== null ? { id: "pc-rem", label: "Remaining budget", num: remBudget, fmt: (v) => fmt.inr(v), sub: remBudget < 0 ? "over target" : ok(sp.days_left) ? `${sp.days_left}d left` : null,
+          help: "Spend target minus spend to date. Negative means spend has already passed the month's target." } : null) },
+      { id: "run_rate", name: "Daily run rate", group: "Pace", note: "Current average daily spend (last 7 days)",
+        make: () => (ok(sp.run_rate_day) ? { id: "pc-run", label: "Daily run rate", num: sp.run_rate_day, fmt: (v) => fmt.inr(v), sub: ok(sp.need_day) ? `need ${fmt.inr(sp.need_day)}/d` : "last 7d avg",
+          help: "Average daily ad spend over the last 7 days, used to project month-end." } : null) },
+      { id: "spend_pct", name: "Budget spent %", group: "Budget", note: "Share of the monthly spend target used so far",
+        make: () => (ok(sp.to_date) && ok(sp.target) && +sp.target > 0 ? { id: "pc-spct", label: "Budget spent", value: fmt.pct(+sp.to_date / +sp.target),
+          sub: totalDays ? `${sp.days_done ?? 0}/${totalDays} days` : null,
+          help: "Spend to date ÷ monthly spend target." } : null) },
+      { id: "proj_rev", name: "Projected sales", group: "Sales", note: "Projected month-end store sales vs target",
+        make: () => (ok(rv.projected) ? { id: "pc-prv", label: "Projected sales", num: rv.projected, fmt: (v) => fmt.inr(v), delta: rv.gap_pct, deltaTitle: "vs the sales target",
+          sub: ok(rv.target) ? `target ${fmt.inr(rv.target)}` : "month-end",
+          help: "Where store sales land at month-end at the current pace." } : null) },
+      { id: "proj_pf", name: "Projected profit", group: "Profit", note: "Projected month-end profit after ads",
+        make: () => (pf && ok(pf.projected) ? { id: "pc-ppf", label: "Projected profit", num: pf.projected, fmt: (v) => fmt.inr(v, { sign: true }),
+          sub: ok(pf.target) ? `target ${fmt.inr(pf.target)}` : "month-end",
+          help: "Projected gross profit after ad spend by month-end." } : null) },
+      { id: "mtd_mer", name: "MTD MER", group: "Efficiency", note: "Month-to-date store sales ÷ ad spend",
+        make: () => (ok(rv.to_date) && ok(sp.to_date) && +sp.to_date > 0 ? { id: "pc-mer", label: K.term("mer"), value: fmt.roas(+rv.to_date / +sp.to_date, { exact: true }),
+          sub: ok(rv.projected) && ok(sp.projected) && +sp.projected > 0 ? `${fmt.roas(+rv.projected / +sp.projected, { exact: true })} proj.` : "month to date",
+          help: "Month-to-date store sales ÷ month-to-date ad spend." } : null) },
+      { id: "days_left", name: "Days left", group: "Calendar", note: "Remaining days in the current pacing month",
+        make: () => (ok(sp.days_left) ? { id: "pc-days", label: "Days left", num: sp.days_left, fmt: fmt.num,
+          sub: `${sp.days_done ?? 0} done${sp.weights && sp.weights.sale_days_this_month ? ` · ${sp.weights.sale_days_this_month} sale` : ""}`,
+          help: "Days remaining in the month, alongside days elapsed and scheduled sale days." } : null) },
+      { id: "proposals", name: "Pacing proposals", group: "Actions", note: "Open pacing and sale-playbook tickets ready to save",
+        make: () => ({ id: "pc-props", label: "Proposals", num: proposals.length, fmt: fmt.num,
+          sub: playbooks.length ? `${playbooks.length} upcoming sale${playbooks.length === 1 ? "" : "s"}` : "dry run",
+          help: "Budget pacing and sale-playbook proposals ready to save as tickets." }) },
+    ];
     return K.takeaway({
       verdict: st[1], status,
       say: [d.takeaway, d.alert && d.alert.kind !== "on_pace" ? d.alert.text : null].filter(Boolean).join(" "),
-      numbers: [
-        { id: "pc-to", label: `${K.word("spend")} to date`, num: sp.to_date, fmt: (v) => fmt.inr(v), sub: ok(sp.target) ? `of ${fmt.inr(sp.target)}` : null,
-          spark: days.filter((r) => ok(r.actual)).map((r) => r.cum_actual), labels: lab,
-          help: `${K.word("spend")} this month so far, against the month's target. ${d.targets && d.targets.source ? "Target: " + d.targets.source + "." : ""}` },
-        { id: "pc-proj", label: "Projected", num: sp.projected, fmt: (v) => fmt.inr(v), delta: sp.gap_pct, good: "none", deltaTitle: "vs the month's target",
-          sub: "month-end", help: "Where the month lands at the last 7 days' rate. The arrow compares it with the target." },
-        { id: "pc-need", label: "Needed a day", value: ok(sp.need_day) ? fmt.inr(sp.need_day) : "—", sub: ok(sp.run_rate_day) ? `now ${fmt.inr(sp.run_rate_day)}` : null,
-          help: `What each of the ${sp.days_left || 0} days left would have to spend to land on the target.` },
-        { id: "pc-rev", label: "Store sales", num: rv.to_date, fmt: (v) => fmt.inr(v), delta: rv.gap_pct, deltaTitle: "projected vs the sales target",
-          sub: ok(rv.target) ? `of ${fmt.inr(rv.target)}` : null, spark: (rv.days || []).filter((r) => ok(r.actual)).map((r) => r.cum_actual), labels: (rv.days || []).filter((r) => ok(r.actual)).map((r) => r.date) },
-        pf ? { id: "pc-pf", label: "Profit after ads", num: pf.to_date, fmt: (v) => fmt.inr(v, { sign: true }), sub: `${fmt.inr(pf.projected, { sign: true })} proj.`,
-          help: ok(pf.target) ? `Gross profit after ad spend, against ${fmt.inr(pf.target)}.` : "Gross profit after ad spend so far. Set a profit target in inputs/pacing.yaml to pace it." } : null,
-      ],
-      action: (d.proposals || []).length ? { label: "Save as tickets", onClick: () => saveTickets(ctx) } : null,
+      metricsKey: "pacing",
+      defaults: ["to_date", "projected", "need_day", "revenue", "profit"],
+      max: 10,
+      catalog,
+      action: proposals.length ? { label: "Save as tickets", onClick: () => saveTickets(ctx) } : null,
       more: { title: "How the pace is worked out", body: (b) => b.append(
         h("section", { class: "dr-sec" }, h("h3", null, "Method"), h("p", null, d.method || "")),
         h("section", { class: "dr-sec" }, h("h3", null, "Target"), h("p", null, (d.targets && d.targets.source) || "Not set.")),

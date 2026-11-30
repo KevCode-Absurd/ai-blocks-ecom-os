@@ -62,22 +62,81 @@
 
   /* ------------------------------------------------------------ 1. the metric header */
   function header(d, cur) {
-    const s = d.summary, M = money(cur);
+    const s = d.summary || {}, M = money(cur);
     const flagged = (d.by.state || []).filter((r) => r.flag === "high").length + (d.by.postal_prefix || []).filter((r) => r.flag === "high").length;
     const topState = (d.by.state || []).find((r) => r.flag === "high");
+    const finished = isFinite(+s.finished) ? +s.finished : 0;
+    const inTransit = isFinite(+s.in_transit) ? +s.in_transit : 0;
+    const totalShipments = finished + inTransit;
+    const codOrders = s.cod_orders != null && isFinite(+s.cod_orders) ? +s.cod_orders : null;
+    const codShare = finished > 0 && codOrders !== null ? codOrders / finished : null;
+    const prepaidOrders = finished > 0 && codOrders !== null ? Math.max(0, finished - codOrders) : null;
+    const prepaidShare = finished > 0 && prepaidOrders !== null ? prepaidOrders / finished : null;
+    const rtoCount = s.rto != null && isFinite(+s.rto) ? +s.rto : null;
+    const failedCount = (+s.rto || 0) + (+s.returned || 0) + (+s.chargeback || 0) + (+s.lost || 0);
+    const deliveredCount = s.delivered != null && isFinite(+s.delivered) ? +s.delivered : (finished > 0 ? Math.max(0, finished - failedCount) : null);
+    const deliveredRate = finished > 0 && deliveredCount !== null ? deliveredCount / finished : null;
+    const lossPerOrder = finished > 0 && s.money_lost != null && isFinite(+s.money_lost) ? +s.money_lost / finished : null;
+    const codOffCount = ((d.proposals && d.proposals.store && d.proposals.store.rows) || []).length;
+    const defaults = [
+      "lead",
+      s.cod_rto_rate != null ? "cod_rto" : null,
+      s.returned ? "returned" : null,
+      s.chargeback ? "chargeback" : null,
+      "lost",
+      "finished",
+    ].filter(Boolean).slice(0, 5);
+    const catalog = [
+      { id: "lead", name: d.lead_label || "Lead failure rate", group: "Rates", note: "Primary post-sale failure rate across finished orders",
+        make: () => ({ id: "shp-lead", label: d.lead_label, value: pct(d.account_rate), sub: `${fmt.num(s[d.lead] || 0)} orders`,
+          help: "Share of finished orders that failed this way: RTO is an order that came back undelivered (return to origin)." }) },
+      { id: "cod_rto", name: "COD RTO rate", group: "COD", note: "RTO rate on cash-on-delivery orders only",
+        make: () => (s.cod_rto_rate != null ? { id: "shp-cod", label: "COD RTO", value: pct(s.cod_rto_rate), sub: `${fmt.num(s.cod_orders)} COD orders`,
+          help: "RTO rate on cash-on-delivery orders only." } : null) },
+      { id: "returned", name: "Return rate", group: "Rates", note: "Share of finished orders returned after delivery",
+        make: () => (s.returned ? { id: "shp-ret", label: "Returned", value: pct(s.return_rate), sub: `${fmt.num(s.returned)} orders`,
+          help: "Orders delivered to the customer and later returned." } : null) },
+      { id: "chargeback", name: "Chargeback rate", group: "Rates", note: "Share of finished orders disputed via chargeback",
+        make: () => (s.chargeback ? { id: "shp-cb", label: "Charged back", value: pct(s.chargeback_rate), sub: `${fmt.num(s.chargeback)} orders`,
+          help: "Prepaid orders reversed through a payment dispute." } : null) },
+      { id: "lost", name: "Shipping loss", group: "Loss", note: "Total money lost after the sale to RTOs, returns and chargebacks",
+        make: () => ({ id: "shp-lost", label: "Lost", value: M(s.money_lost), sub: "after the sale",
+          help: "Shipping both ways on each RTO, the profit and pickup on each return, the fee and the sale on each chargeback, the product cost of each lost parcel." }) },
+      { id: "finished", name: "Finished orders", group: "Volume", note: "Orders that reached a final delivery or failure state",
+        make: () => ({ id: "shp-fin", label: "Finished orders", num: s.finished, fmt: (v) => fmt.num(v),
+          sub: s.from ? `${fmt.date(s.from)}–${fmt.date(s.to)}` : s.in_transit ? `${fmt.num(s.in_transit)} in transit` : null }) },
+      { id: "delivered", name: "Delivered rate", group: "Rates", note: "Share of finished orders delivered and kept",
+        make: () => (deliveredRate !== null ? { id: "shp-deliv", label: "Delivered rate", value: pct(deliveredRate), sub: `${fmt.num(deliveredCount)} delivered`,
+          help: "Share of finished orders that reached the buyer without RTO, return or chargeback." } : null) },
+      { id: "rto_rate", name: "Overall RTO rate", group: "Rates", note: "RTO share across all finished orders (COD + prepaid)",
+        make: () => (finished > 0 && rtoCount !== null ? { id: "shp-rto", label: "RTO rate", value: pct(rtoCount / finished), sub: `${fmt.num(rtoCount)} RTO orders`,
+          help: "Share of all finished orders returned to origin undelivered." } : null) },
+      { id: "cod_share", name: "COD share", group: "COD", note: "Share of finished orders placed as cash on delivery",
+        make: () => (codShare !== null ? { id: "shp-cod-sh", label: "COD share", value: pct(codShare), sub: `${fmt.num(codOrders)} COD orders`,
+          help: "Cash-on-delivery orders ÷ all finished orders." } : null) },
+      { id: "prepaid_share", name: "Prepaid share", group: "Payment", note: "Share of finished orders paid upfront",
+        make: () => (prepaidShare !== null ? { id: "shp-pre-sh", label: "Prepaid share", value: pct(prepaidShare), sub: `${fmt.num(prepaidOrders)} prepaid`,
+          help: "Prepaid orders ÷ all finished orders." } : null) },
+      { id: "total_ship", name: "Total shipments", group: "Volume", note: "Finished orders plus shipments currently in transit",
+        make: () => (totalShipments > 0 ? { id: "shp-tot", label: "Total shipments", num: totalShipments, fmt: (v) => fmt.num(v),
+          sub: inTransit ? `${fmt.num(inTransit)} in transit` : "all finished",
+          help: "Every shipment in the dataset, including parcels still in transit." } : null) },
+      { id: "loss_per_order", name: "Loss per order", group: "Loss", note: "Average post-sale shipping loss per finished order",
+        make: () => (lossPerOrder !== null ? { id: "shp-lpo", label: "Loss per order", value: M(lossPerOrder), sub: "per finished order",
+          help: "Total post-sale loss ÷ finished orders." } : null) },
+      { id: "flagged", name: "Flagged areas", group: "Risk", note: "States and postcode areas clearly above account rate",
+        make: () => ({ id: "shp-flag", label: "Flagged areas", num: flagged, fmt: (v) => fmt.num(v),
+          sub: codOffCount ? `${fmt.num(codOffCount)} COD-off pincodes` : "states & pincodes",
+          help: "States and postcode areas whose 95% confidence range sits above the account failure rate." }) },
+    ];
     return K.takeaway({
       verdict: flagged ? "attention" : "good",
       status: topState ? `${topState.label} ${pct(topState.rate)}` : flagged ? `${flagged} areas above` : "No area flagged",
       notes: (d.say || []).slice(0, 4),
-      numbers: [
-        { id: "shp-lead", label: d.lead_label, value: pct(d.account_rate), sub: `${fmt.num(s[d.lead] || 0)} orders`, help: "Share of finished orders that failed this way: RTO is an order that came back undelivered (return to origin)." },
-        s.cod_rto_rate != null ? { id: "shp-cod", label: "COD RTO", value: pct(s.cod_rto_rate), sub: `${fmt.num(s.cod_orders)} COD orders`, help: "RTO rate on cash-on-delivery orders only." } : null,
-        s.returned ? { id: "shp-ret", label: "Returned", value: pct(s.return_rate), sub: `${fmt.num(s.returned)} orders` } : null,
-        s.chargeback ? { id: "shp-cb", label: "Charged back", value: pct(s.chargeback_rate), sub: `${fmt.num(s.chargeback)} orders` } : null,
-        { id: "shp-lost", label: "Lost", value: M(s.money_lost), sub: "after the sale",
-          help: "Shipping both ways on each RTO, the profit and pickup on each return, the fee and the sale on each chargeback, the product cost of each lost parcel." },
-        { id: "shp-fin", label: "Finished orders", num: s.finished, fmt: (v) => fmt.num(v), sub: s.from ? `${fmt.date(s.from)}–${fmt.date(s.to)}` : s.in_transit ? `${fmt.num(s.in_transit)} in transit` : null },
-      ].filter(Boolean).slice(0, 5),
+      metricsKey: "shipping",
+      defaults,
+      max: 10,
+      catalog,
       more: { title: "How the rates are worked out", body: (b) => b.append(h("section", { class: "dr-sec" }, h("h3", null, "Method"), h("p", null, d.method || "")),
         h("section", { class: "dr-sec" }, h("h3", null, "Flags"), h("p", null, `A row needs ${d.min_orders} finished orders before it can be flagged; Higher or Lower means the whole 95% Wilson range sits above or below the account's ${pct(d.account_rate)}.`))) },
     });

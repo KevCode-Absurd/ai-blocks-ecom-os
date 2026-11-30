@@ -1,10 +1,11 @@
 /* Overview (screen id "today"): am I making money, and what do I do to each live campaign (PRD-buyer-desk.md 5.1).
-   Top to bottom: the goal line (Change opens the goal sheet), the headline tiles (the person picks, removes and orders
-   them: "Edit tiles", saved in prefs.metrics.overview; from /api/today, following the date picker), the live sales
-   campaigns (GET /api/desk/overview: one card each with its structure, spend, revenue, the goal metric vs its target, a
-   14-day trend, what the agent is doing now and the top lever, plus Analyse (the brief inline) and Apply (window.Levers)),
-   campaigns that are on but not delivering (Pause it, Ignore), campaigns that don't aim at sales (one reason, then
-   quiet), and one quiet line of what waits elsewhere. Styles: screens/today.css (prefix td- and ov-). */
+   Top to bottom: "Today so far" live strip (when Today is picked; customizable via K.metricStrip, prefs.metrics.today_live),
+   the headline tiles (customizable via K.takeaway + direct drag-and-drop, saved in prefs.metrics.overview; from /api/today,
+   following the date picker), the goal line (Change opens the goal sheet), the live sales campaigns (GET /api/desk/overview:
+   one card each with its structure, spend, revenue, the goal metric vs its target, a 14-day trend, what the agent is doing
+   now and the top lever, plus Analyse (the brief inline) and Apply (window.Levers)), campaigns that are on but not delivering
+   (Pause it, Ignore), campaigns that don't aim at sales (one reason, then quiet), and one quiet line of what waits elsewhere.
+   Styles: screens/today.css (prefix td- and ov-). */
 (() => {
   "use strict";
   const { h, fmt, dates } = window.UI;
@@ -12,7 +13,6 @@
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>';
   const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
-  const PEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
   const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></svg>';
   const qs = (r) => `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`;
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
@@ -39,56 +39,90 @@
   const btn = (label, onClick, cls = "line") => h("button", { type: "button", class: ["btn", "sm", cls], onclick: onClick }, label);
 
   /* ------------------------------------------------------------------ the headline tiles */
-  /* Every tile the Overview can show. The person picks up to MAX and their order ("Edit tiles"); saved in
-     prefs.metrics.overview. A tile whose number is missing for this brand is skipped, never shown as a dash. */
-  const MAX = 8;
+  /* Every tile the Overview can show. The person picks up to MAX and reorders them via K.takeaway's direct
+     drag-and-drop or "Edit metrics" drawer; saved in prefs.metrics.overview. Missing numbers are skipped. */
+  const MAX = 12;
   const DEFAULT = ["ad_revenue", "spend", "gp_ads", "pa", "orders", "return"];
+  const pct2 = (v) => (+v).toFixed(2) + "%";
+  const pct1 = (v) => (+v).toFixed(1) + "%";
   const CATALOG = [
-    { id: "ad_revenue", name: "Revenue", note: "Sales Meta says its ads brought in", make: (x) => ({
+    { id: "ad_revenue", name: "Revenue", note: "Sales Meta says its ads brought in", group: "Core", make: (x) => ({
       label: K.label("Revenue", "Sales Meta credits to its ads, in these days. [[revenue]]"), num: x.k.revenue, fmt: (v) => fmt.inr(v),
       delta: x.c.revenue, sub: ok(x.st.revenue) ? `${fmt.inr(x.st.revenue)} store` : null, spark: x.S.map((d) => d.revenue) }) },
-    { id: "spend", name: "Ad spend", note: "What Meta charged", make: (x) => ({
+    { id: "spend", name: "Ad spend", note: "What Meta charged", group: "Core", make: (x) => ({
       label: K.term("spend"), num: x.k.spend, fmt: (v) => fmt.inr(v), delta: x.c.spend, good: "none", spark: x.S.map((d) => d.spend) }) },
-    { id: "gp_ads", name: "Gross profit", note: "Gross profit on the sales from ads", make: (x) => ok(x.k.gross_profit) && {
+    { id: "gp_ads", name: "Gross profit", note: "Gross profit on the sales from ads", group: "Profit", make: (x) => ok(x.k.gross_profit) && {
       label: K.label("Gross profit", "Ad sales minus product, shipping and fees, at the store's margin each day. [[gross-profit]]"),
       num: x.k.gross_profit, fmt: (v) => fmt.inr(v), delta: x.c.gross_profit, spark: x.S.map((d) => d.gross_profit) } },
-    { id: "pa", name: "Profit after ads", note: "Gross profit minus ad spend", make: (x) => ok(x.k.profit_after_ads) && {
+    { id: "pa", name: "Profit after ads", note: "Gross profit minus ad spend", group: "Profit", make: (x) => ok(x.k.profit_after_ads) && {
       label: K.term("pa"), num: x.pa, fmt: (v) => fmt.inr(v, { sign: true }), delta: x.c.profit_after_ads,
       spark: x.S.map(profitOf), help: "Gross profit on ad sales minus ad spend, these days. [[profit-after-ads]]" } },
-    { id: "orders", name: "Orders", note: "Purchases Meta counts", make: (x) => ({
+    { id: "orders", name: "Orders", note: "Purchases Meta counts", group: "Core", make: (x) => ({
       label: K.label("Orders", "Purchases Meta counts from its ads. [[orders]]"), num: x.k.purchases, fmt: fmt.num, delta: x.c.purchases,
       sub: ok(x.st.orders) ? `${fmt.num(x.st.orders)} store` : null, spark: x.S.map((d) => d.purchases) }) },
-    { id: "return", name: "ROAS or POAS", note: "POAS when gross profit is known, else ROAS", make: (x) => (ok(x.k.profit_roas) && !x.hidden
+    { id: "return", name: "ROAS or POAS", note: "POAS when gross profit is known, else ROAS", group: "Core", make: (x) => (ok(x.k.profit_roas) && !x.hidden
       ? { label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× break-even",
         spark: x.S.map((d) => (ok(d.gross_profit) && d.spend ? d.gross_profit / d.spend : null)), sparkFmt: (v) => fmt.roas(v, { exact: true }) }
       : { label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : null,
         spark: x.S.map((d) => d.roas), sparkFmt: (v) => fmt.roas(v, { exact: true }) }) },
-    { id: "roas", name: "Return on ad spend", note: "Meta's sales for each rupee of ads", make: (x) => ({
+    { id: "roas", name: "Return on ad spend", note: "Meta's sales for each rupee of ads", group: "Core", make: (x) => ({
       label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : null,
       spark: x.S.map((d) => d.roas), sparkFmt: (v) => fmt.roas(v, { exact: true }) }) },
-    { id: "poas", name: "Profit on ad spend", note: "Gross profit for each rupee of ads", make: (x) => ok(x.k.profit_roas) && {
+    { id: "poas", name: "Profit on ad spend", note: "Gross profit for each rupee of ads", group: "Profit", make: (x) => ok(x.k.profit_roas) && {
       label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× = break-even" } },
-    { id: "revenue", name: "Store revenue", note: "Every order in your store, from ads or not", make: (x) => ok(x.st.revenue) && {
+    { id: "revenue", name: "Store revenue", note: "Every order in your store, from ads or not", group: "Store", make: (x) => ok(x.st.revenue) && {
       label: K.label("Store revenue", "Every order in your store these days, from ads or not. [[store-sales]]"), num: x.st.revenue,
       fmt: (v) => fmt.inr(v), delta: x.sc.revenue, spark: x.S.map((d) => d.store_revenue) } },
-    { id: "gp", name: "Store gross profit", note: "Store sales minus product, shipping and other costs", make: (x) => ok(x.st.gross_profit) && {
+    { id: "gp", name: "Store gross profit", note: "Store sales minus product, shipping and other costs", group: "Profit", make: (x) => ok(x.st.gross_profit) && {
       label: K.label("Store gross profit", "Store sales minus product cost, shipping, fees and losses. Before ad spend. [[gross-profit]]"),
       num: x.st.gross_profit, fmt: (v) => fmt.inr(v), delta: x.sc.gross_profit, sub: "all store orders" } },
-    { id: "mer", name: "Blended return (MER)", note: "All store sales ÷ ad spend", make: (x) => ok(x.st.mer) && {
+    { id: "mer", name: "Blended return (MER)", note: "All store sales ÷ ad spend", group: "Store", make: (x) => ok(x.st.mer) && {
       label: K.term("mer"), value: fmt.roas(x.st.mer, { exact: true }), delta: x.sc.mer, sub: "store ÷ spend" } },
-    { id: "store_orders", name: "Store orders", note: "Every order in your store", make: (x) => ok(x.st.orders) && {
+    { id: "store_orders", name: "Store orders", note: "Every order in your store", group: "Store", make: (x) => ok(x.st.orders) && {
       label: "Store orders", num: x.st.orders, fmt: fmt.num, delta: x.sc.orders, spark: x.S.map((d) => d.store_orders) } },
-    { id: "aov", name: "Average order value", note: "Store revenue ÷ store orders", make: (x) => ok(x.st.aov) && {
+    { id: "aov", name: "Average order value", note: "Store revenue ÷ store orders", group: "Store", make: (x) => ok(x.st.aov) && {
       label: K.term("aov"), num: x.st.aov, fmt: (v) => fmt.inr(v), delta: x.sc.aov, sub: "store" } },
-    { id: "cpa", name: "Cost per order", note: "Ad spend ÷ orders from ads", make: (x) => ok(x.k.cpa) && {
+    { id: "ad_aov", name: "Ad AOV", note: "Meta-attributed sales ÷ Meta-attributed orders", group: "Core", make: (x) => ok(x.k.ad_aov) && {
+      label: K.label("Ad AOV", "Average order value on sales Meta credits to ads."), num: x.k.ad_aov, fmt: (v) => fmt.inr(v),
+      delta: x.c.ad_aov, sub: "from ads" } },
+    { id: "cpa", name: "Cost per order", note: "Ad spend ÷ orders from ads", group: "Core", make: (x) => ok(x.k.cpa) && {
       label: K.term("cpa"), value: fmt.inr(x.k.cpa), delta: x.c.cpa, good: "down" } },
-    { id: "cpm", name: "Cost per 1,000 views", note: "What reach costs", make: (x) => ok(x.k.cpm) && {
+    { id: "cpm", name: "Cost per 1,000 views", note: "What reach costs", group: "Traffic", make: (x) => ok(x.k.cpm) && {
       label: K.term("cpm"), value: fmt.inr(x.k.cpm), delta: x.c.cpm, good: "down" } },
-    { id: "cpc", name: "Cost per click", note: "Ad spend ÷ link clicks", make: (x) => ok(x.k.cpc) && {
+    { id: "cpc", name: "Cost per click", note: "Ad spend ÷ link clicks", group: "Traffic", make: (x) => ok(x.k.cpc) && {
       label: K.term("cpc"), value: fmt.inr(x.k.cpc), delta: x.c.cpc, good: "down" } },
+    { id: "ctr", name: "Link CTR", note: "Link clicks ÷ impressions", group: "Traffic", make: (x) => ok(x.k.ctr) && {
+      label: K.term("ctr"), value: pct2(x.k.ctr), delta: x.c.ctr } },
+    { id: "impressions", name: "Impressions", note: "Total times your ads were shown", group: "Traffic", make: (x) => ok(x.k.impressions) && {
+      label: K.label("Impressions", "Total times your ads were shown across Meta placements."), num: x.k.impressions, fmt: fmt.num, delta: x.c.impressions } },
+    { id: "reach", name: "Reach", note: "Unique people who saw your ads", group: "Traffic", make: (x) => ok(x.k.reach) && {
+      label: K.label("Reach", "Estimated unique people who saw your ads at least once."), num: x.k.reach, fmt: fmt.num, delta: x.c.reach } },
+    { id: "frequency", name: "Frequency", note: "Average times each person saw your ads", group: "Traffic", make: (x) => ok(x.k.frequency) && {
+      label: K.label("Frequency", "Impressions ÷ reach. Rising frequency can signal audience fatigue."), value: (+x.k.frequency).toFixed(2) + "×",
+      delta: x.c.frequency, good: "down" } },
+    { id: "link_clicks", name: "Link clicks", note: "Clicks on ad links to your store", group: "Traffic", make: (x) => ok(x.k.link_clicks) && {
+      label: K.label("Link clicks", "Clicks on links within your ads that led to destinations on or off Meta."), num: x.k.link_clicks, fmt: fmt.num, delta: x.c.link_clicks } },
+    { id: "lpv", name: "Landing page views", note: "Clicks that loaded your landing page", group: "Funnel", make: (x) => ok(x.k.lpv) && {
+      label: K.term("lpv"), num: x.k.lpv, fmt: fmt.num, delta: x.c.lpv } },
+    { id: "cost_per_lpv", name: "Cost per LPV", note: "Ad spend ÷ landing page views", group: "Funnel", make: (x) => ok(x.k.cost_per_lpv) && {
+      label: K.label("Cost per LPV", "What each loaded landing page view cost."), value: fmt.inr(x.k.cost_per_lpv), delta: x.c.cost_per_lpv, good: "down" } },
+    { id: "atc", name: "Add to cart", note: "People who added a product to cart", group: "Funnel", make: (x) => ok(x.k.atc) && {
+      label: K.term("atc"), num: x.k.atc, fmt: fmt.num, delta: x.c.atc } },
+    { id: "cost_per_atc", name: "Cost per ATC", note: "Ad spend ÷ add-to-cart events", group: "Funnel", make: (x) => ok(x.k.cost_per_atc) && {
+      label: K.label("Cost per ATC", "What each add-to-cart event cost."), value: fmt.inr(x.k.cost_per_atc), delta: x.c.cost_per_atc, good: "down" } },
+    { id: "ic", name: "Initiate checkout", note: "People who started checkout from ads", group: "Funnel", make: (x) => ok(x.k.ic) && {
+      label: K.label("Initiate checkout", "Checkout starts Meta attributes to your ads."), num: x.k.ic, fmt: fmt.num, delta: x.c.ic } },
+    { id: "cvr", name: "Click → Order CVR", note: "Purchases ÷ link clicks", group: "Funnel", make: (x) => ok(x.k.cvr) && {
+      label: K.label("Click → Order CVR", "Share of link clicks that turned into purchases."), value: pct2(x.k.cvr), delta: x.c.cvr } },
+    { id: "lpv_cvr", name: "LPV → Order CVR", note: "Purchases ÷ landing page views", group: "Funnel", make: (x) => ok(x.k.lpv_cvr) && {
+      label: K.label("LPV → Order CVR", "Share of landing page views that turned into purchases."), value: pct2(x.k.lpv_cvr), delta: x.c.lpv_cvr } },
+    { id: "thumbstop", name: "Thumbstop rate (3s)", note: "3-second video views ÷ impressions", group: "Video", make: (x) => ok(x.k.thumbstop_rate) && {
+      label: K.label("Thumbstop rate", "3-second video plays ÷ impressions. Measures opening hook strength."), value: pct1(x.k.thumbstop_rate),
+      delta: x.c.thumbstop_rate, sub: "3s views ÷ imp" } },
+    { id: "hook_hold", name: "Hook hold rate", note: "ThruPlays ÷ 3-second video views", group: "Video", make: (x) => ok(x.k.hook_hold_rate) && {
+      label: K.label("Hook hold rate", "ThruPlays ÷ 3-second video views. Measures how well video keeps viewers watching."), value: pct1(x.k.hook_hold_rate),
+      delta: x.c.hook_hold_rate, sub: "ThruPlays ÷ 3s" } },
   ];
-  const BY = new Map(CATALOG.map((m) => [m.id, m]));
-  const chosen = () => { const v = (K.prefs.get("metrics") || {}).overview; return Array.isArray(v) && v.length ? v.filter((id) => BY.has(id)).slice(0, MAX) : DEFAULT; };
 
   function overviewHeadline(t, ov, liveMode, S, pa, be) {
     const live = (ov && ov.campaigns && ov.campaigns.live) || [];
@@ -114,57 +148,44 @@
     const st = t.store || {}, sc = st.change || {};
     const pa = ok(k.profit_after_ads) ? +k.profit_after_ads : null, gap = ok(be) && ok(k.roas) && be ? k.roas / be - 1 : null;
     const x = { k, c, S, be, st, sc, pa, hidden: !!t.money_hidden };
-    const numbers = chosen().map((id) => { const n = BY.get(id).make(x); return n ? { id: "td-" + id, labels: lab, ...n } : null; }).filter(Boolean);
+    const resolvedCatalog = CATALOG.map((m) => {
+      const spec = m.make(x);
+      return {
+        id: m.id,
+        name: m.name,
+        note: m.note,
+        group: m.group,
+        available: Boolean(spec),
+        make: () => (spec ? { id: "td-" + m.id, labels: lab, ...spec } : null),
+      };
+    });
     const headline = overviewHeadline(t, ov, liveMode, S, pa, be);
+    const baseOpts = {
+      headline,
+      metricsKey: "overview",
+      catalog: resolvedCatalog,
+      defaults: DEFAULT,
+      max: MAX,
+      editLabel: "Edit metrics",
+      tools,
+    };
     const node = t.money_hidden && !ok(k.profit_after_ads)
-      ? K.takeaway({ headline, verdict: "neutral", status: "Profit hidden by the owner", numbers, max: MAX, tools,
+      ? K.takeaway({ ...baseOpts, verdict: "neutral", status: "Profit hidden by the owner",
         notes: (t.alerts || []).map((a) => a.text).filter((y) => !/break-even|profit/i.test(y)) })
       : K.takeaway({
-        headline,
+        ...baseOpts,
         verdict: pa === null ? "neutral" : pa < 0 ? "bad" : gap !== null && gap < 0 ? "attention" : "good",
         status: gap !== null ? `${Math.round(Math.abs(gap) * 100)}% ${gap < 0 ? "below" : "above"} break-even`
           : pa === null ? "Profit unavailable" : pa < 0 ? "Estimated loss" : pa > 0 ? "Estimated profit" : "Break-even",
         say: pa === null ? "Profit needs Meta sales and store cost data." : `Estimated profit after ads: ${fmt.inr(pa, { sign: true })} over ${S.length} days.`,
-        notes: (t.alerts || []).map((a) => a.text).filter((y) => !/under break-even/i.test(y)),
-        numbers, max: MAX, tools });
+        notes: (t.alerts || []).map((a) => a.text).filter((y) => !/under break-even/i.test(y)) });
     node.classList.add("td-tiles");
-    if (numbers.length > 6) node.classList.add("td-many");
     return node;
-  }
-
-  /* ------------------------------------------------------------------ edit tiles: add, remove and order the headline numbers */
-  function editTiles(onSave) {
-    let ids = chosen().slice();
-    let box = null;
-    const save = (next) => { ids = next; K.prefs.set({ metrics: { ...(K.prefs.get("metrics") || {}), overview: ids } }); onSave(); draw(); };
-    const move = (i, j) => { const o = ids.slice(); [o[i], o[j]] = [o[j], o[i]]; save(o); };
-    function draw() {
-      if (!box) return;
-      const off = CATALOG.filter((m) => !ids.includes(m.id));
-      box.replaceChildren(
-        h("p", { class: "td-mhint" }, `Shown, in this order · ${ids.length} of ${MAX}`),
-        h("ol", { class: "td-mlist" }, ids.map((id, i) => {
-          const m = BY.get(id);
-          return h("li", { class: "td-mrow on" },
-            h("span", { class: "td-mchk" }, h("span", null, h("b", null, m.name), h("small", null, m.note))),
-            h("span", { class: "td-mmv" },
-              h("button", { type: "button", class: "icon-btn", "aria-label": `Move ${m.name} left`, title: "Move left", disabled: i === 0 || null, onclick: () => move(i, i - 1) }, "↑"),
-              h("button", { type: "button", class: "icon-btn", "aria-label": `Move ${m.name} right`, title: "Move right", disabled: i === ids.length - 1 || null, onclick: () => move(i, i + 1) }, "↓"),
-              h("button", { type: "button", class: "btn text sm", disabled: ids.length <= 1 || null, onclick: () => save(ids.filter((y) => y !== id)) }, "Remove")));
-        })),
-        h("p", { class: "td-mhint" }, ids.length >= MAX ? `Full: remove one to add another` : "Add a tile"),
-        h("ul", { class: "td-mlist" }, off.map((m) => h("li", { class: "td-mrow" },
-          h("span", { class: "td-mchk" }, h("span", null, h("b", null, m.name), h("small", null, m.note))),
-          h("button", { type: "button", class: "btn line sm", disabled: ids.length >= MAX || null, onclick: () => save([...ids, m.id]) }, "Add")))),
-        h("div", { class: "td-mfoot" }, h("button", { type: "button", class: "btn text sm", onclick: () => save(DEFAULT.slice()) }, "Reset to default")));
-    }
-    UI.drawer({ title: "Edit tiles", sub: "Pick the numbers at the top of the Overview and their order. Saved for you.", width: 420,
-      body: (el) => { box = h("div", { class: "td-medit" }); el.append(box); draw(); } });
   }
 
   /* ------------------------------------------------------------------ today so far: a live, read-only snapshot (the Today date pick) */
   function liveState(ctx, first) {
-    const L = { data: first, box: null, onState: null, timer: null };
+    const L = { data: first, box: null, editSlot: null, onState: null, timer: null, be: null, moneyHidden: false };
     L.running = () => !!(L.data && L.data.state === "running");
     const poll = () => { clearTimeout(L.timer); L.timer = setTimeout(async () => {
       try {
@@ -194,9 +215,10 @@
     L.earlyPill = h("span", { class: "pill hold td-early-pill", hidden: true }, "Too early to judge");
     K.tip(L.earlyPill, "Meta purchases lag 2–4h early in the day, so ₹0 sales right after midnight is normal. [[attribution]]");
     L.asOf = h("span", { class: "td-asof num" });
+    L.editSlot = h("span", { class: "td-edit-slot" });
     L.box = h("div");
     const sec = h("section", { class: "card td-live", "aria-label": "Today so far" },
-      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Meta's numbers for today, read live. The rest of the screen shows the last 30 whole days."), L.earlyPill, L.asOf, ref), L.box);
+      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Meta's numbers for today, read live. The rest of the screen shows the last 30 whole days."), L.earlyPill, L.asOf, L.editSlot, ref), L.box);
     drawLive(L);
     return sec;
   }
@@ -214,7 +236,8 @@
     if (!L.box) return;
     const d = L.data || {}, s = d.fresh ? d.snapshot : null;
     L.box.replaceChildren();
-    if (L.asOf) L.asOf.textContent = s ? `Meta · updated ${s.as_of.slice(11, 16)}` : "";
+    if (L.editSlot) L.editSlot.replaceChildren();
+    if (L.asOf) L.asOf.textContent = s ? `Meta · updated ${String(s.as_of || "").slice(11, 16)}` : "";
     const early = isTooEarly(s);
     if (L.earlyPill) L.earlyPill.hidden = !early;
     if (!s) {
@@ -223,13 +246,82 @@
       return;
     }
     const m = s.meta || {}, st = s.store;
-    L.box.append(K.kpis([
-      K.kpi({ id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: early ? "Day just started" : null }),
-      K.kpi({ id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Lags 2–4h" : "from ads" }),
-      K.kpi({ id: "lv-roas", label: K.term("roas"), value: early ? "—" : ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: early ? "Too early" : null }),
-      K.kpi({ id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Early read" : null }),
-      K.kpi({ id: "lv-store", label: "Store revenue", value: st ? fmt.inr(st.revenue) : "—", sub: st ? `${fmt.num(st.orders)} orders` : "Loads overnight" }),
-    ], { cols: 5 }));
+    const liveCpa = ok(m.cpa) ? +m.cpa : (ok(m.spend) && +m.purchases > 0 ? +m.spend / +m.purchases : null);
+    const liveCpm = ok(m.cpm) ? +m.cpm : (ok(m.spend) && +m.impressions > 0 ? (+m.spend * 1000) / +m.impressions : null);
+    const liveCpc = ok(m.cpc) ? +m.cpc : (ok(m.spend) && +m.link_clicks > 0 ? +m.spend / +m.link_clicks : null);
+    const liveCtr = ok(m.ctr) ? +m.ctr : (+m.impressions > 0 && ok(m.link_clicks) ? (+m.link_clicks * 100) / +m.impressions : null);
+    const liveCvr = ok(m.cvr) ? +m.cvr : (+m.link_clicks > 0 && ok(m.purchases) ? (+m.purchases * 100) / +m.link_clicks : null);
+    const liveAov = ok(m.aov) ? +m.aov : (+m.purchases > 0 && ok(m.revenue) ? +m.revenue / +m.purchases : null);
+    const storeAov = st && +st.orders > 0 && ok(st.revenue) ? +st.revenue / +st.orders : null;
+    const liveMer = st && ok(st.revenue) && +m.spend > 0 ? +st.revenue / +m.spend : null;
+
+    const liveCatalog = [
+      { id: "spend", name: "Spend", note: "What Meta has charged so far today", group: "Core", make: () => ({
+        id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: early ? "Day just started" : null }) },
+      { id: "rev", name: "Revenue", note: "Ad-attributed sales Meta reports today", group: "Core", make: () => ({
+        id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Lags 2–4h" : "from ads" }) },
+      { id: "roas", name: "ROAS", note: "Return on ad spend so far today", group: "Core", make: () => ({
+        id: "lv-roas", label: K.term("roas"), value: early ? "—" : ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: early ? "Too early" : null }) },
+      { id: "orders", name: "Orders", note: "Purchases Meta counts today", group: "Core", make: () => ({
+        id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Early read" : null }) },
+      { id: "store", name: "Store revenue", note: "Every order in your store today", group: "Store", make: () => ({
+        id: "lv-store", label: "Store revenue", value: st ? fmt.inr(st.revenue) : "—", sub: st ? `${fmt.num(st.orders)} orders` : "Loads overnight" }) },
+      { id: "cpa", name: "Cost per order (CPA)", note: "Today's spend ÷ Meta purchases", group: "Efficiency", make: () => (
+        early ? { id: "lv-cpa", label: K.term("cpa"), value: "—", sub: "Too early" }
+          : ok(liveCpa) ? { id: "lv-cpa", label: K.term("cpa"), value: fmt.inr(liveCpa) } : null) },
+      { id: "cpm", name: "Cost per 1,000 views (CPM)", note: "What reach is costing today", group: "Traffic", make: () => (
+        ok(liveCpm) ? { id: "lv-cpm", label: K.term("cpm"), value: fmt.inr(liveCpm) } : null) },
+      { id: "cpc", name: "Cost per link click (CPC)", note: "Today's spend ÷ link clicks", group: "Traffic", make: () => (
+        ok(liveCpc) ? { id: "lv-cpc", label: K.term("cpc"), value: fmt.inr(liveCpc) } : null) },
+      { id: "ctr", name: "Link CTR", note: "Today's link clicks ÷ impressions", group: "Traffic", make: () => (
+        ok(liveCtr) ? { id: "lv-ctr", label: K.term("ctr"), value: pct2(liveCtr) } : null) },
+      { id: "cvr", name: "Click → Order CVR", note: "Today's purchases ÷ link clicks", group: "Funnel", make: () => (
+        early ? { id: "lv-cvr", label: "Click → Order CVR", value: "—", sub: "Too early" }
+          : ok(liveCvr) ? { id: "lv-cvr", label: "Click → Order CVR", value: pct2(liveCvr) } : null) },
+      { id: "aov", name: "Meta AOV", note: "Today's ad revenue ÷ ad purchases", group: "Core", make: () => (
+        early ? { id: "lv-aov", label: "Meta AOV", value: "—", sub: "Too early" }
+          : ok(liveAov) ? { id: "lv-aov", label: "Meta AOV", value: fmt.inr(liveAov) } : null) },
+      { id: "impressions", name: "Impressions", note: "Times your ads were shown today", group: "Traffic", make: () => (
+        ok(m.impressions) ? { id: "lv-impressions", label: "Impressions", value: fmt.num(m.impressions) } : null) },
+      { id: "clicks", name: "Link clicks", note: "Ad link clicks today", group: "Traffic", make: () => (
+        ok(m.link_clicks) ? { id: "lv-clicks", label: "Link clicks", value: fmt.num(m.link_clicks) } : null) },
+      { id: "store_orders", name: "Store orders", note: "Every order placed in your store today", group: "Store", make: () => (
+        st && ok(st.orders) ? { id: "lv-store_orders", label: "Store orders", value: fmt.num(st.orders) } : null) },
+      { id: "store_aov", name: "Store AOV", note: "Today's store revenue ÷ store orders", group: "Store", make: () => (
+        ok(storeAov) ? { id: "lv-store_aov", label: "Store AOV", value: fmt.inr(storeAov) } : null) },
+      { id: "mer", name: "Blended MER (today)", note: "Today's store revenue ÷ ad spend", group: "Efficiency", make: () => (
+        ok(liveMer) ? { id: "lv-mer", label: K.term("mer"), value: fmt.roas(liveMer, { exact: true }), sub: "store ÷ spend" } : null) },
+    ];
+    if (!L.moneyHidden) {
+      liveCatalog.push({
+        id: "est_pa",
+        name: "Est. profit after ads",
+        note: "Ad sales at store break-even margin minus today's spend",
+        group: "Profit",
+        make: () => {
+          if (!ok(L.be) || !(+L.be > 0) || !(+m.spend > 0)) return null;
+          const est = ((ok(m.revenue) ? +m.revenue : 0) / +L.be) - (+m.spend);
+          return {
+            id: "lv-est_pa",
+            label: "Est. profit after ads",
+            value: early ? "—" : fmt.inr(est, { sign: true }),
+            sub: early ? "Too early" : "at store margin",
+          };
+        },
+      });
+    }
+
+    const strip = K.metricStrip({
+      key: "today_live",
+      title: "Today so far metrics",
+      sub: "Drag to rearrange or add/remove live metrics for today. Saved automatically.",
+      catalog: liveCatalog,
+      defaults: ["spend", "rev", "roas", "orders", "store"],
+      max: 10,
+      cols: 5,
+    });
+    if (L.editSlot) L.editSlot.replaceChildren(strip.editBtn);
+    L.box.append(strip.el);
   }
 
   /* ------------------------------------------------------------------ the goal line and its sheet */
@@ -530,6 +622,8 @@
     // When Today is selected, put Today so far RIGHT AT THE TOP and auto-refresh live Meta MCP + Metabase on launch!
     if (liveMode) {
       const L = liveState(ctx, live);
+      L.be = t && ok(t.breakeven_roas) ? +t.breakeven_roas : null;
+      L.moneyHidden = !!(t && t.money_hidden) || !!window.UI.moneyHidden;
       el.append(liveBlock(L));
       const s = live && live.fresh ? live.snapshot : null;
       const old = !s || (Date.now() - new Date(s.as_of).getTime()) > 5 * 60e3;
@@ -538,18 +632,9 @@
       if (old && !L.running() && !done) { try { sessionStorage.setItem(key, "1"); } catch (e) { /* private window */ } L.start({ quiet: true }); }
     }
     if (t && t.series && t.series.length) {   // the tiles: the picked dates (the last 30 whole days when Today is picked)
-      let hd = null;
-      const drawHeader = () => {
-        const edit = h("button", { type: "button", class: "btn line sm td-edm" }, html(PEN), "Edit tiles");
-        edit.addEventListener("click", () => editTiles(drawHeader));
-        K.tip(edit, { body: "Add, remove or reorder these numbers.", more: "tiles" });
-        // Today picked: the tiles are the last 30 whole days, so say which days (the date button names today)
-        const span = liveMode ? h("span", { class: "muted sm td-span" }, `Last 30 days: ${fmt.range(r.from, r.to)}`) : null;
-        const next = header(t, span ? [span, edit] : [edit], ov, liveMode);
-        if (hd) hd.replaceWith(next); else el.append(next);
-        hd = next;
-      };
-      drawHeader();
+      // Today picked: the tiles are the last 30 whole days, so say which days (the date button names today)
+      const span = liveMode ? h("span", { class: "muted sm td-span" }, `Last 30 days: ${fmt.range(r.from, r.to)}`) : null;
+      el.append(header(t, span ? [span] : [], ov, liveMode));
     } else if (!liveMode) {
       el.append(K.card({ id: "ov-none", title: "No ad days in these dates", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No ad days in this range",
         action: { label: "Show last 30 days", onClick: () => { try { sessionStorage.setItem("aib-range-pick", "30d"); } catch (e) { /* private window */ } location.reload(); } } }) }));

@@ -335,7 +335,7 @@
     const on = { campaign: 0, adset: 0, ad: 0 };
     for (const r of rows) if (isOn(r)) on[r.level] = (on[r.level] || 0) + 1;
     const issues = rows.filter((r) => /ISSUES|DISAPPROVED/.test(r.effective || ""));
-    return { be, camps, spent, spend, day, buys, roas: spend ? rev / spend : null, poas: gp !== null && spend ? gp / spend : null,
+    return { be, camps, spent, spend, day, buys, rev, roas: spend ? rev / spend : null, poas: gp !== null && spend ? gp / spend : null,
       under, underSpend, share: spend ? underSpend / spend : null, on, issues, drag: under.slice().sort((a, b) => n(b.spend) - n(a.spend))[0] };
   }
   function findInTree(r, ctx) {
@@ -353,18 +353,49 @@
     if (d.dry_run) notes.push("Dry run: Pause and Turn on only record a ticket");
     if (F.issues.length) notes.push(`${plural(F.issues.length, "item has", "items have")} issues`);
     const noBe = !!d.money_hidden && !ok(F.be);   // the owner hides break-even from this person: no verdict against it
+    const rev = ok(F.rev) ? F.rev : (ok(F.roas) && F.spend > 0 ? F.roas * F.spend : null);
+    const catalog = [
+      { id: "spend", name: "Spend, 7d", group: "Spend", note: "Total campaign spend over the last 7 days",
+        make: () => ({ id: "ads-spend", label: `${K.word("spend")}, 7d`, num: F.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.inr(F.day)} on ${fmt.date(d.to)}`, spark: daySpend, labels: days }) },
+      { id: "buys", name: "Purchases, 7d", group: "Sales", note: "Meta-attributed purchases over the last 7 days",
+        make: () => ({ id: "ads-buys", label: "Purchases, 7d", num: F.buys, fmt: fmt.num, sub: F.buys ? `${fmt.inr(F.spend / F.buys)} each` : null }) },
+      { id: "roas", name: "ROAS, 7d", group: "Return", note: "Meta sales ÷ ad spend over the last 7 days",
+        make: () => ({ id: "ads-roas", label: K.term("roas"), value: fmt.roas(F.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : "7 days" }) },
+      { id: "poas", name: "POAS, 7d", group: "Return", note: "Gross profit per ₹1 of ad spend over 7 days",
+        make: () => (d.poas ? { id: "ads-poas", label: K.term("poas"), value: fmt.roas(F.poas, { exact: true }), sub: "pays above 1×", help: "Gross profit per ₹1 of ad spend, 7 days. Above 1× the ads pay for themselves." } : null) },
+      { id: "on", name: "On now", group: "Delivery", note: "Campaigns, ad sets and ads delivering now",
+        make: () => ({ id: "ads-on", label: "On now", value: fmt.num(F.on.campaign), sub: `${fmt.num(F.on.adset)} ad sets · ${fmt.num(F.on.ad)} ads`, help: "Campaigns delivering now, as Meta reported at the last sync." }) },
+      { id: "rev", name: "Meta revenue, 7d", group: "Sales", note: "Estimated Meta-attributed sales over 7 days",
+        make: () => (rev !== null && F.spend > 0 ? { id: "ads-rev", label: "Meta revenue, 7d", num: rev, fmt: (v) => fmt.inr(v), sub: F.buys ? `${fmt.num(F.buys)} purchases` : "7 days",
+          help: "Estimated sales Meta credits across campaigns over the last 7 days." } : null) },
+      { id: "cpa", name: "Cost per order, 7d", group: "Efficiency", note: "7-day ad spend ÷ Meta purchases",
+        make: () => (F.buys > 0 && F.spend > 0 ? { id: "ads-cpa", label: K.term("cpa"), num: F.spend / F.buys, fmt: (v) => fmt.inr(v), sub: `${fmt.num(F.buys)} purchases`,
+          help: "Average ad spend per purchase over the last 7 days." } : null) },
+      { id: "aov", name: "Meta AOV, 7d", group: "Sales", note: "Average order value on 7-day Meta sales",
+        make: () => (F.buys > 0 && rev !== null && rev > 0 ? { id: "ads-aov", label: K.term("aov"), num: rev / F.buys, fmt: (v) => fmt.inr(v), sub: "7 days",
+          help: "Estimated Meta revenue ÷ purchases over the last 7 days." } : null) },
+      { id: "daily", name: "Latest day spend", group: "Spend", note: "Ad spend on the most recent day in data",
+        make: () => (ok(F.day) ? { id: "ads-day", label: "Latest day spend", num: F.day, fmt: (v) => fmt.inr(v), sub: d.to ? fmt.date(d.to) : "last day",
+          help: "Total campaign spend on the latest day in the warehouse." } : null) },
+      { id: "under_spend", name: "Spend below b/e", group: "Risk", note: "7-day spend in campaigns under break-even ROAS",
+        make: () => (ok(F.be) && !noBe ? { id: "ads-under-sp", label: "Spend below b/e", num: F.underSpend, fmt: (v) => fmt.inr(v), sub: pct !== null ? `${pct}% of spend` : null,
+          help: `7-day spend in campaigns below break-even (${fmt.roas(F.be, { exact: true })}).` } : null) },
+      { id: "under_count", name: "Campaigns below b/e", group: "Risk", note: "Campaigns under break-even out of all campaigns",
+        make: () => (ok(F.be) && !noBe ? { id: "ads-under-ct", label: "Below break-even", value: `${F.under.length}/${F.camps.length}`, sub: F.spent.length ? `${F.spent.length} spent 7d` : "campaigns",
+          help: "Campaigns whose 7-day ROAS sits below break-even out of all campaigns." } : null) },
+      { id: "issues", name: "Items with issues", group: "Delivery", note: "Campaigns, ad sets or ads with issues or disapproved",
+        make: () => ({ id: "ads-issues", label: "With issues", num: F.issues.length, fmt: fmt.num, sub: F.issues.length ? "needs attention" : "all clear",
+          help: "Campaigns, ad sets or ads reported by Meta as disapproved or having delivery issues." }) },
+    ];
     return K.takeaway({
       verdict: !F.spend || noBe ? "neutral" : pct >= 50 ? "bad" : pct > 0 ? "attention" : "good",
       status: !F.spend ? "No spend" : noBe ? "Break-even hidden by the owner" : pct > 0 ? `${pct}% of spend below break-even` : "All spend above break-even",
       say: noBe ? `${fmt.inr(F.spend)} spent in the last 7 days.` : F.spend ? `${fmt.inr(F.underSpend)} of this week's ${fmt.inr(F.spend)} went to ${plural(F.under.length, "campaign", "campaigns")} under break-even ${fmt.roas(F.be, { exact: true })}.` : "Nothing spent in the last 7 days.",
       notes,
-      numbers: [
-        { id: "ads-spend", label: `${K.word("spend")}, 7d`, num: F.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.inr(F.day)} on ${fmt.date(d.to)}`, spark: daySpend, labels: days },
-        { id: "ads-buys", label: "Purchases, 7d", num: F.buys, fmt: fmt.num, sub: F.buys ? `${fmt.inr(F.spend / F.buys)} each` : null },
-        { id: "ads-roas", label: K.term("roas"), value: fmt.roas(F.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : "7 days" },
-        d.poas ? { id: "ads-poas", label: K.term("poas"), value: fmt.roas(F.poas, { exact: true }), sub: "pays above 1×", help: "Gross profit per ₹1 of ad spend, 7 days. Above 1× the ads pay for themselves." } : null,
-        { id: "ads-on", label: "On now", value: fmt.num(F.on.campaign), sub: `${fmt.num(F.on.adset)} ad sets · ${fmt.num(F.on.ad)} ads`, help: "Campaigns delivering now, as Meta reported at the last sync." },
-      ],
+      metricsKey: "ads",
+      defaults: ["spend", "buys", "roas", "poas", "on"],
+      max: 10,
+      catalog,
       action: F.drag ? { label: "Biggest drag", onClick: () => findInTree(F.drag, ctx) } : null,
       more: { title: "About these numbers", body: (b) => b.append(...[
         h("section", { class: "dr-sec" }, h("h3", null, "Dates"), h("p", null, `Numbers are ${fmt.range(d.from, d.to)} from the warehouse. Status is the latest Meta reported at the last sync.`)),

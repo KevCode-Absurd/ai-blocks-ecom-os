@@ -198,12 +198,19 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         frm, to = _window(con, frm, to)
         n = (pd.Timestamp(to) - pd.Timestamp(frm)).days + 1
         pfrm, pto = str(pd.Timestamp(frm) - pd.Timedelta(days=n))[:10], str(pd.Timestamp(frm) - pd.Timedelta(days=1))[:10]
-        q = ("SELECT date, spend, purchase_value, purchases, impressions, link_clicks, is_promo_day FROM main.meta_daily_insights "
-             "WHERE level='account' AND date BETWEEN ? AND ? ORDER BY date")
+        opt_cols = ("reach", "landing_page_views", "add_to_cart", "initiate_checkout", "video_3s_plays", "thruplays")
+        try:
+            avail = {str(r[0]).lower() for r in con.execute("DESCRIBE main.meta_daily_insights").fetchall()}
+        except Exception:  # noqa: BLE001
+            avail = set()
+        extra = "".join(f", {c}" for c in opt_cols if c in avail)
+        q = (f"SELECT date, spend, purchase_value, purchases, impressions, link_clicks, is_promo_day{extra} "
+             "FROM main.meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ? ORDER BY date")
         cur, prev = con.execute(q, [frm, to]).df(), con.execute(q, [pfrm, pto]).df()
+        num_cols = ("spend", "purchase_value", "purchases", "impressions", "link_clicks", *opt_cols)
         for df in (cur, prev):
-            for c in ("spend", "purchase_value", "purchases", "impressions", "link_clicks"):
-                df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+            for c in num_cols:
+                df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0) if c in df.columns else 0.0
         r1, w1 = _gp_ratio(con, frm, to)
         r0, w0 = _gp_ratio(con, pfrm, pto)
         cur, prev = _with_gp(cur, r1, w1), _with_gp(prev, r0, w0)
@@ -219,10 +226,23 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
 
     def kpis(df):
         s, v, p, gp = df.spend.sum(), df.purchase_value.sum(), df.purchases.sum(), df.gross_profit.sum()
+        imp, clicks = df.impressions.sum(), df.link_clicks.sum()
+        reach = df.reach.sum()
+        lpv, atc, ic = df.landing_page_views.sum(), df.add_to_cart.sum(), df.initiate_checkout.sum()
+        v3s, thru = df.video_3s_plays.sum(), df.thruplays.sum()
         return {"spend": _num(s, 0), "revenue": _num(v, 0), "roas": _num(_div(v, s)), "purchases": _num(p, 0),
                 "cpa": _num(_div(s, p), 0), "gross_profit": _num(gp, 0), "profit_after_ads": _num(gp - s, 0),
-                "profit_roas": _num(_div(gp, s)), "cpm": _num(_div(s * 1000, df.impressions.sum()), 0),
-                "cpc": _num(_div(s, df.link_clicks.sum()), 1), "aov": _num(_div(v, p), 0)}
+                "profit_roas": _num(_div(gp, s)), "cpm": _num(_div(s * 1000, imp), 0),
+                "cpc": _num(_div(s, clicks), 1), "aov": _num(_div(v, p), 0),
+                "impressions": _num(imp, 0), "reach": _num(reach, 0) if reach > 0 else None,
+                "frequency": _num(_div(imp, reach), 2), "link_clicks": _num(clicks, 0),
+                "ctr": _num(_div(clicks * 100, imp), 2), "lpv": _num(lpv, 0) if lpv > 0 else None,
+                "cost_per_lpv": _num(_div(s, lpv), 0), "atc": _num(atc, 0) if atc > 0 else None,
+                "cost_per_atc": _num(_div(s, atc), 0), "ic": _num(ic, 0) if ic > 0 else None,
+                "cvr": _num(_div(p * 100, clicks), 2), "lpv_cvr": _num(_div(p * 100, lpv), 2),
+                "ad_aov": _num(_div(v, p), 0),
+                "thumbstop_rate": _num(_div(v3s * 100, imp), 2) if v3s > 0 else None,
+                "hook_hold_rate": _num(_div(thru * 100, v3s), 2) if thru > 0 else None}
 
     k, kp = kpis(cur), kpis(prev)
     change = {key: (_num((k[key] - kp[key]) / abs(kp[key]), 3) if k[key] is not None and kp[key] else None) for key in k}

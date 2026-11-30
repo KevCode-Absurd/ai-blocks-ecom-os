@@ -71,21 +71,68 @@
   }
   function header(d, pick) {
     const F = facts(d), days = accountDays(d), lab = days.map((x) => x.date);
+    const T = F.T;
+    const spend = ok(T.spend) ? +T.spend : null;
+    const rev = ok(T.purchase_value) ? +T.purchase_value : null;
+    const buys = ok(T.purchases) ? +T.purchases : null;
+    const gp = ok(T.gross_profit) ? +T.gross_profit : null;
+    const impr = ok(T.impressions) ? +T.impressions : null;
+    const clicks = ok(T.link_clicks) ? +T.link_clicks : null;
+    const lpv = ok(T.landing_page_views) ? +T.landing_page_views : null;
+    const catalog = [
+      { id: "pa", name: "Profit after ads", group: "Profit", note: "Gross profit on Meta sales minus ad spend",
+        make: () => ({ id: "pf-pa", label: K.term("pa"), num: F.pa, fmt: (v) => fmt.inr(v, { sign: true }), sub: days.length === 1 ? fmt.date(days[0].date) : `${days.length} days`, spark: days.map((x) => x.profit), labels: lab, sparkFmt: (v) => fmt.inr(v, { sign: true }) }) },
+      { id: "roas", name: "ROAS", group: "Return", note: "Sales Meta credits ÷ ad spend",
+        make: () => ({ id: "pf-roas", label: K.term("roas"), value: fmt.roas(T.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : null,
+          help: `Sales Meta credits ÷ ad spend. Below break-even (${fmt.roas(F.be, { exact: true })}) the gross profit does not cover the ads.` }) },
+      { id: "spend", name: "Ad spend", group: "Spend", note: "Total ad spend across campaigns in range",
+        make: () => ({ id: "pf-spend", label: K.term("spend"), num: T.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.num(T.purchases)} orders`, spark: days.map((x) => x.spend), labels: lab }) },
+      { id: "gp", name: "Gross profit", group: "Profit", note: "Gross profit on Meta sales before ad spend",
+        make: () => ({ id: "pf-gp", label: K.term("gp"), num: T.gross_profit, fmt: (v) => fmt.inr(v), sub: `on ${fmt.inr(T.purchase_value)}` }) },
+      { id: "lost", name: "Lost by losers", group: "Profit", note: "Combined loss from campaigns under break-even",
+        make: () => ({ id: "pf-lost", label: "Lost by losers", value: fmt.inr(F.lost, { sign: true }), sub: `${F.losers.length}/${F.C.length} campaigns`,
+          help: "What the campaigns whose gross profit did not cover their spend lost, added up." }) },
+      { id: "poas", name: "POAS", group: "Return", note: "Gross profit per ₹1 of ad spend",
+        make: () => (gp !== null && spend !== null && spend > 0 ? { id: "pf-poas", label: K.term("poas"), value: fmt.roas(gp / spend, { exact: true }), sub: "1.00× break-even",
+          help: "Gross profit ÷ ad spend. Above 1× the ads pay for themselves." } : null) },
+      { id: "revenue", name: "Meta revenue", group: "Sales", note: "Sales Meta credits to ads in this range",
+        make: () => (rev !== null ? { id: "pf-rev", label: "Meta revenue", num: rev, fmt: (v) => fmt.inr(v), sub: buys !== null ? `${fmt.num(buys)} orders` : null,
+          help: "Total purchase value Meta attributes to campaigns in this date range." } : null) },
+      { id: "orders", name: "Meta orders", group: "Sales", note: "Purchases Meta attributes to ads",
+        make: () => (buys !== null ? { id: "pf-orders", label: "Meta orders", num: buys, fmt: fmt.num, sub: spend !== null && buys > 0 ? `${fmt.inr(spend / buys)} CPA` : null,
+          help: "Total purchases Meta credits to campaigns in this date range." } : null) },
+      { id: "cpa", name: "Cost per order", group: "Efficiency", note: "Ad spend ÷ Meta orders",
+        make: () => (spend !== null && buys !== null && buys > 0 ? { id: "pf-cpa", label: K.term("cpa"), num: spend / buys, fmt: (v) => fmt.inr(v), sub: `${fmt.num(buys)} orders`,
+          help: "Average ad spend per Meta-attributed purchase." } : null) },
+      { id: "aov", name: "Meta AOV", group: "Sales", note: "Average order value on Meta-attributed sales",
+        make: () => (rev !== null && buys !== null && buys > 0 ? { id: "pf-aov", label: K.term("aov"), num: rev / buys, fmt: (v) => fmt.inr(v), sub: "Meta orders",
+          help: "Meta revenue ÷ Meta orders." } : null) },
+      { id: "margin", name: "Gross margin %", group: "Profit", note: "Gross profit as a share of Meta revenue",
+        make: () => (gp !== null && rev !== null && rev > 0 ? { id: "pf-margin", label: "Gross margin", value: fmt.pct(gp / rev), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : "of Meta sales",
+          help: "Gross profit ÷ Meta revenue: share of sales left after product, shipping, fees and returns, before ad spend." } : null) },
+      { id: "winners", name: "Profitable campaigns", group: "Campaigns", note: "Campaigns making money after ads out of all spending",
+        make: () => (F.C.length ? { id: "pf-win", label: "Profitable", value: `${F.winners.length}/${F.C.length}`, sub: F.noSaleC.length ? `${F.noSaleC.length} no sale` : `${F.losers.length} losing`,
+          help: "Campaigns with positive profit after ads out of every campaign that spent in this range." } : null) },
+      { id: "cpm", name: "CPM", group: "Funnel", note: "Cost per 1,000 ad impressions",
+        make: () => (impr !== null && impr > 0 && spend !== null ? { id: "pf-cpm", label: K.term("cpm"), num: (spend * 1000) / impr, fmt: (v) => fmt.inr(v), sub: `${fmt.num(impr)} impr.`,
+          help: "Ad spend × 1,000 ÷ impressions across all campaigns." } : null) },
+      { id: "ctr", name: "Link CTR", group: "Funnel", note: "Share of impressions that clicked the link",
+        make: () => (impr !== null && impr > 0 && clicks !== null && clicks > 0 ? { id: "pf-ctr", label: K.term("ctr"), value: fmt.pct(clicks / impr), sub: `${fmt.num(clicks)} clicks`,
+          help: "Link clicks ÷ impressions across all campaigns." } : null) },
+      { id: "lpv_cvr", name: "LPV → Order CVR", group: "Funnel", note: "Share of landing page views that purchased",
+        make: () => (lpv !== null && lpv > 0 && buys !== null ? { id: "pf-lpv-cvr", label: "LPV → Order CVR", value: fmt.pct(buys / lpv), sub: `${fmt.num(lpv)} views`,
+          help: "Meta orders ÷ landing page views across all campaigns." } : null) },
+    ];
     return K.takeaway({
       headline: profitHeadline(d, F, days, pick),
       verdict: !F.C.length ? "neutral" : F.pa < 0 ? "bad" : F.gap !== null && F.gap < 0 ? "attention" : "good",
       status: !F.C.length ? "No spend" : F.gap === null ? (F.pa < 0 ? "Losing money" : "Making money") : F.gap < 0 ? `${Math.round(-F.gap * 100)}% below break-even` : `${Math.round(F.gap * 100)}% above break-even`,
       say: F.C.length ? `${F.winners.length} of ${F.C.length} campaigns make money after ads. ${F.tier[2]}` : "No campaign spent in these days.",
       notes: F.tier[1] === "pos" ? [] : [F.tier[0]],
-      numbers: [
-        { id: "pf-pa", label: K.term("pa"), num: F.pa, fmt: (v) => fmt.inr(v, { sign: true }), sub: days.length === 1 ? fmt.date(days[0].date) : `${days.length} days`, spark: days.map((x) => x.profit), labels: lab, sparkFmt: (v) => fmt.inr(v, { sign: true }) },
-        { id: "pf-roas", label: K.term("roas"), value: fmt.roas(F.T.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : null,
-          help: `Sales Meta credits ÷ ad spend. Below break-even (${fmt.roas(F.be, { exact: true })}) the gross profit does not cover the ads.` },
-        { id: "pf-spend", label: K.term("spend"), num: F.T.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.num(F.T.purchases)} orders`, spark: days.map((x) => x.spend), labels: lab },
-        { id: "pf-gp", label: K.term("gp"), num: F.T.gross_profit, fmt: (v) => fmt.inr(v), sub: `on ${fmt.inr(F.T.purchase_value)}` },
-        { id: "pf-lost", label: "Lost by losers", value: fmt.inr(F.lost, { sign: true }), sub: `${F.losers.length}/${F.C.length} campaigns`,
-          help: "What the campaigns whose gross profit did not cover their spend lost, added up." },
-      ],
+      metricsKey: "profit",
+      defaults: ["pa", "roas", "spend", "gp", "lost"],
+      max: 10,
+      catalog,
       action: F.drag ? { label: "Biggest drag", onClick: () => pick(F.drag) } : F.star ? { label: "Best campaign", onClick: () => pick(F.star) } : null,
       more: { title: "How profit is worked out", body: (b) => b.append(
         h("section", { class: "dr-sec" }, h("h3", null, "Gross profit"), h("p", null, d.how || "Gross profit minus ad spend.")),

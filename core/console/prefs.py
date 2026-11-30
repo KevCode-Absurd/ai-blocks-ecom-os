@@ -75,7 +75,7 @@ def clean(d) -> dict:
         out["layout"] = lay
     metrics = d.get("metrics")
     if isinstance(metrics, dict):
-        out["metrics"] = {str(sid): _ids(v)[:8] for sid, v in list(metrics.items())[:MAX_IDS] if ID.match(str(sid))}
+        out["metrics"] = {str(sid): _ids(v)[:12] for sid, v in list(metrics.items())[:MAX_IDS] if ID.match(str(sid))}
     return out
 
 

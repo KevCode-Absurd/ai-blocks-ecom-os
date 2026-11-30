@@ -49,6 +49,7 @@ def test_kit_loads_before_the_screens_and_hooks_the_rail():
     assert "window.K.rail(rail)" in lib
     kit = (UI / "kit.js").read_text(encoding="utf-8")
     for name in ("takeaway", "kpi", "help", "term", "details", "layout", "emptyState", "appearance",
+                 "openMetricEditor", "metricStrip",
                  "vbars", "stacked", "waterfall", "donut", "bullet", "calendar", "scatter"):
         assert name in kit, name
     for screen, key in (("today", "overview"), ("profit", "profit")):   # the rebuilt Overview saves its cards under a new key
@@ -61,8 +62,8 @@ def test_today_headline_metrics_are_saved_in_order_and_cleaned(tmp_path):
     root.mkdir()
     d = prefs.save(root, "owner", {"prefs": {"metrics": {"today": ["revenue", "poas", "bad id!", "revenue", "pa"], "Bad Screen": ["x"]}}})
     assert d["prefs"]["metrics"] == {"today": ["revenue", "poas", "pa"]}      # order kept, duplicates and odd ids dropped
-    d = prefs.save(root, "owner", {"prefs": {"metrics": {"today": [f"m{i}" for i in range(12)]}}})
-    assert len(d["prefs"]["metrics"]["today"]) == 8                           # never more than 8 kept
+    d = prefs.save(root, "owner", {"prefs": {"metrics": {"today": [f"m{i}" for i in range(16)]}}})
+    assert len(d["prefs"]["metrics"]["today"]) == 12                          # never more than 12 kept
     js = (UI / "screens" / "today.js").read_text(encoding="utf-8")
     assert '_revenue"' in js.split("const DEFAULT")[1].split("\n")[0]           # revenue is a default headline number
-    assert "/api/today/live" in js and "Edit tiles" in js
+    assert "/api/today/live" in js and "Edit metrics" in js and "K.metricStrip" in js

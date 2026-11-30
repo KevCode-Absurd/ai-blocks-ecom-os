@@ -51,11 +51,15 @@ def _num(v) -> float:
 
 
 def _totals(t: dict) -> dict:
-    s = t["spend"]
-    return {"spend": round(t["spend"], 2), "revenue": round(t["purchase_value"], 2), "purchases": int(t["purchases"]),
-            "impressions": int(t["impressions"]), "link_clicks": int(t["link_clicks"]),
-            "roas": round(t["purchase_value"] / s, 2) if s else None, "cpa": round(s / t["purchases"], 0) if t["purchases"] else None,
-            "cpm": round(s * 1000 / t["impressions"], 0) if t["impressions"] else None}
+    s, rev, pu, imp, lc = t["spend"], t["purchase_value"], t["purchases"], t["impressions"], t["link_clicks"]
+    return {"spend": round(s, 2), "revenue": round(rev, 2), "purchases": int(pu),
+            "impressions": int(imp), "link_clicks": int(lc),
+            "roas": round(rev / s, 2) if s else None, "cpa": round(s / pu, 0) if pu else None,
+            "cpm": round(s * 1000 / imp, 0) if imp else None,
+            "cpc": round(s / lc, 1) if lc else None,
+            "ctr": round(lc * 100 / imp, 2) if imp else None,
+            "cvr": round(pu * 100 / lc, 2) if lc else None,
+            "aov": round(rev / pu, 0) if pu else None}
 
 
 KEYS = ("spend", "purchase_value", "purchases", "impressions", "link_clicks")
