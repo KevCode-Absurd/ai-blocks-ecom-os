@@ -45,7 +45,7 @@
   /* Every tile the Overview can show. The person picks up to MAX and reorders them via K.takeaway's direct
      drag-and-drop or "Edit metrics" drawer; saved in prefs.metrics.overview. Missing numbers are skipped. */
   const MAX = 12;
-  const DEFAULT = ["ad_revenue", "spend", "gp_ads", "pa", "orders", "return"];
+  const DEFAULT = ["ad_revenue", "spend", "gp_ads", "pa", "orders", "roas", "poas"];
   const pct2 = (v) => (+v).toFixed(2) + "%";
   const pct1 = (v) => (+v).toFixed(1) + "%";
   const CATALOG = [
@@ -63,16 +63,12 @@
     { id: "orders", name: "Orders", note: "Purchases Meta counts", group: "Core", make: (x) => ({
       label: K.label("Orders", "Purchases Meta counts from its ads. [[orders]]"), num: x.k.purchases, fmt: fmt.num, delta: x.c.purchases,
       sub: ok(x.st.orders) ? `${fmt.num(x.st.orders)} store` : null, spark: x.S.map((d) => d.purchases) }) },
-    { id: "return", name: "ROAS or POAS", note: "POAS when gross profit is known, else ROAS", group: "Core", make: (x) => (ok(x.k.profit_roas) && !x.hidden
-      ? { label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× break-even",
-        spark: x.S.map((d) => (ok(d.gross_profit) && d.spend ? d.gross_profit / d.spend : null)), sparkFmt: (v) => fmt.roas(v, { exact: true }) }
-      : { label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : null,
-        spark: x.S.map((d) => d.roas), sparkFmt: (v) => fmt.roas(v, { exact: true }) }) },
-    { id: "roas", name: "Return on ad spend", note: "Meta's sales for each rupee of ads", group: "Core", make: (x) => ({
-      label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : null,
+    { id: "roas", name: "Meta ROAS", note: "Meta-attributed sales ÷ Meta ad spend", group: "Core", make: (x) => ({
+      label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : "Meta sales ÷ spend",
       spark: x.S.map((d) => d.roas), sparkFmt: (v) => fmt.roas(v, { exact: true }) }) },
-    { id: "poas", name: "Profit on ad spend", note: "Gross profit for each rupee of ads", group: "Profit", make: (x) => ok(x.k.profit_roas) && {
-      label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× = break-even" } },
+    { id: "poas", name: "Meta POAS", note: "Gross profit on Meta sales ÷ Meta ad spend", group: "Profit", make: (x) => ok(x.k.profit_roas) && !x.hidden && {
+      label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× break-even",
+      spark: x.S.map((d) => (ok(d.gross_profit) && d.spend ? d.gross_profit / d.spend : null)), sparkFmt: (v) => fmt.roas(v, { exact: true }) } },
     { id: "revenue", name: "Store revenue", note: "Every order in your store, from ads or not", group: "Store", make: (x) => ok(x.st.revenue) && {
       label: K.label("Store revenue", "Every order in your store these days, from ads or not. [[store-sales]]"), num: x.st.revenue,
       fmt: (v) => fmt.inr(v), delta: x.sc.revenue, spark: x.S.map((d) => d.store_revenue) } },
@@ -197,6 +193,19 @@
   }
 
   function header(t, tools, ov, liveMode) {
+    // Migrate any saved legacy merged "return" tile into separate "roas" and "poas" tiles seamlessly.
+    try {
+      const saved = K.prefs && K.prefs.get && K.prefs.get("metrics.overview");
+      if (Array.isArray(saved) && saved.includes("return")) {
+        const next = [];
+        for (const id of saved) {
+          for (const repl of (id === "return" ? ["roas", "poas"] : [id])) {
+            if (!next.includes(repl)) next.push(repl);
+          }
+        }
+        K.prefs.set && K.prefs.set("metrics.overview", next.slice(0, MAX));
+      }
+    } catch (e) { /* noop */ }
     const k = t.kpis || {}, c = t.change || {}, S = t.series || [], be = t.breakeven_roas, lab = S.map((d) => d.date);
     const st = t.store || {}, sc = st.change || {};
     const pa = ok(k.profit_after_ads) ? +k.profit_after_ads : null, gap = ok(be) && ok(k.roas) && be ? k.roas / be - 1 : null;
@@ -369,7 +378,7 @@
         id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: early ? "Day just started" : null }) },
       { id: "rev", name: "Revenue", note: "Ad-attributed sales Meta reports today", group: "Core", make: () => ({
         id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Lags 2–4h" : "from ads" }) },
-      { id: "roas", name: "ROAS", note: "Return on ad spend so far today", group: "Core", make: () => ({
+      { id: "roas", name: "Meta ROAS", note: "Meta-attributed sales ÷ Meta ad spend today", group: "Core", make: () => ({
         id: "lv-roas", label: K.term("roas"), value: early ? "—" : ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: early ? "Too early" : null }) },
       { id: "orders", name: "Orders", note: "Purchases Meta counts today", group: "Core", make: () => ({
         id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Early read" : null }) },
@@ -402,6 +411,22 @@
         ok(liveMer) ? { id: "lv-mer", label: K.term("mer"), value: fmt.roas(liveMer, { exact: true }), sub: "store ÷ spend" } : null) },
     ];
     if (!L.moneyHidden) {
+      liveCatalog.push({
+        id: "poas",
+        name: "Meta POAS (est.)",
+        note: "Estimated gross profit on Meta sales ÷ Meta ad spend today",
+        group: "Profit",
+        make: () => {
+          if (!ok(L.be) || !(+L.be > 0) || !(+m.spend > 0)) return null;
+          const gp = (ok(m.revenue) ? +m.revenue : 0) / +L.be;
+          return {
+            id: "lv-poas",
+            label: K.term("poas"),
+            value: early ? "—" : fmt.roas(gp / +m.spend, { exact: true }),
+            sub: early ? "Too early" : "1.00× break-even",
+          };
+        },
+      });
       liveCatalog.push({
         id: "est_pa",
         name: "Est. profit after ads",
