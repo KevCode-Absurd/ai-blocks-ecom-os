@@ -1339,11 +1339,27 @@
       const r = linkedProfitRange() || state.range;
       const from = (r && ((r.live && r.asked && r.asked.from) || r.from || (r.asked && r.asked.from))) || "";
       const to = (r && ((r.live && r.asked && r.asked.to) || r.to || (r.asked && r.asked.to))) || "";
+      toast("Building formatted Excel workbook…", "ok");
+      // Desktop app (PyWebView): use native Windows Save dialog + 1-click "Open in Excel" toast
+      if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.save_excel === "function") {
+        const res = await window.pywebview.api.save_excel(scope || "all", from, to, founderPeriod || "all");
+        if (res && res.cancelled) {
+          toast("Export cancelled.", "warn");
+          return;
+        }
+        if (!res || res.error) {
+          throw new Error((res && res.error) || "Could not save Excel workbook.");
+        }
+        const act = res.path && typeof window.pywebview.api.open_file === "function"
+          ? { action: { label: "Open in Excel", onClick: () => window.pywebview.api.open_file(res.path) } }
+          : undefined;
+        toast(`Saved ${res.filename || "Excel workbook"}`, "ok", act);
+        return;
+      }
       const qs = new URLSearchParams({ scope: scope || "all" });
       if (from) qs.set("from", from);
       if (to) qs.set("to", to);
       if (founderPeriod) qs.set("founder_period", founderPeriod);
-      toast("Building formatted Excel workbook…", "ok");
       const resp = await fetch(`/api/export/excel?${qs.toString()}`);
       const srvBrand = resp.headers && resp.headers.get && resp.headers.get("X-Brand-Id");
       if (srvBrand && state.brand && state.brand.id && srvBrand !== state.brand.id) {
