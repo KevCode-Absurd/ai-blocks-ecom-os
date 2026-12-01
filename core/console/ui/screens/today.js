@@ -230,7 +230,7 @@
       { label: "Net income", value: fmt.inr(ni, { sign: true }), tone: ni >= 0 ? "pos" : "neg",
         sub: ok(H.net_income_if_weight_disputes_refunded) && ok(H.weight_disputes) && +H.weight_disputes > 0
           ? `${fmt.inr(H.net_income_if_weight_disputes_refunded, { sign: true })} if disputes back` : `${fmt.num(H.orders_real || 0)} real orders` },
-      { label: "After marketing", value: fmt.inr(cam, { sign: true }), tone: cam >= 0 ? "pos" : "neg",
+      { label: "Profit after ads", value: fmt.inr(cam, { sign: true }), tone: cam >= 0 ? "pos" : "neg",
         sub: "before fixed costs" },
       { label: "Real Meta CAC", value: cac !== null ? fmt.inr(cac) : "—", tone: cacOk === null ? null : cacOk ? "pos" : "neg",
         sub: beCac !== null ? `b/e ${fmt.inr(beCac)} (${fmt.roas(H.breakeven_roas, { exact: true })})` : "Meta spend ÷ real orders" },

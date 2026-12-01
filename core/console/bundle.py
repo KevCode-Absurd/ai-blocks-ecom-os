@@ -311,9 +311,18 @@ _GLOBAL_GEN = 0
 
 
 def invalidate_all_caches() -> None:
-    """Bump the global data generation so any ApiCache instance drops stale responses immediately."""
+    """Bump the global data generation and flush every in-memory screen cache (ApiCache, Founder, Insights)."""
     global _GLOBAL_GEN  # noqa: PLW0603
     _GLOBAL_GEN += 1
+    for mod_name in ("core.console.founder_routes", "core.console.insights"):
+        try:
+            import importlib  # noqa: PLC0415
+            mod = importlib.import_module(mod_name)
+            fn = getattr(mod, "clear_cache", None)
+            if callable(fn):
+                fn()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 class ApiCache:

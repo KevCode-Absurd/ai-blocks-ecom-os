@@ -176,7 +176,12 @@ def _stamp(p: Path) -> tuple:
 
 def _signature(root: Path) -> tuple:
     root = Path(root)
-    files = [root / FOUNDER_YAML, root / "meta" / "insights_account_daily.csv", root / "outputs" / "live" / "today.json"]
+    files = [
+        root / FOUNDER_YAML,
+        root / "meta" / "insights_account_daily.csv",
+        root / "outputs" / "live" / "today.json",
+        root / "inputs" / "source" / "shopify_orders.json",
+    ]
     inputs = root / "inputs"
     if inputs.is_dir():
         files += sorted(inputs.glob("*.csv"))

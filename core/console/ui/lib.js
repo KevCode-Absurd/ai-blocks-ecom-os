@@ -1791,6 +1791,7 @@
         if (lv && lv.snapshot && lv.snapshot.as_of) syncMeta.lastRefreshedIso = lv.snapshot.as_of;
         else if (!lv || lv.state !== "failed") syncMeta.lastRefreshedIso = new Date().toISOString();
         READ_CACHE.clear();
+        PREFETCHED.clear();
         await buildTape();
         buildStatus();
         emitSyncState();
@@ -1798,7 +1799,9 @@
         if (lv && lv.state === "failed") {
           if (!wasQuiet) toast(lv.message || "Live Meta sync stopped.", "err");
         } else {
-          if (!wasQuiet) toast("Refreshed live data.", "ok");
+          const stNote = lv && lv.snapshot && !lv.snapshot.store && lv.snapshot.store_note && !/overnight/i.test(lv.snapshot.store_note)
+            ? lv.snapshot.store_note : null;
+          if (!wasQuiet) toast(stNote ? `Meta refreshed · ${stNote}` : "Refreshed live Meta & store data.", stNote ? "warn" : "ok");
         }
         show({ keep: true });
       }
@@ -1888,6 +1891,7 @@
       } else {
         syncMeta.stage = "";
         READ_CACHE.clear();
+        PREFETCHED.clear();
         await buildTape();
         buildStatus();
         emitSyncState();

@@ -287,21 +287,72 @@ def meta_route(root: Path, has_claude) -> dict:
                                   "Where Claude is installed, the Meta connector in Claude works too."}
 
 
-def store_today(root: Path, day: date) -> tuple[dict | None, str | None]:
-    """Today's store orders so far from the brand's store source, and a note when they cannot be read now."""
+def store_today(root: Path, day: date, *, allow_mcp: bool = False) -> tuple[dict | None, str | None]:
+    """Today's store orders so far from the brand's store source, and a note when they cannot be read now.
+    When `allow_mcp=True` and the brand connects to Shopify via Claude's Shopify MCP connector (no API token),
+    also pulls recent Shopify orders and lands inputs/orders.csv + inputs/order_lines.csv so Founder, Overview,
+    Profit, and Warehouse all update together on a single Refresh."""
+    root = Path(root)
     try:
         from core.connect import connections, store_api  # noqa: PLC0415
-        res = store_api.today_totals(Path(root), connections.load(Path(root)), day)
-        if res is None:
-            return None, "This store's orders load overnight."
-        return res, None
+        conn = connections.load(root)
+        st_cfg = conn.get("store") or {}
+        keys = connections.env(root)
+        # If Shopify direct API is configured, pull incremental order lines too so warehouse stays current
+        if st_cfg.get("route") == "shopify_api" and keys.get("SHOPIFY_ACCESS_TOKEN") and st_cfg.get("domain"):
+            try:
+                store_api.pull_shopify(root, st_cfg["domain"], keys["SHOPIFY_ACCESS_TOKEN"])
+            except Exception:  # noqa: BLE001
+                pass
+        res = store_api.today_totals(root, conn, day)
+        if res is not None:
+            return res, None
+        if allow_mcp:
+            from core.connect import shopify_mcp  # noqa: PLC0415
+            ok_mcp, dom = shopify_mcp.can_pull(root, conn)
+            if ok_mcp:
+                pulled = shopify_mcp.pull(root, dom, days=14, today=day)
+                if pulled.get("ok"):
+                    return pulled.get("today"), None
+                return None, f"Shopify MCP not read: {str(pulled.get('error') or '')[:160]}"
+        return None, "This store's orders load overnight."
     except Exception as e:  # noqa: BLE001  (a key missing or the store refusing: the Meta side still shows)
         return None, f"Store not read: {str(e)[:160]}"
 
 
+def _sync_downstream_after_live(root: Path, *, rebuild_warehouse: bool = False) -> None:
+    """Propagate newly pulled store + live Meta data into warehouse.duckdb, founder report.json, and all caches."""
+    root = Path(root)
+    if rebuild_warehouse and (root / "warehouse.duckdb").exists():
+        try:
+            from core.connect import sync as _sync  # noqa: PLC0415
+            _sync.sync(root, no_fetch=True)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        from core.console import founder_routes  # noqa: PLC0415
+        founder_routes.clear_cache()
+        if founder_routes.founder_on(root):
+            from core.engine import founder as _founder  # noqa: PLC0415
+            rep = _founder.report(root)
+            out_p = root / "outputs" / "founder" / "report.json"
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out_p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(rep, indent=1, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(out_p)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from core.console import bundle as _bundle  # noqa: PLC0415
+        _bundle.invalidate_all_caches()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def refresh(root: Path, runner=None, wait: bool = False, transport=None, include_live_status: bool = True) -> dict:
-    """Start a read of today so far (account totals + campaign-level today metrics + live ACTIVE campaign/adset/ad status).
-    runner (tests) stands in for the Claude route, transport for the Graph API."""
+    """Start a unified live refresh of today so far: Meta (account + campaign today + live ACTIVE status) AND
+    the brand's store orders (Shopify API / Shopify MCP / Metabase / WooCommerce), then propagate to warehouse,
+    Founder report, and invalidate every cache. runner (tests) stands in for Claude, transport for Graph API."""
     from core.act import mcp_runner  # noqa: PLC0415
     from core.connect import meta_mcp  # noqa: PLC0415
     root = Path(root)
@@ -319,12 +370,31 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             cur_st.update(state="failed", message=how["why"], finished=datetime.now().isoformat(timespec="seconds"))
             STATE.update(cur_st)
             return snapshot(root)
-        cur_st.update(state="running", message=f"Syncing live Meta campaigns & today's numbers ({how['label']})…",
+        cur_st.update(state="running", message=f"Syncing live Meta & store orders ({how['label']})…",
                       started=datetime.now().isoformat(timespec="seconds"), finished=None)
         STATE.update(cur_st)
 
     def job():
         day = date.today()
+        allow_mcp_store = (runner is None and transport is None)
+        orders_csv = root / "inputs" / "order_lines.csv"
+        orders_mtime_before = orders_csv.stat().st_mtime_ns if orders_csv.exists() else 0
+        store_box: dict = {"store": None, "note": None}
+
+        def _pull_store():
+            st_res, st_note = store_today(root, day, allow_mcp=allow_mcp_store)
+            store_box["store"] = st_res
+            store_box["note"] = st_note
+
+        # Run direct-HTTP store pulls (Metabase, Shopify API, WooCommerce) in parallel with Meta;
+        # serialize Claude Shopify MCP after Claude Meta MCP so two `claude -p` sessions never contend on MCP auth locks.
+        from core.connect import shopify_mcp as _smcp  # noqa: PLC0415
+        uses_mcp_store = allow_mcp_store and _smcp.can_pull(root)[0]
+        run_store_parallel = not (how["route"] == "claude" and uses_mcp_store)
+        store_th = None
+        if run_store_parallel:
+            store_th = threading.Thread(target=_pull_store, name=f"live-store-{root.name}", daemon=True)
+            store_th.start()
         try:
             cost, secs = None, None
             campaigns: list[dict] = []
@@ -378,7 +448,12 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                     except Exception:  # noqa: BLE001
                         live_status_stats = None
                 cost, secs = r.get("cost_usd"), r.get("seconds")
-            store, note = store_today(root, day)
+            if store_th is not None:
+                store_th.join(timeout=130)
+            else:
+                _set_state(root, message="Syncing live store orders…")
+                _pull_store()
+            store, note = store_box["store"], store_box["note"]
             snap = {"date": day.isoformat(), "as_of": datetime.now().isoformat(timespec="minutes"), "meta": meta,
                     "campaigns": campaigns, "live_status": live_status_stats,
                     "meta_source": how["label"], "store": store, "store_note": note, "cost_usd": cost, "seconds": secs}
@@ -387,14 +462,16 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             tmp = p.with_suffix(".tmp")
             tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(p)
-            try:
-                from core.console import bundle as _bundle  # noqa: PLC0415
-                _bundle.invalidate_all_caches()
-            except Exception:  # noqa: BLE001
-                pass
-            _set_state(root, state="done", message=f"Live Meta & today's numbers synced at {snap['as_of'][11:16]}.",
+            orders_mtime_after = orders_csv.stat().st_mtime_ns if orders_csv.exists() else 0
+            _sync_downstream_after_live(root, rebuild_warehouse=(orders_mtime_after != orders_mtime_before))
+            done_msg = f"Live Meta & store synced at {snap['as_of'][11:16]}."
+            if store is None and note and "overnight" not in note.lower():
+                done_msg = f"Meta synced at {snap['as_of'][11:16]} · {note}"
+            _set_state(root, state="done", message=done_msg,
                        finished=datetime.now().isoformat(timespec="seconds"))
         except Exception as e:  # noqa: BLE001
+            if store_th is not None:
+                store_th.join(timeout=5)
             _set_state(root, state="failed", message=f"{type(e).__name__}: {str(e)[:240]}",
                        finished=datetime.now().isoformat(timespec="seconds"))
 

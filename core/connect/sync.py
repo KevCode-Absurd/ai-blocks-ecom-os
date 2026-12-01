@@ -103,6 +103,10 @@ def fetch_store(root: Path, conn: dict) -> dict:
             if conn["store"].get("metabase"):
                 from core.connect import metabase
                 return {"route": route, "metabase": metered("Metabase daily pull", root, metabase.fetch, root, conn, date.today())}
+            from core.connect import shopify_mcp  # noqa: PLC0415
+            ok_mcp, dom = shopify_mcp.can_pull(root, conn)
+            if ok_mcp:
+                return {"route": "shopify_mcp", "shopify_mcp": metered("Shopify MCP pull", root, shopify_mcp.pull, root, dom)}
             return {"route": route, "skipped": "no export in inputs/drop/ (or no store_mapping.yaml)"}
         from core.connect import store_map
         res = {"route": route, **store_map.run(root)}

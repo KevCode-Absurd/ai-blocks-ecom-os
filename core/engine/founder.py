@@ -373,12 +373,27 @@ def _load_meta(root: Path) -> list[tuple[date, float]]:
 def _load_meta_value(root: Path) -> list[tuple[date, float, float]]:
     """[(date, purchases, purchase_value)] Meta's own pixel counts (never used as revenue; only to read what value Meta
     records per purchase, the base of its ROAS)."""
-    out = []
+    by_day: dict[date, list[float]] = {}
     for r in _read_csv(Path(root) / "meta" / "insights_account_daily.csv"):
         d = _d(r.get("date_start") or r.get("date"))
         if d:
-            out.append((d, _f(r.get("purchases")), _f(r.get("purchase_value"))))
-    return sorted(out)
+            cur = by_day.setdefault(d, [0.0, 0.0])
+            cur[0] += _f(r.get("purchases"))
+            cur[1] += _f(r.get("purchase_value"))
+    live_p = Path(root) / "outputs" / "live" / "today.json"
+    if live_p.is_file():
+        try:
+            snap = json.loads(live_p.read_text(encoding="utf-8"))
+            snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
+            if snap_day == date.today():
+                lm = snap.get("meta") or {}
+                lp, lv = _f(lm.get("purchases")), _f(lm.get("revenue"))
+                cur = by_day.get(snap_day, [0.0, 0.0])
+                if lp > cur[0] or lv > cur[1]:
+                    by_day[snap_day] = [lp, lv]
+        except (OSError, ValueError):
+            pass
+    return sorted((d, v[0], v[1]) for d, v in by_day.items())
 
 
 LEDGER_CATS = ("forward_freight", "cod_fee", "cod_fee_reversed", "cancel_credit", "awb_reassign_reversal",
