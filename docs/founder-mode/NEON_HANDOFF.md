@@ -183,8 +183,17 @@ How `intake.py` behaves:
   - `agency/autostart_console.py`, `agency/active.txt` and `agency/autostart.log` are machine-local and git-ignored.
   - Checked: the local API answers, the hosted address sends visitors to the sign-in page, and the hosted API
     refuses requests that are not signed in.
-- **Gehna's data in this repo stops at 29 Nov.** Gehna's nightly Claude task and always-on Windows task still write to
-  the old `ai-building-blocks-meta/clients/brand-01`. Repointing them to `clients/gehna` is the owner's call.
+- **Gehna moved to this repo (1 Dec, owner's yes).** Gehna's data in `clients/gehna` runs to 29 Nov, one day ahead of
+  the old folder, so nothing was copied back except `memory/reported.md` (the "already reported" log).
+  - Nightly Claude task `gehna-nightly-sync`: every path now points to `clients/gehna` here, using the
+    `../ai-building-blocks-meta/.venv` Python. It also refreshes value rules after the sync. The old prompt is not
+    kept in the repo.
+  - Always-on: a new Windows task "AIBlocks always-on gehna" (every 5 minutes) runs `clients/gehna/run_tick_hidden.vbs`.
+    `run_tick.cmd` was rewritten for this repo; its old copy is `run_tick.cmd.bak-1dec`. The old task "AIBlocks
+    always-on brand-01" is disabled, not deleted.
+  - Checked: one tick ran cleanly (exit 0), and these commands work against `clients/gehna`: `sync gehna --plan`,
+    the Metabase browser script, `media-plan` and the value rules step.
+  - `ai-building-blocks-meta/clients/brand-01` is now a frozen archive.
 
 ## Rules that still hold
 
