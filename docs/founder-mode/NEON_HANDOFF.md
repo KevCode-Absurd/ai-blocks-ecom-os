@@ -24,9 +24,11 @@ and what is still open.
    for value rules.
 6. **Value rules** per ad set: a database of segment results (age, gender, placement, device, region) and proposed
    rules. The owner applies them in one guided flow through the console's approval path, never automatically.
-7. **A setup interview and skill for any brand.** Every question is asked once, up front, and branches on country,
-   store platform, payments, shipping and the data the brand can share. The answers become the brand's files and a
-   step-by-step plan.
+7. **A setup interview and two setup skills for any brand.** Every question is asked once, up front, and branches on
+   country, store platform, payments, shipping and the data the brand can share. The answers become the brand's files
+   and a step-by-step plan. There are two skills:
+   - `media-buyer-setup`: ads only, for an agency or an owner who only wants the ads;
+   - `founder-brand-setup`: a founder's own brand, the media buyer plus founder mode.
 
 ## Files
 
@@ -133,9 +135,11 @@ Results on 1 Dec:
 | `agents/d2c-meta-media-buyer/setup/questions.yaml` | About 70 questions in 9 sections. Each has a type, a default, a "why" and a `when` condition (`all`/`any`/`not`/`in`/`has`/`beyond`). No question ever asks for a key or password; the loader refuses `secret: true`. |
 | `agents/d2c-meta-media-buyer/setup/markets.yaml` | Country presets for IN, US, GB, EU, AE, AU, CA, SG and OTHER. Each sets the tax name, whether prices include tax, input credit, ads tax on top, whether COD is common, the losses market, gateways, couriers, and whether courier bills include tax. Every value is a starting point the owner confirms. |
 | `agents/d2c-meta-media-buyer/setup/connect.yaml` | Per-route connection steps (Meta, store, platform bills, gateway, shipping, costs, GA4, brand docs, Gemini). Each entry says what it lands and what the nightly task runs. |
-| `core/pack/intake.py` | `python -m core.pack intake <brand> next\|answer\|infer\|apply\|status\|plan` plus `python -m core.pack setup-skill` (zips the skill). See the notes after this table. |
-| `.claude/skills/media-buyer-setup/SKILL.md` | The end-to-end skill: interview, apply, connect, tie every number to its source, first review, always-on, hand over. Its "Lessons from real setups" list is where each new lesson goes, written as a question to ask, never a brand fact. |
-| `core/test/test_intake.py` | 10 synthetic tests: an Indian COD store, a US card store, a self-shipping store, answer checks, apply on a new brand, never rewriting a commented file, infer, prices in prompts. |
+| `agents/d2c-meta-media-buyer/setup/lessons.md` | The shared "lessons from real setups" both skills read, about 28 so far. Each is a question to ask or a check to run, tagged **[both]** (it changes the margin, so it changes break-even) or **[founder]** (whole-business only). New lessons go here, once, so both skills learn them. |
+| `core/pack/intake.py` | `python -m core.pack intake <brand> next\|answer\|infer\|apply\|status\|plan`. `python -m core.pack setup-skill [--kind both\|media-buyer-setup\|founder-brand-setup]` zips each skill with the question bank, presets, connection steps and lessons as references. See the notes after this table. |
+| `.claude/skills/media-buyer-setup/SKILL.md` | **Ads only.** For an agency or freelancer running a client's ads, or an owner who wants only the ads. It records `founder_mode=no`, so the interview never asks about stock, fixed costs or loans. It pushes for the numbers that set the margin, sets margins and targets with `/onboard`, and ends with break-even ROAS and the target. It uses the **[both]** lessons. |
+| `.claude/skills/founder-brand-setup/SKILL.md` | **A founder's own brand.** It records `founder_mode=yes`. It adds the courier passbook, the bill of materials, platform billing and the gateway ledger. It runs `core.engine.founder` and walks net income line by line with the owner, writing confirmations to `setup/confirmed.md`. It shows break-even at today's price and blended, and ties shipping, COD payouts, fees and stock to their sources. It uses every lesson. |
+| `core/test/test_intake.py` | 13 synthetic tests. They cover an Indian COD store, a US card store, a self-shipping store, answer checks, apply on a new brand, never rewriting a commented file, infer and prices in prompts. They also check both skills (names, the founder mode each one records, pointing to each other), the tagged lessons, and the two zips. |
 
 How `intake.py` behaves:
 
@@ -167,12 +171,12 @@ How `intake.py` behaves:
 ## Where it shipped (1 Dec)
 
 - **Git.** Commit `039b248` on `claude/peach-bucket-founder`, fast-forwarded into local `main`. It is not pushed: the
-  owner pushes the private repo himself. A follow-up commit makes the desktop build carry the setup skill.
+  owner pushes the private repo himself. Follow-up commits make the desktop build carry both setup skills.
   `knowledge/playbooks/meta/.embeddings.json` changes on every run and is left out on purpose.
 - **Desktop app.** `python -m core.desktop build` → `dist/AIBlocks-MediaBuyer-0.1.0-win64.zip` (64 MB, nothing
   missing or forbidden). It was installed over `%LOCALAPPDATA%\AIBlocks\AIBlocks-MediaBuyer`; the previous copy is
-  `AIBlocks-MediaBuyer.bak-1dec`. The build now copies `.claude/skills/media-buyer-setup/SKILL.md` into the app as
-  `agents/d2c-meta-media-buyer/setup/SETUP_SKILL.md`. Checked: it starts, lists both brands, and the founder and
+  `AIBlocks-MediaBuyer.bak-1dec`. The build now copies both setup skills into the app as
+  `agents/d2c-meta-media-buyer/setup/skills/<name>/SKILL.md`, next to `lessons.md` and the question bank. Checked: it starts, lists both brands, and the founder and
   value rules endpoints answer.
 - **Console on 8767 (console.useaiblocks.com).** Port 8767 now runs this repo's console (`core.console.serve`) and
   opens on the brand in `agency/active.txt`. The brand menu switches brands, and each brand keeps its own password
@@ -249,5 +253,7 @@ How `intake.py` behaves:
      either way.
 6. **Setup interview on the console.** The Setup screen does not show the interview yet; it is CLI and skill only.
    Next step: `GET /api/setup/intake` and a form on the Setup screen.
-7. **The skill is preliminary.** Finalise it once both brands are verified end to end, then keep adding lessons.
+7. **The skills are first versions.** `founder-brand-setup` follows the Peach Bucket setup. `media-buyer-setup` follows
+   Gehna's, minus founder mode. Both were dry-run on throwaway brands: an Indian agency client and a US founder
+   brand. Neither has yet been run on a brand new to the pack. Keep adding lessons to `setup/lessons.md`.
 8. **Goal replay** opens on 25 Dec (it needs 120 days of data).

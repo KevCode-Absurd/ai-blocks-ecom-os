@@ -157,3 +157,46 @@ def test_prompts_get_todays_prices_from_the_interview(ws):
     assert current_prices(ws) == "| Hero kit | ₹1,499 |"
     I.record(ws, {"price_list": "Hero kit|₹1,299|2026-11-01"})
     assert current_prices(ws) == "- Hero kit: ₹1,299 (since 2026-11-01)"
+
+
+FOUNDER_ONLY = {"stock_batches", "monthly_costs", "one_off_costs", "loans", "start_date"}
+
+
+def test_two_setup_skills_ads_only_and_founder(ws):
+    for name, mode in I.SKILLS.items():
+        text = (I.SKILL_DIR / name / "SKILL.md").read_text(encoding="utf-8")
+        front = yaml.safe_load(text.split("---")[1])
+        assert front["name"] == name and len(front["description"]) <= 1024
+        assert mode in text                                   # each skill sets founder mode its own way
+        assert "setup/lessons.md" in text and "references/lessons.md" in text
+        assert not re.search(r"\bkevin\b|\bpeach\b|\bgehna\b", text.lower())
+    # each points to the other for the case it does not cover
+    assert "founder-brand-setup" in (I.SKILL_DIR / "media-buyer-setup" / "SKILL.md").read_text(encoding="utf-8")
+    assert "media-buyer-setup" in (I.SKILL_DIR / "founder-brand-setup" / "SKILL.md").read_text(encoding="utf-8")
+    # the mode each skill records decides whether the whole-business questions come
+    _answer_all(ws, {"who": "agency", "country": "IN", "founder_mode": "no"})
+    assert not FOUNDER_ONLY & _ids(ws)
+    _answer_all(ws, {"who": "owner", "founder_mode": "yes"})
+    assert FOUNDER_ONLY <= _ids(ws)
+
+
+def test_the_lessons_are_shared_tagged_and_brand_neutral():
+    text = (I.SETUP_DIR / "lessons.md").read_text(encoding="utf-8")
+    lessons = re.findall(r"^- \*\*(.+?) \[(both|founder)\]\.\*\*", text, re.M)
+    assert len(lessons) >= 20 and {t for _, t in lessons} == {"both", "founder"}
+    bullets = [line for line in text.splitlines() if line.startswith("- **") and not line.startswith("- **[")]
+    assert len(bullets) == len(lessons)                       # every lesson carries a tag
+    assert not re.search(r"\bkevin\b|\bpeach\b|\bgehna\b|shiprocket|razorpay", text.lower())
+
+
+def test_setup_skill_zips_carry_the_bank_and_lessons(tmp_path):
+    import zipfile
+    zs = I.export_skills(tmp_path)
+    assert sorted(z.name for z in zs) == ["founder-brand-setup.zip", "media-buyer-setup.zip"]
+    for z in zs:
+        name = z.stem
+        names = set(zipfile.ZipFile(z).namelist())
+        assert {f"{name}/SKILL.md", *(f"{name}/references/{n}" for n in I.REFERENCES)} <= names
+    assert [z.name for z in I.export_skills(tmp_path, "founder-brand-setup")] == ["founder-brand-setup.zip"]
+    with pytest.raises(ValueError):
+        I.export_skill(tmp_path, "nope")

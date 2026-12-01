@@ -6,10 +6,18 @@ argument-hint: "[brand id, to continue a brand already started]"
 Walk the owner from this unzipped folder to a working, always-on agent. Go one step at a time, in plain words (grade 8
 to 9), and check each step before moving on. Follow `docs/START_HERE.md`; this is the short version.
 
-**Prefer the full setup skill** (`.claude/skills/media-buyer-setup/SKILL.md`): it asks every question up front through
-the setup interview (`python -m core.pack intake <brand> next|answer|apply`), skipping what does not apply to the
-brand's country, store, payments and shipping, then writes `clients/<brand>/setup/plan.md` with each source's steps.
-Use the steps below only for a quick setup without founder mode.
+**Prefer one of the two full setup skills.** Both ask every question up front through the setup interview
+(`python -m core.pack intake <brand> next|answer|apply`), skip what does not apply to the brand's country, store,
+payments and shipping, then write `clients/<brand>/setup/plan.md` with each source's steps:
+
+- `.claude/skills/media-buyer-setup/SKILL.md`: **ads only.** For an agency or freelancer running a client's ads, or an
+  owner who only wants the ads managed. Ends with break-even ROAS and the target.
+- `.claude/skills/founder-brand-setup/SKILL.md`: **a founder's own brand.** The media buyer plus founder mode: net
+  income line by line, break-even at today's price and blended, tax, stock and cash.
+
+If you cannot tell which, ask: "Only the ads managed, or also profit and loss, cash and stock?" Both read the shared
+lessons in `agents/d2c-meta-media-buyer/setup/lessons.md`. Use the steps below only for a quick ads-only setup without
+the interview.
 
 1. **Installed?** If `.venv` is missing, tell them to double-click `setup.cmd` (Windows) or run `bash setup.sh`
    (Mac, Linux), and stop until it finishes. Otherwise use `.venv` for every command.

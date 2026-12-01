@@ -78,12 +78,15 @@ def stage_agents(dst: Path) -> list[str]:
         t.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p, t)
         out.append(rel.as_posix())
-    # The setup skill lives in .claude/skills for Claude Code; the app carries a copy next to the interview's questions.
-    skill = REPO / ".claude" / "skills" / "media-buyer-setup" / "SKILL.md"
+    # The two setup skills (ads only, and a founder's own brand) live in .claude/skills for Claude Code; the app
+    # carries copies next to the interview's questions and lessons, at setup/skills/<name>/SKILL.md.
     setup = dst / "d2c-meta-media-buyer" / "setup"
-    if skill.is_file() and setup.is_dir():
-        shutil.copy2(skill, setup / "SETUP_SKILL.md")
-        out.append("d2c-meta-media-buyer/setup/SETUP_SKILL.md")
+    for name in ("media-buyer-setup", "founder-brand-setup"):
+        skill = REPO / ".claude" / "skills" / name / "SKILL.md"
+        if skill.is_file() and setup.is_dir():
+            (setup / "skills" / name).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(skill, setup / "skills" / name / "SKILL.md")
+            out.append(f"d2c-meta-media-buyer/setup/skills/{name}/SKILL.md")
     return out
 
 

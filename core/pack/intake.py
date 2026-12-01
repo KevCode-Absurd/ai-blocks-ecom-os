@@ -11,7 +11,8 @@ asked about courier panels, and the whole-business (founder mode) questions only
     python -m core.pack intake <brand> infer                                     prefill from files the brand already has
     python -m core.pack intake <brand> apply                                     write the brand's files and setup/plan.md
     python -m core.pack intake <brand> status [--json]                           answered, open, not applicable
-    python -m core.pack setup-skill [--out dist]                                 zip the setup skill to ship with the app
+    python -m core.pack setup-skill [--out dist] [--kind both|media-buyer-setup|founder-brand-setup]
+                                                                                 zip the setup skills to ship with the app
 
 Answers live in clients/<brand>/setup/answers.yaml with who gave them and when. apply never overwrites a value the
 owner set by hand in founder.yaml or connections.yaml: it only fills what is missing, and lists anything it kept.
@@ -724,26 +725,39 @@ def add_parsers(sub) -> None:
     p.add_argument("--by", default="owner")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_intake)
-    p = sub.add_parser("setup-skill", help="zip the setup skill (SKILL.md + the question bank) to send with the app")
+    p = sub.add_parser("setup-skill", help="zip the setup skills (SKILL.md + the question bank and lessons) to send with the app")
     p.add_argument("--out", default="dist")
-    p.set_defaults(fn=lambda a: (print(export_skill(Path(a.out))), 0)[1])
+    p.add_argument("--kind", choices=["both", *SKILLS], default="both",
+                   help="media-buyer-setup (ads only), founder-brand-setup (ads + the whole business), or both")
+    p.set_defaults(fn=lambda a: (print("\n".join(str(z) for z in export_skills(Path(a.out), a.kind))), 0)[1])
 
 
-SKILL = REPO / ".claude" / "skills" / "media-buyer-setup" / "SKILL.md"
+# The two setup skills: ads only (an agency, or an owner who wants only the ads managed), and a founder's own brand
+# (the media buyer plus founder mode). Both share the question bank, presets, connection steps and lessons.
+SKILLS = {"media-buyer-setup": "founder_mode=no", "founder-brand-setup": "founder_mode=yes"}
+SKILL_DIR = REPO / ".claude" / "skills"
+SKILL = SKILL_DIR / "media-buyer-setup" / "SKILL.md"
+REFERENCES = ("questions.yaml", "markets.yaml", "connect.yaml", "lessons.md")
 
 
-def export_skill(out: Path) -> Path:
-    """media-buyer-setup.zip: the skill folder (SKILL.md, with the question bank, presets and connection steps as
+def export_skill(out: Path, name: str = "media-buyer-setup") -> Path:
+    """<name>.zip: the skill folder (SKILL.md, with the question bank, presets, connection steps and lessons as
     references), ready to add to Claude (Settings > Capabilities > Skills) or drop into .claude/skills/."""
     import zipfile  # noqa: PLC0415
+    if name not in SKILLS:
+        raise ValueError(f"unknown setup skill {name!r}; one of {', '.join(SKILLS)}")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    z = out / "media-buyer-setup.zip"
+    z = out / f"{name}.zip"
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(SKILL, "media-buyer-setup/SKILL.md")
-        for n in ("questions.yaml", "markets.yaml", "connect.yaml"):
-            zf.write(SETUP_DIR / n, f"media-buyer-setup/references/{n}")
+        zf.write(SKILL_DIR / name / "SKILL.md", f"{name}/SKILL.md")
+        for n in REFERENCES:
+            zf.write(SETUP_DIR / n, f"{name}/references/{n}")
     return z
+
+
+def export_skills(out: Path, kind: str = "both") -> list[Path]:
+    return [export_skill(out, n) for n in (SKILLS if kind == "both" else [kind])]
 
 
 def cmd_intake(a) -> int:
