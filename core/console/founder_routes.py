@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import copy
 import csv
+import hashlib
 import io
 import json
 import os
 import re
 import shutil
 import threading
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import yaml
@@ -251,7 +252,8 @@ def _range_arg(q: dict, k: str) -> str | None:
 def founder(root, q, ctx):
     if ctx.get("nomoney"):
         return {"enabled": False, "why": "The owner keeps costs and profit private, so the founder view is hidden for you."}
-    return build_report(root, _range_arg(q, "start"), _range_arg(q, "end"))
+    rep = build_report(root, _range_arg(q, "start"), _range_arg(q, "end"))
+    return _apply_warning_resolutions(root, rep)
 
 
 founder.nocache = True   # this module caches on its own inputs (meta/ is outside the server's signature)
@@ -633,3 +635,191 @@ def founder_recipe(root, body, ctx):
     if off:
         raise ValueError(off["why"])
     return save_recipe(root, body)
+
+
+# ------------------------------------------------------------------ warning resolutions (per-brand, with context)
+
+WARNINGS_FILE = "founder_warnings_resolved.json"
+
+
+def _warnings_path(root: Path) -> Path:
+    return Path(root) / "outputs" / "console" / WARNINGS_FILE
+
+
+def _norm_warning(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def warning_key(text: str) -> str:
+    return hashlib.sha1(_norm_warning(text).encode("utf-8")).hexdigest()[:12]
+
+
+def warning_topic_key(text: str) -> str:
+    """Normalized key that stays stable even when order numbers or counts shift."""
+    s = _norm_warning(text).lower()
+    s = re.sub(r"#\d+", "#N", s)
+    s = re.sub(r"\d{4}-\d{2}-\d{2}", "DATE", s)
+    s = re.sub(r"\b\d+(?:[.,]\d+)*\b", "N", s)
+    s = re.sub(r"(#N(?:,\s*#N)+)", "#LIST", s)
+    return hashlib.sha1(s.encode("utf-8")).hexdigest()[:12]
+
+
+def _load_resolved_warnings(root: Path) -> list[dict]:
+    p = _warnings_path(root)
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        items = data.get("items") if isinstance(data, dict) else data
+        return [x for x in (items or []) if isinstance(x, dict) and x.get("key")]
+    except (OSError, ValueError):
+        return []
+
+
+def _save_resolved_warnings(root: Path, items: list[dict]) -> None:
+    p = _warnings_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"items": items}, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _apply_warning_resolutions(root: Path, rep: dict) -> dict:
+    if not isinstance(rep, dict) or rep.get("enabled") is False:
+        return rep
+    raw_warnings = [str(w) for w in (rep.get("warnings") or []) if str(w or "").strip()]
+    resolved = _load_resolved_warnings(root)
+    by_key = {str(x.get("key")): x for x in resolved}
+    by_topic = {str(x.get("topic_key")): x for x in resolved if x.get("match_topic") and x.get("topic_key")}
+
+    unresolved: list[str] = []
+    unresolved_items: list[dict] = []
+    matched_keys: set[str] = set()
+
+    for text in raw_warnings:
+        k = warning_key(text)
+        tk = warning_topic_key(text)
+        hit = by_key.get(k) or by_topic.get(tk)
+        if hit:
+            matched_keys.add(str(hit.get("key")))
+            continue
+        unresolved.append(text)
+        unresolved_items.append({"key": k, "topic_key": tk, "text": text})
+
+    resolved_out = [
+        {**x, "active_match": str(x.get("key")) in matched_keys}
+        for x in sorted(resolved, key=lambda r: str(r.get("resolved_at") or ""), reverse=True)
+    ]
+    out = dict(rep)
+    out["warnings"] = unresolved
+    out["warning_items"] = unresolved_items
+    out["resolved_warnings"] = resolved_out
+    return out
+
+
+def resolve_warning(root: Path, body: dict, by: str = "owner") -> dict:
+    if not isinstance(body, dict):
+        raise ValueError("Send a JSON object with text and note.")
+    text = _norm_warning(body.get("text") or "")
+    if not text:
+        raise ValueError("Warning text is required.")
+    note = _norm_warning(body.get("note") or "")
+    if not note:
+        raise ValueError("Add context explaining how this was checked or resolved.")
+    note = note[:600]
+    match_topic = bool(body.get("match_topic", False))
+    save_to_memory = bool(body.get("save_to_memory", True))
+
+    key = str(body.get("key") or "").strip() or warning_key(text)
+    tkey = warning_topic_key(text)
+    now_iso = datetime.now().isoformat(timespec="seconds")
+
+    with _LOCK:
+        items = _load_resolved_warnings(root)
+        prev = next((x for x in items if str(x.get("key")) == key), None)
+        prev_fid = prev.get("memory_fact_id") if isinstance(prev, dict) else None
+        prev_saved = bool(prev.get("saved_to_memory")) if isinstance(prev, dict) else False
+
+        saved_mem = prev_saved
+        mem_fid = prev_fid
+        short_w = text[:180] + ("…" if len(text) > 180 else "")
+        stmt = f"Founder check resolved: {short_w} — Context: {note}"
+        if save_to_memory or prev_fid:
+            try:
+                from core.console import memory_screen  # noqa: PLC0415
+                if prev_fid:
+                    res = memory_screen.write(root, "edit", {"id": prev_fid, "statement": stmt}, by=by)
+                else:
+                    res = memory_screen.write(root, "add", {
+                        "statement": stmt,
+                        "kind": "constraint",
+                        "subject": "brand",
+                    }, by=by)
+                mem_fid = res.get("id") or prev_fid
+                saved_mem = True
+            except Exception:  # noqa: BLE001
+                saved_mem = prev_saved
+
+        entry = {
+            "key": key,
+            "topic_key": tkey,
+            "text": text,
+            "note": note,
+            "match_topic": match_topic,
+            "resolved_by": str(by or "owner"),
+            "resolved_at": now_iso,
+            "saved_to_memory": saved_mem,
+            "memory_fact_id": mem_fid,
+        }
+        items = [x for x in items if str(x.get("key")) != key]
+        items.insert(0, entry)
+        _save_resolved_warnings(root, items)
+
+    try:
+        from core.console import bundle as _bundle  # noqa: PLC0415
+        _bundle.invalidate_all_caches()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "item": entry, "resolved_count": len(items)}
+
+
+def reopen_warning(root: Path, body: dict, by: str = "owner") -> dict:
+    if not isinstance(body, dict):
+        raise ValueError("Send a JSON object with key.")
+    key = str(body.get("key") or "").strip()
+    if not key:
+        raise ValueError("Warning key is required.")
+    with _LOCK:
+        items = _load_resolved_warnings(root)
+        removed = next((x for x in items if str(x.get("key")) == key), None)
+        after = [x for x in items if str(x.get("key")) != key]
+        _save_resolved_warnings(root, after)
+        prev_fid = removed.get("memory_fact_id") if isinstance(removed, dict) else None
+        if prev_fid:
+            try:
+                from core.console import memory_screen  # noqa: PLC0415
+                memory_screen.write(root, "retire", {"id": prev_fid, "why": "Reopened founder check"}, by=by)
+            except Exception:  # noqa: BLE001
+                pass
+    try:
+        from core.console import bundle as _bundle  # noqa: PLC0415
+        _bundle.invalidate_all_caches()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "key": key, "resolved_count": len(after)}
+
+
+@post("desk/founder/warnings/resolve", role="editor", write=True)
+def founder_warning_resolve(root, body, ctx):
+    off = _off(root)
+    if off:
+        raise ValueError(off["why"])
+    return resolve_warning(root, body, by=ctx.get("by") or "owner")
+
+
+@post("desk/founder/warnings/reopen", role="editor", write=True)
+def founder_warning_reopen(root, body, ctx):
+    off = _off(root)
+    if off:
+        raise ValueError(off["why"])
+    return reopen_warning(root, body, by=ctx.get("by") or "owner")

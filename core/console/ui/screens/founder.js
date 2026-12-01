@@ -238,11 +238,150 @@
     return card;
   }
 
-  function warningsCard(d) {
-    const W = d.warnings || [];
-    const body = W.length ? h("ul", { class: "fd-warn" }, W.map((w) => h("li", null, h("span", { class: "fd-wi", "aria-hidden": "true" }, "!"), String(w))))
-      : h("p", { class: "fd-muted" }, "No warnings.");
-    return K.card({ id: "warn", title: "Check these", span: 6, body, sub: W.length ? `${W.length}` : null, help: "Things that make the numbers less sure, or that you can fill in." });
+  function warningsCard(d, ctx, reload) {
+    const items = (d.warning_items && d.warning_items.length)
+      ? d.warning_items
+      : (d.warnings || []).map((w) => ({ key: "", text: String(w) }));
+    const resolved = d.resolved_warnings || [];
+    const box = h("div", { class: "fd-wbox" });
+    let showResolved = false;
+
+    const renderList = () => {
+      box.replaceChildren();
+      if (items.length) {
+        const ul = h("ul", { class: "fd-warn" });
+        for (const it of items) {
+          const li = h("li", { class: "fd-wrow" });
+          const main = h("div", { class: "fd-wmain" },
+            h("span", { class: "fd-wtxt" }, it.text),
+            h("button", {
+              type: "button",
+              class: "btn line sm fd-wbtn",
+              onclick: () => openComposer(),
+            }, "Resolve"));
+          const formHost = h("div", { class: "fd-wform", hidden: true });
+          const openComposer = () => {
+            if (!formHost.hidden) { formHost.hidden = true; formHost.replaceChildren(); return; }
+            const ta = h("textarea", {
+              class: "field fd-wta",
+              rows: "2",
+              maxlength: "600",
+              placeholder: "Add context (e.g. refunded via gateway, courier dispute approved, already accounted for…)",
+            });
+            const topicChk = h("input", { type: "checkbox" });
+            const memChk = h("input", { type: "checkbox", checked: true });
+            const saveBtn = h("button", { type: "button", class: "btn primary sm" }, "Save & resolve");
+            const cancelBtn = h("button", { type: "button", class: "btn text sm", onclick: () => { formHost.hidden = true; formHost.replaceChildren(); } }, "Cancel");
+            const submit = async () => {
+              const note = ta.value.trim();
+              if (!note) { toast("Add a short note explaining the context.", "warn"); ta.focus(); return; }
+              saveBtn.disabled = true;
+              saveBtn.textContent = "Saving…";
+              try {
+                await ctx.api("/api/desk/founder/warnings/resolve", {
+                  method: "POST",
+                  body: { key: it.key || undefined, text: it.text, note, match_topic: !!topicChk.checked, save_to_memory: !!memChk.checked },
+                });
+                toast(memChk.checked ? "Resolved & saved context to AI memory." : "Resolved with context.", "ok");
+                await reload();
+              } catch (e) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = "Save & resolve";
+                toast(e.message || "Could not save resolution.", "err");
+              }
+            };
+            saveBtn.addEventListener("click", submit);
+            ta.addEventListener("keydown", (ev) => {
+              if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); submit(); }
+              else if (ev.key === "Escape") { formHost.hidden = true; formHost.replaceChildren(); }
+            });
+            formHost.replaceChildren(
+              ta,
+              h("div", { class: "fd-wopts" },
+                h("label", { class: "fd-wchk" }, memChk, h("span", null, "Save to AI memory")),
+                h("label", { class: "fd-wchk" }, topicChk, h("span", null, "Stay resolved if counts change"))),
+              h("div", { class: "fd-wacts" }, saveBtn, cancelBtn));
+            formHost.hidden = false;
+            ta.focus();
+          };
+          li.append(h("span", { class: "fd-wi", "aria-hidden": "true" }, "!"), h("div", { class: "fd-wcol" }, main, formHost));
+          ul.append(li);
+        }
+        box.append(ul);
+      } else {
+        box.append(h("p", { class: "fd-muted" }, resolved.length ? "All checks resolved." : "No warnings."));
+      }
+
+      if (resolved.length) {
+        const tog = h("button", {
+          type: "button",
+          class: "btn text sm fd-wres-tog",
+          "aria-expanded": String(showResolved),
+          onclick: () => { showResolved = !showResolved; renderList(); },
+        }, showResolved ? `Hide resolved (${resolved.length})` : `Show resolved (${resolved.length})`);
+        box.append(h("div", { class: "fd-wres-bar" }, tog));
+
+        if (showResolved) {
+          const rlist = h("ul", { class: "fd-warn fd-warn-res" });
+          for (const r of resolved) {
+            const editHost = h("div", { class: "fd-wform", hidden: true });
+            const openEdit = () => {
+              if (!editHost.hidden) { editHost.hidden = true; editHost.replaceChildren(); return; }
+              const ta = h("textarea", { class: "field fd-wta", rows: "2", maxlength: "600" });
+              ta.value = r.note || "";
+              const saveBtn = h("button", { type: "button", class: "btn primary sm" }, "Update context");
+              const cancelBtn = h("button", { type: "button", class: "btn text sm", onclick: () => { editHost.hidden = true; editHost.replaceChildren(); } }, "Cancel");
+              saveBtn.addEventListener("click", async () => {
+                const note = ta.value.trim();
+                if (!note) { toast("Context note cannot be empty.", "warn"); return; }
+                saveBtn.disabled = true;
+                try {
+                  await ctx.api("/api/desk/founder/warnings/resolve", {
+                    method: "POST",
+                    body: { key: r.key, text: r.text, note, match_topic: !!r.match_topic, save_to_memory: false },
+                  });
+                  toast("Context updated.", "ok");
+                  await reload();
+                } catch (e) { saveBtn.disabled = false; toast(e.message, "err"); }
+              });
+              editHost.replaceChildren(ta, h("div", { class: "fd-wacts" }, saveBtn, cancelBtn));
+              editHost.hidden = false;
+              ta.focus();
+            };
+            const reopenBtn = h("button", {
+              type: "button",
+              class: "btn text sm",
+              onclick: async () => {
+                try {
+                  await ctx.api("/api/desk/founder/warnings/reopen", { method: "POST", body: { key: r.key } });
+                  toast("Reopened check.", "ok");
+                  await reload();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }, "Reopen");
+            const editBtn = h("button", { type: "button", class: "btn text sm", onclick: openEdit }, "Edit");
+            const when = r.resolved_at ? `${fmt.date(r.resolved_at)} ${String(r.resolved_at).slice(11, 16)}` : "";
+            rlist.append(h("li", { class: "fd-wrow is-res" },
+              h("span", { class: "fd-wi is-ok", "aria-hidden": "true" }, "✓"),
+              h("div", { class: "fd-wcol" },
+                h("div", { class: "fd-wmain" },
+                  h("span", { class: "fd-wtxt" }, r.text),
+                  h("span", { class: "fd-wrbtns" }, editBtn, reopenBtn)),
+                h("div", { class: "fd-wnote" },
+                  h("b", null, "Context: "), r.note || "",
+                  h("small", { class: "fd-wmeta" }, [when, r.saved_to_memory ? "Saved to AI memory" : null, r.match_topic ? "Topic rule" : null].filter(Boolean).join(" · "))),
+                editHost)));
+          }
+          box.append(rlist);
+        }
+      }
+    };
+    renderList();
+
+    const sub = items.length
+      ? `${items.length}${resolved.length ? ` · ${resolved.length} resolved` : ""}`
+      : (resolved.length ? `${resolved.length} resolved` : null);
+    return K.card({ id: "warn", title: "Check these", span: 6, body: box, sub, help: "Resolve items with context so your ledger notes and AI memory stay up to date." });
   }
 
   function sourcesCard(d) {
@@ -373,9 +512,9 @@
     });
   }
 
-  function overview(el, d, go) {
+  function overview(el, d, go, ctx, reload) {
     el.append(headline(d));
-    K.layout(el, "founder", [profitLeversCard(d), waterfallCard(d), monthsCard(d), niCard(d), warningsCard(d), sourcesCard(d), assumptionsCard(d, go)].filter(Boolean));
+    K.layout(el, "founder", [profitLeversCard(d), waterfallCard(d), monthsCard(d), niCard(d), warningsCard(d, ctx, reload), sourcesCard(d), assumptionsCard(d, go)].filter(Boolean));
   }
 
   /* ------------------------------------------------------------------ P&L, cash flow, balance sheet, GST */
@@ -898,7 +1037,7 @@
       body.replaceChildren();
       body.classList.remove("fd-in"); void body.offsetWidth; body.classList.add("fd-in");
       const t = st.tab;
-      if (t === "overview") overview(body, d, go);
+      if (t === "overview") overview(body, d, go, ctx, reload);
       else if (t === "pl") plTab(body, d);
       else if (t === "unit") unitTab(body, d);
       else if (t === "orders") ordersTab(body, d);
