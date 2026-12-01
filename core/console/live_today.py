@@ -347,6 +347,11 @@ def _sync_downstream_after_live(root: Path, *, rebuild_warehouse: bool = False) 
         _bundle.invalidate_all_caches()
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from core.console import numbers_engine as _ne  # noqa: PLC0415
+        _ne.write_last_verify(root)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def refresh(root: Path, runner=None, wait: bool = False, transport=None, include_live_status: bool = True) -> dict:

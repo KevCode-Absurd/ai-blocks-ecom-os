@@ -231,10 +231,9 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
     finally:
         con.close()
 
-    includes_today = bool(str(frm)[:10] <= today_str <= str(to)[:10])
+    from core.console import numbers_engine as _ne  # noqa: PLC0415
     today_only = bool(str(frm)[:10] == today_str and str(to)[:10] == today_str)
-    snap_info = live_today.snapshot(root) if includes_today else {}
-    snap_obj = snap_info.get("snapshot") if isinstance(snap_info, dict) and snap_info.get("fresh") else None
+    includes_today, snap_obj, snap_info = _ne.live_snapshot(root, frm, to, today_str=today_str)
     today_live_as_of = snap_obj.get("as_of") if isinstance(snap_obj, dict) else None
     today_live_fresh = bool(snap_obj)
     today_live_state = snap_info.get("state") if isinstance(snap_info, dict) else None
@@ -242,27 +241,7 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
 
     st_rev, st_gp, st_ord = (store[0], store[1], store[2]) if store else (None, None, None)
     if includes_today and isinstance(snap_obj, dict):
-        lm = snap_obj.get("meta") or {}
-        if not cur.empty:
-            cur["date"] = pd.to_datetime(cur["date"]).dt.strftime("%Y-%m-%d")
-        has_wh_today = (not cur.empty) and bool((cur["date"] == today_str).any())
-        wh_today_spend = float(cur.loc[cur["date"] == today_str, "spend"].sum()) if has_wh_today else 0.0
-        live_spend = float(lm.get("spend") or 0.0)
-        if (not has_wh_today) or (live_spend > wh_today_spend):
-            if has_wh_today:
-                cur = cur[cur["date"] != today_str].copy()
-            live_row = {
-                "date": today_str,
-                "spend": live_spend,
-                "purchase_value": float(lm.get("revenue") or 0.0),
-                "purchases": float(lm.get("purchases") or 0.0),
-                "impressions": float(lm.get("impressions") or 0.0),
-                "link_clicks": float(lm.get("link_clicks") or 0.0),
-                "is_promo_day": False,
-                **{c: 0.0 for c in opt_cols},
-            }
-            cur = pd.concat([cur, pd.DataFrame([live_row])], ignore_index=True)
-            cur = cur.sort_values("date").reset_index(drop=True)
+        cur = _ne.overlay_meta_account(cur, snap_obj, today_str, extra_cols=tuple(opt_cols))
         ls = snap_obj.get("store")
         if isinstance(ls, dict) and ls.get("revenue") is not None:
             l_rev = float(ls.get("revenue") or 0.0)
@@ -380,70 +359,13 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
            "purchase_value"]
     for c in num:
         d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0.0)
-    # Keep Today 1-to-1 with Overview & live_today.json so Profit never shows stale morning warehouse numbers
-    includes_today = bool(str(frm)[:10] <= today_str <= str(to)[:10]) and days != "promo"
-    snap_info = live_today.snapshot(root) if includes_today else {}
-    snap_obj = snap_info.get("snapshot") if isinstance(snap_info, dict) and snap_info.get("fresh") else None
+    # Keep Today 1-to-1 with Overview & live_today.json through the shared canonical numbers engine
+    from core.console import numbers_engine as _ne  # noqa: PLC0415
+    includes_today, snap_obj, _ = _ne.live_snapshot(root, frm, to, today_str=today_str) if days != "promo" else (False, None, {})
     if includes_today and isinstance(snap_obj, dict):
-        lm = snap_obj.get("meta") or {}
-        if not acct.empty:
-            acct["date"] = pd.to_datetime(acct["date"]).dt.strftime("%Y-%m-%d")
-        has_acct_today = (not acct.empty) and bool((acct["date"] == today_str).any())
-        wh_acct_spend = float(acct.loc[acct["date"] == today_str, "spend"].sum()) if has_acct_today else 0.0
-        live_spend = float(lm.get("spend") or 0.0)
-        if (not has_acct_today) or (live_spend > wh_acct_spend):
-            if has_acct_today:
-                acct = acct[acct["date"] != today_str].copy()
-            acct = pd.concat([acct, pd.DataFrame([{
-                "date": today_str,
-                "purchase_value": float(lm.get("revenue") or 0.0),
-                "spend": live_spend,
-            }])], ignore_index=True).sort_values("date").reset_index(drop=True)
-        live_camps = snap_obj.get("campaigns") or []
-        if live_camps:
-            if not d.empty:
-                d["date"] = pd.to_datetime(d["date"]).dt.strftime("%Y-%m-%d")
-            has_d_today = (not d.empty) and bool((d["date"] == today_str).any())
-            wh_d_spend = float(d.loc[d["date"] == today_str, "spend"].sum()) if has_d_today else 0.0
-            lc_spend = sum(float(c.get("spend") or 0.0) for c in live_camps if isinstance(c, dict))
-            if (not has_d_today) or (lc_spend > wh_d_spend):
-                if has_d_today:
-                    d = d[d["date"] != today_str].copy()
-                live_rows = [{
-                    "date": today_str,
-                    "campaign_id": str(c.get("id") or ""),
-                    "campaign": str(c.get("name") or c.get("id") or ""),
-                    "spend": float(c.get("spend") or 0.0),
-                    "impressions": float(c.get("impressions") or 0.0),
-                    "reach": float(c.get("reach") or 0.0),
-                    "link_clicks": float(c.get("link_clicks") or 0.0),
-                    "landing_page_views": float(c.get("landing_page_views") or 0.0),
-                    "add_to_cart": float(c.get("add_to_cart") or 0.0),
-                    "initiate_checkout": 0.0,
-                    "purchases": float(c.get("purchases") or 0.0),
-                    "purchase_value": float(c.get("purchase_value") if c.get("purchase_value") is not None else (c.get("revenue") or 0.0)),
-                    "is_promo_day": False,
-                } for c in live_camps if isinstance(c, dict) and c.get("id")]
-                if live_rows:
-                    d = pd.concat([d, pd.DataFrame(live_rows)], ignore_index=True)
-        ls = snap_obj.get("store")
-        if isinstance(ls, dict) and ls.get("revenue") is not None:
-            if not store.empty:
-                store["date"] = pd.to_datetime(store["date"]).dt.strftime("%Y-%m-%d")
-            has_st_today = (not store.empty) and bool((store["date"] == today_str).any())
-            wh_st_rev = float(store.loc[store["date"] == today_str, "revenue"].sum()) if has_st_today else 0.0
-            wh_st_ord = float(store.loc[store["date"] == today_str, "orders"].sum()) if has_st_today else 0.0
-            l_rev = float(ls.get("revenue") or 0.0)
-            l_ord = float(ls.get("orders") or 0.0)
-            if (not has_st_today) or (l_rev > wh_st_rev) or (l_ord > wh_st_ord):
-                if has_st_today:
-                    store = store[store["date"] != today_str].copy()
-                store = pd.concat([store, pd.DataFrame([{
-                    "date": today_str,
-                    "revenue": l_rev,
-                    "gross_profit": l_rev * float(w_fallback) if w_fallback is not None else 0.0,
-                    "orders": l_ord,
-                }])], ignore_index=True).sort_values("date").reset_index(drop=True)
+        acct = _ne.overlay_meta_account(acct, snap_obj, today_str)
+        d = _ne.overlay_meta_campaigns(d, snap_obj, today_str)
+        store = _ne.overlay_store_daily(store, snap_obj, today_str, w_fallback)
     be = breakeven(root)
     d = _with_gp(d, ratio, w_fallback)
     g = d.groupby("campaign_id").agg(campaign=("campaign", "last"), first=("date", "min"), last=("date", "max"),

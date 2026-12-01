@@ -111,7 +111,8 @@
 
     try {
       const r = ctx.range || {};
-      const win = r.from && r.to ? `?from=${r.from}&to=${r.to}` : "";
+      const rd = r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to };
+      const win = rd.from && rd.to ? `?from=${encodeURIComponent(rd.from)}&to=${encodeURIComponent(rd.to)}` : "";
       const [c, t] = await Promise.all([api("/api/costs"), api("/api/today" + win).catch(() => null)]);
       S.data = c;
       S.lastFinished = c.rebuild && c.rebuild.finished;

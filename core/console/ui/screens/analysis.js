@@ -70,8 +70,10 @@
   /** The page's date range, when it is long enough to read (7 days or more); else the analysis's own 30 days. */
   function win() {
     const r = S.ctx.range || {};
-    return r.from && r.to && (r.days || 0) >= MIN_DAYS ? { from: r.from, to: r.to } : {};
+    const rd = r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to };
+    return rd.from && rd.to && (r.days || 0) >= MIN_DAYS ? { from: rd.from, to: rd.to } : {};
   }
+  addEventListener("aib:live-synced", () => { S.data.clear(); S.campaigns = null; });
   function analysisUrl(scope, early) {
     const r = win();
     return `/api/desk/analysis?${qs({ scope, from: r.from, to: r.to, early: early ? 1 : "" })}`;

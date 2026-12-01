@@ -74,8 +74,8 @@
   }
   async function loadBreakdown(level, ids) {
     if (!S.by) return null;
-    const r = S.ctx.range;
-    return S.ctx.api(`/api/manager/breakdown?${qs({ from: r.from, to: r.to, level, by: S.by, ids: ids.join(",") })}`);
+    const rd = reqDates(S.ctx.range);
+    return S.ctx.api(`/api/manager/breakdown?${qs({ from: rd.from, to: rd.to, level, by: S.by, ids: ids.join(",") })}`);
   }
   const forget = () => { S.data = {}; S.kids = {}; S.bd = null; };
   addEventListener("aib:live-synced", forget);
@@ -315,7 +315,8 @@
     drawBulk(d);
   }
   async function bdFor(level, ids) {
-    const ck = [level, S.by, S.ctx.range.from, S.ctx.range.to, ids.join(",")].join("|");
+    const rd = reqDates(S.ctx.range);
+    const ck = [level, S.by, rd.from, rd.to, ids.join(",")].join("|");
     if (S.bd && S.bd.ck === ck) return S.bd.v;
     const [mine, acct] = await Promise.all([loadBreakdown(level, ids), loadBreakdown("account", [])]);
     const v = { ...mine, groups: { ...(mine.groups || {}), account: (acct.groups || {}).account || [] }, note: mine.note || acct.note };
@@ -404,7 +405,7 @@
     }
     draw(S.cur());
   }
-  S.cur = () => S.data[[S.level, "", S.ctx.range.from, S.ctx.range.to, apiShow()].join("|")];
+  S.cur = () => { const rd = reqDates(S.ctx.range); return S.data[[S.level, "", rd.from, rd.to, apiShow()].join("|")]; };
 
   /* ---------------------------------------------------------------- recommendations */
   function recCell(r) {

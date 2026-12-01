@@ -448,12 +448,14 @@
   }
 
   /* ------------------------------------------------------------------ render */
+  const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r && r.from, to: r && r.to });
   async function render(el, ctx) {
     K.skeleton(el, "dashboard");
     const [target, from, to] = ctx.params || [];
     const linkedPeriod = target && location.hash.split("/")[1] === target && from === ctx.range.asked.from && to === ctx.range.asked.to;
     if (linkedPeriod) st.days = "all";
-    const q = `from=${encodeURIComponent(ctx.range.from)}&to=${encodeURIComponent(ctx.range.to)}&days=${st.days}`;
+    const rd = reqDates(ctx.range);
+    const q = `from=${encodeURIComponent(rd.from)}&to=${encodeURIComponent(rd.to)}&days=${st.days}`;
     const [d, ads] = await Promise.all([ctx.api(`/api/profit?${q}`), ctx.api("/api/ads").catch(() => null)]);
     UI.campaignColor.seed((d.campaigns || []).map((c) => c.campaign_id)); // spend order: biggest campaigns get the first colours
     el.replaceChildren();
