@@ -161,7 +161,30 @@ How `intake.py` behaves:
 - **Full run.** `python -m core.pack run peach-bucket` ran 36 of 36 steps with no errors.
 - **Console.** The Founder, Value rules, Sources (GA4 lane working), Launch, Playbooks and Lessons screens were checked
   on the restarted console.
-- **Tests.** RESULT_LINE
+- **Tests.** The full suite (`python -m pytest core/test` on the pack's `.venv`) ran 926 tests: 920 passed, 6 skipped,
+  none failed. The manifest was rebuilt (496 files).
+
+## Where it shipped (1 Dec)
+
+- **Git.** Commit `039b248` on `claude/peach-bucket-founder`, fast-forwarded into local `main`. It is not pushed: the
+  owner pushes the private repo himself. A follow-up commit makes the desktop build carry the setup skill.
+  `knowledge/playbooks/meta/.embeddings.json` changes on every run and is left out on purpose.
+- **Desktop app.** `python -m core.desktop build` → `dist/AIBlocks-MediaBuyer-0.1.0-win64.zip` (64 MB, nothing
+  missing or forbidden). It was installed over `%LOCALAPPDATA%\AIBlocks\AIBlocks-MediaBuyer`; the previous copy is
+  `AIBlocks-MediaBuyer.bak-1dec`. The build now copies `.claude/skills/media-buyer-setup/SKILL.md` into the app as
+  `agents/d2c-meta-media-buyer/setup/SETUP_SKILL.md`. Checked: it starts, lists both brands, and the founder and
+  value rules endpoints answer.
+- **Console on 8767 (console.useaiblocks.com).** Port 8767 now runs this repo's console (`core.console.serve`) and
+  opens on the brand in `agency/active.txt`. The brand menu switches brands, and each brand keeps its own password
+  file.
+  - The Task Scheduler task "AIB Gehna console" is unchanged. Its old script,
+    `ai-building-blocks-meta/clients/brand-01/autostart_console.py`, is now a three-line launcher for
+    `meta-media-buyer-agent/agency/autostart_console.py`. The old script is saved beside it as `.bak-1dec`.
+  - `agency/autostart_console.py`, `agency/active.txt` and `agency/autostart.log` are machine-local and git-ignored.
+  - Checked: the local API answers, the hosted address sends visitors to the sign-in page, and the hosted API
+    refuses requests that are not signed in.
+- **Gehna's data in this repo stops at 29 Nov.** Gehna's nightly Claude task and always-on Windows task still write to
+  the old `ai-building-blocks-meta/clients/brand-01`. Repointing them to `clients/gehna` is the owner's call.
 
 ## Rules that still hold
 
