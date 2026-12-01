@@ -921,12 +921,13 @@
   /** live create: a dot + one line, polled every 3 s until Meta has it (or it stopped) */
   function follow(r, result) {
     const dot = h("i", { "aria-hidden": "true" }), line = h("b", null, "Creating in Meta via Claude"), sub = h("small", null, ""), foot = h("small", { class: "muted num" }, r.ticket_id);
-    const pubNow = h("button", { type: "button", class: "btn line sm", hidden: true }, "Publish live now");
-    const box = h("div", { class: "la-done la-run", "data-state": "running", role: "status", "aria-live": "polite" }, h("div", { class: "la-runl" }, dot, line), sub, foot, pubNow);
+    const pubNow = h("button", { type: "button", class: "btn line sm" }, "Publish live now");
+    const box = h("div", { class: "la-done la-run", "data-state": "running", role: "status", "aria-live": "polite" }, h("div", { class: "la-runl" }, dot, line), sub, foot);
     result.replaceChildren(box);
     const paint = (st) => {
       box.dataset.state = st.status;
       if (st.status === "running") {
+        if (pubNow.parentNode) pubNow.remove();
         line.textContent = st.step ? `Claude → Meta: step ${st.step} of ${st.of}, ${st.label}` : "Claude → Meta: starting";
         sub.textContent = st.publish_live ? "Creating objects and activating live in Meta." : "Staging as draft/paused. Nothing spends until published.";
         return false;
@@ -935,12 +936,12 @@
         if (st.published_live) {
           line.textContent = "Published live in Meta";
           sub.textContent = `Campaign ${st.campaign_id} is now ACTIVE.`;
-          pubNow.hidden = true;
+          if (pubNow.parentNode) pubNow.remove();
         } else {
           line.textContent = st.staged_as_draft ? "Staged in Ads Manager as a draft" : "Created paused in Meta";
           sub.textContent = st.publish_error ? `Created paused (${st.publish_error})` : "Review in Ads Manager or click Publish live below.";
           if (D.mode === "publish" && st.campaign_id) {
-            pubNow.hidden = false;
+            if (!pubNow.parentNode) box.appendChild(pubNow);
             pubNow.onclick = async () => {
               if (!window.confirm(`Publish campaign ${st.campaign_id} LIVE in Meta now?`)) return;
               pubNow.disabled = true; pubNow.textContent = "Publishing via Claude…";
@@ -949,7 +950,7 @@
                 if (pr.ok) {
                   line.textContent = "Published live in Meta";
                   sub.textContent = pr.result;
-                  pubNow.hidden = true;
+                  if (pubNow.parentNode) pubNow.remove();
                   K.toast("Campaign published live in Meta!", "ok");
                 } else {
                   K.toast(pr.error || "Publish failed", "err");
@@ -963,9 +964,10 @@
           h("a", { href: st.ads_manager, target: "_blank", rel: "noopener noreferrer" }, "Open Ads Manager"));
         K.toast(st.published_live ? "Campaign published live in Meta!" : (st.staged_as_draft ? "Staged in Ads Manager as a draft." : "Created paused in Meta."), "ok");
       } else {
+        if (pubNow.parentNode) pubNow.remove();
         line.textContent = "Not made";
         sub.textContent = st.result || st.error || "It stopped.";
-        K.toast("The create stopped. See the Review card.", "err");
+        K.toast("The create stopped. See the status card below.", "err");
       }
       loadDrafts();
       return true;

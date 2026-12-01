@@ -417,3 +417,4 @@
 .la-hl-inp { flex:1; min-width:180px; height:30px; font-size:12.5px; }
 .la-char-cnt { font:600 11px/1 var(--mono, monospace); color:var(--muted); min-width:36px; text-align:right; flex:none; }
 .la-char-cnt.over { color:var(--amber, #f59e0b); }
+.la-done button[hidden] { display:none !important; }

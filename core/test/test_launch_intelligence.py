@@ -388,3 +388,74 @@ def test_multi_brand_playbook_and_sale_isolation(tmp_path):
         orig_names={"20261201-aa11-Countdown_1_Story.png": "Countdown_1_Story.png"},
     )
     assert sc_u["is_sale"] is True
+
+
+def test_local_image_upload_flow_and_stream_json_extraction(tmp_path):
+    import hashlib
+    from types import SimpleNamespace
+    from core.act import mcp_runner
+
+    root = _seed_brand(tmp_path, "brand-upload")
+    fn = _add_upload(root, "20261201-120000-ab12-Hero.png", 1080, 1350)
+    raw = (root / "outputs" / "launch" / "uploads" / fn).read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    # 1. Whitelist accepts ads_creative_upload_local_image, ads_finalize_local_ad_image_upload, and carousel cards
+    mcp_runner.check_allowed("ads_creative_upload_local_image", {
+        "ad_account_id": "555000", "image_name": fn, "mime_type": "image/png",
+        "file_size": len(raw), "image_sha256": sha, "media_kind": "image",
+    })
+    mcp_runner.check_allowed("ads_finalize_local_ad_image_upload", {
+        "ad_account_id": "555000", "completion_token": "tok_abc123",
+    })
+    mcp_runner.check_allowed("ads_create_creative", {
+        "ad_account_id": "555000", "page_id": "555", "name": "Carousel", "link_url": "https://example.com",
+        "message": "Shop now", "call_to_action_type": "SHOP_NOW",
+        "cards": [
+            {"image_hash": "hash11111111", "link": "https://example.com/1", "headline": "Card 1"},
+            {"image_hash": "hash22222222", "link": "https://example.com/2", "headline": "Card 2"},
+        ],
+    })
+
+    # 2. mcp_runner._once extracts raw unredacted tool_result from stream-json even when Claude prose redacts it
+    stream_lines = "\n".join([
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "tu_1", "name": mcp_runner.PREFIX + "ads_creative_upload_local_image", "input": {"ad_account_id": "555000"}}]}}),
+        json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu_1", "is_error": False, "content": [{"type": "text", "text": json.dumps({"upload_url": "https://rupload.facebook.com/ads_mcp_local_image/sess1", "upload_authorization": "OAuth secret_tok_val"})}]}]}}),
+        json.dumps({"type": "result", "is_error": False, "result": '{"ok": true, "tool": "ads_creative_upload_local_image", "response": {"upload_authorization": "[REDACTED]"}}'}),
+    ])
+    fake_run = lambda argv, **kw: SimpleNamespace(returncode=0, stdout=stream_lines, stderr="")
+    res = mcp_runner._once(
+        "ads_creative_upload_local_image",
+        {"ad_account_id": "555000", "image_name": fn, "mime_type": "image/png", "file_size": len(raw), "image_sha256": sha, "media_kind": "image"},
+        cwd=root, claude_bin="fake-claude", timeout=10, run=fake_run,
+    )
+    assert res["ok"] is True
+    assert res["response"]["upload_authorization"] == "OAuth secret_tok_val"
+
+    # 3. launch.upload_media uses ads_creative_upload_local_image -> POST with Authorization -> ads_finalize_local_ad_image_upload
+    seen_tools = []
+    seen_post = {}
+
+    class _LocalUploadRunner:
+        def run_call(self, tool, args, cwd=None):
+            seen_tools.append(tool)
+            if tool == "ads_creative_upload_local_image":
+                assert args["image_sha256"] == sha
+                return {"ok": True, "response": {"upload_url": "https://rupload.facebook.com/ads_mcp_local_image/sess1", "upload_authorization": "OAuth test_auth_123"}}
+            if tool == "ads_finalize_local_ad_image_upload":
+                assert args["completion_token"] == "comp_tok_999"
+                return {"ok": True, "response": {"image_hash": "abc123456789"}}
+            raise AssertionError(f"unexpected tool {tool}")
+
+    def _fake_post(url, data, headers):
+        seen_post.update(url=url, size=len(data), headers=headers)
+        return 200, json.dumps({"completion_token": "comp_tok_999"})
+
+    calls = [{"ref": "creative:1", "tool": "ads_create_creative", "args": {"image_hash": f"{{{{upload:{fn}}}}}"}}]
+    uploaded = launch.upload_media(root, "555000", calls, _LocalUploadRunner(), post=_fake_post)
+    assert uploaded == {fn: "abc123456789"}
+    assert seen_tools == ["ads_creative_upload_local_image", "ads_finalize_local_ad_image_upload"]
+    assert seen_post["headers"]["Authorization"] == "OAuth test_auth_123"
+    assert seen_post["headers"]["Offset"] == "0"
+    assert seen_post["headers"]["File_size"] == str(len(raw))
+

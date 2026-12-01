@@ -242,10 +242,10 @@ def test_organize_creatives_detects_carousel_sequence_and_builds_carousel_plan(t
     creatives = [c for c in plan["mcp"] if c["tool"] == "ads_create_creative"]
     assert len(creatives) == 1
     c_args = creatives[0]["args"]
-    assert c_args["multi_share_optimized"] is False and c_args["multi_share_end_card"] is False
-    child_att = json.loads(c_args["child_attachments"])
-    assert [a["name"] for a in child_att] == ["Card 1 Hook", "Card 2 Detail", "Card 3 Offer"]
-    assert [a["description"] for a in child_att] == ["Sub 1", "Sub 2", "Sub 3"]
-    assert [a["link"] for a in child_att] == ["https://example.com/p1", "https://example.com/p2", "https://example.com/p3"]
+    assert "cards" in c_args and len(c_args["cards"]) == 3
+    cards = c_args["cards"]
+    assert [a["headline"] for a in cards] == ["Card 1 Hook", "Card 2 Detail", "Card 3 Offer"]
+    assert [a["description"] for a in cards] == ["Sub 1", "Sub 2", "Sub 3"]
+    assert [a["link"] for a in cards] == ["https://example.com/p1", "https://example.com/p2", "https://example.com/p3"]
     pend = launch.pending_uploads(plan["mcp"])
     assert [p["upload"] for p in pend] == [u1, u2, u3]

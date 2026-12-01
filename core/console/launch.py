@@ -50,6 +50,7 @@ draft (or switches the campaign on) in Ads Manager.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import mimetypes
 import re
@@ -865,27 +866,29 @@ def build_plan(draft: dict, d: dict, ticket_id: str, preset: dict | None = None,
         cta_type = a.get("cta") or "SHOP_NOW"
         if a.get("format") == "carousel" and isinstance(a.get("cards"), list) and len(a["cards"]) >= 2:
             cards = a["cards"][:10]
-            child_att = []
+            mcp_cards = []
             for cd in cards:
                 c_up = str(cd.get("upload") or "")
                 c_vid = c_up.lower().endswith(VIDEO_EXTS) or str(cd.get("kind") or "").lower() == "video"
                 c_link = str(cd.get("link_url") or a.get("link_url") or "")
                 att = {
                     "link": c_link,
-                    "name": str(cd.get("headline") or a.get("headline") or "")[:255],
+                    "headline": str(cd.get("headline") or a.get("headline") or "")[:255],
                     "description": str(cd.get("description") or a.get("description") or "")[:255],
-                    "call_to_action": {"type": cta_type, "value": {"link": c_link}},
+                    "call_to_action_type": cta_type,
                     ("video_id" if c_vid else "image_hash"): f"{{{{upload:{c_up}}}}}",
                 }
-                child_att.append(att)
+                mcp_cards.append(att)
                 pending.append({"upload": c_up, "kind": "video" if c_vid else "image",
                                 "what": f"Upload outputs/launch/uploads/{c_up} to the ad account's {'videos' if c_vid else 'images'} first; its "
                                         f"{'video id' if c_vid else 'image hash'} replaces {{{{upload:{c_up}}}}}."})
             args = {"ad_account_id": acct, "page_id": str(setup.get("page_id") or ""), "name": str(a.get("name") or f"{name} - carousel {k}")[:120],
-                    "link_url": str(a.get("link_url") or cards[0].get("link_url") or ""), "primary_texts": p_texts,
+                    "link_url": str(a.get("link_url") or cards[0].get("link_url") or ""),
+                    "message": p_texts[0] if p_texts else "",
+                    "headline": str(cards[0].get("headline") or a.get("headline") or "")[:255],
+                    "description": str(cards[0].get("description") or a.get("description") or "")[:255],
                     "call_to_action_type": cta_type, "url_tags": fields["url_tags"],
-                    "child_attachments": json.dumps(child_att),
-                    "multi_share_optimized": False, "multi_share_end_card": False,
+                    "cards": mcp_cards,
                     "degrees_of_freedom_spec": json.dumps(dof)}
             if setup.get("instagram_user_id"):
                 args["instagram_user_id"] = str(setup["instagram_user_id"])
@@ -1235,17 +1238,18 @@ def pending_uploads(calls: list[dict]) -> list[dict]:
         args = c.get("args") or {}
         for key in ("image_hash", "video_id"):
             _take(args.get(key), key)
-        ca = args.get("child_attachments")
-        if isinstance(ca, str) and ca.strip().startswith("["):
-            try:
-                ca = json.loads(ca)
-            except ValueError:
-                ca = None
-        if isinstance(ca, list):
-            for att in ca:
-                if isinstance(att, dict):
-                    for key in ("image_hash", "video_id"):
-                        _take(att.get(key), key)
+        for list_key in ("cards", "child_attachments"):
+            ca = args.get(list_key)
+            if isinstance(ca, str) and ca.strip().startswith("["):
+                try:
+                    ca = json.loads(ca)
+                except ValueError:
+                    ca = None
+            if isinstance(ca, list):
+                for att in ca:
+                    if isinstance(att, dict):
+                        for key in ("image_hash", "video_id"):
+                            _take(att.get(key), key)
     return out
 
 
@@ -1320,13 +1324,45 @@ def upload_media(root: Path, account_id: str, calls: list[dict], runner, *, post
         mime = _upload_mime(name)
         if not mime or mime.split("/")[0] != kind:
             raise LaunchError(f"{name}: not an image or video the Launch screen takes")
-        resp = call("ads_create_upload_url", {"ad_account_id": acct, "file_name": name, "mime_type": mime, "file_size": len(raw)})
-        url, hdrs = mcp_runner.find_key(resp, "upload_url"), mcp_runner.find_key(resp, "upload_headers")
+        sha256_hex = hashlib.sha256(raw).hexdigest()
+        # Primary Meta MCP path: ads_creative_upload_local_image + ads_finalize_local_ad_image_upload
+        # (ads_create_upload_url is still gradually rolling out on Meta's side; keep as fallback if local_image is absent).
+        use_local_flow = True
+        r_prep = runner.run_call("ads_creative_upload_local_image", {
+            "ad_account_id": acct,
+            "image_name": name,
+            "mime_type": mime,
+            "file_size": len(raw),
+            "image_sha256": sha256_hex,
+            "media_kind": kind,
+        }, cwd=root)
+        if not r_prep.get("ok"):
+            # Fallback to ads_create_upload_url (e.g. legacy mock runner or future Meta rollout)
+            r_alt = runner.run_call("ads_create_upload_url", {
+                "ad_account_id": acct,
+                "file_name": name,
+                "mime_type": mime,
+                "file_size": len(raw),
+            }, cwd=root)
+            if r_alt.get("ok"):
+                use_local_flow = False
+                resp = mcp_runner.as_json(r_alt.get("response"))
+            else:
+                raise LaunchError(f"ads_creative_upload_local_image failed: {str(r_prep.get('error'))[:300]}")
+        else:
+            resp = mcp_runner.as_json(r_prep.get("response"))
+
+        url = mcp_runner.find_key(resp, "upload_url")
+        hdrs = mcp_runner.find_key(resp, "upload_headers")
+        upload_auth = mcp_runner.find_key(resp, "upload_authorization")
         if not upload_host_ok(url):
             raise LaunchError(f"{name}: Meta's upload link was not an https link on Meta's own site, so the file was not sent")
-        if not isinstance(hdrs, dict) or not hdrs:
-            raise LaunchError(f"{name}: Meta gave no upload headers")
-        headers = {str(k): str(v) for k, v in hdrs.items()}
+        if isinstance(hdrs, dict) and hdrs:
+            headers = {str(k): str(v) for k, v in hdrs.items()}
+        elif isinstance(upload_auth, str) and upload_auth.strip():
+            headers = {"Authorization": upload_auth.strip(), "File_size": str(len(raw))}
+        else:
+            raise LaunchError(f"{name}: Meta gave no upload headers or authorization")
         have = {k.lower() for k in headers}
         headers.update({k: v for k, v in (("Content-Type", "application/octet-stream"), ("Offset", "0")) if k.lower() not in have})
         status, body = post(url, raw, headers)
@@ -1334,10 +1370,14 @@ def upload_media(root: Path, account_id: str, calls: list[dict], runner, *, post
         if status != 200:
             why = mcp_runner.find_key(reply, "error_message") if isinstance(reply, (dict, list)) else None
             raise LaunchError(f"{name}: Meta did not take the file (HTTP {status}){': ' + str(why)[:200] if why else ''}")
-        tok = mcp_runner.find_key(reply, "completion_token") if isinstance(reply, (dict, list)) else None
+        tok = (
+            mcp_runner.find_key(reply, "completion_token") or mcp_runner.find_key(reply, "h")
+            if isinstance(reply, (dict, list)) else None
+        )
         if not isinstance(tok, str) or not tok:
             raise LaunchError(f"{name}: the upload gave no completion token")
-        fin = call("ads_finalize_upload", {"ad_account_id": acct, "completion_token": tok})
+        fin_tool = "ads_finalize_local_ad_image_upload" if use_local_flow else "ads_finalize_upload"
+        fin = call(fin_tool, {"ad_account_id": acct, "completion_token": tok})
         if kind == "image":
             got = mcp_runner.find_key(fin, "hash") or mcp_runner.find_key(fin, "image_hash")
             if not (isinstance(got, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,128}", got)):

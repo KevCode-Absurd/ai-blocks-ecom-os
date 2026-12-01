@@ -61,19 +61,25 @@ LAUNCH_KEYS = {
                             {"special_ad_categories", "campaign_daily_budget", "campaign_bid_strategy"}),
     "ads_create_ad_set": ({"ad_account_id", "campaign_id", "ad_set_name", "billing_event", "optimization_goal", "targeting"},
                           {"promoted_object", "attribution_spec", "advantage_audience_off_reason", "daily_budget", "bid_strategy"}),
-    "ads_create_creative": ({"ad_account_id", "page_id", "name", "link_url", "primary_texts", "call_to_action_type"},
-                            {"url_tags", "degrees_of_freedom_spec", "headlines", "descriptions", "instagram_user_id", "image_hash",
-                             "video_id"}),
+    "ads_create_creative": ({"ad_account_id", "page_id", "name", "link_url", "call_to_action_type"},
+                            {"primary_texts", "message", "headline", "headlines", "description", "descriptions",
+                             "url_tags", "degrees_of_freedom_spec", "instagram_user_id", "image_hash",
+                             "video_id", "cards", "placement_customizations"}),
     "ads_create_ad": ({"ad_account_id", "ad_set_id", "ad_name", "creative"}, set()),
     "ads_create_upload_url": ({"ad_account_id", "file_name", "mime_type", "file_size"}, set()),
     "ads_finalize_upload": ({"ad_account_id", "completion_token"}, set()),
+    "ads_creative_upload_local_image": ({"ad_account_id", "image_name", "mime_type", "file_size", "image_sha256"},
+                                        {"media_kind"}),
+    "ads_finalize_local_ad_image_upload": ({"ad_account_id", "completion_token"}, set()),
 }
+STREAM_CALL_TOOLS = {"ads_creative_upload_local_image", "ads_create_upload_url"}
 NO_REPEAT = set(LAUNCH_KEYS)          # once Meta answered, never sent again (a second create makes a second object)
 BANNED_KEYS = {"status", "configured_status", "effective_status", "publish_as_active", "adset_spec", "campaign_spec"}
 UPLOAD_MIME = {"image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/quicktime"}
 VIDEO_FIELDS = {"id", "status", "title", "length"}
 _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.-]{1,120}")
 _HASH = re.compile(r"[A-Za-z0-9_-]{8,128}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class Refused(ValueError):
@@ -260,15 +266,33 @@ def _check_launch(tool: str, args: dict) -> None:
         if "daily_budget" in args and not pos_int(args["daily_budget"]):
             raise Refused("daily_budget must be a whole number above 0")
     elif tool == "ads_create_creative":
+        has_cards = isinstance(args.get("cards"), list) and 2 <= len(args["cards"]) <= 10
         media = [k for k in ("image_hash", "video_id") if k in args]
-        if len(media) != 1:
-            raise Refused("ads_create_creative takes exactly one of image_hash or video_id")
-        if ("video_id" in args and not digits(args["video_id"])) or ("image_hash" in args and not (
-                isinstance(args["image_hash"], str) and _HASH.fullmatch(args["image_hash"]))):
-            raise Refused("ads_create_creative: the image hash or video id from the upload")
+        if has_cards:
+            if media:
+                raise Refused("ads_create_creative: carousel cards may not be combined with top-level image_hash/video_id")
+            for cd in args["cards"]:
+                if not isinstance(cd, dict):
+                    raise Refused("ads_create_creative: each carousel card must be an object")
+                c_med = [k for k in ("image_hash", "video_id") if k in cd]
+                if len(c_med) != 1:
+                    raise Refused("ads_create_creative: each carousel card needs exactly one of image_hash or video_id")
+                if ("video_id" in cd and not digits(cd["video_id"])) or ("image_hash" in cd and not (
+                        isinstance(cd["image_hash"], str) and _HASH.fullmatch(cd["image_hash"]))):
+                    raise Refused("ads_create_creative: invalid card image_hash or video_id")
+        else:
+            if len(media) != 1:
+                raise Refused("ads_create_creative takes exactly one of image_hash or video_id")
+            if ("video_id" in args and not digits(args["video_id"])) or ("image_hash" in args and not (
+                    isinstance(args["image_hash"], str) and _HASH.fullmatch(args["image_hash"]))):
+                raise Refused("ads_create_creative: the image hash or video id from the upload")
         if not digits(args["page_id"]) or ("instagram_user_id" in args and not digits(args["instagram_user_id"])):
             raise Refused("ads_create_creative: page_id and instagram_user_id must be numeric ids")
-        if not texts(args["primary_texts"]) or any(k in args and not texts(args[k]) for k in ("headlines", "descriptions")):
+        if "primary_texts" in args and not texts(args["primary_texts"]):
+            raise Refused("ads_create_creative: primary_texts is a list of 1 to 5 texts")
+        if "primary_texts" not in args and not (isinstance(args.get("message"), str) and args["message"].strip()):
+            raise Refused("ads_create_creative: provide primary_texts or message")
+        if any(k in args and not texts(args[k]) for k in ("headlines", "descriptions")):
             raise Refused("ads_create_creative: primary_texts, headlines and descriptions are lists of 1 to 5 texts")
         if not re.fullmatch(r"[A-Z_]{2,40}", str(args["call_to_action_type"])) \
                 or not re.match(r"^https?://", str(args["link_url"])):
@@ -285,10 +309,17 @@ def _check_launch(tool: str, args: dict) -> None:
         if not (isinstance(args["file_name"], str) and _SAFE_TEXT.fullmatch(args["file_name"]) and ".." not in args["file_name"]) \
                 or args["mime_type"] not in UPLOAD_MIME or not pos_int(args["file_size"]) or args["file_size"] > 500 * 1024 * 1024:
             raise Refused("ads_create_upload_url: a plain file name, an image or video type and its size in bytes")
-    elif tool == "ads_finalize_upload":
+    elif tool == "ads_creative_upload_local_image":
+        if not (isinstance(args["image_name"], str) and _SAFE_TEXT.fullmatch(args["image_name"]) and ".." not in args["image_name"]) \
+                or args["mime_type"] not in UPLOAD_MIME or not pos_int(args["file_size"]) or args["file_size"] > 500 * 1024 * 1024 \
+                or not (isinstance(args["image_sha256"], str) and _SHA256.fullmatch(args["image_sha256"])):
+            raise Refused("ads_creative_upload_local_image: plain image_name, allowed mime_type, size <= 500MB and lowercase sha256")
+        if "media_kind" in args and args["media_kind"] not in ("image", "video"):
+            raise Refused("ads_creative_upload_local_image: media_kind must be image or video")
+    elif tool in ("ads_finalize_upload", "ads_finalize_local_ad_image_upload"):
         tok = args["completion_token"]
         if not (isinstance(tok, str) and 0 < len(tok) <= 4096 and not re.search(r"\s", tok)):
-            raise Refused("ads_finalize_upload: the completion_token from the upload")
+            raise Refused(f"{tool}: the completion_token from the upload")
 
 
 WAIT_FOR_META = ("The Meta connector loads in the background and can take up to a minute: if ToolSearch does not find the "
@@ -319,8 +350,9 @@ def model_for(root) -> str:
 
 
 def argv_for(claude: str, tool: str, args: dict, model: str | None = DEFAULT_MODEL) -> list[str]:
+    fmt = ["--output-format", "stream-json", "--verbose"] if tool in STREAM_CALL_TOOLS else ["--output-format", "json"]
     return [claude, "-p", prompt_for(tool, args), "--tools", "ToolSearch", "--allowedTools", PREFIX + tool,
-            "--permission-mode", "dontAsk", "--output-format", "json", "--no-session-persistence",
+            "--permission-mode", "dontAsk", *fmt, "--no-session-persistence",
             *(["--model", model] if model else [])]
 
 
@@ -401,10 +433,40 @@ def _once(tool: str, args: dict, *, cwd, claude_bin, timeout, run, model=DEFAULT
     except OSError as e:
         return {**out, "error": f"could not start claude: {e}", "seconds": round(time.monotonic() - t0, 1)}
     out["seconds"] = round(time.monotonic() - t0, 1)
-    try:
-        env = json.loads(p.stdout or "")
-    except ValueError:
-        return {**out, "error": f"claude did not return JSON (exit {p.returncode}): {(p.stderr or p.stdout or '')[-300:]}"}
+    raw_out = p.stdout or ""
+    env = None
+    stream_tool_resp = None
+    stream_tool_err = False
+    if tool in STREAM_CALL_TOOLS and "\n" in raw_out.strip():
+        uses: dict[str, str] = {}
+        for line in raw_out.splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if ev.get("type") == "result":
+                env = ev
+            content = (ev.get("message") or {}).get("content")
+            for part in content if isinstance(content, list) else []:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool_use":
+                    nm = str(part.get("name", ""))
+                    if nm.removeprefix(PREFIX) == tool:
+                        uses[str(part.get("id") or "")] = nm
+                elif part.get("type") == "tool_result" and str(part.get("tool_use_id") or "") in uses:
+                    txt = _result_text(part.get("content"))
+                    stream_tool_err = bool(part.get("is_error"))
+                    if txt:
+                        try:
+                            stream_tool_resp = json.loads(txt)
+                        except ValueError:
+                            stream_tool_resp = txt
+    if env is None:
+        try:
+            env = json.loads(raw_out)
+        except ValueError:
+            return {**out, "error": f"claude did not return JSON (exit {p.returncode}): {(p.stderr or raw_out)[-300:]}"}
     out["cost_usd"] = env.get("total_cost_usd")
     out["usage"] = env.get("usage") if isinstance(env.get("usage"), dict) else None
     if env.get("is_error"):
@@ -412,6 +474,10 @@ def _once(tool: str, args: dict, *, cwd, claude_bin, timeout, run, model=DEFAULT
     if env.get("permission_denials"):
         names = [d.get("tool_name") if isinstance(d, dict) else str(d) for d in env["permission_denials"]]
         return {**out, "error": f"a tool outside the one allowed was attempted and denied: {names}"}
+    if stream_tool_resp is not None:
+        if stream_tool_err or (isinstance(stream_tool_resp, dict) and stream_tool_resp.get("error_message")):
+            return {**out, "error": f"the tool call failed: {str(stream_tool_resp)[:300]}", "response": stream_tool_resp}
+        return {**out, "ok": True, "response": stream_tool_resp}
     r = _reply_json(env.get("result"))
     if not isinstance(r, dict):
         return {**out, "error": f"reply was not the JSON asked for: {str(env.get('result'))[:300]}"}
