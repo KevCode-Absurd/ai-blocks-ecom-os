@@ -1189,7 +1189,8 @@
         return;
       }
       const hasCurrent = g.some((a) => a.dataset.id === cur);
-      const isOpen = hasCurrent || savedOpen[gname] === true;
+      const DEFAULT_OPEN = new Set(["Creative desk", "SEO & AEO", "Landing & CRO"]);
+      const isOpen = hasCurrent || (Object.prototype.hasOwnProperty.call(savedOpen, gname) ? savedOpen[gname] === true : DEFAULT_OPEN.has(gname));
       const body = h("div", { class: "rail-sec-body" }, ...g);
       const toggle = h("button", { type: "button", class: "rail-toggle", "aria-expanded": String(isOpen) },
         h("span", { class: "rail-chev", html: RAIL_CHEV, "aria-hidden": "true" }),

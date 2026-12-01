@@ -999,18 +999,41 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  const ORDER = ["today", "founder", "manager", "actions", "analysis", "plan", "launch", "playbooks", "chat",
+  const ORDER = [
+    "brandbrain", "coherence",
+    "today", "founder", "manager", "actions", "analysis", "plan", "launch", "playbooks", "chat",
+    "creative-static", "creative-video", "creative-influencers",
+    "seo-geo", "seo-audit", "seo-content",
+    "lp-builder", "lp-cro", "lp-speed",
     "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
-    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings"];
-  const BREAK_AFTER = new Set(["chat", "goals"]);
-  /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group is the daily desk */
-  const GROUPS = [null, "Weekly review", "Setup & data"];
-  const MOBILE_PRIMARY = new Set(["today", "manager", "actions", "analysis"]);
-  const SHORT_LABELS = { today: "Overview", manager: "Ads", actions: "Actions", analysis: "Analysis" };
+    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings",
+  ];
+  const GROUP_ORDER = [null, "Creative desk", "SEO & AEO", "Landing & CRO", "Weekly review", "Setup & data"];
+  const GROUP_OF = {
+    "creative-static": "Creative desk",
+    "creative-video": "Creative desk",
+    "creative-influencers": "Creative desk",
+    "seo-geo": "SEO & AEO",
+    "seo-audit": "SEO & AEO",
+    "seo-content": "SEO & AEO",
+    "lp-builder": "Landing & CRO",
+    "lp-cro": "Landing & CRO",
+    "lp-speed": "Landing & CRO",
+    profit: "Weekly review", mix: "Weekly review", budget: "Weekly review", pacing: "Weekly review",
+    stock: "Weekly review", experiments: "Weekly review", signals: "Weekly review", lift: "Weekly review",
+    simulator: "Weekly review", lessons: "Weekly review", valuerules: "Weekly review", ads: "Weekly review",
+    agent: "Weekly review", approvals: "Weekly review", goals: "Weekly review",
+    data: "Setup & data", sources: "Setup & data", inputs: "Setup & data", shipping: "Setup & data",
+    costs: "Setup & data", capi: "Setup & data", memory: "Setup & data", learn: "Setup & data",
+    rules: "Setup & data", log: "Setup & data", traces: "Setup & data", people: "Setup & data",
+    setup: "Setup & data", settings: "Setup & data",
+  };
+  /** the nav's group labels (Linear-style); the first group is the daily hub + Media Buyer desk */
+  const GROUPS = GROUP_ORDER;
+  const MOBILE_PRIMARY = new Set(["today", "brandbrain", "manager", "actions"]);
+  const SHORT_LABELS = { today: "Overview", brandbrain: "Brain", coherence: "Coherence", manager: "Ads", actions: "Actions", analysis: "Analysis" };
   function groupOf(id) {
-    let g = 0;
-    for (const x of ORDER) { if (x === id) return GROUPS[g]; if (BREAK_AFTER.has(x)) g++; }
-    return null;
+    return Object.prototype.hasOwnProperty.call(GROUP_OF, id) ? GROUP_OF[id] : null;
   }
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
@@ -1093,11 +1116,11 @@
 
   function openMobileMenu() {
     const cur = state.screen;
-    const grouped = [
-      { title: "Daily desk", items: sorted().filter((sc) => !groupOf(sc.id)) },
-      { title: "Weekly review", items: sorted().filter((sc) => groupOf(sc.id) === "Weekly review") },
-      { title: "Setup & data", items: sorted().filter((sc) => groupOf(sc.id) === "Setup & data") },
-    ].filter((g) => g.items.length);
+    const items = sorted();
+    const grouped = GROUP_ORDER.map((gname) => ({
+      title: gname || "OS Hub & Media Buyer",
+      items: items.filter((sc) => groupOf(sc.id) === gname),
+    })).filter((g) => g.items.length);
     const close = drawer({
       title: "All screens",
       sub: state.brand ? state.brand.name : "Console",
@@ -1148,15 +1171,31 @@
   function buildRail() {
     const rail = document.getElementById("rail");
     rail.replaceChildren();
-    rail.dataset.groups = JSON.stringify(GROUPS);   // kit.js K.rail prints these as collapsible groups
-    for (const sc of sorted()) {
-      const mob = MOBILE_PRIMARY.has(sc.id);
-      rail.append(h("a", { href: "#" + sc.id, class: [sc.id === "settings" && "end", mob && "mob-main"], dataset: { id: sc.id, short: SHORT_LABELS[sc.id] || sc.label }, title: sc.label },
-        h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }), h("span", { class: "lbl" }, sc.label),
-        h("span", { class: "lbl-mob", "aria-hidden": "true" }, SHORT_LABELS[sc.id] || sc.label),
-        h("b", { class: "badge", hidden: true, "aria-hidden": "true" })));
-      if (BREAK_AFTER.has(sc.id)) rail.append(h("hr", { "aria-hidden": "true" }));
+    const items = sorted();
+    const activeGroups = [];
+    for (const gname of GROUP_ORDER) {
+      const list = items.filter((sc) => groupOf(sc.id) === gname);
+      if (list.length) activeGroups.push({ name: gname, items: list });
     }
+    rail.dataset.groups = JSON.stringify(activeGroups.map((g) => g.name));
+    rail.dataset.kGroups = String(activeGroups.length);
+    let nat = 0;
+    activeGroups.forEach((grp, gi) => {
+      if (gi > 0) rail.append(h("hr", { "aria-hidden": "true" }));
+      for (const sc of grp.items) {
+        const mob = MOBILE_PRIMARY.has(sc.id);
+        rail.append(h("a", {
+          href: "#" + sc.id,
+          class: [sc.id === "settings" && "end", mob && "mob-main"],
+          dataset: { id: sc.id, grp: String(gi), nat: String(nat++), short: SHORT_LABELS[sc.id] || sc.label },
+          title: sc.label,
+        },
+          h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }),
+          h("span", { class: "lbl" }, sc.label),
+          h("span", { class: "lbl-mob", "aria-hidden": "true" }, SHORT_LABELS[sc.id] || sc.label),
+          h("b", { class: "badge", hidden: true, "aria-hidden": "true" })));
+      }
+    });
     const more = h("button", { type: "button", id: "rail-more", class: "rail-more-btn", "aria-label": "More screens", onclick: openMobileMenu },
       h("span", { class: "ico", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>' }),
       h("span", { class: "lbl-mob" }, "More"),

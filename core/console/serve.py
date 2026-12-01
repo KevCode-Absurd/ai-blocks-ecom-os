@@ -207,7 +207,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 data, enc = (gz_body if gz_body is not None else speed.gz(data)), "gzip"
             self._code = code
             self.send_response(code)
-            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            is_text = ctype.startswith("text/") or ctype in ("application/json", "application/javascript", "image/svg+xml")
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8" if is_text else ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Brand-Id", R().name)
@@ -409,6 +410,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     from core.console import desk_routes  # noqa: PLC0415
                     r = desk_routes.handle_get(R(), p, q, {"by": self._by, "nomoney": self._nomoney})
                     if isinstance(r, tuple):
+                        if len(r) == 2:
+                            return self._send(200, r[0], r[1])
                         return self._download(*r)
                     return self._send(200, r)
                 if self._nomoney and p in ("data", "data/table", "data/csv"):
