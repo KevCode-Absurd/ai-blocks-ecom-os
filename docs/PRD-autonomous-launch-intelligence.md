@@ -26,18 +26,20 @@ Every uploaded or Drive-imported creative is classified deterministically by mea
 - **`stories_reels`**: `aspect == "9:16"` → targets `REELS_STORIES_POS` (`instagram:reels`, `instagram:story`, `facebook:facebook_reels`, `facebook:story`), excluding brand losing placements.
 - **`feeds`**: `aspect in ("1:1", "4:5", "16:9")` → targets `FEED_POS` (`instagram:stream`, `facebook:feed`, `instagram:explore`, `instagram:explore_home`, `instagram:profile_feed`, `facebook:profile_feed`, `facebook:marketplace`, `facebook:video_feeds`), excluding brand losing placements.
 
-**Hard Format Decision Matrix (deterministic guard always overrides contradictory LLM output)**:
+**Hard Format & Ad Set Consolidation Matrix (deterministic guard always overrides contradictory LLM output)**:
 
-| Uploaded Creative Mix | Default Format (`recommended_format`) | Ad Set & Ad Architecture |
+| Uploaded Creative Mix | Default Format (`recommended_format`) | Default Ad Set & Ad Architecture (Single Consolidated Ad Set) |
 |---|---|---|
-| 1 creative | `individual` | 1 placement-matched Ad Set (`9:16` → Stories/Reels, else Feeds) |
-| Mixed `9:16` + Feed where feed count is 1 (e.g., **1 Story + 1 Feed**) | `individual` (**never** `carousel`) | **2 Ad Sets**: Ad Set 1 `Stories & Reels (9:16)` gets the `9:16` ad(s); Ad Set 2 `Feeds & Explore` gets the `4:5`/`1:1` ad(s) via strict `adset_indexes` binding |
-| Mixed `9:16` + Feed where feed count ≥ 2 with carousel/sequence cues OR same-ratio feed images ≥ 3 (e.g., **5 Stories + 5 Feed**) | `split` (**Placement-Split**) | **2 Ad Sets**: Ad Set 1 `Stories & Reels (9:16)` gets `N` Individual Story/Reels Ads; Ad Set 2 `Feeds & Explore (Carousel)` gets 1 `M`-card Feed Carousel Ad (up to 10 cards, locked card order) |
-| Mixed `9:16` + Feed where feed count ≥ 2 without carousel cues (e.g., 2 Stories + 2 unsequenced Feed ads) | `individual` (with 1-click option to switch to `split`) | **2 Ad Sets** routed by placement (`Stories & Reels` + `Feeds & Explore`), all Individual Ads, with "Combine into Carousel" available inside the Feed Ad Set only |
-| Pure Feed (`1:1` or `4:5`, `n ≥ 2`) | `carousel` when carousel cues / file sequence / `n ≥ 3` same-ratio images, else `individual` | 1 `Feeds & Explore` Ad Set (1-click toggle between Carousel and Individual Ads) |
-| Pure `9:16` Stories/Reels (`n ≥ 2`) | `individual` | 1 `Stories & Reels (9:16)` Ad Set with Individual Ads |
+| 1 creative | `individual` | **1 Ad Set** (e.g. `Broad - Stories & Reels 9:16` or `Broad - Feeds & Explore`) |
+| Mixed `9:16` + Feed where feed count is 1 (e.g., **1 Story + 1 Feed**) | `individual` (**never** `carousel`) | **1 Consolidated Ad Set** (`Broad - Stories, Reels & Feeds`, `TOF · Broad`, all safe Story/Reels + Feed placements enabled on the ad set level) containing **both Individual Ads** (`9:16` Story ad + `4:5`/`1:1` Feed ad, each tagged with its placement family — zero learning fragmentation!). Optional 1-click toggle to split into 2 placement ad sets if desired. |
+| Mixed `9:16` + Feed where feed count ≥ 2 with carousel/sequence cues OR same-ratio feed images ≥ 3 (e.g., **5 Stories + 5 Feed**) | `split` (**Mixed Formats in 1 Ad Set**) | **1 Consolidated Ad Set** (`Broad - Stories, Reels & Feeds`, `TOF · Broad`) containing **`N` Individual Story/Reels (`9:16`) Ads** + **1 `M`-card Feed Carousel Ad** (up to 10 cards, locked card order) together in the same ad set. Optional 1-click toggle to split into 2 placement ad sets. |
+| Mixed `9:16` + Feed where feed count ≥ 2 without carousel cues | `individual` (with 1-click option to switch to `split`) | **1 Consolidated Ad Set** (`Broad - Stories, Reels & Feeds`) containing all Individual Ads, with "Combine Feed ads into Carousel" available for the Feed images only |
+| Pure Feed (`1:1` or `4:5`, `n ≥ 2`) | `carousel` when carousel cues / file sequence / `n ≥ 3` same-ratio images, else `individual` | **1 Ad Set** (`Broad - Feeds & Explore`) |
+| Pure `9:16` Stories/Reels (`n ≥ 2`) | `individual` | **1 Ad Set** (`Broad - Stories & Reels 9:16`) with Individual Ads |
 
-**Invariant**: `carousel` is **never** auto-selected when a batch mixes `9:16` with `4:5`/`1:1`. Even if Gemini emits `recommended_format: "carousel"`, the backend post-guard rejects it and resolves to `split` or `individual` with an accurate `format_reason`.
+**Invariants**:
+- `carousel` is **never** auto-selected when a batch mixes `9:16` with `4:5`/`1:1`.
+- **Single Ad Set by Default**: Mixed ratios stay consolidated in **1 Broad Ad Set** (`TOF`) with combined safe placements differentiated at the ad-set placement checklist, preventing learning-phase fragmentation and audience self-competition. Buyers can toggle **`Split into 2 Placement Ad Sets`** with 1 click anytime if they want hard placement-level budget separation.
 
 ---
 

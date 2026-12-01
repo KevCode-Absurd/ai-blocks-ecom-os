@@ -1907,7 +1907,71 @@
 
     // Live Reactive KPI Summary Strip (always reflects current inline edits!)
     const liveAudSummary = Array.from(new Set(d.adsets.map((a) => `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`))).join(" / ");
-    const livePlaceSummary = d.adsets.map((a) => `${a.aspect_group === "9:16" ? "Stories/Reels" : "Feeds"} (${(a.positions || []).length})`).join(" + ");
+    const livePlaceSummary = d.adsets.map((a) => {
+      const grpLbl = a.aspect_group === "mixed" ? "Stories, Reels & Feeds" : a.aspect_group === "9:16" ? "Stories/Reels" : "Feeds";
+      return `${grpLbl} (${(a.positions || []).length})`;
+    }).join(" + ");
+
+    // Optional 1-click Ad Set Structure toggle (Consolidated Single Ad Set [default] vs Split into 2 Placement Ad Sets)
+    const hasMixedAds = d.ads.some((x) => x.aspect === "9:16") && d.ads.some((x) => x.aspect !== "9:16");
+    let structBar = null;
+    if (hasMixedAds) {
+      const curStruct = d.adsets.length > 1 ? "split" : "single";
+      const losingSet = new Set((D.data?.placements_losing || []).filter((x) => x.proposal === "exclude").map((x) => x.placement));
+      const cleanP = (arr) => { const k = arr.filter((p) => !losingSet.has(p)); return k.length ? k : arr; };
+      const structSeg = K.seg([
+        { value: "single", label: "Single Ad Set (Consolidated Learning)" },
+        { value: "split", label: "Split into 2 Placement Ad Sets" },
+      ], curStruct, (v) => {
+        if (v === curStruct) return;
+        const base = clone(d.adsets[0] || freshAdset());
+        if (v === "single") {
+          const allP = cleanP(Array.from(new Set([...FEEDS_SET, ...REELS_STORIES_SET])));
+          d.adsets = [{
+            ...base,
+            name: `${pres[base.preset] || "Broad"} - Stories, Reels & Feeds (${d.ads.length} ads)`,
+            placements: "manual",
+            positions: allP,
+            aspect_group: "mixed",
+            daily_budget: !cbo() ? Math.max(500, dailyTotal() || 5000) : base.daily_budget,
+            playbook_why: `Consolidated into 1 ${c.stage || "TOF"} ${pres[base.preset] || "Broad"} ad set (${allP.length} safe Story, Reels & Feed placements) so Meta's learning stays unified across all creatives.`,
+          }];
+          for (const ad of d.ads) ad.adset_indexes = [0];
+        } else {
+          const sPos = cleanP(REELS_STORIES_SET);
+          const fPos = cleanP(FEEDS_SET);
+          const half = !cbo() ? Math.max(500, Math.round((dailyTotal() || 5000) / 2 / 100) * 100) : null;
+          d.adsets = [
+            {
+              ...clone(base),
+              name: `${pres[base.preset] || "Broad"} - Stories & Reels 9:16`,
+              placements: "manual", positions: sPos, aspect_group: "9:16",
+              daily_budget: half || base.daily_budget,
+              playbook_why: `Dedicated Stories & Reels (9:16) ad set (${sPos.length} placements).`,
+            },
+            {
+              ...clone(base),
+              name: `${pres[base.preset] || "Broad"} - Feeds & Explore`,
+              placements: "manual", positions: fPos, aspect_group: "feed",
+              daily_budget: half || base.daily_budget,
+              playbook_why: `Dedicated Feeds & Explore (1:1 / 4:5) ad set (${fPos.length} placements).`,
+            },
+          ];
+          for (const ad of d.ads) ad.adset_indexes = [ad.aspect === "9:16" ? 0 : 1];
+        }
+        A.editAdset.clear();
+        S.dirty = true;
+        save();
+        renderAutoView(autoHost, manualWrap);
+      }, { small: true });
+      structBar = h("div", { class: "la-place-rec" },
+        h("div", { class: "la-pr-top" },
+          h("span", { class: "la-tag ai" }, "Ad Set Structure"),
+          structSeg.el),
+        h("small", { class: "muted" }, curStruct === "single"
+          ? "Recommended: keeps 9:16 Story & Feed creatives together inside 1 Broad ad set so budget & learning are never fragmented. Edit placements directly inside the ad set."
+          : "Split into 2 separate placement ad sets (Stories & Reels 9:16 vs Feeds & Explore). Switch back to Single Ad Set anytime."));
+    }
     const liveSchedSummary = sched.end_date
       ? `${sched.start_date || "Today"} → ${sched.end_date}${sched.auto_pause_on_end ? " (Auto-off)" : ""}`
       : `Starts ${sched.start_date || "Today"} · Always on`;
@@ -1937,6 +2001,7 @@
       saleBanner,
       dirTags,
       placeBar,
+      structBar,
       optBar,
       schedBar,
       vrBar,
@@ -2046,13 +2111,14 @@
             h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editAdset.delete(ai); save(); renderAutoView(autoHost, manualWrap); } }, "Done editing")));
       }
 
-      // Only allow combining into a Carousel when >=2 bound ads share compatible non-9:16 feed ratios!
-      const canCombineCarousel = boundAds.length >= 2 && boundAds.every((x) => x.source === "upload" && x.format !== "carousel" && x.aspect !== "9:16");
+      // Allow combining ONLY the compatible non-9:16 Feed ads into a Carousel (leaving 9:16 Stories as individual ads in the same ad set!)
+      const feedCandidates = boundAds.filter((x) => x.source === "upload" && x.format !== "carousel" && x.aspect !== "9:16");
+      const canCombineCarousel = feedCandidates.length >= 2;
       const combineBtn = canCombineCarousel ? h("button", {
         type: "button", class: "btn line sm",
         onclick: (e) => {
           e.preventDefault(); e.stopPropagation();
-          const slice = boundAds.slice(0, 10);
+          const slice = feedCandidates.slice(0, 10);
           const cards = slice.map((x, ci) => ({
             position: ci + 1, upload: x.upload, kind: x.kind, aspect: x.aspect, url: x.url,
             role: ci === 0 ? "Hook / Cover" : `Card ${ci + 1}`,
@@ -2080,7 +2146,7 @@
           S.dirty = true; save();
           renderAutoView(autoHost, manualWrap);
         },
-      }, `Combine into Carousel (${Math.min(boundAds.length, 10)})`) : null;
+      }, `Combine Feed ads into Carousel (${Math.min(feedCandidates.length, 10)})`) : null;
 
       const det = h("details", { class: "card la-as-det", open: true },
         h("summary", { class: "la-as-sum" },
@@ -2255,6 +2321,7 @@
                   ctaSel,
                   moveAsSel,
                   ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
+                  ad.placement_role ? h("span", { class: "la-tag ai" }, ad.placement_role) : null,
                   ad.scan?.visual_archetype ? h("span", { class: "la-tag ai" }, String(ad.scan.visual_archetype).replace(/_/g, " ")) : null,
                   ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null),
                 ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null,

@@ -181,15 +181,26 @@ def test_one_story_and_one_feed_never_carousel_and_routes_disjoint_placements(tm
     assert plan["ad_format"] == "individual"
     adsets = plan["draft"]["adsets"]
     ads = plan["draft"]["ads"]
-    assert len(adsets) == 2
+    # Default: 1 consolidated Broad TOF ad set containing both creatives (never fragmented into 2 ad sets, never retargeting!)
+    assert len(adsets) == 1
+    assert adsets[0]["preset"] == "broad"
+    assert adsets[0]["aspect_group"] == "mixed"
     assert len(ads) == 2
-    assert all(a["format"] == "individual" for a in ads)
+    assert all(a["format"] == "individual" and a["adset_indexes"] == [0] for a in ads)
+    assert any("story" in p for p in adsets[0]["positions"])
+    assert any("feed" in p or "stream" in p for p in adsets[0]["positions"])
 
-    pos_sets = [set(a["positions"]) for a in adsets]
-    assert not (pos_sets[0] & pos_sets[1]), "Story/Reels and Feeds placements must be strictly disjoint"
-
-    # launch.check() must NOT emit false overlap warning for disjoint placements
-    chk = launch.check(plan["draft"], launch.defaults(root))
+    # Optional explicit adset_structure="split" creates 2 disjoint placement ad sets with zero overlap warning
+    plan_split = launch_studio.autonomous_plan(root, {
+        "uploads": [u_story, u_post],
+        "names": {u_story: "Countdown_1_Story.png", u_post: "Countdown_1_Post.png"},
+        "ad_format": "auto",
+        "adset_structure": "split",
+    })
+    assert len(plan_split["draft"]["adsets"]) == 2
+    pos_sets = [set(a["positions"]) for a in plan_split["draft"]["adsets"]]
+    assert not (pos_sets[0] & pos_sets[1]), "Split Story/Reels and Feeds placements must be strictly disjoint"
+    chk = launch.check(plan_split["draft"], launch.defaults(root))
     assert not any("bid against each other" in w["text"] for w in chk["warnings"])
 
 
@@ -210,16 +221,17 @@ def test_five_stories_and_five_feed_auto_splits_into_stories_plus_feed_carousel(
     assert plan["ad_format"] == "split"
     adsets = plan["draft"]["adsets"]
     ads = plan["draft"]["ads"]
-    assert len(adsets) == 2
-    assert adsets[0]["aspect_group"] == "9:16"
-    assert adsets[1]["aspect_group"] == "feed"
+    # Consolidated into 1 single Broad TOF ad set by default: 5 individual Story ads + 1 5-card Feed Carousel!
+    assert len(adsets) == 1
+    assert adsets[0]["preset"] == "broad"
+    assert adsets[0]["aspect_group"] == "mixed"
 
-    story_ads = [ad for ad in ads if ad["adset_indexes"] == [0]]
-    feed_ads = [ad for ad in ads if ad["adset_indexes"] == [1]]
+    story_ads = [ad for ad in ads if ad["format"] == "individual"]
+    feed_ads = [ad for ad in ads if ad["format"] == "carousel"]
     assert len(story_ads) == 5
-    assert all(ad["format"] == "individual" and ad["aspect"] == "9:16" for ad in story_ads)
+    assert all(ad["aspect"] == "9:16" and ad["adset_indexes"] == [0] for ad in story_ads)
     assert len(feed_ads) == 1
-    assert feed_ads[0]["format"] == "carousel"
+    assert feed_ads[0]["adset_indexes"] == [0]
     assert len(feed_ads[0]["cards"]) == 5
     assert feed_ads[0]["multi_share_optimized"] is False
 

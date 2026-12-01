@@ -1198,7 +1198,9 @@ def _reconcile_stage_and_audience(
     has_retarget = bool((d.get("audiences") or {}).get("retargeting"))
 
     if st == "TOF" and au == "retargeting" and not explicit_aud:
-        au = default_prospect
+        au = "broad"
+    elif st == "TOF" and au != "broad" and not explicit_aud and default_prospect == "broad":
+        au = "broad"
     elif st == "BOF" and au != "retargeting" and not explicit_aud and has_retarget:
         au = "retargeting"
     elif au == "retargeting" and not has_retarget:
@@ -2311,8 +2313,14 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     # Guarantees TOF NEVER gets retargeting ad sets.
     stage, aud_preset = _reconcile_stage_and_audience(stage, aud_preset, d, explicit_aud=explicit_aud)
 
-    # 6. Build placement-matched ad sets (AFTER stage↔audience reconciliation!)
+    # 6. Build consolidated Single Ad Set by default (keeps learning unified in 1 Broad TOF ad set with
+    # placements differentiated at the ad-set level; buyer can 1-click split into 2 placement ad sets in UI or via adset_structure="split").
     losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
+    adset_structure = str(body.get("adset_structure") or "single").strip().lower()
+    if adset_structure not in ("single", "split"):
+        adset_structure = "single"
+    if re.search(r"split\s+(?:into\s+)?(?:2|two|separate)\s+ad\s*sets?|separate\s+ad\s*sets?\s+by\s+placement", note_l):
+        adset_structure = "split"
 
     def _clean_pos(pos_list: list[str]) -> list[str]:
         kept = [p for p in pos_list if p not in losing]
@@ -2348,8 +2356,10 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     groups: list[dict] = []
     stories_idx = [i for i, s in enumerate(scans) if (s.get("aspect") or "") == "9:16"]
     feeds_idx = [i for i, s in enumerate(scans) if (s.get("aspect") or "") != "9:16"]
+    combined_pos = _clean_pos(list(dict.fromkeys(FEED_POS + REELS_STORIES_POS)))
 
-    if resolved_ad_format == "split" and stories_idx and len(feeds_idx) >= 2:
+    if adset_structure == "split" and stories_idx and feeds_idx:
+        # Optional explicit split into 2 placement ad sets when buyer asks for hard placement separation
         per_as_budget = max(500, int(round(budget / 2 / 100) * 100))
         s_pos = _clean_pos(REELS_STORIES_POS)
         f_pos = _clean_pos(FEED_POS)
@@ -2361,26 +2371,59 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "aspect_group": "9:16",
             "creative_indexes": stories_idx,
             "playbook_why": (
-                f"{len(stories_idx)} vertical 9:16 creative(s) routed strictly to Stories & Reels ({len(s_pos)} placements, losers excluded) "
+                f"{len(stories_idx)} vertical 9:16 creative(s) routed to Stories & Reels ({len(s_pos)} placements, losers excluded) "
                 f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
             ),
         }
         g_feed = {
             **base_adset,
-            "name": f"{aud_preset.title()} - Feeds & Explore (Carousel · {min(len(feeds_idx), 10)} cards)",
+            "name": (
+                f"{aud_preset.title()} - Feeds & Explore (Carousel · {min(len(feeds_idx), 10)} cards)"
+                if resolved_ad_format == "split"
+                else f"{aud_preset.title()} - Feeds & Explore ({len(feeds_idx)} Individual)"
+            ),
             "placements": "manual",
             "positions": f_pos,
             "aspect_group": "feed",
             "creative_indexes": feeds_idx,
             "playbook_why": (
-                f"{min(len(feeds_idx), 10)}-card Feed Carousel routed strictly to Feeds & Explore ({len(f_pos)} placements, losers excluded) "
-                f"with card order locked (Meta auto-reorder OFF), targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
+                f"{min(len(feeds_idx), 10)}-card Feed Carousel routed to Feeds & Explore ({len(f_pos)} placements, losers excluded) "
+                f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
+                if resolved_ad_format == "split" else
+                f"{len(feeds_idx)} feed creative(s) routed to Feeds & Explore ({len(f_pos)} placements, losers excluded) "
+                f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
             ),
         }
         if budget_level == "ABO":
             g_story["daily_budget"] = per_as_budget
             g_feed["daily_budget"] = per_as_budget
         groups.extend([g_story, g_feed])
+    elif stories_idx and feeds_idx:
+        # DEFAULT FOR MIXED RATIOS: 1 Consolidated Broad Ad Set (no learning fragmentation!)
+        if resolved_ad_format == "split":
+            as_lbl = f"{aud_preset.title()} - Stories, Reels & Feeds ({len(stories_idx)} Stories + {min(len(feeds_idx), 10)}-card Carousel)"
+            as_why = (
+                f"Consolidated into 1 {stage} {aud_preset.title()} ad set ({len(combined_pos)} safe Story, Reels & Feed placements, losers excluded) "
+                f"so Meta's learning stays unified: {len(stories_idx)} individual 9:16 Story/Reels ad(s) + 1 {min(len(feeds_idx), 10)}-card Feed Carousel inside the same ad set."
+            )
+        else:
+            as_lbl = f"{aud_preset.title()} - Stories, Reels & Feeds ({len(scans)} creatives)"
+            as_why = (
+                f"Consolidated into 1 {stage} {aud_preset.title()} ad set ({len(combined_pos)} safe Story, Reels & Feed placements, losers excluded) "
+                f"so Meta's learning stays unified — {len(stories_idx)} Story/Reels (9:16) and {len(feeds_idx)} Feed creative(s) run as separate ads inside the same ad set (never merged into a Carousel)."
+            )
+        grp = {
+            **base_adset,
+            "name": as_lbl,
+            "placements": "manual",
+            "positions": combined_pos,
+            "aspect_group": "mixed",
+            "creative_indexes": list(range(len(scans))),
+            "playbook_why": as_why,
+        }
+        if budget_level == "ABO":
+            grp["daily_budget"] = max(500, int(round(budget / 100) * 100))
+        groups.append(grp)
     elif resolved_ad_format == "carousel" and len(scans) >= 2:
         car_pos = _clean_pos(FEED_POS)
         grp = {
@@ -2393,53 +2436,31 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "playbook_why": (
                 f"{min(len(scans), 10)}-card Carousel routed to Feeds & Explore ({len(car_pos)} placements, losers excluded) "
                 f"with card order locked (Meta auto-reorder OFF), targeting {base_adset.get('gender','women')} "
-                f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
+                f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
             ),
         }
         if budget_level == "ABO":
             grp["daily_budget"] = max(500, int(round(budget / 100) * 100))
         groups.append(grp)
     else:
-        buckets: dict[str, list[int]] = {}
-        for idx, sc in enumerate(scans):
-            aspect = sc.get("aspect") or "1:1"
-            kind = sc.get("kind") or "image"
-            bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
-            buckets.setdefault(bkey, []).append(idx)
-
-        if len(buckets) > 3:
-            buckets = {
-                "reels_all": stories_idx,
-                "feeds_all": feeds_idx,
-            }
-            buckets = {k: v for k, v in buckets.items() if v}
-
-        per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
-        for bkey, idxs in buckets.items():
-            is_reels = bkey.startswith("reels")
-            is_catalog_batch = (bkey == "feeds_image" and len(idxs) >= 3)
-            fmt_tag = "Catalog / Multi-Image" if is_catalog_batch else ("Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed")
-            pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
-            grp = {
-                **base_adset,
-                "name": f"{aud_preset.title()} - {'Stories & Reels 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
-                "placements": "manual",
-                "positions": pos,
-                "aspect_group": "9:16" if is_reels else "feed",
-                "creative_indexes": idxs,
-                "playbook_why": (
-                    f"{len(idxs)} multi-image feed creatives grouped into dedicated Feeds & Explore "
-                    f"placements ({len(pos)} placements, losers excluded) targeting {base_adset.get('gender','women')} "
-                    f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
-                    if is_catalog_batch else
-                    f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creative(s) routed strictly to "
-                    f"{'Stories & Reels' if is_reels else 'Feeds & Explore'} ({len(pos)} placements, losers excluded) "
-                    f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
-                ),
-            }
-            if budget_level == "ABO":
-                grp["daily_budget"] = per_as_budget
-            groups.append(grp)
+        is_reels_only = bool(stories_idx and not feeds_idx)
+        pos = _clean_pos(REELS_STORIES_POS if is_reels_only else FEED_POS)
+        grp = {
+            **base_adset,
+            "name": f"{aud_preset.title()} - {'Stories & Reels 9:16' if is_reels_only else 'Feeds & Explore'} ({len(scans)} creative{'s' if len(scans) != 1 else ''})",
+            "placements": "manual",
+            "positions": pos,
+            "aspect_group": "9:16" if is_reels_only else "feed",
+            "creative_indexes": list(range(len(scans))),
+            "playbook_why": (
+                f"{len(scans)} {'9:16 vertical' if is_reels_only else '4:5/1:1 feed'} creative(s) in 1 consolidated "
+                f"{stage} {aud_preset.title()} ad set ({len(pos)} {'Stories & Reels' if is_reels_only else 'Feeds & Explore'} placements, losers excluded) "
+                f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)}."
+            ),
+        }
+        if budget_level == "ABO":
+            grp["daily_budget"] = max(500, int(round(budget / 100) * 100))
+        groups.append(grp)
 
     if not strat_summary:
         strat_summary = (
@@ -2541,7 +2562,9 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         return out_ads
 
     if resolved_ad_format == "split" and stories_idx and len(feeds_idx) >= 2:
-        # Ad set 0: 9:16 Stories & Reels Individual Ads
+        story_as_idx = 0
+        feed_as_idx = 1 if len(groups) > 1 else 0
+        # 9:16 Stories & Reels Individual Ads
         for pos_s, si in enumerate(stories_idx, 1):
             sc = scans[si]
             cd = _resolve_card(si, sc)
@@ -2552,6 +2575,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "name": f"{short_name} - Story 9:16 #{pos_s}"[:80],
                 "aspect": sc.get("aspect"),
                 "kind": sc.get("kind"),
+                "placement_role": "Stories & Reels (9:16)",
                 "url": sc.get("url"),
                 "scan": cd["scan"],
                 "primary_text": p_list[0] if p_list else "",
@@ -2567,23 +2591,25 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "url_page_title": cd["url_page_title"],
                 "url_source": cd["url_source"],
                 "url_reason": cd["url_reason"],
-                "adset_indexes": [0],
+                "adset_indexes": [story_as_idx],
             })
-        # Ad set 1: Feed Carousel Ad
-        ads.extend(_build_carousel_ad(feeds_idx, 1))
+        # Feed Carousel Ad (lives in same single Broad ad set by default, or Ad Set 2 if buyer chose Split Ad Sets!)
+        ads.extend(_build_carousel_ad(feeds_idx, feed_as_idx))
     elif resolved_ad_format == "carousel" and len(scans) >= 2:
         ads.extend(_build_carousel_ad(list(range(len(scans))), 0))
     else:
         for idx, sc in enumerate(scans):
             adset_idxs = [gi for gi, g in enumerate(groups) if idx in (g.get("creative_indexes") or [])] or [0]
             cd = _resolve_card(idx, sc)
+            is_st = (sc.get("aspect") or "") == "9:16"
             ads.append({
                 "source": "upload",
                 "format": "individual",
                 "upload": sc["upload"],
-                "name": f"{short_name} - {sc.get('aspect', 'ad')} #{idx + 1}"[:80],
+                "name": f"{short_name} - {'Story 9:16' if is_st else 'Feed ' + str(sc.get('aspect') or '1:1')} #{idx + 1}"[:80],
                 "aspect": sc.get("aspect"),
                 "kind": sc.get("kind"),
+                "placement_role": "Stories & Reels (9:16)" if is_st else "Feeds & Explore",
                 "url": sc.get("url"),
                 "scan": cd["scan"],
                 "primary_text": p_list[0] if p_list else "",
