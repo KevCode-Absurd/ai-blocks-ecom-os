@@ -675,10 +675,22 @@ def _max_dates(root: Path) -> dict:
         con.close()
 
 
-def refresh(root: Path, local: bool = False, runner=None, wait: bool = False) -> dict:
+CORE_DAILY_ITEMS = frozenset({
+    "account_daily",
+    "campaign_daily",
+    "adset_daily",
+    "ad_daily",
+    "placement_daily",
+    "live_status",
+})
+
+
+def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, core_only: bool = False) -> dict:
     """Refresh data. Route mcp with the claude CLI here: a headless Claude makes the sync plan's read-only Meta calls,
     Python saves each result as returned (meta/incoming/) and runs the incremental sync. Without the CLI, or with
-    local=True ("Rebuild from files"), only the local rebuild runs. If the pull fails, the local rebuild runs anyway."""
+    local=True ("Rebuild from files"), only the local rebuild runs. If core_only=True, pulls only the core daily
+    account/campaign/adset/ad/placement/live_status items (skipping heavy media catalog batches) for fast T-1
+    reconciliation. If the pull fails, the local rebuild runs anyway."""
     from core.act import mcp_runner  # noqa: PLC0415
     root = Path(root)
     if REFRESH["state"] == "running":
@@ -691,12 +703,12 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False) ->
     def step(msg: str, stage: str) -> None:
         REFRESH.update(message=msg, stage=stage)
 
-    @trace.traced("button:refresh_data", root=root, inputs={"pull": pull, "local": local_only})
+    @trace.traced("button:refresh_data", root=root, inputs={"pull": pull, "local": local_only, "core_only": core_only})
     def job():
         from core.connect.sync import sync  # noqa: PLC0415
         with api._build_lock:  # noqa: SLF001
-            REFRESH.update(state="running", started=datetime.now().isoformat(timespec="seconds"), finished=None, stage="started",
-                           mode="meta pull" if pull else "local rebuild" if local_only else "sync", pull=None)
+            REFRESH.update(state="running", brand=root.name, started=datetime.now().isoformat(timespec="seconds"), finished=None, stage="started",
+                           mode="reconcile" if (pull and core_only) else ("meta pull" if pull else "local rebuild" if local_only else "sync"), pull=None)
             before = _max_dates(root)
             note = ""
             try:
@@ -706,6 +718,10 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False) ->
                     sync(root, plan_only=True)                                  # = python -m core.pack sync <brand> --plan
                     plan = json.loads((root / "outputs" / "sync" / "meta_mcp_plan.json").read_text(encoding="utf-8"))
                     items = [i for i in plan["items"] if not i.get("backfill")]   # a month backfill is too big for one session
+                    if core_only:
+                        core_items = [i for i in items if str(i.get("item") or "") in CORE_DAILY_ITEMS]
+                        if core_items:
+                            items = core_items
                     step(f"Claude is reading {len(items)} things from Meta (read only)…", "pulling")
                     r = run.run_pull(items, cwd=root, timeout=600, model=mcp_runner.model_for(root))
                     saved = 0

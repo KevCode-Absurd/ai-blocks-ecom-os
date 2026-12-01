@@ -394,6 +394,12 @@ def _daemon_loop() -> None:
             r = fn()
             if r is not None:
                 tick_once(Path(r))
+                if (_DAEMON_STATE.get("ticks", 0) % 4) == 0:
+                    try:
+                        from core.console import sync_desk  # noqa: PLC0415
+                        sync_desk.reconcile_due_brands(Path(r))
+                    except Exception:  # noqa: BLE001
+                        pass
             with _DAEMON_LOCK:
                 _DAEMON_STATE["last_tick_at"] = _now_iso()
                 _DAEMON_STATE["ticks"] = int(_DAEMON_STATE["ticks"]) + 1

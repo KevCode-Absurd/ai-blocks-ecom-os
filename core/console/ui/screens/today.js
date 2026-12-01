@@ -725,6 +725,16 @@
     // Quick 1-click timeframe selector + Facebook-style Last Refreshed & Refresh button
     el.append(rangeBar(ctx, t, live));
 
+    // If user selected a historical day (e.g. Yesterday) not yet in the warehouse, never show another day's numbers
+    const missingDay = !liveMode && ctx.range && ctx.range.missing_data && (!t || !t.kpis || !ok(t.kpis.spend));
+    if (missingDay) {
+      const askedLbl = r.from === r.to ? fmt.date(r.from, { year: true }) : fmt.range(r.from, r.to);
+      const dataToLbl = ctx.brand && ctx.brand.data_to ? fmt.date(ctx.brand.data_to, { year: true }) : "earlier";
+      el.append(h("div", { class: "ov-goal", style: { justifyContent: "space-between" } },
+        h("span", null, `${askedLbl} isn't synced yet (daily data through ${dataToLbl}).`),
+        h("button", { type: "button", class: "btn primary sm", onclick: () => window.UI.reconcileYesterday && window.UI.reconcileYesterday() }, `Sync ${askedLbl}`)));
+    }
+
     // Unified top headline & customizable KPI tiles — ALWAYS reflecting the selected date range
     const liveTools = [];
 

@@ -7,12 +7,22 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+import threading
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from core.console import api, controls
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+
+# Predetermined daily reconciliation schedule (local time):
+#   - 00:05  Midnight close: pulls and reconciles yesterday (T-1) right after the day closes
+#   - 06:15  Morning attribution settle: re-pulls T-8..T-1 once after late Meta conversions settle
+MIDNIGHT_RECONCILE_HM = (0, 5)
+MORNING_RECONCILE_HM = (6, 15)
+RETRY_COOLDOWN_SEC = 1800
+_RECONCILE_LOCK = threading.Lock()
+_RECONCILE_RUNNING = False
 
 
 def _source_freshness(root: Path) -> dict:
@@ -139,13 +149,174 @@ def _source_freshness(root: Path) -> dict:
     }
 
 
+def _reconcile_state_path(root: Path) -> Path:
+    return Path(root) / "outputs" / "sync" / "reconcile_state.json"
+
+
+def _load_reconcile_state(root: Path) -> dict:
+    p = _reconcile_state_path(root)
+    if not p.exists():
+        return {}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_reconcile_state(root: Path, st: dict) -> None:
+    p = _reconcile_state_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(st, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    tmp.replace(p)
+
+
+def reconcile_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, str]:
+    """Return (due, phase) for a brand's automatic daily T-1 reconciliation.
+
+    Phases:
+      - 'missing_yesterday': past 00:05 and Meta or Store daily tables don't yet have yesterday (T-1)
+      - 'morning_settle':    past 06:15 and yesterday was only reconciled before 06:15 today
+    """
+    now_dt = now or datetime.now()
+    if (now_dt.hour, now_dt.minute) < MIDNIGHT_RECONCILE_HM:
+        return False, ""
+    yesterday = (now_dt.date() - timedelta(days=1)).isoformat()
+    fresh = _source_freshness(root)
+    meta_latest = (fresh.get("sources") or {}).get("meta", {}).get("latest")
+    store_latest = (fresh.get("sources") or {}).get("store", {}).get("latest")
+    st = _load_reconcile_state(root)
+
+    # Cooldown after a recent attempt so a network/MCP outage never spams retries
+    last_attempt = st.get("last_attempt_at")
+    if last_attempt:
+        try:
+            age = (now_dt - datetime.fromisoformat(str(last_attempt)[:19])).total_seconds()
+            if 0 <= age < RETRY_COOLDOWN_SEC and st.get("last_status") != "ok":
+                return False, ""
+        except ValueError:
+            pass
+
+    if (meta_latest and meta_latest < yesterday) or (store_latest and store_latest < yesterday):
+        return True, "missing_yesterday"
+
+    if (now_dt.hour, now_dt.minute) >= MORNING_RECONCILE_HM:
+        morning_cutoff = now_dt.replace(hour=MORNING_RECONCILE_HM[0], minute=MORNING_RECONCILE_HM[1], second=0, microsecond=0)
+        last_ok = st.get("last_ok_at")
+        ok_after_morning = False
+        if last_ok and st.get("last_reconciled_for") == yesterday:
+            try:
+                ok_after_morning = datetime.fromisoformat(str(last_ok)[:19]) >= morning_cutoff
+            except ValueError:
+                ok_after_morning = False
+        if not ok_after_morning:
+            return True, "morning_settle"
+    return False, ""
+
+
+def _discover_brands(active_root: Path) -> list[Path]:
+    """Active brand first, then all sibling brands under clients/ that have workspace.yaml + warehouse.duckdb."""
+    active_root = Path(active_root).resolve()
+    out = [active_root]
+    parent = active_root.parent
+    if parent.is_dir():
+        for d in sorted(parent.iterdir()):
+            if d.is_dir() and d.resolve() != active_root and (d / "workspace.yaml").is_file() and (d / "warehouse.duckdb").is_file():
+                out.append(d.resolve())
+    return out
+
+
+def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = True, wait: bool = False, now: datetime | None = None) -> dict:
+    """Fast core-daily T-1 reconciliation (Meta account/campaign/adset/ad/placement + Store + COGS + warehouse)."""
+    root = Path(root).resolve()
+    now_dt = now or datetime.now()
+    yesterday = (now_dt.date() - timedelta(days=1)).isoformat()
+    due, phase = reconcile_needed(root, now=now_dt)
+    if not force and not due:
+        return {**status(root), "started": False, "skipped": True, "reason": "up_to_date"}
+
+    def _run():
+        st = _load_reconcile_state(root)
+        st["last_attempt_at"] = datetime.now().isoformat(timespec="seconds")
+        st["last_phase"] = "manual" if force else phase
+        _save_reconcile_state(root, st)
+        res = controls.refresh(root, local=False, wait=True, core_only=True)
+        ok_run = res.get("state") == "done"
+        fresh_after = _source_freshness(root)
+        meta_after = (fresh_after.get("sources") or {}).get("meta", {}).get("latest") or ""
+        st["last_status"] = "ok" if (ok_run and meta_after >= yesterday) else ("partial" if ok_run else "failed")
+        st["meta_latest"] = meta_after
+        if st["last_status"] == "ok":
+            st["last_ok_at"] = datetime.now().isoformat(timespec="seconds")
+            st["last_reconciled_for"] = yesterday
+        _save_reconcile_state(root, st)
+        if include_today:
+            try:
+                from core.console import live_today  # noqa: PLC0415
+                live_today.refresh(root, include_live_status=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+    if wait:
+        _run()
+        return {**status(root), "started": True, "skipped": False}
+
+    threading.Thread(target=_run, name=f"reconcile-{root.name}", daemon=True).start()
+    return {**status(root), "started": True, "skipped": False, "phase": "manual" if force else phase}
+
+
+def reconcile_due_brands(active_root: Path, *, now: datetime | None = None) -> list[str]:
+    """Check all configured brands and reconcile any that are due (00:05 close / 06:15 settle) in a background thread."""
+    global _RECONCILE_RUNNING  # noqa: PLW0603
+    now_dt = now or datetime.now()
+    brands = _discover_brands(active_root)
+    due_list: list[tuple[Path, str]] = []
+    for b in brands:
+        due, phase = reconcile_needed(b, now=now_dt)
+        if due:
+            due_list.append((b, phase))
+    if not due_list:
+        return []
+    with _RECONCILE_LOCK:
+        if _RECONCILE_RUNNING or controls.REFRESH.get("state") == "running":
+            return []
+        _RECONCILE_RUNNING = True
+
+    def _worker():
+        global _RECONCILE_RUNNING  # noqa: PLW0603
+        try:
+            for b, _ph in due_list:
+                reconcile_brand(b, force=True, include_today=True, wait=True)
+        finally:
+            with _RECONCILE_LOCK:
+                _RECONCILE_RUNNING = False
+
+    threading.Thread(target=_worker, name="daily-reconcile-all-brands", daemon=True).start()
+    return [b.name for b, _ in due_list]
+
+
 def status(root: Path) -> dict:
     root = Path(root)
     base = controls.refresh_status(root)
     fresh = _source_freshness(root)
     from core.console import live_today  # noqa: PLC0415
     live_state = live_today.brand_state(root)
-    return {**base, **fresh, "live_refresh": live_state}
+    rec = _load_reconcile_state(root)
+    due, phase = reconcile_needed(root)
+    return {
+        **base,
+        **fresh,
+        "live_refresh": live_state,
+        "reconcile": {
+            "schedule": "00:05 & 06:15 daily",
+            "needs_reconcile": due,
+            "phase": phase,
+            "last_reconciled_for": rec.get("last_reconciled_for"),
+            "last_ok_at": rec.get("last_ok_at"),
+            "last_status": rec.get("last_status"),
+        },
+    }
 
 
 def trigger_live(root: Path, body: dict | None = None) -> dict:
@@ -208,3 +379,9 @@ def _r_sync_live(root, body, ctx):
 @route_post("desk/sync/all", role="owner")
 def _r_sync_all(root, body, ctx):
     return trigger_all(root, body)
+
+
+@route_post("desk/sync/reconcile", role="editor")
+def _r_sync_reconcile(root, body, ctx):
+    body = body or {}
+    return reconcile_brand(root, force=bool(body.get("force", True)), include_today=bool(body.get("include_today", True)), wait=False)

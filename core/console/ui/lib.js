@@ -982,7 +982,8 @@
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
-    refreshLive: ({ full = false } = {}) => (full ? startGlobalSync() : startLiveTodaySync({ quiet: false, force: true })),
+    refreshLive: ({ full = false } = {}) => (full ? startGlobalSync() : (syncMeta.stale ? startReconcileSync() : startLiveTodaySync({ quiet: false, force: true }))),
+    reconcileYesterday: (opts) => startReconcileSync(opts),
     getSyncState: () => getSyncStateSnapshot(),
     reportSyncTime: (iso) => reportSyncTime(iso),
     openAddBrand: () => openAddBrandModal(),
@@ -1062,11 +1063,12 @@
     const first = (b.data_from && b.data_from !== "None") ? b.data_from : "2000-01-01";
     let asked = presetDays(preset, custom);
     if (!asked) { preset = "30d"; asked = presetDays(preset); }
-    let from = asked.from < first ? first : asked.from;
-    const to = asked.to > last ? last : asked.to;
-    if (from > to) from = to;
+    // Never silently snap Yesterday or an explicit date backwards to an older day in the warehouse:
+    // always query the exact dates the user selected, and flag missing_data honestly if warehouse lags.
+    const from = asked.from < first && preset === "max" ? first : asked.from;
+    const to = asked.to;
     return { preset, label: RANGE_LABEL[preset] || "Custom", from, to, days: dates.days(from, to), asked,
-      live: asked.to >= todayIso(), clipped: asked.to > last };
+      live: asked.to >= todayIso(), clipped: asked.to > last, missing_data: asked.to > last && asked.to < todayIso() };
   }
 
   // Report links carry their own dates. Returning to the previous screen restores its date choice.
@@ -1823,6 +1825,12 @@
         pollLiveTodaySync();
         return;
       }
+      const needsReconcile = !!(sy.stale || (sy.reconcile && sy.reconcile.needs_reconcile));
+      if (needsReconcile) {
+        sess.set(key, String(Date.now()));
+        startReconcileSync({ quiet: false });
+        return;
+      }
       const needsLive = !sy.today_live_fresh || !sy.today_live_has_campaigns
         || sy.live_status_age_sec == null || sy.live_status_age_sec > 300
         || sy.today_live_age_sec == null || sy.today_live_age_sec > 300;
@@ -1831,6 +1839,24 @@
         startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300 });
       }
     } catch (e) { /* keep boot quiet */ }
+  }
+  async function startReconcileSync({ quiet = false } = {}) {
+    if (syncRunning) return;
+    syncRunning = true;
+    syncMeta.stage = "yesterday & live";
+    emitSyncState();
+    buildTape();
+    try {
+      await api("/api/desk/sync/reconcile", { method: "POST", body: { force: true, include_today: true } });
+      if (!quiet) toast("Reconciling yesterday's numbers from Meta & store…", "ok");
+      pollGlobalSync();
+    } catch (e) {
+      syncRunning = false;
+      syncMeta.stage = "";
+      if (!quiet) toast(e.message || "Could not reconcile yesterday's data", "err");
+      emitSyncState();
+      buildTape();
+    }
   }
   async function startGlobalSync() {
     if (syncRunning) return;
@@ -1867,7 +1893,12 @@
         emitSyncState();
         if (st && st.state === "done") {
           toast(st.message || "All sources synced.", "ok");
-          state.brand = await api("/api/brand").catch(() => state.brand);
+          state.brand = await api("/api/brand", { fresh: true }).catch(() => state.brand);
+          if (state.range) {
+            const cust = state.range.preset === "custom" ? state.range.asked : null;
+            state.range = computeRange(state.range.preset, cust);
+            state.rangeText && state.rangeText();
+          }
           show();
         } else if (st && st.state === "failed") {
           toast(st.message || "Sync finished with a warning.", "err");
