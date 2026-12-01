@@ -213,7 +213,9 @@ class Instance:
                             c.sendall(b"no\n")
                             continue
                         if cmd == "focus":
-                            on_focus()
+                            if on_focus() is False:
+                                c.sendall(b"no\n")
+                                continue
                         elif cmd == "quit" and on_quit is not None:
                             on_quit()
                         else:

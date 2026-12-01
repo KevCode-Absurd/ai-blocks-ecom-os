@@ -379,6 +379,67 @@ class Api:
         return True
 
 
+def _win32_window_handles(pid: int) -> list[int]:
+    """Top-level Win32 window handles owned by `pid` that are visible or minimized (excludes hidden/zombie handles)."""
+    if sys.platform != "win32" or not pid:
+        return []
+    try:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes as wt  # noqa: PLC0415
+        u32 = ctypes.windll.user32
+        found: list[int] = []
+        cb_type = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        def cb(hwnd, _lp):
+            wpid = wt.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if wpid.value == pid and (u32.IsWindowVisible(hwnd) or u32.IsIconic(hwnd)):
+                if u32.GetWindowTextLengthW(hwnd) > 0:
+                    found.append(int(hwnd))
+            return True
+
+        u32.EnumWindows(cb_type(cb), 0)
+        return found
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _terminate_pid(pid: int) -> None:
+    """Terminate a stale windowless zombie copy cleanly on Windows without opening a console."""
+    if sys.platform != "win32" or not pid or int(pid) == os.getpid():
+        return
+    try:
+        import ctypes  # noqa: PLC0415
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x0001, False, int(pid))   # PROCESS_TERMINATE
+        if h:
+            try:
+                k32.TerminateProcess(h, 0)
+            finally:
+                k32.CloseHandle(h)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _force_exit(code: int = 0) -> None:
+    """Exit cleanly on Windows even if WinForms / WebView2 .NET threads hang during teardown."""
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    if sys.platform == "win32":
+        try:
+            import ctypes  # noqa: PLC0415
+            k = ctypes.windll.kernel32
+            k.GetCurrentProcess.restype = ctypes.c_void_p
+            k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            k.TerminateProcess(k.GetCurrentProcess(), code)
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(code)
+
+
 class App:
     def __init__(self, args):
         self.args = args
@@ -387,6 +448,7 @@ class App:
         self.settings = state.load_settings(self.home)
         self.brand: Path | None = None
         self.window = None
+        self._closed = False
         self.place: dict = {}
         self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
         self.server = Server(state.choose_port(args.port or self.settings.get("port")), self.timing)
@@ -444,17 +506,29 @@ class App:
         if not self.place.get("maximized"):
             self.place.update(width=int(width), height=int(height))
 
-    def focus(self) -> None:
+    def focus(self) -> bool:
         w = self.window
-        if w is None:
-            return
+        if w is None or self._closed:
+            return False
+        handles = _win32_window_handles(os.getpid())
+        if sys.platform == "win32" and not handles:
+            return False
         try:
             w.restore()
             w.show()
             w.on_top = True
             w.on_top = False
+            if sys.platform == "win32":
+                import ctypes  # noqa: PLC0415
+                u32 = ctypes.windll.user32
+                for hwnd in handles:
+                    if u32.IsIconic(hwnd):
+                        u32.ShowWindow(hwnd, 9)   # SW_RESTORE
+                    u32.SetForegroundWindow(hwnd)
+            return True
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            return False
 
     def quit(self) -> None:
         w = self.window
@@ -465,13 +539,25 @@ class App:
     # ---- run
     def run(self) -> int:
         inst = state.Instance(self.home)
-        if not inst.acquire():   # another copy runs: bring it forward (it may still be starting) and leave
-            for _ in range(40):
+        if not inst.acquire():   # another copy runs: bring it forward; recover automatically if it's a windowless zombie
+            for _ in range(15):
                 if state.Instance.send(self.home, "focus"):
                     return 0
                 time.sleep(0.1)
-            print(f"{APP_NAME} is already running.")
-            return 0
+            old = state.Instance.read(self.home)
+            old_pid = int(old.get("pid") or 0)
+            if old_pid and sys.platform == "win32" and not _win32_window_handles(old_pid):
+                _terminate_pid(old_pid)
+                for _ in range(20):
+                    time.sleep(0.1)
+                    if inst.acquire():
+                        break
+                else:
+                    print(f"{APP_NAME} is already running.")
+                    return 0
+            else:
+                print(f"{APP_NAME} is already running.")
+                return 0
         try:
             return self._run(inst)
         finally:
@@ -503,7 +589,32 @@ class App:
             self.timing.mark("window_shown")
             sp.close()
 
+        def on_closed():
+            """WinForms / WebView2 can hang after FormClosed; save state, release the lock, and force-exit if stuck."""
+            self._closed = True
+            self.window = None
+            try:
+                root = self.server.brand_root() or self.brand
+                self.settings.update(window=self.place, port=self.server.port)
+                if root is not None:
+                    self.settings["brand"] = str(root)
+                state.save_settings(self.home, self.settings)
+            except Exception:  # noqa: BLE001
+                pass
+            inst.release()
+
+            def _watchdog():
+                time.sleep(2.5)
+                try:
+                    self.server.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                _force_exit(0)
+
+            threading.Thread(target=_watchdog, name="desktop-close-watchdog", daemon=True).start()
+
         w.events.shown += shown
+        w.events.closed += on_closed
         w.events.loaded += self.on_loaded
         w.events.moved += self.on_moved
         w.events.resized += self.on_resized
