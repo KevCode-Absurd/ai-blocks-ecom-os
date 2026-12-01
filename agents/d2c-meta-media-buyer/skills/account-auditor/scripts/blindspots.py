@@ -82,8 +82,10 @@ def _price_factor(ws: Workspace, lines: pd.DataFrame) -> pd.Series | None:
 # ---------------------------------------------------------------------------------------------------------- checks
 
 def buyers_vs_rupees(lines, meta, factor, last_month) -> tuple[dict, list[dict]]:
+    known = lines.customer_id.notna().any()     # some stores export orders without customer ids: new buyers are then unknown
     first = lines.groupby("customer_id").order_ts.min()
-    lines = lines.assign(m=lines.order_ts.dt.to_period("M"), is_new_cust=lines.customer_id.map(first).dt.to_period("M"))
+    lines = lines.assign(m=lines.order_ts.dt.to_period("M"),
+                         is_new_cust=lines.customer_id.map(first).dt.to_period("M") if known else None)
     rows = []
     for label, a, b in _windows(last_month):
         w = lines[(lines.m >= a) & (lines.m <= b)]
@@ -91,7 +93,7 @@ def buyers_vs_rupees(lines, meta, factor, last_month) -> tuple[dict, list[dict]]
             continue
         mm = meta[(meta.mp >= a) & (meta.mp <= b)] if meta is not None else None
         r = {"window": label, "from": str(a), "to": str(b), "orders": int(w.order_id.nunique()), "units": int(w.quantity.sum()),
-             "new_customers": int(w[(w.is_new_cust >= a) & (w.is_new_cust <= b)].customer_id.nunique()),
+             "new_customers": int(w[(w.is_new_cust >= a) & (w.is_new_cust <= b)].customer_id.nunique()) if known else None,
              "revenue": round(float(w.price.sum()))}
         if factor is not None:
             r["revenue_at_today_prices"] = round(float((w.price / factor.loc[w.index]).sum()))
@@ -107,9 +109,10 @@ def buyers_vs_rupees(lines, meta, factor, last_month) -> tuple[dict, list[dict]]
         return _check("buyers_vs_rupees", "unknown", "info", "Less than two full years of orders: no year-on-year read yet."), rows
     now, old = rows[0], rows[-1]
     d_orders, d_rev = _pct(now["orders"], old["orders"]), _pct(now["revenue"], old["revenue"])
-    d_new = _pct(now["new_customers"], old["new_customers"])
+    d_new = _pct(now["new_customers"], old["new_customers"]) if known else None
     pl = f"; the price level of what sold moved ×{now['price_level'] / old['price_level']:.2f}" if now.get("price_level") and old.get("price_level") else ""
-    say = (f"{now['window']} vs {old['window']}: orders {d_orders:+.0f}%, new customers {d_new:+.0f}%, "
+    nc = f"new customers {d_new:+.0f}%, " if d_new is not None else ""
+    say = (f"{now['window']} vs {old['window']}: orders {d_orders:+.0f}%, {nc}"
            f"revenue {d_rev:+.0f}%{pl}.")
     if now.get("meta_purchases") and old.get("meta_purchases"):
         say += (f" Meta purchases {_pct(now['meta_purchases'], old['meta_purchases']):+.0f}%, cost per purchase "
@@ -252,6 +255,9 @@ def incrementality(con, meta_spend_12m: float, root=None) -> dict:
 
 
 def existing_customers(lines, meta_dir: Path, last_month) -> dict:
+    if not lines.customer_id.notna().any():
+        return _check("existing_customers", "unknown", "info",
+                      "Order lines have no customer ids, so repeat buyers cannot be told apart from new ones.")
     w = _windows(last_month)[0]
     first = lines.groupby("customer_id").order_ts.transform("min")
     m = lines.order_ts.dt.to_period("M")

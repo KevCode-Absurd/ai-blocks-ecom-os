@@ -6,7 +6,8 @@
 Fail closed, in code. Only these calls may run; anything else is refused before a process starts:
   - ads_update_entity (the three id arguments and fields) with fields exactly one of: {"status": "PAUSED"};
     {"daily_budget": <whole number>} on a campaign or ad set; {"targeting": {...}} on an ad set (the owner controls
-    check, before queueing, that only the placement keys differ from the live spec).
+    check, before queueing, that only the placement keys differ from the live spec); on an ad set, attach a value rule
+    set {"value_rule_set_id": "<digits>", "value_rules_applied": true} or detach it {"value_rules_applied": false}.
   - ads_activate_entity with the three id arguments and, optionally, publish_as_active true or false (turn on, or
     publish a staged draft edit as it is).
   - ads_duplicate_entity copying exactly ONE ad once (entity_type ad, one copy_requests row, copy_count 1).
@@ -132,9 +133,11 @@ def check_allowed(tool: str, args: dict) -> None:
             ok = f == {"status": "PAUSED"} \
                 or (isinstance(f, dict) and set(f) == {"daily_budget"} and isinstance(f["daily_budget"], int) and f["daily_budget"] > 0
                     and args["entity_type"] in ("campaign", "ad_set")) \
-                or (isinstance(f, dict) and set(f) == {"targeting"} and isinstance(f["targeting"], dict) and args["entity_type"] == "ad_set")
+                or (isinstance(f, dict) and set(f) == {"targeting"} and isinstance(f["targeting"], dict) and args["entity_type"] == "ad_set") \
+                or (args["entity_type"] == "ad_set" and value_rules_fields_ok(f))
             if not ok:
-                raise Refused("ads_update_entity may only pause, set a daily_budget (campaign or ad set) or set an ad set's targeting")
+                raise Refused("ads_update_entity may only pause, set a daily_budget (campaign or ad set), set an ad set's "
+                              "targeting, or attach / detach an ad set's value rule set")
         return
     if tool == "ads_get_ad_entities":
         ok_keys = {"ad_account_id", "level", "object_ids", "fields", "limit"}
@@ -180,6 +183,16 @@ def check_allowed(tool: str, args: dict) -> None:
         _check_launch(tool, args)
         return
     raise Refused(f"{tool} is not on the owner-controls whitelist")
+
+
+def value_rules_fields_ok(f) -> bool:
+    """The Value rules screen's two ad set writes (core/console/value_rules_routes.py), nothing else: attach a rule set
+    the owner made in Ads Manager {"value_rule_set_id": "<digits>", "value_rules_applied": true}, or detach (roll back)
+    {"value_rules_applied": false}. No inline rules (value_rules_spec): the connector has no tool that makes a rule set."""
+    if f == {"value_rules_applied": False}:
+        return True
+    return (isinstance(f, dict) and set(f) == {"value_rule_set_id", "value_rules_applied"} and f["value_rules_applied"] is True
+            and isinstance(f["value_rule_set_id"], str) and f["value_rule_set_id"].isdigit() and len(f["value_rule_set_id"]) <= 30)
 
 
 def _hide_ui(args: dict) -> None:

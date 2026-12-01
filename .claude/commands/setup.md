@@ -6,6 +6,11 @@ argument-hint: "[brand id, to continue a brand already started]"
 Walk the owner from this unzipped folder to a working, always-on agent. Go one step at a time, in plain words (grade 8
 to 9), and check each step before moving on. Follow `docs/START_HERE.md`; this is the short version.
 
+**Prefer the full setup skill** (`.claude/skills/media-buyer-setup/SKILL.md`): it asks every question up front through
+the setup interview (`python -m core.pack intake <brand> next|answer|apply`), skipping what does not apply to the
+brand's country, store, payments and shipping, then writes `clients/<brand>/setup/plan.md` with each source's steps.
+Use the steps below only for a quick setup without founder mode.
+
 1. **Installed?** If `.venv` is missing, tell them to double-click `setup.cmd` (Windows) or run `bash setup.sh`
    (Mac, Linux), and stop until it finishes. Otherwise use `.venv` for every command.
 2. **Who and which brand.** Run `python -m core.pack brands`. If there is no brand yet (or only `example-brand`), ask

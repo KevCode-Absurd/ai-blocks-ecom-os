@@ -1,0 +1,206 @@
+# How each data source gets in, per route. core/pack/intake.py picks the entries the brand's answers call for and
+# writes them, in order, into clients/<brand>/setup/plan.md. {b} is the brand id. Every route is read-only; keys and
+# passwords are typed by the owner into clients/{b}/.env, never into chat and never by an agent.
+#
+#   title    what it is
+#   gives    what the brand gets from it
+#   steps    what to do, in order (the AI does the ones it can; the owner does the ones marked "you")
+#   lands    the files it writes
+#   nightly  the line the nightly task runs to keep it fresh (empty: one-off)
+
+meta.connector:
+  title: Meta ads, through Claude's Meta Ads connector
+  gives: every campaign, ad set and ad by day, breakdowns, creatives
+  steps:
+    - "you: add the Meta Ads connector in Claude (Settings > Connectors) and sign in with the account that sees the ad account"
+    - "set meta.route: mcp and meta.account_id in clients/{b}/connections.yaml (setup does this)"
+    - "python -m core.pack sync {b} --plan, make the planned read-only calls, save each result to meta/incoming/ (agents/d2c-meta-media-buyer/runtime/meta_pull_via_connector.md)"
+    - "python -m core.pack sync {b}: the first run backfills every month once"
+  lands: [meta/*.csv]
+  nightly: "python -m core.pack sync {b} --plan, the planned connector calls, then python -m core.pack sync {b}"
+meta.token:
+  title: Meta ads, through a read-only token
+  gives: every campaign, ad set and ad by day, breakdowns, creatives
+  steps:
+    - "you: make a read-only (ads_read) token, docs/PERMISSIONS.md section 2, and paste it into clients/{b}/.env as META_ACCESS_TOKEN"
+    - "python -m core.pack pull {b} --account <act_id>"
+  lands: [meta/*.csv]
+  nightly: "python -m core.pack sync {b}"
+
+store.connector:
+  title: Store orders, through Claude's store connector
+  gives: real orders, payment mode, discounts, refunds, delivery area
+  steps:
+    - "you: add the store's connector in Claude (Settings > Connectors) and sign in"
+    - "pull every order with the connector (orders, line items, payment gateway, discounts, refunds, tags, state and postal code; never names, emails or addresses) to clients/{b}/inputs/source/shopify_orders.json"
+    - "python -m core.connect.founder_ingest clients/{b} (founder mode) or python -m core.pack sync {b}"
+  lands: [inputs/orders.csv, inputs/order_lines.csv]
+  nightly: "pull orders changed in the last 30 days with the connector, then land them"
+store.api_key:
+  title: Store orders, through a read-only store key
+  gives: real orders, payment mode, discounts, refunds
+  steps:
+    - "you: make a read-only key (Shopify: read_orders, read_products; WooCommerce: Read) and paste it into clients/{b}/.env"
+    - "python -m core.pack sync {b}"
+  lands: [inputs/order_lines.csv]
+  nightly: "python -m core.pack sync {b}"
+store.export:
+  title: Store orders, from an export
+  gives: real orders
+  steps:
+    - "you: export orders (docs/DATA_CONTRACT.md lists the columns) and drop the file in clients/{b}/inputs/drop/"
+    - "python -m core.pack sync {b}"
+  lands: [inputs/order_lines.csv]
+  nightly: "drop a fresh export weekly; the sync picks it up"
+store.metabase:
+  title: Store orders, from your Metabase
+  gives: real orders
+  steps:
+    - "you: add METABASE_API_KEY to clients/{b}/.env, or sign in to Metabase in Claude's browser"
+    - "python -m core.connect.metabase clients/{b} --browser-js when using the browser"
+  lands: [inputs/order_lines.csv]
+  nightly: "python -m core.pack sync {b}"
+store.signed_in_browser:
+  title: Store orders, read from your signed-in store admin
+  gives: real orders
+  steps:
+    - "you: sign in to the store admin in Claude's browser"
+    - "read orders read-only and save them to clients/{b}/inputs/source/, then land them as for the connector route"
+  lands: [inputs/order_lines.csv]
+  nightly: "same read in the signed-in tab"
+
+platform.read_billing_page:
+  title: Store platform bills (plan, apps, transaction fees)
+  gives: the platform's real monthly cost and its cut per order
+  steps:
+    - "you: sign in to the store admin in Claude's browser"
+    - "open Settings > Billing, read every bill and the charge table read-only, save them as clients/{b}/inputs/source/platform_billing.txt (#BILLS and #CHARGES sections)"
+    - "python -m core.connect.founder_ingest clients/{b} --platform-billing clients/{b}/inputs/source/platform_billing.txt"
+  lands: [inputs/platform_billing.csv]
+  nightly: "monthly, after each bill"
+platform.i_will_type_them:
+  title: Store platform costs, typed by you
+  gives: the platform's monthly cost and its cut per order
+  steps: ["the answers go into founder.yaml platform_fee (setup does this)"]
+  lands: [founder.yaml]
+  nightly: ""
+
+gateway.report:
+  title: Payment gateway settlement report
+  gives: the exact gateway fee and tax per order
+  steps:
+    - "you: download the settlement or transactions report as CSV (no card numbers needed)"
+    - "save it as clients/{b}/inputs/gateway_ledger.csv"
+  lands: [inputs/gateway_ledger.csv]
+  nightly: "monthly"
+
+shipping.signed_in_browser:
+  title: Shipping, read from your signed-in courier or aggregator panel
+  gives: delivery status, shipping cost per order, failed deliveries, COD payouts and their fees, weight disputes
+  steps:
+    - "you: sign in to the courier panel in Claude's browser"
+    - "Shiprocket: python -m core.connect.founder_ingest clients/{b} --browser-js prints the read-only script; run it in that tab, save window.__aibShiprocket.payload to clients/{b}/inputs/source/shiprocket_pull.json"
+    - "other panels: export shipments (order id, status, charges) and the wallet or invoice ledger"
+    - "python -m core.connect.founder_ingest clients/{b}"
+    - "check: the wallet ledger's total equals the panel's own total (the plan shows the gap; it must be 0)"
+  lands: [inputs/shipments.csv, inputs/shipping_ledger.csv, inputs/cod_remittances.csv]
+  nightly: "the same script in the signed-in tab, then founder_ingest"
+shipping.api_user:
+  title: Shipping, through a read-only API user
+  gives: delivery status, shipping cost per order, failed deliveries
+  steps:
+    - "you: create an API user in the courier panel and type its login into clients/{b}/.env (e.g. SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD, DELHIVERY_API_TOKEN)"
+    - "python -m core.pack sync {b}"
+  lands: [inputs/shipments.csv]
+  nightly: "python -m core.pack sync {b}"
+shipping.export:
+  title: Shipping, from an export
+  gives: delivery status and failed deliveries
+  steps: ["you: export shipments with at least order_id and status to clients/{b}/inputs/shipments.csv"]
+  lands: [inputs/shipments.csv]
+  nightly: "weekly export"
+shipping.store_has_status:
+  title: Shipping status from the store's own fulfilment data
+  gives: delivery status
+  steps: ["nothing extra: the store pull carries fulfilment status"]
+  lands: []
+  nightly: ""
+
+costs.google_sheet:
+  title: Product costs, from your Google Sheet
+  gives: profit per order, not just ROAS
+  steps:
+    - "you: add the Google Sheets connector in Claude, or share the sheet with the signed-in Google account"
+    - "read the cost tab and save it as clients/{b}/inputs/bom.csv (component, unit_cost, pieces_per_kit) for kits, or a per-product cost CSV"
+    - "python -m core.pack costs {b} <file> --activate"
+  lands: [inputs/sku_cogs.csv, inputs/bom.csv]
+  nightly: "re-read the sheet; costs are dated, so a change starts from its date"
+costs.csv_file:
+  title: Product costs, from a CSV
+  gives: profit per order
+  steps: ["python -m core.pack costs {b} <file> --activate"]
+  lands: [inputs/sku_cogs.csv]
+  nightly: ""
+costs.store_cost_field:
+  title: Product costs, from the store's cost-per-item field
+  gives: profit per order
+  steps: ["the store pull reads the cost field; check every product has one"]
+  lands: [inputs/sku_cogs.csv]
+  nightly: ""
+costs.margin_estimate:
+  title: Product costs, from your margin estimate
+  gives: a starting break-even until real costs arrive
+  steps: ["setup writes inputs/category_margins.csv; replace it with real costs when you can"]
+  lands: [inputs/category_margins.csv]
+  nightly: ""
+
+ga4.signed_in_browser:
+  title: Google Analytics 4, read from your signed-in browser
+  gives: the site funnel, conversion by state, device and source, a GA vs store vs Meta check
+  steps:
+    - "you: sign in to analytics.google.com in Claude's browser with the login that holds the store's property (try each login: an empty property under the wrong one is common)"
+    - "find the property whose tag id matches the one on the store's pages"
+    - "python -m core.connect.ga4_ingest clients/{b} --browser-js prints the read-only script; run it in that tab (the GA4 report page of the property)"
+    - "when window.__aibGa4.done is true, save window.__aibGa4.text to clients/{b}/inputs/source/ga4_pull.txt"
+    - "python -m core.connect.ga4_ingest clients/{b}: lands the files, checks them against GA's own totals, writes the GA vs store vs Meta check and outputs/ga4/segment_conversion.csv (used by value rules)"
+    - "check: GA purchases are within a few percent of the store's orders week by week; a big gap means the wrong property, consent loss or a broken tag"
+  lands: [inputs/ga4/*.csv, outputs/ga4/reconciliation.json, outputs/ga4/segment_conversion.csv]
+  nightly: "the same script in the signed-in tab, then python -m core.connect.ga4_ingest clients/{b}"
+ga4.service_account:
+  title: Google Analytics 4, through a read-only service account
+  gives: the site funnel and conversion by state, device and source
+  steps:
+    - "you: add a service account as Viewer on the property and save its key file path in clients/{b}/.env"
+    - "python -m core.connect.ga4_ingest clients/{b}"
+  lands: [inputs/ga4/*.csv]
+  nightly: "python -m core.connect.ga4_ingest clients/{b}"
+ga4.export:
+  title: Google Analytics 4, from exports
+  gives: the site funnel
+  steps: ["you: export the funnel, traffic and geography reports as CSV into clients/{b}/inputs/ga4/"]
+  lands: [inputs/ga4/*.csv]
+  nightly: "monthly"
+
+knowledge.docs:
+  title: Brand documents (voice, copy, scripts, guides)
+  gives: ad ideas and copy in the brand's own voice
+  steps:
+    - "read each link with the matching connector (Google Drive or Docs, Notion) or from the file path; save a copy under clients/{b}/brand_brain/sources/"
+    - "in Claude Code: /onboard {b} files the facts into brand_brain/ with their source"
+  lands: [brand_brain/]
+  nightly: ""
+knowledge.website:
+  title: The brand's website
+  gives: products, prices, claims and voice
+  steps: ["read the home page, the main product pages and the about page; file the facts with their source in brand_brain/"]
+  lands: [brand_brain/]
+  nightly: ""
+
+creative.gemini:
+  title: Creative labels with Gemini
+  gives: every ad's hook, shot type, talent, offer and script, and which traits make money
+  steps:
+    - "you: paste a Gemini API key into clients/{b}/.env as GEMINI_API_KEY"
+    - "python -m core.connect.creative_library clients/{b}, then python -m core.pack run {b}"
+  lands: [outputs/creative-intel/]
+  nightly: "new ads are labelled on each weekly review"

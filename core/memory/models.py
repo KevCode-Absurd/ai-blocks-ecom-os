@@ -331,6 +331,11 @@ def build(brand_root: str | Path) -> dict:
             out["derived"] = derived.build(brand_root, con)
         except Exception as e:  # noqa: BLE001
             out["derived"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        try:  # web analytics (GA4) from inputs/ga4: schema ga4; a brand without it is skipped quietly
+            from core.connect import ga4_ingest  # noqa: PLC0415
+            out["ga4"] = ga4_ingest.load_warehouse(brand_root, con)
+        except Exception as e:  # noqa: BLE001
+            out["ga4"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         safe_query.build_views(con)
         con.execute("COMMIT")
         return out

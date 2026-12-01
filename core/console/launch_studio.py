@@ -46,7 +46,7 @@ REELS_STORIES_POS = ["instagram:reels", "instagram:story", "facebook:facebook_re
 FEED_POS = ["instagram:stream", "facebook:feed", "instagram:explore", "instagram:explore_home",
             "instagram:profile_feed", "facebook:profile_feed", "facebook:marketplace", "facebook:video_feeds"]
 
-GEMINI_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
+GEMINI_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
 GEMINI_ANALYSIS_MODELS = ("gemini-4-hydrogen", "gemini-4-neon", "gemini-flash-latest", "gemini-3-flash-preview")
 AUTONOMY_LEVELS = ("draft_only", "human_review", "autonomous_guardrailed")
 

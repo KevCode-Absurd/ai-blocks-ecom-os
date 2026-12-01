@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from core.engine.founder import pack_breakeven  # noqa: E402
 from core.engine.store_gp import monthly_gp, type_ratios  # noqa: E402
 from core.engine.products import focus_from_name, matchers  # noqa: E402
 from core.engine.workspace import Workspace  # noqa: E402
@@ -153,6 +154,11 @@ def run(path: str) -> dict:
             "poas_blended_all_ads": float(both.gp.sum() / (both.meta_spend + both.get("google_spend", pd.Series(0.0, index=both.index)).fillna(0)).sum()),
             "roas_trap_months": int(mo.get("roas_trap", pd.Series(dtype=bool)).sum()), "months_total": int(len(mo)),
         })
+    fbe = pack_breakeven(ws.root)   # founder mode: the founder engine's measured current break-even is the bar
+    if fbe:
+        s["store_breakeven_roas"] = s.get("breakeven_roas")
+        s["breakeven_roas"] = fbe
+        s["breakeven_source"] = "founder engine, current break-even (outputs/founder/report.json break_even.current)"
     if len(camp):
         for w in WINDOWS:
             live = camp[camp[f"{w}_spend"] > 0]

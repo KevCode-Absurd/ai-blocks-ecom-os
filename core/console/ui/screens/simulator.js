@@ -1016,7 +1016,8 @@
   }
 
   function pickView(id) {
-    const R = S.rp, v = views().find((x) => x.id === id) || views()[1];
+    const R = S.rp, vs = views(), v = vs.find((x) => x.id === id) || vs[1] || vs[0];
+    if (!v) return;
     R.view = v.id; R.from = v.from; R.to = v.to;
     drawViews();
     const box = q("#sim-ctl");
@@ -1029,6 +1030,12 @@
     const I = S.info, R = S.rp;
     if (!R.scen) R.scen = new Set(I.scenarios.map((s) => s.id));
     const box = q("#sim-ctl"), mn = minDay();
+    if (mn > I.last_day) {  // a young brand: rules need 120 days to learn from before the first day they judge
+      const nav = q("#sim-views");
+      if (nav) nav.innerHTML = "";
+      box.innerHTML = `<div class="simulator-mute">The replay needs 120 days of data before the first day it judges. Data starts ${esc(day(I.first_day, true))}, so the replay opens on ${esc(day(mn, true))}.</div>`;
+      return;
+    }
     box.innerHTML = `
       <div class="simulator-ctl">
         <div>

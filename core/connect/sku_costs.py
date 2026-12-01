@@ -99,7 +99,8 @@ def match(costs: pd.DataFrame, lines: pd.DataFrame, as_of: str) -> tuple[pd.Data
         product_title=("product_name", "last"), product_group=("product_group", "last"), product_type=("product_type", "last"),
         units_sold=("quantity", "sum"), revenue=("price", "sum"), last_sold=("order_ts", "max"),
         last_unit_price=("unit_price", "last"))
-    staged = costs.merge(last, left_on="sku", right_index=True, how="left")
+    # the store names the row; a cost file's own title/group/type columns would clash with these, so they give way
+    staged = costs.drop(columns=[c for c in last.columns if c in costs.columns]).merge(last, left_on="sku", right_index=True, how="left")
     staged["match"] = staged.product_title.notna().map({True: "sold", False: "not_sold"})
     staged["valid_from"] = as_of
     staged["cogs_source"] = "csv"

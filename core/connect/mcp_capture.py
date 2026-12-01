@@ -22,13 +22,19 @@ import json
 from pathlib import Path
 
 
+# The top-level keys a Meta connector answer carries: entities, logs, media, creatives, and the catalogue tools'
+# products, product sets, catalogues and feeds (core/connect/meta_catalog.py), which hold no ad_entities.
+RESULT_KEYS = {"ad_entities", "result", "ad_images", "ad_videos", "ad_creatives", "help_articles", "products", "product_sets",
+               "catalogs", "product_feeds", "catalog_id", "page_info"}
+
+
 def _is_connector_result(t: str) -> bool:
     """Only a Meta connector's own JSON answer counts (not a shell output that happens to quote it)."""
     try:
         d = json.loads(t)
     except ValueError:
         return False
-    return isinstance(d, dict) and bool({"ad_entities", "result", "ad_images", "ad_videos", "ad_creatives", "help_articles"} & set(d))
+    return isinstance(d, dict) and bool(RESULT_KEYS & set(d))
 
 
 def from_transcript(path: Path, match: str) -> str:

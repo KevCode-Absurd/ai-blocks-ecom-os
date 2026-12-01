@@ -50,6 +50,8 @@ def fetch_meta(root: Path, conn: dict, today: date) -> dict:
     out: dict = {"route": conn["meta"]["route"]}
     if conn["meta"]["route"] == "mcp":
         out["ingested"] = meta_mcp.ingest(root)
+        from core.connect import meta_monthly  # noqa: PLC0415
+        out["monthly_from_daily"] = meta_monthly.rollup(root / "meta")
     else:
         out["pulled"] = fetch_meta_api(root, conn, today)
     acct = conn["meta"].get("account_id")
@@ -290,6 +292,10 @@ def report_md(brand: str, run: dict) -> str:
     L.append("## What came in")
     for k in ("meta", "store", "costs", "calendar") + (("ad_channels",) if "ad_channels" in run["fetch"] else ()):
         L.append(f"- **{k}**: `{json.dumps(run['fetch'].get(k), default=str)[:400]}`")
+    if run.get("creative_library"):
+        cl = run["creative_library"]
+        L.append(f"- **creative library**: {cl.get('status', 'error')}: " + (f"{cl.get('ads_selected')} ads over the floor, "
+                 f"{100 * (cl.get('selected_spend_share') or 0):.0f}% of ad spend" if cl.get("status") == "OK" else str(cl.get("reason") or cl.get("error"))[:200]))
     L.append(f"- **warehouse**: {sum(run['loaded'].values()):,} new or changed rows loaded "
              f"({', '.join(f'{t} {n:,}' for t, n in sorted(run['loaded'].items())) or 'nothing new'})")
     L += ["", "## Checks"]
@@ -401,6 +407,12 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
             run["fetch"]["ad_channels"] = metered("other ad channels' spend", root, ad_channels.fetch, root, conn, today)
         if (root / "warehouse.duckdb").exists():
             run["fetch"]["calendar"] = calendar_draft.write(root)
+    try:   # the creative library (ad lifetime, manifest, copy) from the Meta files and media on disk; local files only,
+        # before the warehouse load because the derived creative tables read its manifest
+        from core.connect import creative_library
+        run["creative_library"] = metered("creative library build", root, creative_library.build, root)
+    except Exception as e:  # noqa: BLE001  (never stops the sync)
+        run["creative_library"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     run["loaded"] = load(root, only=only, full=full)
     run["built"] = build(root)
     if not no_fetch and "calendar" in run["fetch"]:  # the draft reads the warehouse, so load the newest draft too

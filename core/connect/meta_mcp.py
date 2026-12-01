@@ -28,7 +28,12 @@ Their ids are only known after the first calls come back, so after the plan's ca
                                                            calls to meta_mcp_plan.json): the creatives and images and
                                                            videos the saved results make known
 
-makes those calls too, saves them to meta/incoming/ the same way, and runs it again until it lists nothing.
+makes those calls too, saves them to meta/incoming/ the same way, and runs it again until it lists nothing. It also
+lists structure calls for ads the saved results make known (a new brand's ads land before their creatives), and, once
+per brand, creatives for every ad that ever spent and has no creatives.csv row yet (meta_structure.py backfill).
+
+Breakdowns (age x gender, device, region, ad placement, dynamic-creative assets; core/connect/meta_breakdowns.py): the
+same month-at-a-time backfill, then the previous and the current month each night, into the token route's files.
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from core.connect import meta_catalog, meta_structure
+from core.connect import meta_breakdowns, meta_catalog, meta_structure
 from core.connect.landing import merge_rows, read
 
 LOOKBACK_DAYS = 7          # Meta's attribution window: 7 days after the click (was 28)
@@ -94,6 +99,12 @@ RANKING_COLS = ["snapshot_date", "since", "ad_id", "ad_name", "spend", "impressi
                 "engagement_rate_ranking", "conversion_rate_ranking"]
 BACKFILL_ITEMS = ("ad_daily", "placement_daily")
 ITEMS["campaign_daily_repair"] = ITEMS["campaign_daily"]  # same file, its own window
+# Windows the reconciliation queued again (core/act/reconcile.py): same files, their own windows.
+ITEMS["account_daily_repull"] = ITEMS["account_daily"]
+ITEMS["campaign_daily_repull"] = ITEMS["campaign_daily"]
+# Account, campaign and campaign repair days land before ad and placement days, so a month is never checked (and marked
+# done) against campaign days that a repair or repull in the same run is about to raise.
+INGEST_FIRST = ("account_daily", "campaign_daily", "campaign_daily_repair", "account_daily_repull", "campaign_daily_repull")
 # What is switched on right now, at every level (the structure CSVs are a snapshot from the last full pull, so a campaign
 # launched since then, or one paused since, would be wrong without this). Written to outputs/console/live_status.json,
 # which the desk's live-campaign list prefers over the structure tables (core/console/insights.py campaign_sets).
@@ -104,6 +115,9 @@ for _name in ("structure", "creatives", "media_images", "media_videos"):
 # Catalogue ads and stock (core/connect/meta_catalog.py): delivery per product for live catalogue campaigns, the catalogue
 # rows of those products and of the ones we hid, and a weekly snapshot.
 for _name in meta_catalog.ITEMS:
+    ITEMS[_name] = {"file": None, "key": [], "level": None, "extra": []}
+# Breakdown files, a month at a time (core/connect/meta_breakdowns.py).
+for _name in meta_breakdowns.ITEMS:
     ITEMS[_name] = {"file": None, "key": [], "level": None, "extra": []}
 FOLLOWUP_ITEMS = ("creatives", "media_images", "media_videos", "catalog_lookup")
 LIVE_FIELDS = {"campaign": ["id", "name", "status", "effective_status", "daily_budget", "lifetime_budget", "objective", "amount_spent"],
@@ -263,26 +277,48 @@ def mark_complete_months(meta: Path, item: str, months: set[str], today: date | 
                          tolerance: float = 0.005) -> list[str]:
     """A month is done when, in the landing file, its ads (or placements) add up to the campaigns' own spend on every
     day of it (to yesterday for the current month). Checked on the landed file, so split months and retries count."""
+    st = _sync_state(meta)
+    done = set((st.get("backfill") or {}).get(item, []))
+    new = [m for m in _complete(meta, item, months, today, tolerance) if m not in done]
+    st.setdefault("backfill", {})[item] = sorted(done | set(new))
+    _save_sync_state(meta, st)
+    return new
+
+
+def _complete(meta: Path, item: str, months: set[str], today: date | None = None, tolerance: float = 0.005) -> list[str]:
+    """Months of `months` whose ads (or placements) add up to the campaigns' own spend on every day held."""
     yday = str((today or date.today()) - timedelta(days=1))
     camp, got = read(meta / ITEMS["campaign_daily"]["file"]), read(meta / ITEMS[item]["file"])
     if camp is None or got is None:
         return []
     c = pd.to_numeric(camp.spend, errors="coerce").fillna(0).groupby(camp.date_start).sum()
     g = pd.to_numeric(got.spend, errors="coerce").fillna(0).groupby(got.date_start).sum()
-    st = _sync_state(meta)
-    done = set((st.get("backfill") or {}).get(item, []))
-    new = []
+    ok_days = set(_sync_state(meta).get("accepted_short_ad_days", {})) if item == "ad_daily" else set()
+    out = []
     for m in sorted(months):
         first = date.fromisoformat(m + "-01")
         last = min(str((first + timedelta(days=32)).replace(day=1) - timedelta(days=1)), yday)
         days = [d for d in c.index if m <= d[:7] <= m and d <= last]
-        ok_days = set(st.get("accepted_short_ad_days", {})) if item == "ad_daily" else set()
-        if days and all(c[d] <= 0 or d in ok_days or g.get(d, 0) >= c[d] * (1 - tolerance) for d in days) and m not in done:
-            done.add(m)
-            new.append(m)
-    st.setdefault("backfill", {})[item] = sorted(done)
-    _save_sync_state(meta, st)
-    return new
+        if days and all(c[d] <= 0 or d in ok_days or g.get(d, 0) >= c[d] * (1 - tolerance) for d in days):
+            out.append(m)
+    return out
+
+
+def recheck_done_months(meta: Path, months: set[str], today: date | None = None) -> dict[str, list[str]]:
+    """After campaign days went up (a repair or repull), un-mark backfill months that no longer add up, so the next
+    plan asks for their ads and placements again. Returns item -> months un-marked."""
+    st = _sync_state(meta)
+    out = {}
+    for item in BACKFILL_ITEMS:
+        done = set((st.get("backfill") or {}).get(item, []))
+        tol = 0.01 if item == "ad_daily" else 0.005   # the tolerances ingest_ad_daily / ingest_placement_daily use
+        bad = sorted((done & months) - set(_complete(meta, item, done & months, today, tol)))
+        if bad:
+            st["backfill"][item] = sorted(done - set(bad))
+            out[item] = bad
+    if out:
+        _save_sync_state(meta, st)
+    return out
 
 
 def _window_months(since: str, until: str) -> set[str]:
@@ -351,6 +387,8 @@ def plan(brand_root: Path, account_id: str, today: date | None = None, include_a
                     "advertiser_job": "report_measure_or_look_up"}
             items.append({"item": "ad_daily", "part": j, "tool": "ads_get_ad_entities", "args": args, "window": [s, e],
                           "why": "one ad again: it came back short last time"})
+    # Breakdowns (age x gender, device, region, ad placement, assets): month backfill, then the last two months.
+    items.extend(meta_breakdowns.plan_items(brand_root, account_id, today))
     # Older days whose campaigns do not add up to the account (a short page in an earlier pull): fetch them again.
     accepted = set(_sync_state(meta).get("accepted_short_days", {}))
     gaps = [d for d in short_campaign_days(meta, before=str(until - timedelta(days=LOOKBACK_DAYS))) if d not in accepted]
@@ -638,7 +676,13 @@ def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
     cat = {k: groups.pop(k) for k in meta_catalog.ITEMS if k in groups}
     if cat:
         stats.update(meta_catalog.ingest(brand_root, cat, today))
-    for item, raws in sorted(groups.items(), key=lambda kv: list(ITEMS).index(kv[0])):
+    bd = {k: groups.pop(k) for k in meta_breakdowns.ITEMS if k in groups}
+
+    def order(kv):
+        k = kv[0]
+        return (0, INGEST_FIRST.index(k)) if k in INGEST_FIRST else (1, list(ITEMS).index(k))
+
+    for item, raws in sorted(groups.items(), key=order):
         spec = ITEMS[item]
         if item == "live_status":
             stats[item] = ingest_live_status(brand_root, raws)
@@ -690,6 +734,11 @@ def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
                     {d: "campaigns still short after a re-fetch: spend in a deleted or archived campaign" for d in still})
                 _save_sync_state(meta, st)
             stats[item]["still_short_days"] = still
+        if item in ("campaign_daily_repair", "campaign_daily_repull"):
+            # Campaign days just went up: a month marked done against the lower days may no longer add up.
+            stats[item]["months_reopened"] = recheck_done_months(meta, _window_months(win["since"], win["until"]), today)
+    if bd:   # after the daily files: a breakdown month is checked against their spend
+        stats.update(meta_breakdowns.ingest(brand_root, bd, today))
     done = meta / "raw" / "mcp_sync" / datetime.now().strftime("%Y%m%d-%H%M%S")
     done.mkdir(parents=True, exist_ok=True)
     for f in files:
@@ -699,14 +748,20 @@ def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
 
 # ------------------------------------------------------------------ the second hop
 
-def media_plan(brand_root: Path, account_id: str, today: date | None = None) -> dict:
-    """The creatives, images and videos that the results saved to meta/incoming/ so far make known (not yet asked).
+def media_plan(brand_root: Path, account_id: str, today: date | None = None, backfill: bool | None = None) -> dict:
+    """The ads, creatives, images and videos that the results saved to meta/incoming/ so far make known (not yet asked).
+
+    Structure calls come first: on a new brand the ads are only known from the live list and day rows saved this run,
+    and a creative can only be asked once its ad is in. `backfill` (default: once per brand, until it is done) also
+    asks for the creatives and media of every ad that ever spent and has no creatives.csv row.
 
     Written to outputs/sync/meta_mcp_media_plan.json, and its calls are added to meta_mcp_plan.json so
     core/connect/mcp_capture.py can save their results like any plan call."""
     root = Path(brand_root)
     today = today or date.today()
-    items = meta_structure.followup_items(root, account_id, today) + meta_catalog.followup_items(root, account_id, today)
+    items = (meta_structure.structure_items(root, account_id, today)
+             + meta_structure.followup_items(root, account_id, today, backfill=backfill)
+             + meta_catalog.followup_items(root, account_id, today))
     out = {"account_id": account_id, "made": str(today), "read_only": True, "items": items,
            "save_results_to": "meta/incoming/",
            "rules": ["Call only the tools listed here; every one is read-only.",
@@ -734,6 +789,8 @@ def main(argv: list[str] | None = None) -> int:
     mp = sub.add_parser("media-plan", help="creatives, images and videos the saved results make known")
     mp.add_argument("brand_folder")
     mp.add_argument("--account-id", help="defaults to meta.account_id in the brand's connections.yaml")
+    mp.add_argument("--backfill", action="store_true", help="also creatives and media of every ad that ever spent "
+                    "(on by default until the brand's one-time backfill is done)")
     a = ap.parse_args(argv)
     root = Path(a.brand_folder)
     acct = a.account_id
@@ -743,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
     if not acct:
         print("set meta.account_id in connections.yaml first (or pass --account-id)", file=sys.stderr)
         return 2
-    out = media_plan(root, str(acct))
+    out = media_plan(root, str(acct), backfill=True if a.backfill else None)
     print(json.dumps({"file": str(root / "outputs" / "sync" / "meta_mcp_media_plan.json"),
                       "items": [{"item": i["item"], "part": i["part"], "tool": i["tool"], "why": i["why"]} for i in out["items"]]},
                      indent=2))

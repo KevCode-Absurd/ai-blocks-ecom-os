@@ -58,13 +58,14 @@ SCHEMA = {
 }
 
 PROMPT = (
-    "You are mapping the script of one jewellery video ad for a performance-marketing database. Watch and listen "
+    "You are mapping the script of one product video ad for a performance-marketing database. Watch and listen "
     "to the whole video. Split it into consecutive beats that cover it from 0 to the end, each with start and end "
     "seconds, one beat label from the closed list, a short note of what happens, the words spoken (empty if none) "
     "and the text on screen (empty if none). Beat meanings: hook = the opening that tries to stop the scroll; "
-    "problem_or_desire = names a need, wish or pain; product_reveal = first clear view of a piece; product_detail = "
-    "close-ups, stones, craft, sizes; try_on_or_styling = worn on a person; social_proof = reviews, customer counts, "
-    "testimonials; credibility = certification, hallmark, heritage, store, years, guarantees; offer = discount or "
+    "problem_or_desire = names a need, wish or pain; product_reveal = first clear view of the product; product_detail = "
+    "close-ups, materials, features, sizes, how it works; try_on_or_styling = worn, used or installed by a person; "
+    "social_proof = reviews, customer counts, testimonials; credibility = certification, tests, heritage, store, years, "
+    "guarantees; offer = discount or "
     "deal; price = a price or EMI; urgency = deadline or limited stock; gift_moment = giving or receiving; story = "
     "narrative not covered above; cta = asks to shop, click, visit or DM; brand_signoff = logo or brand name end card. "
     "time_to_*_s = seconds until that first happens, or -1 if it never does. first_line = the first words a viewer "

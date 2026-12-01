@@ -244,18 +244,15 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60, cfg: dict | None = No
             }
             has_el = "ad_elements" in existing_tbls
             has_aud = "adset_audiences" in existing_tbls
-            el_sel = (
-                ", any_value(e.el_first_frame_face_visible) AS face_visible"
-                ", any_value(e.el_talent) AS talent"
-                ", any_value(e.el_v2_shot_type) AS shot_type"
-                ", any_value(e.el_hook_type) AS hook_type"
-                ", any_value(e.el_angle) AS angle"
-                ", any_value(e.el_v2_shoot_style) AS shoot_style"
-                ", any_value(e.el_product_category) AS product_category"
-                ", any_value(e.el_v2_body_area) AS body_area"
-                ", any_value(e.el_length_bucket) AS length_bucket"
-                if has_el else ""
-            )
+            # only the tag columns this brand's tagger wrote (older tag runs lack the v2 columns)
+            el_cols = {r[0] for r in con.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'main' AND table_name = 'ad_elements'"
+            ).fetchall()} if has_el else set()
+            el_want = [("el_first_frame_face_visible", "face_visible"), ("el_talent", "talent"), ("el_v2_shot_type", "shot_type"),
+                       ("el_hook_type", "hook_type"), ("el_angle", "angle"), ("el_v2_shoot_style", "shoot_style"),
+                       ("el_product_category", "product_category"), ("el_v2_body_area", "body_area"),
+                       ("el_length_bucket", "length_bucket")]
+            el_sel = "".join(f", any_value(e.{c}) AS {a}" if c in el_cols else f", NULL AS {a}" for c, a in el_want) if has_el else ""
             aud_sel = (
                 ", any_value(a.audience_type) AS audience_type"
                 ", any_value(a.funnel_stage) AS funnel_stage"
@@ -2439,6 +2436,15 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "## Active / Recent 60-Day Campaign Themes",
         *([f"- {c}" for c in recent_camps] or ["- No active campaigns in the last 60 days."]),
     ])
+
+    try:   # the nightly creative-intel pipeline: Gemini's labels, script maps and trait tests next to each library ad
+        from core.console import creative_digest  # noqa: PLC0415
+        gem_md = creative_digest.markdown(root)
+        if gem_md:   # first, right under the intro: Autonomous Launch reads only the top of each playbook
+            head, sep, rest = archetypes_md.partition("\n## ")
+            archetypes_md = head.rstrip("\n") + "\n\n" + gem_md + ("\n## " + rest if sep else "")
+    except Exception:  # noqa: BLE001  (a playbook refresh never fails on this section)
+        pass
 
     return {
         "ad_copy": ad_copy_md,

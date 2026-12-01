@@ -129,7 +129,9 @@ def brand(root: Path) -> dict:
     ws = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (root / "workspace.yaml").exists() else {}
     name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or ws.get("name") or root.name
     logo_url, logo_transparent = _brand_logo_url(ident, root)
-    identity = {"id": root.name, "name": name, "logo_url": logo_url, "logo_transparent": logo_transparent}
+    from core.console.founder_routes import founder_on  # noqa: PLC0415  (founder.yaml says founder_mode: true)
+    identity = {"id": root.name, "name": name, "logo_url": logo_url, "logo_transparent": logo_transparent,
+                "founder_mode": founder_on(root)}
     if not (root / "warehouse.duckdb").exists():   # a new brand: the console still opens (Agent, Settings), data screens wait
         return {**identity, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
                 "margin_tier": None, "currency": ws.get("currency") or "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}

@@ -51,7 +51,7 @@ from core.engine.tuning import Tuning  # noqa: E402
 from core.engine.workspace import Workspace  # noqa: E402
 from creative_regression import copy_features, manifest_assets, role  # noqa: E402
 
-MIN_ADS, MIN_SPEND, SEG_MIN, FDR = 3, 100_000, 50_000, 0.10  # set from tuning.yaml in run()
+MIN_ADS, MIN_SPEND, SEG_MIN, FDR, LIB_MIN = 3, 100_000, 50_000, 0.10, 40_000  # set from tuning.yaml in run()
 CAT_DIMS = ["tag_hook_type", "tag_angle", "tag_talent", "tag_talent_age_band", "tag_offer_type", "tag_proof_type", "tag_occasion",
             "tag_production", "tag_aspect_ratio", "tag_length_bucket", "tag_text_density", "tag_tone", "tag_language",
             "tag_products_shown", "s_archetype", "s_hook_promise", "s_ending", "s_pacing", "s_product_by", "s_opening",
@@ -332,9 +332,9 @@ def best_by_segment(t: pd.DataFrame, top: int = 3) -> dict:
 
 def script_analysis(sf: pd.DataFrame, idx: pd.DataFrame) -> tuple[pd.DataFrame, dict, pd.DataFrame]:
     d = sf.merge(idx[["ad_id", "ad_index", "spend_m"]], on="ad_id").dropna(subset=["ad_index"])
-    d = d[d.spend_m >= 40_000]
+    d = d[d.spend_m >= LIB_MIN]     # the library floor (tuning creative.library_min_spend), not a fixed rupee amount
     if len(d) < 9:
-        return pd.DataFrame(), {"status": "too few video ads with a script map", "ads": len(d)}, pd.DataFrame()
+        return pd.DataFrame(), {"status": f"too few video ads with a script map ({len(d)} of 9 needed)", "ads": len(d)}, pd.DataFrame()
     d["third"] = pd.qcut(d.ad_index.rank(method="first"), 3, labels=["bottom", "middle", "top"])
     rows = []
     for beat in ["hook", "problem_or_desire", "product_reveal", "product_detail", "try_on_or_styling", "social_proof", "credibility",
@@ -535,14 +535,21 @@ def copy_variants(ws: Workspace) -> tuple[pd.DataFrame, dict]:
 # ---------------------------------------------------------------- run
 
 def run(path: str) -> dict:
-    global MIN_ADS, MIN_SPEND, SEG_MIN, FDR
+    global MIN_ADS, MIN_SPEND, SEG_MIN, FDR, LIB_MIN
     ws = Workspace(path)
     tune = Tuning(ws.root)
+    LIB_MIN = float(tune.get("creative.library_min_spend"))
     MIN_ADS, MIN_SPEND = int(tune.get("creative.min_ads_per_label")), tune.get("creative.min_spend_per_label")
     SEG_MIN, FDR = tune.get("creative.min_spend_per_segment_cell"), tune.get("stats.false_discovery_rate")
     a = ws.csv("outputs/creative-intel/ads_scored.csv")
     if a is None:
         raise SystemExit("run creative_regression.py first (needs outputs/creative-intel/ads_scored.csv)")
+    if a.empty:  # no ad over the library spend floor yet (creative_regression says why): nothing to compare
+        out = ws.root / "outputs/creative-intel/deep"
+        out.mkdir(parents=True, exist_ok=True)
+        summary = {"status": "SKIPPED", "reason": "no scored ads yet: no ad has spent the creative library floor", "ads": 0}
+        (out / "deep_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        return summary
     a["ad_id"] = a.ad_id.astype(str)
     for c in ("is_video",):
         a[c] = a[c].astype(str).str.lower().eq("true")

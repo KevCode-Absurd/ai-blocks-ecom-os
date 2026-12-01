@@ -20,6 +20,11 @@ followup_items() (python -m core.connect.meta_mcp media-plan <brand>) also reads
 not folded in yet: the nightly task runs it after the plan calls, makes those calls too, and runs it again until it
 lists nothing (at most three rounds).
 
+Backfill (once per brand): the nightly asks only for recent ads, so a brand whose first pull was recent-only would lack
+the creatives of its older ads. Until .sync_state.json says creatives_backfill_done, followup_items() also asks for the
+creatives (and media) of every ad that ever spent (insights_ad_daily.csv, insights_ad_monthly.csv) and has no
+creatives.csv row; the marker is set once an ingest leaves none of those to ask.
+
 Ids Meta does not return are remembered in meta/.sync_state.json (structure_missing, creatives_missing,
 media_missing) so they are not asked again; a download that fails is tried on at most MEDIA_TRIES nights.
 """
@@ -272,6 +277,34 @@ def recent_ads(root: Path, today: date | None = None) -> set[str]:
     return ids
 
 
+BACKFILL_MARK = "creatives_backfill_done"
+
+
+def spent_ads(root: Path) -> set[str]:
+    """Every ad with any spend in the day or month files."""
+    meta = Path(root) / "meta"
+    ids = set()
+    for f in ("insights_ad_daily.csv", "insights_ad_monthly.csv"):
+        d = read(meta / f)
+        if d is not None and not d.empty and {"ad_id", "spend"} <= set(d.columns):
+            ids |= set(d[pd.to_numeric(d.spend, errors="coerce").fillna(0) > 0].ad_id)
+    return {i for i in ids if i}
+
+
+def backfill_ads(root: Path) -> set[str]:
+    """Ads that ever spent and have no creatives.csv row yet (their creative id known, not reported missing)."""
+    meta = Path(root) / "meta"
+    cre = _held_creatives(meta)
+    have = set(cre.ad_id) if cre is not None and "ad_id" in cre.columns else set()
+    gone = set((_state(meta).get("creatives_missing") or {}))
+    by_ad = _creative_of_ad(root)
+    return {a for a in spent_ads(root) - have if by_ad.get(a) and by_ad[a] not in gone}
+
+
+def _backfill_on(root: Path, backfill: bool | None) -> bool:
+    return (not _state(Path(root) / "meta").get(BACKFILL_MARK)) if backfill is None else backfill
+
+
 def _activity(meta: Path) -> pd.DataFrame | None:
     a = read(meta / "activity_log.csv")
     return None if a is None or a.empty or "datetime_ist" not in a.columns else a
@@ -359,8 +392,13 @@ def structure_items(root: Path, account_id: str, today: date | None = None) -> l
     new, edited = new_structure_ids(root, today), edited_structure_ids(root)
     stamp = structure_stamp(meta)
     out, part = [], _next_part(root, "structure")
+    asked = {lvl: set() for lvl in LEVELS}      # saved to meta/incoming/ already (the media-plan hop asks again)
+    for _, raw in _incoming(root, "structure"):
+        inp = raw.get("input") or {}
+        if inp.get("level") in asked:
+            asked[inp["level"]] |= {str(i) for i in inp.get("object_ids") or []}
     for lvl in LEVELS:
-        ids = sorted(set(new[lvl]) | set(edited[lvl]))
+        ids = sorted((set(new[lvl]) | set(edited[lvl])) - asked[lvl])
         for chunk in _chunks(ids, IDS_PER_CALL["structure"]):
             n_new = sum(1 for i in chunk if i in new[lvl])
             why = ", ".join(x for x in (f"{n_new} new {lvl}(s) seen in the live list or recent days" if n_new else "",
@@ -400,7 +438,7 @@ def _held_creatives(meta: Path) -> pd.DataFrame | None:
     return read(meta / "creatives.csv")
 
 
-def creative_items(root: Path, account_id: str, today: date | None = None) -> list[dict]:
+def creative_items(root: Path, account_id: str, today: date | None = None, backfill: bool = False) -> list[dict]:
     meta = Path(root) / "meta"
     cre = _held_creatives(meta)
     held = set(cre.creative_id) if cre is not None and "creative_id" in cre.columns else set()
@@ -408,13 +446,15 @@ def creative_items(root: Path, account_id: str, today: date | None = None) -> li
     for _, raw in _incoming(root, "creatives"):
         held |= {str(i) for i in (raw.get("input") or {}).get("creative_ids") or []}
     by_ad = _creative_of_ad(root)
-    want = sorted({by_ad[a] for a in recent_ads(root, today) if a in by_ad} - held)
+    ads = recent_ads(root, today) | (backfill_ads(root) if backfill else set())
+    want = sorted({by_ad[a] for a in ads if a in by_ad} - held)
     out, part = [], _next_part(root, "creatives")
+    whose = "recent ads and every ad that ever spent (one-time backfill)" if backfill else "recent ads"
     for chunk in _chunks(want, IDS_PER_CALL["creatives"]):
         out.append({"item": "creatives", "part": part, "tool": "ads_get_creatives",
                     "args": {"creative_ids": chunk, "fields": CREATIVE_FIELDS, "advertiser_job": JOB},
                     "window": [str(today or date.today())] * 2,
-                    "why": f"{len(chunk)} new creative(s) behind recent ads (copy, format, image and video ids)"})
+                    "why": f"{len(chunk)} new creative(s) behind {whose} (copy, format, image and video ids)"})
         part += 1
     return out
 
@@ -494,7 +534,7 @@ def _ad_assets(root: Path, ads: set[str]) -> dict[str, tuple[str, list[str], lis
     return out
 
 
-def media_items(root: Path, account_id: str, today: date | None = None) -> list[dict]:
+def media_items(root: Path, account_id: str, today: date | None = None, backfill: bool = False) -> list[dict]:
     meta = Path(root) / "meta"
     st = _state(meta)
     skip = held_media(root) | set(st.get("media_missing") or {})
@@ -503,7 +543,8 @@ def media_items(root: Path, account_id: str, today: date | None = None) -> list[
         for _, raw in _incoming(root, item):
             skip |= {str(x) for x in (raw.get("input") or {}).get(key) or []}
     hashes, vids = set(), set()
-    for _, h, v in _ad_assets(root, recent_ads(root, today)).values():
+    ads = recent_ads(root, today) | (spent_ads(root) if backfill else set())
+    for _, h, v in _ad_assets(root, ads).values():
         hashes |= set(h)
         vids |= set(v)
     out = []
@@ -520,9 +561,11 @@ def media_items(root: Path, account_id: str, today: date | None = None) -> list[
     return out
 
 
-def followup_items(root: Path, account_id: str, today: date | None = None) -> list[dict]:
-    """Creatives and media that the results saved so far make known (the second and third hop of one nightly run)."""
-    return creative_items(root, account_id, today) + media_items(root, account_id, today)
+def followup_items(root: Path, account_id: str, today: date | None = None, backfill: bool | None = None) -> list[dict]:
+    """Creatives and media that the results saved so far make known (the second and third hop of one nightly run).
+    backfill None: on until the brand's one-time creative backfill is done (BACKFILL_MARK)."""
+    on = _backfill_on(root, backfill)
+    return creative_items(root, account_id, today, on) + media_items(root, account_id, today, on)
 
 
 # ------------------------------------------------------------------ row builders (the full pull's shapes)
@@ -852,6 +895,10 @@ def ingest_creatives(root: Path, raws: list[dict], today: date | None = None) ->
     for i in asked - set(got):
         miss[i] = f"not returned on {today}"
     _save_state(meta, st)
+    if not backfill_ads(root):        # every ad that ever spent has its creative row (or Meta no longer has it)
+        st = _state(meta)
+        st[BACKFILL_MARK] = True
+        _save_state(meta, st)
     mapped = map_ad_media(root, today)
     return {"creatives": len(got), "rows_added": (0 if after is None else len(after)) - n0,
             "not_returned": len(asked - set(got)), **mapped}

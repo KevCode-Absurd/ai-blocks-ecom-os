@@ -1,0 +1,490 @@
+# The setup interview: every question a new brand is asked once, up front, so the owner never has to come back and be
+# asked one at a time. core/pack/intake.py serves them in order, skips the ones that do not apply (a US store is never
+# asked about cash on delivery), fills defaults from markets.yaml, and turns the answers into the brand's files.
+#
+# Each question:
+#   id        the answer's key in clients/<brand>/setup/answers.yaml
+#   section   the group it is asked in (asked one section at a time, a few questions per message)
+#   ask       the question, in plain words
+#   why       one line on what the answer changes (shown so the owner knows it is not busywork)
+#   type      choice | multi | yes_no | text | number | percent | money | date | list
+#   choices   for choice/multi: a list, or choices_from: market.<key> (the country's list, plus anything typed)
+#   fields    for list: the columns of each row
+#   default   a literal, or default_from: market.<dotted key> | answers.<id>, or default_by: {<id>: {<value>: <default>}}
+#   when      when to ask it: {<id or market.key>: value | [values] | {not: v} | {in: [...]} | {has: v} | {answered: true}},
+#             {beyond: [..]} (a multi answer holds something outside the list), all: [...], any: [...].
+#             Not asked = not applicable; skip_value is what it then counts as.
+#   optional  true when "I don't know / later" is a fine answer (the setup plan lists it as still open)
+#   secret    never true: secrets are typed by the owner into .env, never answered here
+
+sections:
+  - {id: basics, title: "You and the brand"}
+  - {id: store, title: "Your store"}
+  - {id: payments, title: "Prices and payments"}
+  - {id: tax, title: "Tax"}
+  - {id: shipping, title: "Shipping, returns and failed deliveries"}
+  - {id: costs, title: "Costs"}
+  - {id: ads, title: "Ads and tracking"}
+  - {id: knowledge, title: "What the agent should read about the brand"}
+  - {id: running, title: "How it runs"}
+
+questions:
+  # ------------------------------------------------------------------ basics
+  - id: who
+    section: basics
+    ask: "Are you running your own brand, or ads for several brands (agency or freelancer)?"
+    why: "An agency gets a brand switcher and one install for all its brands."
+    type: choice
+    choices: [owner, agency]
+    default: owner
+  - id: agency_name
+    section: basics
+    ask: "Your agency's name?"
+    type: text
+    when: {who: agency}
+  - id: brand_name
+    section: basics
+    ask: "The brand's name?"
+    type: text
+  - id: website
+    section: basics
+    ask: "The brand's website?"
+    why: "The agent reads it for the brand's voice, products and prices."
+    type: text
+    optional: true
+  - id: country
+    section: basics
+    ask: "Where do most of your customers live?"
+    why: "It decides tax, cash on delivery, returns and which couriers and payment gateways to ask about."
+    type: choice
+    choices: [IN, US, GB, EU, AE, AU, CA, SG, OTHER]
+  - id: currency
+    section: basics
+    ask: "Your store's currency?"
+    type: choice
+    choices: [INR, USD, EUR, GBP, AED, AUD, CAD, SGD]
+    default_from: market.currency
+  - id: what_you_sell
+    section: basics
+    ask: "What do you sell, in one line? And is there one main product or many?"
+    why: "One hero product and a 300-item catalogue need different ad structures."
+    type: text
+  - id: goal
+    section: basics
+    ask: "What matters most right now?"
+    why: "The agent scales and pauses against this goal."
+    type: choice
+    choices: [profit_first, grow_at_break_even, revenue_growth, new_customers]
+    default: profit_first
+  - id: founder_mode
+    section: basics
+    ask: "Do you also want the whole-business view: profit and loss, cash, stock and break-even, not just ads?"
+    why: "Founder mode needs a few more answers about costs, but gives the real net income."
+    type: yes_no
+    default_by: {who: {owner: "yes", agency: "no"}}
+  - id: start_date
+    section: basics
+    ask: "When was your first real order (roughly)?"
+    type: date
+    optional: true
+    when: {founder_mode: "yes"}
+
+  # ------------------------------------------------------------------ store
+  - id: store_platform
+    section: store
+    ask: "Which store platform do you use?"
+    type: choice
+    choices: [shopify, woocommerce, magento, bigcommerce, custom, other]
+    default: shopify
+  - id: orders_access
+    section: store
+    ask: "How can the agent read your orders (read-only)?"
+    why: "Real orders beat what Meta claims. Every route is read-only."
+    type: choice
+    choices: [connector, api_key, export, metabase, signed_in_browser]
+    default_by: {store_platform: {shopify: connector, woocommerce: api_key, custom: export, magento: export, bigcommerce: api_key, other: export}}
+  - id: custom_orders_api
+    section: store
+    ask: "Your own site's orders API address (the key goes in .env, not here)?"
+    type: text
+    optional: true
+    when: {all: [{store_platform: [custom, other]}, {orders_access: api_key}]}
+  - id: test_orders
+    section: store
+    ask: "Have you or your team placed test orders that should not count as sales?"
+    type: yes_no
+    default: "yes"
+  - id: test_order_numbers
+    section: store
+    ask: "Their order numbers (e.g. #1001, #1002), or 'tagged test' if the store marks them?"
+    type: list
+    fields: [order]
+    optional: true
+    when: {test_orders: "yes"}
+  - id: test_order_name_patterns
+    section: store
+    ask: "A word in the name you use on your own test orders (only used to skip them; names are never saved with orders)?"
+    type: list
+    fields: [pattern]
+    optional: true
+    when: {test_orders: "yes"}
+
+  # ------------------------------------------------------------------ payments
+  - id: cod_offered
+    section: payments
+    ask: "Do you take cash on delivery (COD)?"
+    why: "COD orders can come back undelivered (RTO): you pay shipping both ways and sell nothing."
+    type: yes_no
+    default: "yes"
+    when: {market.cod.common: true}
+    skip_value: "no"
+  - id: cod_share_pct
+    section: payments
+    ask: "Roughly what share of orders are COD? (A guess is fine; the data will measure it.)"
+    type: percent
+    optional: true
+    when: {cod_offered: "yes"}
+  - id: prepaid_discount
+    section: payments
+    ask: "Do prepaid customers pay less than the price your store records (a discount applied outside the store)? How much per order?"
+    why: "If the store shows the full price but you collect less, revenue is overstated until this is taken off."
+    type: money
+    default: 0
+    when: {cod_offered: "yes"}
+  - id: prepaid_discount_scope
+    section: payments
+    ask: "Does that prepaid discount apply to every prepaid order, or only to orders of your main product?"
+    type: choice
+    choices: [all_prepaid_orders, kit_orders]
+    default: all_prepaid_orders
+    when: {prepaid_discount: {not: 0}}
+  - id: cod_extra_fee
+    section: payments
+    ask: "Do COD customers pay an extra fee? How much?"
+    type: money
+    default: 0
+    when: {cod_offered: "yes"}
+  - id: gateways
+    section: payments
+    ask: "Which payment gateways take your online payments?"
+    type: multi
+    choices_from: market.gateways
+  - id: gateway_fee_pct
+    section: payments
+    ask: "Your gateway's fee per payment, in percent? (Your settlement report or plan page shows it.)"
+    why: "It is taken off every prepaid order's profit."
+    type: percent
+    default_from: market.gateway_fee_pct_hint
+    optional: true
+  - id: gateway_report
+    section: payments
+    ask: "Can you download a settlement report from your gateway (a CSV of payments and fees)?"
+    why: "It gives the exact fee per order instead of an estimate."
+    type: yes_no
+    default: "yes"
+    optional: true
+  - id: platform_billing
+    section: payments
+    ask: "May the agent read your store's billing page (plan, apps, transaction fees) in your signed-in browser, read-only? Or would you rather type the numbers?"
+    why: "Hosted stores charge a monthly plan, app fees and sometimes a fee on every order paid through another gateway."
+    type: choice
+    choices: [read_billing_page, i_will_type_them, skip]
+    default: read_billing_page
+    when: {store_platform: [shopify, bigcommerce]}
+  - id: platform_plan_monthly
+    section: payments
+    ask: "Your store plan's monthly price?"
+    type: money
+    optional: true
+    when: {platform_billing: i_will_type_them}
+  - id: platform_txn_fee_pct
+    section: payments
+    ask: "Does your store platform charge a fee on orders paid through another gateway? In percent?"
+    type: percent
+    default: 0
+    optional: true
+    when: {platform_billing: i_will_type_them}
+
+  # ------------------------------------------------------------------ tax
+  - id: tax_registered
+    section: tax
+    ask: "Are you registered for {market.tax.name}?"
+    type: yes_no
+    default: "yes"
+    when: {market.tax.input_credit: true}
+    skip_value: "no"
+  - id: tax_rate_pct
+    section: tax
+    ask: "The {market.tax.name} rate on your products, in percent? ({market.tax.rate_hint})"
+    type: percent
+    default_from: market.tax.default_rate_pct
+  - id: prices_include_tax
+    section: tax
+    ask: "Do your store prices already include {market.tax.name}?"
+    type: yes_no
+    default_from: market.tax.prices_include
+  - id: claims_input_credit
+    section: tax
+    ask: "Do you claim back the {market.tax.name} you pay on ads, stock and shipping?"
+    type: yes_no
+    default: "yes"
+    when: {tax_registered: "yes"}
+    skip_value: "no"
+  - id: ads_tax_on_top
+    section: tax
+    ask: "Does your Meta bill add tax on top of the spend Ads Manager shows?"
+    type: yes_no
+    default_from: market.tax.ads_tax_on_top
+
+  # ------------------------------------------------------------------ shipping
+  - id: ships_with
+    section: shipping
+    ask: "Who ships your orders?"
+    type: choice
+    choices_from: market.shipping
+  - id: shipping_access
+    section: shipping
+    ask: "How can the agent read your shipping data (read-only)?"
+    why: "Delivery status, what each order cost to ship, and failed deliveries."
+    type: choice
+    choices: [api_user, signed_in_browser, export, store_has_status]
+    default: signed_in_browser
+    when: {ships_with: {not: [self_ship]}}
+  - id: shipping_bills_include_tax
+    section: shipping
+    ask: "Do your courier's bills or wallet show amounts with {market.tax.name} already inside? (Open one invoice to check.)"
+    why: "Adding tax on top of an amount that already has it overstates shipping."
+    type: yes_no
+    default_from: market.shipping_rates_include_tax
+    when: {all: [{ships_with: {not: [self_ship]}}, {market.tax.input_credit: true}]}
+  - id: cod_remittance_fee
+    section: shipping
+    ask: "Does your courier keep a fee when it pays your COD cash out (per payout or a percent)? Say 'from the data' if you are not sure."
+    type: text
+    default: from the data
+    optional: true
+    when: {all: [{cod_offered: "yes"}, {ships_with: {not: [self_ship]}}]}
+  - id: weight_disputes
+    section: shipping
+    ask: "Does your courier ever charge for a heavier weight than the box (weight disputes)? Are any being fought now?"
+    type: choice
+    choices: ["no", "yes_booked", "yes_expect_refund"]
+    default: "no"
+    optional: true
+    when: {ships_with: {not: [self_ship]}}
+  - id: rto_rate_guess_pct
+    section: shipping
+    ask: "Roughly what share of COD orders come back undelivered? (A guess until the data has enough finished orders.)"
+    type: percent
+    default: 12
+    when: {cod_offered: "yes"}
+  - id: returns_policy
+    section: shipping
+    ask: "What is your returns policy?"
+    type: choice
+    choices: [no_returns, exchange_only, refund_on_return, refund_without_return]
+    default_by: {country: {IN: exchange_only, US: refund_on_return, GB: refund_on_return, EU: refund_on_return}}
+  - id: return_window_days
+    section: shipping
+    ask: "Within how many days can customers return?"
+    type: number
+    default: 7
+    when: {returns_policy: {not: [no_returns]}}
+  - id: return_shipping_paid_by
+    section: shipping
+    ask: "Who pays return shipping?"
+    type: choice
+    choices: [brand, customer]
+    default: brand
+    when: {returns_policy: [exchange_only, refund_on_return]}
+
+  # ------------------------------------------------------------------ costs
+  - id: cogs_source
+    section: costs
+    ask: "Where do your product costs live?"
+    why: "Profit after ads needs what each product costs you."
+    type: choice
+    choices: [google_sheet, csv_file, store_cost_field, margin_estimate]
+    default: google_sheet
+  - id: cogs_sheet
+    section: costs
+    ask: "The sheet's link and the tab with the costs?"
+    type: text
+    when: {cogs_source: google_sheet}
+  - id: avg_margin_pct
+    section: costs
+    ask: "Your rough gross margin, in percent (price minus product cost, before ads and shipping)?"
+    type: percent
+    when: {cogs_source: margin_estimate}
+  - id: bundles
+    section: costs
+    ask: "Is your main product a kit or bundle made of parts that you also sell on their own?"
+    why: "Then the cost is built from the parts list (bill of materials) and each order is priced from it."
+    type: yes_no
+    default: "no"
+  - id: packaging_per_order
+    section: costs
+    ask: "Packaging cost per order, if it is not already in the product cost?"
+    type: money
+    default: 0
+    optional: true
+  - id: stock_batches
+    section: costs
+    ask: "Each stock purchase so far: date, units, amount paid, and whether the amount includes tax?"
+    why: "The balance sheet and cash flow need what was bought and when. Bills beat memory."
+    type: list
+    fields: [date, units, amount, includes_tax]
+    optional: true
+    when: {founder_mode: "yes"}
+  - id: monthly_costs
+    section: costs
+    ask: "Every monthly cost besides ads: software (email, store plan, courier plan, apps), staff, rent, accountant. Name, amount, and does it include tax?"
+    type: list
+    fields: [name, amount, category, includes_tax]
+    optional: true
+    when: {founder_mode: "yes"}
+  - id: other_marketing
+    section: costs
+    ask: "Other marketing spend outside Meta (influencers, Google, events): date, channel, amount?"
+    type: list
+    fields: [date, channel, amount]
+    optional: true
+  - id: one_off_costs
+    section: costs
+    ask: "One-off costs so far (samples, design, setup): date, what, amount?"
+    type: list
+    fields: [date, item, amount]
+    optional: true
+    when: {founder_mode: "yes"}
+  - id: loans
+    section: costs
+    ask: "Any loans or money put in to start the business: name, amount, date?"
+    type: list
+    fields: [name, amount, date]
+    optional: true
+    when: {founder_mode: "yes"}
+
+  # ------------------------------------------------------------------ ads
+  - id: meta_account
+    section: ads
+    ask: "Your Meta ad account id (act_..., from the Ads Manager address bar)?"
+    type: text
+    optional: true
+  - id: meta_access
+    section: ads
+    ask: "How should the agent read Meta: Claude's Meta Ads connector, or a read-only token you make?"
+    type: choice
+    choices: [connector, token]
+    default: connector
+  - id: tracking
+    section: ads
+    ask: "Is the Meta pixel on your store, and is the Conversions API (server events) on too?"
+    type: choice
+    choices: [pixel_and_capi, pixel_only, not_sure]
+    default: not_sure
+  - id: other_ad_channels
+    section: ads
+    ask: "Other ad channels you run?"
+    type: multi
+    choices: [google_ads, tiktok, snapchat, amazon_ads, marketplaces, none]
+    default: [none]
+  - id: ga4
+    section: ads
+    ask: "Do you have Google Analytics 4 on the store?"
+    why: "It adds the site funnel (views, add to cart, checkout) and conversion by state and device, which sharpens bidding."
+    type: choice
+    choices: ["yes", "no", "not_sure"]
+    default: not_sure
+  - id: ga4_access
+    section: ads
+    ask: "How can the agent read GA4 (read-only)?"
+    type: choice
+    choices: [signed_in_browser, service_account, export]
+    default: signed_in_browser
+    when: {ga4: ["yes", not_sure]}
+  - id: ga4_login
+    section: ads
+    ask: "Which Google login holds GA4: your main one, or one on the brand's own domain? (No need to type the address.)"
+    why: "Stores often have GA4 under a different login than the one you use daily, and an empty property under the other."
+    type: choice
+    choices: [main_login, brand_domain_login, not_sure]
+    default: not_sure
+    when: {ga4: ["yes", not_sure]}
+
+  # ------------------------------------------------------------------ knowledge
+  - id: brand_docs
+    section: knowledge
+    ask: "Where does the brand's voice live: a brand guide, a copy doc, past scripts, a Notion page? Share what you have."
+    why: "Without it, ad ideas and copy come out generic."
+    type: multi
+    choices: [website_only, google_doc, notion, pdf_or_deck, google_drive_folder, none_yet]
+    default: [website_only]
+  - id: brand_doc_links
+    section: knowledge
+    ask: "Links or file paths for those (the agent reads them; nothing is changed)?"
+    type: list
+    fields: [link]
+    optional: true
+    when: {brand_docs: {beyond: [website_only, none_yet]}}
+  - id: copy_bank
+    section: knowledge
+    ask: "Do you keep a doc of ad copy, hooks or scripts that worked (or flopped)?"
+    type: yes_no
+    default: "no"
+  - id: creative_files
+    section: knowledge
+    ask: "Where are your ad videos and images kept?"
+    type: choice
+    choices: [only_in_meta, google_drive, dropbox, local_folder]
+    default: only_in_meta
+  - id: reviews_source
+    section: knowledge
+    ask: "Where are your customer reviews (a reviews app, a sheet, marketplace pages)?"
+    type: text
+    optional: true
+  - id: customer
+    section: knowledge
+    ask: "Who buys, in one or two lines (age, situation, the worry or wish that makes them buy)?"
+    type: text
+    optional: true
+  - id: competitors
+    section: knowledge
+    ask: "Two to five competitors or brands you watch?"
+    type: list
+    fields: [name]
+    optional: true
+  - id: price_list
+    section: knowledge
+    ask: "Your current selling prices for the main products (and any price you changed recently, with the date)?"
+    why: "Break-even ROAS depends on the price you sell at now, not the average of all time."
+    type: list
+    fields: [product, price, since]
+    optional: true
+
+  # ------------------------------------------------------------------ running
+  - id: creative_ai
+    section: running
+    ask: "Creative analysis uses Gemini to label every ad (hook, shot, offer). Do you have a Gemini API key to add to .env yourself, or should it wait?"
+    type: choice
+    choices: [i_will_add_key, later, skip]
+    default: later
+  - id: approvals_channel
+    section: running
+    ask: "Where should approvals reach you?"
+    why: "Nothing changes in your ad account without your yes."
+    type: choice
+    choices: [console_only, email, slack, whatsapp]
+    default: console_only
+  - id: always_on
+    section: running
+    ask: "Where should the agent run?"
+    type: choice
+    choices: [this_computer, only_when_i_open_it, hosted_when_available]
+    default: this_computer
+  - id: check_every_min
+    section: running
+    ask: "How often should it check? (Minutes; 15 is a good balance.)"
+    type: choice
+    choices: ["5", "15", "30", "60"]
+    default: "15"
+    when: {always_on: this_computer}

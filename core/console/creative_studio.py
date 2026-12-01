@@ -39,6 +39,7 @@ from pathlib import Path
 
 from core import models
 from core.console import api, launch, launch_studio, playbooks
+from core.console.creative_digest import digest as creative_intel_digest
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
 
@@ -674,6 +675,7 @@ def analyze_historical_creatives(root: Path, body: dict | None = None) -> dict:
     pb_bundle = playbooks.get_bundle(root)
     books = {b["id"]: b["content"][:1400] for b in (pb_bundle.get("playbooks") or [])}
     lp_summary = playbooks.landing_page_summary(root)
+    ci_digest = creative_intel_digest(root)
 
     prompt = (
         "You are a world-class D2C Creative Strategist & Performance Media Buyer analyzing 1–2 years of real Meta ad data.\n"
@@ -683,7 +685,10 @@ def analyze_historical_creatives(root: Path, body: dict | None = None) -> dict:
         "- avoid_elements: array of 5 concise objects [{element, why_it_hurts, proof}] grounded strictly in the killers & flops data.\n"
         "- customer_avatars: array of 3 distinct buyer personas [{name, demographics (age/gender/geo), psychographics (values, lifestyle, mindset), core_desire, main_objection, best_categories, best_formats}].\n"
         "- category_opportunities: array of 5 objects [{scope ('category'|'product'|'general'), target, rationale, suggested_angle}].\n"
-        "Be hyper-specific to this brand's real numbers, landing pages, and products — zero generic marketing platitudes."
+        "Be hyper-specific to this brand's real numbers, landing pages, and products — zero generic marketing platitudes.\n"
+        "When creative_intel_gemini is present, ground must_include_elements and avoid_elements first in its library_ads "
+        "(Gemini's hook, angle, talent and script labels next to each ad's hook rate, CPA and ROAS) and its regression traits; "
+        "say 'test' rather than 'proven' when a trait is not a discovery or rests on fewer than 3 ads."
     )
     ctx_blob = json.dumps({
         "baseline_roas": stats["baseline_roas"],
@@ -693,6 +698,7 @@ def analyze_historical_creatives(root: Path, body: dict | None = None) -> dict:
         "roas_killers": stats["killers"][:8],
         "top_winning_ads": stats["top_ads"][:10],
         "worst_flop_ads": stats["flop_ads"][:8],
+        "creative_intel_gemini": ci_digest,
         "landing_pages_summary": lp_summary.get("summary_line", ""),
         "landing_pages_by_type": lp_summary.get("by_type", [])[:6],
         "demographics_playbook": books.get("demographics", ""),
@@ -769,6 +775,7 @@ def analyze_historical_creatives(root: Path, body: dict | None = None) -> dict:
             "flop_ads": stats["flop_ads"][:8],
         },
         "synthesis": ai_syn,
+        "creative_intel": ci_digest,
     }
     _write_json(_analysis_path(root), result)
     return result
@@ -1153,6 +1160,27 @@ def _normalize_campaign(
     return camp
 
 
+def current_prices(root: Path) -> str:
+    """Today's selling prices for prompts: the setup interview's price list, else the price table in the brand's
+    products file. Empty when neither exists (the prompt then says nothing about price)."""
+    try:
+        import yaml  # noqa: PLC0415
+        ans = Path(root) / "setup" / "answers.yaml"
+        rows = ((yaml.safe_load(ans.read_text(encoding="utf-8")) or {}).get("answers") or {}).get("price_list") if ans.exists() else None
+        rows = rows.get("value") if isinstance(rows, dict) else rows
+        if rows:
+            return "\n".join(f"- {r.get('product')}: {r.get('price')}" + (f" (since {r['since']})" if r.get("since") else "")
+                             for r in rows if isinstance(r, dict) and r.get("product"))[:1200]
+    except Exception:  # noqa: BLE001
+        pass
+    p = Path(root) / "brand_brain" / "02_products.md"
+    if p.exists():
+        lines = [ln.strip() for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines()
+                 if ln.strip().startswith("|") and re.search(r"[₹$£€]\s?\d|Rs\.?\s?\d|(INR|USD|EUR|GBP|AED|AUD|CAD|SGD)\s?\d", ln)]
+        return "\n".join(lines[:12])[:1200]
+    return ""
+
+
 def _build_campaigns_prompt(
     count: int,
     opt_text: str,
@@ -1164,8 +1192,17 @@ def _build_campaigns_prompt(
     books: dict,
     *,
     avoid_titles: list[str] | None = None,
+    prices: str = "",
 ) -> str:
-    avoid_clause = ""
+    avoid_clause = (
+        "\n" + "NEVER invent proof: no customer counts, review counts, ratings, awards, certifications or quotes from named "
+        "people unless they appear in the data above. Write a placeholder like [real review] instead." + "\n"
+    )
+    if prices:
+        avoid_clause += (
+            "\nCURRENT SELLING PRICES (the only prices to quote in copy; an AOV is an average over old prices, never a price):\n"
+            f"{prices}\n"
+        )
     if avoid_titles:
         avoid_clause = (
             f"\nIMPORTANT: Do NOT repeat or closely paraphrase any of these existing/archived campaign titles:\n"
@@ -1230,6 +1267,11 @@ def _build_campaigns_prompt(
             "untested_types": (lp_summary.get("untested_types") or [])[:3],
         },
         "gemini_2yr_summary": ((analysis.get("synthesis") or {}).get("executive_summary") or "")[:360],
+        "creative_intel_library_ads": [
+            {k: a.get(k) for k in ("ad", "spend", "cpa", "roas", "hook_rate_3s", "hook_type", "angle", "talent", "script_archetype",
+                                   "first_line", "time_to_product_s", "length_s")}
+            for a in ((analysis.get("creative_intel") or {}).get("library_ads") or [])[:10]
+        ],
         "customer_avatars": [
             {"name": a.get("name"), "demo": a.get("demographics"), "cats": a.get("best_categories")}
             for a in ((analysis.get("synthesis") or {}).get("customer_avatars") or [])[:3]
@@ -1282,8 +1324,9 @@ def generate_test_campaigns(root: Path, body: dict | None = None) -> dict:
         "gp_per_order": "Maximize Gross Profit per Order (higher-AOV / higher-margin categories & bundles)",
     }[objective]
 
+    prices_now = current_prices(root)
     full_prompt = _build_campaigns_prompt(
-        count, opt_text, focus_note, base_budget, evn, lp_summary, analysis, books
+        count, opt_text, focus_note, base_budget, evn, lp_summary, analysis, books, prices=prices_now
     )
     ai_camps: list[dict] = []
     ai_used = False
@@ -1301,7 +1344,8 @@ def generate_test_campaigns(root: Path, body: dict | None = None) -> dict:
             (n3, "BATCH 3 (Trust, Gaps & Seasonal): focus on Social Proof & Trust, Untapped Gap & Seasonal / Gifting — include UGC/Founder Reels, Review Statics, Multi-SKU Carousels & Sale/Event LP MOF/BOF tests."),
         ]
         prompts = [
-            _build_campaigns_prompt(bn, opt_text, (focus_note + " | " if focus_note else "") + bdir, base_budget, evn, lp_summary, analysis, books)
+            _build_campaigns_prompt(bn, opt_text, (focus_note + " | " if focus_note else "") + bdir, base_budget, evn, lp_summary, analysis, books,
+                                   prices=prices_now)
             for bn, bdir in batches
         ]
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -2078,7 +2122,7 @@ def _generate_replacements(
         books = {b["id"]: b["content"][:1200] for b in (pb_bundle.get("playbooks") or [])}
         prompt = _build_campaigns_prompt(
             n, opt_text, focus_note, base_budget, evn, lp_summary, analysis, books,
-            avoid_titles=sorted(seen),
+            avoid_titles=sorted(seen), prices=current_prices(root),
         )
         res, _ = _call_analysis_json(root, prompt, timeout=55, max_tokens=4500)
         if isinstance(res, dict) and isinstance(res.get("campaigns"), list):

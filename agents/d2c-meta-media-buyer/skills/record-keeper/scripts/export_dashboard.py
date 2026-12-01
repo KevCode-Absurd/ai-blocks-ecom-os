@@ -48,7 +48,12 @@ def rd(ws, rel):
     p = ws.outputs / rel
     if not p.exists():
         return None
-    return json.loads(p.read_text(encoding="utf-8")) if p.suffix == ".json" else pd.read_csv(p)
+    if p.suffix == ".json":
+        return json.loads(p.read_text(encoding="utf-8"))
+    try:
+        return pd.read_csv(p)
+    except pd.errors.EmptyDataError:  # a step that found nothing wrote a file with no columns: same as missing
+        return None
 
 
 def run(path: str) -> dict:

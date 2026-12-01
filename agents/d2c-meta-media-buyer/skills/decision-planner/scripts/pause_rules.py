@@ -167,7 +167,20 @@ def judge(daily: pd.DataFrame, breakeven_roas: float, target_cpa: float, k: dict
     return pd.DataFrame(rows)
 
 
+def founder_breakeven(ws_root: Path) -> float | None:
+    """A founder-mode brand's current break-even ROAS, measured by the founder engine (core.engine.founder)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+    try:
+        from core.engine.founder import pack_breakeven  # noqa: PLC0415
+    except ImportError:
+        return None
+    return pack_breakeven(Path(ws_root))
+
+
 def breakeven_for(ws_root: Path, brain: dict) -> float | None:
+    be = founder_breakeven(ws_root)   # founder mode: the measured current break-even wins over the pack's estimate
+    if be:
+        return be
     for rel in ("outputs/decision-planner/replay_summary.json", "outputs/data-analyst/retro_summary.json"):
         p = ws_root / rel
         if p.exists():

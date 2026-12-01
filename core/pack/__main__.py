@@ -2,6 +2,7 @@
 
     python -m core.pack setup                                           first run: one brand or an agency, the first brand, the checklist
     python -m core.pack add-brand                                       an agency adds its next brand
+    python -m core.pack intake <brand> next|answer|infer|apply|status   the setup interview (agents/<agent>/setup/questions.yaml)
     python -m core.pack next [<brand>]                                  the setup checklist: what is done, the next command
     python -m core.pack init  <brand> [--agent d2c-meta-media-buyer] [--currency INR] [--store shopify]
                                                                         make clients/<brand>/ ready to fill and add it to agency/brands.yaml
@@ -240,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_init)
     from core.pack.setup import add_parsers as add_setup
     add_setup(sub)
+    from core.pack.intake import add_parsers as add_intake
+    add_intake(sub)
     from core.pack.agency import cmd_brands, cmd_switch
     from core.pack.contracts import cmd_contracts
     from core.pack.manifest import cmd_manifest

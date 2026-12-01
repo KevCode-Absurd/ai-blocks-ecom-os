@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from core.engine.metrics import current  # noqa: E402
 from core.engine.stats import bh, ols, wcorr, weighted_ratio_ci  # noqa: E402
 from core.engine.tuning import Tuning  # noqa: E402
 from core.engine.workspace import Workspace  # noqa: E402
@@ -138,7 +139,9 @@ def load(ws: Workspace, min_spend: float) -> pd.DataFrame:
     a["role"] = [role(f"{c} {s}", str(f)) for c, s, f in zip(a.campaign_name, a.adset_name, a.format)]
     a["year"] = a.first_month.str[:4]
     a["format"] = a.format.fillna("unknown")
-    feats = pd.DataFrame([copy_features(f"{h or ''}\n{p or ''}") for p, h in zip(a.primary_text, a.headline)], index=a.index)
+    # named columns so the copy features exist even when no ad passed the spend floor
+    feats = pd.DataFrame([copy_features(f"{h or ''}\n{p or ''}") for p, h in zip(a.primary_text, a.headline)], index=a.index,
+                         columns=list(copy_features("")))
     a = pd.concat([a, feats], axis=1)
     a["copy_long"] = a.copy_words > a.copy_words.median()
     a["copy_has_discount"] = a.copy_discount_pct > 0
@@ -146,7 +149,7 @@ def load(ws: Workspace, min_spend: float) -> pd.DataFrame:
 
 
 def add_gp(ws: Workspace, a: pd.DataFrame) -> pd.DataFrame:
-    c = ws.costs()
+    c = current(ws.costs())     # dated cost files give a list of periods: score ads on today's costs
     mt = ws.margins()
     cats = []
     if mt is not None:
@@ -232,11 +235,21 @@ def add_tags(ws: Workspace, a: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return a, int(a.asset_id.notna().sum())
 
 
+TRAIT_COLS = ["trait", "value", "ads", "spend", "spend_share", "roas", "roas_rest", "roas_ratio", "ci90_lo", "ci90_hi", "p", "est_poas",
+              "cpa", "ctr_pct", "hook_rate", "hold_rate", "discovery_fdr10", "direction"]
+QUINT_COLS = ["hook_quintile", "ads", "hook_from", "hook_to", "spend", "value", "purchases", "gp", "link_clicks", "impressions", "p25",
+              "p75", "thru", "roas", "cpa", "est_poas", "ctr", "hold_rate_p75_over_p25", "thruplay_rate"]
+
+
 def funnel_decomp(a: pd.DataFrame) -> dict:
     d = a[(a.purchases > 0) & (a.link_clicks > 0)]
+    if len(d) < 3:
+        return {"ads": int(len(d)), "status": "too few ads with purchases to split CPA (needs 3)"}
     lc, lm, lt, lv = np.log(d.cpa), np.log(d.cpm), -np.log(d.ctr), -np.log(d.cvr)
     w = d.spend
     var = np.cov(lc, lc, aweights=w)[0, 1]
+    if not var > 0:
+        return {"ads": int(len(d)), "status": "the ads' CPAs do not differ, so there is no gap to split"}
     share = {k: float(np.cov(x, lc, aweights=w)[0, 1] / var) for k, x in (("cpm", lm), ("click_rate", lt), ("conversion_rate", lv))}
     return {"ads": int(len(d)), "share_of_cpa_variation": {k: round(v, 3) for k, v in share.items()},
             "reading": "Shares add to 1. The biggest share is where ads differ most: "
@@ -343,10 +356,11 @@ def trait_model(a: pd.DataFrame, t: pd.DataFrame) -> dict:
             "controls": [k for k in names if k.startswith("control")]}
 
 
-def fatigue(ws: Workspace, ads: pd.Series) -> pd.DataFrame:
+def fatigue(ws: Workspace, ads: pd.Series, min_spend: float = 40000) -> pd.DataFrame:
     m = ws.csv("meta/insights_ad_monthly.csv")
     m["ad_id"] = m.ad_id.astype(str)
-    m = m[m.ad_id.isin(ads) & (m.spend > 5000)].sort_values("month")
+    month_floor = min(5000.0, 0.5 * float(min_spend))   # a month counts once it has real spend; small accounts scale it down
+    m = m[m.ad_id.isin(ads) & (m.spend > month_floor)].sort_values("month")
     m["age"] = m.groupby("ad_id").cumcount()
     m["ctr"] = m.link_clicks / m.impressions
     m["roas"] = m.purchase_value / m.spend
@@ -355,7 +369,7 @@ def fatigue(ws: Workspace, ads: pd.Series) -> pd.DataFrame:
     m["ctr_index"], m["roas_index"] = m.ctr / m.ctr_m1, m.roas / m.roas_m1.replace(0, np.nan)
     f = m.groupby("age").agg(ads=("ad_id", "nunique"), ctr_index=("ctr_index", "median"), roas_index=("roas_index", "median"),
                              spend=("spend", "sum")).reset_index().rename(columns={"age": "months_since_launch"})
-    return f[f.ads >= 5]
+    return f[f.ads >= MIN_N]
 
 
 def run(path: str, min_spend: float | None) -> dict:
@@ -370,11 +384,37 @@ def run(path: str, min_spend: float | None) -> dict:
     a, tagged = add_tags(ws, a)
     a = add_gp(ws, a)
     a.to_csv(out / "ads_scored.csv", index=False)
+    if a.empty:
+        # A young or small account: no ad has spent the floor yet. The empty table keeps later steps reading the same file.
+        summary = {"status": "SKIPPED", "reason": f"no ad has spent the creative library floor ({min_spend:,.0f} lifetime, "
+                                                    "tuning creative.library_min_spend) yet", "min_spend": min_spend, "ads": 0,
+                   "ads_tagged_by_gemini": 0, "spend_covered": 0, "video_ads": 0, "funnel_decomposition": {},
+                   "fatigue_ctr_half_life_months": None}
+        (out / "creative_regression.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+        return summary
     fd = funnel_decomp(a)
     att, q = attention(a)
     t = trait_effects(a)
     tm = trait_model(a, t) if len(t) else {"status": "no traits"}
-    fat = fatigue(ws, a.ad_id)
+    fat = fatigue(ws, a.ad_id, min_spend)
+    # empty parts keep their columns, and the summary says why each one is empty (a young account has few ads)
+    if t.empty:
+        t = pd.DataFrame(columns=TRAIT_COLS)
+    if q.empty:
+        q = pd.DataFrame(columns=QUINT_COLS)
+    skipped = {}
+    if fd.get("status"):
+        skipped["funnel_decomposition"] = fd["status"]
+    if att.get("status"):
+        skipped["attention"] = f"{att['status']}: {att['video_ads']} video ads with hook, hold and purchases (needs 12)"
+        skipped["hook_quintiles"] = skipped["attention"]
+    if t.empty:
+        skipped["trait_effects"] = (f"no trait has {MIN_N}+ ads and {MIN_SP:,.0f}+ spend on both sides "
+                                    "(tuning creative.trait_test_min_ads, creative.trait_test_min_spend)")
+    if tm.get("status"):
+        skipped["trait_model"] = tm["status"]
+    if fat.empty:
+        skipped["fatigue"] = f"no month since launch has {MIN_N}+ ads with real spend"
     (out / "funnel_decomposition.json").write_text(json.dumps(fd, indent=2), encoding="utf-8")
     (out / "attention.json").write_text(json.dumps(att, indent=2), encoding="utf-8")
     q.to_csv(out / "hook_quintiles.csv", index=False)
@@ -390,7 +430,7 @@ def run(path: str, min_spend: float | None) -> dict:
         "top_traits_better": t[(t.direction == "better")].head(8).to_dict("records") if len(t) else [],
         "top_traits_worse": t[(t.direction == "worse")].sort_values("roas_ratio").head(8).to_dict("records") if len(t) else [],
         "trait_model": tm, "fatigue_ctr_half_life_months": None if half is None or half != half else int(half),
-        "fatigue": fat.round(3).to_dict("records"),
+        "fatigue": fat.round(3).to_dict("records"), "skipped_parts": skipped,
         "notes": ["hook = 2-second continuous plays / impressions; hold = ThruPlays / 2-second plays",
                   "est_gp uses category margins (test values for the pilot) on Meta-claimed value",
                   "trait effects are associations across ads, not causal tests; 'discovery' = survives a 10% false-discovery bar"],

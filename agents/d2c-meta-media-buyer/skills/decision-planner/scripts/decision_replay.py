@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from core.engine.founder import pack_breakeven  # noqa: E402
 from core.engine.tuning import Tuning  # noqa: E402
 from core.engine.workspace import Workspace  # noqa: E402
 
@@ -78,7 +79,8 @@ def run(path: str) -> dict:
     out = ws.outputs / "decision-planner"
     out.mkdir(parents=True, exist_ok=True)
     log, daily, gp_ratio = load(ws)
-    be_roas = 1 / gp_ratio
+    # founder mode: the founder engine's measured current break-even; otherwise the store's gross-profit ratio
+    be_roas = pack_breakeven(ws.root) or 1 / gp_ratio
     brain = ws.brain()
     aov = daily.purchase_value.sum() / max(daily.purchases.sum(), 1)
     target_cpa = brain.get("targets", {}).get("target_cpa") or aov / brain.get("targets", {}).get("target_roas", 3.0)

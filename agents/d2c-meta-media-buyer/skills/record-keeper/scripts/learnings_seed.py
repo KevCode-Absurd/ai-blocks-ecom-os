@@ -118,7 +118,8 @@ def lines(root: Path) -> list[str]:
     L += ["", "### Audiences, placements, formats"]
     s = sl.get("slices", {})
     for dim, label in (("age_gender", "Age and gender"), ("placement", "Placements")):
-        cells = (s.get(dim) or {}).get("last_12m") or {}
+        d = s.get(dim)
+        cells = (d if isinstance(d, dict) else {}).get("last_12m") or {}    # "missing" when the breakdown was not pulled
         top, over = cells.get("top_spend") or [], cells.get("over_funded") or []
         if top:
             L.append(f"- {label}, last 12 months, by spend: " + "; ".join(

@@ -65,20 +65,34 @@ def load(root: Path) -> dict:
     try:
         el = con.execute("SELECT * FROM main.ad_elements").df()
         st = con.execute("SELECT adset_id, funnel_stage FROM main.adset_audiences").df()
+        # Breakdown pulls are optional: None when this brand has not pulled them yet (that view is then skipped)
         ag = con.execute("""SELECT month, adset_id, ad_id, age, gender, spend, purchase_value AS "value", purchases
-                            FROM raw.meta_ad_monthly_by_age_gender""").df()
+                            FROM raw.meta_ad_monthly_by_age_gender""").df() \
+            if warehouse.has_table(con, "raw.meta_ad_monthly_by_age_gender") else None
         pl = con.execute("""SELECT adset_id, ad_id, publisher_platform, platform_position, spend, purchase_value AS "value", purchases
-                            FROM raw.meta_ad_lifetime_by_placement""").df()
+                            FROM raw.meta_ad_lifetime_by_placement""").df() \
+            if warehouse.has_table(con, "raw.meta_ad_lifetime_by_placement") else None
     finally:
         con.close()
-    for d in (ag, pl):
+    for d in (x for x in (ag, pl) if x is not None):
         for c in ("spend", "value", "purchases"):
             d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0)
         d["ad_id"], d["adset_id"] = d.ad_id.astype(str), d.adset_id.astype(str)
     el["ad_id"] = el.ad_id.astype(str)
     el["shot"] = [_shot(r) for r in el.to_dict("records")]
     st["adset_id"] = st.adset_id.astype(str)
-    return {"el": el, "stage": st, "ag": ag[ag.spend > 0], "pl": pl[pl.spend > 0]}
+    return {"el": el, "stage": st, "ag": None if ag is None else ag[ag.spend > 0], "pl": None if pl is None else pl[pl.spend > 0]}
+
+
+def _skipped(dest: Path, reason: str) -> dict:
+    """Nothing to compare yet: say why, and leave an empty cells file so the console shows no stale cells."""
+    pd.DataFrame(columns=["view", "element", "value_label", "segment", "placement", "format", "units", "spend", "value",
+                          "purchases", "roas", "index", "ci90_lo", "ci90_hi", "p", "firm", "share_of_spend"]
+                 ).to_csv(dest / "element_cells.csv", index=False)
+    res = {"status": "BLOCKED", "reason": reason, "data_request": "meta_breakdowns", "ads_with_labels": 0, "cells": 0,
+           "firm_cells": 0, "better": [], "worse": [], "cta_buttons": {}, "caveats": []}
+    (dest / "element_winners.json").write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    return res
 
 
 def _long(df: pd.DataFrame, el: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
@@ -98,45 +112,54 @@ def run(path: str) -> dict:
     root = Path(path).resolve()
     d = load(root)
     el = d["el"]
+    dest = root / "outputs" / "creative-intel"
+    dest.mkdir(parents=True, exist_ok=True)
+    if d["ag"] is None and d["pl"] is None:
+        return _skipped(dest, "no Meta age-gender or placement breakdown pulled yet")
     agree = root / "creative_library/tags_v2_agree/agreement.json"     # fields two engines disagree on are not read
     unreliable = json.loads(agree.read_text(encoding="utf-8")).get("unreliable", []) if agree.exists() else []
     cols = [c for c in ELEMENTS if c in el.columns and el[c].notna().any() and c.replace("el_v2_", "") not in unreliable]
     t = Tuning(root)
-    ag = d["ag"].merge(d["stage"], on="adset_id", how="left").fillna({"funnel_stage": "unknown"})
-    ag["segment"] = ag.gender.astype(str) + " " + ag.age.astype(str)
-    cpa = float(ag.spend.sum() / ag.purchases.sum()) if ag.purchases.sum() else 0.0
+    ag = pl = None
+    if d["ag"] is not None:
+        ag = d["ag"].merge(d["stage"], on="adset_id", how="left").fillna({"funnel_stage": "unknown"})
+        ag["segment"] = ag.gender.astype(str) + " " + ag.age.astype(str)
+    if d["pl"] is not None:
+        pl = d["pl"].merge(d["stage"], on="adset_id", how="left").fillna({"funnel_stage": "unknown"})
+        pl["placement"] = pl.publisher_platform.astype(str) + " " + pl.platform_position.astype(str).str.replace("instagram_", "").str.replace("facebook_", "")
+    base = ag if ag is not None else pl     # the account's CPA comes from whichever breakdown exists
+    cpa = float(base.spend.sum() / base.purchases.sum()) if base.purchases.sum() else 0.0
     min_spend = float(t.get("creative.cell_min_cpa_multiple", 2)) * cpa
-    ag = ag.merge(el[["ad_id", "format"]], on="ad_id", how="left")
-    ag["expected"] = expected_by(ag, ["month", "segment", "funnel_stage"])
-    ag["expected_f"] = expected_by(ag, ["month", "segment", "funnel_stage", "format"])
-    la = _long(ag.drop(columns=["format"]), el, cols)
     out = []
-    c = cell_table(la, ["element", "value_label", "segment"], "ad_id", min_spend)
-    c.insert(0, "view", "by age-gender")
-    out.append(c)
-    lf = la.merge(el[["ad_id", "format"]], on="ad_id").assign(expected=lambda x: x.expected_f)
-    lf = lf[lf.element != "format"]
-    c = cell_table(lf, ["element", "value_label", "segment", "format"], "ad_id", min_spend)
-    c.insert(0, "view", "by age-gender x format")
-    out.append(c)
-    pl = d["pl"].merge(d["stage"], on="adset_id", how="left").fillna({"funnel_stage": "unknown"})
-    pl["placement"] = pl.publisher_platform.astype(str) + " " + pl.platform_position.astype(str).str.replace("instagram_", "").str.replace("facebook_", "")
-    pl = pl.merge(el[["ad_id", "format"]], on="ad_id", how="left")
-    pl["expected"] = expected_by(pl, ["placement", "format", "funnel_stage"])
-    lp = _long(pl, el, [x for x in cols if x != "format"])
-    c = cell_table(lp, ["element", "value_label", "placement", "format"], "ad_id", min_spend)
-    c.insert(0, "view", "by placement x format")
-    out.append(c)
+    if ag is not None:
+        ag = ag.merge(el[["ad_id", "format"]], on="ad_id", how="left")
+        ag["expected"] = expected_by(ag, ["month", "segment", "funnel_stage"])
+        ag["expected_f"] = expected_by(ag, ["month", "segment", "funnel_stage", "format"])
+        la = _long(ag.drop(columns=["format"]), el, cols)
+        c = cell_table(la, ["element", "value_label", "segment"], "ad_id", min_spend)
+        c.insert(0, "view", "by age-gender")
+        out.append(c)
+        lf = la.merge(el[["ad_id", "format"]], on="ad_id").assign(expected=lambda x: x.expected_f)
+        lf = lf[lf.element != "format"]
+        c = cell_table(lf, ["element", "value_label", "segment", "format"], "ad_id", min_spend)
+        c.insert(0, "view", "by age-gender x format")
+        out.append(c)
+    if pl is not None:
+        pl = pl.merge(el[["ad_id", "format"]], on="ad_id", how="left")
+        pl["expected"] = expected_by(pl, ["placement", "format", "funnel_stage"])
+        lp = _long(pl, el, [x for x in cols if x != "format"])
+        c = cell_table(lp, ["element", "value_label", "placement", "format"], "ad_id", min_spend)
+        c.insert(0, "view", "by placement x format")
+        out.append(c)
     cells = pd.concat(out, ignore_index=True)
-    dest = root / "outputs" / "creative-intel"
-    dest.mkdir(parents=True, exist_ok=True)
     cells.to_csv(dest / "element_cells.csv", index=False)
 
     # CTA button: a reading only when there is real variation
     cta = el.groupby("cta_button").ad_id.count()
-    spend_by_cta = ag.merge(el[["ad_id", "cta_button"]], on="ad_id").groupby("cta_button").spend.sum()
+    spend_by_cta = (ag if ag is not None else pl).merge(el[["ad_id", "cta_button"]], on="ad_id").groupby("cta_button").spend.sum()
     top_share = float(spend_by_cta.max() / spend_by_cta.sum()) if spend_by_cta.sum() else 1.0
-    cta_note = (f"{spend_by_cta.idxmax()} carries {100 * top_share:.0f}% of spend: the CTA button is untested here. "
+    cta_note = ("No spend by CTA button in the breakdown yet." if spend_by_cta.empty else
+                f"{spend_by_cta.idxmax()} carries {100 * top_share:.0f}% of spend: the CTA button is untested here. "
                 "Test it with Meta's A/B test on one strong ad (Shop now vs Learn more vs See more) rather than reading old ads."
                 if top_share > 0.9 else "CTA buttons vary enough to compare; see the CTA button rows.")
     firm = cells[cells.firm.astype(bool)] if not cells.empty else cells

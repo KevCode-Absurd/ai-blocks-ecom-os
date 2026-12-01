@@ -80,7 +80,9 @@ def transitions(o: pd.DataFrame, key: str) -> pd.DataFrame:
         rows.append({"from": x, "to": y, "pairs": len(d), "from_repeaters": int(n_x), "p_next_given_from": p,
                      "lift": p / base[y], "median_days": (d.next_ts - d.order_ts).dt.days.median(),
                      "avg_next_order_gp": d.next_gp.mean(), "expected_incremental_gp": p * d.next_gp.mean()})
-    t = pd.DataFrame(rows)
+    # named columns so a store with no repeat buyers yet gets an empty table, not a crash
+    t = pd.DataFrame(rows, columns=["from", "to", "pairs", "from_repeaters", "p_next_given_from", "lift", "median_days",
+                                    "avg_next_order_gp", "expected_incremental_gp"])
     t["ranked"] = t.pairs >= MIN_PAIRS
     return t.sort_values(["ranked", "expected_incremental_gp"], ascending=[False, False])
 
@@ -103,10 +105,16 @@ def run(ws_path: str) -> dict:
     lines, prov = ws.lines_with_gp()
     if lines is None:
         return {"status": "BLOCKED", "reason": "no order lines", "data_request": "order_lines", "provenance": prov.stamp()}
-    o = build_orders(lines)
-    as_of = o.order_ts.max()
     out_dir = ws.outputs / "data-analyst"
     out_dir.mkdir(parents=True, exist_ok=True)
+    if not lines.customer_id.notna().any():
+        # Repeat buying needs to know who bought; without customer ids every order looks like a stranger.
+        res = {"status": "BLOCKED", "reason": "order lines have no customer id, so repeat buying cannot be traced",
+               "data_request": "order_lines", "provenance": prov.stamp()}
+        (out_dir / "ltv_summary.json").write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
+        return res
+    o = build_orders(lines)
+    as_of = o.order_ts.max()
     gw_type = gateway_matrix(o, "product_type", as_of)
     # Compare each gateway's 365-day profit with what Meta charges per purchase now (last 12 months, Meta's claim).
     # Meta's purchases include repeat buyers, so the true cost per NEW buyer is higher than this: a floor.

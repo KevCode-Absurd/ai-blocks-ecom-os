@@ -230,6 +230,13 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
     except Exception as ex:  # noqa: BLE001
         report["blindspots_error"] = str(ex)[:200]
     laps.lap("blindspots")
+    try:    # Meta value rules: proposals per ad set refreshed after each sync (applying one is the owner's click)
+        from core.engine import value_rules  # noqa: PLC0415
+        vr = value_rules.summary(value_rules.run(root))   # as of the last day the warehouse holds
+        report["value_rules"] = {k: vr.get(k) for k in ("status", "counts", "rules", "reason")}
+    except Exception as ex:  # noqa: BLE001
+        report["value_rules_error"] = str(ex)[:200]
+    laps.lap("value_rules")
     try:    # Meta's quality, engagement and conversion rankings, newest snapshot (meta/ad_rankings.csv)
         from core.sim import bench  # noqa: PLC0415
         rk = bench.rankings(root)

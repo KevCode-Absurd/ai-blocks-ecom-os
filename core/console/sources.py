@@ -51,6 +51,7 @@ SCREENS = {
     "shipping": ["shipping", "costs", "actions"],
     "stock": ["stock", "pacing", "actions"],
     "ad_channel": ["mix"],
+    "web_analytics": ["data", "mix"],
     "channel": ["agent", "actions"],
 }
 SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "Budget", "simulator": "Simulator",
@@ -69,6 +70,8 @@ WHY = {
                 "courier and campaign. It makes the profit sent to Meta region-aware and drives the Shipping screen.",
     "google_ads": "Optional. What you spend on Google Ads each day, so MER and CAC count all your ads, not only Meta's.",
     "channel_csv": "Optional. Spend on TikTok, Snapchat, affiliates, influencers or any other channel, from a CSV you keep.",
+    "web_analytics": "Optional. Your site's visits, checkouts and purchases by traffic source, state, device and phone type "
+                     "(Google Analytics 4, read only). It checks Meta's purchase count and feeds the location and device rules.",
     "email": "Where the agent sends you changes to approve, and where you reply yes or no.",
     "slack": "A Slack channel for the agent's messages and Approve or Reject buttons.",
     "whatsapp": "WhatsApp messages to your phone, with Approve or Reject buttons.",
@@ -588,6 +591,13 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
 
         # ---- Shipping (optional)
         out.append(_shipping_entry(root, cn, env, con))
+
+        # ---- Web analytics (optional; GA4 via the signed-in browser, core/connect/ga4_ingest.py)
+        try:
+            from core.connect import ga4_ingest  # noqa: PLC0415
+            out.append(ga4_ingest.sources_entry(root, con))
+        except Exception:  # noqa: BLE001  (an optional lane never breaks the Sources screen)
+            pass
 
         # ---- Stock (optional; core/engine/stock.py)
         out.append(_stock_entry(root, env))

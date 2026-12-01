@@ -2,7 +2,8 @@
 
    window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover }
    UI.why(el, {id, label, what, why}) puts a rule's own "what it checks / why it matters" on any rule or check element.
-   window.SCREENS = [{ id, label, icon, render(el, ctx), badge?(ctx), about? }]  (each screens/*.js pushes one)
+   window.SCREENS = [{ id, label, icon, render(el, ctx), badge?(ctx), about?, when?(state) }]  (each screens/*.js pushes one;
+   when(state) false keeps a screen out of the nav and its route, e.g. Founder only for a brand with founder_mode)
    about: one or two plain sentences on what the screen answers; the page header shows it behind an (i) by the title.
    The header also shows a breadcrumb (brand › nav group); the nav groups are GROUPS below (labels in the sidebar).
    ctx = { api, fmt, range: {from, to, days, preset}, brand, go(hash), refreshBadges(), params, impact() }
@@ -979,8 +980,8 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  const ORDER = ["today", "manager", "actions", "analysis", "plan", "launch", "playbooks", "chat",
-    "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "ads", "agent", "approvals", "goals",
+  const ORDER = ["today", "founder", "manager", "actions", "analysis", "plan", "launch", "playbooks", "chat",
+    "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings"];
   const BREAK_AFTER = new Set(["chat", "goals"]);
   /** the nav's group labels (Linear-style), one per run of ORDER between the breaks; the first group is the daily desk */
@@ -994,12 +995,14 @@
   }
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
-  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi"]);
+  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder"]);
   const moneyOff = (id) => state.money === false && MONEY_SCREENS.has(id);
 
+  /** a screen may set when(state) -> false to stay out of the nav for this brand (Founder: state.brand.founder_mode) */
+  const shown = (x) => { if (typeof x.when !== "function") return true; try { return !!x.when(state); } catch (e) { return false; } };
   function sorted({ all = false } = {}) {
     const seen = new Set();
-    return window.SCREENS.filter((x) => x && x.id && !seen.has(x.id) && seen.add(x.id) && (all || !moneyOff(x.id)))
+    return window.SCREENS.filter((x) => x && x.id && !seen.has(x.id) && seen.add(x.id) && shown(x) && (all || !moneyOff(x.id)))
       .sort((a, b) => (ORDER.indexOf(a.id) < 0 ? 8.5 : ORDER.indexOf(a.id)) - (ORDER.indexOf(b.id) < 0 ? 8.5 : ORDER.indexOf(b.id)));
   }
 
@@ -1161,6 +1164,7 @@
         costs: ["/api/costs"],
         capi: ["/api/capi"],
         mix: ["/api/mix"],
+        founder: ["/api/desk/founder"],
         stock: ["/api/stock"],
         pacing: ["/api/pacing"],
         lift: ["/api/lift"],

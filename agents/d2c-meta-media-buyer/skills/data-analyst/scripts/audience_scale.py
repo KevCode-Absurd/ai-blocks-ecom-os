@@ -49,6 +49,7 @@ def _num(df, cols):
 
 
 def load(root: Path) -> dict:
+    from core.memory import warehouse  # noqa: PLC0415
     con = _con(root)
     try:
         aud = con.execute("SELECT * FROM main.adset_audiences").df()
@@ -57,14 +58,17 @@ def load(root: Path) -> dict:
                               FROM main.meta_daily_insights WHERE level = 'adset' AND spend > 0""").df()
         acct = con.execute("""SELECT date, CAST(spend AS DOUBLE) AS spend, CAST(purchase_value AS DOUBLE) AS "value"
                               FROM main.meta_daily_insights WHERE level = 'account'""").df()
+        # Breakdown pulls are optional: None when this brand has not pulled them yet (that view is then skipped)
         ag = con.execute("""SELECT month, adset_id, ad_id, age, gender, spend, purchase_value AS "value", purchases
-                            FROM raw.meta_ad_monthly_by_age_gender""").df()
+                            FROM raw.meta_ad_monthly_by_age_gender""").df() \
+            if warehouse.has_table(con, "raw.meta_ad_monthly_by_age_gender") else None
         pl = con.execute("""SELECT adset_id, ad_id, publisher_platform, platform_position, spend, purchase_value AS "value", purchases
-                            FROM raw.meta_ad_lifetime_by_placement""").df()
+                            FROM raw.meta_ad_lifetime_by_placement""").df() \
+            if warehouse.has_table(con, "raw.meta_ad_lifetime_by_placement") else None
         fm = con.execute("SELECT ad_id, format FROM main.ad_elements").df()
     finally:
         con.close()
-    for d in (ag, pl):
+    for d in (x for x in (ag, pl) if x is not None):
         _num(d, ["spend", "value", "purchases"])
         d["adset_id"] = d.adset_id.astype(str)
     aud["adset_id"] = aud.adset_id.astype(str)
@@ -204,21 +208,30 @@ def scale_curve(a: pd.DataFrame, days: pd.DataFrame, acct: pd.DataFrame) -> tupl
     return curve, el
 
 
+CELL_COLS = ["view", "audience_type", "units", "spend", "value", "purchases", "roas", "index", "ci90_lo", "ci90_hi", "p",
+             "firm", "share_of_spend"]
+
+
 def cells(data: dict, a: pd.DataFrame, min_spend: float) -> pd.DataFrame:
     t = a[["adset_id", "audience_type"]].assign(audience_type=a.audience_type.str.replace(" (suggested)", "", regex=False))
-    ag = data["ag"].merge(t, on="adset_id", how="left")
-    ag = ag[ag.spend > 0]
-    ag["segment"] = ag.gender.astype(str) + " " + ag.age.astype(str)
-    ag["expected"] = expected_by(ag, ["month", "segment"])        # same month, same age-gender
-    c1 = cell_table(ag, ["audience_type", "segment"], "adset_id", min_spend)
-    c1.insert(0, "view", "audience x age-gender (vs the same segment and month)")
-    pl = data["pl"].merge(t, on="adset_id", how="left").merge(data["fmt"], on="ad_id", how="left")
-    pl = pl[pl.spend > 0]
-    pl["placement"] = pl.publisher_platform.astype(str) + " " + pl.platform_position.astype(str)
-    pl["expected"] = expected_by(pl, ["placement", "format"])     # same placement, same format
-    c2 = cell_table(pl, ["audience_type", "placement", "format"], "adset_id", min_spend)
-    c2.insert(0, "view", "audience x placement x format (vs the same placement and format)")
-    return pd.concat([c1, c2], ignore_index=True)
+    parts = []
+    if data["ag"] is not None:
+        ag = data["ag"].merge(t, on="adset_id", how="left")
+        ag = ag[ag.spend > 0]
+        ag["segment"] = ag.gender.astype(str) + " " + ag.age.astype(str)
+        ag["expected"] = expected_by(ag, ["month", "segment"])        # same month, same age-gender
+        c1 = cell_table(ag, ["audience_type", "segment"], "adset_id", min_spend)
+        c1.insert(0, "view", "audience x age-gender (vs the same segment and month)")
+        parts.append(c1)
+    if data["pl"] is not None:
+        pl = data["pl"].merge(t, on="adset_id", how="left").merge(data["fmt"], on="ad_id", how="left")
+        pl = pl[pl.spend > 0]
+        pl["placement"] = pl.publisher_platform.astype(str) + " " + pl.platform_position.astype(str)
+        pl["expected"] = expected_by(pl, ["placement", "format"])     # same placement, same format
+        c2 = cell_table(pl, ["audience_type", "placement", "format"], "adset_id", min_spend)
+        c2.insert(0, "view", "audience x placement x format (vs the same placement and format)")
+        parts.append(c2)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=CELL_COLS)
 
 
 def run(path: str) -> dict:
@@ -252,6 +265,10 @@ def run(path: str) -> dict:
                        "those buyers would have bought anyway, so read their index as an upper bound.",
                        "Meta cannot split one ad set's results by age, gender and placement at once; the two views are separate.",
                        "With Advantage+ audience on, interests and lookalikes are suggestions and Meta may go wider."]}
+    skipped = [f"audience x {nm} cells: no Meta {nm} breakdown pulled yet" for k, nm in (("ag", "age-gender"), ("pl", "placement"))
+               if data[k] is None]
+    if skipped:
+        res.update(status="PARTIAL", skipped=skipped, data_request="meta_breakdowns")
     (out / "audience_scale.json").write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     return res
 

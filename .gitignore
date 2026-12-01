@@ -10,6 +10,9 @@ alwayson.db*
 alwayson.lock
 /agency/brands.yaml
 /agency/active_brand
+/agency/active.txt
+/agency/autostart_console.py
+/agency/autostart.log
 /pack_versions/*
 !/pack_versions/README.md
 *_PRIVATE.*

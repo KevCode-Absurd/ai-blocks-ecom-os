@@ -136,11 +136,11 @@ class GeminiEngine:
             part = {"inline_data": {"mime_type": mime, "data": base64.b64encode(path.read_bytes()).decode()}}
         try:
             text = prompt(kind).replace("These are six keyframes from one video ad, in order.", "This is one video ad.")
-            tags, _ = self.g.label(part, text, schema())
+            tags, usage = self.g.label(part, text, schema())
         finally:
             if up:
                 self.g.delete(up["name"])
-        return valid(tags)
+        return {**valid(tags), "_usage": usage or {}}     # tokens go to usage.jsonl, not the label file
 
 
 class ClaudeEngine:
@@ -222,12 +222,15 @@ def run(ws_path: str, which: str = "auto", model: str | None = None, limit: int 
         t0 = time.time()
         try:
             tags = eng.label(p)
+            usage = tags.pop("_usage", None) or {}
             tags.update({"_asset": p.stem, "_engine": eng.name, "_model": getattr(eng, "model", None)})
             (out / f"{p.stem}.json").write_text(json.dumps(tags, indent=1, ensure_ascii=False), encoding="utf-8")
             with lock:
                 done[0] += 1
                 with (out / "usage.jsonl").open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"asset": p.stem, "engine": eng.name, "secs": round(time.time() - t0)}) + "\n")
+                    fh.write(json.dumps({"asset": p.stem, "engine": eng.name, "model": getattr(eng, "model", None),
+                                         "in": usage.get("promptTokenCount"), "out": usage.get("candidatesTokenCount"),
+                                         "secs": round(time.time() - t0)}) + "\n")
         except PlanLimit:
             stop.set()
         except Exception as e:  # noqa: BLE001  (keep going; the failure list says what to retry)

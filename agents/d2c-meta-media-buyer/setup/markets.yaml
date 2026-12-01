@@ -1,0 +1,154 @@
+# Where a brand sells decides which setup questions matter. Each country here gives the setup interview
+# (core/pack/intake.py) its starting answers. Every one is a STARTING POINT the owner confirms: tax rates depend on the
+# product, and fees depend on the plan. Never treat a value here as the brand's fact until the owner says so or a bill
+# shows it.
+#
+#   currency                 the usual store currency
+#   tax.name                 what the owner calls it (GST, VAT, sales tax)
+#   tax.prices_include       are shelf prices shown with tax inside them?
+#   tax.input_credit         can a registered business take back the tax it paid on costs?
+#   tax.ads_tax_on_top       does the Meta bill usually add tax on top of the spend it reports?
+#   tax.default_rate_pct     a common standard rate, or null when it depends too much on the product to guess
+#   cod.common               is cash on delivery usual here? (if yes, ask about COD, RTO, remittance fees)
+#   losses.cod / .prepaid    the post_purchase market key for a COD-heavy or a mostly prepaid store
+#   chargebacks              do card disputes matter enough to count?
+#   geo                      the delivery-area words the screens use
+#   gateways / shipping      the choices offered first (the owner can always type another)
+#   shipping_rates_include_tax   do courier or aggregator bills usually show amounts with tax already inside?
+
+IN:
+  name: India
+  currency: INR
+  tax: {name: GST, prices_include: true, input_credit: true, ads_tax_on_top: true, default_rate_pct: null,
+        rate_hint: "it depends on the product (e.g. 18 for most household goods, 3 for jewellery); your CA or the GST portal knows"}
+  cod: {common: true}
+  losses: {cod: india_cod_heavy, prepaid: india_prepaid}
+  chargebacks: false
+  geo: {area: pincode, region: state}
+  gateways: [razorpay, cashfree, payu, phonepe, ccavenue, paytm, gokwik, shopflo, other]
+  gateway_fee_pct_hint: 2
+  shipping: [shiprocket, delhivery, nimbuspost, ithink_logistics, shipway, clickpost, bluedart, own_3pl, self_ship]
+  shipping_rates_include_tax: true
+  notes:
+    - "Aggregator wallets (the passbook) are the ground truth for what shipping really cost; per-shipment quotes overcount."
+    - "Couriers pay COD cash out in batches and may keep a fee per payout (often called a COD remittance fee)."
+    - "Weight disputes (the courier billing a heavier weight) are common: ask, and book them until credited."
+
+US:
+  name: United States
+  currency: USD
+  tax: {name: sales tax, prices_include: false, input_credit: false, ads_tax_on_top: false, default_rate_pct: 0,
+        rate_hint: "sales tax is added at checkout and passed to the state; the P&L leaves it out of revenue"}
+  cod: {common: false}
+  losses: {cod: global_prepaid, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: ZIP, region: state}
+  gateways: [shopify_payments, stripe, paypal, shop_pay_installments, afterpay, klarna, other]
+  gateway_fee_pct_hint: 2.9
+  shipping: [shipstation, shippo, easypost, pirate_ship, shopify_shipping, own_3pl, self_ship]
+  shipping_rates_include_tax: false
+  notes:
+    - "No cash on delivery and no RTO; returns, refunds and card chargebacks are the losses after the sale."
+
+GB:
+  name: United Kingdom
+  currency: GBP
+  tax: {name: VAT, prices_include: true, input_credit: true, ads_tax_on_top: false, default_rate_pct: 20,
+        rate_hint: "20 is the standard rate; some goods (children's clothes, books) are lower"}
+  cod: {common: false}
+  losses: {cod: global_prepaid, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: postcode, region: region}
+  gateways: [shopify_payments, stripe, paypal, klarna, clearpay, other]
+  gateway_fee_pct_hint: 2
+  shipping: [royal_mail, evri, dpd, shipstation, own_3pl, self_ship]
+  shipping_rates_include_tax: true
+  notes: ["Customers can return most online orders within 14 days, so returns matter."]
+
+EU:
+  name: A European Union country
+  currency: EUR
+  tax: {name: VAT, prices_include: true, input_credit: true, ads_tax_on_top: false, default_rate_pct: null,
+        rate_hint: "the rate depends on the country and product (often 19 to 25)"}
+  cod: {common: false}
+  losses: {cod: global_prepaid, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: postcode, region: region}
+  gateways: [shopify_payments, stripe, paypal, klarna, mollie, adyen, other]
+  gateway_fee_pct_hint: 1.8
+  shipping: [dhl, dpd, gls, sendcloud, own_3pl, self_ship]
+  shipping_rates_include_tax: true
+  notes: ["Customers can return most online orders within 14 days, so returns matter."]
+
+AE:
+  name: United Arab Emirates
+  currency: AED
+  tax: {name: VAT, prices_include: true, input_credit: true, ads_tax_on_top: false, default_rate_pct: 5, rate_hint: "5 is the standard rate"}
+  cod: {common: true}
+  losses: {cod: india_cod_heavy, prepaid: india_prepaid}
+  chargebacks: true
+  geo: {area: area, region: emirate}
+  gateways: [stripe, checkout_com, telr, tabby, tamara, paypal, other]
+  gateway_fee_pct_hint: 2.9
+  shipping: [aramex, shipa, quiqup, own_3pl, self_ship]
+  shipping_rates_include_tax: true
+  notes: ["Cash on delivery is common, so failed COD deliveries come back like RTO in India."]
+
+AU:
+  name: Australia
+  currency: AUD
+  tax: {name: GST, prices_include: true, input_credit: true, ads_tax_on_top: false, default_rate_pct: 10, rate_hint: "10 is the standard rate"}
+  cod: {common: false}
+  losses: {cod: global_prepaid, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: postcode, region: state}
+  gateways: [shopify_payments, stripe, paypal, afterpay, zip, other]
+  gateway_fee_pct_hint: 1.75
+  shipping: [australia_post, sendle, shippit, starshipit, own_3pl, self_ship]
+  shipping_rates_include_tax: true
+  notes: []
+
+CA:
+  name: Canada
+  currency: CAD
+  tax: {name: GST/HST, prices_include: false, input_credit: true, ads_tax_on_top: false, default_rate_pct: null,
+        rate_hint: "added at checkout; the rate depends on the province (5 to 15)"}
+  cod: {common: false}
+  losses: {cod: global_prepaid, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: postal code, region: province}
+  gateways: [shopify_payments, stripe, paypal, other]
+  gateway_fee_pct_hint: 2.9
+  shipping: [canada_post, chitchats, shipstation, own_3pl, self_ship]
+  shipping_rates_include_tax: false
+  notes: []
+
+SG:
+  name: Singapore
+  currency: SGD
+  tax: {name: GST, prices_include: true, input_credit: true, ads_tax_on_top: false, default_rate_pct: 9,
+        rate_hint: "9 is the standard rate; only if you are GST-registered"}
+  cod: {common: false}
+  losses: {cod: global_prepaid, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: postal code, region: region}
+  gateways: [shopify_payments, stripe, paypal, atome, other]
+  gateway_fee_pct_hint: 3.4
+  shipping: [ninja_van, singpost, janio, own_3pl, self_ship]
+  shipping_rates_include_tax: true
+  notes: []
+
+OTHER:
+  name: Somewhere else
+  currency: USD
+  tax: {name: tax, prices_include: true, input_credit: true, ads_tax_on_top: false, default_rate_pct: null,
+        rate_hint: "ask your accountant for the rate on your product"}
+  cod: {common: false}
+  losses: {cod: india_cod_heavy, prepaid: global_prepaid}
+  chargebacks: true
+  geo: {area: postal code, region: region}
+  gateways: [stripe, paypal, other]
+  gateway_fee_pct_hint: 3
+  shipping: [own_3pl, self_ship, other]
+  shipping_rates_include_tax: true
+  notes: []

@@ -367,6 +367,13 @@ def missing_tables(con: duckdb.DuckDBPyConnection) -> list[str]:
     return [name for name in CORE_TABLES if name not in present]
 
 
+def has_table(con: duckdb.DuckDBPyConnection, name: str) -> bool:
+    """True when `schema.table` exists. Optional pulls (Meta age/gender or placement breakdowns) may not be there yet."""
+    schema, table = name.split(".")
+    return bool(con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=?",
+                            [schema, table]).fetchone())
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[0] not in {"init", "check"}:
         print(__doc__)

@@ -333,6 +333,9 @@ def draft(brand_root: Path) -> pd.DataFrame:
                                  "status": "draft", "source": "owner_tracker", "evidence": note, "notes": ""})
     finally:
         con.close()
+    if not rows:  # a new brand with no sale or festival found yet: an empty draft, not a crash
+        return pd.DataFrame(columns=["event_name", "start_date", "end_date", "event_type", "discount_pct", "is_sale",
+                                     "status", "source", "evidence", "notes"])
     out = pd.DataFrame(rows).sort_values("start_date")
     return out.drop_duplicates(["event_name", "start_date"])
 

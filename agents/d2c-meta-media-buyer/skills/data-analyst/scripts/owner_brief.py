@@ -91,7 +91,9 @@ def phase3_sections(ws: Workspace, money: Money, profit_known: bool) -> list[tup
     if sl and sl.get("slices"):
         lines = []
         for dim, label in (("age_gender", "age and gender"), ("placement", "placement"), ("device", "device")):
-            cells = ((sl["slices"].get(dim) or {}).get("last_12m") or (sl["slices"].get(dim) or {}).get("lifetime") or {}).get("top_spend") or []
+            d = sl["slices"].get(dim)
+            d = d if isinstance(d, dict) else {}    # slice_analysis writes "missing" for a breakdown not pulled yet
+            cells = (d.get("last_12m") or d.get("lifetime") or {}).get("top_spend") or []
             big = [c for c in cells if c.get("spend_share", 0) >= 0.05]
             if len(big) < 2:
                 continue

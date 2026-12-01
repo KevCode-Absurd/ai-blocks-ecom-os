@@ -16,7 +16,7 @@ creative:
     why: Lifetime spend (INR) an ad needs before it enters the creative library. About 2x target CPA, so every ad has had enough money to show what it does.
   gemini_model:
     value: gemini-flash-latest
-    choices: [gemini-flash-latest, gemini-pro-latest, gemini-2.5-flash, gemini-2.5-pro]
+    choices: [gemini-flash-latest, gemini-pro-latest, gemini-3.8-flash, gemini-3.1-pro-preview, gemini-4-hydrogen, gemini-4-neon]
     why: Model that labels creatives and maps video scripts. Pro is slower and dearer but reads small on-screen text better.
   min_ads_per_label:
     value: 3
@@ -340,3 +340,95 @@ privacy:
       true (default) = the AI may read order lines (hashed customer ids, never names, emails, phones or addresses)
       for cohort, repeat-buying and basket questions. false = it sees only totals (the safe.* views) and every
       order-level answer comes from scripts. Store exports, keys and dlt's raw tables stay hidden either way.
+
+value_rules:
+  # Meta value rules (core/engine/value_rules.py, the Value rules screen). Proposals only; applying one is the owner's click.
+  recent_days:
+    value: 90
+    min: 30
+    max: 365
+    why: Months that start inside this many days count in full; older months count history_weight.
+  history_months:
+    value: 12
+    min: 3
+    max: 36
+    why: How far back the segment numbers reach at all.
+  history_weight:
+    value: 0.5
+    min: 0.0
+    max: 1.0
+    why: Weight of a month older than recent_days (0 = recent window only, 1 = all history counts the same).
+  min_segment_spend:
+    value: 5000
+    min: 500
+    max: 500000
+    why: Spend (account currency, weighted) a segment needs before it can become a rule.
+  min_segment_purchases:
+    value: 10
+    min: 3
+    max: 200
+    why: Purchases a segment needs (actual, or expected at the ad set's average) before it can become a rule.
+  min_adset_spend_30d:
+    value: 5000
+    min: 0
+    max: 1000000
+    why: An ad set spending less than this in the last 30 days gets no proposal.
+  min_adset_purchases:
+    value: 20
+    min: 0
+    max: 500
+    why: Under this many purchases in 30 days the proposal is marked as leaning on the ad set's longer history.
+  min_effect:
+    value: 0.10
+    min: 0.05
+    max: 0.50
+    why: A change smaller than this (10% = a 10% bid change) is not worth a rule.
+  band_low:
+    value: -0.50
+    min: -0.90
+    max: -0.05
+    why: The largest bid cut a rule may propose. Meta allows -90% (-50% for placements); the default stays conservative.
+  band_high:
+    value: 0.50
+    min: 0.05
+    max: 10.0
+    why: The largest bid raise a rule may propose. Meta allows +1000% (+300% for placements); the default stays conservative.
+  max_rules:
+    value: 6
+    min: 1
+    max: 10
+    why: Rules per rule set (Meta allows 10). Fewer, stronger rules overlap less.
+  min_confidence:
+    value: medium
+    choices: [low, medium, high]
+    why: The least evidence a rule needs. high = the 90% range excludes the ad set's average; medium = the 80% range does.
+  value_cv:
+    value: 0.6
+    min: 0.0
+    max: 2.0
+    why: Spread of order values (coefficient of variation), part of each segment's noise. Higher = more caution.
+  prior_sd_floor:
+    value: 0.10
+    min: 0.0
+    max: 0.50
+    why: The smallest real spread between segments the shrinkage assumes (0.10 = segments may truly differ by about 10%).
+  state_prior_orders:
+    value: 20
+    min: 0
+    max: 500
+    why: Orders of the account's average a state's own RTO, return and margin picture is blended with.
+  readout_days:
+    value: 14
+    min: 7
+    max: 60
+    why: Days before and after applying that the readout compares.
+  rollback_drop:
+    value: 0.10
+    min: 0.02
+    max: 0.50
+    why: Suggest a rollback when return per rupee falls more than this after the rules went live.
+  elasticity:
+    value: 1.0
+    min: 0.0
+    max: 3.0
+    why: How strongly spend is assumed to follow a bid change in the expected-impact estimate (1 = in proportion).

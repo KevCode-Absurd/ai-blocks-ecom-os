@@ -16,14 +16,14 @@ jobs:
           - how to check pixel and conversions api health before trusting results
           - meta reported purchases versus store orders attribution gap
       - skill: data-analyst
-        scripts: [retro_attribution.py, retro_poas.py, slice_analysis.py, audience_analysis.py, audience_scale.py, ltv_sequence_engine.py, history_timeline.py]
+        scripts: [retro_attribution.py, retro_poas.py, slice_analysis.py, audience_analysis.py, audience_scale.py, value_rules.py, ltv_sequence_engine.py, history_timeline.py]
         questions:
           - break-even roas contribution margin mer maths
           - which audience age gender placement wins
           - broad versus lookalike versus interest targeting advantage plus audience
           - ltv cac payback new customer acquisition
       - skill: creative-intel
-        scripts: [creative_stats.py, gemini_tag.py, visual_tag.py, gemini_script.py, creative_regression.py, creative_deep.py, creative_cells.py, creative_similarity.py]
+        scripts: [creative_library.py, creative_stats.py, gemini_tag.py, visual_tag.py, gemini_script.py, creative_regression.py, creative_format_models.py, creative_deep.py, creative_cells.py, creative_similarity.py]
         questions:
           - what makes a winning creative hook hold rate
           - high hook rate but low conversion attention versus buyers
@@ -61,8 +61,8 @@ jobs:
     cadence: weekly
     steps:
       - {skill: signal-qa, scripts: [signal_check.py]}
-      - {skill: data-analyst, scripts: [retro_attribution.py, retro_poas.py, slice_analysis.py, audience_analysis.py, audience_scale.py]}
-      - {skill: creative-intel, scripts: [creative_stats.py, gemini_tag.py, visual_tag.py, gemini_script.py, creative_regression.py, creative_deep.py, creative_cells.py, creative_similarity.py]}
+      - {skill: data-analyst, scripts: [retro_attribution.py, retro_poas.py, slice_analysis.py, audience_analysis.py, audience_scale.py, value_rules.py]}
+      - {skill: creative-intel, scripts: [creative_library.py, creative_stats.py, gemini_tag.py, visual_tag.py, gemini_script.py, creative_regression.py, creative_format_models.py, creative_deep.py, creative_cells.py, creative_similarity.py]}
       - {skill: account-auditor, scripts: [live_state.py, audit_checks.py, blindspots.py]}
       - {skill: decision-planner, scripts: [budget_response.py, kill_scale.py, decision_replay.py, scenarios.py, build_tickets.py]}
       - {skill: record-keeper, scripts: [data-analyst/driver_regressions.py, data-analyst/owner_brief.py, card_outcomes.py, learnings_seed.py, build_report.py, export_dashboard.py, build_owner_report.py]}
