@@ -985,6 +985,7 @@
     openAddBrand: () => openAddBrandModal(),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     setRange: (preset, custom = null) => applyRange(preset, custom),
+    exportExcel: (scope = "all", opts = {}) => downloadExcel(scope, opts),
     /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
     get moneyHidden() { return state.money === false; } };
   window.SCREENS = window.SCREENS || [];
@@ -1323,6 +1324,153 @@
   const DP_CAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>';
   const DP_CARET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
   const DP_CHEV = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d < 0 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"}"/></svg>`;
+  const EXP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9.5 15.5 2.5 2.5 2.5-2.5"/></svg>';
+
+  let exportBusy = false;
+  async function downloadExcel(scope = "all", { founderPeriod = "all" } = {}) {
+    if (exportBusy) { toast("An Excel workbook is already being prepared…", "warn"); return; }
+    exportBusy = true;
+    const btn = document.getElementById("export-excel-btn");
+    const lbl = btn && btn.querySelector(".exp-lbl");
+    const prevText = lbl ? lbl.textContent : "Export Excel";
+    if (btn) { btn.classList.add("is-busy"); btn.disabled = true; }
+    if (lbl) lbl.textContent = "Exporting…";
+    try {
+      const r = linkedProfitRange() || state.range;
+      const from = (r && ((r.live && r.asked && r.asked.from) || r.from || (r.asked && r.asked.from))) || "";
+      const to = (r && ((r.live && r.asked && r.asked.to) || r.to || (r.asked && r.asked.to))) || "";
+      const qs = new URLSearchParams({ scope: scope || "all" });
+      if (from) qs.set("from", from);
+      if (to) qs.set("to", to);
+      if (founderPeriod) qs.set("founder_period", founderPeriod);
+      toast("Building formatted Excel workbook…", "ok");
+      const resp = await fetch(`/api/export/excel?${qs.toString()}`);
+      const srvBrand = resp.headers && resp.headers.get && resp.headers.get("X-Brand-Id");
+      if (srvBrand && state.brand && state.brand.id && srvBrand !== state.brand.id) {
+        location.reload();
+        return;
+      }
+      if (!resp.ok) {
+        let msg = `${resp.status} ${resp.statusText}`;
+        try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch (e) { /* noop */ }
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get("Content-Disposition") || "";
+      const m = /filename="([^"]+)"/.exec(cd);
+      const fname = (m && m[1]) || `${(state.brand && state.brand.id) || "report"}-${scope || "all"}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: fname, style: { display: "none" } });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast(`Downloaded ${fname}`, "ok");
+    } catch (e) {
+      toast(e.message || "Could not build Excel export.", "err");
+    } finally {
+      exportBusy = false;
+      if (btn) { btn.classList.remove("is-busy"); btn.disabled = false; }
+      if (lbl) lbl.textContent = prevText;
+    }
+  }
+
+  function buildExport() {
+    const wrap = document.getElementById("export-wrap");
+    if (!wrap) return;
+    let menu = null;
+    let allTimeFounder = true;
+    const btn = h("button", {
+      type: "button",
+      id: "export-excel-btn",
+      class: "btn line sm exp-btn",
+      "aria-haspopup": "menu",
+      "aria-expanded": "false",
+      title: "Download formatted multi-sheet Excel workbook (.xlsx)",
+    },
+      h("span", { class: "exp-ic", html: EXP_ICON }),
+      h("span", { class: "exp-lbl" }, "Export Excel"),
+      h("span", { class: "dp-ic", html: DP_CARET }));
+    wrap.replaceChildren(btn);
+
+    const close = (refocus = false) => {
+      if (!menu) return;
+      menu.remove();
+      menu = null;
+      btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", onOut, true);
+      document.removeEventListener("keydown", onKey, true);
+      if (refocus) btn.focus();
+    };
+    const onOut = (e) => { if (menu && !menu.contains(e.target) && !btn.contains(e.target)) close(false); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(true); } };
+
+    btn.addEventListener("click", () => {
+      if (menu) return close(true);
+      const b = state.brand || {};
+      const isFounder = !!b.founder_mode && state.money !== false;
+      const r = linkedProfitRange() || state.range;
+      const from = (r && ((r.live && r.asked && r.asked.from) || r.from)) || "";
+      const to = (r && ((r.live && r.asked && r.asked.to) || r.to)) || "";
+      const rangeLbl = from && to ? (from === to ? fmt.date(from, { year: true }) : fmt.range(from, to)) : "Latest range";
+
+      const run = (scope) => {
+        close(false);
+        downloadExcel(scope, { founderPeriod: allTimeFounder ? "all" : "range" });
+      };
+
+      const item = (scope, title, sub, primary = false) => h("button", {
+        type: "button",
+        role: "menuitem",
+        class: ["exp-item", primary && "is-primary"],
+        onclick: () => run(scope),
+      },
+        h("div", { class: "exp-it-top" },
+          h("span", { class: "exp-it-t" }, title),
+          h("span", { class: "exp-ext" }, ".xlsx")),
+        h("span", { class: "exp-it-s" }, sub));
+
+      const packs = [
+        item("all", "Download All Data (Complete Workbook)",
+          isFounder
+            ? "Executive Summary, P&L, Balance Sheet, Cash Flow, GST, Unit Economics, ROAS/POAS, Analysis, COGS, Shipping & Orders"
+            : "Executive Summary, ROAS & POAS Campaigns, Ad Sets, Funnel, Channels Mix, Deep Analysis, Levers, Pacing, Lift & COGS",
+          true),
+        h("div", { class: "exp-sep" }),
+        h("div", { class: "exp-sec-h" }, "Focused Packs"),
+        item("executive", "Performance, ROAS & POAS", "Executive KPIs, Campaigns, Ad Sets, Acquisition Funnel & Channels Mix"),
+      ];
+      if (state.money !== false) {
+        packs.push(item("financials",
+          isFounder ? "Financial Statements & Balance Sheet" : "Profitability & Margins",
+          isFounder
+            ? "P&L Statement, Balance Sheet, Cash Flow, GST, Unit Economics & Orders Ledger"
+            : "Profit Summary, ROAS/POAS Campaigns, Category Margins & SKU Costs"));
+      }
+      packs.push(
+        item("analysis", "Deep Analysis, Value Rules & Levers", "8 Analysis Breakdowns, Action Queue, Value Rules, Blueprints, Pacing & Lift"),
+        item("operations", "COGS, Shipping & Operations", "BOM / Unit Costs, Category Margins, Shipping & RTO, Input Costs & Stock"));
+
+      let optRow = null;
+      if (isFounder) {
+        const chk = h("input", { type: "checkbox", checked: allTimeFounder || null });
+        chk.addEventListener("change", () => { allTimeFounder = !!chk.checked; });
+        optRow = h("label", { class: "exp-opt" }, chk, h("span", null, "All-time history for P&L, Balance Sheet & Cash Flow"));
+      }
+
+      menu = h("div", { class: "exp-menu", role: "menu", "aria-label": "Export to Excel" },
+        ...packs,
+        optRow ? h("div", { class: "exp-sep" }) : null,
+        optRow,
+        h("div", { class: "exp-foot" },
+          h("span", null, `${b.name || "Brand"} · ${rangeLbl}`),
+          h("span", { class: "exp-badge" }, "Formatted")));
+      wrap.append(menu);
+      btn.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", onOut, true);
+      document.addEventListener("keydown", onKey, true);
+    });
+  }
   const addMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + k, 1)); return d.toISOString().slice(0, 7); };
 
   function applyRange(preset, custom = null) {
@@ -1817,6 +1965,10 @@
       ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#actions") })),
       ...(palCampaigns || []).map((c) => ({ g: "Campaign", t: c.campaign, v: fmt.inr(c.profit_after_ads, { sign: true }), vc: c.profit_after_ads < 0 ? "neg-t" : "pos-t",
         run: () => (location.hash = "#profit/" + encodeURIComponent(c.campaign_id)) })),
+      { g: "Export", t: "Export all data to Excel (.xlsx)", k: "excel xlsx download report roas poas balance sheet pl", run: () => downloadExcel("all") },
+      ...(state.brand && state.brand.founder_mode && state.money !== false
+        ? [{ g: "Export", t: "Export Financial Statements & Balance Sheet (.xlsx)", k: "excel pnl balance sheet cash flow gst", run: () => downloadExcel("financials") }]
+        : []),
       { g: "View", t: "Switch light or dark", run: () => document.getElementById("theme").click() },
     ];
     const draw = () => {
@@ -2208,7 +2360,7 @@
     catch (e) {
       hideBoot();
       state.brand = null;
-      buildRail(); buildRange();
+      buildRail(); buildRange(); buildExport();
       empty(document.getElementById("main"), { title: e.code === "warehouse_busy" ? "Reports are temporarily busy" : "Can't reach the brand's data",
         hint: e.message, icon: "error", action: { label: "Try again", onClick: () => location.reload() } });
       return;
@@ -2222,7 +2374,7 @@
     if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
       if (!location.hash || location.hash === "#today") location.hash = "#setup";
     }
-    buildRail(); buildRange();
+    buildRail(); buildRange(); buildExport();
     addEventListener("hashchange", () => show());
     // The first screen's own reads go first; the ticker and the status line ask right after it has drawn (or after
     // 1.5 s), so their reads do not share the server's time with the screen's (core/desktop/PRD.md speed budget).

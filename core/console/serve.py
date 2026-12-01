@@ -325,9 +325,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
         def _download(self, data: bytes, ctype: str, fname: str):
             self.send_response(200)
-            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            is_text = ctype.startswith("text/") or ctype in ("application/json", "application/javascript")
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8" if is_text else ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("X-Brand-Id", R().name)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self._write(data)
@@ -543,6 +545,17 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._download(body, ctype, fname)
                 if p == "goals/report":
                     body, ctype, fname = api.goals_report(R(), q.get("format", "html"))
+                    return self._download(body, ctype, fname)
+                if p == "export/excel":
+                    from core.console import excel_export  # noqa: PLC0415
+                    body, ctype, fname = excel_export.build_workbook(
+                        R(),
+                        from_day=q.get("from") or None,
+                        to_day=q.get("to") or None,
+                        scope=q.get("scope") or "all",
+                        nomoney=self._nomoney,
+                        founder_period=q.get("founder_period") or "auto",
+                    )
                     return self._download(body, ctype, fname)
                 if p == "sim/info":
                     return self._send(200, sim().info())
