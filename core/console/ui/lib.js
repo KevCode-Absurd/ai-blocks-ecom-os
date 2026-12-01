@@ -1181,7 +1181,7 @@
         costs: ["/api/costs"],
         capi: ["/api/capi"],
         mix: ["/api/mix"],
-        founder: ["/api/desk/founder"],
+        founder: r.preset === "max" ? ["/api/desk/founder"] : (qs ? [`/api/desk/founder?start=${encodeURIComponent(rq.from)}&end=${encodeURIComponent(rq.to)}`] : ["/api/desk/founder"]),
         stock: ["/api/stock"],
         pacing: ["/api/pacing"],
         lift: ["/api/lift"],
@@ -1360,7 +1360,7 @@
     const text = () => {
       const r = linkedProfitRange() || state.range, a = r.asked;
       const requested = span(a.from, a.to);
-      const liveScreen = state.screen === "today" || state.screen === "manager";
+      const liveScreen = state.screen === "today" || state.screen === "manager" || state.screen === "founder";
       const isTodayPick = r.preset === "today" || (a.from === todayIso() && a.to === todayIso());
       const liveActive = liveScreen && r.live;
       // Never snap the button backwards to yesterday when the user picked Today or a range ending today.

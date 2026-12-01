@@ -123,38 +123,16 @@
       delta: x.c.hook_hold_rate, sub: "ThruPlays ÷ 3s" } },
   ];
 
-  const QUICK_RANGES = [
-    ["today", "Today"],
-    ["yesterday", "Yesterday"],
-    ["7d", "7d"],
-    ["14d", "14d"],
-    ["30d", "30d"],
-    ["this_month", "This month"],
-  ];
   const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
 
   function rangeBar(ctx, t) {
-    const cur = (ctx.range && ctx.range.preset) || "30d";
     const rd = reqDates(ctx.range || {});
-    const isCustom = !QUICK_RANGES.some(([id]) => id === cur);
-    const pills = h("div", { class: "seg sm td-qseg", role: "group", "aria-label": "Quick date range" },
-      QUICK_RANGES.map(([id, label]) => h("button", {
-        type: "button",
-        "aria-pressed": String(cur === id),
-        onclick: () => { if (cur !== id && window.UI.setRange) window.UI.setRange(id); },
-      }, label)),
-      isCustom ? h("button", {
-        type: "button",
-        "aria-pressed": "true",
-        class: "td-qseg-custom",
-        onclick: () => { const b = document.querySelector("#range .dp-btn"); if (b) b.click(); },
-      }, rd.from === rd.to ? fmt.date(rd.from) : fmt.range(rd.from, rd.to)) : null);
-    const spanText = rd.from === rd.to
-      ? (t && t.today_only ? `Live · ${fmt.date(rd.from, { year: true })}` : fmt.date(rd.from, { year: true }))
-      : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`;
-    return h("div", { class: "td-qbar" },
-      pills,
-      h("span", { class: "td-qmeta num" }, spanText));
+    const metaText = rd.from && rd.to
+      ? (rd.from === rd.to
+          ? (t && t.today_only ? `Live · ${fmt.date(rd.from, { year: true })}` : fmt.date(rd.from, { year: true }))
+          : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`)
+      : null;
+    return K.quickRangeBar(ctx, { metaText });
   }
 
   function overviewHeadline(t, ov, liveMode, S, pa, be) {
@@ -741,13 +719,13 @@
   /* ------------------------------------------------------------------ render */
   async function render(el, ctx) {
     K.skeleton(el, "dashboard");
-    // Every metric on Overview dynamically follows the picked date range (including Today live from Meta).
+    // Every metric on Overview (including Founder Business Pulse) dynamically follows the exact picked date range.
     const r = reqDates(ctx.range || {});
     const liveMode = !!(ctx.range && (ctx.range.preset === "today" || (ctx.range.live && r.from === r.to)));
+    const isMax = !!(ctx.range && ctx.range.preset === "max");
     const isFounder = !!(ctx.brand && ctx.brand.founder_mode && !window.UI.moneyHidden);
     const tok = (el._ovTok = (el._ovTok || 0) + 1);
-    const daysPicked = r.from && r.to ? dates.days(r.from, r.to) : 0;
-    const founderQs = isFounder && !liveMode && daysPicked >= 7 ? `?start=${encodeURIComponent(r.from)}&end=${encodeURIComponent(r.to)}` : "";
+    const founderQs = isFounder && !isMax && r.from && r.to ? `?start=${encodeURIComponent(r.from)}&end=${encodeURIComponent(r.to)}` : "";
     const [t, ov, live, fd] = await Promise.all([
       ctx.api(`/api/today?${qs(r)}`).catch(() => null),
       ctx.api(`/api/desk/overview?${qs(r)}`).catch((e) => ({ error: e.message })),
@@ -799,7 +777,9 @@
       return;
     }
     const lc = liveCard(ov, ctx, redraw);
-    const founderLabel = founderQs ? fmt.range(r.from, r.to) : (fd && fd.range && fd.range.start ? `since ${fmt.date(fd.range.start, { year: true })}` : "all time");
+    const founderLabel = founderQs
+      ? (r.from === r.to ? fmt.date(r.from, { year: true }) : fmt.range(r.from, r.to))
+      : (fd && fd.range && fd.range.start ? `since ${fmt.date(fd.range.start, { year: true })}` : "all time");
     const fpCard = isFounder ? founderPulseCard(fd, founderLabel) : null;
     K.layout(el, "overview", [fpCard, lc, ndCard(ov, ctx, redraw), nsCard(ov, ctx, redraw)].filter(Boolean));
 

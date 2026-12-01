@@ -2012,7 +2012,47 @@
     else startSelObs();
   }
 
-  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg,
+  /* Unified 1-click quick timeframe bar shared across Overview, Founder, Profit, etc., synced 2-way with the top-right global Date Picker. */
+  const QUICK_RANGE_PRESETS = [
+    ["today", "Today"],
+    ["yesterday", "Yesterday"],
+    ["7d", "7d"],
+    ["14d", "14d"],
+    ["30d", "30d"],
+    ["this_month", "This month"],
+    ["last_month", "Last month"],
+    ["max", "All time"],
+  ];
+  function quickRangeBar(ctx, { metaText = null } = {}) {
+    const r = (ctx && ctx.range) || {};
+    const cur = r.preset || "30d";
+    const rd = r.live && r.asked ? r.asked : r;
+    const isCustom = !QUICK_RANGE_PRESETS.some(([id]) => id === cur);
+    const pills = h("div", { class: "seg sm k-qseg", role: "group", "aria-label": "Quick date range" },
+      QUICK_RANGE_PRESETS.map(([id, label]) => h("button", {
+        type: "button",
+        "aria-pressed": String(cur === id),
+        onclick: () => { if (cur !== id && UI.setRange) UI.setRange(id); },
+      }, label)),
+      isCustom && rd.from && rd.to ? h("button", {
+        type: "button",
+        "aria-pressed": "true",
+        class: "k-qseg-custom",
+        title: "Click to change custom range",
+        onclick: () => { const b = document.querySelector("#range .dp-btn"); if (b) b.click(); },
+      }, rd.from === rd.to ? fmt.date(rd.from) : fmt.range(rd.from, rd.to)) : null);
+    let spanText = metaText;
+    if (!spanText && rd.from && rd.to) {
+      spanText = rd.from === rd.to
+        ? fmt.date(rd.from, { year: true })
+        : `${fmt.range(rd.from, rd.to)} (${UI.dates.days(rd.from, rd.to)}d)`;
+    }
+    return h("div", { class: "k-qbar" },
+      pills,
+      spanText ? h("span", { class: "k-qmeta num" }, spanText) : null);
+  }
+
+  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar,
     emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS, enhanceSelect };
   window.K = K;
   UI.kit = K;

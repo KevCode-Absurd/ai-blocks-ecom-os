@@ -465,7 +465,7 @@
     el.replaceChildren();
     el.classList.add("pfx");
     const pick = (c) => openCampaign(c, d);
-    el.append(header(d, pick));
+    el.append(K.quickRangeBar(ctx), header(d, pick));
     if (!d.campaigns || !d.campaigns.length) {
       const e = K.card({ id: "none", title: "Campaigns" });
       K.emptyState(e.querySelector(".k-body"), { art: "search", title: "No campaign spent in these days",

@@ -292,6 +292,14 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
 .bsw-menu .bsw-nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .bsw-menu .bsw-role { font:500 10px/1 var(--sans); padding:2px 6px; border-radius:999px; background:var(--panel-2); border:1px solid var(--line); color:var(--muted); flex:none; }
 .bsw-menu .bsw-role.is-founder { color:var(--up); border-color:color-mix(in srgb, var(--up) 35%, transparent); background:color-mix(in srgb, var(--up) 8%, transparent); }
+
+/* unified 1-click quick date range bar (K.quickRangeBar) shared across Overview, Founder, etc. */
+.k-qbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; }
+.k-qseg { display:inline-flex; flex-wrap:wrap; align-items:center; gap:2px; padding:3px; border-radius:var(--r-md); background:var(--panel); border:1px solid var(--line); }
+.k-qseg button { appearance:none; border:0; background:transparent; color:var(--muted); font:500 12px/1 var(--sans); padding:6px 10px; border-radius:calc(var(--r-md) - 2px); cursor:pointer; transition:background 140ms var(--ease), color 140ms var(--ease); }
+.k-qseg button:hover { color:var(--text); }
+.k-qseg button[aria-pressed="true"] { background:var(--raise); color:var(--text); box-shadow:0 0 0 1px var(--line-2); }
+.k-qmeta { font:500 12px/1 var(--sans); color:var(--muted); white-space:nowrap; }
 .bsw-menu .bsw-dot { width:20px; height:20px; border-radius:6px; display:grid; place-items:center; background:var(--raise); border:1px solid var(--line); font:600 11px var(--sans); color:var(--text); flex:none; }
 .bsw-menu small { color:var(--faint); font-size:11px; font-weight:400; }
 .bsw-menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }

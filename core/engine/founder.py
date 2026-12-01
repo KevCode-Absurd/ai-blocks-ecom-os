@@ -348,12 +348,25 @@ def _load_orders(root: Path) -> tuple[list[dict], dict[str, list[dict]], dict[st
 
 
 def _load_meta(root: Path) -> list[tuple[date, float]]:
-    out = []
+    by_day: dict[date, float] = {}
     for r in _read_csv(Path(root) / "meta" / "insights_account_daily.csv"):
         d = _d(r.get("date_start") or r.get("date"))
         if d:
-            out.append((d, _f(r.get("spend"))))
-    return sorted(out)
+            by_day[d] = by_day.get(d, 0.0) + _f(r.get("spend"))
+    # Keep today's Meta spend synced 1-to-1 with Overview & Ads Manager when outputs/live/today.json is fresher
+    live_p = Path(root) / "outputs" / "live" / "today.json"
+    if live_p.is_file():
+        try:
+            snap = json.loads(live_p.read_text(encoding="utf-8"))
+            snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
+            if snap_day == date.today():
+                lm = snap.get("meta") or {}
+                live_spend = _f(lm.get("spend"))
+                if live_spend > by_day.get(snap_day, 0.0):
+                    by_day[snap_day] = live_spend
+        except (OSError, ValueError):
+            pass
+    return sorted(by_day.items())
 
 
 def _load_meta_value(root: Path) -> list[tuple[date, float, float]]:

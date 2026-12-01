@@ -132,7 +132,10 @@
     const share = ok(H.estimate_share) && +H.estimate_share > 0 ? ` ${fmt.pct(H.estimate_share)} of net revenue is still an estimate (orders on the road).` : "";
     const rto = H.rto_rate || {};
     const r = d.range || {};
-    const since = r.start ? `since ${fmt.date(r.start, { year: true })}` : "";
+    const periodText = r.start && r.end
+      ? (r.start === r.end ? `on ${fmt.date(r.start, { year: true })}` : `${fmt.range(r.start, r.end)}`)
+      : r.start ? `since ${fmt.date(r.start, { year: true })}` : "";
+    const since = periodText;
     const catalog = [
       { id: "net_revenue", name: "Net revenue", group: "Money", note: "Collected from real orders, minus returns and GST",
         make: () => ({ id: "fd-nr", label: "Net revenue", num: H.net_revenue, fmt: (v) => fmt.inr(v), spark: spark("net_revenue"), labels: labs, sub: "after GST and returns",
@@ -851,9 +854,12 @@
   }
 
   /* ------------------------------------------------------------------ render */
+  const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r && r.from, to: r && r.to });
   async function load(ctx, { fresh = false } = {}) {
-    const r = periodRange(st.period);
-    const q = r ? `?start=${r.start}&end=${r.end}` : "";
+    const cr = (ctx && ctx.range) || {};
+    const rd = reqDates(cr);
+    const isMax = cr.preset === "max";
+    const q = !isMax && rd.from && rd.to ? `?start=${encodeURIComponent(rd.from)}&end=${encodeURIComponent(rd.to)}` : "";
     return ctx.api(`/api/desk/founder${q}`, { fresh });
   }
 
@@ -887,7 +893,7 @@
           onclick: () => { if (st.tab !== id) go(id); } }, label, bg ? h("span", { class: ["fd-tb", bg.cls] }, bg.text) : null);
       }));
     }
-    const reload = async () => { st.data = d = await load(ctx, { fresh: true }); span(); drawTabs(); drawBody(); };
+    const reload = async () => { st.data = d = await load(ctx, { fresh: true }); drawTabs(); drawBody(); };
     function drawBody() {
       body.replaceChildren();
       body.classList.remove("fd-in"); void body.offsetWidth; body.classList.add("fd-in");
@@ -903,38 +909,19 @@
       else if (t === "cogs") cogsTab(body, d, ctx);
       else if (t === "settings") settingsTab(body, ctx, reload);
     }
-    const asof = h("span", { class: "fd-asof num" });
-    const span = () => { const r = d.range || {}; asof.textContent = r.start && r.end ? `${fmt.date(r.start, { year: true })} – ${fmt.date(r.end, { year: true })}` : d.as_of ? `as of ${fmt.date(d.as_of, { year: true })}` : ""; };
-    const customBox = h("div", { class: "fd-custom", hidden: st.period !== "custom" });
-    const sIn = h("input", { type: "date", class: "field sm num", "aria-label": "From date", value: st.customStart || (d.range && d.range.start) || dates.add(todayIso(), -29), max: todayIso() });
-    const eIn = h("input", { type: "date", class: "field sm num", "aria-label": "To date", value: st.customEnd || (d.range && d.range.end) || todayIso(), max: todayIso() });
-    const applyCustom = async () => {
-      if (!sIn.value || !eIn.value || sIn.value > eIn.value) { toast("Pick a start date on or before the end date.", "warn"); return; }
-      st.customStart = sIn.value; st.customEnd = eIn.value;
-      try { d = st.data = await load(ctx); span(); drawTabs(); drawBody(); } catch (e) { toast(e.message, "err"); }
-    };
-    sIn.addEventListener("change", applyCustom);
-    eIn.addEventListener("change", applyCustom);
-    customBox.append(sIn, h("span", { class: "muted" }, "–"), eIn);
-
-    const periodSeg = K.seg(PERIODS.map(([value, label]) => ({ value, label })), st.period, async (v) => {
-      st.period = v;
-      customBox.hidden = v !== "custom";
-      if (v === "custom") {
-        if (!st.customStart) st.customStart = sIn.value;
-        if (!st.customEnd) st.customEnd = eIn.value;
-      }
-      try { d = st.data = await load(ctx); span(); drawTabs(); drawBody(); } catch (e) { toast(e.message, "err"); }
-    }, { small: true, label: "Period" });
-    const bar = h("div", { class: "fd-bar" }, tabs, h("span", { class: "grow" }), periodSeg.el, customBox, asof);
-    span();
+    const r = d.range || {};
+    const metaText = r.start && r.end
+      ? (r.start === r.end ? fmt.date(r.start, { year: true }) : `${fmt.date(r.start, { year: true })} – ${fmt.date(r.end, { year: true })}`)
+      : d.as_of ? `as of ${fmt.date(d.as_of, { year: true })}` : null;
+    const qbar = K.quickRangeBar(ctx, { metaText });
+    const bar = h("div", { class: "fd-bar" }, tabs);
     drawTabs();
-    el.append(bar, body);
+    el.append(qbar, bar, body);
     drawBody();
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "founder", label: "Founder", icon: ICON, render, keywords: "p&l profit loss balance sheet cash flow gst cogs unit economics rto founder",
+  window.SCREENS.push({ id: "founder", label: "Founder", icon: ICON, render, dates: true, keywords: "p&l profit loss balance sheet cash flow gst cogs unit economics rto founder",
     when: (s) => !!(s && s.brand && s.brand.founder_mode),
     about: "What is left after everything: GST, goods, shipping, returns, fees, marketing and fixed costs. Real store orders only; every estimate is marked." });
 })();
