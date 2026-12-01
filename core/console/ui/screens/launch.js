@@ -1171,6 +1171,8 @@
         next.push({
           ...prev,
           aspect: it.aspect || prev.aspect || "",
+          placementFamily: it.placement_family || (it.aspect === "9:16" ? "stories_reels" : "feeds"),
+          targetPlacementsLabel: it.target_placements_label || (it.aspect === "9:16" ? "Stories & Reels (9:16)" : "Feeds & Explore"),
           role: it.role || prev.role || "",
           headline: prev.userEditedHeadline ? prev.headline : (it.headline || prev.headline || ""),
           subheadline: prev.userEditedSubheadline ? prev.subheadline : (it.subheadline || prev.subheadline || ""),
@@ -1182,12 +1184,20 @@
       for (const rem of byFile.values()) next.push(rem);
       A.uploads = next;
       if (!A.userFormatLocked || opts.forceFormat) {
-        A.adFormat = opts.forceFormat || r.recommended_format || (A.uploads.length >= 2 ? "individual" : "individual");
+        A.adFormat = opts.forceFormat || r.recommended_format || "individual";
+      }
+      // Hard UI guard: never leave mixed 9:16 + Feed stuck in single 'carousel'
+      if (r.has_mixed_aspects && A.adFormat === "carousel") {
+        A.adFormat = r.can_split ? "split" : "individual";
       }
       A.orgMeta = {
         recommended_format: r.recommended_format,
         confidence: r.confidence,
         format_reason: r.format_reason,
+        has_mixed_aspects: !!r.has_mixed_aspects,
+        can_split: !!r.can_split,
+        can_single_carousel: r.can_single_carousel !== false,
+        placement_groups: r.placement_groups || [],
         has_defined_order: !!r.has_defined_order,
         order_reason: r.order_reason,
         ai: !!r.ai,
@@ -1359,47 +1369,71 @@
       { value: "gp_per_order", label: "Gross profit / order" },
     ], A.optimizeFor, (v) => { A.optimizeFor = v; }, { small: true });
 
-    const isCarousel = A.adFormat === "carousel" && A.uploads.length >= 2;
+    const meta = A.orgMeta;
+    const nStories = A.uploads.filter((u) => u.aspect === "9:16" || u.placementFamily === "stories_reels").length;
+    const nFeeds = A.uploads.length - nStories;
+    const hasMixed = !!(meta?.has_mixed_aspects || (nStories > 0 && nFeeds > 0));
+    const canSplit = !!(meta?.can_split || (hasMixed && nFeeds >= 2));
+    const isSplit = A.adFormat === "split" && canSplit;
+    const isCarousel = !hasMixed && A.adFormat === "carousel" && A.uploads.length >= 2;
     let orgBar = null;
     if (A.uploads.length >= 2) {
-      const fmtSeg = K.seg([
-        { value: "carousel", label: `Carousel (${Math.min(A.uploads.length, 10)} cards)` },
-        { value: "individual", label: `Individual Ads (${A.uploads.length})` },
-      ], isCarousel ? "carousel" : "individual", (v) => {
-        A.adFormat = v;
-        A.userFormatLocked = true;
-        renderAutoView(autoHost, manualWrap);
-      }, { small: true });
+      let fmtControl = null;
+      if (hasMixed) {
+        if (canSplit) {
+          fmtControl = K.seg([
+            { value: "split", label: `Split: ${nStories} Stories + ${Math.min(nFeeds, 10)}-card Feed Carousel` },
+            { value: "individual", label: `Individual Ads (${A.uploads.length} placement-routed)` },
+          ], isSplit ? "split" : "individual", (v) => {
+            A.adFormat = v;
+            A.userFormatLocked = true;
+            renderAutoView(autoHost, manualWrap);
+          }, { small: true }).el;
+        } else {
+          fmtControl = h("span", { class: "la-tag ai" }, `Placement-routed Individual Ads (${nStories} Story 9:16 + ${nFeeds} Feed)`);
+        }
+      } else {
+        fmtControl = K.seg([
+          { value: "carousel", label: `Carousel (${Math.min(A.uploads.length, 10)} cards)` },
+          { value: "individual", label: `Individual Ads (${A.uploads.length})` },
+        ], isCarousel ? "carousel" : "individual", (v) => {
+          A.adFormat = v;
+          A.userFormatLocked = true;
+          renderAutoView(autoHost, manualWrap);
+        }, { small: true }).el;
+      }
       const reorgBtn = h("button", {
         type: "button", class: "btn line sm",
         disabled: !!A.organizing || !!A.busy,
-        onclick: () => runOrganize(autoHost, manualWrap, { forceFormat: isCarousel ? "carousel" : "individual" }),
+        onclick: () => runOrganize(autoHost, manualWrap, { forceFormat: isSplit ? "split" : isCarousel ? "carousel" : "individual" }),
       }, A.organizing ? "Checking order…" : "Re-auto-order");
-      const meta = A.orgMeta;
       const badgeTxt = A.organizing
-        ? "Analyzing sequence, format & card copy…"
-        : meta?.has_defined_order
-          ? "Sequence detected · Drag to reorder"
-          : meta?.ai
-            ? "AI auto-ordered · Drag to reorder"
-            : "Drag cards to set order";
+        ? "Analyzing aspect ratios, placements & sequence…"
+        : hasMixed
+          ? "Placement-matched · 9:16 → Stories/Reels, Feed → Feeds"
+          : meta?.has_defined_order
+            ? "Sequence detected · Drag to reorder"
+            : meta?.ai
+              ? "AI auto-ordered · Drag to reorder"
+              : "Drag cards to set order";
       orgBar = h("div", { class: "la-org-bar" },
         h("div", { class: "la-org-top" },
-          fmtSeg.el,
+          fmtControl,
           h("span", { class: "la-tag ai" }, badgeTxt),
           reorgBtn),
         meta ? h("small", { class: "muted la-org-why" }, [meta.format_reason, meta.order_reason].filter(Boolean).join(" ")) : null);
     }
 
-    const chips = A.uploads.length ? h("div", { class: ["la-up-list", isCarousel && "carousel"] }, A.uploads.map((u, idx) => {
-      const hlInp = isCarousel ? h("input", {
+    const chips = A.uploads.length ? h("div", { class: ["la-up-list", (isCarousel || isSplit) && "carousel"] }, A.uploads.map((u, idx) => {
+      const isCardRow = isCarousel || (isSplit && u.aspect !== "9:16" && u.placementFamily !== "stories_reels");
+      const hlInp = isCardRow ? h("input", {
         class: "field sm la-card-hl", type: "text", maxLength: 60,
-        placeholder: `Card ${idx + 1} headline (1 per card, ≤ 40 chars)…`,
+        placeholder: `Card headline (1 per card, ≤ 40 chars)…`,
         value: u.headline || "",
       }) : null;
       if (hlInp) hlInp.addEventListener("input", () => { u.headline = hlInp.value; u.userEditedHeadline = true; });
 
-      const subInp = isCarousel ? h("input", {
+      const subInp = isCardRow ? h("input", {
         class: "field sm la-card-sub", type: "text", maxLength: 45,
         placeholder: "Sub-headline (≤ 30 chars)…",
         value: u.subheadline || "",
@@ -1413,8 +1447,9 @@
       });
       uInp.addEventListener("input", () => { u.destUrl = uInp.value; u.userEditedUrl = true; });
 
+      const routeLbl = u.targetPlacementsLabel || (u.aspect === "9:16" ? "Stories & Reels (9:16)" : u.aspect ? "Feeds & Explore" : "");
       const row = h("div", {
-        class: ["la-up-row", "la-drag-row", isCarousel && "la-car-card"],
+        class: ["la-up-row", "la-drag-row", isCardRow && "la-car-card"],
         draggable: A.uploads.length >= 2,
       },
         A.uploads.length >= 2 ? h("div", { class: "la-drag-ctl" },
@@ -1429,8 +1464,10 @@
             h("span", { class: "la-up-nm", title: u.name }, u.name),
             u.role ? h("span", { class: "la-tag ai" }, u.role) : null,
             u.aspect ? h("span", { class: "la-tag" }, u.aspect) : null,
+            routeLbl ? h("span", { class: "la-tag" }, `→ ${routeLbl}`) : null,
+            isSplit && isCardRow ? h("span", { class: "la-tag ai" }, "Feed Carousel card") : null,
             isCarousel && idx >= 10 ? h("span", { class: "la-tag" }, "Extra ad (past 10-card limit)") : null),
-          isCarousel ? h("div", { class: "la-card-copy" }, hlInp, subInp) : null,
+          isCardRow ? h("div", { class: "la-card-copy" }, hlInp, subInp) : null,
           uInp),
         h("button", { type: "button", class: "la-up-rm", "aria-label": "Remove", onclick: (e) => {
           e.stopPropagation();
@@ -1474,7 +1511,7 @@
     destUrlInp.addEventListener("input", () => { A.destinationUrl = destUrlInp.value; });
 
     const goBtn = h("button", { type: "button", class: "btn primary la-hero-go", disabled: !!A.busy || !!A.recording || !!A.transcribing || !!A.organizing, onclick: () => runAutonomous(autoHost, manualWrap) },
-      A.busy ? A.busy : isCarousel ? `Build ${Math.min(A.uploads.length, 10)}-card Carousel campaign` : "Create campaign");
+      A.busy ? A.busy : isSplit ? `Build split campaign (${nStories} Stories + ${Math.min(nFeeds, 10)}-card Carousel)` : isCarousel ? `Build ${Math.min(A.uploads.length, 10)}-card Carousel campaign` : "Create campaign");
 
     const prog = (A.busy || A.organizing) ? h("div", { class: "la-auto-prog" },
       h("i", { class: "la-prog-dot" }),
@@ -1546,11 +1583,14 @@
     renderAutoView(autoHost, manualWrap);
     try {
       const creativeUrls = {};
+      const names = {};
       const cardSpecs = [];
       for (const u of A.uploads) {
+        names[u.file] = u.name;
         if ((u.destUrl || "").trim()) creativeUrls[u.file] = u.destUrl.trim();
         cardSpecs.push({
           upload: u.file,
+          original_name: u.name || "",
           role: u.role || "",
           headline: (u.headline || "").trim(),
           subheadline: (u.subheadline || "").trim(),
@@ -1561,8 +1601,9 @@
         method: "POST",
         body: {
           uploads: A.uploads.map((u) => u.file),
+          names: Object.keys(names).length ? names : undefined,
           drive_url: (A.driveUrl || "").trim() || undefined,
-          ad_format: A.uploads.length >= 2 && (A.adFormat === "carousel" || A.adFormat === "individual") ? A.adFormat : "auto",
+          ad_format: A.uploads.length >= 2 && ["carousel", "individual", "split"].includes(A.adFormat) ? A.adFormat : "auto",
           card_specs: cardSpecs.length ? cardSpecs : undefined,
           n_primary: A.nPrimary,
           n_headlines: A.nHeadlines,
@@ -1603,9 +1644,39 @@
     const canPublish = D.mode === "publish";
     const resultBox = h("div", { class: "la-result" });
 
+    // Normalize optional nested structures on draft.campaign so every inline control binds cleanly
+    if (!c.schedule || typeof c.schedule !== "object") {
+      const scCtx = P.sale_context || {};
+      c.schedule = {
+        start_date: scCtx.suggested_start_date || new Date().toISOString().slice(0, 10),
+        start_time: "00:00",
+        end_date: scCtx.suggested_end_date || "",
+        end_time: scCtx.suggested_end_time || "23:59",
+        auto_pause_on_end: !!scCtx.suggested_end_date,
+      };
+    }
+    if (!c.value_rules || typeof c.value_rules !== "object") {
+      const known = (P.value_rules_context?.known_rule_sets || [])[0];
+      c.value_rules = { enabled: false, mode: "off", rule_set_id: known ? known.rule_set_id : "", note: "" };
+    }
+    if (!Array.isArray(P.headline_items)) {
+      P.headline_items = (P.headlines || []).map((t) => ({ text: String(t || ""), selected: true }));
+    }
+    if (!Array.isArray(P.descriptions)) {
+      P.descriptions = ["Free insured delivery", "Easy returns & exchange"];
+    }
+
+    const REELS_STORIES_SET = ["instagram:reels", "instagram:story", "facebook:facebook_reels", "facebook:story"];
+    const FEEDS_SET = ["instagram:stream", "facebook:feed", "instagram:explore", "instagram:explore_home", "instagram:profile_feed", "facebook:profile_feed", "facebook:marketplace", "facebook:video_feeds"];
+    const allPosList = (D.positions && Array.isArray(D.positions.all) && D.positions.all.length)
+      ? D.positions.all
+      : Array.from(new Set([...REELS_STORIES_SET, ...FEEDS_SET]));
+
     const syncCopyToAds = () => {
       const pList = (P.primary_texts || []).filter((x) => x.selected !== false && (x.text || "").trim()).map((x) => x.text.trim()).slice(0, 5);
-      const hList = (P.headlines || []).map((x) => String(x || "").trim()).filter(Boolean).slice(0, 5);
+      const hList = (P.headline_items || []).filter((x) => x.selected !== false && (x.text || "").trim()).map((x) => x.text.trim()).slice(0, 5);
+      P.headlines = hList;
+      const dList = (P.descriptions || []).map((x) => String(x || "").trim()).filter(Boolean).slice(0, 5);
       for (const ad of d.ads || []) {
         ad.primary_texts = pList.length ? pList : [ad.primary_text || ""];
         ad.primary_text = ad.primary_texts[0];
@@ -1617,33 +1688,103 @@
         } else {
           ad.headlines = hList.length ? hList : [ad.headline || ""];
           ad.headline = ad.headlines[0];
+          if (dList.length) {
+            ad.descriptions = dList;
+            ad.description = dList[0];
+          }
         }
       }
       S.dirty = true;
     };
 
-    // 1. Campaign Header Card (with inline Edit toggle)
+    const alignStageAudiences = (nextStage) => {
+      const buyers = (D.audiences?.buyers || []).slice(0, 2).map((x) => x.id);
+      const retarget = (D.audiences?.retargeting || []).slice(0, 2).map((x) => x.id);
+      let adjusted = 0;
+      for (const a of d.adsets || []) {
+        if (nextStage === "TOF" && a.preset === "retargeting") {
+          a.preset = "broad";
+          a.include = [];
+          a.exclusions = buyers;
+          if (/^Retargeting\b/i.test(a.name || "")) a.name = a.name.replace(/^Retargeting/i, "Broad");
+          adjusted += 1;
+        } else if (nextStage === "BOF" && a.preset === "broad" && retarget.length) {
+          a.preset = "retargeting";
+          a.include = retarget;
+          if (/^Broad\b/i.test(a.name || "")) a.name = a.name.replace(/^Broad/i, "Retargeting");
+          adjusted += 1;
+        }
+      }
+      if (adjusted) {
+        K.toast(`Aligned ${adjusted} ad set${adjusted > 1 ? "s" : ""} to match ${nextStage} funnel stage.`, "ok");
+      }
+    };
+
+    const addDaysIso = (baseIso, days) => {
+      const dt = baseIso ? new Date(`${baseIso}T00:00:00`) : new Date();
+      if (Number.isNaN(dt.getTime())) return "";
+      dt.setDate(dt.getDate() + days);
+      return dt.toISOString().slice(0, 10);
+    };
+
+    // 1. Campaign Header Card (100% inline-editable: Name, Stage, Budget, CBO/ABO, Optimize For, Archetype, Schedule, Value Rules)
     let campEditor = null;
     if (A.editCamp) {
-      const nmInp = h("input", { class: "field sm", value: c.name || "" });
-      nmInp.addEventListener("input", () => { c.name = nmInp.value; S.dirty = true; });
-      const budInp = h("input", { class: "field sm num", type: "number", step: "500", min: "500", value: String(c.daily_budget || 5000) });
+      const nmInp = h("input", { class: "field sm", value: c.name || "", placeholder: "Short campaign name…" });
+      const nmPrev = h("small", { class: "muted la-name-prev" }, `Full Meta name: ${fullName()}`);
+      nmInp.addEventListener("input", () => { c.name = nmInp.value; nmPrev.textContent = `Full Meta name: ${fullName()}`; S.dirty = true; });
+      const budInp = h("input", { class: "field sm num", type: "number", step: "500", min: "100", value: String(c.daily_budget || 5000), disabled: !cbo() || null });
       budInp.addEventListener("input", () => { c.daily_budget = +budInp.value || 5000; S.dirty = true; });
       const stgSel = h("select", { class: "field sm" }, ["TOF", "MOF", "BOF"].map((x) => h("option", { value: x, selected: c.stage === x || null }, x)));
-      stgSel.addEventListener("change", () => { c.stage = stgSel.value; S.dirty = true; });
+      stgSel.addEventListener("change", () => {
+        c.stage = stgSel.value;
+        alignStageAudiences(c.stage);
+        nmPrev.textContent = `Full Meta name: ${fullName()}`;
+        S.dirty = true;
+        save();
+        renderAutoView(autoHost, manualWrap);
+      });
       const blSel = h("select", { class: "field sm" }, ["CBO", "ABO"].map((x) => h("option", { value: x, selected: c.budget_level === x || null }, x)));
-      blSel.addEventListener("change", () => { c.budget_level = blSel.value; S.dirty = true; });
-      campEditor = h("div", { class: "la-iedit" },
-        h("label", null, h("span", null, "Campaign name"), nmInp),
-        h("label", null, h("span", null, "Daily budget (₹)"), budInp),
-        h("label", null, h("span", null, "Stage"), stgSel),
-        h("label", null, h("span", null, "Budget level"), blSel),
-        h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editCamp = false; save(); renderAutoView(autoHost, manualWrap); } }, "Done"));
+      blSel.addEventListener("change", () => {
+        c.budget_level = blSel.value;
+        if (c.budget_level === "ABO") {
+          const per = Math.max(500, Math.round((+c.daily_budget || 5000) / Math.max(1, d.adsets.length) / 100) * 100);
+          for (const a of d.adsets) if (!a.daily_budget) a.daily_budget = per;
+        }
+        S.dirty = true;
+        save();
+        renderAutoView(autoHost, manualWrap);
+      });
+      const optSel = h("select", { class: "field sm" }, [
+        ["roas", "ROAS first"],
+        ["poas", "Profit margin (POAS)"],
+        ["gp_per_order", "Gross profit / order"],
+      ].map(([v, l]) => h("option", { value: v, selected: (c.optimize_for || A.optimizeFor || "roas") === v || null }, l)));
+      optSel.addEventListener("change", () => { c.optimize_for = optSel.value; A.optimizeFor = optSel.value; S.dirty = true; });
+      const archInp = h("input", { class: "field sm", value: c.visual_archetype || P.rationale?.visual_archetype || "", placeholder: "e.g. Model Face Portrait · Studio" });
+      archInp.addEventListener("input", () => { c.visual_archetype = archInp.value; S.dirty = true; });
+
+      campEditor = h("div", { class: "la-iedit la-iedit-grid" },
+        h("label", { class: "la-ie-wide" }, h("span", null, "Campaign name"), nmInp, nmPrev),
+        h("label", null, h("span", null, "Funnel stage"), stgSel),
+        h("label", null, h("span", null, "Budget structure"), blSel),
+        h("label", null, h("span", null, cbo() ? "Daily budget (₹)" : "Daily budget (set per ad set in ABO)"), budInp),
+        h("label", null, h("span", null, "Optimize for"), optSel),
+        h("label", { class: "la-ie-wide" }, h("span", null, "Visual archetype / angle"), archInp),
+        h("div", { class: "la-ie-foot" },
+          h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editCamp = false; save(); renderAutoView(autoHost, manualWrap); } }, "Done editing")));
     }
 
-    const optLbl = A.optimizeFor === "poas" ? "Profit margin (POAS)" : A.optimizeFor === "gp_per_order" ? "Gross profit / order" : "ROAS first";
+    const curOpt = c.optimize_for || A.optimizeFor || "roas";
+    const optLbl = curOpt === "poas" ? "Profit margin (POAS)" : curOpt === "gp_per_order" ? "Gross profit / order" : "ROAS first";
+    const saleCtx = P.sale_context || {};
+    const saleBanner = saleCtx.is_sale ? h("div", { class: "la-sale-banner" },
+      h("span", { class: "la-tag ai" }, `Active sale detected: ${saleCtx.event_name || "Sale"}`),
+      saleCtx.source_label ? h("small", { class: "muted" }, `Pulled from ${saleCtx.source_label}`) : null,
+      (saleCtx.matched_signals || []).slice(0, 3).map((sig) => h("span", { class: "la-tag" }, sig))) : null;
+
     const dirTags = (P.directives_applied || []).length ? h("div", { class: "la-dir-tags" },
-      h("small", { class: "muted" }, "Buyer brief applied:"),
+      h("small", { class: "muted" }, "Context applied:"),
       ...(P.directives_applied || []).map((t) => h("span", { class: "la-tag ai" }, t))) : null;
 
     // Playbook #11: Existing Running Campaign vs New Campaign selector
@@ -1661,18 +1802,19 @@
           c.target_campaign_name = runList[0].name;
         }
         S.dirty = true;
+        save();
         renderAutoView(autoHost, manualWrap);
       }, { small: true });
       const targetSel = (c.launch_mode === "existing_campaign" && runList.length)
         ? h("select", { class: "field sm la-ex-sel", "aria-label": "Target running campaign", onchange: (e) => {
           const hit = runList.find((x) => x.campaign_id === e.target.value);
-          if (hit) { c.target_campaign_id = hit.campaign_id; c.target_campaign_name = hit.name; S.dirty = true; }
+          if (hit) { c.target_campaign_id = hit.campaign_id; c.target_campaign_name = hit.name; S.dirty = true; save(); }
         } }, runList.map((rc) => h("option", { value: rc.campaign_id, selected: rc.campaign_id === c.target_campaign_id || null },
           `${rc.name} (${fmt.inr(rc.daily_spend)}/day · ${rc.roas_7d}× ROAS)`)))
         : null;
       placeBar = h("div", { class: "la-place-rec" },
         h("div", { class: "la-pr-top" },
-          h("span", { class: "la-tag" }, "Playbook #11 · Existing vs New"),
+          h("span", { class: prec.sale_enforced_new ? "la-tag ai" : "la-tag" }, prec.sale_enforced_new ? "Playbook #11 · Sale → New Campaign" : "Playbook #11 · Existing vs New"),
           modeSel.el,
           targetSel),
         h("small", { class: "muted" }, prec.reason));
@@ -1696,50 +1838,216 @@
         goalSeg.el),
       h("small", { class: "muted" }, orec.reason || "Matched to your brand's historical VALUE vs Max Conversions performance."));
 
+    // Campaign Schedule Bar (Start Date, End Date & Auto-Pause)
+    const sched = c.schedule;
+    const sdInp = h("input", { class: "field sm la-date-in", type: "date", value: sched.start_date || "" });
+    sdInp.addEventListener("change", () => { sched.start_date = sdInp.value; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); });
+    const edInp = h("input", { class: "field sm la-date-in", type: "date", value: sched.end_date || "" });
+    edInp.addEventListener("change", () => {
+      sched.end_date = edInp.value;
+      if (sched.end_date) sched.auto_pause_on_end = true;
+      else sched.auto_pause_on_end = false;
+      S.dirty = true; save(); renderAutoView(autoHost, manualWrap);
+    });
+    const etInp = h("input", { class: "field sm la-time-in", type: "time", value: sched.end_time || "23:59", disabled: !sched.end_date || null });
+    etInp.addEventListener("change", () => { sched.end_time = etInp.value || "23:59"; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); });
+    const autoOffChk = h("input", { type: "checkbox", checked: !!sched.auto_pause_on_end, disabled: !sched.end_date || null });
+    autoOffChk.addEventListener("change", () => { sched.auto_pause_on_end = autoOffChk.checked; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); });
+    const schedBar = h("div", { class: "la-place-rec" },
+      h("div", { class: "la-pr-top" },
+        h("span", { class: saleCtx.is_sale ? "la-tag ai" : "la-tag" }, "Schedule · Start & Auto-Off"),
+        h("label", { class: "la-inline-f" }, h("span", null, "Start"), sdInp),
+        h("label", { class: "la-inline-f" }, h("span", null, "End date"), edInp),
+        sched.end_date ? h("label", { class: "la-inline-f" }, h("span", null, "At"), etInp) : null,
+        sched.end_date ? h("label", { class: "la-cp-chk la-sm-chk" }, autoOffChk, h("span", null, "Auto-pause at end")) : null,
+        h("div", { class: "la-qchips-inline" },
+          h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = addDaysIso(sched.start_date, 3); sched.auto_pause_on_end = true; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "+3d"),
+          h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = addDaysIso(sched.start_date, 7); sched.auto_pause_on_end = true; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "+7d"),
+          sched.end_date ? h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = ""; sched.auto_pause_on_end = false; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "Clear end") : null)),
+      h("small", { class: "muted" },
+        sched.end_date && sched.auto_pause_on_end
+          ? `When created live, an automatic pause job will be scheduled for ${sched.end_date} at ${sched.end_time || "23:59"}.`
+          : (saleCtx.suggested_end_reason || "Optional: set an end date to turn off time-bound sale campaigns automatically.")));
+
+    // Value Rules Bar (brand-local proposals + Meta Rule Set ID attach/reminder)
+    const vrCtx = P.value_rules_context || {};
+    const vr = c.value_rules;
+    const knownVR = vrCtx.known_rule_sets || [];
+    const vrSeg = K.seg([
+      { value: "off", label: "Off" },
+      { value: "attach_id", label: "Apply Rule Set ID" },
+      { value: "remind_after_launch", label: "Apply after launch" },
+    ], vr.mode || "off", (v) => {
+      vr.mode = v;
+      vr.enabled = v !== "off";
+      S.dirty = true;
+      save();
+      renderAutoView(autoHost, manualWrap);
+    }, { small: true });
+    const vrSel = (vr.mode === "attach_id" && knownVR.length)
+      ? h("select", { class: "field sm la-vr-sel", "aria-label": "Saved Value Rule Set", onchange: (e) => { if (e.target.value) { vr.rule_set_id = e.target.value; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } } },
+        h("option", { value: "" }, "Pick saved Rule Set…"),
+        ...knownVR.map((k) => h("option", { value: k.rule_set_id, selected: k.rule_set_id === vr.rule_set_id || null }, `Rule Set #${k.rule_set_id} (${k.status})`)))
+      : null;
+    const vrInp = vr.mode === "attach_id"
+      ? h("input", { class: "field sm num la-vr-id", type: "text", inputmode: "numeric", placeholder: "Ads Manager Value Rule Set ID…", value: vr.rule_set_id || "" })
+      : null;
+    if (vrInp) vrInp.addEventListener("input", () => { vr.rule_set_id = vrInp.value.replace(/[^0-9]/g, ""); vrInp.value = vr.rule_set_id; S.dirty = true; });
+    const vrBar = h("div", { class: "la-place-rec" },
+      h("div", { class: "la-pr-top" },
+        h("span", { class: vrCtx.recommended ? "la-tag ai" : "la-tag" }, "Value Rules"),
+        vrSeg.el,
+        vrSel,
+        vrInp,
+        h("a", { href: "#value-rules", class: "btn line sm" }, "Open Value Rules ↗")),
+      (vrCtx.top_rules || []).length ? h("div", { class: "la-dir-tags" },
+        h("small", { class: "muted" }, "Brand proposals:"),
+        ...vrCtx.top_rules.map((r) => h("span", { class: "la-tag" }, r))) : null,
+      h("small", { class: "muted" }, vrCtx.summary || "Optional: attach a Meta Value Rule Set ID to bid up high-margin segments."));
+
+    // Live Reactive KPI Summary Strip (always reflects current inline edits!)
+    const liveAudSummary = Array.from(new Set(d.adsets.map((a) => `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`))).join(" / ");
+    const livePlaceSummary = d.adsets.map((a) => `${a.aspect_group === "9:16" ? "Stories/Reels" : "Feeds"} (${(a.positions || []).length})`).join(" + ");
+    const liveSchedSummary = sched.end_date
+      ? `${sched.start_date || "Today"} → ${sched.end_date}${sched.auto_pause_on_end ? " (Auto-off)" : ""}`
+      : `Starts ${sched.start_date || "Today"} · Always on`;
+    const liveVrSummary = vr.mode === "attach_id"
+      ? (vr.rule_set_id ? `Rule Set #${vr.rule_set_id}` : "Enter Rule Set ID")
+      : vr.mode === "remind_after_launch" ? "Apply after launch" : "Off";
+    const liveArchSummary = (c.visual_archetype || P.rationale?.visual_archetype || `${d.ads.length} creative(s)`);
+    const stageConflict = (c.stage === "TOF" && d.adsets.some((a) => a.preset === "retargeting"));
+
+    const kpiTile = (label, val, { num = false, warn = false } = {}) => h("div", {
+      class: ["la-kpi-tile", warn && "warn"],
+      title: "Click to edit campaign levers",
+      onclick: () => { A.editCamp = true; renderAutoView(autoHost, manualWrap); },
+    }, h("small", { class: "muted" }, label), h("strong", { class: num ? "num" : null }, val));
+
     const campCard = h("section", { class: "card la-prop-camp" },
       h("div", { class: "la-pc-top" },
         h("div", { class: "la-pc-id" },
           h("span", { class: "la-st-badge" }, c.stage || "TOF"),
           h("h2", null, c.launch_mode === "existing_campaign" && c.target_campaign_name ? `Add to: ${c.target_campaign_name}` : fullName()),
-          h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
+          h("span", { class: "la-enh-lock" }, "Meta enhancements OFF"),
+          stageConflict ? h("span", { class: "la-tag warn" }, "TOF + Retargeting mismatch") : null),
         h("div", { class: "la-pc-acts" },
-          h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit"),
+          h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit campaign"),
           h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; A.adFormat = "auto"; A.orgMeta = null; A.userFormatLocked = false; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
       P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
+      saleBanner,
       dirTags,
       placeBar,
       optBar,
+      schedBar,
+      vrBar,
       h("div", { class: "la-pc-kpis" },
-        h("div", null, h("small", { class: "muted" }, "Budget & Structure"), h("strong", { class: "num" }, `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`)),
-        h("div", null, h("small", { class: "muted" }, "Visual Archetype"), h("strong", null, P.rationale?.visual_archetype || `${d.ads.length} creative(s)`)),
-        h("div", null, h("small", { class: "muted" }, "Demographics"), h("strong", null, P.rationale?.demographics || `${d.adsets.length} ad set(s)`)),
-        h("div", null, h("small", { class: "muted" }, "Optimize for"), h("strong", null, optLbl)),
-        P.baseline_roas ? h("div", null, h("small", { class: "muted" }, "30d baseline ROAS"), h("strong", { class: "num" }, `${P.baseline_roas}×`)) : null),
+        kpiTile("Budget & Structure", `${fmt.inr(dailyTotal())}/day · ${c.budget_level || "CBO"}`, { num: true }),
+        kpiTile("Funnel & Demographics", `${c.stage || "TOF"} · ${liveAudSummary}`, { warn: stageConflict }),
+        kpiTile("Placements", livePlaceSummary || `${d.adsets.length} ad set(s)`),
+        kpiTile("Schedule", liveSchedSummary),
+        kpiTile("Value Rules", liveVrSummary),
+        kpiTile("Visual Archetype", liveArchSummary),
+        kpiTile("Optimize for", optLbl),
+        P.baseline_roas ? kpiTile("30d baseline ROAS", `${P.baseline_roas}×`, { num: true }) : null),
       campEditor);
 
-    // 2. Collapsible Ad Set Tree (each with inline Edit + Ads inside)
+    // 2. Collapsible Ad Set Tree (100% inline-editable: Name, Audience + Custom Audiences, Gender, Age, ABO Budget, Placements checkboxes, Exclusions)
     const adsetNodes = d.adsets.map((a, ai) => {
       const editing = A.editAdset.has(ai);
       const boundAds = d.ads.filter((ad) => !Array.isArray(ad.adset_indexes) || !ad.adset_indexes.length || ad.adset_indexes.includes(ai));
+      const asConflict = (c.stage === "TOF" && a.preset === "retargeting");
       let edBox = null;
       if (editing) {
+        const asName = h("input", { class: "field sm", value: a.name || autoName(a), placeholder: "Ad set name…" });
+        asName.addEventListener("input", () => { a.name = asName.value; S.dirty = true; });
         const preSel = h("select", { class: "field sm" }, Object.entries(pres).map(([k, v]) => h("option", { value: k, selected: a.preset === k || null }, v)));
-        preSel.addEventListener("change", () => { a.preset = preSel.value; S.dirty = true; });
+        preSel.addEventListener("change", () => {
+          a.preset = preSel.value;
+          if (a.preset === "broad") a.include = [];
+          else if (a.preset === "lookalike") a.include = (D.audiences?.lookalike || []).slice(0, 2).map((x) => x.id);
+          else if (a.preset === "retargeting") a.include = (D.audiences?.retargeting || []).slice(0, 2).map((x) => x.id);
+          S.dirty = true; save(); renderAutoView(autoHost, manualWrap);
+        });
         const genSel = h("select", { class: "field sm" }, [["women", "Women"], ["all", "All genders"], ["men", "Men"]].map(([k, v]) => h("option", { value: k, selected: a.gender === k || null }, v)));
         genSel.addEventListener("change", () => { a.gender = genSel.value; S.dirty = true; });
         const aMin = h("input", { class: "field sm num", type: "number", min: "18", max: "65", value: String(a.age_min || 25) });
         aMin.addEventListener("input", () => { a.age_min = +aMin.value || 18; S.dirty = true; });
         const aMax = h("input", { class: "field sm num", type: "number", min: "18", max: "65", value: String(a.age_max || 65) });
         aMax.addEventListener("input", () => { a.age_max = +aMax.value || 65; S.dirty = true; });
-        edBox = h("div", { class: "la-iedit" },
-          h("label", null, h("span", null, "Audience"), preSel),
-          h("label", null, h("span", null, "Gender"), genSel),
-          h("label", null, h("span", null, "Min age"), aMin),
-          h("label", null, h("span", null, "Max age"), aMax),
-          h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editAdset.delete(ai); save(); renderAutoView(autoHost, manualWrap); } }, "Done"));
+        const aboInp = !cbo() ? h("input", { class: "field sm num", type: "number", step: "500", min: "100", value: String(a.daily_budget || 2500) }) : null;
+        if (aboInp) aboInp.addEventListener("input", () => { a.daily_budget = +aboInp.value || 1000; S.dirty = true; });
+
+        // Custom audiences multi-select when Lookalike / Retargeting
+        const audPool = a.preset === "retargeting" ? (D.audiences?.retargeting || []) : a.preset === "lookalike" ? (D.audiences?.lookalike || []) : [];
+        const audIncBox = audPool.length ? h("div", { class: "la-ie-section" },
+          h("span", { class: "la-ie-sec-lbl" }, `${pres[a.preset] || a.preset} audiences included`),
+          h("div", { class: "la-chk-grid" }, audPool.map((au) => {
+            const checked = (a.include || []).includes(au.id);
+            return h("label", { class: "la-pill-chk" },
+              h("input", { type: "checkbox", checked, onchange: (e) => {
+                const set = new Set(a.include || []);
+                if (e.target.checked) set.add(au.id); else set.delete(au.id);
+                a.include = Array.from(set);
+                S.dirty = true;
+              } }),
+              h("span", null, au.name));
+          }))) : null;
+
+        // Interactive Placements Checkboxes + Quick Presets
+        const curPos = new Set(a.positions || []);
+        const applyPosPreset = (list) => {
+          const valid = list.filter((p) => allPosList.includes(p));
+          a.placements = "manual";
+          a.positions = valid.length ? valid : list;
+          S.dirty = true; save(); renderAutoView(autoHost, manualWrap);
+        };
+        const posBox = h("div", { class: "la-ie-section" },
+          h("div", { class: "la-ie-sec-top" },
+            h("span", { class: "la-ie-sec-lbl" }, "Placements (manual — click to toggle)"),
+            h("div", { class: "la-qchips-inline" },
+              h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(REELS_STORIES_SET) }, "Stories & Reels (9:16)"),
+              h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(FEEDS_SET) }, "Feeds & Explore"),
+              h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(D.positions?.preset || allPosList) }, "Brand Safe Default"))),
+          h("div", { class: "la-chk-grid" }, allPosList.map((p) => h("label", { class: "la-pill-chk" },
+            h("input", { type: "checkbox", checked: curPos.has(p), onchange: (e) => {
+              const set = new Set(a.positions || []);
+              if (e.target.checked) set.add(p); else set.delete(p);
+              a.placements = "manual";
+              a.positions = Array.from(set);
+              S.dirty = true;
+            } }),
+            h("span", null, posLabel(p))))));
+
+        // Past-buyer exclusions checkboxes
+        const buyers = D.audiences?.buyers || [];
+        const excBox = buyers.length ? h("div", { class: "la-ie-section" },
+          h("span", { class: "la-ie-sec-lbl" }, "Past-buyer exclusions"),
+          h("div", { class: "la-chk-grid" }, buyers.map((b) => h("label", { class: "la-pill-chk" },
+            h("input", { type: "checkbox", checked: (a.exclusions || []).includes(b.id), onchange: (e) => {
+              const set = new Set(a.exclusions || []);
+              if (e.target.checked) set.add(b.id); else set.delete(b.id);
+              a.exclusions = Array.from(set);
+              S.dirty = true;
+            } }),
+            h("span", null, b.name))))) : null;
+
+        edBox = h("div", { class: "la-iedit la-iedit-stack" },
+          h("div", { class: "la-iedit-row" },
+            h("label", { class: "la-ie-wide" }, h("span", null, "Ad set name"), asName),
+            h("label", null, h("span", null, "Audience"), preSel),
+            h("label", null, h("span", null, "Gender"), genSel),
+            h("label", null, h("span", null, "Min age"), aMin),
+            h("label", null, h("span", null, "Max age"), aMax),
+            aboInp ? h("label", null, h("span", null, "ABO daily budget (₹)"), aboInp) : null),
+          audIncBox,
+          posBox,
+          excBox,
+          h("div", { class: "la-ie-foot" },
+            h("button", { type: "button", class: "btn primary sm", onclick: () => { A.editAdset.delete(ai); save(); renderAutoView(autoHost, manualWrap); } }, "Done editing")));
       }
 
-      const canCombineCarousel = boundAds.length >= 2 && boundAds.every((x) => x.source === "upload" && x.format !== "carousel");
+      // Only allow combining into a Carousel when >=2 bound ads share compatible non-9:16 feed ratios!
+      const canCombineCarousel = boundAds.length >= 2 && boundAds.every((x) => x.source === "upload" && x.format !== "carousel" && x.aspect !== "9:16");
       const combineBtn = canCombineCarousel ? h("button", {
         type: "button", class: "btn line sm",
         onclick: (e) => {
@@ -1756,7 +2064,7 @@
           const first = slice[0];
           const carAd = {
             source: "upload", format: "carousel", upload: cards[0].upload,
-            name: `${c.name || "Ad"} - Carousel (${cards.length} cards)`.slice(0, 80),
+            name: `${c.name || "Ad"} - Feed Carousel (${cards.length} cards)`.slice(0, 80),
             aspect: cards[0].aspect, kind: cards[0].kind, url: cards[0].url, scan: cards[0].scan,
             primary_text: first.primary_text, primary_texts: first.primary_texts,
             headline: cards[0].headline, description: cards[0].description,
@@ -1779,8 +2087,9 @@
           h("div", { class: "la-as-title" },
             h("span", { class: "la-as-n" }, `Ad set ${ai + 1}`),
             h("strong", null, a.name || autoName(a)),
-            h("span", { class: "la-tag" }, `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`),
-            h("span", { class: "la-tag" }, `${(a.positions || []).length} placements`)),
+            h("span", { class: asConflict ? "la-tag warn" : "la-tag" }, `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`),
+            h("span", { class: "la-tag" }, `${(a.positions || []).length} placements`),
+            !cbo() && a.daily_budget ? h("span", { class: "la-tag ai" }, `${fmt.inr(a.daily_budget)}/day ABO`) : null),
           h("div", { class: "la-pc-acts" },
             combineBtn,
             h("button", { type: "button", class: "btn line sm", onclick: (e) => {
@@ -1791,12 +2100,15 @@
         h("div", { class: "la-as-body" },
           a.playbook_why ? h("p", { class: "la-st-note" }, a.playbook_why) : null,
           h("div", { class: "la-as-meta" },
-            h("span", null, h("b", null, "Placements: "), (a.positions || []).map(posLabel).join(", ")),
+            h("span", null, h("b", null, "Placements: "), (a.positions || []).map(posLabel).join(", ") || "None selected"),
             h("span", null, h("b", null, "Excluded: "), `${(a.exclusions || []).length} past-buyer audience(s) + all losing placements`)),
           edBox,
           h("div", { class: "la-as-ads" }, boundAds.map((ad) => {
             const sitePages = P.site_pages || [];
             const utmTpl = P.utm_template || "utm_source=Meta&utm_medium=Ads&utm_campaign={{campaign.name}}&utm_content={{ad.name}}";
+            const ctaSel = h("select", { class: "field sm la-cta-sel", "aria-label": "Call to action button" },
+              (D.options.ctas || Object.keys(CTA)).map((k) => h("option", { value: k, selected: (ad.cta || "SHOP_NOW") === k || null }, CTA[k] || k)));
+            ctaSel.addEventListener("change", () => { ad.cta = ctaSel.value; S.dirty = true; save(); });
 
             if (ad.format === "carousel" && Array.isArray(ad.cards) && ad.cards.length >= 2) {
               const syncCards = () => {
@@ -1810,6 +2122,8 @@
                 ad.description = ad.cards[0].description || "";
                 S.dirty = true;
               };
+              const carNameInp = h("input", { class: "field sm la-ad-nm", value: ad.name || `Carousel (${ad.cards.length} cards)`, "aria-label": "Carousel ad name" });
+              carNameInp.addEventListener("input", () => { ad.name = carNameInp.value; S.dirty = true; });
               const splitBtn = h("button", {
                 type: "button", class: "btn line sm",
                 onclick: () => {
@@ -1819,7 +2133,8 @@
                     source: "upload", format: "individual", upload: cd.upload,
                     name: `${c.name || "Ad"} - Card #${ci + 1}`, aspect: cd.aspect, kind: cd.kind, url: cd.url, scan: cd.scan,
                     primary_text: ad.primary_text, primary_texts: ad.primary_texts,
-                    headline: cd.headline, headlines: [cd.headline], description: cd.description, descriptions: [cd.description],
+                    headline: cd.headline, headlines: (P.headlines && P.headlines.length) ? P.headlines : [cd.headline],
+                    description: cd.description, descriptions: (P.descriptions && P.descriptions.length) ? P.descriptions : [cd.description],
                     cta: ad.cta, link_url: cd.link_url, base_url: cd.base_url, url_page_title: cd.url_page_title,
                     url_source: cd.url_source, url_reason: cd.url_reason, adset_indexes: ad.adset_indexes,
                   }));
@@ -1832,8 +2147,9 @@
               return h("div", { class: "la-car-deck" },
                 h("div", { class: "la-car-head" },
                   h("div", { class: "la-sc-top" },
-                    h("strong", null, ad.name || `Carousel (${ad.cards.length} cards)`),
-                    h("span", { class: "la-tag ai" }, "Carousel · 1 headline + sub-headline per card"),
+                    carNameInp,
+                    ctaSel,
+                    h("span", { class: "la-tag ai" }, "Feed Carousel · 1 headline + sub-headline per card"),
                     h("span", { class: "la-tag" }, "Card order locked · Drag to reorder")),
                   splitBtn),
                 P.carousel_meta?.order_reason ? h("small", { class: "muted" }, P.carousel_meta.order_reason) : null,
@@ -1901,6 +2217,14 @@
                 })));
             }
 
+            const adNmInp = h("input", { class: "field sm la-ad-nm", value: ad.name || "", "aria-label": "Ad name" });
+            adNmInp.addEventListener("input", () => { ad.name = adNmInp.value; S.dirty = true; });
+            const moveAsSel = d.adsets.length > 1
+              ? h("select", { class: "field sm la-as-move", "aria-label": "Assigned ad set", onchange: (e) => {
+                ad.adset_indexes = [+e.target.value];
+                S.dirty = true; save(); renderAutoView(autoHost, manualWrap);
+              } }, d.adsets.map((asOpt, idxOpt) => h("option", { value: String(idxOpt), selected: idxOpt === ai || null }, `Ad set ${idxOpt + 1}: ${(asOpt.name || autoName(asOpt)).slice(0, 28)}`)))
+              : null;
             const urlInp = h("input", { class: "field sm la-ad-url", type: "url", value: ad.link_url || "", placeholder: "Destination URL + UTMs…" });
             urlInp.addEventListener("input", () => { ad.link_url = urlInp.value.trim(); ad.url_source = "user_override"; S.dirty = true; });
             const pagePick = sitePages.length ? h("select", { class: "field sm la-pg-sel", "aria-label": "Pick brand site page" },
@@ -1927,12 +2251,12 @@
                 : h("img", { class: "la-sc-th", src: ad.url, alt: ad.name }),
               h("div", { class: "la-as-adi" },
                 h("div", { class: "la-sc-top" },
-                  h("strong", null, ad.name),
+                  adNmInp,
+                  ctaSel,
+                  moveAsSel,
                   ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
                   ad.scan?.visual_archetype ? h("span", { class: "la-tag ai" }, String(ad.scan.visual_archetype).replace(/_/g, " ")) : null,
-                  ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null,
-                  ad.scan?.angle ? h("span", { class: "la-tag" }, String(ad.scan.angle).replace(/_/g, " ")) : null,
-                  ad.scan?.hook ? h("span", { class: "la-tag" }, String(ad.scan.hook).replace(/_/g, " ")) : null),
+                  ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null),
                 ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null,
                 h("div", { class: "la-ad-urlrow" },
                   h("span", { class: "la-tag ai", title: ad.url_reason || "" }, `${srcBadge} + UTMs`),
@@ -1943,7 +2267,7 @@
       return det;
     });
 
-    // 3. Ad Copies & Headlines Card (generated from Playbook + RAG, inline-editable + sample-copy regenerator)
+    // 3. Primary Copy Card (inline-editable + add variant + sample-copy regenerator + RAG disclosures)
     const pSampleTa = h("textarea", { class: "field la-sample-ta", rows: 2, placeholder: "Paste a sample ad copy here to regenerate variations & add emojis…" });
     pSampleTa.value = A.sampleCopy || "";
     pSampleTa.addEventListener("input", () => { A.sampleCopy = pSampleTa.value; });
@@ -1963,7 +2287,10 @@
           body: { sample_copy: s, n_primary: A.nPrimary, n_headlines: A.nHeadlines, emoji_style: A.emojiStyle || "tasteful", sample_mode: A.sampleMode || "preserve", note: A.note || "" },
         });
         P.primary_texts = r.primary_texts || P.primary_texts;
-        if ((r.headlines || []).length) P.headlines = r.headlines;
+        if ((r.headlines || []).length) {
+          P.headlines = r.headlines;
+          P.headline_items = r.headlines.map((t) => ({ text: String(t || ""), selected: true }));
+        }
         syncCopyToAds();
         await save();
         K.toast(`Generated ${P.primary_texts.length} variations with ${A.emojiStyle || "tasteful"} emojis.`, "ok");
@@ -1975,36 +2302,39 @@
       h("summary", { class: "la-sample-sum" }, h("span", null, "Paste sample copy to regenerate variations & add emojis")),
       h("div", { class: "la-sample-body" }, pSampleTa, h("div", { class: "la-sample-opts" }, pEmojiSel, regenBtn)));
 
-    const hasOnlyCarousel = (d.ads || []).length > 0 && (d.ads || []).every((x) => x.format === "carousel");
+    const activePrimaryCnt = (P.primary_texts || []).filter((x) => x.selected !== false && (x.text || "").trim()).length;
+    const addPrimaryBtn = (P.primary_texts || []).length < 5 ? h("button", {
+      type: "button", class: "btn line sm",
+      onclick: (e) => {
+        e.preventDefault(); e.stopPropagation();
+        P.primary_texts.push({ id: `p${P.primary_texts.length + 1}`, label: `Custom Copy ${P.primary_texts.length + 1}`, text: "", angle: "custom", inspired_by: "Added by buyer", selected: true });
+        renderAutoView(autoHost, manualWrap);
+      },
+    }, "+ Add primary text") : null;
+
     const copyCard = h("details", { class: "card la-as-det", open: true },
       h("summary", { class: "la-as-sum" },
         h("div", { class: "la-as-title" },
-          h("span", { class: "la-as-n" }, "Copy"),
-          h("strong", null, hasOnlyCarousel ? `${(P.primary_texts || []).length} Primary texts (Carousel cards have 1 headline each)` : `${(P.primary_texts || []).length} Primary texts & ${(P.headlines || []).length} Headlines`),
-          h("span", { class: "la-tag ai" }, (A.sampleCopy || "").trim() ? "From Sample Copy + Playbooks" : "From Ad Copy Playbook + RAG"))),
+          h("span", { class: "la-as-n" }, "Primary Copy"),
+          h("strong", null, `${activePrimaryCnt} active primary text${activePrimaryCnt === 1 ? "" : "s"}`),
+          h("span", { class: "la-tag ai" }, (A.sampleCopy || "").trim() ? "From Sample Copy + Playbooks" : "From Ad Copy Playbook + RAG")),
+        h("div", { class: "la-pc-acts" }, addPrimaryBtn)),
       h("div", { class: "la-as-body" },
         sampleInline,
-        h("div", { class: "la-cp-list" }, (P.primary_texts || []).map((pt) => {
-          const ta = h("textarea", { class: "field la-cp-ta", rows: 3 });
+        h("div", { class: "la-cp-list" }, (P.primary_texts || []).map((pt, pi) => {
+          const ta = h("textarea", { class: "field la-cp-ta", rows: 3, placeholder: "Write primary ad text…" });
           ta.value = pt.text || "";
           ta.addEventListener("input", () => { pt.text = ta.value; syncCopyToAds(); });
           return h("div", { class: ["la-cp-item", pt.selected !== false && "on"] },
             h("div", { class: "la-cp-ih" },
               h("label", { class: "la-cp-chk" },
-                h("input", { type: "checkbox", checked: pt.selected !== false, onchange: (e) => { pt.selected = e.target.checked; syncCopyToAds(); } }),
-                h("strong", null, pt.label || "Primary text")),
-              h("small", { class: "muted" }, pt.inspired_by || "")),
+                h("input", { type: "checkbox", checked: pt.selected !== false, onchange: (e) => { pt.selected = e.target.checked; syncCopyToAds(); renderAutoView(autoHost, manualWrap); } }),
+                h("strong", null, pt.label || `Primary text ${pi + 1}`)),
+              h("div", { class: "la-pc-acts" },
+                h("small", { class: "muted" }, pt.inspired_by || ""),
+                (P.primary_texts || []).length > 1 ? h("button", { type: "button", class: "la-up-rm", title: "Remove copy", onclick: () => { P.primary_texts.splice(pi, 1); syncCopyToAds(); renderAutoView(autoHost, manualWrap); } }, "×") : null)),
             ta);
         })),
-        hasOnlyCarousel
-          ? h("small", { class: "muted" }, "Headlines & sub-headlines are configured 1 per card inside the Carousel deck above.")
-          : h("div", { class: "la-hl-row" },
-            h("span", { class: "la-pub-lbl" }, "Headlines (click to edit)"),
-            h("div", { class: "la-hl-grid" }, (P.headlines || []).map((hl, hi) => {
-              const inp = h("input", { class: "field sm", value: hl || "" });
-              inp.addEventListener("input", () => { P.headlines[hi] = inp.value; syncCopyToAds(); });
-              return inp;
-            }))),
         (P.rag_matches || []).length ? h("details", { class: "la-rag-det" },
           h("summary", null, `See ${(P.rag_matches || []).length} archetype-matched winners & doc examples used (RAG)`),
           h("ul", { class: "la-rag-ul" }, P.rag_matches.map((m) => h("li", null,
@@ -2016,7 +2346,58 @@
           h("ul", { class: "la-rag-ul" }, P.avoid_patterns.map((m) => h("li", null,
             h("b", null, `${m.roas ?? 0}× ROAS (${fmt.inr(m.spend || 0)})`), " — ", m.ad_name || m.headline || m.excerpt)))) : null));
 
-    // 4. 1-Click Publish Action Bar
+    // 4. Dedicated Separate Headlines & Descriptions Card
+    const hasOnlyCarousel = (d.ads || []).length > 0 && (d.ads || []).every((x) => x.format === "carousel");
+    const hasCarousel = (d.ads || []).some((x) => x.format === "carousel");
+    const activeHlCnt = (P.headline_items || []).filter((x) => x.selected !== false && (x.text || "").trim()).length;
+    const addHlBtn = !hasOnlyCarousel && (P.headline_items || []).length < 5 ? h("button", {
+      type: "button", class: "btn line sm",
+      onclick: (e) => {
+        e.preventDefault(); e.stopPropagation();
+        P.headline_items.push({ text: "", selected: true });
+        renderAutoView(autoHost, manualWrap);
+      },
+    }, "+ Add headline") : null;
+
+    const headlinesCard = h("details", { class: "card la-as-det", open: true },
+      h("summary", { class: "la-as-sum" },
+        h("div", { class: "la-as-title" },
+          h("span", { class: "la-as-n" }, "Headlines"),
+          h("strong", null, hasOnlyCarousel ? "Configured 1 per card inside Carousel deck above" : `${activeHlCnt} active headline${activeHlCnt === 1 ? "" : "s"} & ${(P.descriptions || []).filter((x) => String(x || "").trim()).length} descriptions`),
+          hasCarousel && !hasOnlyCarousel ? h("span", { class: "la-tag ai" }, "Applies to Individual Ads (Carousel cards edited inline above)") : h("span", { class: "la-tag" }, "≤ 40 chars recommended")),
+        h("div", { class: "la-pc-acts" }, addHlBtn)),
+      h("div", { class: "la-as-body" },
+        hasOnlyCarousel
+          ? h("small", { class: "muted" }, "Every Carousel card has its own dedicated Headline & Sub-headline input inside the Carousel deck above.")
+          : [
+            h("div", { class: "la-hl-list" }, (P.headline_items || []).map((hiObj, hi) => {
+              const cntBadge = h("span", { class: ["la-char-cnt", (hiObj.text || "").length > 40 && "over"] }, `${(hiObj.text || "").length}/40`);
+              const inp = h("input", { class: "field sm la-hl-inp", type: "text", maxLength: 80, value: hiObj.text || "", placeholder: `Headline ${hi + 1} (≤ 40 chars)…` });
+              inp.addEventListener("input", () => {
+                hiObj.text = inp.value;
+                cntBadge.textContent = `${inp.value.length}/40`;
+                cntBadge.classList.toggle("over", inp.value.length > 40);
+                syncCopyToAds();
+              });
+              return h("div", { class: ["la-hl-item", hiObj.selected !== false && "on"] },
+                h("input", { type: "checkbox", checked: hiObj.selected !== false, onchange: (e) => { hiObj.selected = e.target.checked; syncCopyToAds(); renderAutoView(autoHost, manualWrap); } }),
+                h("span", { class: "la-ord-num" }, `H${hi + 1}`),
+                inp,
+                cntBadge,
+                (P.headline_items || []).length > 1 ? h("button", { type: "button", class: "la-up-rm", title: "Remove headline", onclick: () => { P.headline_items.splice(hi, 1); syncCopyToAds(); renderAutoView(autoHost, manualWrap); } }, "×") : null);
+            })),
+            h("div", { class: "la-hl-row" },
+              h("div", { class: "la-ie-sec-top" },
+                h("span", { class: "la-pub-lbl" }, "Link Descriptions (≤ 30 chars)"),
+                (P.descriptions || []).length < 5 ? h("button", { type: "button", class: "la-qchip", onclick: () => { P.descriptions.push(""); renderAutoView(autoHost, manualWrap); } }, "+ Add description") : null),
+              h("div", { class: "la-hl-grid" }, (P.descriptions || []).map((desc, di) => {
+                const dInp = h("input", { class: "field sm", type: "text", maxLength: 60, value: desc || "", placeholder: `Description ${di + 1} (≤ 30 chars)…` });
+                dInp.addEventListener("input", () => { P.descriptions[di] = dInp.value; syncCopyToAds(); });
+                return dInp;
+              }))),
+          ]));
+
+    // 5. 1-Click Publish Action Bar (with live launch summary)
     const actBtn = h("button", { type: "button", class: "btn primary la-pub-cta" },
       D.mode === "read" ? "Write plan (dry run)" : A.publishLive && canPublish ? "Publish live to Meta" : "Create in Meta as Draft");
     const modeSeg = canPublish ? K.seg([
@@ -2035,14 +2416,22 @@
       confirmCreate(actBtn, resultBox);
     });
 
+    const pubSummary = [
+      `${fmt.inr(dailyTotal())}/day ${c.budget_level || "CBO"}`,
+      `${d.adsets.length} ad set${d.adsets.length === 1 ? "" : "s"} · ${d.ads.length} ad${d.ads.length === 1 ? "" : "s"}`,
+      sched.end_date && sched.auto_pause_on_end ? `Auto-pause ${sched.end_date} ${sched.end_time || "23:59"}` : null,
+      vr.mode === "attach_id" && vr.rule_set_id ? `Value Rule Set #${vr.rule_set_id}` : null,
+      "All Meta creative enhancements OFF",
+    ].filter(Boolean).join(" · ");
+
     const pubBar = h("section", { class: "card la-pub-bar" },
       h("div", { class: "la-pb-info" },
         h("strong", null, "Ready to launch via your Claude subscription + Meta MCP"),
-        h("small", { class: "muted" }, P.rationale?.placements || "Manual placements · All 22 Meta creative enhancements locked OFF.")),
+        h("small", { class: "muted" }, pubSummary)),
       h("div", { class: "la-pb-acts" }, modeSeg, actBtn),
       resultBox);
 
-    return h("div", { class: "la-prop-wrap" }, campCard, ...adsetNodes, copyCard, pubBar);
+    return h("div", { class: "la-prop-wrap" }, campCard, ...adsetNodes, copyCard, headlinesCard, pubBar);
   }
 
   function renderHistoryCard() {

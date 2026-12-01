@@ -658,16 +658,44 @@ def check(draft: dict, d: dict) -> dict:
             warns.append({"where": w, "text": f"Ad set {i} does not leave out past buyers."})
         if a.get("preset") == "retargeting" and set(a.get("include") or []) & set(a.get("exclusions") or []):
             errs.append({"where": w, "text": f"Ad set {i} includes and leaves out the same audience."})
-    # overlap: two ad sets reaching the same people
+    # overlap: two ad sets reaching the same people on overlapping placements
     for i in range(len(adsets)):
         for j in range(i + 1, len(adsets)):
             a, b = adsets[i], adsets[j]
+            # Disjoint manual placements (e.g. Stories/Reels 9:16 vs Feeds 4:5/1:1) do not bid against each other
+            if a.get("placements") == "manual" and b.get("placements") == "manual":
+                pa, pb = set(a.get("positions") or []), set(b.get("positions") or [])
+                if pa and pb and not (pa & pb):
+                    continue
             same_pre = a.get("preset") == b.get("preset") and a.get("preset") != "lookalike"
             shared = set(a.get("include") or []) & set(b.get("include") or [])
             if same_pre or shared:
                 warns.append({"where": f"adset:{j + 1}", "text": f"Ad sets {i + 1} and {j + 1} reach the same people, so they bid against each other."})
             elif {a.get("preset"), b.get("preset")} == {"broad", "lookalike"}:
                 warns.append({"where": f"adset:{j + 1}", "text": f"Broad already covers lookalike people; ad sets {i + 1} and {j + 1} overlap."})
+    # Stage <-> audience consistency warning
+    st_upper = str(c.get("stage") or "").upper()
+    if st_upper == "TOF" and any(a.get("preset") == "retargeting" for a in adsets):
+        warns.append({"where": "campaign", "text": "Stage is TOF (Top of Funnel) but an ad set targets Retargeting. Switch audience to Broad/Lookalike or change stage to BOF."})
+    # Schedule validation (start_date / end_date / auto-pause)
+    sched = c.get("schedule") if isinstance(c.get("schedule"), dict) else None
+    if sched:
+        sd = str(sched.get("start_date") or "").strip()
+        ed = str(sched.get("end_date") or "").strip()
+        if sd and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", sd):
+            errs.append({"where": "campaign", "text": "Start date must be YYYY-MM-DD."})
+        if ed and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ed):
+            errs.append({"where": "campaign", "text": "End date must be YYYY-MM-DD."})
+        if sd and ed and re.fullmatch(r"\d{4}-\d{2}-\d{2}", sd) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", ed) and ed < sd:
+            errs.append({"where": "campaign", "text": "End date cannot be earlier than start date."})
+        if c.get("is_sale") and not ed:
+            warns.append({"where": "campaign", "text": "This looks like a sale campaign without an end date — set an end date so it pauses automatically when the sale ends."})
+    # Value Rules validation (optional rule_set_id)
+    vr_cfg = c.get("value_rules") if isinstance(c.get("value_rules"), dict) else None
+    if vr_cfg and vr_cfg.get("enabled") and vr_cfg.get("mode") == "attach_id":
+        rid = str(vr_cfg.get("rule_set_id") or "").strip()
+        if rid and not rid.isdigit():
+            errs.append({"where": "campaign", "text": "Value Rule Set ID must be numeric (digits only from Ads Manager)."})
     cpa = ((d.get("data") or {}).get("account") or {}).get("cpa")
     if cpa and budgets:
         per = min(budgets) * 7 / cpa
@@ -1061,8 +1089,16 @@ def create(root: Path, body: dict, by: str = "owner", runner=None, post=None, sl
     _log(root, rec)
     _mark_draft(root, draft.get("id"), status, tid, dict(draft))
     plan_file = f"outputs/act/dry_run/{tid}.json" if status == "dry_run" else "outputs/act/mcp_queue.json"
+    sched = (draft.get("campaign") or {}).get("schedule") if isinstance((draft.get("campaign") or {}).get("schedule"), dict) else None
     out = {**rec, "dry_run": cfg["dry_run"], "plan_file": plan_file, "warnings": chk["warnings"],
            "calls": [{"ref": c["ref"], "tool": c["tool"]} for c in plan["mcp"]], "pending": plan["pending"]}
+    if sched and str(sched.get("end_date") or "").strip() and sched.get("auto_pause_on_end"):
+        out["planned_schedule"] = {
+            "start_date": str(sched.get("start_date") or ""),
+            "end_date": str(sched.get("end_date") or ""),
+            "end_time": str(sched.get("end_time") or "23:59"),
+            "auto_pause_on_end": True,
+        }
     publish_live = bool(body.get("publish_live")) and cfg.get("mode") == "publish"
     if status == "running":                     # never in dry run: only a queued live launch with the CLI here
         st0 = _run_start(tid, plan)
@@ -1072,7 +1108,8 @@ def create(root: Path, body: dict, by: str = "owner", runner=None, post=None, sl
         _write_run(root, tid, st0)
         th = threading.Thread(target=_run_live, args=(root, tid, plan["mcp"], plan["account_id"]),
                               kwargs={"runner": runner, "post": post, "sleep": sleep, "draft_id": draft.get("id"),
-                                      "name": plan["after"]["campaign_name"], "publish_live": publish_live}, daemon=True)
+                                      "name": plan["after"]["campaign_name"], "publish_live": publish_live,
+                                      "schedule": sched, "by": by}, daemon=True)
         RUNS[tid] = th
         th.start()
         out["status_url"] = f"/api/desk/launch/status?id={tid}"
@@ -1377,7 +1414,7 @@ def _run_live(root: Path, tid: str, calls: list[dict], account_id: str, **kw) ->
 
 
 def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runner=None, post=None, sleep=time.sleep,
-                  draft_id=None, name: str = "", publish_live: bool = False) -> dict:
+                  draft_id=None, name: str = "", publish_live: bool = False, schedule: dict | None = None, by: str = "owner") -> dict:
     """Uploads, then the plan's calls, writing the progress file after every step. Never raises. When publish_live is
     True (explicit user choice in Publish mode), activates the new campaign via ads_activate_entity after all creates."""
     from core.memory.episodic_ledger import append_event  # noqa: PLC0415
@@ -1434,6 +1471,25 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
             pass
     made = [s for s in st["steps"] if s.get("tool") != "upload"]
     st["ads_manager"] = ads_manager_link(account_id, st.get("campaign_id"))
+    if st["status"] == "created" and st.get("campaign_id") and isinstance(schedule, dict):
+        end_d = str(schedule.get("end_date") or "").strip()
+        end_t = str(schedule.get("end_time") or "23:59").strip() or "23:59"
+        if end_d and schedule.get("auto_pause_on_end") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", end_d):
+            try:
+                from core.console import scheduler  # noqa: PLC0415
+                hhmm = end_t if re.fullmatch(r"\d{2}:\d{2}(?::\d{2})?", end_t) else "23:59"
+                run_at = f"{end_d}T{hhmm}" if len(hhmm) == 5 else f"{end_d}T{hhmm}"
+                job = scheduler.add_job(root, {
+                    "action": "pause",
+                    "level": "campaign",
+                    "entity_id": str(st["campaign_id"]),
+                    "entity_name": name or f"Campaign {st['campaign_id']}",
+                    "run_at": run_at,
+                    "why": "Scheduled auto-pause from Autonomous Launch Studio",
+                }, by=by)
+                st["scheduled_auto_pause"] = {"id": job["id"], "run_at": job["run_at"], "title": job["title"]}
+            except Exception as e:  # noqa: BLE001
+                st["schedule_error"] = str(e)[:180]
     if st["status"] == "created":
         if st.get("published_live"):
             st["result"] = f"Published live in Meta: campaign {st['campaign_id']} is now ACTIVE."
@@ -1445,6 +1501,8 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                             "Nothing spends until someone publishes it." if st["staged_as_draft"] else
                             f"Created paused in Meta: campaign {st['campaign_id']}. Nothing spends until someone switches it on "
                             "in Ads Manager.")
+        if st.get("scheduled_auto_pause"):
+            st["result"] += f" Auto-pause scheduled for {st['scheduled_auto_pause']['run_at'].replace('T', ' ')}."
     else:
         st["result"] = (f"Not made: {st['error']}" + (f" Made before it stopped, all paused or in the draft: "
                         + ", ".join(f"{s['label']} {s['id']}" for s in made) + ". Delete them in Ads Manager, or keep them."

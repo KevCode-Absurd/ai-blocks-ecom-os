@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from core.console import api, controls, launch
@@ -722,11 +722,193 @@ def _clean_card_subheadline(sc: dict, trust_line: str) -> str:
     return (trust_line or "Handcrafted · Shop now")[:30]
 
 
+def _classify_creative_mix(
+    scans: list[dict],
+    orig_names: dict | None = None,
+    note: str = "",
+    force_fmt: str = "",
+) -> dict:
+    """Deterministic media-buyer aspect-ratio & format classifier.
+
+    Hard rules:
+    - 9:16 assets route strictly to Stories & Reels; 1:1 / 4:5 / 16:9 assets route to Feeds & Explore.
+    - Mixed 9:16 + Feed batches are NEVER auto-combined into a single Carousel:
+      * 1 Story + 1 Feed (or <2 feed creatives) -> 'individual' (placement-routed single ads).
+      * N Stories + M Feed (M >= 2 with sequence/carousel cues, or M >= 3 same-ratio feed images) -> 'split'
+        (N individual Story/Reels ads + 1 M-card Feed Carousel).
+      * Other mixed batches -> 'individual' (with 'split' available as 1-click option when M >= 2).
+    """
+    orig_names = orig_names or {}
+    note_l = (note or "").lower()
+    force_fmt = (force_fmt or "").strip().lower()
+
+    seq_info: list[tuple[int, int | None, bool, str]] = []
+    carousel_name_hits = 0
+    for idx, sc in enumerate(scans):
+        nm = str(orig_names.get(sc["upload"]) or sc["upload"])
+        num, explicit_kw = _extract_seq_num(nm)
+        if _CAROUSEL_CUE_RE.search(_clean_orig_stem(nm)):
+            carousel_name_hits += 1
+        seq_info.append((idx, num, explicit_kw, nm))
+
+    numbered = [(idx, num, kw) for idx, num, kw, _ in seq_info if num is not None]
+    distinct_nums = {num for _, num, _ in numbered}
+    has_file_sequence = len(numbered) >= 2 and len(distinct_nums) >= 2
+
+    stories_idx = [i for i, s in enumerate(scans) if (s.get("aspect") or "") == "9:16"]
+    feeds_idx = [i for i, s in enumerate(scans) if (s.get("aspect") or "") != "9:16"]
+    feed_aspects = sorted({str(scans[i].get("aspect") or "1:1") for i in feeds_idx})
+    aspects_set = sorted({str(s.get("aspect") or "1:1") for s in scans})
+    n_total = len(scans)
+    n_stories = len(stories_idx)
+    n_feeds = len(feeds_idx)
+    has_mixed = bool(stories_idx and feeds_idx)
+
+    feed_numbered = [seq_info[i][1] for i in feeds_idx if seq_info[i][1] is not None]
+    feed_has_seq = len(feed_numbered) >= 2 and len(set(feed_numbered)) >= 2
+    feed_carousel_hits = sum(1 for i in feeds_idx if _CAROUSEL_CUE_RE.search(_clean_orig_stem(seq_info[i][3])))
+    feed_images_n = sum(1 for i in feeds_idx if (scans[i].get("kind") or "image") == "image")
+    feed_same_ratio = len(feed_aspects) == 1
+    feed_carousel_eligible = (
+        2 <= n_feeds <= 10
+        and (
+            feed_carousel_hits >= 2
+            or feed_has_seq
+            or (feed_images_n >= 3 and feed_same_ratio)
+            or (n_feeds >= 3 and feed_images_n == n_feeds)
+        )
+    )
+
+    can_split = has_mixed and n_feeds >= 2
+    can_single_carousel = (not has_mixed) and n_total >= 2
+
+    if force_fmt == "split" and can_split:
+        rec_fmt = "split"
+        conf = "high"
+        fmt_reason = (
+            f"Placement-split selected: {n_stories} Story/Reels (9:16) individual ad{'s' if n_stories != 1 else ''} + "
+            f"{min(n_feeds, 10)}-card Feed Carousel ({', '.join(feed_aspects)})."
+        )
+    elif force_fmt == "individual":
+        rec_fmt = "individual"
+        conf = "high"
+        fmt_reason = (
+            f"Placement-routed Individual Ads: {n_stories} Story/Reels (9:16) + {n_feeds} Feed ({', '.join(feed_aspects)}) routed to matching placements."
+            if has_mixed else "Set to Individual Ads per your selection."
+        )
+    elif force_fmt == "carousel" and n_total >= 2:
+        if has_mixed:
+            rec_fmt = "split" if can_split else "individual"
+            conf = "high"
+            fmt_reason = (
+                f"Mismatched ratios ({', '.join(aspects_set)}) cannot merge into one Carousel — "
+                + (
+                    f"split into {n_stories} Story/Reels ad{'s' if n_stories != 1 else ''} + {min(n_feeds, 10)}-card Feed Carousel."
+                    if can_split else
+                    f"routed as Individual Ads ({n_stories} Stories/Reels 9:16 + {n_feeds} Feed {', '.join(feed_aspects)})."
+                )
+            )
+        else:
+            rec_fmt = "carousel"
+            conf = "high"
+            fmt_reason = f"Set to {min(n_total, 10)}-card Carousel Ad per your selection."
+    elif n_total < 2:
+        rec_fmt = "individual"
+        conf = "high"
+        fmt_reason = "Single creative — runs as an Individual Ad routed to its matching placements."
+    elif re.search(r"\b(?:separate ads?|individual ads?|not a carousel|single image ads?)\b", note_l):
+        rec_fmt = "individual"
+        conf = "high"
+        fmt_reason = (
+            f"Individual Ads requested — routing {n_stories} Story/Reels (9:16) and {n_feeds} Feed ({', '.join(feed_aspects)}) to matching placements."
+            if has_mixed else "Individual Ads requested in brief."
+        )
+    elif has_mixed:
+        if can_split and (feed_carousel_eligible or re.search(r"\b(?:carousel|swipe|multi.?card)\b", note_l)):
+            rec_fmt = "split"
+            conf = "high"
+            fmt_reason = (
+                f"Detected {n_stories} Story/Reels (9:16) + {n_feeds} Feed ({', '.join(feed_aspects)}) creatives — "
+                f"auto-split into {n_stories} individual Story/Reels ad{'s' if n_stories != 1 else ''} and a {min(n_feeds, 10)}-card Feed Carousel."
+            )
+        else:
+            rec_fmt = "individual"
+            conf = "high"
+            fmt_reason = (
+                f"Detected {n_stories} Story/Reels (9:16) + {n_feeds} Feed ({', '.join(feed_aspects)}) creative{'s' if n_feeds != 1 else ''} — "
+                f"routed as placement-matched Individual Ads (9:16 → Stories & Reels, {', '.join(feed_aspects)} → Feeds), never merged into a Carousel."
+            )
+    elif re.search(r"\b(?:carousel|swipe|multi.?card)\b", note_l):
+        rec_fmt = "carousel"
+        conf = "high"
+        fmt_reason = f"Carousel requested in brief — organizing {min(n_total, 10)} cards in sequence with 1 headline + sub-headline per card."
+    elif n_stories == n_total:
+        rec_fmt = "individual"
+        conf = "high"
+        fmt_reason = f"{n_stories} vertical 9:16 creatives — defaulted to Individual Ads routed to Stories & Reels placements."
+    elif n_total <= 10 and (
+        carousel_name_hits >= 2
+        or (has_file_sequence and n_feeds >= 2)
+        or (n_feeds == n_total and feed_same_ratio and feed_images_n == n_total and n_total >= 3)
+    ):
+        rec_fmt = "carousel"
+        conf = "high" if (carousel_name_hits >= 2 or has_file_sequence) else "medium"
+        fmt_reason = (
+            f"Detected {n_total} cohesive feed creatives ({', '.join(feed_aspects)}) — "
+            f"auto-grouped as a {n_total}-card Carousel with 1 tailored headline & sub-headline per card."
+        )
+    else:
+        rec_fmt = "individual"
+        conf = "medium"
+        fmt_reason = (
+            f"{n_total} feed creatives ({', '.join(aspects_set)}) — defaulted to Individual Ads "
+            f"(switch to Carousel anytime with 1 click)."
+        )
+
+    placement_groups: list[dict] = []
+    if stories_idx:
+        placement_groups.append({
+            "id": "stories_reels",
+            "label": "Stories & Reels (9:16)",
+            "aspect": "9:16",
+            "format": "individual",
+            "count": n_stories,
+            "uploads": [scans[i]["upload"] for i in stories_idx],
+            "positions": list(REELS_STORIES_POS),
+        })
+    if feeds_idx:
+        placement_groups.append({
+            "id": "feeds",
+            "label": f"Feeds & Explore ({' / '.join(feed_aspects)})",
+            "aspect": "/".join(feed_aspects),
+            "format": "carousel" if rec_fmt in ("carousel", "split") else "individual",
+            "count": n_feeds,
+            "uploads": [scans[i]["upload"] for i in feeds_idx],
+            "positions": list(FEED_POS),
+        })
+
+    return {
+        "recommended_format": rec_fmt,
+        "confidence": conf,
+        "format_reason": fmt_reason,
+        "has_mixed": has_mixed,
+        "can_split": can_split,
+        "can_single_carousel": can_single_carousel,
+        "stories_idx": stories_idx,
+        "feeds_idx": feeds_idx,
+        "has_file_sequence": has_file_sequence,
+        "seq_info": seq_info,
+        "placement_groups": placement_groups,
+    }
+
+
 def organize_creatives(root: Path, body: dict) -> dict:
     """Quick intelligence check on uploaded / Drive-imported creatives:
-    1) Detects whether the batch fits a Carousel Ad vs Individual Ads.
-    2) Checks for an explicit/visual sequence order (or suggests highest-converting order).
-    3) Generates 1 tailored Headline + 1 Sub-headline + auto-matched site Landing URL per card.
+    1) Classifies aspect ratios & placement families (9:16 Stories/Reels vs 1:1/4:5 Feeds).
+    2) Enforces deterministic format rules: never merges mixed 9:16 + Feed ratios into a single Carousel;
+       splits mixed batches (e.g., 5 Stories + 5 Feed) into Stories Individual Ads + Feed Carousel.
+    3) Checks for an explicit/visual sequence order (or suggests highest-converting order).
+    4) Generates 1 tailored Headline + 1 Sub-headline + auto-matched site Landing URL per creative/card.
     """
     from core.console import playbooks  # noqa: PLC0415
 
@@ -759,59 +941,18 @@ def organize_creatives(root: Path, body: dict) -> dict:
 
     site = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}  # noqa: SLF001
     trust_line = (site.get("trust_signals") or ["Free insured delivery"])[0][:30]
-    note_l = note.lower()
-
-    # Deterministic sequence & carousel heuristics
-    seq_info: list[tuple[int, int | None, bool, str]] = []
-    carousel_name_hits = 0
-    for idx, sc in enumerate(scans):
-        nm = str(orig_names.get(sc["upload"]) or sc["upload"])
-        num, explicit_kw = _extract_seq_num(nm)
-        if _CAROUSEL_CUE_RE.search(_clean_orig_stem(nm)):
-            carousel_name_hits += 1
-        seq_info.append((idx, num, explicit_kw, nm))
-
-    numbered = [(idx, num, kw) for idx, num, kw, _ in seq_info if num is not None]
-    distinct_nums = {num for _, num, _ in numbered}
-    has_file_sequence = len(numbered) >= 2 and len(distinct_nums) >= 2
-
-    feed_count = sum(1 for s in scans if s.get("aspect") in ("1:1", "4:5"))
-    aspects_set = {s.get("aspect") for s in scans}
     n_total = len(scans)
 
-    # Heuristic format choice
-    if force_fmt in ("carousel", "individual"):
-        rec_fmt = force_fmt
-        conf = "high"
-        fmt_reason = f"Set to {'Carousel Ad' if rec_fmt == 'carousel' else 'Individual Ads'} per your selection."
-    elif n_total < 2:
-        rec_fmt = "individual"
-        conf = "high"
-        fmt_reason = "Single creative — runs as an Individual Ad (drop 2+ creatives to unlock Carousel)."
-    elif re.search(r"\b(?:carousel|swipe|multi.?card)\b", note_l):
-        rec_fmt = "carousel"
-        conf = "high"
-        fmt_reason = f"Carousel requested in brief — organizing {min(n_total, 10)} cards in sequence with 1 headline + sub-headline per card."
-    elif re.search(r"\b(?:separate ads?|individual ads?|not a carousel|single image ads?)\b", note_l):
-        rec_fmt = "individual"
-        conf = "high"
-        fmt_reason = "Individual Ads requested in brief."
-    elif n_total <= 10 and (carousel_name_hits >= 2 or (has_file_sequence and feed_count >= 2) or (feed_count == n_total and len(aspects_set) == 1 and n_total >= 3)):
-        rec_fmt = "carousel"
-        conf = "high" if (carousel_name_hits >= 2 or has_file_sequence) else "medium"
-        fmt_reason = (
-            f"Detected {n_total} sequenced/carousel feed creatives ({', '.join(sorted(aspects_set))}) — "
-            f"auto-grouped as a {n_total}-card Carousel with 1 tailored headline & sub-headline per card."
-        )
-    else:
-        rec_fmt = "individual"
-        conf = "medium"
-        fmt_reason = (
-            f"{n_total} mixed creatives ({', '.join(sorted(aspects_set))}) — defaulted to Individual Ads so each format routes cleanly "
-            f"(switch to Carousel anytime with 1 click)."
-        )
+    mix = _classify_creative_mix(scans, orig_names, note, force_fmt)
+    rec_fmt = mix["recommended_format"]
+    conf = mix["confidence"]
+    fmt_reason = mix["format_reason"]
+    has_mixed = mix["has_mixed"]
+    has_file_sequence = mix["has_file_sequence"]
+    seq_info = mix["seq_info"]
 
-    # Try fast Gemini call to refine format detection, narrative ordering, and per-card headlines/sub-headlines
+    # Try fast Gemini call to refine narrative ordering and per-card headlines/sub-headlines
+    # (deterministic aspect-ratio format rules ALWAYS take precedence when ratios are mixed)
     key = _gemini_key(root)
     ai_org = None
     if key and n_total >= 2:
@@ -822,6 +963,7 @@ def organize_creatives(root: Path, body: dict) -> dict:
                 "detected_seq_num": seq_info[i][1],
                 "kind": sc.get("kind"),
                 "aspect": sc.get("aspect"),
+                "placement_family": "stories_reels" if sc.get("aspect") == "9:16" else "feeds",
                 "product": sc.get("product"),
                 "category": sc.get("category"),
                 "visual_archetype": sc.get("visual_archetype"),
@@ -834,21 +976,29 @@ def organize_creatives(root: Path, body: dict) -> dict:
         ]
         prompt = (
             "You are a senior Meta Ads creative strategist. Given these uploaded ad creatives, decide:\n"
-            "1) Whether they work best as a 'carousel' (2-10 cohesive/sequenced cards) or 'individual' separate ads.\n"
+            "1) Format: 'carousel' (ONLY when ALL creatives share compatible feed ratios 1:1 or 4:5), "
+            "'split' (when 9:16 Stories/Reels AND >=2 Feed creatives are mixed -> Stories as individual ads + Feed as carousel), "
+            "or 'individual' (separate placement-routed ads, e.g., 1 Story 9:16 + 1 Feed 4:5 is ALWAYS 'individual', NEVER 'carousel').\n"
             "2) Whether there is a DEFINED order (numbered filenames like 1,2,3 or visual story like Countdown/Step/Intro->Details->Offer). "
-            "If yes, preserve that exact defined order! Otherwise arrange them in the highest-converting swipe order "
+            "If yes, preserve that exact defined order! Otherwise arrange them in the highest-converting order "
             "(strongest thumb-stop hook / model face first -> product showcase / detail cards -> social proof -> offer/CTA last).\n"
             "3) For EVERY creative, write 1 punchy card headline (<= 38 chars) and 1 concise sub-headline/description (<= 28 chars) tailored specifically to that creative.\n"
             "Return ONLY valid JSON with keys:\n"
-            "- recommended_format: 'carousel' | 'individual'\n"
+            "- recommended_format: 'carousel' | 'split' | 'individual'\n"
             "- confidence: 'high' | 'medium' | 'low'\n"
-            "- format_reason: 1 concise sentence (<= 22 words)\n"
+            "- format_reason: 1 concise sentence (<= 24 words)\n"
             "- has_defined_order: boolean\n"
             "- order_reason: 1 concise sentence explaining the sequence (<= 22 words)\n"
             "- ordered_items: array containing EVERY upload exactly once in the recommended order: "
-            "[{upload, role (2-3 words e.g. 'Hook / Cover', 'Product Spotlight', 'Close-Up Detail', 'Offer / CTA'), headline (<= 38 chars), subheadline (<= 28 chars)}]"
+            "[{upload, role (2-3 words e.g. 'Story Hook', 'Feed Cover', 'Product Spotlight', 'Offer / CTA'), headline (<= 38 chars), subheadline (<= 28 chars)}]"
         )
-        blob = json.dumps({"buyer_note": note or None, "force_format": force_fmt or None, "creatives": compact}, ensure_ascii=False)
+        blob = json.dumps({
+            "buyer_note": note or None,
+            "force_format": force_fmt or None,
+            "mixed_aspect_ratios": has_mixed,
+            "deterministic_format": rec_fmt,
+            "creatives": compact,
+        }, ensure_ascii=False)
         ai_org = _gemini_json(key, [{"text": prompt + "\n\nDATA:\n" + blob}], timeout=22, max_tokens=1600)
 
     by_upload = {sc["upload"]: sc for sc in scans}
@@ -859,14 +1009,31 @@ def organize_creatives(root: Path, body: dict) -> dict:
 
     if isinstance(ai_org, dict) and isinstance(ai_org.get("ordered_items"), list) and ai_org["ordered_items"]:
         ai_used = True
-        if force_fmt not in ("carousel", "individual"):
+        if force_fmt not in ("carousel", "individual", "split"):
             af = str(ai_org.get("recommended_format") or "").lower()
-            if af in ("carousel", "individual") and not (af == "carousel" and n_total < 2):
-                rec_fmt = af
-            if ai_org.get("confidence") in ("high", "medium", "low"):
-                conf = str(ai_org["confidence"])
-            if str(ai_org.get("format_reason") or "").strip():
-                fmt_reason = str(ai_org["format_reason"]).strip()[:180]
+            ai_reason = str(ai_org.get("format_reason") or "").strip()[:180]
+            if has_mixed:
+                # Hard guard: NEVER let LLM merge mismatched 9:16 + Feed ratios into a single carousel
+                if af == "split" and mix["can_split"]:
+                    rec_fmt = "split"
+                    if ai_reason and "carousel" not in ai_reason.lower()[:12]:
+                        fmt_reason = ai_reason
+                elif af == "individual":
+                    rec_fmt = "individual"
+                    if ai_reason:
+                        fmt_reason = ai_reason
+                # If LLM returned 'carousel' on mixed ratios, ignore it & keep deterministic rec_fmt + fmt_reason!
+            else:
+                if af in ("carousel", "individual") and not (af == "carousel" and n_total < 2):
+                    # Also guard against pure 9:16 vertical batches being forced into carousel without brief request
+                    if af == "carousel" and len(mix["stories_idx"]) == n_total and "carousel" not in note.lower():
+                        rec_fmt = "individual"
+                    else:
+                        rec_fmt = af
+                        if ai_reason:
+                            fmt_reason = ai_reason
+                if ai_org.get("confidence") in ("high", "medium", "low"):
+                    conf = str(ai_org["confidence"])
         has_defined_order = bool(ai_org.get("has_defined_order")) or has_file_sequence
         order_reason = str(ai_org.get("order_reason") or "").strip()[:180]
         seen = set()
@@ -901,6 +1068,8 @@ def organize_creatives(root: Path, body: dict) -> dict:
         else:
             ranked = sorted(range(n_total), key=lambda i: (_role_priority(scans[i]), i))
             order_reason = (
+                "Placement-matched order: Stories/Reels (9:16) route to vertical placements and Feed creatives route to Feeds."
+                if has_mixed else
                 "Suggested high-converting order: strongest hook / hero first → product details → offer/CTA last. Drag cards to adjust."
                 if n_total >= 2 else "Single creative ready to launch."
             )
@@ -913,10 +1082,19 @@ def organize_creatives(root: Path, body: dict) -> dict:
                 "subheadline": _clean_card_subheadline(sc, trust_line),
             })
 
-    # Enrich each ordered item with media metadata + auto-matched site page URL + UTMs
+    # Recompute placement_groups aligned with final resolved rec_fmt
+    placement_groups = []
+    for pg in mix["placement_groups"]:
+        pg_copy = dict(pg)
+        if pg_copy["id"] == "feeds":
+            pg_copy["format"] = "carousel" if rec_fmt in ("carousel", "split") else "individual"
+        placement_groups.append(pg_copy)
+
+    # Enrich each ordered item with media metadata + placement family + auto-matched site page URL + UTMs
     final_items = []
     for pos, it in enumerate(ordered_items, 1):
         sc = by_upload[it["upload"]]
+        is_story = (sc.get("aspect") or "") == "9:16"
         q = f"{sc.get('product', '')} {sc.get('category', '')} {it['headline']} {sc.get('visual_summary', '')} {orig_names.get(it['upload'], it['upload'])} {note}"
         url_info = playbooks.resolve_destination_url(root, q)
         final_items.append({
@@ -925,6 +1103,8 @@ def organize_creatives(root: Path, body: dict) -> dict:
             "original_name": orig_names.get(it["upload"]) or _clean_orig_stem(it["upload"]),
             "kind": sc.get("kind"),
             "aspect": sc.get("aspect"),
+            "placement_family": "stories_reels" if is_story else "feeds",
+            "target_placements_label": "Stories & Reels (9:16)" if is_story else "Feeds & Explore",
             "url": sc.get("url"),
             "role": it["role"] or _default_role_label(pos - 1, len(ordered_items), sc),
             "headline": it["headline"],
@@ -944,6 +1124,10 @@ def organize_creatives(root: Path, body: dict) -> dict:
         "recommended_format": rec_fmt,
         "confidence": conf,
         "format_reason": fmt_reason,
+        "has_mixed_aspects": has_mixed,
+        "can_split": mix["can_split"],
+        "can_single_carousel": mix["can_single_carousel"],
+        "placement_groups": placement_groups,
         "has_defined_order": has_defined_order,
         "order_reason": order_reason or "Ready — drag cards anytime to customize order.",
         "items": final_items,
@@ -989,18 +1173,55 @@ def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
         return []
 
 
+def _reconcile_stage_and_audience(
+    stage: str,
+    aud_preset: str,
+    d: dict,
+    *,
+    explicit_aud: bool = False,
+) -> tuple[str, str]:
+    """Ensure funnel stage and audience preset never contradict each other.
+
+    Hard rule: TOF (Top of Funnel) NEVER defaults to retargeting unless the buyer explicitly asked for retargeting.
+    BOF defaults to retargeting when retargeting audiences exist.
+    """
+    st = str(stage or "TOF").upper()
+    if st not in ("TOF", "MOF", "BOF"):
+        st = "TOF"
+    au = str(aud_preset or "broad").lower()
+    if au not in ("broad", "lookalike", "retargeting"):
+        au = "broad"
+
+    default_prospect = str((d.get("adset") or {}).get("preset") or "broad").lower()
+    if default_prospect not in ("broad", "lookalike"):
+        default_prospect = "broad"
+    has_retarget = bool((d.get("audiences") or {}).get("retargeting"))
+
+    if st == "TOF" and au == "retargeting" and not explicit_aud:
+        au = default_prospect
+    elif st == "BOF" and au != "retargeting" and not explicit_aud and has_retarget:
+        au = "retargeting"
+    elif au == "retargeting" and not has_retarget:
+        au = default_prospect
+    return st, au
+
+
 def _infer_stage_and_audience(prompt: str, scans: list[dict], d: dict) -> tuple[str, str]:
     p = (prompt or "").lower()
     if any(w in p for w in ("retarget", "bof", "cart", "visitor", "engager", "warm")):
-        return "BOF", "retargeting"
+        return _reconcile_stage_and_audience("BOF", "retargeting", d, explicit_aud=True)
     if any(w in p for w in ("lookalike", "lal", "mof", "similar")):
-        return "MOF", "lookalike"
+        return _reconcile_stage_and_audience("MOF", "lookalike", d, explicit_aud=True)
+    if any(w in p for w in ("tof", "top of funnel", "prospect", "broad", "cold audience", "new customer")):
+        return _reconcile_stage_and_audience("TOF", "broad", d, explicit_aud=False)
     if scans:
         st = str(scans[0].get("recommended_stage") or "TOF").upper()
         au = str(scans[0].get("recommended_audience") or "broad").lower()
         if st in ("TOF", "MOF", "BOF") and au in ("broad", "retargeting", "lookalike"):
-            return st, au
-    return str((d.get("campaign") or {}).get("stage") or "TOF"), str((d.get("adset") or {}).get("preset") or "broad")
+            return _reconcile_stage_and_audience(st, au, d, explicit_aud=False)
+    raw_st = str((d.get("campaign") or {}).get("stage") or "TOF")
+    raw_au = str((d.get("adset") or {}).get("preset") or "broad")
+    return _reconcile_stage_and_audience(raw_st, raw_au, d, explicit_aud=False)
 
 
 def _extract_budget(prompt: str, default_budget: int) -> int:
@@ -1334,14 +1555,287 @@ def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> 
 
 # ------------------------------------------------------------------ Autonomous Playbook-Driven Launch (v4.1)
 
+_SALE_EVENT_PATTERNS = (
+    (r"\bblack\s*friday\b", "Black Friday Sale"),
+    (r"\bcyber\s*monday\b", "Cyber Monday Sale"),
+    (r"\bbfcm\b", "Black Friday / BFCM Sale"),
+    (r"\bdiwali\b|\bdhanteras\b", "Diwali / Dhanteras Sale"),
+    (r"\bflash\s*sale\b|\bprice\s*drop\b", "Flash Sale"),
+    (r"\bend\s*of\s*season\b|\beoss\b|\bclearance\b", "End of Season Sale"),
+    (r"\bvalentine'?s?\b", "Valentine's Sale"),
+    (r"\bmother'?s?\s*day\b", "Mother's Day Sale"),
+    (r"\banniversary\s*sale\b", "Anniversary Sale"),
+    (r"\brakhi\b|\brakshabandhan\b", "Rakhi Sale"),
+    (r"\bakshaya\s*tritiya\b", "Akshaya Tritiya Sale"),
+    (r"\bchristmas\b|\bholiday\s*sale\b|\bnew\s*year\s*sale\b", "Holiday Sale"),
+    (r"\bfestive\s*sale\b", "Festive Sale"),
+)
+_GENERIC_SALE_CUE_RE = re.compile(
+    r"\b(?:sale|countdown|save\s+up\s+to|flat\s+\d+%|up\s+to\s+\d+%|%+\s*off|discount|limited\s+time|last\s+chance|ends?\s+(?:soon|tonight|today|monday|sunday)|promo|offer\s+live|deal)\b",
+    re.I,
+)
+_WEEKDAY_MAP = {
+    "monday": 0, "mon": 0, "tuesday": 1, "tue": 1, "wednesday": 2, "wed": 2,
+    "thursday": 3, "thu": 3, "friday": 4, "fri": 4, "saturday": 5, "sat": 5, "sunday": 6, "sun": 6,
+}
+
+
+def _next_weekday(ref: date, weekday_idx: int, *, allow_today: bool = True) -> date:
+    delta = (weekday_idx - ref.weekday()) % 7
+    if delta == 0 and not allow_today:
+        delta = 7
+    return ref + timedelta(days=delta)
+
+
+def _cyber_monday_for_year(year: int) -> date:
+    # Thanksgiving = 4th Thursday of November; Cyber Monday = Thanksgiving + 4 days
+    nov1 = date(year, 11, 1)
+    first_thu = nov1 + timedelta(days=(3 - nov1.weekday()) % 7)
+    thanksgiving = first_thu + timedelta(days=21)
+    return thanksgiving + timedelta(days=4)
+
+
+def _detect_active_sale_context(
+    root: Path,
+    note: str,
+    scans: list[dict],
+    site: dict,
+    running_campaigns: list[dict],
+    *,
+    orig_names: dict | None = None,
+    today: date | None = None,
+) -> dict:
+    """Detect active sale/event intelligence from four strictly brand-local sources:
+    1) Buyer brief (`note`)
+    2) Scanned creatives (`offer_visible`, `hook`, `visual_summary`, `product`, original filenames)
+    3) Currently running Meta campaigns in this brand's ad account
+    4) Brand's website context (`website_context.json`) + `brand_brain/05_offers_and_calendar.md`
+    """
+    ref_today = today or date.today()
+    orig_names = orig_names or {}
+
+    note_txt = str(note or "")
+    creative_bits = []
+    for s in scans or []:
+        up = str(s.get("upload") or "")
+        creative_bits.extend([
+            str(orig_names.get(up) or ""),
+            _clean_orig_stem(up),
+            str(s.get("offer_visible") or ""),
+            str(s.get("hook") or ""),
+            str(s.get("visual_summary") or ""),
+            str(s.get("product") or ""),
+        ])
+    creative_txt = re.sub(r"[_-]+", " ", " ".join(b for b in creative_bits if b))
+    running_names = [str(c.get("name") or "") for c in (running_campaigns or []) if str(c.get("name") or "").strip()]
+    if not running_names:
+        try:
+            con = api._ro(root)  # noqa: SLF001
+            try:
+                rows = con.execute(
+                    "SELECT campaign_name FROM raw.meta_campaigns WHERE upper(coalesce(effective_status,'')) = 'ACTIVE' LIMIT 25"
+                ).fetchall()
+                running_names = [str(r[0]) for r in rows if r and r[0]]
+            finally:
+                con.close()
+        except Exception:  # noqa: BLE001
+            pass
+    running_txt = re.sub(r"[_-]+", " ", " ".join(running_names))
+    site_offers = [str(x) for x in (site.get("offers") or []) if str(x).strip()]
+    site_txt = " ".join([str(site.get("title") or ""), *site_offers])
+
+    cal_txt = ""
+    cal_path = Path(root) / "brand_brain" / "05_offers_and_calendar.md"
+    if cal_path.is_file():
+        try:
+            cal_txt = cal_path.read_text(encoding="utf-8", errors="replace")[:4000]
+        except OSError:
+            cal_txt = ""
+
+    def _match_named_event(txt: str) -> str | None:
+        if not txt:
+            return None
+        for pat, label in _SALE_EVENT_PATTERNS:
+            if re.search(pat, txt, re.I):
+                return label
+        return None
+
+    creative_has_generic = bool(_GENERIC_SALE_CUE_RE.search(creative_txt))
+    note_has_generic = bool(_GENERIC_SALE_CUE_RE.search(note_txt))
+    creative_event = _match_named_event(creative_txt)
+    note_event = _match_named_event(note_txt)
+    running_event = _match_named_event(running_txt)
+    site_event = _match_named_event(site_txt)
+    cal_event = _match_named_event(cal_txt)
+
+    matched_signals: list[str] = []
+    sources: list[str] = []
+    event_name: str | None = None
+    is_sale = False
+
+    if note_event:
+        event_name = note_event
+        is_sale = True
+        sources.append("buyer brief")
+        matched_signals.append(f"Brief: {note_event}")
+    if creative_event:
+        event_name = event_name or creative_event
+        is_sale = True
+        sources.append("creative")
+        matched_signals.append(f"Creative: {creative_event}")
+    elif creative_has_generic:
+        is_sale = True
+        sources.append("creative")
+        matched_signals.append("Creative: promotional/countdown/offer cues")
+    if note_has_generic and not note_event:
+        is_sale = True
+        sources.append("buyer brief")
+        matched_signals.append("Brief: sale/offer language")
+
+    # Pull active named sale context from live running campaigns / website / brand calendar when creative or brief signals a sale
+    if running_event and (is_sale or running_event in (note_event, creative_event)):
+        event_name = event_name or running_event
+        if "running campaigns" not in sources:
+            sources.append("running campaigns")
+        matched_signals.append(f"Live Meta campaign: {running_event}")
+    if site_event and (is_sale or site_event in (note_event, creative_event)):
+        event_name = event_name or site_event
+        if "website" not in sources:
+            sources.append("website")
+        matched_signals.append(f"Website offer: {site_event}")
+    if cal_event and is_sale and not event_name:
+        event_name = cal_event
+        if "offers calendar" not in sources:
+            sources.append("offers calendar")
+        matched_signals.append(f"Brand calendar: {cal_event}")
+
+    # Prefer the more specific label "Black Friday Sale" over generic "Black Friday / BFCM Sale" if explicitly named on site/creative
+    combined_live = f"{note_txt} {creative_txt} {site_txt} {running_txt}"
+    if event_name == "Black Friday / BFCM Sale" and re.search(r"\bblack\s*friday\b", combined_live, re.I):
+        event_name = "Black Friday Sale"
+    if is_sale and not event_name:
+        event_name = "Promotional Sale"
+
+    # Suggest end date when inferable
+    suggested_end_date = ""
+    suggested_end_reason = ""
+    note_l = note_txt.lower()
+    if m_iso := re.search(r"(?:end|until|till|off|pause)\s*(?:on|by)?\s*(20\d{2}-\d{2}-\d{2})", note_l):
+        suggested_end_date = m_iso.group(1)
+        suggested_end_reason = f"End date parsed from your brief ({suggested_end_date})."
+    elif re.search(r"cyber\s*monday", note_l):
+        cm = _cyber_monday_for_year(ref_today.year)
+        if cm < ref_today:
+            cm = _next_weekday(ref_today, 0, allow_today=True)
+        suggested_end_date = cm.isoformat()
+        suggested_end_reason = f"Auto-pause set for Cyber Monday ({suggested_end_date} 23:59) per your brief."
+    elif m_wd := re.search(r"(?:turn\s*off|pause|end|stop|until|till)\s+(?:on|by)?\s*(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b", note_l):
+        wd = _WEEKDAY_MAP[m_wd.group(1)]
+        dt_end = _next_weekday(ref_today, wd, allow_today=True)
+        suggested_end_date = dt_end.isoformat()
+        suggested_end_reason = f"Auto-pause set for {dt_end.strftime('%A %d %b')} (23:59) per your brief."
+    elif is_sale and event_name and any(k in event_name.lower() for k in ("black friday", "bfcm", "cyber monday")):
+        cm = _cyber_monday_for_year(ref_today.year)
+        if ref_today <= cm and (cm - ref_today).days <= 14:
+            suggested_end_date = cm.isoformat()
+            suggested_end_reason = f"Suggested Cyber Monday auto-off ({cm.strftime('%a %d %b')} 23:59) — edit or clear anytime."
+        else:
+            suggested_end_reason = "BFCM / Black Friday creative detected — pick an end date so this campaign auto-pauses when the sale ends."
+    elif is_sale:
+        suggested_end_reason = f"{event_name} creative detected — set an end date so this campaign auto-pauses when the offer ends."
+
+    return {
+        "is_sale": is_sale,
+        "event_name": event_name if is_sale else None,
+        "sources": sources,
+        "source_label": " + ".join(sources) if sources else "",
+        "matched_signals": matched_signals,
+        "live_offers": site_offers[:3],
+        "suggested_start_date": ref_today.isoformat(),
+        "suggested_end_date": suggested_end_date,
+        "suggested_end_time": "23:59",
+        "suggested_end_reason": suggested_end_reason,
+    }
+
+
+def _value_rules_context(root: Path) -> dict:
+    """Summarize the brand's Value Rules proposals and any known Meta rule_set_ids (strictly brand-local)."""
+    try:
+        from core.console import value_rules_routes  # noqa: PLC0415
+        prop = value_rules_routes._proposals(root)  # noqa: SLF001
+        states = value_rules_routes.state_by_adset(root)
+    except Exception:  # noqa: BLE001
+        prop, states = {}, {}
+
+    adsets = prop.get("adsets") if isinstance(prop, dict) else []
+    ready_adsets = []
+    top_rules: list[str] = []
+    for a in adsets or []:
+        if not isinstance(a, dict):
+            continue
+        rules = a.get("rules") or []
+        if str(a.get("status") or "").upper() == "PROPOSE" or rules:
+            ready_adsets.append(a)
+            for r in rules:
+                if len(top_rules) >= 4:
+                    break
+                if isinstance(r, dict):
+                    act = str(r.get("action") or r.get("direction") or "").strip()
+                    pct = r.get("pct") or r.get("percent") or r.get("bid_adjustment_pct")
+                    seg = str(r.get("segment") or r.get("criteria_label") or r.get("label") or "").strip()
+                    if seg and pct is not None:
+                        sign = "+" if "inc" in act.lower() or (isinstance(pct, (int, float)) and pct > 0) else "-"
+                        top_rules.append(f"{sign}{abs(int(round(float(pct))))}% on {seg}"[:60])
+                    elif seg:
+                        top_rules.append(seg[:60])
+
+    known_ids: list[dict] = []
+    seen_ids: set[str] = set()
+    for aid, st in (states or {}).items():
+        rid = str(st.get("rule_set_id") or "").strip()
+        if rid and rid.isdigit() and rid not in seen_ids:
+            seen_ids.add(rid)
+            known_ids.append({
+                "rule_set_id": rid,
+                "adset_id": str(aid),
+                "status": str(st.get("status") or "known"),
+            })
+
+    available = bool(ready_adsets or known_ids)
+    recommended = bool(ready_adsets)
+    if known_ids and ready_adsets:
+        summary = (
+            f"{len(ready_adsets)} ad-set value rule proposal(s) ready and {len(known_ids)} saved Meta Rule Set ID(s) available to attach."
+        )
+    elif ready_adsets:
+        summary = (
+            f"{len(ready_adsets)} data-backed value rule proposal(s) ready for this brand. "
+            f"Create the rule set in Ads Manager from the Value Rules sheet and paste its ID here, or flag to apply after launch."
+        )
+    elif known_ids:
+        summary = f"{len(known_ids)} existing Meta Value Rule Set ID(s) found for this brand."
+    else:
+        summary = "No active Value Rules proposals computed yet for this brand — optional (you can still paste a Meta Rule Set ID or open Value Rules)."
+
+    return {
+        "available": available,
+        "recommended": recommended,
+        "proposal_count": len(ready_adsets),
+        "top_rules": top_rules,
+        "known_rule_sets": known_ids,
+        "summary": summary,
+    }
+
+
 def _parse_buyer_directives(note: str) -> dict:
-    """Extract structured campaign overrides spoken or typed by the media buyer (e.g. BFCM, ABO/CBO, 5% budget, existing vs new campaign, exclude 18-24, GP/order)."""
+    """Extract structured campaign overrides spoken or typed by the media buyer (e.g. BFCM, ABO/CBO, 5% budget, existing vs new campaign, exclude 18-24, GP/order, end date)."""
     p = (note or "").strip()
     pl = p.lower()
     out: dict = {
         "budget_level": None, "budget_pct": None, "launch_mode": None, "optimization_goal": None,
         "age_min": None, "age_max": None, "gender": None,
-        "optimize_for": None, "occasion": None, "placement_hint": None, "applied": [],
+        "optimize_for": None, "occasion": None, "placement_hint": None,
+        "end_date": None, "applied": [],
     }
     if not p:
         return out
@@ -1437,20 +1931,23 @@ def _parse_buyer_directives(note: str) -> dict:
 
 def autonomous_plan(root: Path, body: dict) -> dict:
     """Drop creative(s) or paste a Drive link + optional spoken/typed buyer context -> Gemini Vision scan
-    (with visual archetype & face detection) + all 10 Living Playbooks + Archetype-aware RAG (winners + flops to avoid)
-    -> complete autonomous campaign tree ready for 1-click publish."""
+    (with visual archetype & face detection) + all Living Playbooks + Archetype-aware RAG (winners + flops to avoid)
+    + deterministic placement routing (never merges mixed 9:16 + Feed into Carousel; splits mixed batches cleanly)
+    + active sale detection (enforces New Campaign + schedule end date) + Value Rules context
+    -> complete autonomous campaign tree ready for inline editing & 1-click publish."""
     from core.act import launch_defaults  # noqa: PLC0415
     from core.console import playbooks  # noqa: PLC0415
     root = Path(root)
     body = body or {}
     uploads = list(body.get("uploads") or [])
+    orig_names = body.get("names") if isinstance(body.get("names"), dict) else {}
     drive_url = str(body.get("drive_url") or "").strip()
     note = str(body.get("note") or "").strip()
     sample_copy = str(body.get("sample_copy") or "").strip()[:3000]
     destination_url = str(body.get("destination_url") or "").strip()
     creative_urls = body.get("creative_urls") if isinstance(body.get("creative_urls"), dict) else {}
     req_ad_format = str(body.get("ad_format") or "auto").strip().lower()
-    if req_ad_format not in ("auto", "carousel", "individual"):
+    if req_ad_format not in ("auto", "carousel", "individual", "split"):
         req_ad_format = "auto"
     raw_card_specs = body.get("card_specs") if isinstance(body.get("card_specs"), list) else []
     card_spec_by_up = {
@@ -1458,6 +1955,10 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         for x in raw_card_specs
         if isinstance(x, dict) and str(x.get("upload") or "").strip()
     }
+    for up_k, spec in card_spec_by_up.items():
+        if spec.get("original_name") and up_k not in orig_names:
+            orig_names[up_k] = str(spec["original_name"])
+
     emoji_style = str(body.get("emoji_style") or "tasteful").lower()
     if emoji_style not in ("tasteful", "rich", "none"):
         emoji_style = "tasteful"
@@ -1476,7 +1977,11 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     extra_copy = ""
     if drive_url:
         drive_info = drive_import(root, {"url": drive_url})
-        uploads.extend([f["upload"] for f in (drive_info.get("files") or []) if f.get("upload")])
+        for f in (drive_info.get("files") or []):
+            if f.get("upload"):
+                uploads.append(f["upload"])
+                if f.get("original_name"):
+                    orig_names[f["upload"]] = f["original_name"]
         extra_copy = str(drive_info.get("copy_text") or "")
 
     # Deduplicate while preserving order
@@ -1489,21 +1994,30 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     scans = scanned.get("scans") or []
     routing = scanned.get("routing") or {}
 
-    # 1b. Carousel vs Individual detection & card order/copy intelligence
+    # 1b. Deterministic creative aspect-ratio & placement-split intelligence
+    mix = _classify_creative_mix(scans, orig_names, note, req_ad_format if req_ad_format != "auto" else "")
     org_meta = None
-    if len(scans) >= 2 and (req_ad_format == "auto" or (req_ad_format == "carousel" and not card_spec_by_up)):
+    if len(scans) >= 2 and (req_ad_format == "auto" or (req_ad_format in ("carousel", "split") and not card_spec_by_up)):
         try:
             org_meta = organize_creatives(root, {
                 "uploads": uploads,
+                "names": orig_names,
                 "note": note,
-                "force_format": req_ad_format if req_ad_format in ("carousel", "individual") else "",
+                "force_format": req_ad_format if req_ad_format in ("carousel", "individual", "split") else "",
             })
         except Exception:  # noqa: BLE001
             org_meta = None
 
-    resolved_ad_format = req_ad_format if req_ad_format in ("carousel", "individual") else (
-        (org_meta or {}).get("recommended_format") or "individual"
+    resolved_ad_format = (
+        mix["recommended_format"]
+        if req_ad_format != "auto"
+        else ((org_meta or {}).get("recommended_format") or mix["recommended_format"])
     )
+    # Hard safety invariant: mixed 9:16 + Feed NEVER collapses into a single combined Carousel
+    if mix["has_mixed"] and resolved_ad_format == "carousel":
+        resolved_ad_format = "split" if mix["can_split"] else "individual"
+    if resolved_ad_format == "split" and not mix["can_split"]:
+        resolved_ad_format = "individual"
     if resolved_ad_format == "carousel" and len(scans) < 2:
         resolved_ad_format = "individual"
 
@@ -1516,6 +2030,8 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         for it in (org_meta.get("items") or []):
             if it.get("upload"):
                 card_spec_by_up[it["upload"]] = it
+        # Recompute index buckets after reordering scans
+        mix = _classify_creative_mix(scans, orig_names, note, resolved_ad_format)
 
     # 2. Extract visual archetype hints from the scanned creatives for archetype-aware RAG
     lead_scan = scans[0] if scans else {}
@@ -1527,32 +2043,49 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         "angle": lead_scan.get("angle"),
         "visual_archetype": lead_scan.get("visual_archetype"),
     }
-    query_parts = [note, directives.get("occasion") or ""] + [
+    primary_fmt = (
+        "carousel" if resolved_ad_format == "carousel"
+        else ("video" if any(s.get("kind") == "video" for s in scans) else "single_image")
+    )
+
+    # 3. Load Playbook #11 running campaigns + website context + Value Rules context + detect active Sale/Event!
+    studio_ctx = body.get("studio_context") if isinstance(body.get("studio_context"), dict) else None
+    evn = playbooks.existing_vs_new_summary(root)
+    running = evn.get("running_campaigns") or []
+    site_preview = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}  # noqa: SLF001
+    sale_ctx = _detect_active_sale_context(root, note, scans, site_preview, running, orig_names=orig_names)
+    vr_ctx = _value_rules_context(root)
+
+    if sale_ctx["is_sale"] and sale_ctx.get("event_name") and not directives.get("occasion"):
+        directives["occasion"] = sale_ctx["event_name"]
+        directives["applied"].append(f"Sale detected: {sale_ctx['event_name']} ({sale_ctx['source_label']})")
+
+    query_parts = [note, directives.get("occasion") or "", sale_ctx.get("event_name") or ""] + [
         f"{s.get('product','')} {s.get('category','')} {s.get('visual_archetype','')} {s.get('talent','')} "
         f"{s.get('angle','')} {s.get('hook','')} {s.get('visual_summary','')}"
         for s in scans[:6]
     ]
-    primary_fmt = "carousel" if resolved_ad_format == "carousel" else ("video" if any(s.get("kind") == "video" for s in scans) else "single_image")
     pb = playbooks.compact_context_for_launch(
         root, " ".join(query_parts), fmt=primary_fmt, k_rag=6, archetype_hints=archetype_hints,
     )
     rag_copies = pb.get("similar_copies") or []
     avoid_patterns = pb.get("avoid_patterns") or []
-    site = pb.get("website") or {}
+    site = pb.get("website") or site_preview
     books = pb.get("playbooks") or {}
 
-    # 3. Determine optimal campaign architecture from all 11 Playbooks + spoken buyer directives + optional studio_context
-    studio_ctx = body.get("studio_context") if isinstance(body.get("studio_context"), dict) else None
-    evn = playbooks.existing_vs_new_summary(root)
+    # 4. Determine optimal campaign architecture from all Playbooks + buyer directives + stage↔audience reconciliation
     d = launch.defaults(root)
+    note_l = note.lower()
+    explicit_aud = any(w in note_l for w in ("retarget", "bof", "cart", "visitor", "engager", "warm", "lookalike", "lal"))
     stage, aud_preset = _infer_stage_and_audience(note, scans, d)
-    if studio_ctx and str(studio_ctx.get("audience_preset") or "").lower() in ("broad", "retargeting", "lookalike"):
-        aud_preset = str(studio_ctx["audience_preset"]).lower()
     if studio_ctx and str(studio_ctx.get("stage") or "").upper() in ("TOF", "MOF", "BOF"):
         stage = str(studio_ctx["stage"]).upper()
+    if studio_ctx and str(studio_ctx.get("audience_preset") or "").lower() in ("broad", "retargeting", "lookalike"):
+        aud_preset = str(studio_ctx["audience_preset"]).lower()
+    stage, aud_preset = _reconcile_stage_and_audience(stage, aud_preset, d, explicit_aud=explicit_aud)
 
     base_budget = int((d.get("campaign") or {}).get("daily_budget") or 5000)
-    active_daily_total = sum(int(c.get("daily_spend") or 0) for c in (evn.get("running_campaigns") or []))
+    active_daily_total = sum(int(c.get("daily_spend") or 0) for c in running)
     if directives.get("budget_pct") and active_daily_total > 0:
         pct_val = max(500, int(round(active_daily_total * (directives["budget_pct"] / 100.0) / 100) * 100))
         budget = pct_val
@@ -1566,8 +2099,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         or str((d.get("campaign") or {}).get("budget_level") or "CBO")
     )
 
-    # Playbook #11: Existing Running Campaign vs New Campaign recommendation
-    running = evn.get("running_campaigns") or []
+    # Playbook #11: Existing Running Campaign vs New Campaign recommendation (with mandatory Sale override!)
     occ_l = str(directives.get("occasion") or "").lower()
     matched_camp = None
     if running:
@@ -1575,124 +2107,47 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             matched_camp = next((c for c in running if occ_l.split("/")[0].strip() in c["name"].lower()), None)
         if not matched_camp:
             matched_camp = max(running, key=lambda c: (c.get("roas_7d") or 0, c.get("daily_spend") or 0))
-    rec_mode = directives.get("launch_mode") or (
-        str(studio_ctx.get("launch_mode")) if studio_ctx and studio_ctx.get("launch_mode") in ("existing_campaign", "new_campaign") else None
-    ) or evn.get("default_mode") or "new_campaign"
-    ex_starve = evn.get("existing_starvation_pct")
-    if rec_mode == "existing_campaign" and matched_camp:
+
+    sale_forced_new = bool(sale_ctx["is_sale"] and directives.get("launch_mode") != "existing_campaign")
+    if sale_forced_new:
+        rec_mode = "new_campaign"
+        ev_lbl = sale_ctx.get("event_name") or "Promotional Sale"
+        src_lbl = sale_ctx.get("source_label") or "creative"
         place_reason = (
-            f"Recommended adding into running campaign '{matched_camp['name']}' "
-            f"(₹{matched_camp['daily_spend']:,}/day, {matched_camp['roas_7d']}× 7d ROAS)."
+            f"Enforced NEW campaign for {ev_lbl} (detected from {src_lbl}): dedicated sale creatives must not be "
+            f"mixed into evergreen campaigns so budget, pacing, attribution, and end-date auto-pause stay cleanly isolated."
         )
     else:
-        rec_mode = "new_campaign"
-        place_reason = (
-            f"Recommended launching a NEW campaign: in the last 24m, {ex_starve:.0f}% of ads added into existing campaigns "
-            f"starved under ₹1,000 (median spend ₹{evn.get('existing_median_spend', 0):,} vs ₹{evn.get('new_median_spend', 0):,} in new campaigns)."
-            if ex_starve is not None else
-            "Recommended launching a NEW campaign for clean learning and guaranteed spend delivery."
-        )
+        rec_mode = directives.get("launch_mode") or (
+            str(studio_ctx.get("launch_mode")) if studio_ctx and studio_ctx.get("launch_mode") in ("existing_campaign", "new_campaign") else None
+        ) or evn.get("default_mode") or "new_campaign"
+        ex_starve = evn.get("existing_starvation_pct")
+        if rec_mode == "existing_campaign" and matched_camp:
+            place_reason = (
+                f"Recommended adding into running campaign '{matched_camp['name']}' "
+                f"(₹{matched_camp['daily_spend']:,}/day, {matched_camp['roas_7d']}× 7d ROAS)."
+            )
+        else:
+            rec_mode = "new_campaign"
+            place_reason = (
+                f"Recommended launching a NEW campaign: in the last 24m, {ex_starve:.0f}% of ads added into existing campaigns "
+                f"starved under ₹1,000 (median spend ₹{evn.get('existing_median_spend', 0):,} vs ₹{evn.get('new_median_spend', 0):,} in new campaigns)."
+                if ex_starve is not None else
+                "Recommended launching a NEW campaign for clean learning and guaranteed spend delivery."
+            )
+
     placement_rec = {
         "mode": rec_mode,
+        "sale_enforced_new": sale_forced_new,
         "target_campaign_id": matched_camp["campaign_id"] if (rec_mode == "existing_campaign" and matched_camp) else None,
         "target_campaign_name": matched_camp["name"] if (rec_mode == "existing_campaign" and matched_camp) else None,
         "reason": place_reason,
-        "existing_starvation_pct": ex_starve,
+        "existing_starvation_pct": evn.get("existing_starvation_pct"),
         "existing_sustained_scale_pct": evn.get("existing_sustained_scale_pct"),
         "running_campaigns": running[:6],
     }
-    losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
 
-    def _clean_pos(pos_list: list[str]) -> list[str]:
-        kept = [p for p in pos_list if p not in losing]
-        if directives.get("placement_hint") == "exclude_reels":
-            kept = [p for p in kept if "reel" not in p]
-        elif directives.get("placement_hint") == "reels_only":
-            kept = [p for p in REELS_STORIES_POS if "reel" in p]
-        elif directives.get("placement_hint") == "feeds_only":
-            kept = [p for p in FEED_POS if p not in losing]
-        return kept or list(pos_list)
-
-    base_adset = dict(d.get("adset") or {})
-    base_adset["preset"] = aud_preset
-    if directives.get("age_min") is not None:
-        base_adset["age_min"] = directives["age_min"]
-    if directives.get("age_max") is not None:
-        base_adset["age_max"] = directives["age_max"]
-    if directives.get("gender"):
-        base_adset["gender"] = directives["gender"]
-
-    if aud_preset == "retargeting":
-        ret = (d.get("audiences") or {}).get("retargeting") or []
-        base_adset["include"] = [x["id"] for x in ret[:2]]
-    elif aud_preset == "lookalike":
-        lal = (d.get("audiences") or {}).get("lookalike") or []
-        base_adset["include"] = [x["id"] for x in lal[:2]]
-
-    # Smart grouping: Carousel keeps all cards together in one Feeds & Explore ad set; Individual groups by aspect & media type
-    groups: list[dict] = []
-    if resolved_ad_format == "carousel" and len(scans) >= 2:
-        car_pos = _clean_pos(FEED_POS)
-        grp = {
-            **base_adset,
-            "name": f"{aud_preset.title()} - Feeds & Explore (Carousel · {min(len(scans), 10)} cards)",
-            "placements": "manual",
-            "positions": car_pos,
-            "aspect_group": "feed",
-            "creative_indexes": list(range(len(scans))),
-            "playbook_why": (
-                f"{min(len(scans), 10)}-card Carousel routed to Feeds & Explore ({len(car_pos)} placements, losers excluded) "
-                f"with card order locked (Meta auto-reorder OFF), targeting {base_adset.get('gender','women')} "
-                f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
-            ),
-        }
-        if budget_level == "ABO":
-            grp["daily_budget"] = max(500, int(round(budget / 100) * 100))
-        groups.append(grp)
-    else:
-        buckets: dict[str, list[int]] = {}
-        for idx, sc in enumerate(scans):
-            aspect = sc.get("aspect") or "1:1"
-            kind = sc.get("kind") or "image"
-            bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
-            buckets.setdefault(bkey, []).append(idx)
-
-        if len(buckets) > 3:
-            buckets = {
-                "reels_all": [i for i, s in enumerate(scans) if s.get("aspect") == "9:16"],
-                "feeds_all": [i for i, s in enumerate(scans) if s.get("aspect") != "9:16"],
-            }
-            buckets = {k: v for k, v in buckets.items() if v}
-
-        per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
-        for bkey, idxs in buckets.items():
-            is_reels = bkey.startswith("reels")
-            is_catalog_batch = (bkey == "feeds_image" and len(idxs) >= 3)
-            fmt_tag = "Catalog / Multi-Image" if is_catalog_batch else ("Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed")
-            pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
-            grp = {
-                **base_adset,
-                "name": f"{aud_preset.title()} - {'Reels & Stories 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
-                "placements": "manual",
-                "positions": pos,
-                "aspect_group": "9:16" if is_reels else "feed",
-                "creative_indexes": idxs,
-                "playbook_why": (
-                    f"{len(idxs)} catalog/multi-image feed creatives grouped together into dedicated Feeds & Explore "
-                    f"placements ({len(pos)} placements, losers excluded) targeting {base_adset.get('gender','women')} "
-                    f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
-                    if is_catalog_batch else
-                    f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creatives grouped into dedicated "
-                    f"{'Reels & Stories' if is_reels else 'Feeds & Explore'} placements ({len(pos)} placements, losers excluded) "
-                    f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} "
-                    f"with {len(base_adset.get('exclusions') or [])} buyer exclusions."
-                ),
-            }
-            if budget_level == "ABO":
-                grp["daily_budget"] = per_as_budget
-            groups.append(grp)
-
-    # 4. Generate on-brand ad copies grounded in ALL 10 Playbooks + Archetype RAG + Avoid Flops + Spoken Buyer Brief
+    # 5. Generate on-brand ad copies grounded in ALL Playbooks + Archetype RAG + Avoid Flops + Sale Context
     key = _gemini_key(root)
     ai_out = None
     opt_label = {
@@ -1732,34 +2187,36 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             f"6. EMOJI STYLE: {emoji_rule}"
         )
         prompt = (
-            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's 11 Playbooks. Today's date is {date.today().isoformat()}.\n"
+            f"You are an autonomous senior D2C Meta media buyer executing strictly from the brand's Living Playbooks. Today's date is {date.today().isoformat()}.\n"
             f"PRIMARY BUSINESS OBJECTIVE: {opt_label}.\n"
             f"Generate EXACTLY {n_primary} primary_texts and {n_headlines} headlines (and {min(3, n_headlines)} descriptions).\n"
             "Return ONLY valid JSON with keys:\n"
-            "- campaign_short_name: crisp 2-5 word campaign name (reflect buyer's spoken context / active promo like BFCM if relevant, NEVER include a past year or prefix/date)\n"
+            "- campaign_short_name: crisp 2-5 word campaign name (reflect active sale/event like Black Friday Sale or BFCM if detected in `detected_sale_context`, NEVER include a past year or prefix/date)\n"
             "- stage: 'TOF' | 'MOF' | 'BOF'\n"
             "- primary_texts: array of objects [{label, text (on-brand structure, line breaks, trust bullets, active offers when relevant), angle, inspired_by}]\n"
             "- headlines: array of strings (<= 40 chars each, punchy, on-brand)\n"
             "- descriptions: array of strings (<= 30 chars each)\n"
-            "- strategy_summary: 1 crisp sentence explaining why this structure, audience, visual-archetype copy pairing & objective give the highest chance of winning.\n"
+            "- strategy_summary: 1 crisp sentence explaining why this structure, audience, placement split, visual-archetype copy pairing & objective give the highest chance of winning.\n"
             "STRICT RULES:\n"
-            "1. HONOR THE BUYER'S SPOKEN/TYPED BRIEF ABOVE ALL (e.g. if they say BFCM, make every hook & offer angle authentically BFCM).\n"
+            "1. HONOR THE BUYER'S SPOKEN/TYPED BRIEF AND `detected_sale_context` ABOVE ALL (e.g. if Black Friday / BFCM is active in running campaigns, website, or creative, make hooks & campaign_short_name authentically reflect that sale).\n"
             "2. MATCH THE CREATIVE'S VISUAL ARCHETYPE (e.g. model face portrait vs founder video vs product macro) using the Creative Visuals Playbook & archetype-matched RAG winners.\n"
             "3. EXPLICITLY AVOID the hooks/patterns listed in `avoid_past_flops`.\n"
             "4. Mirror the exact voice, formatting, trust signals, and structure of the Ad Copy Playbook & RAG examples.\n"
-            "5. Never fabricate discount percentages not present in Live Promos, RAG examples, sample copy, or buyer brief.\n"
+            "5. Never fabricate discount percentages not present in Live Promos, Creative offer text, RAG examples, sample copy, or buyer brief.\n"
             f"{sample_rule}\n"
             f"EMOJI INSTRUCTION: {emoji_rule}"
         )
         ctx_blob = json.dumps({
             "objective": opt_label,
             "buyer_spoken_or_typed_brief": note or None,
+            "detected_sale_context": sale_ctx if sale_ctx["is_sale"] else None,
             "sample_copy": sample_copy or None,
             "emoji_style": emoji_style,
             "sample_mode": sample_mode,
             "parsed_buyer_directives": directives["applied"],
             "creative_studio_campaign_brief": studio_ctx,
             "existing_vs_new_decision": {"mode": placement_rec["mode"], "reason": placement_rec["reason"]},
+            "resolved_format": resolved_ad_format,
             "creatives": compact_scans,
             "playbooks": {
                 "ad_copy": books.get("ad_copy", "")[:1800],
@@ -1790,7 +2247,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "label": str(it.get("label") if isinstance(it, dict) else f"Copy {idx}")[:40],
                 "text": txt,
                 "angle": str(it.get("angle") if isinstance(it, dict) else "")[:30],
-                "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else "10 Playbooks + Archetype RAG")[:80],
+                "inspired_by": str(it.get("inspired_by") if isinstance(it, dict) else "Living Playbooks + Archetype RAG")[:80],
                 "selected": True,
             })
         def _hl_str(x) -> str:
@@ -1804,8 +2261,8 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         ai_used = True
     else:
         prod = str(scans[0].get("product") or "Featured Collection").strip()[:40]
-        occ = f"{directives['occasion']} " if directives.get("occasion") else ""
-        short_name = re.sub(r"[^A-Za-z0-9 &/-]+", "", f"{occ}{prod}").strip()[:45] or "New Launch"
+        occ = f"{sale_ctx['event_name']} - " if (sale_ctx["is_sale"] and sale_ctx.get("event_name")) else (f"{directives['occasion']} " if directives.get("occasion") else "")
+        short_name = re.sub(r"[^A-Za-z0-9 &/-]+", "", f"{occ}{prod}").strip()[:50] or "New Launch"
         trust_line = (site.get("trust_signals") or ["Certified quality · Easy returns"])[0][:90]
         offer_line = (site.get("offers") or [""])[0][:80]
         primary_items = []
@@ -1841,8 +2298,154 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         rag_hls = [str(x.get("headline") or "").strip()[:40] for x in rag_copies if str(x.get("headline") or "").strip()]
         headlines = list(dict.fromkeys(rag_hls + [f"Shop {short_name}"[:40], "Handcrafted Fine Detail", "Explore New Arrivals", "Limited Edition Picks", "Shop Direct Today"]))[:n_headlines]
         descriptions = ["Free insured delivery", "Easy returns & exchange", "Certified authenticity"][:min(3, n_headlines)]
-        strat_summary = f"Autonomous {stage} {budget_level} structure optimizing for {optimize_for.replace('_', ' ').upper()} across {len(groups)} format-matched ad set(s)."
+        strat_summary = ""
         ai_used = False
+
+    # Ensure detected sale event name is reflected in campaign_short_name when relevant
+    if sale_ctx["is_sale"] and sale_ctx.get("event_name") and sale_ctx["event_name"] != "Promotional Sale":
+        ev_tok = sale_ctx["event_name"].split()[0].lower()
+        if ev_tok not in short_name.lower() and "bfcm" not in short_name.lower() and "sale" not in short_name.lower():
+            short_name = f"{sale_ctx['event_name']} - {short_name}"[:50]
+
+    # CRITICAL RECONCILIATION: Always align stage & aud_preset AFTER Gemini before constructing ad sets!
+    # Guarantees TOF NEVER gets retargeting ad sets.
+    stage, aud_preset = _reconcile_stage_and_audience(stage, aud_preset, d, explicit_aud=explicit_aud)
+
+    # 6. Build placement-matched ad sets (AFTER stage↔audience reconciliation!)
+    losing = {x["placement"] for x in (d.get("data") or {}).get("placements_losing") or [] if x.get("proposal") == "exclude"}
+
+    def _clean_pos(pos_list: list[str]) -> list[str]:
+        kept = [p for p in pos_list if p not in losing]
+        if directives.get("placement_hint") == "exclude_reels":
+            kept = [p for p in kept if "reel" not in p]
+        elif directives.get("placement_hint") == "reels_only":
+            kept = [p for p in REELS_STORIES_POS if "reel" in p]
+        elif directives.get("placement_hint") == "feeds_only":
+            kept = [p for p in FEED_POS if p not in losing]
+        return kept or list(pos_list)
+
+    base_adset = dict(d.get("adset") or {})
+    base_adset["preset"] = aud_preset
+    if directives.get("age_min") is not None:
+        base_adset["age_min"] = directives["age_min"]
+    if directives.get("age_max") is not None:
+        base_adset["age_max"] = directives["age_max"]
+    if directives.get("gender"):
+        base_adset["gender"] = directives["gender"]
+
+    if aud_preset == "retargeting":
+        ret = (d.get("audiences") or {}).get("retargeting") or []
+        base_adset["include"] = [x["id"] for x in ret[:2]]
+        base_adset["exclusions"] = [x["id"] for x in (d.get("audiences") or {}).get("buyers") or []][:2]
+    elif aud_preset == "lookalike":
+        lal = (d.get("audiences") or {}).get("lookalike") or []
+        base_adset["include"] = [x["id"] for x in lal[:2]]
+        base_adset["exclusions"] = [x["id"] for x in (d.get("audiences") or {}).get("buyers") or []][:2]
+    else:
+        base_adset["include"] = []
+        base_adset["exclusions"] = [x["id"] for x in (d.get("audiences") or {}).get("buyers") or []][:2]
+
+    groups: list[dict] = []
+    stories_idx = [i for i, s in enumerate(scans) if (s.get("aspect") or "") == "9:16"]
+    feeds_idx = [i for i, s in enumerate(scans) if (s.get("aspect") or "") != "9:16"]
+
+    if resolved_ad_format == "split" and stories_idx and len(feeds_idx) >= 2:
+        per_as_budget = max(500, int(round(budget / 2 / 100) * 100))
+        s_pos = _clean_pos(REELS_STORIES_POS)
+        f_pos = _clean_pos(FEED_POS)
+        g_story = {
+            **base_adset,
+            "name": f"{aud_preset.title()} - Stories & Reels 9:16 ({len(stories_idx)} Individual)",
+            "placements": "manual",
+            "positions": s_pos,
+            "aspect_group": "9:16",
+            "creative_indexes": stories_idx,
+            "playbook_why": (
+                f"{len(stories_idx)} vertical 9:16 creative(s) routed strictly to Stories & Reels ({len(s_pos)} placements, losers excluded) "
+                f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
+            ),
+        }
+        g_feed = {
+            **base_adset,
+            "name": f"{aud_preset.title()} - Feeds & Explore (Carousel · {min(len(feeds_idx), 10)} cards)",
+            "placements": "manual",
+            "positions": f_pos,
+            "aspect_group": "feed",
+            "creative_indexes": feeds_idx,
+            "playbook_why": (
+                f"{min(len(feeds_idx), 10)}-card Feed Carousel routed strictly to Feeds & Explore ({len(f_pos)} placements, losers excluded) "
+                f"with card order locked (Meta auto-reorder OFF), targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
+            ),
+        }
+        if budget_level == "ABO":
+            g_story["daily_budget"] = per_as_budget
+            g_feed["daily_budget"] = per_as_budget
+        groups.extend([g_story, g_feed])
+    elif resolved_ad_format == "carousel" and len(scans) >= 2:
+        car_pos = _clean_pos(FEED_POS)
+        grp = {
+            **base_adset,
+            "name": f"{aud_preset.title()} - Feeds & Explore (Carousel · {min(len(scans), 10)} cards)",
+            "placements": "manual",
+            "positions": car_pos,
+            "aspect_group": "feed",
+            "creative_indexes": list(range(len(scans))),
+            "playbook_why": (
+                f"{min(len(scans), 10)}-card Carousel routed to Feeds & Explore ({len(car_pos)} placements, losers excluded) "
+                f"with card order locked (Meta auto-reorder OFF), targeting {base_adset.get('gender','women')} "
+                f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} with {len(base_adset.get('exclusions') or [])} buyer exclusions."
+            ),
+        }
+        if budget_level == "ABO":
+            grp["daily_budget"] = max(500, int(round(budget / 100) * 100))
+        groups.append(grp)
+    else:
+        buckets: dict[str, list[int]] = {}
+        for idx, sc in enumerate(scans):
+            aspect = sc.get("aspect") or "1:1"
+            kind = sc.get("kind") or "image"
+            bkey = f"reels_{kind}" if aspect == "9:16" else f"feeds_{kind}"
+            buckets.setdefault(bkey, []).append(idx)
+
+        if len(buckets) > 3:
+            buckets = {
+                "reels_all": stories_idx,
+                "feeds_all": feeds_idx,
+            }
+            buckets = {k: v for k, v in buckets.items() if v}
+
+        per_as_budget = max(500, int(round(budget / max(1, len(buckets)) / 100) * 100))
+        for bkey, idxs in buckets.items():
+            is_reels = bkey.startswith("reels")
+            is_catalog_batch = (bkey == "feeds_image" and len(idxs) >= 3)
+            fmt_tag = "Catalog / Multi-Image" if is_catalog_batch else ("Video" if bkey.endswith("video") else "Static" if bkey.endswith("image") else "Mixed")
+            pos = _clean_pos(REELS_STORIES_POS if is_reels else FEED_POS)
+            grp = {
+                **base_adset,
+                "name": f"{aud_preset.title()} - {'Stories & Reels 9:16' if is_reels else 'Feeds & Explore'} ({fmt_tag})",
+                "placements": "manual",
+                "positions": pos,
+                "aspect_group": "9:16" if is_reels else "feed",
+                "creative_indexes": idxs,
+                "playbook_why": (
+                    f"{len(idxs)} multi-image feed creatives grouped into dedicated Feeds & Explore "
+                    f"placements ({len(pos)} placements, losers excluded) targeting {base_adset.get('gender','women')} "
+                    f"{base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
+                    if is_catalog_batch else
+                    f"{'9:16 vertical' if is_reels else '4:5/1:1 feed'} {fmt_tag.lower()} creative(s) routed strictly to "
+                    f"{'Stories & Reels' if is_reels else 'Feeds & Explore'} ({len(pos)} placements, losers excluded) "
+                    f"targeting {base_adset.get('gender','women')} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} ({stage} · {aud_preset.title()})."
+                ),
+            }
+            if budget_level == "ABO":
+                grp["daily_budget"] = per_as_budget
+            groups.append(grp)
+
+    if not strat_summary:
+        strat_summary = (
+            f"Autonomous {stage} {aud_preset.title()} {budget_level} structure optimizing for {optimize_for.replace('_', ' ').upper()} "
+            f"across {len(groups)} placement-matched ad set(s)."
+        )
 
     p_list = [x["text"] for x in primary_items if x.get("selected")][:5]
     h_list = headlines[:5] or [f"Shop {short_name}"[:40]]
@@ -1878,13 +2481,16 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "scan": {k: sc.get(k) for k in ("product", "visual_archetype", "has_human_face", "talent", "angle", "hook", "shot_type", "visual_summary", "ai")},
         }
 
-    if resolved_ad_format == "carousel" and len(scans) >= 2:
-        cards = [_resolve_card(i, sc) for i, sc in enumerate(scans[:10])]
-        ads.append({
+    def _build_carousel_ad(scan_indices: list[int], adset_idx: int) -> list[dict]:
+        out_ads = []
+        cards = [_resolve_card(ci, scans[si]) for ci, si in enumerate(scan_indices[:10])]
+        for ci, cd in enumerate(cards, 1):
+            cd["position"] = ci
+        out_ads.append({
             "source": "upload",
             "format": "carousel",
             "upload": cards[0]["upload"],
-            "name": f"{short_name} - Carousel ({len(cards)} cards)"[:80],
+            "name": f"{short_name} - Feed Carousel ({len(cards)} cards)"[:80],
             "aspect": cards[0].get("aspect") or "1:1",
             "kind": cards[0].get("kind") or "image",
             "url": cards[0].get("url"),
@@ -1903,23 +2509,54 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "url_reason": cards[0]["url_reason"],
             "cards": cards,
             "multi_share_optimized": False,
-            "adset_indexes": [0],
+            "adset_indexes": [adset_idx],
         })
-        # If more than 10 creatives were dropped, keep cards 11+ as individual ads so nothing is lost
-        for idx, sc in enumerate(scans[10:], 10):
-            cd = _resolve_card(idx, sc)
-            ads.append({
+        for extra_pos, si in enumerate(scan_indices[10:], 11):
+            sc = scans[si]
+            cd = _resolve_card(si, sc)
+            out_ads.append({
                 "source": "upload",
                 "format": "individual",
                 "upload": sc["upload"],
-                "name": f"{short_name} - {sc.get('aspect', 'ad')} #{idx + 1}"[:80],
+                "name": f"{short_name} - {sc.get('aspect', 'ad')} #{extra_pos}"[:80],
                 "aspect": sc.get("aspect"),
                 "kind": sc.get("kind"),
                 "url": sc.get("url"),
                 "scan": cd["scan"],
                 "primary_text": p_list[0] if p_list else "",
-                "headline": cd["headline"],
-                "description": cd["description"],
+                "headline": h_list[0] if h_list else cd["headline"],
+                "description": d_list[0] if d_list else cd["description"],
+                "primary_texts": p_list,
+                "headlines": h_list,
+                "descriptions": d_list,
+                "cta": cta_default,
+                "link_url": cd["link_url"],
+                "base_url": cd["base_url"],
+                "utm_params": cd["utm_params"],
+                "url_page_title": cd["url_page_title"],
+                "url_source": cd["url_source"],
+                "url_reason": cd["url_reason"],
+                "adset_indexes": [adset_idx],
+            })
+        return out_ads
+
+    if resolved_ad_format == "split" and stories_idx and len(feeds_idx) >= 2:
+        # Ad set 0: 9:16 Stories & Reels Individual Ads
+        for pos_s, si in enumerate(stories_idx, 1):
+            sc = scans[si]
+            cd = _resolve_card(si, sc)
+            ads.append({
+                "source": "upload",
+                "format": "individual",
+                "upload": sc["upload"],
+                "name": f"{short_name} - Story 9:16 #{pos_s}"[:80],
+                "aspect": sc.get("aspect"),
+                "kind": sc.get("kind"),
+                "url": sc.get("url"),
+                "scan": cd["scan"],
+                "primary_text": p_list[0] if p_list else "",
+                "headline": h_list[0] if h_list else cd["headline"],
+                "description": d_list[0] if d_list else cd["description"],
                 "primary_texts": p_list,
                 "headlines": h_list,
                 "descriptions": d_list,
@@ -1932,6 +2569,10 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "url_reason": cd["url_reason"],
                 "adset_indexes": [0],
             })
+        # Ad set 1: Feed Carousel Ad
+        ads.extend(_build_carousel_ad(feeds_idx, 1))
+    elif resolved_ad_format == "carousel" and len(scans) >= 2:
+        ads.extend(_build_carousel_ad(list(range(len(scans))), 0))
     else:
         for idx, sc in enumerate(scans):
             adset_idxs = [gi for gi, g in enumerate(groups) if idx in (g.get("creative_indexes") or [])] or [0]
@@ -1976,6 +2617,23 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     )
     opt_rec["goal"] = opt_goal
     opt_rec["label"] = "Maximise value of conversions" if opt_goal == "VALUE" else "Maximise number of conversions"
+
+    default_schedule = {
+        "start_date": sale_ctx["suggested_start_date"],
+        "start_time": "00:00",
+        "end_date": sale_ctx["suggested_end_date"],
+        "end_time": sale_ctx["suggested_end_time"],
+        "auto_pause_on_end": bool(sale_ctx["suggested_end_date"]),
+    }
+    default_vr = {
+        "enabled": False,
+        "mode": "off",
+        "rule_set_id": (vr_ctx["known_rule_sets"][0]["rule_set_id"] if vr_ctx.get("known_rule_sets") else ""),
+        "note": "",
+    }
+    arch_lbl = str(lead_scan.get("visual_archetype") or lead_scan.get("shot_type") or "creative").replace("_", " ").title()
+    arch_display = f"{arch_lbl} ({'Face visible' if lead_scan.get('has_human_face') else 'Product / no face'} · talent: {str(lead_scan.get('talent') or 'none').replace('_', ' ')})"
+
     draft = {
         "campaign": {
             **(d.get("campaign") or {}),
@@ -1987,6 +2645,12 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "launch_mode": placement_rec["mode"],
             "target_campaign_id": placement_rec["target_campaign_id"],
             "target_campaign_name": placement_rec["target_campaign_name"],
+            "is_sale": bool(sale_ctx["is_sale"]),
+            "sale_event_name": sale_ctx.get("event_name") or "",
+            "schedule": default_schedule,
+            "value_rules": default_vr,
+            "visual_archetype": arch_display,
+            "optimize_for": optimize_for,
         },
         "adsets": groups,
         "ads": ads,
@@ -2002,14 +2666,19 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         },
     }
     full_name = launch.campaign_name(draft, d.get("naming") or {})
-    arch_lbl = str(lead_scan.get("visual_archetype") or lead_scan.get("shot_type") or "creative").replace("_", " ").title()
     return {
         "draft": draft,
         "full_name": full_name,
         "ad_format": resolved_ad_format,
+        "has_mixed_aspects": mix["has_mixed"],
+        "can_split": mix["can_split"],
+        "can_single_carousel": mix["can_single_carousel"],
+        "placement_groups": mix["placement_groups"],
+        "sale_context": sale_ctx,
+        "value_rules_context": vr_ctx,
         "carousel_meta": {
-            "recommended_format": (org_meta or {}).get("recommended_format") or resolved_ad_format,
-            "format_reason": (org_meta or {}).get("format_reason") or "",
+            "recommended_format": resolved_ad_format,
+            "format_reason": (org_meta or {}).get("format_reason") or mix["format_reason"],
             "has_defined_order": bool((org_meta or {}).get("has_defined_order")),
             "order_reason": (org_meta or {}).get("order_reason") or "",
         },
@@ -2037,14 +2706,14 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "summary": strat_summary,
             "launch_placement": placement_rec["reason"],
             "optimization_goal": opt_rec["reason"],
-            "visual_archetype": f"{arch_lbl} ({'Face visible' if lead_scan.get('has_human_face') else 'Product / no face'} · talent: {str(lead_scan.get('talent') or 'none').replace('_', ' ')})",
+            "visual_archetype": arch_display,
             "budget": f"₹{budget:,}/day {budget_level} ({opt_label.split('(')[0].strip()})",
             "demographics": f"{str(base_adset.get('gender','women')).title()} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} · Advantage+ Audience OFF",
-            "grouping": routing.get("guidance") or f"{len(scans)} creative(s) organized into {len(groups)} ad set(s).",
-            "audiences": f"{aud_preset.title()} · {len(base_adset.get('exclusions') or [])} buyer exclusions locked",
+            "grouping": routing.get("guidance") or f"{len(scans)} creative(s) organized into {len(groups)} placement-matched ad set(s).",
+            "audiences": f"{stage} · {aud_preset.title()} · {len(base_adset.get('exclusions') or [])} buyer exclusions locked",
             "placements": f"Manual placements only · {len(enh_off)} Meta Advantage+ creative enhancements & translations locked OFF.",
             "buyer_brief": note or "None provided (pure playbook defaults)",
-            "live_promos": (site.get("offers") or ["Evergreen brand positioning"])[0],
+            "live_promos": sale_ctx.get("event_name") or (site.get("offers") or ["Evergreen brand positioning"])[0],
         },
         "ai": ai_used,
         "baseline_roas": (d.get("data") or {}).get("account", {}).get("roas"),
