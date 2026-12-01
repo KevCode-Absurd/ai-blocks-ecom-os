@@ -125,12 +125,16 @@ LIVE_FIELDS = {"campaign": ["id", "name", "status", "effective_status", "daily_b
                "ad": ["id", "name", "status", "effective_status", "campaign_id", "adset_id", "creative_id", "amount_spent"]}
 
 
+LIVE_EFFECTIVE_STATUSES = ("ACTIVE", "IN_PROCESS", "WITH_ISSUES")
+
+
 def live_status_items(account_id: str) -> list[dict]:
-    """Three read-only calls: every ACTIVE campaign, ad set and ad, with its spend over the last 7 days."""
+    """Three read-only calls: every ACTIVE (or just-enabled IN_PROCESS / WITH_ISSUES) campaign, ad set and ad,
+    with its spend over the last 7 days."""
     out = []
     for i, lvl in enumerate(("campaign", "adset", "ad"), start=1):
         args = {"ad_account_id": account_id.removeprefix("act_"), "level": lvl, "date_preset": "last_7d",
-                "fields": LIVE_FIELDS[lvl], "filtering": [{"field": "effective_status", "operator": "IN", "value": ["ACTIVE"]}],
+                "fields": LIVE_FIELDS[lvl], "filtering": [{"field": "effective_status", "operator": "IN", "value": list(LIVE_EFFECTIVE_STATUSES)}],
                 "object_state": "live", "limit": 1000, "include_additional_context": False,
                 "reporting_purpose": ["entity_lookup"], "advertiser_job": "report_measure_or_look_up"}
         out.append({"item": "live_status", "part": i, "tool": "ads_get_ad_entities", "args": args, "window": ["last_7d", "now"],
@@ -148,7 +152,11 @@ def ingest_live_status(brand_root: Path, raws: list[dict]) -> dict:
         if level not in lv:
             continue
         for e in _entities(raw):
-            if str(e.get("effective_status") or "").upper() != "ACTIVE":   # the filter also returns CAMPAIGN_PAUSED children
+            eff = str(e.get("effective_status") or "").upper()
+            st = str(e.get("status") or "").upper()
+            if eff not in LIVE_EFFECTIVE_STATUSES:   # still excludes PAUSED / CAMPAIGN_PAUSED / ADSET_PAUSED / ARCHIVED
+                continue
+            if st and st != "ACTIVE":
                 continue
             row = {k: e.get(k) for k in LIVE_FIELDS[level] if k != "amount_spent"}
             row["spend_7d"] = _num(e.get("amount_spent"))

@@ -307,6 +307,15 @@ class Bundles:
 
 
 # ---------------------------------------------------------------- API cache
+_GLOBAL_GEN = 0
+
+
+def invalidate_all_caches() -> None:
+    """Bump the global data generation so any ApiCache instance drops stale responses immediately."""
+    global _GLOBAL_GEN  # noqa: PLW0603
+    _GLOBAL_GEN += 1
+
+
 class ApiCache:
     """Pure read GET answers in memory, keyed by the request and a version of the brand's data (see serve.py)."""
 
@@ -316,7 +325,7 @@ class ApiCache:
         self.lock = threading.Lock()
         self.data: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
         self.gen = 0
-        self._sig: dict[str, tuple[float, tuple]] = {}
+        self._sig: dict[str, tuple[float, int, tuple]] = {}
         self.hits = self.misses = 0
 
     @staticmethod
@@ -342,17 +351,18 @@ class ApiCache:
         (outputs/act) and console state (outputs/console), and the desk's outputs. Recomputed at most once a second."""
         k = str(root)
         now = time.monotonic()
+        ggen = _GLOBAL_GEN
         hit = self._sig.get(k)
-        if hit and now - hit[0] < self.sig_every:
-            return hit[1]
+        if hit and hit[1] == ggen and now - hit[0] < self.sig_every:
+            return hit[2]
         root = Path(root)
         sig = (tuple(self._scan(root, dirs=False)), tuple(self._scan(root / "inputs", True)),
                tuple(self._scan(root / "setup")),
                tuple(self._scan(root / "outputs" / "act")), tuple(self._scan(root / "outputs" / "console")),
                tuple(self._scan(root / "outputs" / "desk", True)), tuple(self._scan(root / "outputs" / "live")),
-               time.strftime("%Y-%m-%d"))
+               time.strftime("%Y-%m-%d"), ggen)
         sig = (hashlib.sha1(repr(sig).encode()).hexdigest(),)
-        self._sig[k] = (now, sig)
+        self._sig[k] = (now, ggen, sig)
         return sig
 
     def get(self, key: tuple, ttl: float | None = None):

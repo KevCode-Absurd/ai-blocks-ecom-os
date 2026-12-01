@@ -301,10 +301,11 @@ def _status(root: Path, con) -> dict:
     camps_all = {r["id"]: r for r in st["campaigns"].to_dict("records")} if not st["campaigns"].empty else {}
     sets_all = {r["id"]: r for r in st["adsets"].to_dict("records")} if not st["adsets"].empty else {}
     if use_live:
+        live_effs = {"ACTIVE", "IN_PROCESS", "WITH_ISSUES"}
         camps = {}
         for c in lf.get("campaigns") or []:
             cid = str(c.get("id"))
-            if str(c.get("effective_status") or "ACTIVE").upper() != "ACTIVE":
+            if str(c.get("effective_status") or "ACTIVE").upper() not in live_effs:
                 continue
             old = camps_all.get(cid) or {}
             camps[cid] = {"id": cid, "name": c.get("name") or old.get("name"), "objective": c.get("objective") or old.get("objective"),
@@ -313,10 +314,10 @@ def _status(root: Path, con) -> dict:
         adsets = {str(a.get("id")): {"id": str(a.get("id")), "name": a.get("name"), "campaign_id": str(a.get("campaign_id")),
                                      "daily_budget": a.get("daily_budget") or None,
                                      "budget_level": (sets_all.get(str(a.get("id"))) or {}).get("budget_level")}
-                  for a in lf.get("adsets") or [] if str(a.get("effective_status") or "ACTIVE").upper() == "ACTIVE"}
+                  for a in lf.get("adsets") or [] if str(a.get("effective_status") or "ACTIVE").upper() in live_effs}
         ads = {str(a.get("id")): {"id": str(a.get("id")), "name": a.get("name"), "campaign_id": str(a.get("campaign_id")),
                                   "adset_id": str(a.get("adset_id"))}
-               for a in lf.get("ads") or [] if str(a.get("effective_status") or "ACTIVE").upper() == "ACTIVE"}
+               for a in lf.get("ads") or [] if str(a.get("effective_status") or "ACTIVE").upper() in live_effs}
         return {"source": "meta_live", "as_of": lf["as_of"], "camps": camps, "adsets": adsets, "ads": ads,
                 "has_adsets": bool(lf.get("adsets")), "has_ads": bool(lf.get("ads")), "structure": st}
     act = lambda df: df[df["eff"].astype(str) == "ACTIVE"].to_dict("records") if not df.empty else []  # noqa: E731

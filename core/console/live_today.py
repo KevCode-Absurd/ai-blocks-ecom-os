@@ -387,6 +387,11 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             tmp = p.with_suffix(".tmp")
             tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(p)
+            try:
+                from core.console import bundle as _bundle  # noqa: PLC0415
+                _bundle.invalidate_all_caches()
+            except Exception:  # noqa: BLE001
+                pass
             _set_state(root, state="done", message=f"Live Meta & today's numbers synced at {snap['as_of'][11:16]}.",
                        finished=datetime.now().isoformat(timespec="seconds"))
         except Exception as e:  # noqa: BLE001

@@ -752,6 +752,12 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
             except BaseException as e:  # noqa: BLE001
                 REFRESH.update(state="failed", stage="done", message=f"{type(e).__name__}: {str(e)[:200]}")
             REFRESH["finished"] = datetime.now().isoformat(timespec="seconds")
+            try:
+                from core.console import bundle as _bundle, insights as _insights  # noqa: PLC0415
+                _insights.clear_cache()
+                _bundle.invalidate_all_caches()
+            except Exception:  # noqa: BLE001
+                pass
             _log_refresh(root)
             trace.current().outcome("failed" if REFRESH.get("state") == "failed" else "done", REFRESH.get("message"),
                                     pull=REFRESH.get("pull"), result=REFRESH.get("result"))

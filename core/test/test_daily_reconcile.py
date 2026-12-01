@@ -78,3 +78,37 @@ def test_core_daily_items_excludes_heavy_media_batches():
     assert "live_status" in controls.CORE_DAILY_ITEMS
     assert "media_images" not in controls.CORE_DAILY_ITEMS
     assert "media_videos" not in controls.CORE_DAILY_ITEMS
+
+
+def test_live_status_includes_in_process_and_excludes_paused(tmp_path: Path):
+    import json
+    from core.connect import meta_mcp
+    from core.console import bundle
+
+    items = meta_mcp.live_status_items("act_12345")
+    assert len(items) == 3
+    for it in items:
+        vals = it["args"]["filtering"][0]["value"]
+        assert "ACTIVE" in vals and "IN_PROCESS" in vals and "WITH_ISSUES" in vals
+
+    raw = {
+        "input": {"level": "campaign"},
+        "result_raw": json.dumps({
+            "ad_entities": json.dumps([
+                {"id": "1", "name": "Live Active", "status": "ACTIVE", "effective_status": "ACTIVE", "daily_budget": {"value": "1000"}},
+                {"id": "2", "name": "Just Enabled", "status": "ACTIVE", "effective_status": "IN_PROCESS", "daily_budget": {"value": "2000"}},
+                {"id": "3", "name": "Paused", "status": "PAUSED", "effective_status": "PAUSED", "daily_budget": {"value": "3000"}},
+            ])
+        }),
+    }
+    stats = meta_mcp.ingest_live_status(tmp_path, [raw])
+    assert stats["campaigns"] == 2
+    saved = json.loads((tmp_path / "outputs" / "console" / "live_status.json").read_text(encoding="utf-8"))
+    assert [c["id"] for c in saved["campaigns"]] == ["1", "2"]
+
+    c = bundle.ApiCache()
+    s1 = c.signature(tmp_path)
+    bundle.invalidate_all_caches()
+    s2 = c.signature(tmp_path)
+    assert s1 != s2
+
