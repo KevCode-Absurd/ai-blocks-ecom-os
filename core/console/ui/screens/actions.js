@@ -234,13 +234,7 @@
       const allChecks = waiting.flatMap((x) => x.checks || []);
       const nPass = allChecks.filter((c) => c.status === "PASS").length, nFail = allChecks.filter((c) => c.status === "FAIL").length, nRun = allChecks.filter((c) => c.status !== "SKIP").length;
       const decided = data.items.filter((x) => x.status === "approved" || x.status === "rejected");
-      const headlineText = !waiting.length
-        ? "All clear · nothing waiting for approval"
-        : [
-            `${waiting.length} waiting`,
-            priced.length ? `${anyEst ? "≈ " : ""}${fmt.inr(total, { sign: true })}/mo at stake` : "tests & creative",
-            nFail ? `${nFail} check failed` : nRun ? `${nPass}/${nRun} checks passed` : null,
-          ].filter(Boolean).join(" · ");
+      const headlineText = waiting.length ? "Approval queue" : "All clear";
       return K.takeaway({
         headline: { text: headlineText, action: top ? { label: "Review top", onClick: () => jump(top.ticket_id) } : null },
         verdict: !waiting.length ? "good" : nFail ? "bad" : "attention",

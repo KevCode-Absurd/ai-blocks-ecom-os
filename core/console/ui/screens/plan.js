@@ -930,11 +930,7 @@
     };
     const fz = n.per_month ? { id: "per_month", label: "New creatives a month", value: fmt.num(n.per_month), sub: ok(n.life_days) ? `winners last ${n.life_days} days` : "",
       help: "Enough new ads to keep replacing winners as they fade, capped by what the budget can test." } : null;
-    const hdText = [
-      `${d.window.days}d playbook`,
-      `${fmt.inr(n.spend)} spend`,
-      n.per_month ? `${fmt.num(n.per_month)} new creatives/mo` : null,
-    ].filter(Boolean).join(" · ");
+    const hdText = `Next-test plan · ${d.window.days}d`;
     return K.takeaway({
       headline: { text: hdText, action: { label: "Draft in Launch", href: "#launch" } },
       verdict: "neutral", status: `Last ${d.window.days} days`, say: d.goal && d.goal.mode_line,

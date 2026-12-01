@@ -125,39 +125,21 @@
 
   const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
 
-  function rangeBar(ctx, t) {
+  function rangeBar(ctx, t, live) {
     const rd = reqDates(ctx.range || {});
     const metaText = rd.from && rd.to
       ? (rd.from === rd.to
           ? (t && t.today_only ? `Live · ${fmt.date(rd.from, { year: true })}` : fmt.date(rd.from, { year: true }))
           : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`)
       : null;
-    return K.quickRangeBar(ctx, { metaText });
+    const refreshedAt = (t && t.today_live_as_of) || (live && live.snapshot && live.snapshot.as_of) || null;
+    return K.quickRangeBar(ctx, { metaText, refreshedAt });
   }
 
-  function overviewHeadline(t, ov, liveMode, S, pa, be) {
-    const live = (ov && ov.campaigns && ov.campaigns.live) || [];
+  function overviewHeadline(t, ov, liveMode) {
     const waiting = +(ov && ov.waiting) || 0;
-    const rd = ov && ov.window && ov.window.from && ov.window.to ? ov.window : null;
-    const span = liveMode ? "today" : rd && rd.from === rd.to ? fmt.date(rd.from) : S.length === 1 ? fmt.date(S[0].date) : `${S.length}d`;
-    const under = live.filter((c) => ok(c.value) && ok(c.target) && (c.metric === "cpa" ? c.value > c.target : c.value < c.target));
-    const parts = [];
-    if (liveMode && t && t.kpis) {
-      const sp = t.kpis.spend, rev = t.kpis.revenue, ro = t.kpis.roas;
-      if (ok(sp)) parts.push(`${fmt.inr(sp)} spent today${ok(rev) ? ` → ${fmt.inr(rev)} ad sales` : ""}${ok(ro) && +sp > 0 ? ` (${fmt.roas(ro, { exact: true })})` : ""}`);
-      if (!t.money_hidden && pa !== null && !isTooEarlyToday(t)) parts.push(`${fmt.inr(pa, { sign: true })} est. after ads`);
-    } else if (!t.money_hidden && pa !== null) {
-      parts.push(`${fmt.inr(pa, { sign: true })} after ads (${span})`);
-    } else if (ok(t.kpis && t.kpis.spend)) {
-      parts.push(`${fmt.inr(t.kpis.spend)} spent → ${fmt.inr(t.kpis.revenue)} sales (${span})`);
-    }
-    if (live.length) {
-      if (liveMode) parts.push(`${live.length} live campaign${live.length === 1 ? "" : "s"}`);
-      else if (under.length) parts.push(`${under.length}/${live.length} live below target${ok(be) ? ` (${fmt.roas(be, { exact: true })} b/e)` : ""}`);
-      else parts.push(`${live.length} live on target`);
-    }
-    if (!parts.length) return null;
-    return { text: parts.join(" · "), action: waiting ? { label: `${waiting} waiting`, href: "#actions" } : null };
+    const title = liveMode ? "Today's performance" : "Performance summary";
+    return { text: title, action: waiting ? { label: `${waiting} waiting`, href: "#actions" } : null };
   }
 
   function isTooEarlyToday(t) {
@@ -200,7 +182,7 @@
         make: () => (spec ? { id: "td-" + m.id, labels: lab, ...spec } : null),
       };
     });
-    const headline = overviewHeadline(t, ov, liveMode, S, pa, be);
+    const headline = overviewHeadline(t, ov, liveMode);
     const baseOpts = {
       headline,
       metricsKey: "overview",
@@ -268,11 +250,11 @@
       h("a", { class: "btn line sm", href: "#founder/cogs" }, "COGS"));
     return K.card({
       id: "ov-founder",
-      title: "Business pulse (real store ledger)",
+      title: "Business pulse",
       sub: scopeLabel || null,
       span: 12,
       cls: "td-fp",
-      help: "Real money after GST, goods, shipping, RTO, fees, Meta ads and fixed costs — never Meta's claimed sales. Click any tab to open the full Founder cockpit.",
+      help: "Real store ledger after GST, COGS, shipping, RTO, fees, ads and fixed costs.",
       tools: [links],
       body: grid,
     });
@@ -740,23 +722,11 @@
     K.pageInfo({ body: "Am I making money, and what do I do to each live campaign? Every metric follows the date range.", more: "overview" });
     const redraw = () => render(el, ctx);
 
-    // Quick 1-click timeframe selector synced with the global date picker
-    el.append(rangeBar(ctx, t));
+    // Quick 1-click timeframe selector + Facebook-style Last Refreshed & Refresh button
+    el.append(rangeBar(ctx, t, live));
 
-    // Unified top headline & customizable KPI tiles — ALWAYS reflecting the selected date range!
+    // Unified top headline & customizable KPI tiles — ALWAYS reflecting the selected date range
     const liveTools = [];
-    if (liveMode) {
-      const L = liveState(ctx, live, redraw);
-      const refBtn = h("button", { type: "button", class: "btn line sm td-ref", disabled: L.running() || null }, html(REFRESH), h("span", null, L.running() ? "Refreshing…" : "Refresh live"));
-      K.tip(refBtn, "Pull today's live numbers and campaign status from Meta (read only).");
-      refBtn.addEventListener("click", () => L.start());
-      L.onState = (busy) => { refBtn.disabled = busy || null; refBtn.lastChild.textContent = busy ? "Refreshing…" : "Refresh live"; };
-      const asOfIso = (t && t.today_live_as_of) || (live && live.snapshot && live.snapshot.as_of) || null;
-      if (asOfIso) liveTools.push(h("span", { class: "td-asof num" }, `Meta · updated ${String(asOfIso).slice(11, 16)}`));
-      liveTools.push(refBtn);
-    } else if (t && t.includes_today && t.today_live_as_of) {
-      liveTools.push(h("span", { class: "td-asof num" }, `Includes live today · ${String(t.today_live_as_of).slice(11, 16)}`));
-    }
 
     if (t && t.series && t.series.length) {
       el.append(header(t, liveTools, ov, liveMode));

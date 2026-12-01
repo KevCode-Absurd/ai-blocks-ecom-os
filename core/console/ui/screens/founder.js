@@ -173,7 +173,7 @@
           help: "Cash on delivery the courier has collected on delivered orders but not yet paid out to you." }) },
     ];
     const ni = +H.net_income || 0, cam = +H.contribution_after_marketing || 0;
-    const text = [`Net income ${fmt.inr(ni, { sign: true })} ${since}`.trim(), `${fmt.inr(cam, { sign: true })} after marketing`, ok(H.cash) ? `cash about ${fmt.inr(H.cash)}` : null].filter(Boolean).join(" · ");
+    const text = since ? `Business ledger · ${since}` : "Business ledger";
     return K.takeaway({
       headline: { text },
       verdict: ni >= 0 ? "good" : cam >= 0 ? "attention" : "bad",

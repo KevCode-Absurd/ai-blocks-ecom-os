@@ -2023,7 +2023,11 @@
     ["last_month", "Last month"],
     ["max", "All time"],
   ];
-  function quickRangeBar(ctx, { metaText = null } = {}) {
+  const QREF_ICO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>';
+  const QCARET_ICO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+
+  function quickRangeBar(ctx, { metaText = null, refreshedAt = null, showRefresh = true } = {}) {
+    if (refreshedAt && UI.reportSyncTime) UI.reportSyncTime(refreshedAt);
     const r = (ctx && ctx.range) || {};
     const cur = r.preset || "30d";
     const rd = r.live && r.asked ? r.asked : r;
@@ -2047,9 +2051,75 @@
         ? fmt.date(rd.from, { year: true })
         : `${fmt.range(rd.from, rd.to)} (${UI.dates.days(rd.from, rd.to)}d)`;
     }
-    return h("div", { class: "k-qbar" },
-      pills,
-      spanText ? h("span", { class: "k-qmeta num" }, spanText) : null);
+    const isLive = Boolean(spanText && /^Live\b/i.test(spanText));
+    const right = h("div", { class: "k-qright" });
+    if (spanText) {
+      right.append(h("span", { class: ["k-qmeta", "num", isLive && "is-live"] },
+        isLive ? h("i", { class: "k-qdot", "aria-hidden": "true" }) : null,
+        spanText));
+    }
+
+    let bar = null;
+    if (showRefresh && typeof UI.refreshLive === "function") {
+      const timeEl = h("span", { class: "k-qtime num" });
+      const refLbl = h("span", null, "Refresh");
+      const refBtn = h("button", {
+        type: "button",
+        class: "btn line sm k-qref",
+        onclick: () => UI.refreshLive({ full: false }),
+      }, h("span", { class: "k-qref-ic", html: QREF_ICO }), refLbl);
+
+      let menu = null;
+      const refWrap = h("div", { class: "k-qref-wrap" });
+      const closeMenu = () => { if (menu) { menu.remove(); menu = null; moreBtn.setAttribute("aria-expanded", "false"); } };
+      const moreBtn = h("button", {
+        type: "button",
+        class: "btn line sm k-qref-more",
+        "aria-label": "Refresh options",
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+        onclick: (ev) => {
+          ev.stopPropagation();
+          if (menu) return closeMenu();
+          menu = h("div", { class: "k-qref-menu", role: "menu" },
+            h("button", { type: "button", role: "menuitem", onclick: () => { closeMenu(); UI.refreshLive({ full: false }); } },
+              h("span", null, "Refresh live data"), h("small", null, "Today's Meta & store numbers")),
+            h("button", { type: "button", role: "menuitem", onclick: () => { closeMenu(); UI.refreshLive({ full: true }); } },
+              h("span", null, "Full sync"), h("small", null, "All days, Meta, store & COGS")));
+          refWrap.append(menu);
+          moreBtn.setAttribute("aria-expanded", "true");
+          const onOut = (e) => { if (menu && !refWrap.contains(e.target)) { closeMenu(); document.removeEventListener("pointerdown", onOut, true); } };
+          document.addEventListener("pointerdown", onOut, true);
+        },
+      }, h("span", { html: QCARET_ICO }));
+      refWrap.append(refBtn, moreBtn);
+
+      const syncUi = () => {
+        const s = UI.getSyncState ? UI.getSyncState() : null;
+        if (!s) return;
+        timeEl.textContent = s.label || "";
+        timeEl.title = s.tip || "";
+        refBtn.disabled = !!s.running;
+        moreBtn.disabled = !!s.running;
+        refBtn.classList.toggle("is-spinning", !!s.running);
+        refLbl.textContent = s.running ? "Refreshing…" : "Refresh";
+      };
+      syncUi();
+      const onSync = () => {
+        if (!bar || !bar.isConnected) { removeEventListener("aib:sync-state", onSync); return; }
+        syncUi();
+      };
+      addEventListener("aib:sync-state", onSync);
+      const tick = setInterval(() => {
+        if (!bar || !bar.isConnected) { clearInterval(tick); return; }
+        syncUi();
+      }, 30000);
+
+      right.append(timeEl, refWrap);
+    }
+
+    bar = h("div", { class: "k-qbar" }, pills, right);
+    return bar;
   }
 
   const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar,

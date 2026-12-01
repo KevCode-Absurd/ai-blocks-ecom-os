@@ -1552,7 +1552,7 @@
       h("div", { class: "la-hero-head" },
         h("div", null,
           h("h2", null, "Launch your next campaign"),
-          h("p", { class: "muted" }, "Drop creatives or load a Google Drive folder. The agent automatically detects Carousel vs Individual Ads, arranges any sequence order (drag-and-drop to tweak), writes per-card headlines & sub-headlines, and applies all 12 Playbooks.")),
+          h("p", { class: "muted" }, "Drop creatives or import from Drive.")),
         h("span", { class: "la-enh-lock" }, "Meta enhancements OFF")),
       drop,
       orgBar,

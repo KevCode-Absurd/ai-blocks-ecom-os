@@ -165,10 +165,7 @@
     const summary = h("div", { class: "an-summary", hidden: true });
     aiBtn.addEventListener("click", () => explain(aiBtn, summary, { scope: a.scope, kind: a.scope === "account" ? "account" : "brief" }));
     K.tip(aiBtn, "Claude puts these numbers into plain sentences. It may not add a number. [[explain-ai]]");
-    const lead = (a.sections || []).find((s) => s.takeaway);
-    const hdText = lead
-      ? `${lead.title}: ${lead.takeaway}`
-      : `${a.scope_name || "Account"} — ${fmt.inr(t.spend)} spent for ${fmt.inr(t.revenue)} in Meta sales (${x2(t.roas)} ROAS).`;
+    const hdText = a.scope === "account" ? "Account breakdown" : (a.scope_name || "Campaign breakdown");
     const headTools = [aiBtn];
     if (S.ctx.range && (S.ctx.range.days || 0) < MIN_DAYS) {
       const hintChip = h("span", { class: "pill hold", style: { cursor: "pointer" }, title: "Analysis needs at least 7 days for statistical significance. Click to switch to Last 7 days.", onclick: () => window.UI.setRange && window.UI.setRange("7d") },

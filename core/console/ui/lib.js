@@ -982,6 +982,9 @@
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
+    refreshLive: ({ full = false } = {}) => (full ? startGlobalSync() : startLiveTodaySync({ quiet: false, force: true })),
+    getSyncState: () => getSyncStateSnapshot(),
+    reportSyncTime: (iso) => reportSyncTime(iso),
     openAddBrand: () => openAddBrandModal(),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     setRange: (preset, custom = null) => applyRange(preset, custom),
@@ -1447,25 +1450,21 @@
         h("span", { class: "exp-it-s" }, sub));
 
       const packs = [
-        item("all", "Download All Data (Complete Workbook)",
-          isFounder
-            ? "Executive Summary, P&L, Balance Sheet, Cash Flow, GST, Unit Economics, ROAS/POAS, Analysis, COGS, Shipping & Orders"
-            : "Executive Summary, ROAS & POAS Campaigns, Ad Sets, Funnel, Channels Mix, Deep Analysis, Levers, Pacing, Lift & COGS",
+        item("all", "All Data (Complete Workbook)",
+          isFounder ? "P&L, Balance Sheet, Cash Flow, ROAS/POAS & Analysis" : "ROAS/POAS, Campaigns, Funnel, Analysis & COGS",
           true),
         h("div", { class: "exp-sep" }),
         h("div", { class: "exp-sec-h" }, "Focused Packs"),
-        item("executive", "Performance, ROAS & POAS", "Executive KPIs, Campaigns, Ad Sets, Acquisition Funnel & Channels Mix"),
+        item("executive", "Performance, ROAS & POAS", "KPIs, Campaigns, Ad Sets, Funnel & Mix"),
       ];
       if (state.money !== false) {
         packs.push(item("financials",
-          isFounder ? "Financial Statements & Balance Sheet" : "Profitability & Margins",
-          isFounder
-            ? "P&L Statement, Balance Sheet, Cash Flow, GST, Unit Economics & Orders Ledger"
-            : "Profit Summary, ROAS/POAS Campaigns, Category Margins & SKU Costs"));
+          isFounder ? "Financial Statements" : "Profitability & Margins",
+          isFounder ? "P&L, Balance Sheet, Cash Flow, GST & Orders" : "Profit, ROAS/POAS & SKU Margins"));
       }
       packs.push(
-        item("analysis", "Deep Analysis, Value Rules & Levers", "8 Analysis Breakdowns, Action Queue, Value Rules, Blueprints, Pacing & Lift"),
-        item("operations", "COGS, Shipping & Operations", "BOM / Unit Costs, Category Margins, Shipping & RTO, Input Costs & Stock"));
+        item("analysis", "Deep Analysis & Levers", "Breakdowns, Value Rules, Actions, Pacing & Lift"),
+        item("operations", "COGS & Operations", "Unit Costs, Shipping/RTO, Inputs & Stock"));
 
       let optRow = null;
       if (isFounder) {
@@ -1699,28 +1698,79 @@
     const today = new Date(); const same = d.toDateString() === today.toDateString();
     return same ? d.toTimeString().slice(0, 5) : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
   };
+  const relativeAgo = (iso) => {
+    if (!iso) return "";
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return shortTime(iso);
+    const diff = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (diff < 60) return "just now";
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return shortTime(iso);
+  };
   let syncPollTimer = 0;
   let syncRunning = false;
   let syncQuiet = false;
+  const syncMeta = { lastRefreshedIso: null, fullSyncIso: null, stage: "", stale: false, metaLatest: null, storeLatest: null };
+  function emitSyncState() {
+    try { dispatchEvent(new CustomEvent("aib:sync-state", { detail: getSyncStateSnapshot() })); } catch (e) { /* noop */ }
+  }
+  function reportSyncTime(iso) {
+    if (!iso) return;
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return;
+    const cur = syncMeta.lastRefreshedIso ? Date.parse(syncMeta.lastRefreshedIso) : 0;
+    if (!cur || ms > cur) {
+      syncMeta.lastRefreshedIso = iso;
+      emitSyncState();
+    }
+  }
+  function getSyncStateSnapshot() {
+    const iso = syncMeta.lastRefreshedIso || syncMeta.fullSyncIso || null;
+    const rel = iso ? relativeAgo(iso) : (state.brand && state.brand.data_to ? fmt.date(state.brand.data_to) : "");
+    const exact = iso ? shortTime(iso) : "";
+    return {
+      running: syncRunning,
+      stale: syncMeta.stale,
+      stage: syncMeta.stage,
+      lastRefreshedIso: iso,
+      relativeText: rel,
+      exactText: exact,
+      label: syncRunning
+        ? (syncMeta.stage ? `Refreshing ${syncMeta.stage}…` : "Refreshing…")
+        : (rel ? `Last refreshed ${rel}` : "Not refreshed yet"),
+      tip: [
+        iso ? `Last refreshed: ${shortTime(iso)} (${rel})` : null,
+        syncMeta.metaLatest ? `Meta daily through: ${fmt.date(syncMeta.metaLatest)}` : null,
+        syncMeta.storeLatest ? `Store daily through: ${fmt.date(syncMeta.storeLatest)}` : null,
+      ].filter(Boolean).join("\n"),
+    };
+  }
   async function startLiveTodaySync({ quiet = false, force = true, maxAgeSec = 300 } = {}) {
     if (syncRunning) return;
     syncRunning = true;
+    syncMeta.stage = "live";
     syncQuiet = !!quiet;
+    emitSyncState();
     buildTape();
     try {
       const res = await api("/api/desk/sync/live", { method: "POST", body: { force, max_age_sec: maxAgeSec } });
       if (res && res.skipped) {
         syncRunning = false;
+        syncMeta.stage = "";
         syncQuiet = false;
+        emitSyncState();
         buildTape();
         return;
       }
-      if (!quiet) toast("Syncing live Meta campaigns & today's numbers…", "ok");
+      if (!quiet) toast("Refreshing live data…", "ok");
       pollLiveTodaySync();
     } catch (e) {
       syncRunning = false;
+      syncMeta.stage = "";
       syncQuiet = false;
       if (!quiet) toast(e.message || "Could not refresh live Meta data", "err");
+      emitSyncState();
       buildTape();
     }
   }
@@ -1735,20 +1785,26 @@
       } else {
         const wasQuiet = syncQuiet;
         syncQuiet = false;
+        syncMeta.stage = "";
+        if (lv && lv.snapshot && lv.snapshot.as_of) syncMeta.lastRefreshedIso = lv.snapshot.as_of;
+        else if (!lv || lv.state !== "failed") syncMeta.lastRefreshedIso = new Date().toISOString();
         READ_CACHE.clear();
         await buildTape();
         buildStatus();
+        emitSyncState();
         try { dispatchEvent(new CustomEvent("aib:live-synced")); } catch (e) { /* noop */ }
         if (lv && lv.state === "failed") {
           if (!wasQuiet) toast(lv.message || "Live Meta sync stopped.", "err");
         } else {
-          if (!wasQuiet) toast("Live Meta campaigns & today's numbers synced.", "ok");
+          if (!wasQuiet) toast("Refreshed live data.", "ok");
         }
         show({ keep: true });
       }
     } catch (e) {
       syncRunning = false;
+      syncMeta.stage = "";
       syncQuiet = false;
+      emitSyncState();
       buildTape();
     }
   }
@@ -1779,14 +1835,18 @@
   async function startGlobalSync() {
     if (syncRunning) return;
     syncRunning = true;
+    syncMeta.stage = "all sources";
+    emitSyncState();
     buildTape();
     try {
       await api("/api/desk/sync/all", { method: "POST", body: { include_today: true } });
-      toast("Full sync started — pulling Meta (via Claude), Metabase & COGS…", "ok");
+      toast("Full sync started…", "ok");
       pollGlobalSync();
     } catch (e) {
       syncRunning = false;
+      syncMeta.stage = "";
       toast(e.message || "Could not start sync", "err");
+      emitSyncState();
       buildTape();
     }
   }
@@ -1800,9 +1860,11 @@
       if (running) {
         syncPollTimer = setTimeout(pollGlobalSync, 3000);
       } else {
+        syncMeta.stage = "";
         READ_CACHE.clear();
         await buildTape();
         buildStatus();
+        emitSyncState();
         if (st && st.state === "done") {
           toast(st.message || "All sources synced.", "ok");
           state.brand = await api("/api/brand").catch(() => state.brand);
@@ -1813,6 +1875,8 @@
       }
     } catch (e) {
       syncRunning = false;
+      syncMeta.stage = "";
+      emitSyncState();
       buildTape();
     }
   }
@@ -1826,6 +1890,18 @@
     const isRunning = syncRunning || (syncInfo && syncInfo.state === "running");
     const src = (syncInfo && syncInfo.sources) || {};
     const stale = !!(syncInfo && syncInfo.stale);
+    if (syncInfo) {
+      syncMeta.stale = stale;
+      syncMeta.stage = isRunning ? (syncInfo.stage || syncMeta.stage || "") : "";
+      if (src.meta && src.meta.latest) syncMeta.metaLatest = src.meta.latest;
+      if (src.store && src.store.latest) syncMeta.storeLatest = src.store.latest;
+      if (syncInfo.last_sync_at) syncMeta.fullSyncIso = syncInfo.last_sync_at;
+      const latestLive = [src.meta && src.meta.today_live_at, src.meta && src.meta.live_status_at, syncInfo.last_sync_at]
+        .filter(Boolean)
+        .sort((a, b) => (Date.parse(b) || 0) - (Date.parse(a) || 0))[0];
+      if (latestLive) reportSyncTime(latestLive);
+      else emitSyncState();
+    }
 
     const tickerItems = [];
     if (isRunning && syncInfo && syncInfo.message) {

@@ -56,15 +56,9 @@
       tier: TIER[d.margin_tier] || [String(d.margin_tier || "Unknown costs").toLowerCase().replace(/_/g, " "), "hold", "How profit is costed for this brand."] };
   }
   function profitHeadline(d, F, days, pick) {
-    if (!F.C.length) return { text: "No spend in this range" };
-    const when = days.length === 1 ? fmt.date(days[0].date) : `${days.length}d`;
-    const parts = [`${fmt.inr(F.pa, { sign: true })} after ads (${when})`];
-    if (F.pa < 0 && F.losers.length) parts.push(`${F.losers.length}/${F.C.length} losing`);
-    else if (F.winners.length) parts.push(`${F.winners.length}/${F.C.length} profitable`);
-    if (F.drag && F.pa < 0) parts.push(`worst: ${parseName(F.drag.campaign).name} (${fmt.inr(F.drag.profit_after_ads, { sign: true })})`);
-    else if (F.star) parts.push(`top: ${parseName(F.star.campaign).name} (${fmt.inr(F.star.profit_after_ads, { sign: true })})`);
+    if (!F.C.length) return { text: "Campaign profitability" };
     return {
-      text: parts.join(" · "),
+      text: "Campaign profitability",
       action: F.drag ? { label: "Inspect worst", onClick: () => pick(F.drag) }
         : F.star ? { label: "Inspect top", onClick: () => pick(F.star) } : null,
     };

@@ -99,7 +99,7 @@
     el.dataset.amBuilt = "1";
     el.classList.add("am");
     const activeLevel = el.querySelector(".am-tab:focus")?.dataset.level;
-    el.replaceChildren(K.quickRangeBar(ctx), summaryStrip(d), head(d), priorities(), bulkBar(), tableBox());
+    el.replaceChildren(K.quickRangeBar(ctx, { refreshedAt: d && (d.today_live_as_of || d.live_status_as_of) }), summaryStrip(d), head(d), priorities(), bulkBar(), tableBox());
     if (activeLevel) el.querySelector(`.am-tab[data-level="${activeLevel}"]`)?.focus({ preventScroll: true });
     draw(d);
     if (ctx.params?.[0] === "buying") {
