@@ -100,20 +100,29 @@
 
   /* ------------------------------------------------------------------ statements (P&L, cash flow, GST) */
   /** months as columns + Total (+ % of net revenue); subtotals bold, costs in brackets */
-  function statement(sec, { pct = true, closing = null, costKeys = null, plKeys = PL_KEYS } = {}) {
+  function statement(sec, { pct = true, closing = null, costKeys = null, plKeys = PL_KEYS, bifurcate = false } = {}) {
     const months = sec.months || [];
+    const cols = 2 + months.length + (pct ? 1 : 0);
     const head = h("tr", null, h("th", { class: "fd-sl" }, "Line"), ...months.map((m) => h("th", { class: "n" }, monthLabel(m, months.length > 12 || m.slice(5) === "01" || m === months[0]))),
       h("th", { class: "n fd-tot" }, "Total"), pct ? h("th", { class: "n" }, "% of net revenue") : null);
-    const rows = (sec.lines || []).map((ln) => {
+    const rows = [];
+    let lastSec = null;
+    for (const ln of (sec.lines || [])) {
+      if (bifurcate && ln.section && ln.section !== lastSec) {
+        lastSec = ln.section;
+        const secLabel = ln.section === "fixed" ? "Fixed costs & subscriptions (pro-rated by month)" : "Direct & variable (orders + ads)";
+        rows.push(h("tr", { class: "fd-hd" }, h("td", { colspan: cols }, secLabel)));
+      }
       const isCost = costKeys ? costKeys.has(ln.key) : ln.kind === "cost";
       const isPl = plKeys.has(ln.key) || (ln.kind === "subtotal" && !isCost && plKeys === null);
       const cell = (v) => basisWrap(amount(v, { cost: isCost, pl: isPl }), ln.basis, ln.note || EST_NOTE[ln.key]);
-      return h("tr", { class: [ln.kind === "subtotal" && "fd-sub", `fd-l${ln.level || 0}`] },
-        h("td", { class: "fd-sl" }, labelCell(ln)),
+      const displayLine = ln.key === "contribution_after_marketing" ? { ...ln, label: "Profit after ads" } : ln;
+      rows.push(h("tr", { class: [ln.kind === "subtotal" && "fd-sub", `fd-l${ln.level || 0}`] },
+        h("td", { class: "fd-sl" }, labelCell(displayLine)),
         ...months.map((m) => h("td", { class: "n num" }, amount((ln.values || {})[m], { cost: isCost, pl: isPl }))),
         h("td", { class: "n num fd-tot" }, cell(ln.total)),
-        pct ? h("td", { class: "n num fd-pct" }, ok(ln.pct_of_net_revenue) ? (isPl ? fmt.pct(+ln.pct_of_net_revenue) : fmt.pct(Math.abs(+ln.pct_of_net_revenue))) : "—") : null);
-    });
+        pct ? h("td", { class: "n num fd-pct" }, ok(ln.pct_of_net_revenue) ? (isPl ? fmt.pct(+ln.pct_of_net_revenue) : fmt.pct(Math.abs(+ln.pct_of_net_revenue))) : "—") : null));
+    }
     if (closing) {
       const last = months.length ? closing[months[months.length - 1]] : null;
       rows.push(h("tr", { class: "fd-sub fd-close" }, h("td", { class: "fd-sl" }, "Closing cash"),
@@ -132,8 +141,11 @@
     const share = ok(H.estimate_share) && +H.estimate_share > 0 ? ` ${fmt.pct(H.estimate_share)} of net revenue is still an estimate (orders on the road).` : "";
     const rto = H.rto_rate || {};
     const r = d.range || {};
+    const isSingleDay = Boolean(r.start && r.end && r.start === r.end);
+    const periodDays = ok(H.period_days) ? +H.period_days : (isSingleDay ? 1 : null);
+    const fixedTot = ok(H.fixed_costs_total) ? +H.fixed_costs_total : 0;
     const periodText = r.start && r.end
-      ? (r.start === r.end ? `on ${fmt.date(r.start, { year: true })}` : `${fmt.range(r.start, r.end)}`)
+      ? (isSingleDay ? `on ${fmt.date(r.start, { year: true })}` : `${fmt.range(r.start, r.end)}`)
       : r.start ? `since ${fmt.date(r.start, { year: true })}` : "";
     const since = periodText;
     const catalog = [
@@ -143,12 +155,17 @@
       { id: "gross_profit", name: "Gross profit", group: "Money", note: "Net revenue minus the cost of goods",
         make: () => ({ id: "fd-gp", label: "Gross profit", num: H.gross_profit, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("gross_profit"), labels: labs,
           sub: ok(H.net_revenue) && +H.net_revenue ? `${fmt.pct(H.gross_profit / H.net_revenue)} margin` : null, help: "Net revenue minus what the goods cost (bill of materials)." }) },
-      { id: "cam", name: "After marketing", group: "Money", note: "Contribution after shipping, fees and marketing",
-        make: () => ({ id: "fd-cam", label: "After marketing", num: H.contribution_after_marketing, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("contribution_after_marketing"), labels: labs,
-          sub: "before fixed costs", help: "Gross profit minus shipping, RTO freight, payment fees, Meta ads and other marketing. Fixed costs are not taken off yet." }) },
-      { id: "net_income", name: "Net income", group: "Money", note: "What is left after everything",
-        make: () => ({ id: "fd-ni", label: "Net income", num: H.net_income, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("net_income"), labels: labs, sub: since,
-          help: "What is left after goods, shipping, fees, marketing, fixed costs and tax." }) },
+      { id: "cam", name: "Profit after ads", group: "Money", note: "Direct profit after GST, COGS, shipping, fees and ads",
+        make: () => ({ id: "fd-cam", label: "Profit after ads", num: H.contribution_after_marketing, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("contribution_after_marketing"), labels: labs,
+          sub: "before fixed costs", help: "Direct order economics: net revenue minus COGS, shipping/RTO freight, payment fees and ads. Monthly subscriptions and fixed overhead are bifurcated separately." }) },
+      { id: "fixed", name: "Fixed costs", group: "Money", note: "Subscriptions and overhead pro-rated over the month",
+        make: () => ({ id: "fd-fix", label: "Fixed costs", num: fixedTot, fmt: (v) => fmt.inr(v),
+          sub: isSingleDay ? "pro-rated / month" : (periodDays && periodDays <= 31 ? `pro-rated (${periodDays}d)` : "subscriptions & opex"),
+          help: "Subscriptions (Shopify, Shiprocket, Workspace, apps) and recurring fixed costs divided equally across each month's days, plus any dated one-off costs." }) },
+      { id: "net_income", name: "Net income", group: "Money", note: "Profit after ads minus pro-rated fixed costs and tax",
+        make: () => ({ id: "fd-ni", label: "Net income", num: H.net_income, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("net_income"), labels: labs,
+          sub: isSingleDay ? `after ${fmt.inr(fixedTot)}/day fixed` : since,
+          help: "Profit after ads minus pro-rated monthly fixed costs, one-off costs and tax." }) },
       { id: "cash", name: "Cash", group: "Money", note: "Cash worked out from the cash flow",
         make: () => ({ id: "fd-cash", label: "Cash (est.)", num: H.cash, fmt: (v) => fmt.inr(v), sub: "from the cash flow", help: EST_NOTE.cash }) },
       { id: "orders", name: "Real orders", group: "Orders", note: "Orders after owner test orders are left out",
@@ -156,7 +173,7 @@
           help: "Store orders, without the owner's own test orders and orders cancelled before shipping." }) },
       { id: "rto", name: "RTO rate", group: "Orders", note: "Share of finished orders that came back",
         make: () => ({ id: "fd-rto", label: "RTO: COD · prepaid", value: `${fmt.pct(rto.cod)} · ${fmt.pct(rto.prepaid)}`, sub: "of finished orders",
-          help: "Share of finished orders (delivered or returned) that came back to you, for cash on delivery and for prepaid." }) },
+          help: "Share of finished orders (delivered or returned) that came back to you. Returned orders save GST and return COGS to stock; only forward + reverse freight are lost." }) },
       { id: "cac", name: "Meta CAC", group: "Marketing", note: "Meta spend per real order",
         make: () => ({ id: "fd-cac", label: "Meta CAC", num: H.cac_meta, fmt: (v) => fmt.inr(v), sub: ok(H.meta_spend) ? `${fmt.inr(H.meta_spend)} on Meta` : null,
           help: "Meta ad spend ÷ real orders. Meta's own claimed sales are never used here." }) },
@@ -176,12 +193,12 @@
     const text = since ? `Business ledger · ${since}` : "Business ledger";
     return K.takeaway({
       headline: { text },
-      verdict: ni >= 0 ? "good" : cam >= 0 ? "attention" : "bad",
-      status: ni >= 0 ? "Making money" : cam >= 0 ? "Covers marketing, not fixed costs" : "Losing money",
+      verdict: isSingleDay ? (cam >= 0 ? "good" : "bad") : (ni >= 0 ? "good" : cam >= 0 ? "attention" : "bad"),
+      status: isSingleDay ? (cam >= 0 ? "Profitable after ads" : "Losing after ads") : (ni >= 0 ? "Making money" : cam >= 0 ? "Covers ads, not fixed costs" : "Losing money"),
       say: "Real money only: store orders minus test orders, never Meta's claimed sales." + share,
       notes: (d.warnings || []).slice(0, 3),
       metricsKey: "founder", max: 10, catalog,
-      defaults: ["net_revenue", "gross_profit", "cam", "net_income", "wd", "cash", "orders", "rto", "cac", "be"],
+      defaults: ["net_revenue", "gross_profit", "cam", "fixed", "net_income", "cash", "orders", "rto", "cac", "be"],
     });
   }
 
@@ -232,7 +249,8 @@
       { label: "Shipping", value: -Math.abs(t("shipping")) },
       { label: "Fees", value: -(Math.abs(t("cod_remittance_fee")) + Math.abs(t("payment_fees")) + Math.abs(t("platform_fees"))) },
       { label: "Marketing", value: -(Math.abs(t("marketing_meta")) + Math.abs(t("marketing_influencer")) + Math.abs(t("marketing_other"))) },
-      { label: "Fixed and tax", value: -opex },
+      { label: "Profit after ads", value: t("contribution_after_marketing"), total: true },
+      { label: "Fixed & tax", value: -opex, note: "subscriptions pro-rated by month" },
       { label: "Net income", value: t("net_income"), total: true },
     ], { height: 260, label: "From gross sales to net income" });
     return card;
@@ -522,15 +540,23 @@
     const inc = d.income_statement || {};
     if (!(inc.lines || []).length) return empty(el, "No income statement yet");
     const H = d.headline || {}, sv = ((d.sensitivity || {}).shipping_rates_include_gst) || null;
-    const kp = [K.kpi({ id: "fd-pl-ni", label: "Net income", num: H.net_income, fmt: (v) => fmt.inr(v, { sign: true }), sub: "after everything" })];
-    if (ok(H.net_income_if_weight_disputes_refunded)) kp.push(K.kpi({ id: "fd-pl-wd", label: "If disputes refunded", num: H.net_income_if_weight_disputes_refunded,
+    const pDays = ok(H.period_days) ? +H.period_days : null;
+    const kp = [
+      K.kpi({ id: "fd-pl-cam", label: "Profit after ads", num: H.contribution_after_marketing, fmt: (v) => fmt.inr(v, { sign: true }),
+        sub: "direct: orders + ads", help: "Net revenue minus COGS, shipping/RTO, payment fees and ads — before monthly subscriptions and fixed overhead." }),
+      K.kpi({ id: "fd-pl-fix", label: "Fixed costs", num: H.fixed_costs_total, fmt: (v) => fmt.inr(v),
+        sub: pDays && pDays <= 31 ? `pro-rated (${pDays}d)` : "subscriptions & opex",
+        help: "Monthly subscriptions and recurring fixed costs divided equally across each month's calendar days, plus one-off costs." }),
+      K.kpi({ id: "fd-pl-ni", label: "Net income", num: H.net_income, fmt: (v) => fmt.inr(v, { sign: true }), sub: "after fixed & tax" }),
+    ];
+    if (ok(H.net_income_if_weight_disputes_refunded) && +H.weight_disputes > 0) kp.push(K.kpi({ id: "fd-pl-wd", label: "If disputes refunded", num: H.net_income_if_weight_disputes_refunded,
       fmt: (v) => fmt.inr(v, { sign: true }), sub: `${fmt.inr(H.weight_disputes || 0)} under dispute`, help: EST_NOTE.ship_weight }));
     if (sv && ok(sv.net_income_other_reading)) kp.push(K.kpi({ id: "fd-pl-gst", label: sv.setting ? "If courier figures were before GST" : "If courier figures included GST",
       num: sv.net_income_other_reading, fmt: (v) => fmt.inr(v, { sign: true }), sub: sv.owner_confirmed ? "the owner confirmed the reading used" : "owner to confirm which is right",
       help: `${sv.note} Shipping as shown: ${fmt.inrFull(sv.shipping_as_shown)} now, ${fmt.inrFull(sv.shipping_as_shown_other_reading)} under the other reading.` }));
     el.append(K.kpis(kp));
-    el.append(K.card({ id: "pl", title: "Income statement", span: 12, body: statement(inc),
-      sub: `${(inc.months || []).length} months`, help: "Costs are in brackets. Bold lines are subtotals. Lines marked est. include a forecast for open orders or missing freight; hover them for the assumption." }));
+    el.append(K.card({ id: "pl", title: "Income statement", span: 12, body: statement(inc, { bifurcate: true }),
+      sub: `${(inc.months || []).length} month${(inc.months || []).length === 1 ? "" : "s"}`, help: "Direct order & ad costs sit above Profit after ads; subscriptions and fixed costs are pro-rated across each month below." }));
   }
 
   function cashTab(el, d) {
@@ -576,8 +602,10 @@
     ["rto_cost", "RTO return freight (expected)", "cost"], ["gateway", "Gateway fee", "cost"], ["platform", "Platform transaction fee", "cost"],
     ["cod_remittance_fee", "COD remittance fee", "cost"], ["contribution", "Contribution", "pl"],
     ["cac_meta", "Meta CAC", "cost"], ["contribution_after_marketing", "After marketing", "pl"]];
-  const OUT_ROWS = [["orders", "Orders", "count"], ["price", "Price (incl. GST)"], ["collected", "Collected"], ["net_revenue", "Net revenue", "sub"],
-    ["cogs", "Goods", "cost"], ["packaging_lost", "Goods lost on return", "cost"], ["ship_forward", "Forward freight", "cost"],
+  const OUT_ROWS = [["orders", "Orders", "count"], ["price", "Price (incl. GST)"], ["collected", "Collected"], ["gst", "GST paid", "cost"],
+    ["gst_saved", "GST saved (not owed)", "back"], ["net_revenue", "Net revenue", "sub"],
+    ["cogs", "Goods", "cost"], ["cogs_recovered", "Goods returned to stock", "back"], ["packaging_lost", "Goods lost on return", "cost"],
+    ["ship_forward", "Forward freight", "cost"],
     ["cod_fee_charged", "COD fee charged", "cost"], ["cod_fee_reversed", "COD fee reversed", "back"], ["weight", "Weight-dispute charges", "cost"],
     ["rto_freight", "Return freight", "cost"], ["gateway", "Gateway fee", "cost"], ["platform", "Platform fee", "cost"],
     ["cod_remittance_fee", "COD remittance fee", "cost"], ["contribution", "Left per order", "pl"]];
@@ -643,10 +671,17 @@
     // per-order cost waterfall
     let pick = "cod_delivered";
     const wf = h("div");
-    const drawWf = () => K.charts.waterfall(wf, caseSteps(pm, pick), { height: 260, label: "One order's money, current price" });
+    const wfHint = h("p", { class: "fd-hint" });
+    const drawWf = () => {
+      K.charts.waterfall(wf, caseSteps(pm, pick), { height: 260, label: "One order's money, current price" });
+      const [mode, kind] = pick.split("_");
+      const x = ((pm || {})[mode] || {})[kind] || {};
+      wfHint.textContent = kind === "rto"
+        ? `No GST owed (${money(x.gst_saved)} saved) · goods back to stock (${money(x.cogs_recovered)} COGS recovered) · loss = forward (${money(x.forward_freight)}) + reverse freight (${money(x.rto_freight)}).`
+        : "Costs before GST where it is credited back.";
+    };
     const seg = K.seg(CASES.map(([value, label]) => ({ value, label })), pick, (v) => { pick = v; drawWf(); }, { small: true, label: "Case" });
-    el.append(K.card({ id: "bewf", title: "Where one order's money goes (current)", span: 12, body: h("div", null, wf, h("p", { class: "fd-hint" },
-      "Costs before GST where it is credited back. A return to origin loses both freight legs; the courier reverses the COD fee.")), tools: [seg.el],
+    el.append(K.card({ id: "bewf", title: "Where one order's money goes (current)", span: 12, body: h("div", null, wf, wfHint), tools: [seg.el],
     help: "From today's price and your courier bills. Pick a case: a delivered COD or prepaid order, or one that comes back." }));
     drawWf();
     // price periods and inputs
@@ -744,7 +779,14 @@
           if (k === "outcome") { const t = h("span", { class: ["fd-out", `o-${v}`] }, OUTCOME[v] || humanize(v || "—")); if (o.status && o.status !== v) K.tip(t, humanize(o.status)); return t; }
           if (k === "p_rto") return open ? est(h("span", null, pr), openNote) : pr;
           if (k === "shipping") return shipNote ? est(amount(v), shipNote) : amount(v);
-          if (k === "net_revenue" || k === "contribution") { const a = amount(v, { pl: k === "contribution" }); return open ? est(a, openNote) : a; }
+          if (k === "net_revenue" || k === "contribution") {
+            const a = amount(v, { pl: k === "contribution" });
+            if (open) return est(a, openNote);
+            if (k === "contribution" && o.outcome === "rto") {
+              K.tip(a, { title: "Return package (RTO)", body: `GST saved ${fmt.inrFull(o.gst_saved)} · COGS back to stock ${fmt.inrFull(o.cogs_recovered)} · Loss = forward (${fmt.inrFull(o.shipping_forward)}) + reverse freight (${fmt.inrFull(o.shipping_rto)}).` });
+            }
+            return a;
+          }
           if (k === "cogs" && open) return est(amount(v), openNote);
           if (["collected", "gateway", "cogs"].includes(k)) return amount(v);
           return v || "—";
@@ -789,13 +831,21 @@
   function shippingTab(el, d) {
     const s = d.shipping || {};
     if (!Object.keys(s).length) return empty(el, "No shipping data yet");
-    const a = s.avg_last_14d || {};
-    el.append(K.kpis([
+    const a = s.avg_last_14d || {}, re = (d.headline || {}).rto_economics || null;
+    const shipKpis = [
       K.kpi({ id: "fd-s-cod", label: "COD freight, last 14 days", num: a.cod, fmt: (v) => fmt.inr(v), sub: "average per order", help: "Average courier charge per COD order shipped in the last 14 days (freight, COD fee if billed, weight charges)." }),
       K.kpi({ id: "fd-s-pre", label: "Prepaid freight, last 14 days", num: a.prepaid, fmt: (v) => fmt.inr(v), sub: "average per order", help: "Average forward freight per prepaid order shipped in the last 14 days." }),
       K.kpi({ id: "fd-s-rc", label: "RTO rate: COD", value: fmt.pct((d.headline || {}).rto_rate?.cod), sub: "finished orders" }),
       K.kpi({ id: "fd-s-rp", label: "RTO rate: prepaid", value: fmt.pct((d.headline || {}).rto_rate?.prepaid), sub: "finished orders" }),
-    ]));
+    ];
+    if (re && (re.gst_saved > 0 || re.cogs_recovered > 0 || re.reverse_freight_lost > 0)) {
+      shipKpis.push(
+        K.kpi({ id: "fd-s-gsts", label: "GST saved on RTO", num: re.gst_saved, fmt: (v) => fmt.inr(v), sub: "not owed on returns", help: re.note }),
+        K.kpi({ id: "fd-s-cogsr", label: "COGS returned to stock", num: re.cogs_recovered, fmt: (v) => fmt.inr(v), sub: "recovered inventory", help: re.note }),
+        K.kpi({ id: "fd-s-rtol", label: "RTO freight loss", num: (+re.forward_freight_lost || 0) + (+re.reverse_freight_lost || 0), fmt: (v) => fmt.inr(v), sub: "forward + reverse only", help: "Only forward freight and reverse freight are lost on returned orders; GST is saved and goods return to stock." })
+      );
+    }
+    el.append(K.kpis(shipKpis));
     const rc = s.reconciliation;
     if (rc && rc.available) {
       const kv = (rows) => tw(h("table", { class: "t fd-gt" }, h("tbody", null, rows.map(([a, v, cls]) => h("tr", { class: cls || null }, h("td", null, a), h("td", { class: "n num" }, v))))));

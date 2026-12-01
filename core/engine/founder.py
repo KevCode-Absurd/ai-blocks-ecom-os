@@ -30,6 +30,7 @@ Every number carries a basis: fact (an order, a courier charge), owner (a founde
 from __future__ import annotations
 
 import argparse
+import calendar
 import copy
 import csv
 import json
@@ -436,15 +437,36 @@ def _load_gateway(root: Path, known: set[str]) -> dict[str, dict]:
     return out
 
 
+def _service_span(text: str) -> tuple[date, date] | None:
+    """Parse 'YYYY-MM-DD..YYYY-MM-DD' into (start_date, end_date), or None when absent/invalid."""
+    s = str(text or "").strip()
+    if ".." not in s:
+        return None
+    a, b = s.split("..", 1)
+    d1, d2 = _d(a), _d(b)
+    if d1 and d2 and d1 <= d2:
+        return (d1, d2)
+    return None
+
+
 def _load_platform(root: Path) -> list[dict]:
     """inputs/platform_billing.csv (the store platform's bills, landed by founder_ingest): [{date, category (plan,
-    plan_credit, transaction_fee, app), amount, paid_on (None = on the upcoming bill), description}]."""
+    plan_credit, transaction_fee, app), amount, invoice, paid_on (None = on the upcoming bill), service_span,
+    description}]. A plan_credit with no service_period inherits the service_span of the matching plan on the same
+    invoice (or date) so credited subscriptions net cleanly across the billing cycle."""
     out = []
     for r in _read_csv(Path(root) / "inputs" / "platform_billing.csv"):
         d = _d(r.get("date"))
         if d and r.get("category") in ("plan", "plan_credit", "transaction_fee", "app"):
             out.append({"date": d, "category": r["category"], "amount": _f(r.get("amount")), "paid_on": _d(r.get("paid_on")),
+                        "invoice": str(r.get("invoice") or "").strip(),
+                        "service_span": _service_span(r.get("service_period") or ""),
                         "rate": _f(r.get("rate")), "description": str(r.get("description") or "")})
+    plan_by_inv = {r["invoice"]: r["service_span"] for r in out if r["category"] == "plan" and r["invoice"] and r["service_span"]}
+    plan_by_day = {r["date"]: r["service_span"] for r in out if r["category"] == "plan" and r["service_span"]}
+    for r in out:
+        if r["category"] == "plan_credit" and not r["service_span"]:
+            r["service_span"] = plan_by_inv.get(r["invoice"]) or plan_by_day.get(r["date"])
     return sorted(out, key=lambda x: x["date"])
 
 
@@ -728,11 +750,12 @@ def _economics(rows: list[dict], s: dict, tax: Tax, rates: dict, end: date, stat
     pf_pct, pf_gst, pf_to = _f(pf.get("fee_pct")), _f(pf.get("fee_gst", tax.rate)), str(pf.get("applies_to") or "prepaid")
     for o in rows:
         oc = o["outcome"]
-        z = dict(p_rto=0.0, w_rev=0.0, net_revenue=0.0, gst=0.0, returns=0.0, cogs_ex=0.0, cogs=0.0, itc_cogs=0.0,
-                 inv_out=0.0, gateway_gst=0.0, ship_ex=0.0, ship_shown=0.0, itc_ship=0.0, reserve=0.0, gateway_ex=0.0,
-                 gateway=0.0, itc_gateway=0.0, gateway_basis="none", platform_ex=0.0, platform=0.0, platform_gst=0.0,
-                 itc_platform=0.0, ship_basis="fact", ship_note="", ship_est_ex=0.0, contribution=0.0, est_revenue=0.0,
-                 gross_counted=0.0, discount_counted=0.0, packaging_lost=0.0)
+        z = dict(p_rto=0.0, w_rev=0.0, net_revenue=0.0, gst=0.0, gst_saved=0.0, returns=0.0, cogs_ex=0.0, cogs=0.0,
+                 cogs_recovered=0.0, itc_cogs=0.0, inv_out=0.0, gateway_gst=0.0, ship_ex=0.0, ship_shown=0.0,
+                 itc_ship=0.0, reserve=0.0, gateway_ex=0.0, gateway=0.0, itc_gateway=0.0, gateway_basis="none",
+                 platform_ex=0.0, platform=0.0, platform_gst=0.0, itc_platform=0.0, ship_basis="fact", ship_note="",
+                 ship_est_ex=0.0, contribution=0.0, est_revenue=0.0, gross_counted=0.0, discount_counted=0.0,
+                 packaging_lost=0.0)
         o.update(z)
         o["ship_fact"] = {k: 0.0 for k in SHIP_PARTS}   # courier units as billed
         o["ship_est"] = {k: 0.0 for k in SHIP_PARTS}
@@ -757,16 +780,19 @@ def _economics(rows: list[dict], s: dict, tax: Tax, rates: dict, end: date, stat
         o["p_rto"], o["w_rev"] = p_rto, w
         o["gross_counted"], o["discount_counted"] = o["gross"], o["owner_discount"]
         o["net_revenue"], o["gst"] = full_net * w, full_gst * w
+        o["gst_saved"] = full_gst * (1 - w)
         o["returns"] = o["collected"] * (1 - w) + (o["gross"] - o["owner_discount"] - o["collected"])
         if oc == "open":
             o["est_revenue"] = o["net_revenue"]
-        # COGS: goods kept by the customer, plus what cannot be resold from a return.
+        # COGS: goods kept by the customer, plus what cannot be resold from a return (recovered stock comes back).
         if oc == "lost" or not recovered:
             o["cogs_ex"] = o["cogs_full"]
             o["packaging_lost"] = o["cogs_full"] * (1 - w)
+            o["cogs_recovered"] = 0.0
         else:
             o["cogs_ex"] = o["cogs_full"] * w + o["cogs_full"] * (1 - w) * loss
             o["packaging_lost"] = o["cogs_full"] * (1 - w) * loss
+            o["cogs_recovered"] = o["cogs_full"] * (1 - w) * (1 - loss)
         est, notes = o["ship_est"], o["ship_notes"]
         # forward freight: the bill, else the brand's recent average
         if not o["has_ship_fact"]:
@@ -919,17 +945,21 @@ def _purchase(p: dict, tax: Tax, incl: bool) -> tuple[float, float, float]:
 
 
 def _cost_item(d, line, value, basis, cash, cash_line, itc_ads=0.0, itc_ship=0.0, itc_opex=0.0, reserve=0.0,
-               cash_date=None, unpaid=False) -> dict:
-    """cash_date: when the cash leaves (default: d); unpaid: still owed at the report date (a payable)."""
+               cash_date=None, unpaid=False, prepaid=0.0, cash_only=False) -> dict:
+    """cash_date: when the cash leaves (default: d); unpaid: still owed at the report date (a payable);
+    prepaid: portion paid upfront for service days after the report date (a prepaid asset)."""
     return {"date": d, "line": line, "value": value, "basis": basis, "itc_ads": itc_ads, "itc_ship": itc_ship,
             "itc_opex": itc_opex, "reserve": reserve, "cash": cash, "cash_line": cash_line, "cash_date": cash_date or d,
-            "unpaid": unpaid}
+            "unpaid": unpaid, "prepaid": prepaid, "cash_only": cash_only}
 
 
 def _dated_costs(s: dict, tax: Tax, meta: list[tuple[date, float]], months_all: list[str], end: date,
                  first: date, remits: list[dict] | None = None, other_ship: list[dict] | None = None,
                  platform: list[dict] | None = None, platform_est: list[tuple] | None = None) -> list[dict]:
-    """Non-order P&L items: [{date, line, value, basis, itc_ads, itc_ship, itc_opex, reserve, cash, cash_line}]."""
+    """Non-order P&L items: [{date, line, value, basis, itc_ads, itc_ship, itc_opex, reserve, cash, cash_line}].
+    Recurring monthly fixed costs (opex_monthly, opex_items) are pro-rated equally across the calendar days of each
+    month so single-day and short-window views never dump a full month's subscription onto the 1st of the month.
+    Store platform subscriptions/apps with a service_period are amortized daily across their billing period."""
     out = []
     for d, spend in meta:
         if d > end:
@@ -950,12 +980,21 @@ def _dated_costs(s: dict, tax: Tax, meta: list[tuple[date, float]], months_all: 
         y, mm = int(mth[:4]), int(mth[5:])
         if mth < _month(opex_from):
             continue
-        d = max(date(y, mm, 1), first)
-        if d > end:
+        dim = calendar.monthrange(y, mm)[1]
+        d0 = max(date(y, mm, 1), opex_from)
+        d1 = min(date(y, mm, dim), end)
+        if d0 > d1:
             continue
+        frac = 1.0 / dim
+        # Pro-rate non-zero monthly fixed categories across active calendar days of the month
+        active_monthly = []
         for k, line in OPEX_KEY.items():
             amt = _f((s.get("opex_monthly") or {}).get(k))
-            out.append(_cost_item(d, line, amt, "owner", amt, "opex"))
+            if amt:
+                active_monthly.append((line, amt))
+            else:
+                out.append(_cost_item(d0, line, 0.0, "owner", 0.0, "opex"))
+        active_items = []
         for it in items:
             if it["from"] and mth < it["from"]:
                 continue
@@ -965,7 +1004,19 @@ def _dated_costs(s: dict, tax: Tax, meta: list[tuple[date, float]], months_all: 
                 shown, itc, res = tax.cost(ex, "opex", a - ex)
             else:
                 shown, itc, res = a, 0.0, 0.0
-            out.append(_cost_item(d, it["key"], shown, "owner", a, "opex", itc_opex=itc, reserve=res))
+            if a:
+                active_items.append((it["key"], shown, a, itc, res))
+            else:
+                out.append(_cost_item(d0, it["key"], 0.0, "owner", 0.0, "opex"))
+        if active_monthly or active_items:
+            cur = d0
+            while cur <= d1:
+                for line, amt in active_monthly:
+                    out.append(_cost_item(cur, line, amt * frac, "owner", amt * frac, "opex"))
+                for key, shown, a, itc, res in active_items:
+                    out.append(_cost_item(cur, key, shown * frac, "owner", a * frac, "opex",
+                                          itc_opex=itc * frac, reserve=res * frac))
+                cur += timedelta(days=1)
     for c in s.get("one_off_costs") or []:
         d = _d(c.get("date"))
         if d is None or d > end:
@@ -988,16 +1039,36 @@ def _dated_costs(s: dict, tax: Tax, meta: list[tuple[date, float]], months_all: 
         shown, itc, res = tax.cost(ex, "shipping")
         out.append(_cost_item(r["date"], "ship_other", shown, "fact", tax.ship_cash(r["amount"]), "shipping",
                               itc_ship=itc, reserve=res))
-    # the store platform's own bills: plan (net of credits), apps, transaction fees; amounts as paid (no GST credit)
+    # the store platform's own bills: plan (net of credits), apps, transaction fees; amounts as paid (no GST credit).
+    # Recurring subscriptions (plan, plan_credit, app) with a service_span are amortized daily across their period;
+    # paid future days sit on the balance sheet as prepaid subscriptions so cash flow & balance sheet stay exact.
     line_of = {"plan": "opex_platform_plan", "plan_credit": "opex_platform_plan", "app": "opex_platform_apps",
                "transaction_fee": "platform_fees"}
     for r in platform or []:
         if r["date"] > end:
             continue
         paid = r["paid_on"] is not None and r["paid_on"] <= end
-        out.append(_cost_item(r["date"], line_of[r["category"]], r["amount"], "fact", r["amount"],
-                              "payment_fees" if r["category"] == "transaction_fee" else "opex",
-                              cash_date=r["paid_on"] if paid else None, unpaid=not paid))
+        span = r.get("service_span") if r["category"] in ("plan", "plan_credit", "app") else None
+        cash_line = "payment_fees" if r["category"] == "transaction_fee" else "opex"
+        if span:
+            p_start, p_end = span
+            n_days = (p_end - p_start).days + 1
+            daily = r["amount"] / n_days
+            rec_end = min(p_end, end)
+            n_rec = (rec_end - p_start).days + 1 if p_start <= rec_end else 0
+            recognized = daily * n_rec
+            cur = p_start
+            while cur <= rec_end:
+                out.append(_cost_item(cur, line_of[r["category"]], daily, "fact",
+                                      0.0 if paid else daily, cash_line, unpaid=not paid))
+                cur += timedelta(days=1)
+            if paid:
+                out.append(_cost_item(r["date"], line_of[r["category"]], 0.0, "fact", r["amount"], cash_line,
+                                      cash_date=r["paid_on"], unpaid=False,
+                                      prepaid=r["amount"] - recognized, cash_only=True))
+        else:
+            out.append(_cost_item(r["date"], line_of[r["category"]], r["amount"], "fact", r["amount"], cash_line,
+                                  cash_date=r["paid_on"] if paid else None, unpaid=not paid))
     for d, amt in platform_est or []:  # prepaid orders the bills do not cover yet
         if d <= end and amt:
             out.append(_cost_item(d, "platform_fees", amt, "estimate", amt, "payment_fees", unpaid=True))
@@ -1044,7 +1115,7 @@ def _income_statement(rows: list[dict], costs: list[dict], months: list[str], lo
         if o["owner_discount"]:
             basis["discounts"].add("owner")
     for c in costs:
-        if not (lo <= c["date"] <= hi):
+        if c.get("cash_only") or not (lo <= c["date"] <= hi):
             continue
         m = _month(c["date"])
         if c["line"] in vals and m in vals[c["line"]]:
@@ -1076,6 +1147,7 @@ def _income_statement(rows: list[dict], costs: list[dict], months: list[str], lo
     est["net_revenue"] = sum(o["est_revenue"] for o in rows if lo <= o["date"] <= hi)
     net_total = sum(vals["net_revenue"].values())
     any_est = bool(est["net_revenue"] or est["shipping"])
+    fixed_keys = set(OPEX_CATS) | {"ebitda", "depreciation", "profit_before_tax", "income_tax", "net_income"}
     lines = []
     for k, label, kind, level, par in lines_def:
         total = sum(vals[k].values())
@@ -1090,6 +1162,7 @@ def _income_statement(rows: list[dict], costs: list[dict], months: list[str], lo
             bs = "fact"
         ln = {"key": k, "label": label, "values": {m: _r(vals[k][m]) for m in months}, "total": _r(total),
               "basis": bs, "level": level, "kind": kind, "sign": -1 if kind == "cost" else 1,
+              "section": "fixed" if (k in fixed_keys or par in OPEX_CATS) else "direct",
               "estimated": _r(est.get(k, 0.0)),
               "pct_of_net_revenue": _r(total / net_total, 4) if net_total else 0.0}
         if par:
@@ -1305,6 +1378,7 @@ def _balance_sheet(rows: list[dict], s: dict, tax: Tax, costs: list[dict], is_fu
     retained = sum(is_full["_vals"]["net_income"].values())
     reserve = sum(o["reserve"] for o in live) + sum(c["reserve"] for c in costs)
     payables = sum(c["cash"] for c in costs if c.get("unpaid") and c["date"] <= end)
+    prepaid_opex = sum(c.get("prepaid", 0.0) for c in costs)
     cash = cf_full["_close"]
     founder = cf_full["_founder"] + cf_full["_opening"]
 
@@ -1324,6 +1398,9 @@ def _balance_sheet(rows: list[dict], s: dict, tax: Tax, costs: list[dict], is_fu
         item("gst_credit_stock", "GST paid on stock not yet sold", stock_credit, "estimate"),
         item("gst_credit_carried", "GST input credit carried forward", max(0.0, -gst_bal), "estimate"),
     ]
+    if abs(prepaid_opex) > 0.005:
+        assets.append(item("prepaid_expenses", "Prepaid subscriptions", prepaid_opex, "fact",
+                           "paid platform plan and app bills covering service days after this report date"))
     liabilities = [
         item("gst_payable", "GST payable", max(0.0, gst_bal), "estimate"),
         item("loans", "Loans", loans, "owner"),
@@ -1343,7 +1420,7 @@ def _balance_sheet(rows: list[dict], s: dict, tax: Tax, costs: list[dict], is_fu
              "the P&L shows these costs (shipping) after GST, yet their GST is credited against GST collected"),
     ]
     ta, tl, te = (sum(x["value"] for x in g) for g in (assets, liabilities, equity))
-    raw_check = (cash + cod_recv + cod_expected + inventory + stock_credit + max(0.0, -gst_bal)) - \
+    raw_check = (cash + cod_recv + cod_expected + inventory + stock_credit + max(0.0, -gst_bal) + prepaid_opex) - \
                 (max(0.0, gst_bal) + loans + refunds_expected + ship_accrued + tax_payable + payables) - (founder + retained + reserve)
     return {"as_of": end.isoformat(), "assets": assets, "liabilities": liabilities, "equity": equity,
             "totals": {"assets": _r(ta), "liabilities": _r(tl), "equity": _r(te)}, "check": _r(raw_check),
@@ -1419,8 +1496,10 @@ def _unit(rows: list[dict], meta: list[tuple[date, float]], end: date, start_all
             k = sel[0]["ship_k"] if sel else 1.0
             out["by_outcome"][f"{mode}_{oc}"] = {
                 "mode": mode, "outcome": oc, "orders": n, "price": avg(lambda o: o["gross"]),
-                "collected": avg(lambda o: o["collected"] * o["w_rev"]), "net_revenue": avg(lambda o: o["net_revenue"]),
-                "cogs": avg(lambda o: o["cogs"]), "packaging_lost": avg(lambda o: o["packaging_lost"]),
+                "collected": avg(lambda o: o["collected"] * o["w_rev"]), "gst": avg(lambda o: o["gst"]),
+                "gst_saved": avg(lambda o: o["gst_saved"]), "net_revenue": avg(lambda o: o["net_revenue"]),
+                "cogs": avg(lambda o: o["cogs"]), "cogs_recovered": avg(lambda o: o["cogs_recovered"]),
+                "packaging_lost": avg(lambda o: o["packaging_lost"]),
                 "ship_forward": avg(lambda o: part(o, "fwd")),
                 "cod_fee_charged": avg(lambda o: tax.ship_ex(o["cod_charged"]) * k),
                 "cod_fee_reversed": avg(lambda o: tax.ship_ex(o["cod_reversed"]) * k + (o["ship_part_est_ex"]["cod"] * k if oc == "rto" else 0.0)),
@@ -1569,8 +1648,9 @@ def _break_even(rows: list[dict], s: dict, tax: Tax, costing: Costing, rates: di
                      "net_revenue": collected - gst, "goods": goods, "forward_freight": f, "cod_fee": c, "weight": w,
                      "gateway": g, "platform": pl, "cod_remittance_fee": rem}
         delivered["contribution"] = delivered["net_revenue"] - goods - f - c - w - g - pl - rem
-        rto = {"forward_freight": f, "cod_fee_charged": c, "cod_fee_reversed": -c, "rto_freight": rf,
-               "packaging_lost": goods * lost_share, "weight": w, "gateway": g, "platform": pl}
+        rto = {"gst_saved": gst, "cogs_recovered": goods * (1 - lost_share),
+               "forward_freight": f, "cod_fee_charged": c, "cod_fee_reversed": -c, "rto_freight": rf,
+               "freight_loss": f + rf, "packaging_lost": goods * lost_share, "weight": w, "gateway": g, "platform": pl}
         rto["contribution"] = -(f + rf + goods * lost_share + w + g + pl)
         exp = (1 - p) * delivered["contribution"] + p * rto["contribution"]
         return {"mode": m, "collected": _r(collected), "rto_rate": _r(p, 4), "rto_basis": rates[m]["basis"],
@@ -2036,8 +2116,10 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
     end_d = _d(end) or (max(newest) if newest else date.today())
     first_data = min(newest) if newest else end_d
     start_cfg = _d(s.get("start_date"))
+    platform_all = _load_platform(root)
     dated = [_d(x.get("date")) for x in (s.get("one_off_costs") or []) + (s.get("marketing_other") or []) +
              ((s.get("inventory") or {}).get("purchases") or []) + ((s.get("capital") or {}).get("loans") or [])]
+    dated += [r["service_span"][0] for r in platform_all if r.get("service_span") and r["date"] <= end_d]
     first = min([d for d in dated + [start_cfg, first_data] if d] or [end_d])
     start_d = _d(start) or first
     months_all = _months(first, end_d)
@@ -2050,7 +2132,7 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
     excluded_ids = {str(o.get("order_id")) for o in raw_orders if _true(o.get("owner_test")) or o.get("excluded_reason")}
     ledger_by = _ledger_summary([r for r in ledger or [] if r["order_id"] in known and r["order_id"] not in excluded_ids], end_d)
     other_ship = [r for r in ledger or [] if r["order_id"] not in known or r["order_id"] in excluded_ids]
-    platform = [r for r in _load_platform(root) if r["date"] <= end_d]
+    platform = [r for r in platform_all if r["date"] <= end_d]
     billed = bool(platform)
     rows = _order_rows(root, s, tax, costing, end_d, warnings, ledger_by, gateway_by)
     rates = _rto_rates(rows, s, end_d)
@@ -2099,8 +2181,10 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
     def order_out(o: dict) -> dict:
         sp = o["ship_part_shown"]
         return {"order": o["name"], "date": o["date"].isoformat(), "mode": o["mode"], "status": o["status"],
-                "outcome": o["outcome"], "products": o["products"], "collected": _r(o["collected"] if o["outcome"] in COUNTED else 0),
-                "net_revenue": _r(o["net_revenue"]), "cogs": _r(o["cogs"]), "shipping": _r(o["ship_shown"]),
+                "outcome": o["outcome"], "products": o["products"],
+                "collected": _r(o["collected"] if o["outcome"] in ("delivered", "open") else 0),
+                "net_revenue": _r(o["net_revenue"]), "cogs": _r(o["cogs"]), "cogs_recovered": _r(o["cogs_recovered"]),
+                "shipping": _r(o["ship_shown"]),
                 "shipping_basis": o["ship_basis"] if (o["ship_ex"] or o["outcome"] in COUNTED) else "none",
                 "shipping_source": o["ship_source"],
                 "gateway": _r(o["gateway"]), "gateway_basis": o["gateway_basis"], "platform_fee": _r(o["platform"]),
@@ -2108,12 +2192,27 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
                 "state": o["state"], "zone": o["zone"], "courier": o["courier"], "excluded": o["excluded"],
                 "excluded_reason": o["excluded_reason"], "exclude_reason": o["excluded_reason"], "gross": _r(o["gross"]),
                 "gross_price": _r(o["gross"]), "discount": _r(o["owner_discount"]),
-                "gst": _r(o["gst"]), "shipping_forward": _r(sp["fwd"]), "shipping_cod_fee": _r(sp["cod"]),
+                "gst": _r(o["gst"]), "gst_saved": _r(o["gst_saved"]),
+                "shipping_forward": _r(sp["fwd"]), "shipping_cod_fee": _r(sp["cod"]),
                 "shipping_weight": _r(sp["wt"]), "shipping_rto": _r(sp["rto"]),
                 "weight_extra_ex_gst": _r(tax.ship_ex(o["weight_extra"])), "kits": o["kits"], "sr_status": o["sr_status"],
                 "awbs": o["awb_count"], "shipping_note": o["ship_note"]}
 
     wt_line = tot.get("ship_weight", 0.0)
+    fixed_recurring = sum(tot.get(k, 0.0) for k in ("opex_employees", "opex_software", "opex_rent", "opex_professional", "opex_other"))
+    fixed_one_off = tot.get("opex_one_off", 0.0)
+    fixed_total = fixed_recurring + fixed_one_off + tot.get("depreciation", 0.0)
+    rto_finished = [o for o in counted if o["outcome"] == "rto"]
+    rto_econ = {
+        "rto_orders": len(rto_finished),
+        "open_orders": sum(1 for o in counted if o["outcome"] == "open"),
+        "gst_saved": _r(sum(o["gst_saved"] for o in counted)),
+        "cogs_recovered": _r(sum(o["cogs_recovered"] for o in counted)),
+        "forward_freight_lost": _r(sum(o["ship_part_shown"]["fwd"] for o in rto_finished)),
+        "reverse_freight_lost": _r(sum(o["ship_part_shown"]["rto"] for o in counted)),
+        "finished_rto_loss": _r(sum(-o["contribution"] for o in rto_finished)),
+        "note": "On returned packages, GST is not owed (saved) and goods return to inventory (COGS recovered); only forward + reverse freight are lost.",
+    }
     out = {
         "brand": brand, "currency": s.get("currency") or "INR", "as_of": end_d.isoformat(),
         "range": {"start": start_d.isoformat(), "end": end_d.isoformat()},
@@ -2122,9 +2221,15 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
         "assumptions": _assumptions(root, s, rates, end_d),
         "headline": {
             "net_revenue": tot["net_revenue"], "gross_profit": tot["gross_profit"],
-            "contribution_after_marketing": tot["contribution_after_marketing"], "net_income": tot["net_income"],
+            "contribution_after_marketing": tot["contribution_after_marketing"],
+            "fixed_costs_recurring": _r(fixed_recurring),
+            "fixed_costs_one_off": _r(fixed_one_off),
+            "fixed_costs_total": _r(fixed_total),
+            "period_days": max(1, (end_d - start_d).days + 1),
+            "net_income": tot["net_income"],
             "net_income_if_weight_disputes_refunded": _r(tot["net_income"] + wt_line),
             "weight_disputes": _r(wt_line),
+            "rto_economics": rto_econ,
             "orders_real": sum(1 for o in in_range if not o["excluded"]),
             "orders_excluded": sum(1 for o in in_range if o["excluded"]),
             "orders_counted": len(counted),

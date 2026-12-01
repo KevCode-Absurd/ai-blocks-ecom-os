@@ -70,7 +70,8 @@ table.fd-st tr.fd-sub td.fd-sl { color:var(--text); }
 table.fd-st tr.fd-close td { border-top:2px solid var(--line-2); }
 table.fd-st .fd-tot { border-left:1px solid var(--line); }
 table.fd-st td.fd-pct { color:var(--muted); }
-table.fd-bs tr.fd-hd td { font:600 11.5px/1 var(--sans); letter-spacing:.04em; text-transform:uppercase; color:var(--muted); padding-top:16px; background:transparent; }
+table.fd-st tr.fd-hd td { font:600 11px/1.2 var(--sans); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); padding-top:16px; padding-bottom:6px; background:transparent; border-bottom:1px solid var(--line); }
+table.fd-st tr.fd-hd:first-child td { padding-top:8px; }
 table.fd-bs { max-width:640px; }
 table.fd-ue td:not(.fd-sl), table.fd-ue th:not(:first-child) { min-width:110px; }
 

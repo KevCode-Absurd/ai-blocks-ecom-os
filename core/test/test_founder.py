@@ -671,3 +671,61 @@ def test_pack_reads_the_founder_break_even_and_gets_measured_costs(lbrand):
     assert done["cost_assumptions"]["rto_rate_of_cod_pct"] == 20.0
     (lbrand / "founder.yaml").write_text(yaml.safe_dump({**settings(), "founder_mode": False}), encoding="utf-8")
     assert fe.pack_breakeven(lbrand) is None  # not a founder-mode brand: the pack keeps its own figure
+
+
+def test_fixed_costs_prorate_equally_across_month_and_bifurcate(tmp_path):
+    root = make_brand(tmp_path, gst={"input_credit_on": ["ads", "cogs", "shipping", "gateway", "opex"]},
+                      opex_monthly={"employees": 0, "software": 600},
+                      opex_items=[{"name": "Mail suite", "amount": 354, "category": "software", "gst_included": True}])
+    # Single day on the 1st of November (30 days): gets 1/30 of 600 (= 20) + 1/30 of 300 ex-GST (= 10) = 30, NOT 900
+    day1 = fe.report(root, start="2026-11-01", end="2026-11-01")
+    day15 = fe.report(root, start="2026-11-15", end="2026-11-15")
+    for rep in (day1, day15):
+        t = {ln["key"]: ln for ln in rep["income_statement"]["lines"]}
+        assert t["opex_software"]["total"] == 30.0
+        assert t["opex_item_mail_suite"]["total"] == 10.0
+        assert rep["headline"]["fixed_costs_recurring"] == 30.0
+        assert rep["headline"]["fixed_costs_total"] == 30.0
+        assert rep["headline"]["period_days"] == 1
+        assert rep["balance_sheet"]["check"] == 0
+        # Direct vs fixed section bifurcation
+        assert t["net_revenue"]["section"] == "direct"
+        assert t["contribution_after_marketing"]["section"] == "direct"
+        assert t["opex_software"]["section"] == "fixed"
+        assert t["net_income"]["section"] == "fixed"
+    # Full month November sums back to 100% (600 + 300 = 900)
+    full_nov = fe.report(root, start="2026-11-01", end="2026-11-30")
+    assert full_nov["headline"]["fixed_costs_recurring"] == 900.0
+    assert full_nov["balance_sheet"]["check"] == 0
+
+
+def test_platform_subscription_amortizes_across_service_period_with_prepaid_asset(tmp_path):
+    root = make_brand(tmp_path, platform_fee={"name": "StorePlatform", "fee_pct": 0.02, "applies_to": "prepaid",
+                                               "fee_gst": 0, "plan_monthly": 500})
+    (root / "inputs" / "source" / "storeplatform_billing.txt").write_text(BILLING, encoding="utf-8")
+    fi.land(root)
+    # App bill of 100 covers 2026-10-05..2026-11-04 (31 days), paid on 2026-10-23; plan (+20) and plan_credit (-20) net to 0.
+    mid = fe.report(root, start="2026-10-01", end="2026-10-25")
+    t = {ln["key"]: ln["total"] for ln in mid["income_statement"]["lines"]}
+    assert t["opex_platform_plan"] == 0.0
+    assert t["opex_platform_apps"] == round(100.0 * 21 / 31, 2)  # 21 elapsed days out of 31
+    prepaid = next(x for x in mid["balance_sheet"]["assets"] if x["key"] == "prepaid_expenses")
+    assert prepaid["value"] == round(100.0 * 10 / 31, 2)        # 10 future days paid upfront
+    assert mid["balance_sheet"]["check"] == 0
+
+
+def test_rto_order_saves_gst_recovers_cogs_and_only_loses_freight(lbrand):
+    rep = fe.report(lbrand, end=END)
+    o = _orders(rep)["#11"]
+    assert o["outcome"] == "rto"
+    assert o["collected"] == 0.0 and o["net_revenue"] == 0.0 and o["gst"] == 0.0 and o["cogs"] == 0.0
+    assert o["gst_saved"] == round(2799.0 * 0.18 / 1.18, 2)
+    assert o["cogs_recovered"] == KIT_COST
+    assert o["contribution"] == -(o["shipping_forward"] + o["shipping_rto"])
+    by = rep["unit_economics"]["by_outcome"]["cod_rto"]
+    assert by["gst"] == 0.0 and by["gst_saved"] == round(2799.0 * 0.18 / 1.18, 2) and by["cogs_recovered"] == KIT_COST
+    cur_rto = rep["break_even"]["current"]["per_mode"]["cod"]["rto"]
+    assert cur_rto["gst_saved"] == round(2799.0 * 0.18 / 1.18, 2) and cur_rto["cogs_recovered"] == KIT_COST
+    assert abs(cur_rto["freight_loss"] - (cur_rto["forward_freight"] + cur_rto["rto_freight"])) <= 0.02
+    re_sum = rep["headline"]["rto_economics"]
+    assert re_sum["rto_orders"] == 2 and re_sum["gst_saved"] > 0 and re_sum["cogs_recovered"] > 0
