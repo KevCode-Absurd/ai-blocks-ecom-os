@@ -1181,6 +1181,20 @@ def current_prices(root: Path) -> str:
     return ""
 
 
+def never_allowed_rules(root: Path) -> str:
+    """Hard brand rules (e.g. 'Never allowed: countdowns, fake scarcity, discounts') from 05_offers_and_calendar.md."""
+    p = Path(root) / "brand_brain" / "05_offers_and_calendar.md"
+    if not p.exists():
+        return ""
+    lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+    hits = []
+    for ln in lines:
+        s = ln.strip()
+        if re.search(r"never\s+allowed|do\s+not\s+use|forbidden|off[- ]limits|urgency\s+that\s+is\s+allowed", s, re.I):
+            hits.append(s.lstrip("-* ").strip())
+    return "\n".join(f"- {h}" for h in hits[:8])[:1000]
+
+
 def _build_campaigns_prompt(
     count: int,
     opt_text: str,
@@ -1193,6 +1207,7 @@ def _build_campaigns_prompt(
     *,
     avoid_titles: list[str] | None = None,
     prices: str = "",
+    never_allowed: str = "",
 ) -> str:
     avoid_clause = (
         "\n" + "NEVER invent proof: no customer counts, review counts, ratings, awards, certifications or quotes from named "
@@ -1203,11 +1218,22 @@ def _build_campaigns_prompt(
             "\nCURRENT SELLING PRICES (the only prices to quote in copy; an AOV is an average over old prices, never a price):\n"
             f"{prices}\n"
         )
+    if never_allowed:
+        avoid_clause += (
+            "\nBRAND GUARDRAILS — STRICTLY OBEY (violating any rule below invalidates the idea):\n"
+            f"{never_allowed}\n"
+        )
     if avoid_titles:
-        avoid_clause = (
+        avoid_clause += (
             f"\nIMPORTANT: Do NOT repeat or closely paraphrase any of these existing/archived campaign titles:\n"
             f"{json.dumps(avoid_titles[:40], ensure_ascii=False)}\n"
         )
+    forbids_urgency = bool(re.search(r"urgency|countdown|scarcity|discount", never_allowed or "", re.I))
+    fmt_tail = (
+        "Close-up Product Craft / Unboxing Reel (9:16), and Problem-Solution / Milestone Story Static & Reel.\n"
+        if forbids_urgency
+        else "Close-up Product Craft / Unboxing Reel (9:16), and Offer / Urgency Static & Reel.\n"
+    )
     prompt = (
         f"You are an autonomous D2C Creative Director & Senior Meta Media Buyer. Today is {date.today().isoformat()}.\n"
         f"OBJECTIVE: {opt_text}.\n"
@@ -1216,7 +1242,7 @@ def _build_campaigns_prompt(
         "SPREAD THE IDEAS BROADLY ACROSS ALL 4 DIMENSIONS:\n"
         "1. FORMATS: mix Static Image (4:5), Video / Reel (9:16), Carousel (1:1), UGC / Founder Video (9:16), "
         "Review / Social Proof Static (4:5), Comparison / Benefit Split Static (4:5), Multi-SKU Styling / Gifting Carousel (1:1), "
-        "Close-up Product Craft / Unboxing Reel (9:16), and Offer / Urgency Static & Reel.\n"
+        f"{fmt_tail}"
         f"2. STRATEGY TRACKS: cover all 7 tracks: {', '.join(STRATEGY_TRACKS)}.\n"
         "3. FUNNEL STAGES & AUDIENCES: balance TOF Broad, TOF Lookalike, MOF Engaged, and BOF Retargeting.\n"
         "4. LANDING PAGE TYPES (explicitly use Playbook #13 landing_pages data!): spread across 'homepage_general', "
@@ -1325,8 +1351,10 @@ def generate_test_campaigns(root: Path, body: dict | None = None) -> dict:
     }[objective]
 
     prices_now = current_prices(root)
+    guardrails = never_allowed_rules(root)
     full_prompt = _build_campaigns_prompt(
-        count, opt_text, focus_note, base_budget, evn, lp_summary, analysis, books, prices=prices_now
+        count, opt_text, focus_note, base_budget, evn, lp_summary, analysis, books,
+        prices=prices_now, never_allowed=guardrails,
     )
     ai_camps: list[dict] = []
     ai_used = False
@@ -2122,7 +2150,7 @@ def _generate_replacements(
         books = {b["id"]: b["content"][:1200] for b in (pb_bundle.get("playbooks") or [])}
         prompt = _build_campaigns_prompt(
             n, opt_text, focus_note, base_budget, evn, lp_summary, analysis, books,
-            avoid_titles=sorted(seen), prices=current_prices(root),
+            avoid_titles=sorted(seen), prices=current_prices(root), never_allowed=never_allowed_rules(root),
         )
         res, _ = _call_analysis_json(root, prompt, timeout=55, max_tokens=4500)
         if isinstance(res, dict) and isinstance(res.get("campaigns"), list):

@@ -81,6 +81,7 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "models/load": ("editor", "Ask a provider which models its key can use (a free call; the list is saved)"),
     "brands/switch": ("owner", "Switch the brand this console shows (for everyone)"),
     "brands/create": ("owner", "Create a new isolated brand workspace and switch the console to it"),
+    "setup/intake": ("owner", "Save setup interview answers and apply them to this brand's files"),
     "sources/env": ("owner", "Save secret API tokens to this brand's local .env file (write-only)"),
     "sources/upload": ("editor", "Upload a CSV data export or brand logo into this brand's folder"),
     "versions/promote": ("owner", "Make a rule version live"),

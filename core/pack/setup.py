@@ -460,6 +460,7 @@ def brands(ws: Path) -> dict:
     repo = ws.parents[1]
     ag = Agency(repo)
     prof = load_profile(repo)
+    from core.console.founder_routes import founder_on  # noqa: PLC0415
     rows = []
     for b in ag.brands():
         f = ag.clients / b["id"]
@@ -467,7 +468,7 @@ def brands(ws: Path) -> dict:
             continue
         c = checklist(f)
         rows.append({"id": b["id"], "label": b.get("label") or b["id"], "currency": b.get("currency"),
-                     "setup": f"{c['done']}/{c['total']}", "ready": c["ready"]})
+                     "setup": f"{c['done']}/{c['total']}", "ready": c["ready"], "founder_mode": founder_on(f)})
     mode = ag.load().get("mode", "single_brand")
     return {"who": prof.get("who") or ("agency" if mode == "agency" else "owner"), "agency": prof.get("name"),
             "mode": mode, "current": ws.name, "brands": rows}

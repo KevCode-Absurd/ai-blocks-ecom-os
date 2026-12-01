@@ -37,6 +37,8 @@ from core.console.desk_routes import get, post
 
 RUNNING: dict[str, threading.Thread] = {}
 _LOG = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_SCREEN_CACHE: dict[str, tuple[tuple, dict]] = {}
 STEPS = ("sheet", "attach", "publish", "rollback")
 LIVE_STATES = {"staged": "Staged in Meta's draft: not live yet", "applied": "Live", "rolled_back": "Switched off",
                "rollback_staged": "Switch-off staged: not live yet"}
@@ -117,10 +119,41 @@ def state_by_adset(root: Path) -> dict:
 
 # ------------------------------------------------------------------ reads
 
+def _vr_sig(root: Path) -> tuple:
+    root = Path(root)
+    files = [
+        root / "outputs" / "value_rules" / "proposals.json",
+        root / "outputs" / "value_rules" / "actions.jsonl",
+        root / "outputs" / "act" / "mode.json",
+        root / "tuning.yaml",
+        root / "warehouse.duckdb",
+    ]
+    out = []
+    for p in files:
+        try:
+            st = p.stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((0, 0))
+    return tuple(out)
+
+
+def _clear_cache() -> None:
+    with _CACHE_LOCK:
+        _SCREEN_CACHE.clear()
+
+
 @get("desk/value-rules")
 def screen(root: Path, q: dict, ctx: dict) -> dict:
     from core.console import controls  # noqa: PLC0415
     from core.engine import value_rules as vr  # noqa: PLC0415
+    root = Path(root)
+    key = str(root.resolve())
+    sig = _vr_sig(root)
+    with _CACHE_LOCK:
+        hit = _SCREEN_CACHE.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
     d = _proposals(root)
     if not d:
         return {"status": "NOT_RUN", "reason": "No proposals yet. Press Recompute (it reads the warehouse only)."}
@@ -145,10 +178,12 @@ def screen(root: Path, q: dict, ctx: dict) -> dict:
     d["mode_say"] = {"read": "Read only: buttons write the exact change to a file. Nothing reaches Meta.",
                      "draft": "Draft: Attach stages the rule set in Meta's draft. You publish it in Ads Manager.",
                      "publish": "Publish: Attach stages it in Meta's draft; Publish makes it live."}.get(cfg.get("mode"))
+    with _CACHE_LOCK:
+        _SCREEN_CACHE[key] = (sig, d)
     return d
 
 
-screen.nocache = True   # each click changes it, and a live change finishes in the background
+screen.nocache = True   # this module caches on its own mtimes; writes clear immediately
 
 
 # ------------------------------------------------------------------ writes (owner only)
@@ -156,12 +191,18 @@ screen.nocache = True   # each click changes it, and a live change finishes in t
 @post("desk/value-rules/refresh", role="owner", write=True)
 def refresh(root: Path, body: dict, ctx: dict) -> dict:
     from core.engine import value_rules as vr  # noqa: PLC0415
-    return vr.summary(vr.run(root))
+    _clear_cache()
+    res = vr.summary(vr.run(root))
+    _clear_cache()
+    return res
 
 
 @post("desk/value-rules/apply", role="owner", write=True)
 def apply_route(root: Path, body: dict, ctx: dict) -> dict:
-    return apply(root, body, by=(ctx or {}).get("by") or "owner")
+    _clear_cache()
+    res = apply(root, body, by=(ctx or {}).get("by") or "owner")
+    _clear_cache()
+    return res
 
 
 def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | None = None, wait: bool = False) -> dict:

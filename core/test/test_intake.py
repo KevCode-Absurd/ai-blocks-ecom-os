@@ -200,3 +200,34 @@ def test_setup_skill_zips_carry_the_bank_and_lessons(tmp_path):
     assert [z.name for z in I.export_skills(tmp_path, "founder-brand-setup")] == ["founder-brand-setup.zip"]
     with pytest.raises(ValueError):
         I.export_skill(tmp_path, "nope")
+
+
+def test_setup_intake_console_routes(ws):
+    import json
+    import threading
+    from urllib.request import Request, urlopen
+    from core.console.serve import make_server
+
+    srv = make_server(ws, port=0, host="127.0.0.1")
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urlopen(f"{base}/api/setup/intake") as r:
+            d = json.loads(r.read())
+        assert "status" in d and "next" in d and len(d["next"]["questions"]) > 0
+
+        req = Request(
+            f"{base}/api/setup/intake",
+            data=json.dumps({"answers": {"brand_name": "Lumen Lab", "country": "IN", "founder_mode": "yes"}}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req) as r:
+            d2 = json.loads(r.read())
+        assert "brand_name" in d2["recorded"]["saved"]
+        assert d2["answers"]["country"] == "IN"
+    finally:
+        srv.shutdown()
+        srv.server_close()

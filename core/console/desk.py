@@ -375,6 +375,11 @@ def _metric_label(m: str) -> str:
 def overview(root: Path, frm: str | None = None, to: str | None = None, money: bool = True, warm: bool = True) -> dict:
     root = Path(root)
     goal = goal_prefs.get(root)
+    today_str = date.today().isoformat()
+    req_frm = str(frm)[:10] if frm else None
+    req_to = str(to)[:10] if to else None
+    includes_today = bool(req_to and req_to >= today_str and (not req_frm or req_frm <= today_str))
+    today_only = bool(includes_today and req_frm == today_str)
     with ThreadPoolExecutor(max_workers=3) as ex:   # three independent reads, each with its own connection
         f_sets = ex.submit(insights.campaign_sets, root)
         f_recs = ex.submit(_recs, root)
@@ -389,12 +394,19 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
                 frm2 = to2 = None
                 df, first, ratio, win, waiting, parents = None, {}, None, None, _waiting(root, con), {}
             else:
-                frm2, to2 = _window(last, frm, to)
-                start = min(frm2, _day(to2, -(TREND_DAYS - 1)))
-                df = _daily(con, ids, start, to2)
+                if includes_today:
+                    to2 = today_str
+                    frm2 = min(req_frm or _day(to2, -29), to2)
+                    wh_to = min(to2, last)
+                else:
+                    frm2, to2 = _window(last, frm, to)
+                    wh_to = to2
+                start = min(frm2, _day(wh_to, -(TREND_DAYS - 1)))
+                df = _daily(con, ids, start, wh_to)
                 first = _first_spend(con, ids)
                 gp_goal = money and goal["first"] == "gp_after_ads"   # POAS needs the store's margins by day
-                ratio, win = api._gp_ratio(con, start, to2) if gp_goal else (None, None)  # noqa: SLF001
+                gp_start = min(start, _day(wh_to, -29)) if includes_today else start
+                ratio, win = api._gp_ratio(con, gp_start, wh_to) if gp_goal else (None, None)  # noqa: SLF001
                 waiting = _waiting(root, con)
                 changes = f_changes.result()
                 want = {str(c.get("entity_id")) for c in changes if c.get("level") in ("adset", "ad")}
@@ -412,7 +424,8 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
     target_label = "floor" if metric == "roas" else "break-even" if metric == "poas" else None
     if df is not None and not df.empty and metric == "poas":
         df = api._with_gp(df, ratio, win)  # noqa: SLF001
-    days = [_day(to2, -i) for i in range(TREND_DAYS - 1, -1, -1)] if to2 else []
+    trend_end = min(to2, last) if (to2 and last) else to2
+    days = [_day(trend_end, -i) for i in range(TREND_DAYS - 1, -1, -1)] if trend_end else []
 
     camp_of = lambda level, eid: str(eid) if level == "campaign" else parents.get(str(eid))  # noqa: E731
     recent = _day(last, -RECENT_CHANGE_DAYS) if last else None
@@ -439,7 +452,7 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
         rev = float(win_d.purchase_value.sum()) if win_d is not None else 0.0
         pur = float(win_d.purchases.sum()) if win_d is not None else 0.0
         gp = float(win_d.gross_profit.sum()) if win_d is not None and metric == "poas" else None
-        val = (gp / sp if metric == "poas" and sp else rev / sp if metric == "roas" and sp else sp / pur if metric == "cpa" and pur else None)
+        has_wh_today = bool(win_d is not None and not win_d.empty and (win_d.date == today_str).any())
         by_day = {r["date"]: r for r in d.to_dict("records")} if d is not None else {}
 
         def day_val(x):
@@ -453,13 +466,27 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
         t_sp = _f(c.get("today_spend"))
         t_rev = _f(c.get("today_revenue"))
         t_pur = _f(c.get("today_purchases"))
-        using_today = (sp == 0.0 and t_sp > 0.0)
-        if using_today:
+        using_today = False
+        if today_only:
+            if (not has_wh_today) or (t_sp > sp):
+                sp, rev, pur = t_sp, t_rev, t_pur
+                gp = (t_rev * float(win)) if (metric == "poas" and win is not None) else None
+            using_today = True
+        elif includes_today:
+            if (not has_wh_today) and t_sp > 0.0:
+                sp += t_sp
+                rev += t_rev
+                pur += t_pur
+                if metric == "poas" and win is not None:
+                    gp = (gp or 0.0) + (t_rev * float(win))
+                using_today = (sp == t_sp)
+        elif sp == 0.0 and t_sp > 0.0:
             sp, rev, pur = t_sp, t_rev, t_pur
             gp = (t_rev * float(win)) if (metric == "poas" and win is not None) else None
-            val = (gp / sp if metric == "poas" and sp and gp is not None
-                   else rev / sp if metric == "roas" and sp
-                   else sp / pur if metric == "cpa" and pur else None)
+            using_today = True
+        val = (gp / sp if metric == "poas" and sp and gp is not None
+               else rev / sp if metric == "roas" and sp
+               else sp / pur if metric == "cpa" and pur else None)
         row = {"id": cid, "name": c["name"], "objective": c.get("objective"), "budget_level": c.get("budget_level"),
                "daily_budget": c.get("daily_budget"), "live_adsets": c.get("live_adsets"), "live_ads": c.get("live_ads"),
                "launched_today": bool(c.get("launched_today")),

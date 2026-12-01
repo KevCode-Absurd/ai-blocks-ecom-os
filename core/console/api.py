@@ -194,9 +194,13 @@ def _with_gp(df: pd.DataFrame, ratio: pd.Series, win: float | None) -> pd.DataFr
 
 
 def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
+    from core.console import live_today  # noqa: PLC0415
     root = Path(root)
+    today_str = date.today().isoformat()
     con = _ro(root)
     try:
+        last_wh = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
+        last_wh_str = str(last_wh)[:10] if last_wh is not None else None
         frm, to = _window(con, frm, to)
         n = (pd.Timestamp(to) - pd.Timestamp(frm)).days + 1
         pfrm, pto = str(pd.Timestamp(frm) - pd.Timedelta(days=n))[:10], str(pd.Timestamp(frm) - pd.Timedelta(days=1))[:10]
@@ -214,8 +218,10 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
             for c in num_cols:
                 df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0) if c in df.columns else 0.0
         r1, w1 = _gp_ratio(con, frm, to)
+        w_fallback = w1
+        if w_fallback is None and last_wh_str:
+            _, w_fallback = _gp_ratio(con, str(pd.Timestamp(last_wh_str) - pd.Timedelta(days=29))[:10], last_wh_str)
         r0, w0 = _gp_ratio(con, pfrm, pto)
-        cur, prev = _with_gp(cur, r1, w1), _with_gp(prev, r0, w0)
         store = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
                             [frm, to]).fetchone()
         store0 = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
@@ -224,17 +230,71 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
             "SELECT date, sum(revenue), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ? GROUP BY date", [frm, to]).fetchall()}
     finally:
         con.close()
+
+    includes_today = bool(str(frm)[:10] <= today_str <= str(to)[:10])
+    today_only = bool(str(frm)[:10] == today_str and str(to)[:10] == today_str)
+    snap_info = live_today.snapshot(root) if includes_today else {}
+    snap_obj = snap_info.get("snapshot") if isinstance(snap_info, dict) and snap_info.get("fresh") else None
+    today_live_as_of = snap_obj.get("as_of") if isinstance(snap_obj, dict) else None
+    today_live_fresh = bool(snap_obj)
+    today_live_state = snap_info.get("state") if isinstance(snap_info, dict) else None
+    today_live_message = snap_info.get("message") if isinstance(snap_info, dict) else None
+
+    st_rev, st_gp, st_ord = (store[0], store[1], store[2]) if store else (None, None, None)
+    if includes_today and isinstance(snap_obj, dict):
+        lm = snap_obj.get("meta") or {}
+        if not cur.empty:
+            cur["date"] = pd.to_datetime(cur["date"]).dt.strftime("%Y-%m-%d")
+        has_wh_today = (not cur.empty) and bool((cur["date"] == today_str).any())
+        wh_today_spend = float(cur.loc[cur["date"] == today_str, "spend"].sum()) if has_wh_today else 0.0
+        live_spend = float(lm.get("spend") or 0.0)
+        if (not has_wh_today) or (live_spend > wh_today_spend):
+            if has_wh_today:
+                cur = cur[cur["date"] != today_str].copy()
+            live_row = {
+                "date": today_str,
+                "spend": live_spend,
+                "purchase_value": float(lm.get("revenue") or 0.0),
+                "purchases": float(lm.get("purchases") or 0.0),
+                "impressions": float(lm.get("impressions") or 0.0),
+                "link_clicks": float(lm.get("link_clicks") or 0.0),
+                "is_promo_day": False,
+                **{c: 0.0 for c in opt_cols},
+            }
+            cur = pd.concat([cur, pd.DataFrame([live_row])], ignore_index=True)
+            cur = cur.sort_values("date").reset_index(drop=True)
+        ls = snap_obj.get("store")
+        if isinstance(ls, dict) and ls.get("revenue") is not None and today_str not in sday:
+            l_rev = float(ls.get("revenue") or 0.0)
+            l_ord = float(ls.get("orders") or 0.0)
+            st_rev = float(st_rev or 0.0) + l_rev
+            st_ord = float(st_ord or 0.0) + l_ord
+            if w_fallback is not None:
+                st_gp = float(st_gp or 0.0) + (l_rev * float(w_fallback))
+            sday[today_str] = (l_rev, l_ord)
+
+    cur, prev = _with_gp(cur, r1, w_fallback), _with_gp(prev, r0, w0 if w0 is not None else w_fallback)
     be = breakeven(root)
 
     def kpis(df):
-        s, v, p, gp = df.spend.sum(), df.purchase_value.sum(), df.purchases.sum(), df.gross_profit.sum()
+        if df.empty:
+            return {"spend": None, "revenue": None, "roas": None, "purchases": None,
+                    "cpa": None, "gross_profit": None, "profit_after_ads": None, "profit_roas": None,
+                    "cpm": None, "cpc": None, "aov": None, "impressions": None, "reach": None,
+                    "frequency": None, "link_clicks": None, "ctr": None, "lpv": None,
+                    "cost_per_lpv": None, "atc": None, "cost_per_atc": None, "ic": None,
+                    "cvr": None, "lpv_cvr": None, "ad_aov": None, "thumbstop_rate": None, "hook_hold_rate": None}
+        s, v, p = df.spend.sum(), df.purchase_value.sum(), df.purchases.sum()
+        gp_known = df.gross_profit.notna().any()
+        gp = df.gross_profit.sum() if gp_known else None
         imp, clicks = df.impressions.sum(), df.link_clicks.sum()
         reach = df.reach.sum()
         lpv, atc, ic = df.landing_page_views.sum(), df.add_to_cart.sum(), df.initiate_checkout.sum()
         v3s, thru = df.video_3s_plays.sum(), df.thruplays.sum()
         return {"spend": _num(s, 0), "revenue": _num(v, 0), "roas": _num(_div(v, s)), "purchases": _num(p, 0),
-                "cpa": _num(_div(s, p), 0), "gross_profit": _num(gp, 0), "profit_after_ads": _num(gp - s, 0),
-                "profit_roas": _num(_div(gp, s)), "cpm": _num(_div(s * 1000, imp), 0),
+                "cpa": _num(_div(s, p), 0), "gross_profit": _num(gp, 0) if gp_known else None,
+                "profit_after_ads": _num(gp - s, 0) if gp_known else None,
+                "profit_roas": _num(_div(gp, s)) if gp_known else None, "cpm": _num(_div(s * 1000, imp), 0),
                 "cpc": _num(_div(s, clicks), 1), "aov": _num(_div(v, p), 0),
                 "impressions": _num(imp, 0), "reach": _num(reach, 0) if reach > 0 else None,
                 "frequency": _num(_div(imp, reach), 2), "link_clicks": _num(clicks, 0),
@@ -256,25 +316,31 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
 
     def _chg(a, b):
         return _num((a - b) / abs(b), 3) if a is not None and b else None
-    st = {"revenue": _num(store[0], 0), "gross_profit": _num(store[1], 0), "orders": _num(store[2], 0), "mer": _num(_div(store[0] or 0, k["spend"]))}
-    st0 = {"revenue": _num(store0[0], 0), "gross_profit": _num(store0[1], 0), "orders": _num(store0[2], 0), "mer": _num(_div(store0[0] or 0, kp["spend"]))}
+    st = {"revenue": _num(st_rev, 0), "gross_profit": _num(st_gp, 0), "orders": _num(st_ord, 0),
+          "mer": _num(_div(st_rev, k["spend"])) if st_rev is not None else None}
+    st0 = {"revenue": _num(store0[0], 0), "gross_profit": _num(store0[1], 0), "orders": _num(store0[2], 0),
+           "mer": _num(_div(store0[0], kp["spend"])) if store0[0] is not None else None}
     st["aov"], st0["aov"] = _num(_div(st["revenue"] or 0, st["orders"]), 0), _num(_div(st0["revenue"] or 0, st0["orders"]), 0)
     st["change"] = {key: _chg(st[key], st0[key]) for key in ("revenue", "gross_profit", "orders", "mer", "aov")}
     act = actions(root)
     waiting = [a for a in act["items"] if a["status"] == "waiting"]
     alerts = []
-    if k["roas"] is not None and be and k["roas"] < be:
+    if k["roas"] is not None and be and k["roas"] < be and not today_only:
         alerts.append({"level": "warn", "text": f"ROAS {k['roas']}× is under break-even {be}×"})
-    last7 = cur.tail(7)
-    r7 = _div(last7.purchase_value.sum(), last7.spend.sum())
-    if r7 is not None and k["roas"] and r7 < 0.6 * k["roas"]:
-        alerts.append({"level": "warn", "text": f"Last 7 days ROAS {r7:.2f}×, well under the period's {k['roas']}×"})
+    if len(cur) >= 7:
+        last7 = cur.tail(7)
+        r7 = _div(last7.purchase_value.sum(), last7.spend.sum())
+        if r7 is not None and k["roas"] and r7 < 0.6 * k["roas"]:
+            alerts.append({"level": "warn", "text": f"Last 7 days ROAS {r7:.2f}×, well under the period's {k['roas']}×"})
     overdue = [a for a in waiting if (a.get("days_overdue") or 0) > 0]
     if overdue:
         alerts.append({"level": "warn", "text": f"{len(overdue)} proposal(s) overdue"})
     return {"from": frm, "to": to, "prev_from": pfrm, "prev_to": pto, "breakeven_roas": be, "kpis": k, "previous": kp,
             "change": change, "series": series,
             "store": st,
+            "includes_today": includes_today, "today_only": today_only, "today_live_fresh": today_live_fresh,
+            "today_live_as_of": today_live_as_of, "today_live_state": today_live_state, "today_live_message": today_live_message,
+            "data_to": last_wh_str,
             "waiting": len(waiting), "waiting_gp_at_stake": _num(sum(a.get("gp_at_stake") or 0 for a in waiting), 0),
             "alerts": alerts}
 

@@ -347,6 +347,7 @@ class ApiCache:
             return hit[1]
         root = Path(root)
         sig = (tuple(self._scan(root, dirs=False)), tuple(self._scan(root / "inputs", True)),
+               tuple(self._scan(root / "setup")),
                tuple(self._scan(root / "outputs" / "act")), tuple(self._scan(root / "outputs" / "console")),
                tuple(self._scan(root / "outputs" / "desk", True)), tuple(self._scan(root / "outputs" / "live")),
                time.strftime("%Y-%m-%d"))

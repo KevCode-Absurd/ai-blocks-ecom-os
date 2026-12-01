@@ -88,12 +88,150 @@
     location.reload();
   }
 
+  /* ------------------------------------------------------------------ interactive guided setup interview (GET/POST /api/setup/intake) */
+  function intakeCard(initData, onApplied) {
+    let data = initData;
+    const box = h("div", { class: "su-int" });
+    const sub = h("span", { class: "su-int-sub num" });
+
+    function draw() {
+      box.replaceChildren();
+      if (!data || !data.status) {
+        box.append(h("p", { class: "su-note" }, "Setup interview unavailable."));
+        return;
+      }
+      const st = data.status, nxt = data.next || {}, ans = data.answers || {};
+      const answeredCount = (st.answered || []).length;
+      const openCount = (st.open || []).length;
+      sub.textContent = `${answeredCount} answered · ${openCount} open`;
+
+      const secTabs = h("div", { class: "su-int-secs" }, (st.sections || []).map((s) => {
+        const cur = s.id === nxt.section;
+        const done = s.open === 0;
+        return h("button", {
+          type: "button",
+          class: ["su-int-sec", cur && "on", done && "done"],
+          onclick: async () => {
+            try { data = await window.UI.api(`/api/setup/intake?section=${encodeURIComponent(s.id)}`); draw(); }
+            catch (e) { toast(e.message, "err"); }
+          },
+        }, h("span", null, s.title), h("small", { class: "num" }, done ? "✓" : String(s.open)));
+      }));
+
+      const qs = nxt.questions || [];
+      const inputs = {};
+      const form = h("div", { class: "su-int-qs" });
+      if (!qs.length) {
+        form.append(h("p", { class: "su-note" }, st.done
+          ? "Every required setup question is answered. Click Apply to brand files to sync your answers into workspace, connections and founder settings."
+          : "All questions in this section are answered. Pick another section with open questions above."));
+      } else {
+        for (const q of qs) {
+          const curVal = ans[q.id] !== undefined ? ans[q.id] : q.default;
+          let ctrl;
+          if (q.type === "yes_no") {
+            ctrl = h("select", { class: "field" },
+              h("option", { value: "" }, "— choose —"),
+              h("option", { value: "yes", selected: curVal === "yes" || curVal === true || null }, "Yes"),
+              h("option", { value: "no", selected: curVal === "no" || curVal === false || null }, "No"));
+            inputs[q.id] = () => ctrl.value;
+          } else if (q.type === "choice" && Array.isArray(q.choices) && q.choices.length) {
+            ctrl = h("select", { class: "field" },
+              h("option", { value: "" }, "— choose —"),
+              ...q.choices.map((ch) => h("option", { value: String(ch), selected: String(curVal || "") === String(ch) || null }, String(ch))));
+            inputs[q.id] = () => ctrl.value;
+          } else if (q.type === "multi" && Array.isArray(q.choices) && q.choices.length) {
+            const picked = new Set(Array.isArray(curVal) ? curVal.map(String) : []);
+            const wrap = h("div", { class: "su-int-multi" }, q.choices.map((ch) => {
+              const cb = h("input", { type: "checkbox", value: String(ch), checked: picked.has(String(ch)) || null });
+              cb.addEventListener("change", () => { cb.checked ? picked.add(String(ch)) : picked.delete(String(ch)); });
+              return h("label", { class: "su-int-chk" }, cb, h("span", null, String(ch)));
+            }));
+            ctrl = wrap;
+            inputs[q.id] = () => [...picked];
+          } else {
+            const type = (q.type === "number" || q.type === "percent" || q.type === "money") ? "number" : q.type === "date" ? "date" : "text";
+            const ph = q.type === "list" && q.fields ? q.fields.join(" | ") + " (semicolon between rows)" : (q.default != null ? `Default: ${q.default}` : "");
+            ctrl = h("input", { class: "field", type, step: type === "number" ? "any" : null, placeholder: ph,
+              value: curVal != null && typeof curVal !== "object" ? String(curVal) : "" });
+            inputs[q.id] = () => ctrl.value.trim();
+          }
+          form.append(h("label", { class: "su-int-q" },
+            h("span", { class: "su-int-qt" }, h("b", null, q.ask), q.optional ? h("small", null, "optional") : null),
+            q.why ? h("small", { class: "su-int-why" }, q.why) : null,
+            ctrl));
+        }
+      }
+
+      const saveBtn = qs.length ? h("button", { type: "button", class: "btn primary sm", onclick: async () => {
+        const answers = {};
+        for (const [id, fn] of Object.entries(inputs)) {
+          const v = fn();
+          if (Array.isArray(v) ? v.length : v !== "") answers[id] = v;
+        }
+        if (!Object.keys(answers).length) { toast("Answer at least one question first.", "warn"); return; }
+        saveBtn.disabled = true;
+        try {
+          const res = await window.UI.api("/api/setup/intake", { method: "POST", body: { answers } });
+          const ref = (res.recorded && res.recorded.refused) || {};
+          const savedN = ((res.recorded && res.recorded.saved) || []).length;
+          if (Object.keys(ref).length) toast(Object.values(ref)[0], "warn");
+          else toast(`Saved ${savedN} answer${savedN === 1 ? "" : "s"}.`, "ok");
+          data = res;
+          draw();
+        } catch (e) { toast(e.message, "err"); }
+        finally { saveBtn.disabled = false; }
+      } }, "Save answers & next") : null;
+
+      const inferBtn = h("button", { type: "button", class: "btn line sm", onclick: async () => {
+        inferBtn.disabled = true;
+        try {
+          const res = await window.UI.api("/api/setup/intake", { method: "POST", body: { infer: true } });
+          const n = ((res.inferred && res.inferred.inferred) || []).length;
+          toast(n ? `Pre-filled ${n} answer${n === 1 ? "" : "s"} from existing brand files.` : "Everything detectable from existing files is already filled.", "ok");
+          data = res;
+          draw();
+        } catch (e) { toast(e.message, "err"); }
+        finally { inferBtn.disabled = false; }
+      } }, "Pre-fill from files");
+
+      const applyBtn = h("button", { type: "button", class: "btn line sm", onclick: async () => {
+        applyBtn.disabled = true;
+        try {
+          const res = await window.UI.api("/api/setup/intake", { method: "POST", body: { apply: true } });
+          toast("Applied setup answers to brand files (existing comments & manual values preserved).", "ok");
+          data = res;
+          draw();
+          onApplied && onApplied();
+        } catch (e) { toast(e.message, "err"); }
+        finally { applyBtn.disabled = false; }
+      } }, "Apply to brand files");
+
+      box.append(secTabs, form, h("div", { class: "su-int-act" }, saveBtn, inferBtn, applyBtn));
+    }
+
+    draw();
+    return K.card({
+      id: "intake",
+      title: "Guided setup interview",
+      span: 12,
+      tools: [sub],
+      help: "Answer once up front — questions automatically branch on country, store platform, payments, shipping and Founder mode. Never asks for passwords or keys.",
+      body: box,
+    });
+  }
+
   async function render(el) {
     el.classList.add("su");
     K.skeleton(el, "dashboard");
-    let c, br;
-    try { [c, br] = await Promise.all([window.UI.api("/api/setup"), window.UI.api("/api/brands").catch(() => null)]); }
-    catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the setup", hint: e.message }); return; }
+    let c, br, intakeData;
+    try {
+      [c, br, intakeData] = await Promise.all([
+        window.UI.api("/api/setup"),
+        window.UI.api("/api/brands").catch(() => null),
+        window.UI.api("/api/setup/intake").catch(() => null),
+      ]);
+    } catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the setup", hint: e.message }); return; }
     const steps = c.steps || [];
     const nextId = c.next && c.next.id;
     const left = c.total - c.done;
@@ -112,7 +250,7 @@
       action: { label: c.ready ? "Connect sources" : "Connect sources in app →", onClick: () => { location.hash = "#sources"; } },
       more: { title: "Guided setup with Atlas AI", label: "Ask Atlas AI to help", body: (b) => b.append(
         h("p", null, "Connect whichever sources this brand uses on ", h("a", { href: "#sources" }, "Sources"), " (Meta Ads, Shopify, WooCommerce, Shiprocket, COGS Sheet, or CSV). Every source is optional — the platform uses whatever you connect."),
-        h("p", null, "You can also open ", h("a", { href: "#chat" }, "Atlas AI"), " to ask setup questions or run ", h("code", null, "/setup"), " in Claude Code.")) },
+        h("p", null, "You can also answer the Guided Setup Interview below, open ", h("a", { href: "#chat" }, "Atlas AI"), ", or run ", h("code", null, "/setup"), " in Claude Code.")) },
     }));
     const cards = [track(c, nextId)];
     if (br) {
@@ -122,11 +260,15 @@
         body: h("div", { class: "su-grid" }, ...(br.brands || []).map((b) => {
           const [d, t] = String(b.setup || "0/0").split("/").map(Number);
           const card = h("button", { class: ["su-b", b.id === br.current && "cur", b.ready && "rdy"], type: "button", disabled: b.id === br.current },
-            h("div", { class: "su-b-top" }, h("b", {}, b.label), h("small", { class: "num" }, b.id === br.current ? "active" : (b.ready ? "ready" : `${b.setup}`))),
+            h("div", { class: "su-b-top" }, h("b", {}, b.label), h("span", { class: ["bsw-role", b.founder_mode && "is-founder"] }, b.founder_mode ? "Founder" : "Media buyer")),
+            h("div", { class: "su-b-meta" }, h("small", { class: "num" }, b.id === br.current ? "✓ active" : (b.ready ? "ready" : `${b.setup}`))),
             h("span", { class: "su-bar" }, h("i", { style: { width: `${t ? (100 * d) / t : 0}%` } })));
           card.addEventListener("click", () => switchTo(b.id).catch((e) => toast(e.message, "err")));
           return card;
         })) }));
+    }
+    if (intakeData && intakeData.status) {
+      cards.push(intakeCard(intakeData, () => render(el)));
     }
     if (c.next) {
       cards.push(K.card({ id: "next", title: "Next step", span: 12, help: "Connect directly in Sources or run the command below.",

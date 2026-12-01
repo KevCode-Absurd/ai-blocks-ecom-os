@@ -200,3 +200,54 @@ def test_sync_desk_trigger_live_skips_when_already_fresh(tmp_path):
     assert res["skipped"] is True and res["started"] is False
     assert res["today_live_fresh"] is True and res["today_live_has_campaigns"] is True
     assert res["live_campaigns_count"] == 3
+
+
+def test_overview_and_today_dynamically_follow_today_and_multi_day_ranges(tmp_path):
+    from datetime import timedelta
+    from core.console import api
+    root = _make_brand(tmp_path)
+    today_str = date.today().isoformat()
+    yest_str = (date.today() - timedelta(days=1)).isoformat()
+
+    # Pure Today pick (from=today, to=today): BOTH api.today AND desk.overview return today's exact live numbers
+    td = api.today(root, today_str, today_str)
+    assert td["includes_today"] is True and td["today_only"] is True and td["today_live_fresh"] is True
+    assert td["kpis"]["spend"] == 8500 and td["kpis"]["revenue"] == 42000 and td["kpis"]["purchases"] == 4
+    assert len(td["series"]) == 1 and td["series"][0]["date"] == today_str
+
+    ov_today = desk.overview(root, today_str, today_str, warm=False)
+    assert ov_today["window"] == {"from": today_str, "to": today_str}
+    by_id = {c["id"]: c for c in ov_today["campaigns"]["live"]}
+    assert by_id["1001"]["spend"] == 6000 and by_id["1001"]["revenue"] == 27000 and by_id["1001"]["metrics_source"] == "today_live"
+    assert by_id["9001"]["spend"] == 2500 and by_id["9001"]["revenue"] == 15000 and by_id["9001"]["metrics_source"] == "today_live"
+
+    # Today + Yesterday pick: sums warehouse yesterday + live today without dropping either
+    td2 = api.today(root, yest_str, today_str)
+    assert td2["includes_today"] is True and td2["today_only"] is False
+    assert td2["kpis"]["spend"] > 8500 and len(td2["series"]) == 2
+    ov2 = desk.overview(root, yest_str, today_str, warm=False)
+    by_id2 = {c["id"]: c for c in ov2["campaigns"]["live"]}
+    assert by_id2["1001"]["spend"] > 6000 and by_id2["9001"]["spend"] == 2500
+
+    # Historical-only Yesterday pick: excludes today's live numbers
+    td_y = api.today(root, yest_str, yest_str)
+    assert td_y["includes_today"] is False and len(td_y["series"]) == 1 and td_y["series"][0]["date"] == yest_str
+    assert td_y["kpis"]["spend"] != 8500
+
+
+def test_creative_studio_respects_never_allowed_guardrails(tmp_path):
+    from core.console import creative_studio
+    bb = tmp_path / "brand_brain"
+    bb.mkdir(parents=True)
+    (bb / "05_offers_and_calendar.md").write_text(
+        "# Offers\n- **Never allowed:** countdowns, fake stock scarcity, deadline urgency.\n",
+        encoding="utf-8",
+    )
+    rules = creative_studio.never_allowed_rules(tmp_path)
+    assert "countdowns" in rules.lower() and "deadline urgency" in rules.lower()
+    prompt = creative_studio._build_campaigns_prompt(  # noqa: SLF001
+        5, "Maximize ROAS", "", 3000, {}, {}, {}, {}, prices="- Kit: ₹2,799", never_allowed=rules,
+    )
+    assert "BRAND GUARDRAILS" in prompt
+    assert "Offer / Urgency Static & Reel" not in prompt
+    assert "Problem-Solution / Milestone Story Static & Reel" in prompt

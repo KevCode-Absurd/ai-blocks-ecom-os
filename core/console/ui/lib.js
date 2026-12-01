@@ -171,7 +171,8 @@
     const url = path.startsWith("/") ? path : "/api/" + path;
     const isGet = method === "GET" && body === undefined;
     if (!isGet) {
-      if (!(url === "/api/sources/add" && body && !body.save)) {
+      const readOnlyPost = (url === "/api/sources/add" && body && !body.save) || url === "/api/desk/founder/cogs/price";
+      if (!readOnlyPost) {
         READ_CACHE.clear();
         PREFETCHED.clear();
       }
@@ -971,6 +972,7 @@
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
     openAddBrand: () => openAddBrandModal(),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
+    setRange: (preset, custom = null) => applyRange(preset, custom),
     /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
     get moneyHidden() { return state.money === false; } };
   window.SCREENS = window.SCREENS || [];
@@ -1146,18 +1148,21 @@
     // Hover-prefetch: warm server + client cache on pointer hover so screen switches feel instantaneous
     const prefetchFor = (id) => {
       const r = state.range || {};
-      const qs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
+      const rq = r.live && r.asked ? r.asked : r;
+      const qs = rq.from && rq.to ? `from=${encodeURIComponent(rq.from)}&to=${encodeURIComponent(rq.to)}` : "";
+      const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
         manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
         actions: ["/api/actions"],
-        profit: qs ? [`/api/profit?${qs}&days=all`, "/api/ads"] : [],
+        profit: whQs ? [`/api/profit?${whQs}&days=all`, "/api/ads"] : [],
         analysis: ["/api/desk/campaigns", "/api/desk/analysis?scope=account"],
         plan: ["/api/desk/plan"],
         playbooks: ["/api/desk/playbooks"],
+        valuerules: ["/api/desk/value-rules"],
         signals: ["/api/signals"],
         sources: ["/api/sources"],
-        setup: ["/api/setup", "/api/brands"],
+        setup: ["/api/setup", "/api/brands", "/api/setup/intake"],
         data: ["/api/data"],
         shipping: ["/api/shipping"],
         inputs: ["/api/inputs"],
@@ -1308,6 +1313,23 @@
   const DP_CHEV = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d < 0 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"}"/></svg>`;
   const addMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + k, 1)); return d.toISOString().slice(0, 7); };
 
+  function applyRange(preset, custom = null) {
+    const c = preset === "custom" && custom && custom.from && custom.to ? { from: custom.from, to: custom.to } : null;
+    if (linkedProfitRange()) history.replaceState(null, "", "#profit");
+    state.range = computeRange(preset, c);
+    sess.set("aib-range-pick", state.range.preset);
+    if (c) sess.set("aib-range-custom", JSON.stringify(c));
+    if (state.range.preset !== "custom") {
+      try {
+        const rec = JSON.parse(store.get("aib-range-recent") || "[]").filter((p) => RANGE_LABEL[p] && p !== "custom");
+        store.set("aib-range-recent", JSON.stringify([state.range.preset, ...rec.filter((x) => x !== state.range.preset)].slice(0, 3)));
+      } catch (e) { /* noop */ }
+    }
+    state.rangeText && state.rangeText();
+    try { dispatchEvent(new CustomEvent("aib:range-changed", { detail: state.range })); } catch (e) { /* noop */ }
+    show({ keep: true });
+  }
+
   /** The date picker in the page header, laid out like Ads Manager's: a button naming the range ("Today: 29 Nov 2026")
       opens a panel with recently used and all presets on the left, a two-month calendar on the right (click a start
       day, then an end day), a preset menu with two date fields, and Cancel / Update. Update applies it to every screen
@@ -1369,12 +1391,8 @@
     const apply = () => {
       if (!pick.from || !pick.to || pick.from > pick.to) { toast("Pick a start day on or before the end day.", "warn"); return; }
       const c = pick.preset === "custom" ? { from: pick.from, to: pick.to } : null;
-      if (linkedProfitRange()) history.replaceState(null, "", "#profit");
-      state.range = computeRange(pick.preset, c);
-      sess.set("aib-range-pick", pick.preset);
-      if (c) sess.set("aib-range-custom", JSON.stringify(c));
-      remember(pick.preset);
-      close(true); text(); show({ keep: true });
+      close(true);
+      applyRange(pick.preset, c);
     };
 
     function month(ym) {
@@ -2125,10 +2143,12 @@
         : [{ id: br.current || "brand", label: (state.brand && state.brand.name) || nm.textContent, ready: true, setup: "" }];
       const items = brandList.map((b) => {
         const cur = b.id === br.current;
+        const roleTag = b.founder_mode ? "Founder" : "Media buyer";
         const it = h("button", { type: "button", role: "menuitem", "aria-current": String(cur) },
           h("span", { class: "bsw-b" },
             h("span", { class: "bsw-dot" }, String(b.label || b.id).trim().charAt(0).toUpperCase()),
-            h("span", null, b.label || b.id)),
+            h("span", { class: "bsw-nm" }, b.label || b.id),
+            h("span", { class: ["bsw-role", b.founder_mode && "is-founder"] }, roleTag)),
           h("small", null, cur ? "✓ active" : (b.ready ? "ready" : b.setup)));
         it.addEventListener("click", () => go(b));
         return it;

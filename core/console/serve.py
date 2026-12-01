@@ -98,7 +98,7 @@ CACHED_GET = {
     "today", "profit", "manager", "manager/breakdown", "manager/workbench", "actions", "brand",
     "ads", "impact", "rules", "signals", "knowledge", "compliance", "mix", "stock", "pacing",
     "lessons", "lift", "curves",
-    "capi", "data", "inputs", "shipping", "costs", "sources", "models", "setup", "goals", "bench", "learn",
+    "capi", "data", "inputs", "shipping", "costs", "sources", "models", "setup", "setup/intake", "goals", "bench", "learn",
 }
 SHORT_CACHED_GET = {"approvals", "memory", "traces/overview"}   # short TTL so background worker updates stay fresh while rapid nav is instant
 CACHE_TTL = {"core": 600.0, "desk": 120.0, "short": 12.0}   # a backstop only: the key already carries the data version
@@ -414,6 +414,12 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(200, setup.brands(R()))
                 if p == "setup":
                     return self._send(200, setup.checklist(R()))
+                if p == "setup/intake":
+                    from core.pack import intake  # noqa: PLC0415
+                    sec = (q.get("section") or "").strip() or None
+                    st_i = intake.status(R())
+                    nxt_i = intake.next_questions(R(), section=sec)
+                    return self._send(200, {"status": st_i, "next": nxt_i, "answers": intake.values(R())})
                 if p == "today":
                     return self._send(200, api.today(R(), q.get("from"), q.get("to")))
                 if p == "profit":
@@ -608,7 +614,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             finally:
                 is_preview = p == "sources/add" and not body.get("save")
-                if not is_preview and p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check"):   # a write may change any cached read: start afresh (these change none)
+                if not is_preview and p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check", "desk/founder/cogs/price"):   # a write may change any cached read: start afresh (these change none)
                     cache.clear()
                 try:
                     access.log_action(R(), who, p, body, getattr(self, "_code", 500), need)
@@ -649,6 +655,20 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                         created = setup.create_brand_from_ui(R().parents[1], b)
                     switched = switch(created["brand"])
                     return self._send(200, {**created, "brands": switched})
+                if p == "setup/intake":
+                    from core.pack import intake  # noqa: PLC0415
+                    out: dict = {}
+                    if b.get("infer"):
+                        out["inferred"] = intake.infer(R())
+                    if isinstance(b.get("answers"), dict) and b["answers"]:
+                        out["recorded"] = intake.record(R(), b["answers"], by=by)
+                    if b.get("apply"):
+                        out["applied"] = intake.apply(R())
+                    sec = (b.get("section") or "").strip() or None
+                    out["status"] = intake.status(R())
+                    out["next"] = intake.next_questions(R(), section=sec)
+                    out["answers"] = intake.values(R())
+                    return self._send(200, out)
                 if p == "costs/sku":
                     return self._send(200, api.edit_sku_cost(R(), b["sku"], float(b["unit_cost"]), by, b.get("from"), b.get("why", "")))
                 if p == "costs/assumption":

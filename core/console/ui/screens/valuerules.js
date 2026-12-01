@@ -22,12 +22,12 @@
   const DIM = { age_gender: "Age and gender", age: "Age", gender: "Gender", device: "Device", placement: "Placement", region: "Location" };
   let S = { el: null };
 
-  function render(el, ctx) {
+  function render(el, ctx, { fresh = false } = {}) {
     S.el = el;
     el.classList.add("vr");
     K.skeleton(el, "dashboard");
-    return ctx.api("/api/desk/value-rules", { fresh: true }).then((d) => draw(el, d, ctx),
-      (e) => K.emptyState(el, { art: "chart", title: "Could not read the value rules: " + e.message, action: { label: "Try again", onClick: () => render(el, ctx) } }));
+    return ctx.api("/api/desk/value-rules", { fresh }).then((d) => draw(el, d, ctx),
+      (e) => K.emptyState(el, { art: "chart", title: "Could not read the value rules: " + e.message, action: { label: "Try again", onClick: () => render(el, ctx, { fresh: true }) } }));
   }
 
   async function post(ctx, path, body) {
@@ -38,7 +38,7 @@
     try {
       const r = await post(ctx, "/api/desk/value-rules/refresh", {});
       K.toast(`Recomputed: ${(r.counts && r.counts.with_rules) || 0} ad sets with rules. Nothing was sent to Meta.`, "ok");
-      render(S.el, ctx);
+      render(S.el, ctx, { fresh: true });
     } catch (e) { K.toast(e.message, "err"); }
   }
 
@@ -213,8 +213,8 @@
       const t = await post(ctx, "/api/desk/value-rules/apply", body);
       const msg = t.result ? t.result.charAt(0).toUpperCase() + t.result.slice(1) : "Recorded.";
       K.toast(msg, t.status === "failed" ? "err" : "ok", { ms: 7000 });
-      render(S.el, ctx);
-      if (t.status === "running") setTimeout(() => render(S.el, ctx), 15000);
+      render(S.el, ctx, { fresh: true });
+      if (t.status === "running") setTimeout(() => render(S.el, ctx, { fresh: true }), 15000);
       return true;
     } catch (e) { K.toast(e.message, "err"); return false; }
   }
@@ -256,5 +256,11 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "valuerules", label: "Value rules", icon: ICON, render, keywords: "bid adjustment bid multiplier value rules age gender location placement device",
+    badge: async (ctx) => {
+      try {
+        const d = await ((ctx && ctx.api) || window.UI.api)("/api/desk/value-rules");
+        return ((d && d.adsets) || []).filter((a) => (a.rules || []).length && (!a.action || a.action.status !== "applied")).length;
+      } catch (e) { return 0; }
+    },
     about: "Which groups of people, places and placements are worth bidding more or less for, per ad set, from your own numbers, and one click to put them on an ad set." });
 })();

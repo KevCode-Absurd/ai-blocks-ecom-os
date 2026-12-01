@@ -14,7 +14,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7" width="17" height="12.5" rx="2"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/><path d="M3.5 12.5h17"/><path d="M11 12.5v2h2v-2"/></svg>';
   const TABS = [["overview", "Overview"], ["pl", "P&L"], ["unit", "Unit economics"], ["orders", "Orders"], ["cash", "Cash flow"],
     ["balance", "Balance sheet"], ["gst", "GST"], ["shipping", "Shipping & RTO"], ["cogs", "COGS"], ["settings", "Settings"]];
-  const PERIODS = [["all", "All time"], ["90d", "Last 90 days"], ["this_month", "This month"], ["last_month", "Last month"]];
+  const PERIODS = [["all", "All time"], ["90d", "90d"], ["30d", "30d"], ["14d", "14d"], ["7d", "7d"], ["this_month", "This month"], ["last_month", "Last month"], ["custom", "Custom"]];
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const PL_KEYS = new Set(["gross_profit", "contribution", "contribution_after_marketing", "ebitda", "profit_before_tax", "net_income"]);
   // what each estimate assumes, when the engine does not say (a line's own `note` wins)
@@ -43,7 +43,7 @@
   const ASSUME = { prepaid_discount_per_order: "Prepaid discount per order", "payment_gateway.fee_pct": "Gateway fee",
     "returns.method": "How open orders are counted", "returns.fallback_rto_rate": "Fallback RTO rates", marketing_other: "Other marketing" };
 
-  const st = { tab: "overview", period: "all", ueWin: "all_time", ueMode: "all", data: null,
+  const st = { tab: "overview", period: "all", customStart: null, customEnd: null, ueWin: "all_time", ueMode: "all", data: null,
     ord: { mode: "all", outcome: "all", excluded: false, q: "", sort: "date", dir: -1, limit: 200 } };
 
   /* ------------------------------------------------------------------ small helpers */
@@ -54,8 +54,12 @@
   function periodRange(p) {
     const t = todayIso(), first = t.slice(0, 8) + "01";
     if (p === "90d") return { start: dates.add(t, -89), end: t };
+    if (p === "30d") return { start: dates.add(t, -29), end: t };
+    if (p === "14d") return { start: dates.add(t, -13), end: t };
+    if (p === "7d") return { start: dates.add(t, -6), end: t };
     if (p === "this_month") return { start: first, end: t };
     if (p === "last_month") { const e = dates.add(first, -1); return { start: e.slice(0, 8) + "01", end: e }; }
+    if (p === "custom" && st.customStart && st.customEnd && st.customStart <= st.customEnd) return { start: st.customStart, end: st.customEnd };
     return null;
   }
   const money = (v) => fmt.inrFull(v);
@@ -248,16 +252,21 @@
       help: "Every file the report reads, how many rows it has and its newest day." });
   }
 
-  function assumptionValue(v) {
+  function assumptionValue(v, key = "") {
     if (v === null || v === undefined) return "—";
-    if (typeof v === "number") return v > 0 && v < 1 ? fmt.pct(v) : fmt.inrFull(v);
-    if (typeof v === "object") return Object.entries(v).map(([k, x]) => `${humanize(k)} ${typeof x === "number" && x < 1 ? fmt.pct(x) : x}`).join(" · ");
+    const k = String(key || "").toLowerCase();
+    if (typeof v === "number") {
+      if (/_days$/.test(k)) return `${fmt.num(v)} days`;
+      if (/_orders$|_count$|_kits$|_units$/.test(k)) return fmt.num(v);
+      return v > 0 && v < 1 ? fmt.pct(v) : fmt.inrFull(v);
+    }
+    if (typeof v === "object") return Object.entries(v).map(([kk, x]) => `${humanize(kk)} ${typeof x === "number" && x < 1 ? fmt.pct(x) : x}`).join(" · ");
     return String(v).replace(/_/g, " ");
   }
   function assumptionsCard(d, go) {
     const A = d.assumptions || [];
     const t = h("table", { class: "t fd-asm" }, h("thead", null, h("tr", null, h("th", null, "Assumption"), h("th", null, "Value"), h("th", null, "Source"), h("th", null, "In their words"), h("th", null, "Date"))),
-      h("tbody", null, A.map((a) => h("tr", null, h("td", null, ASSUME[a.key] || humanize(String(a.key).split(".").pop())), h("td", { class: "num" }, assumptionValue(a.value)),
+      h("tbody", null, A.map((a) => h("tr", null, h("td", null, ASSUME[a.key] || humanize(String(a.key).split(".").pop())), h("td", { class: "num" }, assumptionValue(a.value, a.key)),
         h("td", null, a.basis === "owner" ? pill("Owner", "hold") : a.basis === "estimate" ? pill("Estimate", "warn") : pill("Fact", "pos")),
         h("td", { class: "fd-note" }, a.said ? `“${a.said}”` : ""), h("td", { class: "num" }, a.date ? fmt.date(a.date) : "")))));
     return K.card({ id: "assume", title: "Owner facts and assumptions", span: 12, body: A.length ? tw(t) : h("p", { class: "fd-muted" }, "None yet."),
@@ -265,9 +274,105 @@
       help: "Facts the systems do not record, in the owner's words, and the rules used for estimates. Owner facts win over the data." });
   }
 
+  /** Interactive zero-latency profit simulator: drag Meta CAC, COD RTO %, Prepaid mix % or Monthly orders
+      to see exact unit contribution, break-even ROAS and monthly net profit update live. */
+  function profitLeversCard(d) {
+    const be = (d.break_even || {}).current, H = d.headline || {};
+    if (!be || !be.per_mode) return null;
+    const pm = be.per_mode || {};
+    const cod = pm.cod || {}, pre = pm.prepaid || {};
+    const codDel = +(cod.delivered || {}).contribution || 0, codRtoCost = +(cod.rto || {}).contribution || 0;
+    const preDel = +(pre.delivered || {}).contribution || 0, preRtoCost = +(pre.rto || {}).contribution || 0;
+    const basePreRto = ok(pre.rto_rate) ? +pre.rto_rate : 0.03;
+    const baseCodRto = ok(cod.rto_rate) ? +cod.rto_rate : 0.12;
+    const basePreMix = ok((be.mix || {}).prepaid) ? +be.mix.prepaid : 0.4;
+    const baseCac = ok(H.cac_meta) && +H.cac_meta > 0 ? Math.round(+H.cac_meta) : Math.round(+be.cac || 1000);
+    const af = be.after_fixed_costs || {};
+    const fixedMo = ok(af.fixed_costs_month) ? +af.fixed_costs_month : 0;
+    const baseOrders = Math.max(10, Math.round(+af.orders_per_month || ((+H.orders_real || 30) / Math.max(1, ((d.income_statement || {}).months || []).length))));
+    const price = ok(be.price) && +be.price > 0 ? +be.price : 1000;
+    const metaVal = ok(be.meta_value_per_purchase) && +be.meta_value_per_purchase > 0 ? +be.meta_value_per_purchase : price;
+
+    const sim = { cac: baseCac, codRto: +(baseCodRto * 100).toFixed(1), preMix: Math.round(basePreMix * 100), orders: baseOrders };
+    const evalSim = (x) => {
+      const rCod = x.codRto / 100, mPre = x.preMix / 100, mCod = 1 - mPre;
+      const expCod = (1 - rCod) * codDel + rCod * codRtoCost;
+      const expPre = (1 - basePreRto) * preDel + basePreRto * preRtoCost;
+      const contrib = mPre * expPre + mCod * expCod;
+      const netPerOrder = contrib - x.cac;
+      const monthlyNet = netPerOrder * x.orders - fixedMo;
+      const beRoas = contrib > 0 ? metaVal / contrib : null;
+      return { contrib, netPerOrder, monthlyNet, beRoas, beCac: Math.max(0, contrib) };
+    };
+    const base = evalSim(sim);
+
+    const outBox = h("div", { class: "fd-sim-out" });
+    const sliders = h("div", { class: "fd-sim-grid" });
+    const inputs = {};
+    const vals = {};
+
+    const drawOut = () => {
+      const cur = evalSim(sim);
+      const diff = cur.monthlyNet - base.monthlyNet;
+      const changed = Math.abs(diff) >= 50 || Math.abs(cur.contrib - base.contrib) >= 1;
+      const cells = [
+        { lab: "Contribution / order", v: fmt.inrFull(cur.contrib, { sign: true }), tone: cur.contrib >= 0 ? "pos" : "neg",
+          sub: changed ? `was ${fmt.inrFull(base.contrib)}` : "before Meta ads" },
+        { lab: "Break-even ROAS", v: cur.beRoas ? fmt.roas(cur.beRoas, { exact: true }) : "—", tone: null,
+          sub: `b/e CAC ${fmt.inrFull(cur.beCac)}` },
+        { lab: "Left / order after Meta", v: fmt.inrFull(cur.netPerOrder, { sign: true }), tone: cur.netPerOrder >= 0 ? "pos" : "neg",
+          sub: `at ${fmt.inrFull(sim.cac)} CAC` },
+        { lab: "Monthly profit (after fixed)", v: fmt.inr(cur.monthlyNet, { sign: true }), tone: cur.monthlyNet >= 0 ? "pos" : "neg",
+          sub: changed ? `${fmt.inr(diff, { sign: true })}/mo vs current` : `${fmt.num(sim.orders)} orders · ${fmt.inr(fixedMo)} fixed` },
+      ];
+      outBox.replaceChildren(...cells.map((c) => h("div", { class: "fd-sim-kpi" },
+        h("span", { class: "fd-sim-kl" }, c.lab),
+        h("b", { class: ["fd-sim-kv", "num", c.tone && ("fd-" + c.tone)] }, c.v),
+        h("small", { class: "fd-sim-ks num" }, c.sub))));
+    };
+
+    const addSlider = (key, label, min, max, step, fmtVal, note) => {
+      const vEl = h("b", { class: "num" }, fmtVal(sim[key]));
+      const inp = h("input", { type: "range", min: String(min), max: String(max), step: String(step), value: String(sim[key]), "aria-label": label });
+      inp.addEventListener("input", () => { sim[key] = +inp.value; vEl.textContent = fmtVal(sim[key]); drawOut(); });
+      inputs[key] = inp; vals[key] = { el: vEl, fmt: fmtVal };
+      sliders.append(h("label", { class: "fd-sim-sl" },
+        h("span", { class: "fd-sim-sh" }, h("span", null, label), vEl),
+        inp,
+        note ? h("small", null, note) : null));
+    };
+
+    const cacMin = Math.max(100, Math.round(Math.min(baseCac, +be.cac || baseCac) * 0.4 / 50) * 50);
+    const cacMax = Math.max(cacMin + 500, Math.round(Math.max(baseCac, +be.cac || baseCac) * 1.5 / 50) * 50);
+    addSlider("cac", "Meta CAC (spend ÷ real orders)", cacMin, cacMax, 25, (v) => fmt.inrFull(v), `Current ${fmt.inrFull(baseCac)} · b/e ${fmt.inrFull(be.cac)}`);
+    addSlider("codRto", "COD RTO rate", 0, Math.max(35, Math.ceil(baseCodRto * 100 + 10)), 0.5, (v) => `${(+v).toFixed(1)}%`, `Current ${(baseCodRto * 100).toFixed(1)}%`);
+    addSlider("preMix", "Prepaid order share", 0, 100, 1, (v) => `${Math.round(v)}%`, `Current ${Math.round(basePreMix * 100)}% prepaid`);
+    addSlider("orders", "Real orders / month", Math.max(10, Math.round(baseOrders * 0.4)), Math.max(baseOrders * 3, 200), 5, (v) => fmt.num(v), `Current ~${fmt.num(baseOrders)}/mo`);
+
+    const resetBtn = h("button", { type: "button", class: "btn line sm", onclick: () => {
+      sim.cac = baseCac; sim.codRto = +(baseCodRto * 100).toFixed(1); sim.preMix = Math.round(basePreMix * 100); sim.orders = baseOrders;
+      for (const k of Object.keys(inputs)) { inputs[k].value = String(sim[k]); vals[k].el.textContent = vals[k].fmt(sim[k]); }
+      drawOut();
+    } }, "Reset to actuals");
+    const beBtn = h("button", { type: "button", class: "btn line sm", onclick: () => {
+      const target = Math.max(cacMin, Math.min(cacMax, Math.round((+be.cac || baseCac) / 25) * 25));
+      sim.cac = target; inputs.cac.value = String(target); vals.cac.el.textContent = vals.cac.fmt(target); drawOut();
+    } }, "Test b/e CAC");
+
+    drawOut();
+    return K.card({
+      id: "levers-sim",
+      title: "What moves profit? (live unit simulator)",
+      span: 12,
+      tools: [beBtn, resetBtn],
+      help: "Slide Meta CAC, COD RTO, prepaid share or order volume. Uses your exact current delivered contribution and RTO cost from the ledger — nothing is saved.",
+      body: h("div", { class: "fd-sim" }, outBox, sliders),
+    });
+  }
+
   function overview(el, d, go) {
     el.append(headline(d));
-    K.layout(el, "founder", [waterfallCard(d), monthsCard(d), niCard(d), warningsCard(d), sourcesCard(d), assumptionsCard(d, go)]);
+    K.layout(el, "founder", [profitLeversCard(d), waterfallCard(d), monthsCard(d), niCard(d), warningsCard(d), sourcesCard(d), assumptionsCard(d, go)].filter(Boolean));
   }
 
   /* ------------------------------------------------------------------ P&L, cash flow, balance sheet, GST */
@@ -587,10 +692,10 @@
   }
 
   /* ------------------------------------------------------------------ COGS */
-  async function cogsTab(el, d, ctx) {
+  async function cogsTab(el, d, ctx, { fresh = false } = {}) {
     K.skeleton(el, "dashboard");
     let c;
-    try { c = await ctx.api("/api/desk/founder/cogs", { fresh: true }); } catch (e) { c = { ...(d.cogs || {}), editable: false }; }
+    try { c = await ctx.api("/api/desk/founder/cogs", { fresh }); } catch (e) { c = { ...(d.cogs || {}), editable: false }; }
     el.replaceChildren();
     if (c.enabled === false) return empty(el, "No costs yet", c.why);
     const bom = c.bom || [], recipes = c.recipes || [];
@@ -604,11 +709,11 @@
       h("tbody", null, recipes.map((r) => h("tr", null, h("td", { class: "fd-prod" }, r.product),
         h("td", { class: "fd-note" }, (r.components || []).length ? r.components.map((x) => `${humanize(x.component)} ×${fmt.num(x.qty)}`).join(", ") : "nothing with a stock cost"),
         h("td", { class: "n num" }, money(r.unit_cogs)),
-        h("td", { class: "n" }, c.editable ? h("button", { type: "button", class: "btn line sm", onclick: () => editRecipe(r, comps, ctx, () => cogsTab(el, d, ctx)) }, "Edit") : null)))));
+        h("td", { class: "n" }, c.editable ? h("button", { type: "button", class: "btn line sm", onclick: () => editRecipe(r, comps, ctx, () => cogsTab(el, d, ctx, { fresh: true })) }, "Edit") : null)))));
     el.append(K.kpis([K.kpi({ id: "fd-kit", label: "One full kit", num: c.kit_cost, fmt: (v) => fmt.inrFull(v), sub: "bill of materials, before GST" }),
       K.kpi({ id: "fd-pack", label: "Packaging for loose parts", num: c.part_order_packaging, fmt: (v) => fmt.inrFull(v), sub: "added once to an order with no kit", help: OWNER_NOTE })]));
     K.layout(el, "founder-cogs", [
-      K.card({ id: "price", title: "Price an order", span: 12, body: priceTool(recipes, ctx), help: "Pick products and how many: see what the goods cost. Loose parts with no kit add the packaging cost once." }),
+      K.card({ id: "price", title: "Price an order", span: 12, body: priceTool(recipes, ctx), help: "Pick products and how many: goods cost updates automatically. Loose parts with no kit add the packaging cost once." }),
       K.card({ id: "recipes", title: "What is inside each product", span: 12, body: recipes.length ? tw(recT) : h("p", { class: "fd-muted" }, "No recipes yet."),
         sub: `${recipes.length}`, help: c.editable ? "Edit a product to change how many of each part it holds. Saving rewrites that product's rows in inputs/sku_recipe.csv (a .bak keeps the old file)." : "Read from the report; add inputs/sku_recipe.csv to edit." }),
       K.card({ id: "bom", title: "Bill of materials", span: 12, body: bom.length ? tw(bomT) : h("p", { class: "fd-muted" }, "No bill of materials yet."), sub: `${bom.length} parts`,
@@ -643,14 +748,17 @@
   function priceTool(recipes, ctx) {
     const items = [{ product: recipes[0] ? recipes[0].product : "", qty: 1 }];
     const list = h("div", { class: "fd-rec" }), out = h("div", { class: "fd-pout" });
+    let tmr = 0;
+    const schedRun = () => { clearTimeout(tmr); tmr = setTimeout(run, 140); };
     const draw = () => list.replaceChildren(...items.map((x, i) => h("div", { class: "fd-rr" },
-      h("select", { class: "field", "aria-label": "Product", onchange: (e) => { x.product = e.target.value; } },
+      h("select", { class: "field", "aria-label": "Product", onchange: (e) => { x.product = e.target.value; schedRun(); } },
         recipes.map((r) => h("option", { value: r.product, selected: r.product === x.product || null }, r.product))),
-      h("input", { class: "field fd-qty", type: "number", min: "1", step: "1", value: x.qty, "aria-label": "Quantity", oninput: (e) => { x.qty = e.target.value; } }),
-      items.length > 1 ? h("button", { type: "button", class: "icon-btn", "aria-label": "Remove", onclick: () => { items.splice(i, 1); draw(); } }, "×") : h("span"))));
+      h("input", { class: "field fd-qty", type: "number", min: "1", step: "1", value: x.qty, "aria-label": "Quantity", oninput: (e) => { x.qty = e.target.value; schedRun(); } }),
+      items.length > 1 ? h("button", { type: "button", class: "icon-btn", "aria-label": "Remove", onclick: () => { items.splice(i, 1); draw(); schedRun(); } }, "×") : h("span"))));
     const run = async () => {
+      if (!recipes.length) return;
       try {
-        const r = await ctx.api("/api/desk/founder/cogs/price", { method: "POST", body: { items: items.map((x) => ({ product: x.product, qty: +x.qty })) } });
+        const r = await ctx.api("/api/desk/founder/cogs/price", { method: "POST", body: { items: items.map((x) => ({ product: x.product, qty: Math.max(1, +x.qty || 1) })) } });
         out.replaceChildren(tw(h("table", { class: "t fd-gt" }, h("thead", null, h("tr", null, h("th", null, "Product"), h("th", { class: "n" }, "Qty"), h("th", { class: "n" }, "Each"), h("th", { class: "n" }, "Cost"))),
           h("tbody", null, (r.lines || []).map((l) => h("tr", null, h("td", null, l.product), h("td", { class: "n num" }, fmt.num(l.qty)), h("td", { class: "n num" }, money(l.unit_cogs)), h("td", { class: "n num" }, money(l.cost)))),
             h("tr", { class: "fd-sub" }, h("td", { colspan: 3 }, "Goods cost of this order"), h("td", { class: "n num" }, money(r.total)))))));
@@ -658,16 +766,16 @@
     };
     draw();
     if (!recipes.length) return h("p", { class: "fd-muted" }, "Add recipes first.");
+    run();
     return h("div", { class: "fd-price" }, list, h("div", { class: "fd-pact" },
-      h("button", { type: "button", class: "btn line sm", onclick: () => { items.push({ product: recipes[0].product, qty: 1 }); draw(); } }, "+ Add a product"),
-      h("button", { type: "button", class: "btn primary sm", onclick: run }, "Work out the cost")), out);
+      h("button", { type: "button", class: "btn line sm", onclick: () => { items.push({ product: recipes[0].product, qty: 1 }); draw(); schedRun(); } }, "+ Add a product")), out);
   }
 
   /* ------------------------------------------------------------------ Settings */
-  async function settingsTab(el, ctx, reload) {
+  async function settingsTab(el, ctx, reload, { fresh = false } = {}) {
     K.skeleton(el, "dashboard");
     let r;
-    try { r = await ctx.api("/api/desk/founder/settings", { fresh: true }); } catch (e) { el.replaceChildren(); return empty(el, "Settings could not load", e.message); }
+    try { r = await ctx.api("/api/desk/founder/settings", { fresh }); } catch (e) { el.replaceChildren(); return empty(el, "Settings could not load", e.message); }
     el.replaceChildren();
     if (r.enabled === false) return empty(el, "Founder mode is off", r.why);
     const S = r.settings || {};
@@ -766,11 +874,20 @@
     const body = h("div", { class: "fd-body" });
     const tabs = h("div", { class: "seg fd-tabs", role: "tablist", "aria-label": "Founder views" });
     const go = (id) => { st.tab = id; history.replaceState(null, "", id === "overview" ? "#founder" : `#founder/${id}`); drawTabs(); drawBody(); };
+    const tabBadge = (id) => {
+      if (id === "overview" && (d.warnings || []).length) return { text: String(d.warnings.length), cls: "warn" };
+      if (id === "orders" && ok((d.headline || {}).orders_open) && +d.headline.orders_open > 0) return { text: String(d.headline.orders_open), cls: "hold" };
+      if (id === "balance" && d.balance_sheet && Math.abs(+d.balance_sheet.check || 0) < 1) return { text: "✓", cls: "ok" };
+      return null;
+    };
     function drawTabs() {
-      tabs.replaceChildren(...TABS.map(([id, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(st.tab === id), "aria-pressed": String(st.tab === id),
-        onclick: () => { if (st.tab !== id) go(id); } }, label)));
+      tabs.replaceChildren(...TABS.map(([id, label]) => {
+        const bg = tabBadge(id);
+        return h("button", { type: "button", role: "tab", "aria-selected": String(st.tab === id), "aria-pressed": String(st.tab === id),
+          onclick: () => { if (st.tab !== id) go(id); } }, label, bg ? h("span", { class: ["fd-tb", bg.cls] }, bg.text) : null);
+      }));
     }
-    const reload = async () => { st.data = d = await load(ctx, { fresh: true }); span(); drawBody(); };
+    const reload = async () => { st.data = d = await load(ctx, { fresh: true }); span(); drawTabs(); drawBody(); };
     function drawBody() {
       body.replaceChildren();
       body.classList.remove("fd-in"); void body.offsetWidth; body.classList.add("fd-in");
@@ -788,11 +905,28 @@
     }
     const asof = h("span", { class: "fd-asof num" });
     const span = () => { const r = d.range || {}; asof.textContent = r.start && r.end ? `${fmt.date(r.start, { year: true })} – ${fmt.date(r.end, { year: true })}` : d.as_of ? `as of ${fmt.date(d.as_of, { year: true })}` : ""; };
+    const customBox = h("div", { class: "fd-custom", hidden: st.period !== "custom" });
+    const sIn = h("input", { type: "date", class: "field sm num", "aria-label": "From date", value: st.customStart || (d.range && d.range.start) || dates.add(todayIso(), -29), max: todayIso() });
+    const eIn = h("input", { type: "date", class: "field sm num", "aria-label": "To date", value: st.customEnd || (d.range && d.range.end) || todayIso(), max: todayIso() });
+    const applyCustom = async () => {
+      if (!sIn.value || !eIn.value || sIn.value > eIn.value) { toast("Pick a start date on or before the end date.", "warn"); return; }
+      st.customStart = sIn.value; st.customEnd = eIn.value;
+      try { d = st.data = await load(ctx); span(); drawTabs(); drawBody(); } catch (e) { toast(e.message, "err"); }
+    };
+    sIn.addEventListener("change", applyCustom);
+    eIn.addEventListener("change", applyCustom);
+    customBox.append(sIn, h("span", { class: "muted" }, "–"), eIn);
+
     const periodSeg = K.seg(PERIODS.map(([value, label]) => ({ value, label })), st.period, async (v) => {
       st.period = v;
-      try { d = st.data = await load(ctx); span(); drawBody(); } catch (e) { toast(e.message, "err"); }
+      customBox.hidden = v !== "custom";
+      if (v === "custom") {
+        if (!st.customStart) st.customStart = sIn.value;
+        if (!st.customEnd) st.customEnd = eIn.value;
+      }
+      try { d = st.data = await load(ctx); span(); drawTabs(); drawBody(); } catch (e) { toast(e.message, "err"); }
     }, { small: true, label: "Period" });
-    const bar = h("div", { class: "fd-bar" }, tabs, h("span", { class: "grow" }), periodSeg.el, asof);
+    const bar = h("div", { class: "fd-bar" }, tabs, h("span", { class: "grow" }), periodSeg.el, customBox, asof);
     span();
     drawTabs();
     el.append(bar, body);

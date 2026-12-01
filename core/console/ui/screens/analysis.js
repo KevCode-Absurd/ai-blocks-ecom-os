@@ -169,8 +169,14 @@
     const hdText = lead
       ? `${lead.title}: ${lead.takeaway}`
       : `${a.scope_name || "Account"} — ${fmt.inr(t.spend)} spent for ${fmt.inr(t.revenue)} in Meta sales (${x2(t.roas)} ROAS).`;
+    const headTools = [aiBtn];
+    if (S.ctx.range && (S.ctx.range.days || 0) < MIN_DAYS) {
+      const hintChip = h("span", { class: "pill hold", style: { cursor: "pointer" }, title: "Analysis needs at least 7 days for statistical significance. Click to switch to Last 7 days.", onclick: () => window.UI.setRange && window.UI.setRange("7d") },
+        "Showing 30d (needs ≥7d) · Switch to 7d →");
+      headTools.unshift(hintChip);
+    }
     const head = K.takeaway({ headline: hdText, verdict: "neutral", status: goalLabel ? goalLabel + " first" : a.scope_name, say: [a.scope_name, a.goal && a.goal.mode_line].filter(Boolean).join(" · "),
-      numbers: nums, tools: [aiBtn] });
+      numbers: nums, tools: headTools });
     const main = h("div", { class: "an-main" });
     const side = h("section", { class: "an-side", "aria-label": "Levers" });   // the levers' rows need the full width
     body.replaceChildren(head, summary, main);

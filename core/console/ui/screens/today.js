@@ -127,29 +127,80 @@
       delta: x.c.hook_hold_rate, sub: "ThruPlays ÷ 3s" } },
   ];
 
+  const QUICK_RANGES = [
+    ["today", "Today"],
+    ["yesterday", "Yesterday"],
+    ["7d", "7d"],
+    ["14d", "14d"],
+    ["30d", "30d"],
+    ["this_month", "This month"],
+  ];
+  const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
+
+  function rangeBar(ctx, t) {
+    const cur = (ctx.range && ctx.range.preset) || "30d";
+    const rd = reqDates(ctx.range || {});
+    const isCustom = !QUICK_RANGES.some(([id]) => id === cur);
+    const pills = h("div", { class: "seg sm td-qseg", role: "group", "aria-label": "Quick date range" },
+      QUICK_RANGES.map(([id, label]) => h("button", {
+        type: "button",
+        "aria-pressed": String(cur === id),
+        onclick: () => { if (cur !== id && window.UI.setRange) window.UI.setRange(id); },
+      }, label)),
+      isCustom ? h("button", {
+        type: "button",
+        "aria-pressed": "true",
+        class: "td-qseg-custom",
+        onclick: () => { const b = document.querySelector("#range .dp-btn"); if (b) b.click(); },
+      }, rd.from === rd.to ? fmt.date(rd.from) : fmt.range(rd.from, rd.to)) : null);
+    const spanText = rd.from === rd.to
+      ? (t && t.today_only ? `Live · ${fmt.date(rd.from, { year: true })}` : fmt.date(rd.from, { year: true }))
+      : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`;
+    return h("div", { class: "td-qbar" },
+      pills,
+      h("span", { class: "td-qmeta num" }, spanText));
+  }
+
   function overviewHeadline(t, ov, liveMode, S, pa, be) {
     const live = (ov && ov.campaigns && ov.campaigns.live) || [];
     const waiting = +(ov && ov.waiting) || 0;
-    const span = liveMode ? `${S.length}d` : S.length === 1 ? fmt.date(S[0].date) : `${S.length}d`;
+    const rd = ov && ov.window && ov.window.from && ov.window.to ? ov.window : null;
+    const span = liveMode ? "today" : rd && rd.from === rd.to ? fmt.date(rd.from) : S.length === 1 ? fmt.date(S[0].date) : `${S.length}d`;
     const under = live.filter((c) => ok(c.value) && ok(c.target) && (c.metric === "cpa" ? c.value > c.target : c.value < c.target));
     const parts = [];
-    if (!t.money_hidden && pa !== null) {
+    if (liveMode && t && t.kpis) {
+      const sp = t.kpis.spend, rev = t.kpis.revenue, ro = t.kpis.roas;
+      if (ok(sp)) parts.push(`${fmt.inr(sp)} spent today${ok(rev) ? ` → ${fmt.inr(rev)} ad sales` : ""}${ok(ro) && +sp > 0 ? ` (${fmt.roas(ro, { exact: true })})` : ""}`);
+      if (!t.money_hidden && pa !== null && !isTooEarlyToday(t)) parts.push(`${fmt.inr(pa, { sign: true })} est. after ads`);
+    } else if (!t.money_hidden && pa !== null) {
       parts.push(`${fmt.inr(pa, { sign: true })} after ads (${span})`);
     } else if (ok(t.kpis && t.kpis.spend)) {
       parts.push(`${fmt.inr(t.kpis.spend)} spent → ${fmt.inr(t.kpis.revenue)} sales (${span})`);
     }
     if (live.length) {
-      if (under.length) parts.push(`${under.length}/${live.length} live below target${ok(be) ? ` (${fmt.roas(be, { exact: true })} b/e)` : ""}`);
+      if (liveMode) parts.push(`${live.length} live campaign${live.length === 1 ? "" : "s"}`);
+      else if (under.length) parts.push(`${under.length}/${live.length} live below target${ok(be) ? ` (${fmt.roas(be, { exact: true })} b/e)` : ""}`);
       else parts.push(`${live.length} live on target`);
     }
     if (!parts.length) return null;
     return { text: parts.join(" · "), action: waiting ? { label: `${waiting} waiting`, href: "#actions" } : null };
   }
 
+  function isTooEarlyToday(t) {
+    if (!t || !t.today_only || !t.kpis) return false;
+    const hour = parseInt(String(t.today_live_as_of || "").slice(11, 13), 10);
+    const spend = +t.kpis.spend || 0;
+    const purchases = +t.kpis.purchases || 0;
+    if (purchases === 0 && ((Number.isFinite(hour) && hour < 10) || spend < 1500)) return true;
+    if (Number.isFinite(hour) && hour < 6 && spend < 3000) return true;
+    return false;
+  }
+
   function header(t, tools, ov, liveMode) {
     const k = t.kpis || {}, c = t.change || {}, S = t.series || [], be = t.breakeven_roas, lab = S.map((d) => d.date);
     const st = t.store || {}, sc = st.change || {};
     const pa = ok(k.profit_after_ads) ? +k.profit_after_ads : null, gap = ok(be) && ok(k.roas) && be ? k.roas / be - 1 : null;
+    const early = isTooEarlyToday(t);
     const x = { k, c, S, be, st, sc, pa, hidden: !!t.money_hidden };
     const resolvedCatalog = CATALOG.map((m) => {
       const spec = m.make(x);
@@ -172,18 +223,72 @@
       editLabel: "Edit metrics",
       tools,
     };
-    const node = t.money_hidden && !ok(k.profit_after_ads)
-      ? K.takeaway({ ...baseOpts, verdict: "neutral", status: "Profit hidden by the owner",
-        notes: (t.alerts || []).map((a) => a.text).filter((y) => !/break-even|profit/i.test(y)) })
-      : K.takeaway({
-        ...baseOpts,
-        verdict: pa === null ? "neutral" : pa < 0 ? "bad" : gap !== null && gap < 0 ? "attention" : "good",
-        status: gap !== null ? `${Math.round(Math.abs(gap) * 100)}% ${gap < 0 ? "below" : "above"} break-even`
-          : pa === null ? "Profit unavailable" : pa < 0 ? "Estimated loss" : pa > 0 ? "Estimated profit" : "Break-even",
-        say: pa === null ? "Profit needs Meta sales and store cost data." : `Estimated profit after ads: ${fmt.inr(pa, { sign: true })} over ${S.length} days.`,
-        notes: (t.alerts || []).map((a) => a.text).filter((y) => !/under break-even/i.test(y)) });
+    if (t.money_hidden && !ok(k.profit_after_ads)) {
+      const node = K.takeaway({ ...baseOpts, verdict: "neutral", status: "Profit hidden by the owner",
+        notes: (t.alerts || []).map((a) => a.text).filter((y) => !/break-even|profit/i.test(y)) });
+      node.classList.add("td-tiles");
+      return node;
+    }
+    const verdict = early ? "neutral" : pa === null ? "neutral" : pa < 0 ? "bad" : gap !== null && gap < 0 ? "attention" : "good";
+    const status = early ? "Too early to judge"
+      : gap !== null ? `${Math.round(Math.abs(gap) * 100)}% ${gap < 0 ? "below" : "above"} break-even`
+      : pa === null ? (liveMode ? "Live today" : "Profit unavailable")
+      : pa < 0 ? "Estimated loss" : pa > 0 ? "Estimated profit" : "Break-even";
+    const say = early ? "Meta purchases lag 2–4h early in the day, so ₹0 sales right after start is normal."
+      : pa === null ? "Profit needs Meta sales and store cost data."
+      : liveMode ? `Today's live ad numbers (${fmt.inr(pa, { sign: true })} est. after ads at store margin).`
+      : `Estimated profit after ads: ${fmt.inr(pa, { sign: true })} over ${S.length} day${S.length === 1 ? "" : "s"}.`;
+    const node = K.takeaway({
+      ...baseOpts,
+      verdict,
+      status,
+      say,
+      notes: (t.alerts || []).map((a) => a.text).filter((y) => !/under break-even/i.test(y)),
+    });
     node.classList.add("td-tiles");
     return node;
+  }
+
+  /* ------------------------------------------------------------------ Founder Business Pulse (only when brand.founder_mode) */
+  function founderPulseCard(fd, scopeLabel) {
+    if (!fd || fd.enabled === false || !fd.headline) return null;
+    const H = fd.headline || {};
+    const rto = H.rto_rate || {};
+    const ni = +H.net_income || 0, cam = +H.contribution_after_marketing || 0;
+    const cac = ok(H.cac_meta) ? +H.cac_meta : null, beCac = ok(H.breakeven_cac) ? +H.breakeven_cac : null;
+    const cacOk = cac !== null && beCac !== null ? cac <= beCac : null;
+    const tiles = [
+      { label: "Net income", value: fmt.inr(ni, { sign: true }), tone: ni >= 0 ? "pos" : "neg",
+        sub: ok(H.net_income_if_weight_disputes_refunded) && ok(H.weight_disputes) && +H.weight_disputes > 0
+          ? `${fmt.inr(H.net_income_if_weight_disputes_refunded, { sign: true })} if disputes back` : `${fmt.num(H.orders_real || 0)} real orders` },
+      { label: "After marketing", value: fmt.inr(cam, { sign: true }), tone: cam >= 0 ? "pos" : "neg",
+        sub: "before fixed costs" },
+      { label: "Real Meta CAC", value: cac !== null ? fmt.inr(cac) : "—", tone: cacOk === null ? null : cacOk ? "pos" : "neg",
+        sub: beCac !== null ? `b/e ${fmt.inr(beCac)} (${fmt.roas(H.breakeven_roas, { exact: true })})` : "Meta spend ÷ real orders" },
+      { label: "RTO (COD · prepaid)", value: `${fmt.pct(rto.cod)} · ${fmt.pct(rto.prepaid)}`, tone: null,
+        sub: ok(H.orders_open) && +H.orders_open > 0 ? `${fmt.num(H.orders_open)} orders on road` : "finished orders" },
+      { label: "COD with courier", value: ok(H.cod_receivable) ? fmt.inr(H.cod_receivable) : "—", tone: null,
+        sub: ok(H.cash) ? `cash est. ${fmt.inr(H.cash)}` : "delivered, awaiting payout" },
+    ];
+    const grid = h("div", { class: "td-fp-grid" }, tiles.map((x) => h("div", { class: "td-fp-cell" },
+      h("span", { class: "td-fp-l" }, x.label),
+      h("b", { class: ["td-fp-v", "num", x.tone && ("is-" + x.tone)] }, x.value),
+      h("small", { class: "td-fp-s num" }, x.sub))));
+    const links = h("div", { class: "td-fp-links" },
+      h("a", { class: "btn line sm", href: "#founder/pl" }, "P&L"),
+      h("a", { class: "btn line sm", href: "#founder/unit" }, "Unit economics"),
+      h("a", { class: "btn line sm", href: "#founder/orders" }, "Orders"),
+      h("a", { class: "btn line sm", href: "#founder/cogs" }, "COGS"));
+    return K.card({
+      id: "ov-founder",
+      title: "Business pulse (real store ledger)",
+      sub: scopeLabel || null,
+      span: 12,
+      cls: "td-fp",
+      help: "Real money after GST, goods, shipping, RTO, fees, Meta ads and fixed costs — never Meta's claimed sales. Click any tab to open the full Founder cockpit.",
+      tools: [links],
+      body: grid,
+    });
   }
 
   /* ------------------------------------------------------------------ today so far: a live, read-only snapshot (the Today date pick) */
@@ -432,8 +537,10 @@
       aBtn.setAttribute("aria-expanded", String(open === "brief")); pBtn.setAttribute("aria-expanded", String(open === "apply"));
       aBtn.classList.toggle("on", open === "brief");
     }
-    const spLabel = c.metrics_source === "today_live" ? "Spend (today)" : "Spend";
-    const revLabel = c.metrics_source === "today_live" ? "Revenue (today)" : "Revenue";
+    const winRange = ov && ov.window && ov.window.from && ov.window.to ? ov.window : null;
+    const isTodayWin = winRange && winRange.from === winRange.to && c.metrics_source === "today_live";
+    const spLabel = isTodayWin ? "Spend (today)" : "Spend";
+    const revLabel = isTodayWin ? "Revenue (today)" : "Revenue";
     const card = h("article", { class: "ov-c", dataset: { id: c.id } },
       h("div", { class: "ov-c-top" },
         h("div", { class: "ov-nm" }, h("div", { class: "ov-nm-1" }, stage, h("b", { title: c.name }, n.name)), structEl),
@@ -441,7 +548,7 @@
           h("div", null, h("dt", null, spLabel), h("dd", { class: "num" }, fmt.inr(c.spend))),
           h("div", null, h("dt", null, revLabel), h("dd", { class: "num" }, fmt.inr(c.revenue))),
           h("div", null, h("dt", null, K.term(c.metric === "poas" ? "poas" : c.metric === "cpa" ? "cpa" : "roas")), mv)),
-        h("div", { class: "ov-tr" }, html(trendSvg(c.trend || [], c.target, ov.trend_days || [], f, `${n.name}: ${lab} by day, last 14 days`)), h("small", null, c.launched_today ? "New today" : "14 days"))),
+        h("div", { class: "ov-tr" }, html(trendSvg(c.trend || [], c.target, ov.trend_days || [], f, `${n.name}: ${lab} by day, last 14 days`)), h("small", null, c.launched_today ? "New today" : "14d trend"))),
       h("div", { class: "ov-c-bot" },
         h("span", { class: "ov-now" }, h("span", { class: "ov-k" }, "Stance"), doing),
         lever,
@@ -597,64 +704,93 @@
   }
 
   /* ------------------------------------------------------------------ below the fold: what waits elsewhere */
-  function moreLine(ov, imp) {
-    const n = +ov.waiting || 0, table = imp && imp.headline ? +imp.headline.total_per_month || 0 : 0;
-    if (!n && !table) return null;
+  function moreLine(ov, imp, vrCount) {
+    const n = +ov.waiting || 0, table = imp && imp.headline ? +imp.headline.total_per_month || 0 : 0, vr = +vrCount || 0;
+    if (!n && !table && !vr) return null;
     return h("nav", { class: "ov-more", "aria-label": "Waiting elsewhere" },
       n ? h("a", { href: "#actions" }, h("b", { class: "num" }, String(n)), ` approval${n === 1 ? "" : "s"} waiting`, html(ARROW)) : null,
-      table ? h("a", { href: "#actions" }, h("b", { class: "num" }, fmt.inr(table)), " a month on the table", html(ARROW)) : null);
+      table ? h("a", { href: "#actions" }, h("b", { class: "num" }, fmt.inr(table)), " a month on the table", html(ARROW)) : null,
+      vr ? h("a", { href: "#valuerules" }, h("b", { class: "num" }, String(vr)), ` value rule set${vr === 1 ? "" : "s"} ready`, html(ARROW)) : null);
   }
 
   /* ------------------------------------------------------------------ render */
   async function render(el, ctx) {
     K.skeleton(el, "dashboard");
-    // Today picked in the date menu: the tiles become today so far, read live from Meta (the warehouse holds whole days
-    // only); everything else shows the last 30 whole days.
-    const liveMode = ctx.range.preset === "today";
-    const r = liveMode ? { from: dates.add(ctx.range.to, -29), to: ctx.range.to } : ctx.range;
+    // Every metric on Overview dynamically follows the picked date range (including Today live from Meta).
+    const r = reqDates(ctx.range || {});
+    const liveMode = !!(ctx.range && (ctx.range.preset === "today" || (ctx.range.live && r.from === r.to)));
+    const isFounder = !!(ctx.brand && ctx.brand.founder_mode && !window.UI.moneyHidden);
     const tok = (el._ovTok = (el._ovTok || 0) + 1);
-    const [t, ov, live] = await Promise.all([
+    const daysPicked = r.from && r.to ? dates.days(r.from, r.to) : 0;
+    const founderQs = isFounder && !liveMode && daysPicked >= 7 ? `?start=${encodeURIComponent(r.from)}&end=${encodeURIComponent(r.to)}` : "";
+    const [t, ov, live, fd] = await Promise.all([
       ctx.api(`/api/today?${qs(r)}`).catch(() => null),
       ctx.api(`/api/desk/overview?${qs(r)}`).catch((e) => ({ error: e.message })),
       liveMode ? ctx.api("/api/today/live").catch(() => null) : null,
+      isFounder ? ctx.api(`/api/desk/founder${founderQs}`).catch(() => null) : null,
     ]);
-    // the money on the table (/api/impact runs the simulator, the slowest read): asked after the overview's own reads
-    // so it does not slow them, and filled in below once it answers
+    // Secondary non-blocking reads (simulator impact & value rules count)
     const impP = (ctx.impact ? ctx.impact() : ctx.api("/api/impact")).catch(() => null);
+    const vrP = ctx.api("/api/desk/value-rules").catch(() => null);
     el.replaceChildren();
     el.classList.add("td2");
-    K.pageInfo({ body: "Am I making money, and what do I do to each live campaign?", more: "overview" });
+    K.pageInfo({ body: "Am I making money, and what do I do to each live campaign? Every metric follows the date range.", more: "overview" });
     const redraw = () => render(el, ctx);
-    // When Today is selected, put Today so far RIGHT AT THE TOP (global boot auto-sync handles live Meta refresh across all screens).
+
+    // Quick 1-click timeframe selector synced with the global date picker
+    el.append(rangeBar(ctx, t));
+
+    // Unified top headline & customizable KPI tiles — ALWAYS reflecting the selected date range!
+    const liveTools = [];
     if (liveMode) {
+      const L = liveState(ctx, live, redraw);
+      const refBtn = h("button", { type: "button", class: "btn line sm td-ref", disabled: L.running() || null }, html(REFRESH), h("span", null, L.running() ? "Refreshing…" : "Refresh live"));
+      K.tip(refBtn, "Pull today's live numbers and campaign status from Meta (read only).");
+      refBtn.addEventListener("click", () => L.start());
+      L.onState = (busy) => { refBtn.disabled = busy || null; refBtn.lastChild.textContent = busy ? "Refreshing…" : "Refresh live"; };
+      const asOfIso = (t && t.today_live_as_of) || (live && live.snapshot && live.snapshot.as_of) || null;
+      if (asOfIso) liveTools.push(h("span", { class: "td-asof num" }, `Meta · updated ${String(asOfIso).slice(11, 16)}`));
+      liveTools.push(refBtn);
+    } else if (t && t.includes_today && t.today_live_as_of) {
+      liveTools.push(h("span", { class: "td-asof num" }, `Includes live today · ${String(t.today_live_as_of).slice(11, 16)}`));
+    }
+
+    if (t && t.series && t.series.length) {
+      el.append(header(t, liveTools, ov, liveMode));
+    } else if (liveMode) {
       const L = liveState(ctx, live, redraw);
       L.be = t && ok(t.breakeven_roas) ? +t.breakeven_roas : null;
       L.moneyHidden = !!(t && t.money_hidden) || !!window.UI.moneyHidden;
       el.append(liveBlock(L));
-    }
-    if (t && t.series && t.series.length) {   // the tiles: the picked dates (the last 30 whole days when Today is picked)
-      // Today picked: the tiles are the last 30 whole days, so say which days (the date button names today)
-      const span = liveMode ? h("span", { class: "muted sm td-span" }, `Last 30 days: ${fmt.range(r.from, r.to)}`) : null;
-      el.append(header(t, span ? [span] : [], ov, liveMode));
-    } else if (!liveMode) {
+    } else {
       el.append(K.card({ id: "ov-none", title: "No ad days in these dates", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No ad days in this range",
-        action: { label: "Show last 30 days", onClick: () => { try { sessionStorage.setItem("aib-range-pick", "30d"); } catch (e) { /* private window */ } location.reload(); } } }) }));
+        hint: t && t.data_to ? `Warehouse daily reports run through ${fmt.date(t.data_to, { year: true })}.` : null,
+        action: { label: "Show last 30 days", onClick: () => (window.UI.setRange ? window.UI.setRange("30d") : location.reload()) } }) }));
     }
+
     if (ov && !ov.error) el.append(goalLine(ov, ctx, redraw));
     if (!ov || ov.error) {
       el.append(K.card({ id: "ov-live", title: "Live campaigns", span: 12, body: (b) => K.emptyState(b, { art: "plug", title: "Couldn't load the campaigns", hint: ov && ov.error }) }));
       return;
     }
     const lc = liveCard(ov, ctx, redraw);
-    K.layout(el, "overview", [lc, ndCard(ov, ctx, redraw), nsCard(ov, ctx, redraw)].filter(Boolean));
-    let more = moreLine(ov, null);
+    const founderLabel = founderQs ? fmt.range(r.from, r.to) : (fd && fd.range && fd.range.start ? `since ${fmt.date(fd.range.start, { year: true })}` : "all time");
+    const fpCard = isFounder ? founderPulseCard(fd, founderLabel) : null;
+    K.layout(el, "overview", [fpCard, lc, ndCard(ov, ctx, redraw), nsCard(ov, ctx, redraw)].filter(Boolean));
+
+    let curImp = null, curVr = 0;
+    let more = moreLine(ov, null, 0);
     if (more) el.append(more);
-    impP.then((imp) => {
-      const next = imp && el.isConnected && el._ovTok === tok ? moreLine(ov, imp) : null;   // not after a redraw
+    const updateMore = () => {
+      if (!el.isConnected || el._ovTok !== tok) return;
+      const next = moreLine(ov, curImp, curVr);
       if (!next) return;
       if (more && more.isConnected) more.replaceWith(next); else el.append(next);
       more = next;
-    });
+    };
+    impP.then((imp) => { curImp = imp; updateMore(); });
+    vrP.then((vr) => { curVr = ((vr && vr.adsets) || []).filter((a) => (a.rules || []).length).length; updateMore(); });
+
     // levers that need a full analysis arrive after first paint (this also warms each campaign's brief for Analyse)
     const pending = ov.campaigns.live.filter((c) => c.lever_pending).map((c) => c.id);
     if (pending.length) {
