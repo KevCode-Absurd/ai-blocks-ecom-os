@@ -144,7 +144,7 @@ def status(root: Path) -> dict:
     base = controls.refresh_status(root)
     fresh = _source_freshness(root)
     from core.console import live_today  # noqa: PLC0415
-    live_state = dict(live_today.STATE)
+    live_state = live_today.brand_state(root)
     return {**base, **fresh, "live_refresh": live_state}
 
 

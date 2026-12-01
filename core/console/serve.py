@@ -141,9 +141,19 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         from core.pack.agency import Agency  # noqa: PLC0415
         ag = Agency(R().parents[1])
         ag.switch(brand)                     # refuses an unknown brand or a missing folder
+        new_root = (R().parent / brand).resolve()
         with lock:
-            state["root"] = (R().parent / brand).resolve()
+            state["root"] = new_root
             state.pop("sim", None)
+        cache.clear()
+        try:   # keep the desktop app's remembered brand in sync so restarts never flip back to an older brand
+            from core.desktop import state as dstate  # noqa: PLC0415
+            s = dstate.load()
+            if s.get("brand") != str(new_root):
+                s["brand"] = str(new_root)
+                dstate.save(s)
+        except Exception:  # noqa: BLE001
+            pass
         return setup.brands(R())
 
     cache = speed.ApiCache()
@@ -200,6 +210,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             self.send_header("Content-Type", ctype + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", cache_control)
+            self.send_header("X-Brand-Id", R().name)
             if enc:
                 self.send_header("Content-Encoding", enc)
             if enc or gz_body is not None or speed.compressible(ctype, len(data)):

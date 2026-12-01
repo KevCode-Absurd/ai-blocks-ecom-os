@@ -189,6 +189,18 @@
         let r;
         try { r = await fetch(url, options); }
         catch (e) { throw new Error("The console server is not answering. Is it still running?"); }
+        // Brand-isolation guard: if the server switched brands (e.g. another tab or restart), never mix another brand's data into this tab.
+        const srvBrand = r.headers && r.headers.get && r.headers.get("X-Brand-Id");
+        const isBrandSwitch = /^\/api\/brands\/(switch|create)(\?|$)/.test(url);
+        if (!isBrandSwitch && srvBrand && state.brand && state.brand.id && srvBrand !== state.brand.id) {
+          READ_CACHE.clear();
+          PREFETCHED.clear();
+          if (!window.__aibBrandReloading) {
+            window.__aibBrandReloading = true;
+            location.reload();
+          }
+          throw Object.assign(new Error("Workspace switched to another brand; reloading…"), { code: "brand_switched" });
+        }
         const txt = await r.text();
         let data = null;
         try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }

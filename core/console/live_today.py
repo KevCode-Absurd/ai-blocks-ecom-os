@@ -26,7 +26,31 @@ from datetime import date, datetime
 from pathlib import Path
 
 STATE: dict = {"state": "idle", "message": None, "started": None, "finished": None}
+_STATES: dict[str, dict] = {}
 _lock = threading.Lock()
+
+
+def _brand_key(root: Path) -> str:
+    return str(Path(root).resolve())
+
+
+def brand_state(root: Path) -> dict:
+    """Per-brand live refresh state so a sync on one brand never leaks into another brand's tab."""
+    k = _brand_key(root)
+    with _lock:
+        st = _STATES.get(k)
+        if st is None:
+            st = {"state": "idle", "message": None, "started": None, "finished": None}
+            _STATES[k] = st
+        return dict(st)
+
+
+def _set_state(root: Path, **updates) -> None:
+    k = _brand_key(root)
+    with _lock:
+        st = _STATES.setdefault(k, {"state": "idle", "message": None, "started": None, "finished": None})
+        st.update(updates)
+        STATE.update(st)
 
 
 def _path(root: Path) -> Path:
@@ -40,7 +64,7 @@ def snapshot(root: Path) -> dict:
     except ValueError:
         s = None
     today = date.today().isoformat()
-    return {"date": today, "snapshot": s, "fresh": bool(s and s.get("date") == today), **STATE}
+    return {"date": today, "snapshot": s, "fresh": bool(s and s.get("date") == today), **brand_state(root)}
 
 
 def _num(v) -> float:
@@ -282,18 +306,22 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
     from core.connect import meta_mcp  # noqa: PLC0415
     root = Path(root)
     run = runner or mcp_runner
+    bk = _brand_key(root)
     with _lock:
-        if STATE["state"] == "running":
+        cur_st = _STATES.setdefault(bk, {"state": "idle", "message": None, "started": None, "finished": None})
+        if cur_st["state"] == "running":
             return snapshot(root)
         try:
             how = meta_route(root, (lambda: True) if runner else (lambda: bool(run.find_claude())))
         except Exception as e:  # noqa: BLE001  (a broken connections.yaml)
             how = {"route": None, "why": f"{type(e).__name__}: {str(e)[:160]}"}
         if not how["route"]:
-            STATE.update(state="failed", message=how["why"], finished=datetime.now().isoformat(timespec="seconds"))
+            cur_st.update(state="failed", message=how["why"], finished=datetime.now().isoformat(timespec="seconds"))
+            STATE.update(cur_st)
             return snapshot(root)
-        STATE.update(state="running", message=f"Syncing live Meta campaigns & today's numbers ({how['label']})…",
-                     started=datetime.now().isoformat(timespec="seconds"), finished=None)
+        cur_st.update(state="running", message=f"Syncing live Meta campaigns & today's numbers ({how['label']})…",
+                      started=datetime.now().isoformat(timespec="seconds"), finished=None)
+        STATE.update(cur_st)
 
     def job():
         day = date.today()
@@ -323,7 +351,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                     res = r.get("results") or []
                     if res or r.get("waiting") == "budget" or runner or attempt == 3:
                         break
-                    STATE.update(message=f"Meta was still connecting; trying again ({attempt + 1} of 3)…")
+                    _set_state(root, message=f"Meta was still connecting; trying again ({attempt + 1} of 3)…")
                     time.sleep(10 * attempt)   # the connector can take ~20 s to load in a fresh session
                 if not res:
                     raise RuntimeError((r.get("error") or "Meta returned nothing")
@@ -359,10 +387,11 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             tmp = p.with_suffix(".tmp")
             tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(p)
-            STATE.update(state="done", message=f"Live Meta & today's numbers synced at {snap['as_of'][11:16]}.")
+            _set_state(root, state="done", message=f"Live Meta & today's numbers synced at {snap['as_of'][11:16]}.",
+                       finished=datetime.now().isoformat(timespec="seconds"))
         except Exception as e:  # noqa: BLE001
-            STATE.update(state="failed", message=f"{type(e).__name__}: {str(e)[:240]}")
-        STATE["finished"] = datetime.now().isoformat(timespec="seconds")
+            _set_state(root, state="failed", message=f"{type(e).__name__}: {str(e)[:240]}",
+                       finished=datetime.now().isoformat(timespec="seconds"))
 
     th = threading.Thread(target=job, daemon=True)
     th.start()

@@ -237,3 +237,43 @@ def test_e2e_multibrand_http_lifecycle_and_caching(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_brand_isolation_header_and_live_today_state(tmp_path):
+    """Switching brands updates X-Brand-Id immediately and keeps live_today refresh state isolated per brand."""
+    import threading
+    from urllib.request import Request, urlopen
+    from core.console import live_today
+    from core.console.serve import make_server
+
+    setup.create_brand_from_ui(tmp_path, {"brand_name": "Alpha Brand", "currency": "INR"})
+    setup.create_brand_from_ui(tmp_path, {"brand_name": "Beta Brand", "currency": "INR"})
+    a_root = tmp_path / "clients" / "alpha-brand"
+    b_root = tmp_path / "clients" / "beta-brand"
+
+    # Per-brand live_today state never bleeds across brands
+    live_today._set_state(a_root, state="running", message="Syncing Alpha")  # noqa: SLF001
+    assert live_today.snapshot(a_root)["state"] == "running"
+    assert live_today.snapshot(b_root)["state"] == "idle"
+    assert live_today.snapshot(b_root)["message"] is None
+
+    srv = make_server(a_root, port=0, host="127.0.0.1")
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urlopen(f"{base}/api/brand") as r:
+            assert r.headers.get("X-Brand-Id") == "alpha-brand"
+        req = Request(
+            f"{base}/api/brands/switch",
+            data=json.dumps({"brand": "beta-brand"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req) as r:
+            assert r.headers.get("X-Brand-Id") == "beta-brand"
+        with urlopen(f"{base}/api/brand") as r:
+            assert r.headers.get("X-Brand-Id") == "beta-brand"
+    finally:
+        srv.shutdown()
+        srv.server_close()
