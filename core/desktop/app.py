@@ -604,11 +604,7 @@ class App:
             inst.release()
 
             def _watchdog():
-                time.sleep(2.5)
-                try:
-                    self.server.stop()
-                except Exception:  # noqa: BLE001
-                    pass
+                time.sleep(1.5)
                 _force_exit(0)
 
             threading.Thread(target=_watchdog, name="desktop-close-watchdog", daemon=True).start()
