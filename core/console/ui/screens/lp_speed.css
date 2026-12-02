@@ -1,0 +1,23 @@
+/* Site Speed, Dead App Bloat & Codebase Optimizer (screens/lp_speed.js). Prefix lps-. */
+.lps-wrap { display:grid; gap:var(--sp-4); }
+.lps-bar { display:grid; grid-template-columns:1fr auto auto auto; gap:10px; align-items:end; }
+.lps-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
+.lps-fl .field { width:100%; }
+
+.lps-cwv-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+.lps-cwv { padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:4px; }
+.lps-cwv small { font:500 11.5px var(--sans); color:var(--muted); }
+.lps-cwv strong { font:600 20px/1.2 var(--sans); letter-spacing:-0.02em; }
+
+.lps-ta { width:100%; min-height:96px; padding:9px 11px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--bg); color:var(--text); font:400 11.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; resize:vertical; }
+.lps-pre { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 11.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color:var(--text-2); white-space:pre-wrap; word-break:break-word; max-height:280px; overflow:auto; }
+
+.lps-reg-list { display:grid; gap:6px; margin:10px 0; }
+.lps-reg-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 12.5px var(--sans); }
+
+.lps-tw { overflow:auto; border:1px solid var(--line); border-radius:var(--r-md); max-height:360px; }
+.lps-tw table.t td { white-space:normal; max-width:280px; }
+
+@media (max-width:920px) {
+  .lps-bar { grid-template-columns:minmax(0, 1fr); }
+}

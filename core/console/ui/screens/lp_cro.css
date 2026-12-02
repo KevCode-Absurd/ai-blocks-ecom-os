@@ -1,0 +1,28 @@
+/* 10-Point D2C CRO Audit, Clarity/Hotjar Heatmaps & A/B Tracker (screens/lp_cro.js). Prefix lpc-. */
+.lpc-wrap { display:grid; gap:var(--sp-4); }
+.lpc-bar { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; align-items:end; }
+.lpc-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
+.lpc-fl .field { width:100%; }
+
+.lpc-rubric { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
+.lpc-crit { padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:6px; align-content:start; }
+.lpc-crit-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.lpc-crit small { color:var(--muted); font:400 11.5px/1.4 var(--sans); }
+
+.lpc-hm-grid { display:grid; grid-template-columns:1.1fr 1fr; gap:var(--sp-3); align-items:start; }
+.lpc-ta { width:100%; min-height:110px; padding:9px 11px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--bg); color:var(--text); font:400 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; resize:vertical; }
+
+.lpc-sec-bars { display:grid; gap:8px; }
+.lpc-sec-item { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:5px; }
+.lpc-bar-track { height:7px; border-radius:999px; background:var(--raise); overflow:hidden; }
+.lpc-bar-fill { height:100%; background:var(--violet); border-radius:999px; }
+
+.lpc-moves { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:10px; }
+.lpc-move-card { padding:13px 14px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:6px; align-content:space-between; }
+
+.lpc-tw { overflow:auto; border:1px solid var(--line); border-radius:var(--r-md); }
+.lpc-tw table.t td { white-space:normal; max-width:260px; }
+
+@media (max-width:960px) {
+  .lpc-bar, .lpc-hm-grid { grid-template-columns:minmax(0, 1fr); }
+}

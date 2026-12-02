@@ -19,10 +19,10 @@
 | T3.2 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/console/seo_desk_routes.py` + `desk_routes.py` registration | DONE |
 | T3.3 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `seo_geo.js/.css`, `seo_audit.js/.css`, `seo_content.js/.css` + `index.html` registration | DONE |
 | T3.4 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/test/test_seo_desk.py` + Brand Wall & syntax gate | DONE |
-| T4.1 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/engine/landing_desk.py` (Speed + Code Optimizer/Tests, URL Cloner + 5 Funnels + OS 2.0 `.zip`, CRO + Heatmaps) | PENDING |
-| T4.2 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/console/landing_desk_routes.py` + `desk_routes.py` registration | PENDING |
-| T4.3 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `lp_builder.js/.css`, `lp_cro.js/.css`, `lp_speed.js/.css` + `index.html` registration | PENDING |
-| T4.4 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/test/test_landing_desk.py` + Brand Wall & syntax gate | PENDING |
+| T4.1 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/engine/landing_desk.py` (Speed + Code Optimizer/Tests, URL Cloner + 5 Funnels + OS 2.0 `.zip`, CRO + Heatmaps) | DONE |
+| T4.2 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/console/landing_desk_routes.py` + `desk_routes.py` registration | DONE |
+| T4.3 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `lp_builder.js/.css`, `lp_cro.js/.css`, `lp_speed.js/.css` + `index.html` registration | DONE |
+| T4.4 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/test/test_landing_desk.py` + Brand Wall & syntax gate | DONE |
 | T5.1 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `core/engine/coherence.py` + `coherence_routes.py` + Copilot context enrichment | PENDING |
 | T5.2 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `coherence.js/.css` + inline Coherence badges on Media Buyer & Landing Pages | PENDING |
 | T5.3 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `core/test/test_coherence.py` + Brand Wall & syntax gate | PENDING |
