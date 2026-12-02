@@ -1,0 +1,54 @@
+/* Influencers & Creator Marketing (screens/creative_influencers.js). Prefix cin-. */
+.cin-wrap { display:grid; gap:var(--sp-4); }
+.cin-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+
+.cin-form { display:grid; gap:10px; }
+.cin-form-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; align-items:end; }
+.cin-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
+.cin-fl .field { width:100%; }
+.cin-ta { width:100%; min-height:84px; padding:9px 11px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--bg); color:var(--text); font:400 12.5px/1.5 var(--sans); resize:vertical; }
+.cin-ta:focus { outline:none; border-color:var(--violet); box-shadow:0 0 0 3px color-mix(in srgb, var(--violet) 18%, transparent); }
+
+.cin-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:var(--sp-3); align-items:start; }
+.cin-card { display:grid; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); align-content:start; }
+.cin-card:hover { border-color:var(--line-2); }
+.cin-ch { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.cin-handle { font:600 14px/1.3 var(--sans); color:var(--text); }
+.cin-sub { font:400 12px var(--sans); color:var(--muted); margin-top:2px; }
+.cin-score { font:700 12px var(--sans); padding:3px 9px; border-radius:999px; background:color-mix(in srgb, var(--violet) 14%, var(--panel-2)); color:var(--violet); border:1px solid color-mix(in srgb, var(--violet) 32%, transparent); white-space:nowrap; }
+
+.cin-kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+.cin-kpi { padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:2px; }
+.cin-kpi small { font:500 10.5px var(--sans); color:var(--faint); text-transform:uppercase; }
+.cin-kpi b { font:600 13px var(--sans); color:var(--text); }
+
+.cin-an-grid { display:grid; grid-template-columns:1fr 1.2fr; gap:var(--sp-3); align-items:start; }
+.cin-diag { display:grid; gap:8px; }
+.cin-kv { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; }
+.cin-kv-item { padding:9px 11px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:3px; }
+.cin-kv-item dt { font:500 10.5px var(--sans); text-transform:uppercase; color:var(--faint); }
+.cin-kv-item dd { margin:0; font:500 12.5px/1.4 var(--sans); color:var(--text); }
+
+.cin-hook-list { display:grid; gap:6px; }
+.cin-hook { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 12.5px/1.45 var(--sans); color:var(--text-2); }
+.cin-pre { margin:0; padding:11px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 12.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; color:var(--text); white-space:pre-wrap; word-break:break-word; }
+
+.cin-deals { display:grid; gap:var(--sp-3); }
+.cin-deal { display:grid; gap:10px; padding:15px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); }
+.cin-deal-top { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.cin-deal-metrics { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; }
+.cin-foot { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--line); }
+.cin-foot .grow { flex:1; }
+
+.cin-contract-doc { display:grid; gap:8px; max-height:66vh; overflow-y:auto; padding:12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 13px/1.55 var(--sans); color:var(--text-2); }
+.cin-contract-doc h1 { font:600 17px/1.3 var(--sans); color:var(--text); border-bottom:1px solid var(--line); padding-bottom:6px; }
+.cin-contract-doc h2 { font:600 14px/1.3 var(--sans); color:var(--text); margin-top:8px; }
+.cin-contract-doc ul { margin:0; padding-left:18px; display:grid; gap:4px; }
+
+@media (max-width:980px) {
+  .cin-an-grid { grid-template-columns:minmax(0, 1fr); }
+}
+@media (max-width:640px) {
+  .cin-grid { grid-template-columns:minmax(0, 1fr); }
+  .cin-kpis { grid-template-columns:1fr; }
+}

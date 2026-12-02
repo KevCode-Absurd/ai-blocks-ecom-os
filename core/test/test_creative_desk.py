@@ -1,0 +1,547 @@
+"""Unit & route tests for Phase 2 Creative Desk (Static Ads, 6-Stage Video Pipeline & Influencers)."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+
+from core.console import desk_routes
+from core.engine import brand_brain, creative_desk
+
+
+def _collect_em_dashes(obj, prefix: str = "root") -> list[str]:
+    hits: list[str] = []
+    if isinstance(obj, str):
+        if "\u2014" in obj:
+            hits.append(f"{prefix}: {obj[:80]}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            hits.extend(_collect_em_dashes(v, f"{prefix}[{i}]"))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            hits.extend(_collect_em_dashes(v, f"{prefix}.{k}"))
+    return hits
+
+
+def _seed_example_brand(root: Path) -> Path:
+    """Create a generic offline Brand Brain fixture (`example-brand`) with assets and guardrails."""
+    brand_brain.ensure_structure(root)
+    (root / "brand_brain.json").write_text(json.dumps({
+        "schema_version": "0.1",
+        "brand_id": "example-brand",
+        "identity": {
+            "name": "Example Craft",
+            "store_domain": "example-brand.example",
+            "store_platform": "shopify",
+            "currency": "INR",
+            "market": "india_prepaid",
+            "category": "home kitchenware",
+        },
+        "catalog": {"hero_skus": ["Example Insulated Tumbler"], "gateway_skus": ["Example Travel Carafe"]},
+    }), encoding="utf-8")
+
+    files = {
+        "README.md": "# Example Craft Brand Brain\n\n> Last updated: 2026-12-01\n\nRead `recent-changes.md` and `brain.md` first.\n",
+        "brand-guidelines.md": (
+            "# Brand Guidelines: Example Craft\n\n"
+            "> Last updated: 2026-12-01\n\n"
+            "## Brand Overview\n\n"
+            "- **Brand Story**: Example Craft builds durable daily drinkware for busy mornings.\n"
+            "- **Website**: https://example-brand.example\n"
+            "- **Category**: Home kitchenware\n\n"
+            "## Brand Voice & Tone\n\n"
+            "- **Personality**: Candid, grounded, specific\n"
+            "- **Writes like**: A practical product designer\n\n"
+            "### Voice Don'ts\n"
+            "- Never claim unbreakable\n"
+            "- Never use em dashes\n\n"
+            "## Visual Identity\n\n"
+            "### Color Palette\n"
+            "| Color | Hex | Role |\n"
+            "|-------|-----|------|\n"
+            "| Cobalt Ink | #2541B2 | Primary accent |\n"
+            "| Oat Canvas | #F7F5F0 | Background |\n\n"
+            "### Typography\n"
+            "- **Headings**: Geometric Sans Bold\n"
+            "- **Body**: Clean Modern Sans\n\n"
+            "## Unique Selling Propositions\n\n"
+            "1. Vacuum-sealed double wall keeps drinks cold 18 hours\n"
+            "2. Leakproof silicone gasket lid built for commutes\n"
+            "3. Matte powder coat that resists daily scuffs\n\n"
+            "## Brand Guardrails\n\n"
+            "- **Never say**: unbreakable or miracle insulation\n"
+            "- **Never use em dashes** in any copy.\n\n"
+            "## Key Phrases & Taglines\n\n"
+            '- "Built for real commutes"\n'
+            '- "Cold on your last sip"\n'
+        ),
+        "products-and-positioning.md": (
+            "# Products & Positioning: Example Craft\n\n"
+            "> Last updated: 2026-12-01\n\n"
+            "## Pricing Summary\n\n"
+            "| Metric | Value |\n"
+            "|--------|-------|\n"
+            "| Price range | Rs 990 to Rs 2,990 |\n"
+            "| Hero product | Example Insulated Tumbler |\n\n"
+            "## Product Catalog\n\n"
+            "### Example Insulated Tumbler\n"
+            "- **Price**: Rs 1,490\n"
+            "- **URL**: https://example-brand.example/products/insulated-tumbler\n"
+            "- **What it is**: 500ml stainless double-wall insulated travel tumbler.\n"
+            "- **Key features**: 18h cold hold, leakproof twist gasket, cupholder base\n"
+            "- **Who buys it**: Daily commuters and desk workers\n"
+            "- **Core benefit**: Zero condensation and icy water through late afternoon\n"
+            "- **Positioning angle**: The leakproof commuter tumbler built for long days\n\n"
+            "### Example Ceramic French Press\n"
+            "- **Price**: Rs 2,490\n"
+            "- **URL**: https://example-brand.example/products/french-press\n"
+            "- **What it is**: Double-walled ceramic countertop coffee brewer.\n"
+            "- **Key features**: Coarse mesh steel filter, heat-retaining ceramic body\n"
+            "- **Who buys it**: Slow morning home coffee brewers\n"
+            "- **Core benefit**: Full-bodied coffee that stays hot on the table\n"
+            "- **Positioning angle**: Cafe-grade brew without plastic contact\n"
+        ),
+        "customer-avatars.md": (
+            "# Customer Avatars: Example Craft\n\n"
+            "> Last updated: 2026-12-01\n\n"
+            '## Avatar 1: "The Daily Commuter"\n'
+            "*Carries coffee and water between home, transit, and desk*\n"
+            "*Represents approximately 70% of the customer base | Emotional intensity: high*\n\n"
+            "### Grounded In\n"
+            '- "Survived an hour subway bag toss without a single drop leaking." (Dev P, verified review)\n'
+            '- "Ice from 8 AM is still clinking at 5 PM." (Neha T, verified review)\n\n'
+            "### Who They Are\n"
+            "- **Age**: 25 to 38\n\n"
+            "### Why They Buy This Product\n"
+            "- **Primary pain point**: Cheap travel cups sweat on laptops and leak in bags\n"
+            "- **Emotional driver**: Hassle-free morning commute\n\n"
+            "### What Almost Stops Them\n"
+            "| Objection | What overcomes it |\n"
+            "|-----------|------------------|\n"
+            '| "Will the lid leak sideways?" | Pressure-tested silicone lock with 30-day return guarantee |\n\n'
+            "### How to Talk to This Person\n"
+            "- **Tone**: Direct, practical, zero fluff\n"
+            '- **Hooks that work**: "Still icy at 5 PM", "Zero bag leaks"\n'
+        ),
+        "competitors.md": "# Competitors: Example Craft\n\n> Last updated: 2026-12-01\n\n- Generic Flasks: thin seals and rattling lids.\n",
+        "brain.md": (
+            "# Example Craft Brain\n\n"
+            "> Last updated: 2026-12-01\n\n"
+            "## About This Brand\n\nPractical insulated drinkware studio.\n\n"
+            "## Brand Diagnosis\n\n"
+            "Example Craft converts best with leakproof bag-toss proof and morning commute demos.\n\n"
+            "- **Market awareness level**: Problem Aware\n"
+            "- **Highest-intensity persona**: The Daily Commuter (70%, high)\n"
+            "- **Biggest opportunity**: Contrast leakproof gasket reliability vs generic tumblers\n"
+        ),
+        "recent-changes.md": (
+            "# Recent Changes: Example Craft\n\n"
+            "> Last updated: 2026-12-01\n\n"
+            "## Change Log\n\n"
+            "| Date | Type | Description |\n"
+            "|------|------|-------------|\n"
+            "| 2026-12-01 | Setup | Initialized example-brand |\n"
+        ),
+        "winning-ads.md": (
+            "# Winning Ads: Example Craft\n\n"
+            "> Last updated: 2026-12-01\n\n"
+            "## Ad 1: Bag Shake Leak Test\n\n"
+            "- **Format**: Static\n"
+            '- **Hook / Headline**: "No more coffee leaks on your notebook"\n'
+            "- **Visual**: Split frame wet laptop bag vs dry desk tumbler\n"
+            "- **Why it worked**: Concrete daily pain point in 1 second\n"
+            "- **Takeaway**: Lead with tangible leakproof contrast\n"
+        ),
+        ".claude/CLAUDE.md": "# Example Craft Rules\n\nNever use em dashes.\n",
+    }
+    for fname, content in files.items():
+        brand_brain.write_file(root, fname, content, auto_strip_em_dash=True, log_change=False)
+
+    asset_dir = root / "brand_brain" / "assets" / "Example Insulated Tumbler"
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    (asset_dir / "01_tumbler_cobalt.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"TUMBLER" * 8)
+    return root
+
+
+def test_static_modes_render_and_launch_handoff(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # 1. All 4 static modes
+    b_sprint = creative_desk.generate_static_batch(
+        root, mode="static_sprint", count=6, angle="Commute leak test \u2014 zero mess", use_ai=False,
+    )
+    assert b_sprint["ok"] is True
+    assert len(b_sprint["items"]) == 6
+    stages = {it["awareness_stage"] for it in b_sprint["items"]}
+    assert stages == set(creative_desk.AWARENESS_STAGES)
+    assert "#2541B2" in b_sprint["items"][0]["prompt_nano_banana"]
+
+    b_winner = creative_desk.generate_static_batch(root, mode="recreate_winner", count=4, use_ai=False)
+    assert b_winner["ok"] is True
+    assert "Bag Shake Leak Test" in b_winner["items"][0]["visual_dna"]["source_ad"]
+
+    b_pdp = creative_desk.generate_static_batch(root, mode="pdp_factory", use_ai=False)
+    assert len(b_pdp["items"]) == 12
+    assert b_pdp["items"][0]["layout_type"].startswith("PDP 01:")
+    assert b_pdp["items"][11]["layout_type"].startswith("PDP 12:")
+
+    b_photo = creative_desk.generate_static_batch(root, mode="photoshoot", count=5, use_ai=False)
+    assert len(b_photo["items"]) == 5
+    assert b_photo["items"][0]["layout_type"].startswith("Shoot:")
+
+    # 2. Offline render returns prompt_only cleanly when no API key exists
+    first_id = b_sprint["items"][0]["id"]
+    off_res = creative_desk.render_static_asset(root, first_id)
+    assert off_res["ok"] is False and off_res["status"] == "prompt_only"
+
+    # 3. Mocked Gemini PNG render writes file & updates item
+    (root / ".env").write_text("GEMINI_API_KEY=fake-gemini-key\n", encoding="utf-8")
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"RENDERED" * 10
+    seen_urls: list[str] = []
+
+    def mock_img_fetcher(url, payload=None, headers=None, method="POST"):
+        seen_urls.append(url)
+        return 200, json.dumps({"predictions": [{"bytesBase64Encoded": base64.b64encode(png_bytes).decode()}]}).encode(), "application/json"
+
+    ren_res = creative_desk.render_static_asset(root, first_id, provider="gemini", fetcher=mock_img_fetcher)
+    assert ren_res["ok"] is True
+    assert ren_res["status"] == "rendered"
+    assert ren_res["provider"] == "gemini"
+    assert seen_urls and "generativelanguage.googleapis.com" in seen_urls[0]
+    saved_media = creative_desk.resolve_safe_media_path(root, ren_res["path"])
+    assert saved_media.read_bytes() == png_bytes
+
+    # 4. Send static to launch
+    handoff = creative_desk.send_static_to_launch(root, [first_id])
+    assert handoff["ok"] is True
+    assert handoff["draft_id"].startswith("d")
+    assert len(handoff["staged_uploads"]) == 1
+    assert (root / "outputs" / "launch" / "drafts" / f"{handoff['draft_id']}.json").is_file()
+    assert (root / "outputs" / "launch" / "uploads" / handoff["staged_uploads"][0]).is_file()
+    assert "Creative Handoff" in brand_brain.read_file(root, "recent-changes.md")["content"]
+
+    assert _collect_em_dashes([b_sprint, b_winner, b_pdp, b_photo, ren_res, handoff]) == []
+
+
+def test_media_and_avatar_path_traversal_guards(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    (root / "secret.txt").write_text("PRIVATE_DATA", encoding="utf-8")
+    (root / "outputs" / "creative_desk" / "media").mkdir(parents=True, exist_ok=True)
+    (root / "outputs" / "creative_desk" / "media" / "ok.png").write_bytes(b"\x89PNG\r\n\x1a\n123")
+
+    assert creative_desk.resolve_safe_media_path(root, "media/ok.png").name == "ok.png"
+
+    for bad in (
+        "",
+        "../secret.txt",
+        "../../secret.txt",
+        "media/../../../secret.txt",
+        "/etc/passwd",
+        "C:\\Windows\\win.ini",
+        "media/missing.png",
+        "static_studio.json",
+    ):
+        with pytest.raises(ValueError):
+            creative_desk.resolve_safe_media_path(root, bad)
+
+    # Avatar upload valid & traversal guard
+    png = b"\x89PNG\r\n\x1a\n" + b"AVATAR" * 8
+    av = creative_desk.upload_avatar(root, "creator_headshot.png", png, display_name="Maya Test")
+    assert av["image_path"].startswith("avatars/")
+    assert creative_desk.resolve_safe_media_path(root, av["image_path"]).read_bytes() == png
+
+    for bad_fn in ("../evil.png", "../../secret.png", "sub/avatar.png", "C:\\evil.png", "bad.exe"):
+        with pytest.raises(ValueError):
+            creative_desk.upload_avatar(root, bad_fn, png)
+
+
+def test_video_6_stage_pipeline_5s_beats_and_render(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # Verify exact contiguous 5s beat slicing for 15s, 30s, 45s
+    for dur, exp_beats in ((15, 3), (30, 6), (45, 9)):
+        p = creative_desk.create_video_project(
+            root, source_mode="scratch", title=f"Tumbler {dur}s \u2014 Test", duration_sec=dur, style="ugc",
+        )
+        sb = p["stages"]["storyboard"]
+        assert len(sb) == exp_beats
+        for i, beat in enumerate(sb):
+            assert beat["start_sec"] == i * 5
+            assert beat["end_sec"] == (i + 1) * 5
+            assert beat["time_range"] == f"{i * 5}-{(i + 1) * 5}s"
+        assert _collect_em_dashes(p) == []
+
+    # Full 6-stage progression on a pasted script with em dashes
+    proj = creative_desk.create_video_project(
+        root,
+        source_mode="paste",
+        title="Paste Commute Test \u2014 V1",
+        duration_sec=30,
+        style="ugc",
+        raw_script=(
+            "Wait \u2014 stop carrying cups that leak on your laptop.\n"
+            "My old travel mug soaked my bag twice last month.\n"
+            "Then I switched to Example Insulated Tumbler with a twist silicone gasket.\n"
+            "Zero spills on the train and still cold at 5 PM.\n"
+            "Grab yours on the site today."
+        ),
+    )
+    pid = proj["id"]
+    assert proj["current_stage"] == 1
+    # UGC banned word enforcement ("cinematic" must not appear)
+    assert "cinematic" not in proj["stages"]["prompts_and_render"]["full_seedance_package"].lower()
+
+    # Stage 1 edit
+    proj = creative_desk.advance_video_stage(root, pid, 1, {"spoken_script": "Line 1 \u2014 hook.\nLine 2 setup.\nLine 3 demo.\nLine 4 turn.\nLine 5 CTA."})
+    assert "\u2014" not in proj["stages"]["script"]["spoken_script"]
+
+    # Stage 2 custom avatar upload & select
+    av = creative_desk.upload_avatar(root, "creator.png", b"\x89PNG\r\n\x1a\n" + b"1" * 16, display_name="Studio Host")
+    proj = creative_desk.advance_video_stage(root, pid, 2, {"avatar_id": av["id"]})
+    assert proj["stages"]["avatar"]["selected_avatar_id"] == av["id"]
+
+    # Stage 3 style switch (podcast -> two hosts in stage 4 character sheets)
+    proj = creative_desk.advance_video_stage(root, pid, 3, {"style": "podcast"})
+    assert proj["style"] == "podcast"
+    assert len(proj["stages"]["character_sheets"]) >= 3
+
+    # Stage 4 regenerate character sheets
+    proj = creative_desk.advance_video_stage(root, pid, 4, {"regenerate": True})
+    assert proj["current_stage"] == 4
+
+    # Stage 5 storyboard update
+    sb_edit = list(proj["stages"]["storyboard"])
+    sb_edit[0]["dialogue_vo"] = "Wait \u2014 did your cup leak again?"
+    proj = creative_desk.advance_video_stage(root, pid, 5, {"storyboard": sb_edit})
+    assert proj["current_stage"] == 5
+    assert "\u2014" not in proj["stages"]["storyboard"][0]["dialogue_vo"]
+
+    # Stage 6 prompts check across all 4 video models
+    proj = creative_desk.advance_video_stage(root, pid, 6, {"regenerate": True})
+    assert proj["current_stage"] == 6
+    b0_prompts = proj["stages"]["prompts_and_render"]["per_beat"][0]
+    for model_key in ("seedance", "higgsfield", "veo3", "kling"):
+        assert model_key in b0_prompts and len(b0_prompts[model_key]) > 40
+
+    # Render clip: missing API key returns clean prompt fallback
+    miss = creative_desk.render_video_clip(root, pid, beat_index=0, provider="seedance")
+    assert miss["ok"] is False and miss["status"] == "missing_api_key"
+
+    # Mocked Seedance MP4 render
+    (root / ".env").write_text(
+        "SEEDANCE_API_KEY=sd-test\nHIGGSFIELD_API_KEY=hf-test\nVEO_API_KEY=veo-test\nKLING_API_KEY=kl-test\n",
+        encoding="utf-8",
+    )
+    fake_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32
+
+    def mock_video_fetcher(url, payload=None, headers=None, method="POST"):
+        if "seedance" in url:
+            return 200, fake_mp4, "video/mp4"
+        if "higgsfield" in url:
+            return 200, json.dumps({"video_url": "https://cdn.example-brand.example/clip1.mp4"}).encode(), "application/json"
+        if "generativelanguage" in url:
+            return 200, json.dumps({"name": "operations/veo-job-123"}).encode(), "application/json"
+        return 200, json.dumps({"task_id": "kling-job-99"}).encode(), "application/json"
+
+    r_sd = creative_desk.render_video_clip(root, pid, beat_index=0, provider="seedance", fetcher=mock_video_fetcher)
+    assert r_sd["ok"] is True and r_sd["status"] == "rendered"
+    assert creative_desk.resolve_safe_media_path(root, r_sd["clip_path"]).read_bytes() == fake_mp4
+
+    r_hf = creative_desk.render_video_clip(root, pid, beat_index=1, provider="higgsfield", fetcher=mock_video_fetcher)
+    assert r_hf["ok"] is True and r_hf["clip_url"].endswith("clip1.mp4")
+
+    r_veo = creative_desk.render_video_clip(root, pid, beat_index=2, provider="veo", fetcher=mock_video_fetcher)
+    assert r_veo["ok"] is True and r_veo["status"] == "queued" and r_veo["job_id"] == "operations/veo-job-123"
+
+    r_kl = creative_desk.render_video_clip(root, pid, beat_index=3, provider="kling", fetcher=mock_video_fetcher)
+    assert r_kl["ok"] is True and r_kl["status"] == "queued" and r_kl["job_id"] == "kling-job-99"
+
+    # Send video to launch
+    vh = creative_desk.send_video_to_launch(root, pid)
+    assert vh["ok"] is True
+    assert len(vh["staged_uploads"]) == 1
+    assert _collect_em_dashes([proj, r_sd, vh]) == []
+
+
+def test_influencer_discovery_analysis_deals_and_contracts(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # 1. Offline discovery
+    disc = creative_desk.discover_creators(root, niche="commute coffee", platform="instagram", min_followers=10000, max_followers=80000, limit=5)
+    assert disc["ok"] is True and len(disc["creators"]) == 5
+    assert all(10000 <= c["followers"] <= 80000 for c in disc["creators"])
+
+    # 2. Mocked Apify discovery
+    (root / ".env").write_text("APIFY_API_KEY=apify-test\n", encoding="utf-8")
+
+    def mock_apify(url, payload=None, headers=None, method="POST"):
+        return 200, json.dumps([
+            {"username": "daily_brew_tester", "fullName": "Aarav Tester", "followersCount": 32000, "engagementRate": 4.9, "biography": "Honest coffee tumbler reviews \u2014 daily gear"}
+        ]).encode(), "application/json"
+
+    disc_live = creative_desk.discover_creators(root, niche="tumbler", fetcher=mock_apify)
+    assert disc_live["source"] == "apify"
+    assert disc_live["creators"][0]["handle"] == "@daily_brew_tester"
+
+    # 3. Handle analysis & SKU matching (French press vs Tumbler)
+    an = creative_desk.analyze_creator_and_script(
+        root,
+        handle_or_url="https://instagram.com/slow_coffee_home",
+        platform="instagram",
+        sample_notes="Morning ceramic coffee french press pours, calm unboxings, dry humor \u2014 no hype",
+    )
+    assert an["ok"] is True
+    assert an["analysis"]["handle"] == "@slow_coffee_home"
+    assert an["analysis"]["matched_product"] == "Example Ceramic French Press"
+    assert len(an["analysis"]["hooks"]) == 3
+    assert "Example Ceramic French Press" in an["analysis"]["custom_script"]
+
+    # 4. Deal CRUD + CPM/CPA/ROAS math + status validation
+    with pytest.raises(ValueError):
+        creative_desk.upsert_deal(root, {"handle": "@bad", "status": "unknown_status"})
+
+    deal_res = creative_desk.upsert_deal(root, {
+        "handle": "@slow_coffee_home",
+        "creator_name": "Riya Home",
+        "product": "Example Ceramic French Press",
+        "status": "contracted",
+        "fee": 8000,
+        "product_cost": 2000,
+        "expected_views": 50000,
+        "projected_revenue": 40000,
+        "usage_rights_days": 90,
+        "whitelisting": True,
+    })
+    d = deal_res["deal"]
+    assert d["total_cost"] == 10000.0
+    assert d["effective_cpm"] == 200.0
+    assert d["projected_roas"] == 4.0
+    assert d["projected_cpa"] > 0
+
+    # Empty string fields do not crash numeric parsing
+    upd = creative_desk.upsert_deal(root, {"id": d["id"], "status": "filmed", "fee": ""})
+    assert upd["deal"]["status"] == "filmed"
+    assert upd["deal"]["fee"] == 8000.0
+
+    # 5. Contract generation (HTML & MD)
+    ctr = creative_desk.generate_contract(root, d["id"])
+    assert ctr["ok"] is True
+    assert "Creator Collaboration & Usage Rights Agreement" in ctr["contract_md"]
+    assert "<!doctype html>" in ctr["contract_html"].lower()
+    assert "Example Craft" in ctr["contract_md"]
+    assert _collect_em_dashes([disc, disc_live, an, deal_res, upd, ctr]) == []
+
+
+def test_import_media_buyer_idea_and_desk_routes_roundtrip(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    desk_routes.load()
+
+    # Verify all creative GET routes have nocache=True
+    for gp in (
+        "desk/creative/static/state",
+        "desk/creative/media",
+        "desk/creative/video/state",
+        "desk/creative/influencers/state",
+        "desk/creative/influencers/contract",
+    ):
+        assert gp in desk_routes.GET
+        assert getattr(desk_routes.GET[gp], "nocache", False) is True
+
+    # 1. import_media_buyer_idea auto-routing via route
+    vid_idea = {
+        "id": "idea_vid_1",
+        "title": "UGC Bag Toss Reel \u2014 Commuter",
+        "format": "UGC Video Reel (9:16)",
+        "category_or_product": "Example Insulated Tumbler",
+        "one_line_hook": "Zero coffee spills on your laptop bag \u2014 even upside down.",
+        "angle": "Leakproof commuter seal proof",
+        "avatar": {"name": "The Daily Commuter"},
+    }
+    r_vid = desk_routes.handle_post(root, "desk/creative/from_idea", {"idea": vid_idea}, {"by": "owner"})
+    assert r_vid["ok"] is True
+    assert r_vid["target"] == "video"
+    assert r_vid["redirect_hash"] == "#creative-video"
+    assert _collect_em_dashes(r_vid) == []
+
+    st_idea = {
+        "id": "idea_st_1",
+        "title": "Us vs Generic Tumbler Card",
+        "format": "Static Image (4:5)",
+        "category_or_product": "Example Insulated Tumbler",
+        "one_line_hook": "18h cold hold vs sweaty plastic cups.",
+    }
+    r_st = desk_routes.handle_post(root, "desk/creative/from_idea", {"idea": st_idea}, {"by": "owner"})
+    assert r_st["ok"] is True
+    assert r_st["target"] == "static"
+    assert r_st["redirect_hash"] == "#creative-static"
+
+    inf_idea = {
+        "id": "idea_inf_1",
+        "title": "Creator Whitelisting Seed",
+        "format": "Influencer Creator Collab",
+        "category_or_product": "Example Ceramic French Press",
+        "one_line_hook": "Morning French press ritual review.",
+    }
+    r_inf = desk_routes.handle_post(root, "desk/creative/from_idea", {"idea": inf_idea}, {"by": "owner"})
+    assert r_inf["ok"] is True
+    assert r_inf["target"] == "influencer"
+    assert r_inf["redirect_hash"] == "#creative-influencers"
+
+    # 2. Static route round-trips
+    s_gen = desk_routes.handle_post(root, "desk/creative/static/generate", {"mode": "static_sprint", "count": 5}, {"by": "owner"})
+    assert len(s_gen["items"]) == 5
+    s_state = desk_routes.handle_get(root, "desk/creative/static/state", {}, {"by": "owner"})
+    assert len(s_state["palette"]) >= 2
+    assert len(s_state["items"]) >= 10
+    s_ren = desk_routes.handle_post(root, "desk/creative/static/render", {"item_id": s_gen["items"][0]["id"]}, {"by": "owner"})
+    assert s_ren["status"] == "prompt_only"
+    s_ln = desk_routes.handle_post(root, "desk/creative/static/to_launch", {"item_ids": [s_gen["items"][0]["id"]]}, {"by": "owner"})
+    assert s_ln["ok"] is True
+
+    # 3. Video route round-trips + avatar base64 upload + media 2-tuple serve
+    v_state = desk_routes.handle_get(root, "desk/creative/video/state", {}, {"by": "owner"})
+    assert v_state["active_project"]["id"] == r_vid["created_id"]
+    v_cr = desk_routes.handle_post(root, "desk/creative/video/create", {"source_mode": "scratch", "title": "Route Video", "duration_sec": 15}, {"by": "owner"})
+    assert v_cr["ok"] is True and len(v_cr["project"]["stages"]["storyboard"]) == 3
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"ROUTEAV" * 6
+    av_up = desk_routes.handle_post(
+        root,
+        "desk/creative/video/avatar_upload",
+        {"filename": "route_avatar.png", "data_base64": "data:image/png;base64," + base64.b64encode(png_bytes).decode(), "display_name": "Route Avatar"},
+        {"by": "owner"},
+    )
+    assert av_up["ok"] is True
+    media_bytes, media_mime = desk_routes.handle_get(root, "desk/creative/media", {"path": av_up["avatar"]["image_path"]}, {"by": "owner"})
+    assert media_bytes == png_bytes and media_mime == "image/png"
+    with pytest.raises(ValueError):
+        desk_routes.handle_get(root, "desk/creative/media", {"path": "../../secret.txt"}, {"by": "owner"})
+
+    v_stg = desk_routes.handle_post(root, "desk/creative/video/stage", {"project_id": v_cr["project"]["id"], "stage": 3, "style": "claymation"}, {"by": "owner"})
+    assert v_stg["project"]["style"] == "claymation"
+    v_rc = desk_routes.handle_post(root, "desk/creative/video/render_clip", {"project_id": v_cr["project"]["id"], "beat_index": 0, "provider": "seedance"}, {"by": "owner"})
+    assert v_rc["status"] == "missing_api_key"
+    v_ln = desk_routes.handle_post(root, "desk/creative/video/to_launch", {"project_id": v_cr["project"]["id"]}, {"by": "owner"})
+    assert v_ln["ok"] is True
+
+    # 4. Influencers route round-trips + contract 3-tuple download
+    i_disc = desk_routes.handle_post(root, "desk/creative/influencers/discover", {"niche": "coffee", "limit": 3}, {"by": "owner"})
+    assert len(i_disc["creators"]) == 3
+    i_an = desk_routes.handle_post(root, "desk/creative/influencers/analyze", {"handle_or_url": "@coffee_route"}, {"by": "owner"})
+    assert i_an["ok"] is True
+    i_dl = desk_routes.handle_post(root, "desk/creative/influencers/deal", {"handle": "@coffee_route", "fee": 6000, "status": "contracted"}, {"by": "owner"})
+    deal_id = i_dl["deal"]["id"]
+    i_ctr = desk_routes.handle_post(root, "desk/creative/influencers/contract", {"deal_id": deal_id, "download": "html"}, {"by": "owner"})
+    assert i_ctr["download_format"] == "html" and "download_url" in i_ctr
+
+    html_bytes, html_mime, html_fname = desk_routes.handle_get(root, "desk/creative/influencers/contract", {"deal_id": deal_id, "format": "html"}, {"by": "owner"})
+    assert html_mime == "text/html" and html_fname.endswith(".html") and b"Example Craft" in html_bytes
+    md_bytes, md_mime, md_fname = desk_routes.handle_get(root, "desk/creative/influencers/contract", {"deal_id": deal_id, "format": "md"}, {"by": "owner"})
+    assert md_mime == "text/markdown" and md_fname.endswith(".md") and b"Example Craft" in md_bytes
+    assert "\u2014" not in md_bytes.decode("utf-8") and "\u2014" not in html_bytes.decode("utf-8")
+
+    i_state = desk_routes.handle_get(root, "desk/creative/influencers/state", {}, {"by": "owner"})
+    assert len(i_state["deals"]) >= 2

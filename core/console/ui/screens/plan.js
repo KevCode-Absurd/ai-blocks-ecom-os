@@ -539,6 +539,24 @@
     }
   }
 
+  async function sendIdeaToCreativeDesk(camp) {
+    S.cardBusy[camp.id] = "Sending to Creative Desk…";
+    drawRoot();
+    try {
+      const res = await S.ctx.api("/api/desk/creative/from_idea", {
+        method: "POST",
+        body: { idea: camp },
+      });
+      K.toast(`Sent '${camp.title}' to Creative Desk (${res.target || "creative"}).`, "ok");
+      S.ctx.go(res.redirect_hash || "#creative-video");
+    } catch (e) {
+      K.toast(e.message || "Could not send to Creative Desk", "err");
+    } finally {
+      delete S.cardBusy[camp.id];
+      if (S.el && S.el.isConnected) drawRoot();
+    }
+  }
+
   function renderLandingPageInsight(lp) {
     if (!lp || (!lp.summary_line && !(lp.by_type || []).length && !(lp.untested_types || []).length)) return null;
     const pills = [];
@@ -666,6 +684,14 @@
       onclick: () => openStudioBrief(c),
     }, briefBtnLabel);
 
+    const creativeBtn = h("button", {
+      type: "button",
+      class: "btn line sm",
+      disabled: !!busyMsg,
+      title: "Send this campaign idea to Creative Desk (Video, Static, or Influencers)",
+      onclick: () => sendIdeaToCreativeDesk(c),
+    }, "Send to Creative Desk →");
+
     const gdocLink = safeUrl(c.gdoc_url)
       ? h("a", { href: c.gdoc_url, target: "_blank", rel: "noopener", class: "btn line sm" }, "Google Doc ↗")
       : null;
@@ -719,7 +745,7 @@
       refsStrip,
       previewDetails,
       h("div", { class: "pn-cs-foot" },
-        h("div", { class: "pn-cs-factions" }, briefBtn, gdocLink, ...statusActions),
+        h("div", { class: "pn-cs-factions" }, briefBtn, creativeBtn, gdocLink, ...statusActions),
         uploadRow));
   }
 

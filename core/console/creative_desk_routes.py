@@ -1,0 +1,281 @@
+"""Console desk routes for Creative Desk (PRD-02: Static Ads, 6-Stage Video Pipeline & Influencers).
+
+Routes:
+  Static:
+    GET  /api/desk/creative/static/state
+    POST /api/desk/creative/static/generate
+    POST /api/desk/creative/static/render
+    POST /api/desk/creative/static/to_launch
+    GET  /api/desk/creative/media?path=...
+
+  Video 6-Stage Pipeline:
+    GET  /api/desk/creative/video/state?project_id=...
+    POST /api/desk/creative/video/create
+    POST /api/desk/creative/video/stage
+    POST /api/desk/creative/video/avatar_upload
+    POST /api/desk/creative/video/render_clip
+    POST /api/desk/creative/video/to_launch
+
+  Influencers:
+    GET  /api/desk/creative/influencers/state
+    POST /api/desk/creative/influencers/discover
+    POST /api/desk/creative/influencers/analyze
+    POST /api/desk/creative/influencers/deal
+    POST /api/desk/creative/influencers/contract
+    GET  /api/desk/creative/influencers/contract?deal_id=...&format=html|md
+
+  Media Buyer Handoff:
+    POST /api/desk/creative/from_idea
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import urllib.parse
+from pathlib import Path
+
+from core.console.desk_routes import get as route_get
+from core.console.desk_routes import post as route_post
+from core.engine import creative_desk
+
+
+def _opt_int(val, default: int | None = None) -> int | None:
+    if val is None or val == "":
+        return default
+    return int(val)
+
+
+# ------------------------------------------------------------------ Static Ads Studio
+
+@route_get("desk/creative/static/state")
+def get_static_state(root: Path, q: dict, ctx: dict) -> dict:
+    st = creative_desk.get_static_state(root)
+    if "palette" not in st:
+        st["palette"] = st.get("colors") or []
+    return st
+
+
+get_static_state.nocache = True
+
+
+@route_post("desk/creative/static/generate", role="editor", write=True)
+def post_static_generate(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return creative_desk.generate_static_batch(
+        root,
+        mode=str(body.get("mode") or "static_sprint"),
+        count=_opt_int(body.get("count"), None),
+        product=str(body.get("product") or "").strip() or None,
+        avatar=str(body.get("avatar") or "").strip() or None,
+        angle=str(body.get("angle") or ""),
+        reference_id=str(body.get("reference_id") or "").strip() or None,
+        idea_payload=body.get("idea_payload") if isinstance(body.get("idea_payload"), dict) else None,
+        use_ai=bool(body.get("use_ai", True)),
+    )
+
+
+@route_post("desk/creative/static/render", role="editor", write=True)
+def post_static_render(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    item_id = str(body.get("item_id") or body.get("id") or "").strip()
+    if not item_id:
+        raise ValueError("Missing field: item_id")
+    provider = str(body.get("provider") or "auto").strip()
+    return creative_desk.render_static_asset(root, item_id, provider=provider)
+
+
+@route_post("desk/creative/static/to_launch", role="editor", write=True)
+def post_static_to_launch(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    item_ids = body.get("item_ids") if "item_ids" in body else body.get("item_id")
+    return creative_desk.send_static_to_launch(root, item_ids)
+
+
+@route_get("desk/creative/media")
+def get_media(root: Path, q: dict, ctx: dict) -> tuple[bytes, str]:
+    rel = str((q or {}).get("path") or "").strip()
+    target = creative_desk.resolve_safe_media_path(root, rel)
+    return target.read_bytes(), creative_desk._media_mime(target)  # noqa: SLF001
+
+
+get_media.nocache = True
+
+
+# ------------------------------------------------------------------ Video 6-Stage Pipeline
+
+@route_get("desk/creative/video/state")
+def get_video_state(root: Path, q: dict, ctx: dict) -> dict:
+    project_id = str((q or {}).get("project_id") or "").strip() or None
+    return creative_desk.get_video_state(root, project_id=project_id)
+
+
+get_video_state.nocache = True
+
+
+@route_post("desk/creative/video/create", role="editor", write=True)
+def post_video_create(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    proj = creative_desk.create_video_project(
+        root,
+        source_mode=str(body.get("source_mode") or "scratch"),
+        title=str(body.get("title") or ""),
+        product=str(body.get("product") or ""),
+        avatar_name=str(body.get("avatar_name") or body.get("avatar") or ""),
+        duration_sec=_opt_int(body.get("duration_sec"), 30) or 30,
+        style=str(body.get("style") or "ugc"),
+        raw_script=str(body.get("raw_script") or ""),
+        idea_payload=body.get("idea_payload") if isinstance(body.get("idea_payload"), dict) else None,
+    )
+    return {"ok": True, "project": proj}
+
+
+@route_post("desk/creative/video/stage", role="editor", write=True)
+def post_video_stage(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    project_id = str(body.get("project_id") or body.get("id") or "").strip()
+    if not project_id:
+        raise ValueError("Missing field: project_id")
+    stage = body.get("stage")
+    if stage is None or stage == "":
+        raise ValueError("Missing field: stage")
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
+    proj = creative_desk.advance_video_stage(
+        root,
+        project_id,
+        stage,
+        payload=payload,
+        use_ai=bool(body.get("use_ai", False)),
+    )
+    return {"ok": True, "project": proj}
+
+
+@route_post("desk/creative/video/avatar_upload", role="editor", write=True)
+def post_video_avatar_upload(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    filename = str(body.get("filename") or body.get("name") or "").strip()
+    if not filename:
+        raise ValueError("Missing field: filename")
+    b64 = str(body.get("data_base64") or body.get("data") or "").strip()
+    if not b64:
+        raise ValueError("Missing field: data_base64")
+    if "," in b64 and b64.lower().startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+    try:
+        raw_bytes = base64.b64decode(b64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("Invalid base64 image data") from exc
+    display_name = str(body.get("display_name") or "").strip()
+    entry = creative_desk.upload_avatar(root, filename, raw_bytes, display_name=display_name)
+    return {"ok": True, "avatar": entry}
+
+
+@route_post("desk/creative/video/render_clip", role="editor", write=True)
+def post_video_render_clip(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    project_id = str(body.get("project_id") or body.get("id") or "").strip()
+    if not project_id:
+        raise ValueError("Missing field: project_id")
+    beat_index = _opt_int(body.get("beat_index"), None)
+    provider = str(body.get("provider") or "seedance").strip()
+    return creative_desk.render_video_clip(root, project_id, beat_index=beat_index, provider=provider)
+
+
+@route_post("desk/creative/video/to_launch", role="editor", write=True)
+def post_video_to_launch(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    project_id = str(body.get("project_id") or body.get("id") or "").strip()
+    if not project_id:
+        raise ValueError("Missing field: project_id")
+    return creative_desk.send_video_to_launch(root, project_id)
+
+
+# ------------------------------------------------------------------ Influencers & Creator Marketing
+
+@route_get("desk/creative/influencers/state")
+def get_influencers_state(root: Path, q: dict, ctx: dict) -> dict:
+    return creative_desk.get_influencers_state(root)
+
+
+get_influencers_state.nocache = True
+
+
+@route_post("desk/creative/influencers/discover", role="editor", write=True)
+def post_influencers_discover(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return creative_desk.discover_creators(
+        root,
+        niche=str(body.get("niche") or ""),
+        platform=str(body.get("platform") or "instagram"),
+        min_followers=_opt_int(body.get("min_followers"), 5000) or 5000,
+        max_followers=_opt_int(body.get("max_followers"), 250000) or 250000,
+        limit=_opt_int(body.get("limit"), 10) or 10,
+    )
+
+
+@route_post("desk/creative/influencers/analyze", role="editor", write=True)
+def post_influencers_analyze(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    handle_or_url = str(body.get("handle_or_url") or body.get("handle") or body.get("url") or "").strip()
+    return creative_desk.analyze_creator_and_script(
+        root,
+        handle_or_url=handle_or_url,
+        platform=str(body.get("platform") or "instagram"),
+        sample_notes=str(body.get("sample_notes") or ""),
+        product_override=str(body.get("product_override") or ""),
+    )
+
+
+@route_post("desk/creative/influencers/deal", role="editor", write=True)
+def post_influencers_deal(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    payload = body.get("deal") if isinstance(body.get("deal"), dict) else body
+    return creative_desk.upsert_deal(root, payload)
+
+
+@route_post("desk/creative/influencers/contract", role="editor", write=True)
+def post_influencers_contract(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    deal_id = str(body.get("deal_id") or body.get("id") or "").strip()
+    if not deal_id:
+        raise ValueError("Missing field: deal_id")
+    res = creative_desk.generate_contract(root, deal_id)
+    dl = str(body.get("download") or "").strip().lower()
+    if dl in ("html", "md"):
+        res["download_format"] = dl
+        res["download_filename"] = res["filename_html"] if dl == "html" else res["filename_md"]
+        res["download_mime"] = "text/html" if dl == "html" else "text/markdown"
+        res["download_content"] = res["contract_html"] if dl == "html" else res["contract_md"]
+        res["download_url"] = f"/api/desk/creative/influencers/contract?deal_id={urllib.parse.quote(deal_id)}&format={dl}"
+    return res
+
+
+@route_get("desk/creative/influencers/contract")
+def get_influencers_contract(root: Path, q: dict, ctx: dict) -> tuple[bytes, str, str]:
+    q = q or {}
+    deal_id = str(q.get("deal_id") or "").strip()
+    if not deal_id:
+        raise ValueError("Missing query parameter: deal_id")
+    fmt = str(q.get("format") or "html").strip().lower()
+    if fmt not in ("html", "md"):
+        raise ValueError("Invalid contract format; expected 'html' or 'md'")
+    st = creative_desk.get_influencers_state(root)
+    rec = next((c for c in (st.get("contracts") or []) if c.get("deal_id") == deal_id), None)
+    if rec is None:
+        rec = creative_desk.generate_contract(root, deal_id)
+    if fmt == "md":
+        return str(rec.get("contract_md") or "").encode("utf-8"), "text/markdown", str(rec.get("filename_md") or "creator-agreement.md")
+    return str(rec.get("contract_html") or "").encode("utf-8"), "text/html", str(rec.get("filename_html") or "creator-agreement.html")
+
+
+get_influencers_contract.nocache = True
+
+
+# ------------------------------------------------------------------ Media Buyer Idea Handoff
+
+@route_post("desk/creative/from_idea", role="editor", write=True)
+def post_from_idea(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    idea = body.get("idea") if isinstance(body.get("idea"), dict) else body
+    target = str(body.get("target") or "auto")
+    return creative_desk.import_media_buyer_idea(root, idea, target=target)
