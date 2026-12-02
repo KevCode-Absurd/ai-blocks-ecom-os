@@ -116,7 +116,15 @@ def test_autonomous_launch_mixed_formats_and_profit_mode(tmp_path: Path, monkeyp
     r_roas = launch_studio.autonomous_plan(tmp_path, {
         "uploads": ["bfcm_reel.png", "bfcm_feed.png"], "n_primary": 5, "n_headlines": 5, "optimize_for": "roas",
     })
-    assert len(r_roas["draft"]["adsets"]) == 2
+    # Since faa1b7e, mixed 9:16 + feed creatives share 1 Broad ad set by default (learning stays in one place)
+    assert len(r_roas["draft"]["adsets"]) == 1
+    assert sorted(r_roas["draft"]["adsets"][0]["creative_indexes"]) == [0, 1]
+    # ...and the buyer can still ask for the 2 placement ad sets
+    r_split = launch_studio.autonomous_plan(tmp_path, {
+        "uploads": ["bfcm_reel.png", "bfcm_feed.png"], "n_primary": 2, "n_headlines": 2, "optimize_for": "roas",
+        "adset_structure": "split",
+    })
+    assert len(r_split["draft"]["adsets"]) == 2
     assert len(r_roas["primary_texts"]) == 5
     assert len(r_roas["headlines"]) == 5
     assert r_roas["draft"]["campaign"]["daily_budget"] == 5000

@@ -34,6 +34,16 @@ def _act(con, key, ts, et, oid, name, old, new, actor="Pat Buyer", change="compo
 def brand(tmp_path, monkeypatch):
     """A brand with 60 days of campaign data and four budget raises over 20% that each cut ROAS for 3 days."""
     monkeypatch.setattr("core.knowledge.embed.api_key", lambda *a, **k: None)
+    # The ledger stamps events with the real clock; pin it so the test reads the same on any day (it broke on 2 Dec
+    # 2026, when the owner's rejection landed after the fixed today=2026-12-01 used below).
+    import core.memory.episodic_ledger as _ledger
+
+    class _FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 20, 10, 0, tzinfo=tz)
+
+    monkeypatch.setattr(_ledger, "datetime", _FixedClock)
     root = tmp_path / "brand-x"
     root.mkdir()
     con = warehouse.connect(root / "warehouse.duckdb")
