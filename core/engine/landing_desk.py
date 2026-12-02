@@ -156,13 +156,19 @@ SKIP_DIR_NAMES = {".git", ".ecomos_bak", "node_modules", "__pycache__", ".venv",
 
 # ------------------------------------------------------------------ Text & Atomic Persistence
 
+_OWNER_NOTE_RE = re.compile(r"\s*\[(?:owner|source|verify|cited)\s*:[^\]]*\]", re.I)
+
+
 def _clean_text(val) -> str:
-    return brand_brain.strip_em_dashes(str(val or "")).strip()
+    s = brand_brain.strip_em_dashes(str(val or ""))
+    s = _OWNER_NOTE_RE.sub("", s)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    return re.sub(r"[ \t]{2,}", " ", s).strip()
 
 
 def _clean_obj(obj):
     if isinstance(obj, str):
-        return brand_brain.strip_em_dashes(obj)
+        return _clean_text(obj)
     if isinstance(obj, list):
         return [_clean_obj(x) for x in obj]
     if isinstance(obj, dict):
@@ -2502,28 +2508,34 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
     min_price = min(s["price_num"] for s in sku_entries)
     sub_min_budget = max(100, int(min_price * 0.5))
 
-    # Build deterministic branching steps
+    av0 = (truth.get("avatars") or [{}])[0]
+    pains = [_clean_text(x) for x in (av0.get("pain_points") or []) if _clean_text(x)]
+    usps = [_clean_text(u) for u in (truth.get("usps") or []) if _clean_text(u)]
+    pain_opt_1 = pains[0] if pains else (usps[0] if usps else f"Reliable quality for {truth['category'] or 'daily use'}")
+    pain_opt_2 = pains[1] if len(pains) > 1 else (usps[1] if len(usps) > 1 else "Clean design and lasting value")
+
+    # Build deterministic branching steps using active Brand Brain catalog & pain points
     steps = [
         {
             "id": "q1_goal",
-            "title": "Where will you use this most often?",
-            "subtitle": "Helps match form factor and daily durability.",
+            "title": "What are you shopping for today?",
+            "subtitle": f"Matches your need against {truth['brand_name']}'s catalog.",
             "options": [
                 {
                     "id": "commute_work",
-                    "label": f"Daily commute, desk & travel ({sku_entries[0]['name']})",
+                    "label": f"Primary flagship solution ({sku_entries[0]['name']})",
                     "weights": {hero_id: 5},
                     "next_step": "q2_pain",
                 },
                 {
                     "id": "home_ritual",
-                    "label": f"Countertop & home ritual ({sku_entries[min(1, len(sku_entries) - 1)]['name']})",
+                    "label": f"Targeted companion or focused pick ({sku_entries[min(1, len(sku_entries) - 1)]['name']})",
                     "weights": {alt_id: 5},
                     "next_step": "q2_home_style" if len(sku_entries) > 1 else "q2_pain",
                 },
                 {
                     "id": "gifting",
-                    "label": "Thoughtful gift for someone reliable",
+                    "label": "Thoughtful gift or milestone purchase",
                     "weights": {s["id"]: (3 if s["is_hero"] else 2) for s in sku_entries},
                     "next_step": "q3_budget",
                 },
@@ -2531,18 +2543,18 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
         },
         {
             "id": "q2_pain",
-            "title": "What is your biggest frustration with current options?",
-            "subtitle": "Used to prioritize key build features.",
+            "title": "What matters most in what you choose?",
+            "subtitle": "Prioritizes verified product features.",
             "options": [
                 {
                     "id": "leaks_spills",
-                    "label": "Leaks, condensation, or inconsistent temperature hold",
+                    "label": pain_opt_1[:96],
                     "weights": {hero_id: 4},
                     "next_step": "q3_budget",
                 },
                 {
                     "id": "flavor_material",
-                    "label": "Plastic contact or poor flavor retention",
+                    "label": pain_opt_2[:96],
                     "weights": {alt_id: 4, hero_id: 2},
                     "next_step": "q3_budget",
                 },
@@ -2550,19 +2562,19 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
         },
         {
             "id": "q2_home_style",
-            "title": "Which home experience matters most?",
-            "subtitle": "Branches specifically for home countertop users.",
+            "title": "Which option best fits how you plan to use it?",
+            "subtitle": "Helps pick between focused add-ons and full setup.",
             "options": [
                 {
                     "id": "rich_brew",
-                    "label": "Full-bodied countertop craft without plastic contact",
+                    "label": f"Focused individual piece ({sku_entries[min(1, len(sku_entries) - 1)]['name']})",
                     "weights": {alt_id: 5},
                     "exclude_skus": [] if len(sku_entries) <= 1 else [],
                     "next_step": "q3_budget",
                 },
                 {
                     "id": "insulated_carry",
-                    "label": "Take-anywhere insulation from kitchen to desk",
+                    "label": f"All-in-one core setup ({sku_entries[0]['name']})",
                     "weights": {hero_id: 4},
                     "next_step": "q3_budget",
                 },
@@ -2628,7 +2640,7 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
 def _quiz_engine_js_source(quiz_config: dict) -> str:
     """Return deterministic quiz JS (browser + Node-compatible via UMD export)."""
     cfg_json = json.dumps(quiz_config, ensure_ascii=False)
-    return _clean_text(f"""
+    return brand_brain.strip_em_dashes(f"""
 (function() {{
   var QUIZ_DATA = {cfg_json};
 

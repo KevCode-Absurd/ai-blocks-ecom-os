@@ -186,6 +186,27 @@ def test_verifier_catches_stale_store_orders_behind_live_meta(tmp_path: Path):
     assert res["clean"] is False
 
 
+def test_profit_matches_overview_when_account_row_leads_campaign_rows(tmp_path: Path):
+    """If DuckDB has an account-level row for yesterday ahead of campaign rows, Overview and Profit must still match 1-to-1."""
+    today_d = date.today()
+    yest_d = today_d - timedelta(days=1)
+    root = tmp_path / "rollover-brand"
+    root.mkdir()
+    (root / "workspace.yaml").write_text("brand: rollover-brand\ncurrency: INR\n", encoding="utf-8")
+    _seed_warehouse(root, today_d=today_d)
+    con = duckdb.connect(str(root / "warehouse.duckdb"))
+    try:
+        con.execute("DELETE FROM main.meta_daily_insights WHERE level='campaign' AND date = ?", [yest_d.isoformat()])
+    finally:
+        con.close()
+    res = numbers_engine.verify_window(root, yest_d.isoformat(), yest_d.isoformat())
+    assert res["ok"] is True, [c for c in res["checks"] if not c["ok"]]
+    ov = api.today(root, yest_d.isoformat(), yest_d.isoformat())
+    pf = api.profit(root, yest_d.isoformat(), yest_d.isoformat())
+    assert ov["kpis"]["spend"] == pf["totals"]["spend"] == 1000.0
+    assert ov["kpis"]["revenue"] == pf["totals"]["purchase_value"] == 2799.0
+
+
 # ------------------------------------------------------------------ 3. Live audit across all configured brands on disk
 
 def test_all_configured_brands_pass_cross_screen_numerical_invariants():

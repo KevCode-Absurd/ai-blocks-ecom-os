@@ -748,12 +748,18 @@
       L.be = t && ok(t.breakeven_roas) ? +t.breakeven_roas : null;
       L.moneyHidden = !!(t && t.money_hidden) || !!window.UI.moneyHidden;
       const lb = liveBlock(L);
-      const qbar = el.querySelector(".td-qbar");
-      if (qbar) qbar.append(cohPill);
+      const qbar = el.querySelector(".k-qbar, .td-qbar");
+      if (qbar) {
+        const meta = qbar.querySelector(".k-qbar-meta");
+        meta ? qbar.insertBefore(cohPill, meta) : qbar.append(cohPill);
+      }
       el.append(lb);
     } else {
-      const qbar = el.querySelector(".td-qbar");
-      if (qbar) qbar.append(cohPill);
+      const qbar = el.querySelector(".k-qbar, .td-qbar");
+      if (qbar) {
+        const meta = qbar.querySelector(".k-qbar-meta");
+        meta ? qbar.insertBefore(cohPill, meta) : qbar.append(cohPill);
+      }
       el.append(K.card({ id: "ov-none", title: "No ad days in these dates", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No ad days in this range",
         hint: t && t.data_to ? `Warehouse daily reports run through ${fmt.date(t.data_to, { year: true })}.` : null,
         action: { label: "Show last 30 days", onClick: () => (window.UI.setRange ? window.UI.setRange("30d") : location.reload()) } }) }));

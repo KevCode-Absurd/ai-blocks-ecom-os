@@ -233,13 +233,27 @@ VIDEO_STYLE_PRESETS: dict[str, dict] = {
 DEAL_STATUSES = ("discovered", "shortlisted", "outreach_sent", "contracted", "filmed", "live")
 
 
+_OWNER_NOTE_RE = re.compile(r"\s*\[(?:owner|source|verify|cited)\s*:[^\]]*\]", re.I)
+
+
 def _clean_text(val) -> str:
-    return brand_brain.strip_em_dashes(str(val or "")).strip()
+    s = brand_brain.strip_em_dashes(str(val or ""))
+    s = _OWNER_NOTE_RE.sub("", s)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    return re.sub(r"[ \t]{2,}", " ", s).strip()
+
+
+def _short_phrase(val: str, max_words: int = 16) -> str:
+    s = _clean_text(val)
+    words = s.split()
+    if len(words) <= max_words:
+        return s
+    return " ".join(words[:max_words]).rstrip(",.;:")
 
 
 def _clean_obj(obj):
     if isinstance(obj, str):
-        return brand_brain.strip_em_dashes(obj)
+        return _clean_text(obj)
     if isinstance(obj, list):
         return [_clean_obj(x) for x in obj]
     if isinstance(obj, dict):
@@ -1278,11 +1292,11 @@ def _build_stage1_script(
     raw_script: str,
     idea_payload: dict | None,
 ) -> dict:
-    pname = _clean_text(prod.get("name") or "our product")
-    pain = _clean_text((av.get("pain_points") or ["your daily routine taking longer than it should"])[0])
-    benefit = _clean_text(prod.get("core_benefit") or (ctx.get("usps") or ["it just works cleanly every day"])[0])
-    features = _clean_text(prod.get("key_features") or (ctx.get("usps") or ["thoughtful materials"])[0])
-    rebuttal = _clean_text(((av.get("objections") or [{}])[0]).get("rebuttal") or "built with durable craft and backed by easy returns")
+    pname = _short_phrase(prod.get("name") or "our product", 10)
+    pain = _short_phrase((av.get("pain_points") or ["your daily routine taking longer than it should"])[0], 14)
+    benefit = _short_phrase(prod.get("core_benefit") or (ctx.get("usps") or ["it just works cleanly every day"])[0], 14)
+    features = _short_phrase(prod.get("key_features") or (ctx.get("usps") or ["thoughtful materials"])[0], 12)
+    rebuttal = _short_phrase(((av.get("objections") or [{}])[0]).get("rebuttal") or "built with durable craft and backed by easy returns", 14)
     hist = _historical_video_signals(root)
     idea = idea_payload if isinstance(idea_payload, dict) else {}
     sc_idea = idea.get("bare_bones_script") if isinstance(idea.get("bare_bones_script"), dict) else {}

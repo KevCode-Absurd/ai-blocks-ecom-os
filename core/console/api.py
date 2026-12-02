@@ -340,14 +340,18 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
         d = con.execute(f"""SELECT date, entity_id AS campaign_id, entity_name AS campaign, spend, impressions, reach, link_clicks,
                 landing_page_views, add_to_cart, initiate_checkout, purchases, purchase_value, is_promo_day
             FROM main.meta_daily_insights WHERE level='campaign' AND date BETWEEN ? AND ?{f}""", [frm, to]).df()
-        acct = con.execute(f"""SELECT date, purchase_value, spend FROM main.meta_daily_insights
+        acct = con.execute(f"""SELECT date, spend, impressions, reach, link_clicks,
+                landing_page_views, add_to_cart, initiate_checkout, purchases, purchase_value, is_promo_day
+            FROM main.meta_daily_insights
             WHERE level='account' AND date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
         store = con.execute(f"""SELECT date, revenue, gross_profit, orders FROM safe.orders_daily
             WHERE date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
         for c in ("revenue", "gross_profit", "orders"):
             store[c] = pd.to_numeric(store[c], errors="coerce").fillna(0.0).astype(float)
-        acct["purchase_value"] = pd.to_numeric(acct.purchase_value, errors="coerce").fillna(0.0).astype(float)
-        acct["spend"] = pd.to_numeric(acct.spend, errors="coerce").fillna(0.0).astype(float)
+        acct_num_cols = ("spend", "impressions", "reach", "link_clicks", "landing_page_views",
+                         "add_to_cart", "initiate_checkout", "purchases", "purchase_value")
+        for c in acct_num_cols:
+            acct[c] = pd.to_numeric(acct[c], errors="coerce").fillna(0.0).astype(float)
         ratio, win = _gp_ratio(con, frm, to)
         w_fallback = win
         if w_fallback is None and last_wh_str:
@@ -363,11 +367,30 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
     from core.console import numbers_engine as _ne  # noqa: PLC0415
     includes_today, snap_obj, _ = _ne.live_snapshot(root, frm, to, today_str=today_str) if days != "promo" else (False, None, {})
     if includes_today and isinstance(snap_obj, dict):
-        acct = _ne.overlay_meta_account(acct, snap_obj, today_str)
+        acct = _ne.overlay_meta_account(acct, snap_obj, today_str, extra_cols=("purchases", "impressions", "link_clicks"))
         d = _ne.overlay_meta_campaigns(d, snap_obj, today_str)
         store = _ne.overlay_store_daily(store, snap_obj, today_str, w_fallback)
     be = breakeven(root)
     d = _with_gp(d, ratio, w_fallback)
+    # Reconcile any date where account-level totals exist in DuckDB ahead of campaign-level rows
+    # (e.g. partial sync / midnight rollover) so totals stay 1-to-1 with Overview without inventing fake campaign cards.
+    d_tot = d
+    if not acct.empty:
+        acct_s = acct.copy()
+        acct_s["_date_s"] = pd.to_datetime(acct_s["date"]).dt.strftime("%Y-%m-%d")
+        camp_dates = set(pd.to_datetime(d["date"]).dt.strftime("%Y-%m-%d")) if not d.empty else set()
+        missing_acct = acct_s[~acct_s["_date_s"].isin(camp_dates)].copy()
+        if not missing_acct.empty:
+            has_val = (missing_acct["spend"] > 0) | (missing_acct["purchase_value"] > 0) | (missing_acct["purchases"] > 0)
+            missing_acct = missing_acct[has_val].drop(columns=["_date_s"]).copy()
+            if not missing_acct.empty:
+                for col in num:
+                    if col not in missing_acct.columns:
+                        missing_acct[col] = 0.0
+                if "is_promo_day" not in missing_acct.columns:
+                    missing_acct["is_promo_day"] = False
+                missing_acct = _with_gp(missing_acct, ratio, w_fallback)
+                d_tot = pd.concat([d, missing_acct], ignore_index=True)
     g = d.groupby("campaign_id").agg(campaign=("campaign", "last"), first=("date", "min"), last=("date", "max"),
                                     gross_profit=("gross_profit", "sum"), **{c: (c, "sum") for c in num})
     g = g[g.spend > 0].sort_values("spend", ascending=False)
@@ -391,8 +414,8 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
                      "gross_profit": _num(gp, 0), "profit_after_ads": _num(gp - r.spend, 0),
                      "profit_roas": _num(_div(gp, r.spend)),
                      "verdict": ("profit" if gp - r.spend > 0 else "loss"), "daily": daily.get(cid, [])})
-    tot = {c: _num(d[c].sum(), 0) for c in num}
-    tot_gp = float(d.gross_profit.sum())
+    tot = {c: _num(d_tot[c].sum(), 0) for c in num}
+    tot_gp = float(d_tot.gross_profit.sum())
     meta_vs_store = []
     st = store.assign(date=pd.to_datetime(store.date).dt.strftime("%Y-%m-%d")).set_index("date")
     for r in acct.itertuples():

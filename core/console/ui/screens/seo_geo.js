@@ -321,8 +321,10 @@
         {
           id: "sg-rate",
           label: "Brand Mention Rate",
-          value: mr != null ? `${mr}%` : "Unmeasured",
-          sub: `${sum.mentioned_count || 0}/${sum.total_measured || 0} measured${sum.unmeasured_count ? ` (${sum.unmeasured_count} unmeasured)` : ""}`,
+          value: mr != null ? `${mr}%` : "—",
+          sub: mr != null
+            ? `${sum.mentioned_count || 0}/${sum.total_measured || 0} measured${sum.unmeasured_count ? ` (${sum.unmeasured_count} unmeasured)` : ""}`
+            : "Unmeasured (run AI scan)",
         },
         {
           id: "sg-delta",
