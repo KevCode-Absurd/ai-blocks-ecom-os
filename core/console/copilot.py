@@ -185,7 +185,7 @@ def _strip_em_dashes_obj(obj: Any) -> Any:
 # Read-only. Nothing here writes: card retrieval reads knowledge/playbooks/*, and the Experiment
 # Log context reads outputs/desk/recursive_experiments.json through experiment_log's hub.
 
-PLAYBOOK_CARD_ID_RE = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-\d{4}\b")
+PLAYBOOK_CARD_ID_RE = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS|EM)-[A-Z]{2,4}-\d{4}\b")
 _RAG_MAX_DESKS = 2
 _RAG_CARDS_PER_DESK = 4
 _RAG_BODY_CHARS = 360
@@ -195,6 +195,7 @@ _RAG_DESK_LABELS: dict[str, str] = {
     "landing_cro": "Landing Pages & CRO",
     "google_ads": "Google Ads",
     "seo_aeo": "SEO & AI Answers",
+    "retention": "Email, SMS & WhatsApp",
 }
 
 # Order matters: the first match wins when more than 2 desks match.
@@ -207,6 +208,14 @@ _RAG_DESK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("seo_aeo", re.compile(
         r"\b(?:seo|aeo|geo|organic|rankings?|ranking|schema|chatgpt|perplexity|answer engines?|ai answers?|"
         r"ai overviews?|blog posts?|blogs?|serps?|backlinks?|search console)\b",
+        re.I,
+    )),
+    ("retention", re.compile(
+        r"\b(?:e-?mails?|klaviyo|sms|text messages?|whats ?app|push notifications?|flows?|newsletters?|"
+        r"welcome series|abandoned (?:cart|checkout) (?:e-?mails?|flows?)|browse abandon\w*|win-?backs?|sunset|"
+        r"replenish\w*|repeat (?:purchases?|buyers?|customers?|orders?|rate)|retention|loyalty|vip|subscribers?|"
+        r"list (?:health|growth)|deliverability|open rates?|click rates?|unsubscribes?|post-?purchase|"
+        r"review requests?|subject lines?|preview text)\b",
         re.I,
     )),
     ("landing_cro", re.compile(
@@ -239,6 +248,8 @@ def _screen_rag_desk(screen: str) -> str | None:
         return "landing_cro"
     if s.startswith("seo-"):
         return "seo_aeo"
+    if s.startswith("ret-"):
+        return "retention"
     return None
 
 
@@ -306,6 +317,67 @@ def _playbook_cards_context(root: Path, user_msg: str, screen: str | None = None
         "desks": [{"id": d, "label": _RAG_DESK_LABELS.get(d, d)} for d in used_desks],
         "cards": cards,
     })
+
+
+def _retention_context(root: Path) -> dict:
+    """What the Retention desk has saved: platform pull, audit, flows, emails and messages (read-only, files only)."""
+    base = Path(root) / "outputs" / "retention_desk"
+    if not base.is_dir():
+        return {}
+
+    def _rj(p: Path):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+
+    out: dict = {"screens": {"overview": "#ret-overview", "email": "#ret-email", "flows": "#ret-flows",
+                             "messages": "#ret-messages"}}
+    snap = _rj(base / "platform" / "klaviyo_snapshot.json")
+    if isinstance(snap, dict):
+        flows = [f for f in (snap.get("flows") or []) if isinstance(f, dict)]
+        out["klaviyo"] = {
+            "pulled_at": snap.get("pulled_at") or snap.get("fetched_at"),
+            "flows": [{"name": f.get("name"), "status": f.get("status")} for f in flows[:20]],
+            "live_flows": sum(1 for f in flows if str(f.get("status") or "").lower() == "live"),
+            "summary": snap.get("summary") if isinstance(snap.get("summary"), dict) else None,
+        }
+    audit = _rj(base / "audit.json")
+    if isinstance(audit, dict):
+        fixes = [x for x in (audit.get("fixes") or audit.get("ranked_fixes") or []) if isinstance(x, dict)]
+        out["audit"] = {
+            "score": audit.get("score"),
+            "ran_at": audit.get("ran_at") or audit.get("created_at"),
+            "top_fixes": [{"label": x.get("label") or x.get("title"), "fix": x.get("fix"), "cards": x.get("cards")}
+                          for x in fixes[:5]],
+        }
+    for kind in ("flows", "emails", "messages"):
+        d = base / kind
+        rows = []
+        if d.is_dir():
+            for p in sorted(d.glob("*.json"), key=lambda q: q.stat().st_mtime, reverse=True)[:8]:
+                o = _rj(p)
+                if not isinstance(o, dict):
+                    continue
+                row = {"id": o.get("id"), "name": o.get("name") or o.get("subject") or o.get("flow_key"),
+                       "kind": o.get("kind"), "flow_key": o.get("flow_key")}
+                lint = o.get("lint") if isinstance(o.get("lint"), dict) else {}
+                if lint:
+                    row["checks_ok"] = bool(lint.get("ok"))
+                rows.append(row)
+        if rows:
+            out[kind] = rows
+    pushes = base / "push_log.jsonl"
+    if pushes.is_file():
+        try:
+            lines = [ln for ln in pushes.read_text(encoding="utf-8").splitlines() if ln.strip()][-5:]
+            recs = [json.loads(ln) for ln in lines]
+            out["recent_pushes"] = [{"platform": r.get("platform"), "object_type": r.get("object_type"),
+                                     "object_id": r.get("object_id"), "at": r.get("at") or r.get("ts"),
+                                     "ok": r.get("ok")} for r in recs if isinstance(r, dict)]
+        except Exception:  # noqa: BLE001
+            pass
+    return _strip_em_dashes_obj(out) if len(out) > 1 else {}
 
 
 def _experiment_hub_cached(root: Path) -> dict:
@@ -1620,6 +1692,14 @@ def _build_stack_context(
     if pc_ctx:
         ctx["playbook_cards"] = pc_ctx
 
+    # 12. Retention desk (email, SMS, WhatsApp, push): saved files only, read-only
+    try:
+        ret_ctx = _retention_context(root)
+    except Exception:  # noqa: BLE001
+        ret_ctx = {}
+    if ret_ctx:
+        ctx["retention"] = ret_ctx
+
     if return_index:
         return ctx, entity_index
     return ctx
@@ -1651,6 +1731,7 @@ STYLE & PRECISION RULES:
 - GOOGLE ADS TRUTH GATE: Check `ecom_os_summary.google_ads.status` (and `overall_brand.google_state`). Whenever Google Ads is `not_connected` or `ga4_only`, NEVER invent, estimate, or copy Meta/Store metrics as Google Ads spend or ROAS. Only cite verified `ga4_search_sessions` if `ga4_only`, state clearly that Google Ads spend and ROAS are not connected yet, and suggest connecting Google Ads in `#google-overview` or running offline pre-launch keyword blueprints, negative lists, feed/headline audits, and Google Ad Copy packs in `#google-keywords`, `#google-audit`, and `#creative-google` (or reviewing blended totals in `#brand-overview`).
 - BRAND PROOF, STORE PAGES & TEST LOG: `ecom_os_summary.grounding` says how much real brand proof new copy can draw on (`readiness_pct`, `corpus_present`, `lint_pass_rate_pct` = share of saved copy that passed the copy check). `ecom_os_summary.site_cro` covers the saved copy of the live store pages (`latest_age_days`, `ladder_stage_label`, `stage_counts`). `ecom_os_summary.signals` lists each area's score and `next_step`. When copy, store page or test questions come up, quote these facts and the matching `next_step`.
 - EXPERIMENT LOG: `experiment_log` holds the brand's cross-desk tests: `open_tests` (running and draft), `recent_verdicts` (won, lost, inconclusive with `learnings`), and `top_next_test` (the highest-chance next single-change test). When asked what to test next or how tests are going, answer from these rows by title and id, and point to `#experiment-log`. Never claim a test result that is not listed. You can only read the log: never say you started, stopped or recorded a test.
+- RETENTION (EMAIL, SMS, WHATSAPP, PUSH): `retention` holds what the Retention desk saved: `klaviyo` (last read-only pull: flows and their status), `audit` (score and top fixes), saved `flows`, `emails`, `messages` and `recent_pushes`. Answer from these rows and point to `#ret-overview`, `#ret-email`, `#ret-flows` or `#ret-messages`. Pushes only ever create drafts or submit WhatsApp templates for review: never say a message was sent or scheduled to customers. If Klaviyo was never pulled, say so instead of guessing open rates or flow revenue.
 - PLAYBOOK CARDS: when `playbook_cards` is present, it holds checked guidance cards picked for this question and this brand (creative, landing pages, Google Ads, SEO). Base advice on them and cite each card you use by its exact id in square brackets, for example [CR-EO-0001]. Only cite ids that appear in `playbook_cards.cards` or in a test's `cards`. Never invent a card id.
 - ZERO EM DASHES: Never emit the Unicode em dash character in summaries or recommendations.
 - For relative times ("midnight tonight", "tomorrow 6 AM", "in 2 hours", "11 PM tonight"), compute exact local ISO timestamps (`YYYY-MM-DDTHH:MM:SS`, timezone: {tz}) strictly from the `time` anchor (`now_iso`, `today_date`, `tomorrow_date`, `midnight_tonight_iso`, `tomorrow_6am_iso`, `tomorrow_9am_iso`).

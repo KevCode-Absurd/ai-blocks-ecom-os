@@ -1,0 +1,300 @@
+{
+  "version": 1,
+  "note": "Klaviyo account checks plus sender authentication and list health. check says how the desk can test it: api (platform read), dns (DNS lookup on the sending domain), data (from exports or flow and campaign reports), manual (the owner confirms). weight is points out of 100 across all checks.",
+  "checks": [
+    {
+      "key": "smart_send_time",
+      "area": "account",
+      "label": "Smart send time or tested send times in use",
+      "why": "Sending when each segment usually engages lifts clicks without adding sends.",
+      "check": "manual",
+      "fix": "Turn on smart send time for campaigns, or test two send windows and keep the winner.",
+      "weight": 3,
+      "cards": [
+        "EM-CAL-0006"
+      ]
+    },
+    {
+      "key": "utm_tracking",
+      "area": "account",
+      "label": "UTM tracking on for emails and SMS",
+      "why": "Without UTM tags, store analytics cannot credit email and SMS, so their revenue looks smaller than it is.",
+      "check": "api",
+      "fix": "Turn on UTM tracking in account settings for campaigns and flows.",
+      "weight": 3,
+      "cards": [
+        "EM-DLV-0006"
+      ]
+    },
+    {
+      "key": "double_optin_off_for_buyers",
+      "area": "account",
+      "label": "Purchasers are not forced through double opt-in",
+      "why": "A buyer who ticked the consent box at checkout should not be lost to an unconfirmed second step.",
+      "check": "manual",
+      "fix": "Keep single opt-in for checkout consent; use double opt-in only where the law or a list source requires it.",
+      "weight": 2,
+      "cards": [
+        "EM-LST-0003"
+      ]
+    },
+    {
+      "key": "sunset_segment",
+      "area": "hygiene",
+      "label": "Sunset segment and flow for 120 days unengaged",
+      "why": "Mailing people who never open drags down inbox placement for everyone else.",
+      "check": "api",
+      "fix": "Build the unengaged_120 segment and the sunset flow; suppress anyone still silent after it.",
+      "weight": 5,
+      "cards": [
+        "EM-FLW-0008",
+        "EM-DLV-0005"
+      ]
+    },
+    {
+      "key": "bounces_suppressed",
+      "area": "hygiene",
+      "label": "Hard bounces suppressed",
+      "why": "Repeated sends to dead addresses hurt sender reputation.",
+      "check": "api",
+      "fix": "Confirm hard bounces are suppressed automatically and clean old imports.",
+      "weight": 4,
+      "cards": [
+        "EM-DLV-0005"
+      ]
+    },
+    {
+      "key": "spam_complaints_cleaned",
+      "area": "hygiene",
+      "label": "Spam complainers suppressed",
+      "why": "Anyone who marked a message as spam must never get another one.",
+      "check": "api",
+      "fix": "Check that complainers are suppressed and look for the list source they came from.",
+      "weight": 4,
+      "cards": [
+        "EM-DLV-0002"
+      ]
+    },
+    {
+      "key": "flow_reentry_filters",
+      "area": "flows",
+      "label": "Every flow has a re-entry filter",
+      "why": "Without a has-not-been-in-this-flow filter, the same person can get the same sequence again and again.",
+      "check": "api",
+      "fix": "Add a has-not-been-in-this-flow filter with a sensible window (7 to 30 days) to every flow.",
+      "weight": 5,
+      "cards": [
+        "EM-FLW-0006"
+      ]
+    },
+    {
+      "key": "preview_text_set",
+      "area": "flows",
+      "label": "Preview text written on every email",
+      "why": "Empty preview text shows random body text in the inbox and wastes the second line of the pitch.",
+      "check": "api",
+      "fix": "Write preview text for every flow email and campaign; pair it with the subject.",
+      "weight": 3,
+      "cards": [
+        "EM-CPY-0005"
+      ]
+    },
+    {
+      "key": "welcome_flow_live",
+      "area": "flows",
+      "label": "Welcome series live with 4 or more emails",
+      "why": "The welcome series is the first impression and often the top earning flow.",
+      "check": "api",
+      "fix": "Build the welcome blueprint in this desk and push it as a draft.",
+      "weight": 7,
+      "cards": [
+        "EM-FLW-0002"
+      ]
+    },
+    {
+      "key": "abandoned_checkout_live",
+      "area": "flows",
+      "label": "Abandoned checkout flow live",
+      "why": "Started checkouts are the highest intent shoppers in the store.",
+      "check": "api",
+      "fix": "Build the abandoned checkout blueprint and push it as a draft.",
+      "weight": 7,
+      "cards": [
+        "EM-FLW-0004"
+      ]
+    },
+    {
+      "key": "abandoned_cart_3plus",
+      "area": "flows",
+      "label": "Abandoned cart flow with 3 or more emails, on an added-to-cart trigger",
+      "why": "A checkout-only trigger misses everyone who added to cart but never reached checkout.",
+      "check": "api",
+      "fix": "Install the added-to-cart event on the store and build a separate cart flow with at least three emails.",
+      "weight": 5,
+      "cards": [
+        "EM-FLW-0003"
+      ]
+    },
+    {
+      "key": "browse_abandon_live",
+      "area": "flows",
+      "label": "Browse abandonment flow live",
+      "why": "Browsers are lower intent but high in number; a light reminder brings some back.",
+      "check": "api",
+      "fix": "Build the browse abandonment blueprint.",
+      "weight": 4,
+      "cards": [
+        "EM-FLW-0005"
+      ]
+    },
+    {
+      "key": "post_purchase_live",
+      "area": "flows",
+      "label": "Post-purchase education flow live",
+      "why": "Helping buyers get the result cuts returns and raises repeat orders.",
+      "check": "api",
+      "fix": "Build the post-purchase education blueprint tied to what customers buy the product to do.",
+      "weight": 5,
+      "cards": [
+        "EM-CXP-0001",
+        "EM-CXP-0002"
+      ]
+    },
+    {
+      "key": "store_sync",
+      "area": "integration",
+      "label": "Store integration synced",
+      "why": "Orders, products and catalog events drive every flow trigger and product block.",
+      "check": "api",
+      "fix": "Reconnect the store integration and confirm recent Placed Order events arrive.",
+      "weight": 4,
+      "cards": [
+        "EM-FLW-0001"
+      ]
+    },
+    {
+      "key": "sms_consent_capture",
+      "area": "integration",
+      "label": "SMS consent collected correctly",
+      "why": "Texts without recorded consent break the law in most markets.",
+      "check": "manual",
+      "fix": "Collect SMS consent in its own step with the legal wording for the market, and store the consent time and source.",
+      "weight": 5,
+      "cards": [
+        "EM-SMS-0004",
+        "EM-SMS-0005",
+        "EM-SMS-0006"
+      ]
+    },
+    {
+      "key": "ad_audience_sync",
+      "area": "integration",
+      "label": "Ad platform audiences synced",
+      "why": "Synced segments let ads exclude buyers and reach lookalikes of the best customers.",
+      "check": "manual",
+      "fix": "Sync the buyer and VIP segments to the ad account as custom audiences.",
+      "weight": 2,
+      "cards": [
+        "EM-SEG-0002"
+      ]
+    },
+    {
+      "key": "spf_record",
+      "area": "deliverability",
+      "label": "SPF record covers the sending service",
+      "why": "Mailbox providers check that the sending server is allowed to send for the domain.",
+      "check": "dns",
+      "fix": "Add the email platform's include to the SPF TXT record of the sending domain; keep one SPF record only.",
+      "weight": 4,
+      "cards": [
+        "EM-DLV-0001"
+      ]
+    },
+    {
+      "key": "dkim_record",
+      "area": "deliverability",
+      "label": "DKIM signing on a branded domain",
+      "why": "A DKIM signature from the brand's own domain is required for bulk senders and builds the brand's reputation, not the platform's.",
+      "check": "dns",
+      "fix": "Set up a branded sending domain and publish the DKIM records the platform gives.",
+      "weight": 4,
+      "cards": [
+        "EM-DLV-0001"
+      ]
+    },
+    {
+      "key": "dmarc_record",
+      "area": "deliverability",
+      "label": "DMARC record published",
+      "why": "Large mailbox providers require a DMARC record from bulk senders.",
+      "check": "dns",
+      "fix": "Publish a DMARC TXT record at _dmarc, start at p=none with a report address, then move to quarantine and reject once reports are clean.",
+      "weight": 5,
+      "cards": [
+        "EM-DLV-0001"
+      ]
+    },
+    {
+      "key": "one_click_unsubscribe",
+      "area": "deliverability",
+      "label": "One-click unsubscribe and a visible unsubscribe link",
+      "why": "Bulk senders must support one-click unsubscribe headers and honor requests quickly.",
+      "check": "api",
+      "fix": "Use the platform's unsubscribe tag in every marketing email footer and keep list-unsubscribe headers on.",
+      "weight": 4,
+      "cards": [
+        "EM-DLV-0002"
+      ]
+    },
+    {
+      "key": "spam_rate_under_limit",
+      "area": "deliverability",
+      "label": "Spam complaint rate under 0.3 percent, ideally under 0.1",
+      "why": "Above 0.3 percent, large mailbox providers start sending mail to spam.",
+      "check": "data",
+      "fix": "Cut sends to cold segments, run the sunset flow, and check list sources for bad signups.",
+      "weight": 5,
+      "cards": [
+        "EM-DLV-0002",
+        "EM-DLV-0004"
+      ]
+    },
+    {
+      "key": "bounce_rate_under_limit",
+      "area": "deliverability",
+      "label": "Bounce rate under 1 percent",
+      "why": "High bounce rates signal a dirty list.",
+      "check": "data",
+      "fix": "Suppress hard bounces, stop old imports and validate signup forms.",
+      "weight": 3,
+      "cards": [
+        "EM-DLV-0002"
+      ]
+    },
+    {
+      "key": "frequency_caps",
+      "area": "frequency",
+      "label": "Per-segment frequency caps set and kept",
+      "why": "Sending more to cold segments raises complaints and lowers revenue per send.",
+      "check": "data",
+      "fix": "Cap campaigns per segment per week (engaged most, cooling fewer, at-risk rarely) and plan the calendar inside the caps.",
+      "weight": 4,
+      "cards": [
+        "EM-CAL-0002"
+      ]
+    },
+    {
+      "key": "sms_quiet_hours",
+      "area": "frequency",
+      "label": "SMS sends inside the legal hours of the market",
+      "why": "Texting outside allowed hours breaks the rules in the US and India and annoys everyone else.",
+      "check": "data",
+      "fix": "Schedule SMS in the recipient's local time inside the market window in compliance.json.",
+      "weight": 3,
+      "cards": [
+        "EM-SMS-0004",
+        "EM-SMS-0005"
+      ]
+    }
+  ]
+}

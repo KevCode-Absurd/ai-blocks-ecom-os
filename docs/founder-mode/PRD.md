@@ -229,3 +229,53 @@ Estimates show a small "est." tag and a dotted underline with a tooltip naming t
 - Owner test orders excluded and listed. Every estimate labelled.
 - Gehna unchanged (no founder screen unless turned on).
 - `python -m pytest core/test -q` passes, including the client-name ban.
+
+## Stock & reorder (T9.8, 2 Dec)
+
+One more founder-only screen, **Stock & reorder** (`founder-stock`, right after Founder in the nav): when to buy or
+start making stock, how many, what it costs and where it sits. Engine `core/engine/reorder.py`, routes
+`core/console/reorder_routes.py`, screen `ui/screens/founder_stock.js`. Read-only: it suggests, it never places an
+order. Its only writes are `outputs/reorder/settings.json` and `outputs/reorder/orders.jsonl`; never `founder.yaml`.
+
+Inputs: `inputs/stock.csv` (stock.py's columns plus optional `location`/`warehouse` and `supplier`), order lines, the BOM
+and recipes, `founder.yaml` stock purchases (`units_kits`), optional `inputs/stock_history.csv` (date, sku, on_hand) and
+`inputs/sales_calendar.csv`. With no stock file, a BOM brand gets parts on hand as an estimate: bought (purchases x
+pieces per kit) minus used by orders since launch (returns put back when `rto_product_recovered`).
+
+Forecast per item (a part's daily use = each product's daily units x pieces in its recipe):
+
+```
+sales by day     zero-filled from the first sale; sold-out days are missing, not zero (stock history, the parts
+                 estimate, and the days since the last sale for an item sold out now)
+level            weighted average of the last 7/14/28/56 days (0.4/0.3/0.2/0.1), weekday-adjusted, brought to today
+trend            least-squares slope over 8 weeks (21+ days), capped at max_trend_per_month (30%) of the level,
+                 damped 0.98 a day (adds at most ~49 days of slope)
+weekday index    8+ weeks: sales / centred 7-day average per weekday, shrunk a third toward 1
+forecast(day)    max(0, level + slope x damped days) x weekday index x sale multiplier (settings bumps)
+new item         < 14 days: low confidence, category (product type) average mixed in, no trend
+slow item        no sale in 30+ days (and stock on hand): forecast 0, cash tied up at cost
+safety stock     z(service level, default 95% = 1.645) x sigma (daily swing around the fit) x sqrt(lead time);
+                 too little history: safety_days x forecast
+confidence       high: 56+ days and weekly swing <= 35%; medium: 28+ days and <= 70%; else low
+back-test        forecast the last 14 days from the data before them: error = |forecast total - sold| / sold,
+                 daily error = sum of daily misses / sold (shown on the screen)
+```
+
+Plan per item (C(a, b) = forecast units from day a to day b):
+
+```
+position         on hand + incoming (stock file, later purchases, orders marked here)
+order by         the day t with C(0, t + lead) = position - safety stock
+suggested qty    C(0, order day + lead + target cover) + safety stock - position, up to the MOQ, then whole case packs
+status           sold out / order now (order by <= now_days, 3) / order soon (<= soon_days, 14) / slow / fine
+cash             qty x unit cost (settings, sku_cogs, recipe BOM cost, or BOM part cost) + GST as founder._purchase
+make/buy plan    weekly for plan_weeks (12): a batch for target cover lands when stock would end a week under safety
+transfer         a place under lead + safety days and another with spare: equalise days of cover if the sender keeps
+                 more than lead + safety days (sales split by settings shares, else equally, labelled)
+cash check       now + soon vs founder cash (headline cash); if short: items that sell out before new stock could
+                 land first (highest margin per unit first), then soonest to sell out
+```
+
+Lead time: stock file `lead_time_days`, else item setting, else supplier setting, else default, else 14 days shown as
+assumed. Endpoints: `GET /api/desk/reorder/plan`, `GET /api/desk/reorder/export.csv`, `POST desk/reorder/settings`
+(owner), `POST desk/reorder/mark_ordered` and `POST desk/reorder/order_status` (editor).

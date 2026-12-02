@@ -2531,12 +2531,144 @@ def experiment_log_signal(root: Path) -> dict:
     })
 
 
+RETENTION_CORE_FLOWS: tuple[str, ...] = ("welcome", "abandoned_checkout", "post_purchase_education")
+_RETENTION_FLOW_NAME_HINTS: dict[str, tuple[str, ...]] = {
+    "welcome": ("welcome",),
+    "abandoned_checkout": ("checkout",),
+    "post_purchase_education": ("post purchase", "post-purchase", "postpurchase", "thank you", "after purchase"),
+}
+
+
+def _retention_texts(obj: dict) -> str:
+    """The customer-facing words in a saved email or message, for offer checks."""
+    parts: list[str] = []
+    for k in ("subject", "preview_text", "text_version"):
+        if obj.get(k):
+            parts.append(str(obj[k]))
+    for mod in obj.get("modules") or []:
+        if isinstance(mod, dict):
+            parts.extend(str(v) for v in mod.values() if isinstance(v, str))
+    for ch in ("sms", "whatsapp", "push"):
+        blk = obj.get(ch)
+        if isinstance(blk, dict):
+            parts.extend(str(v) for v in blk.values() if isinstance(v, str))
+    return "\n".join(parts)
+
+
+def retention_signal(root: Path) -> dict:
+    """Email, SMS and WhatsApp health: core flows covered, last audit, and offers that match the rest of the brand.
+
+    Read-only. Core flows count as covered when they are live in the last Klaviyo pull or saved as a draft here.
+    An offer is flagged when an email or message quotes a percent off that appears nowhere in the Brand Brain,
+    the saved landing pages or the store's own words.
+    """
+    root = Path(root)
+    base = root / "outputs" / "retention_desk"
+    snap = _read_json(base / "platform" / "klaviyo_snapshot.json", None)
+    audit = _read_json(base / "audit.json", None)
+    live_names = []
+    if isinstance(snap, dict):
+        live_names = [str(f.get("name") or "").lower() for f in (snap.get("flows") or [])
+                      if isinstance(f, dict) and str(f.get("status") or "").lower() == "live"]
+    saved_flows: list[dict] = []
+    saved_msgs: list[dict] = []
+    for kind, bucket in (("flows", saved_flows), ("emails", saved_msgs), ("messages", saved_msgs)):
+        d = base / kind
+        if d.is_dir():
+            for fp in sorted(d.glob("*.json")):
+                o = _read_json(fp, None)
+                if isinstance(o, dict):
+                    bucket.append(o)
+    draft_keys = {str(f.get("flow_key") or "") for f in saved_flows}
+
+    core_rows = []
+    for key in RETENTION_CORE_FLOWS:
+        hints = _RETENTION_FLOW_NAME_HINTS.get(key, (key,))
+        live = any(any(h in n for h in hints) for n in live_names)
+        core_rows.append({"flow_key": key, "status": "live" if live else ("draft" if key in draft_keys else "missing")})
+    covered = sum(1 for r in core_rows if r["status"] != "missing")
+
+    ref_parts: list[str] = []
+    bb = root / "brand_brain"
+    if bb.is_dir():
+        for fp in sorted(bb.glob("*.md")):
+            try:
+                ref_parts.append(fp.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+    for rel in (("outputs", "landing_desk", "pages.json"), ("playbooks", "website_context.json")):
+        fp = root.joinpath(*rel)
+        if fp.is_file():
+            try:
+                ref_parts.append(fp.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+    ref_discounts = set(_extract_prices_and_offers("\n".join(ref_parts)).get("discounts") or [])
+    offer_flags = []
+    for o in saved_msgs:
+        found = set(_extract_prices_and_offers(_retention_texts(o)).get("discounts") or [])
+        extra = sorted(found - ref_discounts)
+        if extra:
+            offer_flags.append({"id": o.get("id"), "kind": o.get("kind"), "name": o.get("name") or o.get("subject"),
+                                "discounts_not_found": extra})
+
+    has_any = bool(snap or audit or saved_flows or saved_msgs)
+    audit_score = audit.get("score") if isinstance(audit, dict) else None
+    score = 0
+    if has_any:
+        score += 15 if isinstance(snap, dict) else 0
+        score += 10 if isinstance(audit, dict) else 0
+        if isinstance(audit_score, (int, float)):
+            score += round(max(0.0, min(100.0, float(audit_score))) * 0.25)
+        score += round(30 * covered / len(RETENTION_CORE_FLOWS))
+        score += 20 if not offer_flags else 0
+    score = _clamp_score(score)
+
+    if not has_any:
+        next_step = "Pull Klaviyo or build your welcome flow so repeat orders have a path."
+        fix_hash = "#ret-overview"
+    elif offer_flags:
+        next_step = (f"{len(offer_flags)} email or message(s) quote a discount the brand does not offer anywhere "
+                     "else. Fix the offer before you push it.")
+        fix_hash = "#ret-email"
+    elif covered < len(RETENTION_CORE_FLOWS):
+        missing = [r["flow_key"].replace("_", " ") for r in core_rows if r["status"] == "missing"]
+        next_step = "Build the missing core flow(s): " + ", ".join(missing) + "."
+        fix_hash = "#ret-flows"
+    elif not isinstance(audit, dict):
+        next_step = "Run the email audit to find list, flow and sending fixes."
+        fix_hash = "#ret-overview"
+    else:
+        next_step = "Core flows are covered. Work through the top audit fix next."
+        fix_hash = "#ret-overview"
+
+    return _clean_obj({
+        "id": "retention",
+        "label": "Email & SMS",
+        "score": score,
+        "grade": _grade_for(score),
+        "klaviyo_pulled": isinstance(snap, dict),
+        "audit_score": audit_score,
+        "core_flows": core_rows,
+        "core_flows_covered": covered,
+        "saved_flows": len(saved_flows),
+        "saved_messages": len(saved_msgs),
+        "offer_flags": offer_flags[:10],
+        "next_step": next_step,
+        "fix_hash": fix_hash,
+    })
+
+
 def phase8_signals(root: Path) -> dict:
     """The three Phase 8 scorecard signals plus a compact row list for badges and Copilot."""
     root = Path(root)
     xlog = experiment_log_signal(root)
     grounding = grounding_signal(root)
     site = site_cro_signal(root, landing_tests=xlog.get("landing_tests"))
+    try:
+        retention = retention_signal(root)
+    except Exception:  # noqa: BLE001
+        retention = {}
     rows = [
         {
             "id": s["id"],
@@ -2546,9 +2678,10 @@ def phase8_signals(root: Path) -> dict:
             "next_step": s["next_step"],
             "fix_hash": s["fix_hash"],
         }
-        for s in (grounding, site, xlog)
+        for s in (grounding, site, xlog, retention)
+        if s
     ]
-    return {"grounding": grounding, "site_cro": site, "experiment_log": xlog, "signals": rows}
+    return {"grounding": grounding, "site_cro": site, "experiment_log": xlog, "retention": retention, "signals": rows}
 
 
 def cross_desk_summary(root: Path) -> dict:
@@ -2737,6 +2870,7 @@ def cross_desk_summary(root: Path) -> dict:
         "grounding": p8.get("grounding") or {},
         "site_cro": p8.get("site_cro") or {},
         "experiment_log": p8.get("experiment_log") or {},
+        "retention": p8.get("retention") or {},
         "signals": p8.get("signals") or [],
         "latest_loop_events": list_loop_events(root, limit=6),
     })

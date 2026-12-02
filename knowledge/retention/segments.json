@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "note": "The 12 core segments. Conditions are written in Klaviyo segment-builder terms. Engagement means opened or clicked an email; open counts are inflated by mail privacy features, so clicks and orders are the safer signal where the platform allows.",
+  "segments": [
+    {
+      "key": "engaged_30",
+      "name": "Engaged, last 30 days",
+      "group": "engagement",
+      "definition": "Opened or clicked an email in the last 30 days, or subscribed in the last 14 days",
+      "klaviyo_conditions": ["Opened Email at least once in the last 30 days", "OR Clicked Email at least once in the last 30 days", "OR Subscribed to List in the last 14 days", "AND Can receive email marketing"],
+      "use_for": "Default audience for regular campaigns, launches and time-sensitive news"
+    },
+    {
+      "key": "semi_engaged_31_90",
+      "name": "Cooling, 31 to 90 days",
+      "group": "engagement",
+      "definition": "No opens or clicks in the last 30 days, but at least one in the last 90 days",
+      "klaviyo_conditions": ["Opened Email zero times in the last 30 days", "AND Clicked Email zero times in the last 30 days", "AND (Opened Email at least once in the last 90 days OR Clicked Email at least once in the last 90 days)"],
+      "use_for": "Fewer, stronger sends: best sellers, big news and re-engagement; lower frequency cap than engaged_30"
+    },
+    {
+      "key": "at_risk_91_180",
+      "name": "At risk, 91 to 180 days",
+      "group": "engagement",
+      "definition": "No opens or clicks in the last 90 days, but at least one in the last 180 days",
+      "klaviyo_conditions": ["Opened Email zero times in the last 90 days", "AND Clicked Email zero times in the last 90 days", "AND (Opened Email at least once in the last 180 days OR Clicked Email at least once in the last 180 days)"],
+      "use_for": "Occasional winback campaigns only; never the weekly calendar"
+    },
+    {
+      "key": "unengaged_120",
+      "name": "Unengaged 120 days (sunset trigger)",
+      "group": "engagement",
+      "definition": "No opens or clicks in the last 120 days and on the list for more than 120 days",
+      "klaviyo_conditions": ["Opened Email zero times in the last 120 days", "AND Clicked Email zero times in the last 120 days", "AND Subscribed to List more than 120 days ago"],
+      "use_for": "Trigger for the sunset flow; exclude from all campaigns"
+    },
+    {
+      "key": "inactive_180",
+      "name": "Inactive 180 days and more",
+      "group": "engagement",
+      "definition": "No opens or clicks in 180 days or more",
+      "klaviyo_conditions": ["Opened Email zero times in the last 180 days", "AND Clicked Email zero times in the last 180 days", "AND Subscribed to List more than 180 days ago"],
+      "use_for": "Suppress after the sunset flow ends; exclude from every send"
+    },
+    {
+      "key": "never_purchased",
+      "name": "Subscribers who never bought",
+      "group": "purchase",
+      "definition": "On the list with zero orders",
+      "klaviyo_conditions": ["Placed Order zero times over all time", "AND Can receive email marketing"],
+      "use_for": "First-order content: proof, objection answers, the welcome benefit"
+    },
+    {
+      "key": "one_time_buyers",
+      "name": "One-time buyers",
+      "group": "purchase",
+      "definition": "Exactly one order",
+      "klaviyo_conditions": ["Placed Order equals 1 time over all time"],
+      "use_for": "Drive the second order: education, one cross-sell, loyalty invite"
+    },
+    {
+      "key": "repeat_buyers",
+      "name": "Repeat buyers",
+      "group": "purchase",
+      "definition": "Two or more orders",
+      "klaviyo_conditions": ["Placed Order at least 2 times over all time"],
+      "use_for": "Loyalty perks, new launches, subscription offers"
+    },
+    {
+      "key": "vip_top_10",
+      "name": "VIP, top 10 percent by spend",
+      "group": "purchase",
+      "definition": "The top tenth of customers by total spend; set the spend line from the brand's own order data",
+      "klaviyo_conditions": ["Historic Customer Lifetime Value is at least the brand's top 10 percent cutoff", "OR Placed Order value over all time at least the cutoff"],
+      "use_for": "Early access, private previews, gifts and personal service; trigger for the VIP flow"
+    },
+    {
+      "key": "category_interest",
+      "name": "Category interest (one per top category)",
+      "group": "interest",
+      "definition": "Viewed, carted or bought from one of the brand's top two categories; build one segment per category",
+      "klaviyo_conditions": ["Viewed Product where Categories contains [category] at least once in the last 90 days", "OR Placed Order where Collections contains [category] at least once over all time"],
+      "use_for": "Category promotions and new products in that category"
+    },
+    {
+      "key": "cart_abandoners_not_in_flow",
+      "name": "Cart abandoners outside the flow",
+      "group": "interest",
+      "definition": "Added to cart or started checkout recently, did not buy, and are not currently in a recovery flow",
+      "klaviyo_conditions": ["Added to Cart at least once in the last 30 days", "AND Placed Order zero times in the last 30 days", "AND Is not in the abandoned cart or abandoned checkout flow"],
+      "use_for": "Extra recovery campaigns and learning which worries stop the order"
+    },
+    {
+      "key": "browse_abandoners_not_in_flow",
+      "name": "Browse abandoners outside the flow",
+      "group": "interest",
+      "definition": "Viewed products recently, did not add to cart or buy, and are not currently in the browse flow",
+      "klaviyo_conditions": ["Viewed Product at least once in the last 30 days", "AND Added to Cart zero times in the last 30 days", "AND Placed Order zero times in the last 30 days", "AND Is not in the browse abandonment flow"],
+      "use_for": "Education, proof and alternative product picks"
+    }
+  ]
+}

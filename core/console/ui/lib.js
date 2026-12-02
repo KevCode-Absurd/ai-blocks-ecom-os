@@ -171,7 +171,8 @@
     const url = path.startsWith("/") ? path : "/api/" + path;
     const isGet = method === "GET" && body === undefined;
     if (!isGet) {
-      const readOnlyPost = (url === "/api/sources/add" && body && !body.save) || url === "/api/desk/founder/cogs/price";
+      const readOnlyPost = (url === "/api/sources/add" && body && !body.save) || url === "/api/desk/founder/cogs/price"
+        || url === "/api/desk/ret/message/lint" || url === "/api/desk/ret/push/preview";
       if (!readOnlyPost) {
         READ_CACHE.clear();
         PREFETCHED.clear();
@@ -1000,16 +1001,17 @@
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   const ORDER = [
-    "brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "mix", "chat",
+    "brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat",
     "today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
     "google-overview", "google-keywords", "google-audit",
     "creative-static", "creative-video", "creative-influencers", "creative-google",
     "seo-geo", "seo-audit", "seo-content",
     "lp-builder", "lp-cro", "lp-speed",
+    "ret-overview", "ret-email", "ret-flows", "ret-messages",
     "profit", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings",
   ];
-  const GROUP_ORDER = [null, "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Weekly review", "Setup & data"];
+  const GROUP_ORDER = [null, "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS", "Weekly review", "Setup & data"];
   const GROUP_OF = {
     today: "Meta Ads", manager: "Meta Ads", actions: "Meta Ads", analysis: "Meta Ads",
     plan: "Meta Ads", launch: "Meta Ads", playbooks: "Meta Ads",
@@ -1026,6 +1028,10 @@
     "lp-builder": "Landing & CRO",
     "lp-cro": "Landing & CRO",
     "lp-speed": "Landing & CRO",
+    "ret-overview": "Email & SMS",
+    "ret-email": "Email & SMS",
+    "ret-flows": "Email & SMS",
+    "ret-messages": "Email & SMS",
     profit: "Weekly review", budget: "Weekly review", pacing: "Weekly review",
     stock: "Weekly review", experiments: "Weekly review", signals: "Weekly review", lift: "Weekly review",
     simulator: "Weekly review", lessons: "Weekly review", valuerules: "Weekly review", ads: "Weekly review",
@@ -1040,15 +1046,16 @@
   const MOBILE_PRIMARY = new Set(["brand-overview", "today", "brandbrain", "manager", "actions"]);
   const SHORT_LABELS = {
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
-    founder: "Founder", manager: "Ads", actions: "Actions", analysis: "Analysis",
+    founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
+    "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
   };
   function groupOf(id) {
     return Object.prototype.hasOwnProperty.call(GROUP_OF, id) ? GROUP_OF[id] : null;
   }
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
-  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder"]);
+  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder", "founder-stock"]);
   const moneyOff = (id) => state.money === false && MONEY_SCREENS.has(id);
 
   /** a screen may set when(state) -> false to stay out of the nav for this brand (Founder: state.brand.founder_mode) */

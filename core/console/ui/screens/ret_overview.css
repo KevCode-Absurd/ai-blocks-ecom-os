@@ -1,0 +1,89 @@
+/* Retention overview (screens/ret_overview.js). Prefix rov-; shared Email & SMS pieces use ret-.
+   Near-monochrome (DESIGN.md 7): status is a 7px dot and a word; violet only for selection and focus. */
+
+/* ---------- shared across the 4 Email & SMS screens */
+.ret-muted { color:var(--muted); font-size:12px; }
+.ret-dot { display:inline-flex; align-items:center; gap:6px; font:500 12px var(--sans); color:var(--text-2); white-space:nowrap; }
+.ret-dot > i { width:7px; height:7px; border-radius:50%; flex:none; background:var(--neutral); }
+.ret-dot.is-ok > i { background:var(--up); }
+.ret-dot.is-draft > i { background:var(--violet); }
+.ret-dot.is-miss > i { background:var(--down); }
+.ret-dot.is-later > i { background:transparent; box-shadow:inset 0 0 0 1.5px var(--neutral); }
+
+.ret-fl { display:grid; gap:4px; font:500 12px var(--sans); color:var(--muted); min-width:0; }
+.ret-fl .field, .ret-fl select, .ret-fl input { width:100%; }
+.ret-ta { width:100%; min-height:72px; padding:8px 10px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--panel); color:var(--text); font:400 13px/1.45 var(--sans); resize:vertical; box-sizing:border-box; }
+.ret-ta:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+
+.ret-checks { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.ret-check { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 10px; align-items:start; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.ret-check:last-child { border-bottom:0; }
+.ret-check > small { grid-column:2; }
+.ret-check-t { min-width:0; overflow-wrap:anywhere; }
+
+.ret-src { display:grid; gap:10px; font-size:12.5px; }
+.ret-src h4 { margin:0 0 4px; font:600 12px var(--sans); color:var(--muted); }
+.ret-src ul { margin:0; padding-left:16px; display:grid; gap:2px; }
+.ret-src li { overflow-wrap:anywhere; }
+.ret-cards { display:flex; flex-wrap:wrap; gap:4px; margin:0; }
+
+.ret-prods { display:flex; flex-wrap:wrap; gap:6px; max-height:180px; overflow:auto; }
+.ret-prod { display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--panel); font:400 12.5px var(--sans); cursor:pointer; max-width:100%; }
+.ret-prod input { accent-color:var(--violet); }
+.ret-prod img { width:28px; height:28px; object-fit:cover; border-radius:4px; flex:none; }
+.ret-prod span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ret-prod:has(input:checked) { border-color:var(--violet); }
+
+.ret-modal { display:grid; gap:10px; font-size:13px; }
+.ret-modal h4 { margin:4px 0 0; font:600 12px var(--sans); color:var(--muted); }
+.ret-safe { margin:0; padding:10px 12px; border-radius:var(--r-md); background:var(--panel-2); box-shadow:var(--sh-inset); }
+.ret-blocked { display:flex; gap:8px; align-items:flex-start; padding:8px 12px; border-radius:var(--r-md); box-shadow:var(--sh-inset); }
+.ret-payloads { margin:0; padding-left:18px; display:grid; gap:8px; }
+.ret-payloads li { overflow-wrap:anywhere; }
+.ret-payloads details { margin-top:4px; }
+.ret-payloads summary { cursor:pointer; color:var(--muted); font-size:12px; }
+.ret-pre { max-height:240px; overflow:auto; margin:6px 0 0; padding:8px 10px; border-radius:var(--r-md); background:var(--panel-2); font:400 11.5px/1.5 var(--mono); white-space:pre-wrap; word-break:break-word; }
+
+.ret-saved { list-style:none; margin:0; padding:0; display:grid; gap:4px; max-height:280px; overflow:auto; }
+.ret-saved button { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; width:100%; padding:6px 8px; border:0; border-radius:var(--r-md); background:transparent; color:var(--text); font:400 13px var(--sans); text-align:left; cursor:pointer; }
+.ret-saved button:hover { background:var(--panel-2); }
+.ret-saved button.on { background:var(--raise); }
+.ret-saved strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ---------- this screen */
+.rov-conns { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:var(--sp-3); }
+.rov-conn { display:grid; gap:6px; align-content:start; padding:12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2); min-width:0; }
+.rov-conn-h { display:flex; align-items:center; gap:6px; font-size:13px; }
+.rov-conn-a { display:flex; gap:6px; flex-wrap:wrap; margin-top:2px; }
+
+.rov-flows { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px; }
+.rov-flow { display:grid; gap:6px; padding:10px; border:1px solid var(--line); border-radius:var(--r-md); min-width:0; }
+.rov-flow.is-later { opacity:.7; }
+.rov-flow-h { display:flex; align-items:center; gap:8px; font-size:13px; min-width:0; }
+.rov-flow-h strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rov-flow-s { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.rov-flow .btn { justify-self:start; }
+.rov-n { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--raise); font:500 11px var(--sans); color:var(--muted); flex:none; }
+
+.rov-big { font:500 24px/1.1 var(--sans); letter-spacing:-0.02em; }
+.rov-stage, .rov-score { display:grid; gap:4px; }
+.rov-audit { display:grid; gap:12px; }
+.rov-fixes { margin:0; padding-left:18px; display:grid; gap:8px; font-size:13px; }
+.rov-fixes li { display:grid; gap:2px; }
+.rov-fixes strong { font-weight:500; }
+.rov-fix-meta { display:flex; flex-wrap:wrap; gap:4px; }
+.rov-share { padding-top:4px; }
+
+.rov-cal { display:grid; gap:8px; }
+.rov-cal-list { display:grid; }
+.rov-cal-row { display:grid; grid-template-columns:120px minmax(0,1fr) auto; gap:10px; align-items:center; padding:7px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.rov-cal-row:last-child { border-bottom:0; }
+.rov-cal-d { color:var(--muted); font-size:12px; }
+.rov-cal-n strong { font-weight:500; }
+.rov-cal-m { display:inline-flex; gap:6px; align-items:center; }
+.rov-caps { margin:0; }
+
+@media (max-width:860px) {
+  .rov-conns { grid-template-columns:minmax(0,1fr); }
+  .rov-cal-row { grid-template-columns:minmax(0,1fr); gap:2px; }
+}

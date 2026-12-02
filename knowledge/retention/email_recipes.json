@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "note": "Module vocabulary, recipes (module arcs) and art directions for the Email studio. Workhorse sends are plain, fast and built to convert; hero sends commit to one art direction. Every headline, button and price stays live HTML text, never baked into an image.",
+  "modules": [
+    {"type": "header", "purpose": "Logo and an optional short nav, so the reader knows who sent it in one glance", "fields": ["logo_url", "logo_alt", "nav_links"]},
+    {"type": "hero", "purpose": "The one message of the email: headline, short subhead, real product or lifestyle photo, and the primary button on the first mobile screen", "fields": ["eyebrow", "headline", "subhead", "image_url", "image_alt", "cta_label", "cta_url", "construction"]},
+    {"type": "text", "purpose": "Short body copy in live text: one idea, two to four lines", "fields": ["heading", "body"]},
+    {"type": "product_feature", "purpose": "One product with its photo, name, one-line use case and a link; price only on sale sends", "fields": ["product_id", "title", "image_url", "image_alt", "line", "price", "cta_label", "cta_url"]},
+    {"type": "product_grid", "purpose": "Two to four related products, each with photo, name and link", "fields": ["heading", "product_ids", "columns"]},
+    {"type": "proof", "purpose": "Real reviews, ratings or press from the Brand Brain, chosen to answer a buying worry", "fields": ["heading", "items", "source"]},
+    {"type": "offer", "purpose": "The owner approved offer: what it is, the code or link, and the real end time", "fields": ["headline", "code", "terms", "ends_at"]},
+    {"type": "steps", "purpose": "Numbered how-to or timeline: how to use, what happens next, when to expect results", "fields": ["heading", "items"]},
+    {"type": "faq", "purpose": "Top buying worries with short answers and the store's policy facts", "fields": ["heading", "items"]},
+    {"type": "founder_note", "purpose": "A short plain note signed by a real person", "fields": ["body", "signature_name", "signature_role", "photo_url"]},
+    {"type": "cta", "purpose": "A bulletproof button (table cell or VML), repeated lower in long emails", "fields": ["label", "url", "style"]},
+    {"type": "divider", "purpose": "Space or a soft rule between sections; prefer color shifts over hard lines", "fields": ["style", "height"]},
+    {"type": "footer", "purpose": "Shop-by-category links, social links, the business address and the unsubscribe link", "fields": ["category_links", "social_links", "address", "unsubscribe_tag", "preferences_link"]}
+  ],
+  "recipes": [
+    {"key": "welcome_offer", "name": "Welcome with the promised benefit", "tier": "workhorse", "arc": ["header", "hero", "offer", "cta", "proof", "product_grid", "footer"], "best_for": ["welcome"]},
+    {"key": "brand_story", "name": "Why we exist", "tier": "workhorse", "arc": ["header", "hero", "founder_note", "text", "proof", "cta", "footer"], "best_for": ["welcome", "campaign"]},
+    {"key": "proof_wall", "name": "Customers say it best", "tier": "workhorse", "arc": ["header", "hero", "proof", "product_feature", "cta", "footer"], "best_for": ["welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon", "campaign"]},
+    {"key": "objection_faq", "name": "Answers before you buy", "tier": "workhorse", "arc": ["header", "hero", "faq", "proof", "cta", "footer"], "best_for": ["welcome", "abandoned_checkout", "abandoned_cart"]},
+    {"key": "cart_reminder", "name": "Still in your cart", "tier": "workhorse", "arc": ["header", "hero", "product_feature", "cta", "proof", "footer"], "best_for": ["abandoned_checkout", "abandoned_cart"]},
+    {"key": "cart_objection", "name": "Cart with worries answered", "tier": "workhorse", "arc": ["header", "text", "product_feature", "faq", "cta", "footer"], "best_for": ["abandoned_checkout", "abandoned_cart"]},
+    {"key": "last_call", "name": "Last call", "tier": "workhorse", "arc": ["header", "offer", "cta", "product_grid", "footer"], "best_for": ["welcome", "abandoned_checkout", "winback", "campaign"]},
+    {"key": "browse_light", "name": "Light browse nudge", "tier": "workhorse", "arc": ["header", "hero", "product_feature", "product_grid", "proof", "footer"], "best_for": ["browse_abandon"]},
+    {"key": "order_next_steps", "name": "What happens next", "tier": "workhorse", "arc": ["header", "hero", "steps", "founder_note", "footer"], "best_for": ["post_purchase_education"]},
+    {"key": "how_to_use", "name": "Get the result faster", "tier": "workhorse", "arc": ["header", "hero", "steps", "faq", "cta", "footer"], "best_for": ["post_purchase_education", "replenishment"]},
+    {"key": "cross_sell_single", "name": "One natural add-on", "tier": "workhorse", "arc": ["header", "text", "product_feature", "proof", "cta", "footer"], "best_for": ["post_purchase_education", "vip"]},
+    {"key": "review_ask", "name": "Review ask", "tier": "workhorse", "arc": ["header", "text", "cta", "proof", "footer"], "best_for": ["review_request"]},
+    {"key": "replenish_nudge", "name": "Running low", "tier": "workhorse", "arc": ["header", "hero", "product_feature", "cta", "steps", "footer"], "best_for": ["replenishment"]},
+    {"key": "winback", "name": "Come back", "tier": "workhorse", "arc": ["header", "hero", "text", "product_grid", "offer", "cta", "footer"], "best_for": ["winback"]},
+    {"key": "vip_access", "name": "Earned access", "tier": "workhorse", "arc": ["header", "hero", "text", "product_grid", "cta", "footer"], "best_for": ["vip", "post_purchase_education"]},
+    {"key": "sunset_stay", "name": "Stay or go", "tier": "workhorse", "arc": ["header", "text", "cta", "footer"], "best_for": ["sunset"]},
+    {"key": "plain_note", "name": "Plain text founder note", "tier": "workhorse", "arc": ["founder_note", "cta", "footer"], "best_for": ["campaign", "welcome", "winback", "vip"]},
+    {"key": "microtopic", "name": "One takeaway", "tier": "workhorse", "arc": ["header", "hero", "text", "steps", "product_feature", "cta", "footer"], "best_for": ["campaign"]},
+    {"key": "editorial_diagnosis", "name": "Diagnosis to product", "tier": "hero", "arc": ["header", "hero", "text", "text", "product_feature", "proof", "product_grid", "footer"], "best_for": ["campaign"]},
+    {"key": "launch_hero", "name": "Launch", "tier": "hero", "arc": ["header", "hero", "product_feature", "steps", "proof", "cta", "footer"], "best_for": ["campaign"]},
+    {"key": "promo_hero", "name": "Big sale", "tier": "hero", "arc": ["header", "hero", "offer", "product_grid", "proof", "cta", "footer"], "best_for": ["campaign"]}
+  ],
+  "art_directions": [
+    {"key": "clean_editorial", "name": "Clean editorial", "palette_rule": "Mostly the brand's light background with one accent color for buttons and small highlights", "type_rule": "Brand heading font for headlines, a web-safe sans serif fallback, generous line height, short lines"},
+    {"key": "bold_color_block", "name": "Bold color blocks", "palette_rule": "Large sections in the brand's two strongest colors; check text contrast on every block", "type_rule": "Heavy, tight headlines of four to seven words; body text stays plain and readable"},
+    {"key": "warm_founder", "name": "Warm and personal", "palette_rule": "Soft off-white or paper tone, brand color used only for links and the signature", "type_rule": "Body text leads; headings small; reads like a letter"},
+    {"key": "dark_premium", "name": "Dark premium", "palette_rule": "Near-black background with the brand's light color and one metallic or bright accent; test the dark-mode render", "type_rule": "Wide letter spacing on small caps eyebrows, refined heading font, light body weight"},
+    {"key": "playful_pop", "name": "Playful pop", "palette_rule": "Bright brand colors with stickers, badges and shapes that cross section edges", "type_rule": "Big rounded headlines, short punchy lines, badges in caps"},
+    {"key": "natural_soft", "name": "Natural and soft", "palette_rule": "Muted earth or pastel tones from the product photos, soft gradients between sections", "type_rule": "Gentle serif or rounded sans headings, calm body text, no all caps"},
+    {"key": "flat_urgent", "name": "Flat and urgent", "palette_rule": "One flat high-contrast color and white; no gradients; the flattest look in the program on purpose", "type_rule": "Very large time or offer line, one short sentence, a big button"}
+  ]
+}

@@ -363,8 +363,8 @@ def test_knowledge_and_test_sources(tmp_path):
     lib = desk_rag.library_summary(root)
     assert pc["status"] == "ok" and pc["rows"] == lib["total_cards"]
     by_dom = {d["id"]: d["cards"] for d in pc["domains"]}
-    assert set(by_dom) == {"meta", "creative", "landing_cro", "google_ads", "seo_aeo"}
-    for dom in ("creative", "landing_cro", "google_ads", "seo_aeo"):
+    assert set(by_dom) == {"meta", "creative", "landing_cro", "google_ads", "seo_aeo", "email_sms"}
+    for dom in ("creative", "landing_cro", "google_ads", "seo_aeo", "email_sms"):
         assert by_dom[dom] == lib["domains"][dom] and by_dom[dom] > 0
     assert any(p["path"].startswith("knowledge/playbooks/creative/") for p in pc["landing"])
     assert {"id": "experiment-log", "label": "Experiment Log"} in pc["screens"]

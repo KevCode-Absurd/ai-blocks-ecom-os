@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "note": "Only numbers a source states, each pointing at the card that carries it and its source. These are practitioner figures (tier 3), not platform guarantees; compare against the brand's own data first. stage is starting, growing, established or any.",
+  "items": [
+    {
+      "key": "welcome_share_of_email_revenue",
+      "label": "Welcome series share of email revenue (floor for a working series)",
+      "value": ">= 20",
+      "unit": "percent of email revenue",
+      "stage": "any",
+      "card": "EM-FLW-0002"
+    },
+    {
+      "key": "welcome_email_count",
+      "label": "Welcome series length",
+      "value": "4-6",
+      "unit": "emails",
+      "stage": "any",
+      "card": "EM-FLW-0002"
+    },
+    {
+      "key": "welcome_purchase_window",
+      "label": "Window when most welcome orders happen",
+      "value": "72",
+      "unit": "hours after signup",
+      "stage": "any",
+      "card": "EM-FLW-0002"
+    },
+    {
+      "key": "flows_share_of_email_revenue",
+      "label": "Share of email revenue from automated flows",
+      "value": "about 50",
+      "unit": "percent of email revenue",
+      "stage": "growing",
+      "card": "EM-FLW-0011"
+    },
+    {
+      "key": "email_share_of_store_revenue",
+      "label": "Email share of total store revenue a practitioner reports for full programs",
+      "value": "30-50",
+      "unit": "percent of store revenue",
+      "stage": "established",
+      "card": "EM-CAL-0003"
+    },
+    {
+      "key": "abandon_first_touch_delay",
+      "label": "Delay before the first cart or checkout reminder",
+      "value": "15-60",
+      "unit": "minutes",
+      "stage": "any",
+      "card": "EM-FLW-0004"
+    },
+    {
+      "key": "abandon_email_count",
+      "label": "Cart and checkout recovery emails",
+      "value": "3-6",
+      "unit": "emails",
+      "stage": "any",
+      "card": "EM-FLW-0004"
+    },
+    {
+      "key": "winback_start",
+      "label": "When to start the winback flow",
+      "value": "2",
+      "unit": "times the median days between orders",
+      "stage": "growing",
+      "card": "EM-FLW-0007"
+    },
+    {
+      "key": "winback_reactivation",
+      "label": "Share of a lapsed list one good winback sequence can bring back",
+      "value": "5-15",
+      "unit": "percent of lapsed profiles",
+      "stage": "growing",
+      "card": "EM-FLW-0007"
+    },
+    {
+      "key": "sunset_trigger_days",
+      "label": "Days without opens or clicks before the sunset flow",
+      "value": "120",
+      "unit": "days",
+      "stage": "any",
+      "card": "EM-FLW-0008"
+    },
+    {
+      "key": "suppress_after_days",
+      "label": "Days without opens before suppression",
+      "value": "180",
+      "unit": "days",
+      "stage": "any",
+      "card": "EM-DLV-0005"
+    },
+    {
+      "key": "review_ask_default",
+      "label": "Review ask timing, most categories",
+      "value": "10-14",
+      "unit": "days after purchase",
+      "stage": "any",
+      "card": "EM-CXP-0003"
+    },
+    {
+      "key": "review_ask_beauty",
+      "label": "Review ask timing, beauty and skincare",
+      "value": "14-21",
+      "unit": "days",
+      "stage": "any",
+      "card": "EM-CXP-0003"
+    },
+    {
+      "key": "review_ask_supplements",
+      "label": "Review ask timing, supplements",
+      "value": ">= 30",
+      "unit": "days",
+      "stage": "any",
+      "card": "EM-CXP-0003"
+    },
+    {
+      "key": "repeat_rate_with_post_purchase",
+      "label": "Repeat purchase rate an agency reports for clients with a deliberate post-purchase sequence",
+      "value": ">= 40",
+      "unit": "percent of customers",
+      "stage": "established",
+      "card": "EM-CXP-0001"
+    },
+    {
+      "key": "wismo_share_of_tickets",
+      "label": "Where-is-my-order share of support tickets",
+      "value": "30-50",
+      "unit": "percent of tickets",
+      "stage": "any",
+      "card": "EM-CXP-0004"
+    },
+    {
+      "key": "bad_return_churn",
+      "label": "Shoppers who say they leave a brand after a bad return",
+      "value": "71",
+      "unit": "percent of shoppers",
+      "stage": "any",
+      "card": "EM-CXP-0006"
+    },
+    {
+      "key": "campaigns_per_week",
+      "label": "Campaigns per week to the engaged segment",
+      "value": "3-4",
+      "unit": "campaigns per week",
+      "stage": "growing",
+      "card": "EM-CAL-0001"
+    },
+    {
+      "key": "non_discount_ratio",
+      "label": "Value emails for every discount email",
+      "value": "10:1",
+      "unit": "ratio",
+      "stage": "any",
+      "card": "EM-CAL-0003"
+    },
+    {
+      "key": "graphic_to_text_ratio",
+      "label": "Designed emails for every plain text email",
+      "value": "3-4:1",
+      "unit": "ratio",
+      "stage": "any",
+      "card": "EM-CPY-0004"
+    },
+    {
+      "key": "spam_complaint_max",
+      "label": "Spam complaint rate ceiling",
+      "value": "0.3",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-DLV-0002"
+    },
+    {
+      "key": "spam_complaint_target",
+      "label": "Spam complaint rate target",
+      "value": "0.1",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-DLV-0002"
+    },
+    {
+      "key": "bounce_rate_max",
+      "label": "Bounce rate ceiling",
+      "value": "1",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-DLV-0002"
+    },
+    {
+      "key": "email_unsubscribe_typical",
+      "label": "Typical email unsubscribe rate per send",
+      "value": "about 0.3",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-SMS-0001"
+    },
+    {
+      "key": "sms_unsubscribe_typical",
+      "label": "SMS unsubscribe rate per send when used like email",
+      "value": "3-5",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-SMS-0001"
+    },
+    {
+      "key": "sms_campaigns_per_week",
+      "label": "SMS campaigns per week",
+      "value": "1-2",
+      "unit": "campaigns per week",
+      "stage": "any",
+      "card": "EM-SMS-0001"
+    },
+    {
+      "key": "sms_segment_chars",
+      "label": "Characters in one standard SMS segment",
+      "value": "160",
+      "unit": "characters",
+      "stage": "any",
+      "card": "EM-SMS-0002"
+    },
+    {
+      "key": "mms_cost_multiple",
+      "label": "MMS cost compared with a plain SMS",
+      "value": "2-3",
+      "unit": "times",
+      "stage": "any",
+      "card": "EM-SMS-0002"
+    },
+    {
+      "key": "sms_click_rate",
+      "label": "SMS campaign click rate range to aim for",
+      "value": "5-15",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-SMS-0007"
+    },
+    {
+      "key": "sms_unsubscribe_max",
+      "label": "SMS unsubscribe rate per campaign to stay under",
+      "value": "1",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-SMS-0007"
+    },
+    {
+      "key": "sms_suppress_no_click",
+      "label": "Texts with no click before suppressing a subscriber",
+      "value": "15",
+      "unit": "messages",
+      "stage": "growing",
+      "card": "EM-SMS-0007"
+    },
+    {
+      "key": "sms_first_30_day_buyers",
+      "label": "Share of new SMS subscribers who buy in their first 30 days (vendor figure)",
+      "value": "25",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-SMS-0008"
+    },
+    {
+      "key": "sms_monthly_messages_tested",
+      "label": "Messages per subscriber per month a vendor says showed no rise in unsubscribes",
+      "value": "about 8",
+      "unit": "messages per month",
+      "stage": "established",
+      "card": "EM-SMS-0008"
+    },
+    {
+      "key": "popup_capture_target",
+      "label": "Signup form capture rate target",
+      "value": "8-12",
+      "unit": "percent of visitors",
+      "stage": "any",
+      "card": "EM-LST-0001"
+    },
+    {
+      "key": "popup_capture_typical",
+      "label": "Typical signup form capture rate",
+      "value": "1-3",
+      "unit": "percent of visitors",
+      "stage": "any",
+      "card": "EM-LST-0001"
+    },
+    {
+      "key": "popup_delay",
+      "label": "Signup form delay before it shows",
+      "value": "4-12",
+      "unit": "seconds",
+      "stage": "any",
+      "card": "EM-LST-0001"
+    },
+    {
+      "key": "preview_text_open_lift",
+      "label": "Open rate lift claimed for written preview text",
+      "value": "up to 24",
+      "unit": "percent",
+      "stage": "any",
+      "card": "EM-CPY-0005"
+    },
+    {
+      "key": "conversational_text_length",
+      "label": "Length for a conversational text that reads human",
+      "value": "80",
+      "unit": "characters",
+      "stage": "any",
+      "card": "EM-SMS-0009"
+    }
+  ]
+}

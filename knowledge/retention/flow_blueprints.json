@@ -1,0 +1,308 @@
+{
+  "version": 1,
+  "note": "The core flows, message by message. delay_hours counts from the flow trigger when delay_from is trigger, or from the step before when it is previous. A step with a condition is sent only when the condition holds. SMS and WhatsApp steps need consent for that channel; when both exist for a profile, send one of them, not both. Nothing here sends anything: the desk builds drafts.",
+  "stages": {
+    "starting": ["welcome", "abandoned_checkout", "post_purchase_education"],
+    "growing": ["welcome", "abandoned_checkout", "post_purchase_education", "abandoned_cart", "browse_abandon", "review_request", "winback"],
+    "established": ["welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon", "post_purchase_education", "review_request", "replenishment", "winback", "vip", "sunset"]
+  },
+  "flows": [
+    {
+      "key": "welcome",
+      "name": "Welcome series",
+      "build_order": 1,
+      "tier": "S",
+      "min_stage": "starting",
+      "trigger": {"type": "list", "metric": "Subscribed to List"},
+      "filters": ["Placed Order zero times since starting this flow"],
+      "exit_conditions": ["Placed Order"],
+      "goal": "Turn a new subscriber into a first order while the interest is fresh, and set what the emails will be about.",
+      "kpi": "Placed order rate per recipient; share of email revenue (a working welcome series earns at least a fifth of it)",
+      "steps": [
+        {"delay_hours": 0, "delay_from": "trigger", "channel": "email", "goal": "Thank them, deliver what the signup form promised and show the best sellers", "framework": "welcome_offer", "recipe": "welcome_offer", "condition": null},
+        {"delay_hours": 0, "delay_from": "trigger", "channel": "sms", "goal": "Confirm the SMS signup and deliver the same promised benefit in one short text", "framework": "welcome_offer", "recipe": null, "condition": "Profile gave SMS consent at signup"},
+        {"delay_hours": 24, "delay_from": "trigger", "channel": "email", "goal": "Tell why the brand exists and who it is for", "framework": "brand_story", "recipe": "brand_story", "condition": null},
+        {"delay_hours": 72, "delay_from": "trigger", "channel": "email", "goal": "Show real customer proof matched to the top buying worries", "framework": "proof_stack", "recipe": "proof_wall", "condition": null},
+        {"delay_hours": 120, "delay_from": "trigger", "channel": "email", "goal": "Answer the remaining objections with policy facts: shipping, returns, guarantee", "framework": "objection_faq", "recipe": "objection_faq", "condition": null},
+        {"delay_hours": 160, "delay_from": "trigger", "channel": "sms", "goal": "One short reminder that the welcome benefit ends soon", "framework": "last_chance", "recipe": null, "condition": "SMS consent and the welcome offer has an owner approved end date"},
+        {"delay_hours": 168, "delay_from": "trigger", "channel": "email", "goal": "Final reminder that the welcome benefit ends, if it has an end date", "framework": "last_chance", "recipe": "last_call", "condition": "The welcome offer has an owner approved end date"}
+      ],
+      "category_notes": {
+        "beauty": "Lean on education: how to use, how to layer with other products and when results show.",
+        "supplements": "Build trust first: ingredients, sourcing and any studies the brand can cite; expect heavy objection handling.",
+        "fashion": "Lead with imagery and styling; add a fit and size guide to the objection email.",
+        "home": "Longer decisions: give room photos, materials and care facts, and do not rush the offer.",
+        "food": "Show how it is used in real meals; point to a subscription if the store has one.",
+        "pet": "Ask for the pet's type and size early and use it to personalize later emails.",
+        "baby": "Safety and trust come first: certifications, materials and how the brand tests.",
+        "fitness": "Tie the welcome to the reader's goal and the routine the product fits into.",
+        "jewelry": "Answer authenticity, material, sizing and care questions; highlight gifting if buyers often gift."
+      },
+      "cards": ["EM-FLW-0001", "EM-FLW-0002", "EM-FLW-0006", "EM-LST-0001", "EM-SMS-0003"]
+    },
+    {
+      "key": "abandoned_checkout",
+      "name": "Abandoned checkout",
+      "build_order": 2,
+      "tier": "S",
+      "min_stage": "starting",
+      "trigger": {"type": "metric", "metric": "Started Checkout"},
+      "filters": ["Placed Order zero times since starting this flow", "Has not been in this flow in the last 7 days"],
+      "exit_conditions": ["Placed Order"],
+      "goal": "Recover checkouts that were started but not paid for, the highest-intent moment in the program.",
+      "kpi": "Recovered orders and revenue per recipient",
+      "steps": [
+        {"delay_hours": 1, "delay_from": "trigger", "channel": "email", "goal": "Plain reminder with the exact items and a link back to checkout", "framework": "gentle_reminder", "recipe": "cart_reminder", "condition": null},
+        {"delay_hours": 2, "delay_from": "trigger", "channel": "sms", "goal": "One text with the checkout link; the only SMS for this abandonment", "framework": "gentle_reminder", "recipe": null, "condition": "SMS consent and no WhatsApp opt-in"},
+        {"delay_hours": 2, "delay_from": "trigger", "channel": "whatsapp", "goal": "One approved WhatsApp template with the checkout link, in place of the SMS", "framework": "gentle_reminder", "recipe": null, "condition": "WhatsApp marketing opt-in on file (common for India brands); send instead of the SMS step"},
+        {"delay_hours": 24, "delay_from": "trigger", "channel": "email", "goal": "Answer the worries that stop checkouts: shipping cost and time, returns, payment options, fit or use", "framework": "objection_faq", "recipe": "cart_objection", "condition": null},
+        {"delay_hours": 48, "delay_from": "trigger", "channel": "email", "goal": "Reviews of the items left in the checkout", "framework": "proof_stack", "recipe": "proof_wall", "condition": null},
+        {"delay_hours": 72, "delay_from": "trigger", "channel": "email", "goal": "Last reminder; add the recovery offer only if the owner approved one", "framework": "incentive_reminder", "recipe": "last_call", "condition": "Use incentive_reminder only with an owner approved recovery offer; otherwise send gentle_reminder"}
+      ],
+      "category_notes": {
+        "beauty": "Name the shade or skin type match in the objection email; shade worry is a common stall.",
+        "supplements": "Answer dose, taste and ingredient worries; mention the subscription option only if it exists.",
+        "fashion": "Put the size guide and the exchange policy in the 24 hour email.",
+        "home": "High order value means a longer decision: keep all four emails and add delivery and assembly facts.",
+        "food": "Mention shelf life and delivery speed; keep the sequence short.",
+        "pet": "Reassure on picky eaters or fit by pet size, with reviews from owners of similar pets.",
+        "baby": "Safety facts and return terms carry the most weight here.",
+        "fitness": "Show results from people with the same goal; answer taste or fit worries.",
+        "jewelry": "Answer authenticity, plating or purity, sizing and secure delivery questions; for prepaid versus cash on delivery markets, show the payment options the store offers."
+      },
+      "cards": ["EM-FLW-0003", "EM-FLW-0004", "EM-FLW-0006", "EM-SMS-0003", "EM-WAP-0003"]
+    },
+    {
+      "key": "abandoned_cart",
+      "name": "Abandoned cart",
+      "build_order": 3,
+      "tier": "S",
+      "min_stage": "growing",
+      "trigger": {"type": "metric", "metric": "Added to Cart"},
+      "filters": ["Started Checkout zero times since starting this flow", "Placed Order zero times since starting this flow", "Has not been in this flow in the last 7 days"],
+      "exit_conditions": ["Started Checkout", "Placed Order"],
+      "goal": "Catch shoppers who added to cart but never reached checkout; this audience is invisible to the checkout flow.",
+      "kpi": "Recovered orders and revenue per recipient",
+      "steps": [
+        {"delay_hours": 1, "delay_from": "trigger", "channel": "email", "goal": "Show the cart items with a link back", "framework": "gentle_reminder", "recipe": "cart_reminder", "condition": null},
+        {"delay_hours": 24, "delay_from": "trigger", "channel": "email", "goal": "Answer the top worries for the items in the cart", "framework": "objection_faq", "recipe": "cart_objection", "condition": null},
+        {"delay_hours": 72, "delay_from": "trigger", "channel": "email", "goal": "Reviews of the cart items", "framework": "proof_stack", "recipe": "proof_wall", "condition": null}
+      ],
+      "category_notes": {
+        "beauty": "Show the product in use and the result timeline.",
+        "supplements": "Lead with taste and ingredient reviews.",
+        "fashion": "High volume flow for fashion: include a size guide and styling ideas.",
+        "home": "Add dimensions and room photos; buyers often compare.",
+        "food": "Keep it light; one recipe idea helps.",
+        "pet": "Use reviews from owners of the same pet type.",
+        "baby": "Repeat safety and material facts.",
+        "fitness": "Tie the item back to the goal it serves.",
+        "jewelry": "Show the piece worn, with size and material facts."
+      },
+      "cards": ["EM-FLW-0003", "EM-FLW-0006"]
+    },
+    {
+      "key": "browse_abandon",
+      "name": "Browse abandonment",
+      "build_order": 4,
+      "tier": "A",
+      "min_stage": "growing",
+      "trigger": {"type": "metric", "metric": "Viewed Product"},
+      "filters": ["Added to Cart zero times since starting this flow", "Placed Order zero times since starting this flow", "Has not been in this flow in the last 14 days"],
+      "exit_conditions": ["Added to Cart", "Placed Order"],
+      "goal": "Bring back known visitors who looked at a product, with a light reminder and proof, never a discount.",
+      "kpi": "Click rate and placed order rate per recipient",
+      "steps": [
+        {"delay_hours": 2, "delay_from": "trigger", "channel": "email", "goal": "Light reminder: the viewed product plus two related picks", "framework": "browse_reminder", "recipe": "browse_light", "condition": null},
+        {"delay_hours": 48, "delay_from": "trigger", "channel": "email", "goal": "Proof and objection answers for the viewed product", "framework": "proof_stack", "recipe": "proof_wall", "condition": null}
+      ],
+      "category_notes": {
+        "beauty": "Add how-to content for the viewed product.",
+        "supplements": "Answer ingredient questions rather than pushing the sale.",
+        "fashion": "Especially strong for fashion: browsing is how people shop; show similar styles.",
+        "home": "Show the product in a room and similar items in other sizes.",
+        "food": "Show bundles or best sellers next to the viewed item.",
+        "pet": "Match related picks to the pet type if known.",
+        "baby": "Show age-matched related items if the age is known.",
+        "fitness": "Pair the viewed item with its routine.",
+        "jewelry": "Show matching pieces from the same collection."
+      },
+      "cards": ["EM-FLW-0005", "EM-FLW-0006"]
+    },
+    {
+      "key": "post_purchase_education",
+      "name": "Post-purchase education",
+      "build_order": 5,
+      "tier": "S",
+      "min_stage": "starting",
+      "trigger": {"type": "metric", "metric": "Placed Order"},
+      "filters": ["Has not been in this flow in the last 30 days"],
+      "exit_conditions": [],
+      "goal": "Help the customer get the result they bought the product for, which cuts returns and raises repeat orders.",
+      "kpi": "Repeat purchase rate at 30, 60 and 90 days; return rate",
+      "steps": [
+        {"delay_hours": 0, "delay_from": "trigger", "channel": "email", "goal": "Confirm the choice with a specific reason, say when it ships and what comes next", "framework": "order_expectations", "recipe": "order_next_steps", "condition": null},
+        {"delay_hours": 48, "delay_from": "trigger", "channel": "email", "goal": "Teach how to get the result faster, tied to the job the product was bought for", "framework": "usage_education", "recipe": "how_to_use", "condition": "Split content by product category when the store has distinct lines"},
+        {"delay_hours": 48, "delay_from": "trigger", "channel": "whatsapp", "goal": "Short usage tip with a link to the full guide", "framework": "usage_education", "recipe": null, "condition": "WhatsApp marketing opt-in on file; optional for India brands"},
+        {"delay_hours": 144, "delay_from": "trigger", "channel": "email", "goal": "Check in and suggest one product that pairs with the first", "framework": "single_cross_sell", "recipe": "cross_sell_single", "condition": "Skip if the customer already bought the paired product"},
+        {"delay_hours": 480, "delay_from": "trigger", "channel": "email", "goal": "Invite them into the loyalty program or member perks", "framework": "vip_access", "recipe": "vip_access", "condition": "Only if the brand runs a loyalty program; skip if already a member"}
+      ],
+      "category_notes": {
+        "beauty": "Build a routine: steps, layering and when to expect results.",
+        "supplements": "Explain when to take it and how long results take; set expectations to prevent early drop-off.",
+        "fashion": "Care instructions and styling ideas; the exchange path if the fit is wrong.",
+        "home": "Assembly, care and room ideas; cross-sell to complete the room.",
+        "food": "Recipes and storage tips in the education email.",
+        "pet": "Transition tips for food or gear, by pet size.",
+        "baby": "Safety and correct use come first.",
+        "fitness": "Link use to the goal and a simple plan.",
+        "jewelry": "Care, storage and cleaning; how to check the purity or plating mark if the brand offers one."
+      },
+      "cards": ["EM-CXP-0001", "EM-CXP-0002", "EM-CXP-0004", "EM-FLW-0006"]
+    },
+    {
+      "key": "review_request",
+      "name": "Review request",
+      "build_order": 6,
+      "tier": "A",
+      "min_stage": "growing",
+      "trigger": {"type": "metric", "metric": "Fulfilled Order"},
+      "filters": ["Placed Order at least once", "Has not been in this flow in the last 30 days"],
+      "exit_conditions": ["Submitted Review"],
+      "goal": "Ask for a review when the customer has had time to get the result, so the review names the real benefit and the real worry.",
+      "kpi": "Review submission rate; share of reviews with photos",
+      "steps": [
+        {"delay_hours": 240, "delay_from": "trigger", "channel": "email", "goal": "Ask how it is going and link to a one-click review form", "framework": "review_ask", "recipe": "review_ask", "condition": "Shift the delay to the category's time to result (see category_notes)"},
+        {"delay_hours": 168, "delay_from": "previous", "channel": "email", "goal": "One reminder with customer photos as examples", "framework": "review_ask", "recipe": "review_ask", "condition": "Has not left a review"}
+      ],
+      "category_notes": {
+        "beauty": "Ask at 14 to 21 days after delivery; results need time to show.",
+        "supplements": "Ask at 30 days or later; effects take time.",
+        "fashion": "Ask soon after the first wear, around 7 to 10 days after delivery, and ask about fit.",
+        "home": "Ask after setup and a couple of weeks of use.",
+        "food": "Ask within a week; the product is used fast.",
+        "pet": "Ask after the pet has used or eaten it for a week or two.",
+        "baby": "Ask after a few weeks of use; ask about safety and ease.",
+        "fitness": "Ask after a few weeks of the routine.",
+        "jewelry": "Ask after the first wear or the gifting occasion; invite a photo."
+      },
+      "cards": ["EM-CXP-0003"]
+    },
+    {
+      "key": "replenishment",
+      "name": "Replenishment",
+      "build_order": 7,
+      "tier": "A",
+      "min_stage": "established",
+      "trigger": {"type": "metric", "metric": "Placed Order"},
+      "filters": ["Order contains a consumable product", "Placed Order zero times since starting this flow"],
+      "exit_conditions": ["Placed Order"],
+      "goal": "Remind customers to reorder just before they run out.",
+      "kpi": "Reorder rate within the replenishment window",
+      "steps": [
+        {"delay_hours": 600, "delay_from": "trigger", "channel": "email", "goal": "Running low reminder with a one-click reorder", "framework": "replenish_reminder", "recipe": "replenish_nudge", "condition": "Delay = replenishment days minus 5 days (median gap between repeat orders of the same product, or the category default); 600 hours fits a 30 day product"},
+        {"delay_hours": 48, "delay_from": "previous", "channel": "whatsapp", "goal": "Short reorder reminder with the product link", "framework": "replenish_reminder", "recipe": null, "condition": "WhatsApp marketing opt-in on file; optional for India brands"},
+        {"delay_hours": 168, "delay_from": "previous", "channel": "email", "goal": "Final reminder with how-to-use tips for the next pack", "framework": "usage_education", "recipe": "how_to_use", "condition": "Has not reordered"}
+      ],
+      "category_notes": {
+        "beauty": "Set by product size: often 30, 60 or 90 days.",
+        "supplements": "Match the pack count: a 30 serving pack lasts about 30 days; push a subscription if one exists.",
+        "fashion": "Rarely fits; use only for basics such as socks or innerwear.",
+        "home": "Only for consumables such as refills and filters.",
+        "food": "Fast use: time it short and consider a subscription.",
+        "pet": "Work it out from pet size and pack size.",
+        "baby": "Fast use for consumables; move to age-based flows as the child grows.",
+        "fitness": "For consumables such as protein; time it by servings.",
+        "jewelry": "Does not fit most jewelry; use only for care kits or cleaning products."
+      },
+      "cards": ["EM-FLW-0009"]
+    },
+    {
+      "key": "winback",
+      "name": "Winback",
+      "build_order": 8,
+      "tier": "A",
+      "min_stage": "growing",
+      "trigger": {"type": "metric", "metric": "Placed Order"},
+      "filters": ["Placed Order zero times since starting this flow"],
+      "exit_conditions": ["Placed Order"],
+      "goal": "Bring back customers who have gone past their normal reorder time.",
+      "kpi": "Share of lapsed customers who order again",
+      "steps": [
+        {"delay_hours": 1440, "delay_from": "trigger", "channel": "email", "goal": "Check in and show what is new or most loved", "framework": "winback_checkin", "recipe": "winback", "condition": "Delay = twice the brand's median days between orders; 1440 hours fits a 30 day order cycle"},
+        {"delay_hours": 168, "delay_from": "previous", "channel": "email", "goal": "Proof from customers who came back, and best sellers", "framework": "proof_stack", "recipe": "proof_wall", "condition": null},
+        {"delay_hours": 168, "delay_from": "previous", "channel": "email", "goal": "Last reminder; add an offer only if the owner approved one", "framework": "incentive_reminder", "recipe": "last_call", "condition": "Use incentive_reminder only with an owner approved offer; otherwise winback_checkin"}
+      ],
+      "category_notes": {
+        "beauty": "Show new launches and routine refreshes.",
+        "supplements": "Remind them why they started and what consistency does.",
+        "fashion": "New season arrivals and restocks of sizes they bought.",
+        "home": "Long cycles: start late and lead with new collections.",
+        "food": "Short cycles: start early with new flavors.",
+        "pet": "Use the pet profile: new items for their pet type.",
+        "baby": "Move to the next age stage's products.",
+        "fitness": "Tie to seasonal goals such as a new year or a race season.",
+        "jewelry": "Tie to the next gifting occasion or a new collection."
+      },
+      "cards": ["EM-FLW-0007", "EM-FLW-0006"]
+    },
+    {
+      "key": "vip",
+      "name": "VIP and loyalty",
+      "build_order": 9,
+      "tier": "A",
+      "min_stage": "established",
+      "trigger": {"type": "segment", "metric": null, "segment": "vip_top_10"},
+      "filters": ["Has not been in this flow in the last 90 days"],
+      "exit_conditions": [],
+      "goal": "Treat the top customers differently with access and recognition rather than bigger discounts.",
+      "kpi": "Repeat rate and revenue of the VIP segment",
+      "steps": [
+        {"delay_hours": 0, "delay_from": "trigger", "channel": "email", "goal": "Tell them they are in the top group and what access that brings", "framework": "vip_access", "recipe": "vip_access", "condition": null},
+        {"delay_hours": 0, "delay_from": "trigger", "channel": "sms", "goal": "Short note with the member perk link", "framework": "vip_access", "recipe": null, "condition": "SMS consent"},
+        {"delay_hours": 336, "delay_from": "trigger", "channel": "email", "goal": "A note from the founder and early access to the next drop", "framework": "founder_note", "recipe": "plain_note", "condition": null}
+      ],
+      "category_notes": {
+        "beauty": "Early access to launches and samples of new shades.",
+        "supplements": "Subscription perks and early access to new formulas.",
+        "fashion": "Early access to drops and restocks in their size.",
+        "home": "Early access to new collections and design help.",
+        "food": "First taste of new flavors.",
+        "pet": "Pet birthday treats and early access.",
+        "baby": "Early access to the next age stage.",
+        "fitness": "Early access and community events.",
+        "jewelry": "Private previews, care services and early access to limited pieces."
+      },
+      "cards": ["EM-CXP-0008", "EM-SEG-0002"]
+    },
+    {
+      "key": "sunset",
+      "name": "Sunset",
+      "build_order": 10,
+      "tier": "B",
+      "min_stage": "established",
+      "trigger": {"type": "segment", "metric": null, "segment": "unengaged_120"},
+      "filters": ["Has not been in this flow in the last 180 days"],
+      "exit_conditions": ["Opened Email", "Clicked Email"],
+      "on_complete": "Suppress the profile if it is still unengaged when the flow ends",
+      "goal": "Protect inbox placement by asking long-quiet subscribers to stay or go, then suppressing those who stay silent.",
+      "kpi": "Share re-engaged; spam complaint and bounce rates after suppression",
+      "steps": [
+        {"delay_hours": 0, "delay_from": "trigger", "channel": "email", "goal": "Ask if they still want these emails, with one button to stay", "framework": "sunset_confirm", "recipe": "sunset_stay", "condition": null},
+        {"delay_hours": 96, "delay_from": "trigger", "channel": "email", "goal": "Final notice before they are removed", "framework": "sunset_confirm", "recipe": "sunset_stay", "condition": "Has not opened or clicked since the first sunset email"}
+      ],
+      "category_notes": {
+        "beauty": "Mention a preference center so they can pick topics instead of leaving.",
+        "supplements": "Offer fewer emails as an option.",
+        "fashion": "Offer a sale-only or new-arrivals-only option.",
+        "home": "Long buying cycles: give the longest window before suppressing.",
+        "food": "Offer recipes only as a lighter option.",
+        "pet": "Offer pet-type news only.",
+        "baby": "Offer age-stage emails only.",
+        "fitness": "Offer a lighter schedule.",
+        "jewelry": "Offer occasion reminders only, such as gifting dates."
+      },
+      "cards": ["EM-FLW-0008", "EM-DLV-0005"]
+    }
+  ]
+}

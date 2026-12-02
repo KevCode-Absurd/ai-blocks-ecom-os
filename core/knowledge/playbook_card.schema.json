@@ -21,8 +21,8 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^(MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-[0-9]{4}$",
-      "description": "MB-* (Meta media buying), CR-* (creative & copy), LP-* (landing pages, CRO & speed), GA-* (Google Ads), SA-* (SEO & AEO/GEO), OS-* (cross-domain OS rules)"
+      "pattern": "^(MB|CR|LP|GA|SA|OS|EM)-[A-Z]{2,4}-[0-9]{4}$",
+      "description": "MB-* (Meta media buying), CR-* (creative & copy), LP-* (landing pages, CRO & speed), GA-* (Google Ads), SA-* (SEO & AEO/GEO), OS-* (cross-domain OS rules), EM-* (retention: email, SMS, WhatsApp and push)"
     },
     "title": {
       "type": "string",
@@ -74,7 +74,11 @@
         "google-buyer",
         "seo-aeo-strategist",
         "brand-strategist",
-        "experiment-scientist"
+        "experiment-scientist",
+        "lifecycle-strategist",
+        "email-designer",
+        "deliverability-engineer",
+        "messaging-specialist"
       ],
       "description": "The skill that should retrieve this card first."
     },
@@ -121,7 +125,20 @@
         "google_pmax",
         "seo_technical",
         "aeo_citations",
-        "experiment_design"
+        "experiment_design",
+        "email_flows",
+        "email_segmentation",
+        "email_deliverability",
+        "email_calendar",
+        "email_copy",
+        "email_design",
+        "list_growth",
+        "sms",
+        "whatsapp",
+        "push",
+        "post_purchase",
+        "reviews_and_ugc",
+        "loyalty_vip"
       ]
     },
     "card_type": {
@@ -238,6 +255,7 @@
         "google_2026",
         "shopify_2026",
         "aeo_2026",
+        "email_2026",
         "evergreen"
       ],
       "description": "When the platform mechanics behind the claim held. Evergreen = maths or business logic that does not depend on platform delivery."

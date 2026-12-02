@@ -9,6 +9,7 @@ Expand the verified D2C Meta Media Buyer Console (`meta-media-buyer-agent`) into
 4. **Desk 2: Creative Desk** (`#creative-static`, `#creative-video`, `#creative-google`, `#creative-influencers`) — Cross-platform (`Meta` / `Google PMax & YouTube` / `Both`) Static Ad Studio, 6-Stage Video Ad Pipeline, Google RSA / PMax / Shopping Ad Copy Studio (grounded in Brand Brain & past Google headlines/bids with Google Ads Editor CSV export), and Influencer Discovery, Review-Style Analysis, Product-Matched Scripts & Deal/Contract Manager.
 5. **Desk 3: SEO / AEO / GEO Desk** (`#seo-geo`, `#seo-audit`, `#seo-content`) — 5-Stage AI Answer Engine Visibility across OpenAI, Gemini, and Anthropic + Cited Publisher Outreach, Technical Site/AI-Crawler SEO Audit with code fixes, and On-Brand Organic Content Studio.
 6. **Desk 4: Landing Pages, CRO & Speed Desk** (`#lp-builder`, `#lp-cro`, `#lp-speed`) — Google PageSpeed / Lighthouse / GTmetrix benchmarking & Dead-App Bloat Detection + Regression-Tested Codebase Optimizer, URL Cloner + 5-Template Funnel Builder (PDP, Advertorial, 5 Reasons Why, Interactive Quiz, Offer LP) with HTML & Shopify OS 2.0 `.zip` exports, and 10-Point CRO Audit + Microsoft Clarity/Hotjar Heatmap Intelligence & A/B Tracker.
+8. **Desk 5: Retention Desk** (`#ret-overview`, `#ret-email`, `#ret-flows`, `#ret-messages`): Klaviyo, WhatsApp Business and OneSignal connections, on-brand Email Studio, the 9 core flows sized to the brand's stage, SMS, WhatsApp and push composers with compliance checks, and one-click push of drafts (never sends). See PRD-08.
 7. **Cross-Domain Coherence & Closed-Loop Bus** (`#coherence`) — Audits alignment across **Ad Creative <-> Audience/Intent Targeting <-> Destination Landing Page**, flags persona/offer/message mismatches, and keeps Overall Brand, Meta Ads, Google Ads, Creative, SEO, and Landing Pages synchronized through a shared feedback bus and Atlas Copilot.
 
 ## 2. Hard Non-Negotiable Contracts
@@ -32,4 +33,5 @@ Expand the verified D2C Meta Media Buyer Console (`meta-media-buyer-agent`) into
 - [PRD-05: Cross-Domain Coherence & Closed-Loop Bus](05-PRD-COHERENCE-LOOP.md)
 - [PRD-06: Overall Brand Hub, Google Ads Desk & Cross-Platform Creative](06-PRD-OVERALL-BRAND-AND-GOOGLE-ADS.md)
 - [PRD-07: Verified-Source RAG, Brand-Truth Grounding, Full-Site Incremental CRO & Recursive Experiment Engine](07-PRD-GROUNDED-RAG-SKILLS-AND-RECURSIVE-LOOP.md)
+- [PRD-08: Retention Desk (Email, SMS, WhatsApp and Push)](08-PRD-RETENTION-EMAIL-SMS-WHATSAPP-PUSH.md)
 - [Execution Tickets](TICKETS.md)

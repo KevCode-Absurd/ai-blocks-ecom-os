@@ -654,7 +654,7 @@ def test_phase8_signals_in_cross_desk_summary(tmp_path: Path):
     assert xl["days_since_last_verdict"] == 0 and xl["stale_running"] == 0
     assert xl["winners_without_follow_up"] == 1 and "follow-up" in xl["next_step"]
 
-    assert [r["id"] for r in summary["signals"]] == ["grounding", "site_cro", "experiment_log"]
+    assert [r["id"] for r in summary["signals"]] == ["grounding", "site_cro", "experiment_log", "retention"]
     assert all(r["fix_hash"].startswith("#") and r["next_step"] for r in summary["signals"])
     assert _collect_em_dashes(summary) == []
 
@@ -693,3 +693,41 @@ def test_phase8_stale_snapshot_and_stale_running_test(tmp_path: Path):
     xl = sig["experiment_log"]
     assert xl["stale_running"] == 1 and "more than" in xl["next_step"]
     assert xl["score"] < 85
+
+
+# ------------------------------------------------------------------ Retention signal (PRD-08)
+
+def test_retention_signal_empty_brand_is_read_only(tmp_path: Path):
+    root = tmp_path / "brand-r"
+    root.mkdir()
+    sig = coherence.retention_signal(root)
+    assert sig["id"] == "retention" and sig["score"] == 0 and sig["fix_hash"] == "#ret-overview"
+    assert not (root / "outputs").exists()
+
+
+def test_retention_signal_flags_offer_the_brand_does_not_make(tmp_path: Path):
+    import json as _json
+
+    root = tmp_path / "brand-r"
+    (root / "brand_brain").mkdir(parents=True)
+    (root / "brand_brain" / "offers.md").write_text("Our launch offer: 10% off your first order.", encoding="utf-8")
+    base = root / "outputs" / "retention_desk"
+    (base / "flows").mkdir(parents=True)
+    (base / "emails").mkdir(parents=True)
+    (base / "platform").mkdir(parents=True)
+    (base / "platform" / "klaviyo_snapshot.json").write_text(_json.dumps(
+        {"flows": [{"name": "Welcome Series", "status": "live"}, {"name": "Checkout Abandonment", "status": "draft"}]}),
+        encoding="utf-8")
+    (base / "flows" / "f1.json").write_text(_json.dumps({"id": "f1", "kind": "flow", "flow_key": "abandoned_checkout"}),
+                                             encoding="utf-8")
+    (base / "emails" / "e1.json").write_text(_json.dumps(
+        {"id": "e1", "kind": "email", "subject": "Take 30% off today", "modules": [{"type": "text", "body": "Hi"}]}),
+        encoding="utf-8")
+    (base / "emails" / "e2.json").write_text(_json.dumps(
+        {"id": "e2", "kind": "email", "subject": "Your 10% off is waiting", "modules": []}), encoding="utf-8")
+    sig = coherence.retention_signal(root)
+    by_key = {r["flow_key"]: r["status"] for r in sig["core_flows"]}
+    assert by_key == {"welcome": "live", "abandoned_checkout": "draft", "post_purchase_education": "missing"}
+    assert [f["id"] for f in sig["offer_flags"]] == ["e1"] and sig["offer_flags"][0]["discounts_not_found"] == [30]
+    assert sig["fix_hash"] == "#ret-email" and 0 < sig["score"] < 100
+    assert "\u2014" not in _json.dumps(sig)

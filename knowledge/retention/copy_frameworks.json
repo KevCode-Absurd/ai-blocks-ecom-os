@@ -1,0 +1,312 @@
+{
+  "version": 1,
+  "note": "Structures in our own words. No example lines are copied from any source. Fill every slot from the Brand Brain, store data or the owner; never invent an offer, a number or a review. channels lists where a framework also works outside email.",
+  "frameworks": [
+    {
+      "key": "subj_open_loop",
+      "name": "Open loop subject",
+      "kind": "subject",
+      "structure": ["Hint at one specific thing the reader does not know yet", "Leave the answer for the email body", "Keep it true: the body must pay off the hint"],
+      "best_for": ["campaign", "welcome"],
+      "example_shape": "[a little-known fact about the product category], phrased as something most people miss",
+      "channels": ["email"]
+    },
+    {
+      "key": "subj_question",
+      "name": "Question subject",
+      "kind": "subject",
+      "structure": ["Ask about a mistake or pain the reader likely has", "Make it answerable with yes or no in their head", "Answer it in the first lines of the email"],
+      "best_for": ["campaign", "browse_abandon", "abandoned_cart"],
+      "example_shape": "[are you doing the common mistake] with [product type]?",
+      "channels": ["email"]
+    },
+    {
+      "key": "subj_deadline",
+      "name": "Real deadline subject",
+      "kind": "subject",
+      "structure": ["State the time left", "Name what ends", "Use only when the deadline is real and set by the owner"],
+      "best_for": ["campaign", "welcome", "abandoned_checkout", "winback"],
+      "example_shape": "[hours left]: [the offer the owner approved]",
+      "channels": ["email", "sms", "push"]
+    },
+    {
+      "key": "subj_direct_benefit",
+      "name": "Direct benefit subject",
+      "kind": "subject",
+      "structure": ["Name the result the reader wants", "Add the time frame or the thing they avoid", "No claims the brand cannot back"],
+      "best_for": ["campaign", "post_purchase_education", "replenishment"],
+      "example_shape": "[result] in [time frame], or [result] without [the hassle]",
+      "channels": ["email", "push"]
+    },
+    {
+      "key": "subj_personal",
+      "name": "Personal note subject",
+      "kind": "subject",
+      "structure": ["Short and lower key, like a note from a person", "Use the first name only when the data is clean", "Pairs with a plain text body"],
+      "best_for": ["campaign", "welcome", "review_request", "winback", "abandoned_checkout"],
+      "example_shape": "[first name], a quick question",
+      "channels": ["email"]
+    },
+    {
+      "key": "hook_confession",
+      "name": "Confession hook",
+      "kind": "hook",
+      "structure": ["Admit a mistake the founder or team once made", "Show the turn: what they learned", "Bridge to the product as the fix"],
+      "best_for": ["campaign", "welcome"],
+      "example_shape": "Founder admits [old habit], then says what changed it",
+      "channels": ["email"]
+    },
+    {
+      "key": "hook_stat",
+      "name": "Number hook",
+      "kind": "hook",
+      "structure": ["Open with one number about the reader's problem", "Say where the number comes from", "Promise how to avoid being part of it"],
+      "best_for": ["campaign", "browse_abandon"],
+      "example_shape": "[sourced share] of [audience] get [problem]; here is how to avoid it",
+      "channels": ["email"]
+    },
+    {
+      "key": "hook_story",
+      "name": "Story start hook",
+      "kind": "hook",
+      "structure": ["Start in the middle of a real moment", "A customer message, a support ticket or a founder memory", "Get to the point within three lines"],
+      "best_for": ["campaign", "welcome", "winback"],
+      "example_shape": "A real customer message the team got last week, and what it taught them",
+      "channels": ["email"]
+    },
+    {
+      "key": "hook_direct",
+      "name": "Straight to the point hook",
+      "kind": "hook",
+      "structure": ["Skip the greeting", "Say the one thing the reader needs to know", "Then one line of why"],
+      "best_for": ["campaign", "abandoned_checkout", "post_purchase_education"],
+      "example_shape": "The one thing to know before [using or buying the product]",
+      "channels": ["email", "sms", "whatsapp"]
+    },
+    {
+      "key": "hook_bold_claim",
+      "name": "Bold claim hook",
+      "kind": "hook",
+      "structure": ["Make one strong, specific claim", "Back it in the next line with proof from the Brand Brain", "Drop it if no proof exists"],
+      "best_for": ["campaign"],
+      "example_shape": "A claim that changes how the reader sees [topic], followed by the proof",
+      "channels": ["email"]
+    },
+    {
+      "key": "cta_action",
+      "name": "Action button",
+      "kind": "cta",
+      "structure": ["A short verb that says what happens next", "Two to four words"],
+      "best_for": ["campaign", "welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon"],
+      "example_shape": "[verb] + [object]",
+      "channels": ["email", "push", "whatsapp"]
+    },
+    {
+      "key": "cta_benefit",
+      "name": "Benefit button",
+      "kind": "cta",
+      "structure": ["Name the result instead of the click", "Keep it under five words"],
+      "best_for": ["campaign", "welcome", "post_purchase_education"],
+      "example_shape": "Get [result]",
+      "channels": ["email", "push"]
+    },
+    {
+      "key": "cta_deadline",
+      "name": "Deadline button",
+      "kind": "cta",
+      "structure": ["Pair the action with the real end time", "Only with an owner approved deadline"],
+      "best_for": ["campaign", "abandoned_checkout", "winback"],
+      "example_shape": "[verb] before [end time]",
+      "channels": ["email", "sms", "whatsapp", "push"]
+    },
+    {
+      "key": "cta_first_person",
+      "name": "First person button",
+      "kind": "cta",
+      "structure": ["Write the button as the reader's own yes", "Keep the object concrete"],
+      "best_for": ["campaign", "welcome", "review_request"],
+      "example_shape": "Yes, send me [the thing]",
+      "channels": ["email"]
+    },
+    {
+      "key": "pas",
+      "name": "Problem, pain, fix",
+      "kind": "full_email",
+      "structure": ["Name the problem in the reader's words", "Show what they tried and why it fell short", "Make the cost of leaving it feel real, without fear tactics", "Introduce the product as the fix with one mechanism", "One button"],
+      "best_for": ["campaign", "browse_abandon", "welcome"],
+      "example_shape": "Problem line, failed fixes, cost of waiting, product mechanism, button",
+      "channels": ["email"]
+    },
+    {
+      "key": "bab",
+      "name": "Before, after, bridge",
+      "kind": "full_email",
+      "structure": ["Describe life before the product", "Describe life after, using real customer outcomes", "Show the product as the bridge", "Add one proof item", "One button"],
+      "best_for": ["campaign", "welcome", "winback"],
+      "example_shape": "Before state, after state, the product that gets them across, proof, button",
+      "channels": ["email"]
+    },
+    {
+      "key": "proof_stack",
+      "name": "Proof stack",
+      "kind": "full_email",
+      "structure": ["Let customers speak first", "Three short reviews, each answering a different objection", "Count of happy customers only if the store data has it", "One button"],
+      "best_for": ["campaign", "welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon"],
+      "example_shape": "Short intro, three reviews matched to objections, verified count, button",
+      "channels": ["email", "whatsapp"]
+    },
+    {
+      "key": "founder_note",
+      "name": "Founder note",
+      "kind": "full_email",
+      "structure": ["Plain text, signed by a real person", "Why the founder is writing now", "A short piece of the brand's origin", "Thanks without selling", "A soft ask in a P.S."],
+      "best_for": ["campaign", "welcome", "post_purchase_education", "vip", "winback"],
+      "example_shape": "Personal reason for writing, origin moment, where the brand is now, thanks, soft P.S.",
+      "channels": ["email"]
+    },
+    {
+      "key": "welcome_offer",
+      "name": "Welcome and promised benefit",
+      "kind": "full_email",
+      "structure": ["Thank them and deliver what the signup form promised, if anything", "Say what they will get from these emails and how often", "Show the best sellers or the hero product", "One button to shop"],
+      "best_for": ["welcome"],
+      "example_shape": "Thanks, the promised code or guide, what to expect, best sellers, button",
+      "channels": ["email", "sms", "whatsapp"]
+    },
+    {
+      "key": "brand_story",
+      "name": "Why we exist",
+      "kind": "full_email",
+      "structure": ["The problem the founder saw", "What the brand does differently, with one concrete detail", "Who it is for", "One button to the hero product"],
+      "best_for": ["welcome", "campaign"],
+      "example_shape": "Founding problem, the different approach, who it suits, button",
+      "channels": ["email"]
+    },
+    {
+      "key": "objection_faq",
+      "name": "Objection answers",
+      "kind": "full_email",
+      "structure": ["List the top three to five buying worries from reviews and support tickets", "Answer each in one or two lines", "Add the guarantee, shipping and returns facts the store states", "One button"],
+      "best_for": ["welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon"],
+      "example_shape": "Worry, short answer, repeated; then policy facts; then button",
+      "channels": ["email", "whatsapp"]
+    },
+    {
+      "key": "gentle_reminder",
+      "name": "Gentle reminder",
+      "kind": "full_email",
+      "structure": ["Say plainly that the item is still waiting", "Show the exact product they left", "One button back to the cart or checkout", "No discount"],
+      "best_for": ["abandoned_checkout", "abandoned_cart", "browse_abandon"],
+      "example_shape": "Short reminder line, the product, return button",
+      "channels": ["email", "sms", "whatsapp", "push"]
+    },
+    {
+      "key": "incentive_reminder",
+      "name": "Reminder with approved offer",
+      "kind": "full_email",
+      "structure": ["Remind them of the item", "Give the recovery offer the owner approved, with its end time", "Show the code or the link that applies it", "One button"],
+      "best_for": ["abandoned_checkout", "winback"],
+      "example_shape": "Item still waiting, owner approved offer and deadline, code, button",
+      "channels": ["email", "sms", "whatsapp"]
+    },
+    {
+      "key": "last_chance",
+      "name": "Last chance",
+      "kind": "full_email",
+      "structure": ["Say what is ending and when", "One line on why it is worth it", "A big, flat button", "No new information"],
+      "best_for": ["welcome", "abandoned_checkout", "winback", "campaign"],
+      "example_shape": "What ends, when, one reason, button",
+      "channels": ["email", "sms", "whatsapp", "push"]
+    },
+    {
+      "key": "browse_reminder",
+      "name": "Light browse nudge",
+      "kind": "full_email",
+      "structure": ["A light touch: they looked, here it is again", "The viewed product plus two related ones", "One proof point", "No discount and no pressure"],
+      "best_for": ["browse_abandon"],
+      "example_shape": "Light line, viewed product, related picks, one review, button",
+      "channels": ["email", "push"]
+    },
+    {
+      "key": "order_expectations",
+      "name": "What happens next",
+      "kind": "full_email",
+      "structure": ["Confirm the choice with one specific reason it was a good one", "Say when it ships and how they will hear", "One sentence on what makes the product special", "Tell them the next email will help them use it"],
+      "best_for": ["post_purchase_education"],
+      "example_shape": "Specific reassurance, ship date, what to expect, next email preview",
+      "channels": ["email", "whatsapp"]
+    },
+    {
+      "key": "usage_education",
+      "name": "Get the result faster",
+      "kind": "full_email",
+      "structure": ["Name the job the customer bought the product to do", "Three to five steps or tips to get that result", "When they should expect to see it", "A reply line for questions", "At most one soft pairing suggestion"],
+      "best_for": ["post_purchase_education", "replenishment"],
+      "example_shape": "The job, steps to the result, time to result, reply invite",
+      "channels": ["email", "whatsapp", "push"]
+    },
+    {
+      "key": "single_cross_sell",
+      "name": "One natural add-on",
+      "kind": "full_email",
+      "structure": ["Check in on the first product", "Recommend one product that pairs with it, and say why", "One proof point for the pair", "One button to that product"],
+      "best_for": ["post_purchase_education", "vip"],
+      "example_shape": "Check-in, one pairing with the reason, proof, button",
+      "channels": ["email"]
+    },
+    {
+      "key": "review_ask",
+      "name": "Review ask",
+      "kind": "full_email",
+      "structure": ["Ask how the result is going, by name of the product", "One line on why their review helps other buyers", "One click to the review form", "Invite a photo if the brand features customer photos"],
+      "best_for": ["review_request"],
+      "example_shape": "How is it going, why it helps others, one-click review button, photo invite",
+      "channels": ["email", "sms", "whatsapp"]
+    },
+    {
+      "key": "vip_access",
+      "name": "Earned access",
+      "kind": "full_email",
+      "structure": ["Tell them why they are getting this: what they did", "Offer access, not a discount: early drops, a private line, a member perk", "Make the next step simple", "One button"],
+      "best_for": ["vip", "post_purchase_education"],
+      "example_shape": "Why you, the access perk, how to use it, button",
+      "channels": ["email", "sms", "whatsapp"]
+    },
+    {
+      "key": "replenish_reminder",
+      "name": "Running low",
+      "kind": "full_email",
+      "structure": ["Say they are probably close to running out, based on when they bought", "One-click reorder of the same product and size", "Mention a subscribe option only if the store has one", "One button"],
+      "best_for": ["replenishment"],
+      "example_shape": "Likely running low, same item reorder, optional subscribe, button",
+      "channels": ["email", "sms", "whatsapp", "push"]
+    },
+    {
+      "key": "winback_checkin",
+      "name": "Come back check-in",
+      "kind": "full_email",
+      "structure": ["Note that it has been a while, without guilt", "Show what is new or most loved since their last order", "Give a reason to return now that is not only a discount", "One button"],
+      "best_for": ["winback"],
+      "example_shape": "Been a while, what is new, a reason to come back, button",
+      "channels": ["email", "sms", "whatsapp"]
+    },
+    {
+      "key": "sunset_confirm",
+      "name": "Stay or go",
+      "kind": "full_email",
+      "structure": ["Say plainly that they have not opened in a while", "Ask if they still want these emails", "One button to stay subscribed", "Say what happens if they do nothing"],
+      "best_for": ["sunset"],
+      "example_shape": "Noticed you have been quiet, do you want to stay, stay button, what happens next",
+      "channels": ["email"]
+    },
+    {
+      "key": "microtopic",
+      "name": "One takeaway",
+      "kind": "full_email",
+      "structure": ["Pick one narrow topic: one ingredient, one myth, one use, one review", "A headline, a short subhead and two or three sentences", "A visual that explains it at a glance: checklist, timeline or comparison", "One button that follows from the topic"],
+      "best_for": ["campaign"],
+      "example_shape": "One topic headline, short subhead, two or three lines, one visual, button",
+      "channels": ["email"]
+    }
+  ]
+}

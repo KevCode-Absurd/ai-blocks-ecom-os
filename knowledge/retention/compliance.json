@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "note": "Rules the SMS, WhatsApp and push checks enforce. This is a working summary for drafting, not legal advice; the owner confirms the rules for their market. Times are in the recipient's local time unless a timezone is named.",
+  "sms": {
+    "encoding": {
+      "gsm7": {
+        "single_segment": 160,
+        "per_segment_multipart": 153
+      },
+      "ucs2": {
+        "single_segment": 70,
+        "per_segment_multipart": 67
+      },
+      "note": "One emoji or any character outside the GSM-7 set switches the whole message to Unicode (UCS-2), which cuts the segment size to 70 and multiplies the cost.",
+      "max_segments_recommended": 2,
+      "max_links_recommended": 1
+    },
+    "US": {
+      "consent": "Prior express written consent for marketing texts, collected in its own step with clear wording that says texts are marketing, recurring and automated, that consent is not a condition of purchase, that message and data rates may apply, and how to opt out. Store the time, source and wording of each consent.",
+      "consent_type": "express_written",
+      "quiet_hours": {
+        "start": "08:00",
+        "end": "21:00",
+        "timezone": "recipient_local",
+        "safe_window": {
+          "start": "09:00",
+          "end": "20:00"
+        },
+        "note": "Some states set narrower windows or fewer messages per day; the safe window fits all of them."
+      },
+      "opt_out": {
+        "keywords": [
+          "STOP",
+          "END",
+          "CANCEL",
+          "UNSUBSCRIBE",
+          "QUIT",
+          "STOPALL",
+          "REVOKE",
+          "OPTOUT"
+        ],
+        "help_keywords": [
+          "HELP",
+          "INFO"
+        ],
+        "required_text": "Reply STOP to opt out",
+        "where": "In the first message after signup and regularly in marketing texts; honor any reasonable opt-out wording, not only the keywords.",
+        "honor_within_business_days": 10
+      },
+      "sender": {
+        "types": [
+          "toll_free_verified",
+          "10dlc_registered",
+          "short_code"
+        ],
+        "rules": [
+          "Register the brand and campaign for 10DLC, or verify the toll-free number, before sending at volume.",
+          "Identify the brand by name in every message.",
+          "Shared or unregistered numbers get filtered by carriers."
+        ]
+      },
+      "brand_name_required": true,
+      "content_rules": [
+        "No content in the carriers' banned categories (for example cannabis, firearms promotion, high-risk lending) without approval.",
+        "Use one link at most, on a branded or platform short domain, never a public link shortener."
+      ],
+      "abandonment_messages_per_event": 1,
+      "cards": [
+        "EM-SMS-0004",
+        "EM-SMS-0003"
+      ]
+    },
+    "IN": {
+      "consent": "Commercial messages need the customer's consent recorded on the operator's DLT consent system for service-explicit messages; promotional messages cannot reach numbers on the national do-not-disturb registry (NCPR) for the blocked categories. Keep the consent proof and source.",
+      "consent_type": "dlt_registered",
+      "quiet_hours": {
+        "start": "09:00",
+        "end": "21:00",
+        "timezone": "IST",
+        "applies_to": "promotional",
+        "note": "Promotional messages only inside this window; transactional and service messages may go any time."
+      },
+      "opt_out": {
+        "required_text": "Include the opt-out method the operator gives (for example a number to call or text to stop), as set in the registered template",
+        "where": "Every promotional message",
+        "keywords": [
+          "STOP"
+        ]
+      },
+      "sender": {
+        "dlt_required": true,
+        "entity_registration": "Register the business as a principal entity on an operator DLT portal before any send.",
+        "header_length": 6,
+        "header_rules": [
+          "Each sender header (sender ID) is registered on DLT and is 6 characters.",
+          "Service and transactional headers are alphabetic and should match the brand name; promotional traffic goes out on a numeric header given by the operator.",
+          "Send only from a header linked to the template's category."
+        ],
+        "template_required": true,
+        "variable_token": "{#var#}",
+        "template_rules": [
+          "Every message must match a template registered on DLT word for word, except the variable parts.",
+          "Variable parts are written as {#var#} in the registered template.",
+          "Each {#var#} holds a limited number of characters on most operator portals (commonly 30); check your portal.",
+          "Links, app download links and call-back numbers inside templates must be whitelisted on DLT; messages with unlisted links are blocked.",
+          "Pick the right category: promotional, transactional, service implicit or service explicit."
+        ],
+        "categories": [
+          "promotional",
+          "transactional",
+          "service_implicit",
+          "service_explicit"
+        ]
+      },
+      "brand_name_required": true,
+      "content_rules": [
+        "Marketing for a D2C store is promotional unless it is a service message tied to the customer's own order or account.",
+        "Do not mix an order update and a promotion in one service template."
+      ],
+      "abandonment_messages_per_event": 1,
+      "cards": [
+        "EM-SMS-0005"
+      ]
+    },
+    "UK": {
+      "consent": "Prior consent for marketing texts, or the soft opt-in: an existing customer, similar products, a chance to refuse given when the number was collected and in every message.",
+      "consent_type": "opt_in_or_soft_opt_in",
+      "quiet_hours": {
+        "start": "09:00",
+        "end": "20:00",
+        "timezone": "recipient_local",
+        "legal": false,
+        "note": "No fixed legal hours; this window is good practice."
+      },
+      "opt_out": {
+        "required_text": "A free and simple way to opt out in every message, for example Reply STOP to opt out",
+        "where": "Every marketing message",
+        "keywords": [
+          "STOP"
+        ]
+      },
+      "sender": {
+        "types": [
+          "alphanumeric_sender_id",
+          "long_code",
+          "short_code"
+        ],
+        "rules": [
+          "Alphanumeric sender IDs are up to 11 characters and cannot receive replies; give another opt-out route if you use one.",
+          "The sender must be identifiable."
+        ]
+      },
+      "brand_name_required": true,
+      "content_rules": [
+        "Do not hide or disguise who the sender is."
+      ],
+      "abandonment_messages_per_event": 1,
+      "cards": [
+        "EM-SMS-0006"
+      ]
+    },
+    "EU": {
+      "consent": "Opt-in consent that is freely given, specific, informed and recorded, under GDPR and the ePrivacy rules; some member states allow a soft opt-in for existing customers and similar products.",
+      "consent_type": "opt_in",
+      "quiet_hours": {
+        "start": "09:00",
+        "end": "20:00",
+        "timezone": "recipient_local",
+        "legal": false,
+        "note": "Rules differ by country. France, for example, bars commercial texts at night (20:00 to 08:00), on Sundays and on public holidays."
+      },
+      "opt_out": {
+        "required_text": "A free way to opt out in every message, in the local language",
+        "where": "Every marketing message",
+        "keywords": [
+          "STOP"
+        ]
+      },
+      "sender": {
+        "types": [
+          "alphanumeric_sender_id",
+          "long_code",
+          "short_code"
+        ],
+        "rules": [
+          "Some countries require a registered sender ID.",
+          "The sender must be identifiable."
+        ]
+      },
+      "brand_name_required": true,
+      "content_rules": [
+        "Keep proof of consent per profile.",
+        "Respect data rights requests (access, deletion)."
+      ],
+      "abandonment_messages_per_event": 1,
+      "cards": [
+        "EM-SMS-0006"
+      ]
+    },
+    "global": {
+      "consent": "Explicit opt-in for marketing texts, recorded with time and source. When unsure of the market, use the strictest rule that applies.",
+      "consent_type": "opt_in",
+      "quiet_hours": {
+        "start": "09:00",
+        "end": "20:00",
+        "timezone": "recipient_local",
+        "legal": false
+      },
+      "opt_out": {
+        "required_text": "Reply STOP to opt out",
+        "where": "First message and every marketing message",
+        "keywords": [
+          "STOP"
+        ]
+      },
+      "sender": {
+        "types": [
+          "registered_sender"
+        ],
+        "rules": [
+          "Use a sender registered for the market.",
+          "Name the brand in every message."
+        ]
+      },
+      "brand_name_required": true,
+      "content_rules": [
+        "One link at most.",
+        "No all-caps shouting and no misleading urgency."
+      ],
+      "frequency_recommended_per_week": {
+        "min": 1,
+        "max": 2
+      },
+      "abandonment_messages_per_event": 1,
+      "cards": [
+        "EM-SMS-0001",
+        "EM-SMS-0003"
+      ]
+    }
+  },
+  "whatsapp": {
+    "categories": [
+      "MARKETING",
+      "UTILITY",
+      "AUTHENTICATION"
+    ],
+    "category_rules": [
+      "MARKETING: promotions, offers, cart reminders, back in stock, winback and anything that sells.",
+      "UTILITY: updates about a specific order or account the customer started (order confirmed, shipped, delivered); no promotional content.",
+      "AUTHENTICATION: one-time passcodes only.",
+      "Meta can re-categorize a template it judges promotional; a cart reminder is MARKETING."
+    ],
+    "name": {
+      "pattern": "^[a-z0-9_]{1,512}$",
+      "max_length": 512,
+      "rule": "Lowercase letters, numbers and underscores only"
+    },
+    "language_required": true,
+    "header": {
+      "types": [
+        "none",
+        "text",
+        "image",
+        "video",
+        "document"
+      ],
+      "text_max": 60,
+      "text_variables_max": 1
+    },
+    "body": {
+      "max_length": 1024,
+      "required": true
+    },
+    "footer": {
+      "max_length": 60,
+      "variables_allowed": false
+    },
+    "variables": {
+      "format": "{{n}}",
+      "start_at": 1,
+      "sequential": true,
+      "not_at_start_or_end_of_body": true,
+      "no_adjacent_variables": true,
+      "example_required_for_each": true
+    },
+    "buttons": {
+      "max_total": 10,
+      "max_url": 2,
+      "max_phone": 1,
+      "text_max": 25,
+      "types": [
+        "QUICK_REPLY",
+        "URL",
+        "PHONE_NUMBER",
+        "COPY_CODE"
+      ],
+      "url_variable_max": 1,
+      "url_variable_position": "end"
+    },
+    "opt_in": {
+      "required": true,
+      "rule": "Get an opt-in that names WhatsApp and the brand before sending business-started messages; keep proof. Honor any request to stop at once.",
+      "marketing_opt_out": "Offer a stop option (for example a quick reply button) in marketing templates."
+    },
+    "review": "Templates are reviewed by Meta before use; the desk only submits drafts for review.",
+    "service_window_hours": 24,
+    "notes": [
+      "Messages outside the 24 hour window after a customer's last message must use an approved template.",
+      "Meta limits how many marketing templates one person receives from all businesses, so some sends to low-engagement numbers are not delivered.",
+      "Pricing is set per delivered template message and varies by category and the recipient's country; check current rates."
+    ],
+    "cards": [
+      "EM-WAP-0001",
+      "EM-WAP-0002",
+      "EM-WAP-0003"
+    ]
+  },
+  "push": {
+    "title_max": 50,
+    "body_max": 150,
+    "url_scheme": "https",
+    "image_recommended": {
+      "aspect": "2:1",
+      "note": "Large images show on some platforms only; the message must work without the image."
+    },
+    "opt_in": {
+      "required": true,
+      "rule": "Browser or app permission is required; show a soft prompt that explains the value before the system prompt, and ask after a real action such as a product view or a signup."
+    },
+    "quiet_hours": {
+      "start": "09:00",
+      "end": "21:00",
+      "timezone": "recipient_local",
+      "legal": false
+    },
+    "rules": [
+      "Name the brand or the product in the title.",
+      "Deep link to the exact page, never the home page.",
+      "One message, one action."
+    ],
+    "cards": [
+      "EM-PSH-0001"
+    ]
+  }
+}

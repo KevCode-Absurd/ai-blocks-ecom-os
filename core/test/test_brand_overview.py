@@ -404,7 +404,7 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
         assert html.index('src="kit.js"') < html.index(f'src="{scr}"')
 
     lib_js = (UI_DIR / "lib.js").read_text(encoding="utf-8")
-    assert '"brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "mix", "chat"' in lib_js
+    assert '"brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat"' in lib_js
     assert '"experiment-log": "Tests"' in lib_js
     assert 'src="screens/experiment_log.js"' in html and 'href="screens/experiment_log.css"' in html
     assert html.index('src="kit.js"') < html.index('src="screens/experiment_log.js"')
@@ -417,7 +417,7 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
 
     kit_js = (UI_DIR / "kit.js").read_text(encoding="utf-8")
     assert 'location.hash.slice(1).split("/")[0] || "brand-overview"' in kit_js
-    assert 'new Set(["Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO"])' in kit_js
+    assert 'new Set(["Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS"])' in kit_js
 
     today_js = (UI_DIR / "screens" / "today.js").read_text(encoding="utf-8")
     assert 'aib-meta-rev-mode' in today_js

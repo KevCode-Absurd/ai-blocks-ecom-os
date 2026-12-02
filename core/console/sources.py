@@ -54,10 +54,11 @@ SCREENS = {
     "google_ads": ["google-overview", "google-keywords", "google-audit", "brand-overview", "mix"],
     "web_analytics": ["data", "mix", "google-overview", "brand-overview"],
     "channel": ["agent", "actions"],
-    "playbook_cards": ["creative-static", "creative-video", "lp-cro", "google-keywords", "seo-geo", "experiment-log", "chat"],
+    "playbook_cards": ["creative-static", "creative-video", "lp-cro", "google-keywords", "seo-geo", "ret-email", "experiment-log", "chat"],
     "brand_corpus": ["brandbrain", "creative-static", "creative-video", "creative-google", "lp-cro"],
     "site_snapshots": ["lp-cro", "lp-builder", "coherence"],
     "experiment_log": ["experiment-log", "coherence", "chat"],
+    "messaging": ["ret-overview", "ret-email", "ret-flows", "ret-messages", "chat"],
     "knowledge": ["chat"],
 }
 SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "Budget", "simulator": "Simulator",
@@ -77,6 +78,10 @@ SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "B
                 "brandbrain": "Brand Brain",
                 "coherence": "Coherence",
                 "experiment-log": "Experiment Log",
+                "ret-overview": "Retention",
+                "ret-email": "Email studio",
+                "ret-flows": "Flows",
+                "ret-messages": "SMS, WhatsApp & push",
                 "chat": "Atlas AI"}
 WHY = {
     "meta_ads": "What you spend on Meta and what it brings back, day by day. Every call the agent makes starts here.",
@@ -96,12 +101,15 @@ WHY = {
     "slack": "A Slack channel for the agent's messages and Approve or Reject buttons.",
     "whatsapp": "WhatsApp messages to your phone, with Approve or Reject buttons.",
     "teams": "A Teams channel for the agent's messages.",
-    "playbook_cards": "Checked advice cards for ads, creative, landing pages, Google Ads and SEO. The agent picks the "
+    "playbook_cards": "Checked advice cards for ads, creative, landing pages, Google Ads, SEO and email. The agent picks the "
                       "ones that fit your brand's size and market and names the card behind each tip.",
     "brand_corpus": "Your own words and proof: Brand Brain files, past ads, scripts and buyer quotes. New copy is built "
                     "from these and checked against a list of banned and robotic phrases before you see it.",
     "site_snapshots": "Optional. A saved copy of your live store pages. Page changes start from what your site really "
                       "shows, one small step at a time, and you see the before and after first.",
+    "messaging": "Optional. Klaviyo (email and SMS), WhatsApp Business and OneSignal (push). The Retention desk reads "
+                 "your flows and results, and pushes emails, flows and templates you approve as drafts. It never sends "
+                 "to customers.",
     "experiment_log": "Optional. Every test across Meta, Google, creative, pages and SEO, with its result. Each result "
                       "shapes the next test the agent suggests.",
 }
@@ -847,7 +855,8 @@ def _shipping_entry(root: Path, cn: dict, env: set[str], con) -> dict:
 # ------------------------------------------------------------------ knowledge and test sources (Phase 8)
 
 PLAYBOOK_DOMAIN_LABEL = {"meta": "Meta ads", "creative": "Creative and copy", "landing_cro": "Landing pages and CRO",
-                         "google_ads": "Google Ads", "seo_aeo": "SEO and AI answers"}
+                         "google_ads": "Google Ads", "seo_aeo": "SEO and AI answers",
+                         "email_sms": "Email, SMS and WhatsApp"}
 
 
 def _mtime_day(paths) -> str | None:
@@ -966,7 +975,38 @@ def _knowledge_entries(root: Path) -> list[dict]:
                       notes=[f"{x.get('won', 0)} won, {x.get('lost', 0)} lost, {x.get('inconclusive', 0)} unclear."
                              if used else None,
                              x.get("next_step") if used else None]))
+
+    # ---- Email, SMS, WhatsApp and push platforms (Retention desk)
+    out.append(_messaging_entry(root))
     return out
+
+
+def _messaging_entry(root: Path) -> dict:
+    """Klaviyo, WhatsApp Business and OneSignal for the Retention desk: which keys exist (never their values) and
+    when Klaviyo was last read. Read only."""
+    env = _env_names(root)
+    has = {
+        "Klaviyo": "KLAVIYO_PRIVATE_API_KEY" in env,
+        "WhatsApp Business": {"WHATSAPP_TOKEN", "WHATSAPP_BUSINESS_ACCOUNT_ID"} <= env,
+        "OneSignal": {"ONESIGNAL_APP_ID", "ONESIGNAL_API_KEY"} <= env,
+    }
+    snap = root / "outputs" / "retention_desk" / "platform" / "klaviyo_snapshot.json"
+    pulled = snap.is_file()
+    used = pulled or any(has.values())
+    route = "api_key" if any(has.values()) else ("file" if pulled else "none")
+    connected = [k for k, v in has.items() if v]
+    detail = (("Keys set for " + ", ".join(connected)) if connected else
+              ("Klaviyo results imported from a file" if pulled else
+               "Not set: optional, add a Klaviyo private key to this brand's .env, or use the Klaviyo connector"))
+    checks = [{"name": f"{k} key set", "ok": v, "detail": "set" if v else "not set"} for k, v in has.items()]
+    return _entry("messaging", "knowledge", "Email, SMS & WhatsApp", used, route, detail,
+                  _fresh_day(_mtime_day([snap]), "read") if pulled else _fresh_day(None, ""), None,
+                  [_rel(root, "outputs", "retention_desk")] if used else [], [], False,
+                  why_key="messaging", screens=SCREENS["messaging"], checks=checks if used else [],
+                  env=[{"name": n, "set": n in env} for n in ("KLAVIYO_PRIVATE_API_KEY", "WHATSAPP_TOKEN",
+                                                              "WHATSAPP_BUSINESS_ACCOUNT_ID", "ONESIGNAL_APP_ID",
+                                                              "ONESIGNAL_API_KEY")],
+                  notes=["Pushes create drafts or submit templates for review only. Nothing is sent to customers."])
 
 
 def _stock_entry(root: Path, env: set[str]) -> dict:

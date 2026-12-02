@@ -28,6 +28,7 @@ DESK_DOMAINS: dict[str, list[str] | str] = {
     "landing_cro": ["landing_cro"],
     "google_ads": ["google_ads", "landing_cro"],
     "seo_aeo": ["seo_aeo", "landing_cro"],
+    "retention": ["email_sms", "landing_cro"],
     "meta": ["meta"],
     "experiment": "all",
     "all": "all",

@@ -220,7 +220,7 @@ def test_desk_rag_retrieve_and_library_summary(tmp_path):
         ("google_ads", "PMax brand exclusion 30% cannibalization", "GA-EO-0019", ["google_ads", "landing_cro"]),
         ("seo_aeo", "collection page cannibalization 60 days", "SA-EO-0002", ["seo_aeo", "landing_cro"]),
         ("seo_aeo", "40 to 60 question citation panel llms.txt", "SA-EO-0012", ["seo_aeo", "landing_cro"]),
-        ("experiment", "sample size 21000 visitors 2% baseline CVR", "LP-EO-0018", ["meta", "creative", "landing_cro", "google_ads", "seo_aeo"]),
+        ("experiment", "sample size 21000 visitors 2% baseline CVR", "LP-EO-0018", ["meta", "creative", "landing_cro", "google_ads", "seo_aeo", "email_sms"]),
         ("meta", "kill new creative cost per purchase", "MB-EO-0001", ["meta"]),
     ]
 
@@ -251,7 +251,7 @@ def test_desk_rag_retrieve_and_library_summary(tmp_path):
 
     summary = desk_rag.library_summary(root)
     assert summary["ok"] is True
-    assert set(summary["domains"]) == {"meta", "creative", "landing_cro", "google_ads", "seo_aeo"}
+    assert set(summary["domains"]) == {"meta", "creative", "landing_cro", "google_ads", "seo_aeo", "email_sms"}
     assert summary["total_cards"] == sum(summary["domains"].values())
     assert summary["fit_brand"] + summary["filtered_out"] == summary["total_cards"]
     assert sum(summary["tier_counts"].values()) == summary["total_cards"]

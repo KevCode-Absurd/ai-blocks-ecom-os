@@ -39,6 +39,7 @@ DOMAIN_DIRS: dict[str, Path] = {
     "landing_cro": PLAYBOOKS_DIR / "landing_cro",
     "google_ads": PLAYBOOKS_DIR / "google_ads",
     "seo_aeo": PLAYBOOKS_DIR / "seo_aeo",
+    "email_sms": PLAYBOOKS_DIR / "email_sms",
 }
 
 ERA_WEIGHT = {
@@ -46,6 +47,7 @@ ERA_WEIGHT = {
     "google_2026": 1.0,
     "shopify_2026": 1.0,
     "aeo_2026": 1.0,
+    "email_2026": 1.0,
     "meta_2025_andromeda": 0.95,
     "evergreen": 0.95,
     "meta_2024": 0.75,

@@ -34,7 +34,7 @@ from core.engine import brand_brain, brand_grounding
 from core.knowledge import card_outcomes
 
 EM_DASH = "\u2014"
-CARD_ID_RE = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-\d{4}\b")
+CARD_ID_RE = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS|EM)-[A-Z]{2,4}-\d{4}\b")
 _LOCK = threading.Lock()
 
 DESKS: tuple[str, ...] = (
@@ -48,6 +48,7 @@ DESKS: tuple[str, ...] = (
     "seo_aeo",
     "offers",
     "audiences",
+    "retention",
 )
 
 MUTATION_AXES: tuple[str, ...] = (
@@ -63,6 +64,8 @@ MUTATION_AXES: tuple[str, ...] = (
     "section_layout",
     "keyword_bid",
     "aeo_schema",
+    "subject_line",
+    "send_timing",
 )
 
 STATUSES: tuple[str, ...] = (
@@ -85,6 +88,7 @@ DESK_LABELS: dict[str, str] = {
     "seo_aeo": "SEO & AEO",
     "offers": "Offers & Pricing",
     "audiences": "Audiences",
+    "retention": "Email & SMS",
 }
 
 AXIS_LABELS: dict[str, str] = {
@@ -100,6 +104,8 @@ AXIS_LABELS: dict[str, str] = {
     "section_layout": "Section Layout",
     "keyword_bid": "Keyword / Bid",
     "aeo_schema": "AEO Schema",
+    "subject_line": "Subject Line",
+    "send_timing": "Send Timing",
 }
 
 DESK_NAV_HASH: dict[str, str] = {
@@ -113,6 +119,7 @@ DESK_NAV_HASH: dict[str, str] = {
     "seo_aeo": "#seo-geo",
     "offers": "#lp-cro",
     "audiences": "#today",
+    "retention": "#ret-flows",
 }
 
 DESK_RAG_MAP: dict[str, str] = {
@@ -126,6 +133,7 @@ DESK_RAG_MAP: dict[str, str] = {
     "seo_aeo": "seo_aeo",
     "offers": "landing_cro",
     "audiences": "meta",
+    "retention": "retention",
 }
 
 DESK_DEFAULT_AXES: dict[str, tuple[str, ...]] = {
@@ -139,6 +147,7 @@ DESK_DEFAULT_AXES: dict[str, tuple[str, ...]] = {
     "seo_aeo": ("aeo_schema", "headline", "body_copy", "section_layout"),
     "offers": ("offer_framing", "headline", "cta_button", "section_layout"),
     "audiences": ("avatar_segment", "hook", "offer_framing", "creative_format"),
+    "retention": ("subject_line", "send_timing", "offer_framing", "body_copy", "cta_button"),
 }
 
 

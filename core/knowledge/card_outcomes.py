@@ -33,7 +33,7 @@ from core.engine.workspace import Workspace
 from core.memory import warehouse
 from core.memory.episodic_ledger import append_event
 
-CARD_ID = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-\d{4}\b")
+CARD_ID = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS|EM)-[A-Z]{2,4}-\d{4}\b")
 SCALE = ("scale", "raise", "increase", "budget_up")
 STOP = ("pause", "kill", "cut", "decrease", "budget_down", "turn_off", "switch_off")
 OUT = "outputs/record-keeper/card_outcomes.json"
