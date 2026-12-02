@@ -12,6 +12,9 @@ Hard rules:
   - Honest Measurement: failed/errored/unconfigured engine calls stay `unmeasured` or `error` (never fabricated).
   - Safe Exports Only: never auto-send publisher outreach or mutate live stores; external calls accept
     injectable `runner` / `fetcher` / `ai_caller` for offline unit tests.
+  - AI writes, the Brand Brain checks (2 Dec 2026): articles, pages and their outline are written by the owner's
+    "copywriting" model through core/engine/ai_writer.py. The Brand Brain goes in only as facts and voice notes for the
+    check. With no model reachable the fact-only template writes the draft and the asset says so (copy_source).
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from core import env_util
-from core.engine import brand_brain
+from core.engine import ai_writer, brand_brain
 
 EM_DASH = "\u2014"
 
@@ -3594,42 +3597,233 @@ def _build_free_tool_html(truth: dict, title: str, keyword: str, product: dict, 
     )
 
 
-def _call_ai_content_enrichment(root: Path, prompt: str, ai_caller=None) -> dict | None:
-    if ai_caller is not None:
-        try:
-            res = ai_caller(prompt)
-            if isinstance(res, dict):
-                return res
-            if isinstance(res, str) and res.strip():
-                return {"markdown": res}
-        except Exception:  # noqa: BLE001
-            return None
+# ------------------------------------------------------------------ AI writes, the Brand Brain checks (2 Dec 2026)
+
+_SEO_JOB_BRIEFS: dict[str, str] = {
+    "blog_post": "A helpful article that fully answers the search below. Teach first and sell second: bring in the "
+                 "brand's products only where they truly help the reader.",
+    "comparison": "An honest comparison of the brand's product and the named competitor, for people choosing between "
+                  "them. Use only the competitor facts given. Say plainly who the competitor suits better.",
+    "alternatives": "A list article for people looking for alternatives to the named competitor. Explain what to look "
+                    "for, then where the brand's product fits. Do not name or invent other brands.",
+    "buying_guide": "A buying guide: what to check before buying, mistakes to avoid, and which of the brand's products "
+                    "fits which buyer.",
+    "free_tool": "The title, intro and explainer text around a free cost-per-use calculator on the brand's site. The "
+                 "calculator is already built: it divides each product's price by how often you use it. Explain how "
+                 "to use it and how to read the result. Do not write code.",
+    "programmatic_batch": "A set of short landing pages, one for each product and buyer pair listed below, plus a short "
+                          "index page that introduces the set.",
+    "collection_copy_faq": "Collection page copy for the brand's main collection: a short intro, what is in it, how to "
+                           "choose, and an FAQ.",
+    "page_refresh": "A refreshed version of an existing page on the brand's site. Fix the problems the site audit "
+                    "found and bring the page up to date.",
+}
+
+_SEO_SCHEMA = """{
+  "title": "page title and H1, max 65 characters, holds the search keyword",
+  "meta_title": "max 60 characters",
+  "meta_description": "max 155 characters",
+  "answer_first_summary": "40 to 70 words that settle the search on their own; holds the keyword",
+  "sections": [{"heading": "your own H2", "body": "markdown: short paragraphs, lists or a table"}],
+  "faq": [{"question": "a question real buyers ask", "answer": "2 to 3 sentences"}]
+}"""
+
+_SEO_VARIANTS_SCHEMA = """,
+  "variants": [{"product": "exact product name from FACTS", "use_case": "the buyer from the pair list",
+                "title": "max 65 characters", "answer_first_summary": "30 to 50 words",
+                "faq": [{"question": "...", "answer": "..."}]}]"""
+
+
+def _split_claims(items) -> list[str]:
+    """Banned-claim notes as short phrases the hard check can match ("unbreakable or miracle insulation" -> two)."""
+    out: list[str] = []
+    for raw in items or []:
+        for part in re.split(r"\s+or\s+|[,;/]", _clean_text(raw)):
+            p = part.strip().strip(".\"'*").strip()
+            if len(p) >= 4 and p.lower() not in [x.lower() for x in out]:
+                out.append(p)
+    return out
+
+
+def _ai_writer_from_caller(ai_caller):
+    """Older callers and tests pass ai_caller(prompt) -> dict | str. ai_writer wants writer(system, prompt) -> str."""
+    if ai_caller is None:
         return None
 
-    env = env_util.load_env(root)
-    oai = (env.get("OPENAI_API_KEY") or "").strip()
-    if oai:
-        st, raw, _, _ = _call_fetcher(
-            None,
-            "https://api.openai.com/v1/chat/completions",
-            payload={
-                "model": "gpt-4o-mini",
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.4,
+    def _writer(_system: str, prompt: str) -> str:
+        res = ai_caller(prompt)
+        if isinstance(res, (dict, list)):
+            return json.dumps(res, ensure_ascii=False)
+        txt = str(res or "")
+        if txt.strip() and not isinstance(ai_writer.parse_json(txt), dict):
+            return json.dumps({"markdown": txt}, ensure_ascii=False)
+        return txt
+
+    return _writer
+
+
+def _seo_product_fact(p: dict) -> dict:
+    keys = ("name", "price", "url", "what_it_is", "key_features", "core_benefit", "who_buys")
+    return {k: _clean_text(p.get(k)) for k in keys if _clean_text(p.get(k))}
+
+
+def _seo_facts(truth: dict, prod: dict, comp_obj: dict, *, ctype: str, kw: str, topic: str, target_url: str,
+               reasons: str, internal_links: list[dict], pairs: list[str], year_now: int) -> dict:
+    """The Brand Brain as facts only: what the article may state. No taglines, no past ad lines."""
+    buyers = []
+    for av in (truth.get("avatars") or [])[:3]:
+        buyers.append({
+            "name": _clean_text(av.get("name")),
+            "who": _clean_text(av.get("role")),
+            "pains": [_clean_text(x) for x in (av.get("pain_points") or [])][:4],
+            "wants": _clean_text(av.get("emotional_driver")),
+            "worries_and_answers": [
+                {"worry": _clean_text(o.get("objection")), "answer": _clean_text(o.get("rebuttal"))}
+                for o in (av.get("objections") or [])[:3] if isinstance(o, dict)
+            ],
+            "real_customer_words": [_clean_text(q) for q in (av.get("quotes") or [])][:4],
+        })
+    comps = [
+        {k: v for k, v in c.items() if k in ("name", "positioning", "price_range", "strengths", "gap") and v}
+        for c in (truth.get("competitors") or [])[:4]
+    ]
+    if ctype in ("comparison", "alternatives") and comp_obj.get("name") and comp_obj["name"] not in [c.get("name") for c in comps]:
+        comps.insert(0, {k: v for k, v in comp_obj.items() if k in ("name", "positioning", "price_range", "strengths", "gap") and v})
+    policies = [t for t in (truth.get("policy_texts") or [])
+                if t and not re.match(r"(?i)^\s*(never|avoid|don't|do not|always|must)\b", t)]
+    cod = truth.get("cod_allowed")
+    return {
+        "brand": truth["brand_name"],
+        "store_url": truth["store_url"],
+        "category": truth["category"],
+        "currency": truth["currency"],
+        "price_range": truth["price_range"],
+        "brand_story": truth.get("elevator_pitch") or truth.get("story") or "",
+        "focus_product": _seo_product_fact(prod),
+        "all_products": [_seo_product_fact(p) for p in (truth.get("catalog") or [])[:12]],
+        "product_claims": truth.get("usps") or [],
+        "approved_offers": truth.get("offers") or [],
+        "policies_and_promises": policies[:10],
+        "cash_on_delivery": "" if cod is None else ("available" if cod else "not available, prepaid only"),
+        "buyers": buyers,
+        "competitors": comps,
+        "internal_links": [{"anchor": lk["anchor"], "url": lk["url"]} for lk in internal_links],
+        "search_keyword": kw,
+        "topic_from_owner": topic,
+        "page_to_refresh": target_url if ctype == "page_refresh" else "",
+        "audit_problems": reasons if ctype == "page_refresh" else "",
+        "product_and_buyer_pairs": pairs,
+        "year": year_now,
+    }
+
+
+def _seo_ai_draft(root: Path, *, ctype: str, kw: str, comp_name: str, facts: dict, truth: dict, writer=None,
+                  checker=None) -> dict:
+    """One AI draft of the whole asset, checked against the Brand Brain. Lines still wrong after one repair are taken
+    out (ai_writer.drop_open) and listed in notes."""
+    v = truth.get("voice") or {}
+    voice = {"personality": v.get("personality") or "", "writes_like": v.get("writes_like") or "",
+             "do": v.get("dos") or [], "do_not": v.get("donts") or []}
+    banned = _split_claims(truth.get("banned_claims") or [])
+    brief_parts = [
+        _SEO_JOB_BRIEFS.get(ctype, _SEO_JOB_BRIEFS["blog_post"]),
+        f"Search keyword: {kw}.",
+        f"Competitor: {comp_name}." if ctype in ("comparison", "alternatives") and comp_name else "",
+        f"Product and buyer pairs: {'; '.join(facts.get('product_and_buyer_pairs') or [])}." if ctype == "programmatic_batch" else "",
+        f"Page to refresh: {facts.get('page_to_refresh')}. Audit problems: {facts.get('audit_problems')}." if ctype == "page_refresh" else "",
+        f"The owner's topic or angle: {facts.get('topic_from_owner')}." if facts.get("topic_from_owner") else "",
+        "Choose the outline yourself: the sections, their order and their headings. Put the keyword in the title and "
+        "the first answer. Link to the brand's pages only with the links in internal_links, as markdown links. "
+        "Write 3 to 5 FAQ pairs. Plain English a 14 year old can read. Prices only as FACTS give them.",
+    ]
+    schema = _SEO_SCHEMA[:-2] + (_SEO_VARIANTS_SCHEMA if ctype == "programmatic_batch" else "") + "\n}"
+    res = ai_writer.write_checked(
+        root,
+        job=f"SEO and AI-search page: {ctype.replace('_', ' ')}",
+        brief="\n".join(p for p in brief_parts if p),
+        facts=facts,
+        voice=voice,
+        schema=schema,
+        offer_ok=bool(facts.get("approved_offers")),
+        banned_claims=banned,
+        writer=writer,
+        checker=checker,
+        max_tokens=8000,
+    )
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "the writer gave no draft", "model": res.get("model") or ""}
+    data = res["data"]
+    open_issues = res.get("open_issues") or []
+    notes = ai_writer.drop_open(data, open_issues)
+    return {
+        "ok": True,
+        "data": data,
+        "model": res.get("model") or "",
+        "notes": notes,
+        "brand_check": {
+            "checked_by": list(res.get("checked_by") or []),
+            "issues_found": int(res.get("issues_found") or 0),
+            "issues_fixed": int(res.get("issues_fixed") or 0),
+            "lines_taken_out": len({i["field"] for i in open_issues}),
+        },
+    }
+
+
+def _fit_words(text: str, limit: int) -> str:
+    s = _clean_text(text)
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return cut or s[:limit]
+
+
+def _seo_ai_variants(raw, catalog: list[dict], notes: list[str]) -> list[dict]:
+    """AI landing pages for the programmatic pack. A page must name a real product from the catalog; the spec row
+    comes from the facts, never from the model."""
+    by_name = {str(p.get("name") or "").lower(): p for p in catalog if p.get("name")}
+    out: list[dict] = []
+    skipped = 0
+    for v in raw or []:
+        if not isinstance(v, dict):
+            continue
+        asked = _clean_text(v.get("product")).lower()
+        p = by_name.get(asked) or next(
+            (x for n, x in by_name.items() if asked and (asked in n or n in asked)), None)
+        uc = _clean_text(v.get("use_case"))
+        t = _clean_text(v.get("title"))
+        s = _clean_text(v.get("answer_first_summary"))
+        if not (p and uc and t and s):
+            skipped += 1
+            continue
+        faq = [
+            {"question": _clean_text(f.get("question")), "answer": _clean_text(f.get("answer"))}
+            for f in (v.get("faq") or []) if isinstance(f, dict)
+        ]
+        faq = [f for f in faq if f["question"] and f["answer"]]
+        out.append({
+            "title": t,
+            "slug": _safe_slug(f"{p['name']}-{uc}"),
+            "h1": t,
+            "target_keyword": f"{p['name']} for {uc}".lower(),
+            "answer_first_summary": s,
+            "product": p["name"],
+            "use_case": uc,
+            "specs_row": f"{p.get('price') or 'See store'} | {p.get('key_features') or p.get('what_it_is') or ''}",
+            "faq": faq,
+            "json_ld": {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {"@type": "Question", "name": f["question"], "acceptedAnswer": {"@type": "Answer", "text": f["answer"]}}
+                    for f in faq
+                ],
             },
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {oai}"},
-            method="POST",
-            timeout=25,
-        )
-        if 200 <= st < 300:
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                txt = (((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                if txt:
-                    return {"markdown": txt}
-            except (ValueError, IndexError):
-                pass
-    return None
+            "copy_source": "ai",
+        })
+    if skipped:
+        notes.append(f"{skipped} AI landing page(s) were left out: they named no real product or lost a line to the "
+                     "Brand Brain check.")
+    return out
 
 
 def generate_content_asset(
@@ -3640,11 +3834,17 @@ def generate_content_asset(
     competitor: str = "",
     product: str = "",
     target_url: str = "",
-    use_ai: bool = False,
+    use_ai: bool = True,
     ai_caller=None,
+    checker=None,
 ) -> dict:
-    """Generate an on-brand SEO/AEO article, comparison, free interactive tool, or programmatic pack."""
+    """Generate an SEO/AEO article, comparison, free interactive tool, or programmatic pack.
+
+    The owner's copywriting model writes the words and picks the outline (ai_writer); the Brand Brain only supplies
+    facts and voice notes for the check. The fact-only template below is the labelled fallback when no model answers.
+    ai_caller(prompt) is the older test hook and is mapped onto the writer; checker(system, prompt) fakes brand_check."""
     root = Path(root)
+    reasons_txt = ""
     ctype = CONTENT_TYPE_ALIASES.get(str(content_type or "blog_post").strip().lower(), str(content_type or "blog_post").strip().lower())
     if ctype not in CONTENT_TYPES:
         raise ValueError(f"Unsupported content_type '{content_type}'. Choose one of: {', '.join(CONTENT_TYPES)}")
@@ -3973,19 +4173,89 @@ def generate_content_asset(
             *[f"### {q}\n{a}\n" for q, a in faq_pairs],
         ])
 
-    # Optional AI polish when requested
+    # The words: the owner's copywriting model writes them and picks the outline. Everything above is the
+    # fact-only template, used only when no model answers (labelled in copy_source and copy_notes).
+    copy_source, copy_model, brand_check = "template", "", None
+    copy_notes: list[str] = []
+    template_reason = "AI writing was switched off for this draft"
+    meta_title_ai = meta_desc_ai = ""
     if use_ai:
-        prompt_ai = _clean_text(
-            f"Improve the clarity and depth of this {ctype} draft for {brand} ({truth['category']}). "
-            f"Target keyword: {kw}. Voice: {truth['voice'].get('personality') or 'candid, specific'}. "
-            f"NEVER use em dashes (\\u2014) and NEVER use banned claims: {', '.join(truth['banned_claims'])}.\n\n{md}"
+        pairs = [f"{v['product']} for {v['use_case']}" for v in variants] if ctype == "programmatic_batch" else []
+        facts = _seo_facts(
+            truth, prod, comp_obj, ctype=ctype, kw=kw, topic=clean_topic, target_url=_clean_text(target_url),
+            reasons=reasons_txt, internal_links=internal_links, pairs=pairs, year_now=year_now,
         )
-        enriched = _call_ai_content_enrichment(root, prompt_ai, ai_caller=ai_caller)
-        if enriched:
-            if enriched.get("title"):
-                title = _clean_text(enriched["title"])
-            if enriched.get("markdown"):
-                md = _clean_text(enriched["markdown"])
+        ai_res = _seo_ai_draft(
+            root, ctype=ctype, kw=kw, comp_name=comp_obj.get("name") or "", facts=facts, truth=truth,
+            writer=_ai_writer_from_caller(ai_caller), checker=checker,
+        )
+        template_reason = ai_res.get("error") or ""
+        if ai_res.get("ok"):
+            d = ai_res["data"]
+            copy_notes.extend(ai_res["notes"])
+            sections: list[tuple[str, str]] = []
+            for s in d.get("sections") or []:
+                if isinstance(s, dict):
+                    hd = _clean_text(s.get("heading")).lstrip("#").strip()
+                    bd = _clean_text(s.get("body"))
+                    if hd and bd:
+                        sections.append((hd, bd))
+            body_md = _clean_text(d.get("markdown")) if isinstance(d.get("markdown"), str) else ""
+            if not sections and not body_md:
+                template_reason = "every AI section was taken out by the Brand Brain check"
+            else:
+                copy_source, copy_model, brand_check = "ai", ai_res["model"], ai_res["brand_check"]
+                new_title = _clean_text(d.get("title")).lstrip("#").strip()
+                if new_title:
+                    title = _fit_words(new_title, 90)
+                else:
+                    copy_notes.append("The AI title was taken out, so the page keeps the template title.")
+                new_sum = _clean_text(d.get("answer_first_summary"))
+                if new_sum:
+                    ans_sum = new_sum
+                else:
+                    copy_notes.append("The AI short answer was taken out, so the page keeps the template answer.")
+                ai_faq = [
+                    (_clean_text(f.get("question")), _clean_text(f.get("answer")))
+                    for f in (d.get("faq") or []) if isinstance(f, dict)
+                ]
+                ai_faq = [(q, a) for q, a in ai_faq if q and a]
+                if ai_faq:
+                    faq_pairs = ai_faq
+                meta_title_ai = _clean_text(d.get("meta_title"))
+                meta_desc_ai = _clean_text(d.get("meta_description"))
+                if ctype == "programmatic_batch":
+                    ai_vars = _seo_ai_variants(d.get("variants"), catalog, copy_notes)
+                    if ai_vars:
+                        variants = ai_vars
+                        ans_sum = ans_sum if new_sum else (
+                            f"{len(variants)} landing pages for {kw}, one for each product and buyer pair.")
+                    else:
+                        copy_notes.append("No AI landing page passed the check, so the pages in this pack come from "
+                                          "the fact-only template.")
+                if sections:
+                    parts = [f"# {title}", "", f"**Quick answer ({kw}):** {ans_sum}", ""]
+                    for hd, bd in sections:
+                        parts += [f"## {hd}", "", bd, ""]
+                    if ctype == "programmatic_batch":
+                        parts += [
+                            f"## Pages in This Pack ({len(variants)})", "",
+                            "| Page title | Target keyword | Product | Buyer |", "|---|---|---|---|",
+                            *[f"| {v['title']} | {v['target_keyword']} | {v['product']} | {v['use_case']} |" for v in variants],
+                            "",
+                        ]
+                    if faq_pairs:
+                        parts += ["## Frequently Asked Questions", "", *[f"### {q}\n{a}\n" for q, a in faq_pairs]]
+                    joined = "\n".join(parts)
+                    missing = [lk for lk in internal_links if lk["url"] not in joined]
+                    if missing:
+                        parts += ["## Explore Next", "", *[f"- [{lk['anchor']}]({lk['url']})" for lk in missing]]
+                    md = "\n".join(parts).strip() + "\n"
+                else:
+                    md = body_md if body_md.lstrip().startswith("# ") else f"# {title}\n\n{body_md}"
+    if copy_source == "template":
+        copy_notes.insert(0, f"Written from the fact-only template, not by AI ({template_reason or 'no model answered'}). "
+                             "Read it closely before you publish.")
 
     # Structured JSON-LD
     faq_ld = {
@@ -4044,6 +4314,15 @@ def generate_content_asset(
 
     meta_title = _clean_text(f"{title[:58]} | {brand}")[:70]
     meta_desc = _clean_text(ans_sum)[:158]
+    # Search result limits are platform rules: the AI's lines are cut at a word break when too long, and we say so.
+    if meta_title_ai:
+        meta_title = _fit_words(meta_title_ai, 60)
+        if len(meta_title_ai) > 60:
+            copy_notes.append(f"The AI meta title was {len(meta_title_ai)} characters, so it was cut to fit 60.")
+    if meta_desc_ai:
+        meta_desc = _fit_words(meta_desc_ai, 158)
+        if len(meta_desc_ai) > 158:
+            copy_notes.append(f"The AI meta description was {len(meta_desc_ai)} characters, so it was cut to fit 158.")
 
     if ctype == "free_tool":
         html_doc = _build_free_tool_html(truth, title, kw, prod, json_ld)
@@ -4069,6 +4348,10 @@ def generate_content_asset(
         "variants": variants,
         "internal_links": internal_links,
         "brain_hash": truth["brain_hash"],
+        "copy_source": copy_source,
+        "copy_model": copy_model,
+        "copy_notes": copy_notes,
+        "brand_check": brand_check,
         "status": "draft",
         "created_at": _now_iso(),
         "updated_at": _now_iso(),

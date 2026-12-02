@@ -54,6 +54,9 @@ DEFAULTS = {"low_cover_days": 14, "slow_cover_days": 120, "sell_rate_days": 28, 
 MAX_STEP_PCT = 20          # rules.md R4: never more than a 20% budget step in one go
 MIN_UTM_LINES = 3
 COLUMNS = ["sku", "on_hand", "incoming", "incoming_date", "lead_time_days"]
+WRITE_COLUMNS = COLUMNS + ["location", "name"]   # a store read keeps one row per SKU and place; read_stock adds them up
+LIVE_ROUTES = ("csv_url", "shopify_api", "shopify_mcp", "woocommerce_api")
+HISTORY_FILE = "inputs/stock_history.csv"
 ALIASES = {"sku": ("sku", "variant_sku", "item_sku", "product_sku", "retailer_id", "code"),
            "on_hand": ("on_hand", "available", "stock", "qty", "quantity", "inventory", "stock_quantity", "inventory_quantity"),
            "incoming": ("incoming", "on_order", "inbound", "po_qty"),
@@ -67,8 +70,9 @@ query Stock($cursor: String) {
   productVariants(first: 250, after: $cursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      sku inventoryQuantity
-      inventoryItem { tracked inventoryLevels(first: 20) { nodes { quantities(names: ["available", "incoming"]) { name quantity } } } }
+      id sku inventoryQuantity
+      inventoryItem { tracked inventoryLevels(first: 20) { nodes { location { name }
+        quantities(names: ["available", "incoming"]) { name quantity } } } }
     }
   }
 }"""
@@ -92,11 +96,34 @@ def source(root: Path) -> dict:
         blk = {}
     f = str(blk.get("file") or "inputs/stock.csv")
     if not blk:
-        blk = {"route": "csv"} if (root / f).exists() else {"route": "none"}
+        live = _store_route(root)
+        blk = {"route": live, "auto": True} if live else ({"route": "csv"} if (root / f).exists() else {"route": "none"})
     blk.setdefault("route", "csv")
     blk["file"] = f
     blk["path"] = root / f
     return blk
+
+
+def _store_route(root: Path) -> str | None:
+    """The brand's own store, when it can be read without any setup: a Shopify or WooCommerce key in .env, or a
+    Shopify store read through the owner's signed-in Claude Shopify connector."""
+    from core.connect import connections  # noqa: PLC0415
+    try:
+        conn = connections.load(root)
+    except (ValueError, OSError):
+        return None
+    env = connections.env(root)
+    store = conn.get("store") or {}
+    domain = str(store.get("domain") or "").strip()
+    if not domain:
+        return None
+    if env.get("SHOPIFY_ACCESS_TOKEN") and ("shopify" in domain.lower() or str(store.get("route")) == "shopify_api"):
+        return "shopify_api"
+    if env.get("WOO_CONSUMER_KEY") and env.get("WOO_CONSUMER_SECRET"):
+        return "woocommerce_api"
+    from core.connect import shopify_mcp  # noqa: PLC0415
+    ok, _dom = shopify_mcp.can_pull(root, conn)
+    return "shopify_mcp" if ok else None
 
 
 def _pick(cols, names) -> str | None:
@@ -152,19 +179,23 @@ def shopify_stock(domain: str, token: str, transport: Transport | None = None) -
         page = data["data"]["productVariants"]
         for v in page["nodes"]:
             item = v.get("inventoryItem") or {}
-            if not v.get("sku") or item.get("tracked") is False:
+            sku = str(v.get("sku") or "").strip() or (
+                str(v.get("id") or "").rsplit("/", 1)[-1] if str(v.get("id") or "").rsplit("/", 1)[-1].isdigit() else "")
+            if not sku or item.get("tracked") is False:
                 continue
-            avail = inc = 0.0
             levels = ((item.get("inventoryLevels") or {}).get("nodes")) or []
             for lv in levels:
+                avail = inc = 0.0
                 for q in lv.get("quantities") or []:
                     if q.get("name") == "available":
                         avail += float(q.get("quantity") or 0)
                     elif q.get("name") == "incoming":
                         inc += float(q.get("quantity") or 0)
+                rows.append({"sku": sku, "on_hand": avail, "incoming": inc, "incoming_date": "", "lead_time_days": "",
+                             "location": str(((lv.get("location") or {}).get("name")) or "")})
             if not levels:
-                avail = float(v.get("inventoryQuantity") or 0)
-            rows.append({"sku": v["sku"], "on_hand": avail, "incoming": inc, "incoming_date": "", "lead_time_days": ""})
+                rows.append({"sku": sku, "on_hand": float(v.get("inventoryQuantity") or 0), "incoming": 0.0,
+                             "incoming_date": "", "lead_time_days": "", "location": ""})
         if not page["pageInfo"]["hasNextPage"]:
             break
         cursor = page["pageInfo"]["endCursor"]
@@ -297,13 +328,13 @@ def save_stock(root: Path, df: pd.DataFrame, file: str = "inputs/stock.csv") -> 
         bak = p.with_name(p.name + ".bak")
         shutil.copy2(p, bak)
     tmp = p.with_name(p.name + ".tmp")
-    df[COLUMNS].to_csv(tmp, index=False)
+    df[[c for c in WRITE_COLUMNS if c in df.columns]].to_csv(tmp, index=False)
     tmp.replace(p)
     read_stock(p)   # it must read back
     return bak.name if bak else None
 
 
-def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = None) -> dict:
+def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = None, mcp_run=None) -> dict:
     """Read the store's stock (or the shared stock file) into inputs/stock.csv (the old file is kept as a .bak).
     Read only on the store."""
     from core.connect import connections  # noqa: PLC0415
@@ -314,6 +345,7 @@ def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = N
         url = str(src.get("url") or "")
         df, used = map_columns(table_from_bytes((fetch or fetch_url)(url), url.split("?")[0]))
         bak = save_stock(root, df, src["file"])
+        log_history(root, df)
         return {"pulled": True, "route": route, "skus": int(df.sku.nunique()), "file": src["file"], "backup": bak,
                 "columns": used, "at": datetime.now().isoformat(timespec="seconds")}
     if route in ("none", "csv"):
@@ -324,7 +356,15 @@ def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = N
     domain = str(src.get("domain") or store.get("domain") or "").strip()
     if not domain:
         raise ValueError("stock: set the shop's address (stock.domain or store.domain in connections.yaml)")
-    if route == "shopify_api":
+    extra: dict = {}
+    if route == "shopify_mcp":
+        from core.connect import shopify_mcp  # noqa: PLC0415
+        r = (mcp_run or shopify_mcp.pull_stock)(root, domain)
+        if not r.get("ok"):
+            raise RuntimeError(f"Could not read stock through the Shopify connector: {r.get('error')}")
+        rows = r["rows"]
+        extra = {"complete": r.get("complete", True), "seconds": r.get("seconds")}
+    elif route == "shopify_api":
         tok = env.get("SHOPIFY_ACCESS_TOKEN")
         if not tok:
             raise ValueError("Put SHOPIFY_ACCESS_TOKEN (read_inventory and read_products) in this brand's .env")
@@ -334,15 +374,48 @@ def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = N
         if not (k and s):
             raise ValueError("Put WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET (permission Read) in this brand's .env")
         rows = woo_stock(domain, k, s, transport)
+    if not rows:
+        return {"pulled": False, "route": route, "skus": 0,
+                "why": "The store answered but has no tracked stock (no product has 'Track quantity' on), so the stock "
+                       "file was left as it was."}
     p = src["path"]
     p.parent.mkdir(parents=True, exist_ok=True)
     bak = None
     if p.exists():
         bak = p.with_name(p.name + ".bak")
         shutil.copy2(p, bak)
-    pd.DataFrame(rows, columns=COLUMNS).to_csv(p, index=False)
-    return {"pulled": True, "route": route, "skus": len(rows), "file": src["file"], "backup": bak.name if bak else None,
-            "at": datetime.now().isoformat(timespec="seconds")}
+    df = pd.DataFrame(rows)
+    for c in WRITE_COLUMNS:
+        if c not in df.columns:
+            df[c] = ""
+    cols = COLUMNS + [c for c in ("location", "name") if df[c].astype(str).str.strip().ne("").any()]
+    df[cols].to_csv(p, index=False)
+    log_history(root, df)
+    return {"pulled": True, "route": route, "skus": int(df["sku"].nunique()) if len(df) else 0, "rows": len(rows),
+            "file": src["file"], "backup": bak.name if bak else None, "at": datetime.now().isoformat(timespec="seconds"),
+            **extra}
+
+
+def log_history(root: Path, df: pd.DataFrame, day: date | None = None) -> None:
+    """inputs/stock_history.csv (date, sku, on_hand): today's count per SKU, replaced if read twice in a day. The
+    reorder forecast reads it to leave sold-out days out of the sales rate."""
+    if df is None or not len(df):
+        return
+    d = (day or date.today()).isoformat()
+    today = (df.assign(on_hand=pd.to_numeric(df["on_hand"], errors="coerce").fillna(0))
+             .groupby("sku", as_index=False)["on_hand"].sum())
+    today.insert(0, "date", d)
+    p = Path(root) / HISTORY_FILE
+    old = None
+    if p.is_file():
+        try:
+            old = pd.read_csv(p, dtype=str)
+            old = old[old["date"].astype(str) != d]
+        except (ValueError, OSError, KeyError):
+            old = None
+    out = pd.concat([old, today], ignore_index=True) if old is not None and len(old) else today
+    p.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(p, index=False)
 
 
 # ------------------------------------------------------------------ the Sources screen (core/console/sources.py calls these)
@@ -367,6 +440,8 @@ def source_info(root: Path, env_names: set[str]) -> dict:
     used = route != "none"
     keys = {"shopify_api": ["SHOPIFY_ACCESS_TOKEN"], "woocommerce_api": ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"]}.get(route, [])
     detail = {"csv": f"A stock file you keep in {src['file']}",
+              "shopify_mcp": f"Shopify stock levels per location, read through your signed-in Claude Shopify connector "
+                             f"(read only) each night and from the Stock screens, saved to {src['file']}",
               "csv_url": "A shared stock file (link), read again on each nightly sync into " + src["file"],
               "shopify_api": f"Shopify stock levels (read only), saved to {src['file']} from the Stock screen",
               "woocommerce_api": f"WooCommerce stock levels (read only), saved to {src['file']} from the Stock screen",
@@ -378,7 +453,7 @@ def source_info(root: Path, env_names: set[str]) -> dict:
             rows = int(len(read_stock(f)))
         except (ValueError, OSError):
             rows = None
-    return {"used": used, "route": {"csv": "file", "csv_url": "link", "shopify_api": "api_key",
+    return {"used": used, "route": {"csv": "file", "csv_url": "link", "shopify_api": "api_key", "shopify_mcp": "connector",
                                     "woocommerce_api": "api_key"}.get(route, "none"),
             "detail": detail, "file": src["file"], "newest": newest, "rows": rows,
             "env": [{"name": k, "set": k in env_names} for k in keys], "signin": bool(keys) and not all(k in env_names for k in keys),

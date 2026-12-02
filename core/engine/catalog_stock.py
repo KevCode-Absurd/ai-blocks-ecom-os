@@ -248,6 +248,7 @@ def store_stock(root: Path) -> tuple[dict[str, float] | None, str | None]:
     except (ValueError, OSError):
         return None, None
     label = {"csv": "your stock file", "csv_url": "your shared stock file", "shopify_api": "Shopify stock",
+             "shopify_mcp": "Shopify stock",
              "woocommerce_api": "WooCommerce stock"}.get(src["route"], "your stock")
     return {str(k): float(v) for k, v in zip(df.sku, df.on_hand)}, label
 
@@ -784,7 +785,7 @@ def nightly(root: Path, page_fetch: PageFetch | None = None, stock_fetch=None, r
     from core.engine import stock  # noqa: PLC0415
     root = Path(root)
     out: dict = {}
-    if stock.source(root)["route"] in ("csv_url", "shopify_api", "woocommerce_api"):
+    if stock.source(root)["route"] in stock.LIVE_ROUTES:
         try:
             r = stock.pull(root, fetch=stock_fetch)
             out["stock"] = {k: r.get(k) for k in ("pulled", "route", "skus")}

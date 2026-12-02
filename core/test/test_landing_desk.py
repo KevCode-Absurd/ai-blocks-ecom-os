@@ -639,3 +639,418 @@ def test_landing_desk_routes_roundtrip_and_nocache_contracts(tmp_path):
     assert desk_routes.handle_get(root, "desk/lp/speed/state", {}, {"by": "owner"})["latest_benchmark"]["performance_score"] == 88.0
     assert len(desk_routes.handle_get(root, "desk/lp/builder/state", {}, {"by": "owner"})["pages"]) == 1
     assert len(desk_routes.handle_get(root, "desk/lp/cro/state", {}, {"by": "owner"})["experiments"]) == 1
+
+
+# ------------------------------------------------------------------ AI writes, Brand Brain checks (core/engine/ai_writer.py)
+
+def _fake_writer(draft: dict, calls: list[str], repair: dict | None = None):
+    """A stand-in copywriting model: returns the draft as JSON (or `repair` when asked to fix flagged lines).
+
+    Designer prompts (they carry a BRAND STYLE block) get the same section JSON, which has no "html", so the designer
+    step fails and the page falls back to the section writer these tests cover. Only writer prompts are recorded."""
+    def writer(system: str, prompt: str) -> str:
+        if "\n\nBRAND STYLE\n" in prompt:
+            return json.dumps(draft)
+        calls.append(prompt)
+        if "THE BRAND BRAIN CHECK FLAGGED THESE LINES" in prompt:
+            return json.dumps(repair if repair is not None else draft)
+        return json.dumps(draft)
+    return writer
+
+
+def _fake_checker(issues: list[dict] | None = None, calls: list[str] | None = None):
+    def checker(system: str, prompt: str) -> str:
+        if calls is not None:
+            calls.append(prompt)
+        return json.dumps({"issues": issues or []})
+    return checker
+
+
+def test_ai_writer_picks_section_order_copy_and_layout(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    draft = {
+        "title": "The commuter tumbler that stays dry",
+        "layout_note": "Questions first because buyers fear leaks.",
+        "sections": [
+            {"type": "faq", "heading": "Leak questions, answered", "items": [
+                {"q": "Will the lid leak sideways?", "a": "The silicone gasket lid is built for laptop bags."},
+                {"q": "How long does it stay cold?", "a": "The double wall keeps drinks cold for 18 hours."},
+            ]},
+            {"type": "hero", "heading": "Dry bags, cold water, all day",
+             "subheading": "A 500ml double-wall tumbler for long commutes \u2014 no sweat on your laptop.",
+             "badge": "Made for commuters", "bullets": ["Cold for 18 hours", "Twist gasket lid"],
+             "cta_label": "Get the tumbler", "risk_reversal": "Prepaid orders only", "align": "left"},
+            {"type": "benefits_grid", "heading": "Why it works", "columns": 2, "background": "tint", "items": [
+                {"title": "Cold", "body": "Double wall keeps drinks cold 18 hours."},
+                {"title": "Dry", "body": "Silicone gasket lid for laptop bags."},
+            ]},
+            {"type": "reviews", "heading": "From the commute", "quote_indexes": [1]},
+            {"type": "offer_stack", "heading": "Pick yours", "cta_label": "Add to cart", "options": [
+                {"product_id": "example-ceramic-french-press", "name": "The press", "sub": "For slow mornings"},
+            ]},
+            {"type": "made_up_type", "heading": "Ignored"},
+        ],
+    }
+    calls: list[str] = []
+    check_calls: list[str] = []
+    res = landing_desk.generate_funnel_page(
+        root, "pdp", ai_caller=_fake_writer(draft, calls), ai_checker=_fake_checker(calls=check_calls))
+    page = res["page"]
+
+    # The AI's structure and words are used, in the AI's order
+    assert [s["type"] for s in page["sections"]] == ["faq", "hero", "benefits_grid", "reviews", "offer_stack"]
+    hero = next(s for s in page["sections"] if s["type"] == "hero")
+    assert hero["heading"] == "Dry bags, cold water, all day"
+    assert page["title"] == "The commuter tumbler that stays dry"
+    assert page["copy_source"] == "ai" and page["copy_model"] == "injected"
+    assert "brand_check" in page["copy_check"]["checked_by"] and check_calls
+    assert page["layout_note"].startswith("Questions first")
+    assert len(calls) == 1  # nothing flagged, so no repair round
+
+    # Prices and quotes come from the facts, not the model
+    offer = next(s for s in page["sections"] if s["type"] == "offer_stack")
+    assert offer["options"][0]["price"] == "Rs 2,490"
+    html_doc = landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+    assert "Ice from 8 AM is still clinking at 5 PM." in html_doc
+    assert "Survived an hour subway bag toss" not in html_doc
+    # Layout choices reach the renderer
+    assert "lp-hero-grid lp-flip" in html_doc
+    assert "lp-bento-grid lp-cols-2" in html_doc
+    assert 'class="lp-sec lp-tint" id="sec-benefits_grid"' in html_doc
+    assert "\u2014" not in html_doc and _collect_em_dashes(page) == []
+
+    # The Brand Brain went in as facts, not as copy lines to reuse
+    prompt = calls[0]
+    assert "Rs 1,490" in prompt and "Commuter Duo Pack saves Rs 300" in prompt
+    assert "Cold on your last sip" not in prompt and "Built for real commutes" not in prompt
+    assert "Vacuum-sealed travel drinkware built for leakproof daily commutes" not in prompt
+
+
+def test_ai_writer_invented_claims_dropped_after_failed_repair(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    draft = {
+        "title": "Commute ready",
+        "sections": [
+            {"type": "hero", "heading": "Join 93,417 happy commuters",
+             "subheading": "The lightest tumbler in the country, built for commutes.",
+             "cta_label": "Shop the tumbler"},
+            {"type": "faq", "heading": "Good to know", "items": [
+                {"q": "How fast does it ship?", "a": "Every order ships within 93 minutes."},
+                {"q": "Does it fit cup holders?", "a": "Yes, it has a cupholder base."},
+            ]},
+        ],
+    }
+    flagged = [{"field": "sections.0.subheading", "kind": "claim", "quote": "lightest tumbler in the country",
+                "why": "The facts never compare weight."}]
+    calls: list[str] = []
+    res = landing_desk.generate_funnel_page(
+        root, "pdp", ai_caller=_fake_writer(draft, calls), ai_checker=_fake_checker(flagged))
+    page = res["page"]
+
+    assert len(calls) == 2  # first draft, then one repair round that changed nothing
+    hero = next(s for s in page["sections"] if s["type"] == "hero")
+    assert hero["heading"] == "Example Insulated Tumbler"  # a still-wrong H1 falls back to the product name
+    assert hero["subheading"] == ""
+    faq = next(s for s in page["sections"] if s["type"] == "faq")
+    assert [it["q"] for it in faq["items"]] == ["Does it fit cup holders?"]
+
+    html_doc = landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+    for bad in ("93,417", "93 minutes", "lightest"):
+        assert bad not in html_doc
+    assert page["copy_check"]["lines_dropped"] == 3
+    notes = " ".join(page["copy_notes"])
+    assert "Hero section" in notes and "Questions and answers section" in notes
+    assert "sections." not in notes
+
+
+def test_ai_writer_off_falls_back_to_labelled_template(tmp_path, monkeypatch):
+    monkeypatch.setenv("ECOMOS_AI_OFF", "1")
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    page = landing_desk.generate_funnel_page(root, "pdp")["page"]
+    assert page["copy_source"] == "template"
+    assert page["copy_notes"] == [landing_desk.AI_TEMPLATE_NOTE]
+    assert page["copy_check"] is None and page["copy_error"]
+    assert [s["type"] for s in page["sections"]][0] == "hero"
+
+    off = landing_desk.generate_funnel_page(root, "pdp", use_ai=False)["page"]
+    assert off["copy_source"] == "template" and off["copy_notes"] == [landing_desk.AI_OFF_NOTE]
+
+    # A rewrite with no model keeps the words and says so, never pastes the owner's note into the page
+    before = next(s for s in page["sections"] if s["id"] == "hero")["subheading"]
+    upd = landing_desk.update_page_section(root, page["id"], "revise",
+                                           {"section_id": "hero", "instruction": "shorter hook"})
+    assert upd["rewritten"] is False and upd["notes"] == [landing_desk.AI_SECTION_FAIL_NOTE]
+    after = next(s for s in upd["page"]["sections"] if s["id"] == "hero")["subheading"]
+    assert after == before and "shorter hook" not in after
+    whole = landing_desk.update_page_section(root, page["id"], "regenerate", {})
+    assert whole["rewritten"] is False and whole["page"]["copy_source"] == "template"
+
+
+def test_ai_section_rewrite_maps_legacy_ai_caller(tmp_path, monkeypatch):
+    monkeypatch.setenv("ECOMOS_AI_OFF", "1")
+    root = _seed_example_brand(tmp_path / "example-brand")
+    page = landing_desk.generate_funnel_page(root, "pdp")["page"]
+    assert page["copy_source"] == "template"
+
+    prompts: list[str] = []
+
+    def legacy_caller(prompt):  # the old one-argument shape still works
+        prompts.append(prompt)
+        return {"section": {"type": "faq", "heading": "Before you buy", "items": [
+            {"q": "Will it leak in my bag?", "a": "The lid has a leakproof twist gasket."},
+            {"q": "Can I pay on delivery?", "a": "No, orders are prepaid only."},
+        ]}}
+
+    upd = landing_desk.update_page_section(root, page["id"], "rewrite", {"section_id": "faq"},
+                                           ai_caller=legacy_caller, ai_checker=_fake_checker())
+    assert upd["rewritten"] is True
+    faq = next(s for s in upd["page"]["sections"] if s["id"] == "faq")
+    assert faq["heading"] == "Before you buy" and faq["copy_source"] == "ai"
+    assert [it["q"] for it in faq["items"]][0] == "Will it leak in my bag?"
+    assert upd["page"]["copy_source"] == "mixed"
+    assert prompts and "Section type: faq" in prompts[0]
+
+
+def test_ai_clone_gets_structure_only_and_page_kind_rules_hold(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    comp_html = (
+        "<!doctype html><html><body>"
+        "<section class='hero'><h1>RivalBrand Miracle Bottle $99</h1></section>"
+        "<section class='reviews'><p>Rival review text</p></section>"
+        "<section class='faq'><details><summary>Rival shipping?</summary></details></section>"
+        "</body></html>"
+    )
+    calls: list[str] = []
+    draft = {"sections": [{"type": "hero", "heading": "Cold water, dry bag"},
+                          {"type": "faq", "heading": "Questions", "items": [{"q": "Leaks?", "a": "The lid is leakproof."}]}]}
+    cloned = landing_desk.clone_url_structure(
+        root, "https://rivalbrand.example/products/bottle", fetcher=lambda u: (200, comp_html, "text/html"),
+        ai_caller=_fake_writer(draft, calls), ai_checker=_fake_checker())
+    assert cloned["page"]["copy_source"] == "ai"
+    assert "RivalBrand" not in calls[0] and "Miracle" not in calls[0] and "Rival review" not in calls[0]
+    assert "used this section order: hero" in calls[0]
+    html_doc = landing_desk.render_page_html(root, cloned["page"]["id"]).decode("utf-8")
+    assert "RivalBrand" not in html_doc and "Cold water, dry bag" in html_doc
+
+    # Five reasons page: an AI list without exactly 5 reasons is swapped for the fact-only list, and said so
+    short = {"sections": [{"type": "hero", "heading": "Three reasons"},
+                          {"type": "five_reasons_list", "heading": "Why", "reasons": [
+                              {"heading": "Cold", "body": "Cold for 18 hours."}]}]}
+    five = landing_desk.generate_funnel_page(root, "five_reasons", ai_caller=_fake_writer(short, []),
+                                             ai_checker=_fake_checker())["page"]
+    reasons = next(s for s in five["sections"] if s["type"] == "five_reasons_list")
+    assert len(reasons["reasons"]) == 5 and reasons["copy_source"] == "template"
+    assert any("five usable reasons" in n for n in five["copy_notes"])
+
+    # Quiz page: the AI words the steps, the scoring stays fixed
+    quiz_draft = {"sections": [
+        {"type": "hero", "heading": "Find your match"},
+        {"type": "quiz_engine", "heading": "Two minutes, one answer", "quiz": {
+            "q1_goal": {"title": "What do you need it for?", "options": {"commute_work": "Getting to work"}}}},
+    ]}
+    qcalls: list[str] = []
+    quiz = landing_desk.generate_funnel_page(root, "quiz", ai_caller=_fake_writer(quiz_draft, qcalls),
+                                             ai_checker=_fake_checker())["page"]
+    q1 = quiz["quiz_config"]["steps"][0]
+    assert q1["title"] == "What do you need it for?"
+    assert q1["options"][0]["label"] == "Getting to work" and q1["options"][0]["weights"]
+    assert 'option "commute_work"' in qcalls[0]
+    quiz_html = landing_desk.render_page_html(root, quiz["id"]).decode("utf-8")
+    assert "ecomos-quiz-root" in quiz_html and "Getting to work" in quiz_html
+
+
+# ------------------------------------------------------------------ AI designs the whole page (core/engine/ai_design.py)
+
+def _fake_designer(design: dict, calls: list[str], repair: dict | None = None):
+    """A stand-in design model: returns the design JSON (or `repair` when asked to fix flagged points)."""
+    def designer(system: str, prompt: str) -> str:
+        calls.append(prompt)
+        if "THE BRAND BRAIN CHECK FLAGGED THESE POINTS" in prompt:
+            return json.dumps(repair if repair is not None else design)
+        return json.dumps(design)
+    return designer
+
+
+def _product_image(root: Path) -> str:
+    return landing_desk._brand_truth(root)["catalog"][0]["images"][0]["preview_url"]  # noqa: SLF001
+
+
+def _mosaic_design(img: str) -> dict:
+    return {
+        "title": "Cold at five, dry all day",
+        "html": (
+            '<section data-section="mosaic" class="mosaic">'
+            f'<div class="tile-a"><img src="{img}" alt="Example Insulated Tumbler on a desk"></div>'
+            '<div class="tile-b"><h1>Cold at five, dry all day</h1>'
+            "<p>A 500ml double-wall tumbler for long commutes.</p>"
+            '<a class="buy" href="https://example-brand.example/products/insulated-tumbler">Buy for Rs 1,490</a></div>'
+            '<div class="tile-c"><p>Keeps drinks cold for 18 hours.</p></div>'
+            "</section>"
+            '<section data-section="extras"><script>alert(1)</script>'
+            '<iframe src="https://evil.example/frame"></iframe>'
+            '<img src="https://evil.example/pixel.png" alt="pixel">'
+            '<p><a href="https://evil.example/buy">See more</a></p></section>'
+        ),
+        "css": ("/* a layout the old renderer never made */ .mosaic{display:grid;grid-template-areas:'a b' 'c b';"
+                "gap:24px;font-family:Georgia,serif;color:#2541B2}.buy{background:#2541B2;color:#fff}"
+                "@media (min-width:800px){.mosaic{grid-template-columns:2fr 1fr}}"),
+        "fonts": ["https://fonts.googleapis.com/css2?family=Inter", "https://evil.example/font.css"],
+        "design_notes": "One mosaic block: photo left, promise right.",
+    }
+
+
+def test_ai_design_markup_used_as_given_and_made_safe(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    img = _product_image(root)
+    calls: list[str] = []
+    page = landing_desk.generate_funnel_page(root, "pdp", ai_caller=_fake_designer(_mosaic_design(img), calls),
+                                             ai_checker=_fake_checker())["page"]
+
+    assert page["copy_source"] == "ai_design" and page["copy_model"] == "injected"
+    d = page["design"]
+    assert d["sections"] == ["mosaic", "extras"]
+    assert [s["type"] for s in page["sections"]] == ["designed", "designed"]
+    assert d["design_warnings"] == []
+    assert {"rules", "brand_check", "design_check"} <= set(d["checked_by"])
+    assert len(calls) == 1  # nothing to repair
+
+    doc = landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+    assert "grid-template-areas" in doc and 'data-section="mosaic"' in doc
+    assert "<h1>Cold at five, dry all day</h1>" in doc and img in doc
+    assert "lp-hero" not in doc  # not the old fixed renderer
+    for bad in ("alert(1)", "<script", "<iframe", "evil.example"):
+        assert bad not in doc
+    assert d["removed"] and "See more" in doc
+    assert "fonts.googleapis.com/css2?family=Inter" in doc
+    assert "\u2014" not in doc
+
+    prompt = calls[0]
+    assert "BRAND STYLE" in prompt and "Rs 1,490" in prompt and img in prompt
+    assert "https://example-brand.example/products/insulated-tumbler" in prompt
+
+    # HTML export: the same design with the brand images built in
+    hbytes, hmime, _ = landing_desk.export_page_package(root, page["id"], fmt="html")
+    html_out = hbytes.decode("utf-8")
+    assert hmime == "text/html" and "grid-template-areas" in html_out and "data:image/png;base64," in html_out
+
+    # Shopify: one custom section holding the AI markup and CSS, images shipped as theme assets
+    zbytes, _, _ = landing_desk.export_page_package(root, page["id"], fmt="shopify")
+    with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+        names = zf.namelist()
+        liq_name = next(n for n in names if n.startswith("sections/") and n.endswith(".liquid"))
+        liq = zf.read(liq_name).decode("utf-8")
+        assert 'data-section="mosaic"' in liq and "grid-template-areas" in liq
+        assert "Cold at five, dry all day" in liq and "| asset_url" in liq
+        assert "/api/desk/brandbrain/asset" not in liq
+        assert any(n.startswith("assets/") and n.endswith(".png") for n in names)
+        assert landing_desk._validate_liquid_and_schema(liq, liq_name) == []  # noqa: SLF001
+        assert "\u2014" not in liq
+
+
+def test_ai_design_invented_number_taken_out_and_brand_basics_warned(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    design = {
+        "title": "Commute ready",
+        "html": ('<section data-section="top"><h1>Loved by 93,417 commuters</h1><h1>Two main headings</h1>'
+                 "<p>Keeps drinks cold for 18 hours.</p></section>"),
+        "css": ".top{color:#000000;font-family:Arial}",
+        "fonts": [],
+        "design_notes": "Plain.",
+    }
+    calls: list[str] = []
+    page = landing_desk.generate_funnel_page(root, "pdp", ai_caller=_fake_designer(design, calls),
+                                             ai_checker=_fake_checker())["page"]
+    assert len(calls) == 2  # one repair round that changed nothing
+    assert "THE BRAND BRAIN CHECK FLAGGED THESE POINTS" in calls[1]
+    d = page["design"]
+    doc = landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+    assert "93,417" not in doc and "Keeps drinks cold for 18 hours." in doc
+    assert any("taken out" in n for n in page["copy_notes"])
+    warnings = " ".join(d["design_warnings"])
+    assert "brand colours" in warnings and "brand fonts" in warnings and "@media" in warnings and "h1" in warnings
+
+
+def test_ai_design_clone_gets_no_competitor_words(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    comp_html = (
+        "<!doctype html><html><head><style>.hero{background:#FF0055;font-family:Futura}</style></head><body>"
+        "<section class='hero'><h1>RivalBrand Miracle Bottle $99</h1><p>Claim 100% unbreakable magic glass</p></section>"
+        "<section class='reviews'><p>Rival review text</p></section></body></html>"
+    )
+    calls: list[str] = []
+    cloned = landing_desk.clone_url_structure(
+        root, "https://rivalbrand.example/products/bottle", fetcher=lambda u: (200, comp_html, "text/html"),
+        ai_caller=_fake_designer(_mosaic_design(_product_image(root)), calls), ai_checker=_fake_checker())
+    assert cloned["page"]["copy_source"] == "ai_design"
+    prompt = calls[0]
+    assert "REFERENCE PAGE" in prompt and "#FF0055" in prompt  # its style is there
+    for bad in ("RivalBrand", "rivalbrand", "Miracle", "$99", "unbreakable magic", "Rival review"):
+        assert bad not in prompt
+
+
+def test_ai_design_fallback_chain(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    # the designer returns no html: the section writer fills the standard layout, and the page says so
+    section_draft = {"sections": [{"type": "hero", "heading": "Cold water, dry bag"},
+                                  {"type": "faq", "heading": "Questions",
+                                   "items": [{"q": "Leaks?", "a": "The lid is leakproof."}]}]}
+    p1 = landing_desk.generate_funnel_page(root, "pdp", ai_caller=_fake_writer(section_draft, []),
+                                           ai_checker=_fake_checker())["page"]
+    assert p1["copy_source"] == "ai" and "design" not in p1
+    assert p1["copy_notes"][0] == landing_desk.AI_DESIGN_FALLBACK_NOTE
+
+    # nothing usable from any model: the fact-only template, labelled
+    def broken(system, prompt):
+        raise RuntimeError("model down")
+
+    p2 = landing_desk.generate_funnel_page(root, "pdp", ai_caller=broken)["page"]
+    assert p2["copy_source"] == "template" and p2["copy_notes"] == [landing_desk.AI_TEMPLATE_NOTE]
+
+
+def test_ai_design_change_request_and_quiz_mount(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    img = _product_image(root)
+    first = _mosaic_design(img)
+    page = landing_desk.generate_funnel_page(root, "pdp", ai_caller=_fake_designer(first, []),
+                                             ai_checker=_fake_checker())["page"]
+
+    changed = dict(first, html=first["html"].replace("Cold at five, dry all day</h1>", "Dry bag, cold water</h1>"))
+    calls: list[str] = []
+    upd = landing_desk.update_page_section(root, page["id"], "revise",
+                                           {"section_id": "mosaic", "instruction": "Make the heading shorter"},
+                                           ai_caller=_fake_designer(changed, calls), ai_checker=_fake_checker())
+    assert upd["rewritten"] is True and upd["page"]["copy_source"] == "ai_design"
+    assert "Change only the mosaic section" in calls[0] and "Make the heading shorter" in calls[0]
+    assert "THIS PAGE AS IT IS NOW" in calls[0] and "Cold at five, dry all day" in calls[0]
+    doc = landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+    assert "<h1>Dry bag, cold water</h1>" in doc
+
+    # with no model the design stays as it is and the owner is told
+    off = landing_desk.update_page_section(root, page["id"], "revise", {"instruction": "Bigger photo"})
+    assert off["rewritten"] is False and off["notes"] == [landing_desk.AI_DESIGN_FAIL_NOTE]
+    assert "Dry bag, cold water" in landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+    with pytest.raises(ValueError):
+        landing_desk.update_page_section(root, page["id"], "reorder", {"section_id": "mosaic", "direction": "up"})
+
+    # quiz page: the designer places the quiz section, the tested quiz engine is mounted inside it
+    quiz_design = {
+        "title": "Find your match",
+        "html": ('<section data-section="intro"><h1>Which one is yours?</h1>'
+                 '<a href="#quiz">Start</a></section>'
+                 '<section data-section="quiz" id="quiz"><h2>Two minutes, one answer</h2></section>'),
+        "css": ".intro{color:#2541B2;font-family:Georgia}@media (min-width:700px){.intro{padding:40px}}",
+        "fonts": [],
+        "design_notes": "Intro then the finder.",
+        "quiz": {"q1_goal": {"title": "What do you need it for?", "options": {"commute_work": "Getting to work"}}},
+    }
+    qcalls: list[str] = []
+    quiz = landing_desk.generate_funnel_page(root, "quiz", ai_caller=_fake_designer(quiz_design, qcalls),
+                                             ai_checker=_fake_checker())["page"]
+    assert quiz["copy_source"] == "ai_design"
+    assert 'option "commute_work"' in qcalls[0] and 'data-section="quiz"' in qcalls[0]
+    qdoc = landing_desk.render_page_html(root, quiz["id"]).decode("utf-8")
+    start = qdoc.index('data-section="quiz"')
+    assert qdoc.index('id="ecomos-quiz-root"') > start
+    assert "evaluateQuiz" in qdoc and "Getting to work" in qdoc
+    assert quiz["quiz_config"]["steps"][0]["options"][0]["weights"]

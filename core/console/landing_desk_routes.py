@@ -122,7 +122,7 @@ def post_builder_clone(root: Path, body: dict, ctx: dict) -> dict:
         root,
         source_url=source_url,
         template_hint=str(body.get("template_hint") or body.get("template_type") or "pdp").strip(),
-        use_ai=bool(body.get("use_ai", False)),
+        use_ai=bool(body.get("use_ai", True)),
         mode=mode,
     )
 
@@ -137,7 +137,7 @@ def post_builder_generate(root: Path, body: dict, ctx: dict) -> dict:
         title=str(body.get("title") or "").strip(),
         goal=str(body.get("goal") or "").strip(),
         target_avatar=str(body.get("target_avatar") or "").strip(),
-        use_ai=bool(body.get("use_ai", False)),
+        use_ai=bool(body.get("use_ai", True)),
         design_variant=str(body.get("design_variant") or "B").strip(),
     )
 

@@ -49,8 +49,24 @@
   function render(el, ctx) {
     K.pageInfo(ABOUT);
     K.skeleton(el, "dashboard");
-    return load(ctx).then((d) => draw(el, d, ctx), (e) => K.emptyState(el, { art: "box", title: "Could not read the stock plan",
+    return load(ctx).then((d) => { draw(el, d, ctx); autoRead(d, ctx); }, (e) => K.emptyState(el, { art: "box", title: "Could not read the stock plan",
       hint: e.message, action: { label: "Try again", onClick: () => render(el, ctx) } }));
+  }
+  /** read today's stock from the store (read only), then redraw; once per visit when the counts are old */
+  let reading = false;
+  function readStock(ctx, quiet) {
+    if (reading) return Promise.resolve();
+    reading = true;
+    const name = ((st.data || {}).stock_source || {}).store || "the store";
+    if (!quiet) toast(`Reading stock from ${name}. This can take a minute.`);
+    return ctx.api("/api/desk/reorder/refresh_stock", { method: "POST", body: {} })
+      .then((r) => { toast(`Read ${fmt.num(r.skus || 0)} items from ${name}.`, "ok"); refresh(ctx); },
+        (e) => toast(`Could not read stock from ${name}: ${e.message}`, "err"))
+      .finally(() => { reading = false; });
+  }
+  function autoRead(d, ctx) {
+    const s = (d || {}).stock_source || {};
+    if (s.can_refresh && s.stale && !st.autoRead) { st.autoRead = true; readStock(ctx, false); }
   }
   const load = (ctx, fresh = false) => ctx.api("/api/desk/reorder/plan", { fresh }).then((d) => (st.data = d));
 
@@ -148,6 +164,10 @@
     const exp = h("a", { class: "btn line sm", href: "/api/desk/reorder/export.csv", download: "" }, "Export purchase list");
     tipped(exp, "A CSV of what to order now and soon, by supplier: quantity, cost, GST and the order-by date. Nothing is sent.");
     const set = h("button", { type: "button", class: "btn line sm", "data-role": "owner", onclick: openSettings }, "Settings");
+    const src = d.stock_source || {};
+    const read = src.can_refresh ? tipped(h("button", { type: "button", class: "btn line sm", "data-role": "editor",
+      onclick: () => readStock(ctx, false) }, `Read stock from ${src.store}`),
+      `Reads today's counts per location from ${src.store} (read only; nothing in the store changes). It also runs each night.`) : null;
     return K.takeaway({
       id: "fs-head", headline: d.takeaway,
       verdict: cash.short ? "bad" : (c.order_now_total ? "attention" : "good"),
@@ -164,7 +184,7 @@
         { id: "fs-acc", label: "Forecast error", value: ok(acc.error_pct) ? pct(acc.error_pct) : NA, sub: ok(acc.daily_error_pct) ? `${pct(acc.daily_error_pct)} day by day` : "not enough history",
           help: acc.say },
       ],
-      tools: [exp, set],
+      tools: [read, exp, set].filter(Boolean),
       more: { title: "How it is worked out", body: (b) => b.append(...(d.method || []).map((m) => h("section", { class: "dr-sec" }, h("h3", null, m.name), h("p", null, m.formula)))) },
     });
   }

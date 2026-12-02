@@ -185,6 +185,7 @@ def _parse_stream(stdout: str, domain: str) -> dict:
     shop_ok = False
     orders: list[dict] | None = None
     last_err = None
+    gql_texts: list[str] = []
 
     for uid, (tool, _inp) in uses.items():
         text, is_err = results.get(uid, ("", True))
@@ -196,6 +197,7 @@ def _parse_stream(stdout: str, domain: str) -> dict:
             if _shop_matches(text, domain):
                 shop_ok = True
         elif tool == "graphql_query" and text:
+            gql_texts.append(text)
             try:
                 parsed = json.loads(text)
             except ValueError:
@@ -206,6 +208,7 @@ def _parse_stream(stdout: str, domain: str) -> dict:
 
     return {
         "orders": orders,
+        "graphql_texts": gql_texts,
         "shop_seen": shop_seen,
         "shop_ok": shop_ok if shop_seen else True,
         "other_tools_ran": ran,
@@ -366,3 +369,126 @@ def pull(
     res["seconds"] = secs
     res["cost_usd"] = parsed["cost_usd"]
     return res
+
+
+# ------------------------------------------------------------------ stock levels (read only, 2 Dec)
+
+STOCK_QUERY = """\
+query Stock($cursor: String) {
+  productVariants(first: 100, after: $cursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id sku title inventoryQuantity
+      product { title status }
+      inventoryItem { tracked inventoryLevels(first: 10) { nodes { location { name }
+        quantities(names: ["available", "incoming"]) { name quantity } } } }
+    }
+  }
+}"""
+MAX_STOCK_PAGES = 10
+
+
+def _find_variant_pages(obj, out: list) -> None:
+    """Every productVariants page ({pageInfo, nodes}) inside a Shopify MCP JSON reply."""
+    if isinstance(obj, dict):
+        pv = obj.get("productVariants")
+        if isinstance(pv, dict) and isinstance(pv.get("nodes"), list):
+            out.append(pv)
+            return
+        for v in obj.values():
+            _find_variant_pages(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _find_variant_pages(v, out)
+
+
+def variant_key(v: dict) -> str:
+    """The variant's SKU; with no SKU, its numeric variant id, which is what order lines carry as sku then."""
+    sku = str(v.get("sku") or "").strip()
+    if sku:
+        return sku
+    vid = str(v.get("id") or "").rsplit("/", 1)[-1].strip()
+    return vid if vid.isdigit() else ""
+
+
+def stock_rows(pages: list[dict]) -> list[dict]:
+    """One row per SKU and location: sku, on_hand, incoming, location (stock.py's columns plus location).
+    Untracked variants and variants without a SKU are skipped; archived products too."""
+    rows, seen = [], set()
+    for page in pages:
+        for v in page.get("nodes") or []:
+            item = v.get("inventoryItem") or {}
+            sku = variant_key(v)
+            if not sku or item.get("tracked") is False:
+                continue
+            if str(((v.get("product") or {}).get("status") or "")).upper() == "ARCHIVED":
+                continue
+            levels = ((item.get("inventoryLevels") or {}).get("nodes")) or []
+            if not levels:
+                levels = [{"location": {"name": ""}, "quantities": [{"name": "available", "quantity": v.get("inventoryQuantity")}]}]
+            for lv in levels:
+                loc = str(((lv.get("location") or {}).get("name")) or "")
+                if (sku, loc) in seen:
+                    continue
+                seen.add((sku, loc))
+                q = {x.get("name"): float(x.get("quantity") or 0) for x in lv.get("quantities") or []}
+                name = str((v.get("product") or {}).get("title") or "")
+                vt = str(v.get("title") or "")
+                rows.append({"sku": sku, "on_hand": q.get("available", 0.0), "incoming": q.get("incoming", 0.0),
+                             "incoming_date": "", "lead_time_days": "", "location": loc,
+                             "name": f"{name} ({vt})" if vt and vt.lower() != "default title" else name})
+    return rows
+
+
+def pull_stock(root: Path, domain: str, *, claude_bin: str | None = None, timeout: int = 180,
+               run: Callable | None = None) -> dict:
+    """Read every tracked variant's stock per location through Claude's read-only Shopify connector.
+    Returns {ok, rows, pages, seconds} (the caller lands the file); never writes to the store."""
+    dom = norm_domain(domain)
+    if not dom:
+        return {"ok": False, "error": "no Shopify domain configured"}
+    claude = mcp_runner.find_claude(claude_bin)
+    if not claude and run is None:
+        return {"ok": False, "error": "claude CLI not found"}
+    prompt = (
+        "Load ONLY these two read-only Shopify connector tools with ToolSearch: "
+        f"{SHOPIFY_PREFIX}get-shop-info and {SHOPIFY_PREFIX}graphql_query. "
+        "Wait and retry ToolSearch up to 6 times if the Shopify connector is still loading. "
+        f"1. Call {SHOPIFY_PREFIX}get-shop-info once to verify the connected shop. "
+        f"2. Call {SHOPIFY_PREFIX}graphql_query with this exact read-only query and variables {{\"cursor\": null}}:\n"
+        f"{STOCK_QUERY}\n"
+        "3. While pageInfo.hasNextPage is true, call it again with the same query and variables "
+        f"{{\"cursor\": \"<endCursor>\"}}, at most {MAX_STOCK_PAGES} calls in all. "
+        "Never call switch-shop, any mutation, or any other tool. Reply with ONLY: {\"ok\": true}"
+    )
+    argv = [claude or "claude", "-p", prompt, "--tools", "ToolSearch",
+            "--allowedTools", *[SHOPIFY_PREFIX + t for t in ALLOWED_TOOLS],
+            "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose",
+            "--no-session-persistence", "--model", "haiku"]
+    env = {**mcp_runner.child_env(), "MAX_MCP_OUTPUT_TOKENS": "200000"}
+    t0 = time.monotonic()
+    try:
+        p = (run or subprocess.run)(argv, cwd=str(root), capture_output=True, text=True, timeout=timeout,
+                                    encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, env=env)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"Shopify stock read timed out after {timeout}s"}
+    except OSError as e:
+        return {"ok": False, "error": f"could not start claude: {e}"}
+    secs = round(time.monotonic() - t0, 1)
+    parsed = _parse_stream(p.stdout or "", dom)
+    if parsed["other_tools_ran"]:
+        return {"ok": False, "error": f"refused: unexpected tool ran ({parsed['other_tools_ran']})", "seconds": secs}
+    if not parsed["shop_ok"]:
+        return {"ok": False, "error": f"connected Shopify store did not match {dom}", "seconds": secs}
+    pages: list[dict] = []
+    for text in parsed.get("graphql_texts") or []:
+        try:
+            _find_variant_pages(json.loads(text), pages)
+        except ValueError:
+            continue
+    if not pages:
+        return {"ok": False, "error": parsed["error"] or parsed["result_text"] or "Shopify connector returned no stock",
+                "seconds": secs}
+    rows = stock_rows(pages)
+    return {"ok": True, "rows": rows, "pages": len(pages), "seconds": secs, "cost_usd": parsed["cost_usd"],
+            "complete": not bool((pages[-1].get("pageInfo") or {}).get("hasNextPage"))}

@@ -75,3 +75,90 @@ def test_invalidate_all_caches_clears_founder_cache(tmp_path: Path):
     assert rep["enabled"] is True and len(founder_routes._CACHE) >= 1
     bundle.invalidate_all_caches()
     assert len(founder_routes._CACHE) == 0
+
+
+# ------------------------------------------------------------------ stock levels through the connector (2 Dec)
+
+def _stock_stream(shop_domain: str, pages: list[list[dict]]) -> str:
+    uses = [{"type": "tool_use", "id": "s0", "name": f"{shopify_mcp.SHOPIFY_PREFIX}get-shop-info", "input": {}}]
+    results = [{"type": "tool_result", "tool_use_id": "s0", "is_error": False,
+                "content": json.dumps({"shop": {"myshopifyDomain": shop_domain}})}]
+    for i, nodes in enumerate(pages, 1):
+        uses.append({"type": "tool_use", "id": f"s{i}", "name": f"{shopify_mcp.SHOPIFY_PREFIX}graphql_query",
+                     "input": {"query": "query Stock"}})
+        results.append({"type": "tool_result", "tool_use_id": f"s{i}", "is_error": False, "content": json.dumps(
+            {"data": {"productVariants": {"pageInfo": {"hasNextPage": i < len(pages), "endCursor": f"c{i}"},
+                                          "nodes": nodes}}})})
+    return "\n".join([json.dumps({"type": "assistant", "message": {"content": uses}}),
+                      json.dumps({"type": "user", "message": {"content": results}}),
+                      json.dumps({"type": "result", "is_error": False, "total_cost_usd": 0.01, "result": '{"ok": true}'})])
+
+
+def _variant(sku, levels, tracked=True, status="ACTIVE"):
+    return {"sku": sku, "inventoryQuantity": sum(a for _l, a, _i in levels), "product": {"title": sku, "status": status},
+            "inventoryItem": {"tracked": tracked, "inventoryLevels": {"nodes": [
+                {"location": {"name": loc}, "quantities": [{"name": "available", "quantity": a},
+                                                           {"name": "incoming", "quantity": inc}]}
+                for loc, a, inc in levels]}}}
+
+
+class _Proc:
+    def __init__(self, out):
+        self.stdout, self.stderr, self.returncode = out, "", 0
+
+
+def test_connector_stock_read_keeps_places_skips_untracked_and_pages():
+    pages = [[_variant("KIT-1", [("Home", 12, 0), ("Warehouse", 30, 20)]), _variant("GIFT", [("Home", 5, 0)], tracked=False)],
+             [_variant("PART-7", [("Home", 0, 0)]), _variant("OLD", [("Home", 9, 0)], status="ARCHIVED")]]
+    seen = {}
+
+    def run(argv, **kw):
+        seen["argv"] = argv
+        return _Proc(_stock_stream("demo-shop.myshopify.com", pages))
+    r = shopify_mcp.pull_stock(Path("."), "demo-shop.myshopify.com", run=run, claude_bin="claude")
+    assert r["ok"] and r["pages"] == 2 and r["complete"]
+    got = {(x["sku"], x["location"]): (x["on_hand"], x["incoming"]) for x in r["rows"]}
+    assert got == {("KIT-1", "Home"): (12.0, 0.0), ("KIT-1", "Warehouse"): (30.0, 20.0), ("PART-7", "Home"): (0.0, 0.0)}
+    prompt = seen["argv"][seen["argv"].index("-p") + 1]
+    assert "mutation" in prompt and "productVariants" in prompt                  # read only, says so
+    wrong = shopify_mcp.pull_stock(Path("."), "demo-shop.myshopify.com", claude_bin="claude",
+                                   run=lambda a, **k: _Proc(_stock_stream("other.myshopify.com", pages)))
+    assert not wrong["ok"] and "did not match" in wrong["error"]
+
+
+def test_stock_source_finds_the_store_and_pull_lands_file_and_history(tmp_path: Path, monkeypatch):
+    from core.engine import reorder, stock
+    import yaml
+    root = make_brand(tmp_path)
+    cp = root / "connections.yaml"
+    conn = (yaml.safe_load(cp.read_text(encoding="utf-8")) or {}) if cp.is_file() else {}
+    conn.setdefault("store", {})
+    conn["store"]["domain"] = "demo-shop.myshopify.com"
+    conn.pop("stock", None)
+    cp.write_text(yaml.safe_dump(conn), encoding="utf-8")
+    (root / "inputs" / "stock.csv").unlink(missing_ok=True)
+    monkeypatch.setattr(shopify_mcp.mcp_runner, "find_claude", lambda *a, **k: "claude")
+    src = stock.source(root)
+    assert src["route"] == "shopify_mcp" and src.get("auto")
+    plan0 = reorder.plan(root)
+    assert plan0["stock_source"]["can_refresh"] and plan0["stock_source"]["stale"]
+    assert "has not been read yet" in plan0["stock_source"]["note"]
+
+    rows = [{"sku": "KIT-1", "on_hand": 4.0, "incoming": 0.0, "incoming_date": "", "lead_time_days": "", "location": "Home"},
+            {"sku": "KIT-1", "on_hand": 6.0, "incoming": 2.0, "incoming_date": "", "lead_time_days": "", "location": "Shop"}]
+    res = stock.pull(root, mcp_run=lambda r, d: {"ok": True, "rows": rows, "complete": True, "seconds": 1.0})
+    assert res["pulled"] and res["route"] == "shopify_mcp" and res["skus"] == 1
+    df = stock.read_stock(root / "inputs" / "stock.csv")
+    assert float(df.loc[df.sku == "KIT-1", "on_hand"].iloc[0]) == 10.0         # places add up
+    assert "location" in (root / "inputs" / "stock.csv").read_text(encoding="utf-8").splitlines()[0]
+    hist = (root / stock.HISTORY_FILE).read_text(encoding="utf-8").splitlines()
+    assert hist[0] == "date,sku,on_hand" and hist[1].endswith(",KIT-1,10.0")
+    stock.pull(root, mcp_run=lambda r, d: {"ok": True, "rows": rows, "complete": True})
+    assert len((root / stock.HISTORY_FILE).read_text(encoding="utf-8").splitlines()) == 2   # one row a day
+    plan1 = reorder.plan(root)
+    assert plan1["stock_source"]["kind"] == "store" and "read from Shopify" in plan1["stock_source"]["note"]
+    assert not plan1["stock_source"]["stale"]
+
+    import pytest
+    with pytest.raises(RuntimeError):
+        stock.pull(root, mcp_run=lambda r, d: {"ok": False, "error": "connector signed out"})

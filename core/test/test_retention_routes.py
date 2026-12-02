@@ -185,7 +185,7 @@ def test_platform_routes(eng, tmp_path):
 def test_email_generate_and_revise_pass_payload_and_by(eng, tmp_path):
     body = {"purpose": "campaign", "goal": "First order", "framework": "pas", "recipe": "hero_launch",
             "art_direction": "quiet", "product_ids": ["p1", "p2"], "offer": "WELCOME10", "occasion": "Diwali",
-            "junk": "dropped"}
+            "brief": "A cosy winter note", "build": "blocks", "junk": "dropped"}
     p(tmp_path, "desk/ret/email/generate", body)
     _, a, kw = eng.last("generate_email")
     assert a[0] == tmp_path and kw == {"by": "owner@test"}
@@ -202,6 +202,10 @@ def test_email_generate_and_revise_pass_payload_and_by(eng, tmp_path):
     assert eng.last("revise_email")[1][2] == {"subject": "New", "preview_text": "Line"}
     p(tmp_path, "desk/ret/email/revise", {"id": "em1", "move": {"index": 1, "direction": "up", "to": 0}})
     assert eng.last("revise_email")[1][2] == {"move": {"index": 1, "direction": "up", "to": 0}}
+    p(tmp_path, "desk/ret/email/revise", {"id": "em1", "instruction": "Make the photo bigger"})
+    assert eng.last("revise_email")[1][2] == {"instruction": "Make the photo bigger"}
+    p(tmp_path, "desk/ret/email/revise", {"id": "em1", "to_blocks": True})
+    assert eng.last("revise_email")[1][2] == {"to_blocks": True}
     with pytest.raises(ValueError):
         p(tmp_path, "desk/ret/email/revise", {"id": "em1"})
     with pytest.raises(ValueError):

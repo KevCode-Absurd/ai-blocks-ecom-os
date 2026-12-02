@@ -32,7 +32,7 @@
     product: "",
     competitor: "",
     targetUrl: "",
-    useAi: false,
+    useAi: true,
     activeAssetId: "",
     editDraft: null,
     editCodeMode: "markdown",
@@ -231,7 +231,7 @@
       title: "Generate On-Brand Organic Asset or Interactive Tool",
       span: 12,
       tools: [
-        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "AI Polish")),
+        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runGenerate },
           S.busy === "gen" ? "Generating..." : "Generate Asset"),
       ],
@@ -374,8 +374,19 @@
         prevSeg.el),
       rightBody);
 
+    // Who wrote it: the owner's AI model, or the fact-only template when no model answered.
+    const notes = (active.copy_notes || []).map(noEmDash);
+    const sourceLine = active.copy_source
+      ? h("div", { class: "muted", style: { fontSize: "12px", display: "grid", gap: "2px" } },
+        h("span", null, active.copy_source === "ai"
+          ? `Written by AI (${noEmDash(active.copy_model || "your copywriting model")}), checked against the Brand Brain facts.`
+          : "Written from the fact-only template, not by AI. Read it closely before you publish."),
+        ...notes.slice(0, 6).map((n) => h("span", null, n)))
+      : null;
+
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } },
       wbHead,
+      sourceLine,
       h("div", { class: "sc-wb-grid" }, leftPane, rightPane));
   }
 

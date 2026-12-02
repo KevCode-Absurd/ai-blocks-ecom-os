@@ -623,6 +623,10 @@
     const promptDetails = h("details", { class: "cst-prompts" },
       h("summary", null, "Prompts (Nano Banana & GPT Image)"),
       h("div", { class: "cst-prompt-box" },
+        h("p", { class: "muted", style: { fontSize: "12px", margin: "0 0 6px" } },
+          item.design_source === "ai"
+            ? noEmDash(`Designed by AI${item.design_model ? ` (${item.design_model})` : ""}, checked against the brand's design guide.${item.design_concept ? ` Idea: ${item.design_concept}` : ""}`)
+            : noEmDash((item.design_notes || [])[0] || "Image prompt from the fixed layout template.")),
         leverRows.length ? h("div", { class: "cst-lv" }, ...leverRows) : null,
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_nano_banana || "")),
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_gpt_image || ""))));

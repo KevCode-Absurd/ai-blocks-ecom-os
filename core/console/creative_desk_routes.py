@@ -216,7 +216,7 @@ def post_video_stage(root: Path, body: dict, ctx: dict) -> dict:
         project_id,
         stage,
         payload=payload,
-        use_ai=bool(body.get("use_ai", False)),
+        use_ai=bool(body.get("use_ai", True)),
     )
     return {"ok": True, "project": proj}
 

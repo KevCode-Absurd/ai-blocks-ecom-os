@@ -20,8 +20,8 @@
 
   const S = {
     token: 0, kit: null, state: null, email: null, mode: "desktop", nonce: 1, busy: "",
-    brief: { purpose: "campaign", flow_key: "", step: "", goal: "", framework: "", recipe: "", art_direction: "", product_ids: [], offer: "", own_offer: "", occasion: "" },
-    sel: 0, draft: null, addType: "text", subject: "", preview: "",
+    brief: { purpose: "campaign", build: "design", flow_key: "", step: "", goal: "", brief: "", framework: "", recipe: "", art_direction: "", product_ids: [], offer: "", own_offer: "", occasion: "" },
+    sel: 0, draft: null, addType: "text", subject: "", preview: "", change: "",
   };
   let ROOT = null, CTX = null, FRAME = null;
 
@@ -68,7 +68,7 @@
     S.busy = "gen"; draw();
     try {
       const body = {
-        purpose: b.purpose, goal: R().noDash(b.goal.trim()), framework: b.framework, recipe: b.recipe, art_direction: b.art_direction,
+        purpose: b.purpose, build: b.build, goal: R().noDash(b.goal.trim()), brief: R().noDash((b.brief || "").trim()), framework: b.framework, recipe: b.recipe, art_direction: b.art_direction,
         product_ids: b.product_ids, offer: R().noDash((b.own_offer || b.offer || "").trim()), occasion: R().noDash(b.occasion.trim()),
       };
       if (b.purpose === "flow") { body.flow_key = b.flow_key; if (b.step !== "") body.step = Number(b.step) || 0; }
@@ -77,7 +77,10 @@
       S.sel = 0;
       setEmail(em && em.email ? em.email : em);
       S.state = await CTX.api("/api/desk/ret/state", { fresh: true }).catch(() => S.state);
-      K.toast("Email built. Check the preview and the checks.", "ok");
+      const em2 = S.email || {};
+      const by = em2.design_source === "ai" ? "Designed and written by AI, checked against the Brand Brain."
+        : em2.copy_source === "ai" ? "Written by AI in blocks and checked against the Brand Brain." : "AI was not reachable, so this is a fact-only template draft.";
+      K.toast(`${by} Check the preview and the checks.`, (S.email || {}).copy_source === "ai" ? "ok" : "warn");
     } catch (e) { K.toast(e.message || "Could not build the email.", "err"); }
     S.busy = ""; draw();
   }
@@ -108,8 +111,11 @@
       : { value: String(o.id || o.code || o.text || o.label || ""), label: RD.noDash(o.label || o.text || o.code || o.id) })), b.offer,
     (v) => { b.offer = v; }, { auto: "No offer" });
     const picker = RD.productPicker(kit, b.product_ids, (ids) => { b.product_ids = ids; });
+    const build = K.seg([{ value: "design", label: "AI designs it" }, { value: "blocks", label: "Blocks" }], b.build,
+      (v) => { b.build = v; draw(); }, { small: true });
     const body = h("div", { class: "rem-form" },
       purpose.el,
+      h("div", { class: "ret-fl" }, K.label("Layout", "AI designs it: the AI lays out the whole email in the brand's style, using the Brand Brain design guide and your live site, and you change it by describing what you want. Blocks: a stack of blocks you edit one by one."), build.el),
       b.purpose === "flow" ? h("div", { class: "rem-row" },
         h("label", { class: "ret-fl" }, h("span", null, "Flow"), RD.select(FLOW_KEYS, b.flow_key, (v) => { b.flow_key = v; }, { auto: "Pick a flow" })),
         h("label", { class: "ret-fl" }, h("span", null, "Step"), (() => {
@@ -118,12 +124,14 @@
           return el;
         })())) : null,
       h("label", { class: "ret-fl" }, K.label("Goal", "What should the reader do? For example: first order with the welcome offer, or come back for a refill."), input("goal", "Get a first order")),
+      h("label", { class: "ret-fl" }, K.label("Brief", "Anything the writer should know: the idea, the mood, what to lead with. The AI writes the words and picks the layout; the Brand Brain only checks the facts."),
+        (() => { const el = h("textarea", { class: "field sm", rows: "3", placeholder: "A cosy winter note that leads with the gift box" }, b.brief || ""); el.addEventListener("input", () => { b.brief = el.value; }); return el; })()),
       h("div", { class: "rem-row" },
-        h("label", { class: "ret-fl" }, K.label("Copy framework", "The shape of the words, such as problem then fix, or a short story. Auto picks the best fit for the goal."),
+        h("label", { class: "ret-fl" }, K.label("Copy framework", "Optional hint for the writer, such as problem then fix, or a short story. Leave on Auto to let the AI choose."),
           RD.select(opts("frameworks"), b.framework, (v) => { b.framework = v; })),
-        h("label", { class: "ret-fl" }, K.label("Layout", "The order of the blocks in the email. Hero layouts suit launches and sales; workhorse layouts suit everyday sends."),
+        h("label", { class: "ret-fl" }, K.label("Block recipe", "Optional hint. Leave on Auto and the AI picks the layout."),
           RD.select(opts("recipes"), b.recipe, (v) => { b.recipe = v; })),
-        h("label", { class: "ret-fl" }, K.label("Art direction", "How colors and type are used, always from the brand's own palette and fonts."),
+        h("label", { class: "ret-fl" }, K.label("Art direction", "How colors and type are used. Leave on Auto to let the AI choose; the logo, colors and fonts are the brand's own."),
           RD.select(opts("art_directions"), b.art_direction, (v) => { b.art_direction = v; }))),
       h("div", { class: "ret-fl" }, K.label("Products", "Picked from the Brand Brain. Photos, prices and links come from there."), picker.el),
       h("div", { class: "rem-row" },
@@ -131,8 +139,8 @@
         h("label", { class: "ret-fl" }, h("span", null, "Or your own offer"), input("own_offer", "10% off the first order")),
         h("label", { class: "ret-fl" }, h("span", null, "Occasion"), input("occasion", "Diwali, a launch, a restock"))));
     return K.card({ id: "rem-brief", title: "Brief", span: 5,
-      help: "Tell the studio what the email is for. Colors, fonts, products, proof and voice come from the Brand Brain.",
-      tools: [h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: generate }, S.busy === "gen" ? "Building..." : "Generate")],
+      help: "Tell the writer what the email is for. AI writes it and picks the layout, then every line is checked against the Brand Brain: a claim the facts do not back up is rewritten once, then taken out. Writing takes about a minute.",
+      tools: [h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: generate }, S.busy === "gen" ? (b.build === "design" ? "Designing..." : "Writing...") : "Generate")],
       body });
   }
 
@@ -230,9 +238,38 @@
     }
     return rows.length ? rows : [h("p", { class: "ret-muted" }, "This block has nothing to edit.")];
   }
+  function designCard() {
+    const em = S.email;
+    const w = em.written_by || {};
+    const warn = R().arr(w.design_warnings);
+    const box = h("textarea", { class: "field sm", rows: "3", placeholder: "Make the photo bigger and put the button above the reviews" }, S.change || "");
+    box.addEventListener("input", () => { S.change = box.value; });
+    const ask = async () => {
+      const t = R().noDash((S.change || "").trim());
+      if (!t) { K.toast("Describe the change first.", "warn"); return; }
+      await revise({ instruction: t }, "Changed. The new version was checked against the Brand Brain.");
+      if (!S.busy) S.change = "";
+      draw();
+    };
+    const flat = () => {
+      if (!window.confirm("Switch to the block editor? The AI rewrites this email as editable blocks, and this design is replaced.")) return;
+      revise({ to_blocks: true }, "Switched to blocks.");
+    };
+    return K.card({ id: "rem-design", title: "Design", span: 12, sub: "Designed by AI, checked against Brand Brain",
+      help: "The AI designed this email as one piece from the brand's design guide, its colours, fonts and logo, and the live site. To change it, describe what you want. The new version is checked again. The unsubscribe footer is fixed and always added.",
+      body: h("div", { class: "rem-ed" },
+        warn.length ? h("div", null, h("strong", null, "Design points to look at"),
+          h("ul", { class: "ret-notes" }, warn.map((x) => h("li", null, R().noDash(x))))) : null,
+        h("label", { class: "ret-fl" }, h("span", null, "Describe a change"), box),
+        h("div", null,
+          h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: ask }, S.busy === "rev" ? "Changing..." : "Change it"),
+          " ",
+          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, onclick: flat }, "Switch to block editor"))) });
+  }
   function modulesCard() {
     const em = S.email;
     if (!em) return null;
+    if (em.design_source === "ai") return designCard();
     const mods = em.modules || [];
     const list = h("ol", { class: "rem-mods" }, mods.map((m, i) => h("li", { class: ["rem-mod", i === S.sel && "on"] },
       h("button", { type: "button", class: "rem-mod-b", onclick: () => { S.sel = i; S.draft = JSON.parse(JSON.stringify(m)); draw(); } },
@@ -270,7 +307,18 @@
     return K.card({ id: "rem-checks", title: "Checks", span: 12,
       sub: lint ? `${R().arr(lint.errors).length} to fix · ${R().arr(lint.warnings).length} to check` : "",
       help: "Subject length, preview text, size under 102 KB (Gmail cuts longer emails), alt text on images, one main button, safe links, spam words, no em dashes, and every offer and review traced to a source. Fix items come first.",
-      body: h("div", { class: "rem-checks" }, st, R().checks(lint, { empty: "Generate an email to see its checks." })) });
+      body: h("div", { class: "rem-checks" }, writtenBy(em), st, R().checks(lint, { empty: "Generate an email to see its checks." }),
+        em && R().arr(em.notes).length ? h("ul", { class: "ret-notes" }, R().arr(em.notes).map((n) => h("li", null, R().noDash(n)))) : null) });
+  }
+  function writtenBy(em) {
+    if (!em) return null;
+    const w = em.written_by || {};
+    if (em.copy_source !== "ai") return h("p", { class: "ret-muted" }, h("strong", null, "Template draft. "), "AI writing was not reachable, so this is built from Brand Brain facts only.");
+    const fixed = w.issues_fixed ? ` ${w.issues_fixed} line${w.issues_fixed === 1 ? "" : "s"} fixed after the Brand Brain check.` : "";
+    const cut = w.lines_removed ? ` ${w.lines_removed} taken out.` : "";
+    return h("p", null, h("strong", null, `${em.design_source === "ai" ? "Designed and written" : "Written"} by AI (${w.model || "model"}). `),
+      `Checked against the Brand Brain${R().arr(w.checked_by).includes("brand_check") ? " by rules and a second model" : " by rules"}.${fixed}${cut}`,
+      w.idea ? h("span", { class: "ret-muted" }, ` Idea: ${R().noDash(w.idea)}`) : null);
   }
   function sourcesCard() {
     return K.card({ id: "rem-sources", title: "Sources used", span: 12,
@@ -298,6 +346,7 @@
       status: !em ? "No email open" : errs ? `${errs} to fix` : warns ? `${warns} to check` : "Ready for a draft",
       numbers: [
         { id: "rem-n", label: "Saved emails", value: String(n), sub: "on this desk" },
+        { id: "rem-by", label: "Made by", value: !em ? "n/a" : em.design_source === "ai" ? "AI design" : em.copy_source === "ai" ? "AI, blocks" : "Template", sub: !em ? "" : em.copy_source === "ai" ? "checked against Brand Brain" : "AI not reachable" },
         { id: "rem-subj", label: "Subject", value: em ? `${[...(em.subject || "")].length}` : "n/a", sub: "characters" },
         { id: "rem-kb", label: "Size", value: kb != null ? `${kb} KB` : "n/a", sub: "under 102 KB" },
         { id: "rem-err", label: "Checks", value: errs === null ? "n/a" : `${errs}/${warns}`, sub: "fix / check" },

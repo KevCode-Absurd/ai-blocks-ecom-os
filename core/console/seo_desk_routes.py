@@ -205,7 +205,7 @@ def post_content_generate(root: Path, body: dict, ctx: dict) -> dict:
         competitor=str(body.get("competitor") or ""),
         product=str(body.get("product") or ""),
         target_url=str(body.get("target_url") or ""),
-        use_ai=bool(body.get("use_ai", False)),
+        use_ai=bool(body.get("use_ai", True)),
     )
 
 

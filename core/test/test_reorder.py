@@ -470,3 +470,26 @@ def test_my_files_have_no_em_dashes_and_no_real_brand_names():
         low = text.lower()
         for n in names:
             assert n not in low, (f.name, "names a real brand")
+
+
+def test_finished_kits_count_toward_their_parts_and_their_cash_is_not_counted_twice(tmp_path):
+    root = tmp_path / "b"
+    lines_csv(root, {"K1": ("Starter Kit", "Kit", [2] * 60), "P1": ("Strap Pair", "Parts", [1] * 60)})
+    inp = root / "inputs"
+    pd.DataFrame([{"component": "strap", "unit": "piece", "unit_cost": 5, "pieces_per_kit": 10},
+                  {"component": "box", "unit": "piece", "unit_cost": 20, "pieces_per_kit": 1}]).to_csv(inp / "bom.csv", index=False)
+    pd.DataFrame([{"product_match": "Starter Kit", "component": "strap", "qty_per_unit": 10},
+                  {"product_match": "Starter Kit", "component": "box", "qty_per_unit": 1},
+                  {"product_match": "Strap Pair", "component": "strap", "qty_per_unit": 2}]).to_csv(inp / "sku_recipe.csv", index=False)
+    founder_yaml(root, inventory={"amounts_include_gst": False, "purchases": [
+        {"date": str(END - timedelta(days=70)), "item": "first kits", "amount": 1, "units_kits": 200}]})
+    stock_csv(root, [{"sku": "K1", "warehouse": "Main", "on_hand": 20, "lead_time_days": 7}])
+    p = ro.plan(root, today=TODAY, cash=None)
+    strap, box, kit = item(p, "STRAP"), item(p, "BOX"), item(p, "K1")
+    built = [x for x in strap["incoming_parts"] if "already built into" in x["what"]]
+    assert built and built[0]["qty"] == pytest.approx(20 * 10)
+    assert any("already built into" in x["what"] and x["qty"] == pytest.approx(20) for x in box["incoming_parts"])
+    assert kit["action"] == "make" and kit["cash_in_parts"] and "counted on those parts" in kit["cash_note"]
+    counted = [x for x in p["items"] if x["qty"] > 0 and x["status"] in ("sold_out", "order_now", "order_soon")]
+    assert p["cash_needed"]["total"] == pytest.approx(
+        round(sum(float(x["cash"] or 0) for x in counted if not x.get("cash_in_parts"))), abs=1)

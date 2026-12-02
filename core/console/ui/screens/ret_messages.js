@@ -73,7 +73,9 @@
       const m = await CTX.api("/api/desk/ret/message/generate", { method: "POST", body });
       setMessage(m && m.message ? m.message : m);
       S.state = await CTX.api("/api/desk/ret/state", { fresh: true }).catch(() => S.state);
-      K.toast("Written. Check the counters and the checks.", "ok");
+      const got = S.msg[ch] || {};
+      K.toast(got.copy_source === "ai" ? `Written by AI (${(got.written_by || {}).model || "model"}) and checked against the Brand Brain. Check the counters and the checks.`
+        : "AI was not reachable, so this is a fact-only template draft. Check the counters and the checks.", got.copy_source === "ai" ? "ok" : "warn");
     } catch (e) { K.toast(e.message || "Could not write the message.", "err"); }
     S.busy = ""; draw();
   }

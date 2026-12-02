@@ -51,9 +51,9 @@ SMS_KINDS = ("promotional", "transactional")
 MAX_CSV = 5_000_000
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
 
-EMAIL_KEYS = ("purpose", "goal", "framework", "recipe", "art_direction", "product_ids", "offer", "occasion",
-              "flow_key", "step")
-REVISE_KEYS = ("module_index", "fields", "subject", "preview_text", "move", "remove", "add")
+EMAIL_KEYS = ("purpose", "goal", "brief", "build", "framework", "recipe", "art_direction", "product_ids", "offer",
+              "occasion", "flow_key", "step")
+REVISE_KEYS = ("module_index", "fields", "subject", "preview_text", "move", "remove", "add", "instruction", "to_blocks")
 FLOW_KEYS = ("flow_key", "channels", "category")
 MESSAGE_KEYS = ("channel", "purpose", "flow_key", "product_ids", "offer", "jurisdiction", "step")
 
@@ -181,7 +181,8 @@ def post_ret_email_revise(root: Path, body: dict, ctx: dict) -> dict:
     email_id = _id(body.get("email_id") or body.get("id"), "email_id")
     payload = _pick(body, REVISE_KEYS)
     if not payload:
-        raise ValueError("Nothing to change: send module_index and fields, subject, preview_text, move, remove or add.")
+        raise ValueError("Nothing to change: send module_index and fields, subject, preview_text, move, remove, add, "
+                         "instruction or to_blocks.")
     if "fields" in payload and not isinstance(payload["fields"], dict):
         raise ValueError("fields must be an object")
     if "fields" in payload and "module_index" not in payload:

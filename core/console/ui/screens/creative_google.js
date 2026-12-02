@@ -231,7 +231,13 @@
       status: pack
         ? `${pack.campaign_type.replace(/_/g, " ")} · 0 em dashes`
         : "Ready to generate RSA & PMax copy",
-      say: `Brand Brain grounded Google Ads copy for ${d.brand_name || "brand"}.`,
+      say: !pack
+        ? `Google Ads copy for ${d.brand_name || "brand"}, written by AI and checked against the Brand Brain facts.`
+        : pack.copy_source === "template"
+          ? `Written from the fact-only template, not by AI. ${(pack.copy_notes || [])[0] || ""}`.trim()
+          : pack.copy_source === "ai"
+            ? `Written by AI (${pack.copy_model || "your copywriting model"}), checked against the Brand Brain facts.${(pack.copy_notes || []).length ? " " + pack.copy_notes.slice(0, 2).join(" ") : ""}`
+            : `Google Ads copy for ${d.brand_name || "brand"}.`,
       numbers: [
         {
           id: "cgc-hl-cnt",
@@ -345,7 +351,7 @@
       sub: `Enforces <=30c headlines, <=90c descriptions, <=15c paths, <=25c/35c sitelinks & 70c Shopping titles`,
       tools: [
         typeSeg.el,
-        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "AI Polish")),
+        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
         genBtn,
       ],
       body: h("div", { class: "cgc-form" },

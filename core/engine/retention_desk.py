@@ -1952,6 +1952,10 @@ def _copy_text(email: dict) -> str:
         lines.append("# " + str(email["subject"]))
     if email.get("preview_text"):
         lines.append(str(email["preview_text"]))
+    if email.get("designed_html"):
+        # prices, buttons, captions and stat labels have no closing punctuation: they are labels, not sentences
+        return "\n".join(lines + [ln if re.search(r"[.!?:]\W*$", ln) else "# " + ln
+                                  for ln in _visible_text(email["designed_html"])])
     for m in email.get("modules") or []:
         for k, v in _copy_fields(m):
             for para in str(v).split("\n\n"):
@@ -1964,8 +1968,215 @@ def _copy_text(email: dict) -> str:
     return "\n".join(lines)
 
 
+# ------------------------------------------------------------------ AI writing (2 Dec): AI writes, Brand Brain checks
+
+_AI_BLOCKS = {
+    "hero": "eyebrow, headline, subhead, cta_label, product_id (which product's photo leads; optional)",
+    "text": "heading (optional), body (paragraphs split by a blank line)",
+    "product_feature": "product_id, line (one or two sentences), cta_label",
+    "product_grid": "heading, product_ids (2 or 3 ids)",
+    "proof": "heading, quote_indexes (1 to 3 indexes from REVIEWS; the quotes are shown word for word)",
+    "offer": "eyebrow (only when FACTS has an approved_offer; the offer text itself is shown as given)",
+    "steps": "heading, items: [{title, body}] (2 to 4)",
+    "faq": "heading, items: [{q, a}] (answers must come from FACTS)",
+    "founder_note": "body (a short personal note; the sign-off is added for you)",
+    "cta": "label",
+    "divider": "(no fields)",
+}
+_AI_TEXT_KEYS = {"hero": ("eyebrow", "headline", "subhead", "cta_label"), "text": ("heading", "body"),
+                 "product_feature": ("line", "cta_label"), "product_grid": ("heading",), "proof": ("heading",),
+                 "offer": ("eyebrow",), "steps": ("heading",), "faq": ("heading",), "founder_note": ("body",),
+                 "cta": ("label",)}
+AI_OFF_NOTE = ("AI writing was not reachable ({why}), so this draft is built from Brand Brain facts with a fixed "
+               "template. Pick a model for \"Writing emails, pages and ads\" on the Models screen, then build it again.")
+
+
+def _ai_facts(kit: dict, products: list[dict], offer: dict | None, f: dict) -> dict:
+    """The Brand Brain as facts only: what is true, never which words to use."""
+    return {
+        "brand": kit.get("name") or "", "store_url": kit.get("store_url") or "", "category": kit.get("category") or "",
+        "currency": kit.get("currency") or "", "market": kit.get("market") or "",
+        "about": kit.get("story") or "", "what_sets_it_apart": kit.get("usps") or [],
+        "customer_problems": kit.get("pain_points") or [],
+        "products": [{"id": p["id"], "title": p.get("title") or "", "price": p.get("price") or "",
+                      "what_it_is": p.get("what_it_is") or "", "benefit": p.get("benefit") or "",
+                      "features": p.get("features") or []} for p in products[:8]],
+        "reviews": [{"index": i, "quote": q.get("quote") or "", "author": q.get("author") or ""}
+                    for i, q in enumerate((kit.get("proof") or [])[:8])],
+        "questions_customers_ask": [{"q": o.get("q") or "", "a": o.get("a") or ""} for o in (kit.get("objections") or [])[:6]],
+        "approved_offer": ({k: offer.get(k) for k in ("text", "code", "terms", "ends_at") if offer.get(k)} if offer else
+                           "none: do not mention any offer, discount, sale or free shipping"),
+        "reorder_gap_days_from_orders": f.get("replen_days") if f.get("replen_from_data") else None,
+        "occasion": f.get("occasion") or "",
+    }
+
+
+def _ai_voice(kit: dict) -> dict:
+    v = kit.get("voice") or {}
+    return {"personality": v.get("personality") or "", "sounds_like": v.get("writes_like") or "",
+            "do": v.get("do") or [], "never": v.get("dont") or [], "banned_words": kit.get("banned_words") or [],
+            "claims_the_brand_never_makes": kit.get("banned_claims") or []}
+
+
+def _ai_brief_lines(kit: dict, payload: dict, f: dict, chosen: list[dict], arc: list[str], fw: dict | None,
+                    purpose: str, flow_key: str | None, step: int | None, verb: str = "Write") -> list[str]:
+    what = (f"step {step} of the {flow_key.replace('_', ' ')} flow" if purpose == "flow" and flow_key else "a campaign email")
+    brief_lines = [f"{verb} {what} for {kit.get('name') or 'the brand'}."]
+    for label, val in (("Goal", f.get("goal") or payload.get("step_goal")), ("Occasion", f.get("occasion")),
+                       ("Owner's brief", payload.get("brief")), ("This step's job", payload.get("step_goal")),
+                       ("The whole flow", payload.get("flow_context"))):
+        if val:
+            brief_lines.append(f"{label}: {_clean(val)}")
+    if fw:
+        brief_lines.append(f"A framework that often works here: {fw.get('name') or fw.get('key')} "
+                           f"({_clean(fw.get('when') or fw.get('use') or '')}). A hint, not a rule.")
+    if arc:
+        brief_lines.append("A common layout for this kind of email: " + ", ".join(a for a in arc if a not in ("header", "footer"))
+                           + ". A hint only: choose the layout that works best.")
+    if chosen:
+        brief_lines.append(f"Lead product unless the brief says otherwise: {chosen[0]['id']}"
+                           f" ({chosen[0].get('title') or ''}).")
+    return brief_lines
+
+
+AI_DESIGN_NOTE = ("AI design was not reachable ({why}), so this email uses the block layout instead.")
+DESIGNED_EDIT_NOTE = ("This email was designed by AI as one piece. Describe the change you want, or switch it to the "
+                      "block editor first.")
+
+
+def _ai_designed_email(root: Path, kit: dict, payload: dict, f: dict, chosen: list[dict], offer: dict | None,
+                       arc: list[str], flow_key: str | None, step: int | None, purpose: str, fw: dict | None, *,
+                       writer=None, checker=None, current_html: str = "", instruction: str = "") -> dict:
+    """The design model lays out and writes the whole email as HTML; the Brand Brain checks facts, safety and the
+    brand's own design rules. {ok, html, subject, preview, notes, warnings, meta} or {ok: False, error}."""
+    from core.engine import ai_design  # noqa: PLC0415
+    products = list(chosen or kit.get("products") or [])
+    lines = _ai_brief_lines(kit, payload, f, chosen, arc, fw, purpose, flow_key, step, verb="Design and write")
+    if current_html:
+        lines.append("The owner wants a change to the email under EXISTING PAGE (it is this email as it is now). "
+                     f"The change: {_clean(instruction)}. Change what that needs and keep the rest of the design.")
+    logo = kit.get("logo") or {}
+    logo_src = _img_src(logo) if logo.get("format") != "svg" else ""
+    images = ([{"url": logo_src, "what": f"{kit.get('name') or 'brand'} logo"}] if logo_src else []) + [
+        {"url": _img_src(p.get("image")), "what": f"{p.get('title') or ''}: product photo"}
+        for p in products[:8] if _img_src(p.get("image"))]
+    links = [x for x in [kit.get("store_url") or ""] + [p.get("url") or "" for p in products[:8]] if x]
+    fonts = {k: v for k, v in (kit.get("fonts") or {}).items() if isinstance(v, str)} \
+        if isinstance(kit.get("fonts"), dict) else {}
+    colours = {k: v for k, v in (kit.get("colors") or {}).items() if isinstance(v, str)} \
+        if isinstance(kit.get("colors"), dict) else {}
+    style = ai_design.brand_style(root, palette=colours, fonts=fonts, logo_url=logo_src)
+    existing = current_html[:40000] if current_html else \
+        ai_design.existing_page(root, kit.get("store_url") or "")["digest"]
+    schema = ('{"subject": "under 60 characters", "preview_text": "40 to 110 characters that add to the subject", '
+              '"html": "the full email document", "design_notes": "one line on the idea and the design"}\n'
+              "Klaviyo tags such as {{ first_name|default:'there' }} are allowed in the words and links. Mark the main "
+              'button\'s table cell with data-cta="primary". Give every <img> a width attribute and alt text.')
+    res = ai_design.design_checked(
+        root, medium="email", job="email", brief="\n".join(lines), facts=_ai_facts(kit, products, offer, f),
+        voice=_ai_voice(kit), style=style, existing=existing, images=images, links=links, schema=schema,
+        offer_ok=bool(offer), banned_words=kit.get("banned_words") or [], banned_claims=kit.get("banned_claims") or [],
+        writer=writer, checker=checker)
+    if not res["ok"]:
+        return {"ok": False, "error": res.get("error") or "no reply"}
+    data = res["data"] or {}
+    notes = list(res["notes"]) + [f"Taken out for safety: {r}" for r in res["removed"]]
+    return {"ok": True, "html": res["html"], "subject": _clean(data.get("subject") or ""),
+            "preview": _clean(data.get("preview_text") or ""), "notes": notes, "warnings": res["design_warnings"],
+            "meta": {"copy_source": "ai", "design_source": "ai", "model": res.get("model") or "",
+                     "idea": _clean(data.get("design_notes") or ""), "checked_by": res.get("checked_by") or [],
+                     "issues_found": res.get("issues_found", 0), "issues_fixed": res.get("issues_fixed", 0),
+                     "lines_removed": len(res["notes"]), "design_warnings": res["design_warnings"]}}
+
+
+def _ai_email(root: Path, kit: dict, payload: dict, f: dict, chosen: list[dict], offer: dict | None, arc: list[str],
+              base_copy: dict, flow_key: str | None, step: int | None, purpose: str, fw: dict | None, angle: str,
+              art_keys: list[str], writer=None, checker=None) -> dict:
+    """Ask the copywriting model for the whole email (subject, layout and every line), check it against the Brand Brain,
+    and build the modules. {ok, modules, subject, preview, art_direction, notes, meta} or {ok: False, error}."""
+    from core.engine import ai_writer  # noqa: PLC0415
+    brief_lines = _ai_brief_lines(kit, payload, f, chosen, arc, fw, purpose, flow_key, step)
+    schema = (
+        '{"subject": "under 60 characters", "preview_text": "40 to 110 characters that add to the subject", '
+        '"art_direction": "one of: ' + ", ".join(art_keys) + '", '
+        '"blocks": [{"type": "<block type>", "...": "fields for that type"}], '
+        '"why": "one line on the idea behind this email"}\n'
+        "Block types and their fields:\n" + "\n".join(f"  {k}: {v}" for k, v in _AI_BLOCKS.items())
+        + "\nUse 3 to 8 blocks in the order you think works best. The logo header and the legal footer are added for "
+          "you. Use only product ids and review indexes that are in FACTS. Klaviyo tags such as "
+          "{{ first_name|default:'there' }} are allowed.")
+    res = ai_writer.write_checked(
+        root, job="email", brief="\n".join(brief_lines), facts=_ai_facts(kit, chosen or kit.get("products") or [], offer, f),
+        voice=_ai_voice(kit), schema=schema, offer_ok=bool(offer), banned_words=kit.get("banned_words") or [],
+        banned_claims=kit.get("banned_claims") or [], writer=writer, checker=checker)
+    if not res["ok"]:
+        return {"ok": False, "error": res.get("error") or "no reply"}
+    data = res["data"]
+    notes = ai_writer.drop_open(data, res["open_issues"])
+    by_id = {p["id"]: p for p in kit.get("products") or []}
+    proof = list(kit.get("proof") or [])
+    mods: list[dict] = []
+    for b in data.get("blocks") or []:
+        if not isinstance(b, dict):
+            continue
+        t = str(b.get("type") or "")
+        if t not in MODULE_TYPES or t in ("header", "footer") or (t == "offer" and not offer):
+            continue
+        want = [str(x) for x in ([b.get("product_id")] if b.get("product_id") else []) + list(b.get("product_ids") or [])]
+        want = list(dict.fromkeys(i for i in want if i in by_id))
+        prods = [by_id[i] for i in want] + [p for p in chosen if p["id"] not in want] if want else list(chosen)
+        sk = [m for m in _modules_for([t], kit, base_copy, f, prods, offer, [], flow_key, angle) if m.get("type") == t]
+        if not sk:
+            continue
+        m = sk[0]
+        for k in _AI_TEXT_KEYS.get(t, ()):
+            v = b.get(k)
+            if isinstance(v, str):
+                if v.strip():
+                    m[k] = v.strip()
+                elif k in ("body", "line", "headline"):
+                    m[k] = ""
+        if t == "proof":
+            idx = [int(i) for i in b.get("quote_indexes") or [] if str(i).isdigit() and int(i) < len(proof)][:3]
+            if idx:
+                m["items"] = [{"quote": proof[i]["quote"], "author": proof[i]["author"], "source": proof[i]["source"]}
+                              for i in idx]
+        if t == "steps":
+            items = [{"title": _clean(it.get("title") or ""), "body": _clean(it.get("body") or "")}
+                     for it in b.get("items") or [] if isinstance(it, dict) and _clean(it.get("title") or "")][:4]
+            if len(items) >= 2:
+                m["items"], m["source"] = items, "written by AI, checked against the Brand Brain"
+        if t == "faq":
+            items = [{"q": _clean(it.get("q") or ""), "a": _clean(it.get("a") or "")}
+                     for it in b.get("items") or [] if isinstance(it, dict) and _clean(it.get("q") or "")
+                     and _clean(it.get("a") or "")][:4]
+            if items:
+                m["items"] = items
+        if t in ("text", "founder_note") and not str(m.get("body") or "").strip():
+            continue
+        if t == "hero" and not str(m.get("headline") or "").strip():
+            m["headline"] = base_copy.get("headline") or ""
+        if t == "hero" and want and by_id[want[0]].get("url"):
+            m["cta_url"] = by_id[want[0]]["url"]
+        if t == "cta" and mods and mods[-1].get("type") in ("hero", "cta") and \
+                (mods[-1].get("cta_label") or mods[-1].get("label")) == m.get("label"):
+            continue
+        mods.append(m)
+    if len(mods) < 2:
+        return {"ok": False, "error": "the AI draft had fewer than two usable blocks"}
+    frame = _modules_for([], kit, base_copy, f, chosen, offer, [], flow_key, angle)
+    modules = [frame[0], *mods, frame[-1]]
+    art = str(data.get("art_direction") or "")
+    return {"ok": True, "modules": modules, "subject": _clean(data.get("subject") or ""),
+            "preview": _clean(data.get("preview_text") or ""), "art_direction": art if art in art_keys else "",
+            "notes": notes,
+            "meta": {"copy_source": "ai", "model": res.get("model") or "", "idea": _clean(data.get("why") or ""),
+                     "checked_by": res.get("checked_by") or [], "issues_found": res.get("issues_found", 0),
+                     "issues_fixed": res.get("issues_fixed", 0), "lines_removed": len(notes)}}
+
+
 def _build_email(root: Path, kit: dict, grounding: dict, payload: dict, by: str,
-                 stage_info: dict | None = None) -> dict:
+                 stage_info: dict | None = None, *, writer=None, checker=None) -> dict:
     payload = dict(payload or {})
     purpose = str(payload.get("purpose") or "campaign").strip().lower()
     if purpose not in ("campaign", "flow"):
@@ -2043,6 +2254,41 @@ def _build_email(root: Path, kit: dict, grounding: dict, payload: dict, by: str,
         notes.append("No products were found in the Brand Brain or store data, so the email has no product blocks.")
 
     modules = _modules_for(arc, kit, copy, f, chosen, offer, notes, flow_key, angle)
+    ai_meta: dict = {"copy_source": "template"}
+    designed_html = ""
+    design_fail = ""
+    if str(payload.get("build") or "design").strip().lower() != "blocks":
+        dz = _ai_designed_email(root, kit, payload, f, chosen, offer, arc, flow_key, step, purpose, fw,
+                                writer=writer, checker=checker)
+        if dz.get("ok"):
+            designed_html = dz["html"]
+            frame = _modules_for([], kit, copy, f, chosen, offer, [], flow_key, angle)
+            modules = [m for m in frame if m.get("type") == "footer"]
+            copy["subject"] = dz["subject"] or copy["subject"]
+            copy["preview"] = dz["preview"] or copy["preview"]
+            notes = [n for n in notes if "offer block" not in n and "proof block" not in n
+                     and "questions block" not in n] + dz["notes"]
+            ai_meta = dz["meta"]
+        else:
+            design_fail = dz.get("error") or "no reply"
+    ai = {"ok": False, "error": design_fail} if designed_html else _ai_email(
+        root, kit, payload, f, chosen, offer, arc, copy, flow_key, step, purpose, fw, angle,
+        sorted(R["art"]) or ["default"], writer=writer, checker=checker)
+    if designed_html:
+        pass
+    elif ai.get("ok"):
+        if design_fail:
+            notes.append(AI_DESIGN_NOTE.format(why=design_fail))
+        modules = ai["modules"]
+        copy["subject"] = ai["subject"] or copy["subject"]
+        copy["preview"] = ai["preview"] or copy["preview"]
+        if ai["art_direction"] and not payload.get("art_direction"):
+            art_key = ai["art_direction"]
+        notes = [n for n in notes if "proof block" not in n and "questions block" not in n] + ai["notes"]
+        ai_meta = ai["meta"]
+    else:
+        ai_meta["why_template"] = ai.get("error") or ""
+        notes.append(AI_OFF_NOTE.format(why=ai.get("error") or "no reply"))
     # Run every generated line through the slop cleaner
     for m in modules:
         for k, v in _copy_fields(m):
@@ -2084,14 +2330,47 @@ def _build_email(root: Path, kit: dict, grounding: dict, payload: dict, by: str,
         },
         "cards": [],
         "notes": notes,
+        "copy_source": ai_meta.get("copy_source", "template"), "written_by": ai_meta,
+        "design_source": "ai" if designed_html else "blocks", "designed_html": designed_html,
+        "build_payload": {k: v for k, v in payload.items() if k != "build"},
         "created_at": now, "updated_at": now, "by": str(by or "owner"),
     }
     return email
 
 
+def _designed_footer(email: dict) -> str:
+    d = email.get("design") or _design({})
+    rows = "".join(_module_html(m, d, email) for m in email.get("modules") or []
+                   if isinstance(m, dict) and m.get("type") == "footer")
+    return ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center">'
+            '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" '
+            f'style="width:600px;max-width:600px;margin:0 auto;">{rows}</table></td></tr></table>')
+
+
+def _visible_text(html_doc: str) -> list[str]:
+    body = re.sub(r"(?is)<(style|head|script)[^>]*>.*?</\1>", " ", str(html_doc or ""))
+    body = re.sub(r"(?is)<div[^>]*display:none[^>]*>.*?</div>", " ", body)
+    body = re.sub(r"(?i)<br\s*/?>|</(p|h[1-6]|li|tr|div|td|blockquote)>", "\n", body)
+    text = _html.unescape(re.sub(r"<[^>]+>", " ", body))
+    return [ln for ln in (" ".join(x.split()) for x in text.split("\n")) if ln]
+
+
 def _finish_email(root: Path, email: dict, grounding: dict | None, *, cards: bool = True) -> dict:
-    email["html"] = _render_html(email)
-    email["text_version"] = _render_text(email)
+    if email.get("designed_html"):
+        from core.engine import ai_design  # noqa: PLC0415
+        doc = ai_design.finish_email(email["designed_html"], footer_html=_designed_footer(email),
+                                     preview_text=email.get("preview_text") or "")
+        if "color-scheme" not in doc:
+            meta = ('<meta name="color-scheme" content="light dark">'
+                    '<meta name="supported-color-schemes" content="light dark">')
+            m = re.search(r"(?i)<head[^>]*>", doc)
+            doc = doc[:m.end()] + meta + doc[m.end():] if m else doc
+        email["html"] = doc
+        lines = _visible_text(doc)
+        email["text_version"] = "\n\n".join(lines) + "\n\nUnsubscribe: {% unsubscribe_url %}\n"
+    else:
+        email["html"] = _render_html(email)
+        email["text_version"] = _render_text(email)
     email["lint"] = lint_email(email, grounding)
     if cards:
         q = " ".join(x for x in ("email", (email.get("flow_key") or "campaign").replace("_", " "),
@@ -2120,8 +2399,8 @@ def _load(root: Path, folder: str, item_id: str) -> dict:
     return data
 
 
-def generate_email(root: Path, payload: dict, by: str = "owner") -> dict:
-    """Build, render, check and save one email from a recipe, a copy framework and the brand's own facts."""
+def generate_email(root: Path, payload: dict, by: str = "owner", *, writer=None, checker=None) -> dict:
+    """Write (AI), check against the Brand Brain, render and save one email. Fact-only template when no model."""
     root = Path(root)
     kit = get_brand_kit(root)
     payload = dict(payload or {})
@@ -2129,7 +2408,7 @@ def generate_email(root: Path, payload: dict, by: str = "owner") -> dict:
     stage_info = None
     if payload.get("flow_key") == "replenishment":
         stage_info = _replenishment(root)
-    email = _build_email(root, kit, grounding, payload, by, stage_info)
+    email = _build_email(root, kit, grounding, payload, by, stage_info, writer=writer, checker=checker)
     email = _finish_email(root, email, grounding)
     _save_email(root, email)
     return email
@@ -2152,11 +2431,67 @@ def _starter_module(t: str, kit: dict, email: dict) -> dict:
     return {k: v for k, v in (found or {}).items() if k != "type"}
 
 
-def revise_email(root: Path, email_id: str, payload: dict, by: str = "owner") -> dict:
+def _revise_designed(root: Path, email: dict, payload: dict, by: str, *, writer=None, checker=None) -> dict | None:
+    """Changes to an AI-designed email: a described change (AI redesigns with the current email in view), a switch to
+    the block editor, or a new subject or preview. Returns None when the payload is for the block editor."""
+    instruction = _clean(payload.get("instruction") or "")
+    to_blocks = bool(payload.get("to_blocks"))
+    block_edit = any(k in payload for k in ("module_index", "move", "remove", "add"))
+    if not email.get("designed_html"):
+        if instruction and not block_edit:
+            raise ValueError("Describing a change works on AI-designed emails. Edit this one block by block, or "
+                             "build it again with AI.")
+        return None
+    if block_edit and not to_blocks:
+        raise ValueError(DESIGNED_EDIT_NOTE)
+    kit = get_brand_kit(root)
+    grounding = _grounding(root, kit)
+    keep = {k: email.get(k) for k in ("id", "created_at", "name")}
+    if to_blocks:
+        new = _build_email(root, kit, grounding, {**(email.get("build_payload") or {}), "build": "blocks"}, by,
+                           writer=writer, checker=checker)
+        new.update({k: v for k, v in keep.items() if v})
+    else:
+        new = dict(email)
+        if "subject" in payload:
+            new["subject"] = brand_brain.strip_em_dashes(str(payload["subject"] or "")).strip()
+        if "preview_text" in payload:
+            new["preview_text"] = brand_brain.strip_em_dashes(str(payload["preview_text"] or "")).strip()
+        if instruction:
+            gr = email.get("grounding") or {}
+            by_id = {p["id"]: p for p in kit.get("products") or []}
+            chosen = [by_id[i] for i in gr.get("product_ids") or [] if i in by_id] or list(kit.get("products") or [])[:3]
+            offer = gr.get("offer_used") or None
+            f = _facts(kit, chosen[0] if chosen else None,
+                       {"occasion": email.get("occasion") or "", "goal": email.get("goal") or ""})
+            bp = dict(email.get("build_payload") or {})
+            dz = _ai_designed_email(root, kit, bp, f, chosen, offer, [], email.get("flow_key"), email.get("step"),
+                                    email.get("purpose") or "campaign", None, writer=writer, checker=checker,
+                                    current_html=email["designed_html"], instruction=instruction)
+            if not dz.get("ok"):
+                raise ValueError(f"AI design was not reachable ({dz.get('error') or 'no reply'}), so the email was not "
+                                 "changed. Try again, or switch it to the block editor.")
+            new["designed_html"] = dz["html"]
+            new["subject"] = dz["subject"] or new["subject"]
+            new["preview_text"] = dz["preview"] or new["preview_text"]
+            new["written_by"] = dz["meta"]
+            new["notes"] = [f"Changed by AI: {instruction}"] + dz["notes"]
+    new["updated_at"] = _now_iso()
+    new["by"] = str(by or "owner")
+    new = _finish_email(root, new, grounding, cards=False)
+    _save_email(root, new)
+    return new
+
+
+def revise_email(root: Path, email_id: str, payload: dict, by: str = "owner", *, writer=None, checker=None) -> dict:
     """Change one module's fields, the subject or preview text, or move, remove or add a module. Re-checks."""
     root = Path(root)
     email = _load(root, "emails", email_id)
     payload = dict(payload or {})
+    if email.get("designed_html") or payload.get("instruction"):
+        done = _revise_designed(root, email, payload, by, writer=writer, checker=checker)
+        if done is not None:
+            return done
     mods = list(email.get("modules") or [])
     kit = None
     if "subject" in payload:
@@ -2271,6 +2606,9 @@ def render_email_preview(root: Path, email_id: str, mode: str = "desktop") -> st
     mode = str(mode or "desktop").lower()
     if mode not in ("desktop", "mobile", "dark"):
         raise ValueError("mode must be desktop, mobile or dark")
+    # the preview shows what a reader with no saved name sees; Klaviyo fills the tag on send
+    html_doc = re.sub(r"""\{\{\s*(?:person\.)?first_name\s*\|\s*default\s*:\s*['"]([^'"]*)['"]\s*\}\}""",
+                      lambda m: _html.escape(m.group(1)), html_doc)
     if mode == "mobile":
         html_doc = html_doc.replace("</head>", f"<style>{_MOBILE_FORCE}</style>\n</head>", 1)
     elif mode == "dark":
@@ -2780,7 +3118,50 @@ def _copy_lint_messages(res: dict, text: str, grounding: dict | None) -> dict:
     return res
 
 
-def _build_message(root: Path, kit: dict, grounding: dict, payload: dict, by: str, stage_info: dict | None = None) -> dict:
+_AI_MSG_SCHEMA = {
+    "sms": '{"sms": "the message line, under 110 characters; no link, no brand prefix and no opt-out text (they are '
+           'added for you)", "why": "one line"}',
+    "whatsapp": '{"whatsapp_body": "the message, under 600 characters, starting with a greeting that uses {{1}} for '
+                'the first name; no link (a button carries it)", "button": "button text, under 25 characters", '
+                '"why": "one line"}',
+    "push": '{"push_title": "under 50 characters", "push_body": "under 150 characters", "why": "one line"}',
+}
+
+
+def _ai_message(root: Path, kit: dict, channel: str, payload: dict, f: dict, product: dict | None, offer: dict | None,
+                flow_key: str | None, step: int | None, jur: str, writer=None, checker=None) -> dict:
+    from core.engine import ai_writer  # noqa: PLC0415
+    what = f"step {step} of the {flow_key.replace('_', ' ')} flow" if flow_key and step else (
+        f"a {flow_key.replace('_', ' ')} message" if flow_key else "a campaign message")
+    brief = [f"Write {what} as {'an SMS' if channel == 'sms' else 'a WhatsApp marketing template' if channel == 'whatsapp' else 'a push notification'} "
+             f"for {kit.get('name') or 'the brand'}. Market rules: {jur}."]
+    for label, val in (("Goal", f.get("goal") or payload.get("goal")), ("Occasion", f.get("occasion")),
+                       ("Owner's brief", payload.get("brief")), ("This step's job", payload.get("step_goal")),
+                       ("The whole flow", payload.get("flow_context"))):
+        if val:
+            brief.append(f"{label}: {_clean(val)}")
+    if product:
+        brief.append(f"Product: {product['id']}.")
+    res = ai_writer.write_checked(
+        root, job=channel, brief="\n".join(brief), facts=_ai_facts(kit, [product] if product else [], offer, f),
+        voice=_ai_voice(kit), schema=_AI_MSG_SCHEMA[channel], offer_ok=bool(offer),
+        banned_words=kit.get("banned_words") or [], banned_claims=kit.get("banned_claims") or [],
+        writer=writer, checker=checker, max_tokens=1500)
+    if not res["ok"]:
+        return {"ok": False, "error": res.get("error") or "no reply"}
+    data = res["data"]
+    notes = ai_writer.drop_open(data, res["open_issues"])
+    need = {"sms": ("sms",), "whatsapp": ("whatsapp_body",), "push": ("push_title", "push_body")}[channel]
+    if any(not _clean(data.get(k) or "") for k in need):
+        return {"ok": False, "error": "the AI draft left a required line empty after the Brand Brain check"}
+    return {"ok": True, "data": {k: _clean(v) if isinstance(v, str) else v for k, v in data.items()}, "notes": notes,
+            "meta": {"copy_source": "ai", "model": res.get("model") or "", "idea": _clean(data.get("why") or ""),
+                     "checked_by": res.get("checked_by") or [], "issues_found": res.get("issues_found", 0),
+                     "issues_fixed": res.get("issues_fixed", 0), "lines_removed": len(notes)}}
+
+
+def _build_message(root: Path, kit: dict, grounding: dict, payload: dict, by: str, stage_info: dict | None = None,
+                   *, writer=None, checker=None) -> dict:
     payload = dict(payload or {})
     channel = str(payload.get("channel") or "").strip().lower()
     if channel not in MESSAGE_CHANNELS:
@@ -2821,8 +3202,27 @@ def _build_message(root: Path, kit: dict, grounding: dict, payload: dict, by: st
                  "lint": {}, "cards": [], "notes": [], "created_at": now, "updated_at": now, "by": str(by or "owner")}
     tag = (flow_key or "campaign")
     msg["name"] = f"{brand} {tag.replace('_', ' ')} {channel}" + (f" step {step}" if step else "")
+    ai = _ai_message(root, kit, channel, payload, f, product, offer, flow_key, step, jur, writer=writer, checker=checker)
+    ai_body = None
+    if ai.get("ok"):
+        d = ai["data"]
+        msg["copy_source"], msg["written_by"] = "ai", ai["meta"]
+        msg["notes"].extend(ai["notes"])
+        if channel == "sms":
+            c["sms"] = d["sms"]
+        elif channel == "whatsapp":
+            ai_body = d["whatsapp_body"] if "{{1}}" in d["whatsapp_body"] else f"Hi {{{{1}}}}, {_lower_first(d['whatsapp_body'])}"
+            if _clean(d.get("button") or ""):
+                c["cta"] = _clean(d["button"])[:25]
+        else:
+            c["push_title"], c["push_body"] = d["push_title"], d["push_body"]
+    else:
+        msg["copy_source"], msg["written_by"] = "template", {"copy_source": "template", "why_template": ai.get("error")}
+        msg["notes"].append(AI_OFF_NOTE.format(why=ai.get("error") or "no reply"))
     line = _polish(c["sms"], grounding)
-    offer_line = f" {offer['text']}" if offer else ""
+    in_line = bool(offer) and ai.get("ok") and (str(offer.get("code") or "~~").lower() in line.lower()
+                                                or str(offer.get("text") or "")[:24].lower() in line.lower())
+    offer_line = f" {offer['text']}" if offer and not in_line else ""
     if channel == "sms":
         sms_kind = "promotional"
         if jur == "IN":
@@ -2845,9 +3245,15 @@ def _build_message(root: Path, kit: dict, grounding: dict, payload: dict, by: st
     elif channel == "whatsapp":
         wa_line = _polish(f"{c['headline']}. {c['subhead']}".strip(". ") + ".", grounding) if c["subhead"] else \
             _polish(c["headline"] + ".", grounding)
-        body = (f"Hi {{{{1}}}}, {_lower_first(wa_line)}"
-                + (f" {offer['text']}" if offer else "")
-                + f" Tap the button below to {_lower_first(c['cta']).rstrip('.')}.")
+        if ai_body:
+            body = _polish(ai_body, grounding)
+            wa_in = offer and (str(offer.get("code") or "~~").lower() in body.lower()
+                               or str(offer.get("text") or "")[:24].lower() in body.lower())
+            body += f" {offer['text']}" if offer and not wa_in else ""
+        else:
+            body = (f"Hi {{{{1}}}}, {_lower_first(wa_line)}"
+                    + (f" {offer['text']}" if offer else "")
+                    + f" Tap the button below to {_lower_first(c['cta']).rstrip('.')}.")
         name = re.sub(r"[^a-z0-9_]+", "_", f"{_slug(brand, 'brand')}_{tag}_{step or 1}".lower()).strip("_")[:60]
         buttons = []
         if link.startswith("https://"):
@@ -2863,7 +3269,7 @@ def _build_message(root: Path, kit: dict, grounding: dict, payload: dict, by: st
     else:
         img = (product or {}).get("image") or {}
         msg["push"] = {"title": _clip(_polish(c["push_title"], grounding), 50),
-                       "body": _clip(_polish(c["push_body"] + (f" {offer['text']}" if offer else ""), grounding), 150),
+                       "body": _clip(_polish(c["push_body"] + (offer_line if offer else ""), grounding), 150),
                        "url": link if link.startswith("https://") else "",
                        "image": img.get("url") if str(img.get("url") or "").startswith("https://") else ""}
         res = lint_push(msg["push"])
@@ -2872,13 +3278,13 @@ def _build_message(root: Path, kit: dict, grounding: dict, payload: dict, by: st
     return msg
 
 
-def generate_message(root: Path, payload: dict, by: str = "owner") -> dict:
-    """Write and check one SMS, WhatsApp template or push, grounded in the brand, for the market's rules."""
+def generate_message(root: Path, payload: dict, by: str = "owner", *, writer=None, checker=None) -> dict:
+    """Write (AI) and check one SMS, WhatsApp template or push against the Brand Brain and the market's rules."""
     root = Path(root)
     kit = get_brand_kit(root)
     grounding = _grounding(root, kit)
     stage_info = _replenishment(root) if (payload or {}).get("flow_key") == "replenishment" else None
-    msg = _build_message(root, kit, grounding, payload, by, stage_info)
+    msg = _build_message(root, kit, grounding, payload, by, stage_info, writer=writer, checker=checker)
     msg["cards"] = _cards(root, f"{msg['kind']} {(msg.get('flow_key') or 'campaign').replace('_', ' ')} compliance copy", 4)
     msg = _clean_obj(msg)
     _write_json(_desk(root) / "messages" / f"{msg['id']}.json", msg)
@@ -3310,7 +3716,17 @@ def plan_flows(root: Path) -> dict:
 
 # ------------------------------------------------------------------ flows
 
-def generate_flow(root: Path, payload: dict, by: str = "owner") -> dict:
+def _flow_context(blue: dict, channels: list[str]) -> str:
+    """One line per step, so each step's writer knows the others and does not repeat them."""
+    parts = []
+    for i, st in enumerate(blue.get("steps") or [], 1):
+        ch = str(st.get("channel") or "email")
+        if ch in channels:
+            parts.append(f"step {i} ({ch}, after {int(float(st.get('delay_hours') or 0))}h): {_clean(st.get('goal') or '')}")
+    return f"{blue.get('name') or ''}: " + "; ".join(parts)
+
+
+def generate_flow(root: Path, payload: dict, by: str = "owner", *, writer=None, checker=None) -> dict:
     """Create a flow from its blueprint and generate every step's message (email, SMS, WhatsApp or push)."""
     root = Path(root)
     payload = dict(payload or {})
@@ -3340,6 +3756,30 @@ def generate_flow(root: Path, payload: dict, by: str = "owner") -> dict:
     flow_id = _new_id("fl")
     steps_out: list[dict] = []
     cum = 0.0
+    ctx = _flow_context(blue, channels)
+    jobs: dict[int, object] = {}
+    # Write every step at the same time (each is one AI call plus its Brand Brain check), then save them in order.
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    pool = ThreadPoolExecutor(max_workers=4)
+    for i, st in enumerate(blue.get("steps") or [], 1):
+        ch = str(st.get("channel") or "email")
+        fw_key = str(st.get("framework") or "")
+        if ch not in channels or (fw_key == "last_chance" and not offer):
+            continue
+        if fw_key == "incentive_reminder" and not offer:
+            fw_key = "winback_checkin" if flow_key == "winback" else "gentle_reminder"
+        sp = {"purpose": "flow", "flow_key": flow_key, "step": i, "framework": fw_key, "flow_context": ctx,
+              "step_goal": st.get("goal"), "brief": payload.get("brief"),
+              "offer": offer if fw_key in ("incentive_reminder", "last_chance", "welcome_offer") else None}
+        if ch == "email":
+            rec = _recipes()["recipes"]
+            ep = {**sp, "recipe": st.get("recipe") if st.get("recipe") in rec else None,
+                  "framework": fw_key if fw_key in _frameworks() else None}
+            jobs[i] = pool.submit(_build_email, root, kit, grounding, ep, by, rep or None, writer=writer, checker=checker)
+        else:
+            jobs[i] = pool.submit(_build_message, root, kit, grounding, {**sp, "channel": ch}, by, rep or None,
+                                  writer=writer, checker=checker)
+    pool.shutdown(wait=True)
     for i, st in enumerate(blue.get("steps") or [], 1):
         ch = str(st.get("channel") or "email")
         if ch not in channels:
@@ -3360,22 +3800,16 @@ def generate_flow(root: Path, payload: dict, by: str = "owner") -> dict:
             notes.append(timed[1])
         elif i == 1 and flow_key in ("replenishment", "winback", "review_request") and st.get("condition"):
             notes.append(f"Step 1 waits the default {int(delay // 24)} days. {_sentence(st['condition'])}")
-        step_payload = {"purpose": "flow", "flow_key": flow_key, "step": i, "framework": fw_key,
-                        "offer": offer if fw_key in ("incentive_reminder", "last_chance", "welcome_offer") else None}
+        built = jobs[i].result()   # raises here if that step failed, as before
         if ch == "email":
-            rec_key = st.get("recipe")
-            rec = _recipes()["recipes"]
-            ep = {**step_payload, "recipe": rec_key if rec_key in rec else None,
-                  "framework": fw_key if fw_key in _frameworks() else None}
-            email = _build_email(root, kit, grounding, ep, by, rep or None)
+            email = built
             email["flow_id"] = flow_id
             email["step_goal"] = st.get("goal")
             email = _finish_email(root, email, grounding, cards=False)
             _save_email(root, email)
             ref = {"kind": "email", "id": email["id"]}
         else:
-            mp = {**step_payload, "channel": ch}
-            msg = _build_message(root, kit, grounding, mp, by, rep or None)
+            msg = built
             msg["flow_id"] = flow_id
             msg["step_goal"] = st.get("goal")
             msg = _clean_obj(msg)

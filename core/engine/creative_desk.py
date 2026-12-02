@@ -13,6 +13,10 @@ Hard rules:
   - Zero Em Dashes: all generated prompts, scripts, briefs, and copy strip \\u2014.
   - No Unapproved Live Mutations: external APIs run only on explicit render/discover/analyze calls
     and support test-injectable `fetcher` callbacks.
+  - AI writes, the Brand Brain checks (2 Dec 2026): headlines, primary text, hooks, video and creator scripts and
+    Google Ads copy are written by the owner's "copywriting" model through core/engine/ai_writer.py. The Brand Brain
+    goes in only as facts and voice notes for the check, never as lines or an angle to reuse. With no model reachable
+    the fact-only template writes the copy and the result says so (copy_source, copy_notes).
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from core import env_util
-from core.engine import brand_brain, brand_grounding
+from core.engine import ai_design, ai_writer, brand_brain, brand_grounding
 
 EM_DASH = "\u2014"
 
@@ -255,7 +259,7 @@ STATIC_LAYOUTS: tuple[dict[str, str], ...] = (
         "name": "Bento Benefits",
         "aspect_ratio": "4:5",
         "lever": "Embodied Recognition / Proof",
-        "composition": "Modular 2x3 editorial bento grid framing the product at center-left with 4 high-contrast benefit tiles, specific numeric proof badges, and two-tone headline band at top.",
+        "composition": "Modular 2x3 editorial bento grid framing the product at center-left with 4 high-contrast benefit tiles drawn from the product facts, and two-tone headline band at top.",
     },
     {
         "id": "before_after",
@@ -269,7 +273,7 @@ STATIC_LAYOUTS: tuple[dict[str, str], ...] = (
         "name": "Social Proof",
         "aspect_ratio": "4:5",
         "lever": "Credibility / Proof",
-        "composition": "In-use lifestyle crop bleeding to edges with a high-contrast review card overlay, verified star rating pill, verbatim buyer quote, and subtle corner product lockup.",
+        "composition": "In-use lifestyle crop bleeding to edges with a high-contrast quote card overlay carrying the headline, and subtle corner product lockup.",
     },
     {
         "id": "bold_offer",
@@ -282,17 +286,17 @@ STATIC_LAYOUTS: tuple[dict[str, str], ...] = (
 
 PDP_12_SLOTS: tuple[dict[str, str], ...] = (
     {"slot": 1, "type": "Hero Studio Anchor", "aspect_ratio": "4:5", "goal": "Immediate product clarity, exact colorway, clean shadow depth, zero clutter."},
-    {"slot": 2, "type": "Primary Mechanism Callouts", "aspect_ratio": "4:5", "goal": "Answer the #1 buyer objection with 3 crisp pointer lines and spec callouts."},
+    {"slot": 2, "type": "Primary Mechanism Callouts", "aspect_ratio": "4:5", "goal": "Answer the main buyer objection with 3 crisp pointer lines and spec callouts."},
     {"slot": 3, "type": "Materials & Build Breakdown", "aspect_ratio": "4:5", "goal": "Macro close-up highlighting material grade, texture, and finish accuracy."},
     {"slot": 4, "type": "Us vs Generic Alternatives", "aspect_ratio": "4:5", "goal": "Side-by-side comparison table vs unbranded generic stand-in."},
     {"slot": 5, "type": "How It Works (3-Step)", "aspect_ratio": "1:1", "goal": "Numbered 1-2-3 visual routine showing effortless daily usage."},
     {"slot": 6, "type": "Dimensions & In-Hand Scale", "aspect_ratio": "4:5", "goal": "Exact size/weight callouts with real-hand reference so size never surprises."},
     {"slot": 7, "type": "Lifestyle In-Use Scene", "aspect_ratio": "4:5", "goal": "Natural home/daily environment showing the product actively used."},
-    {"slot": 8, "type": "Verified Customer Proof", "aspect_ratio": "4:5", "goal": "Real review quote card paired with authentic product context (no fake portraits)."},
-    {"slot": 9, "type": "Craft & Safety Standards", "aspect_ratio": "1:1", "goal": "Clean badge grid highlighting verified testing, care, and durability specs."},
+    {"slot": 8, "type": "Customer Words", "aspect_ratio": "4:5", "goal": "Real review quote card paired with authentic product context (no fake portraits)."},
+    {"slot": 9, "type": "Care & Materials", "aspect_ratio": "1:1", "goal": "Clean grid of care and material details taken from the product facts."},
     {"slot": 10, "type": "Unboxing & What's Included", "aspect_ratio": "4:5", "goal": "Flatlay of outer packaging, protective inserts, and every included item."},
     {"slot": 11, "type": "Objection & Care FAQ Card", "aspect_ratio": "1:1", "goal": "Top 3 pre-purchase questions answered concisely with clean iconography."},
-    {"slot": 12, "type": "Bundle & Gift Value Frame", "aspect_ratio": "4:5", "goal": "Full set/gift presentation highlighting value and transit protection guarantee."},
+    {"slot": 12, "type": "Bundle & Gift Value Frame", "aspect_ratio": "4:5", "goal": "Full set/gift presentation showing what comes in the box."},
 )
 
 PHOTOSHOOT_CONCEPTS: tuple[dict[str, str], ...] = (
@@ -672,8 +676,8 @@ def _pick_product(ctx: dict, product_name: str | None = None) -> dict:
             "what_it_is": _clean_text(product_name),
             "key_features": ", ".join((ctx.get("usps") or [])[:2]),
             "who_buys": (ctx.get("avatars") or [{}])[0].get("name", "Core buyers"),
-            "core_benefit": (ctx.get("usps") or ["Reliable everyday performance"])[0],
-            "positioning_angle": (ctx.get("key_phrases") or ["Built for everyday use"])[0],
+            "core_benefit": (ctx.get("usps") or [_clean_text(product_name)])[0],
+            "positioning_angle": (ctx.get("key_phrases") or [_clean_text(product_name)])[0],
         }
 
     if hero_name:
@@ -688,15 +692,17 @@ def _pick_product(ctx: dict, product_name: str | None = None) -> dict:
         hero_name = _product_name_only(hero_name)
     if catalog:
         return catalog[0]
+    fallback_name = hero_name or f"{ctx.get('brand_name') or 'Brand'} Core Product"
+    fallback_what = (ctx.get("diagnosis") or {}).get("about") or fallback_name
     return {
-        "name": hero_name or f"{ctx.get('brand_name') or 'Brand'} Core Product",
+        "name": fallback_name,
         "price": products.get("price_range") or "",
         "url": ctx.get("store_url") or "",
-        "what_it_is": (ctx.get("diagnosis") or {}).get("about") or "Flagship DTC product",
+        "what_it_is": fallback_what,
         "key_features": ", ".join((ctx.get("usps") or [])[:2]),
         "who_buys": (ctx.get("avatars") or [{}])[0].get("name", "Core buyers"),
-        "core_benefit": (ctx.get("usps") or ["Proven everyday quality"])[0],
-        "positioning_angle": (ctx.get("key_phrases") or ["Built to perform daily"])[0],
+        "core_benefit": (ctx.get("usps") or [fallback_what])[0],
+        "positioning_angle": (ctx.get("key_phrases") or [fallback_what])[0],
     }
 
 
@@ -710,22 +716,22 @@ def _pick_avatar(ctx: dict, avatar_name: str | None = None) -> dict:
         return {
             "name": _clean_text(avatar_name),
             "role": "Target buyer segment",
-            "pain_points": ["Tired of low-grade alternatives that fall short"],
+            "pain_points": [],
             "emotional_driver": "Confidence in a reliable daily upgrade",
-            "objections": [{"objection": "Will this actually work as promised?", "rebuttal": "Backed by verified craft and customer proof."}],
+            "objections": [],
             "tone": (ctx.get("voice") or {}).get("personality") or "Clear, candid, grounded",
-            "hooks": ctx.get("key_phrases") or ["Built to hold up daily"],
+            "hooks": list(ctx.get("key_phrases") or []),
         }
     if avatars:
         return avatars[0]
     return {
         "name": "Core Buyer",
         "role": "Primary store customer",
-        "pain_points": ["Disappointed by generic low-durability alternatives"],
+        "pain_points": [],
         "emotional_driver": "Calm confidence in daily routine",
-        "objections": [{"objection": "Is it worth the price?", "rebuttal": "Verified quality built to last"}],
+        "objections": [],
         "tone": (ctx.get("voice") or {}).get("personality") or "Clear, trustworthy, direct",
-        "hooks": ctx.get("key_phrases") or ["Built for real daily use"],
+        "hooks": list(ctx.get("key_phrases") or []),
     }
 
 
@@ -1047,7 +1053,7 @@ def _grounding_materials(
 
     pname = _sanitize_for_grounding(_product_name_only(prod.get("name") or "") or "Featured Product", grounding)
     benefit = _sanitize_for_grounding(
-        prod.get("core_benefit") or (usps[0] if usps else "consistent everyday performance"),
+        prod.get("core_benefit") or (usps[0] if usps else (prod.get("what_it_is") or pname)),
         grounding,
     )
     features = _sanitize_for_grounding(
@@ -1086,7 +1092,7 @@ def _grounding_materials(
         "win_bodies": win_bodies,
         "quotes": quotes,
         "pains": pains or [f"routine friction around {pname}"],
-        "rebuttals": rebuttals or [trust[0] if trust else "backed by straightforward returns"],
+        "rebuttals": rebuttals or [trust[0] if trust else _sanitize_for_grounding(prod.get("what_it_is") or pname, grounding)],
         "offers": offers,
         "trust": trust,
         "ctas": ctas or ["Shop Now", "See Specs", "Explore Collection", "Order Direct"],
@@ -1095,6 +1101,183 @@ def _grounding_materials(
         "exp_notes": exp_notes,
         "ref_scripts": ref_scripts,
     }
+
+
+# ================================================================== AI WRITES, THE BRAND BRAIN CHECKS (2 Dec 2026)
+# The copy below is written by the owner's "copywriting" model (core/engine/ai_writer.py). The Brand Brain is passed
+# in only as FACTS (products, prices, real reviews, approved offers, policies) and VOICE (tone, banned words and
+# claims) for the check. Past winning headlines, hooks and taglines are not handed to the writer as lines to reuse.
+# The template writers above stay as the fallback when no model answers, and the result is labelled either way.
+
+def _ai_writer_from_caller(ai_caller):
+    """Older callers and tests pass ai_caller(prompt) -> dict | str. ai_writer wants writer(system, prompt) -> str."""
+    if ai_caller is None:
+        return None
+
+    def _writer(_system: str, prompt: str) -> str:
+        res = ai_caller(prompt)
+        if isinstance(res, (dict, list)):
+            return json.dumps(res, ensure_ascii=False)
+        return str(res or "")
+
+    return _writer
+
+
+def _split_claims(items) -> list[str]:
+    """Banned-claim notes as short phrases the hard check can match ("unbreakable or miracle insulation" -> two)."""
+    out: list[str] = []
+    for raw in items or []:
+        for part in re.split(r"\s+or\s+|[,;/]", _clean_text(raw)):
+            p = part.strip().strip(".\"'*").strip()
+            if len(p) >= 4 and p.lower() not in [x.lower() for x in out]:
+                out.append(p)
+    return out
+
+
+def _product_fact(p: dict) -> dict:
+    keys = ("name", "price", "what_it_is", "key_features", "core_benefit", "who_buys")
+    return {k: _clean_text(p.get(k)) for k in keys if _clean_text((p or {}).get(k))}
+
+
+def _creative_facts(ctx: dict, prod: dict, av: dict | None = None, grounding: dict | None = None,
+                    extra: dict | None = None) -> tuple[dict, bool]:
+    """The Brand Brain as facts only. Returns (facts, offer_ok): offers count as approved only when the store or the
+    products file lists them."""
+    g = grounding if isinstance(grounding, dict) else {}
+    products = ctx.get("products") or {}
+    catalog = products.get("catalog") or []
+    known_avatars = {str(a.get("name") or "").strip().lower() for a in (ctx.get("avatars") or []) if isinstance(a, dict)}
+    reviews: list[str] = []
+    for q in g.get("customer_quotes") or []:
+        if isinstance(q, dict) and q.get("type") == "quote" and q.get("text"):
+            reviews.append(_clean_text(q["text"]))
+    buyer: dict = {}
+    if av and str(av.get("name") or "").strip().lower() in known_avatars:
+        reviews.extend(_clean_text(q) for q in (av.get("quotes") or []))
+        buyer = {
+            "name": _clean_text(av.get("name")),
+            "who": _clean_text(av.get("role")),
+            "pains": [_clean_text(x) for x in (av.get("pain_points") or [])][:4],
+            "wants": _clean_text(av.get("emotional_driver")),
+            "worries_and_answers": [
+                {"worry": _clean_text(o.get("objection")), "answer": _clean_text(o.get("rebuttal"))}
+                for o in (av.get("objections") or [])[:3] if isinstance(o, dict)
+            ],
+        }
+    sf = g.get("storefront") or {}
+    offers = [_clean_text(x) for x in [*(sf.get("offers") or []), *(products.get("bundles_offers") or [])]
+              if _clean_text(x) and not _looks_like_menu_text(x)]
+    trust = [_clean_text(x) for x in (sf.get("trust_signals") or []) if _clean_text(x) and not _looks_like_menu_text(x)]
+    seen: set[str] = set()
+    reviews = [r for r in reviews if r and not (r.lower() in seen or seen.add(r.lower()))][:8]
+    facts = {
+        "brand": _clean_text(ctx.get("brand_name") or g.get("brand_name") or ""),
+        "store_url": _clean_text(ctx.get("store_url") or ""),
+        "product": _product_fact(prod),
+        "other_products": [_product_fact(p) for p in catalog
+                           if str(p.get("name") or "").lower() != str(prod.get("name") or "").lower()][:6],
+        "price_range": _clean_text(products.get("price_range") or ""),
+        "product_claims": [_clean_text(u) for u in (ctx.get("usps") or []) if _clean_text(u)],
+        "real_customer_reviews": reviews,
+        "buyer": buyer,
+        "approved_offers": list(dict.fromkeys(offers))[:6],
+        "store_promises": list(dict.fromkeys(trust))[:6],
+    }
+    facts.update(extra or {})
+    return facts, bool(facts["approved_offers"])
+
+
+def _creative_voice(ctx: dict, grounding: dict | None = None, extra_banned_words=()) -> tuple[dict, list[str], list[str]]:
+    """How the brand sounds and what it never says: a check on the draft, not a script."""
+    g = grounding if isinstance(grounding, dict) else {}
+    vf = g.get("voice_fingerprint") or {}
+    v = ctx.get("voice") or {}
+    guard = _brand_guardrails_split(ctx)
+    voice = {
+        "personality": _clean_text(vf.get("personality") or v.get("personality") or ""),
+        "writes_like": _clean_text(vf.get("writes_like") or v.get("writes_like") or ""),
+        "do": list(v.get("dos") or vf.get("dos") or [])[:8],
+        "do_not": list(dict.fromkeys([*(vf.get("donts") or v.get("donts") or []), *guard["banned"]]))[:12],
+    }
+    banned_words = list(dict.fromkeys([*(vf.get("banned_words") or []), *[str(w) for w in extra_banned_words]]))
+    banned_claims = _split_claims([*(vf.get("banned_claims") or []), *_extract_banned_claim_tokens(guard)])
+    return voice, banned_words, banned_claims
+
+
+def _write_creative_copy(
+    root: Path,
+    *,
+    job: str,
+    brief: str,
+    schema: str,
+    ctx: dict,
+    prod: dict,
+    av: dict | None = None,
+    grounding: dict | None = None,
+    extra_facts: dict | None = None,
+    extra_banned_words=(),
+    use_ai: bool = True,
+    ai_caller=None,
+    checker=None,
+    max_tokens: int = 6000,
+) -> dict:
+    """One AI draft, checked against the Brand Brain and repaired once. Lines still wrong are blanked (drop_open) and
+    listed in notes; the caller fills or drops them. {ok, data, model, notes, brand_check, error}."""
+    if not use_ai:
+        return {"ok": False, "error": "AI writing was switched off for this run"}
+    facts, offer_ok = _creative_facts(ctx, prod, av, grounding, extra_facts)
+    voice, banned_words, banned_claims = _creative_voice(ctx, grounding, extra_banned_words)
+    res = ai_writer.write_checked(
+        root,
+        job=job,
+        brief=brief,
+        facts=facts,
+        voice=voice,
+        schema=schema,
+        offer_ok=offer_ok,
+        banned_words=banned_words,
+        banned_claims=banned_claims,
+        writer=_ai_writer_from_caller(ai_caller),
+        checker=checker,
+        max_tokens=max_tokens,
+    )
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "the writer gave no draft", "model": res.get("model") or ""}
+    data = res["data"]
+    open_issues = res.get("open_issues") or []
+    notes = ai_writer.drop_open(data, open_issues)
+    return {
+        "ok": True,
+        "data": data,
+        "model": res.get("model") or "",
+        "notes": notes,
+        "brand_check": {
+            "checked_by": list(res.get("checked_by") or []),
+            "issues_found": int(res.get("issues_found") or 0),
+            "issues_fixed": int(res.get("issues_fixed") or 0),
+            "lines_taken_out": len({i["field"] for i in open_issues}),
+        },
+    }
+
+
+def _copy_label(res: dict | None, extra_notes: list[str] | None = None, *, used_ai: bool | None = None) -> dict:
+    """copy_source "ai" with the model and check notes, or "template" with a plain reason."""
+    res = res or {}
+    ok = bool(res.get("ok")) if used_ai is None else bool(used_ai and res.get("ok"))
+    extra = [n for n in (extra_notes or []) if n]
+    if ok:
+        return {"copy_source": "ai", "copy_model": res.get("model") or "",
+                "copy_notes": [*(res.get("notes") or []), *extra], "brand_check": res.get("brand_check")}
+    why = res.get("error") or ("every AI line was taken out by the Brand Brain check" if res.get("ok") else "no model answered")
+    return {"copy_source": "template", "copy_model": "",
+            "copy_notes": [f"Written from the fact-only template, not by AI ({why}). Read it before you use it.",
+                           *(res.get("notes") or []), *extra],
+            "brand_check": None}
+
+
+def _ai_rows(data, key: str) -> list[dict]:
+    rows = (data or {}).get(key) if isinstance(data, dict) else None
+    return [r for r in (rows or []) if isinstance(r, dict)]
 
 
 # ================================================================== 1. STATIC ADS STUDIO
@@ -1327,7 +1510,7 @@ def _static_copy_for_stage(
             offer_line = offer or trust_sig or rebuttal
             price_bit = f" at {mats['price']}" if mats["price"] else ""
             sub = f"{offer_line}{price_bit}."
-            body = f"{base_body} Protected by {rebuttal.lower()}." if base_body else f"{benefit} backed by {rebuttal.lower()}."
+            body = f"{base_body} {rebuttal}." if base_body else f"{benefit}. {rebuttal}."
             cta = mats["ctas"][(idx + 1) % len(mats["ctas"])] if mats["ctas"] else "Order Direct"
             return _clean_text_unit(hl, g), _clean_text_unit(sub, g), _clean_text_unit(body, g), _clean_text(cta)
         if mutation_axis == "avatar":
@@ -1350,11 +1533,11 @@ def _static_copy_for_stage(
     elif stage == "Solution Aware":
         hl = f"{pname}: {_short_phrase(features, 6)}"
         sub = f"Engineered so {_cut(benefit.lower(), 78)}."
-        comp_note = exp_note or f"Side-by-side durability with {rebuttal.lower()}"
+        comp_note = exp_note or rebuttal
         body = f"{comp_note}. {focus}."
         cta = "Compare Specs"
     elif stage == "Product Aware":
-        hl = win_hl or f"{pname}: verified {mats['avatar_role'].lower()} proof"
+        hl = win_hl or f"{pname}: {_short_phrase(benefit, 6)}"
         sub = _cut(quote, 96) if quote else f"{trust_sig or benefit}. {features[:54]}."
         body = f"{rebuttal}. {offer or focus}."
         cta = cta_pick or "Shop Now"
@@ -1460,6 +1643,295 @@ def _format_static_prompts(
     return nano, gpt_img
 
 
+# ------------------------------------------------------------------ AI art direction for static ads
+#
+# The design model art-directs each static: scene, composition, camera, light, where the words sit, the type and the
+# colour use. The brand's design guide, its theme, the product facts, the reference photo and any winning visual DNA
+# go in as context; the layout library is only an optional idea. The words on the image are the checked copy, passed
+# in verbatim. The prompt is then checked (exact words, no other quoted text, a brand colour, the guide's explicit
+# rules), repaired once, and replaced by the fixed template prompt if it still fails. design_source says which.
+
+DESIGN_TASK = "design"
+_ART_WORKERS = 4
+
+_ART_DIRECTOR_SYSTEM = """You are a senior art director for paid social and Google display ads. You design one static
+ad image for one brand and write the prompt an image model will render.
+You have full creative control: the scene, composition, camera and lens, light, mood, where the words sit, the type
+treatment and how the brand colours are used. LAYOUT IDEA, when given, is only inspiration; you may ignore it. Do not
+fall back on a generic ad template. Design the image that will stop the scroll and sell for this brand and this buyer.
+
+BRAND STYLE is the brand's design guide and theme. Use its colours (name at least one by its hex code), fonts and logo
+so the ad is clearly this brand, and follow every rule the guide or BRAND RULES state. Inside those rules the design is
+yours.
+ON-IMAGE WORDS are fixed and already checked. Put each one in the prompt exactly as given, inside double quotes, and
+say where it sits and how it is set. Use double quotes for nothing else. Ask for no other words, numbers, prices,
+badges, seals, star ratings or labels on the image. If ON-IMAGE WORDS is empty, the image carries no text at all.
+FACTS is the only source for what the product is and looks like. Never show a claim that is not in FACTS: no awards,
+certifications, ratings, guarantees, discounts or results.
+If a REFERENCE PHOTO is given, the product must match it exactly in shape, colour, finish and label.
+Plain words. No em dashes. Return only one JSON object, no prose and no code fences:
+{"concept": "<one plain line: the idea of this ad>", "prompt": "<the full image prompt, 80 to 220 words>"}"""
+
+_ART_CHECK_SYSTEM = """You review one image-ad prompt for a brand against the brand's own design guide and rules.
+Flag only clear breaks of rules the DESIGN GUIDE or BRAND RULES state: imagery they forbid, fonts they ban, colours
+they say never to use (or never to use for text), text-on-colour pairs they call unreadable, and logo misuse they
+forbid. Do not flag taste, layout choices or anything the rules do not say.
+Return only JSON: {"issues": [{"rule": "<the rule>", "why": "<short>"}]}. Return {"issues": []} when the prompt is fine."""
+
+_QUOTED_RE = re.compile(r"\"([^\"]+)\"|“([^”]+)”|(?<![A-Za-z0-9])'([^'\n]{2,}?)'(?![A-Za-z0-9])")
+_ART_CLAIM_RE = re.compile(
+    r"\b(star ratings?|\d\s*stars?|five[- ]stars?|5[- ]stars?|award\w*|certif\w*|guarantee\w*|warrant\w*|"
+    r"money[- ]back|best[- ]?sell\w*|number one|clinically|dermatologist[- ]tested|free shipping|"
+    r"\d+\s*%\s*off)\b|#1\b", re.I)
+
+
+def _plat_tag(plat: str) -> str:
+    if plat == "google":
+        return "Google PMax / Demand Gen Static"
+    return "Meta + Google Cross-Platform Static" if plat == "both" else "Paid Social Static"
+
+
+def _google_safe_note(plat: str) -> str:
+    if plat not in ("google", "both"):
+        return ""
+    return ("Google PMax and Demand Gen safe zone: keep the product and the focal subject inside the inner 80% so the "
+            "image crops cleanly to 1.91:1 (1200x628), 1:1 (1200x1200) and 4:5 (960x1200), with nothing clipped at "
+            "the edges.")
+
+
+def _norm_words(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def _quoted_spans(prompt: str) -> list[str]:
+    return [_norm_words(next(g for g in m.groups() if g is not None)) for m in _QUOTED_RE.finditer(prompt or "")]
+
+
+def _art_prompt_issues(prompt: str, words: list[str], brand_hexes: list[str], facts_blob: str) -> list[dict]:
+    """The hard checks: the exact checked words and nothing else in quotes, a brand colour, no invented claim imagery."""
+    issues: list[dict] = []
+    if not _norm_words(prompt) or len(prompt.split()) < 25:
+        return [{"kind": "empty", "quote": "", "why": "The prompt is missing or too short to render."}]
+    want = [_norm_words(w) for w in words if _norm_words(w)]
+    spans = _quoted_spans(prompt)
+    for sp in spans:
+        if sp not in want:
+            issues.append({"kind": "extra_text", "quote": sp[:80],
+                           "why": "This quoted text is not one of the checked on-image words. Remove it."})
+    for w in want:
+        if w not in spans:
+            issues.append({"kind": "missing_text", "quote": w[:80],
+                           "why": "This checked on-image text must appear exactly, inside double quotes."})
+    if brand_hexes:
+        low = prompt.lower()
+        if not any(h.lower() in low for h in brand_hexes):
+            issues.append({"kind": "colour", "quote": "",
+                           "why": "Use at least one brand colour by its hex code: " + ", ".join(brand_hexes[:6]) + "."})
+    outside = _QUOTED_RE.sub(" ", prompt)
+    facts_low = facts_blob.lower()
+    for m in _ART_CLAIM_RE.finditer(outside):
+        if m.group(0).lower() not in facts_low:
+            issues.append({"kind": "claim", "quote": m.group(0),
+                           "why": "This shows a claim the facts do not back. Take it out of the image."})
+    return issues
+
+
+def _art_rule_check(root: Path, prompt: str, style: dict, rules: list[str], checker) -> tuple[list[dict], str | None]:
+    guide = (style.get("guide") or "").strip()
+    if not guide and not rules:
+        return [], None
+    body = ("DESIGN GUIDE\n" + (guide[:10000] or "(none on file)") + "\n\nBRAND RULES\n"
+            + ("\n".join(f"- {r}" for r in rules) or "(none)") + "\n\nIMAGE PROMPT\n" + prompt[:6000])
+    raw, _m, err = ai_writer._call(Path(root), ai_writer.CHECK_TASK, _ART_CHECK_SYSTEM, body, checker, 1200, 180)
+    j = ai_writer.parse_json(raw) if raw else None
+    if not isinstance(j, dict):
+        return [], err or "the design rule check returned nothing"
+    out = []
+    for it in j.get("issues") or []:
+        if isinstance(it, dict) and (it.get("rule") or it.get("why")):
+            out.append({"kind": "design_rule", "quote": "",
+                        "why": f"{_clean_text(it.get('rule'))[:120]}: {_clean_text(it.get('why'))[:120]}".strip(": ")})
+    return out, None
+
+
+def _art_context(root: Path, ctx: dict, prod: dict, av: dict, grounding: dict, guardrails: dict,
+                 logo_url: str = "") -> dict:
+    """Shared, read-only context for every art-direction call in one batch."""
+    real_palette = {}
+    for c in ctx.get("colors") or []:
+        hx = str((c or {}).get("hex") or "").strip()
+        if re.fullmatch(r"#[0-9a-fA-F]{3,8}", hx):
+            real_palette[_clean_text(c.get("name") or c.get("role") or hx) or hx] = hx.upper()
+    gl = brand_brain.parse_brand_guidelines(root)
+    fonts = {k: v for k, v in (gl.get("typography") or {}).items() if isinstance(v, str)}
+    style = ai_design.brand_style(root, palette=real_palette, fonts=fonts, logo_url=logo_url)
+    facts, _offer_ok = _creative_facts(ctx, prod, av, grounding)
+    rules = [*guardrails.get("banned", []), *guardrails.get("must_use", [])]
+    return {
+        "style": style,
+        "brand_hexes": list(dict.fromkeys(str(v).upper() for v in (style.get("colours") or {}).values())),
+        "facts": facts,
+        "facts_blob": ai_writer.facts_text(facts),
+        "rules": [_clean_text(r) for r in rules if _clean_text(r)][:16],
+    }
+
+
+def _art_brief(job: dict, actx: dict) -> str:
+    style = actx["style"]
+    style_block = json.dumps({"colours": style.get("colours"), "fonts": style.get("fonts"),
+                              "logo_url": style.get("logo_url") or "none"}, ensure_ascii=False)
+    words = job["words"]
+    word_block = "\n".join(f'- {role}: "{w}"' for role, w in words) if words else "(none: no text on this image)"
+    ref = job.get("ref_asset") or {}
+    ref_line = (f"{ref.get('path') or ref.get('name')} (product folder: {ref.get('product_folder') or 'unknown'})"
+                if ref else "(none: design the product from FACTS)")
+    dna = job.get("visual_dna") or {}
+    dna_block = (json.dumps({k: dna.get(k) for k in ("source_ad", "layout_grammar", "visual_cues", "why_worked")
+                             if dna.get(k)}, ensure_ascii=False) if dna else "(none)")
+    levers = {k: v for k, v in (job.get("design_levers") or {}).items() if v}
+    layout = job.get("layout") or {}
+    safe = _google_safe_note(job["platform"])
+    return (
+        f"JOB\nArt-direct static ad {job['slot']} of {job['count']} for {actx['facts'].get('brand') or 'the brand'}: "
+        f"{job['purpose']}\n\n"
+        f"PLATFORM\n{_plat_tag(job['platform'])}. Aspect ratio {job['aspect_ratio']}.{(' ' + safe) if safe else ''}\n\n"
+        f"BUYER AND STAGE\nBuyer: {job.get('avatar') or 'core buyer'}. Awareness stage: {job.get('stage') or 'any'}."
+        f"{(' What this ad tests: ' + job['mutated']) if job.get('mutated') else ''}\n\n"
+        f"ON-IMAGE WORDS (exact, already checked)\n{word_block}\n\n"
+        f"FACTS\n{actx['facts_blob']}\n\n"
+        f"BRAND STYLE\n{style_block}\n\nDESIGN GUIDE\n{(style.get('guide') or '(none on file)')[:10000]}\n\n"
+        f"BRAND RULES\n" + ("\n".join(f"- {r}" for r in actx["rules"]) or "(none)") + "\n\n"
+        f"REFERENCE PHOTO\n{ref_line}\n\nWINNING VISUAL DNA (learn from it, do not copy it)\n{dna_block}\n\n"
+        f"DESIGN LEVERS\n{json.dumps(levers, ensure_ascii=False) if levers else '(none)'}\n\n"
+        f"LAYOUT IDEA (optional, ignore it if you have a better idea)\n"
+        f"{layout.get('name') or 'none'}: {layout.get('composition') or ''}"
+    )
+
+
+def _derive_image_prompts(prompt: str, *, brand_name: str, aspect_ratio: str, plat: str, has_words: bool) -> tuple[str, str]:
+    """Both prompt outputs from the one AI prompt: the platform tag and safe zone are added, never extra words."""
+    safe = _google_safe_note(plat)
+    text_rule = ("Render the double-quoted words exactly as written and no other text."
+                 if has_words else "No text, letters or numbers anywhere on the image.")
+    nano = _clean_text(f"[{aspect_ratio} {_plat_tag(plat)} | {brand_name}] {prompt} {safe} {text_rule}")
+    gpt = _clean_text(f"Create a {aspect_ratio} static ad image ({_plat_tag(plat)}) for {brand_name}. {prompt} {safe} "
+                      f"{text_rule} No distorted logos, no extra fingers.")
+    return nano, gpt
+
+
+def _art_direct_one(root: Path, job: dict, actx: dict, *, designer, checker) -> dict:
+    """One art-direction call, its checks and one repair round. Returns {ok, prompt, concept, model, notes, ...}."""
+    words = [w for _r, w in job["words"]]
+    brief = _art_brief(job, actx)
+    raw, model, err = ai_writer._call(Path(root), DESIGN_TASK, _ART_DIRECTOR_SYSTEM, brief, designer, 1600, 240)
+    data = ai_writer.parse_json(raw) if raw else None
+    if not isinstance(data, dict) or not _clean_text(data.get("prompt")):
+        return {"ok": False, "model": model, "error": err or "the design model gave no prompt"}
+    prompt = _clean_text(data.get("prompt"))
+    concept = _clean_text(data.get("concept"))
+    notes: list[str] = []
+
+    def all_issues(p: str) -> list[dict]:
+        hard = _art_prompt_issues(p, words, actx["brand_hexes"], actx["facts_blob"])
+        if hard:
+            return hard
+        rule_issues, rule_err = _art_rule_check(root, p, actx["style"], actx["rules"], checker)
+        if rule_err and not any("design guide check" in n for n in notes):
+            notes.append(f"The design guide check did not run ({rule_err}).")
+        return rule_issues
+
+    issues = all_issues(prompt)
+    found = len(issues)
+    if issues:
+        fix = (brief + "\n\nYOUR LAST PROMPT\n" + prompt + "\n\nFIX THESE POINTS AND KEEP THE REST OF THE DESIGN\n"
+               + "\n".join(f"- {i['why']}{(' (' + i['quote'] + ')') if i['quote'] else ''}" for i in issues))
+        raw2, model2, err2 = ai_writer._call(Path(root), DESIGN_TASK, _ART_DIRECTOR_SYSTEM, fix, designer, 1600, 240)
+        data2 = ai_writer.parse_json(raw2) if raw2 else None
+        if not isinstance(data2, dict) or not _clean_text(data2.get("prompt")):
+            return {"ok": False, "model": model2 or model, "issues": issues,
+                    "error": err2 or "the design model gave no repaired prompt"}
+        prompt = _clean_text(data2.get("prompt"))
+        concept = _clean_text(data2.get("concept")) or concept
+        issues = all_issues(prompt)
+        if issues:
+            return {"ok": False, "model": model2 or model, "issues": issues,
+                    "error": "the prompt still broke a check after one repair: "
+                             + "; ".join(i["why"] for i in issues[:3])}
+        notes.append(f"The design check found {found} point(s) and the designer fixed them.")
+    return {"ok": True, "prompt": prompt, "concept": concept, "model": model, "notes": notes,
+            "issues_found": found}
+
+
+def _art_direct_batch(root: Path, jobs: list[dict], actx: dict, *, designer, checker) -> list[dict]:
+    """Art-direct every static in parallel (4 at a time) so a 10 to 50 ad sprint is not one long queue."""
+    if not jobs:
+        return []
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    def run(job):
+        try:
+            return _art_direct_one(root, job, actx, designer=designer, checker=checker)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "model": "", "error": str(e)[:200]}
+
+    with ThreadPoolExecutor(max_workers=_ART_WORKERS) as pool:
+        return list(pool.map(run, jobs))
+
+
+def _art_direct_items(root: Path, items: list[dict], jobs: list[dict], *, ctx: dict, prod: dict, av: dict,
+                      grounding: dict, guardrails: dict, brand_name: str, plat: str, mode: str, use_ai: bool,
+                      designer, checker) -> dict:
+    """Run the art direction for a batch, write each item's prompts and label, and return the batch label."""
+    if mode == "pdp_factory":
+        note = "PDP gallery frames use fixed slot layouts with an HTML text layer, so no AI designer runs here."
+        for it in items:
+            it["design_notes"] = [note]
+        return {"design_source": "template", "design_model": "", "design_notes": [note]}
+    why = ""
+    if not use_ai:
+        why = "AI was switched off for this run"
+    elif designer is None and not ai_writer.ai_on():
+        why = "AI writing is off on this computer"
+    results: list[dict] = []
+    if not why and jobs:
+        try:
+            logo_url = str(brand_brain.sync_assets_index(root).get("logo") or "")
+        except Exception:  # noqa: BLE001
+            logo_url = ""
+        actx = _art_context(root, ctx, prod, av, grounding, guardrails, logo_url=logo_url)
+        results = _art_direct_batch(root, jobs, actx, designer=designer, checker=checker)
+    n_ai, models_used, reasons = 0, [], []
+    for i, job in enumerate(jobs):
+        it = items[job["item"]]
+        res = results[i] if i < len(results) else {"ok": False, "error": why or "no design result"}
+        if res.get("ok"):
+            nano, gpt = _derive_image_prompts(res["prompt"], brand_name=brand_name, aspect_ratio=job["aspect_ratio"],
+                                              plat=plat, has_words=bool(job["words"]))
+            it.update({"prompt_nano_banana": nano, "prompt_gpt_image": gpt, "design_source": "ai",
+                       "design_model": res.get("model") or "", "design_concept": res.get("concept") or "",
+                       "design_notes": list(res.get("notes") or [])})
+            n_ai += 1
+            if res.get("model"):
+                models_used.append(res["model"])
+        else:
+            reason = _clean_text(res.get("error") or why or "the design model did not answer")
+            reasons.append(reason)
+            it["design_notes"] = [f"Image prompt from the fixed layout template, not designed by AI ({reason}). "
+                                  "Read it before you render."]
+    total = len(jobs)
+    if n_ai:
+        notes = [f"AI art-directed {n_ai} of {total} image prompt(s), checked against the brand's design guide, its "
+                 "colours and the checked on-image words."]
+        if n_ai < total:
+            notes.append(f"{total - n_ai} image prompt(s) use the fixed layout template because the AI prompt failed "
+                         f"a check or did not come back ({reasons[0]}).")
+        return {"design_source": "ai", "design_model": models_used[0] if models_used else "", "design_notes": notes}
+    first = reasons[0] if reasons else (why or "no image prompts in this batch")
+    return {"design_source": "template", "design_model": "",
+            "design_notes": [f"Image prompts come from the fixed layout template, not designed by AI ({first}). "
+                             "Read them before you render."]}
+
+
 def generate_static_batch(
     root: Path,
     mode: str = "static_sprint",
@@ -1473,8 +1945,18 @@ def generate_static_batch(
     platform: str = "meta",
     design_levers: dict | None = None,
     mutation_axis: str | None = None,
+    ai_caller=None,
+    checker=None,
+    designer=None,
+    design_checker=None,
 ) -> dict:
-    """Generate a Brand-Truth-grounded batch of static ad concepts across workflows with 8 Visual Levers & receipts."""
+    """Generate a batch of static ad concepts across workflows with 8 Visual Levers & receipts.
+
+    The ad words are written by the owner's copywriting model and checked against the Brand Brain facts; the
+    fact-only template fills in only when no model answers or a line is taken out (copy_source says which).
+    The image is art-directed by the design model (design_source says so): it writes each image prompt with the
+    brand's design guide, theme, product facts, reference photo and winning visual DNA as context, and the checked
+    words verbatim. The prompt is checked, repaired once, and falls back to the fixed layout template if it fails."""
     root = Path(root)
     plat = _normalize_platform(platform)
     plat_specs = list(STATIC_PLATFORM_SPECS[plat])
@@ -1558,6 +2040,42 @@ def generate_static_batch(
     avatars_pool = list(ctx.get("avatars") or [av])
     google_ratios = ("1.91:1", "1:1", "4:5")
 
+    # The words on and above each ad: written by AI in one call for the whole batch. PDP gallery frames and photoshoot
+    # concepts carry fixed labels, not ad copy, so they skip the writer.
+    copy_res: dict | None = None
+    ai_ads: dict[int, dict] = {}
+    if norm_mode in ("static_sprint", "recreate_winner", "iterate_winner"):
+        copy_res = _write_static_copy(
+            root,
+            ctx=ctx,
+            prod=prod,
+            av=av,
+            grounding=grounding,
+            mode=norm_mode,
+            axis=eff_axis,
+            platform=plat,
+            count=target_count,
+            angle=eff_angle,
+            idea=idea,
+            winners=winners,
+            picked_winner=picked_winner,
+            reference_id=reference_id,
+            avatars_pool=avatars_pool,
+            use_ai=use_ai,
+            ai_caller=ai_caller,
+            checker=checker,
+        )
+        if copy_res.get("ok"):
+            for pos, row in enumerate(_ai_rows(copy_res.get("data"), "ads")):
+                try:
+                    slot_no = int(row.get("slot") or 0)
+                except (TypeError, ValueError):
+                    slot_no = 0
+                key = slot_no if 1 <= slot_no <= target_count and slot_no not in ai_ads else pos + 1
+                ai_ads.setdefault(key, row)
+    filled_from_template = 0
+    art_jobs: list[dict] = []
+
     for idx in range(target_count):
         ref_asset = assets[idx % len(assets)] if assets else None
         stage = AWARENESS_STAGES[idx % len(AWARENESS_STAGES)]
@@ -1585,7 +2103,7 @@ def generate_static_batch(
                 "source_format": _clean_text(win_src.get("format") or "Static"),
                 "source_hook": _clean_text(win_src.get("hook") or eff_angle or prod.get("positioning_angle") or ""),
                 "layout_grammar": _clean_text(win_src.get("visual") or base_layout["composition"]),
-                "why_worked": _clean_text(win_src.get("why_worked") or "High contrast focal hook with verified proof"),
+                "why_worked": _clean_text(win_src.get("why_worked") or ""),
                 "visual_cues": _clean_text(win_src.get("takeaway") or "Lead with concrete detail and crisp headline block"),
                 "source": win_src.get("source") or "winning_ads",
             }
@@ -1633,7 +2151,9 @@ def generate_static_batch(
                 baseline_ad=win_src,
                 mutation_axis=eff_axis or None,
             )
-            if idx == 0 and visual_dna["source_hook"] and eff_axis not in ("hook", "avatar"):
+            # Slot 1 keeps the winner's own hook as the control, except when AI rewrites a winner from scratch.
+            if (idx == 0 and visual_dna["source_hook"] and eff_axis not in ("hook", "avatar")
+                    and not (ai_ads and norm_mode == "recreate_winner")):
                 hl = _clean_text_unit(visual_dna["source_hook"], grounding)
         elif norm_mode == "pdp_factory":
             slot = PDP_12_SLOTS[idx % len(PDP_12_SLOTS)]
@@ -1682,6 +2202,24 @@ def generate_static_batch(
             if idea and idx == 0 and idea.get("one_line_hook"):
                 sub = _clean_text_unit(idea["one_line_hook"], grounding)
 
+        item_copy_source = "template"
+        ai_ad = ai_ads.get(idx + 1)
+        if ai_ad:
+            control_slot = (norm_mode == "iterate_winner" and idx == 0 and visual_dna
+                            and visual_dna.get("source_hook") and eff_axis not in ("hook", "avatar"))
+            got = {k: _clean_text(ai_ad.get(k)) for k in ("headline", "subhead", "body", "cta")}
+            if got["headline"] or control_slot:
+                item_copy_source = "ai"
+                if got["headline"] and not control_slot:
+                    hl = got["headline"]
+                sub = got["subhead"] or sub
+                body = got["body"] or body
+                cta = got["cta"] if got["cta"] and _is_button_label(got["cta"]) else cta
+                if not all(got[k] for k in ("subhead", "body", "cta")):
+                    filled_from_template += 1
+        elif norm_mode in ("static_sprint", "recreate_winner", "iterate_winner") and (copy_res or {}).get("ok"):
+            filled_from_template += 1
+
         [hl, sub, body, cta], receipt = _clean_and_receipt(
             [hl, sub, body, cta],
             grounding,
@@ -1729,6 +2267,7 @@ def generate_static_batch(
             "subhead": sub,
             "body_copy": body,
             "cta": cta,
+            "copy_source": item_copy_source,
             "design_levers": slot_levers,
             "colors": palette,
             "guardrails_applied": guardrails,
@@ -1737,6 +2276,10 @@ def generate_static_batch(
             "grounding_receipt": receipt,
             "prompt_nano_banana": nano_p,
             "prompt_gpt_image": gpt_p,
+            "design_source": "template",
+            "design_model": "",
+            "design_concept": "",
+            "design_notes": [],
             "brain_hash": ctx["brain_hash"],
             "render_status": "prompt_ready",
             "rendered_image_path": None,
@@ -1746,6 +2289,35 @@ def generate_static_batch(
             "launch_handoff_id": None,
             "created_at": now,
         }))
+        if norm_mode != "pdp_factory":
+            on_image = ([] if norm_mode == "photoshoot" else
+                        [(role, _clean_text(w).strip('"\u201c\u201d ')) for role, w in
+                         (("headline", hl), ("subhead", sub), ("cta", cta)) if _clean_text(w).strip('"\u201c\u201d ')])
+            art_jobs.append({
+                "item": len(items) - 1,
+                "slot": idx + 1,
+                "count": target_count,
+                "platform": plat,
+                "aspect_ratio": layout["aspect_ratio"],
+                "stage": stage,
+                "avatar": slot_av["name"],
+                "mutated": mutated_var,
+                "purpose": (f"a campaign product photograph with no text ({layout['composition']})"
+                            if norm_mode == "photoshoot" else
+                            f"a {stage} ad for {prod['name']}" + (f", angle: {eff_angle}" if eff_angle else "")),
+                "words": list(dict.fromkeys(on_image)),
+                "ref_asset": ref_asset,
+                "visual_dna": visual_dna,
+                "design_levers": slot_levers,
+                "layout": layout,
+            })
+
+    # The image: the design model art-directs every static except PDP gallery frames (fixed slot layouts).
+    design_label = _art_direct_items(
+        root, items, art_jobs, ctx=ctx, prod=prod, av=av, grounding=grounding, guardrails=guardrails,
+        brand_name=brand_name, plat=plat, mode=norm_mode, use_ai=use_ai, designer=designer,
+        checker=design_checker if design_checker is not None else checker,
+    )
 
     batch_receipt = items[0]["grounding_receipt"] if items else {
         "score": 100,
@@ -1756,7 +2328,20 @@ def generate_static_batch(
         "baseline_used": prod["name"],
         "rag_cards": [str(c.get("id") or "") for c in (rag_res or {}).get("cards") or [] if c.get("id")],
     }
+    if copy_res is not None:
+        copy_label = _copy_label(
+            copy_res,
+            [f"{filled_from_template} ad(s) have a line from the fact-only template because the AI line was taken out "
+             "or missing." if filled_from_template and ai_ads else ""],
+            used_ai=bool(ai_ads),
+        )
+    else:
+        copy_label = {"copy_source": "template", "copy_model": "", "brand_check": None,
+                      "copy_notes": ["PDP gallery frames and photoshoot concepts use fixed frame and shot names, not "
+                                     "ad copy, so no AI writer runs here."]}
     batch = _clean_obj({
+        **copy_label,
+        **design_label,
         "id": batch_id,
         "mode": norm_mode,
         "mutation_axis": eff_axis or None,
@@ -1788,7 +2373,92 @@ def generate_static_batch(
         "platform_specs": plat_specs,
         "brain_hash": ctx["brain_hash"],
         "grounding_receipt": batch_receipt,
+        **copy_label,
+        **design_label,
     }
+
+
+def _write_static_copy(
+    root: Path,
+    *,
+    ctx: dict,
+    prod: dict,
+    av: dict,
+    grounding: dict,
+    mode: str,
+    axis: str,
+    platform: str,
+    count: int,
+    angle: str,
+    idea: dict,
+    winners: list[dict],
+    picked_winner: dict | None,
+    reference_id: str | None,
+    avatars_pool: list[dict],
+    use_ai: bool,
+    ai_caller=None,
+    checker=None,
+) -> dict:
+    """AI writes every slot of a static batch in one call. The slot plan (buyer stage, buyer, angle type, winner to
+    learn from) mirrors the loop in generate_static_batch so each answer lands on its slot."""
+    plat_label = {"google": "Google Performance Max and Demand Gen", "both": "Meta and Google"}.get(platform, "Meta (Facebook and Instagram)")
+    axis_plain = {
+        "hook": "the hook (the headline and first line)",
+        "visual_lever": "the picture only; keep the words close to the winner",
+        "avatar": "the buyer each ad speaks to",
+        "angle": "the angle (the reason to buy each ad leads with)",
+        "offer": "the offer or reason to act now; use only approved offers from FACTS, or a non-price reason",
+    }.get(axis, "")
+    slot_lines: list[str] = []
+    for idx in range(count):
+        stage = AWARENESS_STAGES[idx % len(AWARENESS_STAGES)]
+        bits = [f"{idx + 1}. buyer stage: {stage} ({_AUDIT_STAGE_PLAIN.get(stage, '')})"]
+        if axis == "avatar" and avatars_pool:
+            bits.append(f"buyer: {_clean_text(avatars_pool[idx % len(avatars_pool)].get('name'))}")
+        if axis == "angle":
+            spec = HEADLINE_ANGLE_TYPES[idx % len(HEADLINE_ANGLE_TYPES)]
+            bits.append(f"angle type: {spec['label']} ({spec['role']})")
+        if mode == "recreate_winner" and winners and not reference_id:
+            w = winners[idx % len(winners)]
+            bits.append(f"past winner to learn from: \"{_clean_text(w.get('hook') or w.get('title'))}\" "
+                        f"(why it worked: {_clean_text(w.get('why_worked') or 'not recorded')})")
+        slot_lines.append("; ".join(bits))
+    win = picked_winner or {}
+    brief_parts = [
+        f"Write {count} static image ads for {plat_label} for the product {_clean_text(prod.get('name'))}.",
+        "Each ad has: headline (big text on the image, max 8 words), subhead (smaller text on the image, max 16 "
+        "words), body (the primary text above the image, 1 to 3 short sentences) and cta (button text, 1 to 4 words).",
+        "Every ad must be a different idea that a buyer at that stage would stop for. Pick the angle yourself.",
+        f"The owner's angle: {angle}." if angle else "",
+        (f"Media buyer idea to build on: {_clean_text(idea.get('title'))}. Hook: {_clean_text(idea.get('one_line_hook'))}. "
+         f"Angle: {_clean_text(idea.get('angle'))}.") if idea else "",
+        ("These slots remake the brand's past winning ads. Learn from why each one worked and write new words; do not "
+         "copy their lines.") if mode == "recreate_winner" and not (reference_id and win) else "",
+        (f"Past winning ad to remake: \"{_clean_text(win.get('hook') or win.get('title'))}\" (why it worked: "
+         f"{_clean_text(win.get('why_worked') or 'not recorded')}). Write new words; do not copy its lines.")
+        if mode == "recreate_winner" and reference_id and win else "",
+        (f"One past winning ad is being tested: \"{_clean_text(win.get('hook') or win.get('title'))}\" (why it worked: "
+         f"{_clean_text(win.get('why_worked') or 'not recorded')}). Change only {axis_plain} from slot to slot and keep "
+         "the rest close to the winner, so the test reads cleanly.") if mode == "iterate_winner" and win else "",
+        "SLOTS",
+        *slot_lines,
+    ]
+    schema = ('{"ads": [{"slot": 1, "headline": "max 8 words", "subhead": "max 16 words", '
+              '"body": "1 to 3 short sentences", "cta": "1 to 4 words"}]}  (one object per slot, in slot order)')
+    return _write_creative_copy(
+        root,
+        job="static image ads",
+        brief="\n".join(p for p in brief_parts if p),
+        schema=schema,
+        ctx=ctx,
+        prod=prod,
+        av=av,
+        grounding=grounding,
+        use_ai=use_ai,
+        ai_caller=ai_caller,
+        checker=checker,
+        max_tokens=min(12000, 1500 + 260 * count),
+    )
 
 
 def generate_headline_angles(
@@ -1797,8 +2467,11 @@ def generate_headline_angles(
     product: str | None = None,
     avatar: str | None = None,
     angle: str = "",
+    use_ai: bool = True,
+    ai_caller=None,
+    checker=None,
 ) -> dict:
-    """Generate 5 distinct rhetorical headline angles strictly grounded in Brand Truth & cleaned via clean_slop_copy."""
+    """Generate 5 distinct headline angles. AI writes them; the Brand Brain checks them; the template is the fallback."""
     root = Path(root)
     ctx = brand_brain.compile_context(root, "creative_static")
     prod = _pick_product(ctx, product)
@@ -1858,9 +2531,42 @@ def generate_headline_angles(
         ),
     ]
 
+    brief = "\n".join(p for p in [
+        f"Write 5 ad headlines for {_clean_text(prod.get('name'))}, one for each angle type below, each with a subhead, "
+        "a one-line reason it works, and button text.",
+        f"The owner's focus: {angle}." if angle else "",
+        "ANGLE TYPES",
+        *[f"- {m['id']}: {m['label']}. {m['role']}" for m in HEADLINE_ANGLE_TYPES],
+        "Headline max 10 words. Subhead max 20 words. Button text 1 to 4 words.",
+    ] if p)
+    schema = ('{"angles": [{"id": "angle type id from the list", "headline": "...", "subhead": "...", '
+              '"why_it_works": "one plain sentence", "cta": "1 to 4 words"}]}  (5 objects, one per angle type)')
+    copy_res = _write_creative_copy(
+        root, job="ad headline angles", brief=brief, schema=schema, ctx=ctx, prod=prod, av=av, grounding=grounding,
+        use_ai=use_ai, ai_caller=ai_caller, checker=checker,
+    )
+    ai_by_id: dict[str, dict] = {}
+    if copy_res.get("ok"):
+        rows = _ai_rows(copy_res.get("data"), "angles")
+        ids = [m["id"] for m in HEADLINE_ANGLE_TYPES]
+        for pos, row in enumerate(rows):
+            rid = str(row.get("id") or "").strip().lower()
+            key = rid if rid in ids and rid not in ai_by_id else (ids[pos] if pos < len(ids) else "")
+            if key and key not in ai_by_id:
+                ai_by_id[key] = row
+
     angles_out: list[dict] = []
     all_lines: list[str] = []
     for meta, (ang_label, hl_raw, sub_raw, why_raw, cta_raw) in zip(HEADLINE_ANGLE_TYPES, raw_specs):
+        item_source = "template"
+        row = ai_by_id.get(meta["id"])
+        if row and _clean_text(row.get("headline")):
+            item_source = "ai"
+            hl_raw = _clean_text(row.get("headline"))
+            sub_raw = _clean_text(row.get("subhead")) or sub_raw
+            why_raw = _clean_text(row.get("why_it_works")) or why_raw
+            cta_new = _clean_text(row.get("cta"))
+            cta_raw = cta_new if cta_new and _is_button_label(cta_new) else cta_raw
         [hl_c, sub_c, why_c, cta_c], item_rcpt = _clean_and_receipt(
             [hl_raw, sub_raw, why_raw, cta_raw],
             grounding,
@@ -1876,6 +2582,7 @@ def generate_headline_angles(
             "subhead": sub_c,
             "why_it_works": why_c,
             "cta": cta_c,
+            "copy_source": item_source,
             "grounding_receipt": item_rcpt,
         }))
 
@@ -1885,8 +2592,11 @@ def generate_headline_angles(
         rag_res,
         baseline_used=win_hl or prod["name"],
     )
+    n_template = sum(1 for a in angles_out if a["copy_source"] == "template")
     payload = _clean_obj({
         "ok": True,
+        **_copy_label(copy_res, [f"{n_template} of 5 angles came from the fact-only template because the AI line was "
+                                 "taken out or missing." if ai_by_id and n_template else ""], used_ai=bool(ai_by_id)),
         "brand_name": mats["brand_name"],
         "product": pname,
         "avatar": av["name"],
@@ -3000,6 +3710,71 @@ def _resolve_video_format_and_style(format_preset: str | None = None, style: str
     return "realistic_ugc", "ugc"
 
 
+def _video_beat_budgets(duration_sec: int) -> list[int]:
+    """Max spoken words per beat at 145 words a minute, using the same beat windows as the 5-beat spine."""
+    hook_w = max(3, min(5, round(duration_sec * 0.12)))
+    setup_w = max(5, round(duration_sec * 0.23))
+    demo_w = max(5, round(duration_sec * 0.35))
+    turn_w = max(4, round(duration_sec * 0.16))
+    t1, t2, t3 = hook_w, hook_w + setup_w, hook_w + setup_w + demo_w
+    t4 = min(duration_sec - 3, t3 + turn_w)
+    bounds = [(0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, duration_sec)]
+    return [int(math.floor(max(1, b - a) * 145 / 60)) + 2 for a, b in bounds]
+
+
+def _write_video_script(
+    root: Path,
+    *,
+    ctx: dict,
+    prod: dict,
+    av: dict,
+    grounding: dict,
+    style: str,
+    fmt: str,
+    platform: str,
+    duration_sec: int,
+    idea: dict,
+    title: str,
+    use_ai: bool,
+    ai_caller=None,
+    checker=None,
+) -> dict:
+    """AI writes the 5 beats of a video ad (and 2 extra opening hooks) to the style's rules and word budget."""
+    preset = VIDEO_STYLE_PRESETS.get(style, VIDEO_STYLE_PRESETS["ugc"])
+    budgets = _video_beat_budgets(duration_sec)
+    style_rule = {
+        "animation_pixar": "The product talks in first person about its day. Never say \"you\".",
+        "ai_satisfying_hook": "There is no voiceover. Each beat is a short on-screen visual direction, not spoken words.",
+        "podcast": "Two people talk, a Host and a Guest. Start each line with Host: or Guest:.",
+        "cgi_doc": "A calm narrator explains how the product works, like a short documentary.",
+    }.get(style, "One real person talks to camera like a friend: contractions, plain words, no hype.")
+    sc_idea = idea.get("bare_bones_script") if isinstance(idea.get("bare_bones_script"), dict) else {}
+    plat_label = {"google": "YouTube and Google", "both": "Meta and YouTube"}.get(platform, "Instagram and Facebook Reels")
+    brief = "\n".join(p for p in [
+        f"Write a {duration_sec} second {preset['label']} video ad for {_clean_text(prod.get('name'))} on {plat_label}.",
+        f"Look and feel: {preset.get('tagline') or ''}",
+        style_rule,
+        "Five beats in this order: Hook (stops the scroll), Setup (the real problem), Demo (the product doing its job), "
+        "Turn (an honest underclaim, no hype), CTA (a soft next step).",
+        "Word budget per beat at 145 words a minute: " + ", ".join(
+            f"{name} max {n}" for name, n in zip(("Hook", "Setup", "Demo", "Turn", "CTA"), budgets)) + ".",
+        f"Working title from the owner: {title}." if title else "",
+        (f"Media buyer idea to build on: {_clean_text(idea.get('title'))}. Hook: "
+         f"{_clean_text(sc_idea.get('hook_0_3s') or idea.get('one_line_hook'))}. Body: "
+         f"{_clean_text(sc_idea.get('body_3_12s') or idea.get('angle'))}. Proof: {_clean_text(sc_idea.get('proof_offer_12_20s'))}. "
+         f"CTA: {_clean_text(sc_idea.get('cta_end'))}.") if idea else "",
+        "Also write 2 more opening hooks, each with a different tactic from the first.",
+    ] if p)
+    schema = ('{"title": "short working title", "beats": {"Hook": "...", "Setup": "...", "Demo": "...", "Turn": "...", '
+              '"CTA": "..."}, "hook_variants": [{"tactic": "plain name", "awareness": "buyer stage", "line": "..."}]}')
+    banned = [w for w in (preset.get("banned_words") or []) if not str(w).isupper()]
+    return _write_creative_copy(
+        root, job=f"video ad script ({fmt})", brief=brief, schema=schema, ctx=ctx, prod=prod, av=av,
+        grounding=grounding, extra_facts={"video_length_seconds": duration_sec}, extra_banned_words=banned,
+        use_ai=use_ai, ai_caller=ai_caller, checker=checker,
+    )
+
+
 def _build_stage1_script(
     root: Path,
     ctx: dict,
@@ -3014,10 +3789,18 @@ def _build_stage1_script(
     idea_payload: dict | None,
     platform: str = "meta",
     format_preset: str | None = None,
+    use_ai: bool = True,
+    ai_caller=None,
+    checker=None,
 ) -> dict:
     plat = _normalize_platform(platform)
     pmeta = VIDEO_PLATFORM_META[plat]
     eff_fmt, eff_style = _resolve_video_format_and_style(format_preset, style)
+    copy_label: dict = {"copy_source": "owner", "copy_model": "", "brand_check": None,
+                        "copy_notes": ["This is your pasted script, split into beats. Em dashes and banned words "
+                                       "were cleaned; nothing was rewritten by AI."]}
+    ai_hook_variants: list[dict] = []
+    ai_title = ""
     grounding, rag_res = _get_grounding_and_rag(
         root,
         f"ugc video script {eff_fmt} {prod.get('name') or ''} {av.get('name') or ''}",
@@ -3110,6 +3893,32 @@ def _build_stage1_script(
             "Turn": turn_line,
             "CTA": cta_line,
         }
+        # The script itself: AI writes it; the beats above are the fact-only fallback.
+        copy_res = _write_video_script(
+            root, ctx=ctx, prod=prod, av=av, grounding=grounding, style=eff_style, fmt=eff_fmt, platform=plat,
+            duration_sec=duration_sec, idea=idea, title=title, use_ai=use_ai, ai_caller=ai_caller, checker=checker,
+        )
+        ai_beats = 0
+        if copy_res.get("ok"):
+            data = copy_res.get("data") or {}
+            raw_beats = data.get("beats") if isinstance(data.get("beats"), dict) else {}
+            for k in beats_outline:
+                line = _clean_text(raw_beats.get(k) or raw_beats.get(k.lower()) or "")
+                if line:
+                    beats_outline[k] = line
+                    ai_beats += 1
+            ai_title = _clean_text(data.get("title"))
+            ai_hook_variants = [
+                {"tactic": _clean_text(r.get("tactic")) or "AI hook", "awareness": _clean_text(r.get("awareness")) or "Problem Aware",
+                 "line": _clean_text(r.get("line"))}
+                for r in _ai_rows(data, "hook_variants") if _clean_text(r.get("line"))
+            ][:2]
+        copy_label = _copy_label(
+            copy_res,
+            [f"{5 - ai_beats} of 5 beats came from the fact-only template because the AI line was taken out or "
+             "missing." if 0 < ai_beats < 5 else ""],
+            used_ai=ai_beats > 0,
+        )
         spoken = "\n\n".join(f"[{k}] {v}" for k, v in beats_outline.items())
 
     preset = VIDEO_STYLE_PRESETS.get(eff_style, VIDEO_STYLE_PRESETS["ugc"])
@@ -3242,14 +4051,19 @@ def _build_stage1_script(
             ),
         },
     ]
+    if ai_hook_variants:
+        hook_variants = [hook_variants[0], *[
+            {**hv, "line": _clean_text_unit(hv["line"], grounding)} for hv in ai_hook_variants
+        ]]
 
     return _clean_obj({
+        **copy_label,
         "source_mode": source_mode,
         "format_preset": eff_fmt,
         "platform": plat,
         "hook_pacing_cue": pmeta["hook_pacing_cue"],
         "orientation_hint": pmeta["orientation_hint"],
-        "title": _clean_text(title or idea.get("title") or f"{pname} - {preset['label']}"),
+        "title": _clean_text(title or idea.get("title") or ai_title or f"{pname} - {preset['label']}"),
         "duration_sec": duration_sec,
         "spoken_script": spoken,
         "beat_outline": beats_outline,
@@ -3927,8 +4741,12 @@ def create_video_project(
     idea_payload: dict | None = None,
     platform: str = "meta",
     format_preset: str | None = None,
+    use_ai: bool = True,
+    ai_caller=None,
+    checker=None,
 ) -> dict:
-    """Create a 6-stage video project initialized with Brand Truth grounding, 5-beat UGC spine, and Seedance 2.5 prompts."""
+    """Create a 6-stage video project with a 5-beat UGC spine and Seedance 2.5 prompts. The script is written by AI and
+    checked against the Brand Brain facts; the fact-only template is the labelled fallback."""
     root = Path(root)
     plat = _normalize_platform(platform)
     pmeta = VIDEO_PLATFORM_META[plat]
@@ -3965,6 +4783,9 @@ def create_video_project(
         idea_payload=idea,
         platform=plat,
         format_preset=eff_format_preset,
+        use_ai=use_ai,
+        ai_caller=ai_caller,
+        checker=checker,
     )
     stage2 = {
         "selected_avatar_id": av_selected["id"],
@@ -3994,6 +4815,7 @@ def create_video_project(
         "style": style_id,
         "format_preset": eff_format_preset,
         "grounding_receipt": stage1.get("grounding_receipt"),
+        "copy_source": stage1.get("copy_source"),
         "brain_hash": ctx["brain_hash"],
         "current_stage": 1,
         "completed_stages": [1],
@@ -4030,7 +4852,8 @@ _STAGE_NAMES: dict[str, tuple[int, str]] = {
 }
 
 
-def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: dict | None = None, use_ai: bool = False) -> dict:
+def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: dict | None = None, use_ai: bool = True,
+                        ai_caller=None, checker=None) -> dict:
     """Update or regenerate any stage 1-6 cleanly and cascade derived artifacts."""
     root = Path(root)
     proj = _load_video_project(root, project_id)
@@ -4068,8 +4891,12 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
                 idea_payload=None,
                 platform=plat,
                 format_preset=proj.get("format_preset"),
+                use_ai=use_ai,
+                ai_caller=ai_caller,
+                checker=checker,
             )
             proj["grounding_receipt"] = s1.get("grounding_receipt")
+            proj["copy_source"] = s1.get("copy_source")
         else:
             grounding, rag_res = _get_grounding_and_rag(root, f"video script {prod.get('name')}", product=prod.get("name"))
             if data.get("title"):
@@ -4200,8 +5027,12 @@ def generate_hook_pack(
     avatar: str | None = None,
     angle: str = "",
     count: int = 12,
+    use_ai: bool = True,
+    ai_caller=None,
+    checker=None,
 ) -> dict:
-    """Generate grounded opening hooks across visual, voiceover, UGC, and pattern-interrupt tactics."""
+    """Generate opening hooks across visual, voiceover, UGC, and pattern-interrupt tactics. AI writes them, the Brand
+    Brain checks them, and the template below is the labelled fallback."""
     root = Path(root)
     target_count = max(1, min(24, int(count or 12)))
     ctx = brand_brain.compile_context(root, "video")
@@ -4280,7 +5111,7 @@ def generate_hook_pack(
                 "Honest test",
             ),
             (
-                "Verified Buyer Quote",
+                "Buyer Quote",
                 "Product Aware",
                 _cut(quote, 96) if quote else f"Switched to {pname} and stopped worrying about {_cut(pain2.lower(), 48)}.",
                 f"Creator holding {pname} casually in hand in lived-in room, warm daylight.",
@@ -4319,13 +5150,46 @@ def generate_hook_pack(
         ],
     }
 
+    tactic_plain = {
+        "visual": "visual: the picture does the work in the first 2 seconds",
+        "voiceover": "voiceover: a calm narrator line over product footage",
+        "ugc": "ugc: a real person talking to camera",
+        "pattern_interrupt": "pattern interrupt: something unexpected that breaks the scroll",
+    }
+    brief = "\n".join(p for p in [
+        f"Write {target_count} opening hooks (the first 3 seconds) for video ads for {_clean_text(prod.get('name'))}.",
+        f"The owner's focus: {angle}." if angle else "",
+        "Hook slots, in order (tactic for each):",
+        *[f"{i + 1}. {tactic_plain[HOOK_PACK_TACTICS[i % len(HOOK_PACK_TACTICS)]]}" for i in range(target_count)],
+        "Each hook: the spoken line (max 15 words), what we see, the on-screen text (max 6 words), a short name for "
+        "the hook type and the buyer stage it suits. Every hook must be a different idea.",
+    ] if p)
+    schema = ('{"hooks": [{"slot": 1, "tactic": "visual|voiceover|ugc|pattern_interrupt", "hook_archetype": "short name", '
+              '"awareness_stage": "Unaware|Problem Aware|Solution Aware|Product Aware|Most Aware", "spoken_line": "...", '
+              '"visual_cue": "...", "on_screen_text": "..."}]}  (one object per slot, in slot order)')
+    copy_res = _write_creative_copy(
+        root, job="video ad opening hooks", brief=brief, schema=schema, ctx=ctx, prod=prod, av=av, grounding=grounding,
+        use_ai=use_ai, ai_caller=ai_caller, checker=checker,
+    )
+    ai_rows = _ai_rows(copy_res.get("data"), "hooks") if copy_res.get("ok") else []
+
     hooks_out: list[dict] = []
     all_lines: list[str] = []
     for idx in range(target_count):
         tactic = HOOK_PACK_TACTICS[idx % len(HOOK_PACK_TACTICS)]
         pool = templates_by_tactic[tactic]
         arch, stage, spoken_raw, visual_raw, overlay_raw = pool[(idx // len(HOOK_PACK_TACTICS)) % len(pool)]
-        if angle and idx < 4:
+        item_source = "template"
+        row = ai_rows[idx] if idx < len(ai_rows) else None
+        if row and _clean_text(row.get("spoken_line")):
+            item_source = "ai"
+            spoken_raw = _clean_text(row.get("spoken_line"))
+            visual_raw = _clean_text(row.get("visual_cue")) or visual_raw
+            overlay_raw = _clean_text(row.get("on_screen_text")) or overlay_raw
+            arch = _clean_text(row.get("hook_archetype")) or arch
+            ai_stage = _clean_text(row.get("awareness_stage"))
+            stage = ai_stage if ai_stage in AWARENESS_STAGES else stage
+        elif angle and idx < 4:
             spoken_raw = f"{spoken_raw} ({mats['focus']})"
         [spoken_c, visual_c, overlay_c], item_rcpt = _clean_and_receipt(
             [spoken_raw, visual_raw, overlay_raw],
@@ -4343,6 +5207,7 @@ def generate_hook_pack(
             "spoken_line": spoken_c,
             "visual_cue": visual_c,
             "on_screen_text": overlay_c,
+            "copy_source": item_source,
             "grounding_source": ", ".join(item_rcpt["truth_sources"][:3]) or "brand_brain",
             "grounding_receipt": item_rcpt,
         }))
@@ -4353,8 +5218,12 @@ def generate_hook_pack(
         rag_res,
         baseline_used=win_hook or ref_hook or pname,
     )
+    n_ai = sum(1 for h_ in hooks_out if h_["copy_source"] == "ai")
     payload = _clean_obj({
         "ok": True,
+        **_copy_label(copy_res, [f"{len(hooks_out) - n_ai} of {len(hooks_out)} hooks came from the fact-only template "
+                                 "because the AI line was taken out or missing." if 0 < n_ai < len(hooks_out) else ""],
+                      used_ai=n_ai > 0),
         "brand_name": mats["brand_name"],
         "product": pname,
         "avatar": av["name"],
@@ -4818,8 +5687,14 @@ def analyze_creator_and_script(
     sample_notes: str = "",
     product_override: str = "",
     fetcher=None,
+    use_ai: bool = True,
+    ai_caller=None,
+    checker=None,
 ) -> dict:
-    """Analyze a creator's style, match the best SKU from products-and-positioning.md, and generate a custom script."""
+    """Analyze a creator's style, match the best SKU from products-and-positioning.md, and write a custom script.
+
+    The script, hooks and talking points are written by AI in the creator's voice and checked against the Brand Brain
+    facts; the fact-only template is the labelled fallback."""
     root = Path(root)
     plat = str(platform or "instagram").strip().lower()
     handle, profile_url = _normalize_handle_and_url(handle_or_url, plat)
@@ -4909,7 +5784,7 @@ def analyze_creator_and_script(
 
     av = _pick_avatar(ctx)
     pname = _clean_text(matched_prod["name"])
-    benefit = _clean_text(matched_prod.get("core_benefit") or (ctx.get("usps") or ["everyday durability"])[0])
+    benefit = _clean_text(matched_prod.get("core_benefit") or (ctx.get("usps") or [matched_prod.get("what_it_is") or pname])[0])
     features = _clean_text(matched_prod.get("key_features") or benefit)
     pain = _clean_text((av.get("pain_points") or ["settling for generic options"])[0])
 
@@ -4932,6 +5807,48 @@ def analyze_creator_and_script(
         _clean_text(f"Deliver the honest turn: underclaim rather than hype, focus on {benefit.lower()}."),
         _clean_text(f"Respect brand guardrails: {'; '.join(guardrails['banned'][:2])}."),
     ]
+    # The words: AI writes them in the creator's voice; the lines above are the fact-only fallback.
+    beat_times = (("Hook", f"0-3s Hook ({hook_speed})"), ("Setup", "3-10s Setup"), ("Demo", "10-22s Demo"),
+                  ("Turn", "22-27s Turn"), ("CTA", "27-32s Soft CTA"))
+    brief = "\n".join(p_ for p_ in [
+        f"Write a script for a paid creator video about {pname}, for the creator {handle} on {plat}.",
+        f"How this creator comes across: {hook_speed}; {humor_warmth}; {production_feel}.",
+        f"Notes about the creator: {combined_notes[:300]}." if combined_notes else "",
+        "Write it the way this creator would say it, not the way a brand would. About 30 seconds in five beats: Hook "
+        "(about 3 seconds), Setup (about 7), Demo (about 12), Turn (an honest underclaim, about 5), CTA (a soft next "
+        "step, about 5).",
+        "Also write 3 different opening hook lines, and 3 talking points: what to show and say, in plain words, not a "
+        "script.",
+    ] if p_)
+    schema = ('{"beats": {"Hook": "...", "Setup": "...", "Demo": "...", "Turn": "...", "CTA": "..."}, '
+              '"hooks": ["...", "...", "..."], "talking_points": ["...", "...", "..."]}')
+    copy_res = _write_creative_copy(
+        root, job="paid creator video script", brief=brief, schema=schema, ctx=ctx, prod=matched_prod, av=av,
+        use_ai=use_ai, ai_caller=ai_caller, checker=checker,
+    )
+    ai_used = script_from_ai = False
+    if copy_res.get("ok"):
+        data = copy_res.get("data") or {}
+        beats = data.get("beats") if isinstance(data.get("beats"), dict) else {}
+        lines = [(label, _clean_text(beats.get(key))) for key, label in beat_times]
+        if all(line for _label, line in lines):
+            ai_used = script_from_ai = True
+            custom_script = "\n\n".join(f"[{label}] {line}" for label, line in lines)
+        ai_hooks = [_clean_text(x) for x in (data.get("hooks") or []) if isinstance(x, str) and _clean_text(x)]
+        if ai_hooks:
+            ai_used = True
+            custom_hooks = ai_hooks[:3]
+        ai_points = [_clean_text(x) for x in (data.get("talking_points") or []) if isinstance(x, str) and _clean_text(x)]
+        if ai_points:
+            ai_used = True
+            talking_points = [*ai_points[:3], talking_points[-1]]
+    copy_label = _copy_label(
+        copy_res,
+        ["The AI script lost a beat to the Brand Brain check, so the script is the fact-only template; the hooks and "
+         "talking points are AI." if ai_used and not script_from_ai else ""],
+        used_ai=ai_used,
+    )
+
     deliverables = [
         f"1x 30-35s vertical 9:16 native reel/video featuring {pname} (clean raw + captioned version)",
         "1x 15s hook-variant cutdown for Meta paid amplification",
@@ -4958,6 +5875,7 @@ def analyze_creator_and_script(
         "hooks": custom_hooks,
         "custom_script": custom_script,
         "talking_points": talking_points,
+        **copy_label,
         "deliverables_checklist": deliverables,
         "guardrails": guardrails,
         "created_at": _now_iso(),
@@ -5222,7 +6140,7 @@ def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto", platfo
         avatar=_clean_text(((idea.get("avatar") or {}).get("name") if isinstance(idea.get("avatar"), dict) else "") or "") or None,
         angle=_clean_text(idea.get("angle") or idea.get("one_line_hook") or ""),
         idea_payload=idea,
-        use_ai=False,
+        use_ai=True,
         platform=plat,
     )
     return {
@@ -5646,96 +6564,88 @@ def _build_shopping_titles(root: Path, prod: dict, brand_name: str, category: st
     return variants[:3]
 
 
-def _enrich_google_copy_with_ai(
+_GOOGLE_TYPE_PLAIN: dict[str, str] = {
+    "rsa_search": "a Responsive Search Ad for people searching to buy",
+    "pmax_asset_group": "a Performance Max asset group (text shown across Search, YouTube, Display and Discover)",
+    "brand_defense": "a Responsive Search Ad for people searching the brand's own name; make it clear this is the official store",
+    "competitor_comparison": "a Responsive Search Ad for people comparing the brand with a competitor; compare only with facts given",
+}
+_GOOGLE_TIER_PLAIN: dict[str, str] = {
+    "tier1_transactional": "ready to buy",
+    "tier2_comparison": "comparing options",
+    "tier3_problem_aware": "has the problem but is not looking at products yet",
+    "tier4_competitor": "searching for a competitor",
+    "brand_defense": "searching for the brand",
+}
+
+
+def _write_google_copy(
     root: Path,
     *,
-    brand_name: str,
-    product: dict,
+    ctx: dict,
+    prod: dict,
+    av: dict,
     campaign_type: str,
     intent_tier: str,
     keywords: list[str],
     angle: str,
-    base_headlines: list[str],
-    base_descriptions: list[str],
+    comp_primary: str,
+    past_headlines: list[str],
+    past_insights: dict,
+    desc_count: int,
+    use_ai: bool,
     ai_caller=None,
-) -> dict | None:
-    """Optionally enrich Google copy via OpenAI or Gemini when keys exist; always fail-soft."""
-    prompt = _clean_text(
-        f"You are a Google Ads copywriter for {brand_name}. Campaign type: {campaign_type}. Intent: {intent_tier}. "
-        f"Product: {product.get('name')} ({product.get('what_it_is')}; features: {product.get('key_features')}; "
-        f"benefit: {product.get('core_benefit')}; price: {product.get('price')}). "
-        f"Target keywords: {', '.join(keywords[:6])}. Angle: {angle}. "
-        "Return strict JSON with keys: headlines (list of 15 strings STRICTLY <= 30 chars each), "
-        "long_headlines (list of 5 strings STRICTLY <= 90 chars), descriptions (list of 5 strings STRICTLY <= 90 chars). "
-        "Zero em dashes, no generic fluff like 'Best Quality' or 'Buy Now', no exclamation spam."
-    )
-    raw_text = ""
-    if ai_caller is not None:
-        try:
-            res = ai_caller(prompt)
-            if isinstance(res, dict):
-                return res
-            if isinstance(res, str):
-                raw_text = res
-        except Exception:  # noqa: BLE001
-            return None
-    else:
-        env = env_util.load_env(root)
-        oai = (env.get("OPENAI_API_KEY") or "").strip()
-        gem = (env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip()
-        if not oai and not gem:
-            return None
-        try:
-            if oai:
-                st, raw, _ = _call_fetcher(
-                    None,
-                    "https://api.openai.com/v1/chat/completions",
-                    payload={
-                        "model": "gpt-4o-mini",
-                        "messages": [{"role": "user", "content": prompt}],
-                        "temperature": 0.35,
-                        "response_format": {"type": "json_object"},
-                    },
-                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {oai}"},
-                    method="POST",
-                )
-                if 200 <= st < 300:
-                    parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                    raw_text = (((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            elif gem:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={urllib.parse.quote(gem)}"
-                st, raw, _ = _call_fetcher(
-                    None,
-                    url,
-                    payload={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.35}},
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                if 200 <= st < 300:
-                    parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                    cands = parsed.get("candidates") or []
-                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                    raw_text = "\n".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
-        except Exception:  # noqa: BLE001
-            return None
-
-    if not raw_text:
-        return None
-    m = re.search(r"```(?:json)?\s*(.*?)\s*```", raw_text, re.S | re.I)
-    if m:
-        raw_text = m.group(1).strip()
+    checker=None,
+) -> dict:
+    """AI writes the Google Ads text assets; the Brand Brain checks them. Google's character limits are enforced
+    afterwards by the pack builder (cut at a word break, and said so)."""
+    if not use_ai:
+        return {"ok": False, "error": "AI writing was switched off for this run"}
     try:
-        obj = json.loads(raw_text)
-        return obj if isinstance(obj, dict) else None
-    except ValueError:
-        s_i, e_i = raw_text.find("{"), raw_text.rfind("}")
-        if s_i >= 0 and e_i > s_i:
-            try:
-                obj = json.loads(raw_text[s_i:e_i + 1])
-                return obj if isinstance(obj, dict) else None
-            except ValueError:
-                pass
-    return None
+        grounding = brand_grounding.build_grounding_packet(root, product_name=prod.get("name"), avatar_name=av.get("name"))
+    except Exception:  # noqa: BLE001
+        grounding = {}
+    problems = [
+        f"over the limit: {'; '.join(past_insights.get('over_limit') or [])}" if past_insights.get("over_limit") else "",
+        f"too generic: {'; '.join(past_insights.get('generic_weak') or [])}" if past_insights.get("generic_weak") else "",
+        f"missing angles: {', '.join(past_insights.get('missing_angles') or [])}" if past_insights.get("missing_angles") else "",
+    ]
+    brief = "\n".join(p for p in [
+        f"Write Google Ads copy for {_clean_text(prod.get('name'))}: {_GOOGLE_TYPE_PLAIN.get(campaign_type, campaign_type)}.",
+        f"The searcher is {_GOOGLE_TIER_PLAIN.get(intent_tier, 'ready to buy')}.",
+        f"Competitor to compare with: {comp_primary}." if campaign_type == "competitor_comparison" else "",
+        f"Keywords to work in naturally: {', '.join(keywords[:8])}." if keywords else "",
+        f"The owner's angle: {angle}." if angle else "",
+        (f"Past headlines to beat (do not reuse them): {'; '.join(past_headlines[:10])}. Problems found: "
+         f"{'; '.join(p for p in problems if p) or 'none recorded'}.") if past_headlines else "",
+        "Google's hard limits, counting every letter and space: headline 30, long headline 90, description 90, "
+        "sitelink title 25, sitelink lines 35, callout 25. Lines over a limit get cut, so write inside it.",
+        f"Write 15 headlines (each a different idea; at least 3 hold a keyword; at least 2 name the product; pin at "
+        f"most one headline each to H1, H2 and H3), 5 long headlines, {desc_count} descriptions, 4 sitelinks and 4 "
+        "callouts. No exclamation marks. No filler like Best Quality or Buy Now.",
+    ] if p)
+    schema = (
+        '{"headlines": [{"text": "max 30 characters", "angle": "Keyword|Product|Benefit|Proof|Offer|CTA|Comparison|'
+        'Objection|Brand|Audience", "pin": "H1|H2|H3|none"}], '
+        '"long_headlines": [{"text": "max 90 characters", "angle": "..."}], '
+        '"descriptions": [{"text": "max 90 characters", "angle": "...", "pin": "D1|D2|none"}], '
+        '"sitelinks": [{"title": "max 25", "desc1": "max 35", "desc2": "max 35", '
+        '"page": "product|other_product|reviews|compare|collection|returns|contact"}], '
+        '"callouts": ["max 25 characters"]}'
+    )
+    return _write_creative_copy(
+        root, job="Google Ads text assets", brief=brief, schema=schema, ctx=ctx, prod=prod, av=av,
+        grounding=grounding, extra_facts={"search_keywords": keywords[:8], "competitor": comp_primary},
+        use_ai=use_ai, ai_caller=ai_caller, checker=checker,
+    )
+
+
+def _google_ai_line(raw, pins: tuple[str, ...]) -> tuple[str, str, str]:
+    """(text, angle, pin) from an AI row; older replies send plain strings."""
+    if isinstance(raw, dict):
+        pin = str(raw.get("pin") or "").strip().upper()
+        return _clean_text(raw.get("text")), _clean_text(raw.get("angle")) or "AI", pin if pin in pins else "Unpinned"
+    return _clean_text(raw), "AI", "Unpinned"
 
 
 def _validate_google_copy_pack(pack: dict, expected_desc_count: int) -> dict:
@@ -5806,8 +6716,13 @@ def generate_google_copy_pack(
     angle: str = "",
     use_ai: bool = True,
     ai_caller=None,
+    checker=None,
 ) -> dict:
-    """Generate a Brand-Brain-grounded, strictly limit-validated Google Ads Copy Pack."""
+    """Generate a strictly limit-validated Google Ads Copy Pack.
+
+    The owner's copywriting model writes the lines and the Brand Brain checks them (facts and voice only). Google's
+    character limits are platform rules, enforced after the AI writes: long lines are cut at a word break and the
+    pack says so in copy_notes. The fact-only template fills gaps and is the whole pack when no model answers."""
     root = Path(root)
     raw_type = str(campaign_type or "rsa_search").strip().lower().replace("-", "_").replace(" ", "_")
     type_aliases = {
@@ -5848,7 +6763,7 @@ def generate_google_copy_pack(
     pprice = _clean_text(prod.get("price") or "")
     pwhat = _clean_text(prod.get("what_it_is") or pname)
     pfeats_raw = _clean_text(prod.get("key_features") or "")
-    pbenefit = _clean_text(prod.get("core_benefit") or (ctx.get("usps") or ["Built for everyday performance"])[0])
+    pbenefit = _clean_text(prod.get("core_benefit") or (ctx.get("usps") or [pwhat])[0])
     pangle_base = _clean_text(prod.get("positioning_angle") or pbenefit)
     eff_angle = _clean_text(angle) or pangle_base
 
@@ -5857,7 +6772,9 @@ def generate_google_copy_pack(
     pains = [_clean_text(p) for p in (av.get("pain_points") or []) if _clean_text(p)]
     quotes = [_clean_text(q).strip('"') for q in (av.get("quotes") or []) if _clean_text(q)]
     objections = av.get("objections") or []
-    rebuttal = _clean_text((objections[0].get("rebuttal") if objections and isinstance(objections[0], dict) else "") or "Backed by verified specs and 30-day returns")
+    # Only a policy the Brand Brain states; with none, the line falls back to a product fact, never an invented promise.
+    policy_line = _clean_text(objections[0].get("rebuttal") if objections and isinstance(objections[0], dict) else "")
+    rebuttal = policy_line or pbenefit
 
     comp_rows = comp_data.get("landscape") or []
     comp_names = [
@@ -5918,7 +6835,7 @@ def generate_google_copy_pack(
             if over_list:
                 rationale.append(f"Condensed {len(over_list)} over-limit past headline(s) cleanly under 30 chars at word boundaries.")
             if weak_list:
-                rationale.append(f"Replaced {len(weak_list)} generic line(s) ({', '.join(weak_list[:3])}) with concrete specs and verified proof.")
+                rationale.append(f"Replaced {len(weak_list)} generic line(s) ({', '.join(weak_list[:3])}) with specs and facts from the Brand Brain.")
             if missing_list:
                 rationale.append(f"Added dedicated RSA coverage for missing angle(s): {', '.join(missing_list)}.")
             if dup_cnt:
@@ -5975,8 +6892,8 @@ def generate_google_copy_pack(
 
     proof_line = quotes[0] if quotes else ""
     proof_match = re.search(r"([A-Za-z0-9 ,'-]{8,30})", proof_line)
-    proof_short = _fit_google_text(proof_match.group(1) if proof_match else "Verified Buyer Reviews", 28, fallback="Verified Buyer Proof")
-    rebuttal_short = _fit_google_text(rebuttal, 28, fallback="30-Day Return Guarantee")
+    proof_short = _fit_google_text(proof_match.group(1) if proof_match else pwhat, 28, fallback=prod_short)
+    rebuttal_short = _fit_google_text(rebuttal, 28, fallback=_fit_google_text(pbenefit, 28))
     pain_short = _fit_google_text(pains[0] if pains else "Stop Settling For Less", 28, fallback="Zero Daily Friction")
     price_hl = _fit_google_text(f"{prod_short} From {pprice}" if pprice else f"{brand_short} Direct Pricing", 28)
     phrase_1 = _fit_google_text(phrases[0] if phrases else pangle_base, 28, fallback=pbenefit)
@@ -5989,26 +6906,26 @@ def generate_google_copy_pack(
             (f"{brand_short} Official Store", "Brand", "H1"),
             (f"Official {pname}", "Brand", "H1"),
             (kw1, "Keyword Match", "Unpinned"),
-            (f"{brand_short} Direct Guarantee", "Proof", "H2"),
+            (f"{brand_short} {prod_short}", "Brand", "H2"),
             (spec_1, "Material/Spec", "H2"),
             (f"Shop {brand_short} Collection", "CTA", "H3"),
             (price_hl, "Offer", "Unpinned"),
             (rebuttal_short, "Proof", "Unpinned"),
             (spec_2, "Material/Spec", "Unpinned"),
             (phrase_1, "Brand", "Unpinned"),
-            (f"{prod_short} Direct Dispatch", "Offer", "Unpinned"),
+            (_fit_google_text(pwhat, 30), "Product", "Unpinned"),
             (proof_short, "Proof", "Unpinned"),
-            (f"Authentic {brand_short} Craft", "Brand", "Unpinned"),
+            (f"{brand_short} {category[:18].title()}", "Brand", "Unpinned"),
             (spec_3, "Benefit", "Unpinned"),
             (f"Explore {prod_short} Specs", "CTA", "Unpinned"),
             (angle_short, "Benefit", "Unpinned"),
-            (f"Why Buyers Choose {brand_short}", "Proof", "Unpinned"),
-            (f"{brand_short} Verified Reviews", "Proof", "Unpinned"),
+            (f"Meet {prod_short}", "Product", "Unpinned"),
+            (f"See {prod_short} Details", "CTA", "Unpinned"),
             (f"Order {brand_short} Online", "CTA", "Unpinned"),
-            (f"{prod_short} Full Warranty", "Offer", "Unpinned"),
+            (f"{brand_short} Online Store", "Brand", "Unpinned"),
         ]
     elif norm_type == "competitor_comparison":
-        vs_hl = f"{brand_short} vs {comp_short}" if len(f"{brand_short} vs {comp_short}") <= 30 else f"Better Than {comp_short}"
+        vs_hl = f"{brand_short} vs {comp_short}" if len(f"{brand_short} vs {comp_short}") <= 30 else f"Compare {comp_short}"
         raw_hl_pool = [
             (vs_hl, "Comparison", "H1"),
             (f"Compare {brand_short} First", "Comparison", "H1"),
@@ -6021,15 +6938,15 @@ def generate_google_copy_pack(
             (price_hl, "Offer", "Unpinned"),
             (spec_2, "Material/Spec", "Unpinned"),
             (proof_short, "Proof", "Unpinned"),
-            (f"{prod_short} Built To Last", "Benefit", "Unpinned"),
+            (f"Meet {prod_short}", "Product", "Unpinned"),
             (angle_short, "Benefit", "Unpinned"),
             (f"Upgrade From {comp_short}", "Comparison", "Unpinned"),
             (f"Shop {brand_short} Direct", "CTA", "Unpinned"),
             (spec_3, "Material/Spec", "Unpinned"),
             (phrase_1, "Brand", "Unpinned"),
             (kw2, "Keyword Match", "Unpinned"),
-            (f"Side-By-Side Spec Proof", "Proof", "Unpinned"),
-            (f"Try {prod_short} Risk-Free", "Offer", "Unpinned"),
+            (f"Side By Side Specs", "Comparison", "Unpinned"),
+            (f"See {prod_short} Details", "CTA", "Unpinned"),
         ]
     elif norm_type == "pmax_asset_group":
         raw_hl_pool = [
@@ -6051,7 +6968,7 @@ def generate_google_copy_pack(
             (f"{brand_short} Official Site", "Brand", "Unpinned"),
             (f"Zero {pain_short[:22]}", "Objection", "Unpinned"),
             (f"Compare {prod_short} Range", "CTA", "Unpinned"),
-            (f"Tested Daily Performance", "Proof", "Unpinned"),
+            (f"See {prod_short} Details", "CTA", "Unpinned"),
             (f"Upgrade With {brand_short}", "CTA", "Unpinned"),
         ]
     else:  # rsa_search
@@ -6073,20 +6990,20 @@ def generate_google_copy_pack(
             (f"Order {prod_short} Online", "CTA", "Unpinned"),
             (phrase_2, "Benefit", "Unpinned"),
             (f"Compare {prod_short} Specs", "Comparison", "Unpinned"),
-            (f"{prod_short} In Stock", "Offer", "Unpinned"),
-            (f"Tested {category[:18].title()}", "Proof", "Unpinned"),
+            (_fit_google_text(pwhat, 30), "Product", "Unpinned"),
+            (f"{brand_short} {category[:18].title()}", "Brand", "Unpinned"),
             (f"Get {prod_short} Direct", "CTA", "Unpinned"),
         ]
 
     # Candidate Long Headlines (5 items <= 90)
     raw_lh_pool = [
         (f"{pname} by {brand_name}: {pbenefit} ({spec_1})", "Benefit + Spec"),
-        (f"{eff_angle}. Built with {pfeats_raw or spec_1} for daily reliability.", "Mechanism"),
+        (f"{eff_angle}. Made with {pfeats_raw or spec_1}.", "Mechanism"),
         (f"Switch to {pname} ({pprice}): {rebuttal}." if pprice else f"Switch to {pname}: {rebuttal}.", "Offer + Proof"),
-        (f"{brand_name} vs {comp_primary}: compare verified materials, daily performance, and direct pricing.", "Comparison")
+        (f"{brand_name} vs {comp_primary}: compare {spec_1} and {spec_2} side by side.", "Comparison")
         if norm_type == "competitor_comparison"
-        else (f"Why buyers pick {brand_name} {prod_short}: {proof_line[:52] or pbenefit}.", "Social Proof"),
-        (f"Shop {pname} direct from {brand_name} with transparent specs and fast dispatch.", "Direct CTA"),
+        else (f"{brand_name} {prod_short}: {proof_line[:52] or pbenefit}.", "Social Proof" if proof_line else "Benefit"),
+        (f"Shop {pname} direct from {brand_name}: {pwhat}.", "Direct CTA"),
     ]
 
     # Candidate Descriptions (4 for RSA/brand/comp, 5 for pmax_asset_group, <= 90)
@@ -6095,43 +7012,47 @@ def generate_google_copy_pack(
         (f"{pname}: {pbenefit}. Features {pfeats_raw or spec_1}. Shop {brand_name} direct.", "Benefit + Keyword", "D1"),
         (f"Tired of {pain_short.lower()}? {rebuttal}. Built for {av.get('name', 'daily buyers').lower()}.", "Objection + Proof", "D2"),
         (f"{eff_angle}. {usps[0] if usps else pwhat}. Order {prod_short} starting at {pprice}." if pprice else f"{eff_angle}. {usps[0] if usps else pwhat}. Order {prod_short} direct.", "Offer + USP", "Unpinned"),
-        (f"Compare {brand_name} vs {comp_primary}: {spec_1}, {spec_2}, and verified customer reviews.", "Comparison", "Unpinned")
+        (f"Compare {brand_name} vs {comp_primary}: {spec_1}, {spec_2}, {spec_3}.", "Comparison", "Unpinned")
         if norm_type == "competitor_comparison"
-        else (f"Official {brand_name} catalog: {pwhat}. Verified reviews and straightforward support.", "Brand Trust", "Unpinned"),
-        (f"Explore {kw_list[0]} with {brand_name}: {spec_1} engineered for everyday performance.", "Keyword Discovery", "Unpinned"),
+        else (f"Official {brand_name} store: {pwhat}. {usps[1] if len(usps) > 1 else spec_2}.", "Brand", "Unpinned"),
+        (f"Explore {kw_list[0]} with {brand_name}: {spec_1}.", "Keyword Discovery", "Unpinned"),
     ]
 
-    ai_enriched = False
+    # The words: AI writes them; the template pools above only fill gaps (each line says which, in "source").
+    copy_res: dict = {"ok": False, "error": "AI writing was switched off for this run"}
     if use_ai:
-        ai_res = _enrich_google_copy_with_ai(
+        copy_res = _write_google_copy(
             root,
-            brand_name=brand_name,
-            product=prod,
+            ctx=ctx,
+            prod=prod,
+            av=av,
             campaign_type=norm_type,
             intent_tier=norm_tier,
             keywords=kw_list,
             angle=eff_angle,
-            base_headlines=[x[0] for x in raw_hl_pool[:15]],
-            base_descriptions=[x[0] for x in raw_desc_pool[:desc_target_count]],
+            comp_primary=comp_primary,
+            past_headlines=past_hl_list,
+            past_insights=past_insights,
+            desc_count=desc_target_count,
+            use_ai=use_ai,
             ai_caller=ai_caller,
+            checker=checker,
         )
-        if isinstance(ai_res, dict):
-            ai_hls = _coerce_str_list(ai_res.get("headlines"))
-            ai_lhs = _coerce_str_list(ai_res.get("long_headlines"))
-            ai_descs = _coerce_str_list(ai_res.get("descriptions"))
-            if ai_hls:
-                ai_enriched = True
-                merged_hls = [(txt, "AI Polished", "H1" if i == 0 else ("H2" if i == 1 else ("H3" if i == 2 else "Unpinned"))) for i, txt in enumerate(ai_hls)]
-                raw_hl_pool = [*merged_hls, *raw_hl_pool]
-            if ai_lhs:
-                raw_lh_pool = [*[(txt, "AI Polished") for txt in ai_lhs], *raw_lh_pool]
-            if ai_descs:
-                raw_desc_pool = [*[(txt, "AI Polished", "D1" if i == 0 else ("D2" if i == 1 else "Unpinned")) for i, txt in enumerate(ai_descs)], *raw_desc_pool]
+    ai_data = (copy_res.get("data") or {}) if copy_res.get("ok") else {}
+    ai_hl_pool = [(*_google_ai_line(x, ("H1", "H2", "H3")), "ai") for x in (ai_data.get("headlines") or [])]
+    ai_lh_pool = [(*_google_ai_line(x, ())[:2], "ai") for x in (ai_data.get("long_headlines") or [])]
+    ai_desc_pool = [(*_google_ai_line(x, ("D1", "D2")), "ai") for x in (ai_data.get("descriptions") or [])]
+    raw_hl_pool = [*[r for r in ai_hl_pool if r[0]], *[(t, a, p, "template") for t, a, p in raw_hl_pool]]
+    raw_lh_pool = [*[r for r in ai_lh_pool if r[0]], *[(t, a, "template") for t, a in raw_lh_pool]]
+    raw_desc_pool = [*[r for r in ai_desc_pool if r[0]], *[(t, a, p, "template") for t, a, p in raw_desc_pool]]
+    cut_counts = {"headline": 0, "long headline": 0, "description": 0, "sitelink": 0, "callout": 0}
+    google_limits = {"headline": "30", "long headline": "90", "description": "90", "sitelink": "25 and 35",
+                     "callout": "25"}
 
     # Strict programmatic assembly & validation for Headlines (15 <= 30)
     headlines: list[dict] = []
     hl_texts: list[str] = []
-    for raw_t, ang, pin in raw_hl_pool:
+    for raw_t, ang, pin, src in raw_hl_pool:
         sanitized = _sanitize_banned_claims(raw_t, banned_claims)
         fitted = _fit_google_text(sanitized, 30)
         if not fitted or len(fitted) < 4:
@@ -6140,6 +7061,8 @@ def generate_google_copy_pack(
             continue
         if _google_jaccard_too_close(fitted, hl_texts, threshold=0.72):
             continue
+        if src == "ai" and len(sanitized) > 30:
+            cut_counts["headline"] += 1
         hl_texts.append(fitted)
         headlines.append({
             "text": fitted,
@@ -6147,6 +7070,7 @@ def generate_google_copy_pack(
             "limit": 30,
             "angle": _clean_text(ang),
             "pin": pin,
+            "source": src,
         })
         if len(headlines) == 15:
             break
@@ -6154,10 +7078,10 @@ def generate_google_copy_pack(
     # Deterministic fallback fill if sparse Brand Brain produced < 15 distinct candidates
     fallback_slots = [
         (f"{brand_short} {prod_short}", "Brand", "Unpinned"),
-        (f"Direct {prod_short} Offer", "Offer", "Unpinned"),
+        (f"See {prod_short}", "Product", "Unpinned"),
         (f"{prod_short} Daily Use", "Benefit", "Unpinned"),
-        (f"{brand_short} Craft Quality", "Material/Spec", "Unpinned"),
-        (f"Trusted {category[:18].title()}", "Proof", "Unpinned"),
+        (f"{brand_short} Store", "Brand", "Unpinned"),
+        (f"Browse {category[:18].title()}", "CTA", "Unpinned"),
         (f"Order {brand_short} Direct", "CTA", "Unpinned"),
         (f"{prod_short} Details", "Product", "Unpinned"),
         (f"Shop {category[:20].title()}", "Keyword Match", "Unpinned"),
@@ -6180,11 +7104,14 @@ def generate_google_copy_pack(
     # Long Headlines (5 <= 90)
     long_headlines: list[dict] = []
     lh_texts: list[str] = []
-    for raw_t, ang in raw_lh_pool:
-        fitted = _fit_google_text(_sanitize_banned_claims(raw_t, banned_claims), 90)
+    for raw_t, ang, src in raw_lh_pool:
+        sanitized = _sanitize_banned_claims(raw_t, banned_claims)
+        fitted = _fit_google_text(sanitized, 90)
         if fitted and fitted.lower() not in [x.lower() for x in lh_texts]:
+            if src == "ai" and len(sanitized) > 90:
+                cut_counts["long headline"] += 1
             lh_texts.append(fitted)
-            long_headlines.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": _clean_text(ang)})
+            long_headlines.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": _clean_text(ang), "source": src})
         if len(long_headlines) == 5:
             break
     while len(long_headlines) < 5:
@@ -6196,11 +7123,14 @@ def generate_google_copy_pack(
     # Descriptions (4 or 5 <= 90)
     descriptions: list[dict] = []
     desc_texts: list[str] = []
-    for raw_t, ang, pin in raw_desc_pool:
-        fitted = _fit_google_text(_sanitize_banned_claims(raw_t, banned_claims), 90)
+    for raw_t, ang, pin, src in raw_desc_pool:
+        sanitized = _sanitize_banned_claims(raw_t, banned_claims)
+        fitted = _fit_google_text(sanitized, 90)
         if fitted and fitted.lower() not in [x.lower() for x in desc_texts]:
+            if src == "ai" and len(sanitized) > 90:
+                cut_counts["description"] += 1
             desc_texts.append(fitted)
-            descriptions.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": _clean_text(ang), "pin": pin})
+            descriptions.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": _clean_text(ang), "pin": pin, "source": src})
         if len(descriptions) == desc_target_count:
             break
     while len(descriptions) < desc_target_count:
@@ -6230,7 +7160,7 @@ def generate_google_copy_pack(
     prod_url_path = urllib.parse.urlsplit(str(prod.get("url") or "")).path or f"/products/{_fit_display_path(pname, 30)}"
     other_url_path = (
         urllib.parse.urlsplit(str(other_prod.get("url") or "")).path or f"/products/{_fit_display_path(other_prod['name'], 30)}"
-        if other_prod else "/collections/best-sellers"
+        if other_prod else "/collections/all"
     )
     raw_sitelinks = [
         (
@@ -6240,51 +7170,94 @@ def generate_google_copy_pack(
             prod_url_path,
         ),
         (
-            f"{other_prod['name']}" if other_prod else "Best Sellers",
+            f"{other_prod['name']}" if other_prod else "Full Range",
             _clean_text(other_prod.get("core_benefit") or pbenefit) if other_prod else f"Explore {brand_short} lineup",
-            _clean_text(other_prod.get("key_features") or spec_2) if other_prod else f"Built for daily performance",
+            _clean_text(other_prod.get("key_features") or spec_2) if other_prod else f"Every {brand_short} product",
             other_url_path,
         ),
         (
-            "Verified Reviews",
+            "Buyer Reviews" if quotes else f"About {prod_short}",
             proof_short,
-            f"Real feedback on {prod_short}",
-            "/pages/reviews",
+            f"In their own words" if quotes else spec_2,
+            "/pages/reviews" if quotes else prod_url_path,
         ),
         (
-            "Compare & Specs" if norm_type == "competitor_comparison" else "Return Guarantee",
+            "Compare & Specs" if norm_type == "competitor_comparison" else "Questions Answered",
             f"{brand_short} vs {comp_short}" if norm_type == "competitor_comparison" else rebuttal_short,
-            "Side-by-side material breakdown" if norm_type == "competitor_comparison" else f"Direct {brand_short} support",
-            "/pages/compare" if norm_type == "competitor_comparison" else "/pages/guarantee",
+            "Side by side specs" if norm_type == "competitor_comparison" else f"Direct {brand_short} support",
+            "/pages/compare" if norm_type == "competitor_comparison" else "/pages/faq",
         ),
     ]
+    page_paths = {
+        "product": prod_url_path,
+        "other_product": other_url_path,
+        "reviews": "/pages/reviews",
+        "compare": "/pages/compare",
+        "collection": "/collections/all",
+        "returns": "/pages/returns",
+        "contact": "/pages/contact",
+    }
+    ai_sitelinks = []
+    for row in _ai_rows(ai_data, "sitelinks"):
+        sl_t, sl_d1, sl_d2 = (_clean_text(row.get(k)) for k in ("title", "desc1", "desc2"))
+        if sl_t and sl_d1 and sl_d2:
+            if len(sl_t) > 25 or len(sl_d1) > 35 or len(sl_d2) > 35:
+                cut_counts["sitelink"] += 1
+            page = str(row.get("page") or "").strip().lower()
+            ai_sitelinks.append((sl_t, sl_d1, sl_d2, page_paths.get(page, "/collections/all"), "ai"))
+    raw_sitelinks = [*ai_sitelinks, *[(*sl, "template") for sl in raw_sitelinks]][:4]
     sitelinks: list[dict] = []
-    for sl_t, sl_d1, sl_d2, sl_url in raw_sitelinks:
+    for sl_t, sl_d1, sl_d2, sl_url, src in raw_sitelinks:
         sitelinks.append({
             "title": _fit_google_text(_sanitize_banned_claims(sl_t, banned_claims), 25, fallback="Explore Catalog"),
-            "desc1": _fit_google_text(_sanitize_banned_claims(sl_d1, banned_claims), 35, fallback="Verified daily performance"),
+            "desc1": _fit_google_text(_sanitize_banned_claims(sl_d1, banned_claims), 35, fallback=_fit_google_text(pwhat, 35, fallback=prod_short)),
             "desc2": _fit_google_text(_sanitize_banned_claims(sl_d2, banned_claims), 35, fallback="Order direct online"),
             "url_hint": _clean_text(sl_url or "/collections/all"),
+            "source": src,
         })
 
     # Callouts (4 strings <= 25)
+    ai_callouts = [_clean_text(x) for x in (ai_data.get("callouts") or []) if isinstance(x, str) and _clean_text(x)]
     raw_callouts = [
+        *ai_callouts,
         spec_1,
         rebuttal_short,
         spec_2,
         f"Starts At {pprice}" if pprice else f"Direct From {brand_short}",
         proof_short,
-        "30-Day Return Guarantee",
     ]
     callouts: list[str] = []
-    for raw_c in raw_callouts:
-        fc = _fit_google_text(_sanitize_banned_claims(raw_c, banned_claims), 25)
+    callouts_from_ai = 0
+    for i_c, raw_c in enumerate(raw_callouts):
+        sanitized = _sanitize_banned_claims(raw_c, banned_claims)
+        fc = _fit_google_text(sanitized, 25)
         if fc and fc.lower() not in [x.lower() for x in callouts]:
+            if i_c < len(ai_callouts):
+                callouts_from_ai += 1
+                if len(sanitized) > 25:
+                    cut_counts["callout"] += 1
             callouts.append(fc)
         if len(callouts) == 4:
             break
     while len(callouts) < 4:
         callouts.append(_fit_google_text(f"{brand_short} Direct #{len(callouts) + 1}", 25))
+
+    # Who wrote it, and every place a platform limit changed an AI line
+    n_ai_lines = (sum(1 for x in [*headlines, *long_headlines, *descriptions, *sitelinks] if x.get("source") == "ai")
+                  + callouts_from_ai)
+    limit_notes = [
+        f"{n} AI {kind}(s) went over Google's {google_limits[kind]} character limit and were cut at a word break."
+        for kind, n in cut_counts.items() if n
+    ]
+    if n_ai_lines:
+        n_tmpl_hl = sum(1 for h_ in headlines if h_.get("source") != "ai")
+        n_tmpl_desc = sum(1 for d_ in descriptions if d_.get("source") != "ai")
+        if n_tmpl_hl or n_tmpl_desc:
+            limit_notes.append(
+                f"{n_tmpl_hl} of 15 headlines and {n_tmpl_desc} of {desc_target_count} descriptions came from the "
+                "fact-only template, because AI lines were taken out by the Brand Brain check, too alike, or missing.")
+    copy_label = _copy_label(copy_res, limit_notes, used_ai=n_ai_lines > 0)
+    ai_enriched = copy_label["copy_source"] == "ai"
 
     business_name = _fit_google_text(brand_name, 25, fallback="Official Store")
     shopping_titles = _build_shopping_titles(root, prod, brand_name, category)
@@ -6310,7 +7283,9 @@ def generate_google_copy_pack(
     upgrade_rationale = list(past_insights.get("upgrade_rationale") or [])
     if not upgrade_rationale:
         upgrade_rationale = [
-            f"Built 15 distinct <=30-char RSA headlines grounded in {brand_name} Brand Brain and {pname} specs.",
+            (f"AI wrote 15 distinct headlines of 30 characters or less for {pname}, checked against the {brand_name} "
+             "Brand Brain facts." if ai_enriched else
+             f"Built 15 distinct <=30-char RSA headlines from the {brand_name} Brand Brain facts and {pname} specs."),
             f"Front-loaded 3 Shopping Feed titles inside the 70-char matching zone (Product Type -> Material -> Colour -> Size -> Feature -> Brand).",
         ]
 
@@ -6339,6 +7314,7 @@ def generate_google_copy_pack(
         "past_headline_insights": past_insights,
         "upgrade_rationale": upgrade_rationale,
         "ai_enriched": ai_enriched,
+        **copy_label,
         "brain_hash": ctx.get("brain_hash") or "",
     })
     pack["validation"] = _validate_google_copy_pack(pack, desc_target_count)

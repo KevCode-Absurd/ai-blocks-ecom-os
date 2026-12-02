@@ -76,3 +76,17 @@ def reorder_order_status(root, body, ctx):
     if g:
         raise ValueError(g["why"])
     return _engine().set_order_status(root, body or {}, by=str(ctx.get("by") or ""))
+
+
+@post("desk/reorder/refresh_stock", role="editor", write=True)
+def reorder_refresh_stock(root, body, ctx):
+    """Read today's stock from the brand's own store (Shopify, WooCommerce or a shared sheet), read only."""
+    g = _gate(root, ctx)
+    if g:
+        raise ValueError(g["why"])
+    from core.engine import stock  # noqa: PLC0415
+    src = stock.source(root)
+    if src["route"] not in stock.LIVE_ROUTES:
+        raise ValueError("No store is connected for stock. Connect Shopify or WooCommerce on Sources, or keep "
+                         "inputs/stock.csv.")
+    return stock.pull(root)

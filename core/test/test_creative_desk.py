@@ -1087,3 +1087,329 @@ def test_copy_hygiene_helpers_on_messy_brand_files():
     assert not cd._is_button_label("UP TO 15") and cd._is_button_label("Shop Now")
     assert cd._looks_like_menu_text("Black Friday picks Earrings Chains Rings Bracelets Nosepins")
     assert not cd._looks_like_menu_text("Free shipping on orders above Rs 999")
+
+
+# ------------------------------------------------------------------ AI writes, the Brand Brain checks (2 Dec 2026)
+
+def _fake_writer(draft: dict, calls: list):
+    """Stands in for the owner's copywriting model: same draft for the first write and the one repair."""
+    def _w(prompt):
+        calls.append(prompt)
+        return json.loads(json.dumps(draft))
+    return _w
+
+
+def test_google_copy_pack_is_ai_written_with_limits_enforced_and_invented_claims_dropped(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    calls: list[str] = []
+    hl_texts = [
+        "Example Insulated Tumbler", "Cold For 18 Hours", "Leakproof Twist Gasket Lid", "No More Bag Leaks",
+        "Stays Dry On Your Laptop", "Fits Your Car Cupholder", "Built For Long Commutes", "Rated #1 By 50,000 Buyers",
+        "Ice Still There At 5 PM", "Buy Steel Tumbler Online", "A Desk Tumbler That Holds Up",
+        "Matte Coat Resists Scuffs", "Rs 1,490 Commuter Tumbler", "Shop The Official Store", "Sweat-Free Travel Mug",
+    ]
+    long_cut = ("The Example Insulated Tumbler keeps ice cold for 18 hours, seals with a twist gasket, and fits the "
+                "cupholder in your car on long drives")
+    draft = {
+        "headlines": [{"text": t, "angle": "Benefit", "pin": "H2" if t == "Cold For 18 Hours" else "none"} for t in hl_texts],
+        "long_headlines": [{"text": long_cut, "angle": "Benefit"}, *[
+            {"text": t, "angle": "Proof"} for t in (
+                "A twist gasket lid that keeps coffee in your cup, not your bag",
+                "Double wall steel, so your laptop stays dry at your desk",
+                "Ice from 8 AM still clinking at 5 PM, in a verified buyer's words",
+                "One tumbler for the train, the desk and the drive home",
+            )]],
+        "descriptions": [{"text": t, "angle": "Benefit", "pin": "none"} for t in (
+            "Cold for 18 hours and sealed with a twist gasket. Made for daily commutes.",
+            "A double wall keeps the outside dry, so it will not sweat on your laptop.",
+            "Fits most car cupholders. Matte coat that resists daily scuffs.",
+            "Example Insulated Tumbler, Rs 1,490, from the official store.",
+        )],
+        "sitelinks": [
+            {"title": "The Tumbler", "desc1": "Cold for 18 hours", "desc2": "Twist gasket lid", "page": "product"},
+            {"title": "Buyer Reviews", "desc1": "What commuters say", "desc2": "Verified buyer words", "page": "reviews"},
+            {"title": "French Press", "desc1": "Coffee that stays hot", "desc2": "Ceramic double wall", "page": "other_product"},
+            {"title": "Returns", "desc1": "30-day return guarantee", "desc2": "Pressure-tested lid", "page": "returns"},
+        ],
+        "callouts": ["Cold For 18 Hours", "Twist Gasket Lid", "Cupholder Base", "Matte Scuff Coat"],
+    }
+    pack = creative_desk.generate_google_copy_pack(
+        root, product="Example Insulated Tumbler", campaign_type="rsa_search", keywords=["buy steel tumbler"],
+        ai_caller=_fake_writer(draft, calls),
+    )
+    texts = [h["text"] for h in pack["headlines"]]
+    assert pack["copy_source"] == "ai" and pack["ai_enriched"] is True and pack["copy_model"] == "injected"
+    assert "Cold For 18 Hours" in texts
+    cold = next(h for h in pack["headlines"] if h["text"] == "Cold For 18 Hours")
+    assert cold["source"] == "ai" and cold["pin"] == "H2"
+    # The invented rank and number were flagged, kept after the repair, and taken out
+    assert len(calls) == 2
+    assert not any("50,000" in t or "#1" in t for t in texts)
+    assert any("taken out" in n for n in pack["copy_notes"])
+    # Platform limits stay hard: the long AI line was cut, and the pack says so
+    assert all(len(lh["text"]) <= 90 for lh in pack["long_headlines"])
+    assert any("long headline" in n and "cut at a word break" in n for n in pack["copy_notes"])
+    assert pack["validation"]["all_within_limits"] is True
+    assert len(pack["headlines"]) == 15 and sum(1 for h in pack["headlines"] if h["source"] == "ai") >= 13
+    assert pack["sitelinks"][0]["source"] == "ai" and pack["sitelinks"][3]["url_hint"] == "/pages/returns"
+    assert pack["callouts"][:2] == ["Cold For 18 Hours", "Twist Gasket Lid"]
+    assert _collect_em_dashes(pack) == []
+
+
+def test_static_headlines_hooks_video_and_creator_copy_written_by_ai(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # Static batch: one AI call for all slots; the offer line with no approved offer is dropped and filled
+    calls: list[str] = []
+    ads = {"ads": [
+        {"slot": 1, "headline": "Your bag stays dry", "subhead": "A twist gasket seals the lid on every commute.",
+         "body": "Toss it in your bag and go. It keeps ice cold for 18 hours.", "cta": "Shop Now"},
+        {"slot": 2, "headline": "No sweat on your laptop", "subhead": "The double wall keeps the outside dry.",
+         "body": "Now 40% off for this week only.", "cta": "See The Tumbler"},
+        {"slot": 3, "headline": "Ice at the end of the day", "subhead": "Cold from your first sip to your last.",
+         "body": "A verified buyer says the ice from 8 AM is still clinking at 5 PM.", "cta": "Order Direct"},
+    ]}
+    b = creative_desk.generate_static_batch(root, mode="static_sprint", count=3, ai_caller=_fake_writer(ads, calls))
+    items = b["items"]
+    assert b["copy_source"] == "ai" and b["batch"]["copy_source"] == "ai"
+    assert [it["headline"] for it in items] == ["Your bag stays dry", "No sweat on your laptop", "Ice at the end of the day"]
+    assert all(it["copy_source"] == "ai" for it in items)
+    assert "40%" not in items[1]["body_copy"] and items[1]["body_copy"]
+    assert any("taken out" in n for n in b["copy_notes"])
+    # The Brand Brain went in as facts, not as lines or taglines to reuse
+    assert "Rs 1,490" in calls[0]
+    assert "No more coffee leaks on your notebook" not in calls[0]
+    assert "Built for real commutes" not in calls[0] and "Cold on your last sip" not in calls[0]
+
+    # Headline angles: the brand_check model flags one line, the repair keeps it, so that angle falls back
+    angles = {"angles": [
+        {"id": "problem_first", "headline": "Tired of a wet laptop bag?", "subhead": "The twist gasket keeps every drop inside.",
+         "why_it_works": "Names the pain commuters feel.", "cta": "See The Fix"},
+        {"id": "specific_proof", "headline": "Ice at 8 AM, still there at 5 PM", "subhead": "In a verified buyer's own words.",
+         "why_it_works": "Uses a real review.", "cta": "Read Reviews"},
+        {"id": "objection_flip", "headline": "The comfiest lid you will ever sip from", "subhead": "It twists shut and stays shut.",
+         "why_it_works": "Answers the leak worry.", "cta": "Shop Now"},
+        {"id": "identity_callout", "headline": "For people who commute every day", "subhead": "Fits the cupholder, survives the bag.",
+         "why_it_works": "Speaks to commuters.", "cta": "Shop Now"},
+        {"id": "direct_benefit", "headline": "Cold for 18 hours", "subhead": "The Example Insulated Tumbler, Rs 1,490.",
+         "why_it_works": "Plain outcome and price.", "cta": "Order Direct"},
+    ]}
+
+    def checker(_system, _prompt):
+        return json.dumps({"issues": [{"field": "angles.2.headline", "kind": "voice", "quote": "comfiest lid",
+                                       "why": "Overblown; the brand is plain and practical."}]})
+
+    hl = creative_desk.generate_headline_angles(root, ai_caller=_fake_writer(angles, []), checker=checker)
+    by_id = {a["id"]: a for a in hl["headlines"]}
+    assert hl["copy_source"] == "ai" and "brand_check" in hl["brand_check"]["checked_by"]
+    assert by_id["problem_first"]["headline"] == "Tired of a wet laptop bag?" and by_id["problem_first"]["copy_source"] == "ai"
+    assert by_id["objection_flip"]["copy_source"] == "template" and "comfiest" not in by_id["objection_flip"]["headline"]
+    assert any("1 of 5 angles" in n for n in hl["copy_notes"])
+
+    # Hook pack
+    hooks = {"hooks": [{"slot": i + 1, "tactic": t, "hook_archetype": "Leak test", "awareness_stage": "Problem Aware",
+                        "spoken_line": f"Watch this bag toss, take {i + 1}.", "visual_cue": "Bag shaken over a desk",
+                        "on_screen_text": "Still dry"} for i, t in enumerate(creative_desk.HOOK_PACK_TACTICS)]}
+    hp = creative_desk.generate_hook_pack(root, count=4, ai_caller=_fake_writer(hooks, []))
+    assert hp["copy_source"] == "ai" and all(h_["copy_source"] == "ai" for h_ in hp["hooks"])
+    assert hp["hooks"][0]["spoken_line"] == "Watch this bag toss, take 1."
+
+    # Video script beats
+    script = {"title": "Bag toss test", "beats": {
+        "Hook": "I threw this in my bag upside down.", "Setup": "My last cup leaked on my laptop twice.",
+        "Demo": "This one has a twist gasket, so nothing gets out.", "Turn": "It is just a cup that does its job.",
+        "CTA": "Have a look if your bag keeps getting wet."},
+        "hook_variants": [{"tactic": "Skeptic", "awareness": "Solution Aware", "line": "I did not think a lid could matter this much."}]}
+    v = creative_desk.create_video_project(root, source_mode="scratch", duration_sec=30, ai_caller=_fake_writer(script, []))
+    s1 = v["stages"]["script"]
+    assert v["copy_source"] == "ai" and s1["copy_source"] == "ai"
+    assert s1["beat_outline"]["Hook"] == "I threw this in my bag upside down."
+    assert s1["five_beat_spine"][0]["spoken_line"] == "I threw this in my bag upside down."
+    assert any(hv["line"] == "I did not think a lid could matter this much." for hv in s1["hook_variants"])
+
+    # Paid creator script in the creator's voice
+    creator = {"beats": {"Hook": "Okay, honest test on my morning train.", "Setup": "My old cup always leaked in my bag.",
+                         "Demo": "Twist gasket, cupholder base, cold all day.", "Turn": "Not magic, it just works.",
+                         "CTA": "Link is in my bio."},
+               "hooks": ["Honest test on my morning train.", "My bag is finally dry.", "This lid surprised me."],
+               "talking_points": ["Show the lid twisting shut.", "Shake the bag on camera.", "Say how long it stayed cold."]}
+    an = creative_desk.analyze_creator_and_script(root, handle_or_url="@slow_coffee_home", ai_caller=_fake_writer(creator, []))
+    assert an["analysis"]["copy_source"] == "ai"
+    assert "[0-3s Hook" in an["analysis"]["custom_script"]
+    assert "honest test on my morning train" in an["analysis"]["custom_script"].lower()
+    assert an["analysis"]["hooks"][0] == "Honest test on my morning train."
+    assert _collect_em_dashes([b, hl, hp, v, an]) == []
+
+
+def test_creative_copy_falls_back_to_labelled_template_without_a_model(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    # The test suite sets ECOMOS_AI_OFF=1, so no model is reachable
+    outs = {
+        "static": creative_desk.generate_static_batch(root, mode="static_sprint", count=2),
+        "angles": creative_desk.generate_headline_angles(root),
+        "hooks": creative_desk.generate_hook_pack(root, count=4),
+        "video": creative_desk.create_video_project(root, source_mode="scratch")["stages"]["script"],
+        "google": creative_desk.generate_google_copy_pack(root, campaign_type="rsa_search"),
+        "creator": creative_desk.analyze_creator_and_script(root, handle_or_url="@slow_coffee_home")["analysis"],
+    }
+    for name, out in outs.items():
+        assert out["copy_source"] == "template", name
+        assert "fact-only template" in out["copy_notes"][0] and "AI writing is off" in out["copy_notes"][0], name
+    assert outs["google"]["ai_enriched"] is False
+    assert all(it["copy_source"] == "template" for it in outs["static"]["items"])
+    off = creative_desk.generate_static_batch(root, mode="static_sprint", count=1, use_ai=False)
+    assert "switched off" in off["copy_notes"][0]
+    pdp = creative_desk.generate_static_batch(root, mode="pdp_factory", count=2)
+    assert pdp["copy_source"] == "template" and "fixed frame" in pdp["copy_notes"][0]
+    pasted = creative_desk.create_video_project(root, source_mode="paste", raw_script="Hook line. Setup. Demo. Turn. CTA.")
+    assert pasted["stages"]["script"]["copy_source"] == "owner"
+
+
+def _fake_designer(calls: list, *, extra: str = "", fix_on_repair: bool = True, hexcode: str = "#2541B2"):
+    """Stands in for the design model: quotes the checked words it was given; `extra` is added to the first draft
+    (and to the repair too when fix_on_repair is False)."""
+    def _d(_system, prompt):
+        calls.append(prompt)
+        words = dict(re.findall(r'^- (headline|subhead|cta): "(.*)"$', prompt, re.M))
+        add = "" if ("YOUR LAST PROMPT" in prompt and fix_on_repair) else extra
+        text = (f"Close macro of the steel tumbler on a wet cafe table at dawn, low side light, 50mm lens, a soft wash "
+                f"of {hexcode} behind it and an oat linen surface. Headline \"{words.get('headline', '')}\" set large "
+                f"in the top left in a bold geometric sans, subhead \"{words.get('subhead', '')}\" under it in a light "
+                f"weight, button \"{words.get('cta', '')}\" bottom right. {add} The product fills the right two "
+                "thirds with beads of condensation on the steel, calm mood, plenty of clear space around the words.")
+        return json.dumps({"concept": "Dawn commute, cold cup", "prompt": text})
+    return _d
+
+
+_STATIC_ADS = {"ads": [
+    {"slot": 1, "headline": "Your bag stays dry", "subhead": "A twist gasket seals the lid on every commute.",
+     "body": "Toss it in your bag and go.", "cta": "Shop Now"},
+    {"slot": 2, "headline": "No sweat on your laptop", "subhead": "The double wall keeps the outside dry.",
+     "body": "Cold from your first sip to your last.", "cta": "See The Tumbler"},
+]}
+
+
+def _no_issues(_system, _prompt):
+    return json.dumps({"issues": []})
+
+
+def test_static_images_are_art_directed_by_ai_with_the_checked_words_verbatim(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    calls: list[str] = []
+    b = creative_desk.generate_static_batch(root, mode="static_sprint", count=2, ai_caller=_fake_writer(_STATIC_ADS, []),
+                                            designer=_fake_designer(calls), design_checker=_no_issues)
+    assert b["design_source"] == "ai" and b["batch"]["design_source"] == "ai" and b["design_model"] == "injected"
+    assert len(calls) == 2 and creative_desk._ART_WORKERS == 4
+    for it in b["items"]:
+        assert it["design_source"] == "ai" and it["design_concept"] == "Dawn commute, cold cup"
+        for key in ("prompt_nano_banana", "prompt_gpt_image"):
+            p = it[key]
+            assert "Close macro of the steel tumbler on a wet cafe table" in p, key
+            assert f"\"{it['headline']}\"" in p and f"\"{it['subhead']}\"" in p and f"\"{it['cta']}\"" in p
+            assert sorted(creative_desk._quoted_spans(p)) == sorted([it["headline"], it["subhead"], it["cta"]])
+            assert "solid pill CTA" not in p and it["aspect_ratio"] in p
+    # The context: design guide, brand colours, facts and reference photo; the layout library only as an idea
+    brief = calls[0]
+    assert "#2541B2" in brief and "Rs 1,490" in brief and "01_tumbler_cobalt.png" in brief
+    assert "LAYOUT IDEA (optional" in brief and "Visual Identity" in brief and "Cobalt Ink" in brief
+    assert '- headline: "Your bag stays dry"' in "\n".join(calls)
+    assert _collect_em_dashes(b) == []
+
+
+def test_art_direction_repairs_or_drops_extra_text_off_brand_colour_and_guide_breaks(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    claim = 'A round badge reads "Rated 5 stars by 10,000 commuters".'
+
+    # An extra quoted claim is caught and the one repair removes it
+    calls: list[str] = []
+    fixed = creative_desk.generate_static_batch(root, mode="static_sprint", count=1,
+                                                ai_caller=_fake_writer(_STATIC_ADS, []),
+                                                designer=_fake_designer(calls, extra=claim), design_checker=_no_issues)
+    it = fixed["items"][0]
+    assert len(calls) == 2 and "YOUR LAST PROMPT" in calls[1] and "Rated 5 stars" in calls[1]
+    assert it["design_source"] == "ai" and "Rated 5 stars" not in it["prompt_nano_banana"]
+    assert any("fixed them" in n for n in it["design_notes"])
+
+    # The repair keeps the claim: the item falls back to the labelled template prompt
+    calls = []
+    kept = creative_desk.generate_static_batch(root, mode="static_sprint", count=1,
+                                               ai_caller=_fake_writer(_STATIC_ADS, []),
+                                               designer=_fake_designer(calls, extra=claim, fix_on_repair=False),
+                                               design_checker=_no_issues)
+    it = kept["items"][0]
+    assert len(calls) == 2 and kept["design_source"] == "template" and it["design_source"] == "template"
+    assert "Rated 5 stars" not in it["prompt_nano_banana"] and "Typography system" in it["prompt_nano_banana"]
+    assert "not designed by AI" in it["design_notes"][0] and "checked on-image words" in it["design_notes"][0]
+
+    # No brand colour by hex: repaired once, then the template
+    off_colour = creative_desk.generate_static_batch(root, mode="static_sprint", count=1,
+                                                     ai_caller=_fake_writer(_STATIC_ADS, []),
+                                                     designer=_fake_designer([], hexcode="#FF00AA"),
+                                                     design_checker=_no_issues)
+    assert off_colour["items"][0]["design_source"] == "template"
+    assert "brand colour" in off_colour["items"][0]["design_notes"][0]
+
+    # The design guide check flags a rule the guide states: repaired once, then the template
+    def guide_checker(_system, prompt):
+        assert "DESIGN GUIDE" in prompt and "IMAGE PROMPT" in prompt
+        return json.dumps({"issues": [{"rule": "Never use Oat Canvas behind white text", "why": "Unreadable pair."}]})
+
+    ruled = creative_desk.generate_static_batch(root, mode="static_sprint", count=1,
+                                                ai_caller=_fake_writer(_STATIC_ADS, []),
+                                                designer=_fake_designer([]), design_checker=guide_checker)
+    assert ruled["items"][0]["design_source"] == "template"
+    assert "Oat Canvas" in ruled["items"][0]["design_notes"][0]
+
+
+def test_art_direction_falls_back_to_the_labelled_template_without_a_model(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    # The test suite sets ECOMOS_AI_OFF=1, so no design model is reachable
+    b = creative_desk.generate_static_batch(root, mode="static_sprint", count=2)
+    assert b["design_source"] == "template" and "AI writing is off" in b["design_notes"][0]
+    for it in b["items"]:
+        assert it["design_source"] == "template" and "not designed by AI" in it["design_notes"][0]
+        assert "Typography system" in it["prompt_nano_banana"]
+    off = creative_desk.generate_static_batch(root, mode="static_sprint", count=1, use_ai=False)
+    assert off["design_source"] == "template" and "switched off" in off["design_notes"][0]
+    pdp = creative_desk.generate_static_batch(root, mode="pdp_factory", count=2, designer=_fake_designer([]))
+    assert pdp["design_source"] == "template" and "PDP gallery frames" in pdp["design_notes"][0]
+
+
+_FILLER = ("full warranty", "risk-free", "verified daily performance", "built for everyday performance",
+           "30-day return", "direct guarantee", "built to last", "tested daily performance",
+           "star rating pill", "transit protection guarantee", "verified reviews", "verified buyer",
+           "verified testing", "everyday durability", "proven everyday quality", "reliable everyday performance",
+           "fast dispatch", "direct dispatch", "best sellers", "best-sellers", "verified craft", "verified quality",
+           "straightforward returns", "numeric proof badges", "durability with")
+_CLAIM_RE = re.compile(r"\b(warrant\w*|risk[- ]free|guarantee\w*|returns?|refund\w*|verified|tested|trusted|"
+                       r"best[- ]?sell\w*|star ratings?|dispatch|built to last|in stock)\b", re.I)
+
+
+def test_no_invented_template_filler_left(tmp_path):
+    src = Path(creative_desk.__file__).read_text(encoding="utf-8").lower()
+    assert [f for f in _FILLER if f in src] == []
+
+    # A brand whose files promise no returns, guarantee or reviews: the template output must not invent them
+    root = _seed_example_brand(tmp_path / "example-brand")
+    brand_brain.write_file(root, "customer-avatars.md", (
+        "# Customer Avatars: Example Craft\n\n> Last updated: 2026-12-01\n\n"
+        '## Avatar 1: "The Daily Commuter"\n*Carries coffee between home and desk*\n\n'
+        "### Why They Buy This Product\n- **Primary pain point**: Cups that leak in bags\n"
+        "- **Emotional driver**: An easy morning commute\n"), auto_strip_em_dash=True, log_change=False)
+    outs = [creative_desk.generate_google_copy_pack(root, campaign_type=t)
+            for t in ("rsa_search", "brand_defense", "competitor_comparison", "pmax_asset_group")]
+    outs.append(creative_desk.generate_static_batch(root, mode="static_sprint", count=5, use_ai=False)["items"])
+    outs.append(creative_desk.generate_static_batch(root, mode="pdp_factory", count=12, use_ai=False)["items"])
+
+    skip = {"copy_notes", "design_notes", "upgrade_rationale", "grounding_receipt", "guardrails_applied",
+            "brand_check", "past_audit", "past_headline_audit", "csv", "csv_text", "reference_asset", "visual_dna"}
+
+    def ad_text(o):
+        if isinstance(o, list):
+            return [t for x in o for t in ad_text(x)]
+        if isinstance(o, dict):
+            return [t for k, v in o.items() if k not in skip for t in ad_text(v)]
+        return [o] if isinstance(o, str) else []
+
+    hits = sorted({m.group(0).lower() for t in ad_text(outs) for m in _CLAIM_RE.finditer(t)})
+    assert hits == []

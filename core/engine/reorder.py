@@ -89,6 +89,9 @@ HORIZON = 800                          # days the forecast is worked out for
 SETTINGS_FILE = "outputs/reorder/settings.json"
 ORDERS_FILE = "outputs/reorder/orders.jsonl"
 HISTORY_FILE = "inputs/stock_history.csv"
+STORE_LABEL = {"shopify_api": "Shopify", "shopify_mcp": "Shopify", "woocommerce_api": "WooCommerce",
+               "csv_url": "your shared stock sheet"}
+STALE_HOURS = 6                        # the screen reads the store again when its counts are older than this
 AUTO = "auto"
 WINDOWS = ((7, 0.4), (14, 0.3), (28, 0.2), (56, 0.1))
 DAMP = 0.98
@@ -1311,6 +1314,19 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
     if not base:
         return _empty("The stock file has no rows.", src)
 
+    # Finished kits on hand already hold their parts: the next kit sales come from them, not from loose parts.
+    # Only for products made of two or more parts (a single-part listing is the part itself, sold on its own).
+    for k, it in list(base.items()):
+        comps = recipe_of.get(k) or []
+        if it["kind"] != "product" or len(comps) < 2 or not (it.get("on_hand") or 0) > 0:
+            continue
+        built = float(it["on_hand"])
+        for c, n in comps:
+            part = base.get(_key(c))
+            if part is not None and part["kind"] == "part":
+                part["arrivals"] = list(part.get("arrivals") or []) + [
+                    (today, built * float(n), f"already built into {built:,.0f} finished {it['name']} on hand")]
+
     # ---- forecasts
     def series_for(k: str, it: dict) -> tuple[list | None, date | None]:
         src_days = part_daily.get(k) if it["kind"] == "part" else daily.get(k)
@@ -1396,8 +1412,14 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
     need_now = [p for p in planned.values() if p["qty"] > 0 and p["status"] in ("sold_out", "order_now")]
     need_soon = [p for p in planned.values() if p["qty"] > 0 and p["status"] == "order_soon"]
 
+    # A product made from tracked parts costs nothing extra to make here: its cash is in the parts it uses.
+    for p in planned.values():
+        if p["kind"] == "product" and p["action"] == "make" and comp_info is not None:
+            p["cash_in_parts"] = True
+            p["cash_note"] = "Made from the parts in this plan: the cash to make it is counted on those parts."
+
     def tot(xs, f):
-        return _r(sum(float(x[f] or 0) for x in xs), 0)
+        return _r(sum(float(x[f] or 0) for x in xs if not x.get("cash_in_parts")), 0)
 
     cash_needed = {"now": tot(need_now, "cash"), "soon": tot(need_soon, "cash"), "total": tot(need_now + need_soon, "cash"),
                    "before_gst": tot(need_now + need_soon, "cost"), "gst": tot(need_now + need_soon, "gst"),
@@ -1418,7 +1440,7 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
     pri.sort(key=lambda x: (x[0], x[1]))
     run, prio = 0.0, []
     for _, _, urgent, p in pri:
-        c = float(p["cash"] or 0)
+        c = 0.0 if p.get("cash_in_parts") else float(p["cash"] or 0)
         fits = None if bal is None else (run + c <= bal + 1e-6)
         if fits or bal is None:
             run += c
@@ -1462,15 +1484,27 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
                         f"{a_err / a_act:.0%} on the total sold, and by {a_day / a_act:.0%} day by day "
                         f"({len(errs)} items with enough history)." if a_act else
                         f"Not enough history to test yet (needs {HOLDOUT + 28}+ days of sales).")}
+    store_name = STORE_LABEL.get(src["route"])
     if file_mtime:
-        stock_src = {"kind": "file", "file": src["file"], "route": src["route"], "updated": file_mtime.isoformat(timespec="minutes"),
-                     "note": f"Stock counts from {src['file']}, saved {file_mtime.date().isoformat()}."}
+        stock_src = {"kind": "store" if store_name else "file", "file": src["file"], "route": src["route"],
+                     "updated": file_mtime.isoformat(timespec="minutes"),
+                     "note": (f"Stock counts read from {store_name} on {file_mtime.strftime('%d %b at %H:%M')}."
+                              if store_name else f"Stock counts from {src['file']}, saved {file_mtime.date().isoformat()}.")}
         if comp_info and comp_info["n_estimated"]:
-            stock_src["note"] += f" {comp_info['n_estimated']} parts are not in the file and are estimated from purchases."
+            stock_src["note"] += (f" {comp_info['n_estimated']} parts are not tracked in "
+                                  f"{store_name or 'the file'} and are estimated from purchases.")
     else:
-        stock_src = {"kind": "estimate", "file": "founder.yaml", "route": "none", "updated": None,
-                     "note": "No stock file: parts left are an estimate (bought in founder.yaml stock purchases minus used "
-                             "by orders since launch). Add inputs/stock.csv for real counts.", "purchases": purchases_shown}
+        stock_src = {"kind": "estimate", "file": "founder.yaml", "route": src["route"], "updated": None,
+                     "note": ((f"{store_name} is connected but its stock has not been read yet: press Read stock from "
+                               f"{store_name}. Until then parts left are an estimate (bought minus used by orders).")
+                              if store_name else
+                              "No stock source: parts left are an estimate (bought in founder.yaml stock purchases minus "
+                              "used by orders since launch). Connect the store on Sources, or add inputs/stock.csv."),
+                     "purchases": purchases_shown}
+    stock_src["store"] = store_name
+    stock_src["can_refresh"] = bool(store_name)
+    stock_src["stale"] = bool(store_name) and (file_mtime is None or
+                                               (datetime.now() - file_mtime).total_seconds() > STALE_HOURS * 3600)
     weeks = [(today + timedelta(days=7 * w)).isoformat() for w in range(int(s["plan_weeks"]))]
     production = {"weeks": weeks, "rows": [{"key": p["key"], "name": p["name"], "kind": p["kind"], "action": p["action"],
                                             "lead_time_days": p["lead_time_days"], "weeks": p["weeks"],

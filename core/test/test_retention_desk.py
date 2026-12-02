@@ -860,3 +860,188 @@ def test_auto_picked_offer_skips_payment_terms_and_headline_skips_search_titles(
     assert rd._headline_phrase(kit) == "Made by hand, worn every day"  # noqa: SLF001
     assert rd._auto_offers({"offers": kit["offers"][:1]}) == []  # noqa: SLF001
     assert rd._headline_phrase({"key_phrases": ["Shop the sale"]}) == ""  # noqa: SLF001
+
+
+# ------------------------------------------------------------------ AI writes, the Brand Brain checks (2 Dec)
+
+def _writer(*replies):
+    """A fake copywriting model: returns the given JSON replies in order (the last one repeats)."""
+    calls = []
+
+    def call(system, prompt):
+        calls.append(prompt)
+        r = replies[min(len(calls) - 1, len(replies) - 1)]
+        return r if isinstance(r, str) else json.dumps(r)
+    call.calls = calls
+    return call
+
+
+def _no_issues(system, prompt):
+    return '{"issues": []}'
+
+
+def test_ai_writes_the_email_and_picks_the_layout(brand: Path):
+    kit = rd.get_brand_kit(brand)
+    granola = next(p["id"] for p in kit["products"] if "Granola" in p["title"])
+    draft = {"subject": "Breakfast, sorted for the week", "preview_text": "One jar of oat granola, made in small batches.",
+             "art_direction": sorted(rd._recipes()["art"])[0],
+             "blocks": [{"type": "text", "heading": "Morning plans", "body": "Mornings move fast.\n\nThis jar keeps up."},
+                        {"type": "hero", "eyebrow": "New in", "headline": "Granola that tastes like home",
+                         "subhead": "Small batches, nothing hidden on the label.", "cta_label": "See the jar",
+                         "product_id": granola},
+                        {"type": "proof", "heading": "From our kitchen table", "quote_indexes": [1]},
+                        {"type": "cta", "label": "Shop the pantry"}],
+             "why": "Lead with the morning rush, then the product."}
+    w = _writer(draft)
+    email = rd.generate_email(brand, {"purpose": "campaign", "goal": "sell more granola", "build": "blocks"}, writer=w, checker=_no_issues)
+    assert email["copy_source"] == "ai" and email["written_by"]["model"] == "injected"
+    assert [m["type"] for m in email["modules"]] == ["header", "text", "hero", "proof", "cta", "footer"]
+    assert email["subject"] == "Breakfast, sorted for the week"
+    hero = email["modules"][2]
+    gran = next(p for p in kit["products"] if p["id"] == granola)
+    assert hero["headline"] == "Granola that tastes like home"
+    assert not gran.get("url") or hero["cta_url"] == gran["url"]                        # the AI's lead product
+    assert email["modules"][3]["items"][0]["quote"] == kit["proof"][1]["quote"]        # reviews stay word for word
+    assert not any("AI writing was not reachable" in n for n in email["notes"])
+    # the Brand Brain went in as facts and voice, not as lines to reuse
+    assert "FACTS" in w.calls[0] and "Rs 450" in w.calls[0] and "superfood" in w.calls[0]
+    assert len(w.calls) == 1 and email["lint"]["ok"], email["lint"]["errors"]
+
+
+def test_ai_draft_with_invented_claims_is_repaired_then_dropped(brand: Path):
+    bad = {"subject": "A treat for you", "preview_text": "Something good from the pantry this week, made slowly.",
+           "blocks": [{"type": "hero", "headline": "Our cold brew kit", "subhead": "Made in small batches.",
+                       "cta_label": "Have a look"},
+                      {"type": "text", "body": "Take 40% off today. Our award-winning kit is back."},
+                      {"type": "cta", "label": "Shop now"}]}
+    w = _writer(bad)                       # the repair call returns the same bad draft
+    email = rd.generate_email(brand, {"purpose": "campaign", "build": "blocks"}, writer=w, checker=_no_issues)
+    assert len(w.calls) == 2 and "THE BRAND BRAIN CHECK FLAGGED" in w.calls[1]
+    assert "40%" not in email["html"] and "award-winning" not in email["html"]
+    assert "text" not in [m["type"] for m in email["modules"]]
+    assert any("taken out" in n for n in email["notes"])
+    assert email["written_by"]["issues_found"] >= 2 and email["written_by"]["issues_fixed"] == 0
+
+    fixed = dict(bad, blocks=[bad["blocks"][0], {"type": "text", "body": "The kit is back on the shelf."}, bad["blocks"][2]])
+    w2 = _writer(bad, fixed)
+    email2 = rd.generate_email(brand, {"purpose": "campaign", "build": "blocks"}, writer=w2, checker=_no_issues)
+    assert "The kit is back on the shelf." in email2["html"] and email2["written_by"]["issues_fixed"] >= 2
+
+
+def test_brand_check_model_flags_are_rewritten(brand: Path):
+    first = {"subject": "Hello from Lumen", "preview_text": "A short note from our kitchen about the spice tins.",
+             "blocks": [{"type": "hero", "headline": "Spices that cure cravings", "cta_label": "Look inside"},
+                        {"type": "cta", "label": "Shop"}]}
+    second = json.loads(json.dumps(first))
+    second["blocks"][0]["headline"] = "Spice tins for everyday cooking"
+
+    def checker(system, prompt):
+        if "cure cravings" in prompt.split("DRAFT", 1)[-1]:
+            return json.dumps({"issues": [{"field": "blocks.0.headline", "kind": "claim", "quote": "cure cravings",
+                                           "why": "a health claim the facts do not make"}]})
+        return '{"issues": []}'
+    email = rd.generate_email(brand, {"purpose": "campaign", "build": "blocks"}, writer=_writer(first, second), checker=checker)
+    assert "cure cravings" not in email["html"].lower()
+    assert "Spice tins for everyday cooking" in email["html"]
+    assert "brand_check" in email["written_by"]["checked_by"]
+
+
+def test_no_model_falls_back_to_a_labelled_template(brand: Path):
+    email = rd.generate_email(brand, {"purpose": "campaign"})        # the test suite turns AI writing off
+    assert email["copy_source"] == "template"
+    assert any("AI writing was not reachable" in n for n in email["notes"])
+
+
+def test_ai_writes_messages_and_compliance_parts_stay_fixed(brand: Path):
+    w = _writer({"sms": "Fresh granola jars are back on the shelf this week", "why": "simple restock note"})
+    msg = rd.generate_message(brand, {"channel": "sms", "jurisdiction": "IN"}, writer=w, checker=_no_issues)
+    assert msg["copy_source"] == "ai"
+    text = msg["sms"]["text"]
+    assert "fresh granola jars are back on the shelf this week" in text.lower()
+    assert text.startswith("Lumen Pantry:") and "{#var#}" in text                       # DLT form kept
+    wa = rd.generate_message(brand, {"channel": "whatsapp", "jurisdiction": "IN"},
+                             writer=_writer({"whatsapp_body": "Hi {{1}}, the cold brew kit is back.", "button": "See it"}),
+                             checker=_no_issues)
+    assert wa["whatsapp"]["body"].startswith("Hi {{1}}, the cold brew kit is back.")
+    assert any(b["type"] == "QUICK_REPLY" for b in wa["whatsapp"]["buttons"])            # opt-out button kept
+
+
+@needs_knowledge
+def test_flow_steps_are_written_with_the_whole_flow_in_view(brand: Path):
+    w = _writer({"subject": "Welcome in", "preview_text": "Here is what we make and why we make it this way.",
+                 "blocks": [{"type": "hero", "headline": "Welcome to the pantry", "cta_label": "Look around"},
+                            {"type": "text", "body": "We visit the farms ourselves."}],
+                 "sms": "Welcome to Lumen Pantry", "whatsapp_body": "Hi {{1}}, welcome.", "push_title": "Welcome",
+                 "push_body": "Glad you are here."})
+    flow = rd.generate_flow(brand, {"flow_key": "welcome", "channels": ["email"]}, writer=w, checker=_no_issues)
+    assert flow["steps"] and all("The whole flow" in c for c in w.calls)
+    first = rd.get_item(brand, flow["steps"][0]["message_ref"]["id"])
+    assert first.get("copy_source") == "ai"
+
+
+# ------------------------------------------------------------------ AI designs the whole email (2 Dec)
+
+def _designed(kit: dict, *, extra: str = "", cls: str = "kd-split") -> dict:
+    p = kit["products"][0]
+    img = rd._img_src(p.get("image"))
+    font = next((v for v in (kit.get("fonts") or {}).values() if isinstance(v, str)), "Georgia")
+    colour = next((v for v in (kit.get("colors") or {}).values() if isinstance(v, str)), "#123456")
+    pic = f'<img src="{img}" width="260" alt="{p["title"]}">' if img else ""
+    doc = ('<!DOCTYPE html><html><head><title>t</title><style>.kd-split td{vertical-align:top}</style></head>'
+           f'<body style="background:{colour};font-family:{font}">'
+           f'<table role="presentation" class="{cls}" width="600"><tr><td width="300">{pic}</td>'
+           f'<td width="300"><h1>Hello {{{{ first_name|default:"there" }}}}</h1><p>{p["title"]} is ready for you.</p>'
+           f'{extra}<table role="presentation"><tr><td data-cta="primary"><a href="{p["url"]}">See it</a></td></tr>'
+           '</table></td></tr></table><script>track()</script></body></html>')
+    return {"subject": "Something new in the pantry", "preview_text": "A first look at what we make, and why we make it.",
+            "html": doc, "design_notes": "split layout"}
+
+
+def test_ai_designs_the_whole_email_and_code_adds_footer_and_checks(brand: Path):
+    kit = rd.get_brand_kit(brand)
+    d = _designed(kit, extra="<p>Over 9,999 happy customers.</p>")
+    w = _writer(d, d)
+    email = rd.generate_email(brand, {"purpose": "campaign", "brief": "say hello"}, writer=w, checker=_no_issues)
+    h = email["html"]
+    assert email["design_source"] == "ai" and email["copy_source"] == "ai"
+    assert 'class="kd-split"' in h                                   # the AI's own layout, not a block
+    assert "Design and write" in w.calls[0] and "BRAND STYLE" in w.calls[0]
+    assert "<script" not in h and "track()" not in h
+    assert "9,999" not in h and any("9,999" in n for n in email["notes"])
+    assert h.count("{% unsubscribe %}") == 1 and "color-scheme" in h
+    assert "A first look at what we make" in h                        # hidden preview line
+    assert email["subject"] == "Something new in the pantry"
+    rules = {e["rule"] for e in email["lint"]["errors"]}
+    assert not rules & {"unsubscribe", "address", "cta_missing", "dark_mode_meta", "em_dash"}
+    assert "is ready for you." in email["text_version"] and "{% unsubscribe_url %}" in email["text_version"]
+    assert [m["type"] for m in email["modules"]] == ["footer"]
+    shown = rd.render_email_preview(brand, email["id"])
+    assert "Hello there" in shown and "first_name" not in shown and "first_name" in email["html"]
+
+
+def test_designed_email_changes_by_description_or_switches_to_blocks(brand: Path):
+    kit = rd.get_brand_kit(brand)
+    email = rd.generate_email(brand, {"purpose": "campaign"}, writer=_writer(_designed(kit)), checker=_no_issues)
+    with pytest.raises(ValueError, match="designed by AI"):
+        rd.revise_email(brand, email["id"], {"remove": 0})
+    w = _writer(_designed(kit, cls="kd-stack"))
+    changed = rd.revise_email(brand, email["id"], {"instruction": "stack the photo above the words"},
+                              writer=w, checker=_no_issues)
+    assert "kd-split" in w.calls[0] and "stack the photo above the words" in w.calls[0]   # the current email is in view
+    assert 'class="kd-stack"' in changed["html"] and changed["id"] == email["id"]
+    assert changed["notes"][0].startswith("Changed by AI")
+    blocks = {"subject": "Hello from the pantry", "preview_text": "What we make, and the people who make it, in one note.",
+              "blocks": [{"type": "hero", "headline": "Hello", "subhead": "Good to meet you.", "cta_label": "Look"},
+                         {"type": "text", "body": "We make food slowly."}]}
+    flat = rd.revise_email(brand, email["id"], {"to_blocks": True}, writer=_writer(blocks), checker=_no_issues)
+    assert flat["design_source"] == "blocks" and flat["id"] == email["id"] and not flat["designed_html"]
+    assert any(m["type"] == "hero" for m in flat["modules"])
+
+
+def test_design_failure_falls_back_to_ai_blocks_with_a_note(brand: Path):
+    blocks = {"subject": "Hello from the pantry", "preview_text": "What we make, and the people who make it, in one note.",
+              "blocks": [{"type": "hero", "headline": "Hello", "subhead": "Good to meet you.", "cta_label": "Look"},
+                         {"type": "text", "body": "We make food slowly."}]}
+    email = rd.generate_email(brand, {"purpose": "campaign"}, writer=_writer(blocks), checker=_no_issues)
+    assert email["design_source"] == "blocks" and email["copy_source"] == "ai"
+    assert any("AI design was not reachable" in n for n in email["notes"])

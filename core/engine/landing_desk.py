@@ -19,6 +19,12 @@ Hard rules:
     backups for 1-click rollback.
   - Never Fabricate Unassessed Data: uninspected interactive checkout/cart flows are marked
     `unassessed`, and missing speed/heatmap metrics never fabricate synthetic numbers.
+  - AI writes, the Brand Brain checks: page copy and structure (which sections, their order,
+    headings, image side, columns, colour bands) come from the owner's "copywriting" model via
+    core/engine/ai_writer.py. The Brand Brain goes in only as facts and voice for the check.
+    When no model is reachable the fact-only template builds the page, labelled
+    copy_source "template". Prices, links, images and review quotes are always filled in from
+    the facts, never written by the model.
 """
 
 from __future__ import annotations
@@ -45,7 +51,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from core import env_util
-from core.engine import brand_brain, brand_grounding
+from core.engine import ai_design, ai_writer, brand_brain, brand_grounding
 
 EM_DASH = "\u2014"
 
@@ -587,11 +593,12 @@ def _brand_truth(root: Path) -> dict:
         cod_allowed = True
 
     if cod_allowed is True:
-        payment_badge = "COD & Prepaid Accepted | Fast Dispatch"
+        payment_badge = "Cash on delivery and prepaid accepted"
     elif cod_allowed is False:
-        payment_badge = "Prepaid Orders Only | Verified Fast Dispatch"
+        payment_badge = "Prepaid orders only"
     else:
-        payment_badge = "Tracked Storefront Shipping | 30-Day Return Policy"
+        # Nothing on file about payment or returns: say only what every store checkout does, never a policy.
+        payment_badge = "Secure checkout"
 
     # Grounded quotes strictly from verified customer-avatars.md (never fabricated!)
     verified_quotes: list[dict] = []
@@ -675,42 +682,31 @@ def _brand_truth(root: Path) -> dict:
     }
 
 
-def _call_ai_text(root: Path, prompt: str, ai_caller=None) -> str:
-    """Optional AI enrichment helper with safe offline fallback."""
-    if ai_caller is not None:
-        try:
-            res = ai_caller(prompt)
-            if isinstance(res, dict):
-                return _clean_text(res.get("text") or res.get("content") or res.get("copy") or "")
-            if isinstance(res, str):
-                return _clean_text(res)
-        except Exception:  # noqa: BLE001
-            return ""
-        return ""
+def _as_caller(fn):
+    """Map an injected ai_caller onto ai_writer's (system, prompt) -> text shape.
 
-    env = env_util.load_env(root)
-    oai = (env.get("OPENAI_API_KEY") or "").strip()
-    if oai:
-        st, raw, _, _ = _call_fetcher(
-            None,
-            "https://api.openai.com/v1/chat/completions",
-            payload={
-                "model": "gpt-4o-mini",
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.4,
-            },
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {oai}"},
-            method="POST",
-            timeout=20,
-        )
-        if 200 <= st < 300 and raw:
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                txt = (((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                return _clean_text(txt)
-            except (ValueError, IndexError):
-                pass
-    return ""
+    Older callers take one argument (the prompt) and may return a dict with text/content/copy; a dict without those
+    keys is treated as the JSON draft itself."""
+    if fn is None:
+        return None
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+        two = any(p.kind == p.VAR_POSITIONAL for p in params) or len([
+            p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty
+        ]) >= 2
+    except (TypeError, ValueError):
+        two = False
+
+    def call(system: str, prompt: str) -> str:
+        res = fn(system, prompt) if two else fn(f"{system}\n\n{prompt}")
+        if isinstance(res, dict):
+            for k in ("text", "content", "copy"):
+                if isinstance(res.get(k), str):
+                    return res[k]
+            return json.dumps(res, ensure_ascii=False)
+        return str(res or "")
+
+    return call
 
 
 # ==================================================================
@@ -2085,6 +2081,11 @@ def get_builder_state(root: Path) -> dict:
     truth = _brand_truth(root)
     st = _load_pages_state(root)
     env = env_util.load_env(root)
+    try:
+        from core import models  # noqa: PLC0415
+        writing_model = str(models.choice(root, ai_writer.WRITE_TASK).get("model") or "")
+    except Exception:  # noqa: BLE001
+        writing_model = ""
     return {
         "brand_name": truth["brand_name"],
         "store_url": truth["store_url"],
@@ -2097,7 +2098,7 @@ def get_builder_state(root: Path) -> dict:
         "pages": st.get("pages") or [],
         "providers": {
             "firecrawl": bool(env.get("FIRECRAWL_API_KEY")),
-            "openai": bool(env.get("OPENAI_API_KEY")),
+            "ai_writing": {"on": ai_writer.ai_on(), "model": writing_model},
         },
         "updated_at": st.get("updated_at"),
     }
@@ -2965,6 +2966,31 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
     quiz_js = ""
     sticky_html = ""
 
+    def _bg(sec: dict, default_tint: bool) -> str:
+        # The writer may put any section on a soft colour band ("tint") or keep it plain.
+        bg = str(sec.get("background") or "").strip().lower()
+        if bg == "tint":
+            return " lp-tint"
+        if bg == "plain":
+            return ""
+        return " lp-tint" if default_tint else ""
+
+    def _flip(sec: dict) -> str:
+        # align "left" puts the image on the left of a two-column block.
+        return " lp-flip" if str(sec.get("align") or "").strip().lower() == "left" else ""
+
+    def _cols(sec: dict) -> str:
+        try:
+            n = int(sec.get("columns") or 0)
+        except (TypeError, ValueError):
+            n = 0
+        return f" lp-cols-{n}" if n in (2, 3, 4) else ""
+
+    def _risk(sec: dict) -> str:
+        # Template sections always carry a risk line; AI sections carry one only when the facts back it.
+        txt = sec.get("risk_reversal") if "risk_reversal" in sec else truth["payment_badge"]
+        return f'<div class="lp-risk">{_html.escape(txt)}</div>' if txt else ""
+
     for sec in sections:
         stype = sec.get("type") or ""
         if stype == "hero":
@@ -2983,11 +3009,12 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
                     for b in sec["bullets"]
                 ) + "</ul>"
             price_line = f'<div class="lp-price">{_html.escape(sec["price"])}</div>' if sec.get("price") else ""
+            stars_html = "" if sec.get("show_stars") is False else '<span class="lp-stars">&#9733;&#9733;&#9733;&#9733;&#9733;</span> '
             blocks_html.append(f"""
-<section class="lp-sec lp-hero" id="sec-{_html.escape(sec['id'])}">
-  <div class="lp-wrap lp-hero-grid">
+<section class="lp-sec lp-hero{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
+  <div class="lp-wrap lp-hero-grid{_flip(sec)}">
     <div class="lp-hero-copy">
-      <span class="lp-pill"><span class="lp-stars">&#9733;&#9733;&#9733;&#9733;&#9733;</span> {_html.escape(sec.get('badge') or brand)}</span>
+      <span class="lp-pill">{stars_html}{_html.escape(sec.get('badge') or brand)}</span>
       <h1>{_html.escape(sec.get('heading') or '')}</h1>
       <p class="lp-sub">{_html.escape(sec.get('subheading') or '')}</p>
       {bullets_html}
@@ -2995,7 +3022,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
       <div class="lp-cta-row">
         <a class="lp-btn" href="{_html.escape(sec.get('cta_url') or '#offer-stack')}">{_html.escape(sec.get('cta_label') or 'Shop Now')}</a>
       </div>
-      <div class="lp-risk">{_html.escape(sec.get('risk_reversal') or truth['payment_badge'])}</div>
+      {_risk(sec)}
     </div>
     <div class="lp-hero-media">
       {_media_box(hero_src, f"{brand} {truth['hero_product']}")}
@@ -3012,7 +3039,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
             )
         elif stype == "problem_story":
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap lp-narrow">
     <h2>{_html.escape(sec.get('heading') or '')}</h2>
     <p class="lp-prose">{_html.escape(sec.get('body') or '')}</p>
@@ -3021,7 +3048,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
         elif stype == "tried_everything":
             failed_li = "".join(f'<li>{_html.escape(x)}</li>' for x in (sec.get("failed_items") or []))
             blocks_html.append(f"""
-<section class="lp-sec lp-tint" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, True)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap lp-split">
     <div class="lp-card-box"><h3>What Fell Short</h3><ul class="lp-xlist">{failed_li}</ul></div>
     <div><h2>{_html.escape(sec.get('heading') or '')}</h2><p class="lp-prose">{_html.escape(sec.get('body') or '')}</p></div>
@@ -3030,9 +3057,9 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
         elif stype == "discovery_callout":
             chk_li = "".join(f'<li>{_html.escape(x)}</li>' for x in (sec.get("checks") or []))
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap lp-love-box">
-    <div class="lp-split">
+    <div class="lp-split{_flip(sec)}">
       <div>
         <span class="lp-eyebrow">The Discovery</span>
         <h2>{_html.escape(sec.get('heading') or '')}</h2>
@@ -3059,7 +3086,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
   </div>
 </article>""")
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or '')}</h2>
     <div class="lp-reasons">{''.join(cards)}</div>
@@ -3071,11 +3098,11 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
                 for it in (sec.get("items") or [])
             )
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or '')}</h2>
     <p class="lp-sub lp-center">{_html.escape(sec.get('subheading') or '')}</p>
-    <div class="lp-bento-grid">{cards}</div>
+    <div class="lp-bento-grid{_cols(sec)}">{cards}</div>
   </div>
 </section>""")
         elif stype == "comparison_table":
@@ -3084,7 +3111,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
                 for r in (sec.get("rows") or [])
             )
             blocks_html.append(f"""
-<section class="lp-sec lp-tint" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, True)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or '')}</h2>
     <table class="lp-cmp">
@@ -3097,7 +3124,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
             f_li = "".join(f'<li>{_html.escape(x)}</li>' for x in (sec.get("for_items") or []))
             nf_li = "".join(f'<li>{_html.escape(x)}</li>' for x in (sec.get("not_for_items") or []))
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap lp-split">
     <div class="lp-card-box"><h3>Built For You If</h3><ul class="lp-bullets">{f_li}</ul></div>
     <div class="lp-card-box"><h3>Not For You If</h3><ul class="lp-xlist">{nf_li}</ul></div>
@@ -3112,10 +3139,10 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
                 for it in (sec.get("items") or [])
             )
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or '')}</h2>
-    <div class="lp-rev-grid">{rcards}</div>
+    <div class="lp-rev-grid{_cols(sec)}">{rcards}</div>
   </div>
 </section>""")
         elif stype == "offer_stack":
@@ -3127,14 +3154,14 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
                 for i, o in enumerate(opts)
             )
             blocks_html.append(f"""
-<section class="lp-sec lp-tint" id="sec-offer_stack">
+<section class="lp-sec{_bg(sec, True)}" id="sec-offer_stack">
   <div class="lp-wrap lp-narrow">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or '')}</h2>
     <p class="lp-sub lp-center">{_html.escape(sec.get('subheading') or '')}</p>
     <div class="lp-bundle-opts">{opts_html}</div>
     <div class="lp-center" style="margin-top:16px">
       <a class="lp-btn" id="lp-offer-atc" href="{_html.escape(sec.get('cta_url') or '#')}">{_html.escape(sec.get('cta_label') or 'Add to Cart')}</a>
-      <div class="lp-risk">{_html.escape(sec.get('risk_reversal') or truth['payment_badge'])}</div>
+      {_risk(sec)}
     </div>
   </div>
 </section>""")
@@ -3142,7 +3169,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
             qcfg = sec.get("quiz_config") or page.get("quiz_config") or {}
             quiz_js = _quiz_engine_js_source(qcfg)
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-quiz_engine">
+<section class="lp-sec{_bg(sec, False)}" id="sec-quiz_engine">
   <div class="lp-wrap lp-narrow">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or '')}</h2>
     <p class="lp-sub lp-center">{_html.escape(sec.get('subheading') or '')}</p>
@@ -3155,7 +3182,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
                 for it in (sec.get("items") or [])
             )
             blocks_html.append(f"""
-<section class="lp-sec" id="sec-{_html.escape(sec['id'])}">
+<section class="lp-sec{_bg(sec, False)}" id="sec-{_html.escape(sec['id'])}">
   <div class="lp-wrap lp-narrow">
     <h2 class="lp-center">{_html.escape(sec.get('heading') or 'Frequently Asked Questions')}</h2>
     <div class="lp-faq-list">{faqs_html}</div>
@@ -3272,7 +3299,10 @@ h1{{font-size:clamp(28px,4.5vw,44px)}}h2{{font-size:clamp(22px,3vw,32px)}}
 .qz-res-badge{{display:inline-block;padding:4px 10px;border-radius:999px;background:var(--tint);color:var(--primary-d);font-size:12px;font-weight:700;margin-bottom:10px}}
 .qz-res-badge.is-nomatch{{background:#FFF0F0;color:#B4353C}}
 .qz-price{{font-size:22px;font-weight:700;margin:10px 0 14px}}
-@media(max-width:780px){{.lp-hero-grid,.lp-split,.lp-bento-grid,.lp-rev-grid,.lp-reason{{grid-template-columns:1fr}}.lp-reason.lp-rev .lp-reason-media{{order:0}}}}
+.lp-flip > :first-child{{order:2}}
+.lp-bento-grid.lp-cols-2,.lp-rev-grid.lp-cols-2{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.lp-bento-grid.lp-cols-4,.lp-rev-grid.lp-cols-4{{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:780px){{.lp-hero-grid,.lp-split,.lp-bento-grid,.lp-rev-grid,.lp-reason,.lp-bento-grid.lp-cols-2,.lp-rev-grid.lp-cols-2,.lp-bento-grid.lp-cols-4,.lp-rev-grid.lp-cols-4{{grid-template-columns:1fr}}.lp-reason.lp-rev .lp-reason-media{{order:0}}.lp-flip > :first-child{{order:0}}}}
 </style>
 </head>
 <body>
@@ -3292,9 +3322,80 @@ h1{{font-size:clamp(28px,4.5vw,44px)}}h2{{font-size:clamp(22px,3vw,32px)}}
     return _clean_text(doc)
 
 
+_LOCAL_ASSET_RE = re.compile(r"/api/desk/brandbrain/asset\?path=([^\"'()\s<>]+)|/api/brand/logo\b")
+
+
+def _local_asset_file(root: Path, url_match: re.Match) -> Path | None:
+    """The file behind a console asset URL, only inside the brand's own folders."""
+    root = Path(root)
+    if url_match.group(1):
+        rel = urllib.parse.unquote(_html.unescape(url_match.group(1)))
+        base = (root / "brand_brain" / "assets").resolve()
+        fp = (base / rel).resolve()
+        return fp if fp.is_file() and base in fp.parents else None
+    for cand in ("logo.svg", "logo.png", "logo.webp", "logo.jpg", "logo.jpeg"):
+        if (root / cand).is_file():
+            return root / cand
+    return None
+
+
+def _inline_local_assets(text: str, root: Path) -> str:
+    """Swap console asset URLs for data URIs so an exported page works on its own."""
+    def sub(m: re.Match) -> str:
+        fp = _local_asset_file(root, m)
+        if not fp or fp.stat().st_size > 2_000_000:
+            return m.group(0)
+        mime = mimetypes.guess_type(fp.name)[0] or "image/png"
+        return f"data:{mime};base64,{base64.b64encode(fp.read_bytes()).decode('ascii')}"
+    return _LOCAL_ASSET_RE.sub(sub, str(text or ""))
+
+
+def _is_designed(page: dict) -> bool:
+    return bool(isinstance(page.get("design"), dict) and str(page["design"].get("html") or "").strip())
+
+
+def _designed_body_and_css(page: dict, truth: dict) -> tuple[str, str, str]:
+    """(body html, css, quiz script) for a designed page, with the quiz engine mounted where the designer put it."""
+    d = page["design"]
+    body, css, quiz_js = str(d.get("html") or ""), str(d.get("css") or ""), ""
+    qcfg = d.get("quiz_config") or (page.get("quiz_config") if page.get("template_type") == "quiz" else None)
+    if qcfg and qcfg.get("steps"):
+        mount = '<div id="ecomos-quiz-root" class="qz-box"></div>'
+        span = _section_span(body, "quiz")
+        if span:
+            body = body[:span[1]] + mount + body[span[1]:]
+        else:
+            first = re.search(r"(?i)</section\s*>", body)
+            block = f'<section data-section="quiz" id="quiz">{mount}</section>'
+            body = body[:first.end()] + block + body[first.end():] if first else body + block
+        pal = truth["palette"]
+        css += _QUIZ_CSS.replace("__PD__", pal["primary_deep"]).replace("__P__", pal["primary"]).replace(
+            "__T__", pal["primary_tint"])
+        quiz_js = _quiz_engine_js_source(qcfg)
+    return body, css, quiz_js
+
+
+def _render_designed_html(page: dict, truth: dict, *, inline_local_assets: bool = False, root: Path | None = None) -> str:
+    d = page["design"]
+    body, css, quiz_js = _designed_body_and_css(page, truth)
+    doc = ai_design.web_document(d.get("title") or page.get("title") or truth["brand_name"], body, css,
+                                 d.get("fonts") or [])
+    if quiz_js:
+        doc = doc.replace("</body>", f"<script>{quiz_js}</script></body>", 1)
+    if inline_local_assets and root is not None:
+        doc = _inline_local_assets(doc, root)
+    return brand_brain.strip_em_dashes(doc)
+
+
+def _render_any_page(page: dict, truth: dict, *, inline_local_assets: bool = False, root: Path | None = None) -> str:
+    if _is_designed(page):
+        return _render_designed_html(page, truth, inline_local_assets=inline_local_assets, root=root)
+    return _render_sections_html(page, truth, inline_local_assets=inline_local_assets, root=root)
+
+
 def _persist_page_and_html(root: Path, page: dict) -> dict:
     truth = _brand_truth(root)
-    html_str = _render_sections_html(page, truth, inline_local_assets=False, root=root)
+    html_str = _render_any_page(page, truth, inline_local_assets=False, root=root)
     page["em_dash_count"] = html_str.count(EM_DASH) + json.dumps(page, ensure_ascii=False).count(EM_DASH)
     html_path = _pages_dir(root) / f"{page['id']}.html"
     html_path.write_text(html_str, encoding="utf-8")
@@ -3383,16 +3484,810 @@ def _clean_grounded_copy(text: str, grounding: dict | None, truth: dict | None =
     return cleaned, int(rep.get("score") or 0)
 
 
+# ------------------------------------------------------------------ AI writing (core/engine/ai_writer.py)
+#
+# The model picks the sections, their order, every line of copy and the layout options the renderer supports. The
+# Brand Brain goes in as FACTS (products, prices, reviews, offers, policies, brand identity) and VOICE (tone, banned
+# words and claims) for the check. Prices, links, images and review quotes are filled in here from the facts.
+
+AI_SECTION_TYPES: dict[str, str] = {
+    "hero": "the top of the page. Fields: heading, subheading, badge (a few words in a small pill), bullets (2 to 4 "
+            "short lines), cta_label, risk_reversal (one short line under the button, only from payment, shipping or "
+            "return facts; empty when there are none), align (\"right\" puts the product image on the right, "
+            "\"left\" on the left).",
+    "social_proof_bar": "a thin strip of trust lines. Fields: items (2 to 4 short lines, facts only).",
+    "problem_story": "a short story about the buyer's problem. Fields: heading, body (one paragraph).",
+    "tried_everything": "what buyers tried before. Fields: heading, body, failed_items (2 to 4 things that let them "
+                        "down; never name a real brand unless it is in FACTS competitors).",
+    "discovery_callout": "the moment the product fixes it, with a product image. Fields: heading, body, checks (2 to "
+                         "4 short lines), align (\"right\" or \"left\" for the image side).",
+    "five_reasons_list": "a numbered list of reasons, each with an image. Fields: heading, reasons (each {heading, "
+                         "body, cta_label}), align (\"alternate\" zig-zags the images, \"right\" keeps them on one "
+                         "side).",
+    "benefits_grid": "a grid of benefit cards. Fields: heading, subheading, items (2 to 6, each {title, body}), "
+                     "columns (2, 3 or 4).",
+    "comparison_table": "this product next to the alternative. Fields: heading, competitor (a name from FACTS "
+                        "competitors, or empty for other options in general), rows (2 to 5, each {feature, us, "
+                        "them}; \"them\" only from FACTS competitors).",
+    "who_for": "who it suits and who it does not. Fields: heading, for_items (2 to 4), not_for_items (1 to 3).",
+    "reviews": "real customer quotes, shown word for word. Fields: heading, quote_indexes (the index numbers of FACTS "
+               "reviews to show), columns (2, 3 or 4). Leave this section out when FACTS has no reviews.",
+    "offer_stack": "the buy box. Fields: heading, subheading, options (1 to 3, each {product_id from FACTS, name, "
+                   "sub, tag}; the price is filled in from the catalog), cta_label, risk_reversal.",
+    "quiz_engine": "the product finder quiz. Fields: heading, subheading, quiz (see QUIZ STEPS).",
+    "faq": "questions and answers. Fields: heading, items (3 to 6, each {q, a}; answers only from FACTS).",
+    "sticky_atc": "a buy bar fixed to the bottom on mobile with the product name and price. Fields: cta_label.",
+}
+AI_SINGLE_TYPES = frozenset({"hero", "offer_stack", "quiz_engine", "sticky_atc"})
+AI_SECTION_LABELS: dict[str, str] = {
+    "hero": "Hero", "social_proof_bar": "Trust strip", "problem_story": "Problem story",
+    "tried_everything": "What buyers tried first", "discovery_callout": "The discovery",
+    "five_reasons_list": "Five reasons", "benefits_grid": "Benefits grid", "comparison_table": "Comparison table",
+    "who_for": "Who it is for", "reviews": "Customer reviews", "offer_stack": "Offer and packages",
+    "quiz_engine": "Product finder quiz", "faq": "Questions and answers", "sticky_atc": "Mobile buy bar",
+}
+AI_PAGE_KINDS: dict[str, str] = {
+    "pdp": "A product page that sells the featured product.",
+    "advertorial": "A story-led page that reads like an article first and sells second.",
+    "five_reasons": "A listicle built on reasons to buy. It must include one five_reasons_list with exactly 5 reasons.",
+    "quiz": "A product finder page. It must include the quiz_engine section.",
+    "offer_lp": "A campaign page built around the approved offer.",
+}
+AI_PAGE_SCHEMA = ('{"title": "<short page title>", "layout_note": "<one line on why this order and layout>", '
+                  '"sections": [{"type": "<a section type>", "<field>": "<value>"}]}')
+AI_TEMPLATE_NOTE = "AI writing was not reachable, so this draft is built from Brand Brain facts only."
+AI_OFF_NOTE = "AI writing was turned off for this page, so this draft is built from Brand Brain facts only."
+AI_SECTION_FAIL_NOTE = "AI writing was not reachable, so this section was not rewritten. You can edit the words by hand."
+_AI_COPY_KEYS = ("heading", "subheading", "badge", "bullets", "body", "cta_label", "risk_reversal", "items",
+                 "failed_items", "checks", "reasons", "rows", "for_items", "not_for_items", "options")
+_AI_NOFILTER_KEYS = frozenset({"id", "type", "cta_url", "url", "image", "gallery", "preview_url", "next_step",
+                               "exclude_skus", "tags", "product_id", "background", "align", "copy_source"})
+
+
+def _txt(val, limit: int = 600) -> str:
+    return _clean_text(val)[:limit] if isinstance(val, (str, int, float)) and not isinstance(val, bool) else ""
+
+
+def _txt_list(val, n: int, limit: int = 200) -> list[str]:
+    items = val if isinstance(val, list) else []
+    return [t for t in (_txt(x, limit) for x in items) if t][:n]
+
+
+def _find_avatar(truth: dict, name: str = "") -> dict | None:
+    avs = truth.get("avatars") or []
+    if name:
+        nl = name.strip().lower()
+        hit = next((a for a in avs if nl and nl in str(a.get("name") or "").lower()), None)
+        if hit:
+            return hit
+    return avs[0] if avs else None
+
+
+def _ai_facts(truth: dict, prod: dict, av: dict | None, quiz_base: dict | None = None) -> dict:
+    """The Brand Brain as facts only: no taglines, pitches or winning headlines to reuse."""
+    def pfacts(p: dict) -> dict:
+        return {k: p.get(k) for k in ("id", "name", "price", "what_it_is", "key_features", "who_buys",
+                                       "core_benefit") if p.get(k)}
+
+    cod = truth.get("cod_allowed")
+    audience = None
+    objections: list[dict] = []
+    if av:
+        audience = {"name": av.get("name"), "pain_points": av.get("pain_points") or [],
+                    "emotional_driver": av.get("emotional_driver") or ""}
+        for ob in av.get("objections") or []:
+            if ob.get("objection") and ob.get("rebuttal"):
+                objections.append({"objection": _clean_text(ob["objection"]), "answer": _clean_text(ob["rebuttal"])})
+    facts = {
+        "brand": truth["brand_name"],
+        "category": truth.get("category"),
+        "currency": truth.get("currency"),
+        "featured_product": pfacts(prod),
+        "other_products": [pfacts(p) for p in (truth.get("catalog") or []) if p.get("id") != prod.get("id")][:7],
+        "price_range": truth.get("price_range"),
+        "product_claims_backed_by_facts": truth.get("usps") or [],
+        "about_the_brand": truth.get("story"),
+        "audience": audience,
+        "objections_and_answers": objections,
+        "reviews": [{"index": i, "quote": q["quote"], "author": q["author"]}
+                    for i, q in enumerate((truth.get("verified_quotes") or [])[:8])],
+        "approved_offers": truth.get("offers") or [],
+        "cash_on_delivery": ("available" if cod is True else "not offered, prepaid orders only" if cod is False else ""),
+        "competitors": [{k: c.get(k) for k in ("name", "positioning", "price_range", "gap") if c.get(k)}
+                        for c in (truth.get("competitors") or [])[:4]],
+        "brand_identity": {"colors": truth.get("palette"), "fonts": truth.get("typography"),
+                           "logo": "on file" if truth.get("logo") else "none"},
+    }
+    if quiz_base:
+        caps = sorted({int(o["max_price"]) for st in quiz_base.get("steps") or [] for o in st.get("options") or []
+                       if o.get("max_price") is not None})
+        facts["quiz_price_caps"] = caps
+    return facts
+
+
+def _ai_voice(truth: dict, grounding: dict | None) -> tuple[dict, list[str], list[str]]:
+    """Tone notes plus banned words and claims, used to check the draft (not to script it)."""
+    v = truth.get("voice") or {}
+    g = grounding or {}
+    banned_words = [str(w) for w in (g.get("banned_words") or []) if str(w).strip()]
+    banned_claims: list[str] = []
+    for c in [*(truth.get("banned_claims") or []), *(g.get("banned_claims") or [])]:
+        c = _clean_text(c)
+        if c and c.lower() not in [b.lower() for b in banned_claims]:
+            banned_claims.append(c)
+    voice = {"tone": v.get("personality") or "", "do": v.get("dos") or [], "do_not": v.get("donts") or [],
+             "banned_words": banned_words, "banned_claims": banned_claims}
+    return voice, banned_words, banned_claims
+
+
+def _quiz_outline(quiz_base: dict) -> str:
+    """The fixed quiz scoring, described so the writer can word each step and option."""
+    names = {s["id"]: s["name"] for s in quiz_base.get("skus") or []}
+    hints = {"q1_goal": "what they want", "q2_pain": "what matters most", "q2_home_style": "how they will use it",
+             "q3_budget": "budget", "q4_priority": "final tie-break"}
+    lines: list[str] = []
+    for st in quiz_base.get("steps") or []:
+        lines.append(f'step "{st["id"]}" ({hints.get(st["id"], "question")})')
+        for o in st.get("options") or []:
+            what: list[str] = []
+            pts = sorted((o.get("weights") or {}).items(), key=lambda kv: -kv[1])
+            if pts and len(pts) < len(names):
+                what.append("points to " + ", ".join(names.get(k, k) for k, _ in pts))
+            elif pts:
+                what.append("keeps every product in play")
+            if o.get("max_price") is not None:
+                what.append(f"price cap {int(o['max_price'])} {quiz_base.get('currency') or ''}".strip())
+            if not o.get("next_step"):
+                what.append("ends the quiz")
+            lines.append(f'  option "{o["id"]}": {"; ".join(what) or "neutral"}')
+    return "\n".join(lines)
+
+
+def _apply_quiz_copy(quiz_base: dict, quiz_raw) -> dict:
+    cfg = json.loads(json.dumps(quiz_base))
+    if not isinstance(quiz_raw, dict):
+        return cfg
+    for st in cfg.get("steps") or []:
+        src = quiz_raw.get(st["id"])
+        if not isinstance(src, dict):
+            continue
+        for k in ("title", "subtitle"):
+            if _txt(src.get(k), 160):
+                st[k] = _txt(src.get(k), 160)
+        opts = src.get("options")
+        if isinstance(opts, dict):
+            for o in st.get("options") or []:
+                lbl = _txt(opts.get(o["id"]), 96)
+                if lbl:
+                    o["label"] = lbl
+    return cfg
+
+
+def _section_guide(ttype: str) -> str:
+    lines = [f'- "{t}": {d}' for t, d in AI_SECTION_TYPES.items() if t != "quiz_engine" or ttype == "quiz"]
+    lines.append('Any section may also set "background": "plain" or "tint" (a soft band in the brand colour).')
+    return "\n".join(lines)
+
+
+def _ai_page_brief(truth: dict, prod: dict, av: dict | None, ttype: str, goal: str, quiz_base: dict | None,
+                   reference_order: list[str] | None = None, mirror: bool = False) -> str:
+    parts = [
+        f"Write and lay out a complete landing page for {truth['brand_name']}.",
+        f"Page kind: {TEMPLATE_LABELS[ttype]}. {AI_PAGE_KINDS[ttype]}",
+        f"Featured product: {prod['name']}.",
+    ]
+    if av:
+        parts.append(f"Main audience: {av.get('name')}.")
+    parts.append(f"Owner's goal for this page: {goal}." if goal else
+                 "Owner's goal for this page: sell the featured product to the main audience.")
+    parts.append("You decide which sections to use, their order, every heading and line, and the layout options. Use "
+                 "only the section types below. You may use a type more than once, except hero, offer_stack, "
+                 "quiz_engine and sticky_atc.")
+    if reference_order:
+        order = ", ".join(reference_order)
+        if mirror:
+            parts.append(f"The owner wants the same section order as a reference page: {order}. Keep that order and "
+                         "write every word fresh for this brand. Never copy words from another brand.")
+        else:
+            parts.append(f"A reference page the owner liked used this section order: {order}. Treat it as a starting "
+                         "point and change it if a different order sells better. Never copy words from another brand.")
+    parts.append("Product images, prices, links and review quotes are filled in for you from FACTS. Never write a "
+                 "review yourself: show reviews only by picking their index numbers.")
+    parts.append("The brand's colours, fonts and logo are fixed (FACTS brand_identity). You choose the layout: the "
+                 "section order, the image side, the number of columns and which sections sit on a colour band.")
+    if not truth.get("offers"):
+        parts.append("There is no approved offer. Do not mention a discount, sale, coupon or free shipping.")
+    if not truth.get("verified_quotes"):
+        parts.append("There are no verified reviews yet. Leave out the reviews section and do not claim star ratings "
+                     "or customer counts.")
+    parts.append("SECTION TYPES\n" + _section_guide(ttype))
+    if quiz_base:
+        parts.append("QUIZ STEPS (write the quiz field as {\"<step id>\": {\"title\": \"...\", \"subtitle\": \"...\", "
+                     "\"options\": {\"<option id>\": \"<label>\"}}}; the scoring is fixed)\n" + _quiz_outline(quiz_base))
+    return "\n\n".join(parts)
+
+
+def _section_from_ai(raw: dict, sid: str, truth: dict, prod: dict, quiz_base: dict | None,
+                     notes: list[str]) -> dict | None:
+    """One renderer section from the writer's JSON. Prices, links, images and quotes come from the facts."""
+    t = str(raw.get("type") or "").strip()
+    if t not in AI_SECTION_TYPES or (t == "quiz_engine" and not quiz_base):
+        return None
+    imgs = prod.get("images") or truth.get("assets") or []
+    gallery = [im["preview_url"] for im in imgs[:5] if im.get("preview_url")]
+    hero_img = gallery[0] if gallery else ""
+    cta_url = prod.get("url") or truth.get("store_url") or "#sec-offer_stack"
+    align = str(raw.get("align") or "").strip().lower()
+    sec: dict = {"id": sid, "type": t, "title": AI_SECTION_LABELS[t], "enabled": True, "copy_source": "ai"}
+    bg = str(raw.get("background") or "").strip().lower()
+    if bg in ("plain", "tint"):
+        sec["background"] = bg
+    head = _txt(raw.get("heading"), 160)
+
+    if t == "hero":
+        sec.update({
+            "heading": head or prod["name"],
+            "subheading": _txt(raw.get("subheading"), 320),
+            "badge": _txt(raw.get("badge"), 80),
+            "bullets": _txt_list(raw.get("bullets"), 4),
+            "price": prod.get("price") or "",
+            "cta_label": _txt(raw.get("cta_label"), 44) or f"Shop {prod['name']}",
+            "cta_url": cta_url,
+            "risk_reversal": _txt(raw.get("risk_reversal"), 160),
+            "image": hero_img,
+            "gallery": gallery,
+            "show_stars": bool(truth.get("verified_quotes")),
+            "align": "left" if align == "left" else "right",
+        })
+    elif t == "social_proof_bar":
+        items = _txt_list(raw.get("items"), 4, 90)
+        if not items:
+            return None
+        sec.update({"heading": head, "items": items})
+    elif t == "problem_story":
+        body = _txt(raw.get("body"), 1400)
+        if not (head or body):
+            return None
+        sec.update({"heading": head, "body": body})
+    elif t == "tried_everything":
+        sec.update({"heading": head, "body": _txt(raw.get("body"), 900),
+                    "failed_items": _txt_list(raw.get("failed_items"), 4)})
+        if not (head or sec["body"] or sec["failed_items"]):
+            return None
+    elif t == "discovery_callout":
+        sec.update({"heading": head, "body": _txt(raw.get("body"), 900), "checks": _txt_list(raw.get("checks"), 4),
+                    "image": hero_img, "align": "left" if align == "left" else "right"})
+        if not (head or sec["body"]):
+            return None
+    elif t == "five_reasons_list":
+        reasons = []
+        for r in (raw.get("reasons") if isinstance(raw.get("reasons"), list) else [])[:5]:
+            if not isinstance(r, dict):
+                continue
+            rh, rb = _txt(r.get("heading"), 120), _txt(r.get("body"), 600)
+            if not (rh or rb):
+                continue
+            i = len(reasons)
+            reasons.append({"number": f"{i + 1:02d}", "heading": rh, "body": rb,
+                            "cta_label": _txt(r.get("cta_label"), 40) or f"Shop {prod['name']}",
+                            "image": gallery[i] if len(gallery) > i else hero_img})
+        if not reasons:
+            return None
+        sec.update({"heading": head, "reasons": reasons,
+                    "design_variant": "A" if align in ("alternate", "zigzag", "zig-zag", "left") else "B"})
+    elif t == "benefits_grid":
+        items = []
+        for it in (raw.get("items") if isinstance(raw.get("items"), list) else [])[:6]:
+            if isinstance(it, dict) and (_txt(it.get("title"), 90) or _txt(it.get("body"), 400)):
+                items.append({"title": _txt(it.get("title"), 90), "body": _txt(it.get("body"), 400)})
+        if not items:
+            return None
+        sec.update({"heading": head, "subheading": _txt(raw.get("subheading"), 300), "items": items})
+        try:
+            if int(raw.get("columns") or 0) in (2, 3, 4):
+                sec["columns"] = int(raw["columns"])
+        except (TypeError, ValueError):
+            pass
+    elif t == "comparison_table":
+        comp_name = _txt(raw.get("competitor"), 80)
+        known = {str(c.get("name") or "").lower(): c.get("name") for c in truth.get("competitors") or []}
+        them_label = known.get(comp_name.lower()) or "Other options"
+        rows = []
+        for r in (raw.get("rows") if isinstance(raw.get("rows"), list) else [])[:5]:
+            if isinstance(r, dict) and _txt(r.get("feature"), 80) and _txt(r.get("us"), 200):
+                rows.append({"feature": _txt(r.get("feature"), 80), "us": _txt(r.get("us"), 200),
+                             "them": _txt(r.get("them"), 200)})
+        if not rows:
+            return None
+        sec.update({"heading": head, "us_label": prod["name"], "them_label": them_label, "rows": rows})
+    elif t == "who_for":
+        sec.update({"heading": head, "for_items": _txt_list(raw.get("for_items"), 4),
+                    "not_for_items": _txt_list(raw.get("not_for_items"), 3)})
+        if not sec["for_items"]:
+            return None
+    elif t == "reviews":
+        quotes = truth.get("verified_quotes") or []
+        if not quotes:
+            notes.append("The reviews section was left out because the Brand Brain has no verified customer quotes yet.")
+            return None
+        idxs: list[int] = []
+        for x in raw.get("quote_indexes") if isinstance(raw.get("quote_indexes"), list) else []:
+            try:
+                i = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < len(quotes) and i not in idxs:
+                idxs.append(i)
+        idxs = idxs[:6] or list(range(min(3, len(quotes))))
+        sec.update({"heading": head, "items": [
+            {"quote": quotes[i]["quote"], "author": quotes[i]["author"], "grounded": True,
+             "initials": "".join(w[0].upper() for w in str(quotes[i]["author"]).split()[:2]) or "VB"}
+            for i in idxs]})
+        try:
+            if int(raw.get("columns") or 0) in (2, 3, 4):
+                sec["columns"] = int(raw["columns"])
+        except (TypeError, ValueError):
+            pass
+    elif t == "offer_stack":
+        cat = truth.get("catalog") or [prod]
+        options = []
+        for o in (raw.get("options") if isinstance(raw.get("options"), list) else [])[:3]:
+            if not isinstance(o, dict):
+                continue
+            key = str(o.get("product_id") or "").strip().lower()
+            p = next((c for c in cat if key and key in (str(c.get("id") or "").lower(),
+                                                       str(c.get("name") or "").lower())), prod)
+            options.append({"name": _txt(o.get("name"), 90) or p["name"], "sub": _txt(o.get("sub"), 160),
+                            "price": p.get("price") or "", "tag": _txt(o.get("tag"), 30),
+                            "product_id": p.get("id") or ""})
+        if not options:
+            options = [{"name": prod["name"], "sub": "", "price": prod.get("price") or "", "tag": "",
+                        "product_id": prod.get("id") or ""}]
+        sec.update({"heading": head, "subheading": _txt(raw.get("subheading"), 300), "options": options,
+                    "cta_label": _txt(raw.get("cta_label"), 44) or f"Add {prod['name']} to cart",
+                    "cta_url": cta_url, "risk_reversal": _txt(raw.get("risk_reversal"), 160)})
+    elif t == "quiz_engine":
+        sec.update({"heading": head, "subheading": _txt(raw.get("subheading"), 300),
+                    "quiz_config": _apply_quiz_copy(quiz_base or {}, raw.get("quiz"))})
+    elif t == "faq":
+        items = []
+        for it in (raw.get("items") if isinstance(raw.get("items"), list) else [])[:8]:
+            if isinstance(it, dict) and _txt(it.get("q"), 200) and _txt(it.get("a"), 700):
+                items.append({"q": _txt(it.get("q"), 200), "a": _txt(it.get("a"), 700)})
+        if not items:
+            return None
+        sec.update({"heading": head, "items": items})
+    elif t == "sticky_atc":
+        sec.update({"heading": prod["name"], "price": prod.get("price") or "",
+                    "cta_label": _txt(raw.get("cta_label"), 30) or "Shop now", "cta_url": cta_url})
+    return sec
+
+
+def _filter_copy(obj, truth: dict, key: str = ""):
+    """Last guard on AI copy: no em dashes and no banned claim strings."""
+    if isinstance(obj, dict):
+        return {k: _filter_copy(v, truth, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_filter_copy(v, truth, key) for v in obj]
+    if isinstance(obj, str) and key not in _AI_NOFILTER_KEYS:
+        return _safe_copy_filter(obj, truth)
+    return obj
+
+
+def _plain_notes(notes: list[str], raw_secs: list) -> list[str]:
+    """Turn ai_writer field paths (sections.2.items.0.body) into words the owner can follow."""
+    def label(m: re.Match) -> str:
+        i = int(m.group(1))
+        raw = raw_secs[i] if 0 <= i < len(raw_secs) and isinstance(raw_secs[i], dict) else {}
+        name = AI_SECTION_LABELS.get(str(raw.get("type") or ""), "a")
+        field = m.group(2).split(".")[0].replace("_", " ")
+        return f"the {name} section ({field})"
+
+    return [_clean_text(re.sub(r"\bsections\.(\d+)\.([\w.]+)", label, n)) for n in notes]
+
+
+def _sections_from_ai(raw_secs: list, truth: dict, prod: dict, av: dict | None, ttype: str,
+                      quiz_base: dict | None, notes: list[str], *, goal: str = "",
+                      design_variant: str = "B") -> tuple[list[dict], dict]:
+    out: list[dict] = []
+    used: dict[str, int] = {}
+    for raw in raw_secs:
+        if not isinstance(raw, dict):
+            continue
+        t = str(raw.get("type") or "").strip()
+        if t not in AI_SECTION_TYPES or (t in AI_SINGLE_TYPES and t in used):
+            continue
+        n = used.get(t, 0) + 1
+        sec = _section_from_ai(raw, t if n == 1 else f"{t}_{n}", truth, prod, quiz_base, notes)
+        if sec:
+            used[t] = n
+            out.append(sec)
+    if not out:
+        return [], {}
+    insert_at = 1 if out[0]["type"] == "hero" else 0
+    if ttype == "quiz" and quiz_base and not any(s["type"] == "quiz_engine" for s in out):
+        out.insert(insert_at, {"id": "quiz_engine", "type": "quiz_engine", "title": AI_SECTION_LABELS["quiz_engine"],
+                               "enabled": True, "heading": f"{truth['brand_name']} product finder", "subheading": "",
+                               "quiz_config": quiz_base, "copy_source": "template"})
+        notes.append("The AI draft had no product finder, so the standard quiz was added with its usual wording.")
+    if ttype == "five_reasons":
+        idx = next((i for i, s in enumerate(out) if s["type"] == "five_reasons_list"), -1)
+        if idx < 0 or len(out[idx].get("reasons") or []) != 5:
+            tmpl, _ = _build_default_sections(truth, "five_reasons", prod, av, goal=goal, design_variant=design_variant)
+            tsec = next(s for s in tmpl if s["type"] == "five_reasons_list")
+            tsec["copy_source"] = "template"
+            if idx < 0:
+                out.insert(insert_at, tsec)
+            else:
+                out[idx] = tsec
+            notes.append("The AI draft did not have five usable reasons, so the reasons list uses the fact-only "
+                         "template wording.")
+    quiz_cfg = next((s.get("quiz_config") or {} for s in out if s["type"] == "quiz_engine"), {})
+    return _clean_obj(_filter_copy(out, truth)), _clean_obj(quiz_cfg)
+
+
+def _ai_write_page(root: Path, truth: dict, prod: dict, av: dict | None, *, ttype: str, goal: str = "",
+                   grounding: dict | None = None, reference_order: list[str] | None = None, mirror: bool = False,
+                   design_variant: str = "B", writer=None, checker=None) -> dict:
+    """Ask the owner's copywriting model for the whole page, checked against the Brand Brain.
+
+    Returns {ok, sections, quiz_config, title, meta} or {ok: False, error}."""
+    quiz_base = _build_quiz_config(truth, prod, av or {}) if ttype == "quiz" else None
+    voice, banned_words, banned_claims = _ai_voice(truth, grounding)
+    res = ai_writer.write_checked(
+        root, job="landing page",
+        brief=_ai_page_brief(truth, prod, av, ttype, goal, quiz_base, reference_order, mirror),
+        facts=_ai_facts(truth, prod, av, quiz_base), voice=voice, schema=AI_PAGE_SCHEMA,
+        offer_ok=bool(truth.get("offers")), banned_words=banned_words, banned_claims=banned_claims,
+        writer=_as_caller(writer), checker=_as_caller(checker),
+    )
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "no reply"}
+    data = res["data"]
+    raw_secs = data.get("sections") if isinstance(data.get("sections"), list) else []
+    open_issues = res.get("open_issues") or []
+    # a hero heading that is still wrong after the repair becomes the plain product name, never a blank H1
+    replace = {f"sections.{i}.heading": prod["name"] for i, s in enumerate(raw_secs)
+               if isinstance(s, dict) and s.get("type") == "hero"}
+    notes = _plain_notes(ai_writer.drop_open(data, open_issues, replace=replace), raw_secs)
+    sections, quiz_cfg = _sections_from_ai(raw_secs, truth, prod, av, ttype, quiz_base, notes, goal=goal,
+                                           design_variant=design_variant)
+    if not sections:
+        return {"ok": False, "error": "the AI draft had no sections this page builder can show"}
+    return {
+        "ok": True,
+        "sections": sections,
+        "quiz_config": quiz_cfg,
+        "title": _txt(data.get("title"), 120),
+        "meta": {
+            "copy_source": "ai",
+            "copy_model": res.get("model") or "",
+            "copy_notes": notes,
+            "copy_check": {
+                "checked_by": res.get("checked_by") or [],
+                "issues_found": int(res.get("issues_found") or 0),
+                "issues_fixed": int(res.get("issues_fixed") or 0),
+                "lines_dropped": len({i["field"] for i in open_issues}),
+            },
+            "layout_note": _txt(data.get("layout_note"), 240),
+        },
+    }
+
+
+def _template_meta(use_ai: bool, error: str | None = None) -> dict:
+    return {
+        "copy_source": "template",
+        "copy_model": "",
+        "copy_notes": [AI_TEMPLATE_NOTE if use_ai else AI_OFF_NOTE],
+        "copy_check": None,
+        "copy_error": _clean_text(error or "")[:200],
+        "layout_note": "",
+    }
+
+
+def _ai_rewrite_section(root: Path, truth: dict, page: dict, sec: dict, instruction: str, *, writer=None,
+                        checker=None) -> dict:
+    """Rewrite one section with the copywriting model; {ok, section, notes, model} or {ok: False, error}."""
+    t = str(sec.get("type") or "")
+    if t not in AI_SECTION_TYPES:
+        return {"ok": False, "error": "this kind of section cannot be rewritten by AI"}
+    prod = _pick_product(truth, page.get("product") or "")
+    av = _find_avatar(truth, page.get("target_avatar") or "")
+    quiz_base = (sec.get("quiz_config") or page.get("quiz_config")) if t == "quiz_engine" else None
+    grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+    voice, banned_words, banned_claims = _ai_voice(truth, grounding)
+
+    def strip_media(v):
+        if isinstance(v, dict):
+            return {k: strip_media(x) for k, x in v.items()
+                    if k not in ("image", "gallery", "cta_url", "url", "product_id", "grounded", "initials")}
+        if isinstance(v, list):
+            return [strip_media(x) for x in v]
+        return v
+
+    current = strip_media({k: sec[k] for k in _AI_COPY_KEYS if k in sec and not (t == "reviews" and k == "items")})
+    others = [f"- {s.get('type')}: {_clean_text(s.get('heading') or '')[:80]}"
+              for s in page.get("sections") or [] if s.get("id") != sec.get("id")]
+    brief = "\n\n".join([
+        f"Rewrite one section of a landing page for {truth['brand_name']}. Featured product: {prod['name']}.",
+        f"Section type: {t}. Keep this type.",
+        f"Owner's note: {instruction or 'Make it sharper and more specific.'}",
+        "CURRENT SECTION (the page's own words; rewrite freely)\n" + json.dumps(current, ensure_ascii=False),
+        "OTHER SECTIONS ON THE PAGE\n" + ("\n".join(others) or "- none"),
+        "Prices, links, images and review quotes are filled in for you from FACTS.",
+        "SECTION FIELDS\n" + f'- "{t}": {AI_SECTION_TYPES[t]}\nIt may also set "background": "plain" or "tint".',
+        *(["QUIZ STEPS\n" + _quiz_outline(quiz_base)] if quiz_base else []),
+    ])
+    res = ai_writer.write_checked(
+        root, job="landing page section", brief=brief, facts=_ai_facts(truth, prod, av, quiz_base), voice=voice,
+        schema='{"section": {"type": "%s", "<field>": "<value>"}}' % t, offer_ok=bool(truth.get("offers")),
+        banned_words=banned_words, banned_claims=banned_claims, writer=_as_caller(writer),
+        checker=_as_caller(checker), max_tokens=2500,
+    )
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "no reply"}
+    data = res["data"]
+    wrapped = isinstance(data.get("section"), dict)
+    raw = data["section"] if wrapped else data
+    raw["type"] = t
+    head_path = "section.heading" if wrapped else "heading"
+    dropped = ai_writer.drop_open(data, res.get("open_issues") or [],
+                                  replace={head_path: _clean_text(sec.get("heading") or prod["name"])})
+    label = AI_SECTION_LABELS[t]
+    notes = [_clean_text(re.sub(r"\bA line in (?:section\.)?([\w.]+)",
+                                lambda m: f"A line in the {label} section ({m.group(1).split('.')[0].replace('_', ' ')})",
+                                n)) for n in dropped]
+    new = _section_from_ai(raw, str(sec.get("id") or t), truth, prod, quiz_base, notes)
+    if not new:
+        return {"ok": False, "error": "the AI draft for this section was empty after the Brand Brain check"}
+    if t == "five_reasons_list" and page.get("template_type") == "five_reasons" and len(new.get("reasons") or []) != 5:
+        return {"ok": False, "error": "the AI draft did not keep exactly five reasons"}
+    new["enabled"] = sec.get("enabled", True)
+    for k in ("background", "align", "columns", "design_variant"):
+        if k in sec and k not in raw:
+            new[k] = sec[k]
+    return {"ok": True, "section": _clean_obj(_filter_copy(new, truth)), "notes": notes,
+            "model": res.get("model") or ""}
+
+
+# ------------------------------------------------------------------ AI design (core/engine/ai_design.py)
+#
+# First choice for every page: the "design" model designs the whole page (markup and CSS) with full freedom, using the
+# brand's design guide, its live page and the facts. ai_design checks safety, facts and brand basics. If no designer
+# answers, the section-JSON writer above fills the standard layout; if that fails too, the fact-only template does.
+#
+# Quiz pages: the scoring stays in code. The designer places <section data-section="quiz"> and may word the steps
+# (the "quiz" field); the tested quiz engine is mounted inside that section when the page renders.
+
+DESIGN_PAGE_SCHEMA = (
+    '{"title": "<short page title>", '
+    '"html": "<body markup only; each top-level part is <section data-section=\\"short-name\\">>", '
+    '"css": "<all CSS, mobile first, with @media rules for wider screens>", '
+    '"fonts": ["<Google Fonts CSS URL>"], '
+    '"design_notes": "<two or three plain lines on the layout and why>"__QUIZ__}'
+)
+DESIGN_QUIZ_FIELD = (', "quiz": {"<step id>": {"title": "...", "subtitle": "...", '
+                     '"options": {"<option id>": "<label>"}}}')
+AI_DESIGN_FALLBACK_NOTE = ("The AI designer did not return a usable page, so AI wrote the words into the standard "
+                           "layout instead.")
+AI_DESIGN_FAIL_NOTE = "AI design was not reachable, so the page was not changed."
+_QUIZ_CSS = """
+#ecomos-quiz-root{--primary:__P__;--primary-d:__PD__;--tint:__T__;border:1px solid rgba(0,0,0,.12);border-radius:16px;padding:24px;background:#fff;color:#111318;margin-top:16px;text-align:left}
+#ecomos-quiz-root .lp-btn{display:inline-flex;align-items:center;justify-content:center;padding:13px 26px;border-radius:999px;background:var(--primary);color:#fff;font-weight:700;text-decoration:none;border:0;cursor:pointer}
+#ecomos-quiz-root .qz-prog{height:6px;background:#ECEFF4;border-radius:999px;overflow:hidden;margin-bottom:16px}
+#ecomos-quiz-root .qz-prog i{display:block;height:100%;background:var(--primary)}
+#ecomos-quiz-root .qz-step-meta{font-size:12px;font-weight:700;text-transform:uppercase;color:var(--primary);margin-bottom:6px}
+#ecomos-quiz-root .qz-opts{display:grid;gap:10px;margin:16px 0}
+#ecomos-quiz-root .qz-opt{padding:14px 16px;border:1.5px solid rgba(0,0,0,.14);border-radius:10px;background:#fff;text-align:left;cursor:pointer;font-size:15px}
+#ecomos-quiz-root .qz-opt:hover,#ecomos-quiz-root .qz-opt.is-selected{border-color:var(--primary);background:var(--tint)}
+#ecomos-quiz-root .qz-nav{display:flex;justify-content:space-between;gap:10px;margin-top:16px}
+#ecomos-quiz-root .qz-btn-sec{padding:8px 16px;border:1px solid rgba(0,0,0,.18);border-radius:8px;background:#fff;cursor:pointer;font-weight:600}
+#ecomos-quiz-root .qz-res-badge{display:inline-block;padding:4px 10px;border-radius:999px;background:var(--tint);color:var(--primary-d);font-size:12px;font-weight:700;margin-bottom:10px}
+#ecomos-quiz-root .qz-res-badge.is-nomatch{background:#FFF0F0;color:#B4353C}
+#ecomos-quiz-root .qz-price{font-size:22px;font-weight:700;margin:10px 0 14px}
+"""
+
+
+def _design_images(truth: dict, prod: dict) -> list[dict]:
+    """Every image the designer may use, each with a plain line on what it shows."""
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(url: str, what: str):
+        if url and url not in seen:
+            seen.add(url)
+            out.append({"url": url, "what": what})
+
+    if truth.get("logo"):
+        add(str(truth["logo"]), f"{truth['brand_name']} logo")
+    for im in prod.get("images") or []:
+        add(im.get("preview_url") or "", f"product photo of {prod['name']} ({im.get('name') or 'image'})")
+    for im in truth.get("assets") or []:
+        add(im.get("preview_url") or "", f"brand photo, {im.get('product_group') or 'general'} ({im.get('name') or 'image'})")
+    return out[:16]
+
+
+def _design_links(truth: dict) -> list[str]:
+    links = [truth.get("store_url") or ""] + [p.get("url") or "" for p in truth.get("catalog") or []]
+    return [u for u in dict.fromkeys(links) if u]
+
+
+def _strip_css_comments(css: str) -> str:
+    return re.sub(r"(?s)/\*.*?\*/", "", str(css or ""))
+
+
+def _section_span(html_doc: str, name: str) -> tuple[int, int] | None:
+    """(start of the <section data-section=name> tag, index of its matching </section>)."""
+    m = re.search(rf'(?i)<section\b[^>]*\bdata-section="{re.escape(name)}"[^>]*>', html_doc)
+    if not m:
+        return None
+    depth, pos = 1, m.end()
+    for t in re.finditer(r"(?i)<(/?)section\b[^>]*>", html_doc[pos:]):
+        depth += -1 if t.group(1) else 1
+        if depth == 0:
+            return m.start(), pos + t.start()
+    return m.start(), len(html_doc)
+
+
+def _visible_text(html_doc: str) -> str:
+    s = re.sub(r"(?is)<(style|script)\b.*?</\1>", " ", str(html_doc or ""))
+    s = re.sub(r"(?s)<[^>]+>", "\n", s)
+    return "\n".join(x.strip() for x in _html.unescape(s).splitlines() if x.strip())
+
+
+def _design_brief(truth: dict, prod: dict, av: dict | None, ttype: str, goal: str, quiz_base: dict | None, *,
+                  reference: str = "", mirror: bool = False, instruction: str = "", section_name: str = "") -> str:
+    parts = [
+        f"Design and write a complete landing page for {truth['brand_name']}.",
+        f"Page kind: {TEMPLATE_LABELS[ttype]}. {AI_PAGE_KINDS[ttype]}",
+        f"Featured product: {prod['name']}" + (f" ({prod['price']})." if prod.get("price") else "."),
+    ]
+    if av:
+        parts.append(f"Main audience: {av.get('name')}.")
+    parts.append(f"Owner's goal for this page: {goal}." if goal else
+                 "Owner's goal for this page: sell the featured product to the main audience.")
+    if ttype == "five_reasons":
+        parts.append('Put the reasons in one <section data-section="reasons"> with exactly five reasons, each in its '
+                     "own <article>.")
+    if quiz_base:
+        parts.append('Place one <section data-section="quiz" id="quiz"> where the product finder belongs. Give it a '
+                     "heading and one short intro line only: the questions, scoring and result card are added inside "
+                     "that section by code. You may word each quiz step in the \"quiz\" field (see QUIZ STEPS). Link "
+                     'buttons that start the quiz to "#quiz".')
+    if not truth.get("offers"):
+        parts.append("There is no approved offer. Do not mention a discount, sale, coupon or free shipping.")
+    if not truth.get("verified_quotes"):
+        parts.append("There are no verified reviews yet. Do not show reviews, star ratings or customer counts.")
+    if reference:
+        if mirror:
+            parts.append("The owner wants this page to follow a reference page closely: match its section order, "
+                         "layout and look (colours, fonts, spacing, button shapes), with this brand's logo, and write "
+                         "every word fresh for this brand. Never copy words from another brand.")
+        else:
+            parts.append("The owner liked the structure of a reference page. Use its section order and layout as a "
+                         "starting point and change them where a different design sells better. Keep this brand's "
+                         "own colours and fonts. Never copy words from another brand.")
+        parts.append("REFERENCE PAGE (another site: structure and style only, none of its words)\n" + reference)
+    if instruction or section_name:
+        target = f"Change only the {section_name} section; keep every other section exactly as it is." if section_name \
+            else "Change the page as asked and keep everything else as it is."
+        parts.append(f"THE OWNER ASKED FOR A CHANGE: {instruction or 'Make it better.'}\n{target} EXISTING PAGE below "
+                     "is this page as it is now; return the whole page again with the change made.")
+    if quiz_base:
+        parts.append("QUIZ STEPS (the scoring is fixed)\n" + _quiz_outline(quiz_base))
+    return "\n\n".join(parts)
+
+
+def _five_reasons_warning(html_doc: str, sections: list[str]) -> str:
+    name = next((s for s in sections if "reason" in s.lower()), "")
+    if not name:
+        return "This five reasons page has no reasons section. Ask for a change to add one with five reasons."
+    span = _section_span(html_doc, name)
+    part = html_doc[span[0]:span[1]] if span else ""
+    n = max(len(re.findall(r"(?i)<article\b", part)), len(re.findall(r"(?i)<li\b", part)),
+            len(re.findall(r"(?i)<h3\b", part)))
+    return "" if n == 5 else f"This five reasons page should show exactly 5 reasons; the reasons section seems to have {n}."
+
+
+def _ai_design_page(root: Path, truth: dict, prod: dict, av: dict | None, *, ttype: str, goal: str = "",
+                    grounding: dict | None = None, reference: str = "", mirror: bool = False,
+                    current: dict | None = None, instruction: str = "", section_name: str = "",
+                    writer=None, checker=None) -> dict:
+    """The designer's whole page, checked by ai_design. {ok, design} or {ok: False, error}."""
+    quiz_base = None
+    if ttype == "quiz":
+        quiz_base = (current or {}).get("quiz_base") or _build_quiz_config(truth, prod, av or {})
+    voice, banned_words, banned_claims = _ai_voice(truth, grounding)
+    style = ai_design.brand_style(root, palette=truth.get("palette"), fonts=truth.get("typography"),
+                                  logo_url=str(truth.get("logo") or ""))
+    if current and current.get("html"):
+        existing = ("THIS PAGE AS IT IS NOW (title: " + str(current.get("title") or "") + ")\nCSS\n"
+                    + str(current.get("css") or "") + "\nHTML\n" + str(current.get("html") or ""))
+    else:
+        existing = ai_design.existing_page(root, truth.get("store_url") or "").get("digest") or ""
+    res = ai_design.design_checked(
+        root, medium="web", job="landing page",
+        brief=_design_brief(truth, prod, av, ttype, goal, quiz_base, reference=reference, mirror=mirror,
+                            instruction=instruction, section_name=section_name),
+        facts=_ai_facts(truth, prod, av, quiz_base), voice=voice, style=style, existing=existing,
+        images=_design_images(truth, prod), links=_design_links(truth),
+        schema=DESIGN_PAGE_SCHEMA.replace("__QUIZ__", DESIGN_QUIZ_FIELD if quiz_base else ""),
+        offer_ok=bool(truth.get("offers")), banned_words=banned_words, banned_claims=banned_claims,
+        writer=_as_caller(writer), checker=_as_caller(checker),
+    )
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "no reply"}
+    data = res.get("data") or {}
+    html_doc = str(res.get("html") or "")
+    sections = list(res.get("sections") or [])
+    notes = [_clean_text(n) for n in res.get("notes") or []]
+    warnings = [_clean_text(w) for w in res.get("design_warnings") or []]
+    if ttype == "five_reasons":
+        w = _five_reasons_warning(html_doc, sections)
+        if w:
+            warnings.append(w)
+    design = {
+        "title": _txt(data.get("title"), 120),
+        "html": html_doc,
+        "css": _strip_css_comments(res.get("css") or ""),
+        "fonts": list(res.get("fonts") or []),
+        "sections": sections,
+        "design_notes": _txt(data.get("design_notes"), 600),
+        "model": res.get("model") or "",
+        "notes": notes,
+        "design_warnings": warnings,
+        "removed": [_clean_text(r) for r in res.get("removed") or []],
+        "checked_by": res.get("checked_by") or [],
+        "issues_found": int(res.get("issues_found") or 0),
+        "issues_fixed": int(res.get("issues_fixed") or 0),
+    }
+    if quiz_base:
+        design["quiz_base"] = quiz_base
+        design["quiz_config"] = _apply_quiz_copy(quiz_base, data.get("quiz"))
+        if "quiz" not in sections:
+            design["notes"].append("The design had no quiz section, so the product finder was added after the first "
+                                   "section.")
+    return {"ok": True, "design": design}
+
+
+def _design_page_fields(design: dict, *, instruction: str = "") -> dict:
+    """Page fields for a designed page (labels, notes, the section list the UI shows)."""
+    return {
+        "design": design,
+        "copy_source": "ai_design",
+        "copy_model": design.get("model") or "",
+        "copy_notes": list(design.get("notes") or []),
+        "copy_check": {"checked_by": design.get("checked_by") or [], "issues_found": design.get("issues_found", 0),
+                       "issues_fixed": design.get("issues_fixed", 0), "lines_dropped": len(design.get("notes") or [])},
+        "copy_error": "",
+        "layout_note": design.get("design_notes") or "",
+        "quiz_config": design.get("quiz_config") or {},
+        "sections": [{"id": s, "type": "designed", "title": s.replace("-", " ").replace("_", " ").capitalize(),
+                      "enabled": True} for s in design.get("sections") or []],
+    }
+
+
+def _designed_grounding_score(design: dict, grounding: dict | None) -> int:
+    blob = _visible_text(design.get("html") or "")
+    if not blob:
+        return 0
+    return int(brand_grounding.lint_copy_quality(blob, grounding=grounding).get("score") or 0)
+
+
 def clone_url_structure(
     root: Path,
     source_url: str,
     template_hint: str = "pdp",
     fetcher=None,
-    use_ai: bool = False,
+    use_ai: bool = True,
     ai_caller=None,
     mode: str = "standard",
+    ai_checker=None,
 ) -> dict:
-    """Scrape public URL DOM hierarchy ONLY (never competitor copy/claims) and rebuild strictly on-brand."""
+    """Scrape public URL DOM hierarchy ONLY (never competitor copy/claims) and rebuild strictly on-brand.
+
+    With use_ai (the default) the owner's copywriting model writes the page, taking only the detected section order
+    as a hint; the fact-only template is the fallback. ai_caller / ai_checker replace the writer / checker models."""
     root = Path(root)
     target_url = _normalize_url(source_url)
     clone_mode = "faithful_mirror" if str(mode or "standard").strip().lower() in ("faithful_mirror", "mirror", "faithful") else "standard"
@@ -3477,19 +4372,36 @@ def clone_url_structure(
 
         sections, quiz_cfg = _build_default_sections(truth, hint, prod, None, cloned_order=detected)
 
+    # 1 the designer gets the reference page's structure and style with every run of text replaced by a word count;
+    # 2 the section writer gets only the detected section ORDER; 3 the template. No reference words reach a model.
+    copy_meta = _template_meta(use_ai)
+    ai_title = ""
+    designed: dict | None = None
+    kind = "pdp" if clone_mode == "faithful_mirror" else hint
     if use_ai:
-        ai_h = _call_ai_text(
-            root,
-            f"Write a crisp 8-word headline for {truth['brand_name']} {prod['name']} solving {truth['avatars'][0]['pain_points'][0] if truth['avatars'] and truth['avatars'][0].get('pain_points') else truth['category']}. Zero em dashes.",
-            ai_caller=ai_caller,
-        )
-        if ai_h and sections and sections[0].get("type") == "hero":
-            sections[0]["heading"], _ = _clean_grounded_copy(ai_h[:110], grounding, truth)
+        dz = _ai_design_page(root, truth, prod, _find_avatar(truth), ttype=kind, grounding=grounding,
+                             reference=ai_design.page_digest(html_txt, "", keep_text=False),
+                             mirror=clone_mode == "faithful_mirror", writer=ai_caller, checker=ai_checker)
+        if dz["ok"]:
+            designed = dz["design"]
+            fields = _design_page_fields(designed)
+            sections, quiz_cfg, ai_title = fields.pop("sections"), fields.pop("quiz_config"), designed["title"]
+            copy_meta = fields
+        else:
+            ai = _ai_write_page(root, truth, prod, _find_avatar(truth), ttype=kind, grounding=grounding,
+                                reference_order=detected, mirror=clone_mode == "faithful_mirror",
+                                writer=ai_caller, checker=ai_checker)
+            if ai["ok"]:
+                sections, quiz_cfg, ai_title, copy_meta = ai["sections"], ai["quiz_config"], ai["title"], ai["meta"]
+                copy_meta["copy_notes"] = [AI_DESIGN_FALLBACK_NOTE, *copy_meta["copy_notes"]]
+            else:
+                copy_meta = _template_meta(True, ai.get("error"))
 
-    title_raw = f"{truth['brand_name']} {prod['name']} ({'Faithful Mirror' if clone_mode == 'faithful_mirror' else TEMPLATE_LABELS[hint]})"
+    title_raw = ai_title or f"{truth['brand_name']} {prod['name']} ({'Faithful Mirror' if clone_mode == 'faithful_mirror' else TEMPLATE_LABELS[hint]})"
     title = _safe_copy_filter(title_raw, truth)
-    g_score = _score_page_grounding(sections, grounding)
+    g_score = _designed_grounding_score(designed, grounding) if designed else _score_page_grounding(sections, grounding)
     page = _clean_obj({
+        **copy_meta,
         "id": _new_id("lp"),
         "title": title,
         "slug": _safe_slug(title, hint),
@@ -3521,11 +4433,16 @@ def generate_funnel_page(
     title: str = "",
     goal: str = "",
     target_avatar: str = "",
-    use_ai: bool = False,
+    use_ai: bool = True,
     design_variant: str = "B",
     ai_caller=None,
+    ai_checker=None,
 ) -> dict:
-    """Build any of the 5 specialized D2C funnel templates strictly grounded in Brand Brain."""
+    """Build one of the 5 D2C page kinds.
+
+    With use_ai (the default) the owner's copywriting model writes the copy and picks the sections, order and layout,
+    and the Brand Brain checks it. When no model is reachable the fact-only template builds the page and the page is
+    marked copy_source "template". ai_caller / ai_checker replace the writer / checker models (tests)."""
     root = Path(root)
     ttype = str(template_type or "pdp").strip().lower()
     aliases = {
@@ -3548,29 +4465,44 @@ def generate_funnel_page(
         av = next((a for a in truth["avatars"] if al in a["name"].lower()), None)
     if not av and truth["avatars"]:
         av = truth["avatars"][0]
-
-    sections, quiz_cfg = _build_default_sections(
-        truth,
-        ttype,
-        prod,
-        av,
-        goal=_clean_text(goal),
-        design_variant=design_variant,
-    )
-
-    if use_ai:
-        ai_h = _call_ai_text(
-            root,
-            f"Refine this D2C {ttype} hero headline for {truth['brand_name']} ({prod['name']}). Voice: {truth['voice'].get('personality', 'direct')}. Zero em dashes.",
-            ai_caller=ai_caller,
-        )
-        if ai_h and sections and sections[0].get("type") == "hero":
-            sections[0]["heading"] = _safe_copy_filter(ai_h[:110], truth)
-
-    final_title = _safe_copy_filter(title or f"{truth['brand_name']} {prod['name']} - {TEMPLATE_LABELS[ttype]}", truth)
     grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
-    g_score = _score_page_grounding(sections, grounding)
+
+    sections: list[dict] | None = None
+    quiz_cfg: dict = {}
+    ai_title = ""
+    designed: dict | None = None
+    copy_meta = _template_meta(use_ai)
+    if use_ai:
+        # 1 the designer designs the whole page; 2 the section writer fills the standard layout; 3 the template
+        dz = _ai_design_page(root, truth, prod, av, ttype=ttype, goal=_clean_text(goal), grounding=grounding,
+                             writer=ai_caller, checker=ai_checker)
+        if dz["ok"]:
+            designed = dz["design"]
+            fields = _design_page_fields(designed)
+            sections, quiz_cfg, ai_title = fields.pop("sections"), fields.pop("quiz_config"), designed["title"]
+            copy_meta = fields
+        else:
+            ai = _ai_write_page(root, truth, prod, av, ttype=ttype, goal=_clean_text(goal), grounding=grounding,
+                                design_variant=design_variant, writer=ai_caller, checker=ai_checker)
+            if ai["ok"]:
+                sections, quiz_cfg, ai_title, copy_meta = ai["sections"], ai["quiz_config"], ai["title"], ai["meta"]
+                copy_meta["copy_notes"] = [AI_DESIGN_FALLBACK_NOTE, *copy_meta["copy_notes"]]
+            else:
+                copy_meta = _template_meta(True, ai.get("error"))
+    if sections is None:
+        sections, quiz_cfg = _build_default_sections(
+            truth,
+            ttype,
+            prod,
+            av,
+            goal=_clean_text(goal),
+            design_variant=design_variant,
+        )
+
+    final_title = _safe_copy_filter(title or ai_title or f"{truth['brand_name']} {prod['name']} - {TEMPLATE_LABELS[ttype]}", truth)
+    g_score = _designed_grounding_score(designed, grounding) if designed else _score_page_grounding(sections, grounding)
     page = _clean_obj({
+        **copy_meta,
         "id": _new_id("lp"),
         "title": final_title,
         "slug": _safe_slug(final_title, ttype),
@@ -3594,8 +4526,13 @@ def generate_funnel_page(
     return {"ok": True, "page": saved}
 
 
-def update_page_section(root: Path, page_id: str, action: str, payload: dict | None = None, ai_caller=None) -> dict:
-    """Reorder, toggle, edit, or revise landing page sections, stripping em dashes & validating markup."""
+def update_page_section(root: Path, page_id: str, action: str, payload: dict | None = None, ai_caller=None,
+                        ai_checker=None) -> dict:
+    """Reorder, toggle, edit, or rewrite landing page sections, stripping em dashes & validating markup.
+
+    revise (with an instruction), rewrite and regenerate with a section_id rewrite that section with AI, checked
+    against the Brand Brain; regenerate without a section_id rewrites the whole page. When no model is reachable the
+    words stay as they were and the result says so (rewritten False)."""
     root = Path(root)
     payload = dict(payload or {})
     st = _load_pages_state(root)
@@ -3606,6 +4543,49 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
     truth = _brand_truth(root)
     sections = list(page.get("sections") or [])
     act = str(action or "edit").strip().lower()
+    rewritten: bool | None = None
+    action_notes: list[str] = []
+
+    # ---- AI-designed pages: changes go back to the designer with the page as it is now
+    sid_in = str(payload.get("section_id") or payload.get("section") or "").strip()
+    instr_in = _safe_copy_filter(payload.get("instruction") or "", truth)
+    designed = _is_designed(page)
+    if designed:
+        copy_edit = any(payload.get(k) is not None for k in ("heading", "subheading", "body", "cta_label", "badge",
+                                                            "items", "bullets", "reasons", "options", "rows"))
+        if act in ("reorder", "toggle") or (act in ("edit", "revise") and copy_edit and not instr_in):
+            raise ValueError("This page was designed by AI. Describe the change you want and it will be redesigned.")
+        if act == "revise" and not instr_in:
+            raise ValueError("Describe the change you want.")
+    if (designed and act in ("revise", "rewrite", "regenerate")) or (act == "regenerate" and not sid_in):
+        if "title" in payload and payload["title"]:
+            page["title"] = _safe_copy_filter(payload["title"], truth)
+        prod = _pick_product(truth, page.get("product") or "")
+        av = _find_avatar(truth, page.get("target_avatar") or "")
+        ttype = page.get("template_type") if page.get("template_type") in TEMPLATE_TYPES else "pdp"
+        grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+        # a fresh design for "regenerate" with no note; otherwise the current design is changed as asked
+        current = page["design"] if designed and (instr_in or sid_in or act != "regenerate") else None
+        dz = _ai_design_page(root, truth, prod, av, ttype=ttype, goal=_clean_text(page.get("goal") or ""),
+                             grounding=grounding, current=current, instruction=instr_in,
+                             section_name=sid_in if current else "",
+                             mirror=page.get("clone_mode") == "faithful_mirror", writer=ai_caller, checker=ai_checker)
+        if dz["ok"]:
+            fields = _design_page_fields(dz["design"])
+            done = (f"The {sid_in} section was changed by AI" if current and sid_in else
+                    "The page was changed by AI" if current else "The page was designed again by AI")
+            fields["copy_notes"] = [f"{done} and checked against the Brand Brain.", *fields["copy_notes"]]
+            page.update(fields)
+            page["grounding_score"] = _designed_grounding_score(dz["design"], grounding)
+            page["updated_at"] = _now_iso()
+            saved = _persist_page_and_html(root, page)
+            return {"ok": True, "page": saved, "rewritten": True, "notes": fields["copy_notes"]}
+        if designed:
+            page["copy_notes"] = [*(page.get("copy_notes") or []), AI_DESIGN_FAIL_NOTE][-12:]
+            page["updated_at"] = _now_iso()
+            saved = _persist_page_and_html(root, page)
+            return {"ok": True, "page": saved, "rewritten": False, "notes": [AI_DESIGN_FAIL_NOTE]}
+        # not designed and no designer: fall through to the section writer below
 
     if act == "reorder":
         sec_ids = payload.get("section_ids")
@@ -3632,7 +4612,7 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
         if not sec:
             raise ValueError(f"Section '{sid}' not found")
         sec["enabled"] = bool(payload["enabled"]) if "enabled" in payload else not bool(sec.get("enabled", True))
-    elif act in ("edit", "revise"):
+    elif act in ("edit", "revise", "rewrite") or (act == "regenerate" and str(payload.get("section_id") or "").strip()):
         if "title" in payload and payload["title"] is not None:
             page["title"] = _safe_copy_filter(payload["title"], truth)
         if "status" in payload and payload["status"] in ("draft", "reviewed", "ready"):
@@ -3651,26 +4631,61 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
                     if list_k == "reasons" and page.get("template_type") == "five_reasons" and len(val) != 5:
                         raise ValueError("Five Reasons template must maintain exactly 5 reasons")
                     sec[list_k] = val
-            if act == "revise" and payload.get("instruction"):
-                instr = _safe_copy_filter(payload["instruction"], truth)
-                ai_txt = _call_ai_text(
-                    root,
-                    f"Revise section '{sec.get('title')}' for {truth['brand_name']}: {instr}. Current heading: {sec.get('heading')}. Zero em dashes.",
-                    ai_caller=ai_caller,
-                )
-                if ai_txt:
-                    sec["subheading"] = _safe_copy_filter(ai_txt[:220], truth)
+            wants_ai = act in ("rewrite", "regenerate") or (act == "revise" and payload.get("instruction"))
+            if wants_ai:
+                instr = _safe_copy_filter(payload.get("instruction") or "", truth)
+                r = _ai_rewrite_section(root, truth, page, sec, instr, writer=ai_caller, checker=ai_checker)
+                if r["ok"]:
+                    sections = [r["section"] if s is sec else s for s in sections]
+                    rewritten = True
+                    action_notes = [f"The {AI_SECTION_LABELS.get(sec.get('type') or '', 'page')} section was "
+                                    f"rewritten by AI and checked against the Brand Brain.", *r["notes"]]
+                    if page.get("copy_source") != "ai":
+                        page["copy_source"] = "mixed"
+                    page["copy_model"] = r["model"] or page.get("copy_model") or ""
                 else:
-                    sec["subheading"] = _safe_copy_filter(f"{sec.get('subheading', '')} ({instr})".strip(), truth)
+                    rewritten = False
+                    action_notes = [AI_SECTION_FAIL_NOTE]
+    elif act == "regenerate":
+        # the whole page, written again by AI in the same page kind
+        prod = _pick_product(truth, page.get("product") or "")
+        av = _find_avatar(truth, page.get("target_avatar") or "")
+        ttype = page.get("template_type") if page.get("template_type") in TEMPLATE_TYPES else "pdp"
+        cloned = page.get("source_mode") == "cloned_url"
+        ai = _ai_write_page(
+            root, truth, prod, av, ttype=ttype, goal=_clean_text(page.get("goal") or ""),
+            grounding=brand_grounding.build_grounding_packet(root, product_name=prod["name"]),
+            reference_order=page.get("detected_hierarchy") if cloned else None,
+            mirror=page.get("clone_mode") == "faithful_mirror", design_variant=page.get("design_variant") or "B",
+            writer=ai_caller, checker=ai_checker,
+        )
+        if ai["ok"]:
+            sections = ai["sections"]
+            page["quiz_config"] = ai["quiz_config"]
+            page.update(ai["meta"])
+            rewritten = True
+            action_notes = list(ai["meta"]["copy_notes"])
+        else:
+            rewritten = False
+            action_notes = ["AI writing was not reachable, so the page was not rewritten."]
     else:
         raise ValueError(f"Unsupported section action '{action}'")
 
+    if action_notes:
+        page["copy_notes"] = [*(page.get("copy_notes") or []), *action_notes][-12:]
     page["sections"] = _clean_obj(sections)
+    quiz_sec = next((s for s in page["sections"] if s.get("type") == "quiz_engine"), None)
+    if quiz_sec and quiz_sec.get("quiz_config"):
+        page["quiz_config"] = quiz_sec["quiz_config"]
     grounding = brand_grounding.build_grounding_packet(root, product_name=page.get("product") or "")
     page["grounding_score"] = _score_page_grounding(page["sections"], grounding)
     page["updated_at"] = _now_iso()
     saved = _persist_page_and_html(root, page)
-    return {"ok": True, "page": saved}
+    out = {"ok": True, "page": saved}
+    if rewritten is not None:
+        out["rewritten"] = rewritten
+        out["notes"] = action_notes
+    return out
 
 
 def render_page_html(root: Path, page_id: str) -> bytes:
@@ -3681,6 +4696,8 @@ def render_page_html(root: Path, page_id: str) -> bytes:
     if not page:
         raise ValueError(f"Landing page '{page_id}' not found")
     truth = _brand_truth(root)
+    if _is_designed(page):
+        return _render_designed_html(page, truth, root=root).encode("utf-8")
     html_str = _render_sections_html(page, truth, inline_local_assets=False, root=root)
     return _clean_text(html_str).encode("utf-8")
 
@@ -3971,6 +4988,70 @@ def _build_shopify_os2_pack(root: Path, page: dict, truth: dict) -> tuple[bytes,
     return buf.getvalue(), f"{sec_name}-shopify-os2.zip"
 
 
+def _liquid_safe(text: str) -> str:
+    """Keep AI markup and CSS from being read as Liquid tags."""
+    return str(text or "").replace("{{", "{ {").replace("{%", "{ %")
+
+
+def _build_shopify_designed_pack(root: Path, page: dict, truth: dict) -> tuple[bytes, str]:
+    """One custom OS 2.0 section holding the AI design as it is: its markup, a <style> with its CSS and its font
+    links. The brand images it uses ship in assets/ and are linked with asset_url."""
+    slug = _safe_slug(page.get("slug") or page.get("title") or "ecomos-lp")
+    sec_name = f"ecomos-{slug}"
+    brand = truth["brand_name"]
+    body, css, quiz_js = _designed_body_and_css(page, truth)
+    body, css = _liquid_safe(body), _liquid_safe(css)
+
+    shipped: dict[str, tuple[str, bytes]] = {}
+
+    def to_asset(m: re.Match) -> str:
+        fp = _local_asset_file(root, m)
+        if not fp:
+            return m.group(0)
+        key = str(fp)
+        if key not in shipped:
+            shipped[key] = (f"{sec_name}-{len(shipped) + 1}{fp.suffix.lower()}", fp.read_bytes())
+        return "{{ '" + shipped[key][0] + "' | asset_url }}"
+
+    body = _LOCAL_ASSET_RE.sub(to_asset, body)
+    css = _LOCAL_ASSET_RE.sub(to_asset, css)
+    font_links = "\n".join(f'<link rel="stylesheet" href="{_html.escape(u)}">' for u in page["design"].get("fonts") or [])
+    schema_obj = {"name": f"{brand} page"[:25], "tag": "section", "class": "ecomos-designed-section",
+                  "settings": [], "presets": [{"name": f"{brand} designed page"[:50]}]}
+    liquid = brand_brain.strip_em_dashes(
+        "{%- comment -%} Designed by AI and checked against the Brand Brain. Edit the words here or ask for a change "
+        "in the console. {%- endcomment -%}\n"
+        f"{font_links}\n<style>\n{css}\n</style>\n"
+        f'<div class="ecomos-designed-page">\n{body}\n</div>\n'
+        + (f"<script>{_liquid_safe(quiz_js)}</script>\n" if quiz_js else "")
+        + "\n{% schema %}\n" + json.dumps(schema_obj, ensure_ascii=False, indent=2) + "\n{% endschema %}\n")
+    template_obj = {"sections": {"main": {"type": sec_name, "settings": {}}}, "order": ["main"]}
+    readme = brand_brain.strip_em_dashes(
+        f"# {brand}: Shopify Online Store 2.0 page ({sec_name})\n\n"
+        "This page was designed by AI and checked against the Brand Brain. The section holds the full design.\n\n"
+        "## Files\n"
+        f"- `sections/{sec_name}.liquid`: the page markup, its CSS and font links\n"
+        f"- `templates/page.{slug}.json`: a page template that uses the section\n"
+        + "".join(f"- `assets/{fn}`: brand image used on the page\n" for fn, _ in shipped.values())
+        + "\n## Install\n"
+        "1. In Shopify Admin go to Online Store, Themes, Edit code.\n"
+        f"2. Upload `sections/{sec_name}.liquid` to sections, the images to assets, and `templates/page.{slug}.json` "
+        "to templates.\n"
+        f"3. Create a page under Online Store, Pages, and pick the template `{slug}`.\n\n"
+        "## Check before you publish\n"
+        "- The design CSS may style the whole page, including your theme header. Preview it first.\n"
+        "- Buttons link to your store pages; set them to a product form in the theme editor if you want add to cart "
+        "on the page.\n")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"sections/{sec_name}.liquid", liquid.encode("utf-8"))
+        zf.writestr(f"templates/page.{slug}.json", json.dumps(template_obj, ensure_ascii=False, indent=2).encode("utf-8"))
+        for fn, fbytes in shipped.values():
+            zf.writestr(f"assets/{fn}", fbytes)
+        zf.writestr("README-INSTALL.md", readme.encode("utf-8"))
+    return buf.getvalue(), f"{sec_name}-shopify-os2.zip"
+
+
 def export_page_package(root: Path, page_id: str, fmt: str = "html") -> tuple[bytes, str, str]:
     """Export landing page as self-contained HTML or Shopify OS 2.0 Section Pack (.zip)."""
     root = Path(root)
@@ -3983,9 +5064,16 @@ def export_page_package(root: Path, page_id: str, fmt: str = "html") -> tuple[by
     slug = _safe_slug(page.get("slug") or page.get("title") or "landing-page")
 
     if f == "html":
+        if _is_designed(page):
+            # the same document as the preview, with the brand's images built in so it works on its own
+            doc = _render_designed_html(page, truth, inline_local_assets=True, root=root)
+            return doc.encode("utf-8"), "text/html", f"{slug}.html"
         html_str = _render_sections_html(page, truth, inline_local_assets=True, root=root)
         return _clean_text(html_str).encode("utf-8"), "text/html", f"{slug}.html"
     if f in ("shopify", "shopify_zip", "zip"):
+        if _is_designed(page):
+            zbytes, zname = _build_shopify_designed_pack(root, page, truth)
+            return zbytes, "application/zip", zname
         zbytes, zname = _build_shopify_os2_pack(root, page, truth)
         return zbytes, "application/zip", zname
     raise ValueError("Invalid export format; expected 'html' or 'shopify'")

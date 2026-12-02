@@ -182,7 +182,12 @@ def test_shopify_reader_pages_and_sums_locations():
             {"sku": "C-3", "inventoryQuantity": 7, "inventoryItem": {"tracked": False}}]}}}
 
     rows = sk.shopify_stock("shop.example.com", "test-token", fake)
-    assert [(r["sku"], r["on_hand"], r["incoming"]) for r in rows] == [("A-1", 9, 10), ("B-2", 2, 0)]
+    # one row per SKU and location (read_stock adds the places up)
+    assert [(r["sku"], r["on_hand"], r["incoming"]) for r in rows] == [("A-1", 4, 10), ("A-1", 5, 0), ("B-2", 2, 0)]
+    summed = {}
+    for r in rows:
+        summed[r["sku"]] = summed.get(r["sku"], 0) + r["on_hand"]
+    assert summed == {"A-1": 9, "B-2": 2}
     assert calls[0][0] == "https://shop.example.com/admin/api/2026-10/graphql.json" and calls[1][2] == "c1"
 
 

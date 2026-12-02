@@ -653,3 +653,77 @@ def test_seo_desk_routes_roundtrip_and_nocache_contracts(tmp_path):
     assert len(c_state["assets"]) == 1
     cb, cmime, cfn = desk_routes.handle_get(root, "desk/seo/content/export", {"asset_id": cid, "format": "shopify_json"}, {"by": "owner"})
     assert cmime == "application/json" and cfn.endswith("-shopify.json") and b"article" in cb
+
+
+# ------------------------------------------------------------------ AI writes, the Brand Brain checks (2 Dec 2026)
+
+def _fake_writer(draft: dict, calls: list):
+    """Stands in for the owner's copywriting model: returns the same draft for the first write and the repair."""
+    def _w(prompt):
+        calls.append(prompt)
+        return json.loads(json.dumps(draft))
+    return _w
+
+
+def test_content_asset_is_written_by_ai_and_invented_claims_are_dropped(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    calls: list[str] = []
+    draft = {
+        "title": "Leakproof Commuter Tumbler: How to Pick One",
+        "meta_title": "Leakproof Commuter Tumbler: How to Pick One",
+        "meta_description": "What stops a travel tumbler leaking in your bag, and where the Example Insulated Tumbler fits.",
+        "answer_first_summary": (
+            "A leakproof commuter tumbler needs a sealed twist gasket, a double wall so it does not sweat on your "
+            "laptop, and a base that fits a cupholder. The Example Insulated Tumbler has all three for Rs 1,490."
+        ),
+        "sections": [
+            {"heading": "Where leaks start", "body": "Most leaks start at the lid. A twist gasket seals it, so a bag toss does not spill."},
+            {"heading": "Why buyers trust it", "body": "Rated number one by 50,000 commuters, with a lifetime warranty."},
+        ],
+        "faq": [{"question": "Does it fit a cupholder?", "answer": "Yes. The Example Insulated Tumbler has a cupholder base."}],
+    }
+    res = seo_desk.generate_content_asset(
+        root, "blog_post", target_keyword="leakproof commuter tumbler", ai_caller=_fake_writer(draft, calls),
+    )
+    a = res["asset"]
+    assert a["copy_source"] == "ai" and a["copy_model"] == "injected"
+    assert a["title"] == draft["title"]
+    assert "## Where leaks start" in a["markdown"] and "Most leaks start at the lid" in a["markdown"]
+    # The invented ranking, number and warranty were flagged, survived the one repair, and were taken out
+    assert len(calls) == 2
+    assert "50,000" not in a["markdown"] and "Why buyers trust it" not in a["markdown"]
+    assert a["brand_check"]["lines_taken_out"] == 1 and a["brand_check"]["issues_found"] >= 1
+    assert any("taken out" in n for n in a["copy_notes"])
+    # FAQ schema and meta come from the AI draft; facts went in as facts, not lines to reuse
+    faq_ld = next(x for x in a["json_ld"] if x.get("@type") == "FAQPage")
+    assert faq_ld["mainEntity"][0]["name"] == "Does it fit a cupholder?"
+    assert a["meta_title"] == draft["meta_title"]
+    assert "Rs 1,490" in calls[0] and "FACTS" in calls[0]
+    assert _collect_em_dashes(a) == []
+
+
+def test_content_asset_uses_checker_and_labels_the_template_fallback(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    draft = {
+        "title": "Leakproof Commuter Tumbler Guide",
+        "answer_first_summary": "Pick a leakproof commuter tumbler with a twist gasket and a double wall, then check it fits your cupholder.",
+        "sections": [{"heading": "What to check", "body": "Check the lid seal first, then the base."}],
+        "faq": [],
+    }
+    seen: list[str] = []
+
+    def checker(_system, prompt):
+        seen.append(prompt)
+        return json.dumps({"issues": []})
+
+    ok = seo_desk.generate_content_asset(root, "buying_guide", ai_caller=_fake_writer(draft, []), checker=checker)["asset"]
+    assert ok["copy_source"] == "ai" and "brand_check" in ok["brand_check"]["checked_by"]
+    assert seen and "DRAFT" in seen[0]
+
+    # No model reachable (the test suite sets ECOMOS_AI_OFF=1): the template writes it and says so
+    fb = seo_desk.generate_content_asset(root, "blog_post")["asset"]
+    assert fb["copy_source"] == "template" and fb["copy_model"] == ""
+    assert "fact-only template" in fb["copy_notes"][0] and "AI writing is off" in fb["copy_notes"][0]
+    off = seo_desk.generate_content_asset(root, "comparison", use_ai=False)["asset"]
+    assert off["copy_source"] == "template" and "switched off" in off["copy_notes"][0]
+    assert _collect_em_dashes([ok, fb, off]) == []

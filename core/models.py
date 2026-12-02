@@ -79,6 +79,27 @@ TASKS = {
         "what": "Historical creative intelligence synthesis and 15–20 campaign/creative strategy recommendations.",
         "other": "When Google Gemini is configured (e.g. gemini-4-hydrogen or gemini-4-neon), runs fast batched JSON analysis directly.",
     },
+    "copywriting": {
+        "label": "Writing emails, pages and ads",
+        "default": "claude-opus-5-5",
+        "what": "Writes every email, flow, SMS, WhatsApp and push message, landing page, SEO article and ad copy, and "
+                "picks the layout. The Brand Brain does not script it: it is the source of facts the draft is checked "
+                "against.",
+    },
+    "design": {
+        "label": "Designing pages, emails and ad images",
+        "default": "claude-opus-5-5",
+        "what": "Designs whole landing pages and emails (sections, layout, type, colour use and images) and art-directs "
+                "static ad images, with the brand's "
+                "design guide and its live site as context. The Brand Brain checks the facts and the brand's own design "
+                "rules afterwards; it does not set the layout.",
+    },
+    "brand_check": {
+        "label": "Checking drafts against the Brand Brain",
+        "default": "claude-sonnet-5-5",
+        "what": "Reads each draft next to the Brand Brain facts and flags any claim the facts do not back up, or a line "
+                "that does not sound like the brand. Flagged lines are rewritten once, then left out if still wrong.",
+    },
     "copilot": {
         "label": "Atlas AI (chat & actions)",
         "default": "claude-opus-5-5",

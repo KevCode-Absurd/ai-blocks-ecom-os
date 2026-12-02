@@ -9,7 +9,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>';
   const ABOUT = {
     title: "Landing Page & Funnel Builder",
-    body: "Clone any reference URL structure on-brand or generate 5 D2C funnel templates (PDP, Story Advertorial, 5 Reasons Why, Interactive Product Finder Quiz, Offer LP) with live desktop/mobile preview and Shopify OS 2.0 export.",
+    body: "AI writes each page and picks its sections and layout, then every line is checked against your Brand Brain facts. Pick a page kind (PDP, Story Advertorial, 5 Reasons Why, Product Finder Quiz, Offer LP) or copy the section order of a page you like. Live desktop and mobile preview, Shopify OS 2.0 export.",
   };
 
   const TEMPLATES = [
@@ -32,11 +32,13 @@
     goal: "",
     cloneUrl: "",
     cloneMode: "standard",
-    useAi: false,
+    useAi: true,
     activePageId: "",
     selectedSecId: "",
     secDraft: null,
     reviseNote: "",
+    changeNote: "",
+    changeSection: "",
     viewport: "desktop",
     previewNonce: 1,
     busy: "",
@@ -92,7 +94,8 @@
       if (res.page) S.activePageId = res.page.id;
       S.previewNonce += 1;
       await reloadState();
-      K.toast(`Built ${res.page?.template_type || "funnel"} page (${(res.page?.sections || []).length} sections, 0 em dashes).`, "ok");
+      const src = res.page?.copy_source === "ai" ? "written by AI, checked against Brand Brain" : "template draft, AI writing was not reachable";
+      K.toast(`Built ${res.page?.template_type || "funnel"} page (${(res.page?.sections || []).length} sections, ${src}).`, res.page?.copy_source === "ai" ? "ok" : "warn");
     } catch (e) {
       K.toast(e.message || "Failed to generate page", "err");
     }
@@ -142,7 +145,12 @@
       S.previewNonce += 1;
       await reloadState();
       if (res.page) syncDraft(res.page);
-      K.toast("Updated page section and refreshed preview.", "ok");
+      if (res.rewritten === false) K.toast(noEmDash((res.notes || [])[0] || "AI writing was not reachable, so nothing was rewritten."), "warn");
+      else if (res.rewritten === true && res.page && res.page.copy_source === "ai_design") {
+        S.changeNote = "";
+        K.toast(noEmDash((res.notes || [])[0] || "Changed by AI and checked against Brand Brain."), "ok");
+      } else if (res.rewritten === true) K.toast("Rewritten by AI and checked against Brand Brain.", "ok");
+      else K.toast("Updated page section and refreshed preview.", "ok");
     } catch (e) {
       K.toast(e.message || "Section update failed", "err");
     }
@@ -253,13 +261,21 @@
       span: 12,
       tools: [
         modeSeg.el,
-        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "AI Polish")),
+        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
         S.mode === "clone"
           ? h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runClone }, S.busy === "clone" ? "Cloning..." : "Clone Structure")
           : h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runGenerate }, S.busy === "gen" ? "Building..." : "Build Funnel Page"),
       ],
       body,
     });
+  }
+
+  function copySourceChip(page) {
+    const src = page.copy_source || "template";
+    if (src === "ai_design") return K.chip("Designed by AI, checked against Brand Brain", "good");
+    if (src === "ai") return K.chip("Written by AI, checked against Brand Brain", "good");
+    if (src === "mixed") return K.chip("Partly written by AI, checked against Brand Brain", "attention");
+    return K.chip("Template draft", "attention");
   }
 
   function workbench(d) {
@@ -275,6 +291,7 @@
 
     const active = pages.find((p) => p.id === S.activePageId) || pages[0];
     const secs = active.sections || [];
+    const designed = active.copy_source === "ai_design" && !!active.design;
     const pageSel = h("select", { class: "field sm", style: { minWidth: "240px" } },
       pages.map((p) => h("option", { value: p.id, selected: p.id === active.id || null },
         `[${p.template_type}] ${noEmDash(p.title).slice(0, 44)}`)));
@@ -292,9 +309,11 @@
       h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
         pageSel,
         K.chip(active.template_type, "line"),
-        K.chip(active.clone_mode === "faithful_mirror" ? "Faithful mirror" : (active.source_mode === "cloned_url" ? "Cloned Structure" : "Funnel Template"), "neutral")),
+        K.chip(active.clone_mode === "faithful_mirror" ? "Faithful mirror" : (active.source_mode === "cloned_url" ? "Cloned Structure" : "Funnel Template"), "neutral"),
+        copySourceChip(active)),
       h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
         vpSeg.el,
+        h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, title: "Write the whole page again with AI, checked against Brand Brain", onclick: () => mutateSection("regenerate", {}) }, S.busy === "regenerate" ? (designed ? "Designing..." : "Rewriting...") : (designed ? "Design page again" : "Rewrite page with AI")),
         h("a", { class: "btn line sm", href: `/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=html`, download: `${active.slug || "page"}.html` }, "Download HTML"),
         h("a", { class: "btn primary sm", href: `/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=shopify`, download: `ecomos-${active.slug || "page"}-shopify-os2.zip` }, "Shopify OS 2.0 (.zip)")));
 
@@ -365,11 +384,11 @@
             type: "button",
             class: "btn line sm",
             disabled: !!S.busy,
-            onclick: () => mutateSection("revise", { section_id: dSec.id, instruction: noEmDash(S.reviseNote || "Tighten copy") }),
-          }, "Revise")));
+            onclick: () => mutateSection("revise", { section_id: dSec.id, instruction: noEmDash(S.reviseNote || "Make it sharper and more specific") }),
+          }, "Rewrite with AI")));
     }
 
-    const leftPane = h("section", { class: "lpb-pane" },
+    const leftPane = designed ? designPane(active) : h("section", { class: "lpb-pane" },
       h("h3", { style: { fontSize: "13.5px" } }, `Sections (${secs.length})`),
       secList,
       editorNode);
@@ -387,9 +406,61 @@
         h("a", { class: "btn text sm", href: previewUrl, target: "_blank", rel: "noopener" }, "Open Tab ↗")),
       h("div", { class: "lpb-frame-wrap" }, iframe));
 
+    const notes = designed ? [] : (active.copy_notes || []).slice(-4);
+    const notesNode = notes.length
+      ? h("div", { class: "muted", style: { fontSize: "12px", display: "grid", gap: "2px" } },
+        ...notes.map((n) => h("span", null, noEmDash(n))))
+      : null;
+
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } },
       wbHead,
+      notesNode,
       h("div", { class: "lpb-wb-grid" }, leftPane, rightPane));
+  }
+
+  // A page the AI designed itself: no fixed sections to edit. The owner describes a change and AI redesigns it.
+  function designPane(active) {
+    const d = active.design || {};
+    const list = (items, tone) => h("ul", { style: { margin: "0", paddingLeft: "18px", display: "grid", gap: "2px", fontSize: "12px" }, class: tone || "muted" },
+      ...items.map((n) => h("li", null, noEmDash(n))));
+    const notes = (d.notes || active.copy_notes || []).slice(0, 6);
+    const warnings = d.design_warnings || [];
+    const removed = d.removed || [];
+    const parts = (d.sections || []).filter(Boolean);
+    if (S.changeSection && !parts.includes(S.changeSection)) S.changeSection = "";
+
+    const secSel = h("select", { class: "field sm" },
+      h("option", { value: "", selected: !S.changeSection || null }, "Whole page"),
+      ...parts.map((name) => h("option", { value: name, selected: name === S.changeSection || null }, `Only the ${name} part`)));
+    secSel.addEventListener("change", () => { S.changeSection = secSel.value; });
+    const ta = h("textarea", { class: "lpb-ta", style: { minHeight: "78px" }, placeholder: "For example: make the photo bigger, move the price under the heading, use a darker background." });
+    ta.value = S.changeNote || "";
+    ta.addEventListener("input", () => { S.changeNote = ta.value; });
+    const send = () => {
+      const text = noEmDash(S.changeNote).trim();
+      if (!text) { K.toast("Describe the change you want first.", "warn"); return; }
+      const payload = { instruction: text };
+      if (S.changeSection) payload.section_id = S.changeSection;
+      mutateSection("revise", payload);
+    };
+
+    return h("section", { class: "lpb-pane", style: { display: "grid", gap: "10px", alignContent: "start" } },
+      h("h3", { style: { fontSize: "13.5px" } }, "Designed by AI"),
+      h("p", { class: "muted", style: { fontSize: "12px", margin: "0" } },
+        "AI chose the layout, colours and words. Brand Brain checked the facts, prices and claims and your brand's own design rules."),
+      d.design_notes ? h("div", { style: { fontSize: "12px" } }, h("strong", null, "Designer's idea: "), noEmDash(d.design_notes)) : null,
+      warnings.length ? h("div", { style: { display: "grid", gap: "4px" } },
+        h("strong", { style: { fontSize: "12.5px" } }, "Check these against your brand"),
+        list(warnings, "")) : null,
+      notes.length ? h("div", { style: { display: "grid", gap: "4px" } },
+        h("strong", { style: { fontSize: "12.5px" } }, "What the check did"),
+        list(notes)) : null,
+      removed.length ? h("small", { class: "muted" }, `${removed.length} unsafe item${removed.length === 1 ? " was" : "s were"} taken out (scripts, outside links or images not from your store).`) : null,
+      h("label", { class: "lpb-fl" }, h("span", null, "Describe a change"), ta),
+      h("div", { style: { display: "grid", gridTemplateColumns: "1fr auto", gap: "6px" } },
+        secSel,
+        h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: send },
+          S.busy === "revise" ? "Changing..." : "Change with AI")));
   }
 
   function draw() {
