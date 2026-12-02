@@ -295,7 +295,7 @@
     const inline = (txt) => {
       const frag = document.createDocumentFragment();
       const re =
-        /(\[[^\]]+\]\((?:https?:\/\/[^\s)]+|#[a-z0-9/_-]+)\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|(?:^|\s)(#(?:today|manager|actions|analysis|plan|launch|playbooks|chat|profit|mix|budget|pacing|stock|experiments|signals|lift|simulator|lessons|ads|agent|approvals|goals|data|sources|inputs|shipping|costs|capi|memory|learn|rules|log|traces|people|setup|settings))\b)/gi;
+        /(\[[^\]]+\]\((?:https?:\/\/[^\s)]+|#[a-z0-9/_-]+)\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|(?:^|\s)(#(?:brandbrain|coherence|creative-static|creative-video|creative-influencers|seo-geo|seo-audit|seo-content|lp-builder|lp-cro|lp-speed|today|manager|actions|analysis|plan|launch|playbooks|chat|profit|mix|budget|pacing|stock|experiments|signals|lift|simulator|lessons|ads|agent|approvals|goals|data|sources|inputs|shipping|costs|capi|memory|learn|rules|log|traces|people|setup|settings))\b)/gi;
       const str = String(txt || "");
       let last = 0;
       let m;

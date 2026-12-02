@@ -38,8 +38,9 @@
     expLift: "",
     expNotes: "",
     busy: "",
+    cohSummary: null,
   };
-  let ROOT = null, CTX = null;
+  let ROOT = null, CTX = null, COH_PILL = null;
 
   const noEmDash = (s) => String(s || "").replace(/\u2014/g, " - ");
 
@@ -108,11 +109,33 @@
     draw();
   }
 
+  function applyCoherencePill(pill, sum) {
+    if (!pill) return;
+    const c = sum && sum.coherence;
+    if (!c) { pill.hidden = true; return; }
+    const open = Number(c.open_mismatches || 0);
+    const lpOpen = Number(c.lp_open_mismatches || 0);
+    const crit = Number(c.critical_flags || 0);
+    const sc = c.overall_score;
+    const countShown = lpOpen || open;
+    const lbl = c.audited && sc != null
+      ? `Coherence ${sc}% · ${countShown ? `${countShown} ${lpOpen ? "LP " : ""}mismatch${countShown === 1 ? "" : "es"}` : "Aligned"} →`
+      : "Coherence · Audit funnel →";
+    const tone = !c.audited ? "" : (crit > 0 || sc < 60 ? "is-bad" : (open > 0 || sc < 80 ? "is-warn" : "is-good"));
+    pill.className = ["btn", "line", "sm", "coh-pill", tone].filter(Boolean).join(" ");
+    pill.lastChild.textContent = lbl;
+    pill.hidden = false;
+  }
+
   function headerTakeaway(d) {
     const aud = d.latest_audit;
     const hm = d.latest_heatmap;
     const exps = d.experiments || [];
     const wonCnt = exps.filter((e) => e.status === "won").length;
+    COH_PILL = h("a", { class: "btn line sm coh-pill", href: "#coherence", hidden: true },
+      h("i", { class: "coh-pill-dot", "aria-hidden": "true" }),
+      h("span", null, "Coherence"));
+    if (S.cohSummary) applyCoherencePill(COH_PILL, S.cohSummary);
     return K.takeaway({
       verdict: aud ? (aud.score >= 80 ? "good" : aud.score >= 55 ? "attention" : "bad") : "neutral",
       status: aud ? `${aud.covered_criteria}/${aud.total_criteria} criteria assessed (${aud.unassessed_count} Unassessed)` : "Ready to audit",
@@ -123,6 +146,7 @@
         { id: "lpc-hm", label: "Avg Scroll Depth", value: hm ? `${hm.avg_scroll_depth_pct}%` : "-", sub: hm ? `${hm.total_rage_clicks} rage clicks` : "Clarity / Hotjar" },
         { id: "lpc-won", label: "Won A/B Tests", num: wonCnt, fmt: fmt.num, sub: `${exps.length} total tracked` },
       ],
+      tools: [COH_PILL],
     });
   }
 
@@ -342,6 +366,11 @@
     }
     if (my !== S.token || !el.isConnected) return;
     draw();
+    ctx.api("/api/desk/coherence/summary").then((sum) => {
+      if (my !== S.token || !el.isConnected) return;
+      S.cohSummary = sum || null;
+      applyCoherencePill(COH_PILL, S.cohSummary);
+    }).catch(() => {});
   }
 
   window.SCREENS = window.SCREENS || [];

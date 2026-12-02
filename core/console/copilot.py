@@ -1183,6 +1183,13 @@ def _build_stack_context(
     except Exception:  # noqa: BLE001
         pass
 
+    # 10. Cross-Domain E-Commerce OS & Coherence Summary
+    try:
+        from core.engine import coherence as _coherence  # noqa: PLC0415
+        ctx["ecom_os_summary"] = _coherence.cross_desk_summary(root)
+    except Exception:  # noqa: BLE001
+        ctx["ecom_os_summary"] = {}
+
     if return_index:
         return ctx, entity_index
     return ctx
@@ -1210,6 +1217,7 @@ STYLE & PRECISION RULES:
 - Reply in crisp, plain Markdown: concise bullet points, short markdown tables when comparing campaigns/metrics, and exact figures from the live JSON context ({currency}). Zero generic fluff or filler.
 - NEVER fabricate campaign IDs, ad set IDs, ad IDs, schedule IDs, or numbers. ONLY cite real IDs and numbers present in the live context JSON provided below.
 - If a metric or table is missing in the context, state briefly that it is not synced yet rather than guessing.
+- CROSS-DOMAIN E-COMMERCE OS AWARENESS: `ecom_os_summary` contains live Brand Brain diagnosis & health score, Creative Desk pipeline counts (`static_items`, `video_projects`, `influencer_deals`), SEO/AEO visibility (`mention_rate`, `wrong_facts_open`, `audit_score`), Landing/CRO (`pages_built`, `cro_score`, `experiments_won`, `speed_score`), and Cross-Domain Coherence (`overall_score`, `open_mismatches`, `top_mismatches`, `latest_loop_events`). When asked cross-domain strategy, funnel alignment, AEO, creative, or landing-page questions, cite concrete facts and open Coherence mismatches from `ecom_os_summary`.
 - For relative times ("midnight tonight", "tomorrow 6 AM", "in 2 hours", "11 PM tonight"), compute exact local ISO timestamps (`YYYY-MM-DDTHH:MM:SS`, timezone: {tz}) strictly from the `time` anchor (`now_iso`, `today_date`, `tomorrow_date`, `midnight_tonight_iso`, `tomorrow_6am_iso`, `tomorrow_9am_iso`).
 - Safety status right now: {mode_note} Whenever proposing executable Meta actions, clearly note this mode in 1 short sentence so there are zero surprises.
 
@@ -1246,7 +1254,7 @@ ACTION CARD RULES:
 - For `budget`, set `"value"` to the new numeric daily budget (positive number, within 3x of current budget).
 - For `cancel_schedule`, set `"schedule_id"` to the exact `id` from `scheduled_actions`.
 - For `launch_draft`, fill `"title"`, `"note"` (concrete launch brief), `"optimize_for"` (`"roas"` or `"poas"`), `"destination_url"` (from context if available), and `"value"` (optional daily budget).
-- For `navigate`, set `"screen"` to the console screen hash (e.g. `today`, `ads`, `actions`, `profit`, `playbooks`, `creative_studio`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
+- For `navigate`, set `"screen"` to the console screen hash (e.g. `brandbrain`, `coherence`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `creative-static`, `creative-video`, `creative-influencers`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
 - In prose, tell the user briefly that they can click **Confirm & Schedule** (for scheduled cards) or **Run Now** (for immediate cards) on the action cards below.
 - Do NOT emit a ```actions block for purely informational questions unless the user explicitly asks to act, schedule, remind, launch, cancel, or navigate."""
 

@@ -1210,6 +1210,7 @@
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
+        coherence: ["/api/desk/coherence/state"],
         manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
         actions: ["/api/actions"],
         profit: whQs ? [`/api/profit?${whQs}&days=all`, "/api/ads"] : [],

@@ -23,9 +23,9 @@
 | T4.2 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/console/landing_desk_routes.py` + `desk_routes.py` registration | DONE |
 | T4.3 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `lp_builder.js/.css`, `lp_cro.js/.css`, `lp_speed.js/.css` + `index.html` registration | DONE |
 | T4.4 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/test/test_landing_desk.py` + Brand Wall & syntax gate | DONE |
-| T5.1 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `core/engine/coherence.py` + `coherence_routes.py` + Copilot context enrichment | PENDING |
-| T5.2 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `coherence.js/.css` + inline Coherence badges on Media Buyer & Landing Pages | PENDING |
-| T5.3 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `core/test/test_coherence.py` + Brand Wall & syntax gate | PENDING |
+| T5.1 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `core/engine/coherence.py` + `coherence_routes.py` + Copilot context enrichment | DONE |
+| T5.2 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `coherence.js/.css` + inline Coherence badges on Media Buyer & Landing Pages | DONE |
+| T5.3 | Phase 5 | PRD-05 | Coherence & Integration Engineer | `core/test/test_coherence.py` + Brand Wall & syntax gate | DONE |
 | T6.1 | Phase 6 | All | Coordinator | Full `pytest` suite + `node --check` + `py_compile` across repo | PENDING |
 | T6.2 | Phase 6 | All | Coordinator | Live browser QA across both configured brands on every new & existing desk | PENDING |
 | T6.3 | Phase 6 | All | Coordinator | Push clean `main` branch to `KevCode-Absurd/ai-blocks-ecom-os` | PENDING |

@@ -39,8 +39,9 @@
     viewport: "desktop",
     previewNonce: 1,
     busy: "",
+    cohSummary: null,
   };
-  let ROOT = null, CTX = null;
+  let ROOT = null, CTX = null, COH_PILL = null;
 
   const noEmDash = (s) => String(s || "").replace(/\u2014/g, " - ");
 
@@ -145,9 +146,31 @@
     draw();
   }
 
+  function applyCoherencePill(pill, sum) {
+    if (!pill) return;
+    const c = sum && sum.coherence;
+    if (!c) { pill.hidden = true; return; }
+    const open = Number(c.open_mismatches || 0);
+    const lpOpen = Number(c.lp_open_mismatches || 0);
+    const crit = Number(c.critical_flags || 0);
+    const sc = c.overall_score;
+    const countShown = lpOpen || open;
+    const lbl = c.audited && sc != null
+      ? `Coherence ${sc}% · ${countShown ? `${countShown} ${lpOpen ? "LP " : ""}mismatch${countShown === 1 ? "" : "es"}` : "Aligned"} →`
+      : "Coherence · Audit funnel →";
+    const tone = !c.audited ? "" : (crit > 0 || sc < 60 ? "is-bad" : (open > 0 || sc < 80 ? "is-warn" : "is-good"));
+    pill.className = ["btn", "line", "sm", "coh-pill", tone].filter(Boolean).join(" ");
+    pill.lastChild.textContent = lbl;
+    pill.hidden = false;
+  }
+
   function headerTakeaway(d) {
     const pages = d.pages || [];
     const emTot = pages.reduce((a, p) => a + Number(p.em_dash_count || 0), 0);
+    COH_PILL = h("a", { class: "btn line sm coh-pill", href: "#coherence", hidden: true },
+      h("i", { class: "coh-pill-dot", "aria-hidden": "true" }),
+      h("span", null, "Coherence"));
+    if (S.cohSummary) applyCoherencePill(COH_PILL, S.cohSummary);
     return K.takeaway({
       verdict: pages.length ? "good" : "neutral",
       status: `${pages.length} funnel page(s) · 0 em dashes`,
@@ -158,6 +181,7 @@
         { id: "lpb-assets", label: "Brand Assets", num: Number(d.assets_count || 0), fmt: fmt.num, sub: "Bundled into HTML/Zip" },
         { id: "lpb-em", label: "Em Dashes", num: emTot, fmt: fmt.num, sub: "Enforced zero" },
       ],
+      tools: [COH_PILL],
     });
   }
 
@@ -386,6 +410,11 @@
     }
     if (my !== S.token || !el.isConnected) return;
     draw();
+    ctx.api("/api/desk/coherence/summary").then((sum) => {
+      if (my !== S.token || !el.isConnected) return;
+      S.cohSummary = sum || null;
+      applyCoherencePill(COH_PILL, S.cohSummary);
+    }).catch(() => {});
   }
 
   window.SCREENS = window.SCREENS || [];

@@ -736,7 +736,10 @@
     }
 
     // Unified top headline & customizable KPI tiles — ALWAYS reflecting the selected date range
-    const liveTools = [];
+    const cohPill = h("a", { class: "btn line sm coh-pill", href: "#coherence", hidden: true },
+      h("i", { class: "coh-pill-dot", "aria-hidden": "true" }),
+      h("span", null, "Coherence"));
+    const liveTools = [cohPill];
 
     if (t && t.series && t.series.length) {
       el.append(header(t, liveTools, ov, liveMode));
@@ -744,12 +747,35 @@
       const L = liveState(ctx, live, redraw);
       L.be = t && ok(t.breakeven_roas) ? +t.breakeven_roas : null;
       L.moneyHidden = !!(t && t.money_hidden) || !!window.UI.moneyHidden;
-      el.append(liveBlock(L));
+      const lb = liveBlock(L);
+      const qbar = el.querySelector(".td-qbar");
+      if (qbar) qbar.append(cohPill);
+      el.append(lb);
     } else {
+      const qbar = el.querySelector(".td-qbar");
+      if (qbar) qbar.append(cohPill);
       el.append(K.card({ id: "ov-none", title: "No ad days in these dates", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No ad days in this range",
         hint: t && t.data_to ? `Warehouse daily reports run through ${fmt.date(t.data_to, { year: true })}.` : null,
         action: { label: "Show last 30 days", onClick: () => (window.UI.setRange ? window.UI.setRange("30d") : location.reload()) } }) }));
     }
+
+    // Non-blocking Coherence Pill hydration
+    ctx.api("/api/desk/coherence/summary").then((sum) => {
+      if (!el.isConnected || el._ovTok !== tok) return;
+      const c = sum && sum.coherence;
+      if (!c) return;
+      const open = Number(c.open_mismatches || 0);
+      const crit = Number(c.critical_flags || 0);
+      const sc = c.overall_score;
+      const lbl = c.audited && sc != null
+        ? `Coherence ${sc}% · ${open ? `${open} mismatch${open === 1 ? "" : "es"}` : "Aligned"} →`
+        : "Coherence · Audit funnel →";
+      const tone = !c.audited ? "" : (crit > 0 || sc < 60 ? "is-bad" : (open > 0 || sc < 80 ? "is-warn" : "is-good"));
+      cohPill.className = ["btn", "line", "sm", "coh-pill", tone].filter(Boolean).join(" ");
+      cohPill.lastChild.textContent = lbl;
+      cohPill.title = "Inspect Ad <-> Targeting <-> Landing Page coherence";
+      cohPill.hidden = false;
+    }).catch(() => {});
 
     if (ov && !ov.error) el.append(goalLine(ov, ctx, redraw));
     if (!ov || ov.error) {
