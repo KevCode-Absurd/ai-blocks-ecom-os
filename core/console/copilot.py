@@ -109,6 +109,75 @@ _STOPWORDS = frozenset({
     "midnight", "tonight", "tomorrow", "today", "schedule", "please", "now", "budget",
 })
 
+_NAVIGATE_SCREEN_LABELS: dict[str, str] = {
+    "brand-overview": "Overall Brand",
+    "brandbrain": "Brand Brain",
+    "coherence": "Coherence",
+    "founder": "Founder",
+    "mix": "Channels mix",
+    "chat": "Atlas AI",
+    "today": "Meta Overview",
+    "manager": "Ads Manager",
+    "actions": "Actions",
+    "analysis": "Analysis",
+    "plan": "Plan next",
+    "launch": "Launch",
+    "playbooks": "Playbooks",
+    "google-overview": "Google Overview",
+    "google-keywords": "Keywords & Negatives",
+    "google-audit": "Feed & Bidding",
+    "creative-static": "Static Studio",
+    "creative-video": "Video Studio",
+    "creative-influencers": "Influencers",
+    "creative-google": "Google Ad Copy",
+    "seo-geo": "AEO / GEO",
+    "seo-audit": "SEO Audit",
+    "seo-content": "SEO Content",
+    "lp-builder": "LP Builder",
+    "lp-cro": "CRO Studio",
+    "lp-speed": "Speed Lab",
+    "profit": "Profit",
+    "budget": "Budget",
+    "pacing": "Pacing",
+    "stock": "Stock",
+    "experiments": "Experiments",
+    "signals": "Signals",
+    "lift": "Lift",
+    "simulator": "Simulator",
+    "lessons": "Lessons",
+    "valuerules": "Value Rules",
+    "ads": "Ads",
+    "agent": "Agent",
+    "approvals": "Approvals",
+    "goals": "Goals",
+    "data": "Data",
+    "sources": "Sources",
+    "inputs": "Input costs",
+    "shipping": "Shipping",
+    "costs": "Costs",
+    "capi": "Profit to Meta",
+    "memory": "Memory",
+    "learn": "Learning",
+    "rules": "Rules",
+    "log": "Log",
+    "traces": "Traces",
+    "people": "People",
+    "setup": "Setup",
+    "settings": "Settings",
+    "insights": "Insights",
+}
+_NAVIGATE_ALLOWLIST = frozenset(_NAVIGATE_SCREEN_LABELS.keys())
+
+
+def _strip_em_dashes_obj(obj: Any) -> Any:
+    if isinstance(obj, str):
+        return obj.replace("\u2014", " - ")
+    if isinstance(obj, list):
+        return [_strip_em_dashes_obj(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _strip_em_dashes_obj(v) for k, v in obj.items()}
+    return obj
+
 # ------------------------------------------------------------------ Lazy Scheduler Access
 
 
@@ -992,6 +1061,7 @@ def _build_stack_context(
     screen_ctx: dict | None = None,
     *,
     return_index: bool = False,
+    nomoney: bool = False,
 ) -> dict | tuple[dict, dict[tuple[str, str], dict]]:
     """Assemble fast, live, compact JSON context across the entire brand stack.
 
@@ -1183,12 +1253,77 @@ def _build_stack_context(
     except Exception:  # noqa: BLE001
         pass
 
-    # 10. Cross-Domain E-Commerce OS & Coherence Summary
+    # 10. Cross-Domain E-Commerce OS, Overall Brand Hub, Google Ads & Coherence Summary
+    os_summary: dict[str, Any] = {}
     try:
         from core.engine import coherence as _coherence  # noqa: PLC0415
-        ctx["ecom_os_summary"] = _coherence.cross_desk_summary(root)
+        raw_sum = _coherence.cross_desk_summary(root)
+        if isinstance(raw_sum, dict):
+            os_summary = dict(raw_sum)
     except Exception:  # noqa: BLE001
-        ctx["ecom_os_summary"] = {}
+        os_summary = {}
+
+    overall_brand: dict[str, Any] = {}
+    ga4_search_sessions: int | None = None
+    try:
+        from core.engine import brand_overview as _brand_overview  # noqa: PLC0415
+        bov = _brand_overview.get_brand_overview(root) or {}
+        ov = bov.get("overall") or {}
+        ga4_blk = bov.get("ga4") or {}
+        sb = ga4_blk.get("search_bridge") or {}
+        if sb.get("sessions") is not None:
+            ga4_search_sessions = int(sb["sessions"])
+        overall_brand = {
+            "from": bov.get("from"),
+            "to": bov.get("to"),
+            "store_revenue": ov.get("store_revenue"),
+            "total_ad_spend": ov.get("total_ad_spend"),
+            "blended_mer": ov.get("blended_mer"),
+            "google_state": bov.get("google_state") or "not_connected",
+            "google_connected": bool(bov.get("google_connected")),
+            "ga4_connected": bool(ga4_blk.get("connected")),
+            "ga4_search_sessions": ga4_search_sessions if ga4_blk.get("connected") else None,
+        }
+        if not nomoney:
+            overall_brand["blended_poas"] = ov.get("blended_poas")
+    except Exception:  # noqa: BLE001
+        overall_brand = {}
+
+    gads_blk = dict(os_summary.get("google_ads") or {}) if isinstance(os_summary.get("google_ads"), dict) else {}
+    if not gads_blk:
+        gads_blk = {
+            "status": overall_brand.get("google_state") or "not_connected",
+            "has_google_ads": bool(overall_brand.get("google_connected")),
+            "has_ga4": bool(overall_brand.get("ga4_connected")),
+            "keywords_count": 0,
+            "negatives_count": 0,
+            "gates_passed": 0,
+            "gates_total": 5,
+        }
+    g_status = str(gads_blk.get("status") or overall_brand.get("google_state") or "not_connected")
+    if g_status in ("ga4_only", "connected") and gads_blk.get("ga4_search_sessions") is None and ga4_search_sessions is not None:
+        gads_blk["ga4_search_sessions"] = ga4_search_sessions
+    elif g_status == "not_connected":
+        gads_blk["ga4_search_sessions"] = None
+
+    if overall_brand and overall_brand.get("google_state") == "not_connected" and g_status == "ga4_only":
+        overall_brand["google_state"] = "ga4_only"
+        overall_brand["ga4_connected"] = True
+        if overall_brand.get("ga4_search_sessions") is None:
+            overall_brand["ga4_search_sessions"] = gads_blk.get("ga4_search_sessions")
+
+    packs_cnt = int(
+        os_summary.get("creative_google_packs")
+        if os_summary.get("creative_google_packs") is not None
+        else ((os_summary.get("creative_desk") or {}).get("creative_google_packs") or 0)
+    )
+    gads_blk["creative_google_packs"] = packs_cnt
+    os_summary["google_ads"] = gads_blk
+    os_summary["creative_google_packs"] = packs_cnt
+    if overall_brand:
+        os_summary["overall_brand"] = overall_brand
+
+    ctx["ecom_os_summary"] = _strip_em_dashes_obj(os_summary)
 
     if return_index:
         return ctx, entity_index
@@ -1217,7 +1352,9 @@ STYLE & PRECISION RULES:
 - Reply in crisp, plain Markdown: concise bullet points, short markdown tables when comparing campaigns/metrics, and exact figures from the live JSON context ({currency}). Zero generic fluff or filler.
 - NEVER fabricate campaign IDs, ad set IDs, ad IDs, schedule IDs, or numbers. ONLY cite real IDs and numbers present in the live context JSON provided below.
 - If a metric or table is missing in the context, state briefly that it is not synced yet rather than guessing.
-- CROSS-DOMAIN E-COMMERCE OS AWARENESS: `ecom_os_summary` contains live Brand Brain diagnosis & health score, Creative Desk pipeline counts (`static_items`, `video_projects`, `influencer_deals`), SEO/AEO visibility (`mention_rate`, `wrong_facts_open`, `audit_score`), Landing/CRO (`pages_built`, `cro_score`, `experiments_won`, `speed_score`), and Cross-Domain Coherence (`overall_score`, `open_mismatches`, `top_mismatches`, `latest_loop_events`). When asked cross-domain strategy, funnel alignment, AEO, creative, or landing-page questions, cite concrete facts and open Coherence mismatches from `ecom_os_summary`.
+- CROSS-DOMAIN E-COMMERCE OS AWARENESS: `ecom_os_summary` contains `overall_brand` (Overall Brand Hub metrics: `store_revenue`, `total_ad_spend`, `blended_mer`, `blended_poas` when permitted, `google_state`), `google_ads` (`status`: `not_connected` | `ga4_only` | `connected`, `ga4_search_sessions` when `ga4_only` or `connected`, `keywords_count`, `negatives_count`, `gates_passed`/`gates_total`, `creative_google_packs`), live Brand Brain diagnosis & health score, Creative Desk pipeline counts (`static_items`, `video_projects`, `influencer_deals`, `creative_google_packs`), SEO/AEO visibility (`mention_rate`, `wrong_facts_open`, `audit_score`), Landing/CRO (`pages_built`, `cro_score`, `experiments_won`, `speed_score`), and Cross-Domain Coherence (`overall_score`, `open_mismatches`, `top_mismatches`, `latest_loop_events`). When asked cross-domain strategy, Overall Brand Hub, Google Ads, funnel alignment, AEO, creative, or landing-page questions, cite concrete facts and open Coherence mismatches from `ecom_os_summary`.
+- GOOGLE ADS TRUTH GATE: Check `ecom_os_summary.google_ads.status` (and `overall_brand.google_state`). Whenever Google Ads is `not_connected` or `ga4_only`, NEVER invent, estimate, or copy Meta/Store metrics as Google Ads spend or ROAS. Only cite verified `ga4_search_sessions` if `ga4_only`, state clearly that Google Ads spend and ROAS are not connected yet, and suggest connecting Google Ads in `#google-overview` or running offline pre-launch keyword blueprints, negative lists, feed/headline audits, and Google Ad Copy packs in `#google-keywords`, `#google-audit`, and `#creative-google` (or reviewing blended totals in `#brand-overview`).
+- ZERO EM DASHES: Never emit the Unicode em dash character in summaries or recommendations.
 - For relative times ("midnight tonight", "tomorrow 6 AM", "in 2 hours", "11 PM tonight"), compute exact local ISO timestamps (`YYYY-MM-DDTHH:MM:SS`, timezone: {tz}) strictly from the `time` anchor (`now_iso`, `today_date`, `tomorrow_date`, `midnight_tonight_iso`, `tomorrow_6am_iso`, `tomorrow_9am_iso`).
 - Safety status right now: {mode_note} Whenever proposing executable Meta actions, clearly note this mode in 1 short sentence so there are zero surprises.
 
@@ -1254,7 +1391,7 @@ ACTION CARD RULES:
 - For `budget`, set `"value"` to the new numeric daily budget (positive number, within 3x of current budget).
 - For `cancel_schedule`, set `"schedule_id"` to the exact `id` from `scheduled_actions`.
 - For `launch_draft`, fill `"title"`, `"note"` (concrete launch brief), `"optimize_for"` (`"roas"` or `"poas"`), `"destination_url"` (from context if available), and `"value"` (optional daily budget).
-- For `navigate`, set `"screen"` to the console screen hash (e.g. `brandbrain`, `coherence`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `creative-static`, `creative-video`, `creative-influencers`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
+- For `navigate`, set `"screen"` to the console screen hash (e.g. `brand-overview`, `brandbrain`, `coherence`, `founder`, `mix`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `google-overview`, `google-keywords`, `google-audit`, `creative-static`, `creative-video`, `creative-influencers`, `creative-google`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
 - In prose, tell the user briefly that they can click **Confirm & Schedule** (for scheduled cards) or **Run Now** (for immediate cards) on the action cards below.
 - Do NOT emit a ```actions block for purely informational questions unless the user explicitly asks to act, schedule, remind, launch, cancel, or navigate."""
 
@@ -1434,11 +1571,17 @@ def _parse_and_validate_actions(
                 card["note"] = card["why"] or card["title"]
 
         elif atype == "navigate":
-            if not card["screen"]:
+            scr = str(card["screen"] or "").strip().lstrip("#")
+            if not scr:
                 continue
+            base_scr = scr.split("/")[0].lower()
+            if base_scr not in _NAVIGATE_ALLOWLIST and not re.match(r"^[a-z0-9/_-]+$", scr, re.I):
+                continue
+            card["screen"] = scr
             card["verified"] = True
             if not card["title"]:
-                card["title"] = f"Open {card['screen'].replace('_', ' ').title()}"
+                lbl = _NAVIGATE_SCREEN_LABELS.get(base_scr)
+                card["title"] = f"Open {lbl}" if lbl else f"Open {scr.replace('-', ' ').replace('_', ' ').title()}"
 
         validated.append(card)
 
@@ -1518,7 +1661,7 @@ def _complete_copilot(root: Path, system_prompt: str, user_prompt: str) -> dict:
         raise
 
 
-def send_message(root: Path, body: dict, by: str = "owner") -> dict:
+def send_message(root: Path, body: dict, by: str = "owner", nomoney: bool = False) -> dict:
     """Handle one Copilot chat turn: persist user message, assemble stack context, call Claude, parse Action Cards."""
     root = Path(root)
     body = body or {}
@@ -1559,7 +1702,13 @@ def send_message(root: Path, body: dict, by: str = "owner") -> dict:
         tid = th["id"]
 
     # 2. Assemble full-stack live context
-    ctx, entity_index = _build_stack_context(root, user_text, screen_ctx=screen_ctx, return_index=True)
+    ctx, entity_index = _build_stack_context(
+        root,
+        user_text,
+        screen_ctx=screen_ctx,
+        return_index=True,
+        nomoney=nomoney,
+    )
     system_prompt = _build_system_prompt(ctx)
     user_prompt = _build_user_prompt(ctx, history_snapshot, user_text)
 
@@ -2006,7 +2155,7 @@ _r_copilot_state.nocache = True
 
 @route_post("desk/copilot/send", role="owner")
 def _r_copilot_send(root, body, ctx):
-    return send_message(root, body, by=(ctx or {}).get("by") or "owner")
+    return send_message(root, body, by=(ctx or {}).get("by") or "owner", nomoney=bool((ctx or {}).get("nomoney")))
 
 
 @route_post("desk/copilot/thread", role="owner")

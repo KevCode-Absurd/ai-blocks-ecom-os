@@ -46,29 +46,103 @@
      drag-and-drop or "Edit metrics" drawer; saved in prefs.metrics.overview. Missing numbers are skipped. */
   const MAX = 12;
   const DEFAULT = ["ad_revenue", "spend", "gp_ads", "pa", "orders", "roas", "poas"];
+  const REV_MODE_KEY = "aib-meta-rev-mode";
+  const getRevMode = () => {
+    try {
+      const st = window.UI && window.UI.store;
+      if (st && st.get) return st.get(REV_MODE_KEY, "platform") === "overall" ? "overall" : "platform";
+      return localStorage.getItem(REV_MODE_KEY) === "overall" ? "overall" : "platform";
+    } catch (e) {
+      return "platform";
+    }
+  };
+  const setRevMode = (mode) => {
+    const clean = mode === "overall" ? "overall" : "platform";
+    try {
+      const st = window.UI && window.UI.store;
+      if (st && st.set) st.set(REV_MODE_KEY, clean);
+      else localStorage.setItem(REV_MODE_KEY, clean);
+    } catch (e) { /* noop */ }
+    return clean;
+  };
   const pct2 = (v) => (+v).toFixed(2) + "%";
   const pct1 = (v) => (+v).toFixed(1) + "%";
+  const storeSpark = (S, key) => (S && S.some((d) => ok(d[key])) ? S.map((d) => (ok(d[key]) ? d[key] : null)) : undefined);
   const CATALOG = [
-    { id: "ad_revenue", name: "Revenue", note: "Sales Meta says its ads brought in", group: "Core", make: (x) => ({
-      label: K.label("Revenue", "Sales Meta credits to its ads, in these days. [[revenue]]"), num: x.k.revenue, fmt: (v) => fmt.inr(v),
-      delta: x.c.revenue, sub: ok(x.st.revenue) ? `${fmt.inr(x.st.revenue)} store` : null, spark: x.S.map((d) => d.revenue) }) },
+    { id: "ad_revenue", name: "Revenue", note: "Sales Meta says its ads brought in", group: "Core", make: (x) => (
+      x.mode === "overall"
+        ? (ok(x.st.revenue) && {
+            label: K.label("Store Revenue", "Total store revenue across all channels in these dates. [[store-sales]]"),
+            num: x.st.revenue, fmt: (v) => fmt.inr(v), delta: x.sc.revenue,
+            sub: ok(x.k.revenue) ? `Overall store sales (${fmt.inr(x.k.revenue)} Meta)` : "Overall store sales",
+            spark: storeSpark(x.S, "store_revenue"),
+          })
+        : {
+            label: K.label("Revenue", "Sales Meta credits to its ads, in these days. [[revenue]]"), num: x.k.revenue, fmt: (v) => fmt.inr(v),
+            delta: x.c.revenue, sub: ok(x.st.revenue) ? `${fmt.inr(x.st.revenue)} store` : null, spark: x.S.map((d) => d.revenue),
+          }
+    ) },
     { id: "spend", name: "Ad spend", note: "What Meta charged", group: "Core", make: (x) => ({
       label: K.term("spend"), num: x.k.spend, fmt: (v) => fmt.inr(v), delta: x.c.spend, good: "none", spark: x.S.map((d) => d.spend) }) },
-    { id: "gp_ads", name: "Gross profit", note: "Gross profit on the sales from ads", group: "Profit", make: (x) => ok(x.k.gross_profit) && {
-      label: K.label("Gross profit", "Ad sales minus product, shipping and fees, at the store's margin each day. [[gross-profit]]"),
-      num: x.k.gross_profit, fmt: (v) => fmt.inr(v), delta: x.c.gross_profit, spark: x.S.map((d) => d.gross_profit) } },
-    { id: "pa", name: "Profit after ads", note: "Gross profit minus ad spend", group: "Profit", make: (x) => ok(x.k.profit_after_ads) && {
-      label: K.term("pa"), num: x.pa, fmt: (v) => fmt.inr(v, { sign: true }), delta: x.c.profit_after_ads,
-      spark: x.S.map(profitOf), help: "Gross profit on ad sales minus ad spend, these days. [[profit-after-ads]]" } },
-    { id: "orders", name: "Orders", note: "Purchases Meta counts", group: "Core", make: (x) => ({
-      label: K.label("Orders", "Purchases Meta counts from its ads. [[orders]]"), num: x.k.purchases, fmt: fmt.num, delta: x.c.purchases,
-      sub: ok(x.st.orders) ? `${fmt.num(x.st.orders)} store` : null, spark: x.S.map((d) => d.purchases) }) },
-    { id: "roas", name: "Meta ROAS", note: "Meta-attributed sales ÷ Meta ad spend", group: "Core", make: (x) => ({
-      label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : "Meta sales ÷ spend",
-      spark: x.S.map((d) => d.roas), sparkFmt: (v) => fmt.roas(v, { exact: true }) }) },
-    { id: "poas", name: "Meta POAS", note: "Gross profit on Meta sales ÷ Meta ad spend", group: "Profit", make: (x) => ok(x.k.profit_roas) && !x.hidden && {
-      label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× break-even",
-      spark: x.S.map((d) => (ok(d.gross_profit) && d.spend ? d.gross_profit / d.spend : null)), sparkFmt: (v) => fmt.roas(v, { exact: true }) } },
+    { id: "gp_ads", name: "Gross profit", note: "Gross profit on the sales from ads", group: "Profit", make: (x) => (
+      x.mode === "overall"
+        ? (ok(x.st.gross_profit) && !x.hidden && {
+            label: K.label("Store Gross profit", "Total store gross profit after product, shipping and fees. [[gross-profit]]"),
+            num: x.st.gross_profit, fmt: (v) => fmt.inr(v), delta: x.sc.gross_profit,
+            sub: "Overall store margin", spark: storeSpark(x.S, "store_gross_profit"),
+          })
+        : (ok(x.k.gross_profit) && {
+            label: K.label("Gross profit", "Ad sales minus product, shipping and fees, at the store's margin each day. [[gross-profit]]"),
+            num: x.k.gross_profit, fmt: (v) => fmt.inr(v), delta: x.c.gross_profit, spark: x.S.map((d) => d.gross_profit),
+          })
+    ) },
+    { id: "pa", name: "Profit after ads", note: "Gross profit minus ad spend", group: "Profit", make: (x) => (
+      x.mode === "overall"
+        ? (ok(x.storePa) && !x.hidden && {
+            label: K.term("pa"), num: x.storePa, fmt: (v) => fmt.inr(v, { sign: true }),
+            sub: "Store gross profit - Meta spend",
+            help: "Overall store gross profit minus Meta ad spend, these days. [[profit-after-ads]]",
+          })
+        : (ok(x.k.profit_after_ads) && {
+            label: K.term("pa"), num: x.pa, fmt: (v) => fmt.inr(v, { sign: true }), delta: x.c.profit_after_ads,
+            spark: x.S.map(profitOf), help: "Gross profit on ad sales minus ad spend, these days. [[profit-after-ads]]",
+          })
+    ) },
+    { id: "orders", name: "Orders", note: "Purchases Meta counts", group: "Core", make: (x) => (
+      x.mode === "overall"
+        ? (ok(x.st.orders) && {
+            label: K.label("Store Orders", "Total store orders across all channels in these dates. [[orders]]"),
+            num: x.st.orders, fmt: fmt.num, delta: x.sc.orders,
+            sub: ok(x.k.purchases) ? `Overall store (${fmt.num(x.k.purchases)} Meta)` : "Overall store orders",
+            spark: storeSpark(x.S, "store_orders"),
+          })
+        : {
+            label: K.label("Orders", "Purchases Meta counts from its ads. [[orders]]"), num: x.k.purchases, fmt: fmt.num, delta: x.c.purchases,
+            sub: ok(x.st.orders) ? `${fmt.num(x.st.orders)} store` : null, spark: x.S.map((d) => d.purchases),
+          }
+    ) },
+    { id: "roas", name: "Meta ROAS", note: "Meta-attributed sales ÷ Meta ad spend", group: "Core", make: (x) => (
+      x.mode === "overall"
+        ? (ok(x.mer) && {
+            label: K.term("mer"), value: fmt.roas(x.mer, { exact: true }), delta: x.sc.mer,
+            sub: "store ÷ ad spend", help: "Overall store sales divided by ad spend (Blended MER). [[mer]]",
+          })
+        : {
+            label: K.term("roas"), value: fmt.roas(x.k.roas, { exact: true }), delta: x.c.roas, sub: ok(x.be) ? `b/e ${fmt.roas(x.be, { exact: true })}` : "Meta sales ÷ spend",
+            spark: x.S.map((d) => d.roas), sparkFmt: (v) => fmt.roas(v, { exact: true }),
+          }
+    ) },
+    { id: "poas", name: "Meta POAS", note: "Gross profit on Meta sales ÷ Meta ad spend", group: "Profit", make: (x) => (
+      x.mode === "overall"
+        ? (ok(x.storePoas) && !x.hidden && {
+            label: K.label("Store POAS", "Overall store gross profit divided by Meta ad spend. [[poas]]"),
+            value: fmt.roas(x.storePoas, { exact: true }), sub: "store GP ÷ Meta spend",
+          })
+        : (ok(x.k.profit_roas) && !x.hidden && {
+            label: K.term("poas"), value: fmt.roas(x.k.profit_roas, { exact: true }), delta: x.c.profit_roas, sub: "1.00× break-even",
+            spark: x.S.map((d) => (ok(d.gross_profit) && d.spend ? d.gross_profit / d.spend : null)), sparkFmt: (v) => fmt.roas(v, { exact: true }),
+          })
+    ) },
     { id: "revenue", name: "Store revenue", note: "Every order in your store, from ads or not", group: "Store", make: (x) => ok(x.st.revenue) && {
       label: K.label("Store revenue", "Every order in your store these days, from ads or not. [[store-sales]]"), num: x.st.revenue,
       fmt: (v) => fmt.inr(v), delta: x.sc.revenue, spark: x.S.map((d) => d.store_revenue) } },
@@ -136,9 +210,12 @@
     return K.quickRangeBar(ctx, { metaText, refreshedAt });
   }
 
-  function overviewHeadline(t, ov, liveMode) {
+  function overviewHeadline(t, ov, liveMode, revMode) {
     const waiting = +(ov && ov.waiting) || 0;
-    const title = liveMode ? "Today's performance" : "Performance summary";
+    const overall = revMode === "overall";
+    const title = liveMode
+      ? (overall ? "Today's overall store" : "Today's performance")
+      : (overall ? "Overall store summary" : "Performance summary");
     return { text: title, action: waiting ? { label: `${waiting} waiting`, href: "#actions" } : null };
   }
 
@@ -152,7 +229,7 @@
     return false;
   }
 
-  function header(t, tools, ov, liveMode) {
+  function header(t, tools, ov, liveMode, revMode = getRevMode()) {
     // Migrate any saved legacy merged "return" tile into separate "roas" and "poas" tiles seamlessly.
     try {
       const saved = K.prefs && K.prefs.get && K.prefs.get("metrics.overview");
@@ -169,8 +246,11 @@
     const k = t.kpis || {}, c = t.change || {}, S = t.series || [], be = t.breakeven_roas, lab = S.map((d) => d.date);
     const st = t.store || {}, sc = st.change || {};
     const pa = ok(k.profit_after_ads) ? +k.profit_after_ads : null, gap = ok(be) && ok(k.roas) && be ? k.roas / be - 1 : null;
+    const storePa = ok(st.gross_profit) && ok(k.spend) ? (+st.gross_profit - +k.spend) : null;
+    const mer = ok(st.mer) ? +st.mer : (ok(st.revenue) && ok(k.spend) && +k.spend > 0 ? +st.revenue / +k.spend : null);
+    const storePoas = ok(st.gross_profit) && ok(k.spend) && +k.spend > 0 ? +st.gross_profit / +k.spend : null;
     const early = isTooEarlyToday(t);
-    const x = { k, c, S, be, st, sc, pa, hidden: !!t.money_hidden };
+    const x = { k, c, S, be, st, sc, pa, storePa, mer, storePoas, mode: revMode, hidden: !!t.money_hidden };
     const resolvedCatalog = CATALOG.map((m) => {
       const spec = m.make(x);
       return {
@@ -182,7 +262,7 @@
         make: () => (spec ? { id: "td-" + m.id, labels: lab, ...spec } : null),
       };
     });
-    const headline = overviewHeadline(t, ov, liveMode);
+    const headline = overviewHeadline(t, ov, liveMode, revMode);
     const baseOpts = {
       headline,
       metricsKey: "overview",
@@ -198,12 +278,20 @@
       node.classList.add("td-tiles");
       return node;
     }
-    const verdict = early ? "neutral" : pa === null ? "neutral" : pa < 0 ? "bad" : gap !== null && gap < 0 ? "attention" : "good";
+    const overallMode = revMode === "overall";
+    const activePa = overallMode && storePa !== null ? storePa : pa;
+    const verdict = early ? "neutral" : activePa === null ? "neutral" : activePa < 0 ? "bad" : (!overallMode && gap !== null && gap < 0) ? "attention" : "good";
     const status = early ? "Too early to judge"
+      : (overallMode && storePa !== null)
+        ? (storePa < 0 ? "Store loss after Meta ads" : storePa > 0 ? "Store profit after Meta ads" : "Break-even")
       : gap !== null ? `${Math.round(Math.abs(gap) * 100)}% ${gap < 0 ? "below" : "above"} break-even`
-      : pa === null ? (liveMode ? "Live today" : "Profit unavailable")
-      : pa < 0 ? "Estimated loss" : pa > 0 ? "Estimated profit" : "Break-even";
-    const say = early ? "Meta purchases lag 2–4h early in the day, so ₹0 sales right after start is normal."
+      : activePa === null ? (liveMode ? "Live today" : "Profit unavailable")
+      : activePa < 0 ? "Estimated loss" : activePa > 0 ? "Estimated profit" : "Break-even";
+    const say = early ? "Meta purchases lag 2-4h early in the day, so Rs 0 sales right after start is normal."
+      : (overallMode && storePa !== null)
+        ? (liveMode
+            ? `Today's overall store gross profit minus Meta spend: ${fmt.inr(storePa, { sign: true })} est.`
+            : `Overall store gross profit minus Meta spend: ${fmt.inr(storePa, { sign: true })} over ${S.length} day${S.length === 1 ? "" : "s"}.`)
       : pa === null ? "Profit needs Meta sales and store cost data."
       : liveMode ? `Today's live ad numbers (${fmt.inr(pa, { sign: true })} est. after ads at store margin).`
       : `Estimated profit after ads: ${fmt.inr(pa, { sign: true })} over ${S.length} day${S.length === 1 ? "" : "s"}.`;
@@ -735,14 +823,40 @@
         h("button", { type: "button", class: "btn primary sm", onclick: () => window.UI.reconcileYesterday && window.UI.reconcileYesterday() }, `Sync ${askedLbl}`)));
     }
 
-    // Unified top headline & customizable KPI tiles — ALWAYS reflecting the selected date range
+    // Unified top headline & customizable KPI tiles - ALWAYS reflecting the selected date range
     const cohPill = h("a", { class: "btn line sm coh-pill", href: "#coherence", hidden: true },
       h("i", { class: "coh-pill-dot", "aria-hidden": "true" }),
       h("span", null, "Coherence"));
-    const liveTools = [cohPill];
+    let revMode = getRevMode();
+    const brandHubLink = h("a", {
+      class: "btn line sm",
+      href: "#brand-overview",
+      hidden: revMode !== "overall",
+      title: "Open Overall Brand Executive Hub",
+    }, "Open Overall Brand Hub ->");
+    let headerNode = null;
+    const revSeg = K.seg(
+      [
+        { value: "platform", label: "Meta attributed" },
+        { value: "overall", label: "Overall store" },
+      ],
+      revMode,
+      (next) => {
+        revMode = setRevMode(next);
+        brandHubLink.hidden = revMode !== "overall";
+        if (headerNode && headerNode.isConnected && t && t.series && t.series.length) {
+          const updated = header(t, liveTools, ov, liveMode, revMode);
+          headerNode.replaceWith(updated);
+          headerNode = updated;
+        }
+      },
+      { small: true, label: "Revenue attribution mode" }
+    );
+    const liveTools = [revSeg.el, brandHubLink, cohPill];
 
     if (t && t.series && t.series.length) {
-      el.append(header(t, liveTools, ov, liveMode));
+      headerNode = header(t, liveTools, ov, liveMode, revMode);
+      el.append(headerNode);
     } else if (liveMode) {
       const L = liveState(ctx, live, redraw);
       L.be = t && ok(t.breakeven_roas) ? +t.breakeven_roas : null;
@@ -751,14 +865,14 @@
       const qbar = el.querySelector(".k-qbar, .td-qbar");
       if (qbar) {
         const meta = qbar.querySelector(".k-qbar-meta");
-        meta ? qbar.insertBefore(cohPill, meta) : qbar.append(cohPill);
+        for (const node of liveTools) meta ? qbar.insertBefore(node, meta) : qbar.append(node);
       }
       el.append(lb);
     } else {
       const qbar = el.querySelector(".k-qbar, .td-qbar");
       if (qbar) {
         const meta = qbar.querySelector(".k-qbar-meta");
-        meta ? qbar.insertBefore(cohPill, meta) : qbar.append(cohPill);
+        for (const node of liveTools) meta ? qbar.insertBefore(node, meta) : qbar.append(node);
       }
       el.append(K.card({ id: "ov-none", title: "No ad days in these dates", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No ad days in this range",
         hint: t && t.data_to ? `Warehouse daily reports run through ${fmt.date(t.data_to, { year: true })}.` : null,
@@ -818,6 +932,6 @@
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "today", label: "Overview", icon: ICON, render, dates: true, keywords: "home today overview live campaigns",
-    about: "Am I making money, and what do I do to each live campaign?" });
+  window.SCREENS.push({ id: "today", label: "Meta Overview", icon: ICON, render, dates: true, keywords: "home today overview meta ads live campaigns",
+    about: "Am I making money on Meta, and what do I do to each live campaign?" });
 })();

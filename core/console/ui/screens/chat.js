@@ -53,6 +53,127 @@
     "Review my active schedules & recent agent actions",
   ];
 
+  const SCREEN_LABELS = {
+    "brand-overview": "Overall Brand",
+    brandbrain: "Brand Brain",
+    coherence: "Coherence",
+    founder: "Founder",
+    mix: "Channels mix",
+    chat: "Atlas AI",
+    today: "Meta Overview",
+    manager: "Ads Manager",
+    actions: "Actions",
+    analysis: "Analysis",
+    plan: "Plan next",
+    launch: "Launch",
+    playbooks: "Playbooks",
+    "google-overview": "Google Overview",
+    "google-keywords": "Keywords & Negatives",
+    "google-audit": "Feed & Bidding",
+    "creative-static": "Static Studio",
+    "creative-video": "Video Studio",
+    "creative-influencers": "Influencers",
+    "creative-google": "Google Ad Copy",
+    "seo-geo": "AEO / GEO",
+    "seo-audit": "SEO Audit",
+    "seo-content": "SEO Content",
+    "lp-builder": "LP Builder",
+    "lp-cro": "CRO Studio",
+    "lp-speed": "Speed Lab",
+    profit: "Profit",
+    budget: "Budget",
+    pacing: "Pacing",
+    stock: "Stock",
+    experiments: "Experiments",
+    signals: "Signals",
+    lift: "Lift",
+    simulator: "Simulator",
+    lessons: "Lessons",
+    valuerules: "Value Rules",
+    ads: "Ads",
+    agent: "Agent",
+    approvals: "Approvals",
+    goals: "Goals",
+    data: "Data",
+    sources: "Sources",
+    inputs: "Input costs",
+    shipping: "Shipping",
+    costs: "Costs",
+    capi: "Profit to Meta",
+    memory: "Memory",
+    learn: "Learning",
+    rules: "Rules",
+    log: "Log",
+    traces: "Traces",
+    people: "People",
+    setup: "Setup",
+    settings: "Settings",
+    insights: "Insights",
+  };
+
+  const SCREEN_HASH_PATTERN = Object.keys(SCREEN_LABELS)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|");
+
+  const SCREEN_INLINE_RE = new RegExp(
+    "(\\[[^\\]]+\\]\\((?:https?:\\/\\/[^\\s)]+|#[a-z0-9/_-]+)\\)|\\*\\*[^*\\n]+\\*\\*|`[^`\\n]+`|\\*[^*\\n]+\\*|https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'\\\"]|(?:^|\\s)(#(?:" +
+      SCREEN_HASH_PATTERN +
+      "))\\b)",
+    "gi"
+  );
+
+  const QUICK_CONTEXT_PILLS = [
+    {
+      id: "brand-overview",
+      hash: "#brand-overview",
+      label: "Overall Brand",
+      prompt: "Summarize our Overall Brand Hub (#brand-overview): store revenue, total ad spend, blended MER/POAS, and Google vs Meta readiness.",
+    },
+    {
+      id: "google-overview",
+      hash: "#google-overview",
+      label: "Google Overview",
+      prompt: "Check our Google Ads connection status, GA4 Search bridge, and next steps in #google-overview.",
+    },
+    {
+      id: "google-keywords",
+      hash: "#google-keywords",
+      label: "Keywords & Negatives",
+      prompt: "Review our Google search terms, 4-tier keyword blueprint, and negative keywords in #google-keywords.",
+    },
+    {
+      id: "google-audit",
+      hash: "#google-audit",
+      label: "Feed & Bidding",
+      prompt: "Audit our Merchant feed titles, RSA headlines, 5-gate readiness, and margin-backed tROAS guardrails in #google-audit.",
+    },
+    {
+      id: "creative-google",
+      hash: "#creative-google",
+      label: "Google Ad Copy",
+      prompt: "Review our Google Ad Copy packs and RSA/PMax creative velocity in #creative-google.",
+    },
+    {
+      id: "today",
+      hash: "#today",
+      label: "Meta Overview",
+      prompt: "Audit today's live Meta spend, ROAS, and top active vs bleeding campaigns in #today.",
+    },
+    {
+      id: "coherence",
+      hash: "#coherence",
+      label: "Coherence",
+      prompt: "Review our Cross-Domain Coherence score and top open Ad-to-LP mismatches in #coherence.",
+    },
+  ];
+
+  function screenLabel(rawId) {
+    const clean = String(rawId || "").trim().replace(/^#/, "").split("/")[0].toLowerCase();
+    if (!clean) return "Today";
+    return SCREEN_LABELS[clean] || clean;
+  }
+
   /* ------------------------------------------------------------------ Shared state */
   const S = {
     loaded: false,
@@ -281,21 +402,20 @@
     let fenceLang = "";
     let fenceLines = [];
 
-    const makeLink = (label, href) => {
+    const makeLink = (label, href, title) => {
       const s = String(href || "").trim();
       if (/^https?:\/\//i.test(s)) {
-        return h("a", { href: s, target: "_blank", rel: "noopener noreferrer", class: "cp-link" }, label);
+        return h("a", { href: s, target: "_blank", rel: "noopener noreferrer", class: "cp-link", title: title || null }, label);
       }
       if (/^#[a-z0-9/_-]+$/i.test(s)) {
-        return h("a", { href: s, class: "cp-link" }, label);
+        return h("a", { href: s, class: "cp-link", title: title || null }, label);
       }
       return document.createTextNode(label);
     };
 
     const inline = (txt) => {
       const frag = document.createDocumentFragment();
-      const re =
-        /(\[[^\]]+\]\((?:https?:\/\/[^\s)]+|#[a-z0-9/_-]+)\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|(?:^|\s)(#(?:brandbrain|coherence|creative-static|creative-video|creative-influencers|seo-geo|seo-audit|seo-content|lp-builder|lp-cro|lp-speed|today|manager|actions|analysis|plan|launch|playbooks|chat|profit|mix|budget|pacing|stock|experiments|signals|lift|simulator|lessons|ads|agent|approvals|goals|data|sources|inputs|shipping|costs|capi|memory|learn|rules|log|traces|people|setup|settings))\b)/gi;
+      const re = new RegExp(SCREEN_INLINE_RE.source, "gi");
       const str = String(txt || "");
       let last = 0;
       let m;
@@ -322,7 +442,8 @@
           const clean = tok.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
           frag.append(makeLink(clean.length > 54 ? clean.slice(0, 51) + "…" : clean, tok));
         } else if (/^#[a-z0-9/_-]+$/i.test(tok)) {
-          frag.append(makeLink(tok, tok));
+          const lbl = screenLabel(tok);
+          frag.append(makeLink(tok, tok, lbl && lbl !== tok.slice(1) ? `Open ${lbl}` : null));
         } else {
           frag.append(document.createTextNode(tok));
         }
@@ -518,7 +639,7 @@
     }
   }
 
-  async function sendMessage(rawText) {
+  async function sendMessage(rawText, screenOverride) {
     const text = String(rawText !== undefined ? rawText : S.draftText || "").trim();
     if (!text || S.sending) return;
 
@@ -544,7 +665,7 @@
       const body = {
         thread_id: S.activeThread && S.activeThread.id ? S.activeThread.id : undefined,
         message: text,
-        screen: currentScreenId(),
+        screen: screenOverride || currentScreenId(),
         range: currentRangeSummary(),
       };
       const res = await UI.api("/api/desk/copilot/send", { method: "POST", body });
@@ -1134,7 +1255,8 @@
     } else if (act.action_type === "launch_draft") {
       safetyText = "Opens in Launch Builder";
     } else if (act.action_type === "navigate") {
-      safetyText = `Opens #${String(act.screen || "today").replace(/^#/, "")}`;
+      const navTarget = String(act.screen || "today").replace(/^#/, "");
+      safetyText = `Opens ${screenLabel(navTarget)} (#${navTarget})`;
     } else if (act.action_type === "reminder") {
       safetyText = "Local reminder · zero Meta changes";
     } else if (act.action_type === "cancel_schedule") {
@@ -1144,7 +1266,7 @@
     // Primary button label
     let primaryLbl = "Confirm";
     if (act.action_type === "launch_draft") primaryLbl = "Open in Launch →";
-    else if (act.action_type === "navigate") primaryLbl = "Go to Screen →";
+    else if (act.action_type === "navigate") primaryLbl = `Open ${screenLabel(act.screen || "today")} →`;
     else if (act.action_type === "cancel_schedule") primaryLbl = "Confirm Cancel";
     else if (schedulable) primaryLbl = (!ov.immediate && ov.runAt) ? "Confirm & Schedule" : "Confirm & Execute Now";
 
@@ -1235,11 +1357,27 @@
 
   function buildEmptyWelcome({ compact = false } = {}) {
     const prompts = (S.starterPrompts && S.starterPrompts.length ? S.starterPrompts : DEFAULT_STARTERS).slice(0, compact ? 4 : 6);
+    const pills = QUICK_CONTEXT_PILLS.slice(0, compact ? 5 : QUICK_CONTEXT_PILLS.length);
     return h("div", { class: "cp-empty" },
       h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
       h("h2", null, "Ask Atlas AI"),
       h("p", null,
-        "Connected to Claude, Meta MCP, your warehouse, live today numbers, and all 13 Playbooks. Ask questions, plan next moves, or schedule actions like turning off BFCM campaigns at midnight."),
+        "Connected to Claude, Meta MCP, Google Ads Desk, your warehouse, live today numbers, and all 13 Playbooks. Ask questions, plan next moves, or schedule actions like turning off BFCM campaigns at midnight."),
+      h("div", {
+        class: "cp-ctx-pills",
+        role: "group",
+        "aria-label": "Quick desk context pills",
+        style: { display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "6px", marginTop: "2px" },
+      }, pills.map((pill) =>
+        h("button", {
+          type: "button",
+          class: "pill line cp-ctx-pill",
+          dataset: { screen: pill.id, hash: pill.hash },
+          title: `Ask about ${pill.label} (${pill.hash})`,
+          disabled: S.sending,
+          style: { cursor: "pointer" },
+          onclick: () => sendMessage(pill.prompt, pill.id),
+        }, pill.label))),
       h("div", { class: "cp-starters" }, prompts.map((p) => {
         const text = typeof p === "string" ? p : (p.prompt || p.text || p.label || "");
         const label = typeof p === "string" ? p : (p.label || p.prompt || p.text || "");
@@ -1390,7 +1528,7 @@
       h("div", { class: "cp-comp" }, ta, micBtn, sendBtn),
       h("div", { class: "cp-comp-hint" },
         h("span", null, isDock ? "Enter to send · Esc to close" : "Enter to send · Shift+Enter for new line"),
-        h("span", null, isDock ? `Context: #${currentScreenId()}` : "Ctrl+J opens Atlas AI on any screen")));
+        h("span", null, isDock ? `Context: ${screenLabel(currentScreenId())} (#${currentScreenId()})` : "Ctrl+J opens Atlas AI on any screen")));
 
     requestAnimationFrame(() => {
       autoGrow(ta);
@@ -1493,7 +1631,7 @@
         h("div", { class: "cp-dock-title" },
           h("span", { class: "cp-asst-av", html: SPARK_ICON }),
           h("strong", null, "Atlas AI"),
-          h("span", { class: "cp-ctx-chip", title: `Attaching context from #${scr}` }, `Viewing #${scr}`)),
+          h("span", { class: "cp-ctx-chip", title: `Attaching context from #${scr} (${screenLabel(scr)})` }, `Viewing ${screenLabel(scr)}`)),
         h("div", { class: "cp-dock-acts" },
           h("button", {
             type: "button",
@@ -1713,10 +1851,10 @@
       renderDockHeaderAndSched();
       // Update composer placeholder/context label to reflect new screen
       if (M.dockTextarea && M.dockTextarea.isConnected) {
-        M.dockTextarea.placeholder = `Ask about #${currentScreenId()} or schedule an action…`;
+        M.dockTextarea.placeholder = `Ask about ${screenLabel(currentScreenId())} (#${currentScreenId()}) or schedule an action…`;
       }
       const hint = M.dockComp && M.dockComp.querySelector(".cp-comp-hint span:last-child");
-      if (hint) hint.textContent = `Context: #${currentScreenId()}`;
+      if (hint) hint.textContent = `Context: ${screenLabel(currentScreenId())} (#${currentScreenId()})`;
     }
     updateFabVisibility();
   });

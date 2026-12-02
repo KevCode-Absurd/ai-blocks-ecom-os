@@ -29,3 +29,11 @@
 | T6.1 | Phase 6 | All | Coordinator | Full `pytest` suite + `node --check` + `py_compile` across repo | DONE |
 | T6.2 | Phase 6 | All | Coordinator | Live browser QA across both configured brands on every new & existing desk | DONE |
 | T6.3 | Phase 6 | All | Coordinator | Push clean `main` branch to `KevCode-Absurd/ai-blocks-ecom-os` | DONE |
+| T7.1 | Phase 7 | PRD-06 | Coordinator | Write `06-PRD-OVERALL-BRAND-AND-GOOGLE-ADS.md`, update `00-MASTER-PRD.md` and `TICKETS.md` | DONE |
+| T7.2 | Phase 7 | PRD-06 | Overall Brand & Navigation Engineer | `brand_overview.py` + routes + `brand_overview.js/.css` + `today.js` revenue toggle + 6-Area Nav (`lib.js`, `kit.js`, `index.html`) + `test_brand_overview.py` | DONE |
+| T7.3 | Phase 7 | PRD-06 | Google Ads Engine & API Engineer | `core/engine/google_ads_desk.py` + `core/console/google_ads_routes.py` + `test_google_ads_desk.py` (unconnected blank state, GA4 bridge, CSV/API, 4-tier keywords & negatives, headlines/titles/bidding/5-gate audit) | DONE |
+| T7.4 | Phase 7 | PRD-06 | Google Ads Desk UI Engineer | `google_overview.js/.css`, `google_keywords.js/.css`, `google_audit.js/.css` | DONE |
+| T7.5 | Phase 7 | PRD-06 | Creative Desk Google & Cross-Platform Engineer | Cross-platform `platform` option on static/video + Google Ad Copy Studio (`creative_desk.py`, `creative_desk_routes.py`, `creative_google.js/.css`) + tests | DONE |
+| T7.6 | Phase 7 | PRD-06 | Coherence, Copilot & Sources Integration Engineer | Wire Google Ads & Overall Brand into `coherence.py`, `copilot.py`, `chat.js`, `sources.py` + tests | DONE |
+| T7.7 | Phase 7 | All | Coordinator & Browser QA Verifier | Full `pytest`, `node --check`, `py_compile`, Bundles refresh, Dual-brand truth gate check, live Browser QA | DONE |
+| T7.8 | Phase 7 | All | Coordinator | Update `TICKETS.md` DONE and push clean `main` branch to `origin` | DONE |

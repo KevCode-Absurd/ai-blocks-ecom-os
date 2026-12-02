@@ -323,3 +323,26 @@ def test_write_section_falls_back_to_a_whole_dump_when_text_would_differ(tmp_pat
     src.write_section(p, "a", {"x": 3})
     assert yaml.safe_load(p.read_text(encoding="utf-8")) == {"a": {"x": 3}, "b": {"y": 2}}
     assert (Path(tmp_path) / "c.yaml.bak").exists()
+
+
+def test_google_ads_and_ga4_screen_mappings(tmp_path):
+    root = _brand(tmp_path)
+    (root / "inputs" / "channel_spend.csv").write_text(
+        "date,channel,spend,clicks,conversions,conversion_value\n2026-11-27,tiktok,100,10,1,300\n",
+        encoding="utf-8",
+    )
+    (root / "inputs" / "ga4").mkdir(parents=True, exist_ok=True)
+    (root / "inputs" / "ga4" / "traffic_daily.csv").write_text(
+        "date,channel,sessions,purchases,revenue\n2026-11-27,Organic Search,120,3,900\n",
+        encoding="utf-8",
+    )
+    s = {e["id"]: e for e in src.sources(root, today=TODAY, conns={"connectors": []})["sources"]}
+    assert [x["id"] for x in s["google_ads"]["screens"]] == [
+        "google-overview", "google-keywords", "google-audit", "brand-overview", "mix",
+    ]
+    assert [x["id"] for x in s["web_analytics"]["screens"]] == [
+        "data", "mix", "google-overview", "brand-overview",
+    ]
+    assert s["channel_csv"]["screens"] == [{"id": "mix", "label": "Channels mix"}]
+    for sid in ("brand-overview", "google-overview", "google-keywords", "google-audit", "creative-google"):
+        assert sid in src.SCREEN_LABEL

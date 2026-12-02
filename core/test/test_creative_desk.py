@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import json
+import re
 from pathlib import Path
 
 import pytest
 
 from core.console import desk_routes
-from core.engine import brand_brain, creative_desk
+from core.engine import brand_brain, coherence, creative_desk, google_ads_desk
 
 
 def _collect_em_dashes(obj, prefix: str = "root") -> list[str]:
@@ -545,3 +548,272 @@ def test_import_media_buyer_idea_and_desk_routes_roundtrip(tmp_path):
 
     i_state = desk_routes.handle_get(root, "desk/creative/influencers/state", {}, {"by": "owner"})
     assert len(i_state["deals"]) >= 2
+
+
+def test_cross_platform_static_and_video_google_and_both(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # Static default ("meta") preserves backwards compatibility
+    b_meta = creative_desk.generate_static_batch(root, mode="static_sprint", count=2, use_ai=False)
+    assert b_meta["batch"]["platform"] == "meta"
+    assert b_meta["batch"]["platform_specs"] == ["4:5 feed", "9:16 stories/reels"]
+    assert all(it["platform"] == "meta" for it in b_meta["items"])
+
+    # Static "google"
+    b_google = creative_desk.generate_static_batch(
+        root, mode="static_sprint", count=3, platform="google", angle="Safe-zone PMax test \u2014 clean", use_ai=False,
+    )
+    assert b_google["batch"]["platform"] == "google"
+    assert b_google["batch"]["platform_specs"] == [
+        "1.91:1 landscape (1200x628)",
+        "1:1 square (1200x1200)",
+        "4:5 portrait (960x1200)",
+    ]
+    for it in b_google["items"]:
+        assert it["platform"] == "google"
+        assert "1.91:1 landscape (1200x628)" in it["platform_specs"]
+        assert "safe-zone" in it["prompt_nano_banana"].lower()
+        assert "safe-zone" in it["prompt_gpt_image"].lower()
+
+    # Static "both"
+    b_both = creative_desk.generate_static_batch(root, mode="recreate_winner", count=2, platform="both", use_ai=False)
+    assert b_both["batch"]["platform"] == "both"
+    assert set(b_both["batch"]["platform_specs"]) == {
+        "4:5 feed",
+        "9:16 stories/reels",
+        "1.91:1 landscape (1200x628)",
+        "1:1 square (1200x1200)",
+        "4:5 portrait (960x1200)",
+    }
+    assert "Google PMax" in b_both["items"][0]["prompt_nano_banana"]
+
+    # Video "google" and "both"
+    v_google = creative_desk.create_video_project(
+        root, source_mode="scratch", title="YouTube Skip-Proof \u2014 Test", duration_sec=30, style="ugc", platform="google",
+    )
+    assert v_google["platform"] == "google"
+    assert "5s skip-proof" in v_google["hook_pacing_cue"]
+    assert "16:9" in v_google["orientation_hint"] and "Shorts" in v_google["orientation_hint"]
+    assert "5s skip-proof" in v_google["stages"]["storyboard"][0]["subject_action"]
+    assert "16:9" in v_google["stages"]["prompts_and_render"]["aspect_ratio"]
+
+    v_both = creative_desk.create_video_project(
+        root, source_mode="scratch", title="Cross-Platform Video", duration_sec=15, style="photorealistic", platform="both",
+    )
+    assert v_both["platform"] == "both"
+    assert "Meta 3s" in v_both["hook_pacing_cue"] and "5s skip-proof" in v_both["hook_pacing_cue"]
+
+    # Stage update preserves platform
+    v_upd = creative_desk.advance_video_stage(root, v_google["id"], 3, {"style": "cgi_doc"})
+    assert v_upd["platform"] == "google"
+    assert "5s skip-proof" in v_upd["stages"]["storyboard"][0]["subject_action"]
+    assert _collect_em_dashes([b_meta, b_google, b_both, v_google, v_both, v_upd]) == []
+
+
+def test_google_copy_pack_all_modes_limits_past_audit_and_csv(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # Seed Google Ads context + imported past RSA & keywords
+    google_ads_desk.import_google_csv(
+        root,
+        "keywords",
+        "Keyword,Match type,Campaign,Cost,Conversions\nbuy steel tumbler,Exact,NonBrand,200,4\nleakproof commuter cup,Phrase,NonBrand,120,2\n",
+    )
+    google_ads_desk.import_google_csv(
+        root,
+        "ads_assets",
+        "Campaign,Ad group,Ad type,Headline 1,Headline 2,Description 1\nNonBrand,Core,Responsive search ad,Best Quality,This Headline Is Definitely Way Longer Than Thirty Chars \u2014 Trim,Standard travel mug description.\n",
+    )
+    google_ads_desk.generate_keyword_blueprint(root, product="Example Insulated Tumbler")
+    google_ads_desk.send_objection_to_creative(root, query="insulated tumbler vs generic", tier="tier2_comparison")
+
+    # Track coherence loop event recording
+    seen_events: list[tuple] = []
+    orig_record = coherence.record_cross_desk_event
+
+    def spy_event(*args, **kwargs):
+        seen_events.append((args, kwargs))
+        return orig_record(*args, **kwargs)
+
+    # Generate across all 4 campaign types
+    expected_desc = {
+        "rsa_search": 4,
+        "pmax_asset_group": 5,
+        "brand_defense": 4,
+        "competitor_comparison": 4,
+    }
+    packs = {}
+    for ctype, d_cnt in expected_desc.items():
+        pack = creative_desk.generate_google_copy_pack(
+            root,
+            product="Example Insulated Tumbler",
+            campaign_type=ctype,
+            intent_tier="tier2_comparison" if ctype == "competitor_comparison" else "tier1_transactional",
+            keywords=["buy steel tumbler", "leakproof commuter mug \u2014 500ml"],
+            past_headlines=[
+                "Best Quality",
+                "This Overlength Past Headline Clearly Exceeds Thirty Characters \u2014 Fix",
+                "Buy Steel Tumbler",
+            ],
+            angle="18h cold hold \u2014 zero laptop spills",
+            use_ai=False,
+        )
+        packs[ctype] = pack
+        assert pack["ok"] is True
+        assert pack["validation"]["all_within_limits"] is True
+        assert pack["validation"]["em_dashes"] == 0
+        assert len(pack["business_name"]) <= 25
+        assert len(pack["headlines"]) == 15
+        for h in pack["headlines"]:
+            assert 1 <= len(h["text"]) <= 30
+            assert h["chars"] == len(h["text"])
+            assert h["limit"] == 30
+        assert len(pack["long_headlines"]) == 5
+        for lh in pack["long_headlines"]:
+            assert 1 <= len(lh["text"]) <= 90
+            assert lh["chars"] == len(lh["text"])
+        assert len(pack["descriptions"]) == d_cnt
+        for ds in pack["descriptions"]:
+            assert 1 <= len(ds["text"]) <= 90
+            assert ds["chars"] == len(ds["text"])
+        assert 1 <= len(pack["display_paths"]["path1"]) <= 15
+        assert 1 <= len(pack["display_paths"]["path2"]) <= 15
+        assert re.fullmatch(r"[a-z0-9-]+", pack["display_paths"]["path1"])
+        assert re.fullmatch(r"[a-z0-9-]+", pack["display_paths"]["path2"])
+        assert len(pack["sitelinks"]) == 4
+        for sl in pack["sitelinks"]:
+            assert 1 <= len(sl["title"]) <= 25
+            assert 1 <= len(sl["desc1"]) <= 35
+            assert 1 <= len(sl["desc2"]) <= 35
+        assert len(pack["callouts"]) == 4
+        for co in pack["callouts"]:
+            assert 1 <= len(co) <= 25
+        assert len(pack["shopping_titles"]) == 3
+        for st in pack["shopping_titles"]:
+            assert 1 <= len(st) <= 150
+            assert "Tumbler" in st[:70]
+        assert pack["past_headline_insights"]["analyzed"] is True
+        assert pack["past_headline_insights"]["over_limit_count"] >= 1
+        assert "Best Quality" in pack["past_headline_insights"]["generic_weak"]
+        assert len(pack["past_headline_insights"]["upgrade_rationale"]) >= 1
+        assert _collect_em_dashes(pack) == []
+        # Brand guardrail check
+        assert "unbreakable" not in json.dumps(pack).lower()
+
+    # Check coherence loop event recorded
+    events = coherence.list_loop_events(root, limit=30)
+    assert any(ev.get("event_type") == "creative_google_pack_generated" for ev in events)
+
+    # AI enrichment post-validator guarantee: even over-length AI strings with em dashes get strictly trimmed
+    ai_pack = creative_desk.generate_google_copy_pack(
+        root,
+        campaign_type="rsa_search",
+        use_ai=True,
+        ai_caller=lambda _prompt: {
+            "headlines": [
+                f"Way Too Long AI Generated Headline Number {i} \u2014 Exceeds Thirty" for i in range(1, 16)
+            ],
+            "long_headlines": [
+                "Long AI headline " + ("word " * 25) + "\u2014 trim cleanly" for _ in range(5)
+            ],
+            "descriptions": [
+                "Overlong AI description " + ("feature " * 20) + "\u2014 trimmed cleanly" for _ in range(4)
+            ],
+        },
+    )
+    assert ai_pack["ai_enriched"] is True
+    assert ai_pack["validation"]["all_within_limits"] is True
+    assert all(len(h["text"]) <= 30 for h in ai_pack["headlines"])
+    assert all(len(lh["text"]) <= 90 for lh in ai_pack["long_headlines"])
+    assert all(len(d["text"]) <= 90 for d in ai_pack["descriptions"])
+    assert _collect_em_dashes(ai_pack) == []
+
+    # State and asset velocity check
+    st = creative_desk.get_google_copy_state(root)
+    assert len(st["packs"]) == 5
+    assert st["latest_pack"]["id"] == ai_pack["id"]
+    assert len(st["creative_handoffs"]) >= 1
+    assert st["asset_velocity"]["copy_packs_count"] == 5
+    assert _collect_em_dashes(st) == []
+
+    # Export Google Ads Editor CSV
+    csv_bytes, ctype, fname = creative_desk.export_google_ads_editor_csv(root, pack_id=packs["pmax_asset_group"]["id"])
+    assert ctype == "text/csv; charset=utf-8"
+    assert fname == "google_ads_copy.csv"
+    txt = csv_bytes.decode("utf-8")
+    assert "\u2014" not in txt
+    rows = list(csv.DictReader(io.StringIO(txt)))
+    assert len(rows) >= 1
+    row0 = rows[0]
+    assert row0["Campaign Type"] == "pmax_asset_group"
+    for i in range(1, 16):
+        assert 1 <= len(row0[f"Headline {i}"]) <= 30
+    for i in range(1, 5):
+        assert 1 <= len(row0[f"Description {i}"]) <= 90
+    assert 1 <= len(row0["Path 1"]) <= 15
+    assert 1 <= len(row0["Path 2"]) <= 15
+    assert row0["Sitelink Titles"]
+    assert row0["Callouts"]
+    assert 1 <= len(row0["Shopping Title"]) <= 150
+
+
+def test_google_copy_and_platform_routes_roundtrip(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    desk_routes.load()
+
+    for gp in (
+        "desk/creative/google/state",
+        "desk/creative/google/export.csv",
+    ):
+        assert gp in desk_routes.GET
+        assert getattr(desk_routes.GET[gp], "nocache", False) is True
+
+    assert "desk/creative/google/generate" in desk_routes.POST
+    assert desk_routes.post_role("desk/creative/google/generate") == "editor"
+
+    # Platform forwarding on static & video routes
+    sg = desk_routes.handle_post(
+        root,
+        "desk/creative/static/generate",
+        {"mode": "static_sprint", "count": 2, "platform": "google"},
+        {"by": "owner"},
+    )
+    assert sg["batch"]["platform"] == "google"
+    assert sg["items"][0]["platform"] == "google"
+
+    vc = desk_routes.handle_post(
+        root,
+        "desk/creative/video/create",
+        {"source_mode": "scratch", "title": "Route Both Video", "duration_sec": 15, "platform": "both"},
+        {"by": "owner"},
+    )
+    assert vc["project"]["platform"] == "both"
+
+    # Google Copy generate, state, and export.csv routes
+    gen = desk_routes.handle_post(
+        root,
+        "desk/creative/google/generate",
+        {
+            "product": "Example Insulated Tumbler",
+            "campaign_type": "rsa_search",
+            "intent_tier": "tier1_transactional",
+            "keywords": ["buy steel tumbler", "commuter tumbler"],
+            "past_headlines": ["Best Quality", "Overlong past headline exceeding thirty chars \u2014 fix"],
+            "use_ai": False,
+        },
+        {"by": "owner"},
+    )
+    assert gen["ok"] is True
+    assert len(gen["headlines"]) == 15
+    assert gen["validation"]["all_within_limits"] is True
+
+    st = desk_routes.handle_get(root, "desk/creative/google/state", {}, {"by": "owner"})
+    assert len(st["packs"]) == 1
+    assert st["asset_velocity"]["static_google_count"] == 2
+    assert st["asset_velocity"]["video_google_count"] == 1
+
+    csv_bytes, ctype, fname = desk_routes.handle_get(root, "desk/creative/google/export.csv", {}, {"by": "owner"})
+    assert ctype == "text/csv; charset=utf-8"
+    assert fname == "google_ads_copy.csv"
+    assert b"Headline 15" in csv_bytes
+    assert "\u2014" not in csv_bytes.decode("utf-8")

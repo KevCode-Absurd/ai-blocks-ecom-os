@@ -24,6 +24,11 @@ Routes:
     POST /api/desk/creative/influencers/contract
     GET  /api/desk/creative/influencers/contract?deal_id=...&format=html|md
 
+  Google Ad Copy Studio:
+    GET  /api/desk/creative/google/state
+    POST /api/desk/creative/google/generate
+    GET  /api/desk/creative/google/export.csv
+
   Media Buyer Handoff:
     POST /api/desk/creative/from_idea
 """
@@ -72,6 +77,7 @@ def post_static_generate(root: Path, body: dict, ctx: dict) -> dict:
         reference_id=str(body.get("reference_id") or "").strip() or None,
         idea_payload=body.get("idea_payload") if isinstance(body.get("idea_payload"), dict) else None,
         use_ai=bool(body.get("use_ai", True)),
+        platform=str(body.get("platform") or "meta"),
     )
 
 
@@ -126,6 +132,7 @@ def post_video_create(root: Path, body: dict, ctx: dict) -> dict:
         style=str(body.get("style") or "ugc"),
         raw_script=str(body.get("raw_script") or ""),
         idea_payload=body.get("idea_payload") if isinstance(body.get("idea_payload"), dict) else None,
+        platform=str(body.get("platform") or "meta"),
     )
     return {"ok": True, "project": proj}
 
@@ -271,6 +278,41 @@ def get_influencers_contract(root: Path, q: dict, ctx: dict) -> tuple[bytes, str
 get_influencers_contract.nocache = True
 
 
+# ------------------------------------------------------------------ Google Ad Copy Studio
+
+@route_get("desk/creative/google/state")
+def get_google_copy_state(root: Path, q: dict, ctx: dict) -> dict:
+    return creative_desk.get_google_copy_state(root)
+
+
+get_google_copy_state.nocache = True
+
+
+@route_post("desk/creative/google/generate", role="editor", write=True)
+def post_google_copy_generate(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return creative_desk.generate_google_copy_pack(
+        root,
+        product=str(body.get("product") or "").strip() or None,
+        campaign_type=str(body.get("campaign_type") or "rsa_search"),
+        intent_tier=str(body.get("intent_tier") or "tier1_transactional"),
+        keywords=body.get("keywords"),
+        past_headlines=body.get("past_headlines"),
+        angle=str(body.get("angle") or ""),
+        use_ai=bool(body.get("use_ai", True)),
+    )
+
+
+@route_get("desk/creative/google/export.csv")
+def get_google_copy_export_csv(root: Path, q: dict, ctx: dict) -> tuple[bytes, str, str]:
+    q = q or {}
+    pack_id = str(q.get("pack_id") or "").strip() or None
+    return creative_desk.export_google_ads_editor_csv(root, pack_id=pack_id)
+
+
+get_google_copy_export_csv.nocache = True
+
+
 # ------------------------------------------------------------------ Media Buyer Idea Handoff
 
 @route_post("desk/creative/from_idea", role="editor", write=True)
@@ -278,4 +320,5 @@ def post_from_idea(root: Path, body: dict, ctx: dict) -> dict:
     body = body or {}
     idea = body.get("idea") if isinstance(body.get("idea"), dict) else body
     target = str(body.get("target") or "auto")
-    return creative_desk.import_media_buyer_idea(root, idea, target=target)
+    platform = str(body.get("platform") or "").strip() or None
+    return creative_desk.import_media_buyer_idea(root, idea, target=target, platform=platform)

@@ -18,9 +18,11 @@ Hard rules:
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import html as _html
 import inspect
+import io
 import json
 import math
 import os
@@ -40,6 +42,43 @@ EM_DASH = "\u2014"
 
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 ALLOWED_MEDIA_EXTS = ALLOWED_IMAGE_EXTS | {".svg", ".mp4", ".mov", ".webm"}
+
+PLATFORMS: tuple[str, ...] = ("meta", "google", "both")
+STATIC_PLATFORM_SPECS: dict[str, list[str]] = {
+    "meta": ["4:5 feed", "9:16 stories/reels"],
+    "google": ["1.91:1 landscape (1200x628)", "1:1 square (1200x1200)", "4:5 portrait (960x1200)"],
+    "both": [
+        "4:5 feed",
+        "9:16 stories/reels",
+        "1.91:1 landscape (1200x628)",
+        "1:1 square (1200x1200)",
+        "4:5 portrait (960x1200)",
+    ],
+}
+VIDEO_PLATFORM_META: dict[str, dict[str, object]] = {
+    "meta": {
+        "hook_pacing_cue": "Meta 3s visual thumbstop",
+        "orientation_hint": "9:16 vertical (Reels / Stories / Feed)",
+        "platform_specs": ["9:16 vertical (1080x1920)"],
+    },
+    "google": {
+        "hook_pacing_cue": "YouTube / Demand Gen 5s skip-proof hook",
+        "orientation_hint": "16:9 landscape (YouTube In-Stream / PMax) + 9:16 Shorts",
+        "platform_specs": ["16:9 landscape (1920x1080)", "9:16 vertical Shorts (1080x1920)", "1:1 square (1080x1080)"],
+    },
+    "both": {
+        "hook_pacing_cue": "Meta 3s visual thumbstop + YouTube / Demand Gen 5s skip-proof hook",
+        "orientation_hint": "Dual 9:16 Reels/Shorts + 16:9 YouTube landscape safe framing",
+        "platform_specs": ["9:16 vertical (Reels / Shorts)", "16:9 landscape (YouTube / PMax)", "1:1 square (Feed / Demand Gen)"],
+    },
+}
+
+GOOGLE_CAMPAIGN_TYPES: tuple[str, ...] = (
+    "rsa_search",
+    "pmax_asset_group",
+    "brand_defense",
+    "competitor_comparison",
+)
 
 STATIC_MODES = ("static_sprint", "recreate_winner", "pdp_factory", "photoshoot")
 AWARENESS_STAGES = ("Unaware", "Problem Aware", "Solution Aware", "Product Aware", "Most Aware")
@@ -683,6 +722,30 @@ def _static_copy_for_stage(
     return _clean_text(hl), _clean_text(sub), _clean_text(body), _clean_text(cta)
 
 
+def _normalize_platform(platform: str | None) -> str:
+    raw = str(platform or "meta").strip().lower()
+    aliases = {
+        "": "meta",
+        "meta": "meta",
+        "facebook": "meta",
+        "instagram": "meta",
+        "ig": "meta",
+        "fb": "meta",
+        "google": "google",
+        "pmax": "google",
+        "google_pmax": "google",
+        "youtube": "google",
+        "demand_gen": "google",
+        "both": "both",
+        "all": "both",
+        "cross": "both",
+    }
+    norm = aliases.get(raw)
+    if norm not in PLATFORMS:
+        raise ValueError(f"Unsupported platform '{platform}'. Choose one of: {', '.join(PLATFORMS)}")
+    return norm
+
+
 def _format_static_prompts(
     *,
     brand_name: str,
@@ -697,7 +760,9 @@ def _format_static_prompts(
     guardrails: dict,
     ref_asset: dict | None,
     visual_dna: dict | None,
+    platform: str = "meta",
 ) -> tuple[str, str]:
+    plat = _normalize_platform(platform)
     hex_str = ", ".join(f"{c['name']} ({c['hex']})" for c in colors[:4])
     head_font = _clean_text(typography.get("Headings") or "clean geometric sans")
     body_font = _clean_text(typography.get("Body") or "crisp modern sans")
@@ -710,17 +775,26 @@ def _format_static_prompts(
         f" Match winning visual DNA: {visual_dna.get('layout_grammar', '')}; {visual_dna.get('visual_cues', '')}."
         if visual_dna else ""
     )
+    plat_tag = (
+        "Google PMax / Demand Gen Static" if plat == "google"
+        else ("Meta + Google Cross-Platform Static" if plat == "both" else "Paid Social Static")
+    )
+    google_safe_note = (
+        " Google PMax & Demand Gen safe-zone: keep the hero product and focal subject centered inside the inner 80% safe zone "
+        "for clean 1.91:1 landscape (1200x628), 1:1 square (1200x1200), and 4:5 portrait (960x1200) crops, with clean uncluttered backgrounds and zero edge-clipped badges."
+        if plat in ("google", "both") else ""
+    )
 
     nano = _clean_text(
-        f"[{layout['aspect_ratio']} Paid Social Static | {brand_name} | {layout['name']} | {stage}] "
-        f"{ref_note} Composition: {layout['composition']}{dna_note} "
+        f"[{layout['aspect_ratio']} {plat_tag} | {brand_name} | {layout['name']} | {stage}] "
+        f"{ref_note} Composition: {layout['composition']}{dna_note}{google_safe_note} "
         f"Color Palette: {hex_str}. Typography system: two-tone {head_font} headline container reading \"{headline}\" "
         f"with clean {body_font} subhead \"{subhead}\" and solid pill CTA \"{cta}\". "
         f"Brand rules: {must_str}. Avoid: {ban_str}. Zero em dashes, crisp photoreal product fidelity, no garbled text."
     )
     gpt_img = _clean_text(
-        f"Create a high-converting {layout['aspect_ratio']} D2C static advertisement image for {brand_name} featuring {pname}. "
-        f"Visual style and layout: {layout['name']} ({layout['composition']}). {ref_note}{dna_note} "
+        f"Create a high-converting {layout['aspect_ratio']} D2C static advertisement image ({plat_tag}) for {brand_name} featuring {pname}. "
+        f"Visual style and layout: {layout['name']} ({layout['composition']}). {ref_note}{dna_note}{google_safe_note} "
         f"Use exact brand hex palette: {hex_str}. "
         f"Place a structured text container in {head_font} with headline '{headline}', subhead '{subhead}', and CTA badge '{cta}'. "
         f"Mandatory rules: {must_str}. Negative constraints: {ban_str}, no distorted logos, no extra fingers, no em dashes."
@@ -738,9 +812,12 @@ def generate_static_batch(
     reference_id: str | None = None,
     idea_payload: dict | None = None,
     use_ai: bool = True,
+    platform: str = "meta",
 ) -> dict:
     """Generate a Brand-Brain-grounded batch of static ad concepts across 4 workflows."""
     root = Path(root)
+    plat = _normalize_platform(platform)
+    plat_specs = list(STATIC_PLATFORM_SPECS[plat])
     norm_mode = str(mode or "static_sprint").strip().lower()
     alias = {
         "sprint": "static_sprint",
@@ -771,7 +848,6 @@ def generate_static_batch(
     brand_name = _clean_text(ctx.get("brand_name") or Path(root).name)
     palette = _brand_palette(ctx)
     guardrails = _brand_guardrails_split(ctx)
-    typography = (ctx.get("voice") or {}) if False else {}
     # Retrieve typography directly from parsed brand guidelines
     gl = brand_brain.parse_brand_guidelines(root)
     typography = gl.get("typography") or {}
@@ -800,6 +876,8 @@ def generate_static_batch(
         else:
             picked_winner = winners[0]
 
+    google_ratios = ("1.91:1", "1:1", "4:5")
+
     for idx in range(target_count):
         ref_asset = assets[idx % len(assets)] if assets else None
         stage = AWARENESS_STAGES[idx % len(AWARENESS_STAGES)]
@@ -819,7 +897,7 @@ def generate_static_batch(
             layout = {
                 "id": f"winner_dna_{base_layout['id']}",
                 "name": f"Winner DNA: {base_layout['name']}",
-                "aspect_ratio": base_layout["aspect_ratio"],
+                "aspect_ratio": google_ratios[idx % len(google_ratios)] if plat == "google" else base_layout["aspect_ratio"],
                 "lever": base_layout["lever"],
                 "composition": f"{visual_dna['layout_grammar']} adapted into {base_layout['name']} structure.",
             }
@@ -845,7 +923,7 @@ def generate_static_batch(
             layout = {
                 "id": f"shoot_{idx + 1:02d}_{shot['shot_type']}",
                 "name": f"Shoot: {shot['name']}",
-                "aspect_ratio": "4:5" if idx % 3 != 2 else "1:1",
+                "aspect_ratio": google_ratios[idx % len(google_ratios)] if plat == "google" else ("4:5" if idx % 3 != 2 else "1:1"),
                 "lever": f"Photoshoot ({shot['shot_type']})",
                 "composition": f"{shot['setting']}. Zero overlay text, pure campaign product photography anchored on real asset.",
             }
@@ -856,7 +934,10 @@ def generate_static_batch(
             cta = "Campaign Photo"
         else:
             # static_sprint
-            layout = STATIC_LAYOUTS[idx % len(STATIC_LAYOUTS)]
+            base_layout = STATIC_LAYOUTS[idx % len(STATIC_LAYOUTS)]
+            layout = dict(base_layout)
+            if plat == "google":
+                layout["aspect_ratio"] = google_ratios[idx % len(google_ratios)]
             hl, sub, body, cta = _static_copy_for_stage(stage, prod, av, eff_angle, usps, phrases, idx)
             if idea and idx == 0 and idea.get("one_line_hook"):
                 sub = _clean_text(idea["one_line_hook"])
@@ -874,6 +955,7 @@ def generate_static_batch(
             guardrails=guardrails,
             ref_asset=ref_asset,
             visual_dna=visual_dna,
+            platform=plat,
         )
 
         item_id = _new_id("st")
@@ -882,6 +964,8 @@ def generate_static_batch(
             "batch_id": batch_id,
             "slot_number": idx + 1,
             "mode": norm_mode,
+            "platform": plat,
+            "platform_specs": plat_specs,
             "awareness_stage": stage,
             "layout_id": layout["id"],
             "layout_type": layout["name"],
@@ -913,6 +997,8 @@ def generate_static_batch(
     batch = _clean_obj({
         "id": batch_id,
         "mode": norm_mode,
+        "platform": plat,
+        "platform_specs": plat_specs,
         "count": len(items),
         "product": prod["name"],
         "avatar": av["name"],
@@ -933,6 +1019,8 @@ def generate_static_batch(
         "ok": True,
         "batch": batch,
         "items": items,
+        "platform": plat,
+        "platform_specs": plat_specs,
         "brain_hash": ctx["brain_hash"],
     }
 
@@ -1035,7 +1123,7 @@ def render_static_asset(root: Path, item_id: str, provider: str = "auto", fetche
     else:
         url = "https://api.openai.com/v1/images/generations"
         ar = item.get("aspect_ratio") or "4:5"
-        size = "1024x1536" if ar in ("4:5", "9:16", "3:4") else "1024x1024"
+        size = "1024x1536" if ar in ("4:5", "9:16", "3:4") else ("1536x1024" if ar in ("1.91:1", "16:9") else "1024x1024")
         payload = {
             "model": "gpt-image-1",
             "prompt": prompts["gpt_image"],
@@ -1291,7 +1379,10 @@ def _build_stage1_script(
     style: str,
     raw_script: str,
     idea_payload: dict | None,
+    platform: str = "meta",
 ) -> dict:
+    plat = _normalize_platform(platform)
+    pmeta = VIDEO_PLATFORM_META[plat]
     pname = _short_phrase(prod.get("name") or "our product", 10)
     pain = _short_phrase((av.get("pain_points") or ["your daily routine taking longer than it should"])[0], 14)
     benefit = _short_phrase(prod.get("core_benefit") or (ctx.get("usps") or ["it just works cleanly every day"])[0], 14)
@@ -1366,6 +1457,9 @@ def _build_stage1_script(
 
     return _clean_obj({
         "source_mode": source_mode,
+        "platform": plat,
+        "hook_pacing_cue": pmeta["hook_pacing_cue"],
+        "orientation_hint": pmeta["orientation_hint"],
         "title": _clean_text(title or idea.get("title") or f"{pname} - {preset['label']}"),
         "duration_sec": duration_sec,
         "spoken_script": spoken,
@@ -1583,8 +1677,17 @@ def _build_stage4_character_sheets(root: Path, ctx: dict, prod: dict, avatar_inf
     return _clean_obj(sheets)
 
 
-def _slice_5s_storyboard(duration_sec: int, script_data: dict, prod: dict, style_id: str, char_sheets: list[dict]) -> list[dict]:
+def _slice_5s_storyboard(
+    duration_sec: int,
+    script_data: dict,
+    prod: dict,
+    style_id: str,
+    char_sheets: list[dict],
+    platform: str = "meta",
+) -> list[dict]:
     """Slice script into exact contiguous 5-second beats covering 0 to duration_sec."""
+    plat = _normalize_platform(platform)
+    pmeta = VIDEO_PLATFORM_META[plat]
     d_sec = _normalize_duration(duration_sec)
     n_beats = max(1, d_sec // 5)
     outline = script_data.get("beat_outline") or {}
@@ -1634,7 +1737,11 @@ def _slice_5s_storyboard(duration_sec: int, script_data: dict, prod: dict, style
             role, vo = raw_chunks[c_idx]
 
         if role == "Hook":
-            action = f"{lead_tok} speaks directly to camera with raised-eyebrow curiosity; natural room background, no logo clutter."
+            plat_hook_note = (
+                f" ({pmeta['hook_pacing_cue']}; {pmeta['orientation_hint']})"
+                if plat in ("google", "both") else ""
+            )
+            action = f"{lead_tok} speaks directly to camera with raised-eyebrow curiosity; natural room background, no logo clutter.{plat_hook_note}"
             sfx = "Warm natural room tone, crisp breath intake"
             caption = " ".join(vo.split()[:6])
         elif role == "Setup":
@@ -1683,7 +1790,10 @@ def _compile_stage6_prompts(
     style_id: str,
     char_sheets: list[dict],
     storyboard: list[dict],
+    platform: str = "meta",
 ) -> dict:
+    plat = _normalize_platform(platform)
+    pmeta = VIDEO_PLATFORM_META[plat]
     preset = VIDEO_STYLE_PRESETS.get(style_id, VIDEO_STYLE_PRESETS["ugc"])
     pname = _clean_text(prod.get("name") or "Product")
     lead = char_sheets[0] if char_sheets else {"name": "Lead", "appearance": "Natural creator", "consistency_token": "CHAR_1"}
@@ -1693,13 +1803,16 @@ def _compile_stage6_prompts(
     if prod_sheet:
         ref_legend += "\n@Image2 = " + _clean_text(prod_sheet.get("name")) + " (" + _clean_text(prod_sheet.get("appearance")) + ")"
 
+    aspect_tag = "16:9 / 9:16 Shorts" if plat == "google" else ("9:16 + 16:9" if plat == "both" else preset["aspect_ratio"])
+    pacing_line = f" Pacing & Framing: {pmeta['hook_pacing_cue']} ({pmeta['orientation_hint']})." if plat in ("google", "both") else ""
+
     per_beat: list[dict] = []
     seedance_blocks: list[str] = []
     for b in storyboard:
         tr = b["time_range"]
         ts_bracket = f"[0:{b['start_sec']:02d}-0:{b['end_sec']:02d}]"
         seedance_p = _clean_text(
-            f"9:16. 5 seconds. {preset['label']}.\n"
+            f"{aspect_tag}. 5 seconds. {preset['label']}.{pacing_line}\n"
             f"{ref_legend}\n"
             f"Visual Lock: {preset['visual_bible']} {preset['lighting_rules']}\n"
             f"{ts_bracket} {b['shot_type']}. {b['camera_movement']}. {b['subject_action']} "
@@ -1708,7 +1821,7 @@ def _compile_stage6_prompts(
             f"Avoid: {preset['negative_prompt']}"
         )
         higgsfield_p = _clean_text(
-            f"Model: Higgsfield / Seedance 2.0 | Aspect: 9:16 | Duration: 5s | Beat {b['beat_number']} ({tr})\n"
+            f"Model: Higgsfield / Seedance 2.0 | Aspect: {aspect_tag} | Duration: 5s | Beat {b['beat_number']} ({tr}){pacing_line}\n"
             f"Subject & Props: {lead.get('consistency_token')} + {pname}\n"
             f"Motion & Camera: {b['camera_movement']} ({b['shot_type']})\n"
             f"Scene Action: {b['subject_action']} | Speech: \"{b['dialogue_vo']}\"\n"
@@ -1716,13 +1829,13 @@ def _compile_stage6_prompts(
             f"Negative Prompt: {preset['negative_prompt']}"
         )
         veo3_p = _clean_text(
-            f"9:16 vertical 5-second video clip ({tr}). {preset['visual_bible']} "
+            f"{aspect_tag} 5-second video clip ({tr}). {preset['visual_bible']}{pacing_line} "
             f"Camera: {b['camera_movement']}. Lighting: {preset['lighting_rules']}. "
             f"Action: {b['subject_action']} Spoken line in natural tone: \"{b['dialogue_vo']}\" "
             f"Ambient audio: {b['sfx']}. Exclude: {preset['negative_prompt']}."
         )
         kling_p = _clean_text(
-            f"[Kling 9:16 | 5s | {tr}] {b['shot_type']}, {b['camera_movement']}. "
+            f"[Kling {aspect_tag} | 5s | {tr}] {b['shot_type']}, {b['camera_movement']}.{pacing_line} "
             f"{b['subject_action']} Keep {lead.get('consistency_token')} and {pname} consistent. "
             f"Style: {preset['visual_bible']} | Negative: {preset['negative_prompt']}"
         )
@@ -1747,7 +1860,10 @@ def _compile_stage6_prompts(
         seedance_blocks.append(f"--- Beat {b['beat_number']} ({tr} | {b['conversion_role']}) ---\n{seedance_p}")
 
     return _clean_obj({
-        "aspect_ratio": preset["aspect_ratio"],
+        "aspect_ratio": aspect_tag,
+        "platform": plat,
+        "hook_pacing_cue": pmeta["hook_pacing_cue"],
+        "orientation_hint": pmeta["orientation_hint"],
         "style_id": style_id,
         "full_seedance_package": "\n\n".join(seedance_blocks),
         "per_beat": per_beat,
@@ -1785,6 +1901,7 @@ def list_video_projects(root: Path) -> list[dict]:
                 "title": d.get("title"),
                 "product": d.get("product"),
                 "style": d.get("style"),
+                "platform": d.get("platform") or "meta",
                 "duration_sec": d.get("duration_sec"),
                 "current_stage": d.get("current_stage", 1),
                 "source_mode": d.get("source_mode"),
@@ -1837,9 +1954,12 @@ def create_video_project(
     style: str = "ugc",
     raw_script: str = "",
     idea_payload: dict | None = None,
+    platform: str = "meta",
 ) -> dict:
     """Create a 6-stage video project initialized with Brand Brain context and all stages primed."""
     root = Path(root)
+    plat = _normalize_platform(platform)
+    pmeta = VIDEO_PLATFORM_META[plat]
     sm = str(source_mode or "scratch").strip().lower()
     if sm not in ("scratch", "paste", "from_idea"):
         raise ValueError("source_mode must be 'scratch', 'paste', or 'from_idea'")
@@ -1873,6 +1993,7 @@ def create_video_project(
         style=style_id,
         raw_script=raw_script,
         idea_payload=idea,
+        platform=plat,
     )
     stage2 = {
         "selected_avatar_id": av_selected["id"],
@@ -1884,14 +2005,18 @@ def create_video_project(
         "preset": VIDEO_STYLE_PRESETS[style_id],
     }
     stage4 = _build_stage4_character_sheets(root, ctx, prod, av_selected, style_id, stage1)
-    stage5 = _slice_5s_storyboard(d_sec, stage1, prod, style_id, stage4)
-    stage6 = _compile_stage6_prompts(ctx, prod, style_id, stage4, stage5)
+    stage5 = _slice_5s_storyboard(d_sec, stage1, prod, style_id, stage4, platform=plat)
+    stage6 = _compile_stage6_prompts(ctx, prod, style_id, stage4, stage5, platform=plat)
 
     proj_id = _new_id("vid")
     project = _clean_obj({
         "id": proj_id,
         "title": stage1["title"],
         "source_mode": sm,
+        "platform": plat,
+        "platform_specs": list(pmeta["platform_specs"]),
+        "hook_pacing_cue": pmeta["hook_pacing_cue"],
+        "orientation_hint": pmeta["orientation_hint"],
         "product": prod["name"],
         "duration_sec": d_sec,
         "style": style_id,
@@ -1944,6 +2069,13 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
     ctx = brand_brain.compile_context(root, "video")
     prod = _pick_product(ctx, data.get("product") or proj.get("product"))
     stages = proj["stages"]
+    plat = _normalize_platform(data.get("platform") or proj.get("platform") or "meta")
+    if data.get("platform"):
+        pmeta = VIDEO_PLATFORM_META[plat]
+        proj["platform"] = plat
+        proj["platform_specs"] = list(pmeta["platform_specs"])
+        proj["hook_pacing_cue"] = pmeta["hook_pacing_cue"]
+        proj["orientation_hint"] = pmeta["orientation_hint"]
 
     if stage_name == "script":
         s1 = dict(stages.get("script") or {})
@@ -1960,6 +2092,7 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
                 style=proj.get("style", "ugc"),
                 raw_script="",
                 idea_payload=None,
+                platform=plat,
             )
         else:
             if data.get("title"):
@@ -1989,8 +2122,8 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
         stages["character_sheets"] = _build_stage4_character_sheets(
             root, ctx, prod, (stages.get("avatar") or {}).get("selected_avatar") or {}, proj["style"], s1
         )
-        stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], s1, prod, proj["style"], stages["character_sheets"])
-        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"])
+        stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], s1, prod, proj["style"], stages["character_sheets"], platform=plat)
+        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"], platform=plat)
 
     elif stage_name == "avatar":
         av_reg = _seed_selectable_avatars(root, ctx)
@@ -2010,8 +2143,8 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
         stages["character_sheets"] = _build_stage4_character_sheets(
             root, ctx, prod, av_obj, proj["style"], stages["script"]
         )
-        stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], stages["script"], prod, proj["style"], stages["character_sheets"])
-        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"])
+        stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], stages["script"], prod, proj["style"], stages["character_sheets"], platform=plat)
+        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"], platform=plat)
 
     elif stage_name == "style":
         st_id = str(data.get("style") or data.get("selected_style") or proj.get("style") or "ugc").strip().lower()
@@ -2021,8 +2154,8 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
         stages["style"] = {"selected_style": st_id, "preset": VIDEO_STYLE_PRESETS[st_id]}
         av_obj = (stages.get("avatar") or {}).get("selected_avatar") or {}
         stages["character_sheets"] = _build_stage4_character_sheets(root, ctx, prod, av_obj, st_id, stages["script"])
-        stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], stages["script"], prod, st_id, stages["character_sheets"])
-        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, st_id, stages["character_sheets"], stages["storyboard"])
+        stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], stages["script"], prod, st_id, stages["character_sheets"], platform=plat)
+        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, st_id, stages["character_sheets"], stages["storyboard"], platform=plat)
 
     elif stage_name == "character_sheets":
         if isinstance(data.get("character_sheets"), list) and not data.get("regenerate"):
@@ -2030,7 +2163,7 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
         else:
             av_obj = (stages.get("avatar") or {}).get("selected_avatar") or {}
             stages["character_sheets"] = _build_stage4_character_sheets(root, ctx, prod, av_obj, proj["style"], stages["script"])
-        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"])
+        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"], platform=plat)
 
     elif stage_name == "storyboard":
         if isinstance(data.get("storyboard"), list) and not data.get("regenerate"):
@@ -2051,12 +2184,12 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
         else:
             d_sec = _normalize_duration(data.get("duration_sec") or proj.get("duration_sec"))
             proj["duration_sec"] = d_sec
-            stages["storyboard"] = _slice_5s_storyboard(d_sec, stages["script"], prod, proj["style"], stages["character_sheets"])
-        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"])
+            stages["storyboard"] = _slice_5s_storyboard(d_sec, stages["script"], prod, proj["style"], stages["character_sheets"], platform=plat)
+        stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"], platform=plat)
 
     elif stage_name == "prompts_and_render":
         if data.get("regenerate") or not stages.get("prompts_and_render"):
-            stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"])
+            stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"], platform=plat)
         elif isinstance(data.get("per_beat"), list):
             p6 = dict(stages.get("prompts_and_render") or {})
             p6["per_beat"] = _clean_obj(data["per_beat"])
@@ -2847,12 +2980,13 @@ def generate_contract(root: Path, deal_id: str) -> dict:
 
 # ================================================================== 4. MEDIA BUYER IDEA HANDOFF
 
-def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto") -> dict:
+def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto", platform: str | None = None) -> dict:
     """Route a Media Buyer Next 20 Idea card into Video Pipeline, Static Studio, or Influencers."""
     root = Path(root)
     if not isinstance(idea, dict) or not idea:
         raise ValueError("Campaign idea payload is required")
 
+    plat = _normalize_platform(platform or idea.get("platform") or "meta")
     tgt = str(target or "auto").strip().lower()
     fmt = f"{idea.get('format', '')} {idea.get('format_kind', '')} {idea.get('aspect_ratio', '')} {idea.get('title', '')}".lower()
 
@@ -2875,6 +3009,7 @@ def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto") -> dic
             duration_sec=30,
             style=style,
             idea_payload=idea,
+            platform=plat,
         )
         return {
             "ok": True,
@@ -2920,6 +3055,7 @@ def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto") -> dic
         angle=_clean_text(idea.get("angle") or idea.get("one_line_hook") or ""),
         idea_payload=idea,
         use_ai=False,
+        platform=plat,
     )
     return {
         "ok": True,
@@ -2930,3 +3066,1243 @@ def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto") -> dic
         "batch": res["batch"],
         "items": res["items"],
     }
+
+
+# ================================================================== 5. GOOGLE AD COPY STUDIO
+
+_GOOGLE_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "of", "to", "a", "an", "in", "on", "at", "or", "by", "from", "&",
+})
+
+_GOOGLE_GENERIC_WEAK_RE = re.compile(
+    r"^(?:best\s+quality|shop\s+now|buy\s+now|order\s+now|great\s+products?|high\s+quality|click\s+here|learn\s+more|top\s+quality|best\s+price)$",
+    re.I,
+)
+
+_GOOGLE_MATERIAL_TERMS: tuple[str, ...] = (
+    "18k gold", "14k gold", "22k gold", "925 sterling silver", "sterling silver",
+    "stainless steel", "stainless", "double-wall", "double wall", "borosilicate",
+    "ceramic", "silicone", "organic cotton", "cotton", "linen", "leather",
+    "brass", "copper", "titanium", "platinum", "glass", "bamboo", "gold", "silver",
+)
+
+_GOOGLE_COLOUR_TERMS: tuple[str, ...] = (
+    "matte black", "rose gold", "cobalt blue", "cobalt", "navy blue", "sky blue",
+    "emerald green", "oat canvas", "black", "white", "blue", "red", "green",
+    "pink", "beige", "ivory", "brown", "grey", "gray", "clear", "silver", "gold",
+)
+
+
+def _google_copy_path(root: Path) -> Path:
+    return _desk_dir(root) / "google_copy.json"
+
+
+def _load_google_copy_state_raw(root: Path) -> dict:
+    data = _read_json(_google_copy_path(root), {"packs": [], "latest_pack": None, "updated_at": None})
+    if not isinstance(data, dict):
+        return {"packs": [], "latest_pack": None, "updated_at": None}
+    packs = data.get("packs") if isinstance(data.get("packs"), list) else []
+    latest = data.get("latest_pack") if isinstance(data.get("latest_pack"), dict) else (packs[0] if packs else None)
+    return {
+        "packs": packs,
+        "latest_pack": latest,
+        "updated_at": data.get("updated_at"),
+    }
+
+
+def _save_google_copy_state_raw(root: Path, data: dict) -> dict:
+    data["updated_at"] = _now_iso()
+    _write_json(_google_copy_path(root), data)
+    return data
+
+
+def _coerce_str_list(val, *, split_commas: bool = False) -> list[str]:
+    if val is None:
+        return []
+    raw_items: list[str] = []
+    if isinstance(val, str):
+        pat = r"[\r\n|,]+" if split_commas else r"[\r\n|]+"
+        raw_items = re.split(pat, val)
+    elif isinstance(val, (list, tuple)):
+        for x in val:
+            if isinstance(x, dict):
+                raw_items.append(str(x.get("text") or x.get("keyword") or x.get("name") or ""))
+            else:
+                raw_items.append(str(x or ""))
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        cleaned = _clean_text(item)
+        if not cleaned:
+            continue
+        k = cleaned.lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(cleaned)
+    return out
+
+
+def _fit_google_text(text: str, limit: int, *, fallback: str = "") -> str:
+    """Strictly condense/trim text to <= limit chars at clean word boundaries without ellipsis."""
+    lim = max(1, int(limit))
+    s = _clean_text(text).strip(" ,;:-")
+    if not s:
+        s = _clean_text(fallback).strip(" ,;:-")
+    if not s:
+        return ""
+    if len(s) <= lim:
+        return s
+
+    # 1. Idiomatic compacting
+    compact = re.sub(r"\s+and\s+", " & ", s, flags=re.I)
+    compact = re.sub(r"\s{2,}", " ", compact).strip(" ,;:-")
+    if len(compact) <= lim:
+        return compact
+
+    # 2. If leading clause before delimiter fits cleanly and holds >= 45% of limit, prefer clean clause
+    for sep in (". ", " - ", ": ", "; ", ", "):
+        if sep in compact:
+            head = compact.split(sep, 1)[0].strip(" ,;:-")
+            if min(lim, max(8, int(lim * 0.45))) <= len(head) <= lim:
+                return head
+
+    # 3. Remove optional filler articles/possessives if helpful
+    de_filled = re.sub(r"\b(?:your|the|very|really)\s+", "", compact, flags=re.I).strip(" ,;:-")
+    if 6 <= len(de_filled) <= lim:
+        return de_filled
+
+    # 4. Strict word-boundary accumulation (never mid-word, never ellipsis)
+    words = compact.split()
+    kept: list[str] = []
+    for w in words:
+        cand = " ".join([*kept, w]).rstrip(",;:-")
+        if len(cand) <= lim:
+            kept.append(w)
+        else:
+            break
+
+    while len(kept) > 1 and kept[-1].lower().strip(",;:-") in _GOOGLE_STOPWORDS:
+        kept.pop()
+
+    out = " ".join(kept).strip(" ,;:-")
+    if out and len(out) <= lim:
+        return out
+
+    # 5. Absolute last resort: single first token > lim (split on hyphen/slash or slice token)
+    tok = words[0] if words else compact
+    if "-" in tok:
+        segs = tok.split("-")
+        acc: list[str] = []
+        for seg in segs:
+            cand = "-".join([*acc, seg])
+            if len(cand) <= lim:
+                acc.append(seg)
+            else:
+                break
+        if acc:
+            return "-".join(acc)[:lim]
+    return tok[:lim].strip(" ,;:-")
+
+
+def _fit_display_path(text: str, limit: int = 15, fallback: str = "shop") -> str:
+    lim = max(1, int(limit))
+    cleaned = _clean_text(text).lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", cleaned).strip("-")
+    if not slug:
+        slug = re.sub(r"[^a-z0-9]+", "-", fallback.lower()).strip("-") or "shop"
+    if len(slug) <= lim:
+        return slug
+    segs = [seg for seg in slug.split("-") if seg]
+    kept: list[str] = []
+    for seg in segs:
+        cand = "-".join([*kept, seg])
+        if len(cand) <= lim:
+            kept.append(seg)
+        else:
+            break
+    out = "-".join(kept).strip("-")
+    if out:
+        return out[:lim]
+    return (segs[0][:lim] if segs else fallback[:lim]).strip("-") or "shop"
+
+
+def _extract_banned_claim_tokens(guardrails: dict) -> list[str]:
+    banned_phrases: list[str] = []
+    for rule in [*(guardrails.get("banned") or [])]:
+        s = _clean_text(rule)
+        low = s.lower()
+        if not s or "em dash" in low:
+            continue
+        m = re.match(r"^(?:never\s+(?:claim|say|use|promise)|avoid|do\s+not\s+(?:say|claim))\s*:?\s*(.+)$", s, re.I)
+        body = (m.group(1) if m else s).strip().strip(".\"'")
+        for part in re.split(r"\s+(?:or|,)\s+", body):
+            p = part.strip().strip(".\"'")
+            if 3 <= len(p) <= 45 and not any(w in p.lower() for w in ("brand", "copy", "em dash", "claim")):
+                if p.lower() not in [x.lower() for x in banned_phrases]:
+                    banned_phrases.append(p)
+    return banned_phrases
+
+
+def _sanitize_banned_claims(text: str, banned_phrases: list[str]) -> str:
+    s = _clean_text(text)
+    for phrase in banned_phrases:
+        if re.search(rf"\b{re.escape(phrase)}\b", s, re.I):
+            rep = "durable" if "unbreakable" in phrase.lower() else ("proven" if "miracle" in phrase.lower() else "")
+            s = re.sub(rf"\b{re.escape(phrase)}\b", rep, s, flags=re.I)
+    return re.sub(r"\s{2,}", " ", s).strip(" ,;:-")
+
+
+def _google_jaccard_too_close(cand: str, existing: list[str], threshold: float = 0.72) -> bool:
+    t_a = set(re.findall(r"[a-z0-9]{2,}", cand.lower()))
+    if not t_a:
+        return True
+    for ex in existing:
+        if ex.lower() == cand.lower():
+            return True
+        t_b = set(re.findall(r"[a-z0-9]{2,}", ex.lower()))
+        if not t_b:
+            continue
+        jacc = len(t_a & t_b) / len(t_a | t_b)
+        if jacc > threshold:
+            return True
+    return False
+
+
+def _extract_domain_from_ctx(ctx: dict, brand_name: str) -> str:
+    store_url = _clean_text(ctx.get("store_url") or "")
+    if store_url:
+        host = re.sub(r"^https?://", "", store_url.lower()).split("/")[0].strip()
+        if host:
+            return host.removeprefix("www.")
+    slug = re.sub(r"[^a-z0-9]+", "-", brand_name.lower()).strip("-") or "brand"
+    return f"{slug}.example"
+
+
+def _read_google_desk_context(root: Path) -> dict:
+    """Safely read Google Ads Desk inputs and outputs without requiring DuckDB."""
+    out = {
+        "imported_keywords": [],
+        "imported_past_headlines": [],
+        "imported_past_descriptions": [],
+        "keyword_blueprint": None,
+        "blueprint_keywords": [],
+        "headline_audit": None,
+        "creative_handoffs": [],
+        "negative_highlights": [],
+    }
+    try:
+        from core.engine import google_ads_desk  # noqa: PLC0415
+
+        kw_rows = google_ads_desk._read_csv_dicts(root / "inputs" / "google_ads" / "keywords.csv")  # noqa: SLF001
+        out["imported_keywords"] = _coerce_str_list([r.get("keyword") or "" for r in kw_rows])
+
+        ads_rows = google_ads_desk._read_csv_dicts(root / "inputs" / "google_ads" / "ads_assets.csv")  # noqa: SLF001
+        hls: list[str] = []
+        descs: list[str] = []
+        for r in ads_rows:
+            hls.extend(x for x in str(r.get("headlines") or "").split("|") if x.strip())
+            descs.extend(x for x in str(r.get("descriptions") or "").split("|") if x.strip())
+        out["imported_past_headlines"] = _coerce_str_list(hls)
+        out["imported_past_descriptions"] = _coerce_str_list(descs)
+    except Exception:  # noqa: BLE001
+        pass
+
+    bp = _read_json(root / "outputs" / "google_ads_desk" / "keyword_blueprint.json", None)
+    if isinstance(bp, dict):
+        out["keyword_blueprint"] = bp
+        bp_kws: list[str] = []
+        for tier_list in (bp.get("tiers") or {}).values():
+            if isinstance(tier_list, list):
+                for item in tier_list:
+                    if isinstance(item, dict) and item.get("keyword"):
+                        bp_kws.append(str(item["keyword"]))
+        out["blueprint_keywords"] = _coerce_str_list(bp_kws)
+
+    ha = _read_json(root / "outputs" / "google_ads_desk" / "headline_audit.json", None)
+    if isinstance(ha, dict):
+        out["headline_audit"] = ha
+
+    handoff_data = _read_json(root / "outputs" / "google_ads_desk" / "creative_handoff.json", {})
+    if isinstance(handoff_data, dict) and isinstance(handoff_data.get("handoffs"), list):
+        out["creative_handoffs"] = handoff_data["handoffs"]
+
+    neg_data = _read_json(root / "outputs" / "google_ads_desk" / "negative_keywords.json", {})
+    if isinstance(neg_data, dict) and isinstance(neg_data.get("items"), list):
+        out["negative_highlights"] = neg_data["items"][:20]
+
+    return out
+
+
+def _compute_google_asset_velocity(root: Path, packs: list[dict]) -> dict:
+    st_data = _load_static_state(root)
+    static_items = st_data.get("items") or []
+    static_google = sum(1 for it in static_items if str(it.get("platform") or "meta").lower() in ("google", "both"))
+    static_meta = sum(1 for it in static_items if str(it.get("platform") or "meta").lower() in ("meta", "both"))
+
+    vid_projects = list_video_projects(root)
+    video_google = sum(1 for vp in vid_projects if str(vp.get("platform") or "meta").lower() in ("google", "both"))
+    video_meta = sum(1 for vp in vid_projects if str(vp.get("platform") or "meta").lower() in ("meta", "both"))
+
+    return {
+        "static_google_count": static_google,
+        "static_meta_count": static_meta,
+        "static_total_count": len(static_items),
+        "static_target": 15,
+        "static_ready": static_google >= 15,
+        "video_google_count": video_google,
+        "video_meta_count": video_meta,
+        "video_total_count": len(vid_projects),
+        "video_target": 5,
+        "video_ready": video_google >= 5,
+        "copy_packs_count": len(packs),
+        "pmax_targets": {"images": 15, "videos": 5},
+    }
+
+
+def get_google_copy_state(root: Path) -> dict:
+    """Return Google Ad Copy Studio state: saved packs, Brand Brain, Google Desk context & PMax velocity."""
+    root = Path(root)
+    ctx = brand_brain.compile_context(root, "general", max_chars=6000)
+    gl = brand_brain.parse_brand_guidelines(root)
+    comp_data = brand_brain.parse_competitors(root)
+    stored = _load_google_copy_state_raw(root)
+    gdesk = _read_google_desk_context(root)
+    packs = stored.get("packs") or []
+    brand_name = _clean_text(ctx.get("brand_name") or root.name)
+    active_kws = _coerce_str_list([*(gdesk["imported_keywords"]), *(gdesk["blueprint_keywords"])])
+
+    return _clean_obj({
+        "brand_name": brand_name,
+        "business_name": _fit_google_text(brand_name, 25, fallback="Official Store"),
+        "domain": _extract_domain_from_ctx(ctx, brand_name),
+        "store_url": _clean_text(ctx.get("store_url") or ""),
+        "category": _clean_text(gl.get("category") or "D2C ecommerce"),
+        "brain_hash": ctx.get("brain_hash") or "",
+        "voice": ctx.get("voice") or {},
+        "usps": ctx.get("usps") or [],
+        "key_phrases": ctx.get("key_phrases") or [],
+        "guardrails": _brand_guardrails_split(ctx),
+        "products": (ctx.get("products") or {}).get("catalog") or [],
+        "hero_product": _clean_text(ctx.get("hero_product") or ""),
+        "price_range": _clean_text((ctx.get("products") or {}).get("price_range") or ""),
+        "avatars": ctx.get("avatars") or [],
+        "competitors": comp_data.get("landscape") or [],
+        "active_keywords": active_kws,
+        "imported_keywords": gdesk["imported_keywords"],
+        "blueprint_keywords": gdesk["blueprint_keywords"],
+        "keyword_blueprint": gdesk["keyword_blueprint"],
+        "imported_past_headlines": gdesk["imported_past_headlines"],
+        "imported_past_descriptions": gdesk["imported_past_descriptions"],
+        "headline_audit": gdesk["headline_audit"],
+        "creative_handoffs": gdesk["creative_handoffs"],
+        "negative_highlights": gdesk["negative_highlights"],
+        "asset_velocity": _compute_google_asset_velocity(root, packs),
+        "packs": packs,
+        "latest_pack": stored.get("latest_pack"),
+        "updated_at": stored.get("updated_at"),
+    })
+
+
+def _build_shopping_titles(root: Path, prod: dict, brand_name: str, category: str) -> list[str]:
+    """Build 3 front-loaded <=150-char Merchant Center titles (Product Type -> Material -> Colour -> Size -> Feature -> Brand)."""
+    pname = _clean_text(prod.get("name") or "Product")
+    what = _clean_text(prod.get("what_it_is") or "")
+    feats = _clean_text(prod.get("key_features") or "")
+    benefit = _clean_text(prod.get("core_benefit") or "")
+    assets = _match_assets_for_product(root, pname)
+    asset_names = " ".join(str(a.get("name") or "") for a in assets[:4])
+    combined = " ".join([pname, what, feats, benefit, category, asset_names])
+    low = combined.lower()
+
+    material = ""
+    for m in _GOOGLE_MATERIAL_TERMS:
+        if re.search(rf"\b{re.escape(m)}\b", low):
+            material = m.title() if len(m) > 3 else m.upper()
+            break
+
+    colour = ""
+    for c in _GOOGLE_COLOUR_TERMS:
+        if re.search(rf"\b{re.escape(c)}\b", low) and c.lower() != material.lower():
+            colour = c.title()
+            break
+
+    size_fit = ""
+    m_sz = re.search(r"\b(\d+(?:\.\d+)?\s*(?:ml|l|oz|kg|g|mm|cm|inch|in)\b|pack\s+of\s+\d+|set\s+of\s+\d+)\b", combined, re.I)
+    if m_sz:
+        size_fit = m_sz.group(1).strip()
+
+    # Core Product Type stripped of brand/material/colour/size redundancy
+    ptype_raw = pname
+    for tok in (brand_name, material, colour, size_fit):
+        if tok:
+            ptype_raw = re.sub(rf"(?i)\b{re.escape(tok)}\b", " ", ptype_raw)
+    for btok in re.findall(r"[a-z0-9]{3,}", brand_name.lower()):
+        if btok not in ("the", "and", "for", "craft", "studio", "shop", "store"):
+            ptype_raw = re.sub(rf"(?i)\b{re.escape(btok)}\b", " ", ptype_raw)
+    ptype_words = [w for w in re.sub(r"\s+", " ", ptype_raw).strip(" -|").split() if len(w) > 1]
+    product_type = " ".join(ptype_words[-3:]) if ptype_words else pname
+
+    feat_parts = [_clean_text(x) for x in re.split(r"[,;|]+", feats) if _clean_text(x)]
+    feat_1 = feat_parts[0] if feat_parts else _short_phrase(benefit, 5)
+    feat_2 = feat_parts[1] if len(feat_parts) > 1 else _short_phrase(benefit, 5)
+
+    def _assemble(segs: list[str]) -> str:
+        chosen: list[str] = []
+        seen_w: set[str] = set()
+        for seg in segs:
+            s = _clean_text(seg)
+            if not s:
+                continue
+            w_toks = [t.lower() for t in re.findall(r"[a-z0-9]+", s)]
+            if w_toks and all(t in seen_w for t in w_toks):
+                continue
+            chosen.append(s)
+            seen_w.update(w_toks)
+        joined = re.sub(r"\s{2,}", " ", " ".join(chosen)).strip(" -|,")
+        return _fit_google_text(joined, 150, fallback=pname)
+
+    # Variant 1: Product Type -> Material -> Colour -> Fit/Size -> Key Feature -> Brand
+    t1 = _assemble([product_type, material, colour, size_fit, feat_1, f"by {brand_name}" if brand_name else ""])
+    # Variant 2: Product Type -> Key Feature -> Material -> Size/Fit -> Colour -> Brand
+    t2 = _assemble([product_type, feat_1, material, size_fit, colour, feat_2, brand_name])
+    # Variant 3: Material + Colour + Product Type -> Size/Fit -> Benefit -> Brand
+    t3 = _assemble([material, colour, product_type, size_fit, feat_2 or feat_1, _short_phrase(benefit, 6), brand_name])
+
+    variants: list[str] = []
+    for cand in (t1, t2, t3):
+        if cand and cand not in variants:
+            variants.append(cand)
+    while len(variants) < 3:
+        extra = _assemble([product_type, feat_1, material or category, brand_name, f"Direct ({len(variants) + 1})"])
+        variants.append(extra if extra not in variants else _fit_google_text(f"{pname} {brand_name} Edition {len(variants) + 1}", 150))
+    return variants[:3]
+
+
+def _enrich_google_copy_with_ai(
+    root: Path,
+    *,
+    brand_name: str,
+    product: dict,
+    campaign_type: str,
+    intent_tier: str,
+    keywords: list[str],
+    angle: str,
+    base_headlines: list[str],
+    base_descriptions: list[str],
+    ai_caller=None,
+) -> dict | None:
+    """Optionally enrich Google copy via OpenAI or Gemini when keys exist; always fail-soft."""
+    prompt = _clean_text(
+        f"You are a Google Ads copywriter for {brand_name}. Campaign type: {campaign_type}. Intent: {intent_tier}. "
+        f"Product: {product.get('name')} ({product.get('what_it_is')}; features: {product.get('key_features')}; "
+        f"benefit: {product.get('core_benefit')}; price: {product.get('price')}). "
+        f"Target keywords: {', '.join(keywords[:6])}. Angle: {angle}. "
+        "Return strict JSON with keys: headlines (list of 15 strings STRICTLY <= 30 chars each), "
+        "long_headlines (list of 5 strings STRICTLY <= 90 chars), descriptions (list of 5 strings STRICTLY <= 90 chars). "
+        "Zero em dashes, no generic fluff like 'Best Quality' or 'Buy Now', no exclamation spam."
+    )
+    raw_text = ""
+    if ai_caller is not None:
+        try:
+            res = ai_caller(prompt)
+            if isinstance(res, dict):
+                return res
+            if isinstance(res, str):
+                raw_text = res
+        except Exception:  # noqa: BLE001
+            return None
+    else:
+        env = env_util.load_env(root)
+        oai = (env.get("OPENAI_API_KEY") or "").strip()
+        gem = (env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip()
+        if not oai and not gem:
+            return None
+        try:
+            if oai:
+                st, raw, _ = _call_fetcher(
+                    None,
+                    "https://api.openai.com/v1/chat/completions",
+                    payload={
+                        "model": "gpt-4o-mini",
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.35,
+                        "response_format": {"type": "json_object"},
+                    },
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {oai}"},
+                    method="POST",
+                )
+                if 200 <= st < 300:
+                    parsed = json.loads(raw.decode("utf-8", errors="replace"))
+                    raw_text = (((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            elif gem:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={urllib.parse.quote(gem)}"
+                st, raw, _ = _call_fetcher(
+                    None,
+                    url,
+                    payload={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.35}},
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                if 200 <= st < 300:
+                    parsed = json.loads(raw.decode("utf-8", errors="replace"))
+                    cands = parsed.get("candidates") or []
+                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                    raw_text = "\n".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+        except Exception:  # noqa: BLE001
+            return None
+
+    if not raw_text:
+        return None
+    m = re.search(r"```(?:json)?\s*(.*?)\s*```", raw_text, re.S | re.I)
+    if m:
+        raw_text = m.group(1).strip()
+    try:
+        obj = json.loads(raw_text)
+        return obj if isinstance(obj, dict) else None
+    except ValueError:
+        s_i, e_i = raw_text.find("{"), raw_text.rfind("}")
+        if s_i >= 0 and e_i > s_i:
+            try:
+                obj = json.loads(raw_text[s_i:e_i + 1])
+                return obj if isinstance(obj, dict) else None
+            except ValueError:
+                pass
+    return None
+
+
+def _validate_google_copy_pack(pack: dict, expected_desc_count: int) -> dict:
+    violations: list[str] = []
+    if len(pack.get("headlines") or []) != 15:
+        violations.append(f"Expected 15 headlines, got {len(pack.get('headlines') or [])}")
+    for i, h in enumerate(pack.get("headlines") or [], start=1):
+        txt = str(h.get("text") or "")
+        if not txt or len(txt) > 30:
+            violations.append(f"Headline {i} length {len(txt)} > 30")
+    if len(pack.get("long_headlines") or []) != 5:
+        violations.append(f"Expected 5 long_headlines, got {len(pack.get('long_headlines') or [])}")
+    for i, lh in enumerate(pack.get("long_headlines") or [], start=1):
+        txt = str(lh.get("text") or "")
+        if not txt or len(txt) > 90:
+            violations.append(f"Long headline {i} length {len(txt)} > 90")
+    if len(pack.get("descriptions") or []) != expected_desc_count:
+        violations.append(f"Expected {expected_desc_count} descriptions, got {len(pack.get('descriptions') or [])}")
+    for i, d in enumerate(pack.get("descriptions") or [], start=1):
+        txt = str(d.get("text") or "")
+        if not txt or len(txt) > 90:
+            violations.append(f"Description {i} length {len(txt)} > 90")
+    dp = pack.get("display_paths") or {}
+    for pk in ("path1", "path2"):
+        pv = str(dp.get(pk) or "")
+        if not pv or len(pv) > 15:
+            violations.append(f"Display {pk} length {len(pv)} > 15")
+    if len(pack.get("sitelinks") or []) != 4:
+        violations.append(f"Expected 4 sitelinks, got {len(pack.get('sitelinks') or [])}")
+    for i, sl in enumerate(pack.get("sitelinks") or [], start=1):
+        if not sl.get("title") or len(sl["title"]) > 25:
+            violations.append(f"Sitelink {i} title length > 25")
+        if not sl.get("desc1") or len(sl["desc1"]) > 35:
+            violations.append(f"Sitelink {i} desc1 length > 35")
+        if not sl.get("desc2") or len(sl["desc2"]) > 35:
+            violations.append(f"Sitelink {i} desc2 length > 35")
+    if len(pack.get("callouts") or []) != 4:
+        violations.append(f"Expected 4 callouts, got {len(pack.get('callouts') or [])}")
+    for i, c in enumerate(pack.get("callouts") or [], start=1):
+        if not c or len(c) > 25:
+            violations.append(f"Callout {i} length > 25")
+    bname = str(pack.get("business_name") or "")
+    if not bname or len(bname) > 25:
+        violations.append(f"business_name length {len(bname)} > 25")
+    if len(pack.get("shopping_titles") or []) != 3:
+        violations.append(f"Expected 3 shopping_titles, got {len(pack.get('shopping_titles') or [])}")
+    for i, st in enumerate(pack.get("shopping_titles") or [], start=1):
+        if not st or len(st) > 150:
+            violations.append(f"Shopping title {i} length > 150")
+
+    em_count = json.dumps(pack, ensure_ascii=False, default=str).count(EM_DASH)
+    if em_count:
+        violations.append(f"Found {em_count} em dash(es)")
+    return {
+        "all_within_limits": len(violations) == 0 and em_count == 0,
+        "em_dashes": em_count,
+        "violations": violations,
+    }
+
+
+def generate_google_copy_pack(
+    root: Path,
+    product: str | None = None,
+    campaign_type: str = "rsa_search",
+    intent_tier: str = "tier1_transactional",
+    keywords: list[str] | str | None = None,
+    past_headlines: list[str] | str | None = None,
+    angle: str = "",
+    use_ai: bool = True,
+    ai_caller=None,
+) -> dict:
+    """Generate a Brand-Brain-grounded, strictly limit-validated Google Ads Copy Pack."""
+    root = Path(root)
+    raw_type = str(campaign_type or "rsa_search").strip().lower().replace("-", "_").replace(" ", "_")
+    type_aliases = {
+        "rsa": "rsa_search",
+        "search": "rsa_search",
+        "rsa_search": "rsa_search",
+        "pmax": "pmax_asset_group",
+        "performance_max": "pmax_asset_group",
+        "pmax_asset_group": "pmax_asset_group",
+        "brand": "brand_defense",
+        "brand_defense": "brand_defense",
+        "competitor": "competitor_comparison",
+        "comparison": "competitor_comparison",
+        "competitor_comparison": "competitor_comparison",
+    }
+    norm_type = type_aliases.get(raw_type, raw_type)
+    if norm_type not in GOOGLE_CAMPAIGN_TYPES:
+        raise ValueError(f"Unsupported campaign_type '{campaign_type}'. Choose one of: {', '.join(GOOGLE_CAMPAIGN_TYPES)}")
+
+    norm_tier = str(intent_tier or "tier1_transactional").strip().lower()
+    if norm_tier not in ("tier1_transactional", "tier2_comparison", "tier3_problem_aware", "tier4_competitor", "brand_defense"):
+        norm_tier = "tier1_transactional"
+
+    ctx = brand_brain.compile_context(root, "general", max_chars=6000)
+    gl = brand_brain.parse_brand_guidelines(root)
+    comp_data = brand_brain.parse_competitors(root)
+    brand_name = _clean_text(ctx.get("brand_name") or root.name)
+    category = _clean_text(gl.get("category") or "D2C essentials")
+    domain = _extract_domain_from_ctx(ctx, brand_name)
+    guardrails = _brand_guardrails_split(ctx)
+    banned_claims = _extract_banned_claim_tokens(guardrails)
+
+    prod = _pick_product(ctx, product)
+    av = _pick_avatar(ctx)
+    gdesk = _read_google_desk_context(root)
+
+    pname = _clean_text(prod.get("name") or ctx.get("hero_product") or brand_name)
+    pprice = _clean_text(prod.get("price") or "")
+    pwhat = _clean_text(prod.get("what_it_is") or pname)
+    pfeats_raw = _clean_text(prod.get("key_features") or "")
+    pbenefit = _clean_text(prod.get("core_benefit") or (ctx.get("usps") or ["Built for everyday performance"])[0])
+    pangle_base = _clean_text(prod.get("positioning_angle") or pbenefit)
+    eff_angle = _clean_text(angle) or pangle_base
+
+    usps = [_clean_text(u) for u in (ctx.get("usps") or []) if _clean_text(u)]
+    phrases = [_clean_text(p) for p in (ctx.get("key_phrases") or []) if _clean_text(p)]
+    pains = [_clean_text(p) for p in (av.get("pain_points") or []) if _clean_text(p)]
+    quotes = [_clean_text(q).strip('"') for q in (av.get("quotes") or []) if _clean_text(q)]
+    objections = av.get("objections") or []
+    rebuttal = _clean_text((objections[0].get("rebuttal") if objections and isinstance(objections[0], dict) else "") or "Backed by verified specs and 30-day returns")
+
+    comp_rows = comp_data.get("landscape") or []
+    comp_names = [
+        _clean_text(r.get("Competitor") or r.get("Brand / listing") or r.get("Brand") or "")
+        for r in comp_rows if isinstance(r, dict)
+    ]
+    comp_names = [c for c in comp_names if c]
+    comp_primary = comp_names[0] if comp_names else "Generic Alternatives"
+
+    # Keywords resolution
+    kw_list = _coerce_str_list(keywords, split_commas=True)
+    if not kw_list:
+        bp = gdesk.get("keyword_blueprint") or {}
+        tiers_map = bp.get("tiers") if isinstance(bp, dict) else {}
+        if isinstance(tiers_map, dict):
+            tier_kws = tiers_map.get(norm_tier) or []
+            kw_list = _coerce_str_list([k.get("keyword") for k in tier_kws if isinstance(k, dict)])
+        if not kw_list:
+            kw_list = list(gdesk.get("imported_keywords") or [])[:8]
+        if not kw_list:
+            kw_list = list(gdesk.get("blueprint_keywords") or [])[:8]
+    if not kw_list:
+        kw_list = [f"buy {pname.lower()}", f"{pname.lower()} online", f"{brand_name.lower()} {category.lower()}"]
+
+    # Past-headline audit integration
+    past_hl_list = _coerce_str_list(past_headlines, split_commas=False)
+    if not past_hl_list:
+        past_hl_list = list(gdesk.get("imported_past_headlines") or [])
+
+    past_insights: dict = {
+        "analyzed": False,
+        "past_count": 0,
+        "over_limit_count": 0,
+        "over_limit": [],
+        "generic_weak": [],
+        "missing_angles": [],
+        "duplicates_count": 0,
+        "keyword_inclusion_pct": None,
+        "recommendations": [],
+        "score": None,
+        "upgrade_rationale": [],
+    }
+    if past_hl_list:
+        try:
+            from core.engine import google_ads_desk  # noqa: PLC0415
+
+            audit = google_ads_desk.analyze_past_headlines(
+                root,
+                headlines=past_hl_list,
+                descriptions=gdesk.get("imported_past_descriptions") or None,
+                bidding_keywords=kw_list,
+            )
+            over_list = [h["text"] for h in (audit.get("headlines") or []) if h.get("over_limit")]
+            weak_list = list(audit.get("generic_weak") or [])
+            missing_list = list(audit.get("missing_angles") or [])
+            dup_cnt = len(audit.get("duplicates") or [])
+            rationale: list[str] = []
+            if over_list:
+                rationale.append(f"Condensed {len(over_list)} over-limit past headline(s) cleanly under 30 chars at word boundaries.")
+            if weak_list:
+                rationale.append(f"Replaced {len(weak_list)} generic line(s) ({', '.join(weak_list[:3])}) with concrete specs and verified proof.")
+            if missing_list:
+                rationale.append(f"Added dedicated RSA coverage for missing angle(s): {', '.join(missing_list)}.")
+            if dup_cnt:
+                rationale.append(f"Eliminated {dup_cnt} near-duplicate headline overlap(s) so Google RSA rotation tests distinct hooks.")
+            if (audit.get("keyword_inclusion_pct") or 0) < 60:
+                rationale.append(f"Boosted target keyword inclusion from {audit.get('keyword_inclusion_pct', 0)}% across H1/H2 and descriptions.")
+            if not rationale:
+                rationale.append("Refreshed past RSA structure with full 15-headline angle rotation and zero em dashes.")
+
+            past_insights = {
+                "analyzed": True,
+                "source": audit.get("source"),
+                "score": audit.get("score"),
+                "past_count": audit.get("headlines_count", len(past_hl_list)),
+                "over_limit_count": audit.get("over_limit_headlines", 0),
+                "over_limit": over_list,
+                "generic_weak": weak_list,
+                "missing_angles": missing_list,
+                "duplicates_count": dup_cnt,
+                "keyword_inclusion_pct": audit.get("keyword_inclusion_pct"),
+                "recommendations": list(audit.get("recommendations") or []),
+                "upgrade_rationale": rationale,
+            }
+        except Exception:  # noqa: BLE001
+            over_fb = [h for h in past_hl_list if len(h) > 30]
+            past_insights = {
+                "analyzed": True,
+                "source": "inline_check",
+                "score": None,
+                "past_count": len(past_hl_list),
+                "over_limit_count": len(over_fb),
+                "over_limit": over_fb,
+                "generic_weak": [h for h in past_hl_list if _GOOGLE_GENERIC_WEAK_RE.match(h)],
+                "missing_angles": [],
+                "duplicates_count": 0,
+                "keyword_inclusion_pct": None,
+                "recommendations": [],
+                "upgrade_rationale": ["Audited supplied past headlines and rebuilt all 15 headlines cleanly under 30 chars."],
+            }
+
+    # Extract concise tokens for natural <=30 headlines
+    brand_short = _fit_google_text(brand_name, 14, fallback="Brand")
+    prod_no_brand = re.sub(rf"(?i)\b{re.escape(brand_short)}\b", " ", pname).strip()
+    prod_words = [w for w in prod_no_brand.split() if w]
+    prod_short = _fit_google_text(" ".join(prod_words) if prod_words else pname, 20, fallback=pname[:20])
+    comp_short = _fit_google_text(comp_primary, 14, fallback="Rivals")
+    kw1 = _fit_google_text(kw_list[0].title() if kw_list[0].islower() else kw_list[0], 28, fallback=prod_short)
+    kw2 = _fit_google_text((kw_list[1].title() if kw_list[1].islower() else kw_list[1]) if len(kw_list) > 1 else f"Shop {prod_short}", 28)
+
+    spec_chunks = [_clean_text(x) for x in re.split(r"[,;|]+", f"{pfeats_raw}, {', '.join(usps[:3])}") if _clean_text(x)]
+    spec_1 = _fit_google_text(spec_chunks[0] if spec_chunks else pbenefit, 28, fallback=pbenefit)
+    spec_2 = _fit_google_text(spec_chunks[1] if len(spec_chunks) > 1 else pwhat, 28, fallback=prod_short)
+    spec_3 = _fit_google_text(spec_chunks[2] if len(spec_chunks) > 2 else pangle_base, 28, fallback=pbenefit)
+
+    proof_line = quotes[0] if quotes else ""
+    proof_match = re.search(r"([A-Za-z0-9 ,'-]{8,30})", proof_line)
+    proof_short = _fit_google_text(proof_match.group(1) if proof_match else "Verified Buyer Reviews", 28, fallback="Verified Buyer Proof")
+    rebuttal_short = _fit_google_text(rebuttal, 28, fallback="30-Day Return Guarantee")
+    pain_short = _fit_google_text(pains[0] if pains else "Stop Settling For Less", 28, fallback="Zero Daily Friction")
+    price_hl = _fit_google_text(f"{prod_short} From {pprice}" if pprice else f"{brand_short} Direct Pricing", 28)
+    phrase_1 = _fit_google_text(phrases[0] if phrases else pangle_base, 28, fallback=pbenefit)
+    phrase_2 = _fit_google_text(phrases[1] if len(phrases) > 1 else pbenefit, 28, fallback=spec_1)
+    angle_short = _fit_google_text(eff_angle, 28, fallback=pbenefit)
+
+    # Candidate headline pools per campaign_type -> (text, angle, pin)
+    if norm_type == "brand_defense":
+        raw_hl_pool = [
+            (f"{brand_short} Official Store", "Brand", "H1"),
+            (f"Official {pname}", "Brand", "H1"),
+            (kw1, "Keyword Match", "Unpinned"),
+            (f"{brand_short} Direct Guarantee", "Proof", "H2"),
+            (spec_1, "Material/Spec", "H2"),
+            (f"Shop {brand_short} Collection", "CTA", "H3"),
+            (price_hl, "Offer", "Unpinned"),
+            (rebuttal_short, "Proof", "Unpinned"),
+            (spec_2, "Material/Spec", "Unpinned"),
+            (phrase_1, "Brand", "Unpinned"),
+            (f"{prod_short} Direct Dispatch", "Offer", "Unpinned"),
+            (proof_short, "Proof", "Unpinned"),
+            (f"Authentic {brand_short} Craft", "Brand", "Unpinned"),
+            (spec_3, "Benefit", "Unpinned"),
+            (f"Explore {prod_short} Specs", "CTA", "Unpinned"),
+            (angle_short, "Benefit", "Unpinned"),
+            (f"Why Buyers Choose {brand_short}", "Proof", "Unpinned"),
+            (f"{brand_short} Verified Reviews", "Proof", "Unpinned"),
+            (f"Order {brand_short} Online", "CTA", "Unpinned"),
+            (f"{prod_short} Full Warranty", "Offer", "Unpinned"),
+        ]
+    elif norm_type == "competitor_comparison":
+        vs_hl = f"{brand_short} vs {comp_short}" if len(f"{brand_short} vs {comp_short}") <= 30 else f"Better Than {comp_short}"
+        raw_hl_pool = [
+            (vs_hl, "Comparison", "H1"),
+            (f"Compare {brand_short} First", "Comparison", "H1"),
+            (kw1, "Keyword Match", "Unpinned"),
+            (spec_1, "Material/Spec", "H2"),
+            (f"Why Switch To {brand_short}", "Comparison", "H2"),
+            (f"Compare {prod_short} Specs", "CTA", "H3"),
+            (rebuttal_short, "Proof", "Unpinned"),
+            (f"No More {pain_short[:18]}", "Objection", "Unpinned"),
+            (price_hl, "Offer", "Unpinned"),
+            (spec_2, "Material/Spec", "Unpinned"),
+            (proof_short, "Proof", "Unpinned"),
+            (f"{prod_short} Built To Last", "Benefit", "Unpinned"),
+            (angle_short, "Benefit", "Unpinned"),
+            (f"Upgrade From {comp_short}", "Comparison", "Unpinned"),
+            (f"Shop {brand_short} Direct", "CTA", "Unpinned"),
+            (spec_3, "Material/Spec", "Unpinned"),
+            (phrase_1, "Brand", "Unpinned"),
+            (kw2, "Keyword Match", "Unpinned"),
+            (f"Side-By-Side Spec Proof", "Proof", "Unpinned"),
+            (f"Try {prod_short} Risk-Free", "Offer", "Unpinned"),
+        ]
+    elif norm_type == "pmax_asset_group":
+        raw_hl_pool = [
+            (pname, "Product", "H1"),
+            (kw1, "Keyword Match", "Unpinned"),
+            (spec_1, "Material/Spec", "H2"),
+            (phrase_1, "Benefit", "H2"),
+            (f"Shop {brand_short} Direct", "CTA", "H3"),
+            (kw2, "Keyword Match", "Unpinned"),
+            (spec_2, "Material/Spec", "Unpinned"),
+            (price_hl, "Offer", "Unpinned"),
+            (proof_short, "Proof", "Unpinned"),
+            (rebuttal_short, "Proof", "Unpinned"),
+            (angle_short, "Benefit", "Unpinned"),
+            (f"Built For {av.get('name', 'Daily Use').replace('The ', '')}", "Audience", "Unpinned"),
+            (spec_3, "Material/Spec", "Unpinned"),
+            (phrase_2, "Benefit", "Unpinned"),
+            (f"Order {prod_short} Today", "CTA", "Unpinned"),
+            (f"{brand_short} Official Site", "Brand", "Unpinned"),
+            (f"Zero {pain_short[:22]}", "Objection", "Unpinned"),
+            (f"Compare {prod_short} Range", "CTA", "Unpinned"),
+            (f"Tested Daily Performance", "Proof", "Unpinned"),
+            (f"Upgrade With {brand_short}", "CTA", "Unpinned"),
+        ]
+    else:  # rsa_search
+        raw_hl_pool = [
+            (kw1, "Keyword Match", "H1"),
+            (pname, "Product", "H1"),
+            (spec_1, "Material/Spec", "H2"),
+            (angle_short, "Benefit", "H2"),
+            (f"Shop {brand_short} Direct", "CTA", "H3"),
+            (kw2, "Keyword Match", "Unpinned"),
+            (spec_2, "Material/Spec", "Unpinned"),
+            (rebuttal_short, "Proof", "Unpinned"),
+            (price_hl, "Offer", "Unpinned"),
+            (proof_short, "Proof", "Unpinned"),
+            (phrase_1, "Brand", "Unpinned"),
+            (spec_3, "Material/Spec", "Unpinned"),
+            (f"End {pain_short[:24]}", "Objection", "Unpinned"),
+            (f"{brand_short} Official Store", "Brand", "Unpinned"),
+            (f"Order {prod_short} Online", "CTA", "Unpinned"),
+            (phrase_2, "Benefit", "Unpinned"),
+            (f"Compare {prod_short} Specs", "Comparison", "Unpinned"),
+            (f"{prod_short} In Stock", "Offer", "Unpinned"),
+            (f"Tested {category[:18].title()}", "Proof", "Unpinned"),
+            (f"Get {prod_short} Direct", "CTA", "Unpinned"),
+        ]
+
+    # Candidate Long Headlines (5 items <= 90)
+    raw_lh_pool = [
+        (f"{pname} by {brand_name}: {pbenefit} ({spec_1})", "Benefit + Spec"),
+        (f"{eff_angle}. Built with {pfeats_raw or spec_1} for daily reliability.", "Mechanism"),
+        (f"Switch to {pname} ({pprice}): {rebuttal}." if pprice else f"Switch to {pname}: {rebuttal}.", "Offer + Proof"),
+        (f"{brand_name} vs {comp_primary}: compare verified materials, daily performance, and direct pricing.", "Comparison")
+        if norm_type == "competitor_comparison"
+        else (f"Why buyers pick {brand_name} {prod_short}: {proof_line[:52] or pbenefit}.", "Social Proof"),
+        (f"Shop {pname} direct from {brand_name} with transparent specs and fast dispatch.", "Direct CTA"),
+    ]
+
+    # Candidate Descriptions (4 for RSA/brand/comp, 5 for pmax_asset_group, <= 90)
+    desc_target_count = 5 if norm_type == "pmax_asset_group" else 4
+    raw_desc_pool = [
+        (f"{pname}: {pbenefit}. Features {pfeats_raw or spec_1}. Shop {brand_name} direct.", "Benefit + Keyword", "D1"),
+        (f"Tired of {pain_short.lower()}? {rebuttal}. Built for {av.get('name', 'daily buyers').lower()}.", "Objection + Proof", "D2"),
+        (f"{eff_angle}. {usps[0] if usps else pwhat}. Order {prod_short} starting at {pprice}." if pprice else f"{eff_angle}. {usps[0] if usps else pwhat}. Order {prod_short} direct.", "Offer + USP", "Unpinned"),
+        (f"Compare {brand_name} vs {comp_primary}: {spec_1}, {spec_2}, and verified customer reviews.", "Comparison", "Unpinned")
+        if norm_type == "competitor_comparison"
+        else (f"Official {brand_name} catalog: {pwhat}. Verified reviews and straightforward support.", "Brand Trust", "Unpinned"),
+        (f"Explore {kw_list[0]} with {brand_name}: {spec_1} engineered for everyday performance.", "Keyword Discovery", "Unpinned"),
+    ]
+
+    ai_enriched = False
+    if use_ai:
+        ai_res = _enrich_google_copy_with_ai(
+            root,
+            brand_name=brand_name,
+            product=prod,
+            campaign_type=norm_type,
+            intent_tier=norm_tier,
+            keywords=kw_list,
+            angle=eff_angle,
+            base_headlines=[x[0] for x in raw_hl_pool[:15]],
+            base_descriptions=[x[0] for x in raw_desc_pool[:desc_target_count]],
+            ai_caller=ai_caller,
+        )
+        if isinstance(ai_res, dict):
+            ai_hls = _coerce_str_list(ai_res.get("headlines"))
+            ai_lhs = _coerce_str_list(ai_res.get("long_headlines"))
+            ai_descs = _coerce_str_list(ai_res.get("descriptions"))
+            if ai_hls:
+                ai_enriched = True
+                merged_hls = [(txt, "AI Polished", "H1" if i == 0 else ("H2" if i == 1 else ("H3" if i == 2 else "Unpinned"))) for i, txt in enumerate(ai_hls)]
+                raw_hl_pool = [*merged_hls, *raw_hl_pool]
+            if ai_lhs:
+                raw_lh_pool = [*[(txt, "AI Polished") for txt in ai_lhs], *raw_lh_pool]
+            if ai_descs:
+                raw_desc_pool = [*[(txt, "AI Polished", "D1" if i == 0 else ("D2" if i == 1 else "Unpinned")) for i, txt in enumerate(ai_descs)], *raw_desc_pool]
+
+    # Strict programmatic assembly & validation for Headlines (15 <= 30)
+    headlines: list[dict] = []
+    hl_texts: list[str] = []
+    for raw_t, ang, pin in raw_hl_pool:
+        sanitized = _sanitize_banned_claims(raw_t, banned_claims)
+        fitted = _fit_google_text(sanitized, 30)
+        if not fitted or len(fitted) < 4:
+            continue
+        if _GOOGLE_GENERIC_WEAK_RE.match(fitted):
+            continue
+        if _google_jaccard_too_close(fitted, hl_texts, threshold=0.72):
+            continue
+        hl_texts.append(fitted)
+        headlines.append({
+            "text": fitted,
+            "chars": len(fitted),
+            "limit": 30,
+            "angle": _clean_text(ang),
+            "pin": pin,
+        })
+        if len(headlines) == 15:
+            break
+
+    # Deterministic fallback fill if sparse Brand Brain produced < 15 distinct candidates
+    fallback_slots = [
+        (f"{brand_short} {prod_short}", "Brand", "Unpinned"),
+        (f"Direct {prod_short} Offer", "Offer", "Unpinned"),
+        (f"{prod_short} Daily Use", "Benefit", "Unpinned"),
+        (f"{brand_short} Craft Quality", "Material/Spec", "Unpinned"),
+        (f"Trusted {category[:18].title()}", "Proof", "Unpinned"),
+        (f"Order {brand_short} Direct", "CTA", "Unpinned"),
+        (f"{prod_short} Details", "Product", "Unpinned"),
+        (f"Shop {category[:20].title()}", "Keyword Match", "Unpinned"),
+    ]
+    for idx_fb in range(25):
+        if len(headlines) >= 15:
+            break
+        base_fb, ang_fb, pin_fb = fallback_slots[idx_fb % len(fallback_slots)]
+        cand_raw = base_fb if idx_fb < len(fallback_slots) else f"{prod_short[:18]} V{idx_fb + 1}"
+        fitted = _fit_google_text(_sanitize_banned_claims(cand_raw, banned_claims), 30, fallback=f"{brand_short} Item {idx_fb + 1}")
+        if fitted and not _google_jaccard_too_close(fitted, hl_texts, threshold=0.88):
+            hl_texts.append(fitted)
+            headlines.append({"text": fitted, "chars": len(fitted), "limit": 30, "angle": ang_fb, "pin": pin_fb})
+    while len(headlines) < 15:
+        n_idx = len(headlines) + 1
+        fitted = _fit_google_text(f"{brand_short} {prod_short[:10]} #{n_idx}", 30, fallback=f"Option {n_idx}")
+        hl_texts.append(fitted)
+        headlines.append({"text": fitted, "chars": len(fitted), "limit": 30, "angle": "Variant", "pin": "Unpinned"})
+
+    # Long Headlines (5 <= 90)
+    long_headlines: list[dict] = []
+    lh_texts: list[str] = []
+    for raw_t, ang in raw_lh_pool:
+        fitted = _fit_google_text(_sanitize_banned_claims(raw_t, banned_claims), 90)
+        if fitted and fitted.lower() not in [x.lower() for x in lh_texts]:
+            lh_texts.append(fitted)
+            long_headlines.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": _clean_text(ang)})
+        if len(long_headlines) == 5:
+            break
+    while len(long_headlines) < 5:
+        n_idx = len(long_headlines) + 1
+        fitted = _fit_google_text(f"{brand_name} {pname}: {pbenefit} (#{n_idx})", 90, fallback=pname)
+        lh_texts.append(fitted)
+        long_headlines.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": "Benefit"})
+
+    # Descriptions (4 or 5 <= 90)
+    descriptions: list[dict] = []
+    desc_texts: list[str] = []
+    for raw_t, ang, pin in raw_desc_pool:
+        fitted = _fit_google_text(_sanitize_banned_claims(raw_t, banned_claims), 90)
+        if fitted and fitted.lower() not in [x.lower() for x in desc_texts]:
+            desc_texts.append(fitted)
+            descriptions.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": _clean_text(ang), "pin": pin})
+        if len(descriptions) == desc_target_count:
+            break
+    while len(descriptions) < desc_target_count:
+        n_idx = len(descriptions) + 1
+        fitted = _fit_google_text(f"Shop {pname} direct from {brand_name}. {rebuttal} (#{n_idx}).", 90, fallback=pname)
+        desc_texts.append(fitted)
+        descriptions.append({"text": fitted, "chars": len(fitted), "limit": 90, "angle": "CTA", "pin": "Unpinned"})
+
+    # Display Paths (<= 15)
+    path1_raw = prod_short.split()[-1] if prod_short.split() else category.split()[0]
+    if norm_type == "brand_defense":
+        path2_raw = "official"
+    elif norm_type == "competitor_comparison":
+        path2_raw = "compare"
+    elif norm_type == "pmax_asset_group":
+        path2_raw = "collection"
+    else:
+        path2_raw = (spec_1.split()[0] if spec_1.split() else "direct")
+    display_paths = {
+        "path1": _fit_display_path(path1_raw, 15, fallback="products"),
+        "path2": _fit_display_path(path2_raw, 15, fallback="shop"),
+    }
+
+    # Sitelinks (4 items: title<=25, desc1<=35, desc2<=35)
+    catalog = (ctx.get("products") or {}).get("catalog") or []
+    other_prod = next((c for c in catalog if c.get("name") and c["name"].lower() != pname.lower()), None)
+    prod_url_path = urllib.parse.urlsplit(str(prod.get("url") or "")).path or f"/products/{_fit_display_path(pname, 30)}"
+    other_url_path = (
+        urllib.parse.urlsplit(str(other_prod.get("url") or "")).path or f"/products/{_fit_display_path(other_prod['name'], 30)}"
+        if other_prod else "/collections/best-sellers"
+    )
+    raw_sitelinks = [
+        (
+            f"Shop {prod_short}",
+            f"{spec_1}" if spec_1 else pbenefit,
+            f"Direct price {pprice}" if pprice else f"Official {brand_short} catalog",
+            prod_url_path,
+        ),
+        (
+            f"{other_prod['name']}" if other_prod else "Best Sellers",
+            _clean_text(other_prod.get("core_benefit") or pbenefit) if other_prod else f"Explore {brand_short} lineup",
+            _clean_text(other_prod.get("key_features") or spec_2) if other_prod else f"Built for daily performance",
+            other_url_path,
+        ),
+        (
+            "Verified Reviews",
+            proof_short,
+            f"Real feedback on {prod_short}",
+            "/pages/reviews",
+        ),
+        (
+            "Compare & Specs" if norm_type == "competitor_comparison" else "Return Guarantee",
+            f"{brand_short} vs {comp_short}" if norm_type == "competitor_comparison" else rebuttal_short,
+            "Side-by-side material breakdown" if norm_type == "competitor_comparison" else f"Direct {brand_short} support",
+            "/pages/compare" if norm_type == "competitor_comparison" else "/pages/guarantee",
+        ),
+    ]
+    sitelinks: list[dict] = []
+    for sl_t, sl_d1, sl_d2, sl_url in raw_sitelinks:
+        sitelinks.append({
+            "title": _fit_google_text(_sanitize_banned_claims(sl_t, banned_claims), 25, fallback="Explore Catalog"),
+            "desc1": _fit_google_text(_sanitize_banned_claims(sl_d1, banned_claims), 35, fallback="Verified daily performance"),
+            "desc2": _fit_google_text(_sanitize_banned_claims(sl_d2, banned_claims), 35, fallback="Order direct online"),
+            "url_hint": _clean_text(sl_url or "/collections/all"),
+        })
+
+    # Callouts (4 strings <= 25)
+    raw_callouts = [
+        spec_1,
+        rebuttal_short,
+        spec_2,
+        f"Starts At {pprice}" if pprice else f"Direct From {brand_short}",
+        proof_short,
+        "30-Day Return Guarantee",
+    ]
+    callouts: list[str] = []
+    for raw_c in raw_callouts:
+        fc = _fit_google_text(_sanitize_banned_claims(raw_c, banned_claims), 25)
+        if fc and fc.lower() not in [x.lower() for x in callouts]:
+            callouts.append(fc)
+        if len(callouts) == 4:
+            break
+    while len(callouts) < 4:
+        callouts.append(_fit_google_text(f"{brand_short} Direct #{len(callouts) + 1}", 25))
+
+    business_name = _fit_google_text(brand_name, 25, fallback="Official Store")
+    shopping_titles = _build_shopping_titles(root, prod, brand_name, category)
+
+    # Keyword coverage %
+    combined_copy = " ".join([h["text"] for h in headlines] + [d["text"] for d in descriptions] + [l["text"] for l in long_headlines]).lower()
+    matched_kws = 0
+    for kw in kw_list:
+        ktoks = [t for t in re.findall(r"[a-z0-9]{3,}", kw.lower()) if t not in _GOOGLE_STOPWORDS]
+        if not ktoks:
+            continue
+        if kw.lower() in combined_copy or all(t in combined_copy for t in ktoks):
+            matched_kws += 1
+    kw_cov_pct = round((matched_kws / len(kw_list)) * 100.0, 1) if kw_list else 100.0
+
+    cta_map = {
+        "rsa_search": "Shop Now",
+        "pmax_asset_group": "Shop Now",
+        "brand_defense": "Visit Official Site",
+        "competitor_comparison": "Compare Specs",
+    }
+
+    upgrade_rationale = list(past_insights.get("upgrade_rationale") or [])
+    if not upgrade_rationale:
+        upgrade_rationale = [
+            f"Built 15 distinct <=30-char RSA headlines grounded in {brand_name} Brand Brain and {pname} specs.",
+            f"Front-loaded 3 Shopping Feed titles inside the 70-char matching zone (Product Type -> Material -> Colour -> Size -> Feature -> Brand).",
+        ]
+
+    pack_id = _new_id("gcp")
+    pack = _clean_obj({
+        "id": pack_id,
+        "created_at": _now_iso(),
+        "brand_name": brand_name,
+        "business_name": business_name,
+        "domain": domain,
+        "product": pname,
+        "product_url": _clean_text(prod.get("url") or ctx.get("store_url") or ""),
+        "campaign_type": norm_type,
+        "intent_tier": norm_tier,
+        "angle": eff_angle,
+        "keywords": kw_list,
+        "headlines": headlines,
+        "long_headlines": long_headlines,
+        "descriptions": descriptions,
+        "display_paths": display_paths,
+        "sitelinks": sitelinks,
+        "callouts": callouts,
+        "shopping_titles": shopping_titles,
+        "cta_label": cta_map.get(norm_type, "Shop Now"),
+        "keyword_coverage_pct": kw_cov_pct,
+        "past_headline_insights": past_insights,
+        "upgrade_rationale": upgrade_rationale,
+        "ai_enriched": ai_enriched,
+        "brain_hash": ctx.get("brain_hash") or "",
+    })
+    pack["validation"] = _validate_google_copy_pack(pack, desc_target_count)
+
+    stored = _load_google_copy_state_raw(root)
+    stored["packs"] = [pack, *(stored.get("packs") or [])][:30]
+    stored["latest_pack"] = pack
+    _save_google_copy_state_raw(root, stored)
+
+    try:
+        from core.engine import coherence  # noqa: PLC0415
+
+        ev_fn = getattr(coherence, "append_loop_event", None) or getattr(coherence, "record_cross_desk_event", None)
+        if ev_fn is not None:
+            ev_fn(
+                root,
+                "creative_google_pack_generated",
+                source_desk="creative_desk",
+                target_desk="google_ads",
+                summary=f"Generated Google Copy Pack ({norm_type}) for {pname} ({len(headlines)} headlines, {len(descriptions)} descriptions)",
+                details={
+                    "pack_id": pack_id,
+                    "campaign_type": norm_type,
+                    "intent_tier": norm_tier,
+                    "product": pname,
+                    "keyword_coverage_pct": kw_cov_pct,
+                },
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {
+        "ok": True,
+        "pack": pack,
+        **pack,
+    }
+
+
+def export_google_ads_editor_csv(root: Path, pack_id: str | None = None) -> tuple[bytes, str, str]:
+    """Export the active or specified Google Copy Pack as a Google Ads Editor compatible UTF-8 CSV."""
+    root = Path(root)
+    stored = _load_google_copy_state_raw(root)
+    packs = stored.get("packs") or []
+    pack = None
+    if pack_id:
+        pack = next((p for p in packs if p.get("id") == pack_id), None)
+        if pack is None:
+            raise ValueError(f"Google Copy Pack '{pack_id}' not found")
+    else:
+        pack = stored.get("latest_pack") or (packs[0] if packs else None)
+    if not pack:
+        raise ValueError("No Google Copy Pack generated yet. Generate a pack before exporting CSV.")
+
+    headers = [
+        "Row Type",
+        "Campaign Type",
+        "Ad Group / Asset Group",
+        *[f"Headline {i}" for i in range(1, 16)],
+        *[f"Description {i}" for i in range(1, 5)],
+        "Path 1",
+        "Path 2",
+        "Sitelink Titles",
+        "Callouts",
+        "Shopping Title",
+    ]
+    hl_texts = [_clean_text(h.get("text") or "") for h in (pack.get("headlines") or [])[:15]]
+    while len(hl_texts) < 15:
+        hl_texts.append("")
+    desc_texts = [_clean_text(d.get("text") or "") for d in (pack.get("descriptions") or [])[:4]]
+    while len(desc_texts) < 4:
+        desc_texts.append("")
+    dp = pack.get("display_paths") or {}
+    sitelinks = pack.get("sitelinks") or []
+    callouts = [_clean_text(c) for c in (pack.get("callouts") or [])]
+    shopping_titles = [_clean_text(t) for t in (pack.get("shopping_titles") or [])]
+
+    ctype = _clean_text(pack.get("campaign_type") or "rsa_search")
+    ag_name = _clean_text(f"{pack.get('product') or 'Catalog'} - {pack.get('intent_tier') or 'tier1'}")
+    row_type = "PMax Asset Group" if ctype == "pmax_asset_group" else "Responsive Search Ad"
+
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=headers, extrasaction="ignore", lineterminator="\n")
+    w.writeheader()
+
+    main_row: dict[str, str] = {
+        "Row Type": row_type,
+        "Campaign Type": ctype,
+        "Ad Group / Asset Group": ag_name,
+        "Path 1": _clean_text(dp.get("path1") or ""),
+        "Path 2": _clean_text(dp.get("path2") or ""),
+        "Sitelink Titles": " | ".join(_clean_text(sl.get("title") or "") for sl in sitelinks),
+        "Callouts": " | ".join(callouts),
+        "Shopping Title": shopping_titles[0] if shopping_titles else "",
+    }
+    for i, txt in enumerate(hl_texts, start=1):
+        main_row[f"Headline {i}"] = txt
+    for i, txt in enumerate(desc_texts, start=1):
+        main_row[f"Description {i}"] = txt
+    w.writerow(main_row)
+
+    lh_texts = [_clean_text(lh.get("text") or "") for lh in (pack.get("long_headlines") or [])[:5]]
+    desc_5 = _clean_text((pack.get("descriptions") or [])[4].get("text") or "") if len(pack.get("descriptions") or []) > 4 else ""
+    if lh_texts or desc_5:
+        pmax_row: dict[str, str] = {
+            "Row Type": "PMax Long Headlines",
+            "Campaign Type": ctype,
+            "Ad Group / Asset Group": ag_name,
+            "Description 1": desc_5,
+            "Shopping Title": shopping_titles[1] if len(shopping_titles) > 1 else "",
+        }
+        for i, txt in enumerate(lh_texts, start=1):
+            pmax_row[f"Headline {i}"] = txt
+        w.writerow(pmax_row)
+
+    for sl in sitelinks:
+        w.writerow({
+            "Row Type": "Sitelink",
+            "Campaign Type": ctype,
+            "Ad Group / Asset Group": _clean_text(sl.get("title") or ""),
+            "Description 1": _clean_text(sl.get("desc1") or ""),
+            "Description 2": _clean_text(sl.get("desc2") or ""),
+            "Path 1": _clean_text(sl.get("url_hint") or ""),
+            "Sitelink Titles": _clean_text(sl.get("title") or ""),
+        })
+
+    for st in shopping_titles[1:]:
+        w.writerow({
+            "Row Type": "Shopping Feed Title",
+            "Campaign Type": ctype,
+            "Ad Group / Asset Group": ag_name,
+            "Shopping Title": st,
+        })
+
+    csv_bytes = _clean_text(buf.getvalue()).encode("utf-8")
+    return csv_bytes, "text/csv; charset=utf-8", "google_ads_copy.csv"

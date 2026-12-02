@@ -361,7 +361,8 @@ def _load_meta(root: Path) -> list[tuple[date, float]]:
             snap = json.loads(live_p.read_text(encoding="utf-8"))
             snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
             if snap_day == date.today():
-                lm = snap.get("meta") or {}
+                from core.console import live_today  # noqa: PLC0415
+                lm = live_today.reconcile_snapshot_meta(snap.get("meta"), snap.get("campaigns"))
                 live_spend = _f(lm.get("spend"))
                 if live_spend > by_day.get(snap_day, 0.0):
                     by_day[snap_day] = live_spend
@@ -386,7 +387,8 @@ def _load_meta_value(root: Path) -> list[tuple[date, float, float]]:
             snap = json.loads(live_p.read_text(encoding="utf-8"))
             snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
             if snap_day == date.today():
-                lm = snap.get("meta") or {}
+                from core.console import live_today  # noqa: PLC0415
+                lm = live_today.reconcile_snapshot_meta(snap.get("meta"), snap.get("campaigns"))
                 lp, lv = _f(lm.get("purchases")), _f(lm.get("revenue"))
                 cur = by_day.get(snap_day, [0.0, 0.0])
                 if lp > cur[0] or lv > cur[1]:

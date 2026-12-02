@@ -20,11 +20,22 @@
     { value: "photoshoot", label: "Photoshoot" },
   ];
   const COUNTS = [5, 10, 20, 50];
+  const PLATFORMS = [
+    { value: "meta", label: "Meta" },
+    { value: "google", label: "Google PMax / YouTube" },
+    { value: "both", label: "Both" },
+  ];
+  const PLATFORM_LABELS = {
+    meta: "Meta",
+    google: "Google",
+    both: "Meta + Google",
+  };
 
   const S = {
     data: null,
     token: 0,
     mode: "static_sprint",
+    platform: "meta",
     count: 10,
     product: "",
     avatar: "",
@@ -73,6 +84,7 @@
         method: "POST",
         body: {
           mode: S.mode,
+          platform: S.platform,
           count: countVal,
           product: S.product || undefined,
           avatar: S.avatar || undefined,
@@ -219,6 +231,10 @@
   function generatorCard(d) {
     const modeSeg = K.seg(WORKFLOWS, S.mode, (v) => { S.mode = v; draw(); }, { small: true });
 
+    const platSel = h("select", { class: "field sm", "aria-label": "Target Platform" },
+      PLATFORMS.map((p) => h("option", { value: p.value, selected: S.platform === p.value || null }, p.label)));
+    platSel.addEventListener("change", () => { S.platform = platSel.value || "meta"; draw(); });
+
     const countSel = h("select", { class: "field sm", "aria-label": "Batch count" },
       COUNTS.map((n) => h("option", { value: String(n), selected: Number(S.count) === n || null },
         `${n} concepts${n === 50 ? " (Sprint Max)" : ""}`)));
@@ -275,6 +291,7 @@
       tools: [modeSeg.el, genBtn],
       body: h("div", { class: "cst-form" },
         h("div", { class: "cst-form-row" },
+          h("label", { class: "cst-fl" }, h("span", null, "Target Platform"), platSel),
           h("label", { class: "cst-fl" }, h("span", null, "Count"), countSel),
           h("label", { class: "cst-fl" }, h("span", null, "Product"), prodSel),
           h("label", { class: "cst-fl" }, h("span", null, "Avatar"), avSel),
@@ -315,11 +332,17 @@
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_nano_banana || "")),
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_gpt_image || ""))));
 
+    const plat = item.platform || "meta";
+    const platLbl = PLATFORM_LABELS[plat] || "Meta";
+    const platSpecs = Array.isArray(item.platform_specs) ? item.platform_specs : [];
+    const showGoogleNote = (plat === "google" || plat === "both") && platSpecs.length;
+
     return h("article", { class: ["cst-card", isSel && "selected"] },
       h("div", { class: "cst-ch" },
         h("div", { class: "cst-ch-l" },
           chk,
           h("span", { class: "cst-slot num" }, `#${item.slot_number || 1}`),
+          h("span", { class: ["cst-plat", `is-${plat}`] }, platLbl),
           h("span", { class: "cst-stage" }, item.awareness_stage || "Problem Aware"),
           h("span", { class: "cst-layout" }, item.layout_type || "Static")),
         item.sent_to_launch ? h("span", { class: "cst-sent" }, "In Launch") : null),
@@ -329,7 +352,8 @@
         h("div", { class: "cst-copy-body" }, noEmDash(item.body_copy || "")),
         h("div", { class: "cst-meta" },
           h("span", null, item.scroll_stop_lever || ""),
-          item.avatar ? h("span", null, `· ${item.avatar}`) : null)),
+          item.avatar ? h("span", null, `· ${item.avatar}`) : null),
+        showGoogleNote ? h("div", { class: "cst-spec-note" }, `PMax / Demand Gen Specs: ${noEmDash(platSpecs.join(" · "))}`) : null),
       promptDetails,
       h("div", { class: "cst-foot" },
         h("button", {

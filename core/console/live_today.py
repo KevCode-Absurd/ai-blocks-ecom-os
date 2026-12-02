@@ -63,6 +63,8 @@ def snapshot(root: Path) -> dict:
         s = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
     except ValueError:
         s = None
+    if isinstance(s, dict) and s.get("campaigns"):
+        s = {**s, "meta": reconcile_snapshot_meta(s.get("meta"), s.get("campaigns"))}
     today = date.today().isoformat()
     return {"date": today, "snapshot": s, "fresh": bool(s and s.get("date") == today), **brand_state(root)}
 
@@ -84,6 +86,33 @@ def _totals(t: dict) -> dict:
             "ctr": round(lc * 100 / imp, 2) if imp else None,
             "cvr": round(pu * 100 / lc, 2) if lc else None,
             "aov": round(rev / pu, 0) if pu else None}
+
+
+def reconcile_snapshot_meta(meta: dict | None, campaigns: list | None) -> dict:
+    """When campaign-level live rows ticked up past account totals between two sequential Meta calls,
+    align account-level totals upward to match campaign sums and recompute derived rates."""
+    base = dict(meta) if isinstance(meta, dict) else {}
+    camps = [c for c in (campaigns or []) if isinstance(c, dict) and c.get("id")]
+    if not camps:
+        return base
+    c_spend = round(sum(_num(c.get("spend")) for c in camps), 2)
+    if c_spend <= _num(base.get("spend")):
+        return base
+    c_rev = round(sum(
+        _num(c.get("purchase_value") if c.get("purchase_value") is not None else c.get("revenue"))
+        for c in camps
+    ), 2)
+    c_purch = sum(_num(c.get("purchases")) for c in camps)
+    c_imp = sum(_num(c.get("impressions")) for c in camps)
+    c_clicks = sum(_num(c.get("link_clicks")) for c in camps)
+    reconciled = _totals({
+        "spend": c_spend,
+        "purchase_value": max(_num(base.get("revenue")), c_rev),
+        "purchases": max(_num(base.get("purchases")), c_purch),
+        "impressions": max(_num(base.get("impressions")), c_imp),
+        "link_clicks": max(_num(base.get("link_clicks")), c_clicks),
+    })
+    return {**base, **reconciled}
 
 
 KEYS = ("spend", "purchase_value", "purchases", "impressions", "link_clicks")
@@ -459,6 +488,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                 _set_state(root, message="Syncing live store orders…")
                 _pull_store()
             store, note = store_box["store"], store_box["note"]
+            meta = reconcile_snapshot_meta(meta, campaigns)
             snap = {"date": day.isoformat(), "as_of": datetime.now().isoformat(timespec="minutes"), "meta": meta,
                     "campaigns": campaigns, "live_status": live_status_stats,
                     "meta_source": how["label"], "store": store, "store_note": note, "cost_usd": cost, "seconds": secs}

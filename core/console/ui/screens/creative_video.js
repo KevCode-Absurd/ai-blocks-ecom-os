@@ -41,6 +41,22 @@
     { value: "kling", label: "Kling" },
   ];
 
+  const PLATFORMS = [
+    { value: "meta", label: "Meta Reels/Feed" },
+    { value: "google", label: "Google / YouTube Demand Gen" },
+    { value: "both", label: "Both" },
+  ];
+  const PLATFORM_BADGES = {
+    meta: "Meta",
+    google: "Google / YouTube",
+    both: "Meta + Google",
+  };
+  const PLATFORM_HINTS = {
+    meta: "3s Meta hook",
+    google: "5s YouTube skip-proof",
+    both: "3s Meta hook + 5s YouTube skip-proof",
+  };
+
   const S = {
     data: null,
     token: 0,
@@ -49,6 +65,7 @@
     activeModel: "seedance",
     showNew: false,
     newMode: "scratch",
+    newPlatform: "meta",
     newTitle: "",
     newProduct: "",
     newAvatar: "",
@@ -142,6 +159,7 @@
         method: "POST",
         body: {
           source_mode: S.newMode,
+          platform: S.newPlatform,
           title,
           product: S.newProduct,
           avatar_name: S.newAvatar,
@@ -312,6 +330,10 @@
       presets.map((p) => h("option", { value: p.id, selected: S.newStyle === p.id || null }, `${STYLE_SHORT[p.id] || p.label} - ${p.label}`)));
     stSel.addEventListener("change", () => { S.newStyle = stSel.value; });
 
+    const platSel = h("select", { class: "field sm", "aria-label": "Target Platform" },
+      PLATFORMS.map((p) => h("option", { value: p.value, selected: S.newPlatform === p.value || null }, p.label)));
+    platSel.addEventListener("change", () => { S.newPlatform = platSel.value || "meta"; });
+
     let extraField = null;
     if (S.newMode === "paste") {
       const ta = h("textarea", { class: "cvd-ta", placeholder: "Paste spoken script lines (separated by lines or paragraphs)..." });
@@ -338,6 +360,7 @@
       body: h("div", { class: "cvd-new" },
         h("div", { class: "cvd-form-row" },
           h("label", { class: "cvd-fl", style: { gridColumn: "span 2" } }, h("span", null, "Project Title"), titleInp),
+          h("label", { class: "cvd-fl" }, h("span", null, "Target Platform"), platSel),
           h("label", { class: "cvd-fl" }, h("span", null, "Product"), prodSel),
           h("label", { class: "cvd-fl" }, h("span", null, "Avatar"), avSel),
           h("label", { class: "cvd-fl" }, h("span", null, "Duration"), durSel),
@@ -594,6 +617,7 @@
 
   function renderStage6(proj, d) {
     const p6 = (proj.stages && proj.stages.prompts_and_render) || {};
+    const activePlat = proj.platform || "meta";
     const beats = (proj.stages && proj.stages.storyboard) || [];
     const perBeat = p6.per_beat || [];
     const provs = d.providers || {};
@@ -607,11 +631,13 @@
       ? K.chip(`${MODELS.find((m) => m.value === S.activeModel)?.label} key ready`, "good")
       : K.chip("No API key (copy prompts)", "attention");
 
+    const p6Sub = `${noEmDash(p6.aspect_ratio || (activePlat === "google" ? "16:9 / 9:16 Shorts" : "9:16 vertical"))} · ${beats.length} x 5s beats · ${noEmDash(PLATFORM_HINTS[activePlat] || "3s Meta hook")}`;
+
     return K.card({
       id: "cvd-s6-render",
       title: "Stage 6: Model-Specific Video Prompts & Clip Render",
       span: 12,
-      sub: `9:16 vertical · ${beats.length} x 5s beats`,
+      sub: p6Sub,
       tools: [
         modelSeg.el,
         provStatus,
@@ -670,9 +696,15 @@
       draw();
     });
 
+    const activePlat = (active && active.platform) || "meta";
+    const platChipKind = activePlat === "google" ? "good" : (activePlat === "both" ? "attention" : "neutral");
+    const pacingHint = (active && active.hook_pacing_cue) || PLATFORM_HINTS[activePlat] || "3s Meta hook";
+
     const topBar = h("div", { class: "cvd-top" },
       h("div", { class: "cvd-top-l" },
         projSel,
+        active ? K.chip(PLATFORM_BADGES[activePlat] || "Meta", platChipKind) : null,
+        active ? K.chip(noEmDash(pacingHint), "line") : null,
         active ? K.chip(`${active.duration_sec}s · ${STYLE_SHORT[active.style] || active.style}`, "neutral") : null,
         active && active.sent_to_launch ? K.chip("Staged in Launch", "good") : null),
       h("div", { class: "cvd-top-r" },

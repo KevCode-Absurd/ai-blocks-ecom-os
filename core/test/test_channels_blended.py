@@ -319,11 +319,11 @@ def test_mix_payload_and_sources_nodes(tmp_path):
     assert "google_ads" in sources.WHY and "mix" in sources.SCREEN_LABEL
 
 
-def test_screen_is_registered_after_profit():
+def test_screen_is_registered_in_overall_hub():
     lib = (REPO / "core" / "console" / "ui" / "lib.js").read_text(encoding="utf-8")
     order = lib.split("const ORDER = [", 1)[1].split("]", 1)[0]
     names = [x.strip().strip('"') for x in order.replace("\n", " ").split(",") if x.strip()]
-    assert names[names.index("profit") + 1] == "mix"
+    assert "mix" in names and names.index("mix") < names.index("today")
     html = (REPO / "core" / "console" / "ui" / "index.html").read_text(encoding="utf-8")
     assert "screens/mix.js" in html and "screens/mix.css" in html
     js = (REPO / "core" / "console" / "ui" / "screens" / "mix.js").read_text(encoding="utf-8")

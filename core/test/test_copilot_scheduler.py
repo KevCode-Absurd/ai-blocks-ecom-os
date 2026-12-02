@@ -171,3 +171,38 @@ def test_copilot_chat_action_validation_and_execution(tmp_path: Path, monkeypatc
     assert t2["ok"] and len(t2["threads"]) == 2
     t_del = copilot.manage_thread(tmp_path, {"action": "delete", "thread_id": t2["active_thread"]["id"]})
     assert t_del["ok"] and len(t_del["threads"]) == 1
+
+
+def test_copilot_navigate_new_hub_and_google_screens(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(controls, "ads", lambda root: _mock_ads_payload())
+    monkeypatch.setattr(controls, "config", lambda root: {"dry_run": True, "mode": "read", "route": "mcp", "account_id": "act_1"})
+
+    screens = ["brand-overview", "google-overview", "google-keywords", "google-audit", "creative-google"]
+    fake_reply = (
+        "You can inspect your Google Ads readiness and Overall Brand Hub across these screens.\n\n"
+        "```actions\n"
+        + json.dumps([{"action_type": "navigate", "screen": scr, "why": f"Open #{scr}"} for scr in screens])
+        + "\n```"
+    )
+    monkeypatch.setattr(models, "complete", lambda *a, **kw: {
+        "ok": True, "text": fake_reply, "model": "claude-sonnet-5-5",
+        "provider": "anthropic", "connection": "plan", "seconds": 0.9,
+    })
+
+    res = copilot.send_message(tmp_path, {"message": "Open the new brand and Google screens", "screen": "brand-overview"})
+    assert res["ok"] is True
+    acts = res["assistant_message"]["actions"]
+    assert [a["screen"] for a in acts] == screens
+    assert all(a["verified"] is True for a in acts)
+    assert acts[0]["title"] == "Open Overall Brand"
+    assert acts[1]["title"] == "Open Google Overview"
+
+    nav_res = copilot.execute_action(
+        tmp_path,
+        {**acts[1], "thread_id": res["thread"]["id"], "action_id": acts[1]["action_id"]},
+    )
+    assert nav_res["ok"] is True and nav_res["mode"] == "navigate" and nav_res["screen"] == "google-overview"
+
+    ctx = copilot._build_stack_context(tmp_path, "Google Ads check")  # noqa: SLF001
+    assert "\u2014" not in json.dumps(ctx["ecom_os_summary"], ensure_ascii=False)
+    assert "\u2014" not in copilot._build_system_prompt(ctx)  # noqa: SLF001

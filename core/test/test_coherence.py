@@ -383,3 +383,202 @@ def test_copilot_context_and_routes(tmp_path: Path):
     summary = desk_routes.handle_get(root, "desk/coherence/summary", {}, {"by": "owner"})
     assert summary["coherence"]["overall_score"] is not None
     assert _collect_em_dashes([st, ctx["ecom_os_summary"], pr, ev, summary]) == []
+
+
+def test_cross_desk_summary_unconnected_google_and_packs(tmp_path: Path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    summary = coherence.cross_desk_summary(root)
+    assert "google_ads" in summary
+    ga = summary["google_ads"]
+    assert ga["status"] == "not_connected"
+    assert ga["has_google_ads"] is False
+    assert ga["has_ga4"] is False
+    assert ga["keywords_count"] == 0
+    assert ga["negatives_count"] == 0
+    assert ga["gates_total"] == 5
+    assert summary["creative_google_packs"] == 0
+    assert summary["creative_desk"]["creative_google_packs"] == 0
+
+    state = coherence.run_account_coherence(root, max_pairs=8)
+    assert state["pairs_audited"] >= 1
+    assert all(p.get("channel") == "meta" for p in state["pairs"])
+    assert _collect_em_dashes([summary, state]) == []
+
+
+def test_google_rsa_coherence_pairs_and_cross_desk_summary(tmp_path: Path):
+    from core.engine import google_ads_desk  # noqa: PLC0415
+
+    root = _seed_example_brand(tmp_path / "example-brand")
+    meta_dir = root / "meta"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    (meta_dir / "adsets.csv").write_text(
+        "adset_id,adset_name,age_min,age_max,genders,geo_countries\n"
+        "as_1,Commuters,25,45,all,IN\n",
+        encoding="utf-8",
+    )
+    (meta_dir / "ads.csv").write_text(
+        "ad_id,ad_name,adset_id,campaign_id,campaign_name,status,effective_status\n"
+        "ad_1,Tumbler Leakproof Ad,as_1,cmp_1,TOF Commuters,ACTIVE,ACTIVE\n",
+        encoding="utf-8",
+    )
+    (meta_dir / "creatives.csv").write_text(
+        "ad_id,ad_name,adset_id,campaign_id,campaign_name,headline,primary_text,destination_url\n"
+        "ad_1,Tumbler Leakproof Ad,as_1,cmp_1,TOF Commuters,Leakproof Tumbler Rs 2500,"
+        "Zero laptop spills with 18h cold hold at Rs 2500,https://example-brand.example/products/insulated-tumbler\n",
+        encoding="utf-8",
+    )
+
+    gdir = root / "inputs" / "google_ads"
+    gdir.mkdir(parents=True, exist_ok=True)
+    (gdir / "keywords.csv").write_text(
+        "keyword,match_type,campaign,ad_group,status,impressions,clicks,spend,conversions,conversion_value\n"
+        "insulated steel tumbler,exact,NonBrand Search,Core,enabled,200,20,300,2,5000\n"
+        "leakproof travel mug,phrase,NonBrand Search,Core,enabled,150,12,180,1,2500\n",
+        encoding="utf-8",
+    )
+    # 3 RSA rows -> run_account_coherence should score at most 2 Google pairs
+    (gdir / "ads_assets.csv").write_text(
+        "campaign,ad_group,headlines,descriptions,final_url\n"
+        "NonBrand Search,Tumbler Core,Example Insulated Tumbler | Zero Laptop Spills,"
+        "Leakproof 500ml commuter tumbler at Rs 2500 with 30-day return guarantee.,https://example-brand.example/products/insulated-tumbler\n"
+        "Brand Search,Brand Exact,Example Craft Official | 18h Cold Hold \u2014 Steel,"
+        "Shop Example Insulated Tumbler online.,https://example-brand.example/products/insulated-tumbler\n"
+        "PMax Catchall,All Products,Drinkware Sale | Shop Today,Travel drinkware collection.,https://example-brand.example/\n",
+        encoding="utf-8",
+    )
+    google_ads_desk.save_negative_keywords(root, [{"term": "free", "match_type": "phrase", "campaign_scope": "NonBrand Search"}])
+    creative_desk.generate_google_copy_pack(root, product="Example Insulated Tumbler", campaign_type="rsa_search", use_ai=False)
+
+    summary = coherence.cross_desk_summary(root)
+    ga = summary["google_ads"]
+    assert ga["status"] == "connected"
+    assert ga["has_google_ads"] is True
+    assert ga["keywords_count"] == 2
+    assert ga["negatives_count"] == 1
+    assert ga["gates_total"] == 5
+    assert summary["creative_google_packs"] == 1
+    assert summary["creative_desk"]["creative_google_packs"] == 1
+
+    single_google = coherence.score_pair(
+        root,
+        ad_copy="Example Insulated Tumbler | Zero Laptop Spills",
+        targeting="Google Search | Ad Group: Tumbler Core",
+        lp_title="Example Insulated Tumbler",
+        lp_text="Leakproof silicone tumbler with verified reviews and 30-day guarantee.",
+        channel="google",
+    )
+    assert single_google["channel"] == "google"
+
+    def mock_fetcher(url: str):
+        return (
+            200,
+            "<html><head><title>Example Insulated Tumbler</title></head>"
+            "<body><h1>Example Insulated Tumbler</h1>"
+            "<p>Leakproof 500ml commuter tumbler Rs 2,500. Verified reviews and 30-day return guarantee.</p></body></html>",
+            "text/html",
+        )
+
+    state = coherence.run_account_coherence(root, max_pairs=8, fetcher=mock_fetcher)
+    assert state["pairs_audited"] == 3
+    meta_pairs = [p for p in state["pairs"] if p.get("channel") == "meta"]
+    google_pairs = [p for p in state["pairs"] if p.get("channel") == "google"]
+    assert len(meta_pairs) == 1
+    assert len(google_pairs) == 2
+    assert all(p["spend"] is None and p["roas"] is None for p in google_pairs)
+
+    capped = coherence.run_account_coherence(root, max_pairs=2, fetcher=mock_fetcher)
+    assert capped["pairs_audited"] == 2
+    assert _collect_em_dashes([summary, single_google, state, capped]) == []
+
+
+def test_copilot_overall_brand_and_google_ads_truth_gate(tmp_path: Path):
+    import duckdb  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+
+    root = _seed_example_brand(tmp_path / "example-brand")
+    con = duckdb.connect(str(root / "warehouse.duckdb"))
+    try:
+        con.execute("CREATE SCHEMA IF NOT EXISTS safe")
+        md = pd.DataFrame([{
+            "date": "2026-11-28", "level": "account", "spend": 1000.0,
+            "impressions": 40000, "reach": 30000, "clicks": 800, "link_clicks": 600,
+            "purchases": 2.0, "purchase_value": 4000.0, "lpv": 500,
+            "add_to_cart": 60, "initiate_checkout": 20, "is_promo_day": False,
+            "attribution_setting": "7d_click_1d_view",
+        }])
+        ol = pd.DataFrame([{
+            "order_id": "ord_1", "line_id": "ord_1-1", "order_date": "2026-11-28",
+            "order_ts": pd.Timestamp("2026-11-28"), "quantity": 1, "price": 5000.0,
+            "discount": 0.0, "net_revenue": 5000.0, "gross_sales": 5000.0,
+            "returned": False, "refund": 0.0, "cogs": 2000.0, "unit_cogs": 2000.0,
+            "product_gp": 3000.0, "order_costs": 0.0, "returns_loss": 0.0,
+            "gross_profit": 3000.0, "margin_mode": "POAS_EXACT",
+            "is_promo_day": False, "shipping_cost": 0.0, "fee": 0.0,
+            "customer_key": "cust-1", "status": "completed",
+            "product_group": "Drinkware", "utm_source": "facebook", "utm_medium": "paid",
+        }])
+        con.register("md", md)
+        con.register("ol", ol)
+        con.execute("CREATE TABLE main.meta_daily_insights AS SELECT * FROM md")
+        con.execute("CREATE TABLE main.orders_enriched AS SELECT * FROM ol")
+        con.execute("""
+            CREATE TABLE safe.orders_daily AS
+            SELECT CAST(order_date AS DATE) AS date,
+                   count(*)::BIGINT AS orders,
+                   sum(price)::DOUBLE AS revenue,
+                   sum(net_revenue)::DOUBLE AS net_revenue,
+                   sum(gross_sales)::DOUBLE AS gross_sales,
+                   sum(cogs)::DOUBLE AS cogs,
+                   sum(price - cogs)::DOUBLE AS gross_profit
+            FROM ol
+            GROUP BY order_date
+        """)
+    finally:
+        con.close()
+
+    ctx = copilot._build_stack_context(root, "How are Overall Brand and Google Ads doing?")  # noqa: SLF001
+    os_sum = ctx["ecom_os_summary"]
+    assert "overall_brand" in os_sum
+    ob = os_sum["overall_brand"]
+    assert ob["store_revenue"] == pytest.approx(5000.0)
+    assert ob["total_ad_spend"] == pytest.approx(1000.0)
+    assert ob["blended_mer"] == pytest.approx(5.0)
+    assert ob["blended_poas"] == pytest.approx(3.0)
+    assert ob["google_state"] == "not_connected"
+
+    ga = os_sum["google_ads"]
+    assert ga["status"] == "not_connected"
+    assert ga["ga4_search_sessions"] is None
+
+    # Viewer/nomoney scrub omits blended_poas
+    ctx_nomoney = copilot._build_stack_context(root, "How is Overall Brand doing?", nomoney=True)  # noqa: SLF001
+    assert "blended_poas" not in ctx_nomoney["ecom_os_summary"]["overall_brand"]
+
+    # GA4-only state surfaces verified GA4 search sessions without inventing Google Ads spend/ROAS
+    ga4_dir = root / "inputs" / "ga4"
+    ga4_dir.mkdir(parents=True, exist_ok=True)
+    (ga4_dir / "traffic_daily.csv").write_text(
+        "date,channel,source,medium,source_medium,sessions,engaged_sessions,add_to_carts,checkouts,purchases,revenue\n"
+        "2026-11-28,Organic Search,google,organic,google / organic,420,310,40,18,6,15000\n",
+        encoding="utf-8",
+    )
+    ctx_ga4 = copilot._build_stack_context(root, "What does GA4 Search show for Google?")  # noqa: SLF001
+    assert ctx_ga4["ecom_os_summary"]["google_ads"]["status"] == "ga4_only"
+    assert ctx_ga4["ecom_os_summary"]["google_ads"]["has_ga4"] is True
+    assert ctx_ga4["ecom_os_summary"]["google_ads"]["ga4_search_sessions"] == 420
+    assert ctx_ga4["ecom_os_summary"]["overall_brand"]["google_state"] == "ga4_only"
+
+    sys_prompt = copilot._build_system_prompt(ctx_ga4)  # noqa: SLF001
+    for expected in (
+        "overall_brand",
+        "google_ads",
+        "not_connected",
+        "ga4_only",
+        "#google-overview",
+        "#google-keywords",
+        "#google-audit",
+        "#creative-google",
+        "brand-overview",
+    ):
+        assert expected in sys_prompt
+    assert _collect_em_dashes([ctx["ecom_os_summary"], ctx_nomoney["ecom_os_summary"], ctx_ga4["ecom_os_summary"], sys_prompt]) == []

@@ -1000,26 +1000,33 @@
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   const ORDER = [
-    "brandbrain", "coherence",
-    "today", "founder", "manager", "actions", "analysis", "plan", "launch", "playbooks", "chat",
-    "creative-static", "creative-video", "creative-influencers",
+    "brand-overview", "brandbrain", "coherence", "founder", "mix", "chat",
+    "today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
+    "google-overview", "google-keywords", "google-audit",
+    "creative-static", "creative-video", "creative-influencers", "creative-google",
     "seo-geo", "seo-audit", "seo-content",
     "lp-builder", "lp-cro", "lp-speed",
-    "profit", "mix", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
+    "profit", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings",
   ];
-  const GROUP_ORDER = [null, "Creative desk", "SEO & AEO", "Landing & CRO", "Weekly review", "Setup & data"];
+  const GROUP_ORDER = [null, "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Weekly review", "Setup & data"];
   const GROUP_OF = {
+    today: "Meta Ads", manager: "Meta Ads", actions: "Meta Ads", analysis: "Meta Ads",
+    plan: "Meta Ads", launch: "Meta Ads", playbooks: "Meta Ads",
+    "google-overview": "Google Ads",
+    "google-keywords": "Google Ads",
+    "google-audit": "Google Ads",
     "creative-static": "Creative desk",
     "creative-video": "Creative desk",
     "creative-influencers": "Creative desk",
+    "creative-google": "Creative desk",
     "seo-geo": "SEO & AEO",
     "seo-audit": "SEO & AEO",
     "seo-content": "SEO & AEO",
     "lp-builder": "Landing & CRO",
     "lp-cro": "Landing & CRO",
     "lp-speed": "Landing & CRO",
-    profit: "Weekly review", mix: "Weekly review", budget: "Weekly review", pacing: "Weekly review",
+    profit: "Weekly review", budget: "Weekly review", pacing: "Weekly review",
     stock: "Weekly review", experiments: "Weekly review", signals: "Weekly review", lift: "Weekly review",
     simulator: "Weekly review", lessons: "Weekly review", valuerules: "Weekly review", ads: "Weekly review",
     agent: "Weekly review", approvals: "Weekly review", goals: "Weekly review",
@@ -1028,10 +1035,14 @@
     rules: "Setup & data", log: "Setup & data", traces: "Setup & data", people: "Setup & data",
     setup: "Setup & data", settings: "Setup & data",
   };
-  /** the nav's group labels (Linear-style); the first group is the daily hub + Media Buyer desk */
+  /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set(["today", "brandbrain", "manager", "actions"]);
-  const SHORT_LABELS = { today: "Overview", brandbrain: "Brain", coherence: "Coherence", manager: "Ads", actions: "Actions", analysis: "Analysis" };
+  const MOBILE_PRIMARY = new Set(["brand-overview", "today", "brandbrain", "manager", "actions"]);
+  const SHORT_LABELS = {
+    "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence",
+    founder: "Founder", manager: "Ads", actions: "Actions", analysis: "Analysis",
+    "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
+  };
   function groupOf(id) {
     return Object.prototype.hasOwnProperty.call(GROUP_OF, id) ? GROUP_OF[id] : null;
   }
@@ -1118,7 +1129,7 @@
     const cur = state.screen;
     const items = sorted();
     const grouped = GROUP_ORDER.map((gname) => ({
-      title: gname || "OS Hub & Media Buyer",
+      title: gname || "Overall Brand",
       items: items.filter((sc) => groupOf(sc.id) === gname),
     })).filter((g) => g.items.length);
     const close = drawer({
@@ -1209,7 +1220,12 @@
       const qs = rq.from && rq.to ? `from=${encodeURIComponent(rq.from)}&to=${encodeURIComponent(rq.to)}` : "";
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
+        "brand-overview": qs ? [`/api/desk/brand/overview?${qs}`, "/api/desk/coherence/summary"] : ["/api/desk/brand/overview", "/api/desk/coherence/summary"],
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
+        "google-overview": qs ? [`/api/desk/google/overview?${qs}`] : ["/api/desk/google/overview"],
+        "google-keywords": qs ? [`/api/desk/google/keywords?${qs}`] : ["/api/desk/google/keywords"],
+        "google-audit": ["/api/desk/google/audit"],
+        "creative-google": ["/api/desk/creative/google/state"],
         coherence: ["/api/desk/coherence/state"],
         manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
         actions: ["/api/actions"],
@@ -1301,16 +1317,17 @@
     if (location.hash.slice(1).split("/")[0] !== id) history.replaceState(null, "", "#" + id);
     const my = ++state.token, changed = state.screen !== id;
     state.screen = id;
+    const brandHero = id === "brand-overview";
     const today = id === "today";
     const title = document.getElementById("screen-title");
-    title.textContent = today ? state.brand.name : sc.label;
-    title.closest(".head").classList.toggle("head--today", today);
-    document.getElementById("head-brand-avatar").hidden = !today;
+    title.textContent = brandHero ? state.brand.name : sc.label;
+    title.closest(".head").classList.toggle("head--today", brandHero || today);
+    document.getElementById("head-brand-avatar").hidden = !brandHero;
     document.getElementById("today-ads-link").hidden = !today || !sorted().some((screen) => screen.id === "manager");
     // Other screens keep the brand and section as breadcrumbs beside their title.
     const crumbs = document.getElementById("crumbs"), grp = groupOf(id);
     if (crumbs) {
-      crumbs.hidden = today;
+      crumbs.hidden = brandHero;
       crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
     }
     const sinfo = document.getElementById("screen-info");
@@ -1565,7 +1582,7 @@
     const text = () => {
       const r = linkedProfitRange() || state.range, a = r.asked;
       const requested = span(a.from, a.to);
-      const liveScreen = state.screen === "today" || state.screen === "manager" || state.screen === "founder";
+      const liveScreen = state.screen === "brand-overview" || state.screen === "today" || state.screen === "manager" || state.screen === "founder" || state.screen === "google-overview";
       const isTodayPick = r.preset === "today" || (a.from === todayIso() && a.to === todayIso());
       const liveActive = liveScreen && r.live;
       // Never snap the button backwards to yesterday when the user picked Today or a range ending today.
@@ -2462,7 +2479,7 @@
     const go = async (b) => {
       close();
       if (b.id === br.current) return;
-      try { await api("/api/brands/switch", { method: "POST", body: { brand: b.id } }); location.hash = "#today"; location.reload(); }
+      try { await api("/api/brands/switch", { method: "POST", body: { brand: b.id } }); location.hash = "#brand-overview"; location.reload(); }
       catch (e) { toast(e.message, "err"); }
     };
     btn.addEventListener("click", (ev) => {
@@ -2539,7 +2556,7 @@
     brandSwitcher();
     try { const me = await api("/api/me"); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
     if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
-      if (!location.hash || location.hash === "#today") location.hash = "#setup";
+      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = "#setup";
     }
     buildRail(); buildRange(); buildExport();
     addEventListener("hashchange", () => show());

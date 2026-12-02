@@ -207,6 +207,33 @@ def test_profit_matches_overview_when_account_row_leads_campaign_rows(tmp_path: 
     assert ov["kpis"]["revenue"] == pf["totals"]["purchase_value"] == 2799.0
 
 
+def test_live_intraday_tick_up_between_account_and_campaign_reconciles_parity(tmp_path: Path):
+    """When Meta intraday spend ticks up between sequential account and campaign calls inside the same
+    live/today.json snapshot, Overview and Profit must reconcile cleanly to identical totals."""
+    today_d = date.today()
+    root = tmp_path / "tick-brand"
+    root.mkdir()
+    (root / "workspace.yaml").write_text("brand: tick-brand\ncurrency: INR\n", encoding="utf-8")
+    _seed_warehouse(root, today_d=today_d)
+    live_dir = root / "outputs" / "live"
+    live_dir.mkdir(parents=True, exist_ok=True)
+    # Simulate account call capturing 11629.63 and campaign calls 2s later summing to 11643.70 (+14.07)
+    (live_dir / "today.json").write_text(json.dumps({
+        "date": today_d.isoformat(),
+        "as_of": f"{today_d.isoformat()}T16:15",
+        "meta": {"spend": 11629.63, "revenue": 0.0, "purchases": 0, "impressions": 243205, "link_clicks": 23354},
+        "campaigns": [
+            {"id": "c1", "name": "Campaign A", "spend": 7735.04, "purchases": 0, "revenue": 0.0, "impressions": 160000, "link_clicks": 15000},
+            {"id": "c2", "name": "Campaign B", "spend": 3908.66, "purchases": 0, "revenue": 0.0, "impressions": 83350, "link_clicks": 8370},
+        ],
+    }), encoding="utf-8")
+    res = numbers_engine.verify_window(root, today_d.isoformat(), today_d.isoformat())
+    assert res["ok"] is True, [c for c in res["checks"] if not c["ok"]]
+    ov = api.today(root, today_d.isoformat(), today_d.isoformat())
+    pf = api.profit(root, today_d.isoformat(), today_d.isoformat())
+    assert ov["kpis"]["spend"] == pf["totals"]["spend"] == 11644.0
+
+
 # ------------------------------------------------------------------ 3. Live audit across all configured brands on disk
 
 def test_all_configured_brands_pass_cross_screen_numerical_invariants():

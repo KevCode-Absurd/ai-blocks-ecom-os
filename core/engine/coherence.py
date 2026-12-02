@@ -572,9 +572,11 @@ def score_pair(
     adset_name: str = "",
     spend: float | None = None,
     roas: float | None = None,
+    channel: str = "meta",
 ) -> dict:
     """Deterministically score Ad <-> Targeting <-> Landing Page coherence across 5 dimensions."""
     root = Path(root)
+    chan = "google" if str(channel or "meta").strip().lower() == "google" else "meta"
     ctx = brain_ctx if isinstance(brain_ctx, dict) else brand_brain.compile_context(root, "general", max_chars=5000)
     av_list = avatars if avatars is not None else (ctx.get("avatars") or [])
     products_info = ctx.get("products") or {}
@@ -593,7 +595,8 @@ def score_pair(
     lp_combined = f"{lp_title_clean} {lp_text_clean}".strip()
     lp_leading = f"{lp_title_clean} {lp_text_clean[:700]}".strip()
 
-    pair_key = f"{ad_id or ad_name}|{campaign_name}|{lp_url}|{ad_clean[:80]}|{tgt_clean[:60]}"
+    key_prefix = f"{chan}|" if chan != "meta" else ""
+    pair_key = f"{key_prefix}{ad_id or ad_name}|{campaign_name}|{lp_url}|{ad_clean[:80]}|{tgt_clean[:60]}"
     pair_id = f"pair_{hashlib.sha1(pair_key.encode('utf-8')).hexdigest()[:10]}"
 
     mismatches: list[dict] = []
@@ -632,6 +635,7 @@ def score_pair(
             "lp_url": lp_url,
             "spend": round(float(spend), 2) if spend is not None else None,
             "roas": round(float(roas), 2) if roas is not None else None,
+            "channel": chan,
         }))
 
     # 1. Audience & Persona Alignment (25%)
@@ -1165,6 +1169,7 @@ def score_pair(
 
     return _clean_obj({
         "pair_id": pair_id,
+        "channel": chan,
         "ad_id": ad_id,
         "ad_name": ad_name or "Ad Creative",
         "campaign_name": campaign_name or "Account Funnel",
@@ -1440,6 +1445,100 @@ def _load_meta_ad_pairs(root: Path, max_pairs: int) -> list[dict]:
     return deduped
 
 
+def _load_google_ad_pairs(root: Path, limit: int = 2) -> list[dict]:
+    """Parse up to `limit` valid RSA/PMax asset rows from inputs/google_ads/ads_assets.csv."""
+    csv_path = Path(root) / "inputs" / "google_ads" / "ads_assets.csv"
+    if not csv_path.is_file() or limit <= 0:
+        return []
+    pairs: list[dict] = []
+    seen_sig: set[str] = set()
+    try:
+        with csv_path.open(encoding="utf-8-sig", errors="replace", newline="") as fh:
+            reader = csv.DictReader(fh)
+            for row in reader:
+                if not isinstance(row, dict):
+                    continue
+                norm = {
+                    re.sub(r"[^a-z0-9]+", "_", str(k or "").strip().lower()).strip("_"): str(v or "").strip()
+                    for k, v in row.items()
+                    if k is not None
+                }
+                campaign = norm.get("campaign") or norm.get("campaign_name") or ""
+                ad_group = norm.get("ad_group") or norm.get("asset_group") or norm.get("adset_name") or ""
+                if campaign.lower().startswith("total:") or ad_group.lower().startswith("total:"):
+                    continue
+
+                hl_raw = norm.get("headlines") or ""
+                if not hl_raw:
+                    hl_parts = [
+                        norm[k]
+                        for k in sorted(norm)
+                        if re.fullmatch(r"(?:headline|h)_?\d+", k) and norm[k] and norm[k] != "--"
+                    ]
+                    hl_raw = " | ".join(hl_parts)
+                desc_raw = norm.get("descriptions") or ""
+                if not desc_raw:
+                    desc_parts = [
+                        norm[k]
+                        for k in sorted(norm)
+                        if re.fullmatch(r"(?:description|d)_?\d+", k) and norm[k] and norm[k] != "--"
+                    ]
+                    desc_raw = " | ".join(desc_parts)
+
+                hl_clean = " | ".join(p.strip() for p in re.split(r"\s*\|\s*|\n+", hl_raw) if p.strip() and p.strip() != "--")
+                desc_clean = " | ".join(p.strip() for p in re.split(r"\s*\|\s*|\n+", desc_raw) if p.strip() and p.strip() != "--")
+                copy = " | ".join(x for x in (hl_clean, desc_clean) if x)
+                final_url = norm.get("final_url") or norm.get("final_urls") or norm.get("destination_url") or ""
+                if not copy:
+                    continue
+
+                sig = f"{campaign.lower()}|{ad_group.lower()}|{copy[:90].lower()}|{final_url.lower()}"
+                if sig in seen_sig:
+                    continue
+                seen_sig.add(sig)
+
+                def _opt_float(raw_v: str) -> float | None:
+                    s = re.sub(r"[,₹$€£\s]", "", str(raw_v or ""))
+                    s = re.sub(r"^(?:rs\.?|inr|usd|eur|gbp)", "", s, flags=re.I)
+                    if not s or s in ("--", "-"):
+                        return None
+                    try:
+                        v = float(s)
+                        return v if v > 0 else None
+                    except ValueError:
+                        return None
+
+                sp = _opt_float(norm.get("spend") or norm.get("cost") or "")
+                cv_val = _opt_float(norm.get("conversion_value") or norm.get("conv_value") or "")
+                roas_val = round(cv_val / sp, 2) if (sp and sp > 0 and cv_val is not None) else None
+
+                ad_label = f"{campaign} - {ad_group}".strip(" -") if (campaign or ad_group) else "Google RSA"
+                tgt_parts = ["Google Search/PMax"]
+                if ad_group:
+                    tgt_parts.append(f"Ad Group: {ad_group}")
+                if campaign:
+                    tgt_parts.append(f"Campaign: {campaign}")
+
+                pairs.append({
+                    "ad_id": f"ga_{hashlib.sha1(sig.encode('utf-8')).hexdigest()[:8]}",
+                    "ad_name": ad_label,
+                    "campaign_name": campaign or "Google Ads",
+                    "adset_id": "",
+                    "adset_name": ad_group,
+                    "ad_copy": copy,
+                    "targeting": " | ".join(tgt_parts),
+                    "lp_url": final_url,
+                    "spend": sp,
+                    "roas": roas_val,
+                    "channel": "google",
+                })
+                if len(pairs) >= limit:
+                    break
+    except (OSError, csv.Error):
+        return []
+    return pairs
+
+
 def _resolve_lp_content(
     root: Path,
     lp_url: str,
@@ -1657,6 +1756,20 @@ def run_account_coherence(
         pb13_urls = []
 
     raw_pairs = _load_meta_ad_pairs(root, max_p)
+    google_pairs = _load_google_ad_pairs(root, min(2, max_p))
+    if google_pairs:
+        if raw_pairs:
+            if max_p == 1:
+                google_pairs = []
+            else:
+                if len(raw_pairs) > max_p - len(google_pairs):
+                    if max_p - len(google_pairs) < 1:
+                        google_pairs = google_pairs[:1]
+                meta_cap = max(0, max_p - len(google_pairs))
+                raw_pairs = raw_pairs[:meta_cap] + google_pairs
+        else:
+            raw_pairs = google_pairs[:max_p]
+
     # If still empty but brand has store_url or builder pages, synthesize 1 baseline brand-to-store pair
     if not raw_pairs and (ctx.get("store_url") or builder_pages):
         hero = ctx.get("hero_product") or ctx.get("brand_name") or "Storefront"
@@ -1716,6 +1829,7 @@ def run_account_coherence(
             adset_name=rp.get("adset_name") or "",
             spend=rp.get("spend"),
             roas=rp.get("roas"),
+            channel=rp.get("channel") or "meta",
         )
         # Reapply previous resolutions cleanly if same mismatch ID still present
         for m in scored["mismatches"]:
@@ -2049,46 +2163,112 @@ def _readonly_brain_health(root: Path) -> tuple[int, str, dict, dict, list[dict]
 def cross_desk_summary(root: Path) -> dict:
     """Fast read-only compact cross-desk digest for Atlas Copilot and UI header badges."""
     root = Path(root)
-    bb_score, bb_grade, diag, prod, avatars = _readonly_brain_health(root)
-    gl = brand_brain.parse_brand_guidelines(root)
+    bb_score, bb_grade, diag, prod, avatars = 0, "incomplete", {}, {}, []
+    gl: dict[str, Any] = {}
+    try:
+        bb_score, bb_grade, diag, prod, avatars = _readonly_brain_health(root)
+        gl = brand_brain.parse_brand_guidelines(root) or {}
+    except Exception:  # noqa: BLE001
+        pass
 
     # Creative Desk counts
-    st_static = _read_json(root / "outputs" / "creative_desk" / "static_studio.json", {})
-    static_batches = len(st_static.get("batches") or []) if isinstance(st_static, dict) else 0
-    static_items = len(st_static.get("items") or []) if isinstance(st_static, dict) else 0
+    static_batches = static_items = video_projects = inf_deals = launch_handoffs = creative_google_packs = 0
+    try:
+        st_static = _read_json(root / "outputs" / "creative_desk" / "static_studio.json", {})
+        static_batches = len(st_static.get("batches") or []) if isinstance(st_static, dict) else 0
+        static_items = len(st_static.get("items") or []) if isinstance(st_static, dict) else 0
 
-    vid_dir = root / "outputs" / "creative_desk" / "video"
-    video_projects = len(list(vid_dir.glob("*.json"))) if vid_dir.is_dir() else 0
+        vid_dir = root / "outputs" / "creative_desk" / "video"
+        video_projects = len(list(vid_dir.glob("*.json"))) if vid_dir.is_dir() else 0
 
-    inf_data = _read_json(root / "outputs" / "creative_desk" / "influencers.json", {})
-    inf_deals = len(inf_data.get("deals") or []) if isinstance(inf_data, dict) else 0
+        inf_data = _read_json(root / "outputs" / "creative_desk" / "influencers.json", {})
+        inf_deals = len(inf_data.get("deals") or []) if isinstance(inf_data, dict) else 0
 
-    handoffs_data = _read_json(root / "outputs" / "creative_desk" / "launch_handoffs.json", {})
-    launch_handoffs = len(handoffs_data.get("handoffs") or []) if isinstance(handoffs_data, dict) else 0
+        handoffs_data = _read_json(root / "outputs" / "creative_desk" / "launch_handoffs.json", {})
+        launch_handoffs = len(handoffs_data.get("handoffs") or []) if isinstance(handoffs_data, dict) else 0
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        gcopy = _read_json(root / "outputs" / "creative_desk" / "google_copy.json", {})
+        if isinstance(gcopy, dict):
+            creative_google_packs = len(gcopy.get("packs") or gcopy.get("items") or [])
+    except Exception:  # noqa: BLE001
+        creative_google_packs = 0
+
+    # Google Ads Desk summary (read-only, zero-confounding)
+    google_ads_sum: dict[str, Any] = {
+        "status": "not_connected",
+        "has_google_ads": False,
+        "has_ga4": False,
+        "keywords_count": 0,
+        "negatives_count": 0,
+        "gates_passed": 0,
+        "gates_total": 5,
+    }
+    try:
+        from core.engine import google_ads_desk  # noqa: PLC0415
+
+        g_conn = google_ads_desk.get_connection_status(root)
+        google_ads_sum["status"] = str(g_conn.get("status") or "not_connected")
+        google_ads_sum["has_google_ads"] = bool(g_conn.get("has_google_ads"))
+        google_ads_sum["has_ga4"] = bool(g_conn.get("has_ga4"))
+        ga4_search_sess = ((g_conn.get("ga4_summary") or {}).get("google_search") or {}).get("sessions")
+        if google_ads_sum["has_ga4"] and ga4_search_sess is not None:
+            google_ads_sum["ga4_search_sessions"] = int(ga4_search_sess)
+        try:
+            g_kw = google_ads_desk.get_keywords_state(root)
+            google_ads_sum["keywords_count"] = len(g_kw.get("keywords") or [])
+            google_ads_sum["negatives_count"] = len(g_kw.get("saved_negatives") or [])
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            g_aud = google_ads_desk.get_audit_state(root)
+            google_ads_sum["gates_passed"] = int(g_aud.get("ready_gates_count") or 0)
+            google_ads_sum["gates_total"] = int(g_aud.get("total_gates") or 5)
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        pass
 
     # SEO / AEO Desk summary
-    geo = _read_json(root / "outputs" / "seo_desk" / "geo.json", {})
-    geo_runs = (geo.get("runs") or []) if isinstance(geo, dict) else []
-    latest_geo = geo_runs[0] if geo_runs else None
-    wrong_open = sum(1 for w in ((geo.get("wrong_facts") or []) if isinstance(geo, dict) else []) if w.get("status", "open") == "open")
+    geo: dict[str, Any] = {}
+    latest_geo = None
+    wrong_open = 0
+    latest_seo_aud: dict[str, Any] = {}
+    content_cnt = 0
+    try:
+        geo = _read_json(root / "outputs" / "seo_desk" / "geo.json", {})
+        geo_runs = (geo.get("runs") or []) if isinstance(geo, dict) else []
+        latest_geo = geo_runs[0] if geo_runs else None
+        wrong_open = sum(1 for w in ((geo.get("wrong_facts") or []) if isinstance(geo, dict) else []) if w.get("status", "open") == "open")
 
-    seo_audit = _read_json(root / "outputs" / "seo_desk" / "audit.json", {})
-    latest_seo_aud = (seo_audit.get("latest_audit") or {}) if isinstance(seo_audit, dict) else {}
+        seo_audit = _read_json(root / "outputs" / "seo_desk" / "audit.json", {})
+        latest_seo_aud = (seo_audit.get("latest_audit") or {}) if isinstance(seo_audit, dict) else {}
 
-    seo_content = _read_json(root / "outputs" / "seo_desk" / "content.json", {})
-    content_cnt = len(seo_content.get("assets") or []) if isinstance(seo_content, dict) else 0
+        seo_content = _read_json(root / "outputs" / "seo_desk" / "content.json", {})
+        content_cnt = len(seo_content.get("assets") or []) if isinstance(seo_content, dict) else 0
+    except Exception:  # noqa: BLE001
+        pass
 
     # Landing & CRO Desk summary
-    pages_d = _read_json(root / "outputs" / "landing_desk" / "pages.json", {})
-    pages_cnt = len(pages_d.get("pages") or []) if isinstance(pages_d, dict) else 0
+    pages_cnt = won_exps = 0
+    exps: list[Any] = []
+    latest_cro: dict[str, Any] = {}
+    latest_speed: dict[str, Any] = {}
+    try:
+        pages_d = _read_json(root / "outputs" / "landing_desk" / "pages.json", {})
+        pages_cnt = len(pages_d.get("pages") or []) if isinstance(pages_d, dict) else 0
 
-    cro_d = _read_json(root / "outputs" / "landing_desk" / "cro.json", {})
-    latest_cro = (cro_d.get("latest_audit") or {}) if isinstance(cro_d, dict) else {}
-    exps = (cro_d.get("experiments") or []) if isinstance(cro_d, dict) else []
-    won_exps = sum(1 for e in exps if isinstance(e, dict) and e.get("status") == "won")
+        cro_d = _read_json(root / "outputs" / "landing_desk" / "cro.json", {})
+        latest_cro = (cro_d.get("latest_audit") or {}) if isinstance(cro_d, dict) else {}
+        exps = (cro_d.get("experiments") or []) if isinstance(cro_d, dict) else []
+        won_exps = sum(1 for e in exps if isinstance(e, dict) and e.get("status") == "won")
 
-    speed_d = _read_json(root / "outputs" / "landing_desk" / "speed.json", {})
-    latest_speed = (speed_d.get("latest_benchmark") or {}) if isinstance(speed_d, dict) else {}
+        speed_d = _read_json(root / "outputs" / "landing_desk" / "speed.json", {})
+        latest_speed = (speed_d.get("latest_benchmark") or {}) if isinstance(speed_d, dict) else {}
+    except Exception:  # noqa: BLE001
+        pass
 
     # Coherence State
     coh_d = _read_json(_state_path(root), None)
@@ -2121,12 +2301,15 @@ def cross_desk_summary(root: Path) -> dict:
             "avatars_count": len(avatars),
             "catalog_count": prod.get("catalog_count", 0),
         },
+        "google_ads": google_ads_sum,
+        "creative_google_packs": creative_google_packs,
         "creative_desk": {
             "static_batches": static_batches,
             "static_items": static_items,
             "video_projects": video_projects,
             "influencer_deals": inf_deals,
             "launch_handoffs": launch_handoffs,
+            "creative_google_packs": creative_google_packs,
         },
         "seo_aeo": {
             "prompts_count": len(geo.get("prompts") or []) if isinstance(geo, dict) else 0,

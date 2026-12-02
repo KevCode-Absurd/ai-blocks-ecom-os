@@ -51,13 +51,19 @@ SCREENS = {
     "shipping": ["shipping", "costs", "actions"],
     "stock": ["stock", "pacing", "actions"],
     "ad_channel": ["mix"],
-    "web_analytics": ["data", "mix"],
+    "google_ads": ["google-overview", "google-keywords", "google-audit", "brand-overview", "mix"],
+    "web_analytics": ["data", "mix", "google-overview", "brand-overview"],
     "channel": ["agent", "actions"],
 }
 SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "Budget", "simulator": "Simulator",
                 "signals": "Signals", "lessons": "Lessons", "costs": "Costs", "goals": "Goals", "data": "Data",
                 "agent": "Agent", "actions": "Actions", "shipping": "Shipping", "mix": "Channels mix",
-                "stock": "Stock", "pacing": "Pacing"}
+                "stock": "Stock", "pacing": "Pacing",
+                "brand-overview": "Overall Brand",
+                "google-overview": "Google Overview",
+                "google-keywords": "Keywords & Negatives",
+                "google-audit": "Feed & Bidding",
+                "creative-google": "Google Ad Copy"}
 WHY = {
     "meta_ads": "What you spend on Meta and what it brings back, day by day. Every call the agent makes starts here.",
     "store_orders": "What each order sold and for how much. It turns Meta's numbers into real profit.",
@@ -424,13 +430,15 @@ def _flow(e: dict) -> list[dict]:
 
 
 def _entry(sid: str, kind: str, name: str, used: bool, route: str, route_detail: str, fresh: dict, rows, landing, tables,
-           signin: bool, link=None, notes=None, env=None, connector=None, checks=None, why_key=None) -> dict:
+           signin: bool, link=None, notes=None, env=None, connector=None, checks=None, why_key=None,
+           screens: list[str] | None = None) -> dict:
     st = _status(used, fresh.get("newest"), fresh.get("stale"), signin)
+    screen_ids = screens if screens is not None else SCREENS.get(sid, SCREENS[kind if kind != "channel" else "channel"])
     e = {"id": sid, "kind": kind, "name": name, "used": used, "route": route,
          "route_label": ROUTE_LABEL.get(route, route), "route_detail": route_detail,
          "status": st, "status_label": STATUS_LABEL[st], **fresh, "rows": rows,
          "landing": landing or [], "tables": tables or [],
-         "screens": [{"id": s, "label": SCREEN_LABEL[s]} for s in SCREENS[kind if kind != "channel" else "channel"]],
+         "screens": [{"id": s, "label": SCREEN_LABEL[s]} for s in screen_ids],
          "link": link, "why": WHY[why_key or kind], "notes": [n for n in (notes or []) if n],
          "env": env or [], "connector": connector, "checks": checks or []}
     e["flow"] = _flow(e)

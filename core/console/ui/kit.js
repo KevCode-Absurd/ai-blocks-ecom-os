@@ -1161,7 +1161,7 @@
     const pins = (P.rail.pinned || []).filter((id) => anchors.some((a) => a.dataset.id === id));
     const hid = new Set((P.rail.hidden || []).filter((id) => !FIXED.has(id) && !pins.includes(id)));
     const order = P.rail.order || [];
-    const cur = location.hash.slice(1).split("/")[0] || "today";
+    const cur = location.hash.slice(1).split("/")[0] || "brand-overview";
     const groups = Array.from({ length: +r.dataset.kGroups }, () => []);
     for (const a of anchors) {
       a.hidden = hid.has(a.dataset.id) && a.dataset.id !== cur;
@@ -1189,7 +1189,7 @@
         return;
       }
       const hasCurrent = g.some((a) => a.dataset.id === cur);
-      const DEFAULT_OPEN = new Set(["Creative desk", "SEO & AEO", "Landing & CRO"]);
+      const DEFAULT_OPEN = new Set(["Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO"]);
       const isOpen = hasCurrent || (Object.prototype.hasOwnProperty.call(savedOpen, gname) ? savedOpen[gname] === true : DEFAULT_OPEN.has(gname));
       const body = h("div", { class: "rail-sec-body" }, ...g);
       const toggle = h("button", { type: "button", class: "rail-toggle", "aria-expanded": String(isOpen) },

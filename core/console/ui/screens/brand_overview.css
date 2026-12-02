@@ -1,0 +1,55 @@
+/* Overall Brand executive hub (screens/brand_overview.js). Prefix bov-. */
+.bov { gap:var(--sp-3); }
+.bov .card-h h2 { font-size:14px; }
+
+/* Channel Comparison Matrix */
+.bov-tw { margin:0 calc(-1 * var(--sp-4)); overflow:auto; }
+table.bov-tbl { width:100%; border-collapse:collapse; }
+table.bov-tbl th:first-child, table.bov-tbl td:first-child { padding-left:var(--sp-4); }
+table.bov-tbl th:last-child, table.bov-tbl td:last-child { padding-right:var(--sp-4); }
+table.bov-tbl td.bov-ch-cell { font-weight:500; color:var(--text); white-space:nowrap; }
+table.bov-tbl td.bov-note-cell { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; color:var(--muted); font:400 12px/1.4 var(--sans); }
+.bov-ch-acts { display:inline-flex; align-items:center; gap:6px; flex:none; }
+.bov-muted-dash { color:var(--faint); }
+
+/* GA4 & Search Bridge strip inside Channels card */
+.bov-ga4-bar { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
+.bov-ga4-cell { display:grid; gap:2px; padding:8px 10px; border-radius:var(--r-md); background:var(--panel-2); border:1px solid var(--line); min-width:0; }
+.bov-ga4-cell span { font:500 11.5px/1.2 var(--sans); color:var(--muted); }
+.bov-ga4-cell b { font:600 15px/1.25 var(--sans); color:var(--text); }
+.bov-ga4-cell small { font:400 11px/1.3 var(--sans); color:var(--faint); }
+
+/* Chart container */
+.bov-chart-box { min-height:260px; }
+
+/* Business Ledger Pulse */
+.bov-fp-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; }
+.bov-fp-cell { display:grid; gap:3px; padding:10px 12px; border-radius:var(--r-md); background:var(--panel-2); border:1px solid var(--line); min-width:0; }
+.bov-fp-l { font:500 11.5px/1.2 var(--sans); color:var(--muted); }
+.bov-fp-v { font:600 17px/1.25 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bov-fp-v.is-pos { color:var(--up); }
+.bov-fp-v.is-neg { color:var(--neg-ink); }
+.bov-fp-s { font:400 11.5px/1.3 var(--sans); color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bov-fp-links { display:flex; flex-wrap:wrap; gap:6px; }
+
+/* E-Commerce OS 6-Desk Launchpad Grid */
+.bov-desks { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; }
+.bov-desk { display:grid; gap:8px; align-content:space-between; padding:14px 16px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel-2); text-decoration:none; color:inherit; cursor:pointer; transition:border-color var(--d-fast), background var(--d-fast), transform var(--d-fast); min-width:0; }
+.bov-desk:hover { border-color:var(--line-2); background:var(--panel); transform:translateY(-1px); }
+.bov-desk:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.bov-desk-top { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.bov-desk-top b { font:600 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bov-desk-met { font:600 18px/1.2 var(--sans); color:var(--text); letter-spacing:-0.015em; }
+.bov-desk-sub { font:400 12px/1.35 var(--sans); color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bov-desk-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:4px; border-top:1px solid var(--line); font:500 12px var(--sans); color:var(--violet); }
+.bov-desk-sec { color:var(--text-2); font:500 11.5px var(--sans); text-decoration:none; padding:2px 7px; border-radius:999px; border:1px solid var(--line-2); background:var(--panel); }
+.bov-desk-sec:hover { border-color:var(--accent); color:var(--text); }
+
+@media (max-width:1040px) {
+  .bov-desks { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .bov-fp-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width:640px) {
+  .bov-desks { grid-template-columns:minmax(0, 1fr); }
+  .bov-fp-grid { grid-template-columns:minmax(0, 1fr); }
+}

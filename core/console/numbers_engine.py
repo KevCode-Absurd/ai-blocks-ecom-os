@@ -39,9 +39,11 @@ def overlay_meta_account(df: pd.DataFrame, snap: dict | None, today_str: str, *,
     """Replace today's stale/missing account-level Meta row with live_today.json when live spend is fresher."""
     if not isinstance(snap, dict):
         return df
+    from core.console import live_today  # noqa: PLC0415
     lm = snap.get("meta") or {}
     if not lm:
         return df
+    lm = live_today.reconcile_snapshot_meta(lm, snap.get("campaigns") or [])
     out = df.copy()
     if not out.empty:
         out["date"] = pd.to_datetime(out["date"]).dt.strftime("%Y-%m-%d")
