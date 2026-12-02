@@ -15,10 +15,10 @@
 | T2.2 | Phase 2 | PRD-02 | Creative Desk Engineer | `core/console/creative_desk_routes.py` + `desk_routes.py` registration | DONE |
 | T2.3 | Phase 2 | PRD-02 | Creative Desk Engineer | `creative_static.js/.css`, `creative_video.js/.css`, `creative_influencers.js/.css` + `plan.js` handoff | DONE |
 | T2.4 | Phase 2 | PRD-02 | Creative Desk Engineer | `core/test/test_creative_desk.py` + Brand Wall & syntax gate | DONE |
-| T3.1 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/engine/seo_desk.py` (Frontshelf-aligned AEO/GEO runner, wrong-facts, rival map, outreach, `llms.txt` crawler, content/tool studio) | PENDING |
-| T3.2 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/console/seo_desk_routes.py` + `desk_routes.py` registration | PENDING |
-| T3.3 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `seo_geo.js/.css`, `seo_audit.js/.css`, `seo_content.js/.css` + `index.html` registration | PENDING |
-| T3.4 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/test/test_seo_desk.py` + Brand Wall & syntax gate | PENDING |
+| T3.1 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/engine/seo_desk.py` (Frontshelf-aligned AEO/GEO runner, wrong-facts, rival map, outreach, `llms.txt` crawler, content/tool studio) | DONE |
+| T3.2 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/console/seo_desk_routes.py` + `desk_routes.py` registration | DONE |
+| T3.3 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `seo_geo.js/.css`, `seo_audit.js/.css`, `seo_content.js/.css` + `index.html` registration | DONE |
+| T3.4 | Phase 3 | PRD-03 | SEO & AEO/GEO Engineer | `core/test/test_seo_desk.py` + Brand Wall & syntax gate | DONE |
 | T4.1 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/engine/landing_desk.py` (Speed + Code Optimizer/Tests, URL Cloner + 5 Funnels + OS 2.0 `.zip`, CRO + Heatmaps) | PENDING |
 | T4.2 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `core/console/landing_desk_routes.py` + `desk_routes.py` registration | PENDING |
 | T4.3 | Phase 4 | PRD-04 | Landing, CRO & Speed Engineer | `lp_builder.js/.css`, `lp_cro.js/.css`, `lp_speed.js/.css` + `index.html` registration | PENDING |
