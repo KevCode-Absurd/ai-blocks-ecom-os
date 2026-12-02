@@ -56,6 +56,24 @@
     google: "5s YouTube skip-proof",
     both: "3s Meta hook + 5s YouTube skip-proof",
   };
+  const TACTIC_LABELS = {
+    visual: "Visual",
+    voiceover: "Voiceover",
+    ugc: "Creator (UGC)",
+    pattern_interrupt: "Pattern break",
+  };
+  const SOURCE_LABELS = {
+    brand_brain: "Brand files",
+    ad_copy_repo: "Past ad copy",
+    customer_quotes: "Customer quotes",
+    reference_scripts: "Your scripts",
+    creative_analysis: "Creative analysis",
+    storefront_snapshot: "Store pages",
+    experiment_winners: "Test winners",
+    visual_identity: "Brand colors",
+    desk_rag: "Playbook cards",
+    historical_video_signals: "Past video results",
+  };
 
   const S = {
     data: null,
@@ -71,6 +89,7 @@
     newAvatar: "",
     newDuration: 30,
     newStyle: "ugc",
+    newFormat: "realistic_ugc",
     newRawScript: "",
     newIdeaText: "",
     scriptDraft: "",
@@ -99,6 +118,55 @@
       catch (err) { K.toast("Copy failed; select text manually.", "warn"); }
       ta.remove();
     }
+  }
+
+  /* compact "where this came from" line: brand sources used + copy check pass/fail, details in a tooltip */
+  function receiptLine(r) {
+    if (!r) return null;
+    const srcs = (r.truth_sources || []).map((k) => SOURCE_LABELS[k] || String(k).replace(/_/g, " "));
+    const passed = r.passed !== false;
+    const issues = (r.violations || []).map((v) => String(v.rule || "").replace(/_/g, " ")).filter(Boolean);
+    const el = h("div", { class: "cvd-rcpt" },
+      h("i", { class: ["cvd-rcpt-dot", passed ? "ok" : "bad"], "aria-hidden": "true" }),
+      h("span", null, `${passed ? "Copy check passed" : "Copy check flagged"} · ${srcs.length} brand source${srcs.length === 1 ? "" : "s"}`));
+    K.tip(el, {
+      title: "Where this came from",
+      body: noEmDash(`Built from: ${srcs.join(", ") || "Brand files"}.`
+        + (r.baseline_used ? ` Starting point: ${r.baseline_used}.` : "")
+        + (passed ? ` Copy check score ${r.score != null ? r.score : 100} out of 100.` : ` Copy check found: ${[...new Set(issues)].join(", ") || "issues"}.`)),
+    });
+    return el;
+  }
+
+  function useHookLine(raw) {
+    const line = noEmDash(raw || "");
+    const parts = S.scriptDraft.split(/\n{2,}/);
+    if (parts.length > 1 && parts[0].startsWith("[Hook]")) {
+      parts[0] = `[Hook] ${line}`;
+      S.scriptDraft = parts.join("\n\n");
+    } else {
+      S.scriptDraft = `[Hook] ${line}\n\n${S.scriptDraft}`;
+    }
+    S.activeStage = 1;
+    draw();
+  }
+
+  async function runHookPack() {
+    const proj = S.data && S.data.active_project;
+    S.busy = "hook_pack";
+    draw();
+    try {
+      const res = await CTX.api("/api/desk/creative/video/hook_pack", {
+        method: "POST",
+        body: { product: (proj && proj.product) || S.newProduct || undefined, avatar: S.newAvatar || undefined, count: 12 },
+      });
+      await reloadState(S.projectId);
+      K.toast(`Made ${(res.hooks || []).length} opening hooks from your brand files.`, "ok");
+    } catch (e) {
+      K.toast(e.message || "Could not make the hook pack", "err");
+    }
+    S.busy = "";
+    draw();
   }
 
   function syncDraftsFromProject(proj) {
@@ -165,6 +233,7 @@
           avatar_name: S.newAvatar,
           duration_sec: Number(S.newDuration || 30),
           style: S.newStyle,
+          format_preset: S.newFormat || undefined,
           raw_script: rawScript,
           idea_payload: ideaPayload,
         },
@@ -326,9 +395,25 @@
     durSel.addEventListener("change", () => { S.newDuration = Number(durSel.value) || 30; });
 
     const presets = d.style_presets || [];
+    const formats = d.format_presets || [];
     const stSel = h("select", { class: "field sm" },
       presets.map((p) => h("option", { value: p.id, selected: S.newStyle === p.id || null }, `${STYLE_SHORT[p.id] || p.label} - ${p.label}`)));
-    stSel.addEventListener("change", () => { S.newStyle = stSel.value; });
+    stSel.addEventListener("change", () => {
+      S.newStyle = stSel.value;
+      const match = formats.find((f) => f.style_id === S.newStyle);
+      if (match) S.newFormat = match.id;
+      draw();
+    });
+
+    const fmtSel = h("select", { class: "field sm", "aria-label": "Video format" },
+      formats.map((f) => h("option", { value: f.id, selected: S.newFormat === f.id || null }, f.label)));
+    fmtSel.addEventListener("change", () => {
+      S.newFormat = fmtSel.value;
+      const f = formats.find((x) => x.id === S.newFormat);
+      if (f && f.style_id) S.newStyle = f.style_id;
+      draw();
+    });
+    const curFmt = formats.find((f) => f.id === S.newFormat);
 
     const platSel = h("select", { class: "field sm", "aria-label": "Target Platform" },
       PLATFORMS.map((p) => h("option", { value: p.value, selected: S.newPlatform === p.value || null }, p.label)));
@@ -364,8 +449,50 @@
           h("label", { class: "cvd-fl" }, h("span", null, "Product"), prodSel),
           h("label", { class: "cvd-fl" }, h("span", null, "Avatar"), avSel),
           h("label", { class: "cvd-fl" }, h("span", null, "Duration"), durSel),
+          formats.length ? h("label", { class: "cvd-fl" },
+            h("span", { class: "cvd-fl-h" }, "Format", curFmt && curFmt.summary ? K.help(noEmDash(curFmt.summary)) : null),
+            fmtSel) : null,
           h("label", { class: "cvd-fl" }, h("span", null, "Initial Visual Style"), stSel)),
         extraField),
+    });
+  }
+
+  function hookPackCard(d) {
+    const pack = d.latest_hook_pack || null;
+    const hooks = (pack && pack.hooks) || [];
+    const proj = d.active_project || null;
+    const btn = h("button", { type: "button", class: hooks.length ? "btn line sm" : "btn primary sm", disabled: !!S.busy, onclick: runHookPack },
+      S.busy === "hook_pack" ? "Making..." : (hooks.length ? "Make a new pack" : "Make hook pack"));
+    const tactics = (pack && pack.tactics) || Object.keys(TACTIC_LABELS);
+    const body = hooks.length
+      ? h("div", { class: "cvd-hp" }, tactics.map((t) => {
+        const rows = hooks.filter((x) => x.tactic === t);
+        if (!rows.length) return null;
+        return h("div", { class: "cvd-hp-col" },
+          h("strong", { class: "cvd-hp-h" }, TACTIC_LABELS[t] || t),
+          ...rows.map((hk) => h("div", { class: "cvd-hook-card" },
+            h("div", { class: "cvd-hook-top" },
+              h("span", { style: { fontSize: "12px", fontWeight: 600 } }, noEmDash(hk.hook_archetype || "Hook")),
+              K.chip(noEmDash(hk.awareness_stage || "Aware"), "neutral")),
+            h("div", { class: "cvd-hp-line" }, noEmDash(hk.spoken_line || "")),
+            hk.visual_cue ? h("div", { class: "cvd-hp-sub" }, `Shot: ${noEmDash(hk.visual_cue)}`) : null,
+            hk.on_screen_text ? h("div", { class: "cvd-hp-sub" }, `On screen: ${noEmDash(hk.on_screen_text)}`) : null,
+            h("div", { class: "cvd-hook-top" },
+              receiptLine(hk.grounding_receipt),
+              h("span", { style: { display: "flex", gap: "6px" } },
+                h("button", { type: "button", class: "btn text sm", onclick: () => copyText(hk.spoken_line || "", "Hook") }, "Copy"),
+                proj ? h("button", { type: "button", class: "btn line sm", onclick: () => useHookLine(hk.spoken_line) }, "Use as opening") : null)))));
+      }))
+      : h("p", { class: "muted", style: { margin: "0", fontSize: "12.5px" } },
+        "Twelve opening lines for the first 3 seconds, split across visual, voiceover, creator and pattern-break styles. All from your brand files.");
+    return K.card({
+      id: "cvd-hook-pack",
+      title: "Hook pack",
+      help: "Different ways to open a video. Test several openings on the same body to find the one that stops the scroll.",
+      span: 12,
+      sub: pack ? `${noEmDash(pack.product || "")}${pack.avatar ? ` · ${noEmDash(pack.avatar)}` : ""}` : "",
+      tools: [btn],
+      body,
     });
   }
 
@@ -385,6 +512,7 @@
     const words = (S.scriptDraft.trim().match(/\S+/g) || []).length;
     const hooks = s1.hook_variants || [];
     const outline = s1.beat_outline || {};
+    const spine = Array.isArray(s1.five_beat_spine) ? s1.five_beat_spine : [];
 
     const leftCol = K.card({
       id: "cvd-s1-edit",
@@ -429,22 +557,25 @@
             h("button", {
               type: "button",
               class: "btn line sm",
-              onclick: () => {
-                const line = noEmDash(hk.line || "");
-                const parts = S.scriptDraft.split(/\n{2,}/);
-                if (parts.length > 1 && parts[0].startsWith("[Hook]")) {
-                  parts[0] = `[Hook] ${line}`;
-                  S.scriptDraft = parts.join("\n\n");
-                } else {
-                  S.scriptDraft = `[Hook] ${line}\n\n${S.scriptDraft}`;
-                }
-                draw();
-              },
+              onclick: () => useHookLine(hk.line),
             }, "Use Hook")),
           h("div", { style: { fontSize: "12.5px", color: "var(--text-2)" } }, noEmDash(hk.line || ""))))),
-        h("div", { class: "cvd-beats-sum" },
-          ["Hook", "Setup", "Demo", "Turn", "CTA"].filter((k) => outline[k]).map((k) =>
-            h("div", { class: "cvd-beat-sum-row" }, h("b", null, k), h("span", null, noEmDash(outline[k])))))),
+        spine.length
+          ? h("div", { class: "cvd-beats-sum" },
+            h("div", { class: "cvd-spine-h" },
+              h("strong", null, "5-beat spine"),
+              K.help("Hook, Setup, Demo, an honest Turn that underclaims, and a soft call to action. Each beat shows if its words fit its seconds at a natural talking pace.")),
+            ...spine.map((b) => h("div", { class: ["cvd-beat-sum-row", b.fits_time === false && "long"] },
+              h("b", null, noEmDash(b.label || b.beat)),
+              h("span", { class: "cvd-beat-t num" }, b.time_range || ""),
+              h("span", null, noEmDash(b.spoken_line || "")),
+              b.fits_time === false
+                ? h("small", { class: "cvd-beat-warn" }, `Too long to say in ${b.seconds}s: ${b.spoken_words} words, aim for ${b.max_words} or fewer.`)
+                : null)))
+          : h("div", { class: "cvd-beats-sum" },
+            ["Hook", "Setup", "Demo", "Turn", "CTA"].filter((k) => outline[k]).map((k) =>
+              h("div", { class: "cvd-beat-sum-row" }, h("b", null, k), h("span", null, noEmDash(outline[k]))))),
+        receiptLine(s1.grounding_receipt || proj.grounding_receipt)),
     });
 
     return h("div", { class: "cvd-s1-grid" }, leftCol, rightCol);
@@ -706,6 +837,7 @@
         active ? K.chip(PLATFORM_BADGES[activePlat] || "Meta", platChipKind) : null,
         active ? K.chip(noEmDash(pacingHint), "line") : null,
         active ? K.chip(`${active.duration_sec}s · ${STYLE_SHORT[active.style] || active.style}`, "neutral") : null,
+        active && active.format_preset ? K.chip(((d.format_presets || []).find((f) => f.id === active.format_preset) || {}).label || "Video", "line") : null,
         active && active.sent_to_launch ? K.chip("Staged in Launch", "good") : null),
       h("div", { class: "cvd-top-r" },
         h("button", { type: "button", class: "btn line sm", onclick: () => { S.showNew = !S.showNew; draw(); } },
@@ -733,12 +865,14 @@
         h("span", { class: "cvd-step-lbl" }, st.label.replace(/^\d+\.\s*/, "")))));
       parts.push(stepper);
 
-      if (S.activeStage === 1) parts.push(renderStage1(active));
+      if (S.activeStage === 1) parts.push(renderStage1(active), hookPackCard(d));
       else if (S.activeStage === 2) parts.push(renderStage2(active, d));
       else if (S.activeStage === 3) parts.push(renderStage3(active, d));
       else if (S.activeStage === 4) parts.push(renderStage4(active));
       else if (S.activeStage === 5) parts.push(renderStage5(active));
       else parts.push(renderStage6(active, d));
+    } else {
+      parts.push(hookPackCard(d));
     }
 
     ROOT.replaceChildren(h("div", { class: "cvd-wrap" }, ...parts));
@@ -763,6 +897,15 @@
       return;
     }
     if (my !== S.token || !el.isConnected) return;
+    // Hand-off from the Static Ads gap check ("Open Video Ads" on a missing video format)
+    try {
+      const want = sessionStorage.getItem("aib-cvd-format");
+      if (want) {
+        sessionStorage.removeItem("aib-cvd-format");
+        const f = (S.data.format_presets || []).find((x) => x.id === want);
+        if (f) { S.newFormat = f.id; S.newStyle = f.style_id || S.newStyle; S.showNew = true; }
+      }
+    } catch (e) { /* noop */ }
     draw();
   }
 
@@ -773,6 +916,6 @@
     icon: ICON,
     render,
     about: ABOUT.body,
-    keywords: "video ads ugc storyboard 5s beats seedance higgsfield veo kling character sheets avatar",
+    keywords: "video ads ugc storyboard 5s beats spine hook pack format presets podcast talking object seedance higgsfield veo kling character sheets avatar",
   });
 })();

@@ -113,6 +113,7 @@ _NAVIGATE_SCREEN_LABELS: dict[str, str] = {
     "brand-overview": "Overall Brand",
     "brandbrain": "Brand Brain",
     "coherence": "Coherence",
+    "experiment-log": "Experiment Log",
     "founder": "Founder",
     "mix": "Channels mix",
     "chat": "Atlas AI",
@@ -177,6 +178,288 @@ def _strip_em_dashes_obj(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: _strip_em_dashes_obj(v) for k, v in obj.items()}
     return obj
+
+
+# ------------------------------------------------------------------ Phase 8: Playbook cards & Experiment Log context
+#
+# Read-only. Nothing here writes: card retrieval reads knowledge/playbooks/*, and the Experiment
+# Log context reads outputs/desk/recursive_experiments.json through experiment_log's hub.
+
+PLAYBOOK_CARD_ID_RE = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-\d{4}\b")
+_RAG_MAX_DESKS = 2
+_RAG_CARDS_PER_DESK = 4
+_RAG_BODY_CHARS = 360
+
+_RAG_DESK_LABELS: dict[str, str] = {
+    "creative": "Creative & Copy",
+    "landing_cro": "Landing Pages & CRO",
+    "google_ads": "Google Ads",
+    "seo_aeo": "SEO & AI Answers",
+}
+
+# Order matters: the first match wins when more than 2 desks match.
+_RAG_DESK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("google_ads", re.compile(
+        r"\b(?:google|search ads?|pmax|performance max|shopping ads?|keywords?|negative keywords?|negatives|"
+        r"rsas?|responsive search|search terms?|quality score|merchant (?:center|centre|feed)|product feed|shopping feed)\b",
+        re.I,
+    )),
+    ("seo_aeo", re.compile(
+        r"\b(?:seo|aeo|geo|organic|rankings?|ranking|schema|chatgpt|perplexity|answer engines?|ai answers?|"
+        r"ai overviews?|blog posts?|blogs?|serps?|backlinks?|search console)\b",
+        re.I,
+    )),
+    ("landing_cro", re.compile(
+        r"\b(?:landing pages?|landing|lps?|pdps?|cro|conversion rates?|checkout|add to cart|cart|home ?page|"
+        r"product pages?|collection pages?|above the fold|bounce|page speed|site speed|store pages?|"
+        r"site snapshots?|snapshots?|ladder|quick wins?)\b",
+        re.I,
+    )),
+    ("creative", re.compile(
+        r"\b(?:creatives?|ad copy|hooks?|headlines?|statics?|static ads?|videos?|scripts?|ugc|influencers?|"
+        r"creators?|angles?|carousels?|reels?|thumbnails?|visuals?|storyboards?|briefs?|voiceovers?|captions?)\b",
+        re.I,
+    )),
+)
+
+_EXPERIMENT_HUB_CACHE_LOCK = threading.Lock()
+_EXPERIMENT_HUB_CACHE: dict[tuple[str, float], tuple[float, dict]] = {}
+_EXPERIMENT_HUB_TTL_S = 60.0
+
+
+def _screen_rag_desk(screen: str) -> str | None:
+    s = str(screen or "").strip().lstrip("#").split("/")[0].lower()
+    if not s:
+        return None
+    if s == "creative-google" or s.startswith("google-"):
+        return "google_ads"
+    if s.startswith("creative-"):
+        return "creative"
+    if s.startswith("lp-"):
+        return "landing_cro"
+    if s.startswith("seo-"):
+        return "seo_aeo"
+    return None
+
+
+def _detect_rag_desks(user_msg: str, screen: str | None = None) -> list[str]:
+    """Which card desks a question is about: creative, landing pages, Google, SEO. Empty for Meta-only questions."""
+    text = str(user_msg or "")
+    desks: list[str] = []
+    for desk, rx in _RAG_DESK_PATTERNS:
+        if rx.search(text):
+            desks.append(desk)
+    scr = _screen_rag_desk(screen or "")
+    if desks and scr and scr not in desks:
+        desks.insert(0, scr)
+    elif not desks and scr and re.search(r"\b(?:this|here|screen|page|improve|fix|better|next|why|how|what)\b", text, re.I):
+        desks.append(scr)
+    return desks[:_RAG_MAX_DESKS]
+
+
+def _playbook_cards_context(root: Path, user_msg: str, screen: str | None = None) -> dict:
+    """Brand-fit Playbook Cards for a creative, landing page, Google or SEO question (read-only)."""
+    desks = _detect_rag_desks(user_msg, screen)
+    if not desks:
+        return {}
+    try:
+        from core.knowledge import desk_rag  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        return {}
+    cards: list[dict] = []
+    seen: set[str] = set()
+    used_desks: list[str] = []
+    for desk in desks:
+        try:
+            res = desk_rag.retrieve_for_desk(root, desk, user_msg, limit=_RAG_CARDS_PER_DESK)
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(res, dict):
+            continue
+        used_desks.append(desk)
+        for c in res.get("cards") or []:
+            if not isinstance(c, dict) or not c.get("id") or c["id"] in seen:
+                continue
+            seen.add(c["id"])
+            body = str(c.get("body") or "").strip()
+            if len(body) > _RAG_BODY_CHARS:
+                body = body[:_RAG_BODY_CHARS].rsplit(" ", 1)[0] + "..."
+            card = {
+                "id": c["id"],
+                "desk": desk,
+                "title": c.get("title") or c["id"],
+                "claim": c.get("claim") or "",
+                "guidance": body,
+                "topic": c.get("topic") or "",
+                "tier": c.get("authority_tier"),
+            }
+            steps = [str(s) for s in (c.get("steps") or []) if str(s).strip()][:3]
+            if steps:
+                card["steps"] = steps
+            tr = c.get("track_record") or {}
+            if isinstance(tr, dict) and (tr.get("right") or tr.get("wrong")):
+                card["brand_track_record"] = {"right": tr.get("right", 0), "wrong": tr.get("wrong", 0)}
+            cards.append(card)
+    if not used_desks:
+        return {}
+    return _strip_em_dashes_obj({
+        "desks": [{"id": d, "label": _RAG_DESK_LABELS.get(d, d)} for d in used_desks],
+        "cards": cards,
+    })
+
+
+def _experiment_hub_cached(root: Path) -> dict:
+    """The Experiment Log hub, cached for a minute per brand and per change to the log file."""
+    from core.engine import experiment_log  # noqa: PLC0415
+
+    store = Path(root) / "outputs" / "desk" / "recursive_experiments.json"
+    try:
+        mt = store.stat().st_mtime if store.is_file() else 0.0
+    except OSError:
+        mt = 0.0
+    key = (str(Path(root).resolve()), mt)
+    now_t = time.monotonic()
+    with _EXPERIMENT_HUB_CACHE_LOCK:
+        hit = _EXPERIMENT_HUB_CACHE.get(key)
+        if hit and (now_t - hit[0]) <= _EXPERIMENT_HUB_TTL_S:
+            return hit[1]
+    hub = experiment_log.get_experiment_hub(root)
+    with _EXPERIMENT_HUB_CACHE_LOCK:
+        for k in [k for k in _EXPERIMENT_HUB_CACHE if k[0] == key[0]]:
+            _EXPERIMENT_HUB_CACHE.pop(k, None)
+        _EXPERIMENT_HUB_CACHE[key] = (now_t, hub)
+    return hub
+
+
+def _experiment_log_context(root: Path) -> dict:
+    """Open tests, latest results and the top next test from the Experiment Log (read-only)."""
+    try:
+        hub = _experiment_hub_cached(root)
+    except Exception:  # noqa: BLE001
+        return {}
+    if not isinstance(hub, dict):
+        return {}
+    exps = [e for e in (hub.get("experiments") or []) if isinstance(e, dict)]
+    sm = hub.get("summary") or {}
+
+    def _cards(e: dict) -> list[str]:
+        return [str(c) for c in (e.get("grounded_cards") or [])][:4]
+
+    status_rank = {"running": 0, "draft": 1, "paused": 2}
+    open_rows = sorted(
+        (e for e in exps if e.get("status") in status_rank),
+        key=lambda e: str(e.get("updated_at") or ""),
+        reverse=True,
+    )
+    open_rows.sort(key=lambda e: status_rank[e["status"]])   # running first, newest first within each status
+    open_tests = [
+        {
+            "id": e.get("id"),
+            "title": e.get("title"),
+            "desk": e.get("desk_label") or e.get("desk"),
+            "change": e.get("mutation_axis_label") or e.get("mutation_axis"),
+            "status": e.get("status"),
+            "version": e.get("version"),
+            "metric": e.get("metric_name"),
+            "chance_of_win_pct": e.get("probability_score"),
+            "cards": _cards(e),
+            "started": e.get("created_at"),
+        }
+        for e in open_rows[:6]
+    ]
+    decided = sorted(
+        (e for e in exps if e.get("status") in ("won", "lost", "inconclusive")),
+        key=lambda e: str(e.get("decided_at") or e.get("updated_at") or ""),
+        reverse=True,
+    )
+    recent_verdicts = []
+    for e in decided[:5]:
+        learn = str(e.get("learnings") or "")
+        recent_verdicts.append({
+            "id": e.get("id"),
+            "title": e.get("title"),
+            "desk": e.get("desk_label") or e.get("desk"),
+            "change": e.get("mutation_axis_label") or e.get("mutation_axis"),
+            "result": e.get("status"),
+            "lift_pct": e.get("lift_pct"),
+            "learnings": learn[:240] + ("..." if len(learn) > 240 else ""),
+            "decided_at": e.get("decided_at") or e.get("updated_at"),
+            "cards": _cards(e),
+        })
+    nxt = next((m for m in (hub.get("ranked_next_mutations") or []) if isinstance(m, dict)), None)
+    top_next = None
+    if nxt:
+        top_next = {
+            "title": nxt.get("title"),
+            "desk": nxt.get("desk_label") or nxt.get("desk"),
+            "change": nxt.get("mutation_axis_label") or nxt.get("mutation_axis"),
+            "hypothesis": nxt.get("hypothesis"),
+            "baseline": nxt.get("baseline_ref"),
+            "chance_of_win_pct": nxt.get("probability_score"),
+            "cards": [str(c) for c in (nxt.get("grounded_cards") or [])][:4],
+            "screen": str(nxt.get("navigate_hash") or "").lstrip("#") or None,
+        }
+    return _strip_em_dashes_obj({
+        "summary": {
+            "total": sm.get("total", 0),
+            "running": sm.get("running", 0),
+            "draft": sm.get("draft", 0),
+            "won": sm.get("won", 0),
+            "lost": sm.get("lost", 0),
+            "inconclusive": sm.get("inconclusive", 0),
+            "win_rate_pct": sm.get("win_rate_pct") if sm.get("decided_count") else None,
+            "longest_chain": sm.get("max_lineage_depth", 0),
+        },
+        "open_tests": open_tests,
+        "recent_verdicts": recent_verdicts,
+        "top_next_test": top_next,
+    })
+
+
+def _cited_cards(text: str, offered: list[dict]) -> list[dict]:
+    """Card ids the reply actually cites, kept only when they were in the context we gave the model."""
+    by_id = {str(c.get("id")): c for c in offered if isinstance(c, dict) and c.get("id")}
+    cited = [cid for cid in dict.fromkeys(PLAYBOOK_CARD_ID_RE.findall(str(text or ""))) if cid in by_id]
+    bare = [cid for cid in cited if by_id[cid].get("title") in (None, "", cid)]
+    if bare:   # card ids that came from a test row: look up their title and main point in the card files
+        try:
+            from core.knowledge import card_retriever  # noqa: PLC0415
+            lib = {c.get("id"): c for c in card_retriever.load_cards(domains="all") if isinstance(c, dict)}
+            folder_desk = {"CR": "creative", "LP": "landing_cro", "GA": "google_ads", "SA": "seo_aeo"}
+            for cid in bare:
+                hit = lib.get(cid)
+                if hit:
+                    by_id[cid] = {"id": cid, "title": hit.get("title") or cid, "claim": hit.get("claim") or "",
+                                  "desk": folder_desk.get(cid.split("-", 1)[0], "")}
+        except Exception:  # noqa: BLE001
+            pass
+    out: list[dict] = []
+    for cid in cited:
+        c = by_id[cid]
+        out.append({
+            "id": cid,
+            "title": c.get("title") or cid,
+            "claim": c.get("claim") or "",
+            "desk": _RAG_DESK_LABELS.get(str(c.get("desk") or ""), c.get("desk") or ""),
+        })
+    return _strip_em_dashes_obj(out)
+
+
+def _offered_cards(ctx: dict) -> list[dict]:
+    """Every card id the context showed the model: retrieved cards plus card ids on tests."""
+    pc = ctx.get("playbook_cards") or {}
+    offered = [c for c in (pc.get("cards") or []) if isinstance(c, dict)]
+    known = {c.get("id") for c in offered}
+    xl = ctx.get("experiment_log") or {}
+    rows = [*(xl.get("open_tests") or []), *(xl.get("recent_verdicts") or [])]
+    if isinstance(xl.get("top_next_test"), dict):
+        rows.append(xl["top_next_test"])
+    for r in rows:
+        for cid in (r.get("cards") or []) if isinstance(r, dict) else []:
+            if cid not in known:
+                known.add(cid)
+                offered.append({"id": cid, "title": cid, "claim": "", "desk": ""})
+    return offered
 
 # ------------------------------------------------------------------ Lazy Scheduler Access
 
@@ -1325,6 +1608,18 @@ def _build_stack_context(
 
     ctx["ecom_os_summary"] = _strip_em_dashes_obj(os_summary)
 
+    # 11. Experiment Log (open tests, latest results, top next test) and Playbook Cards (read-only)
+    xl_ctx = _experiment_log_context(root)
+    if xl_ctx:
+        ctx["experiment_log"] = xl_ctx
+    active_screen = str((screen_ctx or {}).get("screen") or "") if isinstance(screen_ctx, dict) else ""
+    try:
+        pc_ctx = _playbook_cards_context(root, user_msg, active_screen)
+    except Exception:  # noqa: BLE001
+        pc_ctx = {}
+    if pc_ctx:
+        ctx["playbook_cards"] = pc_ctx
+
     if return_index:
         return ctx, entity_index
     return ctx
@@ -1354,6 +1649,9 @@ STYLE & PRECISION RULES:
 - If a metric or table is missing in the context, state briefly that it is not synced yet rather than guessing.
 - CROSS-DOMAIN E-COMMERCE OS AWARENESS: `ecom_os_summary` contains `overall_brand` (Overall Brand Hub metrics: `store_revenue`, `total_ad_spend`, `blended_mer`, `blended_poas` when permitted, `google_state`), `google_ads` (`status`: `not_connected` | `ga4_only` | `connected`, `ga4_search_sessions` when `ga4_only` or `connected`, `keywords_count`, `negatives_count`, `gates_passed`/`gates_total`, `creative_google_packs`), live Brand Brain diagnosis & health score, Creative Desk pipeline counts (`static_items`, `video_projects`, `influencer_deals`, `creative_google_packs`), SEO/AEO visibility (`mention_rate`, `wrong_facts_open`, `audit_score`), Landing/CRO (`pages_built`, `cro_score`, `experiments_won`, `speed_score`), and Cross-Domain Coherence (`overall_score`, `open_mismatches`, `top_mismatches`, `latest_loop_events`). When asked cross-domain strategy, Overall Brand Hub, Google Ads, funnel alignment, AEO, creative, or landing-page questions, cite concrete facts and open Coherence mismatches from `ecom_os_summary`.
 - GOOGLE ADS TRUTH GATE: Check `ecom_os_summary.google_ads.status` (and `overall_brand.google_state`). Whenever Google Ads is `not_connected` or `ga4_only`, NEVER invent, estimate, or copy Meta/Store metrics as Google Ads spend or ROAS. Only cite verified `ga4_search_sessions` if `ga4_only`, state clearly that Google Ads spend and ROAS are not connected yet, and suggest connecting Google Ads in `#google-overview` or running offline pre-launch keyword blueprints, negative lists, feed/headline audits, and Google Ad Copy packs in `#google-keywords`, `#google-audit`, and `#creative-google` (or reviewing blended totals in `#brand-overview`).
+- BRAND PROOF, STORE PAGES & TEST LOG: `ecom_os_summary.grounding` says how much real brand proof new copy can draw on (`readiness_pct`, `corpus_present`, `lint_pass_rate_pct` = share of saved copy that passed the copy check). `ecom_os_summary.site_cro` covers the saved copy of the live store pages (`latest_age_days`, `ladder_stage_label`, `stage_counts`). `ecom_os_summary.signals` lists each area's score and `next_step`. When copy, store page or test questions come up, quote these facts and the matching `next_step`.
+- EXPERIMENT LOG: `experiment_log` holds the brand's cross-desk tests: `open_tests` (running and draft), `recent_verdicts` (won, lost, inconclusive with `learnings`), and `top_next_test` (the highest-chance next single-change test). When asked what to test next or how tests are going, answer from these rows by title and id, and point to `#experiment-log`. Never claim a test result that is not listed. You can only read the log: never say you started, stopped or recorded a test.
+- PLAYBOOK CARDS: when `playbook_cards` is present, it holds checked guidance cards picked for this question and this brand (creative, landing pages, Google Ads, SEO). Base advice on them and cite each card you use by its exact id in square brackets, for example [CR-EO-0001]. Only cite ids that appear in `playbook_cards.cards` or in a test's `cards`. Never invent a card id.
 - ZERO EM DASHES: Never emit the Unicode em dash character in summaries or recommendations.
 - For relative times ("midnight tonight", "tomorrow 6 AM", "in 2 hours", "11 PM tonight"), compute exact local ISO timestamps (`YYYY-MM-DDTHH:MM:SS`, timezone: {tz}) strictly from the `time` anchor (`now_iso`, `today_date`, `tomorrow_date`, `midnight_tonight_iso`, `tomorrow_6am_iso`, `tomorrow_9am_iso`).
 - Safety status right now: {mode_note} Whenever proposing executable Meta actions, clearly note this mode in 1 short sentence so there are zero surprises.
@@ -1391,7 +1689,7 @@ ACTION CARD RULES:
 - For `budget`, set `"value"` to the new numeric daily budget (positive number, within 3x of current budget).
 - For `cancel_schedule`, set `"schedule_id"` to the exact `id` from `scheduled_actions`.
 - For `launch_draft`, fill `"title"`, `"note"` (concrete launch brief), `"optimize_for"` (`"roas"` or `"poas"`), `"destination_url"` (from context if available), and `"value"` (optional daily budget).
-- For `navigate`, set `"screen"` to the console screen hash (e.g. `brand-overview`, `brandbrain`, `coherence`, `founder`, `mix`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `google-overview`, `google-keywords`, `google-audit`, `creative-static`, `creative-video`, `creative-influencers`, `creative-google`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
+- For `navigate`, set `"screen"` to the console screen hash (e.g. `brand-overview`, `brandbrain`, `coherence`, `experiment-log`, `founder`, `mix`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `google-overview`, `google-keywords`, `google-audit`, `creative-static`, `creative-video`, `creative-influencers`, `creative-google`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
 - In prose, tell the user briefly that they can click **Confirm & Schedule** (for scheduled cards) or **Run Now** (for immediate cards) on the action cards below.
 - Do NOT emit a ```actions block for purely informational questions unless the user explicitly asks to act, schedule, remind, launch, cancel, or navigate."""
 
@@ -1760,6 +2058,10 @@ def send_message(root: Path, body: dict, by: str = "owner", nomoney: bool = Fals
     if fallback_used:
         assistant_msg["fallback"] = True
         assistant_msg["error"] = err_msg
+    else:
+        cited = _cited_cards(clean_text, _offered_cards(ctx))
+        if cited:
+            assistant_msg["cards"] = cited
 
     # 4. Persist assistant message atomically
     with _STORE_LOCK:

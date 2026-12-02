@@ -582,3 +582,114 @@ def test_copilot_overall_brand_and_google_ads_truth_gate(tmp_path: Path):
     ):
         assert expected in sys_prompt
     assert _collect_em_dashes([ctx["ecom_os_summary"], ctx_nomoney["ecom_os_summary"], ctx_ga4["ecom_os_summary"], sys_prompt]) == []
+
+
+# ------------------------------------------------------------------ Phase 8 signals (T8.7)
+
+def _seed_phase8_outputs(root: Path, *, crawled_at: str = "2026-11-25T10:00:00") -> None:
+    """Saved store page copy with a built ladder, Creative Desk copy-check receipts and a test log."""
+    snap = root / "outputs" / "landing_desk" / "site_snapshots" / "snap_20261125"
+    snap.mkdir(parents=True)
+    (snap / "manifest.json").write_text(json.dumps({
+        "snapshot_id": "snap_20261125",
+        "store_url": "https://example-brand.example",
+        "domain": "example-brand.example",
+        "crawled_at": crawled_at,
+        "pages_count": 3,
+        "pages": [{"page_key": "homepage"}, {"page_key": "collection"}, {"page_key": "pdp"}],
+    }), encoding="utf-8")
+    (snap / "evolution_homepage.json").write_text(json.dumps({
+        "page_key": "homepage",
+        "stage_1_quick_wins": [{"id": "s1_a"}, {"id": "s1_b"}],
+        "stage_2_section_additions": [{"id": "s2_a"}],
+        "stage_3_structural_tests": [{"id": "s3_a"}],
+        "tweaks": [
+            {"id": "s1_a", "stage": 1, "grounding_score": 100},
+            {"id": "s1_b", "stage": 1, "grounding_score": 92},
+            {"id": "s2_a", "stage": 2, "grounding_score": 100},
+        ],
+    }), encoding="utf-8")
+    cd = root / "outputs" / "creative_desk"
+    cd.mkdir(parents=True, exist_ok=True)
+    (cd / "static_studio.json").write_text(json.dumps({
+        "batches": [{"id": "b1", "items": [
+            {"id": "i1", "grounding_receipt": {"passed": True, "score": 100}},
+            {"id": "i2", "grounding_receipt": {"passed": False, "score": 82}},
+        ]}],
+        "items": [],
+    }), encoding="utf-8")
+
+
+def test_phase8_signals_in_cross_desk_summary(tmp_path: Path):
+    from core.engine import experiment_log  # noqa: PLC0415
+
+    root = _seed_example_brand(tmp_path / "example-brand")
+    _seed_phase8_outputs(root, crawled_at=coherence._now_iso())  # noqa: SLF001
+    run = experiment_log.create_experiment(root, {
+        "title": "Homepage hero quick win", "hypothesis": "A proof line under the hero lifts add to cart",
+        "desk": "landing_cro", "mutation_axis": "section_layout", "status": "running",
+    })["experiment"]
+    experiment_log.record_verdict(root, run["id"], {"status": "won", "lift_pct": 12, "learnings": "Proof line helped"})
+
+    summary = coherence.cross_desk_summary(root)
+    for key in ("grounding", "site_cro", "experiment_log", "signals"):
+        assert key in summary
+
+    g = summary["grounding"]
+    assert g["brand_brain_files"] >= 1 and g["corpus_present"] is True
+    assert g["lint_checked"] == 5 and g["lint_passed"] == 3 and g["lint_pass_rate_pct"] == 60.0
+    assert 0 <= g["score"] <= 100 and g["grade"] in ("strong", "good", "needs_work", "incomplete")
+    assert g["fix_hash"] == "#creative-static"    # under 80% of saved copy passed the copy check
+
+    sc = summary["site_cro"]
+    assert sc["snapshots_count"] == 1 and sc["latest_snapshot_id"] == "snap_20261125"
+    assert sc["latest_age_days"] == 0 and sc["pages_captured"] == 3
+    assert sc["ladder_built"] is True and sc["ladder_pages"] == ["homepage"]
+    assert sc["stage_counts"] == {"stage_1": 2, "stage_2": 1, "stage_3": 1}
+    assert sc["landing_tests_won"] == 1 and sc["ladder_stage"] == 2
+    assert sc["ladder_stage_label"] == "Stage 2: new sections"
+
+    xl = summary["experiment_log"]
+    assert xl["total"] == 1 and xl["won"] == 1 and xl["decided_count"] == 1
+    assert xl["days_since_last_verdict"] == 0 and xl["stale_running"] == 0
+    assert xl["winners_without_follow_up"] == 1 and "follow-up" in xl["next_step"]
+
+    assert [r["id"] for r in summary["signals"]] == ["grounding", "site_cro", "experiment_log"]
+    assert all(r["fix_hash"].startswith("#") and r["next_step"] for r in summary["signals"])
+    assert _collect_em_dashes(summary) == []
+
+
+def test_phase8_signals_are_read_only_on_an_empty_brand(tmp_path: Path):
+    root = tmp_path / "empty-brand"
+    root.mkdir()
+    sig = coherence.phase8_signals(root)
+    assert sig["grounding"]["score"] == 0 and sig["grounding"]["corpus_present"] is False
+    assert sig["grounding"]["lint_pass_rate_pct"] is None
+    assert sig["site_cro"]["snapshots_count"] == 0 and sig["site_cro"]["ladder_stage"] == 0
+    assert sig["experiment_log"]["total"] == 0 and sig["experiment_log"]["score"] == 0
+    assert list(root.iterdir()) == []                 # nothing written, no folder created
+
+
+def test_phase8_stale_snapshot_and_stale_running_test(tmp_path: Path):
+    from core.engine import experiment_log  # noqa: PLC0415
+
+    root = _seed_example_brand(tmp_path / "example-brand")
+    _seed_phase8_outputs(root, crawled_at="2026-01-01T09:00:00")
+    run = experiment_log.create_experiment(root, {
+        "title": "Old PDP test", "hypothesis": "Shorter PDP copy lifts add to cart",
+        "desk": "landing_cro", "mutation_axis": "body_copy", "status": "running",
+    })["experiment"]
+    store = root / "outputs" / "desk" / "recursive_experiments.json"
+    data = json.loads(store.read_text(encoding="utf-8"))
+    for e in data["experiments"]:
+        if e["id"] == run["id"]:
+            e["created_at"] = e["updated_at"] = "2026-01-02T09:00:00"
+    store.write_text(json.dumps(data), encoding="utf-8")
+
+    sig = coherence.phase8_signals(root)
+    sc = sig["site_cro"]
+    assert sc["latest_age_days"] > coherence.SNAPSHOT_FRESH_DAYS and "days old" in sc["next_step"]
+    assert sc["ladder_stage"] == 1 and sc["landing_tests_running"] == 1
+    xl = sig["experiment_log"]
+    assert xl["stale_running"] == 1 and "more than" in xl["next_step"]
+    assert xl["score"] < 85

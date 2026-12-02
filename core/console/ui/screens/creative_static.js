@@ -1,5 +1,7 @@
-/* Static Ads Studio (#creative-static): 4 workflows (Static Sprint, Recreate Winner, PDP 12-Slot, Photoshoot),
-   awareness stage & layout cards, inline image rendering, prompt copying, and Launch Studio handoff.
+/* Static Ads Studio (#creative-static): 5 workflows (Static Sprint, Recreate Winner, Tweak a Winner, PDP 12-Slot,
+   Photoshoot), the 8 look-and-feel levers, 5 headline angles, the creative gap check (buyers, stages, hooks, formats,
+   Hook x Hold, diversity score), a source receipt on every item, inline image rendering, prompt copying and the
+   Launch Studio handoff.
    Styles: screens/creative_static.css (prefix cst-). */
 (() => {
   "use strict";
@@ -10,15 +12,53 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="m4.5 17 4.8-4.4a1.2 1.2 0 0 1 1.6.1l2.8 2.8 2.2-2a1.2 1.2 0 0 1 1.6.1l3 3"/></svg>';
   const ABOUT = {
     title: "Static Ads Studio",
-    body: "Generate Brand-Brain-grounded static ad batches, winner recreations, PDP 12-slot galleries, and campaign photoshoots. Render with Gemini/OpenAI or copy prompts directly, then stage into Launch.",
+    body: "Make still ads from your own brand files: quick batches, copies of past winners, one-change tests on a winner, product page sets and photo shoots. Every ad shows which of your files it used and whether it passed the copy check. The gap check shows which buyers, stages, hooks and formats you have not tried yet.",
   };
 
   const WORKFLOWS = [
     { value: "static_sprint", label: "Static Sprint" },
     { value: "recreate_winner", label: "Recreate Winner" },
+    { value: "iterate_winner", label: "Tweak a Winner" },
     { value: "pdp_factory", label: "PDP 12-Slot" },
     { value: "photoshoot", label: "Photoshoot" },
   ];
+  const AXES = [
+    { value: "hook", label: "Opening line" },
+    { value: "visual_lever", label: "Look and feel" },
+    { value: "avatar", label: "Buyer" },
+    { value: "angle", label: "Angle" },
+    { value: "offer", label: "Offer" },
+  ];
+  const LEVER_LABELS = {
+    mood: "Mood",
+    lighting: "Lighting",
+    composition: "Layout",
+    angle: "Camera angle",
+    palette: "Colors",
+    photography_style: "Photo style",
+    visual_density: "How busy",
+    typography_style: "Type style",
+  };
+  const LEVER_KEYS = Object.keys(LEVER_LABELS);
+  const SOURCE_LABELS = {
+    brand_brain: "Brand files",
+    ad_copy_repo: "Past ad copy",
+    customer_quotes: "Customer quotes",
+    reference_scripts: "Your scripts",
+    creative_analysis: "Creative analysis",
+    storefront_snapshot: "Store pages",
+    experiment_winners: "Test winners",
+    visual_identity: "Brand colors",
+    desk_rag: "Playbook cards",
+    historical_video_signals: "Past video results",
+    warehouse: "Meta data",
+    library: "Ad library",
+    library_copy: "Ad library copy",
+    winning_ads: "Winning ads list",
+    drafts: "Desk drafts",
+  };
+  const STATUS_LABEL = { covered: "Running", drafted: "Drafted only", gap: "Missing" };
+  const DIM_ORDER = ["personas", "desires", "awareness", "hook_types", "formats"];
   const COUNTS = [5, 10, 20, 50];
   const PLATFORMS = [
     { value: "meta", label: "Meta" },
@@ -41,6 +81,9 @@
     avatar: "",
     referenceId: "",
     angle: "",
+    axis: "hook",
+    levers: {},
+    leversOpen: false,
     batchFilter: "all",
     search: "",
     selected: new Set(),
@@ -75,21 +118,53 @@
     }
   }
 
-  async function runGenerate() {
+  function pickedLevers() {
+    const out = {};
+    for (const k of LEVER_KEYS) if (S.levers[k]) out[k] = S.levers[k];
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  function sourceNames(r) {
+    return ((r && r.truth_sources) || []).map((k) => SOURCE_LABELS[k] || String(k).replace(/_/g, " "));
+  }
+
+  /* compact "where this came from" line: brand sources used + copy check pass/fail, details in a tooltip */
+  function receiptLine(r) {
+    if (!r) return null;
+    const srcs = sourceNames(r);
+    const passed = r.passed !== false;
+    const issues = (r.violations || []).map((v) => String(v.rule || "").replace(/_/g, " ")).filter(Boolean);
+    const el = h("div", { class: "cst-rcpt" },
+      h("i", { class: ["cst-rcpt-dot", passed ? "ok" : "bad"], "aria-hidden": "true" }),
+      h("span", null, `${passed ? "Copy check passed" : "Copy check flagged"} · ${srcs.length} brand source${srcs.length === 1 ? "" : "s"}`));
+    K.tip(el, {
+      title: "Where this came from",
+      body: noEmDash(`Built from: ${srcs.join(", ") || "Brand files"}.`
+        + (r.baseline_used ? ` Starting point: ${r.baseline_used}.` : "")
+        + (passed ? ` Copy check score ${r.score != null ? r.score : 100} out of 100.` : ` Copy check found: ${[...new Set(issues)].join(", ") || "issues"}.`)),
+    });
+    return el;
+  }
+
+  async function runGenerate(override = {}) {
     S.busy = "generate";
     draw();
     try {
-      const countVal = S.mode === "pdp_factory" && S.count === 10 ? 12 : Number(S.count || 10);
+      const mode = override.mode || S.mode;
+      const countVal = mode === "pdp_factory" && S.count === 10 ? 12 : Number(S.count || 10);
+      const usesWinner = mode === "recreate_winner" || mode === "iterate_winner";
       const res = await CTX.api("/api/desk/creative/static/generate", {
         method: "POST",
         body: {
-          mode: S.mode,
+          mode,
           platform: S.platform,
           count: countVal,
           product: S.product || undefined,
-          avatar: S.avatar || undefined,
-          reference_id: S.mode === "recreate_winner" ? (S.referenceId || undefined) : undefined,
-          angle: noEmDash(S.angle.trim()),
+          avatar: (override.avatar || S.avatar) || undefined,
+          reference_id: usesWinner ? (S.referenceId || undefined) : undefined,
+          angle: noEmDash(String(override.angle != null ? override.angle : S.angle).trim()),
+          mutation_axis: mode === "iterate_winner" ? S.axis : undefined,
+          design_levers: pickedLevers(),
         },
       });
       await reloadState();
@@ -104,6 +179,54 @@
     }
     S.busy = "";
     draw();
+  }
+
+  async function runHeadlines() {
+    S.busy = "headlines";
+    draw();
+    try {
+      const res = await CTX.api("/api/desk/creative/headlines", {
+        method: "POST",
+        body: { product: S.product || undefined, avatar: S.avatar || undefined, angle: noEmDash(S.angle.trim()) },
+      });
+      await reloadState();
+      K.toast(`Wrote ${(res.headlines || []).length} headlines from your brand files.`, "ok");
+    } catch (e) {
+      K.toast(e.message || "Could not write headlines", "err");
+    }
+    S.busy = "";
+    draw();
+  }
+
+  async function runAudit() {
+    S.busy = "audit";
+    draw();
+    try {
+      const res = await CTX.api("/api/desk/creative/strategic_audit", {
+        method: "POST",
+        body: { product: S.product || undefined },
+      });
+      await reloadState();
+      const n = (res.gaps || []).filter((g) => g.status === "gap").length;
+      K.toast(n ? `Gap check done: ${n} missing ${n === 1 ? "spot" : "spots"} in your mix.` : "Gap check done: no missing spots.", "ok");
+    } catch (e) {
+      K.toast(e.message || "Could not run the gap check", "err");
+    }
+    S.busy = "";
+    draw();
+  }
+
+  function useBrief(b) {
+    const p = (b && b.generate_params) || {};
+    if (p.target === "video") {
+      try { sessionStorage.setItem("aib-cvd-format", p.format_preset || "realistic_ugc"); } catch (e) { /* noop */ }
+      CTX.go("#creative-video");
+      return;
+    }
+    S.mode = p.mode || "static_sprint";
+    if (p.avatar) S.avatar = p.avatar;
+    S.angle = p.angle || "";
+    runGenerate({ mode: S.mode, avatar: p.avatar, angle: S.angle });
   }
 
   function openPromptFallbackModal(item, res) {
@@ -255,11 +378,20 @@
     avSel.addEventListener("change", () => { S.avatar = avSel.value; });
 
     const winners = d.winning_ads || [];
-    const winSel = S.mode === "recreate_winner" ? h("select", { class: "field sm", "aria-label": "Winning Ad Reference" },
-      h("option", { value: "" }, winners.length ? "Rotate All Brand Brain Winners" : "Historical Winner DNA"),
+    const usesWinner = S.mode === "recreate_winner" || S.mode === "iterate_winner";
+    const winSel = usesWinner ? h("select", { class: "field sm", "aria-label": "Winning Ad Reference" },
+      h("option", { value: "" }, S.mode === "iterate_winner" ? "Your top winner" : (winners.length ? "Rotate All Brand Brain Winners" : "Historical Winner DNA")),
       ...winners.map((w) => h("option", { value: w.title || "", selected: S.referenceId === (w.title || "") || null },
         `${w.title || "Winner"}${w.format ? ` (${w.format})` : ""}`))) : null;
     if (winSel) winSel.addEventListener("change", () => { S.referenceId = winSel.value; });
+
+    const axisSel = S.mode === "iterate_winner" ? h("select", { class: "field sm", "aria-label": "What to change" },
+      AXES.map((a) => h("option", { value: a.value, selected: S.axis === a.value || null }, a.label))) : null;
+    if (axisSel) axisSel.addEventListener("change", () => { S.axis = axisSel.value || "hook"; });
+    const axisLabel = axisSel ? h("label", { class: "cst-fl" },
+      h("span", { class: "cst-fl-h" }, "Change only",
+        K.help("Every ad in the batch keeps the winner as it is and changes just this one thing, so a result tells you what worked.")),
+      axisSel) : null;
 
     const angleInp = h("input", {
       class: "field sm",
@@ -280,8 +412,28 @@
       type: "button",
       class: "btn primary sm",
       disabled: !!S.busy,
-      onclick: runGenerate,
+      onclick: () => runGenerate(),
     }, S.busy === "generate" ? "Generating..." : (S.mode === "pdp_factory" ? "Generate PDP Set" : `Generate ${S.count} Concepts`));
+
+    const leverOpts = d.design_lever_options || {};
+    const lockedCount = LEVER_KEYS.filter((k) => S.levers[k]).length;
+    const leverGrid = h("div", { class: "cst-lever-grid" }, LEVER_KEYS.map((k) => {
+      const sel = h("select", { class: "field sm", "aria-label": LEVER_LABELS[k] },
+        h("option", { value: "" }, "Auto"),
+        ...(leverOpts[k] || []).map((o) => h("option", { value: o, selected: S.levers[k] === o || null }, o)));
+      sel.addEventListener("change", () => {
+        if (sel.value) S.levers[k] = sel.value; else delete S.levers[k];
+        draw();
+      });
+      return h("label", { class: "cst-fl" }, h("span", null, LEVER_LABELS[k]), sel);
+    }));
+    const leversBox = h("details", { class: "cst-levers", open: S.leversOpen || null },
+      h("summary", null,
+        h("span", null, `Look and feel (8 levers${lockedCount ? `, ${lockedCount} set` : ""})`),
+        K.help("Pick a value to keep it the same on every ad. Leave Auto and the batch tries different ones. Auto picks start from what your past ad photos show most.")),
+      leverGrid,
+      lockedCount ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.levers = {}; draw(); } }, "Reset to Auto") : null);
+    leversBox.addEventListener("toggle", () => { S.leversOpen = leversBox.open; });
 
     return K.card({
       id: "cst-gen",
@@ -296,8 +448,148 @@
           h("label", { class: "cst-fl" }, h("span", null, "Product"), prodSel),
           h("label", { class: "cst-fl" }, h("span", null, "Avatar"), avSel),
           winSel ? h("label", { class: "cst-fl" }, h("span", null, "Reference Winner"), winSel) : null,
+          axisLabel,
           h("label", { class: "cst-fl", style: { gridColumn: "span 2" } }, h("span", null, "Angle / Offer Focus"), angleInp)),
+        leversBox,
         palBar),
+    });
+  }
+
+  function headlinesCard(d) {
+    const pack = d.latest_headline_angles || null;
+    const rows = (pack && (pack.headlines || pack.angles)) || [];
+    const btn = h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runHeadlines },
+      S.busy === "headlines" ? "Writing..." : (rows.length ? "Write again" : "Write 5 headlines"));
+    const body = rows.length
+      ? h("div", { class: "cst-hl-list" }, rows.map((r) => h("div", { class: "cst-hl" },
+        h("div", { class: "cst-hl-top" },
+          h("span", { class: "cst-stage" }, r.angle_type || "Angle"),
+          r.role ? K.help(noEmDash(r.role)) : null,
+          h("span", { class: "grow" }),
+          h("button", { type: "button", class: "btn text sm", onclick: () => copyText(`${r.headline}\n${r.subhead || ""}`, "Headline") }, "Copy"),
+          h("button", {
+            type: "button",
+            class: "btn line sm",
+            onclick: () => { S.angle = noEmDash(r.headline || ""); K.toast("Set as the angle for your next batch.", "ok"); draw(); },
+          }, "Use as angle")),
+        h("div", { class: "cst-hl-h" }, noEmDash(r.headline || "")),
+        r.subhead ? h("div", { class: "cst-copy-body" }, noEmDash(r.subhead)) : null,
+        h("div", { class: "cst-meta" },
+          r.cta ? h("span", { class: "cst-cta-pill" }, noEmDash(r.cta)) : null,
+          r.why_it_works ? h("span", { class: "cst-why" }, "Why it works", K.help(noEmDash(r.why_it_works))) : null),
+        receiptLine(r.grounding_receipt))))
+      : h("p", { class: "muted cst-empty-note" }, "Five ways to say it: lead with the problem, a proof point, the main doubt, who it is for, or the plain benefit. Uses the product, buyer and angle picked above.");
+    return K.card({
+      id: "cst-headlines",
+      title: "5 headline angles",
+      help: "Five different openings for the same product, each written from your own brand files and checked for AI filler words.",
+      span: 12,
+      sub: pack ? `${noEmDash(pack.product || "")}${pack.avatar ? ` · ${noEmDash(pack.avatar)}` : ""}` : "",
+      tools: [btn],
+      body,
+    });
+  }
+
+  function hookHoldGrid(hh) {
+    if (!hh || hh.status !== "ok") {
+      return h("div", { class: "cst-hh-empty muted" },
+        `Hook and hold: ${noEmDash((hh && hh.needs) || "No video results yet.")}${hh && hh.videos ? ` Found ${hh.videos} so far.` : ""}`);
+    }
+    const quads = hh.quadrants || [];
+    const byId = Object.fromEntries(quads.map((q) => [q.id, q]));
+    const cell = (q) => {
+      if (!q) return h("div", { class: "cst-hh-cell" });
+      const node = h("div", { class: ["cst-hh-cell", `is-${q.id}`] },
+        h("strong", null, noEmDash(q.label)),
+        h("span", { class: "num" }, `${fmt.num(q.count)} video${q.count === 1 ? "" : "s"} · ${fmt.inr(q.spend || 0)}`),
+        h("small", null, noEmDash(q.advice)));
+      const ex = (q.examples || []).map((e) => `${e.name}: hook ${e.hook_rate_pct}%, hold ${e.hold_rate_pct}%`);
+      if (ex.length) K.tip(node, { title: "Biggest spenders here", body: noEmDash(ex.join(". ")) });
+      return node;
+    };
+    return h("div", { class: "cst-hh" },
+      h("div", { class: "cst-hh-head" },
+        h("strong", null, "Hook and hold, your past videos"),
+        K.help(noEmDash(hh.help || "")),
+        h("span", { class: "muted" }, `Lines: hook ${hh.hook_line_pct}%, hold ${hh.hold_line_pct}%`)),
+      h("div", { class: "cst-hh-grid" },
+        h("span", { class: "cst-hh-ax y" }, "Strong opening"),
+        cell(byId.fix_middle), cell(byId.keep),
+        h("span", { class: "cst-hh-ax y" }, "Weak opening"),
+        cell(byId.drop), cell(byId.fix_opening),
+        h("span", null),
+        h("span", { class: "cst-hh-ax" }, "Loses them"),
+        h("span", { class: "cst-hh-ax" }, "Keeps them")));
+  }
+
+  function auditCard(d) {
+    const a = d.latest_strategic_audit || null;
+    const runBtn = h("button", { type: "button", class: a ? "btn line sm" : "btn primary sm", disabled: !!S.busy, onclick: runAudit },
+      S.busy === "audit" ? "Checking..." : (a ? "Run again" : "Run the gap check"));
+    if (!a) {
+      return K.card({
+        id: "cst-audit",
+        title: "Creative gap check",
+        help: "Reads the ads you ran and the drafts here, then shows which buyers, buyer stages, hook types and formats are missing.",
+        span: 12,
+        tools: [runBtn],
+        body: h("p", { class: "muted cst-empty-note" }, "No gap check yet. It reads only your own files and takes a few seconds."),
+      });
+    }
+    const div = a.diversity || {};
+    const statRow = K.stats([
+      { label: "Diversity score", value: div.score != null ? `${div.score} / 100` : "Not yet", sub: noEmDash(div.band || ""), help: noEmDash(div.help || "") },
+      { label: "Mix covered", value: a.coverage_pct != null ? `${a.coverage_pct}%` : "Not yet", sub: "of buyers, stages, hooks, formats", help: "Share of the spots in each list below that at least one ad you ran already covers, averaged across the lists." },
+      { label: "Ads read", value: fmt.num(a.ads_read || 0), sub: `${fmt.num(a.ads_with_copy || 0)} with copy` },
+      { label: "Drafts read", value: fmt.num(a.drafts_read || 0), sub: "made on this desk" },
+    ]);
+
+    const dims = a.dimensions || {};
+    const dimRows = DIM_ORDER.map((k) => dims[k]).filter(Boolean).map((dm) => h("div", { class: "cst-dim" },
+      h("div", { class: "cst-dim-h" },
+        h("strong", null, noEmDash(dm.label)),
+        dm.help ? K.help(noEmDash(dm.help)) : null,
+        h("span", { class: "muted num" }, dm.total ? `${dm.covered} of ${dm.total} running` : "Not in your brand files yet")),
+      h("div", { class: "cst-dim-vals" }, (dm.values || []).map((v) => {
+        const chipEl = h("span", { class: ["cst-gap-chip", `is-${v.status}`] },
+          noEmDash(v.value), h("b", { class: "num" }, String(v.in_market || 0)));
+        K.tip(chipEl, `${STATUS_LABEL[v.status] || v.status}: ${v.in_market || 0} ad${v.in_market === 1 ? "" : "s"} ran, ${v.drafts || 0} draft${v.drafts === 1 ? "" : "s"} here.`);
+        return chipEl;
+      })),
+      dm.not_clear ? h("small", { class: "muted" }, `${dm.not_clear} ad${dm.not_clear === 1 ? "" : "s"} did not clearly fit one of these.`) : null));
+
+    const dupes = (div.near_duplicates || []);
+    const dupeBox = dupes.length ? h("div", { class: "cst-dupes" },
+      h("strong", null, "Ads that read almost the same", K.help("Meta may treat these as one ad. Change the opening, the buyer or the look before you run more like them.")),
+      ...dupes.map((g) => h("div", { class: "cst-dupe" }, h("b", { class: "num" }, `${g.size} ads`), h("span", null, noEmDash((g.examples || []).join(" / ")))))) : null;
+
+    const briefs = a.next_briefs || [];
+    const briefBox = briefs.length ? h("div", { class: "cst-briefs" },
+      h("strong", null, "What to make next"),
+      ...briefs.map((b) => h("div", { class: "cst-brief" },
+        h("div", { class: "cst-brief-top" },
+          h("span", { class: "cst-layout" }, noEmDash(b.dimension_label || "")),
+          h("strong", null, noEmDash(b.target || "")),
+          b.status === "drafted" ? h("span", { class: "cst-sent" }, "Drafted, not run") : null,
+          h("span", { class: "grow" }),
+          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => useBrief(b) },
+            (b.generate_params && b.generate_params.target === "video") ? "Open Video Ads" : "Make these")),
+        h("div", { class: "cst-copy-body" }, noEmDash(b.brief || "")),
+        b.example ? h("div", { class: "cst-brief-ex" }, noEmDash(b.example)) : null,
+        receiptLine(b.grounding_receipt)))) : null;
+
+    const missing = (a.missing || []);
+    const missBox = missing.length ? h("ul", { class: "cst-miss" }, missing.map((m) => h("li", null, noEmDash(m)))) : null;
+    const when = a.created_at ? String(a.created_at).replace("T", " ").slice(0, 16) : "";
+
+    return K.card({
+      id: "cst-audit",
+      title: "Creative gap check",
+      help: "Reads the ads you ran and the drafts here, then shows which buyers, buyer stages, hook types and formats are missing. Every count comes from your own files.",
+      span: 12,
+      sub: when ? `Checked ${when}` : "",
+      tools: [runBtn],
+      body: h("div", { class: "cst-audit" }, statRow, ...dimRows, hookHoldGrid(a.hook_hold), dupeBox, briefBox, missBox),
     });
   }
 
@@ -326,11 +618,18 @@
             h("span", { class: "cst-cta-pill" }, noEmDash(item.cta || "Shop Now")),
             h("span", { class: "muted", style: { fontSize: "11px" } }, item.product || ""))));
 
+    const lv = item.design_levers || {};
+    const leverRows = LEVER_KEYS.filter((k) => lv[k]).map((k) => h("div", { class: "cst-lv-row" }, h("b", null, LEVER_LABELS[k]), h("span", null, noEmDash(lv[k]))));
     const promptDetails = h("details", { class: "cst-prompts" },
       h("summary", null, "Prompts (Nano Banana & GPT Image)"),
       h("div", { class: "cst-prompt-box" },
+        leverRows.length ? h("div", { class: "cst-lv" }, ...leverRows) : null,
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_nano_banana || "")),
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_gpt_image || ""))));
+    const axisLbl = (AXES.find((a) => a.value === item.mutation_axis) || {}).label;
+    const changedNote = item.mode === "iterate_winner" && axisLbl
+      ? h("div", { class: "cst-spec-note" }, `Changed only: ${axisLbl}${item.baseline_ad ? ` · Winner: ${noEmDash(item.baseline_ad)}` : ""}`)
+      : null;
 
     const plat = item.platform || "meta";
     const platLbl = PLATFORM_LABELS[plat] || "Meta";
@@ -353,7 +652,9 @@
         h("div", { class: "cst-meta" },
           h("span", null, item.scroll_stop_lever || ""),
           item.avatar ? h("span", null, `· ${item.avatar}`) : null),
-        showGoogleNote ? h("div", { class: "cst-spec-note" }, `PMax / Demand Gen Specs: ${noEmDash(platSpecs.join(" · "))}`) : null),
+        showGoogleNote ? h("div", { class: "cst-spec-note" }, `PMax / Demand Gen Specs: ${noEmDash(platSpecs.join(" · "))}`) : null,
+        changedNote,
+        receiptLine(item.grounding_receipt)),
       promptDetails,
       h("div", { class: "cst-foot" },
         h("button", {
@@ -395,7 +696,7 @@
     const batchSel = h("select", { class: "field sm", "aria-label": "Filter by batch" },
       h("option", { value: "all", selected: S.batchFilter === "all" || null }, `All batches (${items.length})`),
       ...batches.map((b) => h("option", { value: b.id, selected: S.batchFilter === b.id || null },
-        `${b.mode} · ${b.count}x · ${b.product || "Brand"}`)));
+        `${(WORKFLOWS.find((w) => w.value === b.mode) || {}).label || b.mode} · ${b.count}x · ${b.product || "Brand"}`)));
     batchSel.addEventListener("change", () => { S.batchFilter = batchSel.value; draw(); });
 
     const searchInp = h("input", { class: "field sm", type: "search", placeholder: "Filter concepts...", value: S.search });
@@ -425,12 +726,14 @@
         art: "box",
         title: items.length ? "No matching static concepts" : "No static ad concepts yet",
         hint: items.length ? "Try clearing your batch or text filter." : "Pick a workflow above and click Generate to build your first Brand-Brain-grounded batch.",
-        action: !items.length ? { label: "Generate 10 Concepts", onClick: runGenerate } : null,
+        action: !items.length ? { label: "Generate 10 Concepts", onClick: () => runGenerate() } : null,
       });
 
     ROOT.replaceChildren(h("div", { class: "cst-wrap" },
       headerTakeaway(d),
       generatorCard(d),
+      headlinesCard(d),
+      auditCard(d),
       filterBar,
       gallery));
   }
@@ -464,6 +767,6 @@
     icon: ICON,
     render,
     about: ABOUT.body,
-    keywords: "creative static ads sprint recreate winner pdp photoshoot prompts imagen gpt image",
+    keywords: "creative static ads sprint recreate winner iterate tweak levers headlines angles gap check audit hook hold diversity andromeda pdp photoshoot prompts imagen gpt image",
   });
 })();

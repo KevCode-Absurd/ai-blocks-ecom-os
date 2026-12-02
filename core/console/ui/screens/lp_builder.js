@@ -31,6 +31,7 @@
     title: "",
     goal: "",
     cloneUrl: "",
+    cloneMode: "standard",
     useAi: false,
     activePageId: "",
     selectedSecId: "",
@@ -113,12 +114,15 @@
           source_url: S.cloneUrl.trim(),
           template_hint: S.templateType,
           use_ai: !!S.useAi,
+          mode: S.cloneMode,
         },
       });
       if (res.page) S.activePageId = res.page.id;
       S.previewNonce += 1;
       await reloadState();
-      K.toast(`Cloned structure into on-brand ${res.page?.title || "page"} (zero competitor text copied).`, "ok");
+      K.toast(S.cloneMode === "faithful_mirror"
+        ? `Built ${res.page?.title || "page"} in the same layout, colors and fonts as that page, with your own words.`
+        : `Cloned structure into on-brand ${res.page?.title || "page"} (zero competitor text copied).`, "ok");
     } catch (e) {
       K.toast(e.message || "Could not clone URL structure", "err");
     }
@@ -219,6 +223,12 @@
     const cloneIn = h("input", { class: "field sm", type: "url", placeholder: "https://competitor-or-inspiration.com/products/...", value: S.cloneUrl });
     cloneIn.addEventListener("input", () => { S.cloneUrl = cloneIn.value; });
 
+    const mirrorChk = h("input", { type: "checkbox", checked: S.cloneMode === "faithful_mirror" || null });
+    mirrorChk.addEventListener("change", () => { S.cloneMode = mirrorChk.checked ? "faithful_mirror" : "standard"; draw(); });
+    const mirrorOpt = h("label", { class: "lpb-chk" },
+      mirrorChk,
+      K.label("Faithful mirror", "Keep that page's section order, colors, fonts and button shape as closely as we can. All words still come from your brand files. No text is copied from the page."));
+
     const aiChk = h("input", { type: "checkbox", checked: !!S.useAi });
     aiChk.addEventListener("change", () => { S.useAi = !!aiChk.checked; });
 
@@ -226,7 +236,8 @@
       ? h("div", { class: "lpb-form" },
         h("div", { class: "lpb-row" },
           h("label", { class: "lpb-fl", style: { gridColumn: "span 2" } }, h("span", null, "Reference URL (Extracts DOM hierarchy only, rebuilds strictly on-brand)"), cloneIn),
-          h("label", { class: "lpb-fl" }, h("span", null, "Template Hint"), tmplSel)))
+          S.cloneMode === "faithful_mirror" ? null : h("label", { class: "lpb-fl" }, h("span", null, "Template Hint"), tmplSel)),
+        mirrorOpt)
       : h("div", { class: "lpb-form" },
         h("div", { class: "lpb-row" },
           h("label", { class: "lpb-fl" }, h("span", null, "Funnel Template"), tmplSel),
@@ -281,7 +292,7 @@
       h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
         pageSel,
         K.chip(active.template_type, "line"),
-        K.chip(active.source_mode === "cloned_url" ? "Cloned Structure" : "Funnel Template", "neutral")),
+        K.chip(active.clone_mode === "faithful_mirror" ? "Faithful mirror" : (active.source_mode === "cloned_url" ? "Cloned Structure" : "Funnel Template"), "neutral")),
       h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
         vpSeg.el,
         h("a", { class: "btn line sm", href: `/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=html`, download: `${active.slug || "page"}.html` }, "Download HTML"),

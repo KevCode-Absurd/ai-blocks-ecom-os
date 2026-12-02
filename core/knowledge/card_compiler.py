@@ -54,6 +54,7 @@ PRACTITIONER_HINTS = r"youtube\.com|youtu\.be|podcast|spotify|interview|twitter\
 TIER1_HOSTS = r"developers\.facebook\.com|facebook\.com/business/help|transparency\.meta\.com|developers\.google\.com|" \
               r"support\.google\.com|shopify\.dev|help\.shopify\.com|sellercentral|klaviyo\.com/docs|help\.klaviyo"
 META_ERAS = {"meta_pre_2024", "meta_2024", "meta_2025_andromeda", "meta_2026"}
+CARD_ID_RE = re.compile(r"^(?:MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-[0-9]{4}$")
 MONEY_TOPICS = {"budget_and_scaling", "creative_testing", "bidding", "offers_and_promos"}
 
 
@@ -244,6 +245,16 @@ def check_card(c: dict, validator, today: date, src_text: str | None, src_header
     errs, warns = [], []
     for e in validator.iter_errors(c):
         errs.append(f"schema: {e.message[:140]}")
+    cid = str(c.get("id") or "")
+    if cid and not CARD_ID_RE.match(cid):
+        errs.append(f"invalid card id {cid}: must match (MB|CR|LP|GA|SA|OS)-XX-0000")
+    mods = c.get("modules")
+    if mods is not None:
+        mod_list = mods if isinstance(mods, list) else [mods]
+        bad_mods = [str(m).upper() for m in mod_list if str(m).upper() not in MODULES]
+        if bad_mods:
+            prefix = "retired module code " if (set(bad_mods) & RETIRED) else "unknown module code "
+            errs.append(prefix + ", ".join(bad_mods))
     body = c.get("body", "")
     n = len(words(body))
     if not 60 <= n <= 400:

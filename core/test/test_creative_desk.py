@@ -817,3 +817,273 @@ def test_google_copy_and_platform_routes_roundtrip(tmp_path):
     assert fname == "google_ads_copy.csv"
     assert b"Headline 15" in csv_bytes
     assert "\u2014" not in csv_bytes.decode("utf-8")
+
+
+# ------------------------------------------------------------------ T8.4 Grounded Creative Engineer (PRD-07)
+
+_UI_DIR = Path(__file__).resolve().parents[1] / "console" / "ui" / "screens"
+
+
+def _seed_ad_history(root: Path) -> None:
+    """Past ads from the brand's own files: ad copy repo + ad library (manifest with hook/hold rates + copy)."""
+    pb = root / "playbooks"
+    pb.mkdir(parents=True, exist_ok=True)
+    (pb / "ad_copy_repo.json").write_text(json.dumps({"items": [
+        {"ad_id": "a1", "ad_name": "Offer Static", "headline": "Flat 20% off the commuter tumbler this week",
+         "primary_text": "Use code COMMUTE20 at checkout.", "format": "image", "spend": 4000, "roas": 2.1, "purchases": 9},
+        {"ad_id": "a2", "ad_name": "Review Static", "headline": "Rated 4.8 stars by daily commuters",
+         "primary_text": "Real reviews from people who carry it every day.", "format": "image", "spend": 3000, "roas": 1.7, "purchases": 5},
+    ]}), encoding="utf-8")
+
+    lib = root / "creative_library"
+    (lib / "copy").mkdir(parents=True, exist_ok=True)
+    man_rows = [
+        ("v1", "Leak Test Reel", "video", 9000, 2.4, 0.30, 0.20),
+        ("v2", "Desk Unboxing Reel", "video", 7000, 1.1, 0.32, 0.08),
+        ("v3", "Founder Story Reel", "video", 5000, 1.9, 0.12, 0.25),
+        ("v4", "Generic Lifestyle Reel", "video", 3000, 0.6, 0.10, 0.05),
+        ("v5", "Commute Morning Reel", "video", 6000, 2.0, 0.25, 0.15),
+        ("i1", "Bag Leak Static A", "image", 2000, 1.2, "", ""),
+        ("i2", "Bag Leak Static B", "image", 1500, 1.0, "", ""),
+    ]
+    with (lib / "manifest.csv").open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["ad_id", "ad_name", "media_type", "format_detail", "spend", "roas", "hook_rate_3s", "hold_rate_3s"])
+        for ad_id, name, mt, sp, ro, hk, hd in man_rows:
+            w.writerow([ad_id, name, mt, mt, sp, ro, hk, hd])
+    copy_rows = [
+        ("v1", "Why does your coffee always leak in your bag?", "We shook it upside down on the train."),
+        ("v2", "I stopped carrying a towel for my desk", "My old cup sweated on every notebook."),
+        ("v3", "The reason we built a better gasket", "Most lids fail at the seal, so we started there."),
+        ("v4", "Morning coffee, made calm", "A slow start to a busy day."),
+        ("v5", "Example Insulated Tumbler vs the usual travel mug", "Side by side on a 9 hour shift."),
+        ("i1", "No more coffee leaks on your laptop bag", "Leakproof twist gasket for real commutes."),
+        ("i2", "No more coffee leaks on your laptop bag", "Leakproof twist gasket for real commutes today."),
+    ]
+    with (lib / "copy" / "meta_ad_copies.csv").open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["ad_id", "title", "body", "format"])
+        for ad_id, title, body in copy_rows:
+            w.writerow([ad_id, title, body, "video" if ad_id.startswith("v") else "image"])
+
+
+def _brand_source_numbers(root: Path) -> set[str]:
+    nums: set[str] = set()
+    for p in root.rglob("*"):
+        if p.is_file() and p.suffix.lower() in (".md", ".json", ".csv") and "outputs" not in p.parts:
+            nums.update(re.findall(r"\d+(?:\.\d+)?", p.read_text(encoding="utf-8", errors="replace")))
+    return nums
+
+
+def test_strategic_audit_gaps_hook_hold_diversity_and_briefs(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    _seed_ad_history(root)
+    creative_desk.generate_static_batch(root, mode="static_sprint", count=5, use_ai=False)
+
+    audit = creative_desk.run_strategic_creative_audit(root)
+    assert audit["ok"] is True
+    saved = json.loads((root / "outputs" / "creative_desk" / "strategic_audit.json").read_text(encoding="utf-8"))
+    assert saved["created_at"] == audit["created_at"]
+
+    # Reads only the brand's files: 2 repo ads + 7 library ads + 1 winning-ads.md ad, plus 5 desk drafts
+    assert audit["ads_read"] == 10
+    assert audit["drafts_read"] == 5
+    src = {s["key"]: s["count"] for s in audit["sources"]}
+    assert src["ad_copy_repo"] == 2 and src["library"] == 7 and src["library_copy"] == 7 and src["drafts"] == 5
+
+    dims = audit["dimensions"]
+    assert set(dims) == {"personas", "desires", "awareness", "hook_types", "formats"}
+    assert [v["value"] for v in dims["awareness"]["values"]] == list(creative_desk.AWARENESS_STAGES)
+    assert [v["value"] for v in dims["hook_types"]["values"]] == list(creative_desk.AUDIT_HOOK_TYPES)
+    assert [v["value"] for v in dims["personas"]["values"]] == ["The Daily Commuter"]
+    hook_status = {v["value"]: v["status"] for v in dims["hook_types"]["values"]}
+    assert hook_status["Offer"] == "covered" and hook_status["Question"] == "covered"
+    assert hook_status["Customer voice"] == "covered" and hook_status["Comparison"] == "covered"
+    fmt_counts = {v["value"]: v["in_market"] for v in dims["formats"]["values"]}
+    assert fmt_counts["Video"] == 5 and fmt_counts["Static image"] >= 4
+    assert {v["value"]: v["status"] for v in dims["formats"]["values"]}["Carousel"] == "gap"
+    assert any(g["dimension"] == "formats" and g["value"] == "Carousel" for g in audit["gaps"])
+
+    # Hook x Hold: lines are the brand's own medians; every video lands in one quadrant
+    hh = audit["hook_hold"]
+    assert hh["status"] == "ok" and hh["videos"] == 5
+    assert hh["hook_line_pct"] == 25.0 and hh["hold_line_pct"] == 15.0
+    quads = {q["id"]: q for q in hh["quadrants"]}
+    assert set(quads) == {"keep", "fix_middle", "fix_opening", "drop"}
+    assert sum(q["count"] for q in quads.values()) == 5
+    assert quads["keep"]["count"] == 2 and quads["fix_middle"]["count"] == 1
+    assert quads["fix_opening"]["count"] == 1 and quads["drop"]["count"] == 1
+    assert quads["keep"]["spend"] == 15000.0
+
+    # Andromeda diversity score: bounded, explained, and it spots the near-identical pair
+    div = audit["diversity"]
+    assert isinstance(div["score"], int) and 0 <= div["score"] <= 100
+    assert {c["key"] for c in div["components"]} >= {"formats", "hook_types", "awareness", "wording"}
+    assert any(g["size"] >= 2 for g in div["near_duplicates"])
+
+    # Next briefs: grounded receipts, actionable params, and no number the brand files do not hold
+    briefs = audit["next_briefs"]
+    assert 1 <= len(briefs) <= 6
+    allowed_nums = _brand_source_numbers(root)
+    for b in briefs:
+        rc = b["grounding_receipt"]
+        assert "brand_brain" in rc["truth_sources"] and isinstance(rc["passed"], bool)
+        assert b["generate_params"]
+        for n in re.findall(r"\d+(?:\.\d+)?", f"{b['brief']} {b['example']}"):
+            assert n in allowed_nums, f"invented number {n} in brief {b}"
+    for b in briefs:
+        if b["target"] == "Carousel":
+            assert b["generate_params"] == {"mode": "pdp_factory"}
+
+    # Deterministic: a second run gives the same read
+    again = creative_desk.run_strategic_creative_audit(root)
+    for key in ("dimensions", "hook_hold", "diversity", "next_briefs", "gaps"):
+        assert again[key] == audit[key]
+
+    # State surfaces it on both creative screens
+    assert creative_desk.get_static_state(root)["latest_strategic_audit"]["created_at"] == again["created_at"]
+    assert creative_desk.get_video_state(root)["latest_strategic_audit"]["created_at"] == again["created_at"]
+    assert _collect_em_dashes(audit) == []
+
+
+def test_strategic_audit_with_no_ad_history_says_what_is_missing(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    audit = creative_desk.run_strategic_creative_audit(root)
+    assert audit["ok"] is True
+    assert audit["hook_hold"]["status"] == "not_enough_data"
+    assert audit["hook_hold"]["quadrants"] == []
+    assert any("ad library" in m.lower() for m in audit["missing"])
+    assert _collect_em_dashes(audit) == []
+
+
+def test_headlines_hook_pack_iterate_winner_and_receipts(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+
+    # 5 headline angles
+    hl = creative_desk.generate_headline_angles(root, angle="Commute leak test \u2014 zero mess")
+    assert [a["id"] for a in hl["headlines"]] == [a["id"] for a in creative_desk.HEADLINE_ANGLE_TYPES]
+    for a in hl["headlines"]:
+        assert a["headline"] and a["cta"]
+        assert "brand_brain" in a["grounding_receipt"]["truth_sources"]
+        assert isinstance(a["grounding_receipt"]["passed"], bool)
+    assert (root / "outputs" / "creative_desk" / "headline_angles.json").is_file()
+
+    # Hook pack: 12 hooks across all 4 tactics, each with a receipt, no made-up durations
+    hp = creative_desk.generate_hook_pack(root, count=12)
+    assert hp["count"] == 12
+    assert {x["tactic"] for x in hp["hooks"]} == set(creative_desk.HOOK_PACK_TACTICS)
+    assert all(x["grounding_receipt"]["truth_sources"] for x in hp["hooks"])
+    blob = json.dumps(hp).lower()
+    assert "14-day" not in blob and "two weeks" not in blob
+    assert creative_desk.get_video_state(root)["latest_hook_pack"]["count"] == 12
+
+    # Tweak a winner: one variable at a time, locked levers respected
+    for axis in creative_desk.MUTATION_AXES:
+        b = creative_desk.generate_static_batch(
+            root, mode="iterate_winner", count=4, mutation_axis=axis,
+            design_levers={"mood": "Calm Ritual", "lighting": "auto"}, use_ai=False,
+        )
+        items = b["items"]
+        assert b["batch"]["mode"] == "iterate_winner" and b["batch"]["mutation_axis"] == axis
+        assert all(it["mutation_axis"] == axis and it["mutated_variable"] for it in items)
+        assert all(it["visual_dna"]["source_ad"] == items[0]["visual_dna"]["source_ad"] for it in items)
+        assert all(set(it["design_levers"]) == set(creative_desk.DESIGN_LEVER_KEYS) for it in items)
+        if axis != "visual_lever":
+            assert all(it["design_levers"]["mood"] == "Calm Ritual" for it in items)
+            assert len({it["layout_id"] for it in items}) == 1
+        assert all("brand_brain" in it["grounding_receipt"]["truth_sources"] for it in items)
+        if axis == "avatar":
+            assert all(it["mutated_variable"].startswith("avatar -> ") for it in items)
+        assert _collect_em_dashes(b) == []
+    with pytest.raises(ValueError):
+        creative_desk.generate_static_batch(root, mode="iterate_winner", mutation_axis="colour", use_ai=False)
+
+    # Video format preset + 5-beat UGC spine with plain labels and a spoken-length check
+    v = creative_desk.create_video_project(root, source_mode="scratch", duration_sec=30, format_preset="podcast_ad")
+    assert v["format_preset"] == "podcast_ad" and v["style"] == "podcast"
+    ugc = creative_desk.create_video_project(root, source_mode="scratch", duration_sec=30, format_preset="realistic_ugc")
+    s1 = ugc["stages"]["script"]
+    spine_labels = ["Hook", "Setup", "Demo", "Turn (honest underclaim)", "Soft CTA"]
+    assert [b["label"] for b in s1["five_beat_spine"]] == spine_labels
+    assert s1["ugc_spine"] == spine_labels
+    for beat in s1["five_beat_spine"]:
+        assert beat["spoken_words"] >= 1 and beat["max_words"] >= 3 and isinstance(beat["fits_time"], bool)
+    script_blob = json.dumps(s1).lower()
+    assert "14 days" not in script_blob and "week 2" not in script_blob
+    assert ugc["grounding_receipt"]["truth_sources"]
+    assert _collect_em_dashes([hl, hp, v, ugc]) == []
+
+
+def test_grounded_creative_routes_roundtrip(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    _seed_ad_history(root)
+    desk_routes.load()
+
+    for pp in ("desk/creative/headlines", "desk/creative/video/hook_pack", "desk/creative/strategic_audit"):
+        assert pp in desk_routes.POST
+        assert desk_routes.post_role(pp) == "editor"
+    assert "desk/creative/strategic_audit" in desk_routes.GET
+    assert getattr(desk_routes.GET["desk/creative/strategic_audit"], "nocache", False) is True
+
+    hl = desk_routes.handle_post(root, "desk/creative/headlines", {"angle": "Leakproof commute"}, {"by": "owner"})
+    assert len(hl["headlines"]) == 5
+    hp = desk_routes.handle_post(root, "desk/creative/video/hook_pack", {"count": 8}, {"by": "owner"})
+    assert hp["count"] == 8
+
+    empty = desk_routes.handle_get(root, "desk/creative/strategic_audit", {}, {"by": "owner"})
+    assert empty["ok"] is True and empty["audit"] is None
+    au = desk_routes.handle_post(root, "desk/creative/strategic_audit", {}, {"by": "owner"})
+    assert au["ok"] is True and au["hook_hold"]["status"] == "ok"
+    got = desk_routes.handle_get(root, "desk/creative/strategic_audit", {}, {"by": "owner"})
+    assert got["audit"]["created_at"] == au["created_at"]
+
+    # iterate_winner + mutation_axis + levers pass through static/generate ("auto" and unknown keys dropped)
+    sg = desk_routes.handle_post(root, "desk/creative/static/generate", {
+        "mode": "iterate_winner", "count": 3, "mutation_axis": "offer",
+        "design_levers": {"palette": "Monochrome Tonal", "mood": "auto", "bogus": "x"},
+    }, {"by": "owner"})
+    assert sg["batch"]["mode"] == "iterate_winner" and sg["batch"]["mutation_axis"] == "offer"
+    assert sg["batch"]["design_levers"] == {"palette": "Monochrome Tonal"}
+    assert all(it["design_levers"]["palette"] == "Monochrome Tonal" for it in sg["items"])
+
+    vc = desk_routes.handle_post(root, "desk/creative/video/create", {
+        "source_mode": "scratch", "duration_sec": 15, "format_preset": "talking_object",
+    }, {"by": "owner"})
+    assert vc["project"]["format_preset"] == "talking_object" and vc["project"]["style"] == "animation_pixar"
+
+    st = desk_routes.handle_get(root, "desk/creative/static/state", {}, {"by": "owner"})
+    assert st["latest_headline_angles"]["headlines"] and st["latest_strategic_audit"]["ok"] is True
+    assert set(st["design_lever_options"]) == set(creative_desk.DESIGN_LEVER_KEYS)
+    vs = desk_routes.handle_get(root, "desk/creative/video/state", {}, {"by": "owner"})
+    assert vs["latest_hook_pack"]["count"] == 8
+    assert {f["id"] for f in vs["format_presets"]} == set(creative_desk.VIDEO_FORMAT_PRESETS)
+    assert _collect_em_dashes([hl, hp, au, sg, vc]) == []
+
+
+def test_creative_screens_call_new_routes_and_have_no_em_dashes():
+    static_js = (_UI_DIR / "creative_static.js").read_text(encoding="utf-8")
+    video_js = (_UI_DIR / "creative_video.js").read_text(encoding="utf-8")
+    for needle in ("/api/desk/creative/headlines", "/api/desk/creative/strategic_audit", "mutation_axis", "design_levers", "iterate_winner"):
+        assert needle in static_js
+    for needle in ("/api/desk/creative/video/hook_pack", "format_preset", "five_beat_spine"):
+        assert needle in video_js
+    for p in _UI_DIR.glob("creative_*.*"):
+        assert "\u2014" not in p.read_text(encoding="utf-8"), p.name
+
+
+def test_copy_hygiene_helpers_on_messy_brand_files():
+    from core.engine import creative_desk as cd
+
+    # A hero cell with notes still resolves to the clean catalog product
+    ctx = {"products": {"hero_product": "Gold Bracelet, Rs 19,520 (53 units, the top SKU)",
+                        "catalog": [{"name": "Gold Bracelet", "price": "Rs 19,520"}, {"name": "Gold Chain"}]}}
+    assert cd._pick_product(ctx)["name"] == "Gold Bracelet"
+    assert cd._product_name_only("Gold Bracelet, Rs 19,520 (53 units)") == "Gold Bracelet"
+    # Copy is shortened at a word boundary, never mid-word
+    out = cd._cut("new arrivals by gemstone, and the option to modify stone", 46)
+    assert len(out) <= 46 and "new arrivals by gemstone, and the option to modify stone".startswith(out)
+    assert not out.endswith("mo")
+    # Scraped numbers and store menus never become buttons, offers or proof
+    assert not cd._is_button_label("UP TO 15") and cd._is_button_label("Shop Now")
+    assert cd._looks_like_menu_text("Black Friday picks Earrings Chains Rings Bracelets Nosepins")
+    assert not cd._looks_like_menu_text("Free shipping on orders above Rs 999")

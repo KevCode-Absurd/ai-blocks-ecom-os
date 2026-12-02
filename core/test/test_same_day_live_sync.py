@@ -251,3 +251,19 @@ def test_creative_studio_respects_never_allowed_guardrails(tmp_path):
     assert "BRAND GUARDRAILS" in prompt
     assert "Offer / Urgency Static & Reel" not in prompt
     assert "Problem-Solution / Milestone Story Static & Reel" in prompt
+
+
+def test_refresh_without_meta_route_returns_instead_of_freezing(tmp_path):
+    """refresh() holds the state lock while it returns snapshot(), which reads the same lock. A plain Lock froze the
+    thread forever (and every later reader, like the sync worker and the Copilot) when a brand had no Meta route."""
+    import threading as _th
+    from core.console import live_today as _lt
+    brand = tmp_path / "no-route-brand"
+    (brand / "outputs").mkdir(parents=True)
+    box = {}
+    t = _th.Thread(target=lambda: box.update(out=_lt.refresh(brand, runner=object())), daemon=True)
+    t.start()
+    t.join(10)
+    assert not t.is_alive(), "refresh() froze on its own lock"
+    assert box["out"]["state"] == "failed" and "account id" in (box["out"]["message"] or "")
+    assert _lt.brand_state(brand)["state"] == "failed"

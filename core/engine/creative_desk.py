@@ -36,7 +36,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from core import env_util
-from core.engine import brand_brain
+from core.engine import brand_brain, brand_grounding
 
 EM_DASH = "\u2014"
 
@@ -80,8 +80,160 @@ GOOGLE_CAMPAIGN_TYPES: tuple[str, ...] = (
     "competitor_comparison",
 )
 
-STATIC_MODES = ("static_sprint", "recreate_winner", "pdp_factory", "photoshoot")
+STATIC_MODES = ("static_sprint", "recreate_winner", "iterate_winner", "pdp_factory", "photoshoot")
 AWARENESS_STAGES = ("Unaware", "Problem Aware", "Solution Aware", "Product Aware", "Most Aware")
+MUTATION_AXES: tuple[str, ...] = ("hook", "visual_lever", "avatar", "angle", "offer")
+
+DESIGN_LEVER_KEYS: tuple[str, ...] = (
+    "mood",
+    "lighting",
+    "composition",
+    "angle",
+    "palette",
+    "photography_style",
+    "visual_density",
+    "typography_style",
+)
+
+DESIGN_LEVER_OPTIONS: dict[str, list[str]] = {
+    "mood": [
+        "Warm Editorial",
+        "Crisp Studio Minimal",
+        "Candid Documentary",
+        "Bold High-Contrast",
+        "Calm Ritual",
+    ],
+    "lighting": [
+        "Soft Morning Window",
+        "Diffused Studio Softbox",
+        "Golden Hour Rim",
+        "Overhead Daylight",
+        "Crisp Flash Editorial",
+    ],
+    "composition": [
+        "Center Hero Anchor",
+        "50/50 Split Contrast",
+        "Bento Modular Grid",
+        "Rule of Thirds In-Use",
+        "Overhead Flatlay",
+    ],
+    "angle": [
+        "Eye-Level Straight",
+        "45-Degree Tabletop",
+        "Macro Detail Crop",
+        "Overhead 90-Degree",
+        "Low Hero Tilt",
+    ],
+    "palette": [
+        "Brand Primary Dominant",
+        "Warm Neutral Canvas",
+        "High-Contrast Accent Pop",
+        "Monochrome Tonal",
+        "Natural Daylight Neutral",
+    ],
+    "photography_style": [
+        "Clean Packshot",
+        "In-Hand Lifestyle",
+        "Raw iPhone Native",
+        "35mm Editorial Film",
+        "Macro Texture Focus",
+    ],
+    "visual_density": [
+        "Minimal Negative Space",
+        "Balanced Callout Badges",
+        "Structured Bento Density",
+        "Headline-Heavy Banner",
+    ],
+    "typography_style": [
+        "Two-Tone Bold Sans",
+        "Editorial Serif + Sans",
+        "Handwritten Sticky Note",
+        "Clean Spec Pill Overlays",
+    ],
+}
+
+HEADLINE_ANGLE_TYPES: tuple[dict[str, str], ...] = (
+    {"id": "problem_first", "label": "Problem-First", "role": "Lead with the specific daily friction the buyer immediately recognizes."},
+    {"id": "specific_proof", "label": "Specific Proof", "role": "Anchor on a measurable product spec, customer number, or verified review outcome."},
+    {"id": "objection_flip", "label": "Objection Flip", "role": "Turn the #1 pre-purchase hesitation directly into the reason to switch."},
+    {"id": "identity_callout", "label": "Identity Callout", "role": "Call out who this buyer is and the standard they hold for their routine."},
+    {"id": "direct_benefit", "label": "Direct Benefit", "role": "State the tangible outcome and offer plainly with zero fluff."},
+)
+
+VIDEO_FORMAT_PRESETS: dict[str, dict[str, str]] = {
+    "realistic_ugc": {
+        "id": "realistic_ugc",
+        "label": "Realistic AI UGC",
+        "style_id": "ugc",
+        "summary": "iPhone handheld creator clip with 5-beat natural spine, honest underclaim turn, and soft CTA.",
+    },
+    "podcast_ad": {
+        "id": "podcast_ad",
+        "label": "Podcast Ad",
+        "style_id": "podcast",
+        "summary": "Two-host candid studio dialogue where product proof emerges organically mid-conversation.",
+    },
+    "talking_object": {
+        "id": "talking_object",
+        "label": "Talking Object",
+        "style_id": "animation_pixar",
+        "summary": "First-person 3D animated product POV delivering a tactile story without saying 'you'.",
+    },
+    "mini_doc_explainer": {
+        "id": "mini_doc_explainer",
+        "label": "Mini-Doc Explainer",
+        "style_id": "cgi_doc",
+        "summary": "Mechanism-first 3D/visual explainer teaching why standard options fail before product reveal.",
+    },
+    "brand_film": {
+        "id": "brand_film",
+        "label": "Brand Film",
+        "style_id": "photorealistic",
+        "summary": "35mm tactile craft spot anchored to brand hex palette and sensory close-ups.",
+    },
+    "ai_satisfying_hook": {
+        "id": "ai_satisfying_hook",
+        "label": "AI Satisfying Hook",
+        "style_id": "ai_satisfying_hook",
+        "summary": "Real-time 5s ASMR/visual dopamine pattern-interrupt b-roll (no avatars, no slow-mo).",
+    },
+}
+
+_STYLE_TO_FORMAT_PRESET: dict[str, str] = {
+    "ugc": "realistic_ugc",
+    "podcast": "podcast_ad",
+    "animation_pixar": "talking_object",
+    "cgi_doc": "mini_doc_explainer",
+    "photorealistic": "brand_film",
+    "claymation": "brand_film",
+    "comic_book": "brand_film",
+    "ai_satisfying_hook": "ai_satisfying_hook",
+}
+
+HOOK_PACK_TACTICS: tuple[str, ...] = ("visual", "voiceover", "ugc", "pattern_interrupt")
+
+# 5-beat natural UGC spine: (plain label, beat_outline key)
+UGC_SPINE_BEATS: tuple[tuple[str, str], ...] = (
+    ("Hook", "Hook"),
+    ("Setup", "Setup"),
+    ("Demo", "Demo"),
+    ("Turn (honest underclaim)", "Turn"),
+    ("Soft CTA", "CTA"),
+)
+
+# Strategic creative audit dimensions (plain labels shown to the owner)
+AUDIT_HOOK_TYPES: tuple[str, ...] = (
+    "Question",
+    "Problem callout",
+    "Proof or number",
+    "Customer voice",
+    "Curiosity",
+    "Offer",
+    "Comparison",
+    "Bold statement",
+)
+AUDIT_FORMATS: tuple[str, ...] = ("Static image", "Video", "Carousel", "Catalog ad")
+AUDIT_GAP_FORMATS: tuple[str, ...] = ("Static image", "Video", "Carousel")
 
 STATIC_LAYOUTS: tuple[dict[str, str], ...] = (
     {
@@ -267,6 +419,21 @@ VIDEO_STYLE_PRESETS: dict[str, dict] = {
         "banned_words": ["might", "could potentially"],
         "aspect_ratio": "9:16",
     },
+    "ai_satisfying_hook": {
+        "id": "ai_satisfying_hook",
+        "label": "AI Satisfying Hook",
+        "tagline": "Hyper-realistic real-time brand-world b-roll dopamine pattern interrupt (no avatars, no slow-mo).",
+        "visual_bible": (
+            "Hyper-realistic real-time tactile photography in the brand's physical world, natural speed motion, "
+            "visible material textures, crisp specular highlights, zero avatars, zero talking heads."
+        ),
+        "camera_rules": "Macro orbit, steady lateral track, or tactile drop/pour reveal in continuous real-time motion, 9:16 vertical.",
+        "lighting_rules": "Natural directional window light or warm golden-hour rim light with realistic lens reflections.",
+        "audio_rules": "Pure diegetic ASMR product sounds (pour, click, surface tap, crisp wrap peel), zero voiceover, zero music bed.",
+        "negative_prompt": "avatars, talking heads, slow motion, slo-mo, time-lapse, subtitles, logos, plastic CGI",
+        "banned_words": ["slow motion", "slo-mo", "slowed", "time-lapse", "frozen in time", "cinematic"],
+        "aspect_ratio": "9:16",
+    },
 }
 
 DEAL_STATUSES = ("discovered", "shortlisted", "outreach_sent", "contracted", "filmed", "live")
@@ -280,6 +447,17 @@ def _clean_text(val) -> str:
     s = _OWNER_NOTE_RE.sub("", s)
     s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
     return re.sub(r"[ \t]{2,}", " ", s).strip()
+
+
+def _cut(val: str, max_chars: int) -> str:
+    """Shorten copy at a word boundary so no word is cut in half."""
+    s = str(val or "").strip()
+    if len(s) <= max_chars:
+        return s
+    head = s[:max_chars + 1]
+    sp = head.rfind(" ")
+    out = head[:sp] if sp >= max_chars // 2 else s[:max_chars]
+    return out.rstrip(" ,.;:-")
 
 
 def _short_phrase(val: str, max_words: int = 16) -> str:
@@ -451,6 +629,32 @@ def _call_fetcher(fetcher, url: str, payload: dict | None = None, headers: dict 
 
 # ------------------------------------------------------------------ Brand Brain Context Extraction
 
+def _product_name_only(val: str) -> str:
+    """Drop the notes a brand file puts after a product name: price, units, brackets."""
+    s = _clean_text(val)
+    cut = re.split(r"\s*[,(|]\s*|\s+-\s+", s, maxsplit=1)[0].strip()
+    return cut if len(cut) >= 3 else s
+
+
+def _looks_like_menu_text(val: str) -> bool:
+    """Scraped store navigation ("Earrings Chains Rings Bracelets Nosepins") is not an offer or a proof point."""
+    run = 0
+    for w in str(val or "").split():
+        if w[:1].isupper() and w[1:].islower() and w.isalpha():
+            run += 1
+            if run >= 4:
+                return True
+        else:
+            run = 0
+    return False
+
+
+def _is_button_label(val: str) -> bool:
+    """A real call to action: 1 to 4 words, starts with a letter, no numbers or prices."""
+    s = str(val or "").strip()
+    return bool(s) and s[0].isalpha() and not re.search(r"\d", s) and 1 <= len(s.split()) <= 4
+
+
 def _pick_product(ctx: dict, product_name: str | None = None) -> dict:
     products = ctx.get("products") or {}
     catalog = products.get("catalog") or []
@@ -473,9 +677,15 @@ def _pick_product(ctx: dict, product_name: str | None = None) -> dict:
         }
 
     if hero_name:
+        hero_low = hero_name.lower()
         for p in catalog:
-            if p.get("name", "").strip().lower() == hero_name.lower():
+            if p.get("name", "").strip().lower() == hero_low:
                 return p
+        # Brand files often add notes to the hero cell ("Bracelet, Rs 19,520 (53 units...)"): match on the name.
+        named = [p for p in catalog if p.get("name", "").strip() and hero_low.startswith(p["name"].strip().lower())]
+        if named:
+            return max(named, key=lambda p: len(p["name"]))
+        hero_name = _product_name_only(hero_name)
     if catalog:
         return catalog[0]
     return {
@@ -628,6 +838,265 @@ def _historical_video_signals(root: Path) -> dict:
     return signals
 
 
+# ------------------------------------------------------------------ Brand-Truth Grounding, RAG & Receipt Helpers
+
+def _get_grounding_and_rag(
+    root: Path,
+    desk_query: str,
+    product: str | None = None,
+    avatar: str | None = None,
+) -> tuple[dict, dict]:
+    """Build Brand Grounding Packet and retrieve creative Playbook Cards lazily (graceful fallback)."""
+    root = Path(root)
+    grounding = brand_grounding.build_grounding_packet(
+        root,
+        product_name=product,
+        avatar_name=avatar,
+    )
+    rag_res: dict = {"ok": False, "cards": [], "citations": [], "prompt_block": ""}
+    try:
+        from core.knowledge import desk_rag  # noqa: PLC0415
+
+        fn = getattr(desk_rag, "retrieve_for_desk", None)
+        if fn is not None:
+            raw_rag = fn(root, "creative", _clean_text(desk_query or "creative hooks"), limit=4)
+            if isinstance(raw_rag, dict):
+                rag_res = _clean_obj(raw_rag)
+    except Exception:  # noqa: BLE001
+        pass
+    return _clean_obj(grounding), rag_res
+
+
+def _collect_truth_sources(
+    grounding: dict | None,
+    rag_res: dict | None = None,
+    extra: list[str] | None = None,
+) -> list[str]:
+    g = grounding if isinstance(grounding, dict) else {}
+    cov = g.get("coverage") if isinstance(g.get("coverage"), dict) else {}
+    sources: list[str] = []
+    if cov.get("brand_brain_files", 0) > 0 or g.get("brand_name"):
+        sources.append("brand_brain")
+    if g.get("winning_headlines") or g.get("winning_bodies") or cov.get("ad_copy_samples", 0) > 0:
+        sources.append("ad_copy_repo")
+    if g.get("customer_quotes"):
+        sources.append("customer_quotes")
+    if g.get("reference_scripts"):
+        sources.append("reference_scripts")
+    ci = g.get("creative_intelligence") or {}
+    if ci.get("synthesis") or cov.get("creative_tags", 0) > 0:
+        sources.append("creative_analysis")
+    sf = g.get("storefront") or {}
+    if cov.get("site_snapshot", 0) > 0 or sf.get("offers") or sf.get("trust_signals"):
+        sources.append("storefront_snapshot")
+    if g.get("experiment_winners"):
+        sources.append("experiment_winners")
+    vi = g.get("visual_identity") or {}
+    if vi.get("hexes"):
+        sources.append("visual_identity")
+    if (rag_res or {}).get("cards"):
+        sources.append("desk_rag")
+    for ex in extra or []:
+        if ex and ex not in sources:
+            sources.append(_clean_text(ex))
+    return sources
+
+
+def _sanitize_for_grounding(text: str, grounding: dict | None = None) -> str:
+    """Clean em dashes and replace any Brand Brain banned words/claims before slop linting."""
+    s = _clean_text(text)
+    if not s:
+        return ""
+    vf = (grounding or {}).get("voice_fingerprint") if isinstance(grounding, dict) else {}
+    banned_words = list((vf or {}).get("banned_words") or [])
+    banned_claims = list((vf or {}).get("banned_claims") or [])
+    safe_map = {
+        "cheap": "generic",
+        "plastic": "flimsy",
+        "unbreakable": "durable",
+        "miracle": "tested",
+        "miracle insulation": "long-hold insulation",
+        "overnight": "day-one",
+        "guarantee": "assurance",
+    }
+    for term in [*banned_claims, *banned_words]:
+        tok = _clean_text(term)
+        if not tok or len(tok) < 2:
+            continue
+        rep = safe_map.get(tok.lower(), "dependable")
+        s = re.sub(rf"(?i)\b{re.escape(tok)}\b", rep, s)
+    return _clean_text(s)
+
+
+def _clean_text_unit(text: str, grounding: dict | None = None) -> str:
+    s = _sanitize_for_grounding(text, grounding)
+    if not s:
+        return ""
+    cleaned, _ = brand_grounding.clean_slop_copy(s, grounding=grounding)
+    return _clean_text(cleaned)
+
+
+def _clean_and_receipt(
+    parts: list[str],
+    grounding: dict,
+    rag_res: dict | None = None,
+    *,
+    baseline_used: str = "",
+    extra_sources: list[str] | None = None,
+) -> tuple[list[str], dict]:
+    """Sanitize copy fragments, enforce clean_slop_copy, and build grounding_receipt."""
+    cleaned_parts = [_clean_text_unit(p, grounding) for p in parts]
+    combined = "\n".join(p for p in cleaned_parts if p)
+    if combined:
+        combined_clean, report = brand_grounding.clean_slop_copy(combined, grounding=grounding)
+        if not report.get("passed"):
+            # Re-sanitize banned terms if any leaked and re-lint once cleanly
+            combined_clean = _sanitize_for_grounding(combined_clean, grounding)
+            combined_clean, report = brand_grounding.clean_slop_copy(combined_clean, grounding=grounding)
+    else:
+        report = {"score": 100, "passed": True, "violations": [], "grounding_hits": [], "suggestion": "Clean."}
+
+    rag_cards = [
+        str(c.get("id") or "")
+        for c in ((rag_res or {}).get("cards") or [])
+        if isinstance(c, dict) and c.get("id")
+    ]
+    receipt = _clean_obj({
+        "score": int(report.get("score", 100)),
+        "passed": bool(report.get("passed", True)),
+        "violations": list(report.get("violations") or []),
+        "grounding_hits": list(report.get("grounding_hits") or []),
+        "truth_sources": _collect_truth_sources(grounding, rag_res, extra_sources),
+        "baseline_used": _clean_text(baseline_used or grounding.get("brand_name") or "Brand Brain"),
+        "rag_cards": rag_cards,
+    })
+    return cleaned_parts, receipt
+
+
+def _grounding_materials(
+    grounding: dict,
+    prod: dict,
+    av: dict,
+    angle_text: str = "",
+) -> dict:
+    """Extract sanitized brand-truth pools (quotes, hooks, winning headlines, specs, offers, scripts)."""
+    def _clean_list(items: list[str]) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in items:
+            c = _sanitize_for_grounding(raw, grounding)
+            if not c:
+                continue
+            k = c.lower()
+            if k not in seen:
+                seen.add(k)
+                out.append(c)
+        return out
+
+    raw_quotes = []
+    raw_pains = []
+    raw_rebuttals = []
+    for q in grounding.get("customer_quotes") or []:
+        if not isinstance(q, dict):
+            continue
+        qt = q.get("type")
+        txt = str(q.get("text") or "").strip('"')
+        if qt == "quote" and txt:
+            raw_quotes.append(txt)
+        elif qt == "pain_point" and txt:
+            raw_pains.append(txt)
+        elif qt == "objection":
+            if q.get("rebuttal"):
+                raw_rebuttals.append(str(q["rebuttal"]))
+            elif txt:
+                raw_pains.append(txt)
+
+    for q in av.get("quotes") or []:
+        raw_quotes.append(str(q).strip('"'))
+    for pp in av.get("pain_points") or []:
+        raw_pains.append(str(pp))
+    for obj in av.get("objections") or []:
+        if isinstance(obj, dict) and obj.get("rebuttal"):
+            raw_rebuttals.append(str(obj["rebuttal"]))
+
+    sf = grounding.get("storefront") or {}
+    ref_scripts = grounding.get("reference_scripts") or []
+    exp_winners = grounding.get("experiment_winners") or []
+    win_headlines = _clean_list(list(grounding.get("winning_headlines") or []))
+    win_hooks = _clean_list(
+        [
+            *(grounding.get("winning_hooks") or []),
+            *[s.get("hook") or "" for s in ref_scripts if isinstance(s, dict)],
+            *(av.get("hooks") or []),
+        ]
+    )
+    win_bodies = _clean_list(
+        [
+            *(grounding.get("winning_bodies") or []),
+            *[s.get("script_text") or "" for s in ref_scripts if isinstance(s, dict)],
+        ]
+    )
+    offers = [x for x in _clean_list(list(sf.get("offers") or [])) if not _looks_like_menu_text(x)]
+    trust = [x for x in _clean_list(list(sf.get("trust_signals") or [])) if not _looks_like_menu_text(x)]
+    ctas = [c for c in _clean_list(list(grounding.get("real_cta_verbs") or [])) if _is_button_label(c)]
+    usps = _clean_list(list(grounding.get("usps") or []))
+    phrases = _clean_list(list(grounding.get("key_phrases") or []))
+    quotes = _clean_list(raw_quotes)
+    pains = _clean_list(raw_pains)
+    rebuttals = _clean_list(raw_rebuttals)
+
+    pname = _sanitize_for_grounding(_product_name_only(prod.get("name") or "") or "Featured Product", grounding)
+    benefit = _sanitize_for_grounding(
+        prod.get("core_benefit") or (usps[0] if usps else "consistent everyday performance"),
+        grounding,
+    )
+    features = _sanitize_for_grounding(
+        prod.get("key_features") or (usps[1] if len(usps) > 1 else benefit),
+        grounding,
+    )
+    positioning = _sanitize_for_grounding(
+        prod.get("positioning_angle") or (phrases[0] if phrases else benefit),
+        grounding,
+    )
+    focus = _sanitize_for_grounding(angle_text or positioning or benefit, grounding)
+    driver = _sanitize_for_grounding(av.get("emotional_driver") or "dependable daily confidence", grounding)
+
+    exp_notes = _clean_list(
+        [
+            f"{w.get('title', '')} ({w.get('takeaway', '')})".strip(" ()")
+            for w in exp_winners
+            if isinstance(w, dict) and (w.get("title") or w.get("takeaway"))
+        ]
+    )
+
+    return {
+        "brand_name": _clean_text(grounding.get("brand_name") or "Studio"),
+        "pname": pname,
+        "price": _clean_text(prod.get("price") or ""),
+        "what": _sanitize_for_grounding(prod.get("what_it_is") or pname, grounding),
+        "features": features,
+        "benefit": benefit,
+        "positioning": positioning,
+        "focus": focus,
+        "driver": driver,
+        "avatar_name": _clean_text(av.get("name") or "Core Buyer"),
+        "avatar_role": _clean_text(av.get("role") or "Daily Buyer"),
+        "win_headlines": win_headlines,
+        "win_hooks": win_hooks,
+        "win_bodies": win_bodies,
+        "quotes": quotes,
+        "pains": pains or [f"routine friction around {pname}"],
+        "rebuttals": rebuttals or [trust[0] if trust else "backed by straightforward returns"],
+        "offers": offers,
+        "trust": trust,
+        "ctas": ctas or ["Shop Now", "See Specs", "Explore Collection", "Order Direct"],
+        "usps": usps,
+        "phrases": phrases,
+        "exp_notes": exp_notes,
+        "ref_scripts": ref_scripts,
+    }
+
+
 # ================================================================== 1. STATIC ADS STUDIO
 
 def _load_static_state(root: Path) -> dict:
@@ -649,9 +1118,12 @@ def _save_static_state(root: Path, state: dict) -> dict:
 def get_static_state(root: Path) -> dict:
     root = Path(root)
     ctx = brand_brain.compile_context(root, "creative_static")
+    grounding, _ = _get_grounding_and_rag(root, f"static ads {ctx.get('hero_product') or ''}")
     st = _load_static_state(root)
     assets = brand_brain.sync_assets_index(root)
     env = env_util.load_env(root)
+    latest_headlines = _read_json(_desk_dir(root) / "headline_angles.json", None)
+    latest_audit = _read_json(_desk_dir(root) / "strategic_audit.json", None)
     return {
         "brand_name": ctx["brand_name"],
         "brain_hash": ctx["brain_hash"],
@@ -661,6 +1133,12 @@ def get_static_state(root: Path) -> dict:
         "hero_product": ctx["hero_product"],
         "avatars": ctx["avatars"] or [],
         "winning_ads": (ctx["winning_ads"] or {}).get("ads") or [],
+        "winning_headlines": grounding.get("winning_headlines") or [],
+        "design_lever_options": DESIGN_LEVER_OPTIONS,
+        "mutation_axes": list(MUTATION_AXES),
+        "grounding_coverage": grounding.get("coverage") or {},
+        "latest_headline_angles": latest_headlines,
+        "latest_strategic_audit": latest_audit,
         "assets": assets,
         "batches": st.get("batches") or [],
         "items": st.get("items") or [],
@@ -672,6 +1150,131 @@ def get_static_state(root: Path) -> dict:
     }
 
 
+def _resolve_design_levers(
+    design_levers: dict | None,
+    grounding: dict | None,
+    idx: int,
+    *,
+    mutate_lever: bool = False,
+) -> tuple[dict[str, str], str]:
+    """Resolve all 8 Visual Design Levers, locking user selections and rotating flexible slots."""
+    raw = design_levers if isinstance(design_levers, dict) else {}
+    dists = (((grounding or {}).get("creative_intelligence") or {}).get("tags_v2") or {}).get("distributions") or {}
+    dist_defaults = {
+        "lighting": ((dists.get("lighting") or [{}])[0]).get("value"),
+        "palette": ((dists.get("colour_mood") or [{}])[0]).get("value"),
+        "photography_style": ((dists.get("shoot_style") or [{}])[0]).get("value"),
+    }
+    resolved: dict[str, str] = {}
+    unlocked: list[str] = []
+    for k in DESIGN_LEVER_KEYS:
+        val = _clean_text(raw.get(k) or "")
+        if val and val.lower() not in ("auto", "default", "any"):
+            resolved[k] = val
+        else:
+            unlocked.append(k)
+            opts = DESIGN_LEVER_OPTIONS[k]
+            hint = _clean_text(dist_defaults.get(k) or "").replace("_", " ").title()
+            if idx == 0 and hint and not mutate_lever:
+                resolved[k] = hint
+            else:
+                resolved[k] = opts[idx % len(opts)]
+
+    mutated_note = ""
+    if mutate_lever:
+        target_pool = unlocked or list(DESIGN_LEVER_KEYS)
+        mut_key = target_pool[idx % len(target_pool)]
+        opts = DESIGN_LEVER_OPTIONS[mut_key]
+        resolved[mut_key] = opts[(idx + 1) % len(opts)]
+        mutated_note = f"{mut_key}: {resolved[mut_key]}"
+    return _clean_obj(resolved), _clean_text(mutated_note)
+
+
+def _collect_winner_baselines(root: Path, ctx: dict, grounding: dict) -> list[dict]:
+    """Aggregate winner baselines from winning-ads.md, ad_copy_repo.json, DuckDB, reference scripts & experiments."""
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(item: dict) -> None:
+        title = _clean_text(item.get("title") or item.get("headline") or "")
+        hook = _clean_text(item.get("hook") or item.get("headline") or "")
+        key = f"{title.lower()}::{hook.lower()}"
+        if not (title or hook) or key in seen:
+            return
+        seen.add(key)
+        out.append(_clean_obj(item))
+
+    for w in (ctx.get("winning_ads") or {}).get("ads") or []:
+        if isinstance(w, dict):
+            _add({
+                "title": w.get("title") or "Historical Winner",
+                "format": w.get("format") or "Static",
+                "hook": w.get("hook") or w.get("headline") or "",
+                "primary_text": w.get("why_worked") or "",
+                "visual": w.get("visual") or "",
+                "why_worked": w.get("why_worked") or "",
+                "takeaway": w.get("takeaway") or "",
+                "source": "winning_ads",
+            })
+
+    repo = _read_json(Path(root) / "playbooks" / "ad_copy_repo.json", {})
+    repo_items = repo.get("items") if isinstance(repo, dict) else []
+    for ad in sorted(
+        [x for x in (repo_items or []) if isinstance(x, dict)],
+        key=lambda a: (float(a.get("roas") or 0), float(a.get("spend") or 0)),
+        reverse=True,
+    )[:8]:
+        _add({
+            "title": ad.get("ad_name") or ad.get("headline") or "Top Ads Manager Winner",
+            "format": ad.get("format") or "Static",
+            "hook": ad.get("headline") or brand_grounding._first_hook_line(ad.get("primary_text") or ""),  # noqa: SLF001
+            "primary_text": ad.get("primary_text") or "",
+            "visual": f"Proven {ad.get('format') or 'ad'} layout for {ad.get('campaign_name') or 'core offer'}",
+            "why_worked": f"{ad.get('roas') or 0}x ROAS across {ad.get('purchases') or 0} purchases",
+            "takeaway": ad.get("primary_text") or ad.get("headline") or "",
+            "source": "ad_copy_repo",
+        })
+
+    for db_ad in brand_grounding._read_duckdb_ad_copy(root, limit=8):  # noqa: SLF001
+        _add({
+            "title": db_ad.get("ad_name") or db_ad.get("headline") or "DuckDB Winner",
+            "format": db_ad.get("format") or "Static",
+            "hook": db_ad.get("headline") or brand_grounding._first_hook_line(db_ad.get("primary_text") or ""),  # noqa: SLF001
+            "primary_text": db_ad.get("primary_text") or "",
+            "visual": f"Warehouse top performer ({db_ad.get('format') or 'ad'})",
+            "why_worked": f"{db_ad.get('roas') or 0}x ROAS in warehouse insights",
+            "takeaway": db_ad.get("primary_text") or "",
+            "source": "duckdb",
+        })
+
+    for exp in grounding.get("experiment_winners") or []:
+        if isinstance(exp, dict):
+            _add({
+                "title": exp.get("title") or "Experiment Winner",
+                "format": "Experiment Winner",
+                "hook": exp.get("angle") or exp.get("title") or "",
+                "primary_text": exp.get("takeaway") or "",
+                "visual": "Proven recursive experiment winner layout",
+                "why_worked": exp.get("takeaway") or "Verified lift in experiment log",
+                "takeaway": exp.get("takeaway") or "",
+                "source": "experiment_winners",
+            })
+
+    for idx_h, hl in enumerate(grounding.get("winning_headlines") or []):
+        _add({
+            "title": f"Proven Headline #{idx_h + 1}: {_short_phrase(hl, 6)}",
+            "format": "Static",
+            "hook": hl,
+            "primary_text": (grounding.get("winning_bodies") or [""])[idx_h % max(1, len(grounding.get("winning_bodies") or [""]))],
+            "visual": "High-contrast headline frame grounded in historical copy",
+            "why_worked": "Extracted from brand winning headlines corpus",
+            "takeaway": hl,
+            "source": "winning_headlines",
+        })
+
+    return out
+
+
 def _static_copy_for_stage(
     stage: str,
     product: dict,
@@ -680,46 +1283,95 @@ def _static_copy_for_stage(
     usps: list[str],
     phrases: list[str],
     idx: int,
+    *,
+    grounding: dict | None = None,
+    baseline_ad: dict | None = None,
+    mutation_axis: str | None = None,
 ) -> tuple[str, str, str, str]:
-    pname = _clean_text(product.get("name") or "Hero Product")
-    pain = _clean_text((avatar.get("pain_points") or ["Everyday tools fail too soon"])[0])
-    driver = _clean_text(avatar.get("emotional_driver") or "Reliable everyday confidence")
-    benefit = _clean_text(product.get("core_benefit") or (usps[0] if usps else "Designed to hold up daily"))
-    features = _clean_text(product.get("key_features") or (usps[1] if len(usps) > 1 else benefit))
-    objection = (avatar.get("objections") or [{}])[0]
-    obj_rebuttal = _clean_text(objection.get("rebuttal") or "Verified craft and straightforward guarantee")
-    quote = _clean_text((avatar.get("quotes") or [f"Finally switched to {pname} and noticed the difference right away."])[0]).strip('"')
-    focus = _clean_text(angle_text) or benefit
+    g = grounding if isinstance(grounding, dict) else {}
+    mats = _grounding_materials(g, product, avatar, angle_text)
+    pname = mats["pname"]
+    pain = mats["pains"][idx % len(mats["pains"])]
+    driver = mats["driver"]
+    benefit = mats["benefit"]
+    features = mats["features"]
+    rebuttal = mats["rebuttals"][idx % len(mats["rebuttals"])]
+    quote = mats["quotes"][idx % len(mats["quotes"])] if mats["quotes"] else ""
+    focus = mats["focus"]
+    win_hl = mats["win_headlines"][idx % len(mats["win_headlines"])] if mats["win_headlines"] else ""
+    win_hook = mats["win_hooks"][idx % len(mats["win_hooks"])] if mats["win_hooks"] else ""
+    win_body = mats["win_bodies"][idx % len(mats["win_bodies"])] if mats["win_bodies"] else ""
+    offer = mats["offers"][idx % len(mats["offers"])] if mats["offers"] else ""
+    trust_sig = mats["trust"][idx % len(mats["trust"])] if mats["trust"] else ""
+    exp_note = mats["exp_notes"][idx % len(mats["exp_notes"])] if mats["exp_notes"] else ""
+    cta_pick = mats["ctas"][idx % len(mats["ctas"])] if mats["ctas"] else "Shop Now"
+
+    if baseline_ad and mutation_axis:
+        base_hl = _sanitize_for_grounding(baseline_ad.get("hook") or win_hl or pname, g)
+        base_body = _sanitize_for_grounding(baseline_ad.get("primary_text") or baseline_ad.get("takeaway") or focus, g)
+        if mutation_axis == "visual_lever":
+            hl = base_hl or f"{pname}: {mats['positioning']}"
+            sub = _cut(quote, 96) if quote else f"{benefit}. {features[:64]}."
+            body = base_body if len(base_body) > 12 else f"{pname} holds steady with {features.lower()} and {rebuttal.lower()}."
+            cta = cta_pick
+            return _clean_text_unit(hl, g), _clean_text_unit(sub, g), _clean_text_unit(body, g), _clean_text(cta)
+        if mutation_axis == "hook":
+            hook_cand = win_hook or quote or f"Why {pname} stops {_cut(pain.lower(), 55)}"
+            hl = hook_cand if idx % 2 == 0 else (win_hl or f"{_short_phrase(pain, 7)} solved by {pname}")
+            sub = f"Built around {features[:72]}."
+            body = base_body or f"{benefit}. {rebuttal}."
+            cta = cta_pick
+            return _clean_text_unit(hl, g), _clean_text_unit(sub, g), _clean_text_unit(body, g), _clean_text(cta)
+        if mutation_axis == "offer":
+            hl = base_hl or f"{pname}: {benefit}"
+            offer_line = offer or trust_sig or rebuttal
+            price_bit = f" at {mats['price']}" if mats["price"] else ""
+            sub = f"{offer_line}{price_bit}."
+            body = f"{base_body} Protected by {rebuttal.lower()}." if base_body else f"{benefit} backed by {rebuttal.lower()}."
+            cta = mats["ctas"][(idx + 1) % len(mats["ctas"])] if mats["ctas"] else "Order Direct"
+            return _clean_text_unit(hl, g), _clean_text_unit(sub, g), _clean_text_unit(body, g), _clean_text(cta)
+        if mutation_axis == "avatar":
+            hl = f"For {mats['avatar_name'].replace('The ', '')}: {_short_phrase(quote or win_hook or benefit, 8)}"
+            sub = f"{pain}. Built for {driver.lower()}."
+            body = f"{pname} pairs {features.lower()} with {rebuttal.lower()}."
+            cta = cta_pick
+            return _clean_text_unit(hl, g), _clean_text_unit(sub, g), _clean_text_unit(body, g), _clean_text(cta)
 
     if stage == "Unaware":
-        hl = f"STILL PUTTING UP WITH {pain.upper()[:42]}?"
-        sub = f"Why cheap options break down fast, and what changes with {features[:60]}."
-        body = f"Most buyers blame themselves when routine gear disappoints. {focus}."
-        cta = "See Why"
+        hl = win_hook or f"Why {_short_phrase(pain, 7).lower()} keeps happening"
+        sub = f"What changes when {_cut(features.lower(), 72)}."
+        body = _cut(win_body, 150) if win_body else f"Switching to {pname} removes {_cut(pain.lower(), 70)} through {focus.lower()}."
+        cta = "See How It Works"
     elif stage == "Problem Aware":
-        hl = f"TIRED OF {pain.upper()[:44]}?"
-        sub = f"{benefit}. Built to solve the exact friction point without guesswork."
-        body = f"{pname}: {focus}. {obj_rebuttal}."
-        cta = "Fix It Today"
+        hl = win_hl or f"Built to end {_short_phrase(pain, 6).lower()}"
+        sub = f"{pname} pairs {_cut(features.lower(), 68)} for {_cut(driver.lower(), 50)}."
+        body = f"{focus}. {rebuttal}."
+        cta = cta_pick if cta_pick != "Shop Now" else "See The Fix"
     elif stage == "Solution Aware":
-        hl = f"COMPARE BEFORE YOU BUY: {pname.upper()[:34]}"
-        sub = f"{features}. Engineered for {driver.lower()[:55]}."
-        body = f"Unlike generic alternatives, {pname} delivers {benefit.lower()} from day one."
+        hl = f"{pname}: {_short_phrase(features, 6)}"
+        sub = f"Engineered so {_cut(benefit.lower(), 78)}."
+        comp_note = exp_note or f"Side-by-side durability with {rebuttal.lower()}"
+        body = f"{comp_note}. {focus}."
         cta = "Compare Specs"
     elif stage == "Product Aware":
-        hl = f"{pname.upper()[:42]}: PROOF IN EVERY DETAIL"
-        sub = f"{quote[:88]}"
-        body = f"{obj_rebuttal}. {focus}."
-        cta = "Shop Now"
+        hl = win_hl or f"{pname}: verified {mats['avatar_role'].lower()} proof"
+        sub = _cut(quote, 96) if quote else f"{trust_sig or benefit}. {features[:54]}."
+        body = f"{rebuttal}. {offer or focus}."
+        cta = cta_pick or "Shop Now"
     else:  # Most Aware
-        price_str = f" ({product['price']})" if product.get("price") else ""
-        phrase = _clean_text(phrases[idx % len(phrases)]) if phrases else f"Ready for {pname}"
-        hl = f"{phrase.upper()[:42]}{price_str}"
-        sub = f"{pname}: {benefit}. Protected by {obj_rebuttal.lower()[:55]}."
-        body = f"Direct from our studio to your door. {focus}."
-        cta = "Order Direct"
+        price_str = f" ({mats['price']})" if mats["price"] else ""
+        phrase = _clean_text(phrases[idx % len(phrases)]) if phrases else (win_hl or mats["positioning"])
+        hl = f"{_short_phrase(phrase, 7)}{price_str}"
+        sub = f"{pname}: {offer or benefit}. {rebuttal}."
+        body = f"{trust_sig or mats['what']}. {focus}."
+        cta = cta_pick or "Order Direct"
 
-    return _clean_text(hl), _clean_text(sub), _clean_text(body), _clean_text(cta)
+    return (
+        _clean_text_unit(hl, g),
+        _clean_text_unit(sub, g),
+        _clean_text_unit(body, g),
+        _clean_text(cta),
+    )
 
 
 def _normalize_platform(platform: str | None) -> str:
@@ -761,6 +1413,7 @@ def _format_static_prompts(
     ref_asset: dict | None,
     visual_dna: dict | None,
     platform: str = "meta",
+    design_levers: dict | None = None,
 ) -> tuple[str, str]:
     plat = _normalize_platform(platform)
     hex_str = ", ".join(f"{c['name']} ({c['hex']})" for c in colors[:4])
@@ -775,6 +1428,11 @@ def _format_static_prompts(
         f" Match winning visual DNA: {visual_dna.get('layout_grammar', '')}; {visual_dna.get('visual_cues', '')}."
         if visual_dna else ""
     )
+    levers_note = ""
+    if isinstance(design_levers, dict) and design_levers:
+        lever_bits = [f"{k.replace('_', ' ')}: {v}" for k, v in design_levers.items() if v]
+        if lever_bits:
+            levers_note = f" Design Levers -> {', '.join(lever_bits)}."
     plat_tag = (
         "Google PMax / Demand Gen Static" if plat == "google"
         else ("Meta + Google Cross-Platform Static" if plat == "both" else "Paid Social Static")
@@ -787,14 +1445,14 @@ def _format_static_prompts(
 
     nano = _clean_text(
         f"[{layout['aspect_ratio']} {plat_tag} | {brand_name} | {layout['name']} | {stage}] "
-        f"{ref_note} Composition: {layout['composition']}{dna_note}{google_safe_note} "
+        f"{ref_note} Composition: {layout['composition']}{dna_note}{levers_note}{google_safe_note} "
         f"Color Palette: {hex_str}. Typography system: two-tone {head_font} headline container reading \"{headline}\" "
         f"with clean {body_font} subhead \"{subhead}\" and solid pill CTA \"{cta}\". "
         f"Brand rules: {must_str}. Avoid: {ban_str}. Zero em dashes, crisp photoreal product fidelity, no garbled text."
     )
     gpt_img = _clean_text(
         f"Create a high-converting {layout['aspect_ratio']} D2C static advertisement image ({plat_tag}) for {brand_name} featuring {pname}. "
-        f"Visual style and layout: {layout['name']} ({layout['composition']}). {ref_note}{dna_note}{google_safe_note} "
+        f"Visual style and layout: {layout['name']} ({layout['composition']}). {ref_note}{dna_note}{levers_note}{google_safe_note} "
         f"Use exact brand hex palette: {hex_str}. "
         f"Place a structured text container in {head_font} with headline '{headline}', subhead '{subhead}', and CTA badge '{cta}'. "
         f"Mandatory rules: {must_str}. Negative constraints: {ban_str}, no distorted logos, no extra fingers, no em dashes."
@@ -813,8 +1471,10 @@ def generate_static_batch(
     idea_payload: dict | None = None,
     use_ai: bool = True,
     platform: str = "meta",
+    design_levers: dict | None = None,
+    mutation_axis: str | None = None,
 ) -> dict:
-    """Generate a Brand-Brain-grounded batch of static ad concepts across 4 workflows."""
+    """Generate a Brand-Truth-grounded batch of static ad concepts across workflows with 8 Visual Levers & receipts."""
     root = Path(root)
     plat = _normalize_platform(platform)
     plat_specs = list(STATIC_PLATFORM_SPECS[plat])
@@ -825,6 +1485,8 @@ def generate_static_batch(
         "generate_50": "static_sprint",
         "recreate": "recreate_winner",
         "winner": "recreate_winner",
+        "iterate": "iterate_winner",
+        "iterate_winners": "iterate_winner",
         "pdp": "pdp_factory",
         "pdp_12": "pdp_factory",
         "photo": "photoshoot",
@@ -834,10 +1496,14 @@ def generate_static_batch(
     if norm_mode not in STATIC_MODES:
         raise ValueError(f"Unsupported static mode '{mode}'. Choose one of: {', '.join(STATIC_MODES)}")
 
+    eff_axis = str(mutation_axis or "").strip().lower()
+    if eff_axis and eff_axis not in MUTATION_AXES:
+        raise ValueError(f"Unsupported mutation_axis '{mutation_axis}'. Choose one of: {', '.join(MUTATION_AXES)}")
+    if norm_mode == "iterate_winner" and not eff_axis:
+        eff_axis = "hook"
+
     if count is None:
-        if norm_mode == "pdp_factory":
-            target_count = 12
-        elif norm_mode == "photoshoot":
+        if norm_mode in ("pdp_factory", "photoshoot"):
             target_count = 12
         else:
             target_count = 10
@@ -848,7 +1514,6 @@ def generate_static_batch(
     brand_name = _clean_text(ctx.get("brand_name") or Path(root).name)
     palette = _brand_palette(ctx)
     guardrails = _brand_guardrails_split(ctx)
-    # Retrieve typography directly from parsed brand guidelines
     gl = brand_brain.parse_brand_guidelines(root)
     typography = gl.get("typography") or {}
     usps = [_clean_text(u) for u in (ctx.get("usps") or []) if _clean_text(u)]
@@ -861,49 +1526,115 @@ def generate_static_batch(
 
     prod = _pick_product(ctx, eff_product_name)
     av = _pick_avatar(ctx, eff_avatar_name)
+    grounding, rag_res = _get_grounding_and_rag(
+        root,
+        f"static ad {norm_mode} {eff_axis} {prod['name']} {eff_angle}",
+        product=prod["name"],
+        avatar=av["name"],
+    )
     assets = _match_assets_for_product(root, prod["name"])
 
     batch_id = _new_id("sb")
     now = _now_iso()
     items: list[dict] = []
 
-    winners = (ctx.get("winning_ads") or {}).get("ads") or []
+    winners = _collect_winner_baselines(root, ctx, grounding)
     picked_winner = None
     if winners:
         if reference_id:
             ref_low = str(reference_id).strip().lower()
-            picked_winner = next((w for w in winners if ref_low in str(w.get("title") or "").lower() or ref_low in str(w.get("hook") or "").lower()), winners[0])
+            picked_winner = next(
+                (
+                    w for w in winners
+                    if ref_low in str(w.get("title") or "").lower()
+                    or ref_low in str(w.get("hook") or "").lower()
+                    or ref_low in str(w.get("takeaway") or "").lower()
+                ),
+                winners[0],
+            )
         else:
             picked_winner = winners[0]
 
+    avatars_pool = list(ctx.get("avatars") or [av])
     google_ratios = ("1.91:1", "1:1", "4:5")
 
     for idx in range(target_count):
         ref_asset = assets[idx % len(assets)] if assets else None
         stage = AWARENESS_STAGES[idx % len(AWARENESS_STAGES)]
         visual_dna = None
+        slot_av = avatars_pool[idx % len(avatars_pool)] if (eff_axis == "avatar" and avatars_pool) else av
+        slot_levers, mutated_lever_note = _resolve_design_levers(
+            design_levers,
+            grounding,
+            idx,
+            mutate_lever=(eff_axis == "visual_lever"),
+        )
+        baseline_label = prod["name"]
+        mutated_var = ""
 
-        if norm_mode == "recreate_winner":
-            win_src = winners[idx % len(winners)] if (winners and not reference_id) else (picked_winner or {})
+        if norm_mode in ("recreate_winner", "iterate_winner"):
+            win_src = (
+                (picked_winner or {})
+                if (norm_mode == "iterate_winner" or reference_id or not winners)
+                else winners[idx % len(winners)]
+            )
             base_layout = STATIC_LAYOUTS[idx % len(STATIC_LAYOUTS)]
+            baseline_label = _clean_text(win_src.get("title") or reference_id or "Historical Winner")
             visual_dna = {
-                "source_ad": _clean_text(win_src.get("title") or reference_id or "Historical Winner"),
+                "source_ad": baseline_label,
                 "source_format": _clean_text(win_src.get("format") or "Static"),
                 "source_hook": _clean_text(win_src.get("hook") or eff_angle or prod.get("positioning_angle") or ""),
                 "layout_grammar": _clean_text(win_src.get("visual") or base_layout["composition"]),
-                "why_worked": _clean_text(win_src.get("why_worked") or "High contrast focal hook + clear proof"),
+                "why_worked": _clean_text(win_src.get("why_worked") or "High contrast focal hook with verified proof"),
                 "visual_cues": _clean_text(win_src.get("takeaway") or "Lead with concrete detail and crisp headline block"),
+                "source": win_src.get("source") or "winning_ads",
             }
-            layout = {
-                "id": f"winner_dna_{base_layout['id']}",
-                "name": f"Winner DNA: {base_layout['name']}",
-                "aspect_ratio": google_ratios[idx % len(google_ratios)] if plat == "google" else base_layout["aspect_ratio"],
-                "lever": base_layout["lever"],
-                "composition": f"{visual_dna['layout_grammar']} adapted into {base_layout['name']} structure.",
-            }
-            hl, sub, body, cta = _static_copy_for_stage(stage, prod, av, eff_angle or visual_dna["source_hook"], usps, phrases, idx)
-            if idx == 0 and visual_dna["source_hook"]:
-                hl = _clean_text(visual_dna["source_hook"].upper())
+            if norm_mode == "iterate_winner" and eff_axis != "visual_lever":
+                # Hold baseline visual layout constant across slots during single-variable non-visual mutation
+                locked_layout = STATIC_LAYOUTS[0]
+                layout = {
+                    "id": f"iterate_{eff_axis}_{locked_layout['id']}",
+                    "name": f"Iterate ({eff_axis}): {locked_layout['name']}",
+                    "aspect_ratio": google_ratios[idx % len(google_ratios)] if plat == "google" else locked_layout["aspect_ratio"],
+                    "lever": f"1-Var Mutation: {eff_axis}",
+                    "composition": f"{visual_dna['layout_grammar']} held steady while mutating {eff_axis}.",
+                }
+            else:
+                layout = {
+                    "id": f"winner_dna_{base_layout['id']}",
+                    "name": f"Winner DNA: {base_layout['name']}",
+                    "aspect_ratio": google_ratios[idx % len(google_ratios)] if plat == "google" else base_layout["aspect_ratio"],
+                    "lever": f"1-Var Mutation: {eff_axis}" if eff_axis else base_layout["lever"],
+                    "composition": f"{visual_dna['layout_grammar']} adapted into {base_layout['name']} structure.",
+                }
+            slot_angle = eff_angle or visual_dna["source_hook"]
+            if eff_axis == "angle":
+                ang_spec = HEADLINE_ANGLE_TYPES[idx % len(HEADLINE_ANGLE_TYPES)]
+                slot_angle = f"{ang_spec['label']}: {eff_angle or prod.get('core_benefit') or visual_dna['source_hook']}"
+                mutated_var = f"angle -> {ang_spec['label']}"
+            elif eff_axis == "visual_lever":
+                mutated_var = f"visual_lever -> {mutated_lever_note}"
+            elif eff_axis == "avatar":
+                mutated_var = f"avatar -> {slot_av['name']}"
+            elif eff_axis == "offer":
+                mutated_var = f"offer -> slot {idx + 1}"
+            elif eff_axis == "hook":
+                mutated_var = f"hook -> {stage}"
+
+            hl, sub, body, cta = _static_copy_for_stage(
+                stage,
+                prod,
+                slot_av,
+                slot_angle,
+                usps,
+                phrases,
+                idx,
+                grounding=grounding,
+                baseline_ad=win_src,
+                mutation_axis=eff_axis or None,
+            )
+            if idx == 0 and visual_dna["source_hook"] and eff_axis not in ("hook", "avatar"):
+                hl = _clean_text_unit(visual_dna["source_hook"], grounding)
         elif norm_mode == "pdp_factory":
             slot = PDP_12_SLOTS[idx % len(PDP_12_SLOTS)]
             layout = {
@@ -914,9 +1645,9 @@ def generate_static_batch(
                 "composition": f"Two-layer PDP gallery frame ({slot['aspect_ratio']}). Photography layer anchored on real SKU; crisp HTML/CSS overlay text layer. {slot['goal']}",
             }
             stage = ("Product Aware", "Most Aware", "Solution Aware")[idx % 3]
-            hl = _clean_text(f"{prod['name']}: {slot['type']}".upper()[:52])
-            sub = _clean_text(slot["goal"])
-            body = _clean_text(f"{prod.get('key_features') or prod.get('core_benefit')}. {eff_angle}".strip(". "))
+            hl = _clean_text_unit(f"{prod['name']}: {slot['type']}"[:56], grounding)
+            sub = _clean_text_unit(slot["goal"], grounding)
+            body = _clean_text_unit(f"{prod.get('key_features') or prod.get('core_benefit')}. {eff_angle}".strip(". "), grounding)
             cta = "Gallery Frame"
         elif norm_mode == "photoshoot":
             shot = PHOTOSHOOT_CONCEPTS[idx % len(PHOTOSHOOT_CONCEPTS)]
@@ -928,9 +1659,9 @@ def generate_static_batch(
                 "composition": f"{shot['setting']}. Zero overlay text, pure campaign product photography anchored on real asset.",
             }
             stage = "Product Aware"
-            hl = _clean_text(f"{shot['name']} - {prod['name']}")
-            sub = _clean_text(f"Shot type: {shot['shot_type']} | {shot['setting']}")
-            body = _clean_text(f"Reference asset: {ref_asset['path']}" if ref_asset else f"Product spec: {prod.get('what_it_is')}")
+            hl = _clean_text_unit(f"{shot['name']} - {prod['name']}", grounding)
+            sub = _clean_text_unit(f"Shot type: {shot['shot_type']} | {shot['setting']}", grounding)
+            body = _clean_text_unit(f"Reference asset: {ref_asset['path']}" if ref_asset else f"Product spec: {prod.get('what_it_is')}", grounding)
             cta = "Campaign Photo"
         else:
             # static_sprint
@@ -938,9 +1669,25 @@ def generate_static_batch(
             layout = dict(base_layout)
             if plat == "google":
                 layout["aspect_ratio"] = google_ratios[idx % len(google_ratios)]
-            hl, sub, body, cta = _static_copy_for_stage(stage, prod, av, eff_angle, usps, phrases, idx)
+            hl, sub, body, cta = _static_copy_for_stage(
+                stage,
+                prod,
+                slot_av,
+                eff_angle,
+                usps,
+                phrases,
+                idx,
+                grounding=grounding,
+            )
             if idea and idx == 0 and idea.get("one_line_hook"):
-                sub = _clean_text(idea["one_line_hook"])
+                sub = _clean_text_unit(idea["one_line_hook"], grounding)
+
+        [hl, sub, body, cta], receipt = _clean_and_receipt(
+            [hl, sub, body, cta],
+            grounding,
+            rag_res,
+            baseline_used=baseline_label,
+        )
 
         nano_p, gpt_p = _format_static_prompts(
             brand_name=brand_name,
@@ -956,6 +1703,7 @@ def generate_static_batch(
             ref_asset=ref_asset,
             visual_dna=visual_dna,
             platform=plat,
+            design_levers=slot_levers,
         )
 
         item_id = _new_id("st")
@@ -964,6 +1712,9 @@ def generate_static_batch(
             "batch_id": batch_id,
             "slot_number": idx + 1,
             "mode": norm_mode,
+            "mutation_axis": eff_axis or None,
+            "mutated_variable": mutated_var or None,
+            "baseline_ad": baseline_label,
             "platform": plat,
             "platform_specs": plat_specs,
             "awareness_stage": stage,
@@ -972,16 +1723,18 @@ def generate_static_batch(
             "scroll_stop_lever": layout["lever"],
             "aspect_ratio": layout["aspect_ratio"],
             "product": prod["name"],
-            "avatar": av["name"],
+            "avatar": slot_av["name"],
             "angle": eff_angle or prod.get("positioning_angle") or "Core benefit",
             "headline": hl,
             "subhead": sub,
             "body_copy": body,
             "cta": cta,
+            "design_levers": slot_levers,
             "colors": palette,
             "guardrails_applied": guardrails,
             "reference_asset": ref_asset,
             "visual_dna": visual_dna,
+            "grounding_receipt": receipt,
             "prompt_nano_banana": nano_p,
             "prompt_gpt_image": gpt_p,
             "brain_hash": ctx["brain_hash"],
@@ -994,9 +1747,19 @@ def generate_static_batch(
             "created_at": now,
         }))
 
+    batch_receipt = items[0]["grounding_receipt"] if items else {
+        "score": 100,
+        "passed": True,
+        "violations": [],
+        "grounding_hits": [],
+        "truth_sources": _collect_truth_sources(grounding, rag_res),
+        "baseline_used": prod["name"],
+        "rag_cards": [str(c.get("id") or "") for c in (rag_res or {}).get("cards") or [] if c.get("id")],
+    }
     batch = _clean_obj({
         "id": batch_id,
         "mode": norm_mode,
+        "mutation_axis": eff_axis or None,
         "platform": plat,
         "platform_specs": plat_specs,
         "count": len(items),
@@ -1004,8 +1767,10 @@ def generate_static_batch(
         "avatar": av["name"],
         "angle": eff_angle,
         "reference_id": reference_id,
+        "design_levers": design_levers or {},
         "idea_id": idea.get("id") if idea else None,
         "brain_hash": ctx["brain_hash"],
+        "grounding_receipt": batch_receipt,
         "item_ids": [it["id"] for it in items],
         "created_at": now,
     })
@@ -1022,7 +1787,861 @@ def generate_static_batch(
         "platform": plat,
         "platform_specs": plat_specs,
         "brain_hash": ctx["brain_hash"],
+        "grounding_receipt": batch_receipt,
     }
+
+
+def generate_headline_angles(
+    root: Path,
+    *,
+    product: str | None = None,
+    avatar: str | None = None,
+    angle: str = "",
+) -> dict:
+    """Generate 5 distinct rhetorical headline angles strictly grounded in Brand Truth & cleaned via clean_slop_copy."""
+    root = Path(root)
+    ctx = brand_brain.compile_context(root, "creative_static")
+    prod = _pick_product(ctx, product)
+    av = _pick_avatar(ctx, avatar)
+    grounding, rag_res = _get_grounding_and_rag(
+        root,
+        f"5 headline angles {prod['name']} {angle}",
+        product=prod["name"],
+        avatar=av["name"],
+    )
+    mats = _grounding_materials(grounding, prod, av, angle)
+    pname = mats["pname"]
+    pain = mats["pains"][0]
+    quote = mats["quotes"][0] if mats["quotes"] else ""
+    rebuttal = mats["rebuttals"][0]
+    win_hl = mats["win_headlines"][0] if mats["win_headlines"] else ""
+    offer = mats["offers"][0] if mats["offers"] else ""
+    trust = mats["trust"][0] if mats["trust"] else ""
+    exp_note = mats["exp_notes"][0] if mats["exp_notes"] else ""
+    focus_note = f" ({mats['focus']})" if angle else ""
+
+    raw_specs = [
+        (
+            "Problem-First",
+            f"End {_short_phrase(pain, 7).lower()} before it ruins another day",
+            f"{pname} fixes {pain.lower()} with {_cut(mats['features'].lower(), 70)}.",
+            f"Grounded in {mats['avatar_name']} primary pain point.",
+            mats["ctas"][0],
+        ),
+        (
+            "Specific Proof",
+            win_hl or (_cut(quote, 72) if quote else f"{pname}: {_short_phrase(mats['features'], 7)}"),
+            f"{exp_note or trust or quote or mats['benefit']}{focus_note}.",
+            "Grounded in verified customer quotes and winning historical ads.",
+            mats["ctas"][1 % len(mats["ctas"])],
+        ),
+        (
+            "Objection Flip",
+            f"Still wondering if {pname} holds up? Check {_cut(rebuttal.lower(), 46)}",
+            f"{rebuttal}. {offer or mats['features']}.",
+            "Turns top buyer hesitation directly into the primary proof point.",
+            "See Proof",
+        ),
+        (
+            "Identity Callout",
+            f"For {mats['avatar_name'].replace('The ', '')}s who refuse {_short_phrase(pain, 5).lower()}",
+            f"Engineered for {mats['driver'].lower()} with {_cut(mats['features'].lower(), 65)}.",
+            f"Speaks directly to {mats['avatar_name']} identity and standards.",
+            mats["ctas"][2 % len(mats["ctas"])],
+        ),
+        (
+            "Direct Benefit",
+            f"{pname}: {_short_phrase(mats['benefit'], 8)}" + (f" ({mats['price']})" if mats["price"] else ""),
+            f"{mats['positioning']}. {offer or trust or rebuttal}.",
+            "Plain-spoken product outcome paired with direct storefront offer.",
+            mats["ctas"][-1],
+        ),
+    ]
+
+    angles_out: list[dict] = []
+    all_lines: list[str] = []
+    for meta, (ang_label, hl_raw, sub_raw, why_raw, cta_raw) in zip(HEADLINE_ANGLE_TYPES, raw_specs):
+        [hl_c, sub_c, why_c, cta_c], item_rcpt = _clean_and_receipt(
+            [hl_raw, sub_raw, why_raw, cta_raw],
+            grounding,
+            rag_res,
+            baseline_used=win_hl or prod["name"],
+        )
+        all_lines.extend([hl_c, sub_c])
+        angles_out.append(_clean_obj({
+            "id": meta["id"],
+            "angle_type": ang_label,
+            "role": meta["role"],
+            "headline": hl_c,
+            "subhead": sub_c,
+            "why_it_works": why_c,
+            "cta": cta_c,
+            "grounding_receipt": item_rcpt,
+        }))
+
+    _, pack_receipt = _clean_and_receipt(
+        all_lines,
+        grounding,
+        rag_res,
+        baseline_used=win_hl or prod["name"],
+    )
+    payload = _clean_obj({
+        "ok": True,
+        "brand_name": mats["brand_name"],
+        "product": pname,
+        "avatar": av["name"],
+        "angle_focus": mats["focus"],
+        "headlines": angles_out,
+        "angles": angles_out,
+        "grounding_receipt": pack_receipt,
+        "created_at": _now_iso(),
+    })
+    _write_json(_desk_dir(root) / "headline_angles.json", payload)
+    return payload
+
+
+# ================================================================== STRATEGIC CREATIVE AUDIT
+
+_AUDIT_STOPWORDS = frozenset({
+    "about", "after", "again", "also", "back", "been", "before", "being", "best", "both", "cant", "come", "could",
+    "does", "doesnt", "done", "dont", "each", "even", "every", "from", "gets", "give", "have", "here", "into",
+    "just", "keep", "know", "like", "look", "made", "make", "many", "more", "most", "much", "need", "only", "other",
+    "over", "really", "same", "should", "some", "such", "take", "than", "that", "their", "them", "then", "there",
+    "these", "they", "thing", "this", "those", "through", "very", "want", "well", "were", "what", "when", "where",
+    "which", "while", "will", "with", "without", "would", "your", "yours", "youre", "still", "shop", "today",
+})
+_AUDIT_OFFER_RE = re.compile(
+    r"(\d+\s?%\s?off|\bflat\s+\S+\s+off\b|\bsale\b|\bdiscount\w*|\bcoupon\b|\bpromo\b|\buse code\b|\bcode\s+[A-Z0-9]{3,}"
+    r"|\bfree (?:shipping|delivery|gift)\b|\boffer\b|\bdeal\b|\bbogo\b|\bbuy \d|\u20b9\s?\d|\brs\.?\s?\d|\$\s?\d)",
+    re.I,
+)
+_AUDIT_COMPARE_RE = re.compile(r"\b(vs\.?|versus|unlike|compared|instead of|better than|alternatives?|switch(?:ed|ing)? (?:to|from))\b", re.I)
+_AUDIT_MECHANISM_RE = re.compile(r"\b(how it works|made with|built with|made from|designed to|engineered|formula|mechanism|because it)\b", re.I)
+_AUDIT_PROOF_RE = re.compile(r"\b(reviews?|rated|stars?|customers|bestsell\w*|best-sell\w*|loved by|verified|ratings?)\b", re.I)
+_AUDIT_PROBLEM_RE = re.compile(r"\b(tired of|no more|stop|struggl\w*|problem|hate|worried|annoy\w*|never again|sick of|fed up|ruin\w*)\b", re.I)
+_AUDIT_CURIOSITY_RE = re.compile(r"^(why|the secret|nobody|no one|here'?s why|this is why|the reason|what (?:nobody|no one)|the truth)\b", re.I)
+_AUDIT_VOICE_RE = re.compile(r"^(?:[\"'\u201c\u2018]|i\b|i'm\b|i've\b|my\b|we\b|we're\b)", re.I)
+
+_AUDIT_STAGE_PLAIN: dict[str, str] = {
+    "Unaware": "people who do not know they have the problem yet",
+    "Problem Aware": "people who feel the problem but do not know a fix",
+    "Solution Aware": "people comparing fixes who have not looked at your product",
+    "Product Aware": "people who know your product but have not bought",
+    "Most Aware": "people ready to buy who are waiting for the right offer",
+}
+
+_AUDIT_DIM_HELP: dict[str, str] = {
+    "personas": "The buyer types in your brand files. An ad counts for a buyer when its words match that buyer's pains, hooks or quotes.",
+    "desires": "What each buyer wants most, from your brand files. An ad counts when its words match that want.",
+    "awareness": "How much the buyer already knows. Offers speak to ready buyers; reviews to people who know you; comparisons to people weighing fixes; pains to people who feel the problem; stories to everyone else.",
+    "hook_types": "How the first line opens: a question, a pain, a number, a customer's words, a puzzle, an offer, a comparison or a plain statement.",
+    "formats": "Still image, video, carousel or catalog ad, from your ad library and ad copy files.",
+}
+
+_AUDIT_DIM_LABELS: dict[str, str] = {
+    "personas": "Buyers",
+    "desires": "Buyer wants",
+    "awareness": "Buyer stage",
+    "hook_types": "Hook type",
+    "formats": "Format",
+}
+
+
+def _audit_tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z][a-z']{3,}", str(text or "").lower()) if w.replace("'", "") not in _AUDIT_STOPWORDS}
+
+
+def _audit_float(val) -> float | None:
+    try:
+        f = float(str(val).strip())
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(f) or math.isinf(f):
+        return None
+    return f
+
+
+def _audit_read_csv(path: Path, limit: int) -> list[dict]:
+    if not Path(path).is_file():
+        return []
+    rows: list[dict] = []
+    try:
+        with Path(path).open(encoding="utf-8", errors="replace", newline="") as fh:
+            for i, row in enumerate(csv.DictReader(fh)):
+                if i >= limit:
+                    break
+                rows.append(row)
+    except (OSError, csv.Error):
+        return []
+    return rows
+
+
+def _audit_format(*raw) -> str:
+    s = " ".join(str(x or "") for x in raw).lower()
+    if not s.strip():
+        return ""
+    if re.search(r"dpa|catalog|catalogue|product_set", s):
+        return "Catalog ad"
+    if "carousel" in s:
+        return "Carousel"
+    if re.search(r"video|reel|mp4|ugc", s):
+        return "Video"
+    if re.search(r"image|static|photo|single|picture|jpe?g|png", s):
+        return "Static image"
+    return ""
+
+
+def _audit_hook_type(hook: str, pain_tokens: set[str]) -> str:
+    s = _clean_text(hook)
+    if not s:
+        return ""
+    if _AUDIT_OFFER_RE.search(s):
+        return "Offer"
+    if "?" in s:
+        return "Question"
+    if _AUDIT_VOICE_RE.match(s):
+        return "Customer voice"
+    if _AUDIT_COMPARE_RE.search(s):
+        return "Comparison"
+    if re.search(r"\d", s):
+        return "Proof or number"
+    if _AUDIT_CURIOSITY_RE.match(s):
+        return "Curiosity"
+    if _AUDIT_PROBLEM_RE.search(s) or (pain_tokens and len(_audit_tokens(s) & pain_tokens) >= 2):
+        return "Problem callout"
+    return "Bold statement"
+
+
+def _audit_awareness(text: str, brand_tokens: set[str], pain_tokens: set[str]) -> str:
+    s = _clean_text(text)
+    if not s:
+        return ""
+    if _AUDIT_OFFER_RE.search(s):
+        return "Most Aware"
+    if _AUDIT_PROOF_RE.search(s):
+        return "Product Aware"
+    if _AUDIT_COMPARE_RE.search(s) or _AUDIT_MECHANISM_RE.search(s):
+        return "Solution Aware"
+    toks = _audit_tokens(s)
+    if _AUDIT_PROBLEM_RE.search(s) or (pain_tokens and len(toks & pain_tokens) >= 2):
+        return "Problem Aware"
+    if brand_tokens and toks & brand_tokens:
+        return "Product Aware"
+    return "Unaware"
+
+
+def _audit_best_match(toks: set[str], options: list[tuple[str, set[str]]]) -> str:
+    best, best_n, tie = "", 0, False
+    for label, otoks in options:
+        n = len(toks & otoks)
+        if n > best_n:
+            best, best_n, tie = label, n, False
+        elif n == best_n and n > 0:
+            tie = True
+    return "" if (best_n == 0 or tie) else best
+
+
+def _audit_norm_entropy(counts: list[int], k: int) -> float | None:
+    n = sum(c for c in counts if c > 0)
+    kk = min(int(k), n)
+    if n < 2 or kk < 2:
+        return None
+    h_val = -sum((c / n) * math.log(c / n) for c in counts if c > 0)
+    return max(0.0, min(1.0, h_val / math.log(kk)))
+
+
+def _audit_collect_records(root: Path, ctx: dict, brand_tokens: set[str]) -> tuple[list[dict], list[dict]]:
+    """Gather every ad the brand ran (and every desk draft) from its own files only. Returns (records, sources)."""
+    root = Path(root)
+    records: dict[str, dict] = {}
+
+    def _key(ad_id: str, headline: str, body: str) -> str:
+        if ad_id:
+            return f"id:{ad_id}"
+        return "tx:" + re.sub(r"\s+", " ", f"{headline}|{body[:80]}".lower()).strip()
+
+    def _upsert(rec: dict) -> None:
+        k = _key(rec.get("ad_id") or "", rec.get("headline") or "", rec.get("body") or "")
+        if k in ("tx:|", "tx:"):
+            return
+        cur = records.get(k)
+        if cur is None:
+            records[k] = rec
+            return
+        for fld, val in rec.items():
+            if val in (None, "", 0, 0.0) or fld == "source":
+                continue
+            if cur.get(fld) in (None, "", 0, 0.0):
+                cur[fld] = val
+        if rec.get("source") and rec["source"] not in cur.setdefault("sources", [cur.get("source")]):
+            cur["sources"].append(rec["source"])
+
+    counts = {"ad_copy_repo": 0, "warehouse": 0, "winning_ads": 0, "library": 0, "library_copy": 0, "drafts": 0}
+
+    repo = _read_json(root / "playbooks" / "ad_copy_repo.json", {})
+    for ad in (repo.get("items") if isinstance(repo, dict) else []) or []:
+        if not isinstance(ad, dict):
+            continue
+        counts["ad_copy_repo"] += 1
+        _upsert({
+            "ad_id": str(ad.get("ad_id") or ""),
+            "name": _clean_text(ad.get("ad_name") or ad.get("headline") or ""),
+            "headline": _clean_text(ad.get("headline") or ""),
+            "body": _clean_text(ad.get("primary_text") or ""),
+            "format": _audit_format(ad.get("format")),
+            "spend": _audit_float(ad.get("spend")) or 0.0,
+            "roas": _audit_float(ad.get("roas")),
+            "in_market": True,
+            "source": "ad_copy_repo",
+        })
+
+    for ad in brand_grounding._read_duckdb_ad_copy(root, limit=200):  # noqa: SLF001
+        counts["warehouse"] += 1
+        _upsert({
+            "ad_id": str(ad.get("ad_id") or ""),
+            "name": _clean_text(ad.get("ad_name") or ""),
+            "headline": _clean_text(ad.get("headline") or ""),
+            "body": _clean_text(ad.get("primary_text") or ""),
+            "format": _audit_format(ad.get("format")),
+            "spend": _audit_float(ad.get("spend")) or 0.0,
+            "roas": _audit_float(ad.get("roas")),
+            "in_market": True,
+            "source": "warehouse",
+        })
+
+    for w in (ctx.get("winning_ads") or {}).get("ads") or []:
+        if not isinstance(w, dict):
+            continue
+        counts["winning_ads"] += 1
+        _upsert({
+            "ad_id": "",
+            "name": _clean_text(w.get("title") or ""),
+            "headline": _clean_text(w.get("hook") or w.get("headline") or ""),
+            "body": "",
+            "format": _audit_format(w.get("format")),
+            "spend": 0.0,
+            "roas": None,
+            "in_market": True,
+            "source": "winning_ads",
+        })
+
+    lib = root / "creative_library"
+    copy_by_id: dict[str, dict] = {}
+    for row in _audit_read_csv(lib / "copy" / "meta_ad_copies.csv", 3000):
+        ad_id = str(row.get("ad_id") or "").strip()
+        if not ad_id:
+            continue
+        cur = copy_by_id.setdefault(ad_id, {"title": "", "body": "", "format": ""})
+        if not cur["title"] and row.get("title"):
+            cur["title"] = _clean_text(row["title"])
+        if not cur["body"] and row.get("body"):
+            cur["body"] = _clean_text(row["body"])
+        if not cur["format"] and row.get("format"):
+            cur["format"] = row["format"]
+    counts["library_copy"] = len(copy_by_id)
+
+    seen_lib: set[str] = set()
+    for row in _audit_read_csv(lib / "manifest.csv", 1500):
+        ad_id = str(row.get("ad_id") or "").strip()
+        if not ad_id:
+            continue
+        seen_lib.add(ad_id)
+        cp = copy_by_id.get(ad_id) or {}
+        counts["library"] += 1
+        _upsert({
+            "ad_id": ad_id,
+            "name": _clean_text(row.get("ad_name") or ""),
+            "headline": cp.get("title") or "",
+            "body": cp.get("body") or "",
+            "format": _audit_format(row.get("media_type"), row.get("format_detail")) or _audit_format(cp.get("format")),
+            "spend": _audit_float(row.get("spend")) or 0.0,
+            "roas": _audit_float(row.get("roas")),
+            "hook_rate": _audit_float(row.get("hook_rate_3s")),
+            "hold_rate": _audit_float(row.get("hold_rate_3s")),
+            "in_market": True,
+            "source": "library",
+        })
+    for ad_id, cp in copy_by_id.items():
+        if ad_id in seen_lib:
+            continue
+        _upsert({
+            "ad_id": ad_id,
+            "name": "",
+            "headline": cp.get("title") or "",
+            "body": cp.get("body") or "",
+            "format": _audit_format(cp.get("format")),
+            "spend": 0.0,
+            "roas": None,
+            "in_market": True,
+            "source": "library_copy",
+        })
+
+    # Desk drafts (not yet in market)
+    for it in (_load_static_state(root).get("items") or [])[:250]:
+        if not isinstance(it, dict):
+            continue
+        counts["drafts"] += 1
+        _upsert({
+            "ad_id": f"draft:{it.get('id')}",
+            "name": _clean_text(it.get("layout_type") or ""),
+            "headline": _clean_text(it.get("headline") or ""),
+            "body": _clean_text(f"{it.get('subhead') or ''} {it.get('body_copy') or ''}"),
+            "format": "Static image",
+            "awareness": it.get("awareness_stage") if it.get("awareness_stage") in AWARENESS_STAGES else "",
+            "persona_hint": _clean_text(it.get("avatar") or ""),
+            "in_market": False,
+            "source": "desk_static",
+        })
+    for summ in list_video_projects(root)[:40]:
+        try:
+            proj = _read_json(_video_project_path(root, str(summ.get("id") or "")), {})
+        except ValueError:
+            proj = {}
+        s1 = ((proj or {}).get("stages") or {}).get("script") or {}
+        outline = s1.get("beat_outline") or {}
+        counts["drafts"] += 1
+        _upsert({
+            "ad_id": f"draft:{summ.get('id')}",
+            "name": _clean_text(summ.get("title") or ""),
+            "headline": _clean_text(outline.get("Hook") or ""),
+            "body": _clean_text(" ".join(str(outline.get(k) or "") for k in ("Setup", "Demo", "Turn", "CTA"))),
+            "format": "Video",
+            "persona_hint": _clean_text((((proj or {}).get("stages") or {}).get("avatar") or {}).get("selected_avatar", {}).get("name") or ""),
+            "in_market": False,
+            "source": "desk_video",
+        })
+
+    sources = [
+        {"key": "ad_copy_repo", "label": "Past ad copy file", "count": counts["ad_copy_repo"]},
+        {"key": "warehouse", "label": "Ads in your Meta data", "count": counts["warehouse"]},
+        {"key": "winning_ads", "label": "Winning ads list", "count": counts["winning_ads"]},
+        {"key": "library", "label": "Ad library (spend, hook and hold)", "count": counts["library"]},
+        {"key": "library_copy", "label": "Ad library copy", "count": counts["library_copy"]},
+        {"key": "drafts", "label": "Drafts made on this desk", "count": counts["drafts"]},
+    ]
+    return list(records.values()), sources
+
+
+def _audit_strip_quote(text: str) -> str:
+    """Drop the reviewer credit and wrapping quote marks from a brand quote."""
+    s = _clean_text(text)
+    s = re.sub(r"\s*\([^)]{1,60}\)\s*[\"'\u201d]?\s*$", "", s)
+    return s.strip(" \"'\u201c\u201d\u2018\u2019")
+
+
+def _audit_example_for_hook(hook_type: str, mats: dict) -> str:
+    """One example opening line per hook type, built only from the brand's own words (never invents a number or offer)."""
+    pname = mats["pname"]
+    pain = _short_phrase(mats["pains"][0], 10) if mats["pains"] else ""
+    quote = _audit_strip_quote(mats["quotes"][0]) if mats["quotes"] else ""
+    if hook_type == "Question":
+        return f"Still dealing with {pain.lower()}?" if pain else ""
+    if hook_type == "Problem callout":
+        return f"{pain}. There is a simpler fix." if pain else ""
+    if hook_type == "Proof or number":
+        for cand in [*mats["usps"], *mats["quotes"], *mats["trust"], mats["features"]]:
+            if re.search(r"\d", str(cand or "")):
+                return _short_phrase(cand, 14)
+        return ""
+    if hook_type == "Customer voice":
+        return f"\"{_short_phrase(quote, 18)}\"" if quote else ""
+    if hook_type == "Curiosity":
+        return f"Why {pain.lower()} keeps happening" if pain else ""
+    if hook_type == "Offer":
+        return mats["offers"][0] if mats["offers"] else ""
+    if hook_type == "Comparison":
+        return f"{pname} vs the usual pick: {_short_phrase(mats['features'], 8)}"
+    if hook_type == "Bold statement":
+        return mats["phrases"][0] if mats["phrases"] else mats["positioning"]
+    return ""
+
+
+def run_strategic_creative_audit(root: Path, *, product: str | None = None) -> dict:
+    """Gap audit of the brand's creative mix (buyer wants, buyer stages, hook types, buyers, formats),
+    a Hook x Hold read on past videos, and an Andromeda diversity score.
+
+    Built only from the brand's own files (Brand Brain, ad copy, ad library, Meta data, desk drafts).
+    Deterministic, no network, no AI call. Every number is a count or a ratio of the brand's own data.
+    Writes outputs/creative_desk/strategic_audit.json.
+    """
+    root = Path(root)
+    ctx = brand_brain.compile_context(root, "creative_static")
+    prod = _pick_product(ctx, product)
+    av_default = _pick_avatar(ctx, None)
+    grounding, rag_res = _get_grounding_and_rag(
+        root,
+        f"creative strategy audit gaps hooks formats awareness {prod['name']}",
+        product=prod["name"],
+    )
+    mats = _grounding_materials(grounding, prod, av_default)
+    brand_name = _clean_text(ctx.get("brand_name") or root.name)
+
+    brand_tokens = _audit_tokens(brand_name)
+    for p in ((ctx.get("products") or {}).get("catalog") or []):
+        brand_tokens |= _audit_tokens(p.get("name") or "")
+    brand_tokens |= _audit_tokens(prod.get("name") or "")
+
+    ctx_avatars = [a for a in (ctx.get("avatars") or []) if isinstance(a, dict) and a.get("name")]
+    pain_tokens: set[str] = set()
+    for a in ctx_avatars:
+        for pp in a.get("pain_points") or []:
+            pain_tokens |= _audit_tokens(pp)
+    pain_tokens -= brand_tokens
+
+    # Buyers (personas) and their wants (desires), from the brand's files only
+    analysis = _read_json(root / "playbooks" / "creative_analysis.json", {})
+    syn = (analysis.get("synthesis") if isinstance(analysis, dict) else None) or {}
+    syn_is_real = bool(syn.get("ai"))  # the offline fallback avatars are templates, not the brand's data
+    persona_opts: list[tuple[str, set[str]]] = []
+    desire_opts: list[tuple[str, set[str]]] = []
+    seen_p: set[str] = set()
+    seen_d: set[str] = set()
+
+    def _add_desire(text: str) -> None:
+        lab = _short_phrase(text, 9)
+        if lab and lab.lower() not in seen_d:
+            toks = _audit_tokens(text) - brand_tokens
+            if toks:
+                seen_d.add(lab.lower())
+                desire_opts.append((lab, toks))
+
+    for a in ctx_avatars:
+        nm = _clean_text(a.get("name"))
+        if not nm or nm.lower() in seen_p:
+            continue
+        bits = [a.get("role"), a.get("emotional_driver"), *(a.get("pain_points") or []), *(a.get("hooks") or []), *(a.get("quotes") or [])]
+        for ob in a.get("objections") or []:
+            if isinstance(ob, dict):
+                bits.append(ob.get("objection"))
+        toks = set()
+        for b in bits:
+            toks |= _audit_tokens(b)
+        toks -= brand_tokens
+        seen_p.add(nm.lower())
+        persona_opts.append((nm, toks))
+        if a.get("emotional_driver"):
+            _add_desire(a["emotional_driver"])
+    if syn_is_real:
+        for a in syn.get("customer_avatars") or []:
+            if not isinstance(a, dict):
+                continue
+            nm = _clean_text(a.get("name"))
+            if nm and nm.lower() not in seen_p:
+                toks = set()
+                for b in (a.get("psychographics"), a.get("core_desire"), a.get("main_objection"), a.get("best_categories")):
+                    toks |= _audit_tokens(b)
+                toks -= brand_tokens
+                seen_p.add(nm.lower())
+                persona_opts.append((nm, toks))
+            if a.get("core_desire"):
+                _add_desire(a["core_desire"])
+    persona_opts = persona_opts[:6]
+    desire_opts = desire_opts[:8]
+    persona_names = [p for p, _ in persona_opts]
+
+    records, sources = _audit_collect_records(root, ctx, brand_tokens)
+
+    # Classify every record deterministically
+    for r in records:
+        hook_line = r.get("headline") or brand_grounding._first_hook_line(r.get("body") or "")  # noqa: SLF001
+        full = _clean_text(f"{r.get('headline') or ''}. {r.get('body') or ''}").strip(". ")
+        r["has_copy"] = len(full) >= 8
+        if r["has_copy"]:
+            toks = _audit_tokens(full) - brand_tokens
+            r["hook_type"] = _audit_hook_type(hook_line or full, pain_tokens)
+            r["awareness"] = r.get("awareness") or _audit_awareness(full, brand_tokens, pain_tokens)
+            hint = (r.get("persona_hint") or "").lower()
+            explicit = next((p for p in persona_names if hint and (hint == p.lower() or hint in p.lower() or p.lower() in hint)), "")
+            r["persona"] = explicit or _audit_best_match(toks, persona_opts)
+            r["desire"] = _audit_best_match(toks, desire_opts)
+        else:
+            r["hook_type"] = r["awareness"] = r["persona"] = r["desire"] = ""
+
+    in_market = [r for r in records if r.get("in_market")]
+    drafts = [r for r in records if not r.get("in_market")]
+    with_copy = [r for r in in_market if r["has_copy"]]
+
+    def _dim(key: str, values: list[str], field: str, needs_copy: bool = True) -> dict:
+        rows = []
+        for v in values:
+            im = sum(1 for r in in_market if r.get(field) == v)
+            dr = sum(1 for r in drafts if r.get(field) == v)
+            rows.append({"value": v, "in_market": im, "drafts": dr, "status": "covered" if im else ("drafted" if dr else "gap")})
+        pool = with_copy if needs_copy else [r for r in in_market if r.get("format") or r.get("has_copy")]
+        not_clear = sum(1 for r in pool if not r.get(field))
+        covered = sum(1 for x in rows if x["status"] == "covered")
+        return {
+            "key": key,
+            "label": _AUDIT_DIM_LABELS[key],
+            "help": _AUDIT_DIM_HELP[key],
+            "values": rows,
+            "covered": covered,
+            "total": len(values),
+            "coverage_pct": round(100 * covered / len(values)) if values else None,
+            "not_clear": not_clear,
+            "status": "ok" if values else "no_brand_data",
+        }
+
+    dimensions = {
+        "personas": _dim("personas", persona_names, "persona"),
+        "desires": _dim("desires", [d for d, _ in desire_opts], "desire"),
+        "awareness": _dim("awareness", list(AWARENESS_STAGES), "awareness"),
+        "hook_types": _dim("hook_types", list(AUDIT_HOOK_TYPES), "hook_type"),
+        "formats": _dim("formats", list(AUDIT_FORMATS), "format", needs_copy=False),
+    }
+
+    # ---- Hook x Hold 2x2 on the brand's own past videos (rates from the ad library)
+    vids = [
+        r for r in in_market
+        if r.get("format") == "Video" and r.get("hook_rate") is not None and r.get("hold_rate") is not None and (r.get("spend") or 0) > 0
+    ]
+    hook_hold: dict = {
+        "status": "not_enough_data",
+        "videos": len(vids),
+        "help": (
+            "Hook rate: the share of people shown the video who watched 3 seconds. Hold rate: the share of those who "
+            "kept watching to the end. The lines are the middle value of your own videos."
+        ),
+        "quadrants": [],
+        "needs": "At least 4 past videos with spend, and hook and hold rates in the ad library (sync your Meta data).",
+    }
+    if len(vids) >= 4:
+        import statistics  # noqa: PLC0415
+
+        hook_mid = statistics.median([v["hook_rate"] for v in vids])
+        hold_mid = statistics.median([v["hold_rate"] for v in vids])
+        quad_defs = [
+            ("keep", "Stops the scroll and keeps them", True, True, "Scale these. Make new versions that keep the same opening and middle."),
+            ("fix_middle", "Stops the scroll, then loses them", True, False, "Keep the opening. Fix the middle: show the product working sooner."),
+            ("fix_opening", "Weak opening, strong middle", False, True, "Keep the body. Test new opening lines from the hook pack."),
+            ("drop", "Neither", False, False, "Stop making more like these."),
+        ]
+        quads = []
+        for qid, qlabel, hi_hook, hi_hold, advice in quad_defs:
+            members = [
+                v for v in vids
+                if (v["hook_rate"] >= hook_mid) == hi_hook and (v["hold_rate"] >= hold_mid) == hi_hold
+            ]
+            members.sort(key=lambda v: -(v.get("spend") or 0))
+            quads.append({
+                "id": qid,
+                "label": qlabel,
+                "high_hook": hi_hook,
+                "high_hold": hi_hold,
+                "count": len(members),
+                "spend": round(sum(v.get("spend") or 0 for v in members), 2),
+                "advice": advice,
+                "examples": [
+                    {
+                        "name": _short_phrase(v.get("name") or v.get("headline") or "Video ad", 10),
+                        "hook_rate_pct": round(100 * v["hook_rate"], 1),
+                        "hold_rate_pct": round(100 * v["hold_rate"], 1),
+                        "spend": round(v.get("spend") or 0, 2),
+                    }
+                    for v in members[:3]
+                ],
+            })
+        hook_hold.update({
+            "status": "ok",
+            "hook_line_pct": round(100 * hook_mid, 1),
+            "hold_line_pct": round(100 * hold_mid, 1),
+            "quadrants": quads,
+            "needs": "",
+        })
+
+    # ---- Andromeda diversity score (how different the ads look and read to Meta)
+    div_pool = in_market if len(in_market) >= 3 else records
+    div_copy = [r for r in div_pool if r.get("has_copy")]
+    components: list[dict] = []
+
+    def _component(key: str, label: str, values: list[str], field: str, pool: list[dict]) -> None:
+        val = _audit_norm_entropy([sum(1 for r in pool if r.get(field) == v) for v in values], len(values))
+        if val is not None:
+            components.append({"key": key, "label": label, "value": round(val, 3)})
+
+    _component("formats", "Formats", list(AUDIT_FORMATS), "format", [r for r in div_pool if r.get("format")])
+    _component("hook_types", "Hook types", list(AUDIT_HOOK_TYPES), "hook_type", div_copy)
+    _component("awareness", "Buyer stages", list(AWARENESS_STAGES), "awareness", div_copy)
+    if len(persona_names) >= 2:
+        _component("personas", "Buyers", persona_names, "persona", [r for r in div_copy if r.get("persona")])
+
+    # Wording: group near-identical ads (Meta tends to treat them as one)
+    clusters: list[dict] = []
+    for r in div_copy[:400]:
+        toks = _audit_tokens(f"{r.get('headline') or ''} {' '.join(str(r.get('body') or '').split()[:24])}")
+        if len(toks) < 3:
+            continue
+        placed = False
+        for c in clusters:
+            inter = len(toks & c["toks"])
+            union = len(toks | c["toks"]) or 1
+            if inter / union >= 0.6:
+                c["members"].append(r)
+                placed = True
+                break
+        if not placed:
+            clusters.append({"toks": toks, "members": [r]})
+    n_clustered = sum(len(c["members"]) for c in clusters)
+    if n_clustered >= 2:
+        components.append({"key": "wording", "label": "Wording", "value": round(len(clusters) / n_clustered, 3)})
+    near_dupes = [
+        {
+            "size": len(c["members"]),
+            "examples": [_short_phrase(m.get("headline") or m.get("name") or "", 10) for m in c["members"][:3]],
+        }
+        for c in sorted(clusters, key=lambda c: -len(c["members"]))
+        if len(c["members"]) >= 2
+    ][:5]
+
+    tags = ((grounding.get("creative_intelligence") or {}).get("tags_v2") or {})
+    if int(tags.get("total_files") or 0) >= 3:
+        look_vals = []
+        for tk in ("shot_type", "setting"):
+            dist = (tags.get("distributions") or {}).get(tk) or []
+            cnts = [int(x.get("count") or 0) for x in dist if isinstance(x, dict)]
+            if len(cnts) == 1 and cnts[0] > 0:
+                look_vals.append(0.0)
+            else:
+                ev = _audit_norm_entropy(cnts, len(cnts))
+                if ev is not None:
+                    look_vals.append(ev)
+        if look_vals:
+            components.append({"key": "look", "label": "Look (from photo tags)", "value": round(sum(look_vals) / len(look_vals), 3)})
+
+    if components:
+        score = round(100 * sum(c["value"] for c in components) / len(components))
+        band = "Wide spread" if score >= 70 else ("Some repeats" if score >= 45 else "Too alike")
+    else:
+        score, band = None, "Not enough ads yet"
+    diversity = {
+        "score": score,
+        "band": band,
+        "based_on": len(div_pool),
+        "components": components,
+        "near_duplicates": near_dupes,
+        "help": (
+            "Meta groups ads that look and read alike and shows only one of them. This score checks how spread out "
+            "your ads are across formats, hook types, buyer stages, buyers, wording and look. 100 means every ad is different."
+        ),
+    }
+
+    # ---- Gaps and next briefs, built from the brand's own words
+    gaps: list[dict] = []
+    for key in ("personas", "desires", "awareness", "hook_types", "formats"):
+        for row in dimensions[key]["values"]:
+            if key == "formats" and row["value"] not in AUDIT_GAP_FORMATS:
+                continue
+            if row["status"] != "covered":
+                gaps.append({"dimension": key, "dimension_label": _AUDIT_DIM_LABELS[key], "value": row["value"], "status": row["status"]})
+    ordered_gaps = [g for g in gaps if g["status"] == "gap"] + [g for g in gaps if g["status"] == "drafted"]
+
+    ctx_av_names = {_clean_text(a.get("name")).lower(): a for a in ctx_avatars}
+    usps = [_clean_text(u) for u in (ctx.get("usps") or []) if _clean_text(u)]
+    phrases = [_clean_text(p) for p in (ctx.get("key_phrases") or []) if _clean_text(p)]
+    briefs: list[dict] = []
+    for g in ordered_gaps:
+        if len(briefs) >= 6:
+            break
+        key, val = g["dimension"], g["value"]
+        brief, example, params = "", "", {"mode": "static_sprint"}
+        if key == "personas":
+            av = ctx_av_names.get(val.lower()) or {}
+            words = _audit_strip_quote(_sanitize_for_grounding(str((av.get("quotes") or av.get("hooks") or [""])[0]), grounding))
+            pain = _sanitize_for_grounding(str((av.get("pain_points") or [""])[0]), grounding)
+            brief = f"Make 3 ads for {val}." + (f" Show {mats['pname']} fixing this: {_short_phrase(pain, 14)}." if pain else "")
+            example = f"\"{_short_phrase(words, 16)}\"" if words else ""
+            params.update({"avatar": val if av else None, "angle": _short_phrase(pain or val, 12)})
+        elif key == "desires":
+            brief = f"Make 3 ads that sell this want: {val}. Show how {mats['pname']} gives it."
+            example = f"{mats['pname']}: {_short_phrase(mats['benefit'], 10)}"
+            params.update({"angle": val})
+        elif key == "awareness":
+            hl, _sub, _body, _cta = _static_copy_for_stage(val, prod, av_default, "", usps, phrases, 0, grounding=grounding)
+            brief = f"Make ads for {_AUDIT_STAGE_PLAIN.get(val, val.lower())}."
+            example = hl
+            params.update({"angle": hl})
+        elif key == "hook_types":
+            example = _audit_example_for_hook(val, mats)
+            if example:
+                brief = f"Open 3 ads with a {val.lower()} hook."
+            elif val == "Offer":
+                brief = "Open 3 ads with an offer. Add your current offer to the brand files first; none was found."
+            elif val == "Customer voice":
+                brief = "Open 3 ads with a buyer's own words. Add real review quotes to the brand files first; none were found."
+            elif val == "Proof or number":
+                brief = "Open 3 ads with a real number. Add a number from your reviews or product specs first; none was found."
+            else:
+                brief = f"Open 3 ads with a {val.lower()} hook."
+            params.update({"angle": example or None})
+        elif key == "formats":
+            if val == "Video":
+                brief = "Start a video in Video Ads. Realistic AI UGC is the quickest first test."
+                params = {"target": "video", "format_preset": "realistic_ugc"}
+            elif val == "Carousel":
+                brief = "Make a carousel. The product page set gives you 12 cards to pick from."
+                params = {"mode": "pdp_factory"}
+            else:
+                brief = "Make a batch of still ads with Static Sprint."
+                params = {"mode": "static_sprint"}
+        if not brief:
+            continue
+        [brief_c, example_c], rcpt = _clean_and_receipt(
+            [brief, example],
+            grounding,
+            rag_res,
+            baseline_used=prod["name"],
+        )
+        briefs.append({
+            "id": f"gap_{len(briefs) + 1:02d}",
+            "dimension": key,
+            "dimension_label": _AUDIT_DIM_LABELS[key],
+            "target": val,
+            "status": g["status"],
+            "brief": brief_c,
+            "example": example_c,
+            "generate_params": {k: v for k, v in params.items() if v},
+            "grounding_receipt": rcpt,
+        })
+
+    missing: list[str] = []
+    src_counts = {s["key"]: s["count"] for s in sources}
+    if not (src_counts.get("ad_copy_repo") or src_counts.get("warehouse") or src_counts.get("library_copy")):
+        missing.append("No past ad copy found. Sync your Meta data or add your ad copy file so the check can read what you ran.")
+    if not src_counts.get("library"):
+        missing.append("No ad library yet. Sync your Meta data to get hook and hold rates for your videos.")
+    if not persona_names:
+        missing.append("No buyer types in your brand files. Fill in customer-avatars.md.")
+    if not desire_opts:
+        missing.append("No buyer wants in your brand files. Add an emotional driver for each buyer in customer-avatars.md.")
+
+    total_cov = [d["coverage_pct"] for d in dimensions.values() if d["coverage_pct"] is not None]
+    _, pack_receipt = _clean_and_receipt(
+        [b["brief"] for b in briefs] or [f"{brand_name} creative check"],
+        grounding,
+        rag_res,
+        baseline_used=prod["name"],
+        extra_sources=[s["key"] for s in sources if s["count"]],
+    )
+    payload = _clean_obj({
+        "ok": True,
+        "brand_name": brand_name,
+        "product": prod["name"],
+        "created_at": _now_iso(),
+        "ads_read": len(in_market),
+        "ads_with_copy": len(with_copy),
+        "drafts_read": len(drafts),
+        "sources": sources,
+        "missing": missing,
+        "coverage_pct": round(sum(total_cov) / len(total_cov)) if total_cov else None,
+        "dimensions": dimensions,
+        "gaps": gaps,
+        "hook_hold": hook_hold,
+        "diversity": diversity,
+        "next_briefs": briefs,
+        "grounding_receipt": pack_receipt,
+    })
+    _write_json(_desk_dir(root) / "strategic_audit.json", payload)
+    return payload
 
 
 def _extract_image_bytes_from_response(provider: str, status: int, raw: bytes, ctype: str, fetcher=None) -> tuple[bytes | None, str]:
@@ -1215,9 +2834,9 @@ def _stage_launch_bundle(
             "aspect": "9:16" if is_vid else "4:5",
             "url": f"/api/desk/launch/upload?name={urllib.parse.quote(up_name)}",
             "primary_text": _clean_text(primary_texts[0] if primary_texts else brief_notes)[:800],
-            "headline": _clean_text(headlines[min(idx - 1, len(headlines) - 1)] if headlines else title)[:40],
+            "headline": _cut(_clean_text(headlines[min(idx - 1, len(headlines) - 1)] if headlines else title), 40),
             "primary_texts": [_clean_text(t)[:800] for t in primary_texts[:5] if _clean_text(t)],
-            "headlines": [_clean_text(h)[:40] for h in headlines[:5] if _clean_text(h)],
+            "headlines": [_cut(_clean_text(h), 40) for h in headlines[:5] if _clean_text(h)],
             "cta": "SHOP_NOW",
             "adset_indexes": [0],
         })
@@ -1310,7 +2929,7 @@ def send_static_to_launch(root: Path, item_ids: list[str] | str) -> dict:
                 pass
 
     primary_texts = [f"{it.get('headline', '')} - {it.get('subhead', '')} {it.get('body_copy', '')}".strip() for it in picked[:5]]
-    headlines = [str(it.get("headline") or "")[:40] for it in picked[:5]]
+    headlines = [_cut(str(it.get("headline") or ""), 40) for it in picked[:5]]
     product = str(picked[0].get("product") or "")
     title = f"Static Batch ({len(picked)}x) - {product}" if product else f"Static Batch ({len(picked)}x)"
     brief_notes = "\n".join(
@@ -1367,6 +2986,20 @@ def _normalize_duration(duration_sec: int | float | None) -> int:
     return d
 
 
+def _resolve_video_format_and_style(format_preset: str | None = None, style: str | None = None) -> tuple[str, str]:
+    """Resolve bidirectional mapping between 6 Video Format Presets and VIDEO_STYLE_PRESETS."""
+    fp_raw = str(format_preset or "").strip().lower().replace("-", "_").replace(" ", "_")
+    st_raw = str(style or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if fp_raw in VIDEO_FORMAT_PRESETS:
+        mapped_style = VIDEO_FORMAT_PRESETS[fp_raw]["style_id"]
+        if st_raw and st_raw in VIDEO_STYLE_PRESETS and st_raw != "ugc" and st_raw != mapped_style:
+            return fp_raw, st_raw
+        return fp_raw, mapped_style
+    if st_raw in VIDEO_STYLE_PRESETS:
+        return _STYLE_TO_FORMAT_PRESET.get(st_raw, "realistic_ugc"), st_raw
+    return "realistic_ugc", "ugc"
+
+
 def _build_stage1_script(
     root: Path,
     ctx: dict,
@@ -1380,27 +3013,45 @@ def _build_stage1_script(
     raw_script: str,
     idea_payload: dict | None,
     platform: str = "meta",
+    format_preset: str | None = None,
 ) -> dict:
     plat = _normalize_platform(platform)
     pmeta = VIDEO_PLATFORM_META[plat]
-    pname = _short_phrase(prod.get("name") or "our product", 10)
-    pain = _short_phrase((av.get("pain_points") or ["your daily routine taking longer than it should"])[0], 14)
-    benefit = _short_phrase(prod.get("core_benefit") or (ctx.get("usps") or ["it just works cleanly every day"])[0], 14)
-    features = _short_phrase(prod.get("key_features") or (ctx.get("usps") or ["thoughtful materials"])[0], 12)
-    rebuttal = _short_phrase(((av.get("objections") or [{}])[0]).get("rebuttal") or "built with durable craft and backed by easy returns", 14)
+    eff_fmt, eff_style = _resolve_video_format_and_style(format_preset, style)
+    grounding, rag_res = _get_grounding_and_rag(
+        root,
+        f"ugc video script {eff_fmt} {prod.get('name') or ''} {av.get('name') or ''}",
+        product=prod.get("name"),
+        avatar=av.get("name"),
+    )
+    mats = _grounding_materials(grounding, prod, av)
+    pname = _short_phrase(mats["pname"] or "our product", 10)
+    pain = _short_phrase(mats["pains"][0], 14)
+    benefit = _short_phrase(mats["benefit"], 14)
+    features = _short_phrase(mats["features"], 12)
+    rebuttal = _short_phrase(mats["rebuttals"][0], 14)
     hist = _historical_video_signals(root)
     idea = idea_payload if isinstance(idea_payload, dict) else {}
     sc_idea = idea.get("bare_bones_script") if isinstance(idea.get("bare_bones_script"), dict) else {}
 
+    ref_scripts = mats["ref_scripts"]
+    ref_hook = _sanitize_for_grounding((ref_scripts[0].get("hook") if ref_scripts else "") or "", grounding)
+    ref_body = _sanitize_for_grounding((ref_scripts[0].get("script_text") if ref_scripts else "") or "", grounding)
+    win_hook = mats["win_hooks"][0] if mats["win_hooks"] else ""
+    quote_line = mats["quotes"][0] if mats["quotes"] else ""
+    trust_line = mats["trust"][0] if mats["trust"] else ""
+    offer_line = mats["offers"][0] if mats["offers"] else ""
+    exp_note = mats["exp_notes"][0] if mats["exp_notes"] else ""
+
     if source_mode == "paste" and _clean_text(raw_script):
-        spoken = _clean_text(raw_script)
+        spoken = _sanitize_for_grounding(raw_script, grounding)
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", spoken) if s.strip()]
         n = len(sentences)
         hook_line = sentences[0] if n >= 1 else f"Wait, look at {pname}."
         setup_line = " ".join(sentences[1: max(2, n // 3)]) if n >= 2 else f"I kept running into {pain.lower()}."
         demo_line = " ".join(sentences[max(2, n // 3): max(3, (2 * n) // 3)]) if n >= 3 else f"Then I tested {pname} with {features}."
-        turn_line = sentences[-2] if n >= 4 else "Honestly it is not magic, it is just consistently better."
-        cta_line = sentences[-1] if n >= 2 else f"Worth checking out {pname} if you deal with that too."
+        turn_line = sentences[-2] if n >= 4 else "Nothing dramatic, it just stays steady every day."
+        cta_line = sentences[-1] if n >= 2 else f"Worth checking out {pname} if you run into that too."
         beats_outline = {
             "Hook": hook_line,
             "Setup": setup_line,
@@ -1409,31 +3060,48 @@ def _build_stage1_script(
             "CTA": cta_line,
         }
     else:
-        # scratch or from_idea
-        idea_hook = _clean_text(sc_idea.get("hook_0_3s") or idea.get("one_line_hook") or "")
-        idea_body = _clean_text(sc_idea.get("body_3_12s") or idea.get("angle") or "")
-        idea_proof = _clean_text(sc_idea.get("proof_offer_12_20s") or "")
-        idea_cta = _clean_text(sc_idea.get("cta_end") or "")
+        idea_hook = _sanitize_for_grounding(sc_idea.get("hook_0_3s") or idea.get("one_line_hook") or "", grounding)
+        idea_body = _sanitize_for_grounding(sc_idea.get("body_3_12s") or idea.get("angle") or "", grounding)
+        idea_proof = _sanitize_for_grounding(sc_idea.get("proof_offer_12_20s") or "", grounding)
+        idea_cta = _sanitize_for_grounding(sc_idea.get("cta_end") or "", grounding)
 
-        if style == "animation_pixar":
+        if eff_style == "animation_pixar":
             # Talking Object rule: first person POV, never use "you"
-            hook_line = idea_hook or f"Another morning where everything on this counter gets ignored except the rush."
-            setup_line = idea_body or f"Every day people settle for thin, cheap gear that leaves {pain.lower()}."
-            demo_line = idea_proof or f"Then {pname} showed up with {features.lower()} and actually held steady."
-            turn_line = "Nothing flashy. Just solid work from the inside out."
-            cta_line = idea_cta or f"Some things are simply built to last longer."
-        elif style == "cgi_doc":
-            hook_line = idea_hook or f"Here is why {pain.lower()} keeps happening even when you spend more."
-            setup_line = idea_body or f"It is not bad luck. It is a design flaw in standard alternatives."
-            demo_line = idea_proof or f"{pname} changes the mechanism with {features.lower()}, so {benefit.lower()}."
-            turn_line = f"Across daily trials, {rebuttal.lower()}, making the upgrade measurable by week 2."
-            cta_line = idea_cta or f"Tap below to see how {pname} compares side by side."
+            hook_line = idea_hook or ref_hook or f"Another morning on this counter while thin alternatives leave {pain.lower()}."
+            setup_line = idea_body or f"Every day people blame themselves instead of noticing why {pain.lower()} keeps repeating."
+            demo_line = idea_proof or f"{pname} holds steady with {features.lower()}, so {benefit.lower()}."
+            turn_line = f"Nothing flashy. Just consistent performance backed by {rebuttal.lower()}."
+            cta_line = idea_cta or f"Some daily tools are built to outlast the morning rush."
+        elif eff_style == "cgi_doc":
+            hook_line = idea_hook or win_hook or f"Here is why {pain.lower()} happens even after spending more."
+            setup_line = idea_body or (ref_body[:140] if ref_body else f"The weak link sits inside standard builds that ignore {features.lower()}.")
+            demo_line = idea_proof or f"{pname} changes the mechanism with {features.lower()}, delivering {benefit.lower()}."
+            turn_line = f"In daily use, {rebuttal.lower()}, not just a first-day claim."
+            cta_line = idea_cta or f"See the side-by-side breakdown for {pname} on the site."
+        elif eff_style == "ai_satisfying_hook":
+            hook_line = idea_hook or f"Visual-only 5s pattern interrupt: real-time tactile close-up of {pname} in natural light."
+            setup_line = idea_body or f"Show the crisp physical motion around {features.lower()} with zero narrator voiceover."
+            demo_line = idea_proof or f"Hold on the ASMR sensory contact beat highlighting {benefit.lower()}."
+            turn_line = f"Clean settle onto natural surface, letting texture and light carry the proof."
+            cta_line = idea_cta or f"Minimal clean end-card cue: {pname}."
+        elif eff_style == "podcast":
+            hook_line = idea_hook or ref_hook or f"Wait, why did nobody test {pname} against {pain.lower()} sooner?"
+            setup_line = idea_body or f"Guest: Honestly I thought every option was the same until {pain.lower()} finally stopped."
+            demo_line = idea_proof or f"Host points to {pname} on desk: look at the {features.lower()}, that explains why {benefit.lower()}."
+            turn_line = f"Guest: Not overnight hype, just {rebuttal.lower()}."
+            cta_line = idea_cta or f"Check {pname} directly on the site if you want the full spec breakdown."
         else:
-            hook_line = idea_hook or f"Okay so I finally tested {pname} for 14 days after dealing with {pain.lower()}."
-            setup_line = idea_body or f"Honestly I was skeptical because most options look fine on day 1 and fall short by week 2."
-            demo_line = idea_proof or f"Right away you notice the {features.lower()}, and {benefit.lower()}."
-            turn_line = f"It is not hype, just consistent every single morning. Even better, {rebuttal.lower()}."
-            cta_line = idea_cta or f"If {pain.lower()} bugs you too, go check {pname} on the site."
+            hook_line = idea_hook or ref_hook or win_hook or f"Okay so I tried {pname} after dealing with {pain.lower()}."
+            setup_line = idea_body or (
+                quote_line if quote_line
+                else (ref_body[:140] if ref_body else "I'd tried other picks that felt fine at first and then fell short.")
+            )
+            demo_line = idea_proof or f"Right away you see the {features.lower()}, and {benefit.lower()}."
+            turn_line = f"Not dramatic, just consistent every single morning. Even better, {rebuttal.lower()}."
+            cta_line = idea_cta or (
+                f"Worth checking {pname} on the site if {pain.lower()} bugs you too."
+                + (f" ({offer_line})" if offer_line else "")
+            )
 
         beats_outline = {
             "Hook": hook_line,
@@ -1444,19 +3112,140 @@ def _build_stage1_script(
         }
         spoken = "\n\n".join(f"[{k}] {v}" for k, v in beats_outline.items())
 
-    hook_variants = [
-        {"tactic": "Direct Problem Callout", "awareness": "Problem Aware", "line": beats_outline["Hook"]},
-        {"tactic": "Skeptic Turnaround", "awareness": "Solution Aware", "line": f"I almost skipped {pname} until I saw how it handled {pain.lower()}."},
-        {"tactic": "Proof & Specifics", "awareness": "Product Aware", "line": (hist["top_hooks"][0] if hist["top_hooks"] else f"14 days with {pname}: here is what actually held up.")},
+    preset = VIDEO_STYLE_PRESETS.get(eff_style, VIDEO_STYLE_PRESETS["ugc"])
+    # Enforce style-specific banned words first
+    for bw in preset.get("banned_words") or []:
+        rep = "vivid" if bw == "cinematic" else ("real-time" if "slow" in bw or "time-lapse" in bw else "reliable")
+        spoken = re.sub(rf"\b{re.escape(bw)}\b", rep, spoken, flags=re.I)
+        for bk in list(beats_outline.keys()):
+            beats_outline[bk] = re.sub(rf"\b{re.escape(bw)}\b", rep, beats_outline[bk], flags=re.I)
+
+    cleaned_vals, receipt = _clean_and_receipt(
+        [
+            beats_outline["Hook"],
+            beats_outline["Setup"],
+            beats_outline["Demo"],
+            beats_outline["Turn"],
+            beats_outline["CTA"],
+        ],
+        grounding,
+        rag_res,
+        baseline_used=ref_hook or win_hook or pname,
+        extra_sources=["historical_video_signals"] if hist.get("top_hooks") else None,
+    )
+    beats_outline = {
+        "Hook": cleaned_vals[0],
+        "Setup": cleaned_vals[1],
+        "Demo": cleaned_vals[2],
+        "Turn": cleaned_vals[3],
+        "CTA": cleaned_vals[4],
+    }
+    if source_mode != "paste" or not _clean_text(raw_script):
+        spoken = "\n\n".join(f"[{k}] {v}" for k, v in beats_outline.items())
+    else:
+        spoken = _clean_text_unit(spoken, grounding)
+
+    hook_w = max(3, min(5, round(duration_sec * 0.12)))
+    setup_w = max(5, round(duration_sec * 0.23))
+    demo_w = max(5, round(duration_sec * 0.35))
+    turn_w = max(4, round(duration_sec * 0.16))
+    t1, t2, t3, t4 = hook_w, hook_w + setup_w, hook_w + setup_w + demo_w, min(duration_sec - 3, hook_w + setup_w + demo_w + turn_w)
+
+    five_beat_spine = [
+        {
+            "beat": "Hook",
+            "teep_phase": "Trigger",
+            "time_range": f"0-{t1}s",
+            "spoken_line": beats_outline["Hook"],
+            "delivery_cue": "Immediate eye contact or physical action in frame 1; conversational contractions.",
+            "shot_cue": f"Close handheld or product-in-hand framing ({pmeta['hook_pacing_cue']}).",
+        },
+        {
+            "beat": "Setup",
+            "teep_phase": "Emotion",
+            "time_range": f"{t1}-{t2}s",
+            "spoken_line": beats_outline["Setup"],
+            "delivery_cue": "Honest skepticism, slight pause before showing product.",
+            "shot_cue": "Medium everyday room shot showing real routine friction.",
+        },
+        {
+            "beat": "Demonstration",
+            "teep_phase": "Evidence",
+            "time_range": f"{t2}-{t3}s",
+            "spoken_line": beats_outline["Demo"],
+            "delivery_cue": "Specific tactile callout; natural pacing (~145 WPM).",
+            "shot_cue": f"Tight hands-on macro proof of {pname} ({features}).",
+        },
+        {
+            "beat": "Turn",
+            "teep_phase": "Evidence",
+            "time_range": f"{t3}-{t4}s",
+            "spoken_line": beats_outline["Turn"],
+            "delivery_cue": "Understated honest underclaim; zero infomercial hype.",
+            "shot_cue": "Candid reaction nod + clean product resting on surface.",
+        },
+        {
+            "beat": "CTA",
+            "teep_phase": "Payoff",
+            "time_range": f"{t4}-{duration_sec}s",
+            "spoken_line": beats_outline["CTA"],
+            "delivery_cue": "Soft recommendation tone, relaxed shrug or smile.",
+            "shot_cue": f"Clean product lockup in lower foreground ({offer_line or trust_line or 'Brand storefront'}).",
+        },
+    ]
+    # Plain labels for the 5-beat UGC spine + a spoken-length check (words that fit the beat at 145 words a minute)
+    beat_bounds = [(0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, duration_sec)]
+    for spine_beat, (label, _key), (b_start, b_end) in zip(five_beat_spine, UGC_SPINE_BEATS, beat_bounds):
+        secs = max(1, int(b_end) - int(b_start))
+        words = len(re.findall(r"\S+", spine_beat["spoken_line"] or ""))
+        max_words = int(math.floor(secs * 145 / 60)) + 2
+        spine_beat["label"] = label
+        spine_beat["seconds"] = secs
+        spine_beat["spoken_words"] = words
+        spine_beat["max_words"] = max_words
+        spine_beat["fits_time"] = words <= max_words
+
+    teep_timeline = [
+        {"phase": "Trigger", "window": f"0-{t1}s", "goal": "Interrupt feed & name the exact moment", "proof": beats_outline["Hook"]},
+        {"phase": "Emotion", "window": f"{t1}-{t2}s", "goal": "Mirror buyer skepticism & daily friction", "proof": beats_outline["Setup"]},
+        {"phase": "Evidence", "window": f"{t2}-{t4}s", "goal": "Show mechanism + honest underclaim turn", "proof": f"{beats_outline['Demo']} {beats_outline['Turn']}"},
+        {"phase": "Payoff", "window": f"{t4}-{duration_sec}s", "goal": "Deliver resolved outcome & soft next step", "proof": beats_outline["CTA"]},
     ]
 
-    # Strip any accidental banned words for the style
-    preset = VIDEO_STYLE_PRESETS.get(style, VIDEO_STYLE_PRESETS["ugc"])
-    for bw in preset.get("banned_words") or []:
-        spoken = re.sub(rf"\b{re.escape(bw)}\b", "vivid" if bw == "cinematic" else "reliable", spoken, flags=re.I)
+    delivery_notes = {
+        "format_preset": eff_fmt,
+        "shooting_style": "iPhone handheld natural daylight" if eff_style == "ugc" else preset["label"],
+        "delivery_style": "Conversational off-notes with contractions" if eff_style != "ai_satisfying_hook" else "Pure visual ASMR (no spoken VO)",
+        "story_type": "Skeptic-to-convert routine test" if eff_style in ("ugc", "podcast") else preset["label"],
+        "one_specific_anchor": exp_note or quote_line or f"Daily use of {pname}",
+        "voice_direction": mats.get("avatar_role") or "Warm, candid, practical",
+        "pace_wpm": 145,
+    }
+
+    hook_variants = [
+        {
+            "tactic": "Direct Problem Callout",
+            "awareness": "Problem Aware",
+            "line": beats_outline["Hook"],
+        },
+        {
+            "tactic": "Skeptic Turnaround",
+            "awareness": "Solution Aware",
+            "line": _clean_text_unit(f"I almost skipped {pname} until I tested how it handled {pain.lower()}.", grounding),
+        },
+        {
+            "tactic": "Proof & Specifics",
+            "awareness": "Product Aware",
+            "line": _clean_text_unit(
+                (hist["top_hooks"][0] if hist["top_hooks"] else (win_hook or f"What held up after real daily use of {pname}.")),
+                grounding,
+            ),
+        },
+    ]
 
     return _clean_obj({
         "source_mode": source_mode,
+        "format_preset": eff_fmt,
         "platform": plat,
         "hook_pacing_cue": pmeta["hook_pacing_cue"],
         "orientation_hint": pmeta["orientation_hint"],
@@ -1464,7 +3253,12 @@ def _build_stage1_script(
         "duration_sec": duration_sec,
         "spoken_script": spoken,
         "beat_outline": beats_outline,
+        "five_beat_spine": five_beat_spine,
+        "ugc_spine": [label for label, _key in UGC_SPINE_BEATS],
+        "teep_timeline": teep_timeline,
+        "delivery_notes": delivery_notes,
         "hook_variants": hook_variants,
+        "grounding_receipt": receipt,
         "word_count": len(re.findall(r"\S+", spoken)),
         "target_words": round(duration_sec * 2.5),
         "historical_signals": hist,
@@ -1626,6 +3420,19 @@ def _build_stage4_character_sheets(root: Path, ctx: dict, prod: dict, avatar_inf
                 "reference_image_url": None,
             },
         ])
+    elif style_id == "ai_satisfying_hook":
+        sheets.append({
+            "id": "prop_world_surface",
+            "name": f"{ctx.get('brand_name') or 'Brand'} Tactile Environment",
+            "role": "brand_world",
+            "appearance": f"Real-time natural surface and morning window light setting matching {pname} physical world, zero human faces or avatars.",
+            "wardrobe": "Natural stone, warm timber, authentic brand surface texture",
+            "lighting": preset["lighting_rules"],
+            "consistency_token": "WORLD_ENV_01",
+            "negative_prompt": preset["negative_prompt"],
+            "image_prompt": _clean_text(f"Hyper-realistic empty physical environment plate for {pname}, {preset['visual_bible']}, {preset['lighting_rules']}."),
+            "reference_image_url": None,
+        })
     else:
         av_app = _clean_text(avatar_info.get("appearance") or f"Natural everyday creator representing {avatar_info.get('name', 'buyer')}, realistic skin texture and pores")
         sheets.append({
@@ -1784,6 +3591,124 @@ def _slice_5s_storyboard(
     return _clean_obj(beat_specs)
 
 
+def _build_shot_architect_storyboard(
+    prod: dict,
+    preset: dict,
+    lead: dict,
+    storyboard: list[dict],
+    plat: str,
+) -> list[dict]:
+    """Generate 4 Nuova Era Shot Architect camera setups varying distance, lens, witness position, and action."""
+    pname = _clean_text(prod.get("name") or "Product")
+    pdesc = _clean_text(prod.get("what_it_is") or pname)
+    feats = _clean_text(prod.get("key_features") or prod.get("core_benefit") or "exact material finish")
+    lead_name = _clean_text(lead.get("name") or "Creator")
+    lead_app = _clean_text(lead.get("appearance") or "Natural everyday creator")
+    is_no_avatar = preset.get("id") == "ai_satisfying_hook"
+
+    setups = [
+        (
+            "CLOSE · 24MM · COUNTERTOP EDGE",
+            "24mm close witness shot from countertop height angled slightly upward",
+            f"Handheld natural framing resting beside {pname} as {'morning light sweeps across' if is_no_avatar else lead_name + ' leans in with raised curiosity'}",
+            f"Physical reality of {pname} ({pdesc}), subtle foreground edge blur, natural skin pores and crisp label edges.",
+        ),
+        (
+            "MEDIUM · 50MM · ACROSS TABLE",
+            "50mm eye-level witness position across the tabletop",
+            f"{'Real-time tactile motion showing ' + pname + ' in use' if is_no_avatar else lead_name + ' (' + lead_app + ') demonstrating ' + pname + ' mid-routine'}",
+            f"True-to-life window key light casting soft contact shadows; authentic lived-in background with zero studio gloss.",
+        ),
+        (
+            "MACRO · 85MM · TEXTURE & MECHANISM",
+            "85mm tight macro isolation angled 35 degrees onto the active feature",
+            f"Extreme surface close-up highlighting {feats} and real tactile physics in motion",
+            f"Shallow optical depth isolating {pname} material grain, condensation/texture, and clean edges.",
+        ),
+        (
+            "WIDE · 35MM · DOORWAY WITNESS",
+            "35mm observational doorway framing pulling back into full room context",
+            f"{'Clean resting hero lockup of ' + pname + ' anchored in calm daylight' if is_no_avatar else lead_name + ' setting ' + pname + ' down with an understated nod of confidence'}",
+            f"Balanced room atmosphere, honest everyday props, natural color rendition, real photograph finish.",
+        ),
+    ]
+
+    shots: list[dict] = []
+    for idx, (label, camera_pos, action_line, feel_line) in enumerate(setups):
+        beat_ref = storyboard[min(idx, len(storyboard) - 1)] if storyboard else {}
+        tr = beat_ref.get("time_range") or f"{idx * 5}-{(idx + 1) * 5}s"
+        prompt = _clean_text(
+            f"[{label}] {camera_pos} during {tr} ({plat}). "
+            f"{action_line}. "
+            f"Lighting: {preset['lighting_rules']} "
+            f"World & Feel: {feel_line} Real photograph, natural optics, zero em dashes."
+        )
+        for bw in preset.get("banned_words") or []:
+            rep = "vivid" if bw == "cinematic" else ("real-time" if "slow" in bw or "time-lapse" in bw else "reliable")
+            prompt = re.sub(rf"\b{re.escape(bw)}\b", rep, prompt, flags=re.I)
+        shots.append({
+            "shot_number": idx + 1,
+            "camera_label": label,
+            "time_range": tr,
+            "prompt": prompt,
+        })
+    return _clean_obj(shots)
+
+
+def _build_elevenlabs_vo(
+    storyboard: list[dict],
+    preset: dict,
+    prod: dict,
+) -> dict:
+    """Format ElevenLabs-ready VO lines with subtle performance tags, pauses, and stability guidance (zero em dashes)."""
+    style_id = preset.get("id") or "ugc"
+    is_no_vo = style_id == "ai_satisfying_hook"
+    role_tags = {
+        "Hook": "[curious]",
+        "Setup": "[conversational]",
+        "Demo": "[focused]",
+        "Turn": "[calm]",
+        "CTA": "[warm]",
+    }
+    stability = 0.42 if style_id in ("ugc", "podcast", "animation_pixar") else 0.68
+    lines: list[dict] = []
+    script_lines: list[str] = []
+    for b in storyboard:
+        role = b.get("conversion_role") or "Beat"
+        tag = role_tags.get(role, "[natural]")
+        raw_vo = _clean_text(b.get("dialogue_vo") or "")
+        if is_no_vo:
+            formatted = f"[ASMR SFX only, no voiceover] <{b.get('sfx') or 'Crisp tactile product contact'}>"
+        else:
+            # Add natural hesitation pause if sentence has comma break, zero em dashes
+            paced = re.sub(r",\s+", ", ... ", raw_vo, count=1) if len(raw_vo.split()) >= 8 else raw_vo
+            formatted = f"{tag} {paced}"
+        for bw in preset.get("banned_words") or []:
+            rep = "vivid" if bw == "cinematic" else ("real-time" if "slow" in bw or "time-lapse" in bw else "reliable")
+            formatted = re.sub(rf"\b{re.escape(bw)}\b", rep, formatted, flags=re.I)
+        lines.append({
+            "beat_number": b.get("beat_number"),
+            "time_range": b.get("time_range"),
+            "conversion_role": role,
+            "tag": tag if not is_no_vo else "[SFX]",
+            "line": _clean_text(formatted),
+        })
+        script_lines.append(f"[{b.get('time_range')}] {lines[-1]['line']}")
+
+    return _clean_obj({
+        "voice_direction": (
+            f"Pure diegetic ASMR sound design for {prod.get('name') or 'product'}, no spoken VO."
+            if is_no_vo else
+            f"Conversational everyday voice (~145 WPM), contractions intact, honest underclaim on Turn beat ({preset['label']})."
+        ),
+        "stability": stability,
+        "similarity_boost": 0.78,
+        "style": 0.25 if style_id == "ugc" else 0.35,
+        "lines": lines,
+        "full_vo_script": "\n\n".join(script_lines),
+    })
+
+
 def _compile_stage6_prompts(
     ctx: dict,
     prod: dict,
@@ -1799,29 +3724,45 @@ def _compile_stage6_prompts(
     lead = char_sheets[0] if char_sheets else {"name": "Lead", "appearance": "Natural creator", "consistency_token": "CHAR_1"}
     prod_sheet = next((c for c in char_sheets if c.get("role") == "hero_product"), None)
 
-    ref_legend = "@Image1 = " + _clean_text(lead.get("name")) + " (" + _clean_text(lead.get("appearance")) + ")"
+    ref_roles_lines = [
+        f"@image1 defines {_clean_text(lead.get('name'))} ({_clean_text(lead.get('appearance'))}). Do not alter proportions or face."
+    ]
     if prod_sheet:
-        ref_legend += "\n@Image2 = " + _clean_text(prod_sheet.get("name")) + " (" + _clean_text(prod_sheet.get("appearance")) + ")"
+        ref_roles_lines.append(
+            f"@image2 defines {_clean_text(prod_sheet.get('name'))} ({_clean_text(prod_sheet.get('appearance'))}). Do not distort labels or colorway."
+        )
+    ref_legend = "\n".join(ref_roles_lines)
 
     aspect_tag = "16:9 / 9:16 Shorts" if plat == "google" else ("9:16 + 16:9" if plat == "both" else preset["aspect_ratio"])
     pacing_line = f" Pacing & Framing: {pmeta['hook_pacing_cue']} ({pmeta['orientation_hint']})." if plat in ("google", "both") else ""
 
     per_beat: list[dict] = []
     seedance_blocks: list[str] = []
+    timeline_lines: list[str] = []
+
     for b in storyboard:
         tr = b["time_range"]
-        ts_bracket = f"[0:{b['start_sec']:02d}-0:{b['end_sec']:02d}]"
+        ts_bracket = f"[00:{b['start_sec']:02d}-00:{b['end_sec']:02d}]"
+        typed_audio = (
+            f"<{b['sfx']}>"
+            if style_id == "ai_satisfying_hook"
+            else f"<{b['sfx']}> {{{b['dialogue_vo']}}} 【{b['on_screen_text']}】"
+        )
+        timeline_lines.append(
+            f"{ts_bracket} {b['shot_type']}. {b['camera_movement']}. {b['subject_action']} {typed_audio}"
+        )
         seedance_p = _clean_text(
-            f"{aspect_tag}. 5 seconds. {preset['label']}.{pacing_line}\n"
-            f"{ref_legend}\n"
-            f"Visual Lock: {preset['visual_bible']} {preset['lighting_rules']}\n"
-            f"{ts_bracket} {b['shot_type']}. {b['camera_movement']}. {b['subject_action']} "
-            f"On-screen text cue: \"{b['on_screen_text']}\".\n"
-            f"Audio: {preset['audio_rules']} SFX: {b['sfx']}. Dialogue: \"{b['dialogue_vo']}\"\n"
-            f"Avoid: {preset['negative_prompt']}"
+            f"[Reference Roles]\n{ref_legend}\n\n"
+            f"[Global Setting]\n{aspect_tag} | 5s | {preset['label']}.{pacing_line} "
+            f"{preset['visual_bible']} {preset['lighting_rules']} {preset['camera_rules']}\n\n"
+            f"[Character Styling]\n{lead.get('consistency_token')}: {_clean_text(lead.get('appearance'))}; "
+            f"retaining true micro-pores and natural texture.\n\n"
+            f"[Timestamp Storyboard]\n"
+            f"{ts_bracket} {b['shot_type']}. {b['camera_movement']}. {b['subject_action']} {typed_audio}\n\n"
+            f"[Negative Prompts]\nNo BGM, {preset['negative_prompt']}, zero em dashes."
         )
         higgsfield_p = _clean_text(
-            f"Model: Higgsfield / Seedance 2.0 | Aspect: {aspect_tag} | Duration: 5s | Beat {b['beat_number']} ({tr}){pacing_line}\n"
+            f"Model: Higgsfield / Seedance 2.5 | Aspect: {aspect_tag} | Duration: 5s | Beat {b['beat_number']} ({tr}){pacing_line}\n"
             f"Subject & Props: {lead.get('consistency_token')} + {pname}\n"
             f"Motion & Camera: {b['camera_movement']} ({b['shot_type']})\n"
             f"Scene Action: {b['subject_action']} | Speech: \"{b['dialogue_vo']}\"\n"
@@ -1840,9 +3781,9 @@ def _compile_stage6_prompts(
             f"Style: {preset['visual_bible']} | Negative: {preset['negative_prompt']}"
         )
 
-        # Enforce banned words per style (notably never "cinematic" in ugc)
+        # Enforce banned words per style (notably never "cinematic" in ugc or "slow motion" in satisfying hooks)
         for bw in preset.get("banned_words") or []:
-            rep = "vivid" if bw == "cinematic" else "reliable"
+            rep = "vivid" if bw == "cinematic" else ("real-time" if "slow" in bw or "time-lapse" in bw else "reliable")
             seedance_p = re.sub(rf"\b{re.escape(bw)}\b", rep, seedance_p, flags=re.I)
             higgsfield_p = re.sub(rf"\b{re.escape(bw)}\b", rep, higgsfield_p, flags=re.I)
             veo3_p = re.sub(rf"\b{re.escape(bw)}\b", rep, veo3_p, flags=re.I)
@@ -1859,12 +3800,32 @@ def _compile_stage6_prompts(
         })
         seedance_blocks.append(f"--- Beat {b['beat_number']} ({tr} | {b['conversion_role']}) ---\n{seedance_p}")
 
+    seedance_2_5_full = _clean_text(
+        f"[Reference Roles]\n{ref_legend}\n\n"
+        f"[Global Setting]\n{aspect_tag} | {preset['label']}.{pacing_line} "
+        f"{preset['visual_bible']} {preset['lighting_rules']} Camera doctrine: {preset['camera_rules']}\n\n"
+        f"[Character Styling]\n{_clean_text(lead.get('name'))}: {_clean_text(lead.get('appearance'))}; "
+        f"retaining true micro-pores and natural skin texture.\n\n"
+        f"[Core Performance]\nGrounded everyday conviction on {pname} - NOT infomercial hype or stiff teleprompter delivery.\n\n"
+        f"[Timestamp Storyboard]\n" + "\n".join(timeline_lines) + "\n\n"
+        f"[Negative Prompts]\nNo BGM, {preset['negative_prompt']}, zero em dashes."
+    )
+    for bw in preset.get("banned_words") or []:
+        rep = "vivid" if bw == "cinematic" else ("real-time" if "slow" in bw or "time-lapse" in bw else "reliable")
+        seedance_2_5_full = re.sub(rf"\b{re.escape(bw)}\b", rep, seedance_2_5_full, flags=re.I)
+
+    shot_architect = _build_shot_architect_storyboard(prod, preset, lead, storyboard, plat)
+    elevenlabs_vo = _build_elevenlabs_vo(storyboard, preset, prod)
+
     return _clean_obj({
         "aspect_ratio": aspect_tag,
         "platform": plat,
         "hook_pacing_cue": pmeta["hook_pacing_cue"],
         "orientation_hint": pmeta["orientation_hint"],
         "style_id": style_id,
+        "seedance_2_5_prompt": seedance_2_5_full,
+        "shot_architect_storyboard": shot_architect,
+        "elevenlabs_vo": elevenlabs_vo,
         "full_seedance_package": "\n\n".join(seedance_blocks),
         "per_beat": per_beat,
     })
@@ -1901,10 +3862,12 @@ def list_video_projects(root: Path) -> list[dict]:
                 "title": d.get("title"),
                 "product": d.get("product"),
                 "style": d.get("style"),
+                "format_preset": d.get("format_preset") or _STYLE_TO_FORMAT_PRESET.get(str(d.get("style") or "ugc"), "realistic_ugc"),
                 "platform": d.get("platform") or "meta",
                 "duration_sec": d.get("duration_sec"),
                 "current_stage": d.get("current_stage", 1),
                 "source_mode": d.get("source_mode"),
+                "grounding_receipt": d.get("grounding_receipt"),
                 "updated_at": d.get("updated_at"),
                 "sent_to_launch": bool(d.get("sent_to_launch")),
             })
@@ -1916,6 +3879,7 @@ def list_video_projects(root: Path) -> list[dict]:
 def get_video_state(root: Path, project_id: str | None = None) -> dict:
     root = Path(root)
     ctx = brand_brain.compile_context(root, "video")
+    grounding, _ = _get_grounding_and_rag(root, f"video ugc {ctx.get('hero_product') or ''}")
     projects = list_video_projects(root)
     active = None
     if project_id:
@@ -1926,13 +3890,20 @@ def get_video_state(root: Path, project_id: str | None = None) -> dict:
         except ValueError:
             active = None
     env = env_util.load_env(root)
+    latest_hooks = _read_json(_desk_dir(root) / "hook_pack.json", None)
+    latest_audit = _read_json(_desk_dir(root) / "strategic_audit.json", None)
     return {
         "brand_name": ctx["brand_name"],
         "brain_hash": ctx["brain_hash"],
         "products": ctx["products"].get("catalog") or [],
         "hero_product": ctx["hero_product"],
+        "avatars": ctx["avatars"] or [],
         "avatars_registry": _seed_selectable_avatars(root, ctx),
         "style_presets": list(VIDEO_STYLE_PRESETS.values()),
+        "format_presets": list(VIDEO_FORMAT_PRESETS.values()),
+        "grounding_coverage": grounding.get("coverage") or {},
+        "latest_hook_pack": latest_hooks,
+        "latest_strategic_audit": latest_audit,
         "projects": projects,
         "active_project": active,
         "providers": {
@@ -1955,8 +3926,9 @@ def create_video_project(
     raw_script: str = "",
     idea_payload: dict | None = None,
     platform: str = "meta",
+    format_preset: str | None = None,
 ) -> dict:
-    """Create a 6-stage video project initialized with Brand Brain context and all stages primed."""
+    """Create a 6-stage video project initialized with Brand Truth grounding, 5-beat UGC spine, and Seedance 2.5 prompts."""
     root = Path(root)
     plat = _normalize_platform(platform)
     pmeta = VIDEO_PLATFORM_META[plat]
@@ -1964,9 +3936,7 @@ def create_video_project(
     if sm not in ("scratch", "paste", "from_idea"):
         raise ValueError("source_mode must be 'scratch', 'paste', or 'from_idea'")
 
-    style_id = str(style or "ugc").strip().lower()
-    if style_id not in VIDEO_STYLE_PRESETS:
-        style_id = "ugc"
+    eff_format_preset, style_id = _resolve_video_format_and_style(format_preset, style)
 
     d_sec = _normalize_duration(duration_sec)
     ctx = brand_brain.compile_context(root, "video")
@@ -1994,6 +3964,7 @@ def create_video_project(
         raw_script=raw_script,
         idea_payload=idea,
         platform=plat,
+        format_preset=eff_format_preset,
     )
     stage2 = {
         "selected_avatar_id": av_selected["id"],
@@ -2002,6 +3973,7 @@ def create_video_project(
     }
     stage3 = {
         "selected_style": style_id,
+        "format_preset": eff_format_preset,
         "preset": VIDEO_STYLE_PRESETS[style_id],
     }
     stage4 = _build_stage4_character_sheets(root, ctx, prod, av_selected, style_id, stage1)
@@ -2020,6 +3992,8 @@ def create_video_project(
         "product": prod["name"],
         "duration_sec": d_sec,
         "style": style_id,
+        "format_preset": eff_format_preset,
+        "grounding_receipt": stage1.get("grounding_receipt"),
         "brain_hash": ctx["brain_hash"],
         "current_stage": 1,
         "completed_stages": [1],
@@ -2093,8 +4067,11 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
                 raw_script="",
                 idea_payload=None,
                 platform=plat,
+                format_preset=proj.get("format_preset"),
             )
+            proj["grounding_receipt"] = s1.get("grounding_receipt")
         else:
+            grounding, rag_res = _get_grounding_and_rag(root, f"video script {prod.get('name')}", product=prod.get("name"))
             if data.get("title"):
                 s1["title"] = _clean_text(data["title"])
                 proj["title"] = s1["title"]
@@ -2103,12 +4080,12 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
                 s1["duration_sec"] = d_sec
                 proj["duration_sec"] = d_sec
             if "spoken_script" in data:
-                s1["spoken_script"] = _clean_text(data["spoken_script"])
+                cleaned_spoken = _clean_text_unit(data["spoken_script"], grounding)
+                s1["spoken_script"] = cleaned_spoken
                 s1["word_count"] = len(re.findall(r"\S+", s1["spoken_script"]))
             if isinstance(data.get("beat_outline"), dict):
                 s1["beat_outline"] = _clean_obj(data["beat_outline"])
             elif "spoken_script" in data:
-                # Re-sync beat outline from spoken script if no explicit outline given
                 lines = [ln.strip() for ln in s1["spoken_script"].splitlines() if ln.strip()]
                 if lines:
                     s1["beat_outline"] = {
@@ -2118,6 +4095,14 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
                         "Turn": lines[3] if len(lines) > 3 else lines[-1],
                         "CTA": lines[-1],
                     }
+            _, receipt = _clean_and_receipt(
+                [s1.get("spoken_script") or ""],
+                grounding,
+                rag_res,
+                baseline_used=prod.get("name") or "",
+            )
+            s1["grounding_receipt"] = receipt
+            proj["grounding_receipt"] = receipt
         stages["script"] = s1
         stages["character_sheets"] = _build_stage4_character_sheets(
             root, ctx, prod, (stages.get("avatar") or {}).get("selected_avatar") or {}, proj["style"], s1
@@ -2147,11 +4132,18 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
         stages["prompts_and_render"] = _compile_stage6_prompts(ctx, prod, proj["style"], stages["character_sheets"], stages["storyboard"], platform=plat)
 
     elif stage_name == "style":
-        st_id = str(data.get("style") or data.get("selected_style") or proj.get("style") or "ugc").strip().lower()
-        if st_id not in VIDEO_STYLE_PRESETS:
-            raise ValueError(f"Unknown video style '{st_id}'")
+        req_fp = data.get("format_preset")
+        req_st = data.get("style") or data.get("selected_style")
+        if req_fp:
+            eff_fp, st_id = _resolve_video_format_and_style(req_fp, req_st)
+        else:
+            st_id = str(req_st or proj.get("style") or "ugc").strip().lower()
+            if st_id not in VIDEO_STYLE_PRESETS:
+                raise ValueError(f"Unknown video style '{st_id}'")
+            eff_fp = _STYLE_TO_FORMAT_PRESET.get(st_id, "realistic_ugc")
         proj["style"] = st_id
-        stages["style"] = {"selected_style": st_id, "preset": VIDEO_STYLE_PRESETS[st_id]}
+        proj["format_preset"] = eff_fp
+        stages["style"] = {"selected_style": st_id, "format_preset": eff_fp, "preset": VIDEO_STYLE_PRESETS[st_id]}
         av_obj = (stages.get("avatar") or {}).get("selected_avatar") or {}
         stages["character_sheets"] = _build_stage4_character_sheets(root, ctx, prod, av_obj, st_id, stages["script"])
         stages["storyboard"] = _slice_5s_storyboard(proj["duration_sec"], stages["script"], prod, st_id, stages["character_sheets"], platform=plat)
@@ -2199,6 +4191,182 @@ def advance_video_stage(root: Path, project_id: str, stage: str | int, payload: 
     completed = sorted(set([*(proj.get("completed_stages") or []), *range(1, stage_num + 1)]))
     proj["completed_stages"] = completed
     return _save_video_project(root, proj)
+
+
+def generate_hook_pack(
+    root: Path,
+    *,
+    product: str | None = None,
+    avatar: str | None = None,
+    angle: str = "",
+    count: int = 12,
+) -> dict:
+    """Generate grounded opening hooks across visual, voiceover, UGC, and pattern-interrupt tactics."""
+    root = Path(root)
+    target_count = max(1, min(24, int(count or 12)))
+    ctx = brand_brain.compile_context(root, "video")
+    prod = _pick_product(ctx, product)
+    av = _pick_avatar(ctx, avatar)
+    grounding, rag_res = _get_grounding_and_rag(
+        root,
+        f"video hooks {prod['name']} {angle}",
+        product=prod["name"],
+        avatar=av["name"],
+    )
+    mats = _grounding_materials(grounding, prod, av, angle)
+    pname = mats["pname"]
+    pain = mats["pains"][0]
+    pain2 = mats["pains"][1 % len(mats["pains"])]
+    quote = mats["quotes"][0] if mats["quotes"] else ""
+    rebuttal = mats["rebuttals"][0]
+    win_hook = mats["win_hooks"][0] if mats["win_hooks"] else ""
+    win_hl = mats["win_headlines"][0] if mats["win_headlines"] else ""
+    exp_note = mats["exp_notes"][0] if mats["exp_notes"] else ""
+    ref_hook = _sanitize_for_grounding((mats["ref_scripts"][0].get("hook") if mats["ref_scripts"] else "") or "", grounding)
+
+    templates_by_tactic: dict[str, list[tuple[str, str, str, str, str]]] = {
+        "visual": [
+            (
+                "Product Demo",
+                "Solution Aware",
+                f"Watch {pname} handle {_short_phrase(pain, 6).lower()} in real time.",
+                f"Macro close-up tracking shot on {pname} demonstrating {mats['features']} in natural daylight.",
+                f"Real-time test: {pname}",
+            ),
+            (
+                "Material Proof",
+                "Product Aware",
+                f"Side-by-side detail check on {pname}: notice the {_cut(mats['features'].lower(), 55)}.",
+                f"45-degree tabletop shot comparing generic build against {pname} close-up.",
+                f"{_short_phrase(mats['features'], 4)}",
+            ),
+            (
+                "Sensory ASMR",
+                "Unaware",
+                f"Zero hype, just {_cut(mats['positioning'].lower(), 65)} in 5 seconds.",
+                f"Real-time tactile motion on {pname} surface with crisp natural contact sound.",
+                f"{pname} detail",
+            ),
+        ],
+        "voiceover": [
+            (
+                "Curiosity",
+                "Unaware",
+                f"Most buyers miss why {_short_phrase(pain, 6).lower()} starts on day one.",
+                f"Overhead flatlay revealing {pname} while calm narrator sets up the mechanism.",
+                "Why it happens",
+            ),
+            (
+                "Mechanism",
+                "Solution Aware",
+                f"Here is what {_cut(mats['features'].lower(), 60)} actually changes in daily use.",
+                f"Clean cut from routine friction to {pname} cross-section or close-up in use.",
+                f"Inside {pname}",
+            ),
+            (
+                "Authority Proof",
+                "Product Aware",
+                win_hl or f"Why {pname} stays consistent: {_cut(rebuttal.lower(), 62)}.",
+                f"Founder or specialist POV pointing directly to {pname} key build detail.",
+                f"{_short_phrase(mats['benefit'], 5)}",
+            ),
+        ],
+        "ugc": [
+            (
+                "Skeptic-to-Convert",
+                "Problem Aware",
+                ref_hook or f"I almost skipped {pname} after dealing with {_cut(pain.lower(), 55)}.",
+                "iPhone handheld selfie in warm kitchen or desk light, natural skeptical eyebrow raise.",
+                "Honest test",
+            ),
+            (
+                "Verified Buyer Quote",
+                "Product Aware",
+                _cut(quote, 96) if quote else f"Switched to {pname} and stopped worrying about {_cut(pain2.lower(), 48)}.",
+                f"Creator holding {pname} casually in hand in lived-in room, warm daylight.",
+                "Honest review",
+            ),
+            (
+                "Identity Routine",
+                "Problem Aware",
+                f"For {mats['avatar_name'].replace('The ', '')}s done putting up with {_cut(pain.lower(), 52)}.",
+                f"Creator mid-morning routine packing or using {pname} naturally.",
+                f"Built for {mats['avatar_name'].replace('The ', '')}",
+            ),
+        ],
+        "pattern_interrupt": [
+            (
+                "Negativity",
+                "Problem Aware",
+                win_hook or f"Stop buying replacements that fail on {_cut(pain.lower(), 52)}.",
+                f"Unexpected close-up interrupt showing generic failure mode before cutting cleanly to {pname}.",
+                "Wait, check this",
+            ),
+            (
+                "Belief Flip",
+                "Unaware",
+                f"It is rarely user error when {_cut(pain.lower(), 52)} happens, check the seal and build.",
+                f"Tight physical reveal of {pname} gasket/core build in bright window light.",
+                "Check the build",
+            ),
+            (
+                "Direct Proof Offer",
+                "Most Aware",
+                f"{exp_note or mats['benefit']}: {mats['offers'][0] if mats['offers'] else rebuttal}.",
+                f"Crisp product-in-hand framing with clean storefront offer pill.",
+                f"{pname} offer",
+            ),
+        ],
+    }
+
+    hooks_out: list[dict] = []
+    all_lines: list[str] = []
+    for idx in range(target_count):
+        tactic = HOOK_PACK_TACTICS[idx % len(HOOK_PACK_TACTICS)]
+        pool = templates_by_tactic[tactic]
+        arch, stage, spoken_raw, visual_raw, overlay_raw = pool[(idx // len(HOOK_PACK_TACTICS)) % len(pool)]
+        if angle and idx < 4:
+            spoken_raw = f"{spoken_raw} ({mats['focus']})"
+        [spoken_c, visual_c, overlay_c], item_rcpt = _clean_and_receipt(
+            [spoken_raw, visual_raw, overlay_raw],
+            grounding,
+            rag_res,
+            baseline_used=win_hook or ref_hook or pname,
+        )
+        all_lines.append(spoken_c)
+        hooks_out.append(_clean_obj({
+            "id": f"hk_{idx + 1:02d}",
+            "index": idx + 1,
+            "tactic": tactic,
+            "hook_archetype": arch,
+            "awareness_stage": stage,
+            "spoken_line": spoken_c,
+            "visual_cue": visual_c,
+            "on_screen_text": overlay_c,
+            "grounding_source": ", ".join(item_rcpt["truth_sources"][:3]) or "brand_brain",
+            "grounding_receipt": item_rcpt,
+        }))
+
+    _, pack_receipt = _clean_and_receipt(
+        all_lines,
+        grounding,
+        rag_res,
+        baseline_used=win_hook or ref_hook or pname,
+    )
+    payload = _clean_obj({
+        "ok": True,
+        "brand_name": mats["brand_name"],
+        "product": pname,
+        "avatar": av["name"],
+        "angle": mats["focus"],
+        "count": len(hooks_out),
+        "tactics": list(HOOK_PACK_TACTICS),
+        "hooks": hooks_out,
+        "grounding_receipt": pack_receipt,
+        "created_at": _now_iso(),
+    })
+    _write_json(_desk_dir(root) / "hook_pack.json", payload)
+    return payload
 
 
 def render_video_clip(
@@ -2371,7 +4539,7 @@ def send_video_to_launch(root: Path, project_id: str) -> dict:
     hooks = [h.get("line") for h in (s1.get("hook_variants") or []) if h.get("line")]
     spoken = _clean_text(s1.get("spoken_script") or "")
     primary_texts = [spoken[:750]] if spoken else [f"Watch {proj.get('title', 'new video ad')}"]
-    headlines = [str(h)[:40] for h in hooks[:5]] or [str(proj.get("title") or "Video Ad")[:40]]
+    headlines = [_cut(str(h), 40) for h in hooks[:5]] or [_cut(str(proj.get("title") or "Video Ad"), 40)]
 
     staged = _stage_launch_bundle(
         root,

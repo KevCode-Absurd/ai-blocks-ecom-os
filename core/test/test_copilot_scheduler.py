@@ -206,3 +206,107 @@ def test_copilot_navigate_new_hub_and_google_screens(tmp_path: Path, monkeypatch
     ctx = copilot._build_stack_context(tmp_path, "Google Ads check")  # noqa: SLF001
     assert "\u2014" not in json.dumps(ctx["ecom_os_summary"], ensure_ascii=False)
     assert "\u2014" not in copilot._build_system_prompt(ctx)  # noqa: SLF001
+
+
+# ------------------------------------------------------------------ Phase 8 (T8.7): Experiment Log, cards, grounding
+
+def _seed_tests(root: Path) -> tuple[dict, dict]:
+    from core.engine import experiment_log  # noqa: PLC0415
+
+    running = experiment_log.create_experiment(root, {
+        "title": "Pain-first hook on hero static", "hypothesis": "Opening on the buyer's pain beats the product shot",
+        "desk": "creative_static", "mutation_axis": "hook", "status": "running", "grounded_cards": ["CR-EO-0001"],
+    })["experiment"]
+    won = experiment_log.create_experiment(root, {
+        "title": "Proof line under PDP hero", "hypothesis": "A review count under the hero lifts add to cart",
+        "desk": "landing_cro", "mutation_axis": "section_layout", "status": "running",
+    })["experiment"]
+    experiment_log.record_verdict(root, won["id"], {"status": "won", "lift_pct": 9.5,
+                                                    "learnings": "Review count near the price helped add to cart"})
+    return running, won
+
+
+def test_experiment_log_route_is_registered():
+    desk_routes.load()
+    assert "experiment_log_routes" in desk_routes.MODULES
+    assert "desk/experiment-log" in desk_routes.GET
+    assert getattr(desk_routes.GET["desk/experiment-log"], "nocache", False) is True
+    for p in ("desk/experiment-log/create", "desk/experiment-log/verdict", "desk/experiment-log/iterate"):
+        assert p in desk_routes.POST and desk_routes.POST[p]["write"] is True
+    assert "experiment-log" in copilot._NAVIGATE_ALLOWLIST  # noqa: SLF001
+
+
+def test_copilot_context_has_experiment_log_cards_and_grounding(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(controls, "ads", lambda root: _mock_ads_payload())
+    monkeypatch.setattr(controls, "config", lambda root: {"dry_run": True, "mode": "read", "route": "mcp", "account_id": "act_1"})
+    running, won = _seed_tests(tmp_path)
+
+    ctx = copilot._build_stack_context(tmp_path, "Write 3 new hooks for our static ads",  # noqa: SLF001
+                                       screen_ctx={"screen": "creative-static"})
+    xl = ctx["experiment_log"]
+    assert xl["summary"]["total"] == 2 and xl["summary"]["running"] == 1 and xl["summary"]["won"] == 1
+    assert [t["id"] for t in xl["open_tests"]] == [running["id"]]
+    assert xl["open_tests"][0]["cards"] == ["CR-EO-0001"] and xl["open_tests"][0]["status"] == "running"
+    assert xl["recent_verdicts"][0]["id"] == won["id"] and xl["recent_verdicts"][0]["result"] == "won"
+    assert xl["recent_verdicts"][0]["lift_pct"] == 9.5
+    assert xl["top_next_test"] and xl["top_next_test"]["title"] and xl["top_next_test"]["chance_of_win_pct"]
+
+    pc = ctx["playbook_cards"]
+    assert [d["id"] for d in pc["desks"]] == ["creative"]
+    assert pc["cards"] and all(copilot.PLAYBOOK_CARD_ID_RE.fullmatch(c["id"]) for c in pc["cards"])
+    assert all(c["desk"] == "creative" and c["claim"] for c in pc["cards"])
+
+    os_sum = ctx["ecom_os_summary"]
+    assert {"grounding", "site_cro", "experiment_log", "signals"} <= set(os_sum)
+    assert os_sum["experiment_log"]["total"] == 2
+    assert "lint_pass_rate_pct" in os_sum["grounding"]
+
+    sys_prompt = copilot._build_system_prompt(ctx)  # noqa: SLF001
+    assert "PLAYBOOK CARDS" in sys_prompt and "EXPERIMENT LOG" in sys_prompt and "experiment-log" in sys_prompt
+    assert "\u2014" not in json.dumps({k: ctx[k] for k in ("experiment_log", "playbook_cards", "ecom_os_summary")},
+                                       ensure_ascii=False)
+    assert "\u2014" not in sys_prompt
+
+    # Desk routing: Google, SEO and landing questions pull their own libraries; a Meta-only question pulls none
+    assert copilot._detect_rag_desks("Which negative keywords should we add?") == ["google_ads"]  # noqa: SLF001
+    assert copilot._detect_rag_desks("How do we get named in ChatGPT answers?") == ["seo_aeo"]  # noqa: SLF001
+    assert copilot._detect_rag_desks("Why is our PDP conversion rate low?") == ["landing_cro"]  # noqa: SLF001
+    assert copilot._detect_rag_desks("What should I fix here?", "lp-cro") == ["landing_cro"]  # noqa: SLF001
+    meta_ctx = copilot._build_stack_context(tmp_path, "Pause the BFCM campaign at midnight")  # noqa: SLF001
+    assert "playbook_cards" not in meta_ctx and "experiment_log" in meta_ctx
+
+
+def test_copilot_cites_only_real_cards_and_never_writes_the_log(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(controls, "ads", lambda root: _mock_ads_payload())
+    monkeypatch.setattr(controls, "config", lambda root: {"dry_run": True, "mode": "read", "route": "mcp", "account_id": "act_1"})
+    _seed_tests(tmp_path)
+    store = tmp_path / "outputs" / "desk" / "recursive_experiments.json"
+    events = tmp_path / "outputs" / "desk" / "recursive_experiments_events.jsonl"
+    before = (store.read_bytes(), events.read_bytes())
+
+    q = "Which Google Ads keywords and negatives should we test next?"
+    ctx = copilot._build_stack_context(tmp_path, q)  # noqa: SLF001
+    real_id = ctx["playbook_cards"]["cards"][0]["id"]
+    assert real_id.startswith(("GA-", "LP-"))
+    fake_reply = (
+        f"Start with exact-match brand terms [{real_id}] and keep the running hook test going [CR-EO-0001]. "
+        "Ignore [GA-ZZ-9999], that card does not exist.\n\n"
+        "```actions\n" + json.dumps([{"action_type": "navigate", "screen": "experiment-log", "why": "See the tests"}]) + "\n```"
+    )
+    monkeypatch.setattr(models, "complete", lambda *a, **kw: {
+        "ok": True, "text": fake_reply, "model": "claude-sonnet-5-5",
+        "provider": "anthropic", "connection": "plan", "seconds": 0.7,
+    })
+    res = copilot.send_message(tmp_path, {"message": q, "screen": "google-keywords"})
+    amsg = res["assistant_message"]
+    ids = [c["id"] for c in amsg["cards"]]
+    assert ids == [real_id, "CR-EO-0001"]                 # the made-up id is dropped
+    assert amsg["cards"][0]["title"] and amsg["cards"][0]["desk"]
+    cr = amsg["cards"][1]                                 # from a test row: title and area looked up in the card files
+    assert cr["title"] != "CR-EO-0001" and cr["claim"] and cr["desk"] == "Creative & Copy"
+    nav = amsg["actions"][0]
+    assert nav["screen"] == "experiment-log" and nav["verified"] is True and nav["title"] == "Open Experiment Log"
+
+    persisted = copilot.get_state(tmp_path)["active_thread"]["messages"][-1]
+    assert [c["id"] for c in persisted["cards"]] == ids
+    assert (store.read_bytes(), events.read_bytes()) == before   # Copilot only reads the log

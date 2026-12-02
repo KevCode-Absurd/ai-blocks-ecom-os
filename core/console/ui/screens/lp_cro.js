@@ -39,6 +39,15 @@
     expNotes: "",
     busy: "",
     cohSummary: null,
+    // Store copy and step-by-step change plan (PRD-07 section 3.3)
+    snaps: [],
+    snapId: "",
+    pageKey: "homepage",
+    ladder: null,
+    picked: new Set(),
+    crawlUrl: "",
+    crawlPages: "8",
+    mirrorVp: "desktop",
   };
   let ROOT = null, CTX = null, COH_PILL = null;
 
@@ -47,6 +56,292 @@
   async function reloadState() {
     S.data = await CTX.api("/api/desk/lp/cro/state", { fresh: true });
     if (!S.auditUrl) S.auditUrl = (S.data.latest_audit && S.data.latest_audit.target_kind === "url" ? S.data.latest_audit.target : "") || S.data.store_url || "";
+    if (!S.crawlUrl) S.crawlUrl = S.data.store_url || "";
+    await loadSnapshots();
+  }
+
+  /* ---------------------------------------------------------------- store copy + change plan */
+  const STAGES = [
+    { n: 1, title: "Step 1: Quick fixes", tip: "Small changes to what is already on the page. Up to 5. The layout stays the same." },
+    { n: 2, title: "Step 2: New sections", tip: "2 or 3 new sections added in your own colors and fonts. Nothing on the page is removed." },
+    { n: 3, title: "Step 3: Bigger tests", tip: "Larger changes to run as a test. They open once you pick at least one change from step 1 and one from step 2, so you can tell what worked." },
+  ];
+  const tweaksOf = (n) => ((S.ladder && S.ladder.tweaks) || []).filter((t) => Number(t.stage) === n);
+  const pickedIn = (n) => tweaksOf(n).some((t) => S.picked.has(t.id));
+  const step3Open = () => pickedIn(1) && pickedIn(2);
+  const curSnap = () => S.snaps.find((x) => x.snapshot_id === S.snapId) || null;
+
+  function pickedIds() {
+    const open = step3Open();
+    return ((S.ladder && S.ladder.tweaks) || [])
+      .filter((t) => S.picked.has(t.id) && (Number(t.stage) !== 3 || open))
+      .map((t) => t.id);
+  }
+  function mirrorQuery(withTweaks) {
+    const p = new URLSearchParams({ snapshot_id: S.snapId, page_key: S.pageKey });
+    if (withTweaks) p.set("tweaks", pickedIds().join(","));
+    return p.toString();
+  }
+  const beforeUrl = () => `/api/desk/lp/cro/snapshot/preview?${mirrorQuery(false)}`;
+  const afterUrl = () => `/api/desk/lp/cro/snapshot/preview?${mirrorQuery(true)}`;
+  const exportUrl = () => `/api/desk/lp/cro/snapshot/export?${mirrorQuery(true)}`;
+
+  async function loadSnapshots() {
+    try {
+      const res = await CTX.api("/api/desk/lp/cro/snapshots", { fresh: true });
+      S.snaps = res.snapshots || [];
+    } catch (e) {
+      S.snaps = [];
+    }
+    if (!S.snaps.some((x) => x.snapshot_id === S.snapId)) {
+      S.snapId = S.snaps.length ? S.snaps[0].snapshot_id : "";
+      S.pageKey = "homepage";
+      S.ladder = null;
+      S.picked = new Set();
+    }
+    if (S.snapId && !S.ladder) await loadLadder(false);
+  }
+
+  async function loadLadder(build) {
+    if (!S.snapId) return;
+    if (build) { S.busy = "ladder"; draw(); }
+    try {
+      const res = build
+        ? await CTX.api("/api/desk/lp/cro/ladder", { method: "POST", body: { snapshot_id: S.snapId, page_key: S.pageKey } })
+        : await CTX.api(`/api/desk/lp/cro/ladder?${new URLSearchParams({ snapshot_id: S.snapId, page_key: S.pageKey })}`, { fresh: true });
+      S.ladder = res.ladder || null;
+      const ids = new Set(((S.ladder && S.ladder.tweaks) || []).map((t) => t.id));
+      S.picked = new Set([...S.picked].filter((id) => ids.has(id)));
+      if (build) K.toast(`Change plan ready: ${ids.size} changes in 3 steps.`, "ok");
+    } catch (e) {
+      if (build) K.toast(e.message || "Could not build the change plan", "err");
+      else S.ladder = null;
+    }
+    if (build) { S.busy = ""; draw(); }
+  }
+
+  async function runCrawl() {
+    const url = (S.crawlUrl || "").trim();
+    if (!url) {
+      K.toast("Enter your store address first.", "warn");
+      return;
+    }
+    S.busy = "crawl";
+    draw();
+    try {
+      const res = await CTX.api("/api/desk/lp/cro/snapshot/crawl", {
+        method: "POST",
+        body: { store_url: url, max_pages: Number(S.crawlPages) || 8 },
+      });
+      S.snaps = res.snapshots || [];
+      S.snapId = (res.snapshot && res.snapshot.snapshot_id) || (S.snaps[0] && S.snaps[0].snapshot_id) || "";
+      S.pageKey = "homepage";
+      S.ladder = null;
+      S.picked = new Set();
+      K.toast(`Copied ${res.snapshot?.pages_count || 0} page(s) from your store.`, "ok");
+    } catch (e) {
+      K.toast(e.message || "Could not copy the store", "err");
+    }
+    S.busy = "";
+    draw();
+  }
+
+  async function selectSnapshot(sid, pageKey) {
+    S.snapId = sid;
+    S.pageKey = pageKey || "homepage";
+    S.ladder = null;
+    S.picked = new Set();
+    draw();
+    await loadLadder(false);
+    draw();
+  }
+
+  function fmtWhen(iso) {
+    const d = new Date(iso || "");
+    return isNaN(d) ? String(iso || "") : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function mirrorCard() {
+    const snap = curSnap();
+
+    const urlIn = h("input", { class: "field sm", type: "url", placeholder: "https://yourstore.com", value: S.crawlUrl });
+    urlIn.addEventListener("input", () => { S.crawlUrl = urlIn.value; });
+    const pagesSel = h("select", { class: "field sm", "aria-label": "How many pages to copy" },
+      ["4", "8", "12"].map((n) => h("option", { value: n, selected: S.crawlPages === n || null }, `${n} pages`)));
+    pagesSel.addEventListener("change", () => { S.crawlPages = pagesSel.value; });
+
+    const captureRow = h("div", { class: "lpc-mir-bar" },
+      h("label", { class: "lpc-fl" }, K.label("Store address", "We copy your home page and a few key pages (collections, products, policies). Scripts on your pages never run here."), urlIn),
+      h("label", { class: "lpc-fl" }, h("span", null, "Pages"), pagesSel),
+      h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runCrawl },
+        S.busy === "crawl" ? "Copying..." : "Copy my store"));
+
+    const snapList = S.snaps.length
+      ? h("div", { class: "lpc-snaps", role: "list" }, S.snaps.map((x) => h("button", {
+        type: "button",
+        role: "listitem",
+        class: ["lpc-snap", x.snapshot_id === S.snapId && "active"],
+        "aria-pressed": x.snapshot_id === S.snapId ? "true" : "false",
+        onclick: () => { if (x.snapshot_id !== S.snapId) selectSnapshot(x.snapshot_id, "homepage"); },
+      },
+        h("strong", null, noEmDash(x.domain || x.store_url)),
+        h("small", { class: "muted" }, `${fmtWhen(x.crawled_at)} \u00b7 ${x.pages_count} page${x.pages_count === 1 ? "" : "s"}`))))
+      : h("p", { class: "muted lpc-note" }, "No copy of your store yet. Enter your store address and press Copy my store.");
+
+    if (!snap) {
+      return K.card({
+        id: "lpc-mirror",
+        title: "Store copy and step-by-step changes",
+        help: "Copy your live store, pick small changes, and see your page before and after side by side. Then download the changes as a Shopify theme section.",
+        span: 12,
+        body: h("div", { class: "lpc-mir" }, captureRow, snapList),
+      });
+    }
+
+    const pageSel = h("select", { class: "field sm", "aria-label": "Page" },
+      (snap.pages || []).map((p) => h("option", { value: p.page_key, selected: p.page_key === S.pageKey || null },
+        `${noEmDash(p.title || p.page_key).slice(0, 60)} (${p.page_type})`)));
+    pageSel.addEventListener("change", () => selectSnapshot(S.snapId, pageSel.value));
+
+    const tok = snap.design_tokens || {};
+    const swatches = h("div", { class: "lpc-swatches" },
+      ...[...(tok.accent_colors || []).slice(0, 2), ...(tok.backgrounds || []).slice(0, 1), ...(tok.text_colors || []).slice(0, 1)]
+        .map((c) => K.tip(h("i", { class: "lpc-sw", style: { background: c } }), `Color found on your site: ${c}`)),
+      tok.heading_font ? K.chip(String(tok.heading_font).split(",")[0].replace(/['"]/g, ""), "line") : null);
+
+    const pageRow = h("div", { class: "lpc-mir-bar lpc-mir-bar2" },
+      h("label", { class: "lpc-fl" }, h("span", null, "Page to improve"), pageSel),
+      swatches,
+      h("button", { type: "button", class: S.ladder ? "btn line sm" : "btn primary sm", disabled: !!S.busy, onclick: () => loadLadder(true) },
+        S.busy === "ladder" ? "Building..." : (S.ladder ? "Rebuild change plan" : "Build change plan")));
+
+    const body = h("div", { class: "lpc-mir" }, captureRow, snapList, pageRow);
+    if (!S.ladder) {
+      body.append(h("p", { class: "muted lpc-note" }, "Build the change plan to see up to 10 changes in 3 steps, based on your brand files."));
+    } else {
+      body.append(ladderAndPreview());
+    }
+    return K.card({
+      id: "lpc-mirror",
+      title: "Store copy and step-by-step changes",
+      help: "Copy your live store, pick small changes, and see your page before and after side by side. Then download the changes as a Shopify theme section.",
+      span: 12,
+      body,
+    });
+  }
+
+  function ladderAndPreview() {
+    let afterFrame = null, exportLink = null, countEl = null, timer = 0;
+    const stage3Boxes = [];
+    const stage3Col = { el: null, lock: null };
+
+    const refresh = () => {
+      const open = step3Open();
+      stage3Boxes.forEach(({ box, row }) => {
+        box.disabled = !open;
+        row.classList.toggle("locked", !open);
+      });
+      if (stage3Col.el) stage3Col.el.classList.toggle("locked", !open);
+      if (stage3Col.lock) stage3Col.lock.hidden = open;
+      const n = pickedIds().length;
+      if (countEl) countEl.textContent = n ? `${n} change${n === 1 ? "" : "s"} picked` : "No changes picked";
+      if (exportLink) {
+        exportLink.href = exportUrl();
+        exportLink.classList.toggle("is-off", !n);
+        exportLink.setAttribute("aria-disabled", n ? "false" : "true");
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (afterFrame && afterFrame.getAttribute("src") !== afterUrl()) afterFrame.src = afterUrl();
+      }, 250);
+    };
+
+    const tweakRow = (t, stageN) => {
+      const box = h("input", { type: "checkbox", checked: S.picked.has(t.id) || null, "aria-label": noEmDash(t.title) });
+      const row = h("label", { class: "lpc-tw-row" },
+        box,
+        h("div", { class: "lpc-tw-main" },
+          h("div", { class: "lpc-tw-head" },
+            h("strong", null, noEmDash(t.title)),
+            K.help({
+              title: noEmDash(t.title),
+              body: [
+                `Now: ${noEmDash(t.current_reality)}`,
+                `Change: ${noEmDash(t.proposed_change)}`,
+                `Why: ${noEmDash(t.rationale)}`,
+                t.expected_metric ? `Watch: ${noEmDash(t.expected_metric)}` : "",
+              ].filter(Boolean).join(" "),
+            })),
+          t.new_copy ? h("small", { class: "lpc-tw-copy" }, `"${noEmDash(t.new_copy).replace(/^"+|"+$/g, "")}"`) : null,
+          h("small", { class: "muted" }, noEmDash(t.effort))));
+      box.addEventListener("change", () => {
+        if (box.checked) S.picked.add(t.id); else S.picked.delete(t.id);
+        refresh();
+      });
+      if (stageN === 3) stage3Boxes.push({ box, row });
+      return row;
+    };
+
+    const cols = STAGES.map((st) => {
+      const items = tweaksOf(st.n);
+      const lock = st.n === 3 ? h("small", { class: "lpc-lock" }, "Pick one change from step 1 and one from step 2 to open this step.") : null;
+      const col = h("section", { class: "lpc-stage" },
+        h("div", { class: "lpc-stage-head" }, K.label(st.title, st.tip), h("span", { class: "muted" }, String(items.length))),
+        lock,
+        ...items.map((t) => tweakRow(t, st.n)));
+      if (st.n === 3) { stage3Col.el = col; stage3Col.lock = lock; }
+      return col;
+    });
+
+    const vpSeg = K.seg([
+      { value: "desktop", label: "Desktop" },
+      { value: "mobile", label: "Phone" },
+    ], S.mirrorVp, (v) => {
+      S.mirrorVp = v;
+      frames.querySelectorAll("iframe").forEach((f) => f.classList.toggle("mobile", v === "mobile"));
+    }, { small: true });
+
+    const mkFrame = (src, title) => h("iframe", {
+      class: ["lpc-frame", S.mirrorVp === "mobile" && "mobile"],
+      src,
+      title,
+      // No allow-scripts: the captured page can never run code. Same origin only so the frame loads
+      // (a fully empty sandbox is refused by some embedded browsers); the page also carries a no-script CSP.
+      sandbox: "allow-same-origin",
+      referrerpolicy: "no-referrer",
+      loading: "lazy",
+    });
+    const beforeFrame = mkFrame(beforeUrl(), "Your page now");
+    afterFrame = mkFrame(afterUrl(), "Your page with the picked changes");
+
+    countEl = h("span", { class: "muted lpc-count" });
+    exportLink = h("a", {
+      class: "btn primary sm",
+      href: exportUrl(),
+      download: `${S.snapId}-${S.pageKey}-shopify-section.zip`,
+      onclick: (e) => {
+        if (!pickedIds().length) { e.preventDefault(); K.toast("Pick at least one change to download.", "warn"); }
+      },
+    }, "Download Shopify section (.zip)");
+
+    const frames = h("div", { class: "lpc-frames" },
+      h("figure", { class: "lpc-fig" },
+        h("figcaption", null, h("strong", null, "Before"), h("a", { class: "btn text sm", href: beforeUrl(), target: "_blank", rel: "noopener" }, "Open \u2197")),
+        beforeFrame),
+      h("figure", { class: "lpc-fig" },
+        h("figcaption", null, h("strong", null, "After"), h("span", { class: "muted" }, "your picked changes")),
+        afterFrame));
+
+    const out = h("div", { class: "lpc-mir" },
+      h("div", { class: "lpc-stages" }, ...cols),
+      h("div", { class: "lpc-mir-bar lpc-mir-tools" },
+        countEl,
+        h("span", { class: "grow" }),
+        vpSeg.el,
+        K.tip(exportLink, "A Shopify theme section, its CSS file and a plan file. Add it in Online Store, Themes, Edit code. Nothing on your live store changes until you do that.")),
+      frames);
+    refresh();
+    return out;
   }
 
   async function runAudit() {
@@ -342,7 +637,7 @@
     if (!ROOT || !S.data) return;
     const d = S.data;
     const wrap = h("div", { class: "lpc-wrap" }, headerTakeaway(d), launcherCard(d));
-    K.layout(wrap, "lp-cro", [rubricCard(d), heatmapCard(d), movesCard(d), experimentsCard(d)]);
+    K.layout(wrap, "lp-cro", [mirrorCard(), rubricCard(d), heatmapCard(d), movesCard(d), experimentsCard(d)]);
     ROOT.replaceChildren(wrap);
   }
 
@@ -380,6 +675,6 @@
     icon: ICON,
     render,
     about: ABOUT.body,
-    keywords: "cro audit clarity hotjar heatmap scroll depth rage clicks ice ab test experiment",
+    keywords: "cro audit clarity hotjar heatmap scroll depth rage clicks ice ab test experiment store copy mirror snapshot before after shopify liquid section",
   });
 })();

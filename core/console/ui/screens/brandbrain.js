@@ -15,6 +15,16 @@
 
   const S = {
     data: null,
+    grounding: null,
+    scripts: [],
+    corpusTab: "scripts",
+    lintText: "",
+    lintProduct: "",
+    lintResult: null,
+    ragSummary: null,
+    ragQuery: "",
+    ragDomain: "",
+    ragResults: null,
     tab: "overview",
     selectedFile: "brain.md",
     fileData: null,
@@ -29,6 +39,24 @@
   let ROOT = null, CTX = null;
 
   const noEmDash = (s) => String(s || "").replace(/\u2014/g, " - ");
+
+  async function loadGroundingAndRag({ refreshRag = false } = {}) {
+    const [gRes, sRes, sumRes] = await Promise.allSettled([
+      CTX.api("/api/desk/brand-brain/grounding", { fresh: true }),
+      CTX.api("/api/desk/brand-brain/reference-scripts", { fresh: true }),
+      CTX.api("/api/desk/knowledge/summary", { fresh: true }),
+    ]);
+    if (gRes.status === "fulfilled" && gRes.value) S.grounding = gRes.value;
+    if (sRes.status === "fulfilled" && sRes.value) S.scripts = sRes.value.items || [];
+    if (sumRes.status === "fulfilled" && sumRes.value) S.ragSummary = sumRes.value;
+
+    if ((refreshRag || S.ragResults === null) && S.ragSummary && S.ragSummary.ok) {
+      const defQ = S.ragQuery.trim() || S.grounding?.products?.hero_product || S.grounding?.brand_name || "creative hook";
+      await runRagSearch(defQ, { silent: true });
+    } else if (S.ragResults === null && S.ragSummary && !S.ragSummary.ok) {
+      S.ragResults = { ok: false, available: false, cards: [] };
+    }
+  }
 
   function renderMd(md) {
     const out = h("div", { class: "bb-md" });
@@ -85,6 +113,7 @@
 
   async function reloadState({ keepFile = true } = {}) {
     S.data = await CTX.api("/api/desk/brandbrain/state", { fresh: true });
+    await loadGroundingAndRag();
     if (keepFile && S.selectedFile) {
       await loadFile(S.selectedFile, { force: true });
     }
@@ -225,6 +254,400 @@
     });
   }
 
+  async function runLintCopy({ clean = false } = {}) {
+    const text = String(S.lintText || "").trim();
+    if (!text) {
+      K.toast("Paste some copy to check first.", "warn");
+      return;
+    }
+    S.busy = clean ? "clean" : "lint";
+    draw();
+    try {
+      const r = await CTX.api("/api/desk/brand-brain/lint-copy", {
+        method: "POST",
+        body: {
+          text: S.lintText,
+          clean,
+          product_name: S.lintProduct || undefined,
+          use_grounding: true,
+        },
+      });
+      S.lintResult = r;
+      if (clean && r.cleaned_text) {
+        K.toast(`Cleaned copy (score ${r.score}/100).`, r.passed ? "ok" : "warn");
+      }
+    } catch (e) {
+      K.toast(e.message, "err");
+    }
+    S.busy = "";
+    draw();
+  }
+
+  async function runRagSearch(overrideQ, { silent = false } = {}) {
+    const rawQ = String(overrideQ !== undefined ? overrideQ : S.ragQuery).trim();
+    const query = rawQ || S.grounding?.products?.hero_product || S.grounding?.brand_name || "creative hook";
+    if (!silent) {
+      S.busy = "rag";
+      draw();
+    }
+    try {
+      const params = new URLSearchParams();
+      params.set("q", query);
+      if (S.ragDomain) {
+        params.set("desk", S.ragDomain);
+        params.set("domain", S.ragDomain);
+      }
+      params.set("limit", "8");
+      S.ragResults = await CTX.api(`/api/desk/knowledge/search?${params.toString()}`, { fresh: true });
+    } catch (e) {
+      S.ragResults = { ok: false, available: false, cards: [], error: e.message };
+      if (!silent) K.toast(e.message, "err");
+    }
+    if (!silent) {
+      S.busy = "";
+      draw();
+    }
+  }
+
+  function openScriptModal(existing = null) {
+    const g = S.grounding || {};
+    const hero = g.products?.hero_product || S.data?.metadata?.hero_product || "";
+    const titleInp = h("input", { class: "field", type: "text", placeholder: "e.g. Founder Studio Story Reel", value: existing?.title || "" });
+    const kindSel = h("select", { class: "field" }, [
+      ["video_script", "Video Script"],
+      ["ad_copy", "Historical Ad Copy"],
+      ["influencer_script", "Influencer Script"],
+      ["shoot_notes", "Shoot Notes / Transcript"],
+      ["url_sample", "URL Sample"],
+    ].map(([v, l]) => h("option", { value: v, selected: (existing?.kind || "video_script") === v || null }, l)));
+    const prodInp = h("input", { class: "field", type: "text", placeholder: hero || "Product name", value: existing?.product || hero || "" });
+    const platInp = h("input", { class: "field", type: "text", placeholder: "meta / instagram / tiktok / youtube", value: existing?.platform || "meta" });
+    const hookInp = h("input", { class: "field", type: "text", placeholder: "Opening 3s hook or first line", value: existing?.hook || "" });
+    const ctaInp = h("input", { class: "field", type: "text", placeholder: "e.g. Shop Now", value: existing?.cta || "" });
+    const urlInp = h("input", { class: "field", type: "url", placeholder: "https://... (Drive, Doc, or live ad URL)", value: existing?.source_url || "" });
+    const perfInp = h("input", { class: "field", type: "text", placeholder: "e.g. 4.2x ROAS, 38% thumbstop", value: existing?.performance_note || "" });
+    const bodyTa = h("textarea", { class: "field", rows: "5", placeholder: "Paste full video script, shoot transcript, or historical winning copy..." });
+    bodyTa.value = existing?.script_text || "";
+
+    UI.modal({
+      title: existing ? "Edit Past Script / Copy Sample" : "Add Past Script / Shoot Transcript",
+      body(el) {
+        el.append(
+          h("div", { class: "bb-form" },
+            h("div", { class: "bb-form-row" },
+              h("label", { class: "bb-fl" }, h("span", null, "Title"), titleInp),
+              h("label", { class: "bb-fl" }, h("span", null, "Kind"), kindSel)),
+            h("div", { class: "bb-form-row" },
+              h("label", { class: "bb-fl" }, h("span", null, "Product"), prodInp),
+              h("label", { class: "bb-fl" }, h("span", null, "Platform"), platInp)),
+            h("div", { class: "bb-form-row" },
+              h("label", { class: "bb-fl" }, h("span", null, "Opening Hook"), hookInp),
+              h("label", { class: "bb-fl" }, h("span", null, "CTA"), ctaInp)),
+            h("div", { class: "bb-form-row" },
+              h("label", { class: "bb-fl" }, h("span", null, "Source URL"), urlInp),
+              h("label", { class: "bb-fl" }, h("span", null, "Performance Note"), perfInp)),
+            h("label", { class: "bb-fl" }, h("span", null, "Script / Transcript / Copy Text"), bodyTa))
+        );
+      },
+      actions: [
+        { label: "Cancel", kind: "text" },
+        {
+          label: existing ? "Update Sample" : "Save to Corpus",
+          kind: "primary",
+          async onClick() {
+            const payload = {
+              id: existing?.id || undefined,
+              title: noEmDash(titleInp.value.trim()),
+              kind: kindSel.value,
+              product: noEmDash(prodInp.value.trim()),
+              platform: noEmDash(platInp.value.trim()),
+              hook: noEmDash(hookInp.value.trim()),
+              cta: noEmDash(ctaInp.value.trim()),
+              source_url: urlInp.value.trim(),
+              performance_note: noEmDash(perfInp.value.trim()),
+              script_text: noEmDash(bodyTa.value.trim()),
+            };
+            if (!payload.title && !payload.script_text && !payload.hook && !payload.source_url) {
+              K.toast("Enter a title, script text, hook, or source URL.", "warn");
+              return false;
+            }
+            S.busy = "script";
+            draw();
+            try {
+              const r = await CTX.api("/api/desk/brand-brain/reference-scripts", {
+                method: "POST",
+                body: payload,
+              });
+              S.scripts = r.items || S.scripts;
+              await loadGroundingAndRag();
+              K.toast(`Saved "${r.item?.title || payload.title}" to grounding corpus.`, "ok");
+            } catch (e) {
+              K.toast(e.message, "err");
+              S.busy = "";
+              draw();
+              return false;
+            }
+            S.busy = "";
+            draw();
+            return true;
+          },
+        },
+      ],
+    });
+  }
+
+  function groundingCorpusCard(d) {
+    const g = S.grounding || {};
+    const cov = g.coverage || {};
+    const scripts = S.scripts.length ? S.scripts : (g.reference_scripts || []);
+    const hooks = g.winning_hooks || [];
+    const headlines = g.winning_headlines || [];
+    const ctas = g.real_cta_verbs || [];
+    const quotes = g.customer_quotes || [];
+    const vf = g.voice_fingerprint || {};
+    const expW = g.experiment_winners || [];
+    const expL = g.experiment_losers || [];
+
+    const subSeg = K.seg([
+      { value: "scripts", label: `Past Scripts (${scripts.length})` },
+      { value: "hooks", label: `Winning Copy (${hooks.length + headlines.length})` },
+      { value: "voice", label: "Voice & Experiments" },
+    ], S.corpusTab, (v) => { S.corpusTab = v; draw(); }, { small: true });
+
+    const covStrip = h("div", { class: "bb-cov-grid" }, [
+      ["Readiness", `${cov.grounding_readiness_pct || 0}%`],
+      ["Brand Files", `${cov.brand_brain_files || 0} / 9`],
+      ["Ad Samples", fmt.num(cov.ad_copy_samples || 0)],
+      ["Creative Tags", fmt.num(cov.creative_tags || 0)],
+      ["Past Scripts", fmt.num(scripts.length)],
+      ["Storefront", fmt.num(cov.site_snapshot || 0)],
+      ["Meta Winners", fmt.num(cov.meta_winners || 0)],
+      ["Exp Winners", fmt.num(cov.experiment_winners || 0)],
+    ].map(([lbl, val]) => h("div", { class: "bb-cov-cell" }, h("span", null, lbl), h("b", { class: "num" }, val))));
+
+    let inner = null;
+    if (S.corpusTab === "scripts") {
+      inner = scripts.length
+        ? h("div", { class: "tw" }, h("table", { class: "bb-tbl" },
+          h("thead", null, h("tr", null,
+            h("th", null, "Title"), h("th", null, "Kind"), h("th", null, "Product / Platform"),
+            h("th", null, "Hook / Sample"), h("th", null, "Performance / Link"), h("th", null, ""))),
+          h("tbody", null, scripts.map((sc) => h("tr", null,
+            h("td", null, h("strong", null, sc.title || "-")),
+            h("td", null, K.chip(sc.kind || "video_script", "neutral")),
+            h("td", null, [sc.product, sc.platform].filter(Boolean).join(" / ") || "-"),
+            h("td", null, sc.hook || (sc.script_text ? sc.script_text.slice(0, 120) : "-")),
+            h("td", null, h("div", { style: { display: "grid", gap: "3px" } },
+              sc.performance_note ? h("span", null, sc.performance_note) : null,
+              sc.source_url && /^https?:\/\//i.test(sc.source_url)
+                ? h("a", { href: sc.source_url, target: "_blank", rel: "noopener", class: "lnk" }, "Source link")
+                : (sc.source_url ? h("small", { class: "muted" }, sc.source_url) : null),
+              !sc.performance_note && !sc.source_url ? "-" : null)),
+            h("td", null, h("button", { type: "button", class: "btn line sm", onclick: () => openScriptModal(sc) }, "Edit")))))))
+        : K.emptyState(null, {
+          art: "inbox",
+          title: "No past scripts or shoot transcripts yet",
+          hint: "Add past video scripts, creator shoots, or winning ad links so Creative Studio grounds every draft in real brand material.",
+          action: { label: "+ Add Past Script", onClick: () => openScriptModal() },
+        });
+    } else if (S.corpusTab === "hooks") {
+      inner = h("div", { class: "bb-split-2" },
+        h("div", { class: "bb-subpanel" },
+          h("h4", null, `Winning Hooks (${hooks.length})`),
+          hooks.length ? h("ul", { class: "bb-list" }, hooks.slice(0, 8).map((hk) => h("li", null, hk)))
+            : h("small", { class: "muted" }, "No historical hooks indexed yet."),
+          ctas.length ? h("div", { class: "bb-tags", style: { marginTop: "6px" } },
+            ctas.slice(0, 10).map((c) => h("span", { class: "bb-tag" }, c))) : null),
+        h("div", { class: "bb-subpanel" },
+          h("h4", null, `Headlines & Buyer Quotes (${headlines.length + quotes.length})`),
+          headlines.length ? h("ul", { class: "bb-list" }, headlines.slice(0, 6).map((hl) => h("li", null, hl)))
+            : h("small", { class: "muted" }, "No historical headlines indexed yet."),
+          quotes.length ? h("ul", { class: "bb-quotes", style: { marginTop: "6px" } },
+            quotes.slice(0, 4).map((q) => h("li", null, `${q.avatar ? q.avatar + ": " : ""}${q.text}`))) : null));
+    } else {
+      inner = h("div", { class: "bb-split-2" },
+        h("div", { class: "bb-subpanel" },
+          h("h4", null, "Voice Fingerprint"),
+          h("dl", { class: "bb-kv" },
+            h("div", { class: "bb-kv-item" }, h("dt", null, "Personality"), h("dd", null, vf.personality || "Not set")),
+            h("div", { class: "bb-kv-item" }, h("dt", null, "Avg Sentence Words"), h("dd", { class: "num" }, String(vf.avg_sentence_words || 12)))),
+          (vf.banned_claims && vf.banned_claims.length) ? h("div", { class: "bb-tags" },
+            vf.banned_claims.slice(0, 8).map((c) => K.chip(`Ban: ${c}`, "bad"))) : null,
+          (vf.tone_markers && vf.tone_markers.length) ? h("div", { class: "bb-tags" },
+            vf.tone_markers.slice(0, 8).map((t) => h("span", { class: "bb-tag" }, t))) : null),
+        h("div", { class: "bb-subpanel" },
+          h("h4", null, `Proven Experiments (${expW.length} won, ${expL.length} lost)`),
+          (expW.length || expL.length)
+            ? h("ul", { class: "bb-list" }, [
+              ...expW.slice(0, 4).map((w) => h("li", null, `[WIN] ${w.title}${w.takeaway ? " - " + w.takeaway : ""}`)),
+              ...expL.slice(0, 4).map((l) => h("li", null, `[AVOID] ${l.title}${l.takeaway ? " - " + l.takeaway : ""}`)),
+            ])
+            : h("small", { class: "muted" }, "No recursive experiment outcomes recorded yet.")));
+    }
+
+    return K.card({
+      id: "bb-grounding-corpus",
+      title: "Grounding Corpus & Past Scripts",
+      span: 12,
+      sub: `${cov.grounding_readiness_pct || 0}% readiness · ${scripts.length} past scripts · ${cov.ad_copy_samples || 0} ad samples`,
+      tools: [h("div", { class: "bb-acts" },
+        subSeg.el,
+        h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: async () => {
+          S.busy = "refresh_g"; draw();
+          await loadGroundingAndRag({ refreshRag: false });
+          S.busy = ""; draw();
+        } }, S.busy === "refresh_g" ? "Refreshing..." : "Refresh"),
+        h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: () => openScriptModal() }, "+ Add Past Script"))],
+      body: h("div", { class: "bb-corpus-wrap" }, covStrip, inner),
+    });
+  }
+
+  function copyQualityCard(d) {
+    const catalog = S.grounding?.products?.catalog || d.metadata?.products?.catalog || [];
+    const prodSel = h("select", { class: "field sm", "aria-label": "Grounding product" }, [
+      h("option", { value: "", selected: !S.lintProduct || null }, "Brand default"),
+      ...catalog.slice(0, 20).map((p) => h("option", { value: p.name, selected: S.lintProduct === p.name || null }, p.name)),
+    ]);
+    prodSel.addEventListener("change", () => { S.lintProduct = prodSel.value; });
+
+    const ta = h("textarea", {
+      class: "field bb-lint-ta",
+      placeholder: "Paste ad copy, hook, VSL script, or landing headline to test against ai-copy-blacklist.md and Brand Brain guardrails...",
+    });
+    ta.value = S.lintText;
+    ta.addEventListener("input", () => { S.lintText = ta.value; });
+
+    const res = S.lintResult;
+    let resultNode = null;
+    if (res) {
+      const scoreChip = K.chip(`Score ${res.score}/100`, res.passed ? "good" : "bad");
+      const statusChip = K.chip(res.passed ? "PASSED" : `${(res.violations || []).length} ISSUE(S)`, res.passed ? "good" : "bad");
+      const hits = res.grounding_hits || [];
+      const viols = res.violations || [];
+      resultNode = h("div", { class: "bb-lint-wrap" },
+        h("div", { class: "bb-lint-bar" },
+          h("div", { class: "bb-acts" }, scoreChip, statusChip),
+          h("small", { class: "muted" }, res.suggestion || "")),
+        res.cleaned_text ? h("div", { class: "bb-clean-box" },
+          h("div", { class: "bb-acts", style: { justifyContent: "space-between" } },
+            h("strong", { style: { fontSize: "12px" } }, "Cleaned Copy"),
+            h("button", { type: "button", class: "btn line sm", onclick: () => {
+              S.lintText = res.cleaned_text;
+              draw();
+            } }, "Apply Cleaned Copy")),
+          h("pre", null, res.cleaned_text)) : null,
+        hits.length ? h("div", { class: "bb-tags" },
+          h("span", { style: { font: "600 11.5px var(--sans)", color: "var(--muted)" } }, "Grounded:"),
+          ...hits.slice(0, 6).map((gh) => h("span", { class: "bb-tag" }, gh))) : null,
+        viols.length ? h("div", { class: "bb-viol-list" }, viols.map((v) => h("div", { class: "bb-viol-row" },
+          h("div", { class: "bb-viol-top" },
+            K.chip(v.rule, v.severity === "error" ? "bad" : "attention"),
+            h("span", { class: "bb-viol-match" }, v.match || "")),
+          h("div", { class: "bb-viol-hint" }, v.fix_hint || "")))) : null);
+    }
+
+    return K.card({
+      id: "bb-copy-qa",
+      title: "Copy Quality & Blacklist Check",
+      span: 6,
+      sub: "AI slop blacklist + Brand Brain guardrails",
+      tools: [h("div", { class: "bb-acts" },
+        prodSel,
+        h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => runLintCopy({ clean: false }) },
+          S.busy === "lint" ? "Checking..." : "Check Copy"),
+        h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: () => runLintCopy({ clean: true }) },
+          S.busy === "clean" ? "Cleaning..." : "Clean Slop"))],
+      body: h("div", { class: "bb-lint-wrap" }, ta, resultNode),
+    });
+  }
+
+  function ragKnowledgeCard() {
+    const sum = S.ragSummary || {};
+    const rawDomains = sum.domains || sum.by_domain || {};
+    const domainEntries = Object.entries(rawDomains).map(([k, v]) => {
+      const cnt = typeof v === "number" ? v : (v?.total ?? v?.cards ?? v?.count ?? 0);
+      return [k, Number(cnt || 0)];
+    });
+    const totalCards = Number(sum.total_cards ?? sum.total ?? domainEntries.reduce((a, b) => a + b[1], 0));
+    const fitCards = sum.fit_brand != null ? Number(sum.fit_brand) : null;
+    const subText = sum.ok
+      ? (fitCards != null
+        ? `${fmt.num(fitCards)} / ${fmt.num(totalCards)} brand-fit cards`
+        : `${fmt.num(totalCards)} cards indexed (brand filtered)`)
+      : "Graceful offline mode";
+
+    const domSel = h("select", { class: "field sm", "aria-label": "Knowledge domain" }, [
+      h("option", { value: "", selected: !S.ragDomain || null }, "All domains"),
+      ...domainEntries.map(([dom, cnt]) => h("option", { value: dom, selected: S.ragDomain === dom || null }, `${dom} (${cnt})`)),
+    ]);
+    domSel.addEventListener("change", () => { S.ragDomain = domSel.value; });
+
+    const qInp = h("input", {
+      class: "field sm",
+      type: "search",
+      placeholder: "Search verified playbook cards (e.g. creative hook, PDP offer, ROAS)...",
+      value: S.ragQuery,
+    });
+    qInp.addEventListener("input", () => { S.ragQuery = qInp.value; });
+    qInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); runRagSearch(); }
+    });
+
+    const cards = S.ragResults?.cards || [];
+    const domRow = domainEntries.length
+      ? h("div", { class: "bb-rag-domains" }, domainEntries.map(([dom, cnt]) =>
+        h("button", {
+          type: "button",
+          class: "bb-tag",
+          style: { cursor: "pointer", borderColor: S.ragDomain === dom ? "var(--violet)" : undefined },
+          onclick: () => { S.ragDomain = S.ragDomain === dom ? "" : dom; runRagSearch(); },
+        }, `${dom}: ${fmt.num(cnt)}`)))
+      : h("small", { class: "muted" }, sum.ok ? "No domain counts reported." : "Knowledge RAG library unavailable or unindexed.");
+
+    let listNode = null;
+    if (S.ragResults && !S.ragResults.ok) {
+      listNode = h("div", { class: "bb-inferred-box" },
+        "Knowledge RAG retriever (core.knowledge.desk_rag) is not available yet in this runtime.");
+    } else if (cards.length) {
+      listNode = h("div", { class: "bb-rag-cards" }, cards.map((c) => {
+        const src = typeof c.source === "object" ? (c.source?.title || c.source?.url || "") : (c.source || "");
+        return h("article", { class: "bb-rag-card" },
+          h("div", { class: "bb-rag-card-h" },
+            h("b", null, c.title || c.id || "Playbook Card"),
+            h("div", { class: "bb-acts" },
+              c.domain ? K.chip(c.domain, "neutral") : null,
+              c.topic ? K.chip(c.topic, "neutral") : null,
+              c.match ? K.chip(c.match, c.match === "strong" ? "good" : "neutral") : null)),
+          c.claim ? h("p", null, c.claim) : (c.summary ? h("p", null, c.summary) : null),
+          (src || c.reason) ? h("small", null, [c.reason, src].filter(Boolean).join(" · ")) : null);
+      }));
+    } else {
+      listNode = h("small", { class: "muted" }, "Run a query above to retrieve brand-filtered playbook cards.");
+    }
+
+    return K.card({
+      id: "bb-rag-cards",
+      title: "Verified Knowledge Cards (RAG)",
+      span: 6,
+      sub: subText,
+      tools: [h("div", { class: "bb-acts" }, domSel)],
+      body: h("div", { class: "bb-rag-wrap" },
+        domRow,
+        h("div", { class: "bb-rag-search" },
+          qInp,
+          h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: () => runRagSearch() },
+            S.busy === "rag" ? "Searching..." : "Search Cards")),
+        listNode),
+    });
+  }
+
+  function groundingTab(d) {
+    return h("div", { class: "bb-grid" },
+      h("div", { class: "bb-span-12" }, groundingCorpusCard(d)),
+      h("div", { class: "bb-span-6" }, copyQualityCard(d)),
+      h("div", { class: "bb-span-6" }, ragKnowledgeCard()));
+  }
+
   function overviewTab(d) {
     const diag = d.diagnosis || {};
     const meta = d.metadata || {};
@@ -319,6 +742,9 @@
     return h("div", { class: "bb-grid" },
       h("div", { class: "bb-span-12" }, diagCard),
       h("div", { class: "bb-span-12" }, identityCard),
+      h("div", { class: "bb-span-12" }, groundingCorpusCard(d)),
+      h("div", { class: "bb-span-6" }, copyQualityCard(d)),
+      h("div", { class: "bb-span-6" }, ragKnowledgeCard()),
       h("div", { class: "bb-span-6" }, decCard),
       h("div", { class: "bb-span-6" }, worksCard),
       h("div", { class: "bb-span-6" }, avoidCard),
@@ -674,6 +1100,7 @@
     const d = S.data;
     const tabsSeg = K.seg([
       { value: "overview", label: "Overview" },
+      { value: "grounding", label: "Grounding & Copy QA" },
       { value: "files", label: "9 Canonical Files" },
       { value: "avatars", label: "Avatars & Grounding" },
       { value: "assets", label: `Product Assets (${d.assets?.image_count || 0})` },
@@ -686,6 +1113,7 @@
 
     let body = null;
     if (S.tab === "overview") body = overviewTab(d);
+    else if (S.tab === "grounding") body = groundingTab(d);
     else if (S.tab === "files") body = filesTab(d);
     else if (S.tab === "avatars") body = avatarsTab(d);
     else if (S.tab === "assets") body = assetsTab(d);
@@ -724,6 +1152,6 @@
     icon: ICON,
     render,
     about: ABOUT.body,
-    keywords: "brand brain guidelines avatars diagnosis products assets living log em dash",
+    keywords: "brand brain guidelines avatars diagnosis products assets living log em dash grounding scripts copy lint blacklist rag knowledge",
   });
 })();

@@ -2160,6 +2160,397 @@ def _readonly_brain_health(root: Path) -> tuple[int, str, dict, dict, list[dict]
     return score, grade, diag, prod, avatars
 
 
+# ------------------------------------------------------------------ Phase 8 signals: grounding, store CRO, test log
+#
+# Each signal follows the Brand Brain health pattern: a 0..100 `score`, a `grade`
+# (strong / good / needs_work / incomplete), the facts behind it, one plain-words
+# `next_step`, and the screen that fixes it (`fix_hash`). All three are read-only:
+# they never write, never create folders, and fail soft to an empty signal.
+
+_LINT_SCAN_MAX_BYTES = 8 * 1024 * 1024
+_LINT_SCAN_MAX_RECEIPTS = 2000
+SNAPSHOT_FRESH_DAYS = 30
+SNAPSHOT_STALE_DAYS = 60
+STALE_RUNNING_DAYS = 21
+RECENT_VERDICT_DAYS = 30
+
+LADDER_STAGE_LABELS: dict[int, str] = {
+    0: "Not started",
+    1: "Stage 1: quick wins",
+    2: "Stage 2: new sections",
+    3: "Stage 3: bigger page tests",
+}
+
+
+_LADDER_STEP_NOUN: dict[int, str] = {0: "page change", 1: "quick win", 2: "new section", 3: "bigger page test"}
+
+
+def _grade_for(score: int) -> str:
+    return "strong" if score >= 85 else ("good" if score >= 70 else ("needs_work" if score >= 45 else "incomplete"))
+
+
+def _parse_dt(raw: Any) -> datetime | None:
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = datetime.fromisoformat(s[:10])
+        except ValueError:
+            return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)
+    return dt
+
+
+def _days_since(raw: Any, now: datetime | None = None) -> int | None:
+    dt = _parse_dt(raw)
+    if dt is None:
+        return None
+    return max(0, ((now or datetime.now()) - dt).days)
+
+
+def _collect_lint_receipts(root: Path) -> tuple[int, int]:
+    """Count saved copy-check receipts (checked, passed) across Creative Desk and store CRO ladder outputs.
+
+    Creative outputs carry `grounding_receipt: {passed, score, ...}`; CRO ladder tweaks carry a
+    `grounding_score` from the same copy check, where only a clean 100 is a pass.
+    """
+    root = Path(root)
+    seen: set[str] = set()
+    checked = passed = 0
+
+    def _walk(node: Any, fname: str, depth: int) -> None:
+        nonlocal checked, passed
+        if depth > 8 or checked >= _LINT_SCAN_MAX_RECEIPTS:
+            return
+        if isinstance(node, dict):
+            rc = node.get("grounding_receipt")
+            if isinstance(rc, dict) and "passed" in rc:
+                key = f"{fname}|{node.get('id') or node.get('item_id') or node.get('slot_id') or ''}|" + json.dumps(
+                    rc, sort_keys=True, ensure_ascii=False, default=str
+                )[:400]
+                if key not in seen:
+                    seen.add(key)
+                    checked += 1
+                    passed += 1 if bool(rc.get("passed")) else 0
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    _walk(v, fname, depth + 1)
+        elif isinstance(node, list):
+            for v in node:
+                if isinstance(v, (dict, list)):
+                    _walk(v, fname, depth + 1)
+
+    files: list[Path] = []
+    cd = root / "outputs" / "creative_desk"
+    if cd.is_dir():
+        files += sorted(p for p in cd.glob("*.json") if p.is_file())
+        vd = cd / "video"
+        if vd.is_dir():
+            files += sorted(p for p in vd.glob("*.json") if p.is_file())
+    for p in files:
+        try:
+            if p.stat().st_size > _LINT_SCAN_MAX_BYTES:
+                continue
+        except OSError:
+            continue
+        _walk(_read_json(p, None), p.name, 0)
+
+    snaps = root / "outputs" / "landing_desk" / "site_snapshots"
+    if snaps.is_dir():
+        for evo in sorted(snaps.glob("*/evolution_*.json")):
+            ladder = _read_json(evo, None)
+            if not isinstance(ladder, dict):
+                continue
+            for tw in ladder.get("tweaks") or []:
+                if not isinstance(tw, dict) or tw.get("grounding_score") is None:
+                    continue
+                key = f"{evo.parent.name}/{evo.name}|{tw.get('id')}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                checked += 1
+                try:
+                    passed += 1 if int(tw.get("grounding_score")) >= 100 else 0
+                except (TypeError, ValueError):
+                    pass
+    return checked, passed
+
+
+def grounding_signal(root: Path) -> dict:
+    """Brand truth coverage for grounded copy: corpus present, readiness %, and copy-check pass rate."""
+    root = Path(root)
+    coverage: dict[str, Any] = {}
+    try:
+        from core.engine import brand_grounding  # noqa: PLC0415
+
+        pkt = brand_grounding.build_grounding_packet(root)
+        coverage = dict(pkt.get("coverage") or {}) if isinstance(pkt, dict) else {}
+    except Exception:  # noqa: BLE001
+        coverage = {}
+    try:
+        checked, passed = _collect_lint_receipts(root)
+    except Exception:  # noqa: BLE001
+        checked, passed = 0, 0
+
+    readiness = int(coverage.get("grounding_readiness_pct") or 0)
+    bb_files = int(coverage.get("brand_brain_files") or 0)
+    corpus_present = bb_files > 0 and (
+        int(coverage.get("ad_copy_samples") or 0)
+        + int(coverage.get("reference_scripts") or 0)
+        + int(coverage.get("site_snapshot") or 0)
+        + int(coverage.get("meta_winners") or 0)
+    ) > 0
+    pass_rate = round(passed * 100.0 / checked, 1) if checked else None
+    score = _clamp_score(0.6 * readiness + 0.4 * pass_rate) if pass_rate is not None else _clamp_score(readiness)
+
+    if bb_files == 0:
+        next_step = "Fill in the Brand Brain files so new copy can quote your real words and proof."
+        fix_hash = "#brandbrain"
+    elif not corpus_present:
+        next_step = "Add past ads, scripts or a store page copy so new copy has real proof to pull from."
+        fix_hash = "#brandbrain"
+    elif pass_rate is not None and pass_rate < 80:
+        next_step = "Some saved copy failed the copy check. Clean it up before you use it."
+        fix_hash = "#creative-static"
+    elif readiness < 70:
+        next_step = "Add more past winners and buyer quotes to make new copy sound more like you."
+        fix_hash = "#brandbrain"
+    else:
+        next_step = "Brand proof is in good shape. Keep adding new winners as they come in."
+        fix_hash = "#brandbrain"
+
+    return _clean_obj({
+        "id": "grounding",
+        "label": "Brand proof for copy",
+        "score": score,
+        "grade": _grade_for(score),
+        "corpus_present": corpus_present,
+        "readiness_pct": readiness,
+        "brand_brain_files": bb_files,
+        "ad_copy_samples": int(coverage.get("ad_copy_samples") or 0),
+        "reference_scripts": int(coverage.get("reference_scripts") or 0),
+        "creative_tags": int(coverage.get("creative_tags") or 0),
+        "site_snapshot": int(coverage.get("site_snapshot") or 0),
+        "meta_winners": int(coverage.get("meta_winners") or 0),
+        "experiment_winners": int(coverage.get("experiment_winners") or 0),
+        "lint_checked": checked,
+        "lint_passed": passed,
+        "lint_pass_rate_pct": pass_rate,
+        "next_step": next_step,
+        "fix_hash": fix_hash,
+    })
+
+
+def _read_site_snapshots(root: Path) -> list[dict]:
+    """Read saved store page copies without creating any folder (landing_desk.list_site_snapshots mkdirs)."""
+    sdir = Path(root) / "outputs" / "landing_desk" / "site_snapshots"
+    if not sdir.is_dir():
+        return []
+    out: list[dict] = []
+    for child in sdir.iterdir():
+        if not child.is_dir():
+            continue
+        mf = _read_json(child / "manifest.json", None)
+        if not isinstance(mf, dict) or not mf.get("snapshot_id"):
+            continue
+        pages = [p for p in (mf.get("pages") or []) if isinstance(p, dict)]
+        out.append({
+            "snapshot_id": str(mf.get("snapshot_id")),
+            "dir": child,
+            "store_url": mf.get("store_url") or "",
+            "domain": mf.get("domain") or "",
+            "crawled_at": mf.get("crawled_at") or "",
+            "pages_count": int(mf.get("pages_count") or len(pages)),
+        })
+    out.sort(key=lambda x: str(x.get("crawled_at") or ""), reverse=True)
+    return out
+
+
+def site_cro_signal(root: Path, *, landing_tests: dict | None = None) -> dict:
+    """Store page copy freshness and CRO ladder progress.
+
+    The ladder stage counts as reached once a ladder is built for the latest page copy (Stage 1). Each
+    Landing & CRO test that wins in the Experiment Log moves it up one stage, up to Stage 3, because
+    Stage 2 and Stage 3 changes are meant to wait until the earlier ones prove out.
+    """
+    root = Path(root)
+    lt = landing_tests or {}
+    snaps: list[dict] = []
+    try:
+        snaps = _read_site_snapshots(root)
+    except Exception:  # noqa: BLE001
+        snaps = []
+
+    latest = snaps[0] if snaps else None
+    age_days = _days_since(latest.get("crawled_at")) if latest else None
+    ladder_pages: list[str] = []
+    stage_counts = {"stage_1": 0, "stage_2": 0, "stage_3": 0}
+    if latest:
+        for evo in sorted(Path(latest["dir"]).glob("evolution_*.json")):
+            ladder = _read_json(evo, None)
+            if not isinstance(ladder, dict):
+                continue
+            ladder_pages.append(str(ladder.get("page_key") or evo.stem.replace("evolution_", "", 1)))
+            stage_counts["stage_1"] += len(ladder.get("stage_1_quick_wins") or [])
+            stage_counts["stage_2"] += len(ladder.get("stage_2_section_additions") or [])
+            stage_counts["stage_3"] += len(ladder.get("stage_3_structural_tests") or [])
+
+    won = int(lt.get("won") or 0)
+    running = int(lt.get("running") or 0)
+    stage = min(3, 1 + won) if ladder_pages else 0
+
+    score = 0
+    if latest:
+        score = 40
+        if age_days is not None and age_days <= SNAPSHOT_FRESH_DAYS:
+            score += 20
+        elif age_days is not None and age_days <= SNAPSHOT_STALE_DAYS:
+            score += 10
+        if ladder_pages:
+            score += 20 + 10 * max(0, stage - 1)
+    score = _clamp_score(score)
+
+    if not latest:
+        next_step = "Copy your live store pages on the CRO screen so changes start from the real site."
+    elif age_days is not None and age_days > SNAPSHOT_FRESH_DAYS:
+        next_step = f"Your store page copy is {age_days} days old. Take a fresh copy before the next change."
+    elif not ladder_pages:
+        next_step = "Build the step-by-step change plan for your store page on the CRO screen."
+    elif running == 0:
+        next_step = f"Start a test for the next {_LADDER_STEP_NOUN[stage]} and log it."
+    else:
+        next_step = "Keep the current page test running until it has a clear result."
+
+    return _clean_obj({
+        "id": "site_cro",
+        "label": "Store page changes",
+        "score": score,
+        "grade": _grade_for(score),
+        "snapshots_count": len(snaps),
+        "latest_snapshot_id": latest.get("snapshot_id") if latest else None,
+        "latest_store_url": latest.get("store_url") if latest else None,
+        "latest_crawled_at": latest.get("crawled_at") if latest else None,
+        "latest_age_days": age_days,
+        "pages_captured": latest.get("pages_count") if latest else 0,
+        "ladder_pages": ladder_pages,
+        "ladder_built": bool(ladder_pages),
+        "stage_counts": stage_counts,
+        "ladder_stage": stage,
+        "ladder_stage_label": LADDER_STAGE_LABELS[stage],
+        "landing_tests_running": running,
+        "landing_tests_won": won,
+        "next_step": next_step,
+        "fix_hash": "#lp-cro",
+    })
+
+
+def experiment_log_signal(root: Path) -> dict:
+    """Health of the cross-desk test log: tests running, fresh results, and tests left hanging."""
+    root = Path(root)
+    exps: list[dict] = []
+    try:
+        from core.engine import experiment_log  # noqa: PLC0415
+
+        exps = experiment_log._load_experiments(root)  # noqa: SLF001  (read-only loader)
+    except Exception:  # noqa: BLE001
+        exps = []
+
+    now = datetime.now()
+    by_status: dict[str, int] = {s: 0 for s in ("draft", "running", "won", "lost", "inconclusive", "paused")}
+    for e in exps:
+        st = str(e.get("status") or "draft")
+        by_status[st] = by_status.get(st, 0) + 1
+    decided = by_status["won"] + by_status["lost"]
+    verdict_dts = [
+        d for d in (
+            _parse_dt(e.get("decided_at") or e.get("updated_at"))
+            for e in exps
+            if e.get("status") in ("won", "lost", "inconclusive")
+        )
+        if d is not None
+    ]
+    last_verdict = max(verdict_dts) if verdict_dts else None
+    days_since_verdict = max(0, (now - last_verdict).days) if last_verdict else None
+    stale_running = [
+        e for e in exps
+        if e.get("status") == "running"
+        and (_days_since(e.get("updated_at") or e.get("created_at"), now) or 0) > STALE_RUNNING_DAYS
+    ]
+    parent_ids = {e.get("parent_experiment_id") for e in exps if e.get("parent_experiment_id")}
+    winners_without_follow_up = [e for e in exps if e.get("status") == "won" and e.get("id") not in parent_ids]
+    max_version = max((int(e.get("version") or 1) for e in exps), default=0)
+    landing = {
+        "running": sum(1 for e in exps if e.get("desk") == "landing_cro" and e.get("status") == "running"),
+        "won": sum(1 for e in exps if e.get("desk") == "landing_cro" and e.get("status") == "won"),
+    }
+
+    score = 0
+    if exps:
+        score = 30
+        score += 20 if by_status["running"] > 0 else 0
+        score += 20 if days_since_verdict is not None and days_since_verdict <= RECENT_VERDICT_DAYS else 0
+        score += 15 if decided >= 3 else (8 if decided >= 1 else 0)
+        score += 15 if not stale_running else 0
+    score = _clamp_score(score)
+
+    if not exps:
+        next_step = "Log your first test so every result teaches the next one."
+    elif stale_running:
+        next_step = (
+            f"{len(stale_running)} test(s) have run for more than {STALE_RUNNING_DAYS} days. "
+            "Record a result or pause them."
+        )
+    elif winners_without_follow_up:
+        next_step = "A winning test has no follow-up yet. Start the next one-change test from it."
+    elif by_status["running"] == 0:
+        next_step = "No test is running. Start the top suggested next test."
+    else:
+        next_step = "Tests are moving. Record each result as soon as it is clear."
+
+    return _clean_obj({
+        "id": "experiment_log",
+        "label": "Test log",
+        "score": score,
+        "grade": _grade_for(score),
+        "total": len(exps),
+        **by_status,
+        "decided_count": decided,
+        "win_rate_pct": round(by_status["won"] * 100.0 / decided, 1) if decided else None,
+        "max_version": max_version,
+        "last_verdict_at": last_verdict.isoformat(timespec="seconds") if last_verdict else None,
+        "days_since_last_verdict": days_since_verdict,
+        "stale_running": len(stale_running),
+        "winners_without_follow_up": len(winners_without_follow_up),
+        "landing_tests": landing,
+        "next_step": next_step,
+        "fix_hash": "#experiment-log",
+    })
+
+
+def phase8_signals(root: Path) -> dict:
+    """The three Phase 8 scorecard signals plus a compact row list for badges and Copilot."""
+    root = Path(root)
+    xlog = experiment_log_signal(root)
+    grounding = grounding_signal(root)
+    site = site_cro_signal(root, landing_tests=xlog.get("landing_tests"))
+    rows = [
+        {
+            "id": s["id"],
+            "label": s["label"],
+            "score": s["score"],
+            "grade": s["grade"],
+            "next_step": s["next_step"],
+            "fix_hash": s["fix_hash"],
+        }
+        for s in (grounding, site, xlog)
+    ]
+    return {"grounding": grounding, "site_cro": site, "experiment_log": xlog, "signals": rows}
+
+
 def cross_desk_summary(root: Path) -> dict:
     """Fast read-only compact cross-desk digest for Atlas Copilot and UI header badges."""
     root = Path(root)
@@ -2270,6 +2661,12 @@ def cross_desk_summary(root: Path) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
+    # Phase 8 signals: brand proof for copy, store page changes, test log health
+    try:
+        p8 = phase8_signals(root)
+    except Exception:  # noqa: BLE001
+        p8 = {}
+
     # Coherence State
     coh_d = _read_json(_state_path(root), None)
     has_coh = isinstance(coh_d, dict) and "overall_score" in coh_d
@@ -2337,6 +2734,10 @@ def cross_desk_summary(root: Path) -> dict:
             "top_mismatches": top_3,
             "updated_at": coh_d.get("updated_at") if has_coh else None,
         },
+        "grounding": p8.get("grounding") or {},
+        "site_cro": p8.get("site_cro") or {},
+        "experiment_log": p8.get("experiment_log") or {},
+        "signals": p8.get("signals") or [],
         "latest_loop_events": list_loop_events(root, limit=6),
     })
 

@@ -54,6 +54,11 @@ SCREENS = {
     "google_ads": ["google-overview", "google-keywords", "google-audit", "brand-overview", "mix"],
     "web_analytics": ["data", "mix", "google-overview", "brand-overview"],
     "channel": ["agent", "actions"],
+    "playbook_cards": ["creative-static", "creative-video", "lp-cro", "google-keywords", "seo-geo", "experiment-log", "chat"],
+    "brand_corpus": ["brandbrain", "creative-static", "creative-video", "creative-google", "lp-cro"],
+    "site_snapshots": ["lp-cro", "lp-builder", "coherence"],
+    "experiment_log": ["experiment-log", "coherence", "chat"],
+    "knowledge": ["chat"],
 }
 SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "Budget", "simulator": "Simulator",
                 "signals": "Signals", "lessons": "Lessons", "costs": "Costs", "goals": "Goals", "data": "Data",
@@ -63,7 +68,16 @@ SCREEN_LABEL = {"today": "Today", "ads": "Ads", "profit": "Profit", "budget": "B
                 "google-overview": "Google Overview",
                 "google-keywords": "Keywords & Negatives",
                 "google-audit": "Feed & Bidding",
-                "creative-google": "Google Ad Copy"}
+                "creative-google": "Google Ad Copy",
+                "creative-static": "Static Studio",
+                "creative-video": "Video Studio",
+                "lp-cro": "CRO Studio",
+                "lp-builder": "LP Builder",
+                "seo-geo": "AEO / GEO",
+                "brandbrain": "Brand Brain",
+                "coherence": "Coherence",
+                "experiment-log": "Experiment Log",
+                "chat": "Atlas AI"}
 WHY = {
     "meta_ads": "What you spend on Meta and what it brings back, day by day. Every call the agent makes starts here.",
     "store_orders": "What each order sold and for how much. It turns Meta's numbers into real profit.",
@@ -82,6 +96,14 @@ WHY = {
     "slack": "A Slack channel for the agent's messages and Approve or Reject buttons.",
     "whatsapp": "WhatsApp messages to your phone, with Approve or Reject buttons.",
     "teams": "A Teams channel for the agent's messages.",
+    "playbook_cards": "Checked advice cards for ads, creative, landing pages, Google Ads and SEO. The agent picks the "
+                      "ones that fit your brand's size and market and names the card behind each tip.",
+    "brand_corpus": "Your own words and proof: Brand Brain files, past ads, scripts and buyer quotes. New copy is built "
+                    "from these and checked against a list of banned and robotic phrases before you see it.",
+    "site_snapshots": "Optional. A saved copy of your live store pages. Page changes start from what your site really "
+                      "shows, one small step at a time, and you see the before and after first.",
+    "experiment_log": "Optional. Every test across Meta, Google, creative, pages and SEO, with its result. Each result "
+                      "shapes the next test the agent suggests.",
 }
 CHANNEL_IDS = ("email", "slack", "whatsapp")
 METABASE_KEYS = (("METABASE_API_KEY",), ("METABASE_SESSION",), ("METABASE_USERNAME", "METABASE_PASSWORD"))
@@ -610,6 +632,12 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
         # ---- Stock (optional; core/engine/stock.py)
         out.append(_stock_entry(root, env))
 
+        # ---- Knowledge and test sources (Phase 8): playbook cards, brand proof, store page copies, test log
+        try:
+            out += _knowledge_entries(root)
+        except Exception:  # noqa: BLE001  (an optional lane never breaks the Sources screen)
+            pass
+
         # ---- Other ad channels (optional): Google Ads and the channel CSV (core/console/sources_channels.py)
         from core.console import sources_channels  # noqa: PLC0415
         out += sources_channels.entries(root, cn, con)
@@ -814,6 +842,131 @@ def _shipping_entry(root: Path, cn: dict, env: set[str], con) -> dict:
                   notes=(["Only order_id and status are required; pincode or ZIP, state, courier and payment mode make the "
                           "breakdowns. Names, phones and street addresses in the file are dropped before it lands."]
                          if used else ["Optional. Add it from Add a source, Shipping, or drop inputs/shipments.csv."]))
+
+
+# ------------------------------------------------------------------ knowledge and test sources (Phase 8)
+
+PLAYBOOK_DOMAIN_LABEL = {"meta": "Meta ads", "creative": "Creative and copy", "landing_cro": "Landing pages and CRO",
+                         "google_ads": "Google Ads", "seo_aeo": "SEO and AI answers"}
+
+
+def _mtime_day(paths) -> str | None:
+    """Newest modified date (YYYY-MM-DD) of the files that exist, or None."""
+    best = None
+    for p in paths:
+        try:
+            if p.is_file():
+                t = p.stat().st_mtime
+                best = t if best is None or t > best else best
+        except OSError:
+            continue
+    return datetime.fromtimestamp(best).date().isoformat() if best is not None else None
+
+
+def _fresh_day(newest: str | None, label: str, stale_after: int | None = None) -> dict:
+    if not newest:
+        return {"newest": None, "label": "nothing yet", "stale": False, "days_old": None, "stale_after_days": stale_after}
+    try:
+        old = (date.today() - date.fromisoformat(str(newest)[:10])).days
+    except ValueError:
+        old = None
+    stale = bool(stale_after is not None and old is not None and old > stale_after)
+    return {"newest": str(newest)[:10], "label": f"{label} {str(newest)[:10]}", "stale": stale, "days_old": old,
+            "stale_after_days": stale_after}
+
+
+def _knowledge_entries(root: Path) -> list[dict]:
+    """Sources-screen nodes for what grounds the agent's advice and copy: the playbook card libraries (per domain,
+    with counts), the brand proof files, the saved store page copies and the cross-desk test log. Read only."""
+    from core.engine import coherence  # noqa: PLC0415
+    from core.knowledge import card_retriever, desk_rag  # noqa: PLC0415
+    root = Path(root)
+    out: list[dict] = []
+
+    # ---- Playbook cards, one count per domain
+    lib = desk_rag.library_summary(root)
+    files: list[Path] = []
+    for d in card_retriever.DOMAIN_DIRS.values():
+        files += sorted(Path(d).glob("*.jsonl")) if Path(d).is_dir() else []
+    counts = lib.get("domains") or {}
+    total = int(lib.get("total_cards") or 0)
+    fit = int(lib.get("fit_brand") or 0)
+    domains = [{"id": k, "label": PLAYBOOK_DOMAIN_LABEL.get(k, k), "cards": int(counts.get(k) or 0)}
+               for k in card_retriever.DOMAIN_DIRS]
+    landing = []
+    for f in files:
+        try:
+            rel = f.resolve().relative_to(REPO).as_posix()
+        except ValueError:
+            rel = f.name
+        landing.append({"path": rel, "exists": True})
+    e = _entry("playbook_cards", "knowledge", "Playbook cards", True, "file",
+               "Checked card files in knowledge/playbooks, one folder per area", _fresh_day(_mtime_day(files), "updated"),
+               total, landing, [], False, why_key="playbook_cards", screens=SCREENS["playbook_cards"],
+               checks=[{"name": "Cards fit this brand", "ok": fit > 0,
+                        "detail": f"{fit} of {total} cards fit this brand's size and market"}],
+               notes=[f"{d['label']}: {d['cards']} cards" for d in domains])
+    e["domains"] = domains
+    out.append(e)
+
+    # ---- Brand proof for copy (the grounding corpus)
+    g = coherence.grounding_signal(root)
+    corpus = [("brand_brain", n) for n in ("brain.md", "brand-guidelines.md", "products-and-positioning.md",
+                                          "customer-avatars.md", "winning-ads.md", "reference_scripts.json")]
+    corpus += [("playbooks", n) for n in ("ad_copy_repo.json", "ad_copy.md", "creative_analysis.json", "website_context.json")]
+    present = [root / a / b for a, b in corpus if (root / a / b).is_file()]
+    tags = root / "creative_library" / "tags_v2"
+    tag_files = sorted(tags.glob("*.json")) if tags.is_dir() else []
+    checks = []
+    if g.get("lint_checked"):
+        checks.append({"name": "Saved copy passes the copy check", "ok": (g.get("lint_pass_rate_pct") or 0) >= 80,
+                       "detail": f"{g.get('lint_passed', 0)} of {g.get('lint_checked', 0)} pieces passed"})
+    out.append(_entry("brand_corpus", "knowledge", "Brand proof for copy", True, "file",
+                      f"Brand Brain and past ad files in this brand's folder, {g.get('readiness_pct', 0)}% ready",
+                      _fresh_day(_mtime_day([*present, *tag_files[-50:]]), "updated"), len(present) + len(tag_files),
+                      [_rel(root, a, b) for a, b in corpus] + ([_rel(root, "creative_library", "tags_v2")] if tags.is_dir() else []),
+                      [], False, why_key="brand_corpus", screens=SCREENS["brand_corpus"], checks=checks,
+                      notes=[f"{g.get('brand_brain_files', 0)} Brand Brain files, {g.get('ad_copy_samples', 0)} past ad copy "
+                             f"samples, {g.get('reference_scripts', 0)} scripts, {g.get('meta_winners', 0)} past winners.",
+                             g.get("next_step") if (g.get("readiness_pct") or 0) < 70 else None]))
+
+    # ---- Saved store page copies (site snapshots)
+    x = coherence.experiment_log_signal(root)
+    sc = coherence.site_cro_signal(root, landing_tests=x.get("landing_tests"))
+    used = int(sc.get("snapshots_count") or 0) > 0
+    snap_day = str(sc.get("latest_crawled_at") or "")[:10] or None
+    url = _safe_base(sc.get("latest_store_url")) if used else None
+    out.append(_entry("site_snapshots", "knowledge", "Store page copies", used, "browser" if used else "none",
+                      (f"Saved from your live store, {sc.get('pages_captured', 0)} pages in the latest copy" if used
+                       else "Not set: optional, save a copy of your store on the CRO Studio screen"),
+                      _fresh_day(snap_day, "saved", coherence.SNAPSHOT_FRESH_DAYS) if used else _fresh_day(None, ""),
+                      sc.get("snapshots_count") if used else None,
+                      [_rel(root, "outputs", "landing_desk", "site_snapshots")] if used else [], [], False,
+                      link={"url": url, "label": "Live store"} if url else None,
+                      why_key="site_snapshots", screens=SCREENS["site_snapshots"],
+                      checks=([{"name": f"Page copy is less than {coherence.SNAPSHOT_FRESH_DAYS} days old",
+                                "ok": (sc.get("latest_age_days") or 0) <= coherence.SNAPSHOT_FRESH_DAYS,
+                                "detail": f"{sc.get('latest_age_days')} days old"}] if used else []),
+                      notes=[f"Change plan: {sc.get('ladder_stage_label')}." if used else None,
+                             sc.get("next_step") if used else None]))
+
+    # ---- Cross-desk test log
+    store = root / "outputs" / "desk" / "recursive_experiments.json"
+    used = store.is_file()
+    out.append(_entry("experiment_log", "knowledge", "Test log", used, "file" if used else "none",
+                      ("Tests you log on the Experiment Log screen, kept in this brand's folder" if used
+                       else "Not set: optional, log your first test on the Experiment Log screen"),
+                      _fresh_day(_mtime_day([store]), "updated") if used else _fresh_day(None, ""),
+                      x.get("total") if used else None,
+                      [_rel(root, "outputs", "desk", "recursive_experiments.json")] if used else [], [], False,
+                      why_key="experiment_log", screens=SCREENS["experiment_log"],
+                      checks=([{"name": "No test left running too long", "ok": not x.get("stale_running"),
+                                "detail": f"{x.get('running', 0)} running, {x.get('stale_running', 0)} over "
+                                          f"{coherence.STALE_RUNNING_DAYS} days"}] if used else []),
+                      notes=[f"{x.get('won', 0)} won, {x.get('lost', 0)} lost, {x.get('inconclusive', 0)} unclear."
+                             if used else None,
+                             x.get("next_step") if used else None]))
+    return out
 
 
 def _stock_entry(root: Path, env: set[str]) -> dict:

@@ -27,7 +27,7 @@ from pathlib import Path
 
 STATE: dict = {"state": "idle", "message": None, "started": None, "finished": None}
 _STATES: dict[str, dict] = {}
-_lock = threading.Lock()
+_lock = threading.RLock()  # refresh() holds it while calling snapshot() -> brand_state()
 
 
 def _brand_key(root: Path) -> str:

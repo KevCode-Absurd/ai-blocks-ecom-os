@@ -29,6 +29,7 @@ import difflib
 import html as _html
 import inspect
 import io
+import ipaddress
 import json
 import mimetypes
 import os
@@ -44,7 +45,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from core import env_util
-from core.engine import brand_brain
+from core.engine import brand_brain, brand_grounding
 
 EM_DASH = "\u2014"
 
@@ -220,6 +221,45 @@ def _safe_slug(text: str, fallback: str = "landing-page") -> str:
 
 # ------------------------------------------------------------------ URL & Safe HTTP Fetcher
 
+_BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".arpa", ".lan", ".home", ".corp")
+_BLOCKED_EXACT_HOSTS = {
+    "localhost",
+    "localhost.localdomain",
+    "metadata",
+    "metadata.google.internal",
+    "169.254.169.254",
+    "0.0.0.0",
+}
+
+
+def _validate_public_host(hostname: str) -> None:
+    """Enforce SSRF/public-URL safety by rejecting loopback, link-local, metadata, and private hosts."""
+    host = str(hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise ValueError("URL host is empty")
+    if host in _BLOCKED_EXACT_HOSTS or any(host.endswith(suf) for suf in _BLOCKED_HOST_SUFFIXES):
+        raise ValueError(f"Blocked non-public URL host: {host}")
+    if re.fullmatch(r"\d+|0x[0-9a-f]+", host):
+        raise ValueError(f"Blocked non-public numeric host: {host}")
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or not ip.is_global
+        ):
+            raise ValueError(f"Blocked non-public IP address: {host}")
+    if "." not in host and ip is None:
+        raise ValueError(f"Blocked non-public hostname: {host}")
+
+
 class _RedirectLimitHandler(urllib.request.HTTPRedirectHandler):
     def __init__(self, max_redirects: int = 5):
         self.max_redirects = max_redirects
@@ -232,6 +272,10 @@ class _RedirectLimitHandler(urllib.request.HTTPRedirectHandler):
         parsed = urllib.parse.urlsplit(newurl)
         if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
             raise urllib.error.URLError(f"Blocked non-http redirect scheme: {parsed.scheme}")
+        try:
+            _normalize_url(urllib.parse.urljoin(req.full_url, newurl))
+        except ValueError as exc:
+            raise urllib.error.URLError(str(exc)) from exc
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -246,6 +290,9 @@ def _normalize_url(raw_url: str, *, allow_empty: bool = False) -> str:
     p = urllib.parse.urlsplit(raw)
     if p.scheme.lower() not in ("http", "https") or not p.netloc:
         raise ValueError(f"Invalid http/https URL: {raw_url}")
+    if "@" in p.netloc:
+        raise ValueError("Credentials in URL are not allowed")
+    _validate_public_host(p.hostname or "")
     path = re.sub(r"/{2,}", "/", p.path or "/")
     return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
 
@@ -2863,8 +2910,29 @@ def _quiz_engine_js_source(quiz_config: dict) -> str:
 
 def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool = False, root: Path | None = None) -> str:
     """Render clean, responsive, self-contained HTML for desktop + mobile preview or standalone export."""
-    pal = truth["palette"]
-    typo = truth["typography"]
+    pal = dict(truth["palette"])
+    typo = dict(truth["typography"])
+    btn_radius = "999px"
+    if page.get("clone_mode") == "faithful_mirror" and isinstance(page.get("cloned_tokens"), dict):
+        ctok = page["cloned_tokens"]
+        acc_list = [c for c in (ctok.get("accent_colors") or []) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c))]
+        bg_list = [c for c in (ctok.get("backgrounds") or []) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c))]
+        ink_list = [c for c in (ctok.get("text_colors") or []) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c))]
+        if acc_list:
+            pal["primary"] = acc_list[0].upper()
+            pal["primary_deep"] = _dark_hex(pal["primary"], 0.82)
+            pal["primary_tint"] = _tint_hex(pal["primary"])
+        if bg_list:
+            pal["bg"] = bg_list[0].upper()
+        if ink_list:
+            pal["ink"] = ink_list[0].upper()
+        # Token values come from a third-party page, so keep them from breaking out of the <style> block
+        if _css_safe(ctok.get("heading_font")):
+            typo["heading"] = _css_safe(ctok["heading_font"])
+        if _css_safe(ctok.get("body_font")):
+            typo["body"] = _css_safe(ctok["body_font"])
+        if _css_safe(ctok.get("button_radius")):
+            btn_radius = _css_safe(ctok["button_radius"])
     brand = truth["brand_name"]
     sections = [s for s in (page.get("sections") or []) if s.get("enabled", True)]
 
@@ -3135,6 +3203,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
   --ink: {pal['ink']};
   --hfont: {typo['heading']};
   --bfont: {typo['body']};
+  --btn-radius: {btn_radius};
 }}
 *{{box-sizing:border-box}}
 body{{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--bfont);padding-bottom:76px}}
@@ -3156,7 +3225,7 @@ h1{{font-size:clamp(28px,4.5vw,44px)}}h2{{font-size:clamp(22px,3vw,32px)}}
 .lp-bullets svg{{color:var(--primary);flex:none;margin-top:3px}}
 .lp-xlist li::before{{content:"x ";color:#C53D44;font-weight:700;margin-right:4px}}
 .lp-price{{font-size:24px;font-weight:700;margin-bottom:14px}}
-.lp-btn{{display:inline-flex;align-items:center;justify-content:center;padding:13px 26px;border-radius:999px;background:var(--primary);color:#fff;font-weight:700;text-decoration:none;border:0;cursor:pointer}}
+.lp-btn{{display:inline-flex;align-items:center;justify-content:center;padding:13px 26px;border-radius:var(--btn-radius, 999px);background:var(--primary);color:#fff;font-weight:700;text-decoration:none;border:0;cursor:pointer}}
 .lp-btn:hover{{background:var(--primary-d)}}
 .lp-btn-sm{{padding:9px 18px;font-size:14px}}
 .lp-risk{{font-size:12.5px;color:#555B66;margin-top:8px}}
@@ -3279,6 +3348,41 @@ class _DomHierarchyParser(HTMLParser):
                 self.sections.append("faq")
 
 
+def _score_page_grounding(sections: list[dict], grounding: dict | None) -> int:
+    """Score landing page copy quality & Brand Brain grounding (0-100)."""
+    chunks: list[str] = []
+    for sec in sections or []:
+        if not sec.get("enabled", True):
+            continue
+        for key in ("badge", "heading", "subheading", "body", "cta_label", "risk_reversal"):
+            val = _clean_text(sec.get(key) or "")
+            if val:
+                chunks.append(val)
+        for b in sec.get("bullets") or []:
+            if _clean_text(b):
+                chunks.append(_clean_text(b))
+    blob = "\n".join(chunks).strip()
+    if not blob:
+        return 0
+    rep = brand_grounding.lint_copy_quality(blob, grounding=grounding)
+    return int(rep.get("score") or 0)
+
+
+def _clean_grounded_copy(text: str, grounding: dict | None, truth: dict | None = None) -> tuple[str, int]:
+    """Run proposed copy through brand_grounding.clean_slop_copy + brand claim filter and score it."""
+    raw = _clean_text(text)
+    if not raw:
+        return "", 100
+    cleaned, rep = brand_grounding.clean_slop_copy(raw, grounding=grounding)
+    if truth is not None:
+        cleaned = _safe_copy_filter(cleaned, truth)
+    else:
+        cleaned = _clean_text(cleaned)
+    if cleaned != rep.get("cleaned_text"):
+        rep = brand_grounding.lint_copy_quality(cleaned, grounding=grounding)
+    return cleaned, int(rep.get("score") or 0)
+
+
 def clone_url_structure(
     root: Path,
     source_url: str,
@@ -3286,10 +3390,13 @@ def clone_url_structure(
     fetcher=None,
     use_ai: bool = False,
     ai_caller=None,
+    mode: str = "standard",
 ) -> dict:
     """Scrape public URL DOM hierarchy ONLY (never competitor copy/claims) and rebuild strictly on-brand."""
     root = Path(root)
     target_url = _normalize_url(source_url)
+    clone_mode = "faithful_mirror" if str(mode or "standard").strip().lower() in ("faithful_mirror", "mirror", "faithful") else "standard"
+
     st, raw, _, _ = _call_fetcher(fetcher, target_url, method="GET", timeout=15)
     if (st == 0 or st in (403, 429)) and fetcher is None:
         st2, raw2, _ = _firecrawl_scrape_html(root, target_url)
@@ -3299,30 +3406,76 @@ def clone_url_structure(
         raise ValueError(f"Could not fetch URL structure from {target_url} (HTTP {st})")
 
     html_txt = raw.decode("utf-8", errors="replace")
-    dom = _DomHierarchyParser()
-    try:
-        dom.feed(html_txt)
-    except Exception:  # noqa: BLE001
-        pass
-
-    detected = list(dom.sections)
-    if "hero" not in detected:
-        detected.insert(0, "hero")
-    if dom.has_comparison and "comparison_table" not in detected:
-        detected.append("comparison_table")
-    if dom.has_reviews and "reviews" not in detected:
-        detected.append("reviews")
-    if "offer_stack" not in detected:
-        detected.append("offer_stack")
-    if (dom.has_faq or "faq" not in detected) and "faq" not in detected:
-        detected.append("faq")
-    if dom.has_sticky or "sticky_atc" not in detected:
-        detected.append("sticky_atc")
-
     truth = _brand_truth(root)
     prod = _pick_product(truth)
     hint = template_hint if template_hint in TEMPLATE_TYPES else "pdp"
-    sections, quiz_cfg = _build_default_sections(truth, hint, prod, None, cloned_order=detected)
+    grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+
+    cloned_tokens: dict | None = None
+    extracted_anatomy: list[dict] = []
+
+    if clone_mode == "faithful_mirror":
+        extracted_anatomy = _extract_dom_anatomy(html_txt)
+        cloned_tokens = _extract_design_tokens([(target_url, html_txt)])
+        block_to_sec = {
+            "announcement": "social_proof_bar",
+            "social_proof_bar": "social_proof_bar",
+            "hero": "hero",
+            "product_gallery": "hero",
+            "benefits": "benefits_grid",
+            "collection_grid": "benefits_grid",
+            "comparison": "comparison_table",
+            "reviews": "reviews",
+            "buy_box": "offer_stack",
+            "faq": "faq",
+            "sticky_atc": "sticky_atc",
+        }
+        detected: list[str] = []
+        for blk in extracted_anatomy:
+            mapped = block_to_sec.get(blk.get("block_type") or "")
+            if mapped and mapped not in detected:
+                detected.append(mapped)
+        if "hero" not in detected:
+            detected.insert(0, "hero")
+        for req_sec in ("offer_stack", "faq"):
+            if req_sec not in detected:
+                detected.append(req_sec)
+        sections, quiz_cfg = _build_default_sections(truth, "pdp", prod, None, cloned_order=detected)
+        # Infuse Brand Grounding copy without leaking any source-site copy
+        win_hls = grounding.get("winning_headlines") or grounding.get("winning_hooks") or []
+        real_ctas = grounding.get("real_cta_verbs") or []
+        for sec in sections:
+            if sec.get("type") == "hero":
+                if win_hls:
+                    candidate_hl = f"{prod['name']}: {win_hls[0]}" if prod["name"].lower() not in win_hls[0].lower() else win_hls[0]
+                    sec["heading"], _ = _clean_grounded_copy(candidate_hl[:110], grounding, truth)
+                if real_ctas:
+                    sec["cta_label"], _ = _clean_grounded_copy(f"{real_ctas[0]} ({prod['name']})"[:44], grounding, truth)
+            for txt_key in ("heading", "subheading", "body", "cta_label", "risk_reversal"):
+                if sec.get(txt_key):
+                    sec[txt_key], _ = _clean_grounded_copy(sec[txt_key], grounding, truth)
+    else:
+        dom = _DomHierarchyParser()
+        try:
+            dom.feed(html_txt)
+        except Exception:  # noqa: BLE001
+            pass
+
+        detected = list(dom.sections)
+        if "hero" not in detected:
+            detected.insert(0, "hero")
+        if dom.has_comparison and "comparison_table" not in detected:
+            detected.append("comparison_table")
+        if dom.has_reviews and "reviews" not in detected:
+            detected.append("reviews")
+        if "offer_stack" not in detected:
+            detected.append("offer_stack")
+        if (dom.has_faq or "faq" not in detected) and "faq" not in detected:
+            detected.append("faq")
+        if dom.has_sticky or "sticky_atc" not in detected:
+            detected.append("sticky_atc")
+
+        sections, quiz_cfg = _build_default_sections(truth, hint, prod, None, cloned_order=detected)
 
     if use_ai:
         ai_h = _call_ai_text(
@@ -3331,9 +3484,11 @@ def clone_url_structure(
             ai_caller=ai_caller,
         )
         if ai_h and sections and sections[0].get("type") == "hero":
-            sections[0]["heading"] = _safe_copy_filter(ai_h[:110], truth)
+            sections[0]["heading"], _ = _clean_grounded_copy(ai_h[:110], grounding, truth)
 
-    title = _safe_copy_filter(f"{truth['brand_name']} {prod['name']} ({TEMPLATE_LABELS[hint]})", truth)
+    title_raw = f"{truth['brand_name']} {prod['name']} ({'Faithful Mirror' if clone_mode == 'faithful_mirror' else TEMPLATE_LABELS[hint]})"
+    title = _safe_copy_filter(title_raw, truth)
+    g_score = _score_page_grounding(sections, grounding)
     page = _clean_obj({
         "id": _new_id("lp"),
         "title": title,
@@ -3341,8 +3496,12 @@ def clone_url_structure(
         "template_type": hint,
         "design_variant": "B",
         "source_mode": "cloned_url",
+        "clone_mode": clone_mode,
         "source_url": target_url,
         "detected_hierarchy": detected,
+        "cloned_tokens": cloned_tokens,
+        "extracted_anatomy": extracted_anatomy,
+        "grounding_score": g_score,
         "product": prod["name"],
         "status": "draft",
         "brain_hash": truth["brain_hash"],
@@ -3409,6 +3568,8 @@ def generate_funnel_page(
             sections[0]["heading"] = _safe_copy_filter(ai_h[:110], truth)
 
     final_title = _safe_copy_filter(title or f"{truth['brand_name']} {prod['name']} - {TEMPLATE_LABELS[ttype]}", truth)
+    grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+    g_score = _score_page_grounding(sections, grounding)
     page = _clean_obj({
         "id": _new_id("lp"),
         "title": final_title,
@@ -3416,7 +3577,9 @@ def generate_funnel_page(
         "template_type": ttype,
         "design_variant": "A" if str(design_variant).upper() == "A" else "B",
         "source_mode": "template",
+        "clone_mode": "standard",
         "source_url": "",
+        "grounding_score": g_score,
         "product": prod["name"],
         "target_avatar": av["name"] if av else "",
         "goal": _clean_text(goal),
@@ -3503,6 +3666,8 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
         raise ValueError(f"Unsupported section action '{action}'")
 
     page["sections"] = _clean_obj(sections)
+    grounding = brand_grounding.build_grounding_packet(root, product_name=page.get("product") or "")
+    page["grounding_score"] = _score_page_grounding(page["sections"], grounding)
     page["updated_at"] = _now_iso()
     saved = _persist_page_and_html(root, page)
     return {"ok": True, "page": saved}
@@ -4355,3 +4520,2229 @@ def upsert_experiment(root: Path, exp_payload: dict) -> dict:
     st["experiments"] = exps[:50]
     _save_cro_state(root, st)
     return {"ok": True, "experiment": rec, "experiments": st["experiments"]}
+
+
+# ==================================================================
+# MODULE 4: Site Mirror, Design Tokens & 3-Stage CRO Evolution
+# ==================================================================
+
+_VOID_HTML_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+
+_SKIP_LINK_EXTS = (
+    ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg", ".ico",
+    ".css", ".js", ".mjs", ".woff", ".woff2", ".ttf", ".eot",
+    ".pdf", ".zip", ".mp4", ".webm", ".xml", ".json",
+)
+
+
+def _snapshots_dir(root: Path) -> Path:
+    p = _desk_dir(root) / "site_snapshots"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _normalize_host_str(netloc: str) -> str:
+    host = str(netloc or "").strip().lower().split("@")[-1]
+    if ":" in host and not host.startswith("["):
+        h, port = host.rsplit(":", 1)
+        if port in ("80", "443"):
+            host = h
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+_SAFE_SNAPSHOT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
+_SAFE_PAGE_KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
+
+
+def _safe_snapshot_dir(root: Path, snapshot_id: str) -> Path:
+    """Resolve a snapshot folder strictly inside outputs/landing_desk/site_snapshots/ (no traversal)."""
+    sid = str(snapshot_id or "").strip()
+    if not _SAFE_SNAPSHOT_ID_RE.fullmatch(sid):
+        raise ValueError("Invalid snapshot id")
+    base = _snapshots_dir(root).resolve()
+    target = (base / sid).resolve()
+    if target.parent != base:
+        raise ValueError("Invalid snapshot id")
+    return target
+
+
+def _safe_page_key(page_key: str) -> str:
+    pk = str(page_key or "homepage").strip() or "homepage"
+    if not _SAFE_PAGE_KEY_RE.fullmatch(pk):
+        raise ValueError("Invalid page key")
+    return pk
+
+
+def _css_safe(val) -> str:
+    """Keep only characters a color, font stack or radius needs, so a value can never leave its CSS rule."""
+    return re.sub(r"[^A-Za-z0-9 #.,'\"%()/_+-]", "", str(val or "")).strip()[:120]
+
+
+def _font_label(font_stack: str) -> str:
+    first = str(font_stack or "").split(",")[0].strip().strip("'\"").strip()
+    return first or "your site font"
+
+
+_PREVIEW_CSP = (
+    '<meta http-equiv="Content-Security-Policy" '
+    "content=\"script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; "
+    "worker-src 'none'; form-action 'none'\">"
+)
+
+
+def _ensure_preview_csp(html_doc: str) -> str:
+    """Make sure a captured page can never run scripts, even if an old snapshot predates sanitizing.
+
+    Always injected (never skipped on a text match, which page content could fake); a repeated CSP is harmless.
+    """
+    tag = _PREVIEW_CSP.replace("<meta ", '<meta data-aib-csp="1" ', 1)
+    head_m = re.search(r"(?is)<head\b[^>]*>", html_doc)
+    if head_m:
+        return html_doc[:head_m.end()] + tag + html_doc[head_m.end():]
+    return tag + html_doc
+
+
+def list_site_snapshots(root: Path) -> list[dict]:
+    """List saved storefront mirror snapshots sorted newest first."""
+    root = Path(root)
+    sdir = _snapshots_dir(root)
+    items: list[dict] = []
+    for child in sorted(sdir.iterdir(), key=lambda p: p.name, reverse=True):
+        if not child.is_dir():
+            continue
+        mf = child / "manifest.json"
+        if not mf.is_file():
+            continue
+        data = _read_json(mf, None)
+        if not isinstance(data, dict) or not data.get("snapshot_id"):
+            continue
+        pages = data.get("pages") or []
+        items.append({
+            "snapshot_id": data["snapshot_id"],
+            "store_url": data.get("store_url") or "",
+            "domain": data.get("domain") or "",
+            "crawled_at": data.get("crawled_at") or "",
+            "pages_count": int(data.get("pages_count") or len(pages)),
+            "page_keys": [p.get("page_key") for p in pages if isinstance(p, dict) and p.get("page_key")],
+            "design_tokens": data.get("design_tokens") or {},
+            "pages": pages,
+        })
+    items.sort(key=lambda x: str(x.get("crawled_at") or ""), reverse=True)
+    return _clean_obj(items)
+
+
+def _norm_hex_color(raw: str) -> str:
+    s = str(raw or "").strip()
+    if s.startswith("#"):
+        hx = s[1:]
+        if len(hx) == 3 and re.fullmatch(r"[0-9a-fA-F]{3}", hx):
+            return "#" + "".join(c * 2 for c in hx).upper()
+        if len(hx) in (6, 8) and re.fullmatch(r"[0-9a-fA-F]+", hx):
+            return "#" + hx[:6].upper()
+        return ""
+    m = re.match(r"rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*([\d.]+%?))?\s*\)", s, re.I)
+    if m:
+        if m.group(4):
+            a_raw = m.group(4).strip()
+            alpha = (float(a_raw[:-1]) / 100.0) if a_raw.endswith("%") else float(a_raw)
+            if alpha < 0.25:
+                return ""
+        r, g, b = (max(0, min(255, int(m.group(i)))) for i in (1, 2, 3))
+        return f"#{r:02X}{g:02X}{b:02X}"
+    return ""
+
+
+def _is_saturated_color(hex_col: str) -> bool:
+    hx = hex_col.lstrip("#")
+    if len(hx) != 6:
+        return False
+    r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+    return (max(r, g, b) - min(r, g, b)) >= 28
+
+
+def _extract_design_tokens(pages_html: list[tuple[str, str]]) -> dict:
+    """Extract real colors, fonts, CSS variables, button radius, and nav/footer links from crawled HTML."""
+    color_counts: dict[str, int] = {}
+    backgrounds: list[str] = []
+    text_colors: list[str] = []
+    accent_colors: list[str] = []
+    css_vars: dict[str, str] = {}
+    fonts: list[str] = []
+    heading_fonts: list[str] = []
+    body_fonts: list[str] = []
+    radius_hints: list[str] = []
+    button_radii: list[str] = []
+    header_links: list[dict] = []
+    footer_links: list[dict] = []
+
+    def _add_unique(bucket: list[str], val: str) -> None:
+        v = _clean_text(val)
+        if v and v not in bucket:
+            bucket.append(v)
+
+    def _add_color(bucket: list[str], raw_val: str) -> None:
+        for tok in re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)", str(raw_val or ""), re.I):
+            hx = _norm_hex_color(tok)
+            if hx:
+                color_counts[hx] = color_counts.get(hx, 0) + 1
+                if hx not in bucket:
+                    bucket.append(hx)
+
+    def _parse_font_list(raw_ff: str) -> list[str]:
+        out: list[str] = []
+        for part in str(raw_ff or "").split(","):
+            f = part.strip().strip("'\"").strip()
+            if f and f.lower() not in ("inherit", "initial", "unset") and len(f) <= 64:
+                out.append(f)
+        return out
+
+    for page_idx, (_, html_txt) in enumerate(pages_html):
+        if not html_txt:
+            continue
+        # 1. Google Fonts links
+        for gf_href in re.findall(r"""(?i)<link\b[^>]*href\s*=\s*['"]([^'"]*fonts\.googleapis\.com[^'"]*)['"]""", html_txt):
+            for fam in re.findall(r"family=([^&:]+)", gf_href):
+                fam_clean = urllib.parse.unquote_plus(fam).strip()
+                if fam_clean:
+                    _add_unique(fonts, fam_clean)
+
+        # 2. Inline <style> blocks
+        style_blocks = re.findall(r"(?is)<style\b[^>]*>(.*?)</style>", html_txt)
+        for sb in style_blocks:
+            cleaned_css = re.sub(r"/\*.*?\*/", " ", sb, flags=re.S)
+            # CSS custom properties
+            for vname, vval in re.findall(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;}{]+)", cleaned_css):
+                vname_l = vname.lower()
+                vval_c = _clean_text(vval)
+                css_vars[vname] = vval_c
+                if any(k in vname_l for k in ("bg", "background", "surface", "canvas", "page")):
+                    _add_color(backgrounds, vval_c)
+                elif any(k in vname_l for k in ("ink", "text", "fg", "copy")):
+                    _add_color(text_colors, vval_c)
+                elif any(k in vname_l for k in ("accent", "primary", "brand", "btn", "cta")):
+                    _add_color(accent_colors, vval_c)
+                if "font" in vname_l:
+                    for fname in _parse_font_list(vval_c):
+                        _add_unique(fonts, fname)
+                        if any(hk in vname_l for hk in ("head", "display", "title")):
+                            _add_unique(heading_fonts, vval_c)
+                        else:
+                            _add_unique(body_fonts, vval_c)
+                if "radius" in vname_l:
+                    _add_unique(radius_hints, vval_c)
+
+            # CSS selector rules
+            for sel, body in re.findall(r"([^{}]+)\{([^{}]+)\}", cleaned_css):
+                sel_l = sel.lower().strip()
+                is_root = any(k in sel_l for k in ("body", ":root", "html", "main"))
+                is_heading = bool(re.search(r"\bh[1-3]\b|\.heading|\.title", sel_l))
+                is_btn = any(k in sel_l for k in ("button", ".btn", ".button", "cta", "atc", "[type=\"submit\"]", "[type='submit']"))
+                for prop, pval in re.findall(r"([a-zA-Z-]+)\s*:\s*([^;]+)", body):
+                    pl = prop.lower().strip()
+                    pv = pval.strip()
+                    if pl in ("background", "background-color"):
+                        if is_btn:
+                            _add_color(accent_colors, pv)
+                        elif is_root:
+                            _add_color(backgrounds, pv)
+                        else:
+                            _add_color([], pv)
+                    elif pl == "color":
+                        if is_root:
+                            _add_color(text_colors, pv)
+                        else:
+                            _add_color([], pv)
+                    elif pl == "font-family":
+                        for fname in _parse_font_list(pv):
+                            _add_unique(fonts, fname)
+                        if is_heading:
+                            _add_unique(heading_fonts, pv)
+                        elif is_root:
+                            _add_unique(body_fonts, pv)
+                    elif pl == "border-radius":
+                        _add_unique(radius_hints, pv)
+                        if is_btn:
+                            _add_unique(button_radii, pv)
+
+        # 3. Inline style attributes
+        for tag_m in re.finditer(r"""(?is)<(body|button|a|h1|h2|section|div)\b([^>]*\bstyle\s*=\s*(['"])(.*?)\3[^>]*)>""", html_txt):
+            tname = tag_m.group(1).lower()
+            attrs_txt = tag_m.group(2).lower()
+            st_val = tag_m.group(4)
+            is_btn = tname == "button" or ("btn" in attrs_txt or "cta" in attrs_txt or "button" in attrs_txt)
+            for prop, pval in re.findall(r"([a-zA-Z-]+)\s*:\s*([^;]+)", st_val):
+                pl = prop.lower().strip()
+                pv = pval.strip()
+                if pl in ("background", "background-color"):
+                    if is_btn:
+                        _add_color(accent_colors, pv)
+                    elif tname == "body":
+                        _add_color(backgrounds, pv)
+                    else:
+                        _add_color([], pv)
+                elif pl == "color" and tname == "body":
+                    _add_color(text_colors, pv)
+                elif pl == "font-family":
+                    for fname in _parse_font_list(pv):
+                        _add_unique(fonts, fname)
+                    if tname in ("h1", "h2"):
+                        _add_unique(heading_fonts, pv)
+                    elif tname == "body":
+                        _add_unique(body_fonts, pv)
+                elif pl == "border-radius":
+                    _add_unique(radius_hints, pv)
+                    if is_btn:
+                        _add_unique(button_radii, pv)
+
+        # 4. Header & Footer nav links (from homepage / first page)
+        if page_idx == 0:
+            hdr_m = re.search(r"(?is)<header\b[^>]*>(.*?)</header>", html_txt)
+            if not hdr_m:
+                hdr_m = re.search(r"(?is)<nav\b[^>]*>(.*?)</nav>", html_txt)
+            if hdr_m:
+                seen_hl: set[str] = set()
+                for lm in re.finditer(r"""(?is)<a\b[^>]*href\s*=\s*(['"])([^'"]+)\1[^>]*>(.*?)</a>""", hdr_m.group(1)):
+                    href = lm.group(2).strip()
+                    lbl = _clean_text(re.sub(r"<[^>]+>", " ", lm.group(3)))
+                    if lbl and href and not href.startswith("javascript:") and lbl.lower() not in seen_hl:
+                        seen_hl.add(lbl.lower())
+                        header_links.append({"label": lbl[:60], "url": href})
+                    if len(header_links) >= 16:
+                        break
+            ftr_m = re.search(r"(?is)<footer\b[^>]*>(.*?)</footer>", html_txt)
+            if ftr_m:
+                seen_fl: set[str] = set()
+                for lm in re.finditer(r"""(?is)<a\b[^>]*href\s*=\s*(['"])([^'"]+)\1[^>]*>(.*?)</a>""", ftr_m.group(1)):
+                    href = lm.group(2).strip()
+                    lbl = _clean_text(re.sub(r"<[^>]+>", " ", lm.group(3)))
+                    if lbl and href and not href.startswith("javascript:") and lbl.lower() not in seen_fl:
+                        seen_fl.add(lbl.lower())
+                        footer_links.append({"label": lbl[:60], "url": href})
+                    if len(footer_links) >= 24:
+                        break
+
+    sorted_hexes = [c for c, _ in sorted(color_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if not accent_colors:
+        accent_colors = [hx for hx in sorted_hexes if _is_saturated_color(hx)][:4]
+    if not backgrounds:
+        backgrounds = [hx for hx in sorted_hexes if hx in ("#FFFFFF", "#FFFDF9", "#FAF8F5", "#F8F9FA", "#F7F5F0", "#000000", "#111111")][:3]
+    if not text_colors:
+        text_colors = [hx for hx in sorted_hexes if hx not in backgrounds and hx not in accent_colors][:3]
+
+    return _clean_obj({
+        "hexes": sorted_hexes[:16],
+        "backgrounds": backgrounds[:6],
+        "text_colors": text_colors[:6],
+        "accent_colors": accent_colors[:6],
+        "css_variables": dict(list(css_vars.items())[:40]),
+        "fonts": fonts[:10],
+        "heading_font": heading_fonts[0] if heading_fonts else (fonts[0] if fonts else ""),
+        "body_font": body_fonts[0] if body_fonts else (fonts[1] if len(fonts) > 1 else (fonts[0] if fonts else "")),
+        "button_radius": button_radii[0] if button_radii else (radius_hints[0] if radius_hints else ""),
+        "radius_hints": radius_hints[:8],
+        "header_links": header_links,
+        "footer_links": footer_links,
+    })
+
+
+class _DomNode:
+    def __init__(self, tag: str, attrs: dict[str, str], start_offset: int):
+        self.tag = tag
+        self.attrs = attrs
+        self.start_offset = start_offset
+        self.end_offset: int | None = None
+        self.children: list[_DomNode] = []
+        self.text_parts: list[str] = []
+
+
+class _DomTreeParser(HTMLParser):
+    def __init__(self, html_text: str):
+        super().__init__(convert_charrefs=True)
+        self.html_text = html_text
+        self._line_offsets = [0]
+        for m in re.finditer(r"\n", html_text):
+            self._line_offsets.append(m.end())
+        self.root = _DomNode("document", {}, 0)
+        self.stack: list[_DomNode] = [self.root]
+        self._ignore_depth = 0
+        self.title = ""
+        self.meta_description = ""
+        self._in_title = False
+        self._title_buf: list[str] = []
+
+    def _cur_offset(self) -> int:
+        lineno, col = self.getpos()
+        if 1 <= lineno <= len(self._line_offsets):
+            return self._line_offsets[lineno - 1] + col
+        return len(self.html_text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+        t = tag.lower()
+        attr_dict = {k.lower(): (v if v is not None else "") for k, v in attrs}
+        if t == "title":
+            self._in_title = True
+            self._title_buf = []
+        elif t == "meta" and attr_dict.get("name", "").lower() == "description":
+            self.meta_description = attr_dict.get("content", "").strip()
+        if t in ("script", "style", "noscript"):
+            self._ignore_depth += 1
+        node = _DomNode(t, attr_dict, self._cur_offset())
+        self.stack[-1].children.append(node)
+        if t not in _VOID_HTML_TAGS:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]):
+        t = tag.lower()
+        attr_dict = {k.lower(): (v if v is not None else "") for k, v in attrs}
+        node = _DomNode(t, attr_dict, self._cur_offset())
+        gt = self.html_text.find(">", node.start_offset)
+        node.end_offset = (gt + 1) if gt >= 0 else node.start_offset
+        self.stack[-1].children.append(node)
+
+    def handle_data(self, data: str):
+        if self._in_title:
+            self._title_buf.append(data)
+        if self._ignore_depth == 0 and data:
+            self.stack[-1].text_parts.append(data)
+
+    def handle_endtag(self, tag: str):
+        t = tag.lower()
+        if t == "title" and self._in_title:
+            self.title = _clean_text("".join(self._title_buf))
+            self._in_title = False
+        if t in ("script", "style", "noscript") and self._ignore_depth > 0:
+            self._ignore_depth -= 1
+        if t in _VOID_HTML_TAGS:
+            return
+        pos = self._cur_offset()
+        gt = self.html_text.find(">", pos)
+        end_off = (gt + 1) if gt >= 0 else pos
+        for idx in range(len(self.stack) - 1, 0, -1):
+            if self.stack[idx].tag == t:
+                while len(self.stack) - 1 >= idx:
+                    popped = self.stack.pop()
+                    popped.end_offset = end_off
+                break
+
+
+def _node_text(node: _DomNode) -> str:
+    parts: list[str] = []
+
+    def _walk(n: _DomNode):
+        if n.tag in ("script", "style", "noscript", "svg"):
+            return
+        parts.extend(n.text_parts)
+        for ch in n.children:
+            _walk(ch)
+
+    _walk(node)
+    return _clean_text(" ".join(parts))
+
+
+def _iter_descendants(node: _DomNode):
+    for ch in node.children:
+        yield ch
+        yield from _iter_descendants(ch)
+
+
+def _find_first_tag(node: _DomNode, tags: tuple[str, ...]) -> _DomNode | None:
+    if node.tag in tags:
+        return node
+    for ch in _iter_descendants(node):
+        if ch.tag in tags:
+            return ch
+    return None
+
+
+def _classify_dom_block(node: _DomNode, *, is_first_content: bool = False) -> str:
+    cls_id = f"{node.attrs.get('class', '')} {node.attrs.get('id', '')} {node.attrs.get('role', '')}".lower()
+    desc = list(_iter_descendants(node))
+    tags = {d.tag for d in desc} | {node.tag}
+    txt = _node_text(node)
+    low = txt.lower()
+    imgs = sum(1 for d in desc if d.tag == "img")
+    prod_links = sum(1 for d in desc if d.tag == "a" and "/products/" in d.attrs.get("href", "").lower())
+    has_cart_form = any(
+        d.tag == "form" and ("/cart/add" in d.attrs.get("action", "").lower() or "product" in d.attrs.get("class", "").lower())
+        for d in [node, *desc]
+    ) or any(
+        d.tag in ("button", "input") and d.attrs.get("name", "").lower() == "add"
+        for d in desc
+    )
+
+    if node.tag == "header" or ("header" in cls_id and "footer" not in cls_id and "announcement" not in cls_id):
+        return "header"
+    if node.tag == "footer" or "footer" in cls_id:
+        return "footer"
+    if any(k in cls_id for k in ("sticky-atc", "sticky_atc", "sticky-bar", "sticky-cart", "sticky")) and (
+        "atc" in cls_id or "cart" in cls_id or "buy" in cls_id or "add to cart" in low or "shop" in low
+    ):
+        return "sticky_atc"
+    if any(k in cls_id for k in ("announcement", "promo-bar", "topbar", "top-bar", "marquee")) and len(txt.split()) <= 35:
+        return "announcement"
+    if any(k in cls_id for k in ("faq", "accordion", "questions")) or "details" in tags or "frequently asked" in low:
+        return "faq"
+    if any(k in cls_id for k in ("compar", "versus", "vs-table")) or ("table" in tags and (" vs " in low or "other" in low or "alternative" in low)):
+        return "comparison"
+    if any(k in cls_id for k in ("review", "testimonial", "rating", "ugc", "judgeme", "loox", "yotpo", "okendo")) or "★" in txt:
+        return "reviews"
+    if any(k in cls_id for k in ("gallery", "product-media", "media-gallery", "thumbnails")) and not has_cart_form:
+        return "product_gallery"
+    if has_cart_form or any(k in cls_id for k in ("buy-box", "buybox", "product-form", "product-info", "offer-stack", "offer_stack")):
+        return "buy_box"
+    if any(k in cls_id for k in ("collection", "product-grid", "catalog", "featured-products", "shop-grid")) or (prod_links >= 2 and imgs >= 2):
+        return "collection_grid"
+    if any(k in cls_id for k in ("hero", "above-fold", "masthead", "banner")) or "h1" in tags:
+        return "hero"
+    if any(k in cls_id for k in ("benefit", "feature", "usp", "value", "why", "bento", "pillar", "trust")):
+        return "benefits"
+    if is_first_content:
+        return "hero"
+    return "benefits"
+
+
+def _extract_dom_anatomy(html_text: str) -> list[dict]:
+    """Parse ordered page DOM anatomy blocks with heading, subtext, CTA, metrics, and selector hints."""
+    parser = _DomTreeParser(html_text or "")
+    try:
+        parser.feed(html_text or "")
+    except Exception:  # noqa: BLE001
+        pass
+
+    body = _find_first_tag(parser.root, ("body",)) or parser.root
+    main_el = _find_first_tag(body, ("main",))
+
+    def _has_semantic_role(n: _DomNode) -> bool:
+        if n.tag in ("header", "footer", "section", "article", "nav", "form"):
+            return True
+        cls_id = f"{n.attrs.get('class', '')} {n.attrs.get('id', '')}".lower()
+        return any(
+            k in cls_id for k in (
+                "hero", "announcement", "benefit", "feature", "collection", "gallery",
+                "buy-box", "buybox", "product-form", "review", "testimonial", "compar",
+                "faq", "sticky", "shopify-section", "banner", "offer",
+            )
+        )
+
+    def _collect_blocks(container: _DomNode, depth: int = 0) -> list[_DomNode]:
+        out: list[_DomNode] = []
+        for ch in container.children:
+            if ch.tag in ("script", "style", "noscript", "svg", "link", "meta", "title"):
+                continue
+            if ch.tag in ("header", "footer", "section", "article", "aside", "form"):
+                out.append(ch)
+            elif ch.tag in ("main", "div", "nav"):
+                sub_sections = [c for c in ch.children if c.tag in ("section", "article", "header", "footer", "div", "form")]
+                if depth < 3 and not _has_semantic_role(ch) and len(sub_sections) >= 1 and (
+                    ch.tag == "main" or len(sub_sections) >= 2 or not ch.attrs.get("class")
+                ):
+                    out.extend(_collect_blocks(ch, depth + 1))
+                elif depth < 3 and ch.tag == "div" and any(c.tag in ("section", "header", "footer") for c in ch.children):
+                    out.extend(_collect_blocks(ch, depth + 1))
+                else:
+                    out.append(ch)
+        return out
+
+    raw_blocks = _collect_blocks(body)
+    if main_el and main_el not in raw_blocks:
+        # Ensure main children are already expanded; fallback if body had custom structure
+        pass
+
+    # Filter empty nodes and dedupe by start_offset
+    candidates: list[_DomNode] = []
+    seen_offs: set[int] = set()
+    for b in raw_blocks:
+        if b.start_offset in seen_offs:
+            continue
+        txt = _node_text(b)
+        desc = list(_iter_descendants(b))
+        imgs = sum(1 for d in desc if d.tag == "img")
+        if not txt and imgs == 0:
+            continue
+        seen_offs.add(b.start_offset)
+        candidates.append(b)
+
+    anatomy: list[dict] = []
+    content_seen = False
+    for idx, node in enumerate(candidates, 1):
+        cls_id = f"{node.attrs.get('class', '')} {node.attrs.get('id', '')}".lower()
+        is_top_chrome = node.tag in ("header", "nav") or "announcement" in cls_id or "footer" in cls_id
+        btype = _classify_dom_block(node, is_first_content=(not content_seen and not is_top_chrome))
+        if btype not in ("header", "announcement", "footer", "sticky_atc"):
+            content_seen = True
+
+        sec_id = f"sec_{idx:02d}_{btype}"
+        desc = list(_iter_descendants(node))
+        # Heading
+        heading = ""
+        for htag in ("h1", "h2", "h3", "h4"):
+            hn = _find_first_tag(node, (htag,))
+            if hn:
+                heading = _node_text(hn)
+                if heading:
+                    break
+        if not heading and btype in ("announcement", "sticky_atc"):
+            heading = _node_text(node)
+        heading = _clean_text(heading)[:160]
+
+        # Subtext
+        subtext = ""
+        for d in desc:
+            if d.tag == "p":
+                pt = _node_text(d)
+                if pt and pt != heading:
+                    subtext = pt
+                    break
+        if not subtext:
+            full_txt = _node_text(node)
+            if heading and full_txt.startswith(heading):
+                subtext = full_txt[len(heading):].strip()
+            else:
+                subtext = full_txt
+        subtext = _clean_text(subtext)[:240]
+
+        # Primary CTA text
+        cta_text = ""
+        for d in desc:
+            if d.tag == "button" or (d.tag == "input" and d.attrs.get("type", "").lower() == "submit"):
+                cta_text = _node_text(d) or d.attrs.get("value", "")
+                if cta_text:
+                    break
+            if d.tag == "a":
+                acls = d.attrs.get("class", "").lower()
+                if any(k in acls for k in ("btn", "button", "cta", "add-to-cart", "shop")):
+                    cta_text = _node_text(d)
+                    if cta_text:
+                        break
+        if not cta_text and btype in ("hero", "buy_box", "sticky_atc"):
+            for d in desc:
+                if d.tag == "a":
+                    cand = _node_text(d)
+                    if cand and len(cand.split()) <= 6:
+                        cta_text = cand
+                        break
+        cta_text = _clean_text(cta_text)[:80]
+
+        img_count = sum(1 for d in desc if d.tag == "img")
+        full_txt = _node_text(node)
+        word_count = len(re.findall(r"[A-Za-z0-9']+", full_txt))
+        low = full_txt.lower()
+        has_price = bool(
+            re.search(r"(?:₹|\$|€|£|\brs\.?\s*\d|inr\s*\d)", low)
+            or any("price" in (d.attrs.get("class", "") + " " + d.attrs.get("itemprop", "")).lower() for d in desc)
+        )
+        has_trust = bool(
+            re.search(r"(?:guarantee|money[- ]back|returns?|refund|warranty|shipping|cod\b|prepaid|reviews?|verified|stars?|★|rated)", low)
+        )
+
+        native_sel = node.tag
+        if node.attrs.get("id"):
+            native_sel += f"#{node.attrs['id'].strip()}"
+        elif node.attrs.get("class"):
+            first_cls = node.attrs["class"].strip().split()[0]
+            if first_cls:
+                native_sel += f".{first_cls}"
+
+        anatomy.append({
+            "id": sec_id,
+            "block_type": btype,
+            "heading": heading,
+            "subtext": subtext,
+            "cta_text": cta_text,
+            "img_count": img_count,
+            "word_count": word_count,
+            "has_price": has_price,
+            "has_trust": has_trust,
+            "dom_selector_hint": f'[data-aib-sec="{sec_id}"]',
+            "native_selector": native_sel[:80],
+            "tag": node.tag,
+            "start_offset": node.start_offset,
+        })
+
+    return anatomy
+
+
+def _sanitize_snapshot_html(html_text: str, page_url: str, anatomy: list[dict]) -> str:
+    """Inject data-aib-sec markers, strip <script> and inline JS handlers, and inject <base href>."""
+    out = str(html_text or "")
+
+    # 1. Inject unique data-aib-sec attributes in reverse offset order
+    seen_offsets: set[int] = set()
+    annotated = sorted(
+        [b for b in anatomy if isinstance(b.get("start_offset"), int) and b.get("tag")],
+        key=lambda x: x["start_offset"],
+        reverse=True,
+    )
+    for blk in annotated:
+        off = blk["start_offset"]
+        tag = blk["tag"]
+        if off in seen_offsets or off < 0 or off >= len(out):
+            continue
+        prefix = f"<{tag}"
+        if out[off : off + len(prefix)].lower() != prefix:
+            continue
+        tag_end = out.find(">", off)
+        if tag_end < 0:
+            continue
+        if "data-aib-sec=" in out[off:tag_end].lower():
+            continue
+        seen_offsets.add(off)
+        ins_pos = off + len(prefix)
+        out = out[:ins_pos] + f' data-aib-sec="{_html.escape(blk["id"], quote=True)}"' + out[ins_pos:]
+
+    # 2. Strip <script> tags cleanly (closed, self-closed, and a dangling unclosed one)
+    out = re.sub(r"(?is)<script\b[^>]*>.*?</script\s*>", "", out)
+    out = re.sub(r"(?is)<script\b[^>]*/\s*>", "", out)
+    out = re.sub(r"(?is)<script\b.*\Z", "", out)
+    # Embedded frames/plugins and meta refresh redirects can run or load active content
+    out = re.sub(r"(?is)<(iframe|frame|frameset|object|applet|embed|portal)\b[^>]*>.*?</\1\s*>", "", out)
+    out = re.sub(r"(?is)</?(iframe|frame|frameset|object|applet|embed|portal)\b[^>]*>", "", out)
+    out = re.sub(r"""(?is)<meta\b[^>]*http-equiv\s*=\s*['"]?refresh[^>]*>""", "", out)
+    out = re.sub(r"""(?is)<link\b[^>]*rel\s*=\s*['"]?(?:modulepreload|import|serviceworker)[^>]*>""", "", out)
+
+    # 3. Strip inline on* JS handlers, srcdoc/formaction, and javascript:/vbscript: URIs inside HTML tags
+    def _clean_tag(m: re.Match) -> str:
+        tag_str = m.group(0)
+        tag_str = re.sub(r"""\s+on[a-zA-Z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", "", tag_str, flags=re.I)
+        tag_str = re.sub(r"""\s+(?:srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", "", tag_str, flags=re.I)
+        tag_str = re.sub(
+            r"""\b(href|src|action|data|xlink:href)\s*=\s*(['"])\s*(?:javascript:|vbscript:|data:text/html)[^'"]*\2""",
+            r'\1=\2#\2',
+            tag_str,
+            flags=re.I,
+        )
+        tag_str = re.sub(
+            r"""\b(href|src|action|data|xlink:href)\s*=\s*(?:javascript|vbscript):[^\s>]*""",
+            r'\1="#"',
+            tag_str,
+            flags=re.I,
+        )
+        return tag_str
+
+    out = re.sub(r"<[a-zA-Z][^>]*>", _clean_tag, out)
+
+    # 4. Inject <base href="..."> and viewport meta inside <head>
+    p = urllib.parse.urlsplit(page_url)
+    base_href = f"{p.scheme}://{p.netloc}/" if (p.scheme and p.netloc) else page_url
+    out = re.sub(r"(?is)<base\b[^>]*>", "", out)
+    base_tag = f'<base href="{_html.escape(base_href, quote=True)}">'
+    has_viewport = bool(re.search(r"""(?i)<meta\b[^>]*name\s*=\s*['"]viewport['"]""", out))
+    vp_tag = "" if has_viewport else '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    head_m = re.search(r"(?is)<head\b[^>]*>", out)
+    if head_m:
+        pos = head_m.end()
+        out = out[:pos] + "\n" + base_tag + ("\n" + vp_tag if vp_tag else "") + out[pos:]
+    else:
+        html_m = re.search(r"(?is)<html\b[^>]*>", out)
+        head_block = f"<head><meta charset=\"utf-8\">{base_tag}{vp_tag}</head>"
+        if html_m:
+            pos = html_m.end()
+            out = out[:pos] + head_block + out[pos:]
+        else:
+            out = f"<!doctype html><html>{head_block}<body>{out}</body></html>"
+
+    # 5. Belt and braces: a Content-Security-Policy that blocks every script, frame and plugin
+    return _ensure_preview_csp(out)
+
+
+def _discover_priority_links(home_url: str, html_text: str, max_links: int) -> list[dict]:
+    """Discover internal same-origin links prioritized across collections, PDPs, and policies."""
+    if max_links <= 0:
+        return []
+    home_p = urllib.parse.urlsplit(home_url)
+    home_host = _normalize_host_str(home_p.netloc)
+    home_path = re.sub(r"/{2,}", "/", home_p.path or "/").rstrip("/") or "/"
+
+    buckets: dict[str, list[dict]] = {"collection": [], "pdp": [], "policy": [], "other": []}
+    seen_paths: set[str] = {home_path}
+
+    for m in re.finditer(r"""(?is)<a\b[^>]*href\s*=\s*(['"])([^'"]+)\1""", html_text or ""):
+        raw_href = m.group(2).strip()
+        if not raw_href or raw_href.startswith(("#", "mailto:", "tel:", "javascript:")):
+            continue
+        joined = urllib.parse.urljoin(home_url, raw_href)
+        try:
+            norm = _normalize_url(joined)
+        except ValueError:
+            continue
+        cp = urllib.parse.urlsplit(norm)
+        if _normalize_host_str(cp.netloc) != home_host:
+            continue
+        cpath = re.sub(r"/{2,}", "/", cp.path or "/").rstrip("/") or "/"
+        low_path = cpath.lower()
+        if cpath in seen_paths or any(low_path.endswith(ext) for ext in _SKIP_LINK_EXTS):
+            continue
+        if any(skip in low_path for skip in ("/cart/add", "/account", "/checkout", "/cdn/", "/search")):
+            continue
+        seen_paths.add(cpath)
+
+        slug = _safe_slug(cpath.strip("/").split("/")[-1] or "page", "page").replace("-", "_")[:32]
+        if "/collections/" in low_path or low_path.endswith("/collections"):
+            buckets["collection"].append({"url": norm, "bucket": "collection", "prefix": f"collection_{slug}"})
+        elif "/products/" in low_path:
+            buckets["pdp"].append({"url": norm, "bucket": "pdp", "prefix": f"pdp_{slug}"})
+        elif any(k in low_path for k in ("cart", "shipping", "return", "refund", "faq", "about", "policy", "policies", "/pages/")):
+            buckets["policy"].append({"url": norm, "bucket": "policy", "prefix": f"policy_{slug}"})
+        else:
+            buckets["other"].append({"url": norm, "bucket": "other", "prefix": f"page_{slug}"})
+
+    # Round-robin across priority buckets so collections, PDPs, and policies all get represented
+    ordered: list[dict] = []
+    idx = 0
+    while len(ordered) < max_links:
+        added = False
+        for bname in ("collection", "pdp", "policy", "other"):
+            if idx < len(buckets[bname]) and len(ordered) < max_links:
+                ordered.append(buckets[bname][idx])
+                added = True
+        if not added:
+            break
+        idx += 1
+    return ordered
+
+
+def crawl_site_snapshot(root: Path, store_url: str = "", max_pages: int = 8, fetcher=None) -> dict:
+    """Crawl homepage + priority internal same-origin pages, extract tokens & DOM anatomy, and save faithful HTML."""
+    root = Path(root)
+    truth = _brand_truth(root)
+    target_url = _normalize_url(store_url or truth["store_url"])
+    cap = max(1, min(20, int(max_pages or 8)))
+
+    st, raw, ctype, _ = _call_fetcher(fetcher, target_url, method="GET", timeout=15)
+    if (st == 0 or st in (403, 429)) and fetcher is None:
+        st2, raw2, ctype2 = _firecrawl_scrape_html(root, target_url)
+        if st2 == 200 and raw2:
+            st, raw, ctype = st2, raw2, ctype2
+    if not (200 <= st < 300) or not raw:
+        raise ValueError(f"Could not fetch storefront HTML from {target_url} (HTTP {st})")
+
+    home_html = raw.decode("utf-8", errors="replace")
+    crawled_raw: list[tuple[str, str, str, str]] = [("homepage", "homepage", target_url, home_html)]
+
+    cand_links = _discover_priority_links(target_url, home_html, max_links=cap - 1)
+    used_keys: set[str] = {"homepage"}
+    for link in cand_links:
+        l_url = link["url"]
+        lst, lraw, lctype, _ = _call_fetcher(fetcher, l_url, method="GET", timeout=12)
+        if (lst == 0 or lst in (403, 429)) and fetcher is None:
+            lst2, lraw2, lctype2 = _firecrawl_scrape_html(root, l_url)
+            if lst2 == 200 and lraw2:
+                lst, lraw, lctype = lst2, lraw2, lctype2
+        if not (200 <= lst < 300) or not lraw:
+            continue
+        if lctype and "html" not in lctype.lower() and "xhtml" not in lctype.lower():
+            continue
+        lhtml = lraw.decode("utf-8", errors="replace")
+        if "<" not in lhtml:
+            continue
+        pkey = link["prefix"]
+        if pkey in used_keys:
+            suffix = 2
+            while f"{pkey}_{suffix}" in used_keys:
+                suffix += 1
+            pkey = f"{pkey}_{suffix}"
+        used_keys.add(pkey)
+        crawled_raw.append((pkey, link["bucket"], l_url, lhtml))
+
+    snapshot_id = _new_id("snap")
+    snap_dir = _snapshots_dir(root) / snapshot_id
+    snap_dir.mkdir(parents=True, exist_ok=True)
+
+    design_tokens = _extract_design_tokens([(u, h) for _, _, u, h in crawled_raw])
+    pages_meta: list[dict] = []
+    all_headlines: list[str] = []
+    all_offers: list[str] = []
+    all_trust: list[str] = []
+
+    for pkey, ptype, purl, phtml in crawled_raw:
+        tree_parser = _DomTreeParser(phtml)
+        try:
+            tree_parser.feed(phtml)
+        except Exception:  # noqa: BLE001
+            pass
+        anatomy = _extract_dom_anatomy(phtml)
+        sanitized = _sanitize_snapshot_html(phtml, purl, anatomy)
+        raw_filename = f"raw_{pkey}.html"
+        (snap_dir / raw_filename).write_text(sanitized, encoding="utf-8")
+
+        for blk in anatomy:
+            if blk.get("heading"):
+                all_headlines.append(blk["heading"])
+            if blk.get("has_trust") and blk.get("subtext"):
+                all_trust.append(blk["subtext"][:100])
+            if blk.get("block_type") == "announcement" and blk.get("heading"):
+                all_offers.append(blk["heading"])
+
+        # Strip internal offset field from persisted manifest anatomy
+        clean_anatomy = [
+            {k: v for k, v in blk.items() if k not in ("start_offset", "tag")}
+            for blk in anatomy
+        ]
+        pages_meta.append({
+            "page_key": pkey,
+            "page_type": ptype,
+            "url": purl,
+            "title": _clean_text(tree_parser.title or pkey),
+            "meta_description": _clean_text(tree_parser.meta_description),
+            "h1": next((b["heading"] for b in clean_anatomy if b.get("block_type") == "hero" and b.get("heading")), ""),
+            "html_file": raw_filename,
+            "anatomy": clean_anatomy,
+            "sections_count": len(clean_anatomy),
+            "word_count": sum(int(b.get("word_count") or 0) for b in clean_anatomy),
+            "img_count": sum(int(b.get("img_count") or 0) for b in clean_anatomy),
+            "has_price": any(b.get("has_price") for b in clean_anatomy),
+            "has_trust": any(b.get("has_trust") for b in clean_anatomy),
+        })
+
+    parsed_home = urllib.parse.urlsplit(target_url)
+    manifest = _clean_obj({
+        "ok": True,
+        "snapshot_id": snapshot_id,
+        "store_url": target_url,
+        "domain": _normalize_host_str(parsed_home.netloc),
+        "crawled_at": _now_iso(),
+        "pages_count": len(pages_meta),
+        "page_keys": [p["page_key"] for p in pages_meta],
+        "design_tokens": design_tokens,
+        "pages": pages_meta,
+        "snapshot_dir": str(snap_dir),
+    })
+    _write_json(snap_dir / "manifest.json", manifest)
+
+    # Also drop a compact summary in site_snapshots/latest.json for Brand Grounding discovery
+    _write_json(_snapshots_dir(root) / "latest.json", {
+        "snapshot_id": snapshot_id,
+        "title": pages_meta[0]["title"] if pages_meta else "",
+        "url": target_url,
+        "headlines": all_headlines[:10],
+        "offers": all_offers[:6],
+        "trust_signals": all_trust[:6],
+        "text": " ".join(all_headlines[:6]),
+        "updated_at": manifest["crawled_at"],
+    })
+
+    manifest["manifest_path"] = str(snap_dir / "manifest.json")
+    return manifest
+
+
+def _retrieve_landing_cro_cards(root: Path, query: str, *, topic: str | None = None, limit: int = 5) -> list[dict]:
+    """Optional lazy retrieval from core.knowledge.desk_rag for landing_cro (graceful fallback if unavailable)."""
+    try:
+        from core.knowledge import desk_rag  # noqa: PLC0415
+        fn = getattr(desk_rag, "retrieve_for_desk", None)
+        if fn is None:
+            return []
+        try:
+            res = fn(root, "landing_cro", query, topic=topic, limit=limit)
+        except TypeError:
+            res = fn(root, query)
+    except Exception:  # noqa: BLE001
+        return []
+
+    raw_cards = res.get("cards", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])
+    out: list[dict] = []
+    for c in raw_cards[:limit]:
+        if not isinstance(c, dict):
+            continue
+        out.append(_clean_obj({
+            "id": str(c.get("id") or ""),
+            "title": str(c.get("title") or ""),
+            "claim": str(c.get("claim") or c.get("body") or "")[:180],
+            "topic": str(c.get("topic") or ""),
+            "source_title": str((c.get("source") or {}).get("title") or ""),
+        }))
+    return out
+
+
+def _read_ga4_landing_telemetry(root: Path, page_url: str) -> dict:
+    """Read optional GA4 landing page telemetry from inputs/ga4/landing_pages.csv without fabricating missing metrics."""
+    root = Path(root)
+    lp_csv = root / "inputs" / "ga4" / "landing_pages.csv"
+    if not lp_csv.is_file():
+        return {"available": False}
+    target_path = (urllib.parse.urlsplit(page_url).path or "/").rstrip("/") or "/"
+    sessions = 0
+    engaged = 0
+    purchases = 0
+    revenue = 0.0
+    matched_rows = 0
+    try:
+        with lp_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            reader = csv.DictReader(fh)
+            for row in reader:
+                lp = str(row.get("landing_page") or "").strip()
+                lp_path = (urllib.parse.urlsplit(lp).path if "://" in lp else lp.split("?")[0]).rstrip("/") or "/"
+                if lp_path != target_path:
+                    continue
+                matched_rows += 1
+                sessions += int(round(float(row.get("sessions") or 0)))
+                engaged += int(round(float(row.get("engaged_sessions") or 0)))
+                purchases += int(round(float(row.get("purchases") or 0)))
+                revenue += float(row.get("revenue") or 0)
+    except (OSError, ValueError):
+        return {"available": False}
+
+    if matched_rows == 0 or sessions == 0:
+        return {"available": False, "path": target_path}
+    return {
+        "available": True,
+        "path": target_path,
+        "sessions": sessions,
+        "engaged_sessions": engaged,
+        "engagement_rate_pct": round((engaged / sessions) * 100.0, 1),
+        "purchases": purchases,
+        "revenue": round(revenue, 2),
+        "cvr_pct": round((purchases / sessions) * 100.0, 2),
+    }
+
+
+def _make_liquid_section_snippet(
+    *,
+    section_name: str,
+    tag_id: str,
+    tokens: dict,
+    liquid_markup: str,
+    settings: list[dict],
+    blocks: list[dict] | None = None,
+) -> str:
+    """Emit a valid Shopify OS 2.0 Liquid section snippet with valid JSON {% schema %} and zero em dashes."""
+    accent = _css_safe((tokens.get("accent_colors") or ["#2541B2"])[0]) or "#2541B2"
+    bg = _css_safe((tokens.get("backgrounds") or ["#FFFFFF"])[0]) or "#FFFFFF"
+    ink = _css_safe((tokens.get("text_colors") or ["#111318"])[0]) or "#111318"
+    schema_obj = {
+        "name": _clean_text(section_name)[:25],
+        "tag": "section",
+        "class": "aib-cro-section",
+        "settings": settings,
+        "blocks": blocks or [],
+        "presets": [{"name": _clean_text(section_name)[:25]}],
+    }
+    snippet = f"""{{{{ 'aib-cro-patch.css' | asset_url | stylesheet_tag }}}}
+{{%- style -%}}
+  #shopify-section-{{{{ section.id }}}} .{tag_id} {{
+    --aib-site-accent: {{{{ section.settings.accent_color | default: '{accent}' }}}};
+    --aib-site-bg: {bg};
+    --aib-site-ink: {ink};
+  }}
+{{%- endstyle -%}}
+
+<div class="{tag_id} aib-cro-scope">
+{liquid_markup}
+</div>
+
+{{% schema %}}
+{json.dumps(_clean_obj(schema_obj), ensure_ascii=False, indent=2)}
+{{% endschema %}}
+"""
+    return _clean_text(snippet)
+
+
+def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str = "homepage") -> dict:
+    """Build a gradual, brand-faithful 3-stage CRO evolution ladder grounded in Brand Brain, GA4, and RAG."""
+    root = Path(root)
+    snaps = list_site_snapshots(root)
+    if not snaps:
+        raise ValueError("No site snapshots found. Crawl a storefront snapshot first.")
+    sid = str(snapshot_id or "").strip() or snaps[0]["snapshot_id"]
+    snap_dir = _safe_snapshot_dir(root, sid)
+    manifest = _read_json(snap_dir / "manifest.json", None)
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Snapshot '{sid}' manifest not found")
+
+    pages = manifest.get("pages") or []
+    pk = _safe_page_key(page_key)
+    page = next((p for p in pages if p.get("page_key") == pk), None)
+    if not page and pk == "homepage" and pages:
+        page = pages[0]
+        pk = _safe_page_key(page["page_key"])
+    if not page:
+        raise ValueError(f"Page '{pk}' not found in snapshot '{sid}'")
+
+    truth = _brand_truth(root)
+    prod = _pick_product(truth)
+    grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+    ga4 = _read_ga4_landing_telemetry(root, page.get("url") or "")
+    anatomy = list(page.get("anatomy") or [])
+    tokens = manifest.get("design_tokens") or {}
+
+    site_accent = _css_safe((tokens.get("accent_colors") or [truth["palette"]["primary"]])[0])
+    site_bg = _css_safe((tokens.get("backgrounds") or [truth["palette"]["bg"]])[0])
+    site_ink = _css_safe((tokens.get("text_colors") or [truth["palette"]["ink"]])[0])
+    site_hfont = _css_safe(tokens.get("heading_font") or truth["typography"]["heading"])
+    site_bfont = _css_safe(tokens.get("body_font") or truth["typography"]["body"])
+    site_radius = _css_safe(tokens.get("button_radius") or "8px") or "8px"
+
+    # The grounding packet folds the latest site snapshot's own headings into "winning headlines".
+    # Proposing the page's own words back as an ad-matched promise is circular, so drop them here.
+    site_own_text = {str(page.get("title") or "").strip().lower()}
+    for sp in pages:
+        site_own_text.add(str(sp.get("title") or "").strip().lower())
+        for blk in sp.get("anatomy") or []:
+            for key in ("heading", "subtext", "cta_text"):
+                if blk.get(key):
+                    site_own_text.add(str(blk[key]).strip().lower())
+    site_own_text.discard("")
+
+    # Extract actual page blocks for grounded targeting
+    hero_blk = next((b for b in anatomy if b.get("block_type") == "hero"), None) or next(
+        (b for b in anatomy if b.get("block_type") not in ("header", "announcement", "footer")),
+        None,
+    )
+    buy_blk = next((b for b in anatomy if b.get("block_type") == "buy_box"), None) or hero_blk
+    benefits_blk = next((b for b in anatomy if b.get("block_type") in ("benefits", "collection_grid")), None)
+    reviews_blk = next((b for b in anatomy if b.get("block_type") == "reviews"), None)
+    faq_blk = next((b for b in anatomy if b.get("block_type") == "faq"), None)
+    cmp_blk = next((b for b in anatomy if b.get("block_type") == "comparison"), None)
+    sticky_blk = next((b for b in anatomy if b.get("block_type") == "sticky_atc"), None)
+    footer_blk = next((b for b in anatomy if b.get("block_type") == "footer"), None)
+
+    hero_sel = (hero_blk or {}).get("dom_selector_hint") or "main"
+    buy_sel = (buy_blk or {}).get("dom_selector_hint") or hero_sel
+    after_hero_sel = (benefits_blk or buy_blk or hero_blk or {}).get("dom_selector_hint") or hero_sel
+    before_footer_sel = (
+        (reviews_blk or cmp_blk or benefits_blk or buy_blk or hero_blk or {}).get("dom_selector_hint")
+        or ("main" if footer_blk else "body")
+    )
+
+    # Pull real copy building blocks from Brand Grounding
+    win_hl = [
+        h for h in (grounding.get("winning_headlines") or grounding.get("winning_hooks") or [])
+        if str(h or "").strip() and str(h).strip().lower() not in site_own_text
+    ]
+    usps = grounding.get("usps") or truth["usps"] or [f"Built for real daily performance with {prod['name']}"]
+    real_ctas = [c for c in (grounding.get("real_cta_verbs") or []) if str(c).strip().lower() not in site_own_text]
+    quotes_all = grounding.get("customer_quotes") or []
+    verified_quotes = [q for q in quotes_all if q.get("type") == "quote" and q.get("text")]
+    objections = [q for q in quotes_all if q.get("type") == "objection" and q.get("text") and q.get("rebuttal")]
+    comp = truth["competitors"][0] if truth.get("competitors") else {
+        "name": "Standard Alternatives",
+        "gap": usps[0],
+    }
+
+    # Retrieve RAG cards per stage/focus
+    rag_hero = _retrieve_landing_cro_cards(root, "above fold hero headline CTA risk reversal", limit=3)
+    rag_proof = _retrieve_landing_cro_cards(root, "social proof reviews comparison chart FAQ objections", limit=3)
+    rag_offer = _retrieve_landing_cro_cards(root, "bundle math free shipping threshold mobile sticky ATC", limit=3)
+
+    ga4_note = ""
+    if ga4.get("available"):
+        ga4_note = (
+            f" Google Analytics for {ga4['path']}: {ga4['sessions']} visits, "
+            f"{ga4['engagement_rate_pct']}% stayed and engaged, {ga4['cvr_pct']}% bought."
+        )
+
+    def _build_tweak(
+        *,
+        tid: str,
+        stage: int,
+        stage_label: str,
+        title: str,
+        change_type: str,
+        target_selector: str,
+        insert_after_section: str = "",
+        current_reality: str,
+        proposed_change: str,
+        rationale: str,
+        rag_cards: list[dict],
+        expected_metric: str,
+        effort: str,
+        css_patch: str,
+        html_patch: str,
+        shopify_liquid_snippet: str,
+        gated_after_stages: list[int] | None = None,
+        new_copy: str = "",
+    ) -> dict:
+        clean_title, _ = _clean_grounded_copy(title, grounding, truth)
+        clean_prop, prop_score = _clean_grounded_copy(proposed_change, grounding, truth)
+        clean_rat, rat_score = _clean_grounded_copy(rationale, grounding, truth)
+        combined_blob = f"{clean_title}. {clean_prop}. {clean_rat}"
+        rep = brand_grounding.lint_copy_quality(combined_blob, grounding=grounding)
+        g_score = int(rep.get("score") or min(prop_score, rat_score))
+        rec = {
+            "id": tid,
+            "stage": stage,
+            "stage_label": stage_label,
+            "title": clean_title,
+            "change_type": change_type,
+            "target_selector": target_selector,
+            "insert_after_section": insert_after_section,
+            "current_reality": _clean_text(current_reality),
+            "proposed_change": clean_prop,
+            "rationale": clean_rat,
+            "rag_cards": rag_cards,
+            "expected_metric": _clean_text(expected_metric),
+            "effort": _clean_text(effort),
+            "css_patch": _clean_text(css_patch),
+            "html_patch": _clean_text(html_patch),
+            "shopify_liquid_snippet": _clean_text(shopify_liquid_snippet),
+            "grounding_score": g_score,
+            # The exact words that go on the page (proposed_change is the instruction around them)
+            "new_copy": _clean_text(new_copy),
+        }
+        if gated_after_stages is not None:
+            rec["gated_after_stages"] = gated_after_stages
+        return rec
+
+    # ---------------- STAGE 1: Up to 5 Surgical Quick Wins ----------------
+    raw_hero_h = (hero_blk or {}).get("heading") or page.get("title") or "No main headline found"
+    hero_promise_copy = (
+        f"{prod['name']}: {win_hl[0]}"
+        if win_hl and prod["name"].lower() not in win_hl[0].lower()
+        else (win_hl[0] if win_hl else f"{prod['name']}: {usps[0]}")
+    )
+    hero_promise_copy, _ = _clean_grounded_copy(hero_promise_copy[:96], grounding, truth)
+
+    raw_cta = (buy_blk or {}).get("cta_text") or (hero_blk or {}).get("cta_text") or "No clear buy button found"
+    cta_verb = real_ctas[0] if real_ctas else "Shop"
+    if prod["name"].lower() in cta_verb.lower() or len(cta_verb.split()) >= 3:
+        new_cta = cta_verb
+    else:
+        new_cta = f"{cta_verb} {prod['name']}"
+    new_cta, _ = _clean_grounded_copy(new_cta[:40], grounding, truth)
+
+    risk_copy, _ = _clean_grounded_copy(
+        f"{truth['payment_badge']} | Backed by {truth['brand_name']} direct support.",
+        grounding,
+        truth,
+    )
+
+    # Only a real customer quote gets quote marks and stars; a brand promise is shown as plain text.
+    if verified_quotes:
+        q0 = verified_quotes[0]["text"].strip('" ')
+        proof_pill_copy = f'"{q0[:95]}"'
+    else:
+        proof_pill_copy = usps[0][:110]
+    proof_pill_copy, _ = _clean_grounded_copy(proof_pill_copy, grounding, truth)
+    proof_stars_html = "<span>&#9733;&#9733;&#9733;&#9733;&#9733;</span> " if verified_quotes else ""
+
+    stage_1: list[dict] = [
+        _build_tweak(
+            tid="s1_hero_promise",
+            new_copy=hero_promise_copy,
+            stage=1,
+            stage_label="Stage 1: Quick fix",
+            title="Match the main headline to your best ad",
+            change_type="copy",
+            target_selector=hero_sel,
+            current_reality=f"The main headline now reads: '{raw_hero_h}'",
+            proposed_change=f"Change the main headline to: '{hero_promise_copy}'",
+            rationale=(
+                f"The layout stays the same. People who click your ad for {prod['name']} see the same promise "
+                f"in the first few seconds, so fewer leave.{ga4_note}"
+            ),
+            rag_cards=rag_hero,
+            expected_metric="People leaving at the top of the page",
+            effort="Low (15 min)",
+            css_patch=(
+                f'{hero_sel} h1 {{ color: var(--aib-site-ink, {site_ink}); '
+                f'letter-spacing: -0.02em; line-height: 1.15; }}\n'
+                f'.aib-cro-hero-kicker {{ display: inline-block; margin-bottom: 8px; padding: 3px 9px; '
+                f'border-radius: 4px; background: color-mix(in srgb, var(--aib-site-accent, {site_accent}) 14%, transparent); '
+                f'color: var(--aib-site-accent, {site_accent}); font: 600 12px/1.3 var(--aib-site-bfont, {site_bfont}); }}'
+            ),
+            html_patch=(
+                f'<div class="aib-cro-hero-kicker" data-aib-patch="s1_hero_promise">'
+                f'{_html.escape(hero_promise_copy)}</div>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Hero Promise",
+                tag_id="aib-hero-promise",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "hero_headline", "label": "Grounded Headline", "default": hero_promise_copy},
+                    {"type": "color", "id": "accent_color", "label": "Site Accent", "default": site_accent},
+                ],
+                liquid_markup=(
+                    '<div class="aib-cro-hero-kicker">{{ section.settings.hero_headline | escape }}</div>'
+                ),
+            ),
+        ),
+        _build_tweak(
+            tid="s1_cta_contrast",
+            new_copy=new_cta,
+            stage=1,
+            stage_label="Stage 1: Quick fix",
+            title="Make the main button clearer and easier to tap",
+            change_type="cta",
+            target_selector=buy_sel,
+            current_reality=f"The main button now says: '{raw_cta}'",
+            proposed_change=f"Change the button to say '{new_cta}', at least 44px tall on phones, in your site color {site_accent}",
+            rationale=(
+                "A clear button that uses the words from your ads helps people act. The page layout does not change."
+            ),
+            rag_cards=rag_hero,
+            expected_metric="Clicks on the main button",
+            effort="Low (15 min)",
+            css_patch=(
+                f'{buy_sel} button, {buy_sel} .btn, {buy_sel} [type="submit"], {buy_sel} a[class*="cta"] {{\n'
+                f'  min-height: 44px; padding: 12px 24px; border-radius: var(--aib-site-radius, {site_radius});\n'
+                f'  background: var(--aib-site-accent, {site_accent}) !important; color: #FFFFFF !important;\n'
+                f'  font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,0.14);\n'
+                f'}}\n'
+                f'.aib-cro-cta-pill {{ display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; '
+                f'padding: 8px 16px; min-height: 44px; border-radius: var(--aib-site-radius, {site_radius}); '
+                f'background: var(--aib-site-accent, {site_accent}); color: #FFFFFF; font-weight: 700; text-decoration: none; }}'
+            ),
+            html_patch=(
+                f'<div class="aib-cro-cta-wrap" data-aib-patch="s1_cta_contrast">'
+                f'<span class="aib-cro-cta-pill">{_html.escape(new_cta)}</span></div>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO CTA Polish",
+                tag_id="aib-cta-polish",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "cta_label", "label": "Primary CTA Label", "default": new_cta},
+                    {"type": "color", "id": "accent_color", "label": "Button Accent", "default": site_accent},
+                ],
+                liquid_markup=(
+                    '<button type="submit" name="add" class="aib-cro-cta-pill">{{ section.settings.cta_label | escape }}</button>'
+                ),
+            ),
+        ),
+        _build_tweak(
+            tid="s1_risk_reversal",
+            new_copy=risk_copy,
+            stage=1,
+            stage_label="Stage 1: Quick fix",
+            title="Add a reassurance line under the buy button",
+            change_type="trust_line",
+            target_selector=buy_sel,
+            current_reality=(
+                "There is some reassurance near the buy button. Move it into one line right under the button."
+                if (buy_blk or {}).get("has_trust")
+                else "There is no shipping or returns line right under the buy button."
+            ),
+            proposed_change=f"Add one short line right under the button: '{risk_copy}'",
+            rationale=(
+                "Showing shipping, payment and returns right under the button calms last-minute worries before checkout."
+            ),
+            rag_cards=rag_hero,
+            expected_metric="Add to cart, then checkout started",
+            effort="Low (10 min)",
+            css_patch=(
+                f'.aib-cro-trust-line {{ margin-top: 8px; padding: 8px 12px; border-left: 3px solid var(--aib-site-accent, {site_accent}); '
+                f'background: color-mix(in srgb, var(--aib-site-accent, {site_accent}) 8%, {site_bg}); '
+                f'color: var(--aib-site-ink, {site_ink}); font: 500 13px/1.4 var(--aib-site-bfont, {site_bfont}); border-radius: 4px; }}'
+            ),
+            html_patch=(
+                f'<div class="aib-cro-trust-line" data-aib-patch="s1_risk_reversal">'
+                f'{_html.escape(risk_copy)}</div>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Risk Reversal",
+                tag_id="aib-risk-reversal",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "risk_text", "label": "Risk Reversal Line", "default": risk_copy},
+                    {"type": "color", "id": "accent_color", "label": "Accent Border", "default": site_accent},
+                ],
+                liquid_markup='<div class="aib-cro-trust-line">{{ section.settings.risk_text | escape }}</div>',
+            ),
+        ),
+        _build_tweak(
+            tid="s1_social_proof_pill",
+            new_copy=proof_pill_copy,
+            stage=1,
+            stage_label="Stage 1: Quick fix",
+            title=("Show a real customer quote near the top" if verified_quotes else "Show your main promise near the top"),
+            change_type="trust_line",
+            target_selector=hero_sel,
+            current_reality=(
+                "The top section has some proof. Make it sharper with a buyer's own words."
+                if (hero_blk or {}).get("has_trust")
+                else "The top of the page has no short proof line or promise."
+            ),
+            proposed_change=f"Add one short line above the headline: '{proof_pill_copy}'",
+            rationale=(
+                ("Proof works best where people see it without scrolling. This line is a real review from your brand files."
+                if verified_quotes
+                else "Proof works best where people see it without scrolling. No real review was found in your brand files, "
+                "so this uses your own promise instead, with no stars.")
+            ),
+            rag_cards=rag_proof,
+            expected_metric="People who keep reading past the top",
+            effort="Low (15 min)",
+            css_patch=(
+                f'.aib-cro-proof-pill {{ display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; '
+                f'padding: 5px 12px; border: 1px solid color-mix(in srgb, var(--aib-site-accent, {site_accent}) 35%, transparent); '
+                f'border-radius: 999px; background: {site_bg}; color: var(--aib-site-ink, {site_ink}); '
+                f'font: 600 12.5px/1.3 var(--aib-site-bfont, {site_bfont}); }}'
+            ),
+            html_patch=(
+                f'<div class="aib-cro-proof-pill" data-aib-patch="s1_social_proof_pill">'
+                f'{proof_stars_html}<span>{_html.escape(proof_pill_copy)}</span></div>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Hero Proof Pill",
+                tag_id="aib-proof-pill",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "proof_text", "label": "Proof Pill Copy", "default": proof_pill_copy},
+                    {"type": "color", "id": "accent_color", "label": "Accent Color", "default": site_accent},
+                ],
+                liquid_markup='<div class="aib-cro-proof-pill">{{ section.settings.proof_text | escape }}</div>',
+            ),
+        ),
+        _build_tweak(
+            tid="s1_mobile_sticky_bar",
+            new_copy=new_cta,
+            stage=1,
+            stage_label="Stage 1: Quick fix",
+            title="Add a buy bar that stays on screen on phones",
+            change_type="cta",
+            target_selector=(sticky_blk or {}).get("dom_selector_hint") or "body",
+            current_reality=(
+                "A buy bar already stays on screen. Make the button at least 44px tall and show the price."
+                if sticky_blk
+                else "No buy bar stays on screen while people scroll on phones."
+            ),
+            proposed_change=f"Add a bar at the bottom of the screen for {prod['name']} ({prod.get('price') or 'catalog price'}) with a '{new_cta}' button",
+            rationale=(
+                "On phones, a bar at the bottom keeps the buy button in thumb reach while people read reviews further down."
+            ),
+            rag_cards=rag_offer,
+            expected_metric="Add to cart on phones",
+            effort="Low (20 min)",
+            css_patch=(
+                f'.aib-cro-sticky {{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 9999; '
+                f'display: flex; align-items: center; justify-content: space-between; gap: 12px; '
+                f'padding: 10px 18px; background: {site_bg}; color: {site_ink}; '
+                f'border-top: 1px solid rgba(0,0,0,0.12); box-shadow: 0 -4px 18px rgba(0,0,0,0.08); '
+                f'font-family: {site_bfont}; }}\n'
+                f'.aib-cro-sticky-btn {{ min-height: 44px; padding: 10px 20px; border-radius: {site_radius}; '
+                f'background: {site_accent}; color: #FFFFFF; font-weight: 700; text-decoration: none; }}'
+            ),
+            html_patch=(
+                f'<div class="aib-cro-sticky" data-aib-patch="s1_mobile_sticky_bar">'
+                f'<div><strong>{_html.escape(prod["name"])}</strong> '
+                f'<span>{_html.escape(prod.get("price") or "")}</span></div>'
+                f'<a class="aib-cro-sticky-btn" href="#top">{_html.escape(new_cta)}</a></div>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Sticky Mobile Bar",
+                tag_id="aib-sticky-bar",
+                tokens=tokens,
+                settings=[
+                    {"type": "checkbox", "id": "show_sticky_bar", "label": "Enable Sticky Bar", "default": True},
+                    {"type": "text", "id": "product_label", "label": "Product Label", "default": prod["name"]},
+                    {"type": "text", "id": "cta_label", "label": "Sticky CTA Label", "default": new_cta},
+                    {"type": "color", "id": "accent_color", "label": "Accent Color", "default": site_accent},
+                ],
+                liquid_markup=(
+                    '{%- if section.settings.show_sticky_bar -%}\n'
+                    '  <div class="aib-cro-sticky"><strong>{{ section.settings.product_label | escape }}</strong>'
+                    '<a class="aib-cro-sticky-btn" href="#MainContent">{{ section.settings.cta_label | escape }}</a></div>\n'
+                    '{%- endif -%}'
+                ),
+            ),
+        ),
+    ]
+
+    # ---------------- STAGE 2: 2-3 Brand-Faithful Additive Sections ----------------
+    faq_pairs: list[dict] = []
+    for obj in objections[:3]:
+        q_txt, _ = _clean_grounded_copy(obj["text"], grounding, truth)
+        a_txt, _ = _clean_grounded_copy(obj["rebuttal"], grounding, truth)
+        faq_pairs.append({"q": q_txt, "a": a_txt})
+    if not faq_pairs:
+        faq_pairs = [
+            {
+                "q": f"What makes {prod['name']} different from standard alternatives?",
+                "a": _clean_grounded_copy(usps[0], grounding, truth)[0],
+            },
+            {
+                "q": "How do shipping, returns, and payment options work?",
+                "a": risk_copy,
+            },
+        ]
+
+    faq_items_html = "".join(
+        f'<details class="aib-cro-faq-item"><summary>{_html.escape(f["q"])}</summary>'
+        f'<p>{_html.escape(f["a"])}</p></details>'
+        for f in faq_pairs
+    )
+
+    # The "them" column only ever shows what the brand's own competitors file says. No file, no column.
+    real_comp = truth["competitors"][0] if truth.get("competitors") else None
+    cmp_rows: list[dict] = []
+    if real_comp:
+        for feature, us_raw, them_raw in (
+            ("What it is", usps[0], real_comp.get("positioning")),
+            ("Price", truth.get("price_range"), real_comp.get("price_range")),
+            ("Known for", prod.get("key_features") or usps[-1], real_comp.get("strengths")),
+        ):
+            us_txt = _clean_grounded_copy(us_raw, grounding, truth)[0] if us_raw else ""
+            them_txt = _clean_text(them_raw or "")
+            if us_txt and them_txt:
+                cmp_rows.append({"feature": feature, "us": us_txt, "them": them_txt})
+    show_them = bool(cmp_rows)
+    if not show_them:
+        cmp_rows = [
+            {"feature": "Main reason to buy", "us": _clean_grounded_copy(usps[0], grounding, truth)[0]},
+            {"feature": "What you get", "us": _clean_grounded_copy(prod.get("key_features") or usps[-1], grounding, truth)[0]},
+            {"feature": "Order safety", "us": risk_copy},
+        ]
+    them_name = real_comp["name"] if show_them else ""
+    cmp_rows_html = "".join(
+        f'<tr><td>{_html.escape(r["feature"])}</td>'
+        f'<td class="aib-cro-us">{_html.escape(r["us"])}</td>'
+        + (f'<td>{_html.escape(r["them"])}</td>' if show_them else "")
+        + '</tr>'
+        for r in cmp_rows
+    )
+    cmp_block_settings = [
+        {"type": "text", "id": "criteria", "label": "Criteria", "default": cmp_rows[0]["feature"]},
+        {"type": "text", "id": "us_text", "label": "Our Brand", "default": cmp_rows[0]["us"]},
+    ]
+    if show_them:
+        cmp_block_settings.append({"type": "text", "id": "them_text", "label": "Other brand", "default": cmp_rows[0]["them"]})
+
+    if verified_quotes:
+        quote_cards_data = [
+            {
+                "quote": _clean_grounded_copy(q["text"], grounding, truth)[0],
+                "author": _clean_text(q.get("avatar") or "Verified Buyer"),
+            }
+            for q in verified_quotes[:3]
+        ]
+    else:
+        quote_cards_data = [
+            {
+                "quote": _clean_grounded_copy(u, grounding, truth)[0],
+                "author": f"From {truth['brand_name']}",
+            }
+            for u in usps[:2]
+        ]
+    qmark = '"' if verified_quotes else ""
+    quote_cards_html = "".join(
+        f'<div class="aib-cro-qcard"><p>{qmark}{_html.escape(qc["quote"])}{qmark}</p>'
+        f'<small>{_html.escape(qc["author"])}</small></div>'
+        for qc in quote_cards_data
+    )
+
+    stage_2: list[dict] = [
+        _build_tweak(
+            tid="s2_comparison_strip",
+            stage=2,
+            stage_label="Stage 2: New section",
+            title="Add a short comparison with other options",
+            change_type="insert_section",
+            target_selector=after_hero_sel,
+            insert_after_section=after_hero_sel,
+            current_reality=(
+                "A comparison already exists. Tighten it into 3 short rows from your brand files."
+                if cmp_blk
+                else "There is no side-by-side comparison on this page."
+            ),
+            proposed_change=(
+                f"Add a short table comparing {prod['name']} with {them_name}, in your site colors"
+                if show_them
+                else f"Add a short 'why choose us' table for {prod['name']}, in your site colors. Add competitors to your brand files to compare side by side."
+            ),
+            rationale=(
+                "Shoppers often leave to compare options. A short table answers that on the page, so they stay."
+            ),
+            rag_cards=rag_proof,
+            expected_metric="Add to cart rate",
+            effort="Medium (45 min)",
+            css_patch=(
+                f'.aib-cro-added-sec {{ margin: 28px auto; max-width: 1080px; padding: 24px 20px; '
+                f'background: {site_bg}; color: {site_ink}; font-family: {site_bfont}; '
+                f'border: 1px solid rgba(0,0,0,0.1); border-radius: {site_radius}; }}\n'
+                f'.aib-cro-added-sec h2 {{ font-family: {site_hfont}; color: {site_ink}; margin: 0 0 14px; font-size: 22px; }}\n'
+                f'.aib-cro-cmp {{ width: 100%; border-collapse: collapse; }}\n'
+                f'.aib-cro-cmp th, .aib-cro-cmp td {{ padding: 10px 12px; border-bottom: 1px solid rgba(0,0,0,0.08); text-align: left; font-size: 14px; }}\n'
+                f'.aib-cro-us {{ font-weight: 700; color: {site_accent}; }}'
+            ),
+            html_patch=(
+                f'<section class="aib-cro-added-sec" data-aib-patch="s2_comparison_strip">'
+                f'<h2>Why Choose {_html.escape(truth["brand_name"])} {_html.escape(prod["name"])}</h2>'
+                f'<table class="aib-cro-cmp"><thead><tr><th>Criteria</th>'
+                f'<th>{_html.escape(prod["name"])}</th>'
+                + (f'<th>{_html.escape(them_name)}</th>' if show_them else "")
+                + '</tr></thead>'
+                f'<tbody>{cmp_rows_html}</tbody></table></section>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Comparison Strip",
+                tag_id="aib-cmp-strip",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "heading", "label": "Heading", "default": f"Why {truth['brand_name']} {prod['name']}"},
+                    {"type": "color", "id": "accent_color", "label": "Site Accent", "default": site_accent},
+                ],
+                blocks=[
+                    {
+                        "type": "row",
+                        "name": "Comparison Row",
+                        "settings": cmp_block_settings,
+                    }
+                ],
+                liquid_markup=(
+                    '<div class="aib-cro-added-sec"><h2>{{ section.settings.heading | escape }}</h2>'
+                    '<table class="aib-cro-cmp"><tbody>{%- for block in section.blocks -%}'
+                    '<tr {{ block.shopify_attributes }}><td>{{ block.settings.criteria | escape }}</td>'
+                    '<td class="aib-cro-us">{{ block.settings.us_text | escape }}</td>'
+                    + ('<td>{{ block.settings.them_text | escape }}</td>' if show_them else "")
+                    + '</tr>'
+                    '{%- endfor -%}</tbody></table></div>'
+                ),
+            ),
+        ),
+        _build_tweak(
+            tid="s2_customer_quote_bar",
+            stage=2,
+            stage_label="Stage 2: New section",
+            title=("Add a strip of customer quotes" if verified_quotes else "Add a strip of brand promises"),
+            change_type="insert_section",
+            target_selector=hero_sel,
+            insert_after_section=hero_sel,
+            current_reality=(
+                "Reviews are lower on the page. Bring a few buyer quotes closer to the top."
+                if reviews_blk
+                else "There are no customer quotes near the top of the page."
+            ),
+            proposed_change=(
+                f"Add a row of {len(quote_cards_data)} "
+                f"{'real buyer quotes' if verified_quotes else 'brand promises'} from your brand files, "
+                f"in your site fonts ({_font_label(site_hfont)} and {_font_label(site_bfont)})"
+            ),
+            rationale=(
+                "Proof right after the first scroll backs up what the ad promised. The top section does not change."
+            ),
+            rag_cards=rag_proof,
+            expected_metric="How far people scroll and product page views",
+            effort="Medium (30 min)",
+            css_patch=(
+                f'.aib-cro-qgrid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }}\n'
+                f'.aib-cro-qcard {{ padding: 14px; border: 1px solid rgba(0,0,0,0.1); border-radius: {site_radius}; '
+                f'background: color-mix(in srgb, {site_accent} 5%, {site_bg}); }}'
+            ),
+            html_patch=(
+                f'<section class="aib-cro-added-sec" data-aib-patch="s2_customer_quote_bar">'
+                f'<h2>{"What buyers say" if verified_quotes else "Why " + _html.escape(truth["brand_name"])}</h2>'
+                f'<div class="aib-cro-qgrid">{quote_cards_html}</div></section>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Proof Quote Bar",
+                tag_id="aib-quote-bar",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "heading", "label": "Section Heading", "default": f"What {truth['brand_name']} Buyers Notice"},
+                    {"type": "color", "id": "accent_color", "label": "Accent Color", "default": site_accent},
+                ],
+                blocks=[
+                    {
+                        "type": "quote",
+                        "name": "Buyer Quote",
+                        "settings": [
+                            {"type": "textarea", "id": "quote", "label": "Quote", "default": quote_cards_data[0]["quote"]},
+                            {"type": "text", "id": "author", "label": "Attribution", "default": quote_cards_data[0]["author"]},
+                        ],
+                    }
+                ],
+                liquid_markup=(
+                    '<div class="aib-cro-added-sec"><h2>{{ section.settings.heading | escape }}</h2>'
+                    '<div class="aib-cro-qgrid">{%- for block in section.blocks -%}'
+                    '<div class="aib-cro-qcard" {{ block.shopify_attributes }}><p>{{ block.settings.quote | escape }}</p>'
+                    '<small>{{ block.settings.author | escape }}</small></div>{%- endfor -%}</div></div>'
+                ),
+            ),
+        ),
+        _build_tweak(
+            tid="s2_objection_faq",
+            stage=2,
+            stage_label="Stage 2: New section",
+            title="Answer common worries before the footer",
+            change_type="insert_section",
+            target_selector=before_footer_sel,
+            insert_after_section=before_footer_sel,
+            current_reality=(
+                "There is a question list. Put the worries your buyers raise most at the top."
+                if faq_blk
+                else "There is no question and answer list for worries buyers have before they order."
+            ),
+            proposed_change=(
+                f"Add a short question and answer list ({len(faq_pairs)} "
+                f"{'question' if len(faq_pairs) == 1 else 'questions'}) for the worries buyers raise most"
+            ),
+            rationale=(
+                "Answering fit, shipping and return questions on the page helps unsure shoppers buy instead of leaving."
+            ),
+            rag_cards=rag_proof,
+            expected_metric="Checkouts started",
+            effort="Medium (35 min)",
+            css_patch=(
+                f'.aib-cro-faq-list {{ display: grid; gap: 8px; }}\n'
+                f'.aib-cro-faq-item {{ padding: 12px 14px; border: 1px solid rgba(0,0,0,0.12); '
+                f'border-radius: {site_radius}; background: {site_bg}; }}\n'
+                f'.aib-cro-faq-item summary {{ font-weight: 600; cursor: pointer; }}'
+            ),
+            html_patch=(
+                f'<section class="aib-cro-added-sec aib-cro-faq" data-aib-patch="s2_objection_faq">'
+                f'<h2>Common Questions Before You Order</h2>'
+                f'<div class="aib-cro-faq-list">{faq_items_html}</div></section>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Objection FAQ",
+                tag_id="aib-objection-faq",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "heading", "label": "FAQ Heading", "default": "Common Questions"},
+                    {"type": "color", "id": "accent_color", "label": "Accent Color", "default": site_accent},
+                ],
+                blocks=[
+                    {
+                        "type": "faq_item",
+                        "name": "Question & Answer",
+                        "settings": [
+                            {"type": "text", "id": "question", "label": "Question", "default": faq_pairs[0]["q"]},
+                            {"type": "textarea", "id": "answer", "label": "Answer", "default": faq_pairs[0]["a"]},
+                        ],
+                    }
+                ],
+                liquid_markup=(
+                    '<div class="aib-cro-added-sec"><h2>{{ section.settings.heading | escape }}</h2>'
+                    '<div class="aib-cro-faq-list">{%- for block in section.blocks -%}'
+                    '<details class="aib-cro-faq-item" {{ block.shopify_attributes }}>'
+                    '<summary>{{ block.settings.question | escape }}</summary>'
+                    '<p>{{ block.settings.answer | escape }}</p></details>{%- endfor -%}</div></div>'
+                ),
+            ),
+        ),
+    ]
+
+    # ---------------- STAGE 3: 2 Controlled Structural A/B Hypotheses (Gated after Stages 1-2) ----------------
+    offer_hint = (truth.get("offers") or [f"Duo Pack Bundle for {prod['name']}"])[0]
+    stage_3: list[dict] = [
+        _build_tweak(
+            tid="s3_ad_angle_hero_ab",
+            new_copy=hero_promise_copy,
+            stage=3,
+            stage_label="Stage 3: Bigger test (after stages 1 and 2)",
+            title="Test a new top section against the current one",
+            change_type="copy",
+            target_selector=hero_sel,
+            current_reality="Run this only after your stage 1 and 2 changes are live and settled.",
+            proposed_change=f"Split visitors 50/50: a photo of the product in use with '{hero_promise_copy}', against the current top section",
+            rationale=(
+                "Test one big change at a time, after the small fixes. That way you know what caused any change in sales."
+            ),
+            rag_cards=rag_hero,
+            expected_metric="Share of visitors who buy",
+            effort="High (14 day test)",
+            css_patch=(
+                f'.aib-cro-ab-callout {{ margin-top: 12px; padding: 10px 14px; border: 1.5px dashed {site_accent}; '
+                f'border-radius: {site_radius}; font-size: 13px; }}'
+            ),
+            html_patch=(
+                f'<div class="aib-cro-ab-callout" data-aib-patch="s3_ad_angle_hero_ab">'
+                f'<strong>Test version:</strong> Product-in-use proof frame paired with "{_html.escape(hero_promise_copy)}"</div>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Hero AB Variant",
+                tag_id="aib-hero-ab",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "variant_headline", "label": "Variant B Headline", "default": hero_promise_copy},
+                    {"type": "color", "id": "accent_color", "label": "Accent Color", "default": site_accent},
+                ],
+                liquid_markup='<div class="aib-cro-ab-callout">{{ section.settings.variant_headline | escape }}</div>',
+            ),
+            gated_after_stages=[1, 2],
+        ),
+        _build_tweak(
+            tid="s3_bundle_aov_ab",
+            new_copy=offer_hint,
+            stage=3,
+            stage_label="Stage 3: Bigger test (after stages 1 and 2)",
+            title="Test a bundle offer against single items",
+            change_type="insert_section",
+            target_selector=buy_sel,
+            insert_after_section=buy_sel,
+            current_reality="The page sells single items. No bundle saving or free shipping goal is shown.",
+            proposed_change=f"Test a pre-picked bundle ('{offer_hint}') with the saving shown, against the single item",
+            rationale=(
+                "A visible bundle saving and a free shipping goal can raise order value and profit per visit."
+            ),
+            rag_cards=rag_offer,
+            expected_metric="Order value and sales per visit",
+            effort="High (14 day test)",
+            css_patch=(
+                f'.aib-cro-bundle-test {{ margin: 16px auto; max-width: 720px; padding: 16px; '
+                f'border: 2px solid {site_accent}; border-radius: {site_radius}; background: {site_bg}; color: {site_ink}; }}'
+            ),
+            html_patch=(
+                f'<section class="aib-cro-bundle-test" data-aib-patch="s3_bundle_aov_ab">'
+                f'<strong>Bundle test:</strong> {_html.escape(offer_hint)} | {_html.escape(risk_copy)}</section>'
+            ),
+            shopify_liquid_snippet=_make_liquid_section_snippet(
+                section_name="CRO Bundle AB Test",
+                tag_id="aib-bundle-ab",
+                tokens=tokens,
+                settings=[
+                    {"type": "text", "id": "bundle_offer", "label": "Bundle Offer Line", "default": offer_hint},
+                    {"type": "color", "id": "accent_color", "label": "Accent Color", "default": site_accent},
+                ],
+                liquid_markup='<div class="aib-cro-bundle-test">{{ section.settings.bundle_offer | escape }}</div>',
+            ),
+            gated_after_stages=[1, 2],
+        ),
+    ]
+
+    all_tweaks = [*stage_1, *stage_2, *stage_3]
+    rag_seen: set[str] = set()
+    rag_used: list[dict] = []
+    for tw in all_tweaks:
+        for rc in tw.get("rag_cards") or []:
+            rk = rc.get("id") or rc.get("title")
+            if rk and rk not in rag_seen:
+                rag_seen.add(rk)
+                rag_used.append(rc)
+
+    ladder = _clean_obj({
+        "ok": True,
+        "snapshot_id": sid,
+        "page_key": pk,
+        "page_url": page.get("url") or "",
+        "brand_name": truth["brand_name"],
+        "product": prod["name"],
+        "generated_at": _now_iso(),
+        "grounding_coverage": grounding.get("coverage") or {},
+        "ga4_telemetry": ga4,
+        "design_tokens": tokens,
+        "anatomy": anatomy,
+        "stage_1_quick_wins": stage_1,
+        "stage_2_section_additions": stage_2,
+        "stage_3_structural_tests": stage_3,
+        "tweaks": all_tweaks,
+        "rag_cards_used": rag_used,
+    })
+    _write_json(snap_dir / f"evolution_{pk}.json", ladder)
+    return ladder
+
+
+def load_cro_evolution_ladder(root: Path, snapshot_id: str, page_key: str = "homepage") -> dict | None:
+    """Read a saved ladder without rebuilding it (read-only; None when it has not been built yet)."""
+    snap_dir = _safe_snapshot_dir(Path(root), snapshot_id)
+    pk = _safe_page_key(page_key)
+    ladder = _read_json(snap_dir / f"evolution_{pk}.json", None)
+    return ladder if isinstance(ladder, dict) and ladder.get("tweaks") else None
+
+
+def _find_sec_span(html_doc: str, sec_id: str) -> tuple[int, int, int, str] | None:
+    """Locate (open_start, open_end, close_end, tag_name) for an element with data-aib-sec='sec_id'."""
+    if not sec_id:
+        return None
+    m = re.search(
+        rf"<([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*\bdata-aib-sec\s*=\s*['\"]{re.escape(sec_id)}['\"][^>]*>",
+        html_doc,
+        re.I,
+    )
+    if not m:
+        return None
+    open_start = m.start()
+    open_end = m.end()
+    tag = m.group(1).lower()
+    if tag in _VOID_HTML_TAGS:
+        return open_start, open_end, open_end, tag
+
+    depth = 1
+    pos = open_end
+    pat = re.compile(rf"<(/?){re.escape(tag)}\b[^>]*>", re.I)
+    for tm in pat.finditer(html_doc, pos):
+        is_close = tm.group(1) == "/"
+        is_self = tm.group(0).rstrip().endswith("/>")
+        if is_close:
+            depth -= 1
+            if depth == 0:
+                return open_start, open_end, tm.end(), tag
+        elif not is_self:
+            depth += 1
+    return open_start, open_end, open_end, tag
+
+
+def _extract_sec_id_from_selector(selector: str) -> str:
+    m = re.search(r"""data-aib-sec\s*=\s*['"]([^'"]+)['"]""", str(selector or ""))
+    return m.group(1).strip() if m else ""
+
+
+def _check_stage_gate(selected: list[dict]) -> None:
+    """Step 3 tests stay locked until at least one step 1 fix and one step 2 section are picked."""
+    stages = set()
+    for t in selected:
+        try:
+            stages.add(int(t.get("stage") or 0))
+        except (TypeError, ValueError):
+            continue
+    if 3 in stages and not ({1, 2} <= stages):
+        raise ValueError("Pick at least one quick fix (step 1) and one new section (step 2) before a bigger test (step 3).")
+
+
+def render_snapshot_preview(
+    root: Path,
+    snapshot_id: str,
+    page_key: str = "homepage",
+    tweak_ids: list[str] | None = None,
+) -> bytes:
+    """Return baseline snapshot HTML when tweak_ids is empty, or surgically patched Before->After HTML."""
+    root = Path(root)
+    sid = str(snapshot_id or "").strip()
+    if not sid:
+        snaps = list_site_snapshots(root)
+        if not snaps:
+            raise ValueError("No site snapshots available")
+        sid = snaps[0]["snapshot_id"]
+
+    snap_dir = _safe_snapshot_dir(root, sid)
+    manifest = _read_json(snap_dir / "manifest.json", None)
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Snapshot '{sid}' not found")
+
+    pk = _safe_page_key(page_key)
+    pages = manifest.get("pages") or []
+    page = next((p for p in pages if p.get("page_key") == pk), None)
+    if not page and pk == "homepage" and pages:
+        page = pages[0]
+        pk = _safe_page_key(page["page_key"])
+    if not page:
+        raise ValueError(f"Page '{pk}' not found in snapshot '{sid}'")
+
+    html_name = str(page.get("html_file") or f"raw_{pk}.html")
+    if not re.fullmatch(r"raw_[A-Za-z0-9_-]{1,96}\.html", html_name):
+        raise ValueError("Invalid captured page file name")
+    raw_file = snap_dir / html_name
+    if not raw_file.is_file():
+        raise ValueError(f"Captured HTML missing for '{pk}'")
+
+    base_bytes = raw_file.read_bytes()
+    selected_ids = [str(t).strip() for t in (tweak_ids or []) if str(t).strip()]
+    if not selected_ids:
+        return _ensure_preview_csp(base_bytes.decode("utf-8", errors="replace")).encode("utf-8")
+
+    evo_path = snap_dir / f"evolution_{pk}.json"
+    ladder = _read_json(evo_path, None)
+    if not isinstance(ladder, dict) or not ladder.get("tweaks"):
+        ladder = build_cro_evolution_ladder(root, sid, pk)
+
+    selected_set = set(selected_ids)
+    selected_tweaks = [t for t in (ladder.get("tweaks") or []) if t.get("id") in selected_set]
+    if not selected_tweaks:
+        return _ensure_preview_csp(base_bytes.decode("utf-8", errors="replace")).encode("utf-8")
+    _check_stage_gate(selected_tweaks)
+
+    html_doc = base_bytes.decode("utf-8", errors="replace")
+    tokens = ladder.get("design_tokens") or manifest.get("design_tokens") or {}
+    accent = _css_safe((tokens.get("accent_colors") or ["#2541B2"])[0]) or "#2541B2"
+    bg = _css_safe((tokens.get("backgrounds") or ["#FFFFFF"])[0]) or "#FFFFFF"
+    ink = _css_safe((tokens.get("text_colors") or ["#111318"])[0]) or "#111318"
+    hfont = _css_safe(tokens.get("heading_font") or "Georgia, serif") or "Georgia, serif"
+    bfont = _css_safe(tokens.get("body_font") or "Inter, sans-serif") or "Inter, sans-serif"
+    radius = _css_safe(tokens.get("button_radius") or "8px") or "8px"
+
+    css_parts = [
+        f":root {{ --aib-site-accent: {accent}; --aib-site-bg: {bg}; --aib-site-ink: {ink}; "
+        f"--aib-site-hfont: {hfont}; --aib-site-bfont: {bfont}; --aib-site-radius: {radius}; }}",
+        # Shared frame for every added section, so each one looks right when picked on its own
+        f".aib-cro-added-sec {{ margin: 28px auto; max-width: 1080px; padding: 24px 20px; background: {bg}; "
+        f"color: {ink}; font-family: {bfont}; border: 1px solid rgba(0,0,0,0.1); border-radius: {radius}; }}\n"
+        f".aib-cro-added-sec h2 {{ font-family: {hfont}; color: {ink}; margin: 0 0 14px; font-size: 22px; }}",
+        *[str(t.get("css_patch") or "") for t in selected_tweaks if t.get("css_patch")],
+    ]
+    # Nothing inside the patch CSS may close the <style> block early
+    css_blob = _clean_text(chr(10).join(css_parts)).replace("<", "\\3C ")
+    applied_csv = ",".join(t["id"] for t in selected_tweaks)
+    style_tag = f'<style id="aib-cro-patch" data-aib-applied="{_html.escape(applied_csv, quote=True)}">\n{css_blob}\n</style>'
+
+    head_close = re.search(r"(?i)</head>", html_doc)
+    if head_close:
+        html_doc = html_doc[:head_close.start()] + style_tag + "\n" + html_doc[head_close.start():]
+    else:
+        html_doc = style_tag + "\n" + html_doc
+
+    # Apply DOM patches cleanly
+    for tw in selected_tweaks:
+        tid = tw["id"]
+        ctype = tw.get("change_type") or ""
+        patch_html = _clean_text(tw.get("html_patch") or "")
+        if not patch_html:
+            continue
+
+        if tid == "s1_mobile_sticky_bar" or tw.get("target_selector") == "body":
+            b_close = re.search(r"(?i)</body>", html_doc)
+            if b_close:
+                html_doc = html_doc[:b_close.start()] + "\n" + patch_html + "\n" + html_doc[b_close.start():]
+            else:
+                html_doc += "\n" + patch_html
+            continue
+
+        if ctype == "insert_section":
+            after_id = _extract_sec_id_from_selector(tw.get("insert_after_section") or tw.get("target_selector") or "")
+            span = _find_sec_span(html_doc, after_id)
+            if span is not None:
+                _, _, close_end, _ = span
+                html_doc = html_doc[:close_end] + "\n" + patch_html + "\n" + html_doc[close_end:]
+            else:
+                ftr_m = re.search(r"(?i)<footer\b", html_doc)
+                main_end = re.search(r"(?i)</main>", html_doc)
+                body_end = re.search(r"(?i)</body>", html_doc)
+                ins = (ftr_m or main_end or body_end)
+                if ins:
+                    html_doc = html_doc[:ins.start()] + "\n" + patch_html + "\n" + html_doc[ins.start():]
+                else:
+                    html_doc += "\n" + patch_html
+            continue
+
+        target_id = _extract_sec_id_from_selector(tw.get("target_selector") or "")
+        span = _find_sec_span(html_doc, target_id)
+        if span is not None:
+            _, open_end, close_end, _ = span
+            inner = html_doc[open_end:close_end]
+            if tid == "s1_hero_promise":
+                # Update first H1 text inside target section in place, or inject kicker before heading
+                h1_m = re.search(r"(?is)(<h1\b[^>]*>)(.*?)(</h1>)", inner)
+                if h1_m:
+                    new_hl = _clean_text(tw.get("new_copy") or "")
+                    if new_hl:
+                        new_inner = inner[:h1_m.start()] + h1_m.group(1) + _html.escape(new_hl) + h1_m.group(3) + inner[h1_m.end():]
+                        html_doc = html_doc[:open_end] + new_inner + html_doc[close_end:]
+                        continue
+            if tid == "s1_social_proof_pill":
+                h1_m = re.search(r"(?is)<h1\b", inner)
+                ins_at = open_end + (h1_m.start() if h1_m else 0)
+                html_doc = html_doc[:ins_at] + "\n" + patch_html + "\n" + html_doc[ins_at:]
+                continue
+            if tid in ("s1_risk_reversal", "s1_cta_contrast"):
+                # Place right after primary form/button/cta inside target section
+                cta_m = re.search(r"(?is)</form>|</button>|</a>", inner)
+                ins_at = open_end + (cta_m.end() if cta_m else len(inner))
+                if close_end > open_end and not cta_m:
+                    # Insert right before closing tag of target section
+                    last_lt = html_doc.rfind("<", open_end, close_end)
+                    ins_at = last_lt if last_lt > open_end else close_end
+                html_doc = html_doc[:ins_at] + "\n" + patch_html + "\n" + html_doc[ins_at:]
+                continue
+            # Generic inside-target append
+            last_lt = html_doc.rfind("<", open_end, close_end)
+            ins_at = last_lt if last_lt > open_end else close_end
+            html_doc = html_doc[:ins_at] + "\n" + patch_html + "\n" + html_doc[ins_at:]
+        else:
+            b_close = re.search(r"(?i)</body>", html_doc)
+            if b_close:
+                html_doc = html_doc[:b_close.start()] + "\n" + patch_html + "\n" + html_doc[b_close.start():]
+            else:
+                html_doc += "\n" + patch_html
+
+    return _ensure_preview_csp(html_doc).encode("utf-8")
+
+
+def export_snapshot_liquid_patch(
+    root: Path,
+    snapshot_id: str,
+    page_key: str = "homepage",
+    tweak_ids: list[str] | None = None,
+) -> tuple[bytes, str, str]:
+    """Export selected CRO evolution patches as a Shopify OS 2.0 compatible .zip bundle."""
+    root = Path(root)
+    sid = str(snapshot_id or "").strip()
+    if not sid:
+        snaps = list_site_snapshots(root)
+        if not snaps:
+            raise ValueError("No site snapshots available")
+        sid = snaps[0]["snapshot_id"]
+
+    snap_dir = _safe_snapshot_dir(root, sid)
+    pk = _safe_page_key(page_key)
+    evo_path = snap_dir / f"evolution_{pk}.json"
+    ladder = _read_json(evo_path, None)
+    if not isinstance(ladder, dict) or not ladder.get("tweaks"):
+        ladder = build_cro_evolution_ladder(root, sid, pk)
+        pk = _safe_page_key(ladder.get("page_key") or pk)
+
+    all_tweaks = list(ladder.get("tweaks") or [])
+    selected_ids = [str(t).strip() for t in (tweak_ids or []) if str(t).strip()]
+    if selected_ids:
+        sel_set = set(selected_ids)
+        selected = [t for t in all_tweaks if t.get("id") in sel_set]
+        if not selected:
+            raise ValueError("None of the chosen changes were found. Build the ladder again and pick from it.")
+        _check_stage_gate(selected)
+    else:
+        selected = [t for t in all_tweaks if t.get("stage") in (1, 2)] or all_tweaks
+
+    tokens = ladder.get("design_tokens") or {}
+    accent = _css_safe((tokens.get("accent_colors") or ["#2541B2"])[0]) or "#2541B2"
+    bg = _css_safe((tokens.get("backgrounds") or ["#FFFFFF"])[0]) or "#FFFFFF"
+    ink = _css_safe((tokens.get("text_colors") or ["#111318"])[0]) or "#111318"
+    hfont = _css_safe(tokens.get("heading_font") or "Georgia, serif") or "Georgia, serif"
+    bfont = _css_safe(tokens.get("body_font") or "Inter, sans-serif") or "Inter, sans-serif"
+    radius = _css_safe(tokens.get("button_radius") or "8px") or "8px"
+
+    css_lines = [
+        f"/* Scoped CRO Evolution Patch CSS for {ladder.get('brand_name', 'Store')} ({pk}) */",
+        ":root {",
+        f"  --aib-site-accent: {accent};",
+        f"  --aib-site-bg: {bg};",
+        f"  --aib-site-ink: {ink};",
+        f"  --aib-site-hfont: {hfont};",
+        f"  --aib-site-bfont: {bfont};",
+        f"  --aib-site-radius: {radius};",
+        "}",
+        ".aib-cro-added-sec { margin: 28px auto; max-width: 1080px; padding: 24px 20px; "
+        f"background: {bg}; color: {ink}; font-family: {bfont}; border: 1px solid rgba(0,0,0,0.1); border-radius: {radius}; }}",
+        f".aib-cro-added-sec h2 {{ font-family: {hfont}; color: {ink}; margin: 0 0 14px; font-size: 22px; }}",
+    ]
+    for tw in selected:
+        if tw.get("css_patch"):
+            css_lines.append(f"/* {tw['id']}: {tw.get('title', '')} */")
+            css_lines.append(tw["css_patch"])
+    patch_css = _clean_text("\n".join(css_lines))
+
+    # Build unified OS 2.0 Liquid section covering selected tweaks
+    trust_tw = next((t for t in selected if t["id"] == "s1_risk_reversal"), None)
+    hero_tw = next((t for t in selected if t["id"] == "s1_hero_promise"), None)
+    sticky_tw = next((t for t in selected if t["id"] == "s1_mobile_sticky_bar"), None)
+    cta_tw = next((t for t in all_tweaks if t["id"] in ("s1_mobile_sticky_bar", "s1_cta_contrast") and t.get("new_copy")), None)
+    brand_nm = ladder.get("brand_name") or "Storefront"
+
+    schema_obj = {
+        "name": f"{brand_nm[:14]} CRO Patch",
+        "tag": "section",
+        "class": "aib-cro-section",
+        "settings": [
+            {
+                "type": "text",
+                "id": "kicker_text",
+                "label": "Hero Promise Line",
+                "default": _clean_text((hero_tw or {}).get("new_copy") or "") or _clean_text(f"Made by {brand_nm}"),
+            },
+            {
+                "type": "text",
+                "id": "risk_reversal",
+                "label": "Reassurance under buy button",
+                "default": _clean_text((trust_tw or {}).get("new_copy") or "") or "Shipping and returns details",
+            },
+            {
+                "type": "checkbox",
+                "id": "enable_sticky",
+                "label": "Show Sticky Mobile Bar",
+                "default": bool(sticky_tw),
+            },
+            {
+                "type": "text",
+                "id": "sticky_cta",
+                "label": "Sticky CTA Label",
+                "default": _clean_text((cta_tw or {}).get("new_copy") or "") or _clean_text(f"Shop {ladder.get('product') or brand_nm}"),
+            },
+            {
+                "type": "color",
+                "id": "accent_color",
+                "label": "Site Accent Color",
+                "default": accent,
+            },
+        ],
+        "blocks": [
+            {
+                "type": "tweak_block",
+                "name": "CRO Content Block",
+                "settings": [
+                    {"type": "text", "id": "heading", "label": "Heading", "default": "Your main benefit"},
+                    {"type": "textarea", "id": "body", "label": "Copy", "default": "Say it in one or two short lines."},
+                ],
+            }
+        ],
+        "presets": [{"name": f"{brand_nm[:14]} CRO Patch"}],
+    }
+
+    liquid_txt = _clean_text(f"""{{{{ 'aib-cro-patch.css' | asset_url | stylesheet_tag }}}}
+{{%- style -%}}
+  #shopify-section-{{{{ section.id }}}} .aib-cro-root {{
+    --aib-site-accent: {{{{ section.settings.accent_color | default: '{accent}' }}}};
+    --aib-site-bg: {bg};
+    --aib-site-ink: {ink};
+  }}
+{{%- endstyle -%}}
+
+<div class="aib-cro-root aib-cro-added-sec">
+  {{%- if section.settings.kicker_text != blank -%}}
+    <div class="aib-cro-hero-kicker">{{{{ section.settings.kicker_text | escape }}}}</div>
+  {{%- endif -%}}
+
+  {{%- if section.settings.risk_reversal != blank -%}}
+    <div class="aib-cro-trust-line">{{{{ section.settings.risk_reversal | escape }}}}</div>
+  {{%- endif -%}}
+
+  <div class="aib-cro-qgrid">
+    {{%- for block in section.blocks -%}}
+      {{%- if block.type == 'tweak_block' -%}}
+        <div class="aib-cro-qcard" {{{{ block.shopify_attributes }}}}>
+          <h3>{{{{ block.settings.heading | escape }}}}</h3>
+          <p>{{{{ block.settings.body | escape }}}}</p>
+        </div>
+      {{%- endif -%}}
+    {{%- endfor -%}}
+  </div>
+
+  {{%- if section.settings.enable_sticky -%}}
+    <div class="aib-cro-sticky">
+      <strong>{{{{ shop.name | escape }}}}</strong>
+      <a class="aib-cro-sticky-btn" href="#MainContent">{{{{ section.settings.sticky_cta | escape }}}}</a>
+    </div>
+  {{%- endif -%}}
+</div>
+
+{{% schema %}}
+{json.dumps(_clean_obj(schema_obj), ensure_ascii=False, indent=2)}
+{{% endschema %}}
+""")
+
+    plan_obj = _clean_obj({
+        "snapshot_id": sid,
+        "page_key": pk,
+        "page_url": ladder.get("page_url") or "",
+        "brand_name": brand_nm,
+        "exported_at": _now_iso(),
+        "selected_tweak_ids": [t["id"] for t in selected],
+        "selected_tweaks": selected,
+        "design_tokens": tokens,
+    })
+
+    readme_lines = [
+        f"# {brand_nm}: Shopify OS 2.0 CRO Evolution Patch ({pk})",
+        "",
+        f"Snapshot ID: {sid}",
+        f"Source URL: {ladder.get('page_url') or ''}",
+        "",
+        "## Included Files",
+        "- `sections/aib-cro-section.liquid`: Valid Shopify Online Store 2.0 section with schema JSON.",
+        "- `assets/aib-cro-patch.css`: Scoped CSS matched to the site's live extracted palette and typography.",
+        "- `evolution_plan.json`: Full stage-by-stage specification, RAG citations, and individual tweak Liquid snippets.",
+        "",
+        "## Selected Tweaks",
+    ]
+    for tw in selected:
+        readme_lines.append(f"- [Stage {tw['stage']}] {tw['id']}: {tw['title']} ({tw['target_selector']})")
+    readme_lines.extend([
+        "",
+        "## Install Steps",
+        "1. In Shopify Admin go to Online Store -> Themes -> Edit Code.",
+        "2. Upload `assets/aib-cro-patch.css` to `assets/` and `sections/aib-cro-section.liquid` to `sections/`.",
+        "3. Open the Theme Customizer and add the section onto the target template without altering existing blocks.",
+    ])
+    readme_md = _clean_text("\n".join(readme_lines))
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("README.md", readme_md.encode("utf-8"))
+        zf.writestr("sections/aib-cro-section.liquid", liquid_txt.encode("utf-8"))
+        zf.writestr("assets/aib-cro-patch.css", patch_css.encode("utf-8"))
+        zf.writestr("evolution_plan.json", _clean_text(json.dumps(plan_obj, ensure_ascii=False, indent=2)).encode("utf-8"))
+
+    fname = f"{_safe_slug(sid, 'snapshot')}-{_safe_slug(pk, 'page')}-cro-patch.zip"
+    return buf.getvalue(), "application/zip", fname

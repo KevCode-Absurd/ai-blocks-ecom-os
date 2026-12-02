@@ -346,3 +346,47 @@ def test_google_ads_and_ga4_screen_mappings(tmp_path):
     assert s["channel_csv"]["screens"] == [{"id": "mix", "label": "Channels mix"}]
     for sid in ("brand-overview", "google-overview", "google-keywords", "google-audit", "creative-google"):
         assert sid in src.SCREEN_LABEL
+
+
+def test_knowledge_and_test_sources(tmp_path):
+    """Phase 8 lanes: playbook card libraries per area, brand proof files, store page copies and the test log."""
+    from core.engine import experiment_log  # noqa: PLC0415
+    from core.knowledge import desk_rag  # noqa: PLC0415
+
+    root = _brand(tmp_path)
+    s = {e["id"]: e for e in src.sources(root, today=TODAY, conns={"connectors": []})["sources"]}
+    for sid in ("playbook_cards", "brand_corpus", "site_snapshots", "experiment_log"):
+        assert sid in s and s[sid]["kind"] == "knowledge" and s[sid]["why"]
+        assert all(sc["id"] in src.SCREEN_LABEL for sc in s[sid]["screens"])
+
+    pc = s["playbook_cards"]
+    lib = desk_rag.library_summary(root)
+    assert pc["status"] == "ok" and pc["rows"] == lib["total_cards"]
+    by_dom = {d["id"]: d["cards"] for d in pc["domains"]}
+    assert set(by_dom) == {"meta", "creative", "landing_cro", "google_ads", "seo_aeo"}
+    for dom in ("creative", "landing_cro", "google_ads", "seo_aeo"):
+        assert by_dom[dom] == lib["domains"][dom] and by_dom[dom] > 0
+    assert any(p["path"].startswith("knowledge/playbooks/creative/") for p in pc["landing"])
+    assert {"id": "experiment-log", "label": "Experiment Log"} in pc["screens"]
+
+    assert s["brand_corpus"]["status"] == "missing"            # no Brand Brain or past ads in this tmp brand
+    assert s["site_snapshots"]["status"] == "unused" and s["site_snapshots"]["link"] is None
+    assert s["experiment_log"]["status"] == "unused" and s["experiment_log"]["rows"] is None
+
+    snap = root / "outputs" / "landing_desk" / "site_snapshots" / "snap_1"
+    snap.mkdir(parents=True)
+    (snap / "manifest.json").write_text(json.dumps({
+        "snapshot_id": "snap_1", "store_url": "https://shop.example.com/?ref=x", "crawled_at": "2026-11-20T08:00:00",
+        "pages_count": 2, "pages": [{"page_key": "homepage"}, {"page_key": "pdp"}]}), encoding="utf-8")
+    experiment_log.create_experiment(root, {"title": "Hero headline", "hypothesis": "Benefit-first headline wins",
+                                            "desk": "creative_static", "mutation_axis": "headline", "status": "running"})
+    s = {e["id"]: e for e in src.sources(root, today=TODAY, conns={"connectors": []})["sources"]}
+    ss = s["site_snapshots"]
+    assert ss["used"] and ss["rows"] == 1 and ss["newest"] == "2026-11-20"
+    assert ss["link"] == {"url": "https://shop.example.com", "label": "Live store"}
+    assert ss["checks"] and ss["notes"]
+    xl = s["experiment_log"]
+    assert xl["used"] and xl["status"] == "ok" and xl["rows"] == 1
+    assert xl["checks"][0]["ok"] is True
+    assert "\u2014" not in json.dumps([s[k] for k in ("playbook_cards", "brand_corpus", "site_snapshots", "experiment_log")],
+                                       ensure_ascii=False)

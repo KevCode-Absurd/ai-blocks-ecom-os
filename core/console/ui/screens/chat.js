@@ -57,6 +57,7 @@
     "brand-overview": "Overall Brand",
     brandbrain: "Brand Brain",
     coherence: "Coherence",
+    "experiment-log": "Experiment Log",
     founder: "Founder",
     mix: "Channels mix",
     chat: "Atlas AI",
@@ -166,7 +167,34 @@
       label: "Coherence",
       prompt: "Review our Cross-Domain Coherence score and top open Ad-to-LP mismatches in #coherence.",
     },
+    {
+      id: "experiment-log",
+      hash: "#experiment-log",
+      label: "Experiment Log",
+      prompt: "Which tests are running, what did the latest results teach us, and what is the best next test to run? See #experiment-log.",
+    },
   ];
+
+  /* Playbook cards the reply cited (msg.cards from POST /api/desk/copilot/send). Read-only chips: the id and
+     title, with the card's main point on hover. */
+  function buildCitedCards(msg) {
+    const cards = Array.isArray(msg && msg.cards) ? msg.cards.filter((c) => c && c.id) : [];
+    if (!cards.length) return null;
+    return h("div", {
+      class: "cp-cards-used",
+      role: "group",
+      "aria-label": "Playbook cards used in this answer",
+      style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginTop: "8px" },
+    },
+      h("span", { class: "muted", style: { fontSize: "12px" } }, cards.length === 1 ? "Playbook card used:" : "Playbook cards used:"),
+      ...cards.map((c) => h("span", {
+        class: "pill line cp-card-chip",
+        title: [c.title, c.claim].filter(Boolean).join(": ") || c.id,
+        dataset: { card: c.id },
+      },
+        h("b", { class: "num", style: { fontWeight: "600" } }, c.id),
+        c.title && c.title !== c.id ? h("span", { style: { marginLeft: "6px" } }, String(c.title).length > 48 ? `${String(c.title).slice(0, 47)}...` : c.title) : null)));
+  }
 
   function screenLabel(rawId) {
     const clean = String(rawId || "").trim().replace(/^#/, "").split("/")[0].toLowerCase();
@@ -1419,6 +1447,7 @@
               msg.at ? h("span", { class: "cp-asst-time num" }, fmt.time(msg.at)) : null),
             h("div", { class: "cp-asst-body" },
               msg.text ? renderMarkdown(msg.text) : null,
+              buildCitedCards(msg),
               actionsEl),
             h("div", { class: "cp-msg-foot" },
               meta ? h("span", null, meta) : null,

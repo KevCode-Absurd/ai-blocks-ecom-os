@@ -18,9 +18,10 @@ Expand the verified D2C Meta Media Buyer Console (`meta-media-buyer-agent`) into
 - **UI Consistency**: Dark/light neon design language from `app.css` / `kit.js`, concise copy (info tooltips over clutter), zero bundler required, valid vanilla JS (`node --check`), atomic JSON persistence inside `clients/<slug>/outputs/`.
 
 ## 3. Navigation & Architecture Layout
-- **Python Backend Engine Modules**: `core/engine/{brand_overview,brand_brain,google_ads_desk,creative_desk,seo_desk,landing_desk,coherence}.py`
-- **Route Modules** (`core/console/desk_routes.py`): `brand_overview_routes`, `brand_brain_routes`, `google_ads_routes`, `creative_desk_routes`, `seo_desk_routes`, `landing_desk_routes`, `coherence_routes`
-- **Console UI Screens** (`core/console/ui/screens/`): `brand_overview`, `brandbrain`, `coherence`, `google_overview`, `google_keywords`, `google_audit`, `creative_static`, `creative_video`, `creative_google`, `creative_influencers`, `seo_geo`, `seo_audit`, `seo_content`, `lp_builder`, `lp_cro`, `lp_speed`
+- **Python Backend Engine Modules**: `core/engine/{brand_overview,brand_brain,brand_grounding,google_ads_desk,creative_desk,seo_desk,landing_desk,coherence,experiment_log}.py`
+- **Multi-Domain RAG Knowledge Modules**: `core/knowledge/{card_retriever,desk_rag,card_outcomes,card_compiler}.py` backed by verified Playbook Card JSONL libraries under `knowledge/playbooks/{meta,creative,landing_cro,google_ads,seo_aeo}/`
+- **Route Modules** (`core/console/desk_routes.py`): `brand_overview_routes`, `brand_brain_routes`, `google_ads_routes`, `creative_desk_routes`, `seo_desk_routes`, `landing_desk_routes`, `coherence_routes`, `experiment_log_routes`
+- **Console UI Screens** (`core/console/ui/screens/`): `brand_overview`, `brandbrain`, `experiment_log`, `coherence`, `google_overview`, `google_keywords`, `google_audit`, `creative_static`, `creative_video`, `creative_google`, `creative_influencers`, `seo_geo`, `seo_audit`, `seo_content`, `lp_builder`, `lp_cro`, `lp_speed`
 - **Shared Key Handling**: `core/env_util.py` isolates store/Meta/Google secrets strictly per client `.env` and shares provider AI/media/crawl tool keys when running under workspace clients.
 
 ## 4. Sub-PRDs
@@ -30,4 +31,5 @@ Expand the verified D2C Meta Media Buyer Console (`meta-media-buyer-agent`) into
 - [PRD-04: Landing Pages, CRO & Speed Desk](04-PRD-LANDING-CRO-SPEED-DESK.md)
 - [PRD-05: Cross-Domain Coherence & Closed-Loop Bus](05-PRD-COHERENCE-LOOP.md)
 - [PRD-06: Overall Brand Hub, Google Ads Desk & Cross-Platform Creative](06-PRD-OVERALL-BRAND-AND-GOOGLE-ADS.md)
+- [PRD-07: Verified-Source RAG, Brand-Truth Grounding, Full-Site Incremental CRO & Recursive Experiment Engine](07-PRD-GROUNDED-RAG-SKILLS-AND-RECURSIVE-LOOP.md)
 - [Execution Tickets](TICKETS.md)

@@ -19,9 +19,11 @@ For each ticket in the decision ledger (its `cards` list plus any card id in its
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
-from datetime import timedelta
+import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -31,11 +33,28 @@ from core.engine.workspace import Workspace
 from core.memory import warehouse
 from core.memory.episodic_ledger import append_event
 
-CARD_ID = re.compile(r"\bMB-[A-Z]{2}-\d{4}\b")
+CARD_ID = re.compile(r"\b(?:MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-\d{4}\b")
 SCALE = ("scale", "raise", "increase", "budget_up")
 STOP = ("pause", "kill", "cut", "decrease", "budget_down", "turn_off", "switch_off")
 OUT = "outputs/record-keeper/card_outcomes.json"
 HORIZONS = (7, 14, 30)
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    """Atomically persist `data` as JSON so readers never see partial writes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, indent=1, ensure_ascii=False, default=str)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
 
 
 def load_outcomes(root: str | Path) -> dict:
@@ -204,6 +223,27 @@ def run(path: str | Path) -> dict:
             v = owner_v.get(r["ticket_id"])
             if v:
                 s_["owner_" + v] += 1
+    p = ws.root / OUT
+    prior_doc: dict = {}
+    if p.exists():
+        try:
+            prior_doc = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prior_doc = {}
+    prior_experiments = prior_doc.get("experiments") if isinstance(prior_doc.get("experiments"), dict) else {}
+    for exp_id, exp in prior_experiments.items():
+        won = bool((exp or {}).get("won"))
+        for cid in (exp or {}).get("card_ids") or []:
+            s_ = cards.setdefault(cid, {"cited": 0, "scored": 0, "right": 0, "wrong": 0, "waiting": 0,
+                                        "owner_approved": 0, "owner_rejected": 0, "tickets": [], "experiments": [],
+                                        "by_horizon": {str(h): {"right": 0, "wrong": 0} for h in HORIZONS}})
+            s_["cited"] += 1
+            s_["scored"] += 1
+            s_["right" if won else "wrong"] += 1
+            s_.setdefault("experiments", [])
+            if exp_id not in s_["experiments"]:
+                s_["experiments"].append(exp_id)
+
     actions: dict[str, dict] = {}                 # the record of each kind of call, for the owner and Loop 1
     for r in results:
         if not r.get("kind"):
@@ -214,16 +254,96 @@ def run(path: str | Path) -> dict:
                 a_[h][res["verdict"]] += 1
                 a_[h]["gp_after"] += res.get("gp_after") or 0
     out = {"data_runs_to": str(last_day.date()), "horizons": list(HORIZONS), "tickets": results, "cards": cards,
+           "experiments": prior_experiments,
            "by_action": actions,
            "how": "Each call is scored at 7, 14 and 30 days: scale calls are right when the entity made gross profit after "
                   "ads in the window; pause or cut calls are right when it kept losing money. A card's record uses each "
                   "ticket's longest scored window. Owner approvals and rejections are counted separately. The retriever "
                   "weights cards by (right + 1) / (right + wrong + 2) + 0.5."}
-    p = ws.root / OUT
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(out, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    _write_json_atomic(p, out)
     return {"tickets": len(results), "scored_now": len(new_events), "cards_tracked": len(cards),
             "cards_with_a_score": sum(1 for c in cards.values() if c["scored"]), "data_runs_to": out["data_runs_to"]}
+
+
+def record_experiment_outcome(
+    root: str | Path,
+    card_ids: list[str],
+    won: bool,
+    source_id: str,
+    note: str = "",
+) -> dict:
+    """Atomically record an experiment outcome against cited Playbook Cards, deduplicated by `source_id`."""
+    sid = str(source_id or "").strip()
+    if not sid:
+        raise ValueError("source_id is required")
+    ids = list(dict.fromkeys(str(c).strip() for c in (card_ids or []) if str(c).strip()))
+    clean_note = str(note or "").replace("\u2014", "-").strip()
+
+    p = Path(root) / OUT
+    doc: dict = {}
+    if p.exists():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                doc = loaded
+        except (OSError, json.JSONDecodeError):
+            doc = {}
+
+    cards = doc.setdefault("cards", {})
+    experiments = doc.setdefault("experiments", {})
+    if sid in experiments:
+        prev = experiments[sid] or {}
+        return {
+            "ok": True,
+            "duplicate": True,
+            "source_id": sid,
+            "won": bool(prev.get("won")),
+            "recorded": 0,
+            "card_ids": ids,
+            "cards": {cid: cards[cid] for cid in ids if cid in cards},
+            "outcome_file": str(p),
+        }
+
+    for cid in ids:
+        rec = cards.setdefault(cid, {
+            "cited": 0,
+            "scored": 0,
+            "right": 0,
+            "wrong": 0,
+            "waiting": 0,
+            "owner_approved": 0,
+            "owner_rejected": 0,
+            "tickets": [],
+            "experiments": [],
+        })
+        rec["cited"] = int(rec.get("cited", 0)) + 1
+        rec["scored"] = int(rec.get("scored", 0)) + 1
+        if won:
+            rec["right"] = int(rec.get("right", 0)) + 1
+        else:
+            rec["wrong"] = int(rec.get("wrong", 0)) + 1
+        exps = rec.setdefault("experiments", [])
+        if sid not in exps:
+            exps.append(sid)
+
+    experiments[sid] = {
+        "source_id": sid,
+        "card_ids": ids,
+        "won": bool(won),
+        "note": clean_note,
+        "recorded_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _write_json_atomic(p, doc)
+    return {
+        "ok": True,
+        "duplicate": False,
+        "source_id": sid,
+        "won": bool(won),
+        "recorded": len(ids),
+        "card_ids": ids,
+        "cards": {cid: cards[cid] for cid in ids},
+        "outcome_file": str(p),
+    }
 
 
 if __name__ == "__main__":

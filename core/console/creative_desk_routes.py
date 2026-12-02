@@ -8,6 +8,12 @@ Routes:
     POST /api/desk/creative/static/to_launch
     GET  /api/desk/creative/media?path=...
 
+  Grounded copy & strategy (PRD-07):
+    POST /api/desk/creative/headlines              5 headline angles
+    POST /api/desk/creative/video/hook_pack        opening hooks across 4 tactics
+    GET  /api/desk/creative/strategic_audit        latest gap check (also in static & video state)
+    POST /api/desk/creative/strategic_audit        run the gap check (Hook x Hold, diversity score, next briefs)
+
   Video 6-Stage Pipeline:
     GET  /api/desk/creative/video/state?project_id=...
     POST /api/desk/creative/video/create
@@ -51,6 +57,23 @@ def _opt_int(val, default: int | None = None) -> int | None:
     return int(val)
 
 
+def _opt_str(val) -> str | None:
+    s = str(val or "").strip()
+    return s or None
+
+
+def _design_levers(val) -> dict | None:
+    """Keep only known lever keys with a picked value; 'auto' or empty leaves the lever free."""
+    if not isinstance(val, dict):
+        return None
+    out = {}
+    for k in creative_desk.DESIGN_LEVER_KEYS:
+        v = str(val.get(k) or "").strip()
+        if v and v.lower() not in ("auto", "default", "any"):
+            out[k] = v[:80]
+    return out or None
+
+
 # ------------------------------------------------------------------ Static Ads Studio
 
 @route_get("desk/creative/static/state")
@@ -78,7 +101,35 @@ def post_static_generate(root: Path, body: dict, ctx: dict) -> dict:
         idea_payload=body.get("idea_payload") if isinstance(body.get("idea_payload"), dict) else None,
         use_ai=bool(body.get("use_ai", True)),
         platform=str(body.get("platform") or "meta"),
+        design_levers=_design_levers(body.get("design_levers") or body.get("levers")),
+        mutation_axis=_opt_str(body.get("mutation_axis")),
     )
+
+
+@route_post("desk/creative/headlines", role="editor", write=True)
+def post_headline_angles(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return creative_desk.generate_headline_angles(
+        root,
+        product=_opt_str(body.get("product")),
+        avatar=_opt_str(body.get("avatar")),
+        angle=str(body.get("angle") or ""),
+    )
+
+
+@route_get("desk/creative/strategic_audit")
+def get_strategic_audit(root: Path, q: dict, ctx: dict) -> dict:
+    latest = creative_desk._read_json(creative_desk._desk_dir(root) / "strategic_audit.json", None)  # noqa: SLF001
+    return {"ok": True, "audit": latest}
+
+
+get_strategic_audit.nocache = True
+
+
+@route_post("desk/creative/strategic_audit", role="editor", write=True)
+def post_strategic_audit(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return creative_desk.run_strategic_creative_audit(root, product=_opt_str(body.get("product")))
 
 
 @route_post("desk/creative/static/render", role="editor", write=True)
@@ -133,8 +184,21 @@ def post_video_create(root: Path, body: dict, ctx: dict) -> dict:
         raw_script=str(body.get("raw_script") or ""),
         idea_payload=body.get("idea_payload") if isinstance(body.get("idea_payload"), dict) else None,
         platform=str(body.get("platform") or "meta"),
+        format_preset=_opt_str(body.get("format_preset")),
     )
     return {"ok": True, "project": proj}
+
+
+@route_post("desk/creative/video/hook_pack", role="editor", write=True)
+def post_video_hook_pack(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return creative_desk.generate_hook_pack(
+        root,
+        product=_opt_str(body.get("product")),
+        avatar=_opt_str(body.get("avatar")),
+        angle=str(body.get("angle") or ""),
+        count=_opt_int(body.get("count"), 12) or 12,
+    )
 
 
 @route_post("desk/creative/video/stage", role="editor", write=True)

@@ -31,9 +31,26 @@ from pathlib import Path
 from core.engine.select import knee
 
 REPO = Path(__file__).resolve().parents[2]
-LIBRARY = REPO / "knowledge" / "playbooks" / "meta"
+PLAYBOOKS_DIR = REPO / "knowledge" / "playbooks"
+LIBRARY = PLAYBOOKS_DIR / "meta"
+DOMAIN_DIRS: dict[str, Path] = {
+    "meta": PLAYBOOKS_DIR / "meta",
+    "creative": PLAYBOOKS_DIR / "creative",
+    "landing_cro": PLAYBOOKS_DIR / "landing_cro",
+    "google_ads": PLAYBOOKS_DIR / "google_ads",
+    "seo_aeo": PLAYBOOKS_DIR / "seo_aeo",
+}
 
-ERA_WEIGHT = {"meta_2026": 1.0, "meta_2025_andromeda": 0.95, "evergreen": 0.95, "meta_2024": 0.75, "meta_pre_2024": 0.5}
+ERA_WEIGHT = {
+    "meta_2026": 1.0,
+    "google_2026": 1.0,
+    "shopify_2026": 1.0,
+    "aeo_2026": 1.0,
+    "meta_2025_andromeda": 0.95,
+    "evergreen": 0.95,
+    "meta_2024": 0.75,
+    "meta_pre_2024": 0.5,
+}
 AUTHORITY_WEIGHT = {1: 1.5, 2: 1.15, 3: 0.9}
 # a brand's market also accepts cards written for these markets
 MARKET_COMPAT = {
@@ -48,10 +65,36 @@ def tokens(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9%₹$]+", text.lower()) if t not in STOP and len(t) > 1]
 
 
-def load_cards(paths: list[Path] | None = None) -> list[dict]:
-    paths = paths or sorted(LIBRARY.glob("*.jsonl"))
+def _resolve_domain_paths(domains: list[str] | tuple[str, ...] | set[str] | str | None) -> list[Path]:
+    if domains is None:
+        return sorted(LIBRARY.glob("*.jsonl"))
+    if isinstance(domains, str):
+        domain_list = list(DOMAIN_DIRS.keys()) if domains == "all" else [domains]
+    else:
+        domain_list = list(domains)
+    unknown = [d for d in domain_list if d not in DOMAIN_DIRS]
+    if unknown:
+        raise ValueError(f"Unknown playbook domain(s): {', '.join(unknown)}")
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for d in domain_list:
+        folder = DOMAIN_DIRS[d]
+        if not folder.exists():
+            continue
+        for p in sorted(folder.glob("*.jsonl")):
+            if p not in seen:
+                seen.add(p)
+                paths.append(p)
+    return paths
+
+
+def load_cards(
+    paths: list[Path] | None = None,
+    domains: list[str] | tuple[str, ...] | set[str] | str | None = None,
+) -> list[dict]:
+    resolved = _resolve_domain_paths(domains) if paths is None else paths
     cards = []
-    for p in paths:
+    for p in resolved:
         for line in p.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 c = json.loads(line)
@@ -60,10 +103,13 @@ def load_cards(paths: list[Path] | None = None) -> list[dict]:
     return cards
 
 
-def load_cards_for(root: str | Path | None) -> list[dict]:
+def load_cards_for(
+    root: str | Path | None,
+    domains: list[str] | tuple[str, ...] | set[str] | str | None = None,
+) -> list[dict]:
     """The shared library plus this brand's own expert cards (clients/<brand>/knowledge/expert_cards.jsonl)."""
     extra = Path(root) / "knowledge" / "expert_cards.jsonl" if root else None
-    return load_cards() + (load_cards([extra]) if extra is not None and extra.exists() else [])
+    return load_cards(domains=domains) + (load_cards([extra]) if extra is not None and extra.exists() else [])
 
 
 def brand_filter(brain: dict) -> dict:

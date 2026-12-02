@@ -67,6 +67,24 @@
 .cvd-p6-list { display:grid; gap:10px; }
 .cvd-p6-card { display:grid; gap:8px; padding:13px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--bg); }
 
+/* Grounded creative (PRD-07): receipts, 5-beat spine, hook pack */
+.cvd-fl-h { display:inline-flex; align-items:center; gap:5px; }
+.cvd-rcpt { display:inline-flex; align-items:center; gap:6px; font:500 11px var(--sans); color:var(--muted); justify-self:start; cursor:help; }
+.cvd-rcpt-dot { width:7px; height:7px; border-radius:50%; background:var(--faint); flex:none; }
+.cvd-rcpt-dot.ok { background:var(--up); }
+.cvd-rcpt-dot.bad { background:var(--down); }
+.cvd-spine-h { display:flex; align-items:center; gap:6px; font-size:12.5px; }
+.cvd-beat-sum-row { display:grid; grid-template-columns:auto auto minmax(0, 1fr); gap:2px 8px; align-items:baseline; }
+.cvd-beat-sum-row b { margin-right:0; }
+.cvd-beat-t { font:500 11px var(--sans); color:var(--faint); }
+.cvd-beat-sum-row.long { border-left-color:var(--warn, var(--down)); }
+.cvd-beat-warn { grid-column:1 / -1; font:500 11px var(--sans); color:var(--muted); }
+.cvd-hp { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; align-items:start; }
+.cvd-hp-col { display:grid; gap:8px; }
+.cvd-hp-h { font:600 12px var(--sans); color:var(--text); }
+.cvd-hp-line { font:500 12.5px/1.45 var(--sans); color:var(--text); }
+.cvd-hp-sub { font:400 11.5px/1.4 var(--sans); color:var(--muted); }
+
 @media (max-width:1050px) {
   .cvd-stepper { grid-template-columns:repeat(3, minmax(0, 1fr)); }
   .cvd-s1-grid { grid-template-columns:minmax(0, 1fr); }

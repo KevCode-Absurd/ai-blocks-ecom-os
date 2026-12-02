@@ -1000,7 +1000,7 @@
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   const ORDER = [
-    "brand-overview", "brandbrain", "coherence", "founder", "mix", "chat",
+    "brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "mix", "chat",
     "today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
     "google-overview", "google-keywords", "google-audit",
     "creative-static", "creative-video", "creative-influencers", "creative-google",
@@ -1039,7 +1039,7 @@
   const GROUPS = GROUP_ORDER;
   const MOBILE_PRIMARY = new Set(["brand-overview", "today", "brandbrain", "manager", "actions"]);
   const SHORT_LABELS = {
-    "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence",
+    "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", manager: "Ads", actions: "Actions", analysis: "Analysis",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
   };

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://useaiblocks.com/schemas/playbook_card.v1.json",
   "title": "Playbook Card (DRAFT v1)",
-  "description": "One atomic, actionable media-buying claim in our own words. Cards are hard-filtered by applies_when against the Brand Brain before any text search. One JSON object per line in knowledge/playbooks/meta/<source>.jsonl.",
+  "description": "One atomic, actionable ecommerce playbook claim in our own words. Cards are hard-filtered by applies_when against the Brand Brain before any text search. One JSON object per line in knowledge/playbooks/<domain>/<source>.jsonl.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,8 +21,8 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^MB-[A-Z]{2,4}-[0-9]{4}$",
-      "description": "MB-BS-0001 (public practitioner videos), MB-EO-0001 (practitioner library), MB-FR-0001 (founder rule), MB-EX-0001 (expert layer), MB-MD-0001 (Meta platform docs and policy, from meta_docs_sync)"
+      "pattern": "^(MB|CR|LP|GA|SA|OS)-[A-Z]{2,4}-[0-9]{4}$",
+      "description": "MB-* (Meta media buying), CR-* (creative & copy), LP-* (landing pages, CRO & speed), GA-* (Google Ads), SA-* (SEO & AEO/GEO), OS-* (cross-domain OS rules)"
     },
     "title": {
       "type": "string",
@@ -64,7 +64,17 @@
         "decision-planner",
         "experiment-manager",
         "deployer",
-        "record-keeper"
+        "record-keeper",
+        "creative-strategist",
+        "copywriter",
+        "video-director",
+        "cro-auditor",
+        "lp-architect",
+        "speed-engineer",
+        "google-buyer",
+        "seo-aeo-strategist",
+        "brand-strategist",
+        "experiment-scientist"
       ],
       "description": "The skill that should retrieve this card first."
     },
@@ -96,7 +106,22 @@
         "catalog_and_dpa",
         "retention_and_ltv",
         "audit_process",
-        "reporting"
+        "reporting",
+        "avatar_research",
+        "offer_architecture",
+        "brand_voice",
+        "video_scripts",
+        "static_design",
+        "cro_pdp",
+        "cro_checkout",
+        "landing_structure",
+        "site_speed",
+        "google_search",
+        "google_shopping",
+        "google_pmax",
+        "seo_technical",
+        "aeo_citations",
+        "experiment_design"
       ]
     },
     "card_type": {
@@ -210,9 +235,12 @@
         "meta_2024",
         "meta_2025_andromeda",
         "meta_2026",
+        "google_2026",
+        "shopify_2026",
+        "aeo_2026",
         "evergreen"
       ],
-      "description": "When the platform mechanics behind the claim held. Evergreen = maths or business logic that does not depend on Meta's delivery system."
+      "description": "When the platform mechanics behind the claim held. Evergreen = maths or business logic that does not depend on platform delivery."
     },
     "published": {
       "type": "string",

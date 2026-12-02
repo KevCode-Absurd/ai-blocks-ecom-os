@@ -22,6 +22,14 @@ Routes:
     POST /api/desk/lp/cro/audit
     POST /api/desk/lp/cro/heatmap_import
     POST /api/desk/lp/cro/experiments
+
+  Site Mirror & 3-Stage CRO Evolution (PRD-07 section 3.3):
+    GET  /api/desk/lp/cro/snapshots
+    POST /api/desk/lp/cro/snapshot/crawl
+    GET  /api/desk/lp/cro/ladder?snapshot_id=...&page_key=...
+    POST /api/desk/lp/cro/ladder
+    GET  /api/desk/lp/cro/snapshot/preview?snapshot_id=...&page_key=...&tweaks=a,b
+    GET  /api/desk/lp/cro/snapshot/export?snapshot_id=...&page_key=...&tweaks=a,b
 """
 
 from __future__ import annotations
@@ -107,11 +115,15 @@ def post_builder_clone(root: Path, body: dict, ctx: dict) -> dict:
     source_url = str(body.get("source_url") or body.get("url") or "").strip()
     if not source_url:
         raise ValueError("Missing field: source_url")
+    mode = str(body.get("mode") or "standard").strip().lower()
+    if mode not in ("standard", "faithful_mirror"):
+        raise ValueError("mode must be 'standard' or 'faithful_mirror'")
     return landing_desk.clone_url_structure(
         root,
         source_url=source_url,
         template_hint=str(body.get("template_hint") or body.get("template_type") or "pdp").strip(),
         use_ai=bool(body.get("use_ai", False)),
+        mode=mode,
     )
 
 
@@ -198,3 +210,125 @@ def post_cro_heatmap_import(root: Path, body: dict, ctx: dict) -> dict:
 def post_cro_experiments(root: Path, body: dict, ctx: dict) -> dict:
     body = body or {}
     return landing_desk.upsert_experiment(root, body)
+
+
+# ------------------------------------------------------------------ Module 4: Site Mirror & 3-Stage CRO Evolution
+
+def _slim_snapshot(snap: dict) -> dict:
+    """List view of a snapshot: no per-block anatomy, no local folder paths."""
+    return {
+        "snapshot_id": snap.get("snapshot_id") or "",
+        "store_url": snap.get("store_url") or "",
+        "domain": snap.get("domain") or "",
+        "crawled_at": snap.get("crawled_at") or "",
+        "pages_count": int(snap.get("pages_count") or len(snap.get("pages") or [])),
+        "design_tokens": snap.get("design_tokens") or {},
+        "pages": [
+            {
+                "page_key": p.get("page_key") or "",
+                "page_type": p.get("page_type") or "",
+                "url": p.get("url") or "",
+                "title": p.get("title") or "",
+                "sections_count": int(p.get("sections_count") or 0),
+                "has_price": bool(p.get("has_price")),
+                "has_trust": bool(p.get("has_trust")),
+            }
+            for p in (snap.get("pages") or [])
+            if isinstance(p, dict)
+        ],
+    }
+
+
+def _tweak_ids(raw) -> list[str]:
+    if isinstance(raw, list):
+        items = raw
+    else:
+        items = str(raw or "").split(",")
+    return [str(t).strip() for t in items if str(t).strip()][:20]
+
+
+@route_get("desk/lp/cro/snapshots")
+def get_cro_snapshots(root: Path, q: dict, ctx: dict) -> dict:
+    return {"ok": True, "snapshots": [_slim_snapshot(s) for s in landing_desk.list_site_snapshots(root)]}
+
+
+get_cro_snapshots.nocache = True
+
+
+@route_post("desk/lp/cro/snapshot/crawl", role="editor", write=True)
+def post_cro_snapshot_crawl(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    try:
+        max_pages = int(body.get("max_pages") or 8)
+    except (TypeError, ValueError):
+        raise ValueError("max_pages must be a whole number") from None
+    snap = landing_desk.crawl_site_snapshot(
+        root,
+        store_url=str(body.get("store_url") or body.get("url") or "").strip(),
+        max_pages=max_pages,
+    )
+    return {
+        "ok": True,
+        "snapshot": _slim_snapshot(snap),
+        "snapshots": [_slim_snapshot(s) for s in landing_desk.list_site_snapshots(root)],
+    }
+
+
+@route_get("desk/lp/cro/ladder")
+def get_cro_ladder(root: Path, q: dict, ctx: dict) -> dict:
+    q = q or {}
+    sid = str(q.get("snapshot_id") or "").strip()
+    if not sid:
+        raise ValueError("Missing query parameter: snapshot_id")
+    ladder = landing_desk.load_cro_evolution_ladder(root, sid, str(q.get("page_key") or "homepage").strip())
+    return {"ok": True, "ladder": ladder}
+
+
+get_cro_ladder.nocache = True
+
+
+@route_post("desk/lp/cro/ladder", role="editor", write=True)
+def post_cro_ladder(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    ladder = landing_desk.build_cro_evolution_ladder(
+        root,
+        snapshot_id=str(body.get("snapshot_id") or "").strip(),
+        page_key=str(body.get("page_key") or "homepage").strip(),
+    )
+    return {"ok": True, "ladder": ladder}
+
+
+@route_get("desk/lp/cro/snapshot/preview")
+def get_cro_snapshot_preview(root: Path, q: dict, ctx: dict) -> tuple[bytes, str]:
+    """Captured page as HTML for an iframe: no tweaks = Before, tweaks=a,b = After (scripts never run)."""
+    q = q or {}
+    sid = str(q.get("snapshot_id") or q.get("id") or "").strip()
+    if not sid:
+        raise ValueError("Missing query parameter: snapshot_id")
+    html_bytes = landing_desk.render_snapshot_preview(
+        root,
+        sid,
+        page_key=str(q.get("page_key") or "homepage").strip(),
+        tweak_ids=_tweak_ids(q.get("tweaks") or q.get("tweak_ids")),
+    )
+    return html_bytes, "text/html"
+
+
+get_cro_snapshot_preview.nocache = True
+
+
+@route_get("desk/lp/cro/snapshot/export")
+def get_cro_snapshot_export(root: Path, q: dict, ctx: dict) -> tuple[bytes, str, str]:
+    q = q or {}
+    sid = str(q.get("snapshot_id") or q.get("id") or "").strip()
+    if not sid:
+        raise ValueError("Missing query parameter: snapshot_id")
+    return landing_desk.export_snapshot_liquid_patch(
+        root,
+        sid,
+        page_key=str(q.get("page_key") or "homepage").strip(),
+        tweak_ids=_tweak_ids(q.get("tweaks") or q.get("tweak_ids")),
+    )
+
+
+get_cro_snapshot_export.nocache = True

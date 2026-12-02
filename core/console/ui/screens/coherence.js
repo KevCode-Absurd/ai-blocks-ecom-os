@@ -244,6 +244,28 @@
     });
   }
 
+  function signalsCard(d) {
+    const rows = ((d.summary || {}).signals) || [];
+    if (!rows.length) return null;
+    return K.card({
+      id: "coh-signals",
+      title: "Brand proof, store copies and tests",
+      span: 12,
+      help: "How ready each desk is to write from your own brand facts, how fresh your store copy is, and whether your tests keep moving.",
+      body: h("div", { class: "coh-dims" }, rows.map((s) => {
+        const val = Number(s.score ?? 0);
+        return h("div", { class: "coh-dim-card" },
+          h("div", { class: "coh-dim-head" },
+            h("b", null, clean(s.label)),
+            h("span", { class: "coh-dim-score num" }, `${val}`)),
+          h("div", { class: "coh-bar-track" },
+            h("div", { class: ["coh-bar-fill", scoreTone(val)], style: { width: `${Math.max(4, Math.min(100, val))}%` } })),
+          h("span", { class: "coh-dim-sub" }, clean(s.next_step)),
+          s.fix_hash ? h("a", { class: "coh-dim-sub", href: String(s.fix_hash) }, "Open ->") : null);
+      })),
+    });
+  }
+
   function mismatchesCard(d) {
     const all = d.mismatches || [];
     const openCnt = all.filter((m) => m.status !== "resolved").length;
@@ -541,6 +563,7 @@
     const wrap = h("div", { class: "coh-wrap" }, headerTakeaway(d));
     K.layout(wrap, "coherence", [
       dimensionsCard(d),
+      signalsCard(d),
       mismatchesCard(d),
       pairCheckerCard(),
       pairsCard(d),
