@@ -444,9 +444,12 @@ def _once(tool: str, args: dict, *, cwd, claude_bin, timeout, run, model=DEFAULT
                 ev = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(ev, dict):   # a bare string or number line is not an event
+                continue
             if ev.get("type") == "result":
                 env = ev
-            content = (ev.get("message") or {}).get("content")
+            msg = ev.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
             for part in content if isinstance(content, list) else []:
                 if not isinstance(part, dict):
                     continue
@@ -658,9 +661,12 @@ def parse_stream(stdout: str, items: list[dict]) -> dict:
             ev = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(ev, dict):   # a bare string or number line is not an event
+            continue
         if ev.get("type") == "result":
             final = ev
-        content = (ev.get("message") or {}).get("content")
+        msg = ev.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
         for part in content if isinstance(content, list) else []:
             if part.get("type") == "tool_use":
                 name = str(part.get("name", ""))

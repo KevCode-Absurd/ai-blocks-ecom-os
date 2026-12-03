@@ -46,6 +46,16 @@ def test_parse_stream_verifies_shop_domain_and_refuses_other_tools():
     assert bad_tool["other_tools_ran"] == ["Bash"]
 
 
+def test_parse_stream_skips_lines_that_are_json_but_not_events():
+    """A bare string or number line, or an event whose message is plain text (both seen live 3 Dec), used to crash
+    the whole sync."""
+    order = sp_order(202, "2026-12-01T08:00:00Z", "cod", [("Starter Safety Kit", 1, 2799)])
+    notice = json.dumps({"type": "system", "subtype": "api_retry", "message": "retrying in 2s"})
+    noisy = '"starting"\n42\nnull\n' + notice + "\n" + _stream_for("demo-shop.myshopify.com", [order]) + '\n"done"'
+    got = shopify_mcp._parse_stream(noisy, "demo-shop.myshopify.com")
+    assert got["shop_ok"] is True and len(got["orders"]) == 1
+
+
 def test_merge_and_land_strips_pii_preserves_history_and_updates_csvs(tmp_path: Path):
     root = make_brand(tmp_path)
     # Add two new orders on 2026-12-01 (plus PII fields that must be stripped)

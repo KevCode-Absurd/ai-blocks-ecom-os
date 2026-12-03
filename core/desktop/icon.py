@@ -1,5 +1,10 @@
-"""The app icon, drawn in code (no image files, no brand): a black rounded square with three white blocks and one
-outlined block. write_ico() makes a Windows .ico with PNG images from 16 to 256 pixels."""
+"""The app icon, drawn in code (no image files, no brand): the AI Blocks dot mark in white on a bright purple
+rounded square. Purple marks AI Blocks D2C OS, the premium app; AI Blocks Media Buyer keeps black.
+
+write_ico() makes a Windows .ico with PNG images from 16 to 256 pixels. `python -m core.desktop.icon` redraws the
+phone app icons in core/console/ui/ (icon-192, icon-512, icon-maskable-512, apple-touch-icon). The browser tab icon,
+core/sim/static/favicon.svg, is the same mark at scale 1 with the same colours.
+"""
 
 from __future__ import annotations
 
@@ -8,43 +13,65 @@ import zlib
 from pathlib import Path
 
 SIZES = (16, 24, 32, 48, 64, 128, 256)
+PURPLE = (124, 58, 237)          # #7C3AED
+WHITE = (255, 255, 255)
+DIM = 0.35                       # the half-lit dots: white at 35% over the purple
+
+# The mark on the favicon's 32-unit grid: 7 x 7 dots, pitch 3.6, dot 3.1, first dot at 3.6. F full, d dim.
+MARK = ("..FFF..",
+        ".FdFdF.",
+        "FdFdFdF",
+        "FFdFdFF",
+        "FdFdFdF",
+        ".FdFdF.",
+        "..FFF..")
+UNIT, PITCH, DOT, START, RADIUS = 32.0, 3.6, 3.1, 3.6, 7.0
 
 
-def _pixels(n: int) -> list[bytearray]:
-    rows = [bytearray(4 * n) for _ in range(n)]
-    r = n * 0.22                                   # corner radius
-    pad = n * 0.24                                 # blocks area inset
-    gap = max(1.0, n * 0.06)
-    cell = (n - 2 * pad - gap) / 2
-    line = max(1.0, n * 0.035)
+def _colour(kind: str) -> tuple[int, int, int]:
+    if kind == "F":
+        return WHITE
+    return tuple(round(w * DIM + p * (1 - DIM)) for w, p in zip(WHITE, PURPLE))
 
-    def inside_round(x, y):
-        cx = min(max(x, r), n - r)
-        cy = min(max(y, r), n - r)
-        return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
 
-    blocks = []
-    for i in range(2):
-        for j in range(2):
-            x0, y0 = pad + j * (cell + gap), pad + i * (cell + gap)
-            blocks.append((x0, y0, x0 + cell, y0 + cell, (i, j) == (0, 1)))
+def _sample(u: float, v: float, scale: float, rounded: bool) -> tuple[tuple[int, int, int], float]:
+    """Colour and cover of one point (u, v in grid units) of the icon."""
+    if rounded:
+        cx, cy = min(max(u, RADIUS), UNIT - RADIUS), min(max(v, RADIUS), UNIT - RADIUS)
+        if (u - cx) ** 2 + (v - cy) ** 2 > RADIUS * RADIUS:
+            return PURPLE, 0.0
+    mu, mv = (u - UNIT / 2) / scale + UNIT / 2, (v - UNIT / 2) / scale + UNIT / 2   # back onto the scale-1 mark
+    col, row = int((mu - START) // PITCH), int((mv - START) // PITCH)
+    if 0 <= col < 7 and 0 <= row < 7 and mu >= START and mv >= START:
+        if (mu - START) - col * PITCH < DOT and (mv - START) - row * PITCH < DOT and MARK[row][col] != ".":
+            return _colour(MARK[row][col]), 1.0
+    return PURPLE, 1.0
+
+
+def _pixels(n: int, scale: float = 1.0, rounded: bool = True, ss: int = 3) -> list[bytearray]:
+    """RGBA rows, 3 x 3 samples a pixel so the dots stay crisp at small sizes."""
+    rows = []
+    k = UNIT / n
     for y in range(n):
+        row = bytearray(4 * n)
         for x in range(n):
-            px, py = x + 0.5, y + 0.5
-            if not inside_round(px, py):
-                continue
-            c = 0
-            for x0, y0, x1, y1, hollow in blocks:
-                if x0 <= px < x1 and y0 <= py < y1:
-                    edge = min(px - x0, x1 - px, py - y0, y1 - py) < line
-                    c = 255 if (not hollow or edge) else 0
-                    break
-            rows[y][4 * x:4 * x + 4] = bytes((c, c, c, 255))
+            r = g = b = a = 0.0
+            for sy in range(ss):
+                for sx in range(ss):
+                    (cr, cg, cb), cov = _sample((x + (sx + 0.5) / ss) * k, (y + (sy + 0.5) / ss) * k, scale, rounded)
+                    r, g, b, a = r + cr * cov, g + cg * cov, b + cb * cov, a + cov
+            m = ss * ss
+            if a:
+                row[4 * x:4 * x + 4] = bytes((round(r / a), round(g / a), round(b / a), round(255 * a / m)))
+        rows.append(row)
     return rows
 
 
-def png(n: int) -> bytes:
-    raw = b"".join(b"\x00" + bytes(row) for row in _pixels(n))
+def png(n: int, scale: float | None = None, rounded: bool = True) -> bytes:
+    """One square PNG. scale shrinks the mark inside the square (1 = the favicon's size)."""
+    if scale is None:
+        scale = 1.0 if n <= 32 else 0.85
+    raw = b"".join(b"\x00" + bytes(row) for row in _pixels(n, scale, rounded))
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
@@ -65,3 +92,23 @@ def write_ico(path: Path, sizes=SIZES) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(head + entries + b"".join(images))
     return path
+
+
+# The phone app icons: (file, size, mark scale, rounded corners). Maskable and Apple icons are full squares (the
+# phone cuts the shape); the maskable mark sits inside the middle 66% so no mask clips it.
+WEB_ICONS = (("icon-192.png", 192, 0.8, True), ("icon-512.png", 512, 0.8, True),
+             ("icon-maskable-512.png", 512, 0.66, False), ("apple-touch-icon.png", 180, 0.8, False))
+
+
+def write_web_icons(folder: Path) -> list[Path]:
+    out = []
+    for name, n, scale, rounded in WEB_ICONS:
+        p = Path(folder) / name
+        p.write_bytes(png(n, scale, rounded))
+        out.append(p)
+    return out
+
+
+if __name__ == "__main__":
+    for p in write_web_icons(Path(__file__).resolve().parents[1] / "console" / "ui"):
+        print("wrote", p)

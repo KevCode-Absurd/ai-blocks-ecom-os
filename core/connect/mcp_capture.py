@@ -47,7 +47,10 @@ def from_transcript(path: Path, match: str) -> str:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            content = (rec.get("message") or {}).get("content")
+            if not isinstance(rec, dict):   # a bare string or number line is not an event
+                continue
+            msg = rec.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
             for part in content if isinstance(content, list) else []:
                 if part.get("type") != "tool_result":
                     continue
