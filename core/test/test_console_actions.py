@@ -61,12 +61,12 @@ def test_budget_change_updates_then_publishes_the_staged_edit_without_turning_an
     root = _brand(tmp_path)
     meta = Meta(draft=True)
     _live(monkeypatch, meta)
-    t = controls.create(root, {"level": "campaign", "entity_id": "111", "action": "budget", "value": "7500"})
+    t = controls.create(root, {"level": "campaign", "entity_id": "111", "action": "budget", "value": "6000"})
     done = _done(root, t)
-    assert done["status"] == "done" and "7,500 a day" in done["result"] and "checked" in done["result"]
+    assert done["status"] == "done" and "6,000 a day" in done["result"] and "checked" in done["result"]
     tools = [c[0] for c in meta.calls]
     assert tools == ["ads_update_entity", "ads_activate_entity", "ads_get_ad_entities"]
-    assert json.loads(meta.calls[0][1]["fields"]) == {"daily_budget": 750000}
+    assert json.loads(meta.calls[0][1]["fields"]) == {"daily_budget": 600000}
     assert meta.calls[1][1]["publish_as_active"] is False
 
 
@@ -74,7 +74,7 @@ def test_budget_without_draft_mode_is_not_published_again(tmp_path, monkeypatch)
     root = _brand(tmp_path)
     meta = Meta(draft=False)
     _live(monkeypatch, meta)
-    done = _done(root, controls.create(root, {"level": "campaign", "entity_id": "111", "action": "budget", "value": 6000}))
+    done = _done(root, controls.create(root, {"level": "campaign", "entity_id": "111", "action": "budget", "value": 5500}))
     assert done["status"] == "done" and [c[0] for c in meta.calls] == ["ads_update_entity", "ads_get_ad_entities"]
 
 
@@ -90,8 +90,8 @@ def test_budget_typos_and_wrong_levels_are_refused(tmp_path):
 
 def test_dry_run_says_exactly_what_would_change(tmp_path):
     root = _brand(tmp_path)
-    t = controls.create(root, {"level": "campaign", "entity_id": "111", "action": "budget", "value": "7500"})
-    assert t["status"] == "dry_run" and t["result"] == "dry run: would change the daily budget of Gold rings - TOF to 7,500 a day (now 5,000)"
+    t = controls.create(root, {"level": "campaign", "entity_id": "111", "action": "budget", "value": "6000"})
+    assert t["status"] == "dry_run" and t["result"] == "dry run: would change the daily budget of Gold rings - TOF to 6,000 a day (now 5,000)"
 
 
 def test_placements_read_live_targeting_and_change_only_placement_keys(tmp_path, monkeypatch):

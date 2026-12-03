@@ -236,12 +236,18 @@ def approvals(con, ticket_id: str) -> set[str]:
 
 
 def prepare(con, root: Path, ticket: dict, live: dict, account_id: str, *, brain: dict, today: str,
-            signal_status: str | None = None, preset: dict | None = None) -> dict:
-    """Run the gates. Writes `validated` (and `approved` by `autonomy` when the owner's standing approval covers it)."""
+            signal_status: str | None = None, preset: dict | None = None, dry_run: bool = False) -> dict:
+    """Run the gates. Writes `validated` (and `approved` by `autonomy` when the owner's standing approval covers it).
+    Budget numbers are worked out again from the warehouse and the live read (core/act/spend_facts.py), never taken
+    from the ticket; when they cannot be checked, a live change (dry_run False, the default) is blocked."""
     plan = build(ticket, live, account_id, preset)
     t = {**ticket, "payload": {"op": plan.op, "body": plan.after}}
+    facts = None
+    if ticket.get("proposed_daily_budget") is not None:
+        from core.act import spend_facts  # noqa: PLC0415
+        facts = spend_facts.recompute(root, ticket, con=con, current=(live or {}).get("daily_budget"))
     v = _validators().run_all(t, brain, signal_status=signal_status, approved={ticket.get("ticket_id")},
-                              brand_root=root, today=today)
+                              brand_root=root, today=today, facts=facts, for_write=not dry_run)
     tid = ticket.get("ticket_id")
     append_event(con, ticket_id=tid, event_type="validated", actor="validators",
                  payload={"verdict": v["verdict"], "blocks": [c for c in v["checks"] if c["status"] == "BLOCK"]})

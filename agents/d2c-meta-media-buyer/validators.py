@@ -34,26 +34,63 @@ def _p(rule, ok, why_ok, why_block):
     return Check(rule, "PASS" if ok else "BLOCK", why_ok if ok else why_block)
 
 
-def max_daily_spend(t: dict, brain: dict) -> Check:
+def _fact(facts: dict | None, key: str):
+    return (facts or {}).get(key)
+
+
+def max_daily_spend(t: dict, brain: dict, facts: dict | None = None) -> Check:
+    """`facts` (core/act/spend_facts.py): the account's spend after the change, worked out from the brand's data. When
+    it is there it is used instead of the ticket's own number."""
     if t.get("action") not in BUDGET_ACTIONS or t.get("proposed_daily_budget") is None:
         return Check("R3 max daily spend", "SKIP", "no budget change")
-    cap = brain["guardrails"]["max_daily_spend"]
-    after = t.get("account_daily_spend_after", t["proposed_daily_budget"])
+    cap = (brain.get("guardrails") or {}).get("max_daily_spend")
+    if cap is None:
+        return Check("R3 max daily spend", "BLOCK", "no max_daily_spend in the Brand Brain guardrails: set the cap first")
+    after = _fact(facts, "account_daily_spend_after")
+    if after is None:
+        after = t.get("account_daily_spend_after", t["proposed_daily_budget"])
     return _p("R3 max daily spend", after <= cap, f"account ₹{after:,.0f}/day within cap ₹{cap:,.0f}",
               f"account would spend ₹{after:,.0f}/day, above the ₹{cap:,.0f} cap")
 
 
-def scale_step(t: dict, brain: dict) -> Check:
+def scale_step(t: dict, brain: dict, facts: dict | None = None) -> Check:
+    """The current budget and the raises already made in 48 hours come from `facts` when it has them; a raise the
+    ticket under-reports still counts."""
     if t.get("action") not in {"scale", "reallocate_in"}:
         return Check("R4 max scale step", "SKIP", "not a budget increase")
-    cur, new = t.get("current_daily_budget"), t.get("proposed_daily_budget")
+    cur = _fact(facts, "current_daily_budget") or t.get("current_daily_budget")
+    new = t.get("proposed_daily_budget")
     if not cur or new is None:
         return Check("R4 max scale step", "BLOCK", "current or proposed budget unknown, cannot size the step")
     pct = 100 * (new - cur) / cur
-    prior = t.get("increase_pct_last_48h", 0)
-    cap = min(20, brain["guardrails"].get("max_scale_pct_48h", 20))
+    prior = max(t.get("increase_pct_last_48h", 0) or 0, _fact(facts, "raised_pct_48h") or 0)
+    cap = min(20, (brain.get("guardrails") or {}).get("max_scale_pct_48h", 20))
     return _p("R4 max scale step", pct + prior <= cap + 1e-9, f"+{pct:.0f}% (+{prior:.0f}% already in 48h) within {cap}%",
               f"+{pct:.0f}% plus +{prior:.0f}% in the last 48h exceeds {cap}%")
+
+
+NUMBERS_TOLERANCE = 0.10   # a ticket's budget number more than 10% away from the brand's own data is blocked
+
+
+def ticket_numbers(t: dict, facts: dict | None, for_write: bool = False) -> Check:
+    """R3-4 numbers: the ticket's current budget and account spend after the change must match the brand's own data
+    (within 10%). When they cannot be checked, a live write is blocked; a draft or dry run goes on with a note."""
+    rule = "R3-4 budget numbers checked"
+    if t.get("action") not in BUDGET_ACTIONS or t.get("proposed_daily_budget") is None:
+        return Check(rule, "SKIP", "no budget change")
+    pairs = [("current daily budget", t.get("current_daily_budget"), _fact(facts, "current_daily_budget")),
+             ("account spend per day after the change", t.get("account_daily_spend_after"),
+              _fact(facts, "account_daily_spend_after"))]
+    if all(got is None for _, _, got in pairs):
+        if for_write:
+            return Check(rule, "BLOCK", "the budget numbers could not be checked against the warehouse (no campaign "
+                                        "budgets or recent spend on file): refresh the data before a live change")
+        return Check(rule, "SKIP", "could not be checked against the warehouse; checked again before any live change")
+    off = [f"the ticket says {name} ₹{said:,.0f}, the brand's data shows ₹{got:,.0f}"
+           for name, said, got in pairs if said is not None and got is not None
+           and abs(float(said) - got) > NUMBERS_TOLERANCE * max(abs(got), 1.0)]
+    return _p(rule, not off, "ticket budget numbers match the brand's data",
+              "; ".join(off) + " (more than 10% apart): refresh the data and rebuild the ticket")
 
 
 def kill_floor(t: dict, brain: dict) -> Check:
@@ -63,7 +100,7 @@ def kill_floor(t: dict, brain: dict) -> Check:
     spend, cpa = ev.get("spend"), ev.get("target_cpa")
     if spend is None or not cpa:
         return Check("R5 kill floor", "BLOCK", "a pause needs evidence.spend and evidence.target_cpa")
-    mult = max(1.5, brain["guardrails"].get("kill_floor_cpa_multiple", 1.5))
+    mult = max(1.5, (brain.get("guardrails") or {}).get("kill_floor_cpa_multiple", 1.5))
     early = ev.get("purchases", 0) == 0 and ev.get("add_to_cart", 1) == 0 and spend >= cpa and ev.get("hook_below_half_median", False)
     return _p("R5 kill floor", spend >= mult * cpa or early,
               f"spent ₹{spend:,.0f} ≥ {mult}x target CPA ₹{cpa:,.0f}" + (" (early-kill exception)" if early and spend < mult * cpa else ""),
@@ -194,15 +231,41 @@ def sale_mirage(t: dict, sale_only: dict[str, str] | None, calendar=None, today=
                  + (f"; next confirmed sale: {nxt}." if nxt else "; no confirmed sale is on the calendar."))
 
 
-def run_all(t: dict, brain: dict, signal_status: str | None = None, approved: set[str] | None = None, calendar=None,
-            brand_root=None, today=None) -> dict:
-    """`brand_root`: the brand folder, to read its sale-only winners (and its sales calendar when none is passed)."""
+def spend_facts_for(t: dict, brand_root) -> dict | None:
+    """The ticket's budget numbers worked out again from the brand's warehouse (core/act/spend_facts.py), or None
+    when the ticket changes no budget or there is no brand folder."""
+    if not brand_root or t.get("action") not in BUDGET_ACTIONS or t.get("proposed_daily_budget") is None:
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from core.act import spend_facts  # noqa: PLC0415
+    return spend_facts.recompute(brand_root, t)
+
+
+def run_spend(t: dict, brain: dict, signal_status: str | None = None, facts: dict | None = None,
+              for_write: bool = False, brand_root=None, today=None, calendar=None) -> list[Check]:
+    """The money rules alone (R3, R4, R6, R23 and the numbers check): for changes with no evidence of their own, such
+    as the owner's buttons on the Ads screen."""
     sale_only = sale_only_ads(brand_root) if brand_root else {}
     if calendar is None and brand_root:
         calendar = load_calendar(brand_root)
-    checks = [max_daily_spend(t, brain), scale_step(t, brain), kill_floor(t, brain), signal_gate(t, signal_status),
-              margin_tier_named(t), no_simulated_evidence(t), *payload_v27(t), compliance(t, brain, calendar),
-              sale_mirage(t, sale_only, calendar, today), owner_approval(t, approved or set())]
+    return [max_daily_spend(t, brain, facts), scale_step(t, brain, facts), signal_gate(t, signal_status),
+            sale_mirage(t, sale_only, calendar, today), ticket_numbers(t, facts, for_write)]
+
+
+def run_all(t: dict, brain: dict, signal_status: str | None = None, approved: set[str] | None = None, calendar=None,
+            brand_root=None, today=None, facts: dict | None = None, for_write: bool = False) -> dict:
+    """`brand_root`: the brand folder, to read its sale-only winners (and its sales calendar when none is passed) and
+    to work out the budget numbers again (`facts`, when the caller has not). `for_write`: a live change is about to
+    be made, so budget numbers that cannot be checked block it."""
+    sale_only = sale_only_ads(brand_root) if brand_root else {}
+    if calendar is None and brand_root:
+        calendar = load_calendar(brand_root)
+    if facts is None:
+        facts = spend_facts_for(t, brand_root)
+    checks = [max_daily_spend(t, brain, facts), scale_step(t, brain, facts), kill_floor(t, brain),
+              signal_gate(t, signal_status), margin_tier_named(t), no_simulated_evidence(t), *payload_v27(t),
+              compliance(t, brain, calendar), sale_mirage(t, sale_only, calendar, today),
+              ticket_numbers(t, facts, for_write), owner_approval(t, approved or set())]
     return {"ticket_id": t.get("ticket_id"), "verdict": "BLOCK" if any(c.status == "BLOCK" for c in checks) else "PASS",
             "checks": [asdict(c) for c in checks]}
 

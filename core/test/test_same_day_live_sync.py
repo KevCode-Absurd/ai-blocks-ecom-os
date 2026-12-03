@@ -190,6 +190,8 @@ def test_same_day_campaign_visible_in_controls_overview_manager_and_atlas(tmp_pa
     assert ent["name"] == "TOF _ Sale - Last Day - Today" and ent["budget"] == 6000.0
     ticket = controls.create(root, {"level": "campaign", "entity_id": "9001", "action": "pause", "why": "Test pause"})
     assert ticket["entity_id"] == "9001" and ticket["action"] == "pause" and ticket["status"] == "dry_run"
+    from core.test.test_console_controls import money_ready
+    money_ready(root)   # a raise passes the money rules only with a spend cap and passing tracking
     bud_ticket = controls.create(root, {"level": "campaign", "entity_id": "9001", "action": "budget", "value": 7200, "why": "Scale"})
     assert bud_ticket["entity_id"] == "9001" and bud_ticket["action"] == "budget" and bud_ticket["status"] == "dry_run"
 

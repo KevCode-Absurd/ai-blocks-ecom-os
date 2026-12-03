@@ -111,7 +111,7 @@ def test_golden_hard_rules_pass_on_the_pack_and_catch_a_loosened_cap(tmp_path, m
     bad = tmp_path / "bad"
     shutil.copytree(V.dev_dir(AGENT), bad, ignore=shutil.ignore_patterns("__pycache__"))
     vp = bad / "validators.py"
-    vp.write_text(vp.read_text(encoding="utf-8").replace('cap = min(20, brain["guardrails"].get("max_scale_pct_48h", 20))',
+    vp.write_text(vp.read_text(encoding="utf-8").replace('cap = min(20, (brain.get("guardrails") or {}).get("max_scale_pct_48h", 20))',
                                                           "cap = 30"), encoding="utf-8")
     import core.engine.workspace as w
     monkeypatch.setattr(w, "AGENT_DIR", bad)

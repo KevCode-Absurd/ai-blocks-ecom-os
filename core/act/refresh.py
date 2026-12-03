@@ -188,7 +188,8 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
             elif rt.decision in ("write_now", "draft_only") and t.get("action") in deploy.OPS:
                 try:
                     prep = deploy.prepare(con, root, t, live_entity(con, t.get("level", "campaign"), t["entity_id"]),
-                                          acct, brain=brain, today=str(today), signal_status=signal, preset=preset)
+                                          acct, brain=brain, today=str(today), signal_status=signal, preset=preset,
+                                          dry_run=bool(cfg["dry_run"]))
                     entry["deploy"] = deploy.execute(con, root, prep, dry_run=bool(cfg["dry_run"]),
                                                      entity_name=t.get("entity_name"))
                     entry["card"] = notify.send(root, {**t, "why": "Done under your standing approval. " + t.get("why", "")},
