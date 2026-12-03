@@ -261,7 +261,7 @@
       try { await api("/api/agent/timer", { method: "POST", body: { kind: "question", note: what.value.trim(), in_minutes: mins } }); draft.follow = ""; toast("Follow-up set."); render(el, ctx); }
       catch (e) { toast(e.message, "err"); }
     } }, "Add");
-    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; after 6+ hours away it also runs a missed daily run on waking and sends one "while you were away" message. The bar fills as a timer comes due.",
+    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; after 6+ hours away it also runs a missed daily run on waking and sends one 'while you were away' message. The bar fills as a timer comes due.",
       rows.length ? h("ul", { class: "ag-tms" }, ...rows) : K.emptyState(null, { art: "calm", title: "No timers" }),
       h("div", { class: "ag-follow" }, h("span", { class: "ag-lbl" }, "Check later", info("It asks itself this question when the timer fires (uses the AI then).")), what,
         h("div", { class: "ag-row" }, after, h("span", { class: "grow" }), add)));
