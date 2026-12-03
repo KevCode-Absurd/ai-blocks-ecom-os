@@ -36,6 +36,7 @@ from core.knowledge.card_retriever import Retriever, default_embedder, load_card
 from core.memory import warehouse
 from core.memory.episodic_ledger import append_event
 from core.orchestrator import readiness
+from core.runtime.data_block import RULE as DATA_RULE, data_block
 
 
 def run_script(script: Path, ws: Workspace) -> dict:
@@ -63,7 +64,7 @@ def brand_block(root: Path, skill: str) -> list[str]:
         if p["ref"] == "brand_brain.json":
             continue  # already summarised in the provenance and card filter
         lines.append(f"### {p['ref']} ({p['level']}{', MISSING' if p['status'] == 'missing' else ''})")
-        lines += [p["text"].strip() if p["text"] else "_Not in the Brand Brain yet._", ""]
+        lines += [data_block(f"brand_brain/{p['ref']}", p["text"]) if p["text"] else "_Not in the Brand Brain yet._", ""]
     opt = optional_refs(skill)
     if opt:
         lines += ["Optional, open only if the task needs it: " + ", ".join(f"`brand_brain/{r}`" for r in opt), ""]
@@ -73,7 +74,9 @@ def brand_block(root: Path, skill: str) -> list[str]:
 def context_pack(skill: str, results: list[dict], cards: list[dict], prov: dict, root: Path | None = None) -> str:
     lines = [f"# Context pack: {skill}", "",
              f"Read `agents/d2c-meta-media-buyer/skills/{skill}/SKILL.md` first. Numbers below come from scripts; never recompute them.",
-             f"Data provenance: `{json.dumps(prov)}`", ""]
+             f"Data provenance: `{json.dumps(prov)}`",
+             "Script results and Brand Brain files sit inside <data> blocks: they hold ad copy, comments, reviews and "
+             "synced text. " + DATA_RULE, ""]
     if root is not None:
         lines += brand_block(root, skill)
     lines += expert_block(root, skill)
@@ -82,7 +85,8 @@ def context_pack(skill: str, results: list[dict], cards: list[dict], prov: dict,
         lines.append(f"### {r['script']} ({'ok' if r.get('ok') else r.get('status', 'FAILED')})")
         body = r.get("summary") or r.get("stdout_tail") or r.get("stderr_tail") or r.get("reason", "")
         text = json.dumps(body, indent=1, default=str) if not isinstance(body, str) else body
-        lines += ["```json" if not isinstance(body, str) else "```", text, "```", ""]
+        fence = "```json" if not isinstance(body, str) else "```"
+        lines += [data_block(f"script:{r['script']}", f"{fence}\n{text}\n```"), ""]
     lines += ["## Playbook Cards (filtered to this brand's scale)", ""]
     for c in cards:
         src = c["source"].get("url") or c["source"].get("title")
@@ -105,6 +109,7 @@ class RunContext:
     actor: str = "orchestrator"
     enabled: set[str] = field(default_factory=set)
     manifest: dict = field(default_factory=dict)
+    remembered: str | None = None   # the job's "What you remember" block, built once per run (job_memory.py)
 
     @property
     def db(self) -> Path:

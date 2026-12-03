@@ -189,8 +189,11 @@ def main(argv: list[str] | None = None) -> int:
     brief = ws.outputs / "agent" / "brief.md"
     if brief.exists() and brief.stat().st_mtime < t0:  # a brief left by an earlier run is not this run's brief
         report["number_trace"] = {"brief": False, "numbers": 0, "untraced": [], "note": "brief.md is from an earlier run"}
+    if brief.exists() and brief.stat().st_mtime >= t0:   # kept per run, so the next run of this job reads its own last brief
+        (run_dir / "brief.md").write_bytes(brief.read_bytes())
     report.update({"run_id": ctx.run_id, "job": a.job, "engine": a.engine, "model": model, "status": status,
-                   "seconds": secs, "usage": usage, **extra, "tickets_drafted": [{"ticket_id": t.get("ticket_id"),
+                   "seconds": secs, "usage": usage, **extra, "memory": ctx.manifest.get("memory"),
+                   "tickets_drafted": [{"ticket_id": t.get("ticket_id"),
                                                              "verdict": (t.get("validator") or {}).get("verdict")}
                                                             for t in audit.get("tickets", [])]})
     if a.engine == "subscription":  # every action in plain words, hash-chained, tied to the ledger

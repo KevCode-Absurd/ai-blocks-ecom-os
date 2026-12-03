@@ -132,3 +132,23 @@ def test_plan_call_is_lean_and_counts_cache_tokens(tmp_path):
     assert seen["cwd"] != str(b)                     # an empty folder, so no project files or memory are read
     assert r["tokens_in"] == 2402 and r["tokens_out"] == 5
     assert r["tokens_cache_read"] == 1800 and r["tokens_cache_write"] == 600
+
+
+def test_plan_call_passes_json_schema_and_reads_structured_output(tmp_path):
+    b = brand(tmp_path)
+    seen = {}
+    schema = {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}
+
+    class P:
+        stdout = json.dumps({"result": "{\"name\":\"Ada\"}", "structured_output": {"name": "Ada"}, "usage": {}})
+        stderr = ""
+
+    def run(argv, **kw):
+        seen.update(argv=argv)
+        return P()
+    r = models.complete(b, "copywriting", "sys", "body", claude_runner=run, json_schema=schema)
+    a = seen["argv"]
+    assert json.loads(a[a.index("--json-schema") + 1]) == schema and a[a.index("--output-format") + 1] == "json"
+    assert r["ok"] and json.loads(r["text"]) == {"name": "Ada"}
+    models.complete(b, "copywriting", "sys", "body", claude_runner=run)
+    assert "--json-schema" not in seen["argv"]                # no schema asked: the flag is left out
