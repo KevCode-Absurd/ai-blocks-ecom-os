@@ -454,6 +454,7 @@ class App:
         self._closed = False
         self.place: dict = {}
         self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
+        self.icon = window_icon(self.home)
         self.server = Server(state.choose_port(args.port or self.settings.get("port")), self.timing)
         self.server.on_switch = self.remember_brand
 
@@ -582,7 +583,8 @@ class App:
         # 1. a plain window at once (the real one needs .NET and WebView2: about half a second)
         label = state.brand_label(self.brand)
         sp = splash.Splash(state.title(self.brand), f"Opening {label}" if self.brand else "Opening",
-                           place, bg=self.bg, fg="#A1A1AA" if self.bg != "#FFFFFF" else "#6B6B70").open()
+                           place, bg=self.bg, fg="#A1A1AA" if self.bg != "#FFFFFF" else "#6B6B70",
+                           icon=self.icon).open()
         self.timing.mark("splash_shown")
         # 2. the server: its slow imports overlap with the real window loading
         if self.brand is not None:
@@ -635,7 +637,7 @@ class App:
 
         self.home.mkdir(parents=True, exist_ok=True)
         webview.start(started, gui="edgechromium" if sys.platform == "win32" else None, debug=bool(self.args.debug),
-                      private_mode=False, storage_path=str(self.home / "webview"))
+                      private_mode=False, storage_path=str(self.home / "webview"), icon=self.icon)
         # the window is closed: stop the server, remember the brand, the port and the window's place
         self.window = None
         try:   # a safety net: if anything below hangs, name the threads in the log and end the process anyway
@@ -660,6 +662,24 @@ def _log_to_file(home: Path) -> None:
         f = open(home / "desktop.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
         sys.stdout = sys.stdout or f
         sys.stderr = sys.stderr or f
+
+
+def window_icon(home: Path) -> str | None:
+    """Windows: the window library takes the window's icon from sys.executable, which is pythonw from source and, in the
+    built exe, the pack's python (entry.py points sys.executable there for child jobs). Both would show Python's icon
+    on the window and the taskbar, so hand it the app's own .ico. From source the process also gets its own taskbar
+    id so it groups apart from Python; the built exe keeps the default id so it stays under its pinned shortcut."""
+    if sys.platform != "win32":
+        return None
+    try:
+        if not getattr(sys, "frozen", False):
+            import ctypes  # noqa: PLC0415
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIBlocks.D2COS.Dev")
+        from core.desktop.icon import write_ico  # noqa: PLC0415
+        return str(write_ico(home / "app.ico"))
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        return None
 
 
 def quiet_children() -> bool:
