@@ -16,6 +16,7 @@ import pytest
 from core.act import deploy, mcp_runner
 from core.console import desk_routes, goal_prefs, insights, levers, manager
 from core.memory.warehouse import connect
+from core.test.test_console_controls import money_ready
 from core.test.test_desk_insights import _brand
 
 CID = "101"
@@ -49,6 +50,7 @@ def _root(tmp_path, floors=None, first="roas") -> Path:
     for c in ("bid_strategy", "bid_amount", "targeting_json"):
         con.execute(f"ALTER TABLE raw.meta_adsets ADD COLUMN {c} VARCHAR")
     con.close()
+    money_ready(root)
     manager.set_mode(root, "read")
     goal_prefs.save(root, {"first": first, "floors": floors or {}})
     insights.clear_cache()

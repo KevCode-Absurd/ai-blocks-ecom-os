@@ -45,6 +45,18 @@ def _brand(tmp_path):
     con.execute("CREATE TABLE safe.orders_daily AS SELECT CAST(d AS DATE) date, 10000.0 revenue, 3000.0 gross_profit, 3 orders "
                 "FROM (VALUES " + ", ".join(f"('{d}')" for d in DAYS) + ") t(d)")
     con.close()
+    return money_ready(root)
+
+
+def money_ready(root, cap=100000, signal="PASS"):
+    """The money rules (validators.py) need the brand's spend cap and a passing tracking check before a raise or a
+    launch: add both to a test brand (keeping any Brand Brain it already has)."""
+    bp = root / "brand_brain.json"
+    brain = json.loads(bp.read_text(encoding="utf-8")) if bp.exists() else {}
+    brain.setdefault("guardrails", {}).update({"max_daily_spend": cap, "max_scale_pct_48h": 20})
+    bp.write_text(json.dumps(brain), encoding="utf-8")
+    (root / "outputs" / "signal-qa").mkdir(parents=True, exist_ok=True)
+    (root / "outputs" / "signal-qa" / "signal.json").write_text(json.dumps({"status": signal}), encoding="utf-8")
     return root
 
 

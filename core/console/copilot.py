@@ -1769,7 +1769,7 @@ ACTION CARD RULES:
 - For immediate execution ("pause now", "cut budget now"), set `"run_at": null`.
 - For scheduled execution ("at midnight tonight", "tomorrow 6 AM"), set `"run_at"` to the exact local `YYYY-MM-DDTHH:MM:SS` timestamp.
 - For multi-campaign requests (e.g. "turn off all sale campaigns at midnight"), emit ONE action object per matching real campaign so each Meta `entity_id` is verified and schedulable cleanly.
-- For `budget`, set `"value"` to the new numeric daily budget (positive number, within 3x of current budget).
+- For `budget`, set `"value"` to the new numeric daily budget (positive number; a raise is at most 20% above the current budget in any 48 hours, and only when tracking passes: the spend rules refuse more).
 - For `cancel_schedule`, set `"schedule_id"` to the exact `id` from `scheduled_actions`.
 - For `launch_draft`, fill `"title"`, `"note"` (concrete launch brief), `"optimize_for"` (`"roas"` or `"poas"`), `"destination_url"` (from context if available), and `"value"` (optional daily budget).
 - For `navigate`, set `"screen"` to the console screen hash (e.g. `brand-overview`, `brandbrain`, `coherence`, `experiment-log`, `founder`, `mix`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `google-overview`, `google-keywords`, `google-audit`, `creative-static`, `creative-video`, `creative-influencers`, `creative-google`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).

@@ -218,7 +218,12 @@ def make_tools(ctx: RunContext, audit: dict | None = None) -> dict[str, BaseTool
             signal = json.loads(sig.read_text(encoding="utf-8")).get("status")
         ctx.log(ticket_id=t["ticket_id"], event_type="proposed", actor=ACTOR, skill="decision-planner",
                 autonomy_level=autonomy_level(ctx), payload=t)
-        verdict = validators.run_all(t, ctx.brain, signal_status=signal, brand_root=ctx.ws.root)
+        # The budget numbers are worked out again from the warehouse; the ticket's own are only compared with them.
+        facts = validators.spend_facts_for(t, ctx.ws.root)
+        if facts:
+            t["numbers_from_data"] = {k: facts.get(k) for k in ("current_daily_budget", "account_daily_spend_after",
+                                                                "raised_pct_48h", "source")}
+        verdict = validators.run_all(t, ctx.brain, signal_status=signal, brand_root=ctx.ws.root, facts=facts)
         t["validator"] = verdict
         ctx.log(ticket_id=t["ticket_id"], event_type="validated" if verdict["verdict"] == "PASS" else "blocked",
                 actor="validators.py", skill="decision-planner", autonomy_level=autonomy_level(ctx), payload=verdict)

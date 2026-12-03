@@ -102,9 +102,10 @@ def main(argv=None) -> int:
             from core.connect import connections  # noqa: PLC0415
             ws = Workspace(root)
             acct = connections.load(root)["meta"].get("account_id", "")
-            prep = deploy.prepare(con, root, t, refresh.live_entity(con, t.get("level", "campaign"), t["entity_id"]), acct,
-                                  brain=ws.brain(), today=str(today), preset=launch_defaults.load(root))
             cfg = refresh.settings(root)
+            prep = deploy.prepare(con, root, t, refresh.live_entity(con, t.get("level", "campaign"), t["entity_id"]), acct,
+                                  brain=ws.brain(), today=str(today), preset=launch_defaults.load(root),
+                                  dry_run=bool(cfg["dry_run"]))
             ex = None
             if cfg["route"] == "token" and not cfg["dry_run"]:
                 ex = deploy.ApiExecutor(refresh.env(root)["META_WRITE_TOKEN"])

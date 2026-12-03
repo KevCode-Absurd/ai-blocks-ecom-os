@@ -12,8 +12,11 @@ row), the refresh button, and the always-on agent's on/off switch.
     POST /api/controls/check            read-only: can a headless Claude reach the Meta connector? (one campaign read)
     GET  /api/agent/state   POST /api/agent/state {on}
 
-A press is a ticket `OC-...` in the decision ledger: `approved` by the owner (channel console, source owner_control),
-then ONE executor, `execute()`, decides what happens, always through core.act.deploy:
+A press is a ticket `OC-...` in the decision ledger. First `money_gate()` runs the money rules of validators.py on a
+change that adds spend (a budget raise, a launch): the spend cap, +20% in 48 hours, tracking, sale-only winners, and
+the budget numbers checked against the brand's data. A block is logged as `blocked` and the press is refused with the
+rule's reason. Otherwise it is `approved` by the owner (channel console, source owner_control), then ONE executor,
+`execute()`, decides what happens, always through core.act.deploy:
     act.dry_run true            deploy.execute(dry_run=True): the exact plan goes to outputs/act/dry_run/<ticket>.json,
                                 nothing is sent. Result: "dry run: would pause <name>".
     dry_run false + route mcp   deploy.execute with no executor queues the exact connector call (ads_update_entity
@@ -593,25 +596,76 @@ def create(root: Path, body: dict, by: str = "owner", executor=None) -> dict:
          "seven_day": _seven(root, level, eid), "mode": cfg0.get("mode", "publish"), **extra}
     con = api._rw(root)  # noqa: SLF001
     try:
-        append_event(con, ticket_id=tid, event_type="approved", actor=by,
-                     payload={"why": t["why"] or f"Owner chose to {VERB[action]} it on the Ads screen",
-                              "channel": "console", "source": "owner_control", "action": action, "level": level,
-                              "entity_id": eid, "entity_name": ent["name"], **extra})
-        try:
-            t.update(execute(con, root, t, executor=executor))
-        except Exception as e:  # noqa: BLE001  (the ticket is kept, marked failed, never retried blindly)
-            t.update(status="failed", result=f"not made: {type(e).__name__}: {str(e)[:200]}")
-        append_event(con, ticket_id=tid, event_type="note", actor="owner_control",
-                     payload={"kind": "owner_control", "status": t["status"], "result": t["result"],
-                              "action": action, "entity_name": ent["name"], "calls": len(t.get("calls") or [])})
+        blocked = money_gate(con, root, t, cfg0)
+        if blocked:   # a hard money rule stops the press: logged and shown, never approved or sent
+            t.update(status="blocked", result=f"not made: {blocked}")
+            append_event(con, ticket_id=tid, event_type="blocked", actor="validators.py",
+                         payload={"source": "owner_control", "action": action, "entity_id": eid,
+                                  "entity_name": ent["name"], "why": blocked, **extra})
+        else:
+            append_event(con, ticket_id=tid, event_type="approved", actor=by,
+                         payload={"why": t["why"] or f"Owner chose to {VERB[action]} it on the Ads screen",
+                                  "channel": "console", "source": "owner_control", "action": action, "level": level,
+                                  "entity_id": eid, "entity_name": ent["name"], **extra})
+            try:
+                t.update(execute(con, root, t, executor=executor))
+            except Exception as e:  # noqa: BLE001  (the ticket is kept, marked failed, never retried blindly)
+                t.update(status="failed", result=f"not made: {type(e).__name__}: {str(e)[:200]}")
+            append_event(con, ticket_id=tid, event_type="note", actor="owner_control",
+                         payload={"kind": "owner_control", "status": t["status"], "result": t["result"],
+                                  "action": action, "entity_name": ent["name"], "calls": len(t.get("calls") or [])})
     finally:
         con.close()
+    if blocked:
+        _append(root, t)
+        raise ValueError(f"Not made: {blocked}")
     _append(root, t)
     if t.get("status") == "running":
         th = threading.Thread(target=_finish_live, args=(root, dict(t)), daemon=True)
         RUNNING[tid] = th
         th.start()
     return t
+
+
+def _signal(root: Path) -> str | None:
+    p = Path(root) / "outputs" / "signal-qa" / "signal.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")).get("status") if p.exists() else None
+    except (OSError, ValueError):
+        return None
+
+
+def money_gate(con, root: Path, t: dict, cfg: dict | None = None) -> str | None:
+    """The money rules of validators.py on an owner's (or Atlas AI's, or a schedule's) change, before anything is
+    approved or sent: R3 the account's daily spend cap, R4 at most +20% in 48 hours (raises already made or on their way
+    count), R6 tracking must pass before a raise or a launch, R23 sale-only winners, and the budget numbers checked
+    against the brand's data. Returns the plain reason when a rule blocks, else None.
+
+    Only changes that add spend are checked. A budget cut, a pause and a placement change lower spend; turning
+    something back on has no rule in validators.py. There is no owner override for a blocked rule: the owner changes
+    the rule's setting (the Brand Brain guardrails) or makes the change in smaller steps."""
+    from core.act import deploy, spend_facts  # noqa: PLC0415
+    from core.engine.workspace import Workspace  # noqa: PLC0415
+    vt = {"ticket_id": t["ticket_id"], "level": t["level"], "entity_id": t["entity_id"], "entity_name": t["entity_name"]}
+    facts = None
+    if t["action"] == "budget":
+        if float(t["value"]) <= float(t["budget_before"]):
+            return None
+        vt.update(action="scale", current_daily_budget=t["budget_before"], proposed_daily_budget=t["value"])
+        facts = spend_facts.recompute(root, vt, con=con, current=t["budget_before"])
+    elif t["action"] == "launch":
+        vt.update(action="launch", adds_spend=True)
+    else:
+        return None
+    try:
+        brain = Workspace(root).brain()
+    except Exception:  # noqa: BLE001
+        brain = {}
+    checks = deploy._validators().run_spend(vt, brain, signal_status=_signal(root), facts=facts,  # noqa: SLF001
+                                            for_write=not (cfg or {}).get("dry_run", True), brand_root=root,
+                                            today=datetime.now().date().isoformat())
+    blocks = [c.reason for c in checks if c.status == "BLOCK"]
+    return "; ".join(blocks) if blocks else None
 
 
 def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) -> dict:
