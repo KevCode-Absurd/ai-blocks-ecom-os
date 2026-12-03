@@ -8,6 +8,8 @@
       3-second refresh.   4. Wakes next: timers; cancel one, or add a follow-up.
    5. Wake-ups by hour (stacked: scripts vs AI) and what woke it (donut).   6. Learned and Memory (standing instructions).
    7. Wake-ups: every run, what woke it, whether it used the AI.
+   8. On its own: awake share (or a warning that it stopped), the digest queue with useful / not useful, its suggestions,
+      follow-ups and open tasks. Writes /api/agent/feedback and /api/agent/digest.
    Reads GET /api/agent, /api/agent/state, /api/actions, /api/log. Writes (all behind a click): /api/agent/run, /say, /cancel,
    /timer, /memory, /send, /setup, /state. Nothing reaches the ad account here. Styles: agent.css (ag-). */
 (() => {
@@ -259,7 +261,7 @@
       try { await api("/api/agent/timer", { method: "POST", body: { kind: "question", note: what.value.trim(), in_minutes: mins } }); draft.follow = ""; toast("Follow-up set."); render(el, ctx); }
       catch (e) { toast(e.message, "err"); }
     } }, "Add");
-    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; older ones are skipped. The bar fills as a timer comes due.",
+    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; after 6+ hours away it also runs a missed daily run on waking and sends one "while you were away" message. The bar fills as a timer comes due.",
       rows.length ? h("ul", { class: "ag-tms" }, ...rows) : K.emptyState(null, { art: "calm", title: "No timers" }),
       h("div", { class: "ag-follow" }, h("span", { class: "ag-lbl" }, "Check later", info("It asks itself this question when the timer fires (uses the AI then).")), what,
         h("div", { class: "ag-row" }, after, h("span", { class: "grow" }), add)));
@@ -296,6 +298,34 @@
           : h("p", { class: "ag-calm" }, "No notes yet")),
       h("details", { class: "ag-det" }, h("summary", null, "Already told you", K.help("It will not repeat these within a week."), h("b", { class: "num" }, String(M.reported))),
         M.reported_recent.length ? h("ul", { class: "ag-rep-l" }, ...M.reported_recent.map((x) => h("li", null, plain(x)))) : null));
+  }
+
+  /* ------------------------------------------------------------------ 4b. on its own (watchers, observer, gate, digest) */
+  function ownCard(d, el, ctx) {
+    const P = d.proactive || {}, api = ctx.api;
+    const awake = P.awake_share_7d == null ? "—" : `${Math.round(P.awake_share_7d * 100)}%`;
+    const state = P.never_ran ? h("p", { class: "ag-calm" }, "It has not woken on its own yet. Set it up to run at log-on and every 15 minutes (Setup, or python -m core.alwayson install <brand>).")
+      : P.stopped ? h("p", { class: "ag-calm bad" }, `It has not woken for ${P.minutes_since} min although this computer is on. Check the scheduled task (python -m core.alwayson install <brand>).`)
+      : h("p", { class: "ag-calm" }, `Last woke ${when(P.last_heartbeat)}; awake ${awake} of the last 7 days.`);
+    const rate = (kind) => h("span", { class: "ag-row" },
+      h("button", { class: "btn line sm", type: "button", onclick: async () => { try { await api("/api/agent/feedback", { method: "POST", body: { kind, useful: true } }); toast("Noted: more like this."); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Useful"),
+      h("button", { class: "btn line sm", type: "button", onclick: async () => { try { await api("/api/agent/feedback", { method: "POST", body: { kind, useful: false } }); toast("Noted: fewer pings like this."); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Not useful"));
+    const dig = (P.digest || []);
+    const sendNow = h("button", { class: "btn line sm", type: "button", onclick: async () => { try { const r = await api("/api/agent/digest", { method: "POST", body: {} }); toast(`Digest: ${r.items} item(s) queued.`); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Send digest now");
+    return card({ id: "own", span: 12, sub: `${dig.length} waiting` }, "On its own",
+      "What it does without being asked: code watchers check the numbers every 15 minutes; on something big, and twice a day, it takes a read-only look and builds on its open tasks; a ping reaches you only when the money at stake beats the cost of interrupting, the rest waits for the evening digest. Tell it which findings were useful and it learns how often to ping. It suggests; it never changes anything without your yes.",
+      state,
+      h("details", { class: "ag-det", open: dig.length ? true : null }, h("summary", null, "Waiting for the digest", h("b", { class: "num" }, String(dig.length))),
+        dig.length ? h("ul", { class: "ag-rep-l" }, ...dig.map((x) => h("li", null, h("b", { class: "ag-tag" }, String(x.kind).toUpperCase()), " ", plain(x.text).slice(0, 220), " ", rate(x.kind)))) : h("p", { class: "ag-calm" }, "Nothing waiting"),
+        h("div", { class: "ag-row" }, h("span", { class: "grow" }), dig.length ? sendNow : null)),
+      h("details", { class: "ag-det" }, h("summary", null, "Its suggestions", h("b", { class: "num" }, String((P.proposals || []).length))),
+        (P.proposals || []).length ? h("ul", { class: "ag-rep-l" }, ...P.proposals.map((x) => h("li", null, h("b", null, plain(x.action)), x.entity ? ` (${plain(x.entity)})` : "", ` — ${plain(x.why)}`, x.how_to_check ? h("span", { class: "muted" }, ` Check: ${plain(x.how_to_check)}`) : "")))
+          : h("p", { class: "ag-calm" }, "No suggestions yet")),
+      h("details", { class: "ag-det" }, h("summary", null, "Following up", h("b", { class: "num" }, String((P.followups || []).length))),
+        (P.followups || []).length ? h("ul", { class: "ag-rep-l" }, ...P.followups.map((x) => h("li", null, h("span", { class: "num" }, when(x.due_at)), " ", plain(x.note)))) : h("p", { class: "ag-calm" }, "Nothing to follow up")),
+      h("details", { class: "ag-det" }, h("summary", null, "Open tasks (memory/progress)"), P.tasks ? h("pre", null, P.tasks) : h("p", { class: "ag-calm" }, "No open tasks")),
+      Object.keys(P.usefulness || {}).length ? h("details", { class: "ag-det" }, h("summary", null, "How useful you found each kind"),
+        h("ul", { class: "ag-rep-l" }, ...Object.entries(P.usefulness).map(([k, v]) => h("li", null, `${k}: ${Math.round(v * 100)}% likely useful`)))) : null);
   }
 
   /* ------------------------------------------------------------------ 5. wake-ups */
@@ -367,7 +397,7 @@
     const again = !!el.querySelector(".k-take");
     const take = header(d, L, el, ctx);
     const cards = [loopCard(d, L), switchesCard(d, L, st, el, ctx), talk(d, el, ctx), timersCard(d, el, ctx),
-      wakeChartCard(d), wokeCard(d), learnedCard(d), memoryCard(d, el, ctx), runsCard(d)];
+      ownCard(d, el, ctx), wakeChartCard(d), wokeCard(d), learnedCard(d), memoryCard(d, el, ctx), runsCard(d)];
     if (again) [take, ...cards].forEach((c) => c.classList.add("k-still"));   // the 3-second refresh does not re-animate
     el.replaceChildren(take);
     K.layout(el, "agent", cards);

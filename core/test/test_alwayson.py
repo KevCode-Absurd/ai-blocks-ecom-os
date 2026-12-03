@@ -122,12 +122,17 @@ def test_plan_limit_defers_and_cap(ws, monkeypatch):
     assert r["status"] == "deferred" and "used up" in r["why"]
 
 
-def test_failed_run_tells_the_owner(ws):
+def test_failed_run_is_retried_then_tells_the_owner(ws):
     root, con = ws
     store.add_event(con, "cli", "n", "note", {"text": "x"})
-    r = worker.run_one(con, root, K, wait=False, handlers={"note": lambda *a: 1 / 0})
-    assert r["status"] == "failed"
-    assert con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 1
+    boom = {"note": lambda *a: 1 / 0}
+    seen = []
+    for _ in range(len(worker.RETRY_AFTER) + 1):
+        con.execute("UPDATE events SET not_before=NULL")               # skip the wait between tries
+        seen.append(worker.run_one(con, root, K, wait=False, handlers=boom)["status"])
+    assert seen == ["retrying"] * len(worker.RETRY_AFTER) + ["failed"]
+    assert con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 1   # told once, not once per try
+    assert "failed 4 times" in con.execute("SELECT text FROM outbox").fetchone()[0]
 
 
 def test_daily_message_is_quiet_when_nothing_to_do():

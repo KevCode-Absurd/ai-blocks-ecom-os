@@ -12,6 +12,8 @@ holds the worker and the lock still allows only one.
     POST /api/agent/memory   {instructions}
     POST /api/agent/send     {on}
     POST /api/agent/setup               init: memory folder + the pack's default timers
+    POST /api/agent/feedback {kind, useful}  "useful" / "not useful" for one kind of finding (the interrupt gate learns)
+    POST /api/agent/digest              send what the interrupt gate kept back, now
 """
 
 from __future__ import annotations
@@ -71,7 +73,50 @@ def info(root: Path) -> dict:
             "inbox": counts, "outbox": ocounts, "next_timer": store.iso(nxt) if nxt else None, "timers": tm, "runs": runs,
             "conversation": convo, "running": _tick_running(root),
             "last_tick": _json(root / "outputs" / "alwayson" / "last_tick.json"),
-            "memory": memory_info(root), "learned": learned(root, runs)}
+            "memory": memory_info(root), "learned": learned(root, runs), "proactive": proactive(root, con)}
+
+
+STOPPED_AFTER_MIN = 45     # no tick for this long while the console is open (so the laptop is on): say so
+
+
+def proactive(root: Path, con) -> dict:
+    """What the agent does on its own: is it awake, what it is following up, what waits for the digest, what it
+    proposed, and how useful the owner found each kind of finding."""
+    from core.alwayson import __main__ as cli, gate, observer  # noqa: PLC0415
+    from core.alwayson import store  # noqa: PLC0415
+    last = con.execute("SELECT MAX(at) FROM heartbeat").fetchone()[0]
+    age = (store.now() - store.parse(last)).total_seconds() / 60 if last else None
+    props = []
+    pj = Path(root) / "outputs" / "alwayson" / "proposals.jsonl"
+    if pj.exists():
+        for ln in pj.read_text(encoding="utf-8").splitlines()[-12:]:
+            try:
+                props.append(json.loads(ln))
+            except ValueError:
+                continue
+    kinds = [r[0] for r in con.execute("SELECT DISTINCT kind FROM digest UNION SELECT DISTINCT kind FROM feedback")]
+    return {"last_heartbeat": last, "minutes_since": round(age) if age is not None else None,
+            "stopped": age is not None and age > STOPPED_AFTER_MIN,
+            "never_ran": last is None, "awake_share_7d": cli.awake_share(con),
+            "digest": [dict(r) for r in con.execute("SELECT kind, text, money, created_at FROM digest WHERE sent_at IS NULL "
+                                                    "ORDER BY money DESC LIMIT 20")],
+            "followups": [dict(r) for r in con.execute("SELECT name, due_at, note FROM timers WHERE status='pending' "
+                                                       "AND name LIKE 'followup:%' ORDER BY due_at")],
+            "tasks": observer.open_tasks(root, limit_chars=2500), "proposals": props[::-1],
+            "usefulness": {k: round(gate.usefulness(con, k), 2) for k in kinds}}
+
+
+def feedback(root: Path, kind: str, useful: bool, by: str) -> dict:
+    from core.alwayson import gate, store  # noqa: PLC0415
+    if not re.fullmatch(r"[a-z_]+(:[a-z_+]+)?", kind or ""):
+        raise ValueError("kind is like signal:roas_drop or observe:scheduled")
+    con = store.connect(root)
+    return {"kind": kind, "now_likely_useful": round(gate.record_feedback(con, kind, useful, f"by {by}"), 2)}
+
+
+def digest_now(root: Path) -> dict:
+    from core.alwayson import gate, store  # noqa: PLC0415
+    return gate.send_digest(store.connect(root), Path(root))
 
 
 def _json(p: Path):

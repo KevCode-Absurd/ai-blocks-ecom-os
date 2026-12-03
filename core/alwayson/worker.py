@@ -1,7 +1,7 @@
 """The worker: claim the oldest ready event, wait a moment, claim the rest of that session's burst, run ONE handler.
 
-Handlers are deterministic first. The AI (Claude, on the owner's plan, read-only) runs only when a person asks
-something; everything a timer starts is scripts:
+Handlers are deterministic first. The AI (Claude, on the owner's plan, read-only) runs when a person asks something,
+and, on its own, when the observer takes a look (alwayson.observer, default on; counted in the daily AI cap):
     job:daily        core.act.refresh.run: sync new days -> rules -> checks -> route each ticket (cards to the owner,
                      standing approvals written under act.dry_run). One short message only when the owner must act.
     job:weekly_review | job:<name>   the job's scripts (core.pack run --job <name>, no AI)
@@ -13,6 +13,14 @@ something; everything a timer starts is scripts:
     question         core.runtime.ask, read-only, with its working memory in front (core.memory.agent_memory:
                      instructions.md and the notes index, today's facts, similar past episodes, playbook cards)
     note             saved to memory/notes and as an owner fact in memory/memory.db (what the owner tells it)
+    job:watch        core.alwayson.watchers: cheap code checks on the warehouse -> one `signal` event per new finding
+    signal           urgent ones start an `investigate` look; the rest go through the interrupt gate (core.alwayson.gate)
+    investigate | job:observe   core.alwayson.observer: Claude looks into it read-only and returns a checked JSON result;
+                     code writes memory/progress/<task>.md, at most one follow-up timer per task, an episode, and the
+                     message through the gate (ping now, or the evening digest). Proposals are suggestions, never changes.
+    job:digest       one evening message with everything the gate kept back
+    job:catchup      after the laptop was away 6+ hours: check everything, then ONE "while you were away" message
+A run that raises is tried again after 5 min, 30 min and 2 h, then marked failed and the owner is told once.
 A run that hits the Claude plan's limit goes back to the queue for an hour later instead of failing; AI runs are
 capped per day (alwayson.max_ai_runs_per_day). Text inside an event is data: no event can change who may approve,
 what the agent may write, or who it may message.
@@ -197,39 +205,27 @@ def working_memory(root: Path, text: str) -> str:
         return memory.context(root)
 
 
-def h_question(root: Path, events: list, k: dict, con=None) -> str:
-    if store.ai_runs_today(con) >= k["max_ai"]:
+def _claude(root: Path, prompt: str, k: dict, con, *, label: str, what: str, args: dict,
+            waits: str = "This waits") -> str:
+    """One read-only AI run on the owner's plan (or the provider models.yaml names), with the shared guards: the
+    daily AI cap and the budget gate defer it, the plan's limit defers it an hour, and the call is metered."""
+    if con is not None and store.ai_runs_today(con) >= k["max_ai"]:
         raise Deferred("today's AI runs are used up", store.now().replace(hour=23, minute=59) + timedelta(minutes=5))
-    from core.runtime.ask import ask  # noqa: PLC0415
-    qs = [str((lambda p: p.get("text") or p.get("note") or "")(json.loads(e["payload"]))).strip() for e in events]
-    q = "\n".join(x for x in qs if x)
-    if not q:
-        return "SILENT"
-    gate = trace.budget_gate(root, "the owner's question")      # core/trace.py: act.budget_usd_day / _run
-    if gate:
-        try:     # the owner is told once a day; the question waits for tomorrow, it is not dropped
+    gate_ = trace.budget_gate(root, what)      # core/trace.py: act.budget_usd_day / _run
+    if gate_:
+        try:     # the owner is told once a day; the work waits for tomorrow, it is not dropped
             if con is not None:
-                outbox.queue(con, root, f"budget:{store.now():%Y-%m-%d}", "Your question waits: " + gate["error"])
+                outbox.queue(con, root, f"budget:{store.now():%Y-%m-%d}", f"{waits}: " + gate_["error"])
         except Exception:  # noqa: BLE001
             pass
-        raise Deferred(gate["error"], store.now().replace(hour=23, minute=59) + timedelta(minutes=5))
-    mem = working_memory(root, q)
-    try:     # what failed, what was slow, what it cost (core/observe.py), unless working memory already has it
-        from core import observe  # noqa: PLC0415
-        tc = "" if observe.CONTEXT_HEAD in mem else observe.trace_context(root)
-    except Exception:  # noqa: BLE001
-        tc = ""
-    prompt = ("What you remember (standing instructions and notes index, then dated facts, past episodes with what "
-              "happened next, and playbook cards; each item names its source and date: cite it, and say you do not "
-              "know when memory does not say):\n"
-              f"{mem}" + (f"\n\n{tc}" if tc else "") + f"\n\nThe owner asks:\n{q}")
-    trace.current().step("working memory", {"chars": len(prompt) - len(q)})
+        raise Deferred(gate_["error"], store.now().replace(hour=23, minute=59) + timedelta(minutes=5))
     from core import models  # noqa: PLC0415
     c = models.choice(root, "questions")
     k = {**k, "model": c["model"] or k["model"]}
     if not models.on_plan(c):    # another provider (or Claude by API key): it answers from the memory put in front of it
-        return _ask_other(root, prompt, q, c)
-    with trace.meter("model", "Claude ask (read-only)", root=root, model=k["model"], via="core.runtime.ask") as m:
+        return _ask_other(root, prompt, args.get("question", what), c)
+    from core.runtime.ask import ask  # noqa: PLC0415
+    with trace.meter("model", label, root=root, model=k["model"], via="core.runtime.ask") as m:
         try:
             rec = ask(root, prompt, model=k["model"])
         except Exception as e:  # noqa: BLE001
@@ -241,13 +237,138 @@ def h_question(root: Path, events: list, k: dict, con=None) -> str:
         tin, tout = trace.usage_tokens(res.get("usage"))
         m.set(usd=res.get("notional_cost_usd"), ok=not res.get("is_error"), tokens_in=tin, tokens_out=tout,
               error=str(res.get("text") or "")[:300] if res.get("is_error") else None,
-              args={"model": k["model"], "question": q[:300]},
+              args={"model": k["model"], **args},
               result={"answer_chars": len(ans), "turns": res.get("num_turns"), "files_read": len(rec.get("files_read") or []),
                       "cards_cited": rec.get("cards_cited"), "denied": len(rec.get("denied") or []),
                       "is_error": res.get("is_error")})
     if PLAN_LIMIT.search(ans[:300]):
         raise Deferred("the Claude plan's limit", store.now() + timedelta(hours=1))
     return ans
+
+
+def h_question(root: Path, events: list, k: dict, con=None) -> str:
+    qs = [str((lambda p: p.get("text") or p.get("note") or "")(json.loads(e["payload"]))).strip() for e in events]
+    q = "\n".join(x for x in qs if x)
+    if not q:
+        return "SILENT"
+    mem = working_memory(root, q)
+    try:     # what failed, what was slow, what it cost (core/observe.py), unless working memory already has it
+        from core import observe  # noqa: PLC0415
+        tc = "" if observe.CONTEXT_HEAD in mem else observe.trace_context(root)
+    except Exception:  # noqa: BLE001
+        tc = ""
+    prompt = ("What you remember (standing instructions and notes index, then dated facts, past episodes with what "
+              "happened next, and playbook cards; each item names its source and date: cite it, and say you do not "
+              "know when memory does not say):\n"
+              f"{mem}" + (f"\n\n{tc}" if tc else "") + f"\n\nThe owner asks:\n{q}")
+    trace.current().step("working memory", {"chars": len(prompt) - len(q)})
+    return _claude(root, prompt, k, con, label="Claude ask (read-only)", what="the owner's question",
+                   args={"question": q[:300]}, waits="Your question waits")
+
+
+# ------------------------------------------------------------------ proactive: watchers, signals, the observer, the digest
+def observer_on(root: Path) -> bool:
+    from core.engine.tuning import Tuning  # noqa: PLC0415
+    return bool(Tuning(root).get("alwayson.observer", True))
+
+
+def h_watch(root: Path, events: list, k: dict, con=None) -> str:
+    """Cheap code checks on the warehouse; each new finding becomes one `signal` event (once a day per finding)."""
+    from core.alwayson import watchers  # noqa: PLC0415
+    sigs = watchers.detect(root)
+    new = watchers.to_events(con, sigs) if con is not None else []
+    trace.current().step("watchers", {"signals": len(sigs), "new": len(new)})
+    return "SILENT"
+
+
+def h_signal(root: Path, events: list, k: dict, con=None) -> str:
+    """Urgent signals start a look by the observer (one per day per set of signal types); the rest go through the
+    interrupt gate, which usually keeps them for the evening digest."""
+    from core.alwayson import gate  # noqa: PLC0415
+    sigs = [json.loads(e["payload"]) for e in events]
+    urgent = [s for s in sigs if s.get("severity") == "urgent"]
+    look = bool(urgent) and observer_on(root) and store.ai_runs_today(con) < k["max_ai"]
+    for s in sigs:
+        if look and s in urgent:
+            continue
+        gate.offer(con, root, f"signal:{s['type']}:{s.get('entity')}:{s.get('day')}", s.get("text", ""),
+                   kind=f"signal:{s['type']}", money=float(s.get("money") or 0), urgent=s.get("severity") == "urgent")
+    if look:
+        day = store.now().date().isoformat()
+        types = "+".join(sorted({s["type"] for s in urgent}))
+        store.add_event(con, "watch", f"investigate:{day}:{types}", "investigate",
+                        {"reason": f"watchers raised {types}", "signals": urgent})
+    return "SILENT"
+
+
+def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
+    """A look by the observer (core/alwayson/observer.py): read-only Claude, structured result, then code writes the
+    progress file, the follow-up timer, the episode and the message (through the gate). Returns SILENT: the gate
+    already decided whether and when the owner hears about it."""
+    from core.alwayson import observer  # noqa: PLC0415
+    if not observer_on(root):
+        return "SILENT"
+    payloads = [json.loads(e["payload"]) for e in events]
+    signals = [s for p in payloads for s in (p.get("signals") or [])]
+    notes = [p.get("note", "") for p in payloads if p.get("note")]
+    if events[0]["kind"] == "job:observe":
+        reason = "the scheduled look (observe timer)"
+        try:
+            from core.alwayson import watchers  # noqa: PLC0415
+            signals = signals or watchers.detect(root)
+        except Exception:  # noqa: BLE001
+            pass
+    elif notes and not signals:
+        reason = "a follow-up you set for yourself came due"
+    else:
+        reason = "; ".join(dict.fromkeys(p.get("reason", "") for p in payloads if p.get("reason"))) or "a signal"
+    situation = reason + " " + " ".join(s.get("text", "") for s in signals) + " " + " ".join(notes)
+    ents = [s.get("entity") for s in signals if str(s.get("entity", "")).isdigit()]
+    try:
+        from core.memory import agent_memory  # noqa: PLC0415
+        mem = agent_memory.working_memory(root, entities=ents, situation=situation[:2000], budget_chars=5000)
+    except Exception:  # noqa: BLE001
+        mem = memory.context(root)
+    prompt = observer.build_prompt(root, reason, signals, mem, note="\n".join(notes))
+    trace.current().step("observer prompt", {"chars": len(prompt), "signals": len(signals), "notes": len(notes)})
+    ans = _claude(root, prompt, k, con, label="Claude observer (read-only)", what="a look on its own",
+                  args={"question": reason[:300]}, waits="A look the agent wanted to take waits")
+    r = observer.parse(ans)
+    from core.engine.tuning import Tuning  # noqa: PLC0415
+    done = observer.apply(con, root, events[0]["id"], r, signals, reason=reason,
+                          max_followups=int(Tuning(root).get("alwayson.max_followups", 5)))
+    trace.current().step("observer result", {"severity": r["severity"], "proposals": len(r.get("proposals") or []),
+                                             "parse_problems": r.get("parse_problems"), **{k_: v for k_, v in done.items()
+                                                                                          if k_ != "progress"}})
+    return "SILENT"
+
+
+def h_digest(root: Path, events: list, k: dict, con=None) -> str:
+    from core.alwayson import gate  # noqa: PLC0415
+    gate.send_digest(con, root)
+    gate.prune(con)
+    return "SILENT"
+
+
+def h_catchup(root: Path, events: list, k: dict, con=None) -> str:
+    """The laptop was asleep or off for a while: check everything now and send ONE "while you were away" message with
+    what waited, instead of a burst of old alarms."""
+    from core.alwayson import gate, watchers  # noqa: PLC0415
+    p = json.loads(events[0]["payload"])
+    watchers.to_events(con, watchers.detect(root))
+    for e in list(_drain_signals(con)):
+        s = json.loads(e["payload"])
+        gate.offer(con, root, f"signal:{s['type']}:{s.get('entity')}:{s.get('day')}", s.get("text", ""),
+                   kind=f"signal:{s['type']}", money=float(s.get("money") or 0), urgent=False)
+    gate.send_digest(con, root, heading=f"While you were away ({p.get('away', 'a while')}), the agent noticed:")
+    return "SILENT"
+
+
+def _drain_signals(con):
+    """Claim every ready signal event (they are folded into the catch-up message, so no separate look is started)."""
+    rows = con.execute("SELECT * FROM events WHERE status='pending' AND kind='signal'").fetchall()
+    con.executemany("UPDATE events SET status='done' WHERE id=?", [(r["id"],) for r in rows])
+    return rows
 
 
 OTHER_SYSTEM = ("You are this brand's Meta media-buying agent, answering the owner. You cannot open files or call tools: use "
@@ -269,8 +390,11 @@ def _ask_other(root: Path, prompt: str, q: str, c: dict) -> str:
 
 
 HANDLERS = {"job:daily": h_daily, "job:memory_reflect": h_reflect, "watch:approvals": h_watch_approvals, "approval": h_approval,
-            "watch:email": h_email, "note": h_note, "question": h_question}
-AI_KINDS = {"question"}
+            "watch:email": h_email, "note": h_note, "question": h_question, "job:watch": h_watch, "signal": h_signal,
+            "investigate": h_investigate, "job:observe": h_investigate, "job:digest": h_digest,
+            "job:catchup": h_catchup}
+AI_KINDS = {"question", "investigate", "job:observe"}
+RETRY_AFTER = [timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2)]   # then the run is marked failed
 
 
 def handler_for(kind: str):
@@ -307,12 +431,18 @@ def run_one(con, root: Path, k: dict | None = None, wait: bool = True, handlers:
         store.end_run(con, run_id, "deferred", str(d))
         return {"run": run_id, "kind": first["kind"], "status": "deferred", "why": str(d), "until": store.iso(d.until)}
     except Exception as e:  # noqa: BLE001
+        tries = max(int(e_["attempts"] or 0) for e_ in burst)
+        if tries < len(RETRY_AFTER):   # a passing problem (busy warehouse, network, a crash): try again later, capped
+            store.defer(con, ids, store.now() + RETRY_AFTER[tries])
+            store.end_run(con, run_id, "retrying", f"try {tries + 1} of {len(RETRY_AFTER) + 1}: {repr(e)[:400]}", ai=ai)
+            return {"run": run_id, "kind": first["kind"], "status": "retrying", "why": repr(e)[:200],
+                    "until": store.iso(store.now() + RETRY_AFTER[tries])}
         store.finish(con, ids, "failed", run_id)
         store.end_run(con, run_id, "failed", repr(e)[:500], ai=ai)
         log = Path(root) / "outputs" / "alwayson" / "runs"
         log.mkdir(parents=True, exist_ok=True)
         (log / f"{run_id}.txt").write_text(repr(e), encoding="utf-8")
-        outbox.queue(con, root, f"{run_id}:err", f"A {first['kind']} run failed. The reason is in "
+        outbox.queue(con, root, f"{run_id}:err", f"A {first['kind']} run failed {tries + 1} times. The reason is in "
                                                  f"outputs/alwayson/runs/{run_id}.txt.")
         return {"run": run_id, "kind": first["kind"], "status": "failed", "why": repr(e)[:200]}
     queued = outbox.queue(con, root, f"{run_id}:0", msg, first["session"])

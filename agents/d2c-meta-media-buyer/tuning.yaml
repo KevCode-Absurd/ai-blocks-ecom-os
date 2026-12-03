@@ -309,6 +309,59 @@ alwayson:
     value: claude-opus-5-5
     choices: [claude-opus-5-5, claude-sonnet-5-5]
     why: The model that answers owner questions (on the owner's Claude plan).
+  observer:
+    value: true
+    choices: [true, false]
+    why: >-
+      true (default) = the agent looks into the business on its own: when a watcher sees something big (spend jumps,
+      sales fall, a campaign spends with no sales, data stops arriving) and twice a day at the observe timers, Claude
+      reads the data (read-only) and writes what it found, why it matters now and at most 3 proposals. Each look counts
+      against max_ai_runs_per_day. It never changes anything: proposals still go through the rules and your yes.
+      false = it only answers your questions.
+  max_interrupts_per_day:
+    value: 3
+    min: 0
+    max: 50
+    why: >-
+      How many times a day the agent may message you about something it noticed on its own. The rest waits for the
+      evening digest. Anything that is costing money right now, or a step that broke, is always sent.
+  quiet_hours:
+    value: "22:00-08:00"
+    why: >-
+      Local hours (HH:MM-HH:MM) when nothing it noticed on its own is sent; it waits for the morning. Changes waiting
+      for your yes still follow the daily run. Empty = no quiet hours.
+  interrupt_cost_inr:
+    value: 500
+    min: 0
+    max: 100000
+    why: >-
+      What an unneeded ping costs you, in rupees of attention. The agent messages you now only when the money at stake,
+      times the chance you will want it, beats this. Higher = fewer pings; lower = more.
+  max_followups:
+    value: 5
+    min: 0
+    max: 30
+    why: >-
+      How many follow-ups the agent may set itself at once (for example "check this campaign again in 3 days"). Each
+      is at most 14 days out and runs as one look, inside max_ai_runs_per_day.
+  watch_min_daily_spend:
+    value: 1000
+    min: 0
+    max: 10000000
+    why: >-
+      The watchers ignore days and campaigns below this spend (in the account's currency), so small noise does not
+      wake the agent.
+  watch_spend_jump:
+    value: 1.5
+    min: 1.1
+    max: 10
+    why: Spend on the latest day above this many times the 14-day median is flagged.
+  watch_drop:
+    value: 0.6
+    min: 0.1
+    max: 0.95
+    why: >-
+      ROAS or orders on the latest day below this share of the 14-day median is flagged (0.6 = a 40% fall).
 
 sync:
   intraday_refresh_min:
