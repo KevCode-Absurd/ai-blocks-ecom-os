@@ -216,3 +216,16 @@ def test_install_script_runs_at_logon_and_on_battery(tmp_path, monkeypatch):
                  "-DontStopIfGoingOnBatteries", "-StartWhenAvailable", "-MultipleInstances IgnoreNew"):
         assert need in ps1
     assert "WakeToRun" not in ps1
+
+
+def test_a_follow_up_brings_its_own_question_and_a_scheduled_look_does_not(ws, monkeypatch):
+    root, con = ws
+    monkeypatch.setattr(worker, "observer_on", lambda r: True)
+    seen = []
+    monkeypatch.setattr(worker, "_claude", lambda root, prompt, k, con, **kw: seen.append(prompt) or "nothing new")
+    store.add_event(con, "timer", "t1", "investigate", {"note": "did CPA recover after the pause?"})
+    worker.run_one(con, root, K, wait=False)
+    store.add_event(con, "timer", "t2", "job:observe", {"note": "A look on its own after the morning data lands."})
+    worker.run_one(con, root, K, wait=False)
+    assert "did CPA recover" in seen[0] and "follow-up you set" in seen[0]
+    assert "morning data lands" not in seen[1] and "scheduled look" in seen[1]

@@ -310,8 +310,9 @@ def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
         return "SILENT"
     payloads = [json.loads(e["payload"]) for e in events]
     signals = [s for p in payloads for s in (p.get("signals") or [])]
-    notes = [p.get("note", "") for p in payloads if p.get("note")]
-    if events[0]["kind"] == "job:observe":
+    scheduled = events[0]["kind"] == "job:observe"
+    notes = [] if scheduled else [p.get("note", "") for p in payloads if p.get("note")]   # a follow-up's own question
+    if scheduled:
         reason = "the scheduled look (observe timer)"
         try:
             from core.alwayson import watchers  # noqa: PLC0415
