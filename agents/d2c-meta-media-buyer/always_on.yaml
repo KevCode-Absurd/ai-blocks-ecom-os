@@ -1,6 +1,7 @@
 # Default timers for the always-on layer (python -m core.alwayson init <brand>). Times are local to the brand
 # (tuning alwayson.timezone, or the machine's zone). Running init again resets these timers to what is written here.
-# Every one of them runs scripts only; the AI runs only when the owner asks a question.
+# The observe timers and the follow-ups the agent sets are AI looks (read-only, inside alwayson.max_ai_runs_per_day,
+# off with alwayson.observer: false); every other timer runs scripts only.
 timers:
   - name: daily_run
     kind: job:daily
@@ -21,3 +22,22 @@ timers:
     repeat: every:10m
     only_if_channel: email
     note: Read the owner's replies to the approval email.
+  - name: watch
+    kind: job:watch
+    repeat: every:15m
+    note: Cheap code checks on the warehouse (data stopped arriving, spend jump, ROAS or orders falling, a campaign spending with no sale). Each new finding wakes the agent once a day.
+  - name: observe_morning
+    kind: job:observe
+    repeat: daily
+    at: "10:30"
+    note: A look on its own after the morning data lands. Builds on open tasks in memory/progress; says nothing when nothing matters.
+  - name: observe_evening
+    kind: job:observe
+    repeat: daily
+    at: "17:30"
+    note: A second look in the late afternoon, while there is still time to act today.
+  - name: digest
+    kind: job:digest
+    repeat: daily
+    at: "19:30"
+    note: One message with everything the interrupt gate kept back today (silent when there is nothing).

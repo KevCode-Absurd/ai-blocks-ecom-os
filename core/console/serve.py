@@ -30,7 +30,7 @@ API (JSON):
                                 POST /api/goals/set {goal, why}
   GET  /api/learn   GET /api/versions/scorecard?version=   POST /api/learn/draft {ticket_id, accept, why}
                     POST /api/versions/stage|replay|promote|rollback {version?, why?, last_n?, force?}   POST /api/golden/run
-  GET  /api/agent    (always-on loop, conversation, memory, what it learned)   POST /api/agent/say|run|timer|cancel|memory|send|setup
+  GET  /api/agent    (always-on loop, conversation, memory, what it learned)   POST /api/agent/say|run|timer|cancel|memory|send|setup|feedback|digest
   GET  /api/agent/state   POST /api/agent/state {on}   (the always-on agent's switch; off = the tick skips work)
   GET  /api/ads   GET /api/controls   POST /api/controls {level, entity_id, action: pause|restart}   GET|POST /api/ads/refresh
                     POST /api/controls/check   (read-only: does a headless Claude reach the Meta connector?)
@@ -845,6 +845,10 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                         return self._send(200, agent.set_send(R(), bool(b.get("on")), by))
                     if act == "setup":
                         return self._send(200, agent.setup(R()))
+                    if act == "feedback":
+                        return self._send(200, agent.feedback(R(), b.get("kind", ""), bool(b.get("useful")), by))
+                    if act == "digest":
+                        return self._send(200, agent.digest_now(R()))
                 if p == "lessons/refresh":
                     from core.console import lessons  # noqa: PLC0415
                     with lock:

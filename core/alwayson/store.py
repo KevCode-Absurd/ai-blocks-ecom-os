@@ -1,6 +1,6 @@
 """The always-on store: one SQLite file per brand (clients/<brand>/alwayson.db), WAL mode.
 
-Five tables, after Anthropic's "Building always-on agents" and waku-agent's state.db:
+Tables, after Anthropic's "Building always-on agents" and waku-agent's state.db:
     events   the inbox. Every source writes here and nothing calls the agent directly.
              UNIQUE(source, external_id) drops a redelivery. pending -> claimed -> done | failed (or back to pending
              with not_before, when a run is deferred).
@@ -10,6 +10,9 @@ Five tables, after Anthropic's "Building always-on agents" and waku-agent's stat
     outbox   messages to the owner. pending -> sent | held (sending is off) | dead after the last retry.
     waits    things waiting on the owner (listed and cancelled by `waiting`).
     kv       small state, such as the last ledger row the approval watch has seen.
+    digest   things the agent noticed that were not worth a ping; one evening message carries them (core/alwayson/gate.py)
+    feedback the owner's "useful" / "not useful" per kind of finding; it sets how readily the agent pings next time
+    heartbeat one row per tick (pruned after 8 days): when the agent was awake, and how long it was away
 SQLite, not DuckDB: a queue needs many short writes with readers alongside (the console), and DuckDB allows one
 writing process per file. The warehouse stays DuckDB.
 """
@@ -45,6 +48,12 @@ CREATE TABLE IF NOT EXISTS waits (
   id INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT NOT NULL, ref TEXT, status TEXT NOT NULL DEFAULT 'waiting',
   created_at TEXT NOT NULL, expires_at TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS digest (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, text TEXT NOT NULL,
+  money REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, sent_at TEXT);
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, useful INTEGER NOT NULL, note TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS heartbeat (at TEXT PRIMARY KEY);
 """
 
 

@@ -102,6 +102,7 @@ def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_ru
         (d / "last_tick.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
         return out
     k = k or worker.knobs(root)
+    away = heartbeat(con, root)
     fired = timers.fire_due(con)
     runs = []
     while len(runs) < max_runs and (r := worker.run_one(con, root, k, wait=wait)):
@@ -109,9 +110,44 @@ def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_ru
     sent = outbox.dispatch(con, root, send=k["send"])
     from core.capi import send as capi_send  # noqa: PLC0415  (Profit to Meta: does nothing while capi.send is false)
     out = {"at": store.iso(store.now()), "timers_fired": len(fired), "runs": runs, "outbox": sent,
-           "capi": capi_send.on_tick(root)}
+           "capi": capi_send.on_tick(root), **({"away": away} if away else {})}
     (d / "last_tick.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     return out
+
+
+AWAY = timedelta(hours=6)            # a gap this long gets one "while you were away" catch-up
+DAILY_LATE = timedelta(hours=26)     # no daily run for this long (the 07:00 run fell in a sleep): run it now
+
+
+def heartbeat(con, root: Path, at=None) -> dict | None:
+    """Note this tick. After a long gap (laptop asleep or off), queue one catch-up and, if the daily run was missed,
+    the daily run itself; timers older than 12 hours are skipped, so without this a missed morning stays missed."""
+    t = at or store.now()
+    last = con.execute("SELECT MAX(at) FROM heartbeat").fetchone()[0]
+    con.execute("INSERT OR IGNORE INTO heartbeat(at) VALUES (?)", (store.iso(t),))
+    con.execute("DELETE FROM heartbeat WHERE at < ?", (store.iso(t - timedelta(days=8)),))
+    if not last or t - store.parse(last) < AWAY:
+        return None
+    gap = t - store.parse(last)
+    away = f"{gap.days} day(s) {gap.seconds // 3600} h" if gap.days else f"{gap.seconds // 3600} h"
+    store.add_event(con, "wake", f"catchup:{store.iso(t)[:13]}", "job:catchup", {"away": away, "since": last})
+    daily = con.execute("SELECT MAX(started_at) FROM runs WHERE kind='job:daily' AND status='done'").fetchone()[0]
+    has_daily = con.execute("SELECT 1 FROM timers WHERE kind='job:daily' AND status='pending'").fetchone()
+    if has_daily and (not daily or t - store.parse(daily) > DAILY_LATE):
+        store.add_event(con, "wake", f"daily-late:{store.iso(t)[:10]}", "job:daily", {"why": "missed while away"})
+    return {"gap": away, "since": last}
+
+
+def awake_share(con, days: int = 7, every_min: int = 15) -> float | None:
+    """Share of the last `days` the agent was awake: ticks seen / ticks expected at the install interval."""
+    since = store.iso(store.now() - timedelta(days=days))
+    n = con.execute("SELECT COUNT(*) FROM heartbeat WHERE at >= ?", (since,)).fetchone()[0]
+    first = con.execute("SELECT MIN(at) FROM heartbeat").fetchone()[0]
+    if not first:
+        return None
+    span = min(timedelta(days=days), store.now() - store.parse(first))
+    expected = max(1, span.total_seconds() / 60 / every_min)
+    return round(min(1.0, n / expected), 2)
 
 
 def status(root: Path) -> dict:
@@ -123,7 +159,12 @@ def status(root: Path) -> dict:
             "next_timer": store.iso(nxt) if nxt else None,
             "timers": c("SELECT id, name, kind, repeat, at_time, due_at, status FROM timers ORDER BY due_at"),
             "last_runs": c("SELECT id, kind, status, started_at, ai, substr(summary,1,120) summary FROM runs ORDER BY id DESC LIMIT 8"),
-            "ai_runs_today": store.ai_runs_today(con)}
+            "ai_runs_today": store.ai_runs_today(con),
+            "last_tick": con.execute("SELECT MAX(at) FROM heartbeat").fetchone()[0],
+            "awake_share_7d": awake_share(con),
+            "digest_waiting": con.execute("SELECT COUNT(*) FROM digest WHERE sent_at IS NULL").fetchone()[0],
+            "followups": c("SELECT name, due_at, substr(note,1,120) note FROM timers WHERE status='pending' "
+                           "AND name LIKE 'followup:%' ORDER BY due_at")}
 
 
 def waiting(root: Path) -> list[dict]:
@@ -234,22 +275,45 @@ def _launchers(root: Path) -> tuple[Path, Path]:
     return cmd, vbs
 
 
+def _install_ps1(root: Path, vbs: Path, every: int) -> Path:
+    """install_always_on.ps1: registers the task so the agent is awake whenever this laptop is: at log-on, then every
+    `every` minutes; it runs on battery, keeps going when the charger is pulled, catches up as soon as the laptop wakes
+    (StartWhenAvailable) and never starts twice at once. It does not wake a sleeping laptop."""
+    name = f"AIBlocks D2C OS always-on {root.name}"
+    ps1 = vbs.parent / "install_always_on.ps1"
+    lines = [
+        "# Registers the always-on agent with Windows Task Scheduler for the current user (no admin needed).",
+        f"# Remove it again with: Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false",
+        f"$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '\"{vbs}\"'",
+        "$logon = New-ScheduledTaskTrigger -AtLogOn -User \"$env:USERDOMAIN\\$env:USERNAME\"",
+        f"$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes {every})",
+        "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable "
+        "-MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)",
+        f"Register-ScheduledTask -TaskName '{name}' -Action $action -Trigger @($logon, $repeat) -Settings $settings "
+        "-Description 'AI Blocks D2C OS: wakes the always-on agent (timers, watchers, approvals, digest).' -Force | Out-Null",
+        f"Write-Output 'Registered: {name} (at log-on and every {every} minutes)'",
+    ]
+    ps1.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return ps1
+
+
 def install_hint(root: Path, every: int) -> str:
-    """The one command the owner runs to schedule checks every `every` minutes. On Windows it also writes the hidden
-    launcher next to the brand. Free local runs happen only while this computer is on and awake."""
-    name = f"AIBlocks always-on {root.name}"
+    """The one command the owner runs to keep the agent awake whenever this computer is on. On Windows it writes the
+    hidden launcher and install_always_on.ps1 next to the brand and prints how to run it. Installs nothing itself."""
     if os.name == "nt":
         _, vbs = _launchers(root)
-        return f'schtasks /Create /TN "{name}" /SC MINUTE /MO {every} /TR "wscript.exe \\"{vbs}\\"" /F'
+        ps1 = _install_ps1(root, vbs, every)
+        return f'powershell -NoProfile -ExecutionPolicy Bypass -File "{ps1}"'
     cmd = f'"{sys.executable}" -m core.alwayson tick ' + ("all" if root.name == "all" else f'"{root}"')
     log = REPO / "agency" if root.name == "all" else root / "outputs" / "alwayson"
     step = "0 * * * *" if every == 60 else f"*/{every} * * * *"
-    return f"{step} cd '{REPO}' && {cmd} >> '{log}/tick.log' 2>&1"
+    return f"{step} cd '{REPO}' && {cmd} >> '{log}/tick.log' 2>&1   (and @reboot the same line, for after a restart)"
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m core.alwayson")
-    ap.add_argument("cmd", choices=["init", "tick", "serve", "status", "waiting", "cancel", "say", "remember", "timer", "install"])
+    ap.add_argument("cmd", choices=["init", "tick", "serve", "status", "waiting", "cancel", "say", "remember", "timer", "install",
+                                    "feedback", "digest"])
     ap.add_argument("brand")
     ap.add_argument("rest", nargs="*")
     ap.add_argument("--port", type=int, default=8790)
@@ -315,6 +379,16 @@ def main(argv=None) -> int:
         p({"timer": timers.add(con, kind, name=a.name, note=a.note, when=when, repeat=a.repeat, at_time=a.at, tz=_tz(root))})
     elif a.cmd == "install":
         print(install_hint(root, a.every))
+    elif a.cmd == "feedback":   # feedback <brand> <kind> useful|not [note]: how readily this kind of finding pings next time
+        from core.alwayson import gate  # noqa: PLC0415
+        if len(a.rest) < 2 or a.rest[1] not in ("useful", "not"):
+            ap.error("feedback <brand> <kind> useful|not [note]")
+        con = store.connect(root)
+        p({"kind": a.rest[0], "now_likely_useful": round(gate.record_feedback(con, a.rest[0], a.rest[1] == "useful",
+                                                                               " ".join(a.rest[2:])), 2)})
+    elif a.cmd == "digest":     # send what is waiting now (it also goes out on its own at the digest timer)
+        from core.alwayson import gate  # noqa: PLC0415
+        p(gate.send_digest(store.connect(root), root))
     return 0
 
 

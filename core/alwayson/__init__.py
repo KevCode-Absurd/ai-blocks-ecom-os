@@ -11,7 +11,13 @@
     python -m core.alwayson remember <brand> "text"   save a note to memory/notes
     python -m core.alwayson timer   <brand> <kind> --repeat daily --at 07:00 | --in 2h  [--note ...] [--name ...]
     python -m core.alwayson install <brand> [--every 5|15|30|60]   print the scheduler command (default 15 min); on
-                                                  Windows also writes a hidden launcher so no window opens (installs nothing)
+                                                  Windows also writes a hidden launcher and install_always_on.ps1 (at
+                                                  log-on + every N min, on battery too); it installs nothing itself
+    python -m core.alwayson feedback <brand> <kind> useful|not   teach the interrupt gate which findings are worth a ping
+    python -m core.alwayson digest  <brand>           send what the gate kept back, now
 
-Design notes and hosting choices: docs/always-on.md in the agent folder.
+What makes it proactive (all in this folder): watchers.py (code checks every 15 min) -> signals -> observer.py
+(Claude looks on its own, read-only, builds on memory/progress) -> gate.py (ping now or the evening digest).
+
+Design notes, install and knobs: docs/ALWAYS_ON.md.
 """
