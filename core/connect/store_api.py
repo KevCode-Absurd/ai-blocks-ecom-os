@@ -638,7 +638,8 @@ STORE_LABEL = {"shopify_api": "Shopify", "woocommerce_api": "WooCommerce", "cust
 
 def today_totals(brand_root: Path, conn: dict, day, transport: Transport | None = None) -> dict | None:
     """Today's store orders so far from whichever source the brand uses: Shopify, WooCommerce, its own API or Metabase
-    with a key. None when the source can only be read later (an export, or a Metabase opened in a signed-in browser)."""
+    with a key or read-only user in .env (signed in directly, no browser). None when the source can only be read later
+    (an export, or a Metabase with no sign-in in .env)."""
     from core.connect import connections  # noqa: PLC0415
     root, store = Path(brand_root), conn.get("store") or {}
     route, keys = store.get("route", "csv_drop"), connections.env(Path(brand_root))
@@ -651,8 +652,8 @@ def today_totals(brand_root: Path, conn: dict, day, transport: Transport | None 
     elif store.get("metabase"):
         from core.connect import metabase  # noqa: PLC0415
         try:
-            payload = metabase.pull(store["metabase"], keys, day, day)
-        except PermissionError:   # a Metabase read in a signed-in browser, no key here: it loads overnight
+            payload = metabase.pull(store["metabase"], keys, day, day, root=root)
+        except PermissionError:   # no sign-in in .env (or it was refused): the store side loads overnight
             return None
         rows = [r for r in (payload.get("daily") or []) if str(r[0])[:10] == day.isoformat()]   # [date, sales, orders, ...]
         if not rows:

@@ -1,12 +1,18 @@
 """Read a store's daily numbers from its Metabase, through saved questions (cards) on a dashboard. Read-only.
 
-    python -m core.connect.metabase clients/<brand>                      pull from the day after the last one landed to yesterday
+    python -m core.connect.metabase clients/<brand>                      pull the last 14 landed days again, then on to yesterday
     python -m core.connect.metabase clients/<brand> --since 2026-11-23   pull a window again
+    python -m core.connect.metabase clients/<brand> --check              sign in and run one card for yesterday
     python -m core.connect.metabase clients/<brand> --browser-js [--since D] [--until D] [--no-skus]
                                      print the script an AI runs in the owner's signed-in Metabase tab (no keys needed)
     python -m core.connect.metabase clients/<brand> --from-json pull.json  land what that script returned
 
-Browser route (the owner is signed in to Metabase in a browser, no API key): the AI opens the Metabase site in its
+Direct route (the default): the app signs in to Metabase itself with the key or read-only user in the brand's .env
+and runs the cards over Metabase's API. No browser, no Claude. It keeps the sign-in (metabase/.session in the brand
+folder, never committed) and reuses it until it expires, so Metabase does not email a "new login" alert every run,
+and it runs up to 8 cards at once, so a full-history pull takes minutes, not hours.
+
+Browser route (fallback, only when there is no key or user at all; the owner is signed in to Metabase in a browser): the AI opens the Metabase site in its
 browser tool, runs the --browser-js script in the page (it starts the pull and returns at once), reads
 window.__aibPull until done is true, saves window.__aibPull.payload to a file and lands it with --from-json.
 
@@ -39,6 +45,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -49,7 +58,18 @@ from core.connect import connections
 from core.connect.landing import merge_rows, read
 
 
-def _client(cfg: dict, keys: dict):
+WORKERS = 8          # cards in flight at once (the browser script uses the same)
+TRIES = 3
+REREAD_DAYS = 14     # each pull re-reads this many landed days: cancellations keep changing a day for about two weeks
+
+
+def _session_file(root: Path | None) -> Path | None:
+    return Path(root) / "metabase" / ".session" if root else None
+
+
+def _client(cfg: dict, keys: dict, root: Path | None = None):
+    """An httpx client signed in to Metabase, or None when the .env has no sign-in. A user and password sign in once and
+    the session (and Metabase's device cookie) is kept in the brand folder, so later runs reuse it."""
     import httpx
     c = httpx.Client(base_url=cfg["url"].rstrip("/"), timeout=60)
     user = keys.get("METABASE_USERNAME") or keys.get("METABASE_USER")
@@ -58,46 +78,145 @@ def _client(cfg: dict, keys: dict):
     elif keys.get("METABASE_SESSION"):
         c.headers["X-Metabase-Session"] = keys["METABASE_SESSION"]
     elif user and keys.get("METABASE_PASSWORD"):
-        r = c.post("/api/session", json={"username": user, "password": keys["METABASE_PASSWORD"]})
-        r.raise_for_status()
-        c.headers["X-Metabase-Session"] = r.json()["id"]
+        c._aib_login = (user, keys["METABASE_PASSWORD"], _session_file(root))  # noqa: SLF001
+        saved = _read_session(c._aib_login[2], user)  # noqa: SLF001
+        if saved.get("device"):
+            c.cookies.set("metabase.DEVICE", saved["device"], domain=c.base_url.host)
+        if saved.get("id"):
+            c.headers["X-Metabase-Session"] = saved["id"]
+        else:
+            _login(c)
     else:
+        c.close()
         return None
     return c
+
+
+def _read_session(path: Path | None, user: str) -> dict:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) and d.get("user") == user else {"device": d.get("device")} if isinstance(d, dict) else {}
+
+
+def _login(c) -> None:
+    """Sign in with the user and password; keep the session and device cookie. A wrong password is a PermissionError."""
+    user, pw, path = getattr(c, "_aib_login", (None, None, None))
+    if not user:
+        raise PermissionError("the Metabase key or session in .env was refused: ask for a new read-only key")
+    r = c.post("/api/session", json={"username": user, "password": pw})
+    if r.status_code in (400, 401, 403):
+        raise PermissionError(f"Metabase refused the sign-in for METABASE_USERNAME ({r.status_code}): "
+                              "check METABASE_USERNAME and METABASE_PASSWORD in the brand's .env")
+    r.raise_for_status()
+    c.headers["X-Metabase-Session"] = r.json()["id"]
+    device = next((k.value for k in reversed(list(c.cookies.jar)) if k.name == "metabase.DEVICE"), None)
+    if path:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"user": user, "id": r.json()["id"], "device": device}), encoding="utf-8")
+        except OSError:
+            pass
 
 
 def _run(c, cfg: dict, dc: int, card: int, day: str) -> list:
     body = {"parameters": [{"id": cfg["date_param"], "type": "date/range", "value": f"{day}~{day}",
                             "target": ["dimension", ["template-tag", "date_range"]]}]}
-    r = c.post(f"/api/dashboard/{cfg['dashboard']}/dashcard/{dc}/card/{card}/query", json=body)
-    r.raise_for_status()
-    j = r.json()
-    if "data" not in j:
-        raise RuntimeError(f"card {card} on {day}: {str(j)[:200]}")
-    return j["data"]["rows"]
+    url = f"/api/dashboard/{cfg['dashboard']}/dashcard/{dc}/card/{card}/query"
+    err = ""
+    for i in range(TRIES):
+        try:
+            r = c.post(url, json=body)
+        except Exception as e:  # noqa: BLE001  (a dropped connection or a timeout: try again)
+            err = f"{type(e).__name__}: {e}"
+            time.sleep(1.5 * (i + 1))
+            continue
+        code = getattr(r, "status_code", 200)
+        if code == 401 and i == 0:     # the kept session expired: sign in again once
+            with _LOGIN_LOCK:
+                if c.headers.get("X-Metabase-Session") == r.request.headers.get("X-Metabase-Session"):
+                    _login(c)
+            continue
+        if code == 401:
+            raise PermissionError("Metabase refused the sign-in in .env")
+        if code == 403:
+            raise PermissionError(f"this Metabase user may not run card {card} on dashboard {cfg['dashboard']}")
+        if code >= 500 or code == 429:
+            err = f"HTTP {code}"
+            time.sleep(1.5 * (i + 1))
+            continue
+        r.raise_for_status()
+        j = r.json()
+        if "data" in j:
+            return j["data"]["rows"]
+        err = str(j)[:200]             # a query error inside a 202: Metabase can be busy, try again
+        time.sleep(1.5 * (i + 1))
+    raise RuntimeError(f"card {card} on {day} failed {TRIES} times: {err}")
 
 
-def pull(cfg: dict, keys: dict, start: date, end: date, client=None) -> dict:
-    """Run the cards for every day in [start, end]. Returns the same shape --from-json reads."""
-    c = client or _client(cfg, keys)
+_LOGIN_LOCK = threading.Lock()
+
+
+def pull(cfg: dict, keys: dict, start: date, end: date, client=None, root: Path | None = None,
+         workers: int = WORKERS) -> dict:
+    """Run the cards for every day in [start, end], several at once. Returns the same shape --from-json reads."""
+    c = client or _client(cfg, keys, root)
     if c is None:
         raise PermissionError("no Metabase sign-in in this brand's .env (METABASE_API_KEY, METABASE_SESSION, "
                               "or METABASE_USERNAME + METABASE_PASSWORD)")
     cards, custom = cfg["cards"], cfg.get("custom_label", "Custom Made")
+    days = [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+    jobs = [(day, role, dc, card) for day in days
+            for role, pairs in (("sales_by_type", [cards["sales_by_type"]]), ("orders_by_payment", [cards["orders_by_payment"]]),
+                                ("refunds", [cards["refunds"]]), ("sku_lines", cards.get("sku_lines", [])))
+            for dc, card in pairs]
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+            rows = list(ex.map(lambda j: _run(c, cfg, j[2], j[3], j[0]), jobs))
+    finally:
+        if client is None:
+            c.close()
+    got: dict = {}
+    for (day, role, _dc, _card), r in zip(jobs, rows):   # back in day and card order, so line ids stay stable
+        got.setdefault(day, {}).setdefault(role, []).append(r)
     daily, lines = [], []
-    d = start
-    while d <= end:
-        day = d.isoformat()
-        st = _run(c, cfg, *cards["sales_by_type"], day)
-        pay = {r[0]: r[1] for r in _run(c, cfg, *cards["orders_by_payment"], day)}
-        ref = _run(c, cfg, *cards["refunds"], day)
+    for day in days:
+        g = got.get(day, {})
+        st, ref = g["sales_by_type"][0], g["refunds"][0]
+        pay = {r[0]: r[1] for r in g["orders_by_payment"][0]}
         daily.append([day, sum(r[1] or 0 for r in st), sum(pay.values()), sum(r[1] or 0 for r in st if r[0] == custom),
                       (ref[0][0] if ref and ref[0] else 0) or 0, pay, sum(r[3] or 0 for r in st)])
-        for dc, card in cards.get("sku_lines", []):
-            for r in _run(c, cfg, dc, card, day):
+        for part in g.get("sku_lines", []):
+            for r in part:
                 lines.append([day, r[2], str(r[1]).split(",")[0], r[4], r[0], (r[3] or "").strip()])
-        d += timedelta(days=1)
     return {"daily": daily, "sku_lines": lines, "sku_from": "0000" if cards.get("sku_lines") else ""}
+
+
+def check(root: Path, conn: dict) -> dict:
+    """Sign in the way the nightly pull does and run the sales card for yesterday: proves the direct route works."""
+    cfg = (conn.get("store") or {}).get("metabase")
+    if not cfg:
+        return {"ok": False, "why": "no store.metabase in connections.yaml"}
+    try:
+        c = _client(cfg, connections.env(root), root)
+    except PermissionError as e:
+        return {"ok": False, "why": str(e)}
+    if c is None:
+        return {"ok": False, "why": "no Metabase sign-in in this brand's .env"}
+    try:
+        me = c.get("/api/user/current")
+        if me.status_code == 401:
+            _login(c)
+            me = c.get("/api/user/current")
+        day = (date.today() - timedelta(days=1)).isoformat()
+        rows = _run(c, cfg, *cfg["cards"]["sales_by_type"], day)
+        return {"ok": True, "signed_in_as": (me.json() or {}).get("common_name"), "day": day,
+                "sales": sum(r[1] or 0 for r in rows), "rows": len(rows)}
+    except PermissionError as e:
+        return {"ok": False, "why": str(e)}
+    finally:
+        c.close()
 
 
 def _derive(root: Path, df: pd.DataFrame) -> pd.DataFrame:
@@ -192,12 +311,12 @@ def fetch(root: Path, conn: dict, today: date, since: date | None = None) -> dic
     keys = connections.env(root)
     d = read(root / "inputs" / "store_daily.csv")
     last = date.fromisoformat(d.date.max()) if d is not None and not d.empty else today - timedelta(days=28)
-    start = since or (last - timedelta(days=2))  # re-read the last 2 days: late orders and status changes land late
+    start = since or (last - timedelta(days=REREAD_DAYS))  # late orders, cancellations and refunds change recent days
     end = today - timedelta(days=1)
     if start > end:
         return {"skipped": "already up to date", "last_day": str(last)}
     try:
-        payload = pull(cfg, keys, start, end)
+        payload = pull(cfg, keys, start, end, root=root)
     except PermissionError as e:
         return {"skipped": str(e)}
     (root / "metabase").mkdir(exist_ok=True)
@@ -251,7 +370,7 @@ def browser_js(conn: dict, root: Path, since: date | None, until: date | None, s
         raise SystemExit("no store.metabase in connections.yaml")
     d = read(root / "inputs" / "store_daily.csv")
     last = date.fromisoformat(d.date.max()) if d is not None and not d.empty else date.today() - timedelta(days=28)
-    start, end = since or (last - timedelta(days=2)), until or (date.today() - timedelta(days=1))
+    start, end = since or (last - timedelta(days=REREAD_DAYS)), until or (date.today() - timedelta(days=1))
     ol = read(root / "inputs" / "order_lines.csv")
     export_last = ""
     if ol is not None and not ol.empty:
@@ -269,8 +388,13 @@ def main(argv=None) -> int:
     ap.add_argument("--from-json")
     ap.add_argument("--browser-js", action="store_true")
     ap.add_argument("--no-skus", action="store_true")
+    ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     root = Path(a.brand_folder).resolve()
+    if a.check:
+        res = check(root, connections.load(root))
+        print(json.dumps(res, indent=2, default=str))
+        return 0 if res.get("ok") else 1
     if a.browser_js:
         print(browser_js(connections.load(root), root, date.fromisoformat(a.since) if a.since else None,
                          date.fromisoformat(a.until) if a.until else None, skus=not a.no_skus))

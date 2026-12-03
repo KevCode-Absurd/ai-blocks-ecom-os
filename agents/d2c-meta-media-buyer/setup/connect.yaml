@@ -56,8 +56,9 @@ store.metabase:
   title: Store orders, from your Metabase
   gives: real orders
   steps:
-    - "you: add METABASE_API_KEY to clients/{b}/.env, or sign in to Metabase in Claude's browser"
-    - "python -m core.connect.metabase clients/{b} --browser-js when using the browser"
+    - "you: add a read-only Metabase user (METABASE_USERNAME, METABASE_PASSWORD) or METABASE_API_KEY to clients/{b}/.env"
+    - "python -m core.connect.metabase clients/{b} --check (signs in and reads yesterday; no browser)"
+    - "only if no user or key can be had: python -m core.connect.metabase clients/{b} --browser-js in Claude's signed-in browser"
   lands: [inputs/order_lines.csv]
   nightly: "python -m core.pack sync {b}"
 store.signed_in_browser:

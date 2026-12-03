@@ -1,5 +1,6 @@
 """Metabase daily pull: cards per day -> store_daily.csv, SKU lines after the last export day, the month's row rebuilt."""
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -110,3 +111,80 @@ def test_repull_replaces_lines_never_doubles(tmp_path):
     history = {"daily": first["daily"], "sku_lines": [], "sku_from": ""}  # a totals-only pull never wipes SKU lines
     metabase.land(root, history)
     assert len(pd.read_csv(root / "inputs" / "order_lines.csv", dtype=str).query("order_id.str.startswith('mb-')")) == 4
+
+
+# ---- direct route: parallel cards, kept sign-in, retries (no browser) ----
+
+def test_parallel_pull_matches_one_at_a_time(tmp_path):
+    one = metabase.pull(CFG, {}, date(2026, 11, 1), date(2026, 11, 9), client=FakeClient(), workers=1)
+    many = metabase.pull(CFG, {}, date(2026, 11, 1), date(2026, 11, 9), client=FakeClient(), workers=8)
+    assert one == many and [r[0] for r in many["daily"]] == [f"2026-11-0{i}" for i in range(1, 10)]
+
+
+def _mock_metabase(state):
+    import httpx
+
+    def handler(req):
+        if req.url.path == "/api/session":
+            state["logins"] += 1
+            body = json.loads(req.content)
+            if body["password"] != "right":
+                return httpx.Response(401, json={"errors": {"password": "did not match"}})
+            sid = f"s{state['logins']}"
+            state["valid"] = sid
+            return httpx.Response(200, json={"id": sid}, headers={"set-cookie": "metabase.DEVICE=dev-1; Path=/"})
+        if req.headers.get("X-Metabase-Session") != state["valid"]:
+            return httpx.Response(401, text="Unauthenticated")
+        if state.get("flaky", 0) > 0:
+            state["flaky"] -= 1
+            return httpx.Response(502, text="bad gateway")
+        card = int(req.url.path.rsplit("/card/", 1)[1].split("/")[0])
+        rows = {11: [["Stock", 300.0, 150.0, 2]], 12: [["Razor Pay", 2]], 13: [[0]], 14: []}[card]
+        return httpx.Response(202, json={"data": {"rows": rows}})
+    return httpx.MockTransport(handler)
+
+
+def _patch_httpx(monkeypatch, transport):
+    import httpx
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setattr(metabase.time, "sleep", lambda s: None)
+
+
+def test_sign_in_is_kept_and_reused(tmp_path, monkeypatch):
+    state = {"logins": 0, "valid": None}
+    _patch_httpx(monkeypatch, _mock_metabase(state))
+    keys = {"METABASE_USERNAME": "u@x", "METABASE_PASSWORD": "right"}
+    p1 = metabase.pull(CFG, keys, date(2026, 11, 1), date(2026, 11, 3), root=tmp_path)
+    p2 = metabase.pull(CFG, keys, date(2026, 11, 1), date(2026, 11, 3), root=tmp_path)
+    assert state["logins"] == 1 and p1 == p2 and p1["daily"][0][1] == 300.0   # second run reused the kept session
+    saved = json.loads((tmp_path / "metabase" / ".session").read_text())
+    assert saved["user"] == "u@x" and saved["device"] == "dev-1" and "right" not in json.dumps(saved)
+
+
+def test_expired_session_signs_in_again_once(tmp_path, monkeypatch):
+    state = {"logins": 0, "valid": None}
+    _patch_httpx(monkeypatch, _mock_metabase(state))
+    keys = {"METABASE_USERNAME": "u@x", "METABASE_PASSWORD": "right"}
+    metabase.pull(CFG, keys, date(2026, 11, 1), date(2026, 11, 1), root=tmp_path)
+    state["valid"] = "expired-on-server"                     # Metabase dropped the kept session
+    out = metabase.pull(CFG, keys, date(2026, 11, 1), date(2026, 11, 4), root=tmp_path)
+    assert state["logins"] == 2 and len(out["daily"]) == 4   # 8 cards in flight, still only one new sign-in
+
+
+def test_wrong_password_is_a_clear_skip(tmp_path, monkeypatch):
+    state = {"logins": 0, "valid": None}
+    _patch_httpx(monkeypatch, _mock_metabase(state))
+    root = _brand(tmp_path)
+    (root / ".env").write_text("METABASE_USERNAME=u@x\nMETABASE_PASSWORD=wrong\n", encoding="utf-8")
+    out = metabase.fetch(root, {"store": {"metabase": CFG}}, date(2026, 11, 3))
+    assert "refused the sign-in" in out["skipped"]
+    assert metabase.check(root, {"store": {"metabase": CFG}})["ok"] is False
+
+
+def test_busy_metabase_is_retried(tmp_path, monkeypatch):
+    state = {"logins": 0, "valid": None, "flaky": 2}
+    _patch_httpx(monkeypatch, _mock_metabase(state))
+    keys = {"METABASE_USERNAME": "u@x", "METABASE_PASSWORD": "right"}
+    out = metabase.pull(CFG, keys, date(2026, 11, 1), date(2026, 11, 1), root=tmp_path, workers=1)
+    assert out["daily"][0][1] == 300.0

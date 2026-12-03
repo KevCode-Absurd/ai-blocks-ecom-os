@@ -553,9 +553,10 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
                 mst = _connector_state(conns, "metabase")
                 route, detail, signin = "connector", "Metabase connector in Claude", mst in ("needs_auth", "failed", "absent")
             elif key_ok:
-                route, detail, signin = "api_key", "Metabase read-only key in .env, every night", False
+                route, detail, signin = "api_key", "Read directly from Metabase with the sign-in in .env, every night and on Refresh (no browser)", False
             else:
-                route, detail, signin = "browser", "Your Metabase, opened in the browser you are signed in to, by the nightly Claude run", False
+                route, detail, signin = "browser", ("No Metabase sign-in in .env yet, so the nightly Claude run reads it in your signed-in browser. "
+                                                "Add a read-only user (METABASE_USERNAME, METABASE_PASSWORD) or METABASE_API_KEY to read it directly."), False
             senv = [{"name": k, "set": k in env} for ks in METABASE_KEYS for k in ks]
             landing = [_rel(root, "inputs", "store_daily.csv")]
             tables = ["safe.orders_daily", "raw.store_daily_report"]
@@ -1239,8 +1240,8 @@ def _plan(root: Path, kind: str, route: str, fields: dict, env: set[str]) -> dic
                     raise ValueError("date_param: the date filter's id, letters and digits")
                 mb["date_param"] = g["date_param"]
             slots += ["METABASE_API_KEY", "METABASE_USERNAME", "METABASE_PASSWORD"]
-            steps.append("Ask your Metabase admin for a read-only key (or user), and put it in .env. "
-                         "Or stay signed in to Metabase in the browser Claude uses; then no key is needed.")
+            steps.append("Ask your Metabase admin for a read-only user (or an API key) and put it in .env: the app then reads "
+                         "Metabase directly, with no browser. Check it with: python -m core.connect.metabase clients/<brand> --check")
             steps.append("List the saved questions for daily sales, orders by payment, refunds and SKUs sold under store.metabase.cards (CONNECT_DATA.md, option 3).")
             write = {"store": {"metabase": mb}} if base else {}
         else:  # export

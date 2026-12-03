@@ -64,8 +64,8 @@ def _orders_cmd(ws: Path, b: str) -> str:
         return (f"put your orders API's read-only key in clients/{b}/.env as STORE_API_KEY and its address under "
                 f"store.custom_api.url in connections.yaml, then sync")
     if store.get("metabase") or access == "metabase":
-        return (f"add METABASE_API_KEY to clients/{b}/.env, or sign in to Metabase in Claude's browser "
-                f"(python -m core.connect.metabase clients/{b} --browser-js)")
+        return (f"add a read-only Metabase user (METABASE_USERNAME, METABASE_PASSWORD) or METABASE_API_KEY to clients/{b}/.env, "
+                f"check it with python -m core.connect.metabase clients/{b} --check, then sync")
     if access == "connector":
         return f"add your store's connector in Claude (Settings > Connectors), then in Claude Code: /onboard {b}"
     return f"drop your order export in clients/{b}/inputs/drop/ (docs/DATA_CONTRACT.md)"
