@@ -15,6 +15,9 @@
   const TABS = [["overview", "Overview"], ["pl", "P&L"], ["unit", "Unit economics"], ["orders", "Orders"], ["cash", "Cash flow"],
     ["balance", "Balance sheet"], ["gst", "GST"], ["shipping", "Shipping & RTO"], ["cogs", "COGS"], ["settings", "Settings"]];
   const PERIODS = [["all", "All time"], ["90d", "90d"], ["30d", "30d"], ["14d", "14d"], ["7d", "7d"], ["this_month", "This month"], ["last_month", "Last month"], ["custom", "Custom"]];
+  /* India brands see GST, RTO and COD; every other brand sees sales tax and returns. */
+  const isIndia = () => fmt.currency() === "INR";
+  const tabLabel = (id, label) => isIndia() ? label : ({ gst: "Sales tax", shipping: "Shipping & returns" }[id] || label);
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const PL_KEYS = new Set(["gross_profit", "contribution", "contribution_after_marketing", "ebitda", "profit_before_tax", "net_income"]);
   // what each estimate assumes, when the engine does not say (a line's own `note` wins)
@@ -149,9 +152,9 @@
       : r.start ? `since ${fmt.date(r.start, { year: true })}` : "";
     const since = periodText;
     const catalog = [
-      { id: "net_revenue", name: "Net revenue", group: "Money", note: "Collected from real orders, minus returns and GST",
-        make: () => ({ id: "fd-nr", label: "Net revenue", num: H.net_revenue, fmt: (v) => fmt.inr(v), spark: spark("net_revenue"), labels: labs, sub: "after GST and returns",
-          help: "What customers paid on real orders (owner test orders left out), minus the prepaid discount, returns and GST." + share }) },
+      { id: "net_revenue", name: "Net revenue", group: "Money", note: isIndia() ? "Collected from real orders, minus returns and GST" : "Collected from real orders, minus returns and sales tax",
+        make: () => ({ id: "fd-nr", label: "Net revenue", num: H.net_revenue, fmt: (v) => fmt.inr(v), spark: spark("net_revenue"), labels: labs, sub: isIndia() ? "after GST and returns" : "after sales tax and returns",
+          help: (isIndia() ? "What customers paid on real orders (owner test orders left out), minus the prepaid discount, returns and GST." : "What customers paid on real orders (owner test orders left out), minus returns and sales tax.") + share }) },
       { id: "gross_profit", name: "Gross profit", group: "Money", note: "Net revenue minus the cost of goods",
         make: () => ({ id: "fd-gp", label: "Gross profit", num: H.gross_profit, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("gross_profit"), labels: labs,
           sub: ok(H.net_revenue) && +H.net_revenue ? `${fmt.pct(H.gross_profit / H.net_revenue)} margin` : null, help: "Net revenue minus what the goods cost (bill of materials)." }) },
@@ -172,8 +175,9 @@
         make: () => ({ id: "fd-ord", label: "Real orders", num: H.orders_real, fmt: fmt.num, sub: ok(H.orders_excluded) && +H.orders_excluded ? `${fmt.num(H.orders_excluded)} test orders left out` : "no test orders",
           help: "Store orders, without the owner's own test orders and orders cancelled before shipping." }) },
       { id: "rto", name: "RTO rate", group: "Orders", note: "Share of finished orders that came back",
-        make: () => ({ id: "fd-rto", label: "RTO: COD · prepaid", value: `${fmt.pct(rto.cod)} · ${fmt.pct(rto.prepaid)}`, sub: "of finished orders",
-          help: "Share of finished orders (delivered or returned) that came back to you. Returned orders save GST and return COGS to stock; only forward + reverse freight are lost." }) },
+        make: () => isIndia() ? ({ id: "fd-rto", label: "RTO: COD · prepaid", value: `${fmt.pct(rto.cod)} · ${fmt.pct(rto.prepaid)}`, sub: "of finished orders",
+          help: "Share of finished orders (delivered or returned) that came back to you. Returned orders save GST and return COGS to stock; only forward + reverse freight are lost." }) : ({ id: "fd-rto", label: "Return rate", value: fmt.pct(rto.prepaid), sub: "of finished orders",
+          help: "Share of finished orders that came back to you. Returned goods go back to stock; the shipping both ways is lost." }) },
       { id: "cac", name: "Meta CAC", group: "Marketing", note: "Meta spend per real order",
         make: () => ({ id: "fd-cac", label: "Meta CAC", num: H.cac_meta, fmt: (v) => fmt.inr(v), sub: ok(H.meta_spend) ? `${fmt.inr(H.meta_spend)} on Meta` : null,
           help: "Meta ad spend ÷ real orders. Meta's own claimed sales are never used here." }) },
@@ -243,7 +247,7 @@
       { label: "Gross sales", value: t("gross_sales"), total: true },
       { label: "Discounts", value: -Math.abs(t("discounts")) },
       { label: "Returns", value: -Math.abs(t("returns")), note: "estimate for open orders" },
-      { label: "GST", value: -Math.abs(t("gst_collected")) },
+      { label: isIndia() ? "GST" : "Sales tax", value: -Math.abs(t("gst_collected")) },
       { label: "Net revenue", value: t("net_revenue"), total: true },
       { label: "Goods", value: -Math.abs(t("cogs")) },
       { label: "Shipping", value: -Math.abs(t("shipping")) },
@@ -505,8 +509,8 @@
     const cacMin = Math.max(100, Math.round(Math.min(baseCac, +be.cac || baseCac) * 0.4 / 50) * 50);
     const cacMax = Math.max(cacMin + 500, Math.round(Math.max(baseCac, +be.cac || baseCac) * 1.5 / 50) * 50);
     addSlider("cac", "Meta CAC (spend ÷ real orders)", cacMin, cacMax, 25, (v) => fmt.inrFull(v), `Current ${fmt.inrFull(baseCac)} · b/e ${fmt.inrFull(be.cac)}`);
-    addSlider("codRto", "COD RTO rate", 0, Math.max(35, Math.ceil(baseCodRto * 100 + 10)), 0.5, (v) => `${(+v).toFixed(1)}%`, `Current ${(baseCodRto * 100).toFixed(1)}%`);
-    addSlider("preMix", "Prepaid order share", 0, 100, 1, (v) => `${Math.round(v)}%`, `Current ${Math.round(basePreMix * 100)}% prepaid`);
+    if (isIndia()) addSlider("codRto", "COD RTO rate", 0, Math.max(35, Math.ceil(baseCodRto * 100 + 10)), 0.5, (v) => `${(+v).toFixed(1)}%`, `Current ${(baseCodRto * 100).toFixed(1)}%`);
+    if (isIndia()) addSlider("preMix", "Prepaid order share", 0, 100, 1, (v) => `${Math.round(v)}%`, `Current ${Math.round(basePreMix * 100)}% prepaid`);
     addSlider("orders", "Real orders / month", Math.max(10, Math.round(baseOrders * 0.4)), Math.max(baseOrders * 3, 200), 5, (v) => fmt.num(v), `Current ~${fmt.num(baseOrders)}/mo`);
 
     const resetBtn = h("button", { type: "button", class: "btn line sm", onclick: () => {
@@ -525,7 +529,7 @@
       title: "What moves profit? (live unit simulator)",
       span: 12,
       tools: [beBtn, resetBtn],
-      help: "Slide Meta CAC, COD RTO, prepaid share or order volume. Uses your exact current delivered contribution and RTO cost from the ledger — nothing is saved.",
+      help: (isIndia() ? "Slide Meta CAC, COD RTO, prepaid share or order volume." : "Slide Meta CAC or order volume.") + " Uses your exact current delivered contribution and " + (isIndia() ? "RTO" : "return") + " cost from the ledger — nothing is saved.",
       body: h("div", { class: "fd-sim" }, outBox, sliders),
     });
   }
@@ -618,7 +622,7 @@
     const m = (pm || {})[mode] || {};
     if (kind === "delivered") {
       const x = m.delivered || {};
-      return [{ label: "Price", value: +x.price || 0, total: true }, { label: "Discount", value: -Math.abs(+x.discount || 0) }, { label: "GST", value: -Math.abs(+x.gst || 0) },
+      return [{ label: "Price", value: +x.price || 0, total: true }, { label: "Discount", value: -Math.abs(+x.discount || 0) }, { label: isIndia() ? "GST" : "Sales tax", value: -Math.abs(+x.gst || 0) },
         { label: "Net revenue", value: +x.net_revenue || 0, total: true }, { label: "Goods", value: -Math.abs(+x.goods || 0) },
         { label: "Freight", value: -Math.abs(+x.forward_freight || 0) }, { label: "COD fee", value: -Math.abs(+x.cod_fee || 0) },
         { label: "Weight", value: -Math.abs(+x.weight || 0), note: "under dispute" }, { label: "Gateway", value: -Math.abs(+x.gateway || 0) },
@@ -708,17 +712,17 @@
     const tableBox = h("div"), wfBox = h("div");
     const draw = () => {
       const head = h("tr", null, h("th", null, "Per order"), ...modes.map(([, l]) => h("th", { class: "n" }, l)));
-      const rows = UE_ROWS.map(([k, lab, kind]) => h("tr", { class: [(kind === "sub" || kind === "pl") && "fd-sub"] },
+      const rows = UE_ROWS.map(([k, lab0, kind]) => { const lab = isIndia() ? lab0 : ({ price: "Price", gst: "Sales tax" }[k] || lab0); return h("tr", { class: [(kind === "sub" || kind === "pl") && "fd-sub"] },
         h("td", { class: "fd-sl" }, k === "rto_cost" ? est(h("span", null, lab), EST_NOTE.rto_cost) : lab),
         ...modes.map(([m]) => {
           const x = ((by[m] || {})[st.ueWin] || {})[k];
           return h("td", { class: "n num" }, kind === "count" ? fmt.num(x) : amount(x, { cost: kind === "cost", pl: kind === "pl" }));
-        })));
+        })); });
       tableBox.replaceChildren(tw(h("table", { class: "t wide fd-st fd-ue" }, h("thead", null, head), h("tbody", null, rows))));
       const x = (by[st.ueMode] || by.all || {})[st.ueWin] || {};
       if (!ok(x.price)) { empty(wfBox, "No orders in this window"); return; }
       K.charts.waterfall(wfBox, [
-        { label: "Price", value: +x.price, total: true }, { label: "Discount", value: -Math.abs(+x.discount || 0) }, { label: "GST", value: -Math.abs(+x.gst || 0) },
+        { label: "Price", value: +x.price, total: true }, { label: "Discount", value: -Math.abs(+x.discount || 0) }, { label: isIndia() ? "GST" : "Sales tax", value: -Math.abs(+x.gst || 0) },
         { label: "Net revenue", value: +x.net_revenue || 0, total: true }, { label: "Goods", value: -Math.abs(+x.cogs || 0) }, { label: "Shipping", value: -Math.abs(+x.shipping || 0) },
         { label: "Fees", value: -(Math.abs(+x.gateway || 0) + Math.abs(+x.platform || 0) + Math.abs(+x.cod_remittance_fee || 0)) }, { label: "RTO", value: -Math.abs(+x.rto_cost || 0), note: "expected (estimate)" },
         { label: "Contribution", value: +x.contribution || 0, total: true }, { label: "Meta CAC", value: -Math.abs(+x.cac_meta || 0) },
@@ -1079,7 +1083,7 @@
       tabs.replaceChildren(...TABS.map(([id, label]) => {
         const bg = tabBadge(id);
         return h("button", { type: "button", role: "tab", "aria-selected": String(st.tab === id), "aria-pressed": String(st.tab === id),
-          onclick: () => { if (st.tab !== id) go(id); } }, label, bg ? h("span", { class: ["fd-tb", bg.cls] }, bg.text) : null);
+          onclick: () => { if (st.tab !== id) go(id); } }, tabLabel(id, label), bg ? h("span", { class: ["fd-tb", bg.cls] }, bg.text) : null);
       }));
     }
     const reload = async () => { st.data = d = await load(ctx, { fresh: true }); drawTabs(); drawBody(); };

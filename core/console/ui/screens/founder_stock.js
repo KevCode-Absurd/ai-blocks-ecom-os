@@ -299,7 +299,7 @@
         h("td", { class: "n" }, num1(p.rate_per_day)), h("td", { class: "n" }, ok(p.cover_days) ? `${num(p.cover_days)} days` : NA),
         h("td", null, p.order_by ? day(p.order_by) : NA), h("td", { class: "n" }, num(p.qty)), h("td", { class: "n" }, ok(p.kits_equivalent) ? num1(p.kits_equivalent) : NA),
         h("td", { class: "n" }, p.qty ? money(p.cash) : NA)))));
-    return K.card({ id: "parts", title: "Parts and packaging", span: 12, sub: `kit cost ${money(c.kit_cost)} before GST`,
+    return K.card({ id: "parts", title: "Parts and packaging", span: 12, sub: `kit cost ${money(c.kit_cost)} before ${window.UI.fmt.currency() === "INR" ? "GST" : "tax"}`,
       help: "From your bill of materials. A part's daily use = each product's forecast x the pieces of that part in its recipe, so you know which raw parts or packaging to buy. Kits worth = pieces to buy / pieces per kit.",
       body: h("div", null, head, h("div", { class: "fs-tw" }, t)) });
   }
