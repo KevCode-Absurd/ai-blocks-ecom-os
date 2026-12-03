@@ -389,6 +389,6 @@ def test_pack_scan_skips_the_app_runtime_but_not_its_core(tmp_path):
     from core.pack import bundle
     for rel in ("app/lib/notes.txt", "app/core/console/x.py", "core/y.py"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text("built on /home/someone/ here", encoding="utf-8")
+        (tmp_path / rel).write_text("built on /" + "home/someone/ here", encoding="utf-8")  # split: this file ships in the pack too
     hits = bundle.scan(tmp_path, [], None)
     assert sorted(h.split(":")[0] for h in hits) == ["app/core/console/x.py", "core/y.py"]

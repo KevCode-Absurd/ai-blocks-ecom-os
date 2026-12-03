@@ -1,0 +1,66 @@
+# The first real sales call: learn their business, their numbers and how they decide, then book the next step.
+# Copy this file to agency/crm/rubrics/discovery.yaml to change it for your team (same id replaces this one).
+# Each criterion: weight (how much it counts), good (what a 5 looks like), and signals (words that show it, used when
+# Claude is not reachable). who: rep (the salesperson's lines, the default) or prospect. metric: a number worked out
+# from the transcript instead of words (talk_ratio, questions, next_step). applies_if: objection means the criterion only
+# counts when the prospect raised an objection. Every score needs a quote from the call.
+id: discovery
+title: Discovery call
+kind: discovery
+criteria:
+  - id: agenda
+    title: Agenda set
+    weight: 1
+    good: In the first minutes the rep says what the call will cover, how long it takes and what happens at the end.
+    signals: ['agenda', 'plan for (today|this call)', "here'?s what", 'by the end of (this|the) call', 'next \d+ minutes', 'quick plan']
+  - id: discovery_depth
+    title: Discovery depth
+    weight: 3
+    good: The rep asks about the pain, the current setup (who runs ads, tools, store) and the numbers (spend, ROAS, AOV, margin).
+    signals: ['how (much|many)', "what'?s (your|the) (roas|aov|cac|spend|margin|conversion)", 'who (runs|manages|handles)', 'walk me through', 'tell me (more|about)', 'how (are|is) .{0,30}(going|working)', 'current (setup|agency)']
+  - id: impact
+    title: Impact put in numbers
+    weight: 2
+    good: The rep turns the problem into money or time lost, using the prospect's own numbers.
+    signals: ['(that )?means (about |roughly )?[\d.]+ ?(lakh|k|%)', '(less|more|lost) (revenue|sales|profit)', 'costing you', 'losing .{0,20}(month|week)', 'if .{0,40}(roas|cac) (went|goes|drops|rose)', 'how much (is|does) .{0,30}cost']
+  - id: budget
+    title: Budget asked
+    weight: 2
+    good: The rep asks what they spend now and what they can spend, and gets a number.
+    signals: ['budget', 'how much do you spend', 'monthly spend', 'ad spend', 'what can you invest', 'retainer']
+  - id: decision
+    title: Decision maker and process
+    weight: 2
+    good: The rep learns who decides, who else must agree and how they choose an agency.
+    signals: ['who (else )?(decides|makes the call|signs off|needs to)', 'decision', 'co-?founder', 'partner', 'anyone else', 'how do you (usually )?(choose|pick|decide)']
+  - id: timeline
+    title: Timeline
+    weight: 1
+    good: The rep learns when they want to start and why then (a launch, a sale, a season).
+    signals: ['when (do|would) you (want|like|need) to start', 'timeline', 'by when', 'before (the )?(sale|launch|season|diwali|festive)', 'how soon']
+  - id: talk_ratio
+    title: Listens more than talks
+    weight: 2
+    metric: talk_ratio
+    good: The rep talks less than about half the time. The prospect does most of the talking.
+  - id: questions
+    title: Good questions
+    weight: 2
+    metric: questions
+    good: The rep asks ten or more open questions and follows up on the answers.
+  - id: objections
+    title: Objections handled
+    weight: 2
+    applies_if: objection
+    good: When the prospect worries, the rep asks what is behind it, answers with proof and checks it landed.
+    signals: ['what makes you (say|feel|worried)', 'fair (question|point)', 'i hear you', 'what would (you need|it take)', 'does that (answer|help)', 'other brands (like|in)']
+  - id: value
+    title: Value tied to their numbers
+    weight: 2
+    good: The rep links what the agency does to the prospect's own numbers and goals, not a generic pitch.
+    signals: ['for (you|your brand)', 'based on (your|what you)', 'with your (roas|aov|margin|spend)', 'you said', 'you mentioned']
+  - id: next_step
+    title: Clear next step with a date
+    weight: 3
+    metric: next_step
+    good: The call ends with a next step both agree, a date and time booked, and who does what.

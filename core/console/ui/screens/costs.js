@@ -174,7 +174,7 @@
       const sub = mixCard && mixCard.querySelector(".k-sub");
       if (sub) sub.textContent = `product ${p100(now.product)}`;
     }
-    const p100 = (v) => { const a = Math.abs(v); return (v < -0.0001 && a >= 0.05 ? "−" : "") + "₹" + (a >= 99.95 ? "100" : a.toFixed(1)); };
+    const p100 = (v) => { const a = Math.abs(v); return (v < -0.0001 && a >= 0.05 ? "−" : "") + fmt.sym() + (a >= 99.95 ? "100" : a.toFixed(1)); };
 
     /** the ₹100 split, from this window's store sales and orders and the per-order costs on file */
     function split() {
@@ -450,7 +450,7 @@
       let done = false;
       const commit = () => {
         if (done) return; done = true;
-        const v = parseFloat(String(input.value).replace(/[₹,\s]/g, ""));
+        const v = parseFloat(String(input.value).replace(/[^\d.]/g, ""));
         if (!isFinite(v) || v < 0) { restore(); if (input.value.trim()) UI.toast("Enter a cost in rupees.", "warn"); return; }
         if (v === r.unit_cost) { restore(); return; }
         cell.classList.remove("editing"); cell.classList.add("dirty");
@@ -528,10 +528,10 @@
         el.addEventListener("input", () => { save.disabled = !Object.entries(inputs).some(([k, x]) => x.value !== "" && +x.value !== (l.fields.find((z) => z.key === k).value ?? NaN)); });
         el.addEventListener("change", () => el.dispatchEvent(new Event("input")));
         inputs[f.key] = el;
-        const unit = f.unit === "%" ? "%" : f.unit === "money" ? "₹" : "";
+        const unit = f.unit === "%" ? "%" : f.unit === "money" ? fmt.sym().trim() : "";
         return h("label", { class: "costs-loss-f", for: id, title: f.basis || "" },
           h("span", {}, f.label, f.optional ? h("small", {}, " optional") : null),
-          h("span", { class: "costs-loss-in" }, unit === "₹" ? h("i", {}, unit) : null, el, unit === "%" ? h("i", {}, unit) : null),
+          h("span", { class: "costs-loss-in" }, unit && unit !== "%" ? h("i", {}, unit) : null, el, unit === "%" ? h("i", {}, unit) : null),
           /^guess|^assumption/i.test(f.basis || "") ? (() => { const c = K.chip("Guess", "attention"); K.tip(c, f.basis); return c; })() : null);
       });
       save.addEventListener("click", () => {

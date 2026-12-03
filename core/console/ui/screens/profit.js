@@ -208,7 +208,7 @@
     const draw = () => {
       if (st.dist === "adset" && sets.length) K.charts.hist(box, sets.map((r) => ({ value: r.roas, label: r.name })), { fmt: (v) => fmt.roas(v), xLabel: `${K.word("roas")}, 7 days`, unit: "ad sets",
         split: F.be, splitLabel: "Below break-even", marks: ok(F.be) ? [{ value: F.be, label: "b/e" }] : [], label: "ROAS across ad sets", height: 230 });
-      else K.charts.hist(box, cdays, { fmt: (v) => "₹" + v.toFixed(1), xLabel: "Gross profit per ₹1 of spend, per campaign-day", unit: "campaign-days", split: 1, splitLabel: "Loses money",
+      else K.charts.hist(box, cdays, { fmt: (v) => fmt.sym() + v.toFixed(1), xLabel: fmt.cur("Gross profit per ₹1 of spend, per campaign-day"), unit: "campaign-days", split: 1, splitLabel: "Loses money",
         marks: [{ value: 1, label: "b/e" }], label: "Profit per rupee across campaign-days", height: 230 });
     };
     const tools = [K.seg([...(sets.length ? [{ value: "adset", label: "Ad sets" }] : []), { value: "cday", label: "Campaign-days" }], st.dist === "adset" && !sets.length ? "cday" : st.dist,
@@ -424,7 +424,7 @@
           t("Per add to cart", fmt.inr(c.cost_per_atc)),
           t("Cart to sale", fmt.pct(c.atc_to_purchase), "Share of add-to-carts that became purchases."),
           t("Cost per sale", fmt.inr(c.cpa), "Spend ÷ purchases (CPA)."),
-          t("Profit per ₹1", ok(c.profit_roas) ? "₹" + (+c.profit_roas).toFixed(2) : "—", "Gross profit for each rupee of spend (profit ROAS)."))));
+          t(fmt.cur("Profit per ₹1"), ok(c.profit_roas) ? fmt.sym() + (+c.profit_roas).toFixed(2) : "—", fmt.cur("Gross profit for each rupee of spend (profit ROAS).")))));
       // funnel, flagging the step that converts worst against the account
       const steps = [
         { step: "Impressions", value: c.impressions },

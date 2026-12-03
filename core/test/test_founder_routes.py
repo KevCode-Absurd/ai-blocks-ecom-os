@@ -292,3 +292,25 @@ def test_real_engine_reports_for_each_founder_brand(monkeypatch):
         if rec.get("available"):
             assert abs(rec["difference"]) < 0.05
         json.dumps(r, default=str)
+
+
+def test_screens_asking_together_share_one_build(brand, monkeypatch):
+    import threading
+    import time
+    calls = []
+    real = founder_routes._engine_report
+
+    def slow(*a):
+        calls.append(a)
+        time.sleep(0.4)   # a large store's report takes a minute; the overview and Meta screens ask at once
+        return real(*a)
+
+    monkeypatch.setattr(founder_routes, "_engine_report", slow)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(founder_routes.build_report(brand, "2026-11-01", "2026-11-30")))
+          for _ in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(calls) == 1 and len(out) == 3 and all(o is out[0] for o in out)

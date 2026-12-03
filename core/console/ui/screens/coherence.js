@@ -350,7 +350,7 @@
   function pairCheckerCard() {
     const adTa = h("textarea", {
       class: "coh-ta",
-      placeholder: "Paste ad primary text & headline (e.g. Women 45-55, Rs 2,500 only, Free shipping)...",
+      placeholder: `Paste ad primary text & headline (e.g. Women 45-55, ${fmt.currency() === "INR" ? "Rs 2,500" : fmt.inrFull(2500)} only, Free shipping)...`,
     });
     adTa.value = S.pairAdCopy;
     adTa.addEventListener("input", () => { S.pairAdCopy = adTa.value; });

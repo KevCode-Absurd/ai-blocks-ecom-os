@@ -239,6 +239,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if key and not who["bad_key"] and src == "link":
                 self._extra = [("Set-Cookie", self._cookie(key, 31536000))]
             self._by = owner if who.get("via") == "this computer" else (who.get("email") or owner)
+            self._role = who.get("role")   # the CRM shows a rep only their own calls (core/console/crm_routes.py)
             return who
 
         def _cookie(self, value: str, max_age: int) -> str:
@@ -255,8 +256,51 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
 
+        # ---- the agency CRM's public pages (core/crm/public.py): one document or one access checklist per link token,
+        # and the Calendly and Meta lead webhooks. They answer before the sign-in gate and reach nothing else; no brand
+        # id header, no trace on an error, and nothing a client typed is logged.
+        def _public_reply(self, code: int, body: bytes, ctype: str, headers):
+            self._code = code
+            self.send_response(code)
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8" if ctype.startswith("text/") or ctype == "application/json" else ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            self._write(body)
+
+        def _public_ip(self) -> str:
+            return access.client_ip(self.headers, self.client_address[0], self.headers.get("Host"))
+
+        def _public_get(self, u, q: dict):
+            from core.crm import public  # noqa: PLC0415
+            try:
+                r = public.handle_get(R().parents[1], u.path, q, self._public_ip())
+            except Exception:  # noqa: BLE001
+                r = (500, b"Something went wrong. Try again in a minute.", "text/plain", public.HEADERS)
+            self._public_reply(*r)
+
+        def _public_post(self, n: int):
+            from core.crm import public  # noqa: PLC0415
+            if n > public.MAX_BODY:
+                self.close_connection = True
+                return self._public_reply(413, b"That is too large to send.", "text/plain", public.HEADERS)
+            raw = self.rfile.read(n) if n else b""
+            u = urlparse(self.path)
+            origin = self.headers.get("Origin")
+            if origin and origin != "null" and not u.path.startswith("/p/hook/") and urlparse(origin).netloc != (self.headers.get("Host") or ""):
+                return self._public_reply(403, b"A page from another site may not post here.", "text/plain", public.HEADERS)
+            try:
+                r = public.handle_post(R().parents[1], u.path, raw, self.headers, self._public_ip())
+            except Exception:  # noqa: BLE001  (never echo an error here: the body may hold a key the client pasted)
+                r = (500, b"Something went wrong. Try again in a minute.", "text/plain", public.HEADERS)
+            return self._public_reply(*r)
+
         def _gate_get(self, u, q: dict):
             """None: answered here (bad key 403, the ?k= redirect, nobody, GET /api/me, sign-in and sign-out). Else who."""
+            if u.path.startswith("/p/"):
+                self._public_get(u, q)
+                return None
             who = self._who(q)
             if u.path == "/logout":   # the web link's sign-out: end this session, clear the cookie
                 access.end_session(R(), self._key)
@@ -420,7 +464,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     self._ckey, self._cgen = key, cache.gen
                 if p.startswith("desk/"):   # the buyer's desk (PRD-buyer-desk.md): core/console/desk_routes.py
                     from core.console import desk_routes  # noqa: PLC0415
-                    r = desk_routes.handle_get(R(), p, q, {"by": self._by, "nomoney": self._nomoney})
+                    r = desk_routes.handle_get(R(), p, q, {"by": self._by, "nomoney": self._nomoney, "role": getattr(self, "_role", None)})
                     if isinstance(r, tuple):
                         if len(r) == 2:
                             return self._send(200, r[0], r[1])
@@ -606,6 +650,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():   # unread body: never reuse this
                 self.close_connection = True
             n = int(self.headers.get("Content-Length") or 0)
+            if self.path.startswith("/p/"):   # a prospect's signing or access page, or a webhook: core/crm/public.py
+                return self._public_post(n)
             self._raw = self.rfile.read(n) if n else b""
             u = urlparse(self.path)
             q = {k: v[-1] for k, v in parse_qs(u.query).items()}
@@ -668,7 +714,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 if p.startswith("desk/"):   # the buyer's desk: core/console/desk_routes.py
                     from core.console import desk_routes  # noqa: PLC0415
                     return self._send(200, desk_routes.handle_post(R(), p, b if isinstance(b, dict) else {},
-                                                                   {"by": by, "nomoney": self._nomoney}, lock))
+                                                                   {"by": by, "nomoney": self._nomoney, "role": getattr(self, "_role", None)}, lock))
                 if p in ("controls", "controls/check", "ads/refresh", "refresh/meta", "ads/rebuild", "agent/state"):   # owner controls
                     from core.console import controls  # noqa: PLC0415
                     if p == "controls/check":   # read-only connector check through a headless Claude
@@ -858,6 +904,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         except Exception:  # noqa: BLE001  (the first desk request loads them again and reports the error)
             traceback.print_exc()
     threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
+    try:   # today's founder report, built while the page loads (shared with the first screen that asks)
+        from core.console import founder_routes  # noqa: PLC0415
+        founder_routes.prewarm(R())
+    except Exception:  # noqa: BLE001
+        pass
     return httpd
 
 

@@ -11,8 +11,10 @@ asked about courier panels, and the whole-business (founder mode) questions only
     python -m core.pack intake <brand> infer                                     prefill from files the brand already has
     python -m core.pack intake <brand> apply                                     write the brand's files and setup/plan.md
     python -m core.pack intake <brand> status [--json]                           answered, open, not applicable
-    python -m core.pack setup-skill [--out dist] [--kind both|media-buyer-setup|founder-brand-setup]
+    python -m core.pack setup-skill [--out dist] [--kind both|pack|all|<skill name>]
                                                                                  zip the setup skills to ship with the app
+                                                                                 (both: the two setup skills; pack: the
+                                                                                 agency and founder pack skills; all: four)
 
 Answers live in clients/<brand>/setup/answers.yaml with who gave them and when. apply never overwrites a value the
 owner set by hand in founder.yaml or connections.yaml: it only fills what is missing, and lists anything it kept.
@@ -727,8 +729,9 @@ def add_parsers(sub) -> None:
     p.set_defaults(fn=cmd_intake)
     p = sub.add_parser("setup-skill", help="zip the setup skills (SKILL.md + the question bank and lessons) to send with the app")
     p.add_argument("--out", default="dist")
-    p.add_argument("--kind", choices=["both", *SKILLS], default="both",
-                   help="media-buyer-setup (ads only), founder-brand-setup (ads + the whole business), or both")
+    p.add_argument("--kind", choices=[*KINDS, *SKILLS, *PACK_SKILLS], default="both",
+                   help="media-buyer-setup (ads only), founder-brand-setup (ads + the whole business), both of them; "
+                        "d2c-os-agency, d2c-os-founder (the pack skills: where it runs, then setup), pack (those two); or all")
     p.set_defaults(fn=lambda a: (print("\n".join(str(z) for z in export_skills(Path(a.out), a.kind))), 0)[1])
 
 
@@ -738,14 +741,21 @@ SKILLS = {"media-buyer-setup": "founder_mode=no", "founder-brand-setup": "founde
 SKILL_DIR = REPO / ".claude" / "skills"
 SKILL = SKILL_DIR / "media-buyer-setup" / "SKILL.md"
 REFERENCES = ("questions.yaml", "markets.yaml", "connect.yaml", "lessons.md")
+# The two pack skills (core.pack.bundle zips them into the pack's skills/): an agency running many brands, and one
+# founder. Each first asks where the app will run and does that install, then follows the setup skill named here,
+# which ships inside its zip as references/<name>.md, with the pack's INSTRUCTIONS.md.
+PACK_SKILLS = {"d2c-os-agency": "media-buyer-setup", "d2c-os-founder": "founder-brand-setup"}
+KINDS = {"both": list(SKILLS), "pack": list(PACK_SKILLS), "all": [*SKILLS, *PACK_SKILLS]}
+PACK_INSTRUCTIONS = REPO / "docs" / "pack" / "INSTRUCTIONS.md"
 
 
 def export_skill(out: Path, name: str = "media-buyer-setup") -> Path:
     """<name>.zip: the skill folder (SKILL.md, with the question bank, presets, connection steps and lessons as
-    references), ready to add to Claude (Settings > Capabilities > Skills) or drop into .claude/skills/."""
+    references), ready to add to Claude (Settings > Capabilities > Skills) or drop into .claude/skills/. A pack skill
+    also carries the setup skill it builds on, the pack's INSTRUCTIONS.md and anything in its own references/."""
     import zipfile  # noqa: PLC0415
-    if name not in SKILLS:
-        raise ValueError(f"unknown setup skill {name!r}; one of {', '.join(SKILLS)}")
+    if name not in SKILLS and name not in PACK_SKILLS:
+        raise ValueError(f"unknown setup skill {name!r}; one of {', '.join([*SKILLS, *PACK_SKILLS])}")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     z = out / f"{name}.zip"
@@ -753,11 +763,20 @@ def export_skill(out: Path, name: str = "media-buyer-setup") -> Path:
         zf.write(SKILL_DIR / name / "SKILL.md", f"{name}/SKILL.md")
         for n in REFERENCES:
             zf.write(SETUP_DIR / n, f"{name}/references/{n}")
+        if name in PACK_SKILLS:
+            base = PACK_SKILLS[name]
+            zf.write(SKILL_DIR / base / "SKILL.md", f"{name}/references/{base}.md")
+            if PACK_INSTRUCTIONS.is_file():
+                zf.write(PACK_INSTRUCTIONS, f"{name}/references/INSTRUCTIONS.md")
+        own = SKILL_DIR / name / "references"
+        for f in sorted(own.rglob("*")) if own.is_dir() else []:
+            if f.is_file():
+                zf.write(f, f"{name}/references/{f.relative_to(own).as_posix()}")
     return z
 
 
 def export_skills(out: Path, kind: str = "both") -> list[Path]:
-    return [export_skill(out, n) for n in (SKILLS if kind == "both" else [kind])]
+    return [export_skill(out, n) for n in KINDS.get(kind, [kind])]
 
 
 def cmd_intake(a) -> int:

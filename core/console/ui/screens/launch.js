@@ -230,7 +230,7 @@
         if (v === "ABO") S.draft.adsets.forEach((a) => { if (!a.daily_budget) a.daily_budget = Math.round((+c.daily_budget || D.campaign.daily_budget) / S.draft.adsets.length / 100) * 100; });
       }), { help: "CBO lets Meta move one budget between ad sets. ABO fixes a budget per ad set.", more: "launch-structure",
         why: W("structure"), isDefault: () => c.budget_level === dc.budget_level, reset: () => { c.budget_level = dc.budget_level; } }),
-      cbo() ? field("Daily budget", num(() => c.daily_budget, (v) => { c.daily_budget = v; }, { min: D.options.min_daily_budget, prefix: "₹" }),
+      cbo() ? field("Daily budget", num(() => c.daily_budget, (v) => { c.daily_budget = v; }, { min: D.options.min_daily_budget, prefix: fmt.sym().trim() }),
         { help: "What the campaign may spend a day.", more: "launch-budget", why: W("budget"),
           isDefault: () => +c.daily_budget === +dc.daily_budget, reset: () => { c.daily_budget = dc.daily_budget; } })
         : field("Daily budget", h("p", { class: "la-none" }, "Set on each ad set"), {}),
@@ -311,7 +311,7 @@
         { help: "People in these audiences will not see the ads. New-customer ad sets should leave out past buyers.", more: "launch-exclusions",
           why: D.why.exclusions, isDefault: () => JSON.stringify([...(a.exclusions || [])].sort()) === JSON.stringify([...(d.exclusions || [])].sort()),
           reset: () => { a.exclusions = clone(d.exclusions); } }),
-      !cbo() ? field("Daily budget", num(() => a.daily_budget, (v) => { a.daily_budget = v; }, { min: D.options.min_daily_budget, prefix: "₹" }),
+      !cbo() ? field("Daily budget", num(() => a.daily_budget, (v) => { a.daily_budget = v; }, { min: D.options.min_daily_budget, prefix: fmt.sym().trim() }),
         { help: "What this ad set may spend a day.", more: "launch-budget" }) : null);
     return K.card({ id: `la-as-${i}`, title: `Ad set ${i + 1}`, span, tools, body });
   }

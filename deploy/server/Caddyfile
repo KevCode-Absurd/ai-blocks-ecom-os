@@ -1,0 +1,22 @@
+# Caddy in front of AI Blocks D2C OS: https with a free certificate, renewed by itself.
+#
+#   1. Point your domain's DNS (an A record) at this server.
+#   2. Install Caddy (https://caddyserver.com/docs/install), copy this file to /etc/caddy/Caddyfile, put your domain
+#      in place of d2c.example.com, then:  sudo systemctl reload caddy
+#   3. Open https://d2c.example.com and sign in with the brand's console password or a personal link.
+#
+# The console listens on 127.0.0.1:8767 only (Docker publishes it there, or aib-console.service binds it there).
+# Caddy adds the X-Forwarded-For and X-Forwarded-Proto headers, so the console knows each visitor is remote and asks
+# them to sign in, and marks its cookies secure.
+
+d2c.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8767
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+}

@@ -1,0 +1,19 @@
+# A named Cloudflare Tunnel for AI Blocks D2C OS: a fixed https address on your own domain.
+# Copy this file to deploy/tunnel/config.yml, fill in the three values, then run
+#   start-tunnel.ps1 -Named <tunnel name>      (Windows)
+#   bash start-tunnel.sh --named <tunnel name> (Mac or Linux)
+# The steps that make the tunnel and its credentials file are in deploy/tunnel/README.md.
+
+# 1. The tunnel's name (or its ID), from:  cloudflared tunnel create aib-d2c
+tunnel: aib-d2c
+
+# 2. The credentials file that command wrote. It holds the tunnel's secret: keep it out of this folder and out of git.
+#    Windows:      %USERPROFILE%\.cloudflared\<TUNNEL-ID>.json   (write the full path)
+#    Mac, Linux:   ~/.cloudflared/<TUNNEL-ID>.json
+credentials-file: ~/.cloudflared/<TUNNEL-ID>.json
+
+ingress:
+  # 3. Your address. Point it at the tunnel with:  cloudflared tunnel route dns aib-d2c d2c.example.com
+  - hostname: d2c.example.com
+    service: http://127.0.0.1:8767   # the console, on this computer only. Never 0.0.0.0.
+  - service: http_status:404         # anything else is refused

@@ -195,11 +195,14 @@ def brand(root: Path) -> dict:
     name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or ws.get("name") or root.name
     logo_url, logo_transparent = _brand_logo_url(ident, root)
     from core.console.founder_routes import founder_on  # noqa: PLC0415  (founder.yaml says founder_mode: true)
+    from core.engine.currency import brand_currency  # noqa: PLC0415  (brand brain, then workspace.yaml, founder.yaml, INR)
+    from core.crm import install_mode  # noqa: PLC0415  (agency installs get the CRM screens; founders the access checklist)
     identity = {"id": root.name, "name": name, "logo_url": logo_url, "logo_transparent": logo_transparent,
-                "founder_mode": founder_on(root)}
+                "founder_mode": founder_on(root), "currency": brand_currency(root, ident),
+                "install": install_mode(root.resolve().parents[1]), "demo": bool(ws.get("demo"))}
     if not (root / "warehouse.duckdb").exists():   # a new brand: the console still opens (Agent, Settings), data screens wait
         return {**identity, "breakeven_roas": None, "data_from": None, "data_to": None, "orders_to": None,
-                "margin_tier": None, "currency": ws.get("currency") or "INR", "no_data": "No data yet. Run the first sync: python -m core.pack sync " + root.name}
+                "margin_tier": None, "no_data":"No data yet. Run the first sync: python -m core.pack sync " + root.name}
     con = _ro(root)
     try:
         last = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
@@ -214,7 +217,7 @@ def brand(root: Path) -> dict:
         be = None
     from core.connect.meta_pull import API_VERSION  # noqa: PLC0415  (the status bar shows the pinned Meta API version)
     out = {**identity, "breakeven_roas": be, "data_from": str(first), "data_to": str(last), "orders_to": str(orders_to),
-           "margin_tier": tier, "currency": "INR", "meta_api": API_VERSION}
+           "margin_tier": tier, "meta_api": API_VERSION}
     if last is None:   # the warehouse exists but no Meta days are in it yet
         out.update(data_from=None, data_to=None, no_data="No Meta days in the warehouse yet. Pull the history, then sync: "
                                                          "python -m core.pack pull " + root.name + " --account act_<id>")
@@ -437,25 +440,28 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
         store = _ne.overlay_store_daily(store, snap_obj, today_str, w_fallback)
     be = breakeven(root)
     d = _with_gp(d, ratio, w_fallback)
-    # Reconcile any date where account-level totals exist in DuckDB ahead of campaign-level rows
-    # (e.g. partial sync / midnight rollover) so totals stay 1-to-1 with Overview without inventing fake campaign cards.
+    # Totals follow the account row, the same one Overview reads. Where the account is ahead of its campaign rows on a
+    # day, the rest goes into the totals only (no fake campaign card). Two ways that happens: a partial sync or midnight
+    # rollover (no campaign rows yet), and today's live read, which lists only campaigns still live, so a campaign
+    # paused after spending today is in the account total but not in the list.
     d_tot = d
     if not acct.empty:
-        acct_s = acct.copy()
-        acct_s["_date_s"] = pd.to_datetime(acct_s["date"]).dt.strftime("%Y-%m-%d")
-        camp_dates = set(pd.to_datetime(d["date"]).dt.strftime("%Y-%m-%d")) if not d.empty else set()
-        missing_acct = acct_s[~acct_s["_date_s"].isin(camp_dates)].copy()
-        if not missing_acct.empty:
-            has_val = (missing_acct["spend"] > 0) | (missing_acct["purchase_value"] > 0) | (missing_acct["purchases"] > 0)
-            missing_acct = missing_acct[has_val].drop(columns=["_date_s"]).copy()
-            if not missing_acct.empty:
-                for col in num:
-                    if col not in missing_acct.columns:
-                        missing_acct[col] = 0.0
-                if "is_promo_day" not in missing_acct.columns:
-                    missing_acct["is_promo_day"] = False
-                missing_acct = _with_gp(missing_acct, ratio, w_fallback)
-                d_tot = pd.concat([d, missing_acct], ignore_index=True)
+        a = acct.copy()
+        a["date"] = pd.to_datetime(a["date"]).dt.strftime("%Y-%m-%d")
+        for col in num:
+            if col not in a.columns:
+                a[col] = 0.0
+        rest = a.groupby("date")[list(num)].sum()
+        if not d.empty:
+            camp = d.groupby("date")[list(num)].sum().reindex(rest.index).fillna(0.0)
+            rest = (rest - camp).clip(lower=0.0)
+        rest = rest[(rest["spend"] > 0.005) | (rest["purchase_value"] > 0.005) | (rest["purchases"] > 0.005)]
+        if not rest.empty:
+            promo = (a.groupby("date")["is_promo_day"].max() if "is_promo_day" in a.columns
+                     else pd.Series(False, index=rest.index))
+            rest = rest.reset_index()
+            rest["is_promo_day"] = rest["date"].map(promo).fillna(False).astype(bool)
+            d_tot = pd.concat([d, _with_gp(rest, ratio, w_fallback)], ignore_index=True)
     g = d.groupby("campaign_id").agg(campaign=("campaign", "last"), first=("date", "min"), last=("date", "max"),
                                     gross_profit=("gross_profit", "sum"), **{c: (c, "sum") for c in num})
     g = g[g.spend > 0].sort_values("spend", ascending=False)
@@ -626,7 +632,8 @@ def edit_post_purchase(root: Path, body: dict, by: str) -> dict:
     latest = {}
     for r in sorted(rows, key=lambda r: r.get("valid_from") or ""):
         latest[r["key"]] = r.get("value")
-    unit = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("currency", "INR")         if (root / "workspace.yaml").exists() else "INR"
+    from core.engine.currency import brand_currency  # noqa: PLC0415
+    unit = brand_currency(root)
     changed = []
 
     def set_switch(loss: str, on: bool, why_text: str):
@@ -978,13 +985,15 @@ def impact(root: Path, sim=None) -> dict:
         S, V = float(p.S[mask, a:t + 1].sum()), float(p.V[mask, a:t + 1].sum())
         return (S * rest * eff - V) / p.be, S, V
 
+    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    sym = symbol(brand_currency(root))
     for rid, label in (("below_bar", "Cut losing campaigns"), ("no_purchase", "Stop no-sale spend")):
         k = combos(rules["campaign_rules"][rid]["grid"])[0]
         cond = getattr(ctx, rid)(**k)[:, t] & live
         g, S, V = moved_gain(cond)
         names = [p.names[c] for c in np.where(cond)[0]]
         levers.append({"id": rid, "kind": "save", "label": label, "per_month": round(max(g, 0)),
-                       "detail": (f"{len(names)} live campaign(s) under the rule: ₹{S:,.0f} spent for ₹{V:,.0f} in 30 days"
+                       "detail": (f"{len(names)} live campaign(s) under the rule: {sym}{S:,.0f} spent for {sym}{V:,.0f} in 30 days"
                                   if names else "Nothing live is under the rule today"),
                        "items": names[:8], "go": "#actions", "source": "pack rule, last 30 days"})
     try:

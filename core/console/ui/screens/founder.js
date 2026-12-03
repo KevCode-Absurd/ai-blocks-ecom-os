@@ -63,7 +63,7 @@
     return null;
   }
   const money = (v) => fmt.inrFull(v);
-  const bracket = (v) => (ok(v) ? (Math.round(Math.abs(+v)) === 0 ? "₹0" : `(${fmt.inrFull(Math.abs(+v))})`) : "—");
+  const bracket = (v) => (ok(v) ? (Math.round(Math.abs(+v)) === 0 ? fmt.inrFull(0) : `(${fmt.inrFull(Math.abs(+v))})`) : "—");
   /** a number cell: money in brackets for costs, red/green and a sign only for profit and loss */
   function amount(v, { cost = false, pl = false, short = false } = {}) {
     if (!ok(v)) return h("span", { class: "fd-na" }, "—");

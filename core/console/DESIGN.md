@@ -44,6 +44,10 @@ const count = (n) => n >= 1e5 ? trim(n / 1e5) + "L" : inr.format(n);     // impr
 - Money always has a sign when it is a change or a profit/loss: `+₹1.8L`. Under ₹1L
   write it in full (`−₹42,000`), never "K". Use the real minus `−` (U+2212).
 - Never "Rs", never "INR" in the UI. Dates: `26 Nov`, ranges `1 to 26 Nov`, times `10:42`.
+- Other currencies: the brand's currency comes from `GET /api/brand` (brand brain, then `workspace.yaml`, then
+  `founder.yaml`, else INR). `UI.fmt.inr` / `inrFull` / `num` then print its symbol in thousand, million and billion
+  (`$45,200`, `$120K`, `$1.2M`); INR keeps lakh and crore. Write a fixed symbol as `fmt.sym()` and fixed words with ₹ or
+  "rupee" through `fmt.cur(text)`. Python text uses `core/engine/currency.py` (`brand_currency`, `symbol`, `fmt_money`).
 
 **How much text:**
 - Labels ≤ 4 words. Tile labels ≤ 3 words. Buttons are 1 to 2 word verbs.

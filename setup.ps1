@@ -10,18 +10,36 @@ function Say($t) { Write-Host ""; Write-Host "== $t" -ForegroundColor White }
 Write-Host "AI Blocks D2C OS setup" -ForegroundColor White
 
 Say "1/5  Python"
+# Python 3.11 first: the Windows desktop app (AI Blocks D2C OS.exe) is built on 3.11 and uses this .venv for its jobs
+# only when the versions match. Newer Pythons still work for the console and the command line.
 $py = $null
-foreach ($c in @(@("py", "-3.13"), @("py", "-3.12"), @("py", "-3.11"), @("python"), @("python3"))) {
+foreach ($c in @(@("py", "-3.11"), @("python"), @("python3"))) {
   try {
     $v = & $c[0] $c[1..9] -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
-    if ($LASTEXITCODE -eq 0 -and [version]$v -ge [version]"3.11") { $py = $c; break }
+    if ($LASTEXITCODE -eq 0 -and "$v" -eq "3.11") { $py = $c; break }
   } catch {}
 }
 if (-not $py) {
-  Write-Host "Python 3.11 or newer is not installed. Get it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), then run setup again." -ForegroundColor Yellow
+  foreach ($c in @(@("py", "-3.13"), @("py", "-3.12"), @("python"), @("python3"))) {
+    try {
+      $v = & $c[0] $c[1..9] -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+      if ($LASTEXITCODE -eq 0 -and [version]$v -ge [version]"3.11") { $py = $c; break }
+    } catch {}
+  }
+  if ($py) {
+    Write-Host "Python 3.11 was not found, so setup uses Python $v. The console and the commands work, but the desktop app" -ForegroundColor Yellow
+    Write-Host "(AI Blocks D2C OS.exe) is built on 3.11, and with $v its jobs run without some packages. If you will use the" -ForegroundColor Yellow
+    Write-Host "desktop app: install Python 3.11 from https://www.python.org/downloads/, delete the .venv folder, run setup again." -ForegroundColor Yellow
+  }
+}
+if (-not $py) {
+  Write-Host "Python 3.11 is not installed. Get it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), then run setup again." -ForegroundColor Yellow
   exit 1
 }
 Write-Host "using $($py -join ' ') ($v)"
+if ((Test-Path ".venv\pyvenv.cfg") -and -not (Select-String -LiteralPath ".venv\pyvenv.cfg" -Pattern "^version\s*=\s*$([regex]::Escape("$v"))\." -Quiet)) {
+  Write-Host "Note: the .venv folder was made with another Python version. To match the desktop app, delete .venv and run setup again." -ForegroundColor Yellow
+}
 
 Say "2/5  Private environment (.venv)"
 if (-not (Test-Path ".venv\Scripts\python.exe")) { & $py[0] $py[1..9] -m venv .venv }

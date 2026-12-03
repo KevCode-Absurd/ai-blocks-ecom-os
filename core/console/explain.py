@@ -70,6 +70,18 @@ SYSTEM = (
     "Use ONLY numbers in FACTS, formatted like FACTS (₹7.6k, ₹2.96L, ×, %). Never invent or compute new numbers. "
     "Call early confidence an early read; effect_week_inr is an estimate/week. "
     "Name placements, audiences and ads naturally. No headings, lists, markdown, greetings or filler.")
+
+
+def _system(root: Path) -> str:
+    """SYSTEM in the brand's currency: an INR brand gets it exactly as written; a USD brand is shown $7.6K and $2.9M."""
+    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    cur = brand_currency(root)
+    if cur == "INR":
+        return SYSTEM
+    s = symbol(cur)
+    return SYSTEM.replace("(₹7.6k, ₹2.96L, ×, %)", f"({s}7.6K, {s}2.9M, ×, %; money is in {cur})")
+
+
 STRICT = (
     " Your last answer used numbers that are not in FACTS: {bad}. Do not use them. Copy numbers from FACTS exactly, and "
     "where you are unsure, say it in words with no number.")
@@ -126,9 +138,11 @@ def build_facts(root: Path, scope: str, kind: str, section_id: str | None = None
 
 # ------------------------------------------------------------------ number check
 
-NUM = re.compile(r"(?<![\w.])(?P<cur>₹|rs\.?\s?|inr\s?)?(?P<n>\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(?P<d>\d+))?\s?"
-                 r"(?P<u>lakhs?|crores?|cr\b|l\b|k\b|%|x\b|×)?", re.I)
-MULT = {"l": 1e5, "lakh": 1e5, "lakhs": 1e5, "k": 1e3, "cr": 1e7, "crore": 1e7, "crores": 1e7}
+NUM = re.compile(r"(?<![\w.])(?P<cur>₹|rs\.?\s?|inr\s?|[a-z]{0,2}\$|€|£|¥|(?:usd|eur|gbp|aed|aud|cad|sgd)\s?)?"
+                 r"(?P<n>\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(?P<d>\d+))?\s?"
+                 r"(?P<u>lakhs?|crores?|cr\b|l\b|k\b|m\b|bn\b|b\b|%|x\b|×)?", re.I)
+MULT = {"l": 1e5, "lakh": 1e5, "lakhs": 1e5, "k": 1e3, "cr": 1e7, "crore": 1e7, "crores": 1e7, "m": 1e6, "bn": 1e9,
+        "b": 1e9}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                "November", "December"]
@@ -356,7 +370,8 @@ def explain(root: Path, scope: str = "account", kind: str = "account", section_i
             raise ValueError(gate["error"])
         t0 = time.time()
         prompt = _prompt(facts, kind)
-        r = _call(root, SYSTEM, prompt, TIMEOUT, runner)
+        system = _system(root)
+        r = _call(root, system, prompt, TIMEOUT, runner)
         tin, tout = r.get("tokens_in"), r.get("tokens_out")
         if not r.get("ok"):
             return {"text": "", "sentences": [], "model": MODEL, "cached": False, "tokens_in": tin, "tokens_out": tout,
@@ -367,7 +382,7 @@ def explain(root: Path, scope: str = "account", kind: str = "account", section_i
         left = TIMEOUT - (time.time() - t0)
         if v["dropped"] and (len(v["kept"]) < 3 or len(v["dropped"]) > len(v["kept"])) and left > 25:
             bad = sorted({b for d in v["dropped"] for b in d["bad"]})[:12]
-            r2 = _call(root, SYSTEM + STRICT.format(bad=", ".join(bad)), prompt, int(left), runner)
+            r2 = _call(root, system + STRICT.format(bad=", ".join(bad)), prompt, int(left), runner)
             tin, tout = _add(tin, r2.get("tokens_in")), _add(tout, r2.get("tokens_out"))
             if r2.get("ok"):
                 v2 = verify(r2["text"], facts)

@@ -234,6 +234,35 @@ def test_live_intraday_tick_up_between_account_and_campaign_reconciles_parity(tm
     assert ov["kpis"]["spend"] == pf["totals"]["spend"] == 11644.0
 
 
+def test_live_campaign_list_short_of_account_keeps_profit_on_the_account_total(tmp_path: Path):
+    """The live read lists only campaigns still live. A campaign paused after spending today is in the account
+    total but not the list (seen 3 Dec: account 1140.46, two live campaigns 1123.22). Profit totals must still match
+    Overview, and no card is made up for the missing campaign."""
+    today_d = date.today()
+    root = tmp_path / "paused-brand"
+    root.mkdir()
+    (root / "workspace.yaml").write_text("brand: paused-brand\ncurrency: INR\n", encoding="utf-8")
+    _seed_warehouse(root, today_d=today_d)
+    live_dir = root / "outputs" / "live"
+    live_dir.mkdir(parents=True, exist_ok=True)
+    (live_dir / "today.json").write_text(json.dumps({
+        "date": today_d.isoformat(),
+        "as_of": f"{today_d.isoformat()}T11:54",
+        "meta": {"spend": 1140.46, "revenue": 2799.0, "purchases": 1, "impressions": 8223, "link_clicks": 61},
+        "campaigns": [
+            {"id": "c1", "name": "Campaign A", "spend": 642.81, "purchases": 0, "revenue": 0.0, "impressions": 5000, "link_clicks": 40},
+            {"id": "c2", "name": "Campaign B", "spend": 480.41, "purchases": 0, "revenue": 0.0, "impressions": 3000, "link_clicks": 20},
+        ],
+    }), encoding="utf-8")
+    res = numbers_engine.verify_window(root, today_d.isoformat(), today_d.isoformat())
+    assert res["ok"] is True, [c for c in res["checks"] if not c["ok"]]
+    ov = api.today(root, today_d.isoformat(), today_d.isoformat())
+    pf = api.profit(root, today_d.isoformat(), today_d.isoformat())
+    assert ov["kpis"]["spend"] == pf["totals"]["spend"] == 1140.0
+    assert ov["kpis"]["revenue"] == pf["totals"]["purchase_value"] == 2799.0
+    assert sorted(r["campaign_id"] for r in pf["campaigns"]) == ["c1", "c2"]
+
+
 # ------------------------------------------------------------------ 3. Live audit across all configured brands on disk
 
 def test_all_configured_brands_pass_cross_screen_numerical_invariants():

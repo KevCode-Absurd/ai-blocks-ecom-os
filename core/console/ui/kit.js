@@ -67,7 +67,7 @@
      K.prefs.get(key) | .all() | .set(patch) | .on(fn) -> off() | .reset()
        theme system|light|dark, density comfortable|compact, numbers indian|intl, terms plain|expert, range 7d|30d|90d|12m (old), opens today|yesterday|7d|30d|90d,
        motion full|less, rail {pinned, hidden, order}, layout {screenId: {order, hidden}}
-     Number style and currency (from the brand) are applied inside UI.fmt.inr / inrFull / num, so every screen follows.
+     Number style (from prefs) and currency (from the brand) live in UI.fmt.inr / inrFull / num (lib.js), so every screen follows.
      K.appearance() -> the Settings > Appearance card.   K.rail(railEl) is called by lib.js after it builds the rail.
 */
 (() => {
@@ -173,37 +173,12 @@
   function rerender() { dispatchEvent(new HashChangeEvent("hashchange")); }
 
   /* ------------------------------------------------------------------ number style and currency */
-  const CUR = { INR: "₹", USD: "$", EUR: "€", GBP: "£", AUD: "A$", CAD: "C$", SGD: "S$", AED: "AED ", JPY: "¥" };
-  let symbol = "₹";
-  const base = { inr: fmt.inr, inrFull: fmt.inrFull, num: fmt.num };
-  const trim = (x) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""));
-  const sgn = (v, sign) => (v < 0 ? MINUS : sign && v > 0 ? "+" : "");
-  function compact(a, intl) {
-    if (intl) {
-      if (a < 1e3) return { n: String(Math.round(a)), u: "" };
-      if (a < 1e6) return { n: trim(a / 1e3), u: "K" };
-      if (a < 1e9) return { n: trim(a / 1e6), u: "M" };
-      return { n: trim(a / 1e9), u: "B" };
-    }
-    if (Math.round(a) < 1e5) return { n: new Intl.NumberFormat("en-IN").format(Math.round(a)), u: "" };
-    if (a < 1e7) return { n: trim(a / 1e5), u: "L" };
-    return { n: trim(a / 1e7), u: "Cr" };
-  }
-  function patchFmt() {
-    const intl = P.numbers === "intl";
-    if (!intl && symbol === "₹") { Object.assign(fmt, base); return; }
-    const grp = new Intl.NumberFormat(intl ? "en-US" : "en-IN", { maximumFractionDigits: 0 });
-    fmt.inr = (v, { sign = false } = {}) => {
-      if (!ok(v)) return "—";
-      v = +v; const a = Math.abs(v), c = compact(a, intl);
-      return sgn(Math.round(a) === 0 ? 0 : v, sign) + symbol + (c.u ? c.n + c.u : (intl && a >= 1e3 ? grp.format(Math.round(a)) : c.n));
-    };
-    fmt.inrFull = (v, { sign = false } = {}) => (ok(v) ? sgn(Math.round(+v) === 0 ? 0 : +v, sign) + symbol + grp.format(Math.round(Math.abs(+v))) : "—");
-    fmt.num = (v) => { if (!ok(v)) return "—"; v = +v; const c = compact(Math.abs(v), intl); return sgn(v) + c.n + c.u; };
-    if (intl) {   // intl compact for small counts: 91,600 not 91.6K below 100K reads easier, keep grouping
-      const n0 = fmt.num; fmt.num = (v) => (ok(v) && Math.abs(+v) < 1e5 ? sgn(+v) + grp.format(Math.round(Math.abs(+v))) : n0(v));
-    }
-  }
+  // The one money formatter is UI.fmt in lib.js: it takes the brand's currency from /api/brand at boot, and the
+  // person's number style from here. INR follows the style picked (lakh and crore by default); every other currency
+  // always reads in thousand and million.
+  function patchFmt() { fmt.setMoney({ numbers: P.numbers }); }
+  /** "Profit per ₹1 of ads" -> "Profit per $1 of ads" for a USD brand (fixed words written with ₹) */
+  const cur = (s) => fmt.cur(s);
   /** K.money(v, {sign, full}) with the person's style and the brand's currency */
   const money = (v, { sign = false, full = false } = {}) => (full ? fmt.inrFull(v, { sign }) : fmt.inr(v, { sign }));
 
@@ -232,15 +207,15 @@
     spend: "ad-spend", store: "store-sales", meta: "revenue-from-ads" };
   const word = (key, { cap = true } = {}) => {
     const t = TERMS[key]; if (!t) return key;
-    const w = P.terms === "expert" ? t[0] : t[1];
+    const w = cur(P.terms === "expert" ? t[0] : t[1]);
     return cap ? w : w.charAt(0).toLowerCase() + w.slice(1);
   };
   function term(key, { cap = true, help = true } = {}) {
     const t = TERMS[key];
     const el = h("span", { class: "k-term" }, word(key, { cap }));
     if (t && help) {
-      const other = P.terms === "expert" ? t[1] : t[0];
-      tipOn(el, { title: other !== word(key) ? other : null, body: t[2] }, { more: TERM_GUIDE[key] });
+      const other = cur(P.terms === "expert" ? t[1] : t[0]);
+      tipOn(el, { title: other !== word(key) ? other : null, body: cur(t[2]) }, { more: TERM_GUIDE[key] });
     }
     return el;
   }
@@ -1218,7 +1193,8 @@
     body.append(
       row("Theme", null, segOf("theme", [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }])),
       row("Density", "Compact fits more on the screen.", segOf("density", [{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }])),
-      row("Numbers", "Lakh and crore, or thousand and million. The currency comes from the brand.", segOf("numbers", [{ value: "indian", label: `${symbol}1.2L · ${symbol}3.4Cr` }, { value: "intl", label: `${symbol}120K · ${symbol}34M` }])),
+      // the style choice is only for an INR brand: every other currency always reads in thousand and million
+      fmt.currency() === "INR" ? row("Numbers", "Lakh and crore, or thousand and million. The currency comes from the brand.", segOf("numbers", [{ value: "indian", label: "₹1.2L · ₹3.4Cr" }, { value: "intl", label: "₹120K · ₹34M" }])) : "",
       row("Words", "Plain words spell things out; expert terms use the short names.", segOf("terms", [{ value: "plain", label: "Plain words" }, { value: "expert", label: "Expert terms" }])),
       row("Opens on", "The dates the console opens on. A pick in the date menu lasts until the tab is closed.", segOf("opens", [{ value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "90d", label: "90 days" }])),
       row("Motion", "Less motion turns off count-ups and slides.", segOf("motion", [{ value: "full", label: "Full" }, { value: "less", label: "Less" }])));
@@ -2128,9 +2104,8 @@
   window.K = K;
   UI.kit = K;
 
-  /* boot: apply the browser copy now, then the saved copy from the console, and the brand's currency */
+  /* boot: apply the browser copy now, then the saved copy from the console (lib.js sets the brand's currency) */
   apply({});
-  UI.api("/api/brand").then((b) => { if (b && CUR[b.currency] && CUR[b.currency] !== symbol) { symbol = CUR[b.currency]; patchFmt(); } }).catch(() => null);
   UI.api("/api/prefs").then((d) => {
     if (!d || !d.prefs || !Object.keys(d.prefs).length) return;
     const before = P; P = merge(P, d.prefs); ls.set(PKEY, JSON.stringify(P)); apply(before);

@@ -168,9 +168,10 @@ def ramps(ev: pd.DataFrame, k: dict) -> pd.DataFrame:
                    "entity_name": e.entity_name, "old_budget": e.old_budget, "new_budget": e.new_budget, "n_changes": 1, "up": up}
         if cur:
             out.append(cur)
-    r = pd.DataFrame(out)
+    r = pd.DataFrame(out, columns=["event_time", "date", "end_date", "level", "entity_id", "entity_name", "old_budget",
+                                   "new_budget", "n_changes", "up"])   # columns kept when no budget ever changed
     if r.empty:
-        return r
+        return r.drop(columns="up").assign(step_pct=pd.Series(dtype=float))
     r["step_pct"] = (100 * (r.new_budget / r.old_budget - 1)).round(1)
     return r.drop(columns="up").reset_index(drop=True)
 

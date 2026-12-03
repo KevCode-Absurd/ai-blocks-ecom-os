@@ -106,6 +106,14 @@ TASKS = {
         "what": "Interactive chat across all your data, playbooks, live campaigns, and scheduled Meta actions.",
         "other": "Uses the selected model with live account data, 13 Playbooks, and campaign tables in context. Meta execution always runs through Claude Meta MCP.",
     },
+    "sales_calls": {
+        "label": "Reading sales calls",
+        "default": "claude-sonnet-5-5",
+        "claude_only": True,
+        "what": "Reads a call transcript in the agency CRM: summary, pains, budget, objections, next step, fit score and tags.",
+        "why_locked": "Sales calls hold a prospect's words, so they stay on Claude with your plan. You can still pick "
+                      "which Claude model.",
+    },
 }
 
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/@\[\]-]{2,120}")

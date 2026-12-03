@@ -287,7 +287,7 @@
       : gap !== null ? `${Math.round(Math.abs(gap) * 100)}% ${gap < 0 ? "below" : "above"} break-even`
       : activePa === null ? (liveMode ? "Live today" : "Profit unavailable")
       : activePa < 0 ? "Estimated loss" : activePa > 0 ? "Estimated profit" : "Break-even";
-    const say = early ? "Meta purchases lag 2-4h early in the day, so Rs 0 sales right after start is normal."
+    const say = early ? `Meta purchases lag 2-4h early in the day, so ${fmt.currency() === "INR" ? "Rs 0" : fmt.inr(0)} sales right after start is normal.`
       : (overallMode && storePa !== null)
         ? (liveMode
             ? `Today's overall store gross profit minus Meta spend: ${fmt.inr(storePa, { sign: true })} est.`

@@ -329,6 +329,36 @@ def test_sync_end_to_end_writes_a_report(loaded):
     assert any("revenue report counts" in w for w in run["waiting_on_owner"])
 
 
+def test_a_failing_source_step_still_loads_the_warehouse(loaded, monkeypatch):
+    """3 Dec: the store pull crashed after Meta landed new spend in the files, so the warehouse load was skipped and
+    Founder (files) and Overview (warehouse) showed different spend for the same day. The load must run anyway."""
+    from core.connect import sync as S
+    from core.engine import cost_index
+    root, *_ = loaded
+    p = root / "meta" / "insights_account_daily.csv"
+    df = landing.read(p)
+    df.loc[df.date_start == "2026-10-05", "spend"] = "102.04"   # Meta restated the day; the file has it, the warehouse not
+
+    def meta_lands(*_a, **_k):
+        df.to_csv(p, index=False)
+        return {"route": "mcp"}
+
+    def store_breaks(*_a, **_k):
+        raise AttributeError("'str' object has no attribute 'get'")
+    monkeypatch.setattr(S, "fetch_meta", meta_lands)
+    monkeypatch.setattr(S, "fetch_store", store_breaks)
+    monkeypatch.setattr(S, "fetch_costs", lambda *a, **k: {})
+    monkeypatch.setattr(cost_index, "update_daily", lambda *a, **k: {})
+    run = S.sync(root, today=date(2026, 10, 21))
+    assert run["fetch"]["store"]["step_failed"] and "AttributeError" in run["fetch"]["store"]["error"]
+    assert run["loaded"].get("meta_account_daily") == 1
+    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    got = con.execute("SELECT CAST(spend AS DOUBLE) FROM raw.meta_account_daily WHERE date_start = '2026-10-05'").fetchone()[0]
+    con.close()
+    assert got == 102.04
+    assert any(w.startswith("The store step failed") for w in run["waiting_on_owner"])
+
+
 def test_owner_calendar_rules_apply_on_every_draft(tmp_path):
     root = tiny_brand(tmp_path / "brand-r")
     c = landing.read(root / "meta" / "insights_campaign_daily.csv")

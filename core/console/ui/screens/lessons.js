@@ -119,7 +119,7 @@
       for (const m of [0, 1, 2, 3, 4]) {
         const y = Y(KS.target_cpa * m);
         svg.append(sv("line", { x1: L, x2: W - R, y1: y, y2: y, class: m === 1 ? "ls-target" : "gridline" }));
-        const k = (v) => (small && v >= 1000 ? `₹${Math.round(v / 1000)}K` : fmt.inr(v));
+        const k = (v) => (small && v >= 1000 ? `${fmt.sym()}${Math.round(v / 1000)}K` : fmt.inr(v));
         svg.append(sv("text", { x: L - 6, y: y + 3.5, class: ["ls-ax", m === 1 && "strong"].filter(Boolean).join(" "), "text-anchor": "end" }, m === 1 && !small ? `Target ${fmt.inr(KS.target_cpa)}` : k(KS.target_cpa * m)));
       }
       for (let e = Math.ceil(x0); e <= Math.floor(x1); e++) {

@@ -204,8 +204,8 @@ def pace(hist: pd.DataFrame, cal: pd.DataFrame | None, month: str, until: pd.Tim
             "need_day": round(need_day) if need_day is not None else None, "weights": how, "days": rows}
 
 
-def proposals(sp: dict, rv: dict, month: str, today: date) -> list[dict]:
-    """A spend pace proposal when the month will land over or under (dry run, never sent)."""
+def proposals(sp: dict, rv: dict, month: str, today: date, sym: str = "₹") -> list[dict]:
+    """A spend pace proposal when the month will land over or under (dry run, never sent). sym: the brand's currency symbol."""
     out = []
     if sp["state"] in ("over", "under") and sp["days_left"] and sp["run_rate_day"]:
         now, need = sp["run_rate_day"], sp["need_day"] or 0
@@ -215,9 +215,9 @@ def proposals(sp: dict, rv: dict, month: str, today: date) -> list[dict]:
         out.append({"ticket_id": f"T-{today}-P01", "level": "account", "entity_id": "month_pace", "entity_name": f"Spend pace, {month}",
                     "action": "pace_budget", "rule": "pacing", "proposal_only": True, "dry_run": True, "override_allowed": True,
                     "confidence": "medium", "cut_pct": capped,
-                    "why": f"At the last 7 days' rate the month ends at ₹{sp['projected']:,.0f} against a ₹{sp['target']:,.0f} "
-                           f"target ({sp['gap_pct']:+.0%}, {word}). Landing it needs about ₹{need:,.0f} a day for the next "
-                           f"{sp['days_left']} days instead of ₹{now:,.0f}: change the daily budgets by {capped:+d}%"
+                    "why": f"At the last 7 days' rate the month ends at {sym}{sp['projected']:,.0f} against a {sym}{sp['target']:,.0f} "
+                           f"target ({sp['gap_pct']:+.0%}, {word}). Landing it needs about {sym}{need:,.0f} a day for the next "
+                           f"{sp['days_left']} days instead of {sym}{now:,.0f}: change the daily budgets by {capped:+d}%"
                            + (" (one 20% step; the rest needs another step later)" if abs(round(100 * pct)) > MAX_STEP_PCT else "")
                            + "." + (f" Sales are {rv['state'].replace('_', ' ')} ({rv['gap_pct']:+.0%})." if rv.get("gap_pct") is not None else ""),
                     "evidence": {"to_date": sp["to_date"], "target": sp["target"], "projected": sp["projected"],
@@ -253,18 +253,20 @@ def pacing(root: Path, today: date | None = None) -> dict:
         hh = hist.assign(profit=hist.gp - hist.spend)
         profit = pace(hh, cal, month, until, "profit", tg.get("profit"), int(k["history_days"]), float(k["alert_pct"]))
         profit.pop("days", None)
-    tk = proposals(sp, rv, month, today)
+    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    sym = symbol(brand_currency(root))
+    tk = proposals(sp, rv, month, today, sym)
     pb = playbooks.playbooks(root, today, hist, cal, int(k["playbook_horizon_days"]))
     tk += pb.pop("tickets")
     alert = None
     if sp["state"] in ("over", "under"):
         alert = {"kind": sp["state"], "text": f"Spend will land {abs(sp['gap_pct']):.0%} {sp['state']} the month's target "
-                                              f"(₹{sp['projected']:,.0f} vs ₹{sp['target']:,.0f}).", "ticket_id": "P01" if tk else None}
+                                              f"({sym}{sp['projected']:,.0f} vs {sym}{sp['target']:,.0f}).", "ticket_id": "P01" if tk else None}
     elif sp["state"] == "on_pace":
-        alert = {"kind": "on_pace", "text": f"Spend is on pace: ₹{sp['projected']:,.0f} projected vs ₹{sp['target']:,.0f}."}
-    take = (f"₹{sp['to_date']:,.0f} spent in {sp['days_done']} days of {pd.Period(month, 'M').strftime('%B %Y')}"
-            + (f" against ₹{sp['pace_to_date']:,.0f} on pace" if sp.get("pace_to_date") is not None else "")
-            + (f"; projected ₹{sp['projected']:,.0f} of ₹{sp['target']:,.0f}." if sp["target"] else "."))
+        alert = {"kind": "on_pace", "text": f"Spend is on pace: {sym}{sp['projected']:,.0f} projected vs {sym}{sp['target']:,.0f}."}
+    take = (f"{sym}{sp['to_date']:,.0f} spent in {sp['days_done']} days of {pd.Period(month, 'M').strftime('%B %Y')}"
+            + (f" against {sym}{sp['pace_to_date']:,.0f} on pace" if sp.get("pace_to_date") is not None else "")
+            + (f"; projected {sym}{sp['projected']:,.0f} of {sym}{sp['target']:,.0f}." if sp["target"] else "."))
     return {"month": month, "as_of": str(until.date()), "today": str(today), "targets": tg, "knobs": k, "takeaway": take,
             "spend": sp, "revenue": rv, "profit": profit, "alert": alert, "proposals": tk, "dry_run": True, **pb,
             "method": "Each day's share of the month comes from your own weekday pattern and, on sale days in your calendar, "

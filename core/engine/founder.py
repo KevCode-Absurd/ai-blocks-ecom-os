@@ -92,7 +92,11 @@ def load_settings(root: Path) -> dict:
     raw = {}
     if p.exists():
         raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    return _merge(DEFAULTS, raw if isinstance(raw, dict) else {})
+    s = _merge(DEFAULTS, raw if isinstance(raw, dict) else {})
+    if not (isinstance(raw, dict) and raw.get("currency")):   # founder.yaml names no currency: the brand's own, else INR
+        from core.engine.currency import brand_currency  # noqa: PLC0415
+        s["currency"] = brand_currency(root)
+    return s
 
 
 def _owner_notes(root: Path) -> dict[str, tuple[str, str]]:
@@ -204,6 +208,8 @@ class Costing:
             p["unit"] = sum(self.unit_cost.get(c, 0.0) * q for c, q in p["components"])
             p["is_kit"] = bool(self.kit) and all(have.get(c, 0.0) >= q for c, q in self.kit.items())
         self._keys = sorted(self.products, key=len, reverse=True)
+        self._lkeys = [(k, k.lower()) for k in self._keys]
+        self._hits: dict = {}   # names -> match: a store sells a few hundred names across hundreds of thousands of lines
 
     @classmethod
     def load(cls, root: Path, settings: dict | None = None) -> "Costing":
@@ -217,16 +223,16 @@ class Costing:
     def match(self, *names, partial: bool = False) -> str | None:
         """The recipe whose product_match is (case-insensitively) inside one of the names; the longest wins.
         partial=True (the calculator) also accepts a name that is part of exactly one product_match."""
-        low = [str(n or "").strip().lower() for n in names if n and str(n).strip()]
-        for k in self._keys:
-            kl = k.lower()
-            if any(kl in n for n in low):
-                return k
-        if partial:
-            hits = [k for k in self._keys if any(n in k.lower() for n in low)]
-            if len(hits) == 1:
-                return hits[0]
-        return None
+        low = tuple(str(n or "").strip().lower() for n in names if n and str(n).strip())
+        key = (low, partial)
+        if key in self._hits:
+            return self._hits[key]
+        found = next((k for k, kl in self._lkeys if any(kl in n for n in low)), None)
+        if found is None and partial:
+            hits = [k for k, kl in self._lkeys if any(n in kl for n in low)]
+            found = hits[0] if len(hits) == 1 else None
+        self._hits[key] = found
+        return found
 
     def short_name(self, name, title=None) -> str:
         k = self.match(name, title)
@@ -338,8 +344,32 @@ class Tax:
 
 # ------------------------------------------------------------------ loading the landed inputs
 
+_ORDERS_CACHE: dict = {}   # the three order files, parsed once per version (a large store has hundreds of thousands)
+
+
+def _stamp(p: Path):
+    try:
+        st = p.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def _load_orders(root: Path) -> tuple[list[dict], dict[str, list[dict]], dict[str, dict]]:
+    """Read-only for callers: the same lists and dicts come back while the files are unchanged."""
     inp = Path(root) / "inputs"
+    key = str(inp.resolve())
+    sig = tuple(_stamp(inp / n) for n in ("orders.csv", "order_lines.csv", "shipments.csv"))
+    hit = _ORDERS_CACHE.get(key)
+    if hit and hit[0] == sig:
+        return hit[1]
+    res = _load_orders_files(inp)
+    _ORDERS_CACHE.clear()   # one brand at a time: keep memory flat in an agency console
+    _ORDERS_CACHE[key] = (sig, res)
+    return res
+
+
+def _load_orders_files(inp: Path) -> tuple[list[dict], dict[str, list[dict]], dict[str, dict]]:
     orders = _read_csv(inp / "orders.csv")
     lines: dict[str, list[dict]] = {}
     for ln in _read_csv(inp / "order_lines.csv"):
@@ -2103,10 +2133,12 @@ def report(root: Path, start=None, end=None) -> dict:
     # that one setting is worth
     alt = copy.deepcopy(s)
     alt["gst"]["shipping_rates_include_gst"] = not bool(s["gst"].get("shipping_rates_include_gst"))
-    try:
-        other = _build(root, alt, start, end, light=True)
-    except Exception:  # noqa: BLE001  (a sensitivity line never blocks the report)
-        other = None
+    other = None
+    if Tax(s).rate:   # with no GST both readings are the same books: skip the second build (it doubles the time)
+        try:
+            other = _build(root, alt, start, end, light=True)
+        except Exception:  # noqa: BLE001  (a sensitivity line never blocks the report)
+            other = None
     now = bool(s["gst"].get("shipping_rates_include_gst"))
     h = out["headline"]
     out["sensitivity"] = {"shipping_rates_include_gst": {
@@ -2128,7 +2160,7 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
     costing = Costing.load(root, s)
     meta = _load_meta(root)
     meta_val = _load_meta_value(root)
-    raw_orders = _read_csv(root / "inputs" / "orders.csv")
+    raw_orders = _load_orders(root)[0]   # read-only; shared with _order_rows
     newest = [d for d in (_d(o.get("created_at")) for o in raw_orders) if d] + [d for d, _ in meta]
     end_d = _d(end) or (max(newest) if newest else date.today())
     first_data = min(newest) if newest else end_d
@@ -2395,7 +2427,10 @@ def sync_pack(root: Path, rep: dict) -> dict:
     """Hands the founder engine's measured numbers to the media-buyer pack, for a founder-mode brand:
     inputs/cost_assumptions.csv per-order cost rows (computed, marked [observed]) and the 'Break-even (measured)'
     section of brand_brain/09_economics.md. Writes only files that already exist. Returns what changed."""
+    from core.engine.currency import code, symbol  # noqa: PLC0415
     root = Path(root)
+    rep_cur = code(rep.get("currency"))
+    sym = symbol(rep_cur)
     be = rep.get("break_even") or {}
     cur, bl = be.get("current") or {}, be.get("blended") or {}
     if not cur.get("cac"):
@@ -2439,7 +2474,7 @@ def sync_pack(root: Path, rep: dict) -> dict:
         for k, (v, why) in vals.items():
             if k not in seen:
                 rows.append({"key": k, "value": f"{v:g}" if isinstance(v, float) else str(v),
-                             "unit": "%" if k.endswith("_pct") or k.endswith("pct_prepaid") else "INR", "basis": why,
+                             "unit": "%" if k.endswith("_pct") or k.endswith("pct_prepaid") else (rep_cur or "INR"), "basis": why,
                              "valid_from": ""})
         import io  # noqa: PLC0415
         buf = io.StringIO()
@@ -2453,27 +2488,27 @@ def sync_pack(root: Path, rep: dict) -> dict:
         text = md.read_text(encoding="utf-8").replace("\r\n", "\n")
         cf = (cur.get("after_fixed_costs") or {})
         periods = be.get("price_periods") or []
-        per = "; ".join(f"₹{p['price']:,.0f} from {p['from']} to {p['to']} ({p['orders']} single-kit orders, break-even "
+        per = "; ".join(f"{sym}{p['price']:,.0f} from {p['from']} to {p['to']} ({p['orders']} single-kit orders, break-even "
                         f"ROAS {p.get('breakeven_roas') or 'n/a'})" for p in periods)
         wr = cur.get("if_weight_disputes_refunded") or {}
         body = "\n".join([
             "## Break-even (measured)", "",
             f"- Current break-even (the bar the pack judges Meta against): **ROAS {cur.get('roas')}**, or a Meta cost per "
-            f"order of **₹{cur.get('cac'):,.0f}**, at today's kit price ₹{price:,.0f} (prepaid collects "
-            f"₹{pre.get('collected', 0):,.0f}), the last {cur.get('window_days')} days' mix ({mix.get('prepaid', 0):.0%} prepaid), "
+            f"order of **{sym}{cur.get('cac'):,.0f}**, at today's kit price {sym}{price:,.0f} (prepaid collects "
+            f"{sym}{pre.get('collected', 0):,.0f}), the last {cur.get('window_days')} days' mix ({mix.get('prepaid', 0):.0%} prepaid), "
             f"RTO {cod.get('rto_rate', 0):.1%} COD / {pre.get('rto_rate', 0):.1%} prepaid, courier costs from the passbook, "
             f"before GST where it is credited [observed: outputs/founder/report.json break_even.current, {today}].",
-            f"- Blended since launch (both prices): ROAS {bl.get('roas')}, cost per order ₹{(bl.get('cac') or 0):,.0f}, over "
+            f"- Blended since launch (both prices): ROAS {bl.get('roas')}, cost per order {sym}{(bl.get('cac') or 0):,.0f}, over "
             f"{bl.get('orders')} real orders [observed: outputs/founder/report.json break_even.blended, {today}].",
             f"- Price periods: {per or 'none found'} [observed: orders].",
-            f"- Per order: a delivered COD kit leaves ₹{(cod.get('delivered') or {}).get('contribution', 0):,.0f}, a delivered "
-            f"prepaid kit ₹{(pre.get('delivered') or {}).get('contribution', 0):,.0f}; one COD return to origin costs "
-            f"₹{-(cod.get('rto') or {}).get('contribution', 0):,.0f} [observed: break_even.current.per_mode].",
-            f"- If the weight-dispute charges come back: break-even ROAS {wr.get('roas')} (cost per order ₹{(wr.get('cac') or 0):,.0f}).",
-            f"- After fixed costs (₹{cf.get('fixed_costs_month', 0):,.0f} a month over {cf.get('orders_per_month', 0):g} orders a "
-            f"month): ROAS {cf.get('roas')}, cost per order ₹{(cf.get('cac') or 0):,.0f}.",
+            f"- Per order: a delivered COD kit leaves {sym}{(cod.get('delivered') or {}).get('contribution', 0):,.0f}, a delivered "
+            f"prepaid kit {sym}{(pre.get('delivered') or {}).get('contribution', 0):,.0f}; one COD return to origin costs "
+            f"{sym}{-(cod.get('rto') or {}).get('contribution', 0):,.0f} [observed: break_even.current.per_mode].",
+            f"- If the weight-dispute charges come back: break-even ROAS {wr.get('roas')} (cost per order {sym}{(wr.get('cac') or 0):,.0f}).",
+            f"- After fixed costs ({sym}{cf.get('fixed_costs_month', 0):,.0f} a month over {cf.get('orders_per_month', 0):g} orders a "
+            f"month): ROAS {cf.get('roas')}, cost per order {sym}{(cf.get('cac') or 0):,.0f}.",
             "- Meta's pixel records the store order total incl. GST (prepaid too: the discount is off-store); "
-            f"Meta's value per purchase over the window was ₹{(cur.get('meta_value_per_purchase') or 0):,.0f}.",
+            f"Meta's value per purchase over the window was {sym}{(cur.get('meta_value_per_purchase') or 0):,.0f}.",
             "- Per-order costs the pack uses are written to inputs/cost_assumptions.csv by the founder engine [observed].",
             "- Target ROAS: not set by the owner yet. Until it is, the agent judges against the current break-even.", ""])
         i = text.find("## Break-even (measured)")

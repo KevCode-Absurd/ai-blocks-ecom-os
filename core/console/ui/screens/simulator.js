@@ -13,15 +13,15 @@
 
   /* ---------------------------------------------------------------- small helpers */
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const NF = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
-  const trim = (x) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""));
+  /** counts with the brand's grouping (1,23,456 for INR, 123,456 otherwise) */
+  const NF = { format: (n) => new Intl.NumberFormat(UI.fmt.intl() ? "en-US" : "en-IN", { maximumFractionDigits: 0 }).format(n) };
+  /** money in the brand's currency and number style (UI.fmt in lib.js): ₹1.2L for an INR brand, $120K for USD */
   function inr(v, { sign = false, compact = true } = {}) {
     if (v == null || Number.isNaN(+v)) return "–";
-    const a = Math.abs(v), s = Math.round(a) === 0 ? "" : v < 0 ? "−" : sign && v > 0 ? "+" : "";
-    if (!compact || Math.round(a) < 1e5) return s + "₹" + NF.format(Math.round(a));
-    if (a < 1e7) return s + "₹" + trim(a / 1e5) + "L";
-    return s + "₹" + trim(a / 1e7) + "Cr";
+    return compact ? UI.fmt.inr(v, { sign }) : UI.fmt.inrFull(v, { sign });
   }
+  /** fixed words written with ₹ or "rupee", in the brand's currency */
+  const C = (s) => UI.fmt.cur(s);
   const full = (v) => inr(v, { compact: false, sign: true });
   const roas = (x) => (x == null ? "–" : (+x).toFixed(1) + "×");
   const money = (v) => `<span class="num ${v >= 0 ? "simulator-pos" : "simulator-neg"}" title="${esc(full(v))}">${esc(inr(v, { sign: true }))}</span>`;
@@ -262,7 +262,7 @@
           help: "Rules and one-level-down checks the replay says earn money (recommend), against all of them. Avoid: they would have cost money." },
         { id: "sim-flag", label: "Flagged today", value: r ? String(flags) : "—", sub: r ? "to pause" : null,
           help: "Live campaigns, ad sets and ads the recommended rules would pause today. Nothing is paused without you." },
-        { id: "sim-plan", label: "Spend plan", value: plan ? (plan.moved ? inr(plan.d, { sign: true }) : "₹0") : "—", sub: plan ? "a month vs today" : null,
+        { id: "sim-plan", label: "Spend plan", value: plan ? (plan.moved ? inr(plan.d, { sign: true }) : C("₹0")) : "—", sub: plan ? "a month vs today" : null,
           help: plan ? `Profit after ads change for ${plan.name} at the spend set on the curve, for 30 days.` : "Set a spend on the response curve to see the change." },
         { id: "sim-be", label: K.term("be"), value: roas(I.breakeven_roas), sub: `data to ${day(I.last_day)}`,
           help: `Break-even ROAS ${(+I.breakeven_roas).toFixed(2)}×: below it, gross profit does not cover the ad spend.` },
@@ -314,7 +314,7 @@
     if (parts.length > 1 && /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(parts[parts.length - 1])) parts.pop();
     return { name: parts.join(" - ") || fullName, stage };
   }
-  const tickInr = (v) => (Math.abs(v) >= 1e5 ? inr(v) : (v < 0 ? "−" : "") + "₹" + NF.format(Math.round(Math.abs(v) / 100) * 100));
+  const tickInr = (v) => (Math.abs(v) >= 1e5 ? inr(v) : UI.fmt.inrFull(Math.sign(v) * Math.round(Math.abs(v) / 100) * 100));
   function spTrust(cv) {
     const r = cv.curve_reliability || {};
     const err = r.median_30d_total_error, naive = r.naive_median_30d_total_error;
@@ -399,7 +399,7 @@
     function buildLever() {
       const x = camp(), mx = Math.floor(xMaxOf(x) / 100) * 100;
       lever = UI.charts.slider(box.querySelector("#sp-lever"), { min: 0, max: mx, step: 100, value: Math.min(P.spend, mx), label: "Daily budget",
-        left: "₹0", right: tickInr(mx), fmt: (v) => inr(v) + "/day", onInput: (v) => setSpend(v, "lever") });
+        left: C("₹0"), right: tickInr(mx), fmt: (v) => inr(v) + "/day", onInput: (v) => setSpend(v, "lever") });
       lever.el.classList.add("simulator-sp-lever");
       const q = box.querySelector("#sp-q");
       const opts = [
@@ -472,7 +472,7 @@
           <clipPath id="${gid}b"><rect x="0" y="${y0.toFixed(1)}" width="${W}" height="${Math.max(0, H - y0).toFixed(1)}"/></clipPath>
         </defs>
         ${tk.map((v) => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="tick" x="${L - 8}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${esc(yFmt(v))}</text>`).join("")}
-        ${xt.map((v) => `<text class="tick" x="${X(v).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(v === 0 ? "₹0" : tickInr(v))}</text>`).join("")}
+        ${xt.map((v) => `<text class="tick" x="${X(v).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(v === 0 ? C("₹0") : tickInr(v))}</text>`).join("")}
         ${shi > 0 && X(shi) < W - R ? `<rect x="${X(shi).toFixed(1)}" y="${Tp}" width="${(W - R - X(shi)).toFixed(1)}" height="${H - Tp - B}" style="fill:url(#${gid}h)"/>` : ""}
         ${slo > 0 ? `<rect x="${L}" y="${Tp}" width="${Math.max(0, X(slo) - L).toFixed(1)}" height="${H - Tp - B}" style="fill:url(#${gid}h)"/>` : ""}
         ${P.mode === "roas" ? `<rect class="simulator-sp-loss" x="${L}" y="${y0.toFixed(1)}" width="${W - L - R}" height="${Math.max(0, H - B - y0).toFixed(1)}"/>` :
@@ -480,7 +480,7 @@
            <path class="simulator-sp-ar neg" d="${path}L${X(valid[valid.length - 1].s).toFixed(1)},${y0.toFixed(1)}L${X(valid[0].s).toFixed(1)},${y0.toFixed(1)}Z" clip-path="url(#${gid}b)"/>`}
         ${bandPath ? `<path class="simulator-sp-band" d="${bandPath}"/>` : ""}
         <line class="simulator-sp-zero" x1="${L}" x2="${W - R}" y1="${y0.toFixed(1)}" y2="${y0.toFixed(1)}"/>
-        <text class="simulator-sp-zl" x="${W - R - 2}" y="${(y0 - 6).toFixed(1)}" text-anchor="end">${P.mode === "roas" ? "Break-even " + esc(roas(be)) : "Break-even ₹0"}</text>
+        <text class="simulator-sp-zl" x="${W - R - 2}" y="${(y0 - 6).toFixed(1)}" text-anchor="end">${P.mode === "roas" ? "Break-even " + esc(roas(be)) : esc(C("Break-even ₹0"))}</text>
         ${mrPath ? `<path class="simulator-sp-mr" d="${mrPath}"/>` : ""}
         ${P.mode === "roas" ? `<path class="simulator-sp-ln ink" d="${path}"/>` : `<path class="simulator-sp-ln pos" d="${path}" clip-path="url(#${gid}a)"/><path class="simulator-sp-ln neg" d="${path}" clip-path="url(#${gid}b)"/>`}
         ${peak ? `<g class="simulator-sp-peak"><line x1="${X(peak.s).toFixed(1)}" x2="${X(peak.s).toFixed(1)}" y1="${(Y(peak.y) + 6).toFixed(1)}" y2="${y0.toFixed(1)}"/><text x="${X(peak.s).toFixed(1)}" y="${(Y(peak.y) - 9).toFixed(1)}" text-anchor="middle">Peak ${esc(tickInr(peak.s))}/day</text></g>` : ""}
@@ -495,7 +495,7 @@
         <circle class="simulator-sp-hdot" r="4" visibility="hidden"/>
       </svg>`;
       plot.setAttribute("aria-label", `${parseName(x.campaign).name}: ${P.mode === "roas" ? "ROAS" : "profit after ads a day"} by daily spend. Today ${inr(now)} a day; plan ${inr(pl)} a day, ${inr(dGp * 30, { sign: true })} a month.`);
-      box.querySelector("#sp-k-line").textContent = P.mode === "roas" ? "ROAS · dashed: next ₹ earns" : "Profit after ads a day";
+      box.querySelector("#sp-k-line").textContent = P.mode === "roas" ? C("ROAS · dashed: next ₹ earns") : "Profit after ads a day";
     }
 
     /* hover crosshair + drag to set the plan */
@@ -517,7 +517,7 @@
         { value: inr(g * 30, { sign: true }), name: "profit after ads /mo", color: g >= 0 ? "var(--pos)" : "var(--neg)" },
         { value: inr(d * 30, { sign: true }), name: "vs today /mo", color: d >= 0 ? "var(--pos)" : "var(--neg)" },
         { value: s > 0 ? roas(ro) : "off", name: "ROAS", color: "var(--text)" },
-        { value: s > 0 ? roas(mrAt(x, s)) : "–", name: "next ₹ earns", color: "var(--muted)", rule: true },
+        { value: s > 0 ? roas(mrAt(x, s)) : "–", name: C("next ₹ earns"), color: "var(--muted)", rule: true },
         ...(s > 0 && P.mode === "profit" ? (() => { const er = Math.max(0.05, Math.min(0.6, +T.err || 0.3)), r0 = ro || 0;
           return [{ value: `${inr((s * r0 * (1 - er) / be - s) * 30, { sign: true })} to ${inr((s * r0 * (1 + er) / be - s) * 30, { sign: true })}`, name: "likely range /mo", color: "var(--accent)" }]; })() : []),
         ...(s > 0 && (s > shi || s < slo) ? [{ value: "", name: "Not tried at this spend: a guess" }] : [])]), e.clientX, e.clientY);
@@ -537,7 +537,7 @@
       const moved = Math.abs(pl - now) >= 100;
       const big = box.querySelector("#sp-big");
       big.className = "simulator-sp-big num" + (T.low ? " simulator-dim" : "");
-      big.innerHTML = `${moved ? `<span class="simulator-arw ${d >= 0 ? "up" : "down"}" aria-hidden="true">${d >= 0 ? "▲" : "▼"}</span>` : ""}${esc(moved ? inr(d * 30, { sign: true }) : "₹0")}<small>/mo</small>`;
+      big.innerHTML = `${moved ? `<span class="simulator-arw ${d >= 0 ? "up" : "down"}" aria-hidden="true">${d >= 0 ? "▲" : "▼"}</span>` : ""}${esc(moved ? inr(d * 30, { sign: true }) : C("₹0"))}<small>/mo</small>`;
       big.title = full(d * 30) + " a month";
       const allLoss = (x.curve || []).every((p) => p.roas < be);
       const take = !moved ? "At today's spend" : pl === 0 ? "Pause" : `${pl < now ? "Cut" : "Raise"} to ${inr(pl)}/day`;
@@ -547,7 +547,7 @@
       const [slo, shi] = x.spend_range_seen || [0, 0];
       const lo = (vP - vN) * (1 - T.err) / be - (pl - now), hi = (vP - vN) * (1 + T.err) / be - (pl - now);
       box.querySelector("#sp-chips").innerHTML = [
-        moved && T.low ? `<span class="simulator-chip num" tabindex="0" data-simtip="${esc(esc(`Curves miss revenue by about ${Math.round(T.err * 100)}% on this account, more than a simple guess. Read the direction, not the rupees.`))}">Low confidence · ${esc(inr(Math.min(lo, hi) * 30, { sign: true }))} to ${esc(inr(Math.max(lo, hi) * 30, { sign: true }))}</span>` : "",
+        moved && T.low ? `<span class="simulator-chip num" tabindex="0" data-simtip="${esc(esc(C(`Curves miss revenue by about ${Math.round(T.err * 100)}% on this account, more than a simple guess. Read the direction, not the rupees.`)))}">Low confidence · ${esc(inr(Math.min(lo, hi) * 30, { sign: true }))} to ${esc(inr(Math.max(lo, hi) * 30, { sign: true }))}</span>` : "",
         pl > 0 && (pl > shi || pl < slo) ? `<span class="simulator-chip" tabindex="0" data-simtip="${esc(esc(`It has run between ${inr(slo)} and ${inr(shi)} a day. Outside that the curve is a guess.`))}">${ICON.bang}Not tried at this spend</span>` : "",
         allLoss ? `<span class="simulator-chip" tabindex="0" data-simtip="${esc(esc("It loses money at every spend on its curve."))}">${ICON.bang}Loses at every spend</span>` : "",
       ].join("");
@@ -948,7 +948,7 @@
       </div>
       <div class="simulator-line" role="img" aria-label="Every knob setting for this rule: ${list.length} of ${all.length} replayed. Yours ${esc(full(cur.gain))}.">
         <div class="simulator-axis"></div>
-        <div class="simulator-zero" style="left:${X(0)}%"><span>₹0</span></div>
+        <div class="simulator-zero" style="left:${X(0)}%"><span>${esc(C("₹0"))}</span></div>
         ${dots.map((d) => `<button type="button" class="simulator-dot ${best && d.kn === best.kn ? "best" : ""}" style="left:${d.px}%;top:${62 + (d.lane % 2 ? 1 : -1) * Math.ceil(d.lane / 2) * 12}px;--t:${RULE_COLOR[rule]}" data-kn="${esc(JSON.stringify(d.kn))}" data-simtip="${tipOf(d.kn, d.r)}" aria-label="Use this setting, ${esc(full(d.r.gain))}"></button>`).join("")}
         <div class="simulator-mk" style="left:${X(def.gain)}%"><span>${samePick ? "Defaults = today's pick" : "Pack defaults"}</span></div>
         ${pick && !samePick ? `<div class="simulator-mk dash up" style="left:${X(pick.gain)}%"><span>Today's pick</span></div>` : ""}
@@ -1053,7 +1053,7 @@
           </div>
         </div>
         <div class="lever" id="sim-eff">
-          <label for="sim-eff-in">Moved money earns ${info("Share of the rest of the account's ROAS that day. 80% is cautious: the next rupee usually earns a bit less than the average one.")}</label><output class="num" for="sim-eff-in"></output>
+          <label for="sim-eff-in">Moved money earns ${info(C("Share of the rest of the account's ROAS that day. 80% is cautious: the next rupee usually earns a bit less than the average one."))}</label><output class="num" for="sim-eff-in"></output>
           <span>40%</span><input id="sim-eff-in" type="range" min="0.4" max="1.1" step="0.05" value="${R.eff}"><span>110%</span>
         </div>
       </div>
@@ -1384,7 +1384,7 @@
     if (!el) return;
     if (!k || k.status !== "OK") { el.innerHTML = k && k.say ? `<p class="simulator-rk-none">No Meta rankings yet ${info(k.say)}</p>` : ""; return; }
     const cols = Object.values(k.by || {});
-    const roasTxt = (v) => (v == null ? "–" : "₹" + (+v).toFixed(2));
+    const roasTxt = (v) => (v == null ? "–" : UI.fmt.sym() + (+v).toFixed(2));
     el.innerHTML = `<div class="simulator-card simulator-rk">
       <div class="simulator-sec"><h2 class="simulator-h2">Meta's rankings</h2>${info("Meta ranks each ad against ads that competed for the same people: quality (feedback and the page after the click), engagement (stops, reactions, clicks) and conversion (clicks that turn into the goal). Only ads with enough impressions get a rank. Meta keeps no history, so the agent saves a snapshot every day. Bars are shares of the last 7 days' spend; each band shows its Meta ROAS.")}
         <span class="simulator-chip num">7 days to ${esc(k.snapshot)}</span><span class="simulator-chip num">${esc(NF.format(k.snapshots_held))} snapshot${k.snapshots_held === 1 ? "" : "s"} held</span></div>
@@ -1591,11 +1591,11 @@
       </div>
       <div class="simulator-card">
         <div class="simulator-row" style="align-items:center">
-          <div class="simulator-sec"><h3 class="simulator-h3">Effect of each driver</h3>${info((log ? "Times the outcome changes per step of the driver (per doubling, or the step named), others held level. ×1 means no effect. " : "Rupees of gross profit per step of the driver, others held level. ₹0 means no effect. ") + "The line is the 90% range. Solid: firm (passes the false-discovery bar). Hollow: not firm. Teal helps the goal, rose hurts it" + (good_up ? "." : " (cost per sale: lower is better)."))}</div>
+          <div class="simulator-sec"><h3 class="simulator-h3">Effect of each driver</h3>${info(C((log ? "Times the outcome changes per step of the driver (per doubling, or the step named), others held level. ×1 means no effect. " : "Rupees of gross profit per step of the driver, others held level. ₹0 means no effect. ") + "The line is the 90% range. Solid: firm (passes the false-discovery bar). Hollow: not firm. Teal helps the goal, rose hurts it" + (good_up ? "." : " (cost per sale: lower is better).")))}</div>
           <div class="simulator-keys"><span><i class="k-firm"></i>Firm</span><span><i class="k-soft"></i>Not firm</span><span><i class="k-help"></i>Helps</span><span><i class="k-hurt"></i>Hurts</span></div>
         </div>
         <div class="simulator-eff" role="list">
-          <div class="simulator-effax" aria-hidden="true"><span></span><span class="simulator-effaxt"><span class="simulator-effz" style="left:${P(log ? 1 : 0)}%">${log ? "×1" : "₹0"}</span></span><span></span><span></span></div>
+          <div class="simulator-effax" aria-hidden="true"><span></span><span class="simulator-effaxt"><span class="simulator-effz" style="left:${P(log ? 1 : 0)}%">${log ? "×1" : esc(C("₹0"))}</span></span><span></span><span></span></div>
           ${r.multiple.map((m) => {
             const [e, lo, hi] = effOf(m);
             if (e == null) return "";

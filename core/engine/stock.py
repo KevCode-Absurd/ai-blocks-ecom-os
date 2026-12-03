@@ -823,9 +823,9 @@ def _adset_budgets(con) -> dict[str, float]:
 
 
 def proposals(ad: pd.DataFrame, sets: pd.DataFrame, cov: pd.DataFrame, k: dict, today: date, days: int,
-              breakeven: float | None = None, budgets: dict | None = None) -> list[dict]:
+              breakeven: float | None = None, budgets: dict | None = None, sym: str = "₹") -> list[dict]:
     """Tickets, all proposals (dry run): pause sold-out ads, cut ad sets selling what is running out, move that money to
-    in-stock, healthy-margin ad sets, push slow stock at break-even."""
+    in-stock, healthy-margin ad sets, push slow stock at break-even. sym: the brand's currency symbol."""
     budgets = budgets or {}
     out: list[dict] = []
     base = {"rule": "stock_aware", "proposal_only": True, "dry_run": True, "override_allowed": True, "confidence": "medium"}
@@ -837,7 +837,7 @@ def proposals(ad: pd.DataFrame, sets: pd.DataFrame, cov: pd.DataFrame, k: dict, 
             paused_ads.add(r.ad_id)
             out.append({**base, "level": "ad", "entity_id": r.ad_id, "entity_name": r.ad_name, "action": "pause",
                         "why": f"{r.share_sold_out:.0%} of this ad's spend sells products that are sold out "
-                               f"({r.how}). It spent ₹{r.spend:,.0f} in {days} days on things nobody can buy.",
+                               f"({r.how}). It spent {sym}{r.spend:,.0f} in {days} days on things nobody can buy.",
                         "evidence": {"spend": round(r.spend), "window_days": days, "share_sold_out": r.share_sold_out,
                                      "how_products_found": r.how, "top_products": r.top},
                         "spend_at_stake_per_day": round(r.spend * r.share_sold_out / days),
@@ -882,7 +882,7 @@ def proposals(ad: pd.DataFrame, sets: pd.DataFrame, cov: pd.DataFrame, k: dict, 
                             "action": "reallocate_in", "cut_pct": pct,
                             "current_daily_budget": round(budgets[str(r.adset_id)]) if budgets.get(str(r.adset_id)) else None,
                             "proposed_daily_budget": round(budgets[str(r.adset_id)] * (1 + pct / 100)) if budgets.get(str(r.adset_id)) else None,
-                            "why": f"Move part of the ₹{freed:,.0f} a day freed above here: "
+                            "why": f"Move part of the {sym}{freed:,.0f} a day freed above here: "
                                    f"{r.share_healthy + r.share_slow:.0%} of this ad set's spend sells products in stock"
                                    + (f", at a {r.margin:.0%} margin" if pd.notna(r.margin) else "")
                                    + (f", ROAS {r.purchase_value / r.spend:.2f} over {days} days" if r.spend else "") + ".",
@@ -898,7 +898,7 @@ def proposals(ad: pd.DataFrame, sets: pd.DataFrame, cov: pd.DataFrame, k: dict, 
         out.append({**base, "level": "account", "entity_id": "slow_stock", "entity_name": "Slow stock product set",
                     "action": "slow_stock_push",
                     "why": f"{len(slow)} products have more than {k['slow_cover_days']} days of cover"
-                           + (f" (₹{val:,.0f} at cost)" if val else "")
+                           + (f" ({sym}{val:,.0f} at cost)" if val else "")
                            + ". Put them in one catalogue product set and run it with a ROAS goal at their break-even"
                            + (f" (about {bes.median():.2f})" if len(bes) else "")
                            + ": every sale clears stock without losing money on the ad.",
@@ -985,7 +985,8 @@ def _frame(root: Path, today: date | None = None) -> dict:
             con.close()
     from core.console.api import breakeven  # noqa: PLC0415
     be = breakeven(root)
-    tk = proposals(ad, sets, cov, k, today, int(k["spend_days"]), be, budgets)
+    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    tk = proposals(ad, sets, cov, k, today, int(k["spend_days"]), be, budgets, symbol(brand_currency(root)))
     return {"src": src, "k": k, "today": today, "cov": cov, "ad": ad, "sets": sets, "tickets": tk, "be": be,
             "stock_mtime": datetime.fromtimestamp(src["path"].stat().st_mtime).isoformat(timespec="minutes")}
 
@@ -1015,7 +1016,9 @@ def stock(root: Path, today: date | None = None) -> dict:
     spend = float(ad.spend.sum()) if len(ad) else 0.0
     by_status = {s: round(float((ad[f"share_{s}"] * ad.spend).sum()), 0) if len(ad) else 0 for s in (*STATUSES, "untracked")}
     sold_share = by_status["sold_out"] / spend if spend else 0
-    take = (f"₹{by_status['sold_out']:,.0f} of the last {k['spend_days']} days' ad spend ({sold_share:.0%}) went to products that are "
+    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    sym = symbol(brand_currency(root))
+    take = (f"{sym}{by_status['sold_out']:,.0f} of the last {k['spend_days']} days' ad spend ({sold_share:.0%}) went to products that are "
             f"sold out" if spend else "No ad spend in the window") + (
         f"; {_n(counts['low'], 'product is', 'products are')} running low and {_n(counts['slow'], 'is', 'are')} slow."
         if len(tracked) else ".")

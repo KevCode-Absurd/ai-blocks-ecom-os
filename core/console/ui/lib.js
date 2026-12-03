@@ -44,26 +44,73 @@
   };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  /* ------------------------------------------------------------------ formatting (Indian rupee, lakh and crore) */
+  /* ------------------------------------------------------------------ formatting (money in the brand's currency)
+     One formatter for every screen. The currency comes from GET /api/brand (fmt.setMoney at boot); kit.js passes the
+     person's number style. INR reads in lakh and crore (₹45,200, ₹1.2L, ₹3.4Cr, ₹1,23,456) unless the person picked
+     thousand and million in Settings; every other currency always reads in thousand, million and billion ($45,200,
+     $120K, $1.2M, $3.4B, $123,456). Amounts are never converted. core/engine/currency.py formats the same way. */
+  const CUR = { INR: "₹", USD: "$", EUR: "€", GBP: "£", AUD: "A$", CAD: "C$", SGD: "S$", AED: "AED ", JPY: "¥" };
+  const UNIT = { INR: "rupee", USD: "dollar", CAD: "dollar", AUD: "dollar", SGD: "dollar", EUR: "euro", GBP: "pound", AED: "dirham", JPY: "yen" };
+  const MONEY = { code: "INR", sym: "₹", numbers: "indian" };
   const IN = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+  const US = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+  const intlStyle = () => MONEY.code !== "INR" || MONEY.numbers === "intl";
+  const grp = (n) => (intlStyle() ? US : IN).format(n);
   const trim = (x) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""));
   const sgn = (v, sign) => (v < 0 ? MINUS : sign && v > 0 ? "+" : "");
+  /** an amount without sign or symbol: in full under 1L (100,000), then L / Cr, or K / M / B */
+  function compactAmt(a) {
+    if (Math.round(a) < 1e5) return grp(Math.round(a));
+    if (!intlStyle()) return a < 1e7 ? trim(a / 1e5) + "L" : trim(a / 1e7) + "Cr";
+    if (a < 1e6) return trim(a / 1e3) + "K";
+    if (a < 1e9) return trim(a / 1e6) + "M";
+    return trim(a / 1e9) + "B";
+  }
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const parts = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return { y, m, d }; };
 
   const fmt = {
-    /** ₹45,200 below 1L, then ₹1.2L, ₹48L, ₹3.4Cr. {sign:true} adds + to gains. Real minus sign. */
+    /** Money, compact: ₹45,200 below 1L, then ₹1.2L, ₹48L, ₹3.4Cr ($45,200, $120K, $1.2M for USD). {sign:true} adds + to gains. Real minus sign. */
     inr(v, { sign = false } = {}) {
       if (!ok(v)) return "—";
       v = +v; const a = Math.abs(v), s = sgn(Math.round(a) === 0 ? 0 : v, sign);
-      if (Math.round(a) < 1e5) return s + "₹" + IN.format(Math.round(a));
-      if (a < 1e7) return s + "₹" + trim(a / 1e5) + "L";
-      return s + "₹" + trim(a / 1e7) + "Cr";
+      return s + MONEY.sym + compactAmt(a);
     },
-    /** Full with lakh grouping: ₹1,23,456 (tables and edit fields). */
+    /** Money in full: ₹1,23,456 with lakh grouping, $123,456 otherwise (tables and edit fields). */
     inrFull(v, { sign = false } = {}) {
       if (!ok(v)) return "—";
-      v = +v; return sgn(Math.round(v) === 0 ? 0 : v, sign) + "₹" + IN.format(Math.round(Math.abs(v)));
+      v = +v; return sgn(Math.round(v) === 0 ? 0 : v, sign) + MONEY.sym + grp(Math.round(Math.abs(v)));
+    },
+    /** The same two under currency-neutral names (new code should use these). */
+    money(v, o) { return fmt.inr(v, o); },
+    moneyFull(v, o) { return fmt.inrFull(v, o); },
+    /** The brand's currency symbol ("₹", "$", "AED ") and code ("INR", "USD"). */
+    sym() { return MONEY.sym; },
+    currency() { return MONEY.code; },
+    /** The currency's one-unit word for help text: "rupee", "dollar", "euro", "pound" (else the code). */
+    unit() { return UNIT[MONEY.code] || MONEY.code; },
+    /** Text written in ₹ -> the brand's currency; unchanged for an INR brand. "next ₹ earns" -> "next $ earns",
+        "₹1.2L" -> "$120K", "₹3Cr" -> "$30M", "₹1,23,456" -> "$123,456", "rupee" -> "dollar". Amounts are not converted. */
+    cur(text) {
+      if (typeof text !== "string" || MONEY.code === "INR" || !/₹|rupee/i.test(text)) return text;
+      const w = UNIT[MONEY.code] || MONEY.code;
+      return text
+        .replace(/₹\s?(\d[\d,]*(?:\.\d+)?)\s?(L|lakhs?|Cr|crores?)\b/g, (m, n, u) => fmt.inr(parseFloat(n.replace(/,/g, "")) * (/^c/i.test(u) ? 1e7 : 1e5)))
+        .replace(/₹\s?(\d[\d,]*)(\.\d+)?/g, (m, i, d) => MONEY.sym + US.format(+i.replace(/,/g, "")) + (d || ""))
+        .replace(/₹\s?/g, (m) => MONEY.sym.trim() + (m.length > 1 || MONEY.sym.endsWith(" ") ? " " : ""))
+        .replace(/\b([Rr])upee(s?)\b/g, (m, r, s) => (r === "R" ? w.charAt(0).toUpperCase() + w.slice(1) : w) + s);
+    },
+    /** True when money and counts read in thousand and million (every non-INR brand, or an INR brand set to it). */
+    intl() { return intlStyle(); },
+    /** setMoney({currency, numbers}): currency from the brand, numbers "indian" | "intl" from the person's prefs. */
+    setMoney({ currency, numbers } = {}) {
+      if (currency !== undefined) {
+        const c = String(currency || "INR").trim().toUpperCase();
+        MONEY.code = /^[A-Z]{3}$/.test(c) ? c : "INR";
+        MONEY.sym = CUR[MONEY.code] || MONEY.code + " ";
+        if (MONEY.code !== "INR") watchCurrency();
+      }
+      if (numbers !== undefined) MONEY.numbers = numbers === "intl" ? "intl" : "indian";
     },
     /** 5.8×  ({exact:true} gives 5.82×, for tooltips) */
     roas(v, { exact = false } = {}) { return ok(v) ? (+v).toFixed(exact ? 2 : 1).replace(MINUS, "-").replace("-", MINUS) + "×" : "—"; },
@@ -74,13 +121,10 @@
       const t = a < 1 ? a.toFixed(2) : a.toFixed(1).replace(/\.0$/, "");
       return sgn(+t === 0 ? 0 : p, sign) + t + "%";
     },
-    /** Counts: 91,600 below 1L, then 12.3L, 3.4Cr (never 1.2M) */
+    /** Counts: 91,600 below 1L, then 12.3L, 3.4Cr (an INR brand); 91,600, then 123K, 1.2M (every other currency) */
     num(v) {
       if (!ok(v)) return "—";
-      v = +v; const a = Math.abs(v), s = sgn(v);
-      if (Math.round(a) < 1e5) return s + IN.format(Math.round(a));
-      if (a < 1e7) return s + trim(a / 1e5) + "L";
-      return s + trim(a / 1e7) + "Cr";
+      v = +v; return sgn(v) + compactAmt(Math.abs(v));
     },
     /** Signed change chip text: 0.374 -> +37%, -0.044 -> −4.4% */
     delta(v) {
@@ -106,6 +150,47 @@
     time(iso) { const d = new Date(iso); return isNaN(d) ? "—" : d.toTimeString().slice(0, 5); },
     weekday(iso) { const { y, m, d } = parts(iso); return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]; },
   };
+
+  /* A safety net for a brand whose currency is not INR: any fixed word that still says ₹ or "rupee" (older screen code,
+     text the server wrote) is rewritten by fmt.cur as it reaches the page, in text and in tooltip-like attributes.
+     Typed fields are left alone. It never starts for an INR brand, so those pages are exactly as before. */
+  const CUR_ATTRS = ["title", "aria-label", "placeholder", "data-tip", "data-budtip", "data-simtip", "data-label"];
+  const CUR_SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "SELECT", "OPTION"]);
+  const CUR_RE = /₹|rupee/i;
+  let curWatch = null;
+  function curFixEl(el) {
+    for (const a of CUR_ATTRS) {
+      const v = el.getAttribute(a);
+      if (v && CUR_RE.test(v)) { const t = fmt.cur(v); if (t !== v) el.setAttribute(a, t); }
+    }
+  }
+  function curFix(node) {
+    if (node.nodeType === 3) {
+      const p = node.parentNode;
+      if (p && !CUR_SKIP.has(p.nodeName) && !p.isContentEditable && CUR_RE.test(node.data)) { const t = fmt.cur(node.data); if (t !== node.data) node.data = t; }
+      return;
+    }
+    if (node.nodeType !== 1 || CUR_SKIP.has(node.nodeName) || node.isContentEditable) return;
+    curFixEl(node);
+    const walk = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.nodeType === 1) { if (!CUR_SKIP.has(n.nodeName)) curFixEl(n); }
+      else curFix(n);
+    }
+  }
+  function watchCurrency() {
+    if (curWatch || typeof MutationObserver === "undefined" || !document.body) return;
+    curWatch = new MutationObserver((recs) => {
+      if (MONEY.code === "INR") return;
+      for (const r of recs) {
+        if (r.type === "childList") r.addedNodes.forEach(curFix);
+        else if (r.type === "characterData") curFix(r.target);
+        else if (r.type === "attributes" && r.target.nodeType === 1) curFixEl(r.target);
+      }
+    });
+    curWatch.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: CUR_ATTRS });
+    curFix(document.body);
+  }
 
   const dates = {
     ms(iso) { const { y, m, d } = parts(iso); return Date.UTC(y, m - 1, d); },
@@ -1002,6 +1087,7 @@
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   const ORDER = [
     "brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat",
+    "crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding",
     "today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
     "google-overview", "google-keywords", "google-audit",
     "creative-static", "creative-video", "creative-influencers", "creative-google",
@@ -1009,10 +1095,12 @@
     "lp-builder", "lp-cro", "lp-speed",
     "ret-overview", "ret-email", "ret-flows", "ret-messages",
     "profit", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
-    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "setup", "settings",
+    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "access", "setup", "settings",
   ];
-  const GROUP_ORDER = [null, "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS", "Weekly review", "Setup & data"];
+  const GROUP_ORDER = [null, "Clients & pipeline", "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS", "Weekly review", "Setup & data"];
   const GROUP_OF = {
+    "crm-today": "Clients & pipeline", "crm-pipeline": "Clients & pipeline", "crm-calls": "Clients & pipeline", "crm-reps": "Clients & pipeline", "crm-learning": "Clients & pipeline",
+    "crm-contracts": "Clients & pipeline", "crm-onboarding": "Clients & pipeline",
     today: "Meta Ads", manager: "Meta Ads", actions: "Meta Ads", analysis: "Meta Ads",
     plan: "Meta Ads", launch: "Meta Ads", playbooks: "Meta Ads",
     "google-overview": "Google Ads",
@@ -1039,7 +1127,7 @@
     data: "Setup & data", sources: "Setup & data", inputs: "Setup & data", shipping: "Setup & data",
     costs: "Setup & data", capi: "Setup & data", memory: "Setup & data", learn: "Setup & data",
     rules: "Setup & data", log: "Setup & data", traces: "Setup & data", people: "Setup & data",
-    setup: "Setup & data", settings: "Setup & data",
+    access: "Setup & data", setup: "Setup & data", settings: "Setup & data",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
@@ -1338,7 +1426,7 @@
       crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
     }
     const sinfo = document.getElementById("screen-info");
-    if (sinfo) sinfo.replaceChildren(...(sc.about ? [info(sc.about, { label: "About this screen" })] : []));
+    if (sinfo) sinfo.replaceChildren(...(sc.about ? [info(fmt.cur(sc.about), { label: "About this screen" })] : []));
     const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
     if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
@@ -1579,7 +1667,8 @@
     const el = document.getElementById("range");
     let custom = null;
     try { custom = JSON.parse(sess.get("aib-range-custom") || "null"); } catch (e) { custom = null; }
-    const opens = (window.K && window.K.prefs && window.K.prefs.get("opens")) || "today";
+    let opens = (window.K && window.K.prefs && window.K.prefs.get("opens")) || "today";
+    if (state.brand && state.brand.demo && (opens === "today" || opens === "yesterday")) opens = "30d";   // a demo brand has no live day
     state.range = computeRange(sess.get("aib-range-pick") || opens, custom);
     const long = (iso) => fmt.date(iso, { year: true });
     const span = (a, b) => (a === b ? long(a) : fmt.range(a, b));
@@ -1962,6 +2051,7 @@
         if (st && st.state === "done") {
           toast(st.message || "All sources synced.", "ok");
           state.brand = await api("/api/brand", { fresh: true }).catch(() => state.brand);
+          if (state.brand) fmt.setMoney({ currency: state.brand.currency });
           if (state.range) {
             const cust = state.range.preset === "custom" ? state.range.asked : null;
             state.range = computeRange(state.range.preset, cust);
@@ -2550,7 +2640,7 @@
   async function boot() {
     const hideBoot = () => { const b = document.getElementById("aib-boot"); if (b) { b.classList.add("done"); setTimeout(() => b.remove(), 320); } };
     theme(); keys(); buildCopilotTrigger(); clock(); setInterval(clock, 30000); watchTables();
-    try { state.brand = await api("/api/brand"); }
+    try { state.brand = await api("/api/brand"); fmt.setMoney({ currency: state.brand && state.brand.currency }); }
     catch (e) {
       hideBoot();
       state.brand = null;
@@ -2561,12 +2651,20 @@
     }
     const nm = document.getElementById("brand-name");
     if (nm && state.brand && state.brand.name) nm.textContent = state.brand.name;
+    if (state.brand && state.brand.demo && !document.getElementById("aib-demo-note")) {   // workspace.yaml demo: true (core/demo)
+      const note = document.createElement("div");
+      note.id = "aib-demo-note"; note.setAttribute("role", "note");
+      note.textContent = "Demo brand: every number here is made up. Use it to learn the app, not to judge a real business.";
+      note.style.cssText = "padding:6px 16px;font-size:12px;text-align:center;background:var(--surface-2,#f4f0ff);color:var(--text-2,#4b3f72);border-bottom:1px solid var(--border,#e4e0f0)";
+      const main = document.getElementById("main");
+      if (main && main.parentNode) main.parentNode.insertBefore(note, main);
+    }
     loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     loadBrandAvatar(document.getElementById("head-brand-avatar"), state.brand);
     brandSwitcher();
     try { const me = await ((window.ACCESS && window.ACCESS.ready) || api("/api/me")); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
-    if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
-      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = "#setup";
+    if (state.brand && state.brand.no_data) {   // a new brand: an agency opens on Setup; a founder install on the Checklist (what the app can reach)
+      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = state.brand.install === "agency" ? "#setup" : "#access";
     }
     buildRail(); buildRange(); buildExport();
     addEventListener("hashchange", () => show());

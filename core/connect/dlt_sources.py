@@ -22,7 +22,7 @@ import dlt
 import duckdb
 import pandas as pd
 
-from core.connect.landing import read, row_hash
+from core.connect.landing import join_cols, read, row_hash
 
 os.environ.setdefault("RUNTIME__DLTHUB_TELEMETRY", "false")
 
@@ -90,7 +90,7 @@ def prepare(df: pd.DataFrame, key: list[str]) -> pd.DataFrame:
     if missing:
         raise ValueError(f"key columns {missing} not in file")
     df["_row_hash"] = row_hash(df)
-    df["_row_key"] = df[key].agg("\x1f".join, axis=1) if len(key) > 1 else df[key[0]]
+    df["_row_key"] = join_cols(df, key) if len(key) > 1 else df[key[0]]
     if key == list(df.columns[:-2]):  # whole-row key: use the hash, it is shorter
         df["_row_key"] = df["_row_hash"]
     dup = df["_row_key"].duplicated(keep=False)

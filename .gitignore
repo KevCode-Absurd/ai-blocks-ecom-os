@@ -14,6 +14,8 @@ alwayson.lock
 /agency/active.txt
 /agency/autostart_console.py
 /agency/autostart.log
+/agency/crm/
+/agency/profile.yaml
 /pack_versions/*
 !/pack_versions/README.md
 *_PRIVATE.*
@@ -37,3 +39,8 @@ node_modules/
 .codex-attachments/
 .DS_Store
 Thumbs.db
+
+# Local deploy secrets and logs (deploy/).
+/deploy/server/claude.env
+/deploy/tunnel/config.yml
+/deploy/tunnel/console.log

@@ -1,0 +1,26 @@
+# What never goes into the image. Brand data and keys reach the container only through the mounted folders.
+.git
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+dist
+app
+*.exe
+clients/*
+!clients/example-brand
+agency/brands.yaml
+agency/active_brand
+agency/active.txt
+**/.env
+**/.env.*
+!**/.env.example
+**/*.duckdb
+**/*.duckdb.wal
+**/alwayson.db*
+**/.console_password.json
+**/.console_sessions.json
+deploy/server/claude.env
+deploy/tunnel/config.yml
+deploy/tunnel/console.log
+backups

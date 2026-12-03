@@ -43,6 +43,17 @@ def metered(name: str, root: Path, fn, *a, **k):
         m.set(ok=not err, error=str(err)[:300] if err else None)
         return r
 
+
+def guarded(name: str, root: Path, fn, *a, **k):
+    """A fetch step that never stops the sync. One source failing (a connector reply the parser cannot read, a sheet
+    that will not open) used to skip the warehouse load, so the files on disk ran ahead of the warehouse and the
+    Founder screen (files) and Overview (warehouse) showed different numbers. Now the error is kept in the run and
+    the load still runs."""
+    try:
+        return metered(name, root, fn, *a, **k)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}", "step_failed": True}
+
 # ------------------------------------------------------------------ fetch
 
 
@@ -333,6 +344,13 @@ def report_md(brand: str, run: dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def step_errors(run: dict) -> list[str]:
+    """A line for each fetch step that raised (guarded() caught it): the rest of the data still loaded."""
+    return [f"The {k} step failed ({v['error'][:160]}); everything else still loaded. The next sync tries it again."
+            for k, v in (run.get("fetch") or {}).items()
+            if isinstance(v, dict) and v.get("step_failed")]
+
+
 def waiting(root: Path, conn: dict, c: dict) -> list[str]:
     w = []
     if c.get("calendar", {}).get("draft"):
@@ -391,11 +409,11 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
     run: dict = {"brand": root.name, "started": datetime.now().isoformat(timespec="seconds"),
                  "mode": "reload only" if no_fetch else ("full reload" if full else "incremental"), "fetch": {}}
     if not no_fetch:
-        run["fetch"]["meta"] = metered("Meta pull", root, fetch_meta, root, conn, today)
-        run["fetch"]["store"] = metered("store export", root, fetch_store, root, conn)
+        run["fetch"]["meta"] = guarded("Meta pull", root, fetch_meta, root, conn, today)
+        run["fetch"]["store"] = guarded("store export", root, fetch_store, root, conn)
         from core.engine.cost_index import update_daily  # yesterday's orders at yesterday's gold / silver price
-        run["fetch"]["metal_prices"] = metered("cost index (daily metal price)", root, update_daily, root)
-        run["fetch"]["costs"] = metered("Sheets export read (COGS)", root, fetch_costs, root, conn)
+        run["fetch"]["metal_prices"] = guarded("cost index (daily metal price)", root, update_daily, root)
+        run["fetch"]["costs"] = guarded("Sheets export read (COGS)", root, fetch_costs, root, conn)
         if isinstance(conn.get("shipping"), dict) and conn["shipping"].get("route") == "aggregator" and conn["shipping"].get("via") == "api_key":
             try:
                 run["fetch"]["shipping"] = metered("shipping pull", root, fetch_shipping, root, conn, today)
@@ -408,9 +426,9 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
             run["fetch"]["catalog_stock"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
         from core.connect import ad_channels  # other ad channels' spend (Google Ads, the channel CSV); nothing when unset
         if conn.get("ad_channels") or (root / ad_channels.CSV_FILE).exists():
-            run["fetch"]["ad_channels"] = metered("other ad channels' spend", root, ad_channels.fetch, root, conn, today)
+            run["fetch"]["ad_channels"] = guarded("other ad channels' spend", root, ad_channels.fetch, root, conn, today)
         if (root / "warehouse.duckdb").exists():
-            run["fetch"]["calendar"] = calendar_draft.write(root)
+            run["fetch"]["calendar"] = guarded("sales calendar draft", root, calendar_draft.write, root)
     try:   # the creative library (ad lifetime, manifest, copy) from the Meta files and media on disk; local files only,
         # before the warehouse load because the derived creative tables read its manifest
         from core.connect import creative_library
@@ -425,7 +443,7 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
     run["checks"] = checks(root, conn, today)
     if (run["fetch"].get("costs") or {}).get("gold_check"):  # sheet gold rate vs the agent's own daily price
         run["checks"]["gold_check"] = run["fetch"]["costs"]["gold_check"]
-    run["waiting_on_owner"] = waiting(root, conn, run["checks"])
+    run["waiting_on_owner"] = waiting(root, conn, run["checks"]) + step_errors(run)
     run["finished"] = datetime.now().isoformat(timespec="seconds")
     out = root / "outputs" / "sync"
     out.mkdir(parents=True, exist_ok=True)

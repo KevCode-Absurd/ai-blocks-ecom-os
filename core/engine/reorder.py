@@ -1518,7 +1518,8 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
         "items": order_list, "components": comp_info, "locations": loc, "production": production,
         "orders": sorted(open_orders, key=lambda o: o.get("expected_date") or ""),
         "events": _calendar(root, today, s.get("bumps") or []), "needs": needs, "warnings": warnings,
-        "takeaway": _takeaway(counts, cash_needed, cash_out, dead_out, order_list, s), "method": method(s),
+        "takeaway": _takeaway(counts, cash_needed, cash_out, dead_out, order_list, s,
+                              cur=(fs or {}).get("currency", "INR"), gst=bool(gst_rate)), "method": method(s),
     }
 
 
@@ -1541,18 +1542,21 @@ def _chart(y: list, end: date, f: Forecast | None, bt: dict | None, s: dict, tod
             "weeks_actual": list(reversed(wk_actual)), "weeks_ahead": wk_ahead}
 
 
-def _takeaway(counts: dict, need: dict, cash: dict, dead: dict, items: list, s: dict) -> str:
+def _takeaway(counts: dict, need: dict, cash: dict, dead: dict, items: list, s: dict, cur: str = "INR",
+              gst: bool = True) -> str:
+    from core.engine.currency import fmt_money  # noqa: PLC0415  (the brand's currency: $2.5M, not 2,478,159)
+    m = lambda v: fmt_money(v, cur)  # noqa: E731
     now, soon = counts["order_now_total"], counts["order_soon_total"]
     if not now and not soon:
         first = next((p for p in items if p.get("order_by")), None)
         t = (f"Nothing to order in the next {s['soon_days']} days" +
              (f"; the next order is due {first['order_by']} ({first['name']})" if first else "") + ".")
     else:
-        t = f"{now} to order now and {soon} soon, {need['total']:,.0f} with GST."
+        t = f"{now} to order now and {soon} soon, {m(need['total'])}" + (" with GST." if gst else ".")
         if cash.get("short"):
-            t += f" Cash is short by about {cash['gap']:,.0f}: order in the priority list's order."
+            t += f" Cash is short by about {m(cash['gap'])}: order in the priority list's order."
     if dead["value"]:
-        t += f" {dead['value']:,.0f} sits in slow or unsold stock."
+        t += f" {m(dead['value'])} sits in slow or unsold stock."
     return t
 
 

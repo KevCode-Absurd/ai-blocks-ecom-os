@@ -1429,12 +1429,14 @@ def _build_stack_context(
     ctx["time"] = _time_anchor()
 
     # 2. Brand Identity & Safety Mode
-    brand_info: dict[str, Any] = {"name": root.name, "currency": "INR", "breakeven_roas": None}
+    from core.engine.currency import brand_currency  # noqa: PLC0415
+    cur = brand_currency(root)
+    brand_info: dict[str, Any] = {"name": root.name, "currency": cur, "breakeven_roas": None}
     try:
         b = api.brand(root) or {}
         brand_info = {
             "name": b.get("name") or root.name,
-            "currency": b.get("currency") or "INR",
+            "currency": b.get("currency") or cur,
             "breakeven_roas": b.get("breakeven_roas"),
             "data_from": b.get("data_from"),
             "data_to": b.get("data_to"),

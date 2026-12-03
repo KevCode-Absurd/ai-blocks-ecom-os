@@ -131,7 +131,7 @@
     const ch = now ? (after - now) / now : null;
     const row = (label, v, cls) => h("div", { class: ["ax-ba-r", cls] }, h("span", null, label),
       h("span", { class: "ax-ba-t" }, h("i", { class: cls === "after" ? "k-anim" : null, style: { width: Math.max(v ? 1.5 : 0, (v / max) * 100) + "%" } })),
-      h("b", { class: "num" }, v === 0 ? "₹0" : fmt.inr(v)));
+      h("b", { class: "num" }, v === 0 ? fmt.inr(0) : fmt.inr(v)));
     return h("div", { class: "ax-ba", role: "img", "aria-label": `Daily budget ${fmt.inr(now)} to ${fmt.inr(after)}` },
       h("span", { class: "ax-ba-h" }, "Budget / day", ch != null ? h("span", { class: "num" }, after === 0 ? "off" : fmt.delta(ch)) : null),
       row("Now", now, "now"), row("After", after, "after"));
@@ -183,7 +183,7 @@
     if (!note) return null;
     const v = /verdict\s+(\w+)/i.exec(note);
     const verdict = v ? v[1].toLowerCase() : null;
-    const m = /(lost|gained|made|added|saved)\s+₹\s?([\d,]+)/i.exec(note);
+    const m = /(lost|gained|made|added|saved)\s+(?:₹|[A-Z]{0,2}\$|€|£|¥|AED)\s?([\d,]+)/i.exec(note);
     const amt = m ? (/lost/i.test(m[1]) ? -1 : 1) * +m[2].replace(/,/g, "") : null;
     return { verdict, amt, cls: verdict === "avoid" || (amt !== null && amt < 0) ? "neg" : verdict === "recommend" || (amt !== null && amt > 0) ? "pos" : "hold",
       text: note.replace(/^Simulator:\s*/i, "").replace(/;?\s*verdict\s+\w+\.?$/i, "") };
@@ -288,7 +288,7 @@
         : { art: "chart", title: "No priced levers yet",
           hint: "Tests are priced after they run. Pause and budget levers price automatically.",
           action: { label: "Check levers", href: "#analysis" } });
-      else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: "₹ a month", split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
+      else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: fmt.cur("₹ a month"), split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
       return card;
     }
 
@@ -407,7 +407,7 @@
             h("dl", { class: "kv ax-kv" },
               kv("For", a.entity), kv("Level", a.level),
               kv("Spend", ok(a.spend) ? fmt.inr(a.spend) : null), kv("Orders", ok(a.purchases) ? fmt.num(a.purchases) : null),
-              kv("Budget", a.budget_now != null ? fmt.inr(a.budget_now) + " → " + (["pause", "kill"].includes(a.action) ? "₹0" : a.budget_after != null ? fmt.inr(a.budget_after) : "—") : null),
+              kv("Budget", a.budget_now != null ? fmt.inr(a.budget_now) + " → " + (["pause", "kill"].includes(a.action) ? fmt.inr(0) : a.budget_after != null ? fmt.inr(a.budget_after) : "—") : null),
               kv("Route", a.route_why), kv("Undo", a.undo), kv("Reference", h("span", { class: "num" }, a.ticket_id))),
             sim ? h("section", { class: "dr-sec" }, h("h3", null, "12-month replay"), h("p", { class: ["dr-say", sim.cls === "hold" ? null : sim.cls] }, sim.text)) : null,
             facts.length ? h("section", { class: "dr-sec" }, h("h3", null, "Facts"), h("ul", { class: "ax-facts" }, facts.map((f) => h("li", null, f)))) : null,

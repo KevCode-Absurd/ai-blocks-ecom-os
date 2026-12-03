@@ -1,0 +1,110 @@
+# EXAMPLE demo spec. A made-up brand ("Sample Card Co") so anyone can try the app with no live accounts.
+# Copy it to clients/<your-demo>/demo_spec.yaml, add inputs/source/products.json (a store's public product feed, the
+# Shopify /products.json shape) and inputs/source/ad_library/ads.json (ads: id, kind image|video, started "10 Nov 2026",
+# copy), then run:  python -m core.demo build clients/<your-demo>
+# Every number the build writes is made up, and the console shows a "Demo brand" note on every screen.
+demo: true
+seed: 1
+brand:
+  id: sample-card-co
+  name: Sample Card Co
+  store_domain: sample-card-co.example
+  currency: USD
+  timezone: America/New_York
+  utc_offset: '-05:00'
+  market: global_prepaid
+  country: US
+  category: card games
+  meta_account_id: act_000000000000002
+  pixel_id: '100000000000002'
+  page_id: '100000000000003'
+
+history:
+  start: '2026-01-01'
+
+revenue:
+  annual: {2026: 1200000}
+  month_weights: [0.07, 0.07, 0.07, 0.07, 0.07, 0.07, 0.08, 0.08, 0.08, 0.09, 0.12, 0.13]
+  dow_weights: [0.97, 0.95, 0.96, 0.98, 1.02, 1.07, 1.05]
+  noise_pct: 7
+  items_per_order: {1: 0.4, 2: 0.35, 3: 0.25}
+  code_use_share: 0.1
+  repeat_share: {2026: 0.25}
+  return_rate: 0.02
+  chargeback_rate: 0.003
+  free_shipping_over: 35
+  shipping_charge: 5.99
+  sales_tax_rate: 0.07
+
+products:
+  top_n: 20
+  cogs_pct: {Games: 0.28, default: 0.3}
+  heroes: []
+  hero_weight: 6
+  new_launch_boost: 2.0
+  skip_types: []
+  groups: {Games: Games}
+  main_group: Games
+  other_group: Other
+  default_family: Card games
+  families: []
+
+channels: {meta_paid: 0.35, google_cpc: 0.2, email: 0.12, sms: 0.03, organic_search: 0.12, direct: 0.14, social_organic: 0.02, referral: 0.02}
+
+meta:
+  spend_share: 0.14
+  attribution: 7d_click_1d_view
+  aov: 40.0
+  cpm: 13.0
+  link_ctr: 0.012
+  interests: [card games]
+  dpa_primary_text: '{{product.name}}: game night, sorted. Free shipping over $35.'
+  campaigns:
+    - {key: asc, name: 'SC | ASC | Prospecting', type: asc, role: prospecting, share: 0.6, roas: 3.0, start: '2026-01-01', budget: CBO, match: []}
+    - {key: dpa, name: 'SC | Retargeting | DPA', type: dpa, role: retargeting, share: 0.15, roas: 4.5, start: '2026-01-01', budget: CBO, match: []}
+    - {key: test, name: 'SC | Testing (ABO)', type: test, role: testing, share: 0.1, roas: 1.9, start: '2026-01-15', budget: ABO, match: []}
+    - {key: bfcm, name: 'SC | BFCM 2026', type: sale, role: sale, share: 0.2, roas: 3.8, start: '2026-11-19', end: '2026-12-02', budget: CBO, event: BFCM 2026, match: []}
+  paused_after_spending: [test]
+
+google:
+  spend_share: 0.06
+  campaigns:
+    - {id: '22000000001', name: 'Search | Brand', type: SEARCH, share: 0.3, roas: 9.0, brand: true}
+    - {id: '22000000002', name: 'PMax | All Products', type: PERFORMANCE_MAX, share: 0.7, roas: 4.0}
+  search_terms:
+    - [sample card co, EXACT, 'Search | Brand', Brand, .7, 1.1, 9]
+    - [sample card game, PHRASE, 'Search | Brand', Brand, .3, 1.0, 8]
+  rsas:
+    - ['Search | Brand', Brand, RSA, 'Sample Card Co Official|Free Shipping Over $35', 'Card games for game night.', GOOD]
+
+site:
+  landing_pages: [/, /collections/all]
+
+retention:
+  campaign_themes: [New game drop]
+
+creative:
+  voice: Friendly and playful. Short lines.
+  personas:
+    - {name: Game night host, description: Buys games for friends.}
+  banned_claims: [best game ever]
+  must_use: [the offer]
+
+costs:
+  shipping_per_order: 4.0
+  packaging_per_order: 0.45
+  gateway_fee_pct: 2.9
+  gateway_fee_fixed: 0.30
+  reverse_shipping_per_return: 6.5
+  chargeback_fee: 15
+  restock_loss_pct: 35
+  platform: {name: Shopify, monthly: 399}
+  apps_monthly: [{name: Email app, amount: 300}]
+  opex_items:
+    - {name: Team, amount: 9000, category: employees}
+  stock_lead_time_days: 60
+  opening_cash: 200000
+  loans: []
+
+calendar:
+  - {event_name: BFCM 2026, start_date: '2026-11-19', end_date: '2026-12-02', event_type: sale, discount_pct: 25, is_sale: true}

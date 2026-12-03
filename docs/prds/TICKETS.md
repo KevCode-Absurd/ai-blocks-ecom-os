@@ -66,3 +66,35 @@
 | T10.7 | Phase 10 | PRD-09 | Console UI | `core/console/ui/**`: premium polish, rename, PWA manifest + service worker, dead CSS/JS, first paint | DONE |
 | T10.8 | Phase 10 | PRD-09 | Agents, Knowledge & Tests | `agents/**`, `knowledge/**`, test infrastructure: dead files, slowest tests report | DONE |
 | T10.9 | Phase 10 | PRD-09 | Coordinator | Browser check of both brands, desktop app build, server running for the owner | DONE (desktop exe not rebuilt this phase) |
+
+## Phase 11: demo brand and client pack (PRD-10)
+
+| Ticket | Phase | PRD | Owner | Deliverable | Status |
+|---|---|---|---|---|---|
+| T11.1 | Phase 11 | PRD-10 | Coordinator | Currency follows the brand: `api.brand()` and the UI money formatter use the brand's currency (USD shows $, K and M) | DONE |
+| T11.2 | Phase 11 | PRD-10 | Data Engineer | `core/demo/` seeded generator: reads `clients/<brand>/demo_spec.yaml`, writes every raw Meta, store, cost, Google, GA4, shipping, stock, calendar and retention file, runs the sync | DONE |
+| T11.3 | Phase 11 | PRD-10 | Data Engineer | Demo brand spec and brand files (Brand Brain, theme, goal, founder, tuning, offline connections); economics checked against the spec | DONE |
+| T11.4 | Phase 11 | PRD-10 | Creative Engineer | Real Ad Library ads into the creative library; Gemini tag, script beats, visual tags, regression and deep pass on the demo brand | DONE |
+| T11.5 | Phase 11 | PRD-10 | Coordinator | Agent outputs (pack run, act daily, value rules, desks) and a screen-by-screen browser check with numbers tied out | DONE (pack run, act daily, value rules; Overall Brand, Meta and Founder screens checked in the browser) |
+| T11.6 | Phase 11 | PRD-10 | Release Engineer | Bundle fix (root files and `.claude/` reach the pack; generic only) | DONE |
+| T11.7 | Phase 11 | PRD-10 | Release Engineer | `deploy/tunnel/` (Cloudflare Tunnel), `deploy/server/` (Docker, compose, systemd, Caddy), Windows desktop notes and Python 3.11 pin | DONE |
+| T11.8 | Phase 11 | PRD-10 | Release Engineer | Two skills (`d2c-os-agency`, `d2c-os-founder`), pack `README.md` and `INSTRUCTIONS.md`, skills zipped into the pack | DONE |
+| T11.9 | Phase 11 | PRD-10 | Coordinator | How-it-works document, end to end, with demo brand examples | DONE |
+| T11.10 | Phase 11 | PRD-10 | Coordinator | Tests (generator ties out, currency, bundle has no client data), full suite, browser QA | DONE (full suite green except one data-freshness check on a live brand between syncs) |
+
+## Phase 12: the agency CRM, call scoring and coaching (PRD-11)
+
+| Ticket | Phase | PRD | Owner | Deliverable | Status |
+|---|---|---|---|---|---|
+| T12.1 | Phase 12 | PRD-11 | CRM Engineer | `core/crm/` store (SQLite, chained change log, migrations), install mode, `agency/.env` key file, `.gitignore` and pack wall | DONE |
+| T12.2 | Phase 12 | PRD-11 | CRM Engineer | Lead intake: CSV, Calendly (CSV and signed webhook), Google Calendar (ICS file and feed), Meta lead forms (CSV and signed webhook), dedupe by email then domain | DONE |
+| T12.3 | Phase 12 | PRD-11 | CRM Engineer | Proposals and contracts from templates, signing links, simple e-signature and signed record; access page and Create client; access Checklist for every install | DONE |
+| T12.4 | Phase 12 | PRD-11 | Call Sources Engineer | `core/crm/sources.py`: Zoom, Google Meet, Fireflies pulls (read only), recorder webhook, VTT, SRT, TXT, DOCX, JSON and audio (faster-whisper, optional); match to lead and rep; consent gate | DONE (live services not tested) |
+| T12.5 | Phase 12 | PRD-11 | Coaching Engineer | `core/crm/coach.py` and `core/crm/rubrics/`: editable rubrics, rules metrics and scoring, Claude scoring on the plan with quote checks, follow-up draft, suggested stage | DONE |
+| T12.6 | Phase 12 | PRD-11 | Coaching Engineer | Rep scorecards, company learning (moments, objections with win rates, criteria against winning with sample sizes), playbook the owner approves, weekly coaching note draft | DONE |
+| T12.7 | Phase 12 | PRD-11 | Console Engineer | `crm_routes.py` (rep scope from console roles, calls, call page, clips, uploads, pulls, rubrics, coaching, learning, demo), `public.py` calls webhook, role passed to desk routes | DONE |
+| T12.8 | Phase 12 | PRD-11 | Console UI | Screens: Sales today, Pipeline (side panel, My leads, keys), Calls, call page, Coaching, Learning, Contracts, Onboarding, Checklist; `crm.css` | DONE |
+| T12.9 | Phase 12 | PRD-11 | Data Engineer | `core/crm/demo.py`: 3 reps, 25 leads, about 35 calls, marked demo, seed and clear | DONE |
+| T12.10 | Phase 12 | PRD-11 | QA | `test_crm.py`, `test_crm_console.py`, `test_crm_coach.py`; console, models, pack and desktop suites; browser check at desktop and phone widths | DONE |
+| T12.11 | Phase 12 | PRD-11 | Docs | `docs/pack/CRM.md` (in the pack), this PRD, CRM sections in the pack README, INSTRUCTIONS and the agency skill | DONE |
+| T12.12 | Phase 12 | PRD-11 | Coordinator | Link `CRM.md` from `HOW_IT_WORKS.md`, review, commit | DONE (linked; commit waits for the owner) |

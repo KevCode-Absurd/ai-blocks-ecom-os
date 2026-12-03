@@ -1,0 +1,52 @@
+# AI Blocks D2C OS on your own server: the console and the always-on agent.
+#
+#   cd <the pack folder>
+#   AIB_UID=$(id -u) docker compose -f deploy/server/docker-compose.yml build
+#   docker compose -f deploy/server/docker-compose.yml run --rm console claude          # sign Claude in, once
+#   docker compose -f deploy/server/docker-compose.yml run --rm console python -m core.pack setup
+#   docker compose -f deploy/server/docker-compose.yml run --rm console python -m core.console.access password clients/<brand>
+#   docker compose -f deploy/server/docker-compose.yml up -d
+#
+# Every step, with what you should see, is in deploy/server/README.md.
+name: aiblocks-d2c-os
+
+x-app: &app
+  build:
+    context: ../..                      # the pack folder
+    dockerfile: deploy/server/Dockerfile
+    args:
+      AIB_UID: ${AIB_UID:-1000}         # your user id on the server (id -u), so the mounted folders stay yours
+  image: aiblocks-d2c-os:local
+  restart: unless-stopped
+  volumes:
+    - ../../clients:/app/clients        # every brand's data, keys (.env), warehouse and outputs: back this up
+    - ../../agency:/app/agency          # the brand list and the active brand
+    - claude-config:/var/lib/aib/claude # the Claude sign-in for the owner's plan
+  env_file:
+    - path: ./claude.env                # optional: CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` (never an API key)
+      required: false
+  environment:
+    TZ: ${TZ:-UTC}                      # the daily run is at 07:00 in this time zone (or the brand's alwayson.timezone)
+
+services:
+  console:
+    <<: *app
+    ports:
+      - "127.0.0.1:${AIB_PORT:-8767}:8767"   # this server only. Caddy or a tunnel carries https traffic to it
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8767), 3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  alwayson:
+    <<: *app
+    # Wakes every brand in turn, each behind its own lock and brand wall: the daily sync at 07:00, the Monday review,
+    # the approval watch. Scheduled work is scripts; the AI runs only for questions. Every 15 minutes by default.
+    command: ["sh", "-c", "while true; do python -m core.alwayson tick all; sleep $${AIB_TICK_SECONDS:-900}; done"]
+    environment:
+      TZ: ${TZ:-UTC}
+      AIB_TICK_SECONDS: ${AIB_TICK_SECONDS:-900}
+
+volumes:
+  claude-config:

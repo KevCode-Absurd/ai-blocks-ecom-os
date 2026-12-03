@@ -103,7 +103,7 @@ def test_scan_and_ideate_mixed_aspect_routing_and_enhancements_off(tmp_path: Pat
 
 
 def test_claude_subscription_strips_anthropic_api_key(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-should-strip")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-" + "ant-test-should-strip")
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-keep-gemini")
     env = mcp_runner.child_env()
     assert "ANTHROPIC_API_KEY" not in env

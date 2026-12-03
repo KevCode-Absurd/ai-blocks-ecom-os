@@ -1,0 +1,24 @@
+# One pass of the always-on agent for every brand (python -m core.alwayson tick all). aib-alwayson.timer starts it
+# every 15 minutes. The agent's own timers decide what runs: the daily sync at 07:00, the Monday review, the approval
+# watch. Scheduled work is scripts; the AI runs only for questions, on the owner's Claude plan.
+#
+#   sudo cp deploy/server/aib-alwayson.service deploy/server/aib-alwayson.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now aib-alwayson.timer
+#
+# Run `python -m core.alwayson init all` once first (as aib, in the pack folder). Ask the owner before you enable it.
+
+[Unit]
+Description=AI Blocks D2C OS always-on pass (every brand)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=aib
+Group=aib
+WorkingDirectory=/opt/aiblocks-d2c-os
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/opt/aiblocks-d2c-os/.venv/bin/python -m core.alwayson tick all
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077

@@ -17,17 +17,15 @@
 
   /* ---------------------------------------------------------------- helpers */
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const NF = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
-  const trim = (x) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""));
+  /** money in the brand's currency and number style (UI.fmt in lib.js): ₹1.2L for an INR brand, $120K for USD */
   function inr(v, { sign = false, compact = true } = {}) {
     if (v == null || Number.isNaN(+v)) return "–";
-    const a = Math.abs(v), s = Math.round(a) === 0 ? "" : v < 0 ? "−" : sign && v > 0 ? "+" : "";
-    if (!compact || Math.round(a) < 1e5) return s + "₹" + NF.format(Math.round(a));
-    if (a < 1e7) return s + "₹" + trim(a / 1e5) + "L";
-    return s + "₹" + trim(a / 1e7) + "Cr";
+    return compact ? UI.fmt.inr(v, { sign }) : UI.fmt.inrFull(v, { sign });
   }
-  /** chart ticks: never K; thousands rounded to 100 */
-  const tick = (v) => (v >= 1e5 ? "₹" + trim(v / 1e5) + "L" : "₹" + NF.format(Math.round(v / 100) * 100));
+  /** fixed words written with ₹ or "rupee", in the brand's currency */
+  const C = (s) => UI.fmt.cur(s);
+  /** chart ticks: in full under 1L, thousands rounded to 100 */
+  const tick = (v) => (v >= 1e5 ? UI.fmt.inr(v) : UI.fmt.inrFull(Math.round(v / 100) * 100));
   const roas = (x) => (x == null ? "–" : (+x).toFixed(1) + "×");
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const day = (s) => { if (!s) return "–"; const [y, m, d] = String(s).slice(0, 10).split("-").map(Number); return `${d} ${MON[m - 1]}${y ? " " + y : ""}`; };
@@ -140,7 +138,7 @@
     const trustBody = div("bud-trust"); trustBody.innerHTML = action(cv, T);
     const margBody = div("bud-marg"), shareBody = div("bud-share"), cmpBody = div("bud-compare");
     const curvesBody = div("bud-curvesw");
-    curvesBody.innerHTML = `<div class="budget-keys" aria-hidden="true"><span><i class="k-ln"></i>ROAS</span><span><i class="k-mr"></i>Next ₹ earns</span><span><i class="k-be"></i>Break-even ${esc(roas(be))}</span>
+    curvesBody.innerHTML = `<div class="budget-keys" aria-hidden="true"><span><i class="k-ln"></i>ROAS</span><span><i class="k-mr"></i>${esc(C("Next ₹ earns"))}</span><span><i class="k-be"></i>Break-even ${esc(roas(be))}</span>
         <span><i class="k-loss"></i>Under break-even</span><span><i class="k-today"></i>Today</span><span><i class="k-plan"></i>Plan</span><span><i class="k-hatch"></i>Not tried yet</span></div>
       <div class="budget-grid" id="bud-curves"></div>`;
     const hasCmp = live.some((c) => (c.verdict === "step_down" || c.verdict === "pause") && c.gp_per_day_now != null);
@@ -149,14 +147,14 @@
         help: "Grey is today's daily spend; the black arrow ends on the plan (hatched when it cuts). The dotted tick is the campaign's own record. Profit is what the move does to profit after ads in a month. Lock keeps a campaign as it is; pause frees its money for the others." }),
       K.card({ id: "trust", title: "Curve accuracy", span: 4, sub: T.low ? "low confidence" : "beats a guess", body: trustBody,
         help: `How far the curves' 30-day revenue forecast missed on held-out days, against a simple guess (last month repeated). Lower is better. ${(T.r.how || "")}` }),
-      K.card({ id: "marginal", title: "Next ₹ earns", span: 6, sub: `b/e ${roas(be)}`, body: margBody,
-        help: `What the next rupee of spend earns back in each campaign, from its curve. Under break-even (${roas(be)}) the next rupee loses money, so it is the first to cut; the highest is the first to get more.` }),
+      K.card({ id: "marginal", title: C("Next ₹ earns"), span: 6, sub: `b/e ${roas(be)}`, body: margBody,
+        help: C(`What the next rupee of spend earns back in each campaign, from its curve. Under break-even (${roas(be)}) the next rupee loses money, so it is the first to cut; the highest is the first to get more.`) }),
       K.card({ id: "share", title: "Budget split", span: 6, sub: "today vs plan", body: shareBody,
         help: "How the total daily budget splits across campaigns today and in the plan. Moving the slider redraws the plan column." }),
       hasCmp ? K.card({ id: "compare", title: "Step down or pause", span: 12, body: cmpBody,
-        help: "Profit after ads a month at each choice, from the curve. Pausing earns ₹0 here; the money it frees can then go to a campaign that earns more." + (T.low ? " Low confidence: read the order, not the exact rupees." : "") }) : null,
+        help: C("Profit after ads a month at each choice, from the curve. Pausing earns ₹0 here; the money it frees can then go to a campaign that earns more." + (T.low ? " Low confidence: read the order, not the exact rupees." : "")) }) : null,
       K.card({ id: "curves", title: "Response curves", span: 12, sub: `${live.length} campaigns · slope ${(cv.pooled_elasticity ?? 0).toFixed(2)}`, body: curvesBody,
-        help: `Does ROAS hold as budget grows? Each curve is ROAS against daily spend (solid) and what the next rupee earns (dashed). Typical slope ${(cv.pooled_elasticity ?? 0).toFixed(2)}: 1 means ROAS holds as you scale, lower means it falls faster. Campaigns without enough spend changes of their own use the account's typical slope. Hover a curve for any spend.` }),
+        help: C(`Does ROAS hold as budget grows? Each curve is ROAS against daily spend (solid) and what the next rupee earns (dashed). Typical slope ${(cv.pooled_elasticity ?? 0).toFixed(2)}: 1 means ROAS holds as you scale, lower means it falls faster. Campaigns without enough spend changes of their own use the account's typical slope. Hover a curve for any spend.`) }),
     ].filter(Boolean));
     bindTips(root);
     const st = root.querySelector("#bud-steptest-go");
@@ -268,7 +266,7 @@
       const gp = best.spend * (best.roas || 0) / be - best.spend;
       UI.tip.show(UI.tip.rows(inr(best.spend) + "/day", [
         { value: roas(best.roas), name: "ROAS", color: "var(--text)" },
-        { value: roas(best.marginal_roas), name: "next ₹ earns", color: "var(--muted)", rule: true },
+        { value: roas(best.marginal_roas), name: C("next ₹ earns"), color: "var(--muted)", rule: true },
         { value: inr(gp * 30, { sign: true }), name: "profit after ads /mo", color: gp >= 0 ? "var(--pos)" : "var(--neg)" },
         ...(guess ? [{ value: "", name: "Not tried at this spend: a guess" }] : [])]), e.clientX, e.clientY);
     };
@@ -294,7 +292,7 @@
         <footer>
           <span class="num"><b>${esc(inr(c.spend_now))}</b>/day</span>
           <span class="num">${c.roas_now != null && c.roas_now < be ? arrow(-1) : ""}<b>${esc(roas(c.roas_now))}</b> 14d</span>
-          <span class="num" data-budtip="${esc(esc("What the next rupee of spend earns back, from the curve."))}">next ₹ <b>${esc(roas(c.marginal_roas_now))}</b></span>
+          <span class="num" data-budtip="${esc(esc(C("What the next rupee of spend earns back, from the curve.")))}">${esc(C("next ₹"))} <b>${esc(roas(c.marginal_roas_now))}</b></span>
           <button type="button" class="budget-more" data-open="${esc(c.campaign_id)}" aria-label="Details for ${esc(c.campaign)}">Details</button>
         </footer>
       </article>`;
@@ -338,7 +336,7 @@
       .map((c) => ({ label: short(c.campaign), value: +c.marginal_roas_now, color: +c.marginal_roas_now < be ? "var(--neg)" : "var(--c1)", title: `ROAS now ${roas(c.roas_expected_now ?? c.roas_now)} · ${inr(c.spend_now)}/day`, id: c.campaign_id }));
     if (!rows.length) { K.emptyState(box, { art: "chart", title: "No curves yet" }); return; }
     UI.charts.bars(box, rows, { sort: true, fmt: roas, mark: { value: be, label: `Break-even ${roas(be)}` }, max: Math.max(be * 1.15, ...rows.map((r) => r.value)),
-      labelCol: "Campaign", valueCol: "Next ₹ earns", label: "What the next rupee earns per campaign, against break-even", onClick: (r) => openCampaign(r.id) });
+      labelCol: "Campaign", valueCol: C("Next ₹ earns"), label: C("What the next rupee earns per campaign, against break-even"), onClick: (r) => openCampaign(r.id) });
   }
 
   function renderShare(p) {
@@ -469,7 +467,7 @@
     const moved = p.campaigns.some((c) => Math.abs(c.delta) >= 1);
     const cand = T.low ? stepCandidate(S.cv) : null;
     const notes = [];
-    if (T.low) notes.push(`If the curves miss by their usual ${Math.round(T.err * 100)}%: ${inr(lo * 30, { sign: true })} to ${inr(hi * 30, { sign: true })} a month. Read the direction, not the rupees.`);
+    if (T.low) notes.push(C(`If the curves miss by their usual ${Math.round(T.err * 100)}%: ${inr(lo * 30, { sign: true })} to ${inr(hi * 30, { sign: true })} a month. Read the direction, not the rupees.`));
     if (t.unallocated > 0) notes.push(`${inr(t.unallocated)}/day not placed: every campaign is at its cap (2× today or 1.25× its own record).`);
     if (t.unallocated < 0) notes.push(`${inr(-t.unallocated)}/day could not be cut.`);
     const rel = (a, b) => (b ? a / b - 1 : null);
@@ -504,7 +502,7 @@
     if (chips) chips.innerHTML = [
       t.unallocated > 0 ? `<span class="budget-chip" tabindex="0" data-budtip="${esc(esc("Every campaign is at its cap: 2× today or 1.25× its own record."))}">${ICON.bang}${esc(inr(t.unallocated))}/day not placed</span>` : "",
       t.unallocated < 0 ? `<span class="budget-chip">${ICON.bang}${esc(inr(-t.unallocated))}/day could not be cut</span>` : "",
-      T.low ? `<span class="budget-chip" tabindex="0" data-budtip="${esc(esc(`If the curves miss by their usual ${Math.round(T.err * 100)}%. Read the direction, not the rupees.`))}">${ICON.bang}Low confidence</span>` : "",
+      T.low ? `<span class="budget-chip" tabindex="0" data-budtip="${esc(esc(C(`If the curves miss by their usual ${Math.round(T.err * 100)}%. Read the direction, not the rupees.`)))}">${ICON.bang}Low confidence</span>` : "",
     ].join("");
     drawRows(p, T);
     moveDots(p);
@@ -607,7 +605,7 @@
           ${opts.map((o) => {
             const [lo, hi] = gpRange((o.gp + o.s) * be, o.s, be, T.err);
             return `<div class="budget-dv ${o.k === bestK ? "best" : ""}">
-              <span>${esc(o.k)}<small class="num">${o.s ? esc(inr(o.s)) + "/day" : "₹0/day"}</small></span>
+              <span>${esc(o.k)}<small class="num">${o.s ? esc(inr(o.s)) + "/day" : esc(C("₹0/day"))}</small></span>
               <span class="budget-dvt" ${T.low && o.s ? `data-budtip="${esc(esc(`If the curve misses by its usual ${Math.round(T.err * 100)}%: ${inr(lo * 30, { sign: true })} to ${inr(hi * 30, { sign: true })} a month`))}" tabindex="0"` : ""}>
                 <i class="${o.gp >= 0 ? "p" : "n"}" style="width:${(50 * Math.abs(o.gp) / ext).toFixed(1)}%"></i></span>
               <b class="num">${esc(inr(o.gp * 30, { sign: true }))}<small>/mo</small></b>
@@ -633,7 +631,7 @@
     h += `<dl class="budget-kv">
       ${kv("Spend now", `${esc(inr(c.spend_now))}<small>/day</small>`)}
       ${kv("ROAS, 14 days", esc(roas(c.roas_now)))}
-      ${kv("Next ₹ earns", esc(roas(c.marginal_roas_now)))}
+      ${kv(C("Next ₹ earns"), esc(roas(c.marginal_roas_now)))}
       ${c.gp_per_day_now != null ? kv("Profit after ads now", gpm(c.gp_per_day_now)) : ""}
       ${c.target_spend != null ? kv("Suggested", `${esc(inr(c.target_spend))}<small>/day</small>`) : ""}
       ${c.gp_per_day_at_target != null ? kv("At suggested", gpm(c.gp_per_day_at_target)) : ""}
@@ -650,7 +648,7 @@
     </div>`;
     if (c.steps && c.steps.length) h += `<div class="budget-scroll"><table class="budget-table"><thead><tr><th>Its usual spend</th><th class="n">Spend a day</th><th class="n">Curve expects</th><th class="n">Seen</th><th class="n">Days</th></tr></thead><tbody>
       ${c.steps.map((s) => `<tr><td>${s.percentile === 10 ? "Low" : s.percentile === 50 ? "Typical" : "High"}</td><td class="n">${esc(inr(s.spend))}</td><td class="n">${esc(roas(s.roas_expected))}</td><td class="n">${esc(roas(s.roas_seen))}</td><td class="n">${s.days_seen}</td></tr>`).join("")}</tbody></table></div>`;
-    if (has) h += `<details class="budget-det"><summary>Curve table</summary><div class="budget-scroll"><table class="budget-table"><thead><tr><th class="n">Spend a day</th><th class="n">ROAS</th><th class="n">Next ₹ earns</th></tr></thead><tbody>
+    if (has) h += `<details class="budget-det"><summary>Curve table</summary><div class="budget-scroll"><table class="budget-table"><thead><tr><th class="n">Spend a day</th><th class="n">ROAS</th><th class="n">${esc(C("Next ₹ earns"))}</th></tr></thead><tbody>
       ${c.curve.map((p) => `<tr><td class="n">${esc(inr(p.spend))}</td><td class="n">${esc(roas(p.roas))}</td><td class="n">${esc(roas(p.marginal_roas))}</td></tr>`).join("")}</tbody></table></div></details>`;
     if (T.low) h += `<p class="budget-note">${ICON.bang}Curves miss more than a simple guess on this account: use this as a direction and confirm with a step test.</p>`;
     UI.drawer({

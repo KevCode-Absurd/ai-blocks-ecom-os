@@ -1,0 +1,13 @@
+# Starts aib-alwayson.service every 15 minutes (5, 30 or 60 also work). A pass that is still running is not started
+# twice: each brand holds its own lock.
+
+[Unit]
+Description=AI Blocks D2C OS always-on, every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

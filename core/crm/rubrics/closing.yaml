@@ -1,0 +1,57 @@
+# The call where the proposal is walked through and the deal is asked for. Copy to agency/crm/rubrics/closing.yaml to
+# change it (same id replaces this one). Same fields as discovery.yaml.
+id: closing
+title: Closing call
+kind: closing
+criteria:
+  - id: agenda
+    title: Agenda set
+    weight: 1
+    good: The rep says the call will cover the proposal, open questions and a decision.
+    signals: ['agenda', 'plan for (today|this call)', 'by the end of (this|the) call', 'walk (you )?through the proposal', 'decision today']
+  - id: recap
+    title: Recap of their needs
+    weight: 2
+    good: The rep plays back the pain, numbers and goals heard on the first call before showing the plan.
+    signals: ['last time you (said|mentioned)', 'you (told|said) (me|us)', 'to recap', 'what i heard', 'you mentioned']
+  - id: value
+    title: Value tied to their numbers
+    weight: 3
+    good: Each part of the plan is tied to the prospect's numbers and to what changes for them.
+    signals: ['for (you|your brand)', 'with your (roas|aov|margin|spend)', 'that (means|is) .{0,30}(lakh|₹|rs|\$|%)', 'based on (your|what you)']
+  - id: pricing
+    title: Pricing handled
+    weight: 2
+    good: The rep states the fee plainly, ties it to the value and does not discount at the first push back.
+    signals: ['the fee (is|would be)', 'per month', 'retainer', 'investment', 'pricing', 'what you get for']
+  - id: objections
+    title: Objections handled
+    weight: 3
+    applies_if: objection
+    good: The rep asks what is behind each worry, answers with proof (a case, a number) and checks it is settled.
+    signals: ['what makes you (say|feel|worried)', 'fair (question|point)', 'i hear you', 'what would (you need|it take)', 'does that (answer|help)', 'other brands (like|in)']
+  - id: decision
+    title: Decision maker and process
+    weight: 2
+    good: The rep confirms who signs, what they still need and when they decide.
+    signals: ['who (else )?(decides|signs|needs to)', 'decision', 'co-?founder', 'partner', 'sign (the|off)', 'approval']
+  - id: talk_ratio
+    title: Listens more than talks
+    weight: 1
+    metric: talk_ratio
+    good: Even when presenting, the rep stops often and lets the prospect talk.
+  - id: questions
+    title: Checks understanding
+    weight: 1
+    metric: questions
+    good: The rep asks questions to check the plan fits, not only to fill silence.
+  - id: close
+    title: Asks for the business
+    weight: 3
+    good: The rep asks plainly to go ahead, or what stands in the way.
+    signals: ['shall we (go ahead|start|get started)', 'are you (ready|happy) to', 'can we (start|begin)', 'send (you )?the (agreement|contract)', "what'?s stopping", 'sign (today|this week)']
+  - id: next_step
+    title: Clear next step with a date
+    weight: 3
+    metric: next_step
+    good: The call ends with a signed agreement, or a booked follow-up with a date and an owner for each task.

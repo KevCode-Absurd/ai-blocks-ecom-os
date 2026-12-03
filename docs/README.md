@@ -16,6 +16,7 @@ One guide per job. Start at the top.
 | [IMPROVING.md](IMPROVING.md) | Tuning, changing and testing it; the contracts the code keeps | Builders |
 | [founder-mode/PRD.md](founder-mode/PRD.md) | The founder money model and its report contract | Builders |
 | [prds/](prds/) | The current product plans and tickets | Builders |
+| [pack/](pack/) | The client pack's own README and INSTRUCTIONS (copied to the pack's top folder by `python -m core.pack.bundle --generic`); the run files are in `deploy/` | Builders |
 
 Code-side specs: `core/console/PRD-buyer-desk.md` (the Meta desk), `core/console/DESIGN.md` (UI rules),
 `core/console/guide.md` (the in-app reference guide at /guide), `core/desktop/PRD.md` (the desktop app).

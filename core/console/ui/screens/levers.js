@@ -129,7 +129,7 @@
         inp.addEventListener("input", () => { if (Number.isFinite(+inp.value) && inp.value !== "") state.value = +inp.value; });
         inp.addEventListener("change", clampIt);
         inp.addEventListener("blur", clampIt);
-        box.append(h("span", { class: "lv-field" }, h("span", { class: "lv-rs", "aria-hidden": "true" }, "₹"), inp),
+        box.append(h("span", { class: "lv-field" }, h("span", { class: "lv-rs", "aria-hidden": "true" }, fmt.sym().trim()), inp),
           h("span", { class: "lv-per" }, lv.kind === "shift_budget" ? "/day moved" : "/day"));
       } else if (ed.type === "percent") {
         const out = h("output", { class: "lv-pct" }, state.value + "%");

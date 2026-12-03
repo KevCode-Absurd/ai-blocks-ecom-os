@@ -25,7 +25,7 @@ import os
 import re
 import shutil
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -36,6 +36,7 @@ FOUNDER_YAML = "founder.yaml"
 _LOCK = threading.Lock()
 _CACHE: dict[tuple, tuple] = {}   # (root, start, end) -> (signature, report)
 _CACHE_MAX = 24
+_BUSY: dict[tuple, threading.Event] = {}   # (root, start, end, signature) being built: a second asker waits for it
 CRLF, LF = chr(13) + chr(10), chr(10)
 
 # Settings the console may change: the path in founder.yaml -> a check that returns the clean value (or raises)
@@ -210,22 +211,55 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
         return off
     key = (str(root.resolve()), start or "", end or "")
     sig = _signature(root)
-    with _LOCK:
-        hit = _CACHE.get(key)
+    while True:   # one build per key: screens that ask together (overview, Meta, founder) share it
+        with _LOCK:
+            hit = _CACHE.get(key)
+            if hit and hit[0] == sig:
+                return hit[1]
+            busy = _BUSY.get(key + (sig,))
+            if busy is None:
+                done = _BUSY[key + (sig,)] = threading.Event()
+                break
+        busy.wait(timeout=600)
+        with _LOCK:
+            hit = _CACHE.get(key)
         if hit and hit[0] == sig:
             return hit[1]
+        if busy.is_set():
+            continue   # the other build failed: try once ourselves
     try:
-        rep = _engine_report(root, start, end)
-    except Exception as e:  # noqa: BLE001  (show the reason on the screen, not a blank page)
-        return {"enabled": False, "why": f"The founder report could not be built: {type(e).__name__}: {e}"}
-    if not isinstance(rep, dict):
-        return {"enabled": False, "why": "The founder engine returned no report."}
-    rep.setdefault("enabled", True)
-    with _LOCK:
-        _CACHE[key] = (sig, rep)
-        while len(_CACHE) > _CACHE_MAX:
-            _CACHE.pop(next(iter(_CACHE)))
-    return rep
+        try:
+            rep = _engine_report(root, start, end)
+        except Exception as e:  # noqa: BLE001  (show the reason on the screen, not a blank page)
+            return {"enabled": False, "why": f"The founder report could not be built: {type(e).__name__}: {e}"}
+        if not isinstance(rep, dict):
+            return {"enabled": False, "why": "The founder engine returned no report."}
+        rep.setdefault("enabled", True)
+        with _LOCK:
+            _CACHE[key] = (sig, rep)
+            while len(_CACHE) > _CACHE_MAX:
+                _CACHE.pop(next(iter(_CACHE)))
+        return rep
+    finally:
+        with _LOCK:
+            _BUSY.pop(key + (sig,), None)
+        done.set()
+
+
+def prewarm(root: Path) -> None:
+    """Build today's report in the background when the console opens, so the first screen finds it ready
+    (a large store's report takes a minute or more). Never raises."""
+    try:
+        if founder_on(Path(root)):
+            today = date.today()
+            frm = to = today.isoformat()
+            ws = Path(root) / "workspace.yaml"
+            if ws.is_file() and (yaml.safe_load(ws.read_text(encoding="utf-8")) or {}).get("demo"):
+                # a demo brand opens on the last 30 days (core/console/ui/lib.js presetDays "30d")
+                frm, to = (today - timedelta(days=30)).isoformat(), (today - timedelta(days=1)).isoformat()
+            threading.Thread(target=build_report, args=(Path(root), frm, to), name="founder-prewarm", daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _write_like(path: Path, text: str, like: Path | None = None) -> None:
