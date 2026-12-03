@@ -393,6 +393,37 @@ def test_brand_overview_http_and_viewer_nomoney_scrub(tmp_path, monkeypatch):
     assert "\u2014" not in json.dumps(scrubbed, ensure_ascii=False)
 
 
+def test_overview_can_leave_its_pulse_for_later_and_the_pulse_read_fills_it(tmp_path, monkeypatch):
+    """The first screen draws its numbers without the cross-desk summary; the pulse read gives the same pulse."""
+    from core.engine import coherence
+    root = _seed_brand(tmp_path, days=10)
+    frm, to = "2026-10-01", "2026-10-10"
+    full = brand_overview.get_brand_overview(root, frm=frm, to=to)
+
+    calls = []
+    real = coherence.cross_desk_summary
+    monkeypatch.setattr(coherence, "cross_desk_summary", lambda r: calls.append(r) or real(r))
+    later = brand_overview_routes.get_brand_overview(root, {"from": frm, "to": to, "pulse": "later"}, {})
+    assert calls == []   # the slow part was not read
+    assert later["os_pulse"]["pending"] is True and later["overall"] == full["overall"]
+    assert [x["id"] for x in later["os_pulse"]["desks"]] == [x["id"] for x in full["os_pulse"]["desks"]]
+
+    pulse = brand_overview_routes.get_brand_overview_pulse(root, {}, {})
+    assert len(calls) == 1 and "pending" not in pulse
+    assert pulse["brand_brain"] == full["os_pulse"]["brand_brain"] and pulse["coherence"] == full["os_pulse"]["coherence"]
+    by_id = {x["id"]: x for x in full["os_pulse"]["desks"]}
+    assert [x["id"] for x in pulse["desks"]] == ["brandbrain", "creative", "seo", "landing"]
+    assert all(x == by_id[x["id"]] for x in pulse["desks"])
+    assert brand_overview_routes.get_brand_overview_pulse.short is True
+
+
+def test_overview_screen_asks_for_the_pulse_after_its_numbers():
+    js = (UI_DIR / "screens" / "brand_overview.js").read_text(encoding="utf-8")
+    assert "pulse=later" in js and "/api/desk/brand/overview/pulse" in js
+    lib = (UI_DIR / "lib.js").read_text(encoding="utf-8")
+    assert "pulse=later" in lib and "/api/desk/brand/overview/pulse" in lib
+
+
 def test_ui_navigation_today_toggle_and_zero_em_dashes():
     html = (UI_DIR / "index.html").read_text(encoding="utf-8")
     assert 'href="screens/brand_overview.css"' in html

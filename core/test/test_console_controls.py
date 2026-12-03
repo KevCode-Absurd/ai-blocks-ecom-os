@@ -350,6 +350,7 @@ def _fake_sync(calls):
 
 def test_refresh_pulls_then_syncs(tmp_path, monkeypatch):
     root = _brand(tmp_path)
+    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))   # another test's background refresh may still be marked running
     calls, saved = [], []
     import core.connect.sync as S
     from core.connect import mcp_capture
@@ -367,6 +368,7 @@ def test_refresh_pulls_then_syncs(tmp_path, monkeypatch):
 
 def test_refresh_falls_back_to_the_local_rebuild_when_the_pull_fails(tmp_path, monkeypatch):
     root = _brand(tmp_path)
+    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))   # another test's background refresh may still be marked running
     calls = []
     import core.connect.sync as S
     monkeypatch.setattr(S, "sync", _fake_sync(calls))

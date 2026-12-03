@@ -425,7 +425,102 @@ def _read_ga4(
     return ga4, daily_sessions
 
 
-def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None) -> dict:
+def get_os_pulse(root: Path) -> dict:
+    """The Overall Brand screen's pulse: Brand Brain, coherence and the creative, SEO and landing desks.
+
+    Its own read (GET /api/desk/brand/overview/pulse) so the screen draws its numbers first: the cross-desk summary
+    is about 0.7 s of a cold 1 s overview."""
+    root = Path(root)
+    try:
+        desk_sum = coherence.cross_desk_summary(root)
+    except Exception:  # noqa: BLE001
+        desk_sum = {}
+    return _os_pulse(root, desk_sum)
+
+
+def _os_pulse(root: Path, desk_sum: dict, pending: bool = False) -> dict:
+    """Brand Brain + coherence + the four non-ads desks from a cross-desk summary ({} with pending=True: not read yet)."""
+    bb_files = brand_brain.list_files(root)
+    canon_files = [f for f in bb_files if f.get("kind") == "canonical"]
+    files_ok = sum(1 for f in canon_files if f.get("status") == "present")
+    files_total = len(brand_brain.CANONICAL_FILES)
+    bb_sum = desk_sum.get("brand_brain") or {}
+    coh_sum = desk_sum.get("coherence") or {}
+    cd_sum = desk_sum.get("creative_desk") or {}
+    seo_sum = desk_sum.get("seo_aeo") or {}
+    lp_sum = desk_sum.get("landing_cro") or {}
+
+    creative_items = int(cd_sum.get("static_items") or 0) + int(cd_sum.get("video_projects") or 0) + int(cd_sum.get("influencer_deals") or 0)
+    bb_score = bb_sum.get("health_score", 0)
+    coh_score = coh_sum.get("overall_score")
+    coh_open = int(coh_sum.get("open_mismatches") or 0)
+
+    desks = [
+        {
+            "id": "brandbrain",
+            "label": "Brand Brain",
+            "href": "#brandbrain",
+            "ready": files_ok > 0,
+            "status": "ready" if files_ok >= 7 else ("partial" if files_ok > 0 else "setup"),
+            "metric": f"{bb_score}/100",
+            "detail": f"{files_ok}/{files_total} files · {bb_sum.get('avatars_count', 0)} avatars",
+        },
+        {
+            "id": "creative",
+            "label": "Creative Desk",
+            "href": "#creative-static",
+            "ready": creative_items > 0,
+            "status": "ready" if creative_items > 0 else "idle",
+            "metric": f"{creative_items} assets",
+            "detail": f"{cd_sum.get('static_batches', 0)} static · {cd_sum.get('video_projects', 0)} video · {cd_sum.get('influencer_deals', 0)} creators",
+        },
+        {
+            "id": "seo",
+            "label": "SEO / AEO / GEO",
+            "href": "#seo-geo",
+            "ready": bool(seo_sum.get("prompts_count") or seo_sum.get("audit_score") is not None or seo_sum.get("content_assets")),
+            "status": "ready" if (seo_sum.get("mention_rate") is not None or seo_sum.get("audit_score") is not None) else "idle",
+            "metric": f"{seo_sum.get('mention_rate')}% AEO" if seo_sum.get("mention_rate") is not None else (f"{seo_sum.get('audit_score')}/100 SEO" if seo_sum.get("audit_score") is not None else "Ready"),
+            "detail": f"{seo_sum.get('prompts_count', 0)} prompts · {seo_sum.get('content_assets', 0)} assets",
+        },
+        {
+            "id": "landing",
+            "label": "Landing / CRO / Speed",
+            "href": "#lp-builder",
+            "ready": bool(lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None or lp_sum.get("speed_score") is not None),
+            "status": "ready" if (lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None) else "idle",
+            "metric": f"{lp_sum.get('pages_built', 0)} LPs",
+            "detail": (
+                f"CRO {lp_sum.get('cro_score')}/100"
+                if lp_sum.get("cro_score") is not None
+                else (f"Speed {lp_sum.get('speed_score')}/100" if lp_sum.get("speed_score") is not None else "Funnel Builder, CRO & Speed")
+            ),
+        },
+    ]
+
+    out = {
+        "brand_brain": {
+            "score": bb_score,
+            "grade": bb_sum.get("grade", "incomplete"),
+            "files_ok": files_ok,
+            "files_total": files_total,
+            "hero_product": bb_sum.get("hero_product") or "",
+            "avatars_count": bb_sum.get("avatars_count", 0),
+        },
+        "coherence": {
+            "audited": bool(coh_sum.get("audited", False)),
+            "score": coh_score,
+            "open_mismatches": coh_open,
+            "critical_flags": int(coh_sum.get("critical_flags") or 0),
+        },
+        "desks": desks,
+    }
+    if pending:
+        out["pending"] = True
+    return out
+
+
+def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None, pulse: bool = True) -> dict:
     """Return the Overall Brand executive overview payload for [frm, to]."""
     from core.console import api, founder_routes  # noqa: PLC0415
 
@@ -727,37 +822,11 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
     except Exception:  # noqa: BLE001
         founder_block = {"enabled": False}
 
-    # 8. OS Pulse: Brand Brain + Coherence + 6-desk readiness
-    bb_files = brand_brain.list_files(root)
-    canon_files = [f for f in bb_files if f.get("kind") == "canonical"]
-    files_ok = sum(1 for f in canon_files if f.get("status") == "present")
-    files_total = len(brand_brain.CANONICAL_FILES)
-    try:
-        desk_sum = coherence.cross_desk_summary(root)
-    except Exception:  # noqa: BLE001
-        desk_sum = {}
-
-    bb_sum = desk_sum.get("brand_brain") or {}
-    coh_sum = desk_sum.get("coherence") or {}
-    cd_sum = desk_sum.get("creative_desk") or {}
-    seo_sum = desk_sum.get("seo_aeo") or {}
-    lp_sum = desk_sum.get("landing_cro") or {}
-
-    creative_items = int(cd_sum.get("static_items") or 0) + int(cd_sum.get("video_projects") or 0) + int(cd_sum.get("influencer_deals") or 0)
-    bb_score = bb_sum.get("health_score", 0)
-    coh_score = coh_sum.get("overall_score")
-    coh_open = int(coh_sum.get("open_mismatches") or 0)
-
+    # 8. OS Pulse: Brand Brain + Coherence + 6-desk readiness. pulse=False leaves the cross-desk part pending: the
+    # console's first screen asks for it separately (get_os_pulse) so its numbers draw first.
+    pulse_part = get_os_pulse(root) if pulse else _os_pulse(root, {}, pending=True)
     desks = [
-        {
-            "id": "brandbrain",
-            "label": "Brand Brain",
-            "href": "#brandbrain",
-            "ready": files_ok > 0,
-            "status": "ready" if files_ok >= 7 else ("partial" if files_ok > 0 else "setup"),
-            "metric": f"{bb_score}/100",
-            "detail": f"{files_ok}/{files_total} files · {bb_sum.get('avatars_count', 0)} avatars",
-        },
+        pulse_part["desks"][0],
         {
             "id": "meta",
             "label": "Meta Ads",
@@ -784,56 +853,9 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
                 else (f"{search_bridge_sessions} GA4 search sessions" if google_state == "ga4_only" else "Connect Google Ads or CSV")
             ),
         },
-        {
-            "id": "creative",
-            "label": "Creative Desk",
-            "href": "#creative-static",
-            "ready": creative_items > 0,
-            "status": "ready" if creative_items > 0 else "idle",
-            "metric": f"{creative_items} assets",
-            "detail": f"{cd_sum.get('static_batches', 0)} static · {cd_sum.get('video_projects', 0)} video · {cd_sum.get('influencer_deals', 0)} creators",
-        },
-        {
-            "id": "seo",
-            "label": "SEO / AEO / GEO",
-            "href": "#seo-geo",
-            "ready": bool(seo_sum.get("prompts_count") or seo_sum.get("audit_score") is not None or seo_sum.get("content_assets")),
-            "status": "ready" if (seo_sum.get("mention_rate") is not None or seo_sum.get("audit_score") is not None) else "idle",
-            "metric": f"{seo_sum.get('mention_rate')}% AEO" if seo_sum.get("mention_rate") is not None else (f"{seo_sum.get('audit_score')}/100 SEO" if seo_sum.get("audit_score") is not None else "Ready"),
-            "detail": f"{seo_sum.get('prompts_count', 0)} prompts · {seo_sum.get('content_assets', 0)} assets",
-        },
-        {
-            "id": "landing",
-            "label": "Landing / CRO / Speed",
-            "href": "#lp-builder",
-            "ready": bool(lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None or lp_sum.get("speed_score") is not None),
-            "status": "ready" if (lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None) else "idle",
-            "metric": f"{lp_sum.get('pages_built', 0)} LPs",
-            "detail": (
-                f"CRO {lp_sum.get('cro_score')}/100"
-                if lp_sum.get("cro_score") is not None
-                else (f"Speed {lp_sum.get('speed_score')}/100" if lp_sum.get("speed_score") is not None else "Funnel Builder, CRO & Speed")
-            ),
-        },
+        *pulse_part["desks"][1:],
     ]
-
-    os_pulse = {
-        "brand_brain": {
-            "score": bb_score,
-            "grade": bb_sum.get("grade", "incomplete"),
-            "files_ok": files_ok,
-            "files_total": files_total,
-            "hero_product": bb_sum.get("hero_product") or "",
-            "avatars_count": bb_sum.get("avatars_count", 0),
-        },
-        "coherence": {
-            "audited": bool(coh_sum.get("audited", False)),
-            "score": coh_score,
-            "open_mismatches": coh_open,
-            "critical_flags": int(coh_sum.get("critical_flags") or 0),
-        },
-        "desks": desks,
-    }
+    os_pulse = {**pulse_part, "desks": desks}
 
     has_data = bool(store_connected or meta_connected or google_connected or other_connected or ga4["connected"])
 

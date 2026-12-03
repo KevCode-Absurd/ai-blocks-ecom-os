@@ -154,9 +154,10 @@ GUARD = """<script>
 
 
 class Bundles:
-    def __init__(self, ui: Path, check_every: float = 1.0):
+    def __init__(self, ui: Path, check_every: float = 1.0, cache_dir: Path | None = None):
         self.ui = Path(ui)
         self.check_every = check_every
+        self.cache_dir = Path(cache_dir) if cache_dir else None   # the last build on disk (the desktop app's start)
         self.lock = threading.Lock()
         self.syntax = _Syntax()
         self.assets: OrderedDict[str, tuple[bytes, bytes, str]] = OrderedDict()
@@ -186,8 +187,59 @@ class Bundles:
             if self.stamp is not None and now - self.checked < self.check_every:
                 return
             self.checked = now
+            if self.stamp is None and self._load():
+                return
             if self.stamp is None or self._stamp([n for n in self.stamp if n != "index.html"]) != self.stamp:
                 self._build()
+                self._save()
+
+    # -------------------------------------------------------------- the last build on disk
+    # A start with no file changed since the last one reads its build back (about 10 ms) instead of rebuilding it
+    # (0.3 to 0.4 s: a node syntax check of every script, then gzip), which ran beside the server's slow imports.
+    def _load(self) -> bool:
+        d = self.cache_dir
+        if d is None:
+            return False
+        t0 = time.perf_counter()
+        try:
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+            stamp = {n: tuple(v) if v is not None else None for n, v in meta["stamp"].items()}
+            if meta.get("v") != 1 or self._stamp([n for n in stamp if n != "index.html"]) != stamp:
+                return False
+            assets = OrderedDict()
+            for name, ctype in meta["assets"].items():
+                data = (d / name).read_bytes()
+                if hashlib.sha256(data).hexdigest()[:16] != name.split(".")[0]:
+                    return False
+                assets[name] = (data, (d / (name + ".gz")).read_bytes(), ctype)
+            html, html_gz = (d / "index.html").read_bytes(), (d / "index.html.gz").read_bytes()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return False
+        self.assets, self.html, self.html_gz, self.stamp = assets, html, html_gz, stamp
+        self.info = {**meta.get("info", {}), "ms": round((time.perf_counter() - t0) * 1000), "from_disk": True}
+        return True
+
+    def _save(self) -> None:
+        d = self.cache_dir
+        if d is None or not self.info.get("bundles"):
+            return
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "meta.json").unlink(missing_ok=True)   # written last: a half-written folder never loads
+            live = {n: self.assets[n] for n in self.info["bundles"]}
+            for name, (data, data_gz, _ctype) in live.items():
+                (d / name).write_bytes(data)
+                (d / (name + ".gz")).write_bytes(data_gz)
+            (d / "index.html").write_bytes(self.html)
+            (d / "index.html.gz").write_bytes(self.html_gz)
+            for old in d.iterdir():   # earlier builds' files
+                if old.name.split(".gz")[0] not in live and not old.name.startswith(("index.html", "meta.json")):
+                    old.unlink(missing_ok=True)
+            meta = {"v": 1, "stamp": self.stamp, "assets": {n: v[2] for n, v in live.items()},
+                    "info": {k: v for k, v in self.info.items() if k != "ms"}}
+            (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        except OSError:
+            pass
 
     # -------------------------------------------------------------- build
     def _build(self) -> None:

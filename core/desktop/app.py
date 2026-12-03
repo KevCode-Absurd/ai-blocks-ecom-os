@@ -1,8 +1,9 @@
 """The console in its own window (core/desktop/PRD.md, "How it works").
 
-Order, for speed: take the single-copy lock, start the console server in a background thread (the heavy imports run
-there), then open the window at once on a still "Opening <brand>" page; the window moves to the console as soon as the
-server answers. Closing the window stops the server and saves the brand, the port and the window's place.
+Order, for speed: take the single-copy lock, start the console server in its own process (core/desktop/server_proc.py:
+the heavy imports run there, on another core), then open the window at once on a still "Opening <brand>" page; the
+window moves to the console as soon as the server answers. Closing the window stops the server and saves the brand,
+the port and the window's place. AIB_DESKTOP_INPROCESS=1 runs the server in a thread of this process instead.
 
     python -m core.desktop [brand_folder] [--port N] [--debug] [--timing FILE] [--add-shortcut]
 
@@ -93,7 +94,8 @@ class Server:
         node syntax check (another process) and gzip, which both leave Python free."""
         try:
             from core.console import bundle as speed  # noqa: PLC0415  (light: standard library only)
-            b = speed.Bundles(Path(speed.__file__).with_name("ui"))
+            ui = Path(speed.__file__).with_name("ui")
+            b = speed.Bundles(ui, cache_dir=bundle_cache_dir(ui))
             b.fresh()
             out["bundles"] = b
         except Exception:  # noqa: BLE001  (make_server builds them itself)
@@ -141,11 +143,13 @@ class Server:
             brand = json.loads(raw.decode("utf-8")) if r.status == 200 and raw else {}
             data_to = brand.get("data_to")
             if brand and not brand.get("no_data"):
-                # The first screen's read (Overall Brand, live today), started before the page asks: the page's own
-                # request for it waits for this answer instead of working it out again (serve.py in-flight sharing).
+                # The first screen's reads (Overall Brand, live today: its numbers, then its pulse), started before
+                # the page asks: the page's own requests wait for these answers instead of working them out again
+                # (serve.py in-flight sharing). One after the other, so the numbers are not slowed by the pulse.
                 today = date.today().isoformat()
-                c.request("GET", f"/api/desk/brand/overview?from={today}&to={today}", headers=hdrs)
-                c.getresponse().read()
+                for path in (f"/api/desk/brand/overview?from={today}&to={today}&pulse=later", "/api/desk/brand/overview/pulse"):
+                    c.request("GET", path, headers=hdrs)
+                    c.getresponse().read()
             # Let the first screen's other reads run uncontested before warming the other tabs
             time.sleep(1.4)
             paths = ["/api/actions", "/api/ads"]
@@ -190,6 +194,108 @@ class Server:
         if self.thread is not None:
             self.thread.join(5)
 
+
+
+class _Running:
+    """ProcServer.httpd while its process answers: App only asks whether a server is up."""
+
+
+class ProcServer(Server):
+    """The console server in its own process (core/desktop/server_proc.py), the default. The window engine and the
+    server no longer share one Python: a cold first screen's reads ran about twice as slow when they did. Same
+    interface as Server; set AIB_DESKTOP_INPROCESS=1 for the old in-thread server."""
+
+    def __init__(self, port: int, timing: Timing, log_dir: Path | None = None):
+        super().__init__(port, timing)
+        self.proc = None
+        self.log_dir = log_dir
+        self._root: Path | None = None
+
+    def brand_root(self) -> Path | None:
+        return self._root if self.httpd is not None else None
+
+    def start(self, brand: Path) -> None:
+        import subprocess  # noqa: PLC0415
+        self.ready.clear()
+        self.error = None
+        self._root = Path(brand).resolve()
+        log = subprocess.DEVNULL
+        if self.log_dir is not None:
+            try:
+                self.log_dir.mkdir(parents=True, exist_ok=True)
+                log = open(self.log_dir / "server.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+            except OSError:
+                log = subprocess.DEVNULL
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+        try:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-m", "core.desktop.server_proc", str(self._root), "--port", str(self.port)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, cwd=str(state.repo_root()), env=env,
+                text=True, encoding="utf-8", errors="replace", bufsize=1,
+                creationflags=0x08000000 if sys.platform == "win32" else 0)   # CREATE_NO_WINDOW
+        except OSError as e:
+            self.error = f"The console server could not start: {e}"
+            self.ready.set()
+            return
+        finally:
+            if log is not subprocess.DEVNULL:
+                log.close()   # the child has its own handle
+        self.thread = threading.Thread(target=self._read, args=(self.proc,), name="console-server-pipe", daemon=True)
+        self.thread.start()
+
+    def _read(self, proc) -> None:
+        try:
+            for line in proc.stdout:
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                ev = m.get("event")
+                if ev == "imported":
+                    self.timing.mark("server_imported", at=m.get("t"))
+                elif ev == "ready":
+                    self.port = int(m["port"])
+                    self.httpd = _Running()
+                    self.timing.mark("server_ready", at=m.get("t"))
+                    self.ready.set()
+                    threading.Thread(target=self._warm, name="console-warm", daemon=True).start()
+                elif ev == "brand" and m.get("root"):
+                    self._root = Path(m["root"])
+                    if self.on_switch is not None:
+                        try:
+                            self.on_switch(self._root)
+                        except Exception:  # noqa: BLE001
+                            traceback.print_exc()
+                elif ev == "error":
+                    self.error = m.get("error") or "The console server stopped."
+        except (OSError, ValueError):
+            pass
+        if proc is self.proc:   # the process has ended (stopped, crashed or killed)
+            self.httpd = None
+            if not self.ready.is_set():
+                self.error = self.error or f"The console server stopped (exit {proc.poll()}). See server.log."
+                self.ready.set()
+
+    def stop(self) -> None:
+        """Ask the server to stop (it lets answers being written finish), wait for it to free the port, else end it."""
+        import subprocess  # noqa: PLC0415
+        p, self.proc = self.proc, None
+        self.httpd = None
+        if p is None:
+            return
+        try:
+            p.stdin.write("quit\n")
+            p.stdin.flush()
+            p.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait(2)
+        if self.thread is not None:
+            self.thread.join(2)
 
 def dark_mode() -> bool:
     if sys.platform != "win32":
@@ -277,7 +383,9 @@ until(function(){var f=first();return !!f&&done(f)},function(t){   // whichever 
  var ov=performance.getEntriesByType('resource').filter(function(e){return /\/api\/desk\/(brand\/)?overview/.test(e.name)})[0];
  var out={page_start:T,overview_rendered:t,overview_api:ov?T+ov.responseEnd:null,first_screen:document.querySelector('.page')&&document.querySelector('.page').dataset.screen};
  var seq=['today','actions','manager','agent','profit','brand-overview'],sw={};
- function next(i){if(i>=seq.length){out.switches=sw;out.res=performance.getEntriesByType('resource').map(function(e){var u=new URL(e.name);
+ function next(i){if(i>=seq.length){out.switches=sw;
+  var pu=performance.getEntriesByType('resource').filter(function(e){return /\/api\/desk\/brand\/overview\/pulse/.test(e.name)})[0];
+  out.pulse_api=pu?T+pu.responseEnd:null;out.res=performance.getEntriesByType('resource').map(function(e){var u=new URL(e.name);
   return [u.pathname+u.search.slice(0,40),Math.round(e.startTime),Math.round(e.responseEnd)]});api(function(){window.pywebview.api.timing(out)});return}
   var id=seq[i],t0=now();location.hash='#'+id;until(function(){return done(id)},function(t1){sw[id]=t1?Math.round(t1-t0):null;setTimeout(function(){next(i+1)},300)},20000)}
  setTimeout(function(){next(0)},4000);   // switches once the first screen's follow-up reads have settled
@@ -408,6 +516,7 @@ class Api:
         """The page's own clock (epoch ms) turned into ms after the process started."""
         ms = lambda v: round(float(v) - T0 * 1000, 1) if v else None  # noqa: E731
         self._app.timing.mark("timing_done", page_start=ms(data.get("page_start")), overview_api=ms(data.get("overview_api")),
+                              pulse_api=ms(data.get("pulse_api")),
                               overview_rendered=ms(data.get("overview_rendered")), first_screen=data.get("first_screen"),
                               switch_ms=data.get("switches") or {}, resources=data.get("res") or [])
         return True
@@ -486,7 +595,9 @@ class App:
         self.place: dict = {}
         self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
         self.icon = window_icon(self.home)
-        self.server = Server(state.choose_port(args.port or self.settings.get("port")), self.timing)
+        port = state.choose_port(args.port or self.settings.get("port"))
+        self.server = (Server(port, self.timing) if os.environ.get("AIB_DESKTOP_INPROCESS")
+                       else ProcServer(port, self.timing, log_dir=self.home))
         self.server.on_switch = self.remember_brand
 
     def remember_brand(self, root: Path) -> None:
@@ -501,7 +612,7 @@ class App:
         if folder is None:
             return
         self.brand = Path(folder).resolve()
-        if self.server.httpd is not None:
+        if self.server.httpd is not None or getattr(self.server, "proc", None) is not None:   # up, or still starting
             self.server.stop()
             self.server.httpd = None
         if self.window is not None:
@@ -611,14 +722,18 @@ class App:
         self.brand = brand.resolve() if brand is not None else None
         place = state.window_place(self.settings.get("window"), splash.screens())
         self.place = dict(place)
+        # 0. the server's own process first: its slow imports run on another core while both windows open
+        own_process = isinstance(self.server, ProcServer)
+        if own_process and self.brand is not None:
+            self.server.start(self.brand)
         # 1. a plain window at once (the real one needs .NET and WebView2: about half a second)
         label = state.brand_label(self.brand)
         sp = splash.Splash(state.title(self.brand), f"Opening {label}" if self.brand else "Opening",
                            place, bg=self.bg, fg="#A1A1AA" if self.bg != "#FFFFFF" else "#6B6B70",
                            icon=self.icon).open()
         self.timing.mark("splash_shown")
-        # 2. the server: its slow imports overlap with the real window loading
-        if self.brand is not None:
+        # 2. the in-thread server (AIB_DESKTOP_INPROCESS): its slow imports overlap with the real window loading
+        if not own_process and self.brand is not None:
             self.server.start(self.brand)
         import webview  # noqa: PLC0415
         webview.settings["ALLOW_DOWNLOADS"] = True
@@ -693,6 +808,14 @@ def _log_to_file(home: Path) -> None:
         f = open(home / "desktop.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
         sys.stdout = sys.stdout or f
         sys.stderr = sys.stderr or f
+
+
+def bundle_cache_dir(ui: Path) -> Path:
+    """The console's built page bundles, kept between starts (core/console/bundle.py Bundles._load): one folder per
+    copy of the app's ui/ folder, so a source checkout and an installed exe never read each other's build."""
+    import hashlib  # noqa: PLC0415
+    base = Path(os.environ.get("AIB_BUNDLE_CACHE") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AIBlocks" / "bundle-cache")
+    return base / hashlib.sha1(str(Path(ui).resolve()).lower().encode("utf-8")).hexdigest()[:12]
 
 
 def window_icon(home: Path) -> str | None:

@@ -335,6 +335,59 @@ def test_server_starts_in_a_thread_answers_and_stops(tmp_path, monkeypatch):
     assert marks["server_imported"] <= marks["server_ready"]
 
 
+
+def test_server_runs_in_its_own_process_answers_and_stops(tmp_path):
+    """The default (ProcServer): the server in a child process reports its moments, answers, follows the app's quit,
+    and frees the port; server prints go to server.log, not into the message pipe."""
+    from core.desktop.app import ProcServer, Timing
+    brand = _brand(tmp_path)
+    t = Timing(str(tmp_path / "timing.json"))
+    srv = ProcServer(state.choose_port(None), t, log_dir=tmp_path / "home")
+    srv.start(brand)
+    try:
+        assert srv.ready.wait(90) and srv.error is None, srv.error
+        assert srv.proc.pid != os.getpid() and srv.httpd is not None
+        c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=20)
+        c.request("GET", "/api/me")
+        r = c.getresponse()
+        body = json.loads(r.read())
+        c.close()
+        assert r.status == 200 and body.get("role") == "owner"
+        assert srv.brand_root() == brand.resolve()
+    finally:
+        proc = srv.proc
+        srv.stop()
+    assert proc.poll() is not None and srv.httpd is None and srv.brand_root() is None
+    deadline = time.time() + 5
+    while not state.port_free(srv.port) and time.time() < deadline:
+        time.sleep(0.05)
+    assert state.port_free(srv.port)
+    marks = json.loads((tmp_path / "timing.json").read_text(encoding="utf-8"))
+    assert marks["server_imported"] <= marks["server_ready"]
+    assert "Console for" in (tmp_path / "home" / "server.log").read_text(encoding="utf-8")
+
+
+def test_server_process_ends_when_the_app_is_gone(tmp_path):
+    """The app killed without a goodbye: its end of the pipe closes, and the server stops instead of living on."""
+    from core.desktop.app import ProcServer, Timing
+    srv = ProcServer(state.choose_port(None), Timing(None), log_dir=tmp_path / "home")
+    srv.start(_brand(tmp_path))
+    assert srv.ready.wait(90) and srv.error is None, srv.error
+    proc = srv.proc
+    proc.stdin.close()                       # what the system does when the app's process dies
+    proc.wait(15)
+    assert proc.poll() == 0
+
+
+def test_server_process_reports_a_start_failure(tmp_path, monkeypatch):
+    """No Python to start the server with: the window shows the error page instead of waiting two minutes."""
+    from core.desktop.app import ProcServer, Timing
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "missing-python.exe"))
+    srv = ProcServer(state.choose_port(None), Timing(None), log_dir=tmp_path / "home")
+    srv.start(_brand(tmp_path))
+    assert srv.ready.is_set() and "could not start" in srv.error and srv.httpd is None
+    srv.stop()
+
 def test_make_server_keeps_main_behaviour(tmp_path, monkeypatch):
     """serve() is make_server() + serve_forever(); make_server takes prebuilt bundles and names the brand shown."""
     monkeypatch.setattr("core.knowledge.embed.api_key", lambda *a, **k: None)

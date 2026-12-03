@@ -13,7 +13,6 @@ import json
 import re
 from pathlib import Path
 
-import jsonschema
 import yaml
 
 from core.pack.agency import BRAND_ID
@@ -76,6 +75,7 @@ MANIFEST_SCHEMA = {
 
 
 def _schema(data, schema, label) -> list[str]:
+    import jsonschema  # noqa: PLC0415  (0.15 s to import: only when a pack is checked, not at console start)
     v = jsonschema.Draft202012Validator(schema)
     return [f"{label}: {'/'.join(map(str, e.absolute_path)) or '(top)'}: {e.message}" for e in v.iter_errors(data)]
 

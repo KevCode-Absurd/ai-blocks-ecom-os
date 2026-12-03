@@ -131,8 +131,8 @@
         group: "OS Pulse",
         make: () => ({
           label: K.label("Coherence Score", "5-dimension alignment across Ad Copy, Targeting, and Landing Pages."),
-          value: coh.audited && coh.score != null ? `${coh.score}%` : "Not audited",
-          sub: coh.audited ? (coh.open_mismatches ? `${coh.open_mismatches} open` : "Aligned") : "Run audit",
+          value: pulse.pending ? DASH : (coh.audited && coh.score != null ? `${coh.score}%` : "Not audited"),
+          sub: pulse.pending ? "Loading" : (coh.audited ? (coh.open_mismatches ? `${coh.open_mismatches} open` : "Aligned") : "Run audit"),
         }),
       },
       {
@@ -142,7 +142,7 @@
         group: "OS Pulse",
         make: () => ({
           label: K.label("Brand Brain", "Grounding score across the 9 canonical Brand Brain documents."),
-          value: bb.score != null ? `${bb.score}/100` : DASH,
+          value: !pulse.pending && bb.score != null ? `${bb.score}/100` : DASH,
           sub: `${bb.files_ok || 0}/${bb.files_total || 9} files`,
         }),
       },
@@ -519,8 +519,8 @@
       {
         title: "Brand Brain & Coherence",
         href: "#brandbrain",
-        pill: K.chip(coh.audited && coh.open_mismatches > 0 ? `${coh.open_mismatches} open` : "Synced", coh.audited && coh.critical_flags > 0 ? "bad" : (coh.open_mismatches > 0 ? "attention" : "good")),
-        metric: `Brain ${bb.score != null ? bb.score + "/100" : DASH} · Coh ${coh.audited && coh.score != null ? coh.score + "%" : DASH}`,
+        pill: pulse.pending ? K.chip("Loading", "neutral") : K.chip(coh.audited && coh.open_mismatches > 0 ? `${coh.open_mismatches} open` : "Synced", coh.audited && coh.critical_flags > 0 ? "bad" : (coh.open_mismatches > 0 ? "attention" : "good")),
+        metric: `Brain ${!pulse.pending && bb.score != null ? bb.score + "/100" : DASH} · Coh ${coh.audited && coh.score != null ? coh.score + "%" : DASH}`,
         sub: `${bb.files_ok || 0}/${bb.files_total || 9} files · ${coh.open_mismatches || 0} open mismatches`,
         cta: "Open Brand Brain ->",
         secondary: { label: "Coherence ->", href: "#coherence" },
@@ -565,7 +565,7 @@
     const q = qs(r);
     let d = null;
     try {
-      d = await ctx.api(`/api/desk/brand/overview${q ? "?" + q : ""}`);
+      d = await ctx.api(`/api/desk/brand/overview?${q ? q + "&" : ""}pulse=later`);   // the pulse comes after: fillPulse
     } catch (e) {
       el.replaceChildren();
       K.emptyState(el, {
@@ -585,16 +585,40 @@
     });
 
     el.append(rangeBar(ctx, d));
-    el.append(buildTakeaway(d));
+    const tk = buildTakeaway(d);
+    el.append(tk);
+    const desks = desksCard(d);
 
     const cards = [
       channelsCard(d),
       chartCard(d),
       founderPulseCard(d, ctx),
-      desksCard(d),
+      desks,
     ].filter(Boolean);
 
     K.layout(el, "brand-overview", cards);
+    if (d.os_pulse && d.os_pulse.pending) fillPulse(ctx, d, tk, desks);
+  }
+
+  // Brand Brain, coherence and desk readiness: about 0.7 s of a cold overview, so the screen draws its numbers first
+  // and fills these in from their own read (GET /api/desk/brand/overview/pulse).
+  async function fillPulse(ctx, d, tk, desks) {
+    let p = null;
+    try {
+      p = await ctx.api("/api/desk/brand/overview/pulse");
+    } catch (e) {
+      p = null;
+    }
+    if (!tk.isConnected) return;   // the person moved on or changed dates: a newer draw owns the page
+    const ads = ((d.os_pulse && d.os_pulse.desks) || []).filter((x) => x.id === "meta" || x.id === "google");
+    const full = {   // a copy: d may be the client cache's own answer
+      ...d,
+      os_pulse: p && Array.isArray(p.desks)
+        ? { ...p, desks: [p.desks[0], ...ads, ...p.desks.slice(1)] }
+        : { ...(d.os_pulse || {}), pending: false },
+    };
+    tk.replaceWith(buildTakeaway(full));
+    desks.replaceChildren(...desksCard(full).childNodes);
   }
 
   window.SCREENS = window.SCREENS || [];

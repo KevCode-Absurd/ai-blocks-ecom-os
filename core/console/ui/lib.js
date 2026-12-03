@@ -1315,7 +1315,7 @@
       const qs = rq.from && rq.to ? `from=${encodeURIComponent(rq.from)}&to=${encodeURIComponent(rq.to)}` : "";
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
-        "brand-overview": qs ? [`/api/desk/brand/overview?${qs}`, "/api/desk/coherence/summary"] : ["/api/desk/brand/overview", "/api/desk/coherence/summary"],
+        "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`, "/api/desk/brand/overview/pulse", "/api/desk/coherence/summary"],
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
         "google-overview": qs ? [`/api/desk/google/overview?${qs}`] : ["/api/desk/google/overview"],
         "google-keywords": qs ? [`/api/desk/google/keywords?${qs}`] : ["/api/desk/google/keywords"],

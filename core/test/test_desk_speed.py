@@ -65,6 +65,35 @@ def test_bundle_follows_index_order_and_rewrites_the_page(tmp_path):
     assert 'url("/screens/img/p.svg")' in css_text   # relative urls still point at the file's own folder
 
 
+def test_bundle_build_is_read_back_from_disk_until_a_file_changes(tmp_path):
+    """The desktop app's start: the last build comes back from disk; a changed or damaged file means a fresh build."""
+    ui = _ui(tmp_path, {"app.css": "a{color:red}", "lib.js": "(()=>{window.A=1;})();"})
+    cache = tmp_path / "cache"
+    first = speed.Bundles(ui, cache_dir=cache)
+    html = first.index()
+    assert not first.info.get("from_disk") and (cache / "meta.json").is_file()
+
+    again = speed.Bundles(ui, cache_dir=cache)
+    assert again.index() == html and again.info.get("from_disk") is True
+    assert again.info["bundles"] == first.info["bundles"]
+    for name in first.info["bundles"]:
+        assert again.asset(name) == first.asset(name)
+
+    time.sleep(0.02)
+    (ui / "lib.js").write_text("(()=>{window.A=2;})();", encoding="utf-8")
+    changed = speed.Bundles(ui, cache_dir=cache)
+    assert changed.index() != html and not changed.info.get("from_disk")
+    assert "window.A=2" in changed.asset(changed.info["bundles"][-1])[0].decode()
+    back = speed.Bundles(ui, cache_dir=cache)
+    assert back.index() == changed.index() and back.info.get("from_disk") is True
+
+    js = changed.info["bundles"][-1]
+    (cache / js).write_bytes(b"tampered")   # a damaged copy is never served
+    fixed = speed.Bundles(ui, cache_dir=cache)
+    assert fixed.index() == changed.index() and not fixed.info.get("from_disk")
+    assert fixed.asset(js)[0] == changed.asset(js)[0]
+
+
 def test_bundle_rebuilds_when_a_file_changes(tmp_path):
     ui = _ui(tmp_path, {"lib.js": "(()=>{window.A=1;})();"})
     b = speed.Bundles(ui, check_every=0)

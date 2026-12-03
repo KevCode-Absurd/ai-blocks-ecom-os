@@ -1,7 +1,8 @@
 """Console desk routes for the Overall Brand executive hub (T7.2).
 
 Routes:
-  GET  /api/desk/brand/overview?from=&to=
+  GET  /api/desk/brand/overview?from=&to=[&pulse=later]
+  GET  /api/desk/brand/overview/pulse     Brand Brain, coherence and desk readiness (the part pulse=later leaves out)
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ def get_brand_overview(root: Path, q: dict, ctx: dict) -> dict:
     ctx = ctx or {}
     frm = _opt_date(q.get("from"), "from")
     to = _opt_date(q.get("to"), "to")
-    data = brand_overview.get_brand_overview(root, frm=frm, to=to)
+    later = str(q.get("pulse") or "").strip().lower() == "later"   # the screen asks for the pulse on its own after
+    data = brand_overview.get_brand_overview(root, frm=frm, to=to, pulse=not later)
     if ctx.get("nomoney"):
         return _scrub_for_viewer(data)
     return data
@@ -60,3 +62,13 @@ def get_brand_overview(root: Path, q: dict, ctx: dict) -> dict:
 # Short cache (12 s, serve.py SHORT): its coherence pulse reads desk files outside the cache's data version, so it is
 # never kept long; a quick return to the first screen or a hover prefetch still answers from memory. Writes clear it.
 get_brand_overview.short = True
+
+
+@route_get("desk/brand/overview/pulse")
+def get_brand_overview_pulse(root: Path, q: dict, ctx: dict) -> dict:
+    """The Overall Brand pulse on its own: the screen draws its numbers from ?pulse=later, then fills this in."""
+    data = brand_overview.get_os_pulse(root)
+    return access.scrub(data) if (ctx or {}).get("nomoney") else data
+
+
+get_brand_overview_pulse.short = True   # reads desk files outside the cache's data version (see above)
