@@ -397,7 +397,9 @@ def _daemon_loop() -> None:
                 if (_DAEMON_STATE.get("ticks", 0) % 4) == 0:
                     try:
                         from core.console import sync_desk  # noqa: PLC0415
-                        sync_desk.reconcile_due_brands(Path(r))
+                        # the daily close and settle first; between them, today's numbers on their timer (read-only)
+                        if not sync_desk.reconcile_due_brands(Path(r)):
+                            sync_desk.refresh_intraday_if_due(Path(r))
                     except Exception:  # noqa: BLE001
                         pass
             with _DAEMON_LOCK:

@@ -363,7 +363,7 @@
       const cb = h("input", { type: "checkbox", checked: !!S.engines[eng] });
       cb.addEventListener("change", () => { S.engines[eng] = !!cb.checked; });
       const hasKey = !!(d.providers || {})[eng];
-      return h("label", { class: "sg-chk" }, cb, h("span", null, `${label}${hasKey ? "" : " (no key)"}`));
+      return h("label", { class: "sg-chk" }, cb, h("span", null, `${label}${hasKey ? "" : (eng === "claude" ? " (Claude app not found)" : " (no key)")}`));
     };
     const callsIn = h("input", { class: "field sm num", type: "number", min: "1", max: "100", value: String(S.maxCalls) });
     callsIn.addEventListener("input", () => { S.maxCalls = Number(callsIn.value) || 30; });
@@ -387,7 +387,7 @@
         h("div", { class: "sg-checks" },
           chk("openai", "OpenAI Search"),
           chk("gemini", "Gemini Grounding"),
-          chk("claude", "Claude Web Search")),
+          chk("claude", "Claude Web Search (your plan)")),
         h("label", { class: "sg-fl", style: { width: "110px" } }, h("span", null, "Max Calls"), callsIn),
         h("label", { class: "sg-fl", style: { width: "110px" } }, h("span", null, "Budget ($)"), budIn)),
     });

@@ -1,6 +1,8 @@
 """Unified multi-source sync & per-source freshness for the top bar and Data screen.
 
     GET  /api/desk/sync/status    live sync state + per-source dates (Meta, Store/Metabase, COGS, Today live)
+                                  + "intraday": when today's numbers are from, stale or not, the next automatic refresh
+    POST /api/desk/sync/live      refresh today's numbers now (read-only)
     POST /api/desk/sync/all       trigger a full multi-source pull (Meta via Claude subscription + Metabase + COGS + DuckDB rebuild)
 """
 
@@ -23,6 +25,15 @@ MORNING_RECONCILE_HM = (6, 15)
 RETRY_COOLDOWN_SEC = 1800
 _RECONCILE_LOCK = threading.Lock()
 _RECONCILE_RUNNING = False
+
+# Intraday: between those two daily pulls, today's numbers (core/console/live_today.py: read-only Meta GETs plus the
+# store's orders so far) refresh on a timer while the console runs, so no screen sits up to a day behind. The brand
+# knob sync.intraday_refresh_min sets how often (pack default 120 minutes, 0 = off). Only the active brand refreshes;
+# another brand refreshes when it is opened. Today's numbers older than the interval plus a grace are marked stale.
+INTRADAY_DEFAULT_MIN = 120
+INTRADAY_STALE_GRACE_MIN = 15
+_INTRADAY_LAST_TRY: dict[str, datetime] = {}
+_INTRADAY_LOCK = threading.Lock()
 
 
 def _source_freshness(root: Path) -> dict:
@@ -296,6 +307,110 @@ def reconcile_due_brands(active_root: Path, *, now: datetime | None = None) -> l
     return [b.name for b, _ in due_list]
 
 
+def intraday_every_min(root: Path) -> int:
+    """Minutes between automatic refreshes of today's numbers for this brand (0 = off)."""
+    try:
+        from core.engine.tuning import Tuning  # noqa: PLC0415
+        return max(0, int(Tuning(Path(root)).get("sync.intraday_refresh_min", INTRADAY_DEFAULT_MIN)))
+    except Exception:  # noqa: BLE001  (a broken tuning.yaml keeps the default)
+        return INTRADAY_DEFAULT_MIN
+
+
+def _today_as_of(root: Path, now_dt: datetime) -> datetime | None:
+    """When today's live snapshot (outputs/live/today.json) was taken, or None when there is none for today."""
+    p = Path(root) / "outputs" / "live" / "today.json"
+    try:
+        lv = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(lv, dict) or str(lv.get("date") or "")[:10] != now_dt.date().isoformat():
+        return None
+    raw = str(lv.get("as_of") or "")[:19]
+    try:
+        return datetime.fromisoformat(raw) if raw else datetime.fromtimestamp(p.stat().st_mtime)
+    except (OSError, ValueError):
+        return None
+
+
+def intraday_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, str]:
+    """(due, reason) for the automatic refresh of today's numbers.
+
+    Due when the interval is on and today's snapshot is missing or at least one interval old, and the last automatic
+    try was at least one interval ago (so a failing source is not asked again every minute). Never while a live
+    refresh, a full sync or a daily reconcile is already running."""
+    root = Path(root)
+    now_dt = now or datetime.now()
+    every = intraday_every_min(root)
+    if every <= 0:
+        return False, "off"
+    if _RECONCILE_RUNNING or controls.REFRESH.get("state") == "running":
+        return False, "busy"
+    from core.console import live_today  # noqa: PLC0415
+    if live_today.brand_state(root).get("state") == "running":
+        return False, "busy"
+    step = timedelta(minutes=every)
+    with _INTRADAY_LOCK:
+        last_try = _INTRADAY_LAST_TRY.get(str(root.resolve()))
+    if last_try is not None and timedelta(0) <= now_dt - last_try < step:
+        return False, "tried_recently"
+    as_of = _today_as_of(root, now_dt)
+    if as_of is None:
+        return True, "no_today_yet"
+    if now_dt - as_of >= step:
+        return True, "old"
+    return False, "fresh"
+
+
+def refresh_intraday_if_due(root: Path, *, now: datetime | None = None, refresher=None, has_claude=None) -> dict:
+    """Start one read-only refresh of today's numbers (live_today.refresh) when it is due. Returns what happened.
+
+    Skips quietly when no read-only Meta route exists for the brand (no token and no Claude). Under the test suite
+    (ECOMOS_AI_OFF set) the real refresh never starts from the timer: a test passes its own `refresher`."""
+    import os  # noqa: PLC0415
+    from core.console import live_today  # noqa: PLC0415
+    root = Path(root)
+    if refresher is None and os.environ.get("ECOMOS_AI_OFF"):
+        return {"started": False, "reason": "ai_off"}
+    now_dt = now or datetime.now()
+    due, why = intraday_needed(root, now=now_dt)
+    if not due:
+        return {"started": False, "reason": why}
+    with _INTRADAY_LOCK:
+        _INTRADAY_LAST_TRY[str(root.resolve())] = now_dt
+    if has_claude is None:
+        def has_claude() -> bool:
+            from core.act import mcp_runner  # noqa: PLC0415
+            return bool(mcp_runner.find_claude())
+    try:
+        how = live_today.meta_route(root, has_claude)
+    except Exception:  # noqa: BLE001  (a broken connections.yaml: the Refresh button shows the reason)
+        return {"started": False, "reason": "no_route"}
+    if not how.get("route"):
+        return {"started": False, "reason": "no_route"}
+    (refresher or live_today.refresh)(root, include_live_status=True)
+    return {"started": True, "reason": why}
+
+
+def _intraday_info(root: Path, now: datetime | None = None) -> dict:
+    """What the top bar shows about today's numbers: when they are from, whether they are stale, the next refresh."""
+    now_dt = now or datetime.now()
+    every = intraday_every_min(root)
+    as_of = _today_as_of(root, now_dt)
+    limit = timedelta(minutes=(every or INTRADAY_DEFAULT_MIN) + INTRADAY_STALE_GRACE_MIN)
+    age_min = int((now_dt - as_of).total_seconds() // 60) if as_of else None
+    next_at = None
+    if every and as_of:
+        next_at = max(as_of + timedelta(minutes=every), now_dt).isoformat(timespec="minutes")
+    return {
+        "on": every > 0,
+        "every_min": every,
+        "today_as_of": as_of.isoformat(timespec="minutes") if as_of else None,
+        "age_min": age_min,
+        "stale": as_of is None or (now_dt - as_of) > limit,
+        "next_at": next_at,
+    }
+
+
 def status(root: Path) -> dict:
     root = Path(root)
     base = controls.refresh_status(root)
@@ -308,6 +423,7 @@ def status(root: Path) -> dict:
         **base,
         **fresh,
         "live_refresh": live_state,
+        "intraday": _intraday_info(root),
         "reconcile": {
             "schedule": "00:05 & 06:15 daily",
             "needs_reconcile": due,

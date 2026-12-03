@@ -1941,7 +1941,10 @@
         const wasQuiet = syncQuiet;
         syncQuiet = false;
         syncMeta.stage = "";
-        if (lv && lv.snapshot && lv.snapshot.as_of) syncMeta.lastRefreshedIso = lv.snapshot.as_of;
+        if (lv && lv.snapshot && lv.snapshot.as_of) {
+          syncMeta.lastRefreshedIso = lv.snapshot.as_of;
+          syncMeta.todayAsOf = lv.snapshot.as_of;   // this refresh repaints below; the tape need not repaint again
+        }
         else if (!lv || lv.state !== "failed") syncMeta.lastRefreshedIso = new Date().toISOString();
         READ_CACHE.clear();
         PREFETCHED.clear();
@@ -2117,11 +2120,34 @@
     const metaD = src.meta && src.meta.latest ? fmt.date(src.meta.latest) : "—";
     const storeD = src.store && src.store.latest ? fmt.date(src.store.latest) : "—";
     const cogsN = src.cogs && src.cogs.skus ? `${fmt.num(src.cogs.skus)} SKUs` : "—";
-    const liveT = src.meta && (src.meta.live_status_at || src.meta.today_live_at)
-      ? `Synced ${shortTime(src.meta.live_status_at || src.meta.today_live_at)}`
-      : `Meta ${metaD} · Store ${storeD}`;
+    // today's numbers: when they are from, and a plain warning once they are older than the refresh timer allows
+    const intra = (syncInfo && syncInfo.intraday) || null;
+    const todayAt = intra && intra.today_as_of;
+    const todayOld = !!(intra && todayAt && intra.stale && !isRunning);
+    if (todayAt && !isRunning) {
+      // the server's timer took a newer snapshot since the last look: re-read the screen so it shows the new numbers
+      if (syncMeta.todayAsOf && syncMeta.todayAsOf !== todayAt) {
+        READ_CACHE.clear();
+        PREFETCHED.clear();
+        try { dispatchEvent(new CustomEvent("aib:live-synced")); } catch (e) { /* noop */ }
+        setTimeout(() => show({ keep: true }), 0);
+      }
+      syncMeta.todayAsOf = todayAt;
+    }
+    const ageText = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)} h old` : `${m} min old`);
+    const liveT = todayAt
+      ? `Today as of ${shortTime(todayAt)}${todayOld ? ` · ${ageText(intra.age_min)}` : ""}`
+      : src.meta && (src.meta.live_status_at || src.meta.today_live_at)
+        ? `Synced ${shortTime(src.meta.live_status_at || src.meta.today_live_at)}`
+        : `Meta ${metaD} · Store ${storeD}`;
     const freshText = isRunning ? (syncInfo && syncInfo.stage ? `Syncing ${syncInfo.stage}…` : "Syncing Meta…") : liveT;
+    const intraTip = !intra ? null
+      : intra.on
+        ? `Today's numbers refresh on their own every ${intra.every_min} minutes while the app is open${intra.next_at ? `. Next at about ${shortTime(intra.next_at)}` : ""}.`
+        : "Today's numbers refresh only when you click Refresh.";
     const freshTip = [
+      todayAt ? `Today's numbers as of ${shortTime(todayAt)}${todayOld ? `, ${ageText(intra.age_min)}. Click Refresh to update them now.` : "."}` : null,
+      intraTip,
       `Meta Ads: complete through ${metaD}${src.meta && src.meta.live_status_at ? ` · Live status ${shortTime(src.meta.live_status_at)}` : ""}${src.meta && src.meta.today_live_at ? ` · Today ${shortTime(src.meta.today_live_at)}` : ""}`,
       `Store / Metabase: complete through ${storeD}`,
       `COGS Sheet: ${cogsN}`,
@@ -2159,7 +2185,7 @@
     track.replaceChildren(
       h("span", { class: ["tape-dot", isRunning ? "live" : stale ? "warn" : "ok"], title: isRunning ? "Live refresh running" : stale ? "Data behind by >1 day" : "All sources up to date" }),
       marquee,
-      h("span", { class: ["tape-fresh", stale && "stale"], title: freshTip }, freshText),
+      h("span", { class: ["tape-fresh", (stale || todayOld) && "stale"], title: freshTip }, freshText),
       refWrap,
       h("a", { href: "#log", class: "tape-log" }, "Log", h("span", { html: icons.arrow }))
     );

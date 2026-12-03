@@ -80,7 +80,7 @@ ENGINE_ALIASES: dict[str, str] = {
 ENGINE_COST_USD: dict[str, float] = {
     "openai": 0.02,
     "gemini": 0.01,
-    "claude": 0.03,
+    "claude": 0.0,  # runs on the owner's Claude plan, not a metered API
     "perplexity": 0.02,
     "grok": 0.02,
 }
@@ -766,7 +766,7 @@ def get_geo_state(root: Path) -> dict:
         "providers": {
             "openai": bool(env.get("OPENAI_API_KEY")),
             "gemini": bool(env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY")),
-            "claude": bool(env.get("ANTHROPIC_API_KEY")),
+            "claude": _claude_plan_ready(),
             "firecrawl": bool(env.get("FIRECRAWL_API_KEY")),
         },
         "prompts": geo.get("prompts") or [],
@@ -1249,44 +1249,50 @@ def _query_gemini_search(api_key: str, query: str) -> dict:
     return {"status": "measured", "answer": ans, "citations": cits, "model": "gemini-2.5-flash"}
 
 
-def _query_claude_web(api_key: str, query: str) -> dict:
-    url = "https://api.anthropic.com/v1/messages"
-    payload = {
-        "model": "claude-3-5-sonnet-latest",
-        "max_tokens": 800,
-        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
-        "messages": [{"role": "user", "content": query}],
-    }
-    headers = {
-        "Content-Type": "application/json",
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-    }
-    st, raw, _, _ = _call_fetcher(None, url, payload=payload, headers=headers, method="POST", timeout=30)
-    if st < 200 or st >= 300:
-        return {"status": "error", "error": f"Claude HTTP {st}: {raw.decode('utf-8', errors='replace')[:200]}"}
+def _claude_plan_ready() -> bool:
+    """True when the Claude CLI is installed, so Claude answers run on the owner's Claude plan."""
+    from core.act import mcp_runner  # noqa: PLC0415
+    return bool(mcp_runner.find_claude())
+
+
+_CLAUDE_ASK = (
+    "A shopper asked you this. Search the web and answer the way you would for them, naming the brands and "
+    "products you would suggest, best first. After the answer, list the pages you used, one URL per line.\n\n"
+)
+
+
+def _query_claude_plan(root: Path, query: str, proc_runner=None, timeout: int = 180) -> dict:
+    """Ask Claude through the Claude CLI with web search, on the owner's Claude plan. Any Anthropic API key in the
+    environment is removed first, so this never bills per word."""
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+    from core import models  # noqa: PLC0415
+    from core.act import mcp_runner  # noqa: PLC0415
+    claude = mcp_runner.find_claude()
+    if not claude and proc_runner is None:
+        return {"status": "unmeasured", "error": "Claude CLI not found. Install Claude Code and sign in to your Claude plan."}
+    env = {k: v for k, v in os.environ.items() if k not in models._PLAN_STRIP_ENV}
+    argv = [claude or "claude", "-p", _CLAUDE_ASK + query, "--tools", "WebSearch", "--allowedTools", "WebSearch",
+            "--strict-mcp-config", *models._PLAN_LEAN, "--permission-mode", "dontAsk", "--output-format", "json",
+            "--no-session-persistence", "--model", "sonnet"]
+    kw: dict = {"cwd": models._neutral_cwd(Path(root)), "capture_output": True, "text": True, "timeout": timeout,
+                "encoding": "utf-8", "errors": "replace", "env": env, "stdin": subprocess.DEVNULL}
+    if proc_runner is None and sys.platform == "win32":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace"))
-    except ValueError as exc:
-        return {"status": "error", "error": f"Claude JSON decode failed: {exc}"}
-    texts: list[str] = []
-    cits: list[dict] = []
-    for blk in data.get("content") or []:
-        if not isinstance(blk, dict):
-            continue
-        if blk.get("type") == "text" and blk.get("text"):
-            texts.append(str(blk["text"]))
-            for c in blk.get("citations") or []:
-                if isinstance(c, dict) and c.get("url"):
-                    cits.append({"url": c["url"], "title": c.get("title") or ""})
-        elif blk.get("type") == "web_search_tool_result":
-            for item in blk.get("content") or []:
-                if isinstance(item, dict) and item.get("url"):
-                    cits.append({"url": item["url"], "title": item.get("title") or ""})
-    ans = "\n".join(texts).strip()
+        p = (proc_runner or subprocess.run)(argv, **kw)
+        data = json.loads(p.stdout or "{}")
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "error": f"Claude took longer than {timeout}s"}
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "error": f"Claude CLI failed: {str(exc)[:200]}"}
+    ans = str(data.get("result") or "").strip()
+    if data.get("is_error"):
+        return {"status": "error", "error": f"Claude: {ans[:200] or 'error'}"}
     if not ans:
         return {"status": "unmeasured", "error": "Claude returned empty answer"}
-    return {"status": "measured", "answer": ans, "citations": cits, "model": data.get("model") or "claude-3-5-sonnet"}
+    return {"status": "measured", "answer": ans, "citations": _extract_urls_from_text(ans), "model": "claude (your plan)"}
 
 
 def _invoke_runner(runner, engine: str, prompt: dict) -> dict:
@@ -1779,13 +1785,12 @@ def run_geo_visibility(
                         estimated_cost += est
                         raw_res = _query_gemini_search(key, prompt["query"])
                 elif engine == "claude":
-                    key = (env.get("ANTHROPIC_API_KEY") or "").strip()
-                    if not key:
-                        raw_res = {"status": "unmeasured", "error": "Missing ANTHROPIC_API_KEY in .env"}
+                    # Claude runs on the owner's Claude plan through the CLI, never an API key (no per-word bill).
+                    if not _claude_plan_ready():
+                        raw_res = {"status": "unmeasured", "error": "Claude CLI not found. Install Claude Code and sign in to your Claude plan."}
                     else:
                         calls_made += 1
-                        estimated_cost += est
-                        raw_res = _query_claude_web(key, prompt["query"])
+                        raw_res = _query_claude_plan(root, prompt["query"])
                 else:
                     raw_res = {"status": "unmeasured", "error": f"No live search adapter for engine '{engine}'; import telemetry or pass runner."}
 
@@ -3341,7 +3346,7 @@ def get_content_state(root: Path) -> dict:
         "providers": {
             "openai": bool(env.get("OPENAI_API_KEY")),
             "gemini": bool(env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY")),
-            "claude": bool(env.get("ANTHROPIC_API_KEY")),
+            "claude": _claude_plan_ready(),
         },
         "updated_at": st.get("updated_at"),
     }

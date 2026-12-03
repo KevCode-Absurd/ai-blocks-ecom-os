@@ -1419,7 +1419,7 @@ def _allowed_env_slots() -> set[str]:
     for c in ex.CHANNELS.values():
         slots |= {k for k, _ in c["need"] + c.get("or", []) + c["approve"]}
     slots |= {
-        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
+        "OPENAI_API_KEY", "GEMINI_API_KEY",  # Claude runs on the owner's plan, so no Anthropic key slot
         "META_CAPI_TOKEN", "META_PIXEL_ID", "GOOGLE_ADS_DEVELOPER_TOKEN",
         "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN",
         "METABASE_SESSION", "CRM_API_KEY", "STOCK_API_KEY",

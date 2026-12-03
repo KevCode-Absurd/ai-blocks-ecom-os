@@ -7,8 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from core.act import mcp_runner
 from core.console import desk_routes
 from core.engine import brand_brain, seo_desk
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude(monkeypatch):
+    """Claude answers run through the Claude CLI on the owner's plan. Tests act as if it is not installed, so they never
+    make a real call; a test that wants Claude passes its own runner."""
+    monkeypatch.setattr(mcp_runner, "find_claude", lambda *a, **k: None)
 
 
 def _collect_em_dashes(obj, prefix: str = "root") -> list[str]:
@@ -203,11 +211,14 @@ def test_5_stage_neutral_query_planner_and_custom_prompts(tmp_path):
     assert _collect_em_dashes([res, added, replanned]) == []
 
 
-def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_path):
+def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_path, monkeypatch):
     root = _seed_example_brand(tmp_path / "example-brand")
     seo_desk.plan_buyer_queries(root, count_per_stage=2)
+    # Claude runs through the Claude CLI on the owner's plan; act as if it is not installed, so no real call is made.
+    from core.act import mcp_runner
+    monkeypatch.setattr(mcp_runner, "find_claude", lambda *a, **k: None)
 
-    # 1. With no API keys and no runner, everything stays unmeasured cleanly (never fabricated!)
+    # 1. With no API keys, no Claude CLI and no runner, everything stays unmeasured cleanly (never fabricated!)
     unm = seo_desk.run_geo_visibility(root, engines=("openai", "gemini", "claude"), max_calls=6)
     assert unm["ok"] is True
     assert unm["run"]["calls_made"] == 0

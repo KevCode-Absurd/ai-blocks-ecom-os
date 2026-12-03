@@ -63,7 +63,7 @@ def _has_em_dash(obj) -> bool:
     return False
 
 
-def test_new_domain_cards_schema_bounds_hygiene_and_brand_wall():
+def test_new_domain_cards_schema_bounds_hygiene_and_brand_wall(tmp_path):
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = jsonschema.Draft202012Validator(schema)
 
@@ -93,10 +93,11 @@ def test_new_domain_cards_schema_bounds_hygiene_and_brand_wall():
         assert 30 <= len(cards) <= 40, f"{domain} count {len(cards)} outside 30-40"
         total_new += len(cards)
 
-        res = comp.check(fp, None, date(2026, 12, 2))
-        chk_file = fp.with_suffix(".check.json")
-        if chk_file.exists():
-            chk_file.unlink()
+        # check() writes <cards>.check.json beside the file it reads: read a private copy so no report is written
+        # into (and deleted from) knowledge/, where it raced with any other test run on this machine
+        copy = tmp_path / fp.name
+        copy.write_bytes(fp.read_bytes())
+        res = comp.check(copy, None, date(2026, 12, 2))
         assert res["refused"] == 0, f"Compiler refused cards in {domain}: {[r for r in res['rows'] if r['errors']]}"
 
         for c in cards:

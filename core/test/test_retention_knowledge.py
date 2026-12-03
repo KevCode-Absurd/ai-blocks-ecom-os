@@ -93,14 +93,17 @@ def test_cards_schema_ids_counts_and_bounds():
     assert {cid.split("-")[1] for cid in seen} >= {"FLW", "SEG", "DLV", "CAL", "CPY", "DES", "SMS", "WAP", "PSH", "CXP"}
 
 
-def test_cards_pass_card_compiler_check():
+def test_cards_pass_card_compiler_check(tmp_path):
     assert comp.CARD_ID_RE.match("EM-FLW-0001"), (
         "card_compiler.CARD_ID_RE does not accept the EM- prefix yet: add EM to its alternation, "
         "(?:MB|CR|LP|GA|SA|OS|EM), as the schema pattern already does")
-    res = comp.check(CARDS, None, date(2026, 12, 2))
-    chk = CARDS.with_suffix(".check.json")
-    if chk.exists():
-        chk.unlink()
+    # check() writes <cards>.check.json beside the file it reads, so it reads a private copy: writing and deleting
+    # that report inside knowledge/ raced with any other test run on this machine (one run's delete made the other's
+    # delete fail with FileNotFoundError)
+    cards = tmp_path / CARDS.name
+    cards.write_bytes(CARDS.read_bytes())
+    res = comp.check(cards, None, date(2026, 12, 2))
+    assert cards.with_suffix(".check.json").is_file()                 # the report lands beside the copy, in tmp
     assert res["refused"] == 0, [r for r in res["rows"] if r["errors"]]
     assert res["cards"] == len(_cards())
 

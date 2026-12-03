@@ -310,6 +310,16 @@ alwayson:
     choices: [claude-opus-5-5, claude-sonnet-5-5]
     why: The model that answers owner questions (on the owner's Claude plan).
 
+sync:
+  intraday_refresh_min:
+    value: 120
+    min: 0
+    max: 1440
+    why: >-
+      While the console is open, today's numbers (Meta's numbers so far today and the store's orders so far) refresh
+      on their own this often, in minutes. Read-only: it never changes anything in Meta or the store. 0 = off (the
+      Refresh button still works). Whole days still load at 00:05 and settle at 06:15.
+
 capi:
   send:
     value: false
