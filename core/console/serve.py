@@ -74,6 +74,7 @@ API (JSON):
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 import traceback
@@ -168,6 +169,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         traceback.print_exc()
         bundles = None
 
+    inflight: dict[tuple, threading.Event] = {}   # a cacheable read being worked out now -> set when its answer is in
+    inflight_lock = threading.Lock()
+
     def cacheable(p: str) -> str | None:
         """'core', 'short', or 'desk' for a pure read GET whose answer may be cached, else None."""
         if p in CACHED_GET:
@@ -179,7 +183,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             desk_routes.load()
             fn = desk_routes.GET.get(p)
             if fn is not None and not getattr(fn, "nocache", False) and not getattr(fn, "live", False):
-                return "desk"
+                return "short" if getattr(fn, "short", False) else "desk"
         return None
 
     class H(BaseHTTPRequestHandler):
@@ -438,8 +442,15 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if self._gate_get(u, q) is None:
                 return
             q.pop("k", None)
-            with api.read_scope():   # the warehouse opens once for this answer, however many reads it makes
-                return self._get(u, q)
+            self._mine = None
+            try:
+                with api.read_scope():   # the warehouse opens once for this answer, however many reads it makes
+                    return self._get(u, q)
+            finally:
+                if self._mine is not None:   # this request worked out a shared read: let the ones waiting on it go
+                    with inflight_lock:
+                        inflight.pop(self._mine[0], None)
+                    self._mine[1].set()
 
         def _get(self, u, q: dict):
             try:
@@ -459,6 +470,15 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                            cache.signature(R()))
                     hit = cache.get(key, CACHE_TTL[kind])
                     self._xcache = "miss" if hit is None else "hit"
+                    if hit is None:   # the same read already being worked out (a prefetch, the app's warm-up): wait for it
+                        with inflight_lock:
+                            ev = inflight.get(key)
+                            if ev is None:
+                                self._mine = (key, threading.Event())
+                                inflight[key] = self._mine[1]
+                        if ev is not None and ev.wait(60):
+                            hit = cache.get(key, CACHE_TTL[kind])
+                            self._xcache = "shared" if hit is not None else "miss"
                     if hit is not None:   # scrub stays per person: a person who may not see money gets it scrubbed
                         return self._send(200, json.loads(hit) if self._nomoney else hit)
                     self._ckey, self._cgen = key, cache.gen
@@ -701,6 +721,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 is_preview = p == "sources/add" and not body.get("save")
                 if not is_preview and p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check", "desk/founder/cogs/price", "desk/ret/message/lint", "desk/ret/push/preview"):   # a write may change any cached read: start afresh (these change none)
                     cache.clear()
+                    coh = sys.modules.get("core.engine.coherence")
+                    if coh is not None:
+                        coh.clear_summary_memo()
                 try:
                     access.log_action(R(), who, p, body, getattr(self, "_code", 500), need)
                 except Exception:  # noqa: BLE001
@@ -905,8 +928,13 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         try:
             from core.console import desk_routes  # noqa: PLC0415
             desk_routes.load()
+            from core.engine import coherence  # noqa: PLC0415
+            with api.read_scope():   # built now, while the window opens: the first screen (Overall Brand) waits on it
+                coherence.cross_desk_summary(R())
         except Exception:  # noqa: BLE001  (the first desk request loads them again and reports the error)
             traceback.print_exc()
+    from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415  (already loaded by api)
+    SHARED_TTL["coherence_summary"] = 10.0   # the first screen and the header badges share one cross-desk summary
     threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
     try:   # today's founder report, built while the page loads (shared with the first screen that asks)
         from core.console import founder_routes  # noqa: PLC0415

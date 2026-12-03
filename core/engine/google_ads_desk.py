@@ -271,6 +271,12 @@ def _norm_col(col: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(col or "").strip().lower()).strip("_")
 
 
+def _ro(db_path: Path):
+    """Read-only warehouse connection; inside a console GET it reuses the GET's open database (core/memory/read_scope.py)."""
+    from core.memory.read_scope import ro  # noqa: PLC0415
+    return ro(db_path)
+
+
 def _has_table(con: duckdb.DuckDBPyConnection, schema: str, table: str) -> bool:
     row = con.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
@@ -546,7 +552,7 @@ def _read_ga4_telemetry(root: Path, frm_used: str | None = None, to_used: str | 
     if db_path.is_file():
         con = None
         try:
-            con = duckdb.connect(str(db_path), read_only=True)
+            con = _ro(db_path)
             if _has_table(con, "ga4", "traffic_daily"):
                 df_t = con.execute("SELECT * FROM ga4.traffic_daily").df()
                 if not df_t.empty:
@@ -824,7 +830,7 @@ def get_connection_status(root: Path) -> dict[str, Any]:
     if db_path.is_file():
         con = None
         try:
-            con = duckdb.connect(str(db_path), read_only=True)
+            con = _ro(db_path)
             if _has_table(con, "main", "channel_spend"):
                 row = con.execute(
                     "SELECT count(*) FROM main.channel_spend WHERE lower(coalesce(channel, '')) = 'google_ads'"
@@ -1674,7 +1680,7 @@ def _load_store_context(root: Path, frm: str | None, to: str | None) -> tuple[di
         if db_path.is_file():
             con = None
             try:
-                con = duckdb.connect(str(db_path), read_only=True)
+                con = _ro(db_path)
                 for s, tbl in (("safe", "orders_daily"), ("main", "channel_spend"), ("ga4", "traffic_daily")):
                     if _has_table(con, s, tbl):
                         row = con.execute(f"SELECT max(CAST(date AS DATE)) FROM {s}.{tbl}").fetchone()
@@ -1700,7 +1706,7 @@ def _load_store_context(root: Path, frm: str | None, to: str | None) -> tuple[di
     if st_rev is None and db_path.is_file():
         con = None
         try:
-            con = duckdb.connect(str(db_path), read_only=True)
+            con = _ro(db_path)
             if _has_table(con, "safe", "orders_daily"):
                 row = con.execute(
                     """
@@ -1786,7 +1792,7 @@ def _load_google_campaign_rows(root: Path, frm_used: str, to_used: str, brand_to
     if db_path.is_file():
         con = None
         try:
-            con = duckdb.connect(str(db_path), read_only=True)
+            con = _ro(db_path)
             if _has_table(con, "main", "channel_spend"):
                 db_rows = con.execute(
                     """

@@ -2684,8 +2684,43 @@ def phase8_signals(root: Path) -> dict:
     return {"grounding": grounding, "site_cro": site, "experiment_log": xlog, "retention": retention, "signals": rows}
 
 
+# The console shares one summary between the first screen (Overall Brand builds it inside its own read) and the
+# header badges that ask for it right after: about 0.5 s each on a big brand. Off unless the console server turns it
+# on (read_scope.SHARED_TTL["coherence_summary"], set in core/console/serve.py make_server); every console write
+# clears it (clear_summary_memo).
+_SUMMARY_MEMO: dict[str, tuple[float, dict]] = {}
+_SUMMARY_LOCKS: dict[str, threading.Lock] = {}
+_SUMMARY_GUARD = threading.Lock()
+
+
+def clear_summary_memo() -> None:
+    with _SUMMARY_GUARD:
+        _SUMMARY_MEMO.clear()
+
+
 def cross_desk_summary(root: Path) -> dict:
-    """Fast read-only compact cross-desk digest for Atlas Copilot and UI header badges."""
+    """Fast read-only compact cross-desk digest for Atlas Copilot and UI header badges. In the console, callers within
+    the shared TTL share one answer, and a caller that arrives while it is being built waits for it."""
+    from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415
+    ttl = float(SHARED_TTL.get("coherence_summary") or 0)
+    if ttl <= 0:
+        return _cross_desk_summary(root)
+    import copy  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    key = str(Path(root).resolve())
+    with _SUMMARY_GUARD:
+        lock = _SUMMARY_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        hit = _SUMMARY_MEMO.get(key)
+        if hit and time.monotonic() - hit[0] < ttl:
+            return copy.deepcopy(hit[1])
+        out = _cross_desk_summary(root)
+        with _SUMMARY_GUARD:
+            _SUMMARY_MEMO[key] = (time.monotonic(), copy.deepcopy(out))
+        return out
+
+
+def _cross_desk_summary(root: Path) -> dict:
     root = Path(root)
     bb_score, bb_grade, diag, prod, avatars = 0, "incomplete", {}, {}, []
     gl: dict[str, Any] = {}

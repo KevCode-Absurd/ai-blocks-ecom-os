@@ -103,7 +103,8 @@ class Sim:
         a = p.idx(test_from)
         b = p.idx(test_to) if test_to else len(p.dates) - 1
         if a < 120:
-            raise ValueError(f"test must start at least 120 days after the first day of data ({p.dates[0].date()})")
+            raise ValueError(f"The replay needs 120 days of data before the first day it judges. Data starts on "
+                         f"{p.dates[0]:%d %b %Y}, so it can judge days from {p.dates[0] + pd.Timedelta(days=120):%d %b %Y}.")
         base = actual(ctx, a, b)
         out = {"brand": self.root.name, "ran_at": datetime.now().isoformat(timespec="seconds"),
                "test_from": str(p.dates[a].date()), "test_to": str(p.dates[b].date()), "money_mode": mode,

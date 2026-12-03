@@ -2696,10 +2696,11 @@
     buildRail(); buildRange(); buildExport();
     addEventListener("hashchange", () => show());
     // The first screen's own reads go first; the ticker and the status line ask right after it has drawn (or after
-    // 1.5 s), so their reads do not share the server's time with the screen's (core/desktop/PRD.md speed budget).
+    // 3 s, a fallback only), so their reads do not share the server's time with the screen's (core/desktop/PRD.md
+    // speed budget). At 1.5 s the fallback fired before a cold start's first screen had drawn and slowed it.
     let chromeDone = false;
     const chrome = () => { if (!chromeDone) { chromeDone = true; buildTape(); buildStatus(); } };
-    const chromeTimer = setTimeout(chrome, 1500);
+    const chromeTimer = setTimeout(chrome, 3000);
     await show();
     hideBoot();
     clearTimeout(chromeTimer); chrome();

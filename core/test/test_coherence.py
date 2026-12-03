@@ -346,7 +346,10 @@ def test_copilot_context_and_routes(tmp_path: Path):
     desk_routes.load()
     for gp in ("desk/coherence/state", "desk/coherence/summary"):
         assert gp in desk_routes.GET
-        assert getattr(desk_routes.GET[gp], "nocache", False) is True
+    assert getattr(desk_routes.GET["desk/coherence/state"], "nocache", False) is True
+    # the summary reads desk files outside the cache's data version: only the 12 s short cache, never the long one
+    summ = desk_routes.GET["desk/coherence/summary"]
+    assert not getattr(summ, "nocache", False) and getattr(summ, "short", False) is True
     for pp in ("desk/coherence/run", "desk/coherence/pair", "desk/coherence/resolve", "desk/coherence/event"):
         assert pp in desk_routes.POST
 

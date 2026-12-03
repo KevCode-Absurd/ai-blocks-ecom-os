@@ -57,4 +57,6 @@ def get_brand_overview(root: Path, q: dict, ctx: dict) -> dict:
     return data
 
 
-get_brand_overview.nocache = True
+# Short cache (12 s, serve.py SHORT): its coherence pulse reads desk files outside the cache's data version, so it is
+# never kept long; a quick return to the first screen or a hover prefetch still answers from memory. Writes clear it.
+get_brand_overview.short = True

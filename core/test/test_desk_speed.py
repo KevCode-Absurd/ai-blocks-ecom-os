@@ -251,6 +251,38 @@ def test_api_cache_hit_miss_clear_and_errors(brand, monkeypatch):
         srv.server_close()
 
 
+
+def test_same_read_in_flight_is_worked_out_once(brand, monkeypatch):
+    """Two identical reads at once (the app's warm-up and the page, a hover prefetch and the click): the second waits
+    for the first's answer instead of working it out again."""
+    from core.console import api
+    gate, started = threading.Event(), threading.Event()
+
+    def slow_today(r, a=None, b=None):
+        CALLS["today"] += 1
+        started.set()
+        gate.wait(10)
+        return {"rows": [], "n": CALLS["today"]}
+    monkeypatch.setattr(api, "today", slow_today)
+    srv = _server(brand, monkeypatch)
+    try:
+        port, q, out = srv.server_address[1], "/api/today?from=2026-11-01&to=2026-11-02", {}
+
+        def ask(name):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+            r, body = _get(c, q)
+            out[name] = (r.getheader("X-Cache"), json.loads(body)["n"])
+            c.close()
+        a = threading.Thread(target=ask, args=("a",)); a.start()
+        assert started.wait(10)
+        b = threading.Thread(target=ask, args=("b",)); b.start()
+        time.sleep(0.3)                                             # b is waiting on a's answer
+        gate.set(); a.join(10); b.join(10)
+        assert CALLS["today"] == 1 and out["a"] == ("miss", 1) and out["b"] == ("shared", 1)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
 def test_cache_keeps_scrub_per_person(brand, monkeypatch):
     """The cache holds the answer before scrub; a person who may not see money still gets it scrubbed."""
     srv = _server(brand, monkeypatch)

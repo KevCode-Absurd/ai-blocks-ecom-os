@@ -32,7 +32,10 @@ def get_coherence_summary(root: Path, q: dict, ctx: dict) -> dict:
     return coherence.cross_desk_summary(root)
 
 
-get_coherence_summary.nocache = True
+# Short cache (12 s, serve.py SHORT): it reads creative, SEO and retention desk files outside the cache's data version,
+# and desk jobs finish in the background, so a long cache could show an old badge. 12 s still covers the first screen,
+# hover prefetch and the badge refresh. Every console write clears it.
+get_coherence_summary.short = True
 
 
 @route_post("desk/coherence/run", role="editor", write=True)

@@ -140,7 +140,13 @@ class Server:
                 raw = gzip.decompress(raw)
             brand = json.loads(raw.decode("utf-8")) if r.status == 200 and raw else {}
             data_to = brand.get("data_to")
-            # Let Overview's own first-paint reads run uncontested before warming the other tabs
+            if brand and not brand.get("no_data"):
+                # The first screen's read (Overall Brand, live today), started before the page asks: the page's own
+                # request for it waits for this answer instead of working it out again (serve.py in-flight sharing).
+                today = date.today().isoformat()
+                c.request("GET", f"/api/desk/brand/overview?from={today}&to={today}", headers=hdrs)
+                c.getresponse().read()
+            # Let the first screen's other reads run uncontested before warming the other tabs
             time.sleep(1.4)
             paths = ["/api/actions", "/api/ads"]
             if data_to and data_to != "None":
@@ -266,11 +272,11 @@ return !!(p&&/\bdone\b/.test(p.className)&&pg)}
 function until(f,cb,lim){var t=now();(function tick(){if(f())return requestAnimationFrame(function(){requestAnimationFrame(function(){cb(now())})});
 if(now()-t>(lim||60000))return cb(null);requestAnimationFrame(tick)})()}
 function api(cb){if(window.pywebview&&window.pywebview.api&&window.pywebview.api.timing)cb();else window.addEventListener('pywebviewready',cb,{once:true})}
-var first=(location.hash.slice(1).split('/')[0])||'today';
-until(function(){return done('today')||done(first)},function(t){
- var ov=performance.getEntriesByType('resource').filter(function(e){return e.name.indexOf('/api/desk/overview')>=0})[0];
+function first(){var pg=document.querySelector('.page[data-screen]:not(.next)');return pg?pg.dataset.screen:''}
+until(function(){var f=first();return !!f&&done(f)},function(t){   // whichever screen the console opened on
+ var ov=performance.getEntriesByType('resource').filter(function(e){return /\/api\/desk\/(brand\/)?overview/.test(e.name)})[0];
  var out={page_start:T,overview_rendered:t,overview_api:ov?T+ov.responseEnd:null,first_screen:document.querySelector('.page')&&document.querySelector('.page').dataset.screen};
- var seq=['actions','manager','agent','profit','today'],sw={};
+ var seq=['today','actions','manager','agent','profit','brand-overview'],sw={};
  function next(i){if(i>=seq.length){out.switches=sw;out.res=performance.getEntriesByType('resource').map(function(e){var u=new URL(e.name);
   return [u.pathname+u.search.slice(0,40),Math.round(e.startTime),Math.round(e.responseEnd)]});api(function(){window.pywebview.api.timing(out)});return}
   var id=seq[i],t0=now();location.hash='#'+id;until(function(){return done(id)},function(t1){sw[id]=t1?Math.round(t1-t0):null;setTimeout(function(){next(i+1)},300)},20000)}
@@ -700,8 +706,13 @@ def window_icon(home: Path) -> str | None:
         if not getattr(sys, "frozen", False):
             import ctypes  # noqa: PLC0415
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIBlocks.D2COS.Dev")
-        from core.desktop.icon import write_ico  # noqa: PLC0415
-        return str(write_ico(home / "app.ico"))
+        from core.desktop.icon import cached_ico  # noqa: PLC0415
+        shared = Path(os.environ.get("LOCALAPPDATA") or home) / "AIBlocks" / "icon-cache"   # one per user, any app folder
+        try:
+            shared.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            shared = home
+        return str(cached_ico(shared))   # drawn once per icon design, not on every start (it took 1.6 s)
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         return None

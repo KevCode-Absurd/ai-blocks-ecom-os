@@ -94,6 +94,26 @@ def write_ico(path: Path, sizes=SIZES) -> Path:
     return path
 
 
+
+def cached_ico(folder: Path) -> Path:
+    """The app's .ico in `folder`, drawn once: drawing it in pure Python takes about 1.6 s, which would delay the first
+    window on every start. The file name carries a hash of this module, so a new icon design draws a new file."""
+    import hashlib  # noqa: PLC0415
+    folder = Path(folder)
+    tag = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
+    path = folder / f"app-{tag}.ico"
+    if path.is_file() and path.stat().st_size > 0:
+        return path
+    for old in folder.glob("app-*.ico"):   # an older design
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    tmp = folder / f"app-{tag}.ico.tmp"
+    write_ico(tmp)
+    tmp.replace(path)
+    return path
+
 # The phone app icons: (file, size, mark scale, rounded corners). Maskable and Apple icons are full squares (the
 # phone cuts the shape); the maskable mark sits inside the middle 66% so no mask clips it.
 WEB_ICONS = (("icon-192.png", 192, 0.8, True), ("icon-512.png", 512, 0.8, True),

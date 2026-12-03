@@ -70,7 +70,7 @@ Meta write could repeat that write.
 - Job memory for daily, weekly and history runs, within a budget, recorded in the run.
 - A JSON schema for every AI-writer reply, with one repair call.
 
-**Tested on real data:** a copy of Gehna and Peach Bucket. One real observer look took 63 seconds. It found that both
+**Tested on real data:** copies of the two pilot brands. One real observer look took 63 seconds. It found that both
 everyday campaigns ran below break-even before the sale and that Foundation was over budget. It set its own follow-up
 for 9 Dec, and nothing was changed in Meta.
 

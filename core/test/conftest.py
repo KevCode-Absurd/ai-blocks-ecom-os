@@ -56,3 +56,19 @@ def name_hits(text: str, names: frozenset = CLIENT_NAMES) -> list[str]:
         if any(v in low for v in {n, n.replace(" ", "-"), n.replace(" ", "_"), n.replace(" ", "")}):
             hits.add(codecs.encode(n, "rot13"))
     return sorted(hits)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_coherence_summary():
+    """A test that starts the console server turns on the shared cross-desk summary for the whole process
+    (core/memory/read_scope.py SHARED_TTL). Each test ends with it off and empty, so no test sees another's copy."""
+    yield
+    import sys  # noqa: PLC0415
+    from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415
+    SHARED_TTL.clear()
+    coh = sys.modules.get("core.engine.coherence")
+    if coh is not None:
+        coh.clear_summary_memo()

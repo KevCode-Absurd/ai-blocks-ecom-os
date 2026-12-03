@@ -98,6 +98,8 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "agent/run": ("guide", "Ask the agent to run a pass now"),
     "agent/timer": ("guide", "Set a follow-up for the agent"),
     "agent/cancel": ("guide", "Cancel a pending message or timer"),
+    "agent/feedback": ("guide", "Rate something the agent noticed as useful or not (tunes when it pings)"),
+    "agent/digest": ("owner", "Send the agent's waiting digest to the owner now"),
     # editor: goals, rules, costs, channels, sources, hedges, memory, approvals
     "actions/decide": ("editor", "Approve or reject the agent's proposed change"),
     "manager/reject": ("editor", "Say no to an Ads Manager recommendation, with the reason (saved to the agent's memory)"),

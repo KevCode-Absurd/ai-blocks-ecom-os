@@ -31,7 +31,7 @@ import yaml
 
 _build_lock = threading.Lock()
 JOB = {"state": "idle", "started": None, "finished": None, "message": ""}
-_REQ = threading.local()   # serve.py's read scope (read_scope below)
+from core.memory.read_scope import REQ as _REQ   # serve.py's read scope (read_scope below), shared with the engine
 
 
 class read_scope:
@@ -65,14 +65,8 @@ def _release(key: str | None = None) -> None:
 
 
 def _ro(root: Path):
-    from core.memory.warehouse import connect  # noqa: PLC0415
-    path = Path(root) / "warehouse.duckdb"
-    anchors = getattr(_REQ, "anchors", None)
-    if anchors is not None:
-        key = str(path.resolve())
-        if key not in anchors:
-            anchors[key] = connect(path, read_only=True)
-    return connect(path, read_only=True)
+    from core.memory.read_scope import ro  # noqa: PLC0415
+    return ro(Path(root) / "warehouse.duckdb")
 
 
 _TUNING: dict = {}   # brand -> (stamps of the three tuning files, Tuning)

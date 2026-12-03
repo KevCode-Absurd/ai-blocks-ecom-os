@@ -73,11 +73,11 @@ writes (`console/controls.py:617-670`) and Shopify MCP reads.
 - Always-on worker `core/alwayson/` (section 6).
 - Console in-process daemon for Copilot scheduled actions `core/console/scheduler.py:384-431`, started at
   `core/console/serve.py:135`.
-- Outside the repo: Claude Desktop scheduled tasks `~/.claude/scheduled-tasks/gehna-nightly-sync` and
-  `peach-bucket-nightly-sync` (12:01 am IST, a long prompted SOP that makes the read-only Meta connector calls listed in
-  `outputs/sync/meta_mcp_plan.json`, then runs `core.pack sync`). Windows tasks `AIBlocks always-on gehna|peach-bucket`
-  (every 5 min) and `AIB Gehna console` (at logon, `clients/gehna/autostart_console.py`, port 8767). **All three live
-  tasks point at the sibling repo `meta-media-buyer-agent`, not this one**; this repo's `clients/gehna` is a copy (no
+- Outside the repo: Claude Desktop scheduled tasks `~/.claude/scheduled-tasks/brand-a-nightly-sync` and
+  `brand-b-nightly-sync` (12:01 am IST, a long prompted SOP that makes the read-only Meta connector calls listed in
+  `outputs/sync/meta_mcp_plan.json`, then runs `core.pack sync`). Windows tasks `AIBlocks always-on <brand>`
+  (every 5 min) and `AIB <brand> console` (at logon, `clients/brand-a/autostart_console.py`, port 8767). **All three live
+  tasks point at the sibling repo `meta-media-buyer-agent`, not this one**; this repo's `clients/brand-a` is a copy (no
   `alwayson.db`; last tick 1 Dec).
 - `core/evals/` is a stub: only `README.md` describing promptfoo, a blind arena and a DSPy/GEPA optimizer, none built.
 
@@ -98,8 +98,8 @@ writes (`console/controls.py:617-670`) and Shopify MCP reads.
 | Claude Desktop nightly task | prompted SOP with Meta connector | yes (Claude Desktop) |
 
 No console button or timer starts the deep agent: the only references to `core.runtime.run` outside `core/runtime/`
-are printed hints (`core/pack/setup.py:432`, `core/pack/intake.py:690`). The Gehna copy holds seven deep runs, all
-`history_review`, 22-24 Nov (`clients/gehna/outputs/agent/runs/`), and no AI weekly review since.
+are printed hints (`core/pack/setup.py:432`, `core/pack/intake.py:690`). The pilot brand copy holds seven deep runs, all
+`history_review`, 22-24 Nov (`clients/brand-a/outputs/agent/runs/`), and no AI weekly review since.
 
 ### 2.2 The deep run loop (`core/runtime/run.py:100-218`)
 1. `start_run` (`core/orchestrator/run.py:126-152`): readiness check against the data contract, writes
@@ -121,7 +121,7 @@ are printed hints (`core/pack/setup.py:432`, `core/pack/intake.py:690`). The Geh
 5. After: `run_audit` (`core/runtime/audit.py:82-108`: steps run, context packs unread, reviewer/notify called, number
    trace of brief vs script outputs), hash-chained `actions.jsonl/.md` (`runtime/action_log.py`), ledger note, rebuild
    owner report (`run.py:186-211`).
-- Last Gehna run (`history_review-20261124T064213Z/audit.json`): 1,291 s, 65 turns, Opus 5.5, notional $10.41,
+- Last pilot-brand run (`history_review-20261124T064213Z/audit.json`): 1,291 s, 65 turns, Opus 5.5, notional $10.41,
   12.2M cache-read + 0.44M cache-write input tokens, 53k output, 7 tickets, 11 of 210 brief numbers untraced, status ok.
 
 ### 2.3 Tools and how results come back (`core/runtime/tools.py`)
@@ -319,7 +319,7 @@ owner").
 **Autonomy and persistence**
 1. **The agent never runs on its own.** The weekly timer runs scripts only (`worker.py:95-101` → `core/pack/__main__.py:149`
    → `core/orchestrator/run.py:201-215`); daily is `refresh.run` (no AI); no console route starts `core.runtime.run`.
-   Gehna has 7 deep runs, all history_review, 22-24 Nov. The "agent" today is a hand-started CLI batch.
+   The pilot brand has 7 deep runs, all history_review, 22-24 Nov. The "agent" today is a hand-started CLI batch.
 2. **Always-on depends on a laptop that is awake, on mains, logged in.** Task settings "Stop On Battery", "Interactive
    only"; misses > 12 h dropped (`timers.py:19`); copilot schedules need the console process (`serve.py:135`); Meta data
    arrives via a prompted Claude Desktop SOP outside the repo, not code. Live tasks point at the sibling repo, so this
@@ -338,7 +338,7 @@ owner").
    `working_memory` is only used by `h_question` (`worker.py:216`). The owner's standing orders therefore do not reach
    the weekly reviewer.
 6. Context is "everything": pack builder keeps whole script stdout ("no fixed cut-off", `orchestrator/run.py:49`),
-   `query_warehouse` has no row cap (`tools.py:101`), packs total ≈300 KB / 5,323 lines for Gehna, the model is told to
+   `query_warehouse` has no row cap (`tools.py:101`), packs total ≈300 KB / 5,323 lines for the pilot brand, the model is told to
    read every pack in full (`prompt.md:12`). Result: 12.2M cache-read tokens and $10 notional per run. Copilot stuffs
    every desk's summary into one prompt (`copilot.py:1413-1780`). No summarisation/compaction or per-step context budget.
 7. `ask` is stateless (`ask.py:100-101`) and reuses the history_review job as its context (`ask.py:136-141`).

@@ -606,9 +606,10 @@
     } catch (e) {
       if (stop) stop();
       if (root && root.isConnected) {
+        const short = /needs 120 days of data/.test(e.message || "");   // more days fix it, a retry does not
         q("#sim-band").innerHTML = `<div><h2 class="simulator-h2">No advice yet</h2><p class="simulator-err">${esc(e.message)}</p>
-          <button class="btn line sm" type="button" data-refresh>Try again</button></div>`;
-        q("#sim-band [data-refresh]").onclick = () => loadAdvice(true);
+          ${short ? "" : `<button class="btn line sm" type="button" data-refresh>Try again</button>`}</div>`;
+        if (!short) q("#sim-band [data-refresh]").onclick = () => loadAdvice(true);
       }
     } finally {
       S.nowBusy = null;

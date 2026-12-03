@@ -340,7 +340,8 @@ def evaluate(sim, goal: dict, test_from: str | None = None, test_to: str | None 
     a = p.idx(tf)
     b = p.idx(test_to) if test_to else len(p.dates) - 1
     if a < 120:
-        raise ValueError(f"test must start at least 120 days after the first day of data ({p.dates[0].date()})")
+        raise ValueError(f"The replay needs 120 days of data before the first day it judges. Data starts on "
+                         f"{p.dates[0]:%d %b %Y}, so it can judge days from {p.dates[0] + pd.Timedelta(days=120):%d %b %Y}.")
     L = sim.rules0["learn"]
     td, mintd = int(L.get("train_days", 180)), int(L.get("min_train_days", 90))
     ms = month_starts(p, a, b)
