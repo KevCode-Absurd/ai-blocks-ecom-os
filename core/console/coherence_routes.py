@@ -11,6 +11,7 @@ Routes:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from core.console.desk_routes import get as route_get
@@ -67,6 +68,8 @@ def post_coherence_pair(root: Path, body: dict, ctx: dict) -> dict:
     lp_url = str(body.get("lp_url") or "").strip()
     page_id = str(body.get("page_id") or "").strip()
 
+    if page_id and (".." in page_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}", page_id)):
+        raise ValueError("page_id is not a valid id")
     if page_id and not lp_text:
         html_path = Path(root) / "outputs" / "landing_desk" / "pages" / f"{page_id}.html"
         if html_path.is_file():

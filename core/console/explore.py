@@ -463,9 +463,9 @@ def _inr(x) -> str:
 
 def rules(root: Path) -> dict:
     """The rules the agent follows for this brand right now."""
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.console.api import tuning  # noqa: PLC0415
     root = Path(root)
-    tu = Tuning(root)
+    tu = tuning(root)
     g = lambda k, d=None: tu.get(k, d)  # noqa: E731
     brain = _json(root / "brand_brain.json") or {}
     guard, econ = brain.get("guardrails") or {}, brain.get("economics") or {}

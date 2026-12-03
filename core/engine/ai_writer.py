@@ -155,21 +155,6 @@ def flatten(data, prefix: str = "") -> dict[str, str]:
     return out
 
 
-def get_path(data, path: str):
-    cur = data
-    for part in path.split("."):
-        if isinstance(cur, list):
-            try:
-                cur = cur[int(part)]
-            except (ValueError, IndexError):
-                return None
-        elif isinstance(cur, dict):
-            cur = cur.get(part)
-        else:
-            return None
-    return cur
-
-
 def set_path(data, path: str, value) -> bool:
     parts = path.split(".")
     cur = data

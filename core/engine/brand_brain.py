@@ -17,20 +17,22 @@ All generated and edited outputs enforce zero em dashes (\\u2014).
 
 from __future__ import annotations
 
+import copy
 import csv
+import functools
 import hashlib
 import html as _html
 import json
 import os
 import re
 import shutil
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime
 from pathlib import Path
-
-import yaml
 
 EM_DASH = "\u2014"
 
@@ -119,6 +121,87 @@ _BRAIN_SECTION_ALIASES: dict[str, str] = {
     "product notes": "Product Notes",
     "product_notes": "Product Notes",
 }
+
+
+# ------------------------------------------------------------------ Read cache (one parse per file version)
+
+# A console request reads the same Brand Brain files many times (compile_context, then each desk's own parse_* calls).
+# Results are kept per brand folder and reused while every file they read keeps its modified time and size. Files
+# changed in the last few seconds are never trusted (a quick second edit of the same length can keep the same
+# modified time), and callers always get their own copy, so nothing they change leaks into the cache.
+_CACHE_LOCK = threading.Lock()
+_CACHE: dict[tuple, tuple[tuple, object]] = {}
+_CACHE_MAX = 512
+_RACY_NS = 3_000_000_000
+
+
+def files_signature(*paths: Path) -> tuple | None:
+    """(modified time, size) of each path; a folder adds every entry directly inside it. None while any of them
+    changed in the last few seconds (too fresh to trust a cached result)."""
+    out: list = []
+    fresh = time.time_ns() - _RACY_NS
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            out.append(None)
+            continue
+        if st.st_mtime_ns > fresh:
+            return None
+        out.append((st.st_mtime_ns, st.st_size))
+        if os.path.isdir(p):
+            try:
+                with os.scandir(p) as it:
+                    ents = sorted(it, key=lambda e: e.name)
+                for e in ents:
+                    est = e.stat()
+                    if est.st_mtime_ns > fresh:
+                        return None
+                    out.append((e.name, est.st_mtime_ns, est.st_size))
+            except OSError:
+                out.append("unreadable")
+    return tuple(out)
+
+
+def cache_get(key: tuple, sig: tuple | None):
+    """A copy of the cached value for key when it was stored with the same signature, else None."""
+    if sig is None:
+        return None
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if hit is None or hit[0] != sig:
+        return None
+    return copy.deepcopy(hit[1])
+
+
+def cache_put(key: tuple, sig: tuple | None, value) -> None:
+    if sig is None:
+        return
+    with _CACHE_LOCK:
+        if len(_CACHE) >= _CACHE_MAX:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[key] = (sig, copy.deepcopy(value))
+
+
+def _brain_sig(root: Path) -> tuple | None:
+    bb = _bb_dir(root)
+    return files_signature(*(bb / n for n in CANONICAL_FILES), Path(root) / "brand_brain.json",
+                           Path(root) / "brand_theme.json")
+
+
+def _cached_parse(fn):
+    """Reuse a parse of the Brand Brain while its files are unchanged (see the read cache note above)."""
+    @functools.wraps(fn)
+    def wrapper(root, *args, **kwargs):
+        key = ("brand_brain." + fn.__name__, os.path.abspath(str(root)), args, tuple(sorted(kwargs.items())))
+        sig = _brain_sig(Path(root))
+        got = cache_get(key, sig)
+        if got is not None:
+            return got
+        val = fn(root, *args, **kwargs)
+        cache_put(key, sig, val)
+        return val
+    return wrapper
 
 
 # ------------------------------------------------------------------ Em-dash linting & stripping
@@ -431,6 +514,7 @@ def _read_theme_json(root: Path) -> dict:
 
 # ------------------------------------------------------------------ Parsers
 
+@_cached_parse
 def parse_diagnosis(root: Path) -> dict:
     """Extract Brand Diagnosis and Living Brain sections from brand_brain/brain.md."""
     text = _read_text(root, "brain.md")
@@ -526,6 +610,7 @@ def _parse_kv_bullets(block: str) -> dict[str, str]:
     return out
 
 
+@_cached_parse
 def parse_avatars(root: Path) -> list[dict]:
     """Parse buyer personas from brand_brain/customer-avatars.md."""
     text = _read_text(root, "customer-avatars.md")
@@ -656,6 +741,7 @@ def parse_avatars(root: Path) -> list[dict]:
     return avatars
 
 
+@_cached_parse
 def parse_brand_guidelines(root: Path) -> dict:
     """Parse brand-guidelines.md with fallback to brand_brain.json and brand_theme.json."""
     text = _read_text(root, "brand-guidelines.md")
@@ -735,6 +821,7 @@ def parse_brand_guidelines(root: Path) -> dict:
     }
 
 
+@_cached_parse
 def parse_products(root: Path) -> dict:
     """Parse pricing summary, hero product, catalog, and best sellers from products-and-positioning.md."""
     text = _read_text(root, "products-and-positioning.md")
@@ -789,6 +876,7 @@ def parse_products(root: Path) -> dict:
     }
 
 
+@_cached_parse
 def parse_competitors(root: Path) -> dict:
     text = _read_text(root, "competitors.md")
     sections = _split_h2_sections(text)
@@ -802,6 +890,7 @@ def parse_competitors(root: Path) -> dict:
     }
 
 
+@_cached_parse
 def parse_recent_changes(root: Path) -> list[dict[str, str]]:
     text = _read_text(root, "recent-changes.md")
     sections = _split_h2_sections(text)
@@ -816,6 +905,7 @@ def parse_recent_changes(root: Path) -> list[dict[str, str]]:
     return out
 
 
+@_cached_parse
 def parse_winning_ads(root: Path) -> dict:
     text = _read_text(root, "winning-ads.md")
     sections = _split_h2_sections(text)
@@ -1149,6 +1239,7 @@ def grounding_review(root: Path) -> dict:
 
 # ------------------------------------------------------------------ Context compiler
 
+@_cached_parse
 def compute_brain_hash(root: Path) -> str:
     """Deterministic SHA-256 over the 9 canonical files and optional brand JSON configs."""
     h = hashlib.sha256()
@@ -1169,6 +1260,7 @@ def compute_brain_hash(root: Path) -> str:
     return h.hexdigest()
 
 
+@_cached_parse
 def compile_context(root: Path, task_kind: str = "general", max_chars: int = 12000) -> dict:
     """Compile a deterministic, bounded prompt packet and structured brand context.
 
@@ -2313,7 +2405,6 @@ def _synthesize_from_legacy(root: Path, legacy: dict[str, str], bb_json: dict, t
     f07 = legacy.get("07_design.md", "")
     f08 = legacy.get("08_competitors.md", "")
     f09 = legacy.get("09_economics.md", "")
-    f10 = legacy.get("10_channels_and_tracking.md", "")
     f11 = legacy.get("11_ad_copy_history.md", "")
     f12 = legacy.get("12_learnings.md", "")
     f13 = legacy.get("13_open_questions.md", "")
@@ -2569,7 +2660,6 @@ def _synthesize_from_legacy(root: Path, legacy: dict[str, str], bb_json: dict, t
 
     # 4. customer-avatars.md (strict grounding honesty: never fabricate quotes!)
     s03 = _split_h2_sections(f03)
-    s06 = _split_h2_sections(f06)
     has_own_reviews = not bool(re.search(r"none from .* buyers yet|none collected|no proof exists yet", f06 + "\n" + f03 + "\n" + f04, re.I))
     verified_quotes = [
         q for q in re.findall(r'^[-*]\s+("[^"]{12,}"\s*\([^)]+\))', f03 + "\n" + f06, re.M)
@@ -2730,7 +2820,6 @@ def _synthesize_from_legacy(root: Path, legacy: dict[str, str], bb_json: dict, t
         avoid_init = [f"Never claim: {c}" for c in (creative_cfg.get("banned_claims") or [])[:4]]
     avoid_init.append("Em dashes in any copy.")
 
-    s13 = _split_h2_sections(f13)
     oq_rows = _legacy_table_rows(f13)
     oq_list = [f"{r.get('Question')} ({r.get('Why it matters')})" for r in oq_rows if r.get("Question")][:10]
     if not oq_list:

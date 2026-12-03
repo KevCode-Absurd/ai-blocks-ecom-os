@@ -243,7 +243,7 @@ class Bundles:
                 name = f"{h}.{kind}"
                 ctype = "text/css" if kind == "css" else "text/javascript"
                 if name not in self.assets:
-                    self.assets[name] = (data, gz(data, 9), ctype)
+                    self.assets[name] = (data, gz(data), ctype)
                 self.assets.move_to_end(name)
                 built.append(name)
                 tag = (f'<link rel="stylesheet" href="/b/{name}">' if kind == "css"
@@ -281,7 +281,7 @@ class Bundles:
         if first_js >= 0:
             html = html[:first_js] + GUARD + html[first_js:]
         self.html = html.encode("utf-8")
-        self.html_gz = gz(self.html, 9)
+        self.html_gz = gz(self.html)
         self.stamp = {"index.html": self._stamp([])["index.html"], **{n: keys.get(n) for n in names}}
         self.info = {"files": len(names), "bundles": built, "alone": alone, "bundled": len(names) - len(alone),
                      "bytes": sum(len(self.assets[b][0]) for b in built),

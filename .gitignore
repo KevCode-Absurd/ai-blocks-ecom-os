@@ -4,6 +4,7 @@
 !.env.example
 /clients/*
 !/clients/example-brand/
+/clients/example-brand/outputs/
 *.duckdb
 *.duckdb.wal
 alwayson.db*
@@ -16,7 +17,23 @@ alwayson.lock
 /pack_versions/*
 !/pack_versions/README.md
 *_PRIVATE.*
+
+# Caches, build outputs and generated files.
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .venv/
 dist/
+build/
+*.spec
+*.egg-info/
 node_modules/
+/PACK.json
+
+# Local tool and scratch folders.
+/output/
+.codex-attachments/
+.DS_Store
+Thumbs.db

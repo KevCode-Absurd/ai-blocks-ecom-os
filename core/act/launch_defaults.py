@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine.paths import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
 
 AGENT = AGENT_DIR
 

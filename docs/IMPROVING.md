@@ -1,7 +1,8 @@
-# Improving it over time
+# Improving it: for builders
 
-The agent gets better three ways: from your account (automatically), from you (the expert layer), and from changes
-you make to the agent itself. Measure every change before you trust it.
+AI Blocks D2C OS gets better three ways: from your account (automatically), from you (the expert layer), and from
+changes you make to the code, rules and prompts. Measure every change before you trust it. Sections 1 to 7 cover the
+Meta agent; section 8 covers working on the code of any area.
 
 ## 1. From the account, automatically
 
@@ -61,3 +62,36 @@ python -m core.pack.bundle <brand>                    # the same plus one brand'
 ```
 
 The build scans every file for keys, local paths and private names, and refuses to finish if it finds one.
+
+## 8. Working on the code
+
+Map: area engines in `core/engine/`, the console server and routes in `core/console/`, the plain-JS UI in
+`core/console/ui/` (one `screens/<id>.js` and `.css` per screen, each pushed onto `window.SCREENS`), tests in
+`core/test/`. The current product plan is `docs/prds/`; UI rules are `core/console/DESIGN.md`.
+
+Run only the tests for your area while you work, then the full suite once:
+
+```bash
+python -m pytest core/test/test_<area>.py -q -p no:cacheprovider
+python -m pytest core/test -q -p no:cacheprovider
+```
+
+Tests run with `ECOMOS_AI_OFF=1` (set in `core/test/conftest.py`) and pass fake writer and checker functions, so they
+never call a model or the network. Keep it that way.
+
+Contracts the tests guard (keep them passing):
+
+- **Brand wall.** No client name, domain or SKU in `core/`, `agents/`, `docs/`, `knowledge/` or tests
+  (`test_phase0_contracts.py`). Brand facts live only in `clients/<brand>/`, which git ignores.
+- **Guide links.** Every `/guide#x`, `[[x]]` and `more: "x"` in `core/console/ui/**/*.js` must be an anchor in
+  `core/console/guide.md` (`test_desk_guide.py`). Never rename an anchor that is in use.
+- **UI bundle.** Every JS file in `ui/index.html` is wrapped in its own function, passes `node --check`, and bundles
+  cleanly with `core/console/bundle.py` (`test_desk_speed.py`).
+- **Model calls** go through `core/models.complete` on the owner's Claude plan (`claude -p`). Never add an API key
+  path. `core/act/mcp_runner.py` strips `ANTHROPIC_API_KEY` and the OAuth token names (`NOT_FOR_CHILD`) before it
+  starts a child `claude`, so connector reads and writes run on the owner's plan.
+- **Query strings.** `?k=` is reserved for share-link keys in `core/console/serve.py`; use another name (for example
+  `?limit=`) in any GET route.
+- **Safety.** Never weaken `rules.md`, `validators.py`, dry run defaults, `alwayson.send`, approvals, or the
+  hash-chained ledger and expert log. Write no copy into fixed templates: AI writes, the Brand Brain checks.
+- **Writing.** Plain English, grade 8 to 9, no em dashes, in UI text, generated copy and docs.

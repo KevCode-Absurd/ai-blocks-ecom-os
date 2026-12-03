@@ -110,3 +110,25 @@ def test_deep_jobs_pick_the_engine(tmp_path):
     models.set_task(b, "deep_jobs", "openai", "gpt-x")
     a = SimpleNamespace(engine=None, model=None)
     assert run._picked(b, a) == {"model": "openai:gpt-x", "provider": "openai"} and a.engine == "deepagents"
+
+
+def test_plan_call_is_lean_and_counts_cache_tokens(tmp_path):
+    b = brand(tmp_path)
+    seen = {}
+
+    class P:
+        stdout = json.dumps({"result": "fine", "total_cost_usd": 0.001,
+                             "usage": {"input_tokens": 2, "cache_creation_input_tokens": 600,
+                                       "cache_read_input_tokens": 1800, "output_tokens": 5}})
+        stderr = ""
+
+    def run(argv, **kw):
+        seen.update(argv=argv, cwd=kw["cwd"])
+        return P()
+    r = models.complete(b, "run_reviews", "sys", "body", claude_runner=run)
+    a = seen["argv"]
+    assert a[a.index("--setting-sources") + 1] == "" and "--disable-slash-commands" in a and "--strict-mcp-config" in a
+    assert a[a.index("--tools") + 1] == "" and a[a.index("--system-prompt") + 1] == "sys"
+    assert seen["cwd"] != str(b)                     # an empty folder, so no project files or memory are read
+    assert r["tokens_in"] == 2402 and r["tokens_out"] == 5
+    assert r["tokens_cache_read"] == 1800 and r["tokens_cache_write"] == 600

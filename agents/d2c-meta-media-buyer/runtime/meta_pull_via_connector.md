@@ -1,7 +1,7 @@
 # Pull Meta history through the Meta Ads connector (no token)
 
 Use this when the owner has connected the **Meta Ads connector** to Claude and does not want to make a token.
-The token route is `python -m core.pack pull <brand> --account act_<id>` (see `docs/agent-pack/PERMISSIONS.md`).
+The token route is `python -m core.pack pull <brand> --account act_<id>` (see `docs/PERMISSIONS.md`).
 Both routes write the same files, with the same column names, into `clients/<brand>/meta/`.
 
 Paste everything below the line into a Claude Code session opened in the repo folder.

@@ -1,5 +1,5 @@
 /* 6-Stage Video Pipeline (screens/creative_video.js). Prefix cvd-. */
-.cvd-wrap { display:grid; gap:var(--sp-4); }
+.cvd-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 
 .cvd-top { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); }
 .cvd-top-l, .cvd-top-r { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }

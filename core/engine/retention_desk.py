@@ -31,10 +31,8 @@ Hard rules:
 from __future__ import annotations
 
 import csv
-import hashlib
 import html as _html
 import inspect
-import io
 import json
 import math
 import re

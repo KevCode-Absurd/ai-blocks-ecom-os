@@ -733,7 +733,7 @@ def end_session(root: Path, token: str | None) -> None:
 
 
 LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in · Meta media buyer</title><meta name="robots" content="noindex,nofollow">
+<title>Sign in · AI Blocks D2C OS</title><meta name="robots" content="noindex,nofollow">
 <style>
 :root{color-scheme:light dark;--bg:#fafafa;--fg:#111;--muted:#6b6b6b;--line:#dedede;--panel:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0c0e;--fg:#f2f3f5;--muted:#9aa0a8;--line:#24272c;--panel:#131519}}
@@ -746,7 +746,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--fg);outline-off
 button{font:inherit;font-weight:600;padding:10px 12px;border:0;border-radius:8px;background:var(--fg);color:var(--bg);cursor:pointer}
 button[disabled]{opacity:.6;cursor:default}.err{color:#d98a92;min-height:20px}
 </style></head><body>
-<form id="f"><h1>Meta media buyer</h1><p>Sign in with the console password.</p>
+<form id="f"><h1>AI Blocks D2C OS</h1><p>Sign in with the console password.</p>
 <label>Password<input id="pw" type="password" autocomplete="current-password" required autofocus></label>
 <button id="b" type="submit">Sign in</button><p class="err" id="e" role="alert"></p></form>
 <script>

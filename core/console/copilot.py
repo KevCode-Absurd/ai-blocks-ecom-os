@@ -2432,16 +2432,40 @@ def schedule_action(root: Path, body: dict, by: str = "owner", executor=None) ->
 # ------------------------------------------------------------------ 5. State & Starter Prompts
 
 
-def _starter_prompts(root: Path) -> list[dict]:
-    """Generic, brand-agnostic starter prompts enriched dynamically with live campaign names when present."""
-    top_active = None
+_TOP_ACTIVE: dict = {}   # brand -> (stamps of the files the Ads tree reads, top active campaign name)
+
+
+def _top_active(root: Path) -> str | None:
+    """The biggest active campaign's name for a starter prompt. Building the Ads tree takes most of a second on a big
+    brand, so the name is kept until the warehouse, live status, today's live read or the owner's changes move."""
+    root = Path(root)
+    key = (date.today().isoformat(), *(_file_stamp(p) for p in (
+        root / "warehouse.duckdb", root / "outputs" / "console" / "live_status.json",
+        root / "outputs" / "live" / "today.json", root / "outputs" / "act" / "controls.jsonl")))
+    hit = _TOP_ACTIVE.get(str(root))
+    if hit and hit[0] == key:
+        return hit[1]
     try:
         camps, _, _ = _extract_ads_context(root, "")
         active = [c for c in camps if str(c.get("status") or "").upper() == "ACTIVE"]
-        if active:
-            top_active = active[0].get("name")
+        top = active[0].get("name") if active else None
     except Exception:  # noqa: BLE001
-        top_active = None
+        return None
+    _TOP_ACTIVE[str(root)] = (key, top)
+    return top
+
+
+def _file_stamp(p: Path):
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _starter_prompts(root: Path) -> list[dict]:
+    """Generic, brand-agnostic starter prompts enriched dynamically with live campaign names when present."""
+    top_active = _top_active(root)
 
     prompts = [
         {

@@ -1,5 +1,5 @@
 /* URL Cloner & 5-Template D2C Funnel Builder (screens/lp_builder.js). Prefix lpb-. */
-.lpb-wrap { display:grid; gap:var(--sp-4); }
+.lpb-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .lpb-form { display:grid; gap:10px; }
 .lpb-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; align-items:end; }
 .lpb-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }

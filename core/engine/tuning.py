@@ -13,11 +13,48 @@ default), so a brand can tune the agent but cannot loosen a [hard] rule from rul
 
 from __future__ import annotations
 
+import copy
+import threading
 from pathlib import Path
 
 import yaml
 
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
+
+
+# Parsed YAML files, kept while each file's text is unchanged: path -> (text, data). Tuning is built on most reads
+# (every knobs() call), so parsing the same files again each time was a large share of a screen's time. The files
+# are small: comparing the text costs far less than parsing and never misses a quick rewrite the way a timestamp can.
+_PARSED: dict = {}
+_PARSED_LOCK = threading.Lock()
+# libyaml's loader parses the same documents about 10 times faster; without it, or on a parse error, the pure loader
+# runs so results and error messages stay exactly as before.
+_FAST_LOADER = getattr(yaml, "CSafeLoader", None)
+
+
+def parse(text: str):
+    """yaml.safe_load(text), using libyaml when it is installed."""
+    if _FAST_LOADER is not None:
+        try:
+            return yaml.load(text, Loader=_FAST_LOADER)
+        except yaml.YAMLError:
+            pass
+    return yaml.safe_load(text)
+
+
+def _yaml(p: Path):
+    """The file's YAML (a fresh copy each call, so callers may change it), or None when the file is missing."""
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    with _PARSED_LOCK:
+        hit = _PARSED.get(str(p))
+    if hit is None or hit[0] != text:
+        hit = (text, parse(text))
+        with _PARSED_LOCK:
+            _PARSED[str(p)] = hit
+    return copy.deepcopy(hit[1])
 
 
 def _flatten(d: dict, prefix: str = "") -> dict:
@@ -36,16 +73,16 @@ def _flatten(d: dict, prefix: str = "") -> dict:
 class Tuning:
     def __init__(self, workspace_root: str | Path | None = None, agent_dir: Path = AGENT_DIR):
         p = agent_dir / "tuning.yaml"
-        self.spec = _flatten(yaml.safe_load(p.read_text(encoding="utf-8"))) if p.exists() else {}
+        self.spec = _flatten(_yaml(p)) if p.exists() else {}
         self.brand, self.from_expert = {}, set()
         if workspace_root is not None:
             x = Path(workspace_root) / "tuning.expert.yaml"  # compiled from expert inputs (core/expert)
             if x.exists():
-                self.brand = _flatten(yaml.safe_load(x.read_text(encoding="utf-8")) or {})
+                self.brand = _flatten(_yaml(x) or {})
                 self.from_expert = set(self.brand)
             b = Path(workspace_root) / "tuning.yaml"
             if b.exists():
-                own = _flatten(yaml.safe_load(b.read_text(encoding="utf-8")) or {})
+                own = _flatten(_yaml(b) or {})
                 self.from_expert -= set(own)
                 self.brand.update(own)
         self._problems = [msg for k, v in self.brand.items() if (msg := self._check(k, v))]

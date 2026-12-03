@@ -482,3 +482,45 @@ def test_knowledge_routes_with_real_desk_rag(tmp_path):
     assert isinstance(search_res.get("cards"), list)
     assert search_res.get("desk") == "creative"
     assert "\u2014" not in json.dumps(search_res, ensure_ascii=False)
+
+
+def test_packet_and_parses_are_reused_until_a_source_changes(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(brand_brain, "_RACY_NS", 0)          # trust files written a moment ago
+    monkeypatch.setattr(brand_brain, "_CACHE", {})
+    root = _seed_grounding_corpus(tmp_path / "brand")
+    calls = []
+    real = brand_grounding._build_grounding_packet
+    monkeypatch.setattr(brand_grounding, "_build_grounding_packet", lambda *a, **k: calls.append(1) or real(*a, **k))
+
+    first = brand_grounding.build_grounding_packet(root)
+    first["brand_name"] = "changed by a caller"
+    first["winning_hooks"].append("changed by a caller")
+    second = brand_grounding.build_grounding_packet(root)
+    assert len(calls) == 1 and second["brand_name"] != "changed by a caller"
+    assert "changed by a caller" not in second["winning_hooks"]
+    brand_grounding.build_grounding_packet(root, product_name="anything")       # another key builds again
+    assert len(calls) == 2
+
+    ctx = brand_brain.compile_context(root)
+    ctx["avatars"].clear()
+    assert brand_brain.compile_context(root)["avatars"]                    # callers get their own copy
+
+    gl = root / "brand_brain" / "brand-guidelines.md"
+    gl.write_text(gl.read_text(encoding="utf-8") + "\n- Never say cheap twice.\n", encoding="utf-8")
+    st = gl.stat()
+    os.utime(gl, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    third = brand_grounding.build_grounding_packet(root)
+    assert len(calls) == 3 and third["brain_hash"] != second["brain_hash"]
+
+    other = _seed_grounding_corpus(tmp_path / "other")                      # never shared across brand folders
+    brand_grounding.build_grounding_packet(other)
+    assert len(calls) == 4
+
+
+def test_fresh_files_are_never_served_from_the_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(brand_brain, "_CACHE", {})
+    root = _seed_grounding_corpus(tmp_path / "brand")                        # written just now
+    assert brand_brain.files_signature(root / "brand_brain") is None
+    brand_grounding.build_grounding_packet(root)
+    assert brand_brain._CACHE == {}

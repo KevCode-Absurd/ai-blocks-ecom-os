@@ -23,11 +23,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage,
-                              TextBlock, ToolUseBlock)
-
-from core.runtime.ask import CARD_ID, ask_async
-from core.runtime.subscription import subscription_env
+# The agent SDK and core.runtime.ask (which pulls in the Deep Agents runtime, several seconds) load only when a bench
+# runs, so the grading and report helpers stay quick to import.
+CARD_ID = re.compile(r"\b(MB-[A-Z]{2}-\d{4})\b")    # the same pattern as core.runtime.ask.CARD_ID
 
 MODEL = "claude-opus-5-5"
 JUDGES = ["claude-opus-5-5", "claude-sonnet-5-5"]
@@ -106,6 +104,8 @@ def outside_guard(snap: Path, repo_marker: str):
 
 
 async def session(prompt: str, model: str, cwd: Path, tools: list[str], guard, system=None) -> dict:
+    from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher,  # noqa: PLC0415
+                                  ResultMessage, TextBlock, ToolUseBlock)
     opts = ClaudeAgentOptions(
         model=model, cwd=str(cwd), tools=tools, allowed_tools=tools, permission_mode="dontAsk", setting_sources=[],
         disallowed_tools=["WebFetch", "WebSearch", "Agent", "Task", "Write", "Edit", "NotebookEdit"],
@@ -223,6 +223,8 @@ async def main_async(brand: Path, qfile: Path, out: Path, snap: Path) -> None:
         print(f"done {path.name}", flush=True)
         return rec
 
+    from core.runtime.ask import ask_async  # noqa: PLC0415
+
     async def answers(q):
         agent = one(out / f"{q['id']}_agent.json", lambda: ask_async(brand, q["q"], MODEL, TODAY))
         plain = one(out / f"{q['id']}_plain.json",
@@ -250,6 +252,7 @@ async def main_async(brand: Path, qfile: Path, out: Path, snap: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from core.runtime.subscription import subscription_env  # noqa: PLC0415
     a = argv or sys.argv[1:]
     removed = subscription_env()  # bill the Claude plan, never the API
     if removed:

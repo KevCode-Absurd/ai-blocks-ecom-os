@@ -9,7 +9,6 @@ from __future__ import annotations
 from fnmatch import fnmatch
 
 import numpy as np
-import pandas as pd
 
 from core.sim.engine import Context, combos, csum, span
 

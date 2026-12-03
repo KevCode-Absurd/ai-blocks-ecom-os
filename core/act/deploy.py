@@ -28,7 +28,7 @@ from pathlib import Path
 
 from core.act import autonomy, launch_defaults
 from core.memory.episodic_ledger import append_event
-from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine.paths import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
 
 REPO = Path(__file__).resolve().parents[2]
 BID_API = {"highest volume": "LOWEST_COST_WITHOUT_CAP", "lowest cost": "LOWEST_COST_WITHOUT_CAP",

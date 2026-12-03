@@ -91,7 +91,8 @@
     if (me && !me.role && window.UI && window.UI.toast) window.UI.toast("Open the console with your personal link. Ask the owner for one.", "warn");
   }
 
-  window.ACCESS = { get me() { return me; }, can, need, LABEL, RANK, refresh: load };
+  let ready = null;   // the first /api/me read; lib.js boot reuses it instead of asking again
+  window.ACCESS = { get me() { return me; }, get ready() { return ready; }, can, need, LABEL, RANK, refresh: load };
   async function load() {
     try {
       const r = await realFetch("/api/me", { headers: { Accept: "application/json" } });
@@ -104,7 +105,7 @@
     return me;
   }
   function start() {
-    load();
+    ready = load();
     watch.observe(document.body, { childList: true, subtree: true });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();

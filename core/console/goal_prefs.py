@@ -112,8 +112,8 @@ def _defaults(root: Path) -> dict:
         be = None
     share, step = 1.0, HARD_STEP_CEILING
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
-        t = Tuning(root)
+        from core.console.api import tuning  # noqa: PLC0415
+        t = tuning(root)
         share = float(t.get("decisions.pause_share_of_breakeven", 1.0) or 1.0)
         step = float(t.get("decisions.scale_step_pct", HARD_STEP_CEILING) or HARD_STEP_CEILING)
     except Exception:  # noqa: BLE001

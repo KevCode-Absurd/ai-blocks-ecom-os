@@ -1,5 +1,5 @@
 /* Brand Brain screen (screens/brandbrain.js). Prefix bb-. */
-.bb-wrap { display:grid; gap:var(--sp-4); }
+.bb-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .bb-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .bb-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .bb-grid { display:grid; grid-template-columns:repeat(12, minmax(0, 1fr)); gap:var(--sp-3); align-items:start; }

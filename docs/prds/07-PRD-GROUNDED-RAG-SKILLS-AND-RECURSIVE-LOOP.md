@@ -76,7 +76,7 @@ While Phases 1–7 built the 6-Area D2C Operating System (`Overall Brand`, `Meta
 ---
 
 ## 4. Known Limits After Phase 8 (2 Dec 2026)
-- **Template copy is rough on real brands.** The rule-based writers (headlines, hook pack, scripts) pass the linter but still glue brand-file fragments into awkward lines on Gehna and Peach Bucket. A model rewrite step over the grounded materials is the next quality step.
+- **Template copy is rough on real brands.** The rule-based writers (headlines, hook pack, scripts) pass the linter but still glue brand-file fragments into awkward lines on both test brands. AI now writes this copy (T9.9), so this limit is closed. A model rewrite step over the grounded materials is the next quality step.
 - **Scraped site text can be broken at the source.** `playbooks/website_context.json` holds cut-off strings (for example a review starting mid-word). Menu-like lines are now filtered out of offers and trust lines; the scraper itself was not changed.
 - **Card license check needs the Drive sources.** All 145 new cards pass `card_compiler check` (schema, 60-400 words, tiers); the copied-text check needs `--sources` and was not run here.
 - **Ladder stage in Coherence is inferred.** Stage counts as reached once a plan is built, then rises one step per winning Landing & CRO test in the experiment log (see `coherence.site_cro_signal`).

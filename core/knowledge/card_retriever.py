@@ -25,6 +25,7 @@ import argparse
 import json
 import math
 import re
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -90,19 +91,37 @@ def _resolve_domain_paths(domains: list[str] | tuple[str, ...] | set[str] | str 
     return paths
 
 
+# Parsed card files, kept while each file is unchanged: path -> ((change time, size), cards).
+_FILES: dict = {}
+_FILES_LOCK = threading.Lock()
+
+
+def _file_cards(p: Path) -> list[dict]:
+    st = p.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    with _FILES_LOCK:
+        hit = _FILES.get(str(p))
+    if hit and hit[0] == sig:
+        return hit[1]
+    cards = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            c = json.loads(line)
+            c["_file"] = p.name
+            cards.append(c)
+    with _FILES_LOCK:
+        _FILES[str(p)] = (sig, cards)
+    return cards
+
+
 def load_cards(
     paths: list[Path] | None = None,
     domains: list[str] | tuple[str, ...] | set[str] | str | None = None,
 ) -> list[dict]:
+    """The cards in these files. Each card is a fresh top-level dict (the parsed files are reused while unchanged);
+    treat nested values as read-only."""
     resolved = _resolve_domain_paths(domains) if paths is None else paths
-    cards = []
-    for p in resolved:
-        for line in p.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                c = json.loads(line)
-                c["_file"] = p.name
-                cards.append(c)
-    return cards
+    return [dict(c) for p in resolved for c in _file_cards(Path(p))]
 
 
 def load_cards_for(
@@ -173,14 +192,15 @@ class Retriever:
             ok, why = passes(c, self.filter)
             (self.cards if ok else self.rejected).append(c if ok else (c["id"], why))
         self.docs = [tokens(" ".join([c["title"], c["claim"], c["claim"], c["body"], c.get("topic", "")])) for c in self.cards]
-        self.df = Counter(t for d in self.docs for t in set(d))
+        self.tfs = [Counter(d) for d in self.docs]       # term counts per card, built once (not per query)
+        self.df = Counter(t for tf in self.tfs for t in tf)
         self.avgdl = sum(map(len, self.docs)) / max(1, len(self.docs))
         self.embedder = embedder
         self.vecs = embedder.embed([card_text(c) for c in self.cards]) if embedder is not None and self.cards else None
         self.by_id = {c["id"]: c for c in self.cards}
 
     def _bm25(self, q: list[str], i: int, k1: float = 1.4, b: float = 0.75) -> float:
-        d, tf, n = self.docs[i], Counter(self.docs[i]), len(self.docs)
+        d, tf, n = self.docs[i], self.tfs[i], len(self.docs)
         s = 0.0
         for t in q:
             if t not in tf:
@@ -267,10 +287,12 @@ def card_text(c: dict) -> str:
 
 def default_embedder():
     """The cached Gemini embedder for the card library, or None when there is no key."""
-    from core.knowledge.embed import Embedder  # noqa: PLC0415 - keeps the retriever importable without httpx
+    from core.knowledge.embed import Embedder, api_key  # noqa: PLC0415 - keeps the retriever importable without httpx
 
-    e = Embedder(cache=LIBRARY / ".embeddings.json")
-    return e if e.key else None
+    key = api_key()
+    if not key:              # no key: skip reading the cache file at all
+        return None
+    return Embedder(cache=LIBRARY / ".embeddings.json", key=key)
 
 
 def main(argv: list[str] | None = None) -> int:

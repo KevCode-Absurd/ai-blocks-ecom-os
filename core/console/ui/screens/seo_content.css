@@ -1,5 +1,5 @@
 /* Content, Comparison & Interactive Free-Tool Studio (screens/seo_content.js). Prefix sc-. */
-.sc-wrap { display:grid; gap:var(--sp-4); }
+.sc-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .sc-form { display:grid; gap:10px; }
 .sc-form-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; align-items:end; }
 .sc-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }

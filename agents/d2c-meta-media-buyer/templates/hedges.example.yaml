@@ -1,6 +1,0 @@
-# Hedges you record in the console (Input costs > Record a hedge) land in clients/<brand>/inputs/hedges.yaml.
-# quantity is in the input's qty_unit (e.g. grams); locked_rate is per the price unit (e.g. per 10 g).
-# kind: buy_ahead | supplier_contract | metal_loan | futures | options | other
-hedges:
-  - {id: h-20261201-1, input: gold, kind: supplier_contract, quantity: 500, qty_unit: g, locked_rate: 112000,
-     start: 2026-12-01, end: 2027-02-28, note: "Karigar fixed rate for Q4 stock"}

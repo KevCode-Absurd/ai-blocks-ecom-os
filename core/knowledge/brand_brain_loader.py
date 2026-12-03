@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
 
 
 def load_map(agent_dir: Path = AGENT_DIR) -> dict:

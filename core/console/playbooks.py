@@ -1,4 +1,4 @@
-"""Living Brand Playbooks & Ad Copy RAG Repository for Playbook-Driven Autonomous Launch (PRD-playbook-launch-v4.md).
+"""Living Brand Playbooks & Ad Copy RAG Repository for Playbook-Driven Autonomous Launch (see docs/SPEC.md).
 
 Stored per brand under clients/<brand>/playbooks/ (gitignored):
   config.json            source URLs (master ad copy Google Doc, website), primary metric (roas|poas|gp_per_order), refresh cadence
@@ -20,6 +20,7 @@ Routes:
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -1034,8 +1035,10 @@ def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: l
         f"MASTER AD COPY DOC EXCERPT:\n{doc_excerpt[:7000]}"
     )
     try:
-        argv = [claude, "-p", prompt, "--tools", "", "--permission-mode", "dontAsk", "--no-session-persistence"]
-        p = subprocess.run(argv, cwd=str(root), capture_output=True, text=True, timeout=90,
+        from core import models  # noqa: PLC0415
+        argv = [claude, "-p", prompt, "--tools", "", "--strict-mcp-config", *models._PLAN_LEAN, "--permission-mode",
+                "dontAsk", "--no-session-persistence"]
+        p = subprocess.run(argv, cwd=models._neutral_cwd(root), capture_output=True, text=True, timeout=90,
                            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, env=mcp_runner.child_env())
         txt = (p.stdout or "").strip()
         if p.returncode == 0 and len(txt) >= 200 and "# " in txt:
@@ -1086,7 +1089,7 @@ def _warehouse_landing_page_stats(root: Path, *, bypass_cache: bool = False) -> 
     pdir = _dir(root)
     cat_p = pdir / "site_catalog.json"
     site_p = pdir / "website_context.json"
-    db_p = root / "memory" / "warehouse.duckdb"
+    db_p = root / "warehouse.duckdb"
     cache_key = (
         str(root.resolve()),
         lm,
@@ -1442,7 +1445,35 @@ def _warehouse_landing_page_stats(root: Path, *, bypass_cache: bool = False) -> 
     return result
 
 
+_STATS_CACHE: dict[str, tuple[tuple, dict]] = {}   # brand -> (inputs key, stats): about 0.4 s of queries each time
+
+
 def _warehouse_playbook_stats(root: Path) -> dict:
+    """The stats below, worked out again only when the warehouse, the playbook settings or the landing page stats move.
+    Callers get their own copy."""
+    root = Path(root)
+    cfg = load_config(root)
+
+    def stamp(p: Path):
+        try:
+            x = p.stat()
+            return x.st_mtime_ns, x.st_size
+        except OSError:
+            return None
+    pdir = _dir(root)
+    st = stamp(root / "warehouse.duckdb")
+    key = (st, stamp(pdir / "site_catalog.json"), stamp(pdir / "website_context.json"),
+           tuple(str(cfg.get(k)) for k in ("min_spend", "max_spend", "require_purchase", "lookback_mode")))
+    hit = _STATS_CACHE.get(str(root.resolve()))
+    if hit and hit[0] == key:
+        return copy.deepcopy(hit[1])
+    out = _warehouse_playbook_stats_fresh(root, _warehouse_landing_page_stats(root))
+    if st is not None:
+        _STATS_CACHE[str(root.resolve())] = (key, copy.deepcopy(out))
+    return out
+
+
+def _warehouse_playbook_stats_fresh(root: Path, lp_st: dict) -> dict:
     """Query DuckDB once for real ABO/CBO, Demographics, Placements, Creative Visual Archetypes,
     Category Gross Profit / Order, Sales Calendar, Landing Pages, and Winners vs Flops (every query safely guarded)."""
     out: dict = {
@@ -1457,7 +1488,6 @@ def _warehouse_playbook_stats(root: Path) -> dict:
         "lp_by_type": [], "lp_by_stage": [], "lp_by_audience": [],
         "lp_top_urls": [], "lp_bleeding_urls": [], "lp_untested_types": [],
     }
-    lp_st = _warehouse_landing_page_stats(root)
     for k in ("lp_by_type", "lp_by_stage", "lp_by_audience", "lp_top_urls", "lp_bleeding_urls", "lp_untested_types"):
         out[k] = lp_st.get(k, [])
     try:
@@ -2944,6 +2974,7 @@ def refresh_all(root: Path, body: dict | None = None) -> dict:
     root = Path(root)
     body = body or {}
     _LP_STATS_CACHE.clear()
+    _STATS_CACHE.clear()
     cfg = load_config(root)
     if any(body.get(k) is not None for k in ("ad_copy_doc_url", "website_url", "primary_metric", "lookback_mode",
                                              "min_spend", "max_spend", "analysis_min_spend", "require_purchase", "ad_copy_limit")):

@@ -332,28 +332,6 @@ def wrap_handler(fn, root, kind: str, inputs: dict | None = None):
     return h
 
 
-def note_call(cwd, fn: str, tool: str, args, r: dict) -> None:
-    """A headless Claude call (core/act/mcp_runner.py): a tool step on the running trace, or its own trace."""
-    try:
-        r = r if isinstance(r, dict) else {}
-        res = {k: r.get(k) for k in ("ok", "error", "seconds", "tries", "refused_tools") if r.get(k) is not None}
-        if "results" in r:
-            res["results"] = len(r.get("results") or [])
-        cost = r.get("cost_usd")
-        t = _current.get()
-        if t is not None:
-            t.tool(f"claude -p: {tool}", args, res, ok=bool(r.get("ok")), seconds=r.get("seconds"), cost_usd=cost)
-            return
-        rp = _brand_root(cwd) if cwd else None
-        if rp is None or not ((rp / "warehouse.duckdb").exists() or (rp / "brand_brain.json").exists()):
-            return
-        with run(rp, "claude_call", {"via": fn, "tool": tool}) as t2:
-            t2.tool(f"claude -p: {tool}", args, res, ok=bool(r.get("ok")), seconds=r.get("seconds"), cost_usd=cost)
-            t2.outcome("done" if r.get("ok") else "failed", r.get("error") or "ok")
-    except Exception:  # noqa: BLE001
-        pass
-
-
 # ------------------------------------------------------------------ one meter
 METER_KINDS = ("model", "tool", "memory")
 METER_LOG = "meter.jsonl"      # memory calls made outside any run (one line each; a trace per call would bury the list)

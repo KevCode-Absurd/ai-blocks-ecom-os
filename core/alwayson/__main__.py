@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from core.alwayson import memory, outbox, store, timers, worker
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
 
 REPO = Path(__file__).resolve().parents[2]
 OUTSIDE_KINDS = {"question", "note"}          # what the inbox endpoint and `say` may add; jobs come from timers only

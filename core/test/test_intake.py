@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from core.pack import intake as I
+from core.test.conftest import SETUP_NAMES, name_hits
 
 
 def _ids(ws, section=None):
@@ -34,7 +35,7 @@ def test_the_bank_is_valid_and_brand_neutral():
     sections = {s["id"] for s in b["sections"]}
     assert all(q["section"] in sections for q in b["questions"])
     text = "\n".join(p.read_text(encoding="utf-8") for p in I.SETUP_DIR.glob("*.yaml")).lower()
-    assert not re.search(r"\bkevin\b|\bpeach\b|\bgehna\b", text)
+    assert name_hits(text, SETUP_NAMES) == []
     # every recipe the plan can name exists
     rec = I.recipes()
     for key in ("meta.connector", "meta.token", "store.connector", "store.export", "shipping.signed_in_browser",
@@ -169,7 +170,7 @@ def test_two_setup_skills_ads_only_and_founder(ws):
         assert front["name"] == name and len(front["description"]) <= 1024
         assert mode in text                                   # each skill sets founder mode its own way
         assert "setup/lessons.md" in text and "references/lessons.md" in text
-        assert not re.search(r"\bkevin\b|\bpeach\b|\bgehna\b", text.lower())
+        assert name_hits(text, SETUP_NAMES) == []
     # each points to the other for the case it does not cover
     assert "founder-brand-setup" in (I.SKILL_DIR / "media-buyer-setup" / "SKILL.md").read_text(encoding="utf-8")
     assert "media-buyer-setup" in (I.SKILL_DIR / "founder-brand-setup" / "SKILL.md").read_text(encoding="utf-8")
@@ -186,7 +187,7 @@ def test_the_lessons_are_shared_tagged_and_brand_neutral():
     assert len(lessons) >= 20 and {t for _, t in lessons} == {"both", "founder"}
     bullets = [line for line in text.splitlines() if line.startswith("- **") and not line.startswith("- **[")]
     assert len(bullets) == len(lessons)                       # every lesson carries a tag
-    assert not re.search(r"\bkevin\b|\bpeach\b|\bgehna\b|shiprocket|razorpay", text.lower())
+    assert name_hits(text, SETUP_NAMES) == [] and not re.search(r"shiprocket|razorpay", text.lower())
 
 
 def test_setup_skill_zips_carry_the_bank_and_lessons(tmp_path):
@@ -210,7 +211,7 @@ def test_setup_intake_console_routes(ws):
 
     srv = make_server(ws, port=0, host="127.0.0.1")
     port = srv.server_address[1]
-    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     th.start()
     try:
         base = f"http://127.0.0.1:{port}"

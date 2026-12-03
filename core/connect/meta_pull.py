@@ -28,12 +28,10 @@ from __future__ import annotations
 import argparse
 import calendar
 import csv
-import hashlib
 import json
 import os
 import re
 import shutil
-import sys
 import time
 import urllib.error
 import urllib.parse
@@ -70,7 +68,7 @@ def is_write_scope(p: str) -> bool:
 
 
 REFUSAL_HELP = (
-    "This puller only runs with a READ-ONLY token. Make one like this (full steps in docs/agent-pack/PERMISSIONS.md):\n"
+    "This puller only runs with a READ-ONLY token. Make one like this (full steps in docs/PERMISSIONS.md):\n"
     "  1. Meta Business Settings > Users > System users > Add: role Employee (not Admin).\n"
     "  2. Assign assets > Ad accounts > your account > 'View performance' only (plus your Pixel/dataset, view only).\n"
     "  3. Generate new token > pick your app > tick ONLY ads_read (add read_insights only if asked). Nothing else.\n"

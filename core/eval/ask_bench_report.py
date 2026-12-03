@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import core.eval.ask_bench as AB
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
 from core.knowledge.card_retriever import load_cards_for
 
 

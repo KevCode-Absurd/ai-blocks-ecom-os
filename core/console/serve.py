@@ -90,7 +90,11 @@ from core.pack import setup
 UI = Path(__file__).with_name("ui")
 FONTS = Path(__file__).resolve().parents[1] / "sim" / "static"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml",
-         ".woff2": "font/woff2", ".txt": "text/plain", ".json": "application/json"}
+         ".woff2": "font/woff2", ".txt": "text/plain", ".json": "application/json", ".png": "image/png",
+         ".webmanifest": "application/manifest+json"}
+# The installable app (PWA): the phone's browser reads the manifest and its icons before anyone signs in, so they are
+# served without a sign-in (no brand data in them). sw.js, the service worker, is scoped to the whole site.
+PWA_PUBLIC = {"/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png"}
 # Speed (PRD-buyer-desk.md section 6; core/console/bundle.py): HTTP/1.1 keep-alive, gzip, one CSS and one JS bundle at
 # /b/<hash>.css|js (index.html rewritten; ?nobundle=1 serves the original), ETag/304 on other files, and an in-memory
 # cache of these pure read GETs (X-Cache: hit|miss). A desk GET opts out with `fn.nocache = True` or "live" in its path.
@@ -111,8 +115,9 @@ def _warehouse_busy(error: IOException) -> bool:
     )
 
 
-def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1") -> None:
-    make_server(root, port, owner, host).serve_forever()
+def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1",
+          bundles: speed.Bundles | None = None) -> None:
+    make_server(root, port, owner, host, bundles).serve_forever()
 
 
 def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1",
@@ -120,7 +125,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
     """The console's server, bound and ready; the caller runs serve_forever() (the desktop app does it in a thread,
     and passes bundles it built while the slow imports ran)."""
     lock = threading.Lock()
-    state: dict = {"root": Path(root).resolve()}
+    state: dict = {"root": Path(root).resolve(), "on_switch": None}
 
     def R() -> Path:  # the brand folder being shown; an agency switches it from the top bar
         return state["root"]
@@ -146,14 +151,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             state["root"] = new_root
             state.pop("sim", None)
         cache.clear()
-        try:   # keep the desktop app's remembered brand in sync so restarts never flip back to an older brand
-            from core.desktop import state as dstate  # noqa: PLC0415
-            s = dstate.load()
-            if s.get("brand") != str(new_root):
-                s["brand"] = str(new_root)
-                dstate.save(s)
-        except Exception:  # noqa: BLE001
-            pass
+        if state["on_switch"] is not None:   # the desktop app remembers the brand now, so a crash never reopens the old one
+            try:
+                state["on_switch"](new_root)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         return setup.brands(R())
 
     cache = speed.ApiCache()
@@ -260,6 +262,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 access.end_session(R(), self._key)
                 self._extra = [("Set-Cookie", self._cookie("", 0))]
                 self._redirect("/login")
+                return None
+            if u.path in PWA_PUBLIC and not who["bad_key"]:
+                self._static(u.path)
                 return None
             if not u.path.startswith("/api/") and not who["bad_key"]:
                 if who["role"] is None and access.password_info(R())["set"]:   # not signed in on the web link: sign-in page only
@@ -370,6 +375,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     self.send_header(k, v)
                 self.end_headers()
                 return None
+            if rel == "sw.js":   # the service worker: always checked for a new copy, allowed to control the whole site
+                return self._send(200, f.read_bytes(), "application/javascript", "no-cache",
+                                  headers=[("ETag", tag), ("Service-Worker-Allowed", "/")])
             return self._send(200, f.read_bytes(), TYPES[f.suffix], "no-cache", headers=[("ETag", tag)])
 
         def do_HEAD(self):  # noqa: N802
@@ -386,6 +394,10 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if self._gate_get(u, q) is None:
                 return
             q.pop("k", None)
+            with api.read_scope():   # the warehouse opens once for this answer, however many reads it makes
+                return self._get(u, q)
+
+        def _get(self, u, q: dict):
             try:
                 if u.path == "/api/people":
                     return self._send(200, access.people(R()))
@@ -837,10 +849,19 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         print("  Bound beyond this computer with no people.yaml: only this computer can use it. Add people for links.")
     httpd = ThreadingHTTPServer((host, port), H)
     httpd.brand_root = R   # the brand being shown (the brand menu may switch it); the desktop app remembers it
+    httpd.on_brand_switch = lambda fn: state.update(on_switch=fn)   # fn(new brand folder) after each switch
+
+    def preload():   # the desk modules (about 0.5 to 1 s of imports) load now, not when the first desk screen asks
+        try:
+            from core.console import desk_routes  # noqa: PLC0415
+            desk_routes.load()
+        except Exception:  # noqa: BLE001  (the first desk request loads them again and reports the error)
+            traceback.print_exc()
+    threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
     return httpd
 
 
-def main(argv=None) -> int:
+def main(argv=None, bundles: speed.Bundles | None = None) -> int:
     import argparse  # noqa: PLC0415
     ap = argparse.ArgumentParser(prog="python -m core.console")
     ap.add_argument("brand_folder", nargs="?", help="clients/<brand>; leave out to open the active brand")
@@ -856,5 +877,5 @@ def main(argv=None) -> int:
             print("no brand yet: run  python -m core.pack setup")
             return 1
         folder = str(ag.clients / b)
-    serve(Path(folder), a.port, host=a.host)
+    serve(Path(folder), a.port, host=a.host, bundles=bundles)
     return 0

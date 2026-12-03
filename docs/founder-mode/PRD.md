@@ -3,8 +3,8 @@
 ## Why
 
 A brand owner running their own D2C store needs more than a media buyer's view. They need to know what is left after
-everything: GST, stock, shipping, returns, payment fees, Meta, influencers, salaries. Founder mode adds that to the
-Meta media buyer console. Any brand can turn it on (`founder_mode: true` in `clients/<id>/founder.yaml`). The pilot
+everything: GST, stock, shipping, returns, payment fees, Meta, influencers, salaries. Founder mode adds that to
+AI Blocks D2C OS. Any brand can turn it on (`founder_mode: true` in `clients/<id>/founder.yaml`). The pilot
 is the second brand in the brand menu.
 
 ## Principles
@@ -219,15 +219,15 @@ Estimates show a small "est." tag and a dotted underline with a tooltip naming t
 | F4 | Console: routes module, brand gating (`founder_mode`), Founder screen with tabs, settings and recipe editing | subagent B | `core/console/founder_routes.py`, `desk_routes.py`, `api.py` brand flag, `ui/screens/founder.js`, `ui/founder.css`, `ui/index.html`, `lib.js` ORDER + `when` |
 | F5 | Creative intelligence: per-ad Meta pull, media download, match to the owner's local ad files, Gemini tagging, creative report | subagent C | `clients/<id>/meta`, `creative_library`, `outputs/creative`; pack scripts only if a bug blocks |
 | F6 | Nightly sync for the brand (Claude task: Shopify + Shiprocket + Meta + sheet → landers → report) | Claude (lead) | scheduled task, `clients/<id>/` |
-| F7 | Ship: tests, desktop exe rebuild + install, console restart, web link, Neon handoff doc, how-it-works guide | Claude (lead) | `docs/founder-mode/NEON_HANDOFF.md` |
+| F7 | Ship: tests, desktop exe rebuild + install, console restart, web link, handoff doc, how-it-works guide | Claude (lead) | done; the handoff was folded into `docs/` on 2 Dec 2026 |
 
 ## Done means
 
-- Brand menu shows Gehna and the new brand in the console and the desktop app; switching keeps data walled.
+- Brand menu shows the first brand and the new brand in the console and the desktop app; switching keeps data walled.
 - Founder screen shows the statements for the new brand from its real data; numbers tie out (balance sheet check 0,
   income statement total = sum of per-order contributions − marketing − opex).
 - Owner test orders excluded and listed. Every estimate labelled.
-- Gehna unchanged (no founder screen unless turned on).
+- The first brand unchanged (no founder screen unless turned on).
 - `python -m pytest core/test -q` passes, including the client-name ban.
 
 ## Stock & reorder (T9.8, 2 Dec)

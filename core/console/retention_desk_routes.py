@@ -20,12 +20,12 @@ Routes (all under /api/desk/ret/):
   GET  push/log                    get_push_log(root)
   GET  item?id=                    any saved email, flow or message
 
-Two extra routes the screens need (not in the PRD 4.4 list; they call engine functions only if the engine has them):
+Two extra routes the screens need (not in the PRD 4.4 list):
   GET  message/export?id=&format=dlt_csv|bsp_json   export_message(root, message_id, fmt)
   POST message/revise editor write                  revise_message(root, message_id, payload, by=)
 
-The engine is imported when a route runs, not at import time, so the console still loads before
-core/engine/retention_desk.py exists. Nothing here sends or schedules a message to customers, and no key value
+The engine is imported when a route first runs, not at import time, so the console starts without loading it.
+Nothing here sends or schedules a message to customers, and no key value
 is ever returned.
 """
 
@@ -277,28 +277,22 @@ def post_ret_message_lint(root: Path, body: dict, ctx: dict) -> dict:
 
 @route_post("desk/ret/message/revise", role="editor", write=True)
 def post_ret_message_revise(root: Path, body: dict, ctx: dict) -> dict:
-    """Save the owner's edits to a message. Needs revise_message in the engine (not in PRD 4.2)."""
+    """Save the owner's edits to a message."""
     body = body or {}
     message_id = _id(body.get("message_id") or body.get("id"), "message_id")
-    fn = getattr(_eng(), "revise_message", None)
-    if not callable(fn):
-        raise ValueError("Saving edits to a message is not available in this version of the engine yet.")
     payload = {k: body[k] for k in ("sms", "whatsapp", "push", "jurisdiction") if isinstance(body.get(k), (dict, str))}
     if not payload:
         raise ValueError("Nothing to change: send sms, whatsapp or push.")
-    return fn(root, message_id, payload, by=_by(ctx))
+    return _eng().revise_message(root, message_id, payload, by=_by(ctx))
 
 
 @route_get("desk/ret/message/export")
 def get_ret_message_export(root: Path, q: dict, ctx: dict) -> tuple[bytes, str, str]:
-    """India DLT template CSV or WhatsApp BSP JSON. Needs export_message in the engine (not in PRD 4.2)."""
+    """India DLT template CSV or WhatsApp BSP JSON."""
     q = q or {}
     message_id = _id(q.get("id") or q.get("message_id"), "id")
     fmt = _choice(q.get("format") or q.get("fmt"), MESSAGE_FORMATS, "format", "json")
-    fn = getattr(_eng(), "export_message", None)
-    if not callable(fn):
-        raise ValueError("Message export is not available in this version of the engine yet.")
-    return fn(root, message_id, fmt=fmt)
+    return _eng().export_message(root, message_id, fmt=fmt)
 
 
 get_ret_message_export.nocache = True

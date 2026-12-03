@@ -77,7 +77,7 @@ Sends each paid order's gross profit to the brand's Meta dataset as `AIB_GrossPr
 beside the store's own `Purchase` event, which is never touched (rules.md R14). One switch per brand, `capi.send` in
 `clients/<brand>/tuning.yaml`, default false; `capi.route` picks this computer (batch, on each always-on tick) or the
 Cloudflare worker. Only the owner can turn it on, from the console's Profit to Meta screen, after four safety checks pass.
-Owner guide: `docs/agent-pack/PROFIT_TO_META.md`. Code: `core/capi/` (maths and sender), `workers/profit-capi-worker/`.
+Owner guide: `docs/PROFIT_TO_META.md`. Code: `core/capi/` (maths and sender), `workers/profit-capi-worker/`.
 
 ## Guarantees every fork keeps
 

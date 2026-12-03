@@ -29,16 +29,17 @@ SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 # ------------------------------------------------------------------ places
 
 def app_home() -> Path:
-    """The app's own folder (never inside a brand folder). AIB_DESKTOP_HOME overrides it (tests, the smoke run)."""
+    """The app's own folder (never inside a brand folder). AIB_DESKTOP_HOME overrides it (tests, the smoke run). Apart
+    from the AI Blocks Media Buyer app's folder, so the two apps never share settings or the one-copy lock."""
     env = os.environ.get("AIB_DESKTOP_HOME")
     if env:
         return Path(env)
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        return base / "AIBlocks" / "MediaBuyer"
+        return base / "AIBlocks" / "D2C-OS"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "AIBlocks MediaBuyer"
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "aiblocks-mediabuyer"
+        return Path.home() / "Library" / "Application Support" / "AIBlocks D2C OS"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "aiblocks-d2c-os"
 
 
 def is_pack_root(d: Path) -> bool:
@@ -124,7 +125,7 @@ def brand_label(folder: Path | None) -> str:
 
 def title(folder: Path | None) -> str:
     from core.desktop import APP_NAME  # noqa: PLC0415
-    return f"{APP_NAME} — {brand_label(folder)}"
+    return f"{APP_NAME} · {brand_label(folder)}"
 
 
 # ------------------------------------------------------------------ port

@@ -1,73 +1,81 @@
-# Your Meta media-buying agent
+# AI Blocks D2C OS
 
-This folder is a complete AI media buyer for D2C brands on Meta (Facebook and Instagram ads). It reads your whole ad
-account history, your store's orders and your margins. It works out what made gross profit and what wasted money, and
-each week it proposes what to change. You approve or reject every proposal. Nothing in your ad account changes on its
-own.
+Run your whole D2C brand from one console: ads, creative, landing pages, SEO, email and SMS, stock and profit.
+AI does the writing and the design. Your Brand Brain keeps it true and on brand. Nothing goes live without your yes.
 
-Everything is here: the code, the agent, its playbook, the guides, the memory and storage, and (in a brand pack) your
-brand's data and results so far. It runs on your own computer and your own Claude plan. You can change any part of it.
+It runs on your own computer, on your own Claude plan. Your brand data never leaves your folder.
 
-## What you get each week
+> Only want Meta ads run for profit? That is **AI Blocks Media Buyer**, a separate, smaller app. This one is the
+> full operating system.
 
-- **A plan** (`clients/<brand>/outputs/agent/brief.md`): what to do this week, ranked by rupees at stake, each with the
-  evidence, the risk and how to undo it.
-- **The full analysis** (`clients/<brand>/outputs/report/index.html`): every analysis the agent ran, in your brand's
-  colours and fonts. Each section says why it was run, how it works, what your numbers show and what to do.
-- **Answers on demand**: ask it any question about your account in plain words (`python -m core.runtime.ask`).
-- **An always-on agent** (the console's Agent screen): it wakes on its own timers, syncs new data every morning,
-  tells you only when a change needs your yes, answers your questions and remembers what you teach it.
-- **A log of every action** (`clients/<brand>/outputs/agent/runs/<run>/actions.md`): every file it read, every
-  number it computed, every rule it used, in order, hash-chained so nothing can be edited later.
+## What it does
 
-## Start here
+| Area | What you get |
+|---|---|
+| **Overview and Brand Brain** | Store revenue, blended ad spend, MER and CAC in one place. The Brand Brain holds your facts, voice, products, offers and design guide. It checks every word and design the AI makes for wrong claims and off-brand tone. |
+| **Meta Ads** | Today, the ads manager, profit by ad, a ranked weekly plan, the launch studio and playbooks. Every change waits for your approval. |
+| **Google Ads** | Overview, keyword and negative mining, account audit (works from CSV or GA4 until the API is connected). |
+| **Creative** | AI art-directed image ads, video scripts, Google ad copy, influencer briefs and deals. |
+| **Landing pages and CRO** | AI-designed landing pages from your brand guide and live site, a CRO audit, speed checks, HTML and Shopify exports. |
+| **SEO and AI search** | Site audit with fixes, AI answer visibility, on-brand articles. |
+| **Email, SMS, WhatsApp, push** | AI-designed emails and flows sized to your stage. Pushed to Klaviyo, WhatsApp or OneSignal as drafts only. It never sends to customers. |
+| **Founder** | Live stock from your store, reorder dates and quantities, cash needed, profit after every cost. |
+
+## Start
 
 **Windows:** double-click `setup.cmd`. **Mac or Linux:** `bash setup.sh`. **Claude Code:** open this folder and type
-`/setup`. It installs everything, asks whether you run one brand or several (agency), makes your first brand folder,
-and shows the checklist of what is left. Then `open-console.cmd` (or `bash open-console.sh`) opens the console.
+`/setup`. It installs everything, asks whether you run one brand or several, makes your first brand folder and shows
+what is left to do.
 
-**New? Follow [docs/START_HERE.md](docs/START_HERE.md)**: one path from the unzipped folder to an agent that keeps
-its own data fresh, learns from your account and talks to you in the console. The guides below go deeper on each step.
+Then open the console:
 
-| Step | Guide | Time |
-|---|---|---|
-| 1. Install and set up (one click) | [docs/START_HERE.md](docs/START_HERE.md) | 15 min |
-| Agencies: many brands | [docs/AGENCY.md](docs/AGENCY.md) | 5 min a brand |
-| Everything it does, in one place | [docs/SPEC.md](docs/SPEC.md) | reference |
-| 2. Give it read-only access | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) | 30 min |
-| 3. Make your brand folder, in your branding | [docs/ONBOARDING.md](docs/ONBOARDING.md) | 30 to 60 min |
-| 4. Add your store data | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | depends on your store |
-| 5. Run the first history review | [docs/OPERATING.md](docs/OPERATING.md) | 20 to 40 min, unattended |
-| 6. Teach it how you think | [docs/EXPERT_INTERVIEW.md](docs/EXPERT_INTERVIEW.md) | 45 min, then 10 min a week |
+```
+open-console.cmd                                   # Windows
+bash open-console.sh                               # Mac or Linux
+python -m core.console clients/<brand> --port 8767 # any brand, any port
+```
 
-Then read [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) to see the moving parts, [docs/MEMORY_AND_STORAGE.md](docs/MEMORY_AND_STORAGE.md)
-for where everything is kept, and [docs/IMPROVING.md](docs/IMPROVING.md) to tune and extend it. If you are taking over
-from someone, start with [docs/HANDOFF.md](docs/HANDOFF.md).
+It opens at http://127.0.0.1:8767. For a desktop window instead: `python -m core.desktop`.
+
+**On your phone:** put the console behind an https tunnel (Cloudflare Tunnel or Tailscale Funnel), open the link,
+sign in with your web password, then choose "Add to Home screen". It opens like an app.
+
+New here? Follow [docs/START_HERE.md](docs/START_HERE.md). Every guide, one job each: [docs/README.md](docs/README.md).
 
 ## The promises it keeps
 
-1. **It only reads** your ad account until you decide otherwise. The setup uses a read-only Meta token, and the code
-   refuses a token that can write.
-2. **No change without your yes.** Every proposal passes safety checks written in code (no budget rise while tracking is
-   in doubt, budgets rise at most 20% every two days, nothing rests on test or simulated data), then waits for you.
-3. **No maths in the model.** Every number comes from a Python script or a query you can rerun. The model explains;
-   it does not invent numbers. A reviewer pass checks each number in the plan against its source.
-4. **Your data stays yours.** It lives in `clients/<brand>/` on your computer, which git ignores. Keys live in `.env`
-   and are never printed.
-5. **It learns from you.** Your rules, numbers and corrections rank above every library rule from the next run on.
+1. **No change without your yes.** Ads, emails, pages and store changes are drafts until you approve them. Safety
+   checks in code block risky changes (for example, no budget rise while tracking is in doubt).
+2. **Never sends to customers.** Email, SMS, WhatsApp and push go to the platforms as drafts.
+3. **No maths in the model.** Every number comes from code or a query you can rerun. The AI explains; it does not
+   invent numbers.
+4. **AI writes and designs, the Brand Brain checks.** Every line is checked against your facts and voice before you
+   see it. Anything still wrong is removed and flagged.
+5. **Your data stays yours.** Each brand lives in `clients/<brand>/`, which git ignores. Keys live in `.env` and are
+   never printed.
 
-## What is in this folder
+## How it is built
 
 | Path | What it is |
 |---|---|
-| `agents/d2c-meta-media-buyer/` | The agent: rules, skills, analysis scripts, prompts, tuning, jobs, data contract, templates |
-| `core/` | The engine: profit maths, statistics, memory, card search, orchestrator, runtime, expert layer, evals |
-| `knowledge/playbooks/meta/` | The playbook: expert media-buying rules as cards, filtered to brands like yours at run time |
-| `clients/<brand>/` | Your brand's workspace: brand brain, inputs, Meta history, every output, memory. Private. |
-| `docs/` | These guides |
-| `setup.cmd`, `setup.sh` | One-click install and setup |
-| `open-console.cmd`, `open-console.sh` | Open the console for the active brand |
-| `.claude/commands/` | Claude Code commands: `/setup`, `/add-brand`, `/brand`, `/onboard`, `/weekly`, `/ask`, `/status` |
-| `agency/` | Who runs this install, the brand list and the active brand |
-| `CLAUDE.md` | Instructions Claude Code follows when it works in this folder |
-| `PACK.json` | What was packed, what was left out and why, and a fingerprint of every file |
+| `core/engine/` | The desks and the maths: profit, stock, ads, creative, landing pages, SEO, retention, the AI writer and designer |
+| `core/console/` | The console server (Python) and its routes |
+| `core/console/ui/` | The console screens (plain JavaScript, no build step), installable as a phone app |
+| `core/desktop/` | The desktop app |
+| `core/connect/`, `core/act/` | Read-only data pulls (Meta, Shopify, Klaviyo and more) and guarded actions |
+| `core/memory/`, `core/knowledge/` | What the agent remembers, and how it finds the playbook cards it draws on |
+| `agents/d2c-meta-media-buyer/` | The Meta ads agent: rules, skills and prompts |
+| `knowledge/` | Playbook cards for every desk |
+| `docs/` | Guides. Product plans are in `docs/prds/` |
+| `clients/<brand>/` | Your brand's private workspace (not in git) |
+
+**Stack:** Python 3.11, DuckDB and pandas for the maths; plain JavaScript for the console; Claude on your plan for
+writing, design and checks. Why this stack, and the speed and cost targets:
+[docs/prds/09-PRD-LEAN-FAST-PREMIUM.md](docs/prds/09-PRD-LEAN-FAST-PREMIUM.md).
+
+## Check it
+
+```
+python -m pytest core/test -q
+python -m core.pack doctor <brand>
+```

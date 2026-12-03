@@ -44,22 +44,6 @@ def plan_items(account_id: str, today: date, done: set[str] | None = None) -> li
     return out
 
 
-def api_totals(http, token: str, account_id: str, since: date, until: date, version: str = "v25.0") -> dict:
-    """Same totals through a read-only token (the token route)."""
-    r = http("GET", f"https://graph.facebook.com/{version}/act_{account_id.removeprefix('act_')}/insights",
-             {"fields": "spend,actions,action_values", "time_range": json.dumps({"since": str(since), "until": str(until)}),
-              "access_token": token})
-    row = (r.get("data") or [{}])[0]
-
-    def act(key):
-        for want in ("omni_purchase", "purchase", "offsite_conversion.fb_pixel_purchase"):
-            for a in row.get(key) or []:
-                if a.get("action_type") == want:
-                    return float(a["value"])
-        return 0.0
-    return {"spend": float(row.get("spend") or 0), "purchases": act("actions"), "purchase_value": act("action_values")}
-
-
 def warehouse_totals(con, since: date, until: date) -> dict:
     r = con.execute("SELECT coalesce(sum(spend),0), coalesce(sum(purchases),0), coalesce(sum(purchase_value),0), count(*) "
                     "FROM main.meta_daily_insights WHERE level = 'account' AND date BETWEEN ? AND ?",

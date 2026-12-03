@@ -294,6 +294,7 @@ def lead_metric(d: pd.DataFrame) -> str:
 
 def table(d: pd.DataFrame, col: str, lead: str, acct: float, min_orders: int, label=None) -> list[dict]:
     fin = d[d.status.isin(FINAL)]
+    open_keys = d[col].fillna("Unknown").astype(str)[~d.status.isin(FINAL)].value_counts()
     rows = []
     for key, g in fin.groupby(fin[col].fillna("Unknown").astype(str).replace({"": "Unknown", "None": "Unknown"})):
         n = len(g)
@@ -308,7 +309,7 @@ def table(d: pd.DataFrame, col: str, lead: str, acct: float, min_orders: int, la
         elif enough and hi is not None and hi < acct:
             flag = "low"
         rows.append({"key": key, "label": label(key) if label else key, "orders": n,
-                     "open": int(((d[col].fillna("Unknown").astype(str) == key) & ~d.status.isin(FINAL)).sum()),
+                     "open": int(open_keys.get(key, 0)),
                      **cnt, "rto_rate": cnt["rto"] / n, "return_rate": cnt["returned"] / n, "chargeback_rate": cnt["chargeback"] / n,
                      "rate": k / n, "ci_low": lo, "ci_high": hi, "money_lost": round(float(g.lost_money.sum()), 2),
                      "cod_orders": len(cod), "cod_rto": int((cod.status == "rto").sum()),
@@ -537,7 +538,7 @@ def proposals(root: Path, d: pd.DataFrame, r: dict, be: float | None, today: dat
                 avg = float(g[g.status.isin(FAILED)].lost_money.mean()) if g.status.isin(FAILED).any() else 0.0
                 stake = round(excess * avg / months, 0)
                 tickets.append(location_ticket(today, i, level, row, adj, be, kind, stake, r, cur, base_label=row["roas_basis"]))
-    capi = capi_summary(root, d, cfg, k)
+    capi = capi_summary(root, d, cfg, k, same_window=r.get("days") == cfg["days"])
     store = cod_off(d, r, cfg, k, cur)
     areas = [x for x in r["by"]["postal_prefix"] if x["flag"] == "high"]
     audience = {"postal_prefixes": [x["key"] for x in areas][:50],
@@ -589,11 +590,13 @@ def location_ticket(today: date, i: int, level: str, row: dict, adj: float, be: 
     }
 
 
-def capi_rates(root: Path, account_rate: float | None = None) -> dict | None:
+def capi_rates(root: Path, account_rate: float | None = None, d: pd.DataFrame | None = None) -> dict | None:
     """COD return-to-origin rate per postcode area for the profit value sent to Meta, only for areas with at least
     min_orders finished COD orders. Each rate is pulled toward the account rate by min_orders orders of weight
-    ((rto + m x account) / (n + m)), so a small area moves only part of the way to its own rate."""
-    d = frame(root, settings(root)["days"])
+    ((rto + m x account) / (n + m)), so a small area moves only part of the way to its own rate. d: the shipping
+    frame for the settings window when the caller already has it."""
+    if d is None:
+        d = frame(root, settings(root)["days"])
     if d is None or d.empty:
         return None
     m = settings(root)["min_orders"]
@@ -610,11 +613,11 @@ def capi_rates(root: Path, account_rate: float | None = None) -> dict | None:
     return {"len": 3, "rates": rates, "min_orders": m, "account_rate": acct, "orders": int(len(cod))} if rates else None
 
 
-def capi_summary(root: Path, d: pd.DataFrame, cfg: dict, k: dict) -> dict:
+def capi_summary(root: Path, d: pd.DataFrame, cfg: dict, k: dict, same_window: bool = False) -> dict:
     if not k["state"]["cod_rto"]:
         return {"on": False, "text": "COD returns-to-origin are switched off for this brand, so the profit value sent to "
                                      "Meta carries no RTO cost, by region or otherwise."}
-    rates = capi_rates(root, k["cod_rto_assumed"])
+    rates = capi_rates(root, k["cod_rto_assumed"], d if same_window else None)
     if not rates:
         return {"on": False, "text": f"No postcode area has {cfg['min_orders']} finished COD orders yet, so every order's "
                                      f"profit value uses the account RTO rate ({k['cod_rto_assumed']:.0%})."}

@@ -9,6 +9,7 @@ Day types (inputs/sales_calendar.csv, rejected events ignored):
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 
@@ -21,12 +22,15 @@ def day_types(calendar: pd.DataFrame | None, days: pd.DatetimeIndex) -> pd.Serie
         cal = cal[cal.status.astype(str).str.lower() != "rejected"]
     is_sale = cal.get("is_sale", cal.get("event_type", pd.Series("", index=cal.index)).eq("sale"))
     cal = cal[is_sale.astype(str).str.lower().isin(["true", "1", "yes"])]
-    # draft first, confirmed second, so a day inside both counts as confirmed
+    # draft first, confirmed second, so a day inside both counts as confirmed (filled on a plain array, one
+    # Series at the end: setting a Series slice per event was most of the pacing screen's time)
+    vals = out.to_numpy(dtype=object, copy=True)
     for want in ("draft", "confirmed"):
-        for e in cal[cal.get("status", "confirmed").astype(str).str.lower().eq(want)].itertuples():
-            inside = (days >= pd.Timestamp(e.start_date)) & (days <= pd.Timestamp(e.end_date))
-            out[inside] = f"sale_{want}"
-    return out
+        sub = cal[cal.get("status", "confirmed").astype(str).str.lower().eq(want)]
+        for start, end in zip(sub["start_date"], sub["end_date"]):
+            inside = (days >= pd.Timestamp(start)) & (days <= pd.Timestamp(end))
+            vals[np.asarray(inside, dtype=bool)] = f"sale_{want}"
+    return pd.Series(vals, index=days, dtype=out.dtype)
 
 
 def first_orders(lines: pd.DataFrame) -> pd.Series:

@@ -134,10 +134,7 @@ def post_geo_wrong_fact(root: Path, body: dict, ctx: dict) -> dict:
 
 @route_post("desk/seo/geo/referrals", role="editor", write=True)
 def post_geo_referrals(root: Path, body: dict, ctx: dict) -> dict:
-    body = body or {}
-    if isinstance(body.get("csv"), str) and body["csv"].strip():
-        return seo_desk.record_telemetry_snapshot(root, body)
-    return seo_desk.record_telemetry_snapshot(root, body)
+    return seo_desk.record_telemetry_snapshot(root, body or {})
 
 
 @route_get("desk/seo/geo/export")

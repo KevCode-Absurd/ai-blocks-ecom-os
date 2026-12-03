@@ -169,10 +169,5 @@ def mer(store_sales: float, total_ad_spend: float) -> float | None:
     return None if not total_ad_spend else store_sales / total_ad_spend
 
 
-def max_cpa_for_payback(gp_ltv: float, target_poas: float = 1.0) -> float:
-    """Highest cost per new customer that still returns target_poas on the customer's gross-profit LTV."""
-    return gp_ltv / target_poas
-
-
 def is_roas_trap(meta_roas: float | None, poas_value: float | None, roas_floor: float) -> bool:
     return meta_roas is not None and poas_value is not None and meta_roas >= roas_floor and poas_value < 1.0

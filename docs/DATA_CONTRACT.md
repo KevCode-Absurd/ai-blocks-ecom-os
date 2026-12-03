@@ -1,5 +1,8 @@
 # Data contract: what the agent reads, and what happens without it
 
+This is the input list for the ads and profit engine (the Meta agent, `agents/d2c-meta-media-buyer/data_contract.yaml`).
+The other areas read the Brand Brain and their own connections; [SPEC.md](SPEC.md), section 5, lists them.
+
 Every input lives in your brand folder (`clients/<brand>/`). The agent checks this list before every run (`python -m core.pack doctor <brand>`). Missing data never stops a run: the agent falls back, says so on every number it touches, and writes the question to ask you in `outputs/data_requests.md`.
 
 | Input | Files | Comes from | Used by | If missing |

@@ -103,8 +103,8 @@ REVIEW_PROMPT = ("You are checking one run of a Meta ad-buying agent for its own
 
 def review_available(root: Path) -> dict:
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
-        on = bool(Tuning(root).get("act.review_runs", False))
+        from core.console.api import tuning  # noqa: PLC0415
+        on = bool(tuning(root).get("act.review_runs", False))
     except Exception:  # noqa: BLE001
         on = False
     return {"ok": on, "why": "" if on else "Run reviews are off: set act.review_runs: true in the brand's tuning.yaml",
@@ -151,15 +151,15 @@ def review(root: Path, tid: str, by: str = "owner", runner=None, claude_bin: str
             m.set(usd=r.get("usd"), ok=r["ok"], error=r.get("error"), tokens_in=r.get("tokens_in"), tokens_out=r.get("tokens_out"))
         trace.update_run(root, tid, lambda x: x.update(review=out))
         return out
-    argv = [claude, "-p", REVIEW_PROMPT + body, "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
-            "--output-format", "json", "--no-session-persistence", "--model", model]
+    argv = [claude, "-p", REVIEW_PROMPT + body, "--tools", "", "--strict-mcp-config", *models._PLAN_LEAN, "--permission-mode",
+            "dontAsk", "--output-format", "json", "--no-session-persistence", "--model", model]
     env = {k: v for k, v in os.environ.items() if k not in API_ENV}
     out = {"label": "a model's view", "at": datetime.now().isoformat(timespec="seconds"), "by": by, "model": model,
            "text": None, "usd": None, "ok": False, "error": None}
     with trace.meter("model", "claude -p: run review", root=root, standalone_kind="button:review", model=model,
                      via="traces/review", trace=tid) as m:
         try:
-            p = (runner or subprocess.run)(argv, cwd=str(root), capture_output=True, text=True, timeout=300, encoding="utf-8",
+            p = (runner or subprocess.run)(argv, cwd=models._neutral_cwd(root), capture_output=True, text=True, timeout=300, encoding="utf-8",
                                            errors="replace", stdin=subprocess.DEVNULL, env=env)
             envj = json.loads(p.stdout or "{}")
             out["usd"] = envj.get("total_cost_usd")

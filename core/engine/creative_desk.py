@@ -23,13 +23,11 @@ from __future__ import annotations
 
 import base64
 import csv
-import hashlib
 import html as _html
 import inspect
 import io
 import json
 import math
-import os
 import re
 import secrets
 import shutil
@@ -925,12 +923,15 @@ def _sanitize_for_grounding(text: str, grounding: dict | None = None) -> str:
         "overnight": "day-one",
         "guarantee": "assurance",
     }
+    low = s.casefold()
     for term in [*banned_claims, *banned_words]:
         tok = _clean_text(term)
-        if not tok or len(tok) < 2:
+        # Skip the regex when the term is not in the text at all (this runs thousands of times per batch).
+        if not tok or len(tok) < 2 or tok.casefold() not in low:
             continue
         rep = safe_map.get(tok.lower(), "dependable")
         s = re.sub(rf"(?i)\b{re.escape(tok)}\b", rep, s)
+        low = s.casefold()
     return _clean_text(s)
 
 
@@ -1301,7 +1302,8 @@ def _save_static_state(root: Path, state: dict) -> dict:
 def get_static_state(root: Path) -> dict:
     root = Path(root)
     ctx = brand_brain.compile_context(root, "creative_static")
-    grounding, _ = _get_grounding_and_rag(root, f"static ads {ctx.get('hero_product') or ''}")
+    # This screen shows grounding only, so the playbook card search is skipped.
+    grounding = _clean_obj(brand_grounding.build_grounding_packet(root))
     st = _load_static_state(root)
     assets = brand_brain.sync_assets_index(root)
     env = env_util.load_env(root)
@@ -1470,9 +1472,16 @@ def _static_copy_for_stage(
     grounding: dict | None = None,
     baseline_ad: dict | None = None,
     mutation_axis: str | None = None,
+    mats_cache: dict | None = None,
 ) -> tuple[str, str, str, str]:
     g = grounding if isinstance(grounding, dict) else {}
-    mats = _grounding_materials(g, product, avatar, angle_text)
+    # One batch reuses the same grounding and product, so the pools are built once per buyer and angle.
+    key = (id(avatar), angle_text)
+    mats = mats_cache.get(key) if mats_cache is not None else None
+    if mats is None:
+        mats = _grounding_materials(g, product, avatar, angle_text)
+        if mats_cache is not None:
+            mats_cache[key] = mats
     pname = mats["pname"]
     pain = mats["pains"][idx % len(mats["pains"])]
     driver = mats["driver"]
@@ -2075,6 +2084,7 @@ def generate_static_batch(
                 ai_ads.setdefault(key, row)
     filled_from_template = 0
     art_jobs: list[dict] = []
+    mats_cache: dict = {}
 
     for idx in range(target_count):
         ref_asset = assets[idx % len(assets)] if assets else None
@@ -2150,6 +2160,7 @@ def generate_static_batch(
                 grounding=grounding,
                 baseline_ad=win_src,
                 mutation_axis=eff_axis or None,
+                mats_cache=mats_cache,
             )
             # Slot 1 keeps the winner's own hook as the control, except when AI rewrites a winner from scratch.
             if (idx == 0 and visual_dna["source_hook"] and eff_axis not in ("hook", "avatar")
@@ -2198,6 +2209,7 @@ def generate_static_batch(
                 phrases,
                 idx,
                 grounding=grounding,
+                mats_cache=mats_cache,
             )
             if idea and idx == 0 and idea.get("one_line_hook"):
                 sub = _clean_text_unit(idea["one_line_hook"], grounding)
@@ -4693,7 +4705,8 @@ def list_video_projects(root: Path) -> list[dict]:
 def get_video_state(root: Path, project_id: str | None = None) -> dict:
     root = Path(root)
     ctx = brand_brain.compile_context(root, "video")
-    grounding, _ = _get_grounding_and_rag(root, f"video ugc {ctx.get('hero_product') or ''}")
+    # This screen shows grounding only, so the playbook card search is skipped.
+    grounding = _clean_obj(brand_grounding.build_grounding_packet(root))
     projects = list_video_projects(root)
     active = None
     if project_id:

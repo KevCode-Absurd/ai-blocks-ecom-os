@@ -280,3 +280,66 @@ def test_real_index_bundles_every_listed_file():
     assert b.info["files"] >= 60 and html.count('src="/b/') >= 1 and html.count('href="/b/') >= 1
     assert b.info["bundled"] + len(b.info["alone"]) == b.info["files"]
     assert os.environ.get("CI") or b.info["gzip_bytes"] < b.info["bytes"] / 2
+
+
+def test_pwa_files_and_sign_in(brand, monkeypatch):
+    """The installable app: the manifest, the service worker and the icons, with the right types and headers. The
+    manifest and icons answer before sign-in (a phone reads them first); the page and the service worker do not."""
+    ui = Path(speed.__file__).with_name("ui")
+    if not (ui / "manifest.webmanifest").is_file() or not (ui / "sw.js").is_file():
+        pytest.skip("the console UI has no manifest or service worker yet")
+    srv = _server(brand, monkeypatch)
+    from core.console import access
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=20)
+        r, body = _get(c, "/manifest.webmanifest")
+        assert r.status == 200 and r.getheader("Content-Type").startswith("application/manifest+json")
+        icons = [i["src"] for i in json.loads(body)["icons"]]
+        r, body = _get(c, "/sw.js")
+        assert r.status == 200 and r.getheader("Content-Type").startswith("application/javascript")
+        assert r.getheader("Cache-Control") == "no-cache" and r.getheader("Service-Worker-Allowed") == "/"
+        for src in icons:
+            r, body = _get(c, src)
+            assert r.status == 200 and r.getheader("Content-Type") == "image/png" and body[:4] == b"\x89PNG"
+        monkeypatch.setattr(access, "password_info", lambda *a, **k: {"set": True})
+        monkeypatch.setattr(access, "identify", lambda *a, **k: {"email": None, "role": None, "via": "", "bad_key": False})
+        r, _ = _get(c, "/")
+        assert r.status == 302 and r.getheader("Location") == "/login"
+        r, _ = _get(c, "/sw.js")
+        assert r.status == 302
+        r, _ = _get(c, "/manifest.webmanifest")
+        assert r.status == 200
+        r, body = _get(c, icons[0])
+        assert r.status == 200 and body[:4] == b"\x89PNG"
+        c.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_read_scope_opens_the_warehouse_once_and_lets_go(tmp_path):
+    """Inside one GET every read gets its own connection to an already open database; after it, the file is free."""
+    import duckdb
+    db = tmp_path / "warehouse.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("CREATE TABLE t AS SELECT 1 AS x UNION ALL SELECT 2")
+    con.close()
+    with api.read_scope():
+        a = api._ro(tmp_path)  # noqa: SLF001
+        b = api._ro(tmp_path)  # noqa: SLF001
+        pending = a.execute("SELECT x FROM t ORDER BY x")
+        assert b.execute("SELECT count(*) FROM t").fetchone()[0] == 2   # b's query leaves a's result alone
+        assert pending.fetchall() == [(1,), (2,)]
+        a.close()
+        assert b.execute("SELECT max(x) FROM t").fetchone()[0] == 2     # one caller closing does not close the others
+        b.close()
+        with api.read_scope():   # nested: the outer scope still owns the anchor
+            api._ro(tmp_path).close()  # noqa: SLF001
+        assert api._REQ.anchors  # noqa: SLF001
+        w = api._rw(tmp_path)    # noqa: SLF001  (a write inside a GET lets the read anchor go first)
+        w.execute("INSERT INTO t VALUES (3)")
+        w.close()
+    assert api._REQ.anchors is None  # noqa: SLF001
+    w = duckdb.connect(str(db))      # the scope has ended: the file opens for writing
+    assert w.execute("SELECT count(*) FROM t").fetchone()[0] == 3
+    w.close()

@@ -30,8 +30,8 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
-import yaml
-from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine.paths import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine.tuning import parse as _parse_yaml
 
 REPO = Path(__file__).resolve().parents[2]
 RULES = Path(__file__).with_name("meta_policy_rules.yaml")
@@ -58,12 +58,23 @@ class Finding:
     match: str = ""
 
 
+# The rules file and the docs sync report, parsed once while both texts are unchanged (policy() runs once per ad).
+_RULES_CACHE: dict = {}
+
+
 def _load_rules() -> tuple[list[dict], set[str]]:
-    rules = yaml.safe_load(RULES.read_text(encoding="utf-8"))["rules"]
-    needs = set()
+    """The policy rules and the ids whose Meta article changed. Read only: callers must not change what they get."""
+    text = RULES.read_text(encoding="utf-8")
     rep = META_DOCS / "sync_report.json"
-    if rep.exists():
-        needs = set(json.loads(rep.read_text(encoding="utf-8")).get("rules_needing_review", []))
+    rep_text = rep.read_text(encoding="utf-8") if rep.exists() else None
+    hit = _RULES_CACHE.get("rules")
+    if hit is not None and hit[0] == (text, rep_text):
+        return hit[1]
+    rules = _parse_yaml(text)["rules"]
+    needs = set()
+    if rep_text is not None:
+        needs = set(json.loads(rep_text).get("rules_needing_review", []))
+    _RULES_CACHE["rules"] = ((text, rep_text), (rules, needs))
     return rules, needs
 
 

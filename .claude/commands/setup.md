@@ -1,5 +1,5 @@
 ---
-description: Set up the Meta media-buying agent from scratch, one step at a time (one brand or an agency)
+description: Set up AI Blocks D2C OS from scratch, one step at a time (one brand or an agency)
 argument-hint: "[brand id, to continue a brand already started]"
 ---
 
@@ -67,7 +67,8 @@ the interview.
      window. They run the command themselves; you never install a scheduled task. To change how often later, run
      install again with a new `--every` and they run the new command (it replaces the old task).
 4. After each step, run `python -m core.pack next` again and say what is done and what is next.
-5. When it is all done, tell them to open the console (`open-console.cmd`, `bash open-console.sh`, or
+5. When it is all done, offer the other areas (Google ads, creative, SEO, pages, email and SMS): `docs/START_HERE.md`,
+   step 8. Then tell them to open the console (`open-console.cmd`, `bash open-console.sh`, or
    `python -m core.console`) at http://127.0.0.1:8767, and to read this week's plan in `clients/<brand>/outputs/agent/brief.md`.
 
 Never, without the owner's yes in this chat: turn on sending (`alwayson.send`), set `act.dry_run false`, install a

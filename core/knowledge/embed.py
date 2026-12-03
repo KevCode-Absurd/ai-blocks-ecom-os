@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 
 import httpx
@@ -37,16 +38,37 @@ def api_key(start: Path | None = None) -> str | None:
     return None
 
 
+# The parsed cache file (several MB), kept while the file is unchanged: path -> ((change time, size), dict).
+_DISK: dict = {}
+_DISK_LOCK = threading.Lock()
+
+
+def _read_cache(cache: Path) -> dict:
+    try:
+        st = cache.stat()
+    except OSError:
+        return {}
+    sig = (st.st_mtime_ns, st.st_size)
+    with _DISK_LOCK:
+        hit = _DISK.get(str(cache))
+    if hit and hit[0] == sig:
+        return hit[1]
+    try:
+        d = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    with _DISK_LOCK:
+        _DISK[str(cache)] = (sig, d)
+    return d
+
+
 class Embedder:
     def __init__(self, cache: Path | None = None, key: str | None = None):
         self.key = key or api_key()
         self.cache_path = cache
-        self.cache: dict[str, list[float]] = {}
-        if cache and cache.exists():
-            try:
-                self.cache = json.loads(cache.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                self.cache = {}
+        # a copy of the shared parsed file, so new entries stay with this embedder until it writes them
+        self.cache: dict[str, list[float]] = dict(_read_cache(cache)) if cache else {}
         self.failed = False
 
     @staticmethod

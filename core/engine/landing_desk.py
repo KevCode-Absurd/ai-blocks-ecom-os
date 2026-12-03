@@ -46,7 +46,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import date, datetime
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -468,10 +468,33 @@ def _tint_hex(hex_color: str) -> str:
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
+def _brand_store_url(gl: dict, ident: dict) -> str:
+    raw_store_url = _clean_text(gl.get("store_url") or "")
+    if not raw_store_url and ident.get("store_domain"):
+        dom = str(ident["store_domain"]).strip()
+        raw_store_url = dom if dom.startswith("http") else f"https://{dom}"
+    if raw_store_url and raw_store_url.lower() not in ("not set", "none"):
+        try:
+            return _normalize_url(raw_store_url).rstrip("/")
+        except ValueError:
+            return ""
+    return ""
+
+
+def _brand_basics(root: Path) -> dict:
+    """Just the brand name and store link, for screens that need nothing else (much cheaper than _brand_truth)."""
+    root = Path(root)
+    gl = brand_brain.parse_brand_guidelines(root)
+    bb_json = _read_json(root / "brand_brain.json", {})
+    ident = (bb_json.get("identity") if isinstance(bb_json, dict) else None) or {}
+    return {"brand_name": _clean_text(gl.get("brand_name") or root.name), "store_url": _brand_store_url(gl, ident)}
+
+
 def _brand_truth(root: Path) -> dict:
     """Compile active Brand Brain context, palette, typography, catalog, assets, and guardrails."""
     root = Path(root)
-    ctx = brand_brain.compile_context(root, "landing")
+    # compile_context only adds values already read below, so take just its hash.
+    brain_hash = brand_brain.compute_brain_hash(root)
     gl = brand_brain.parse_brand_guidelines(root)
     prod = brand_brain.parse_products(root)
     comp = brand_brain.parse_competitors(root)
@@ -486,24 +509,15 @@ def _brand_truth(root: Path) -> dict:
         theme_json = {}
     ident = bb_json.get("identity") or {}
 
-    brand_name = _clean_text(gl.get("brand_name") or ctx.get("brand_name") or Path(root).name)
-    raw_store_url = _clean_text(gl.get("store_url") or "")
-    if not raw_store_url and ident.get("store_domain"):
-        dom = str(ident["store_domain"]).strip()
-        raw_store_url = dom if dom.startswith("http") else f"https://{dom}"
-    store_url = ""
-    if raw_store_url and raw_store_url.lower() not in ("not set", "none"):
-        try:
-            store_url = _normalize_url(raw_store_url).rstrip("/")
-        except ValueError:
-            store_url = ""
+    brand_name = _clean_text(gl.get("brand_name") or Path(root).name)
+    store_url = _brand_store_url(gl, ident)
 
     shopify_domain = str(ident.get("shopify_domain") or ident.get("store_domain") or "").strip()
     currency = str(ident.get("currency") or "").upper() or _detect_currency(prod.get("price_range") or "", "INR")
     market = str(ident.get("market") or "").lower()
 
     # Palette resolution
-    colors = gl.get("colors") or ctx.get("colors") or []
+    colors = gl.get("colors") or []
     primary = next((c["hex"] for c in colors if "accent" in (c.get("role") or "").lower() or "primary" in (c.get("role") or "").lower()), "")
     if not primary and colors:
         primary = colors[0].get("hex") or ""
@@ -610,7 +624,7 @@ def _brand_truth(root: Path) -> dict:
                 if m:
                     verified_quotes.append({"quote": m.group(1).strip(), "author": m.group(2).strip(), "grounded": True})
                 else:
-                    verified_quotes.append({"quote": cleaned_q.strip('" '), "author": av.get("name") or "Verified Buyer", "grounded": True})
+                    verified_quotes.append({"quote": cleaned_q.strip('" '), "author": av.get("name") or "Customer", "grounded": True})
 
     # Banned claims
     banned_claims: list[str] = []
@@ -647,13 +661,13 @@ def _brand_truth(root: Path) -> dict:
         "market": market,
         "cod_allowed": cod_allowed,
         "payment_badge": payment_badge,
-        "hero_product": _clean_text(prod.get("hero_product") or ctx.get("hero_product") or (catalog[0]["name"] if catalog else f"{brand_name} Core Product")),
+        "hero_product": _clean_text(prod.get("hero_product") or (catalog[0]["name"] if catalog else f"{brand_name} Core Product")),
         "entry_product": _clean_text(prod.get("entry_product") or ""),
         "price_range": _clean_text(prod.get("price_range") or ""),
         "catalog": catalog,
         "best_sellers": [_clean_text(x) for x in (prod.get("best_sellers") or [])],
         "offers": [_clean_text(x) for x in (prod.get("bundles_offers") or [])],
-        "usps": [_clean_text(u) for u in (gl.get("usps") or ctx.get("usps") or []) if _clean_text(u)],
+        "usps": [_clean_text(u) for u in (gl.get("usps") or []) if _clean_text(u)],
         "key_phrases": [_clean_text(p) for p in (gl.get("key_phrases") or []) if _clean_text(p)],
         "voice": gl.get("voice") or {},
         "avatars": avatars,
@@ -678,7 +692,7 @@ def _brand_truth(root: Path) -> dict:
         },
         "assets": asset_list,
         "logo": assets_idx.get("logo"),
-        "brain_hash": ctx["brain_hash"],
+        "brain_hash": brain_hash,
     }
 
 
@@ -743,7 +757,7 @@ def _save_speed_state(root: Path, data: dict) -> dict:
 
 def get_speed_state(root: Path) -> dict:
     root = Path(root)
-    truth = _brand_truth(root)
+    truth = _brand_basics(root)
     st = _load_speed_state(root)
     env = env_util.load_env(root)
     return {
@@ -2109,8 +2123,13 @@ def _safe_copy_filter(text: str, truth: dict) -> str:
     s = _clean_text(text)
     for claim in truth.get("banned_claims") or []:
         if len(claim) >= 4:
-            s = re.sub(rf"\b{re.escape(claim)}\b", "verified specification", s, flags=re.I)
-    return _clean_text(s)
+            s = re.sub(rf"\b{re.escape(claim)}\b", "", s, flags=re.I)
+    return re.sub(r"\s{2,}", " ", _clean_text(s)).strip()
+
+
+def _owner_gap(what: str) -> str:
+    """A visible gap for the owner to fill. Fallback templates show this instead of a made-up fact."""
+    return f"[Add: {what}]"
 
 
 def _pick_product(truth: dict, product_name: str = "") -> dict:
@@ -2122,17 +2141,18 @@ def _pick_product(truth: dict, product_name: str = "") -> dict:
             return hit
     if cat:
         return cat[0]
+    # No catalog on file: only what the brand files say, and empty where they say nothing.
     return {
         "id": _safe_slug(truth["hero_product"], "hero-sku"),
         "name": truth["hero_product"],
-        "price": truth["price_range"] or "See store",
-        "price_num": _parse_price_number(truth["price_range"] or "") or 1490.0,
+        "price": truth["price_range"] or "",
+        "price_num": _parse_price_number(truth["price_range"] or ""),
         "url": truth["store_url"] or "#offer-stack",
-        "what_it_is": f"{truth['hero_product']} designed for everyday reliability.",
-        "key_features": "; ".join(truth["usps"][:3]) or "Precision materials and everyday utility",
-        "who_buys": truth["avatars"][0]["name"] if truth.get("avatars") else "Everyday buyers",
-        "core_benefit": truth["usps"][0] if truth.get("usps") else "Consistent daily performance",
-        "positioning_angle": truth["elevator_pitch"] or f"Focused design by {truth['brand_name']}",
+        "what_it_is": truth["elevator_pitch"] or "",
+        "key_features": "; ".join(truth["usps"][:3]),
+        "who_buys": truth["avatars"][0]["name"] if truth.get("avatars") else "",
+        "core_benefit": truth["usps"][0] if truth.get("usps") else "",
+        "positioning_angle": truth["elevator_pitch"] or "",
         "images": truth["assets"][:4],
     }
 
@@ -2149,25 +2169,14 @@ def _build_default_sections(
     brand = truth["brand_name"]
     store = truth["store_url"] or "#offer-stack"
     cta_url = prod.get("url") or store
-    usps = truth["usps"] or [
-        "Engineered for everyday durability and reliability",
-        "Transparent specifications with verified material grade",
-        "Backed by responsive direct storefront support",
-    ]
-    av = avatar or (truth["avatars"][0] if truth.get("avatars") else {
-        "name": "Core Buyer",
-        "pain_points": [f"unreliable {truth['category']} alternatives"],
-        "emotional_driver": "Confidence without guesswork",
-        "objections": [],
-    })
-    pain = _safe_copy_filter((av.get("pain_points") or [f"compromised {truth['category']} quality"])[0], truth)
-    comp = truth["competitors"][0] if truth.get("competitors") else {
-        "name": "Generic Alternatives",
-        "positioning": "Standard mass-market options",
-        "price_range": "Varies",
-        "strengths": "Basic entry availability",
-        "gap": usps[0],
-    }
+    # Only facts from the brand files. A missing fact becomes a marked gap for the owner, never a filler claim.
+    usps = truth["usps"] or [x for x in (prod.get("core_benefit"), prod.get("what_it_is")) if x] or [
+        _owner_gap("your main product benefit")]
+    av = avatar or (truth["avatars"][0] if truth.get("avatars") else {"name": "", "pain_points": [], "objections": []})
+    av_name = av.get("name") or "buyers"
+    pain = _safe_copy_filter((av.get("pain_points") or [_owner_gap("your buyer's main problem")])[0], truth)
+    comps = [c for c in (truth.get("competitors") or []) if c.get("name")]
+    comp = comps[0] if comps else None
 
     # Images from Brand Brain assets
     imgs = prod.get("images") or truth.get("assets") or []
@@ -2181,17 +2190,17 @@ def _build_default_sections(
             {"quote": q["quote"], "author": q["author"], "initials": "".join(w[0].upper() for w in q["author"].split()[:2]) or "VB", "grounded": True}
             for q in v_quotes[:3]
         ]
-        review_badge = f"Verified Customer Reviews ({len(v_quotes)} grounded)"
+        review_badge = f"Customer reviews ({len(v_quotes)} on file)"
     else:
         review_items = [
             {
-                "quote": f"Post-purchase review quotes for {prod['name']} are awaiting verified import in Brand Brain.",
-                "author": "Verification Pending",
-                "initials": "VP",
+                "quote": _owner_gap(f"real customer reviews of {prod['name']} (none are in your brand files yet)"),
+                "author": "Owner to add",
+                "initials": "+",
                 "grounded": False,
             }
         ]
-        review_badge = "Customer Reviews Pending Verification"
+        review_badge = ""
 
     # FAQs grounded in Brand Brain objections + catalog
     faq_items: list[dict] = []
@@ -2201,32 +2210,32 @@ def _build_default_sections(
                 "q": _safe_copy_filter(obj["objection"], truth),
                 "a": _safe_copy_filter(obj["rebuttal"], truth),
             })
-    faq_items.extend([
-        {
-            "q": f"What is included with {prod['name']}?",
-            "a": _safe_copy_filter(f"{prod['name']} includes {prod.get('key_features') or usps[0]} at {prod.get('price') or 'official catalog pricing'}.", truth),
-        },
-        {
-            "q": "What are shipping and payment terms?",
-            "a": _safe_copy_filter(f"{truth['payment_badge']}. Orders ship directly from {brand}.", truth),
-        },
-        {
-            "q": f"Who is {prod['name']} designed for?",
-            "a": _safe_copy_filter(f"Built for {prod.get('who_buys') or av.get('name', 'daily users')} seeking {prod.get('core_benefit') or usps[0]}.", truth),
-        },
-    ])
+    if prod.get("key_features"):
+        price_bit = f" Price: {prod['price']}." if prod.get("price") else ""
+        faq_items.append({
+            "q": f"What do I get with {prod['name']}?",
+            "a": _safe_copy_filter(f"{prod['key_features']}.{price_bit}", truth),
+        })
+    faq_items.append({"q": "How can I pay?", "a": _safe_copy_filter(f"{truth['payment_badge']}.", truth)})
+    if prod.get("who_buys") and prod.get("core_benefit"):
+        faq_items.append({
+            "q": f"Who is {prod['name']} for?",
+            "a": _safe_copy_filter(f"{prod['who_buys']}. {prod['core_benefit']}.", truth),
+        })
     faq_items = faq_items[:6]
 
     # Bundles for offer stack
-    cat = truth.get("catalog") or [prod]
-    second_sku = cat[1] if len(cat) > 1 else prod
-    p_num = prod.get("price_num") or 1490.0
-    cur_lbl = "Rs " if truth["currency"] == "INR" else f"{truth['currency']} "
-    offers_cfg = [
-        {"name": f"Single {prod['name']}", "sub": "Standard storefront package", "price": prod.get("price") or f"{cur_lbl}{int(p_num)}", "tag": "Starter"},
-        {"name": f"Duo Pack ({prod['name']} x2)", "sub": _safe_copy_filter(truth["offers"][0] if truth["offers"] else "Save on two-unit bundle", truth), "price": f"{cur_lbl}{int(round(p_num * 1.85))}", "tag": "Most Popular"},
-        {"name": f"Complete Routine ({prod['name']} + {second_sku['name']})", "sub": "Full daily system", "price": f"{cur_lbl}{int(round((p_num + (second_sku.get('price_num') or p_num)) * 0.9))}", "tag": "Best Value"},
-    ]
+    # Offer stack: the real product at its real price, the brand's own offers as written, and the next real product.
+    # No computed bundle prices and no popularity tags: the files do not say so.
+    offers_cfg = [{"name": prod["name"], "sub": _safe_copy_filter(prod.get("core_benefit") or "", truth),
+                   "price": prod.get("price") or _owner_gap("price"), "tag": ""}]
+    for off in (truth.get("offers") or [])[:2]:
+        offers_cfg.append({"name": _safe_copy_filter(off, truth)[:90], "sub": "Offer from your brand files",
+                           "price": "", "tag": ""})
+    other = next((p for p in (truth.get("catalog") or []) if p.get("name") and p["name"] != prod["name"]), None)
+    if other and len(offers_cfg) < 3:
+        offers_cfg.append({"name": other["name"], "sub": _safe_copy_filter(other.get("core_benefit") or "", truth),
+                           "price": other.get("price") or "", "tag": ""})
 
     # Common section library keyed by structural type
     sec_lib: dict[str, dict] = {
@@ -2236,10 +2245,11 @@ def _build_default_sections(
             "title": "Above-the-Fold Hero",
             "enabled": True,
             "badge": review_badge,
+            "show_stars": bool(v_quotes),
             "heading": _safe_copy_filter(f"{prod['name']}: {prod.get('core_benefit') or usps[0]}", truth),
-            "subheading": _safe_copy_filter(prod.get("what_it_is") or truth["elevator_pitch"] or f"Designed by {brand} for {av.get('name', 'everyday buyers')}.", truth),
+            "subheading": _safe_copy_filter(prod.get("what_it_is") or truth["elevator_pitch"] or f"{prod['name']} by {brand}.", truth),
             "bullets": [_safe_copy_filter(u, truth) for u in usps[:3]],
-            "price": prod.get("price") or "See store",
+            "price": prod.get("price") or "",
             "cta_label": f"Shop {prod['name']}",
             "cta_url": cta_url,
             "risk_reversal": truth["payment_badge"],
@@ -2251,7 +2261,7 @@ def _build_default_sections(
             "type": "social_proof_bar",
             "title": "Trust & Marquee Strip",
             "enabled": True,
-            "heading": f"Trusted Across {brand}",
+            "heading": f"From {brand}",
             "items": [
                 _safe_copy_filter(usps[0], truth),
                 truth["payment_badge"],
@@ -2263,8 +2273,8 @@ def _build_default_sections(
             "type": "benefits_grid",
             "title": "Value & Benefits Grid",
             "enabled": True,
-            "heading": _safe_copy_filter(f"Why {av.get('name', 'Buyers')} Switch to {prod['name']}", truth),
-            "subheading": _safe_copy_filter(f"Built to solve {pain.lower()} without compromise.", truth),
+            "heading": _safe_copy_filter(f"Why {prod['name']}", truth),
+            "subheading": _safe_copy_filter(f"Made for {av_name} who face this: {pain}", truth),
             "items": [
                 {"title": f"Advantage {i + 1}", "body": _safe_copy_filter(u, truth)}
                 for i, u in enumerate(usps[:3])
@@ -2279,11 +2289,14 @@ def _build_default_sections(
             "us_label": prod["name"],
             "them_label": comp["name"],
             "rows": [
-                {"feature": "Primary Design Focus", "us": _safe_copy_filter(usps[0], truth), "them": _safe_copy_filter(comp.get("gap") or "Generic compromises", truth)},
-                {"feature": "Materials & Specs", "us": _safe_copy_filter(prod.get("key_features") or usps[-1], truth), "them": "Standard baseline specs"},
-                {"feature": "Buyer Protection", "us": truth["payment_badge"], "them": "Limited post-purchase support"},
+                {"feature": feature, "us": _safe_copy_filter(us_raw, truth), "them": _safe_copy_filter(them_raw, truth)}
+                for feature, us_raw, them_raw in (
+                    ("What it is", prod.get("what_it_is") or truth["elevator_pitch"], comp.get("positioning")),
+                    ("Price", prod.get("price") or truth["price_range"], comp.get("price_range")),
+                )
+                if us_raw and them_raw
             ],
-        },
+        } if comp else None,
         "reviews": {
             "id": "reviews",
             "type": "reviews",
@@ -2331,9 +2344,9 @@ def _build_default_sections(
         sec_lib["hero"].update({
             "title": "Editorial Hero (Story Opener)",
             "badge": f"A Closer Look from {brand}",
-            "heading": _safe_copy_filter(f"Why I Finally Stopped Settling for {pain[:52]}", truth),
-            "subheading": _safe_copy_filter(f"By {av.get('name', 'A Verified Buyer')} | {brand} Field Notes | 4 min read", truth),
-            "cta_label": "Read the Full Story",
+            "heading": _safe_copy_filter(f"If This Sounds Familiar: {pain[:60]}", truth),
+            "subheading": _safe_copy_filter(f"{brand} | A closer look at {prod['name']}", truth),
+            "cta_label": "Read On",
         })
         sections = [
             sec_lib["hero"],
@@ -2342,10 +2355,10 @@ def _build_default_sections(
                 "type": "problem_story",
                 "title": "First-Person Problem Narrative",
                 "enabled": True,
-                "heading": "It Started With the Same Daily Frustration",
+                "heading": "The Everyday Problem",
                 "body": _safe_copy_filter(
-                    f"Every morning looked identical: dealing with {pain.lower()} while wondering why everyday options failed so quickly. "
-                    f"Most brands promised durability, yet failed basic real-world use within weeks. Why did every alternative miss the root issue?",
+                    f"For {av_name}, the problem is this: {pain} "
+                    + _owner_gap("a real customer's story in their own words"),
                     truth,
                 ),
             },
@@ -2354,28 +2367,21 @@ def _build_default_sections(
                 "type": "tried_everything",
                 "title": "I Tried Everything (Failed Alternatives)",
                 "enabled": True,
-                "heading": "What I Tried Before Finding a Real Fix",
+                "heading": "Other Options Buyers Look At",
                 "failed_items": [
-                    f"Budget options from {comp['name']}",
-                    "Overpriced novelty designs with weak construction",
-                    "Bulky accessories that solved one annoyance and added two more",
-                    "Trend-driven alternatives lacking real specs",
-                ],
+                    _safe_copy_filter(f"{c['name']}: {c['positioning']}" if c.get("positioning") else c["name"], truth)
+                    for c in comps[:4]
+                ] or [_owner_gap("the other options your buyers try first")],
                 "body": _safe_copy_filter(
-                    f"None of those tackled {comp.get('gap') or usps[0]}. Within days, the same compromises returned.",
-                    truth,
-                ),
+                    f"Where {brand} is different: {comp['gap']}" if comp and comp.get("gap") else "", truth),
             },
             {
                 "id": "discovery_callout",
                 "type": "discovery_callout",
                 "title": "Why I Switched (Discovery Box)",
                 "enabled": True,
-                "heading": f"What Changed When I Tested {prod['name']}",
-                "body": _safe_copy_filter(
-                    f"Switching to {brand}'s {prod['name']} stood out immediately because it was built around {usps[0].lower()}.",
-                    truth,
-                ),
+                "heading": f"What {prod['name']} Offers",
+                "body": _safe_copy_filter(prod.get("what_it_is") or f"{brand}'s {prod['name']}: {usps[0]}", truth),
                 "checks": [_safe_copy_filter(u, truth) for u in usps[:3]],
                 "image": hero_img,
             },
@@ -2391,12 +2397,8 @@ def _build_default_sections(
                 "for_items": [
                     _safe_copy_filter(f"You want {prod.get('core_benefit') or usps[0]}", truth),
                     _safe_copy_filter(f"You care about {prod.get('key_features') or usps[-1]}", truth),
-                    _safe_copy_filter("You prefer direct D2C value with clear policies", truth),
                 ],
-                "not_for_items": [
-                    "You are looking for the cheapest disposable alternative",
-                    "You do not value long-term material specifications",
-                ],
+                "not_for_items": [_owner_gap("who this product is not for")],
             },
             sec_lib["reviews"],
             sec_lib["faq"],
@@ -2407,8 +2409,8 @@ def _build_default_sections(
         reasons = [
             {
                 "number": "01",
-                "heading": _safe_copy_filter(f"Solves {pain[:48]} Without Guesswork", truth),
-                "body": _safe_copy_filter(f"{prod['name']} directly addresses {pain.lower()} using {usps[0].lower()}.", truth),
+                "heading": _safe_copy_filter(f"Made for This Problem: {pain[:48]}", truth),
+                "body": _safe_copy_filter(f"{prod['name']}: {usps[0]}", truth),
                 "cta_label": f"Try {prod['name']}",
                 "image": gallery_imgs[0] if len(gallery_imgs) > 0 else hero_img,
             },
@@ -2421,30 +2423,30 @@ def _build_default_sections(
             },
             {
                 "number": "03",
-                "heading": _safe_copy_filter((usps[1] if len(usps) > 1 else prod.get("key_features") or "Verified Build & Materials")[:68], truth),
-                "body": _safe_copy_filter(f"Unlike {comp['name']}, {brand} builds with {prod.get('key_features') or usps[0]}.", truth),
+                "heading": _safe_copy_filter((usps[1] if len(usps) > 1 else prod.get("key_features") or _owner_gap("a second benefit"))[:68], truth),
+                "body": _safe_copy_filter(f"What you get: {prod.get('key_features') or usps[0]}", truth),
                 "cta_label": "Compare Specs",
                 "image": gallery_imgs[2] if len(gallery_imgs) > 2 else hero_img,
             },
             {
                 "number": "04",
-                "heading": _safe_copy_filter(f"Built for {av.get('name', 'Daily Buyers')} Every Day", truth),
-                "body": _safe_copy_filter(f"Designed specifically for {prod.get('who_buys') or av.get('name', 'real routines')} so nothing feels awkward.", truth),
+                "heading": _safe_copy_filter(f"Made for {prod.get('who_buys') or av_name}", truth),
+                "body": _safe_copy_filter(prod.get("core_benefit") or usps[0], truth),
                 "cta_label": "Claim Offer",
                 "image": gallery_imgs[3] if len(gallery_imgs) > 3 else hero_img,
             },
             {
                 "number": "05",
                 "heading": _safe_copy_filter(f"Clear Terms: {truth['payment_badge']}", truth),
-                "body": _safe_copy_filter(f"Order confidently with transparent pricing ({prod.get('price') or 'catalog price'}) and {truth['payment_badge'].lower()}.", truth),
+                "body": _safe_copy_filter(f"Price: {prod.get('price') or _owner_gap('price')}. {truth['payment_badge']}.", truth),
                 "cta_label": f"Order {prod['name']}",
                 "image": gallery_imgs[4] if len(gallery_imgs) > 4 else hero_img,
             },
         ]
         var = "A" if str(design_variant or "B").upper() == "A" else "B"
         sec_lib["hero"].update({
-            "heading": _safe_copy_filter(f"5 Reasons {av.get('name', 'Shoppers')} Are Switching to {prod['name']}", truth),
-            "subheading": _safe_copy_filter(goal or f"Why {brand} outperforms generic {truth['category']} alternatives (Design {var}).", truth),
+            "heading": _safe_copy_filter(f"5 Reasons to Look at {prod['name']}", truth),
+            "subheading": _safe_copy_filter(goal or f"What {brand} built into {prod['name']}, from the brand's own files.", truth),
             "cta_label": f"Shop {prod['name']}",
         })
         sections = [
@@ -2488,10 +2490,10 @@ def _build_default_sections(
         ]
     elif template_type == "offer_lp":
         sec_lib["hero"].update({
-            "badge": _safe_copy_filter(truth["offers"][0] if truth["offers"] else f"Featured {brand} Offer", truth),
-            "heading": _safe_copy_filter(f"Save on {prod['name']} Bundles Today", truth),
-            "subheading": _safe_copy_filter(goal or f"Lock in {brand} catalog pricing with {truth['payment_badge'].lower()}.", truth),
-            "cta_label": "Claim Bundle Offer",
+            "badge": _safe_copy_filter(truth["offers"][0] if truth["offers"] else "", truth),
+            "heading": _safe_copy_filter(truth["offers"][0] if truth["offers"] else f"Shop {prod['name']}", truth),
+            "subheading": _safe_copy_filter(goal or f"{prod['name']} from {brand}. {truth['payment_badge']}.", truth),
+            "cta_label": "See the Offer" if truth["offers"] else f"Shop {prod['name']}",
         })
         sections = [
             sec_lib["hero"],
@@ -2515,6 +2517,7 @@ def _build_default_sections(
             if fallback_k not in seen_k:
                 sections.append(sec_lib[fallback_k])
 
+    sections = [s for s in sections if s and not (s.get("type") == "comparison_table" and not s.get("rows"))]
     return _clean_obj(sections), _clean_obj(quiz_config)
 
 
@@ -2523,7 +2526,7 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
     catalog = truth.get("catalog") or [primary_prod]
     sku_entries: list[dict] = []
     for idx, p in enumerate(catalog[:8]):
-        p_num = p.get("price_num") or 1490.0
+        p_num = p.get("price_num") or 0.0  # no price on file: no budget tag, never a made-up price
         text_blob = f"{p.get('name', '')} {p.get('what_it_is', '')} {p.get('key_features', '')} {p.get('who_buys', '')} {p.get('core_benefit', '')}".lower()
         tags = []
         if any(w in text_blob for w in ("commute", "travel", "portable", "tumbler", "daily", "work")):
@@ -2532,7 +2535,7 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
             tags.append("home_ritual")
         if idx == 0 or p["name"].lower() == truth["hero_product"].lower():
             tags.append("hero")
-        if p_num <= 1600:
+        if p_num and p_num <= 1600:
             tags.append("mid_budget")
         if p_num > 1800:
             tags.append("premium_tier")
@@ -2542,7 +2545,7 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
             "price": _safe_copy_filter(p.get("price") or "See store", truth),
             "price_num": p_num,
             "url": p.get("url") or truth["store_url"] or "#offer-stack",
-            "benefit": _safe_copy_filter(p.get("core_benefit") or p.get("what_it_is") or "Everyday performance", truth),
+            "benefit": _safe_copy_filter(p.get("core_benefit") or p.get("what_it_is") or "", truth),
             "features": _safe_copy_filter(p.get("key_features") or "", truth),
             "is_hero": p["name"].lower() == truth["hero_product"].lower() or idx == 0,
             "catalog_index": idx,
@@ -2592,7 +2595,7 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
         {
             "id": "q2_pain",
             "title": "What matters most in what you choose?",
-            "subtitle": "Prioritizes verified product features.",
+            "subtitle": "Matches what matters most to you.",
             "options": [
                 {
                     "id": "leaks_spills",
@@ -2662,7 +2665,10 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
             "options": [
                 {
                     "id": "best_seller_pick",
-                    "label": f"Proven best-seller ({truth['hero_product']})",
+                    # "Best-seller" only when the brand's products file lists it as one.
+                    "label": (f"Best-seller ({truth['hero_product']})"
+                              if any(truth["hero_product"].lower() in b.lower() for b in truth.get("best_sellers") or [])
+                              else f"Our main product ({truth['hero_product']})"),
                     "weights": {hero_id: 3},
                     "next_step": None,
                 },
@@ -2865,8 +2871,8 @@ def _quiz_engine_js_source(quiz_config: dict) -> str:
           cardHtml =
             '<div class="qz-res-badge is-nomatch">No Exact Match Found</div>' +
             '<h3>No single item matched every selected filter</h3>' +
-            '<p class="qz-sub">' + esc(res.reason) + ' Instead of guessing, explore our verified best seller below or adjust a step.</p>' +
-            (fb ? '<div class="qz-fb"><strong>Best Seller: ' + esc(fb.name) + ' (' + esc(fb.price) + ')</strong>' +
+            '<p class="qz-sub">' + esc(res.reason) + ' You can look at our main product below or change an answer.</p>' +
+            (fb ? '<div class="qz-fb"><strong>Main product: ' + esc(fb.name) + ' (' + esc(fb.price) + ')</strong>' +
               '<p>' + esc(fb.benefit) + '</p>' +
               '<a class="lp-btn" href="' + esc(fb.url) + '" target="_blank" rel="noopener">Explore ' + esc(fb.name) + '</a></div>' : '');
         }}
@@ -2943,8 +2949,10 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
             return ""
         if inline_local_assets and root is not None and u.startswith("/api/desk/brandbrain/asset?path="):
             rel = urllib.parse.unquote(u.split("path=", 1)[1])
-            fp = (Path(root) / "brand_brain" / "assets" / rel).resolve()
-            if fp.is_file() and fp.stat().st_size <= 2_000_000:
+            base = (Path(root) / "brand_brain" / "assets").resolve()
+            fp = (base / rel).resolve()
+            # Only files inside the brand's assets folder: a "../" path must never pull another file into a page.
+            if fp.is_file() and base in fp.parents and fp.stat().st_size <= 2_000_000:
                 mime = mimetypes.guess_type(fp.name)[0] or "image/jpeg"
                 b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
                 return f"data:{mime};base64,{b64}"
@@ -3131,10 +3139,13 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
   </div>
 </section>""")
         elif stype == "reviews":
+            # Stars and quote marks only on a real review; a gap left for the owner shows as plain text.
             rcards = "".join(
-                f'<article class="lp-rev-card"><div class="lp-stars">&#9733;&#9733;&#9733;&#9733;&#9733;</div>'
-                f'<p>"{_html.escape(it.get("quote", ""))}"</p>'
-                f'<div class="lp-rev-meta"><span class="lp-av">{_html.escape(it.get("initials", "VB"))}</span>'
+                f'<article class="lp-rev-card">'
+                + ('<div class="lp-stars">&#9733;&#9733;&#9733;&#9733;&#9733;</div>' if it.get("grounded") is not False else "")
+                + (f'<p>"{_html.escape(it.get("quote", ""))}"</p>' if it.get("grounded") is not False
+                   else f'<p>{_html.escape(it.get("quote", ""))}</p>')
+                + f'<div class="lp-rev-meta"><span class="lp-av">{_html.escape(it.get("initials", "VB"))}</span>'
                 f'<strong>{_html.escape(it.get("author", ""))}</strong></div></article>'
                 for it in (sec.get("items") or [])
             )
@@ -3393,8 +3404,8 @@ def _render_any_page(page: dict, truth: dict, *, inline_local_assets: bool = Fal
     return _render_sections_html(page, truth, inline_local_assets=inline_local_assets, root=root)
 
 
-def _persist_page_and_html(root: Path, page: dict) -> dict:
-    truth = _brand_truth(root)
+def _persist_page_and_html(root: Path, page: dict, truth: dict | None = None) -> dict:
+    truth = truth if truth is not None else _brand_truth(root)
     html_str = _render_any_page(page, truth, inline_local_assets=False, root=root)
     page["em_dash_count"] = html_str.count(EM_DASH) + json.dumps(page, ensure_ascii=False).count(EM_DASH)
     html_path = _pages_dir(root) / f"{page['id']}.html"
@@ -3535,8 +3546,10 @@ AI_PAGE_KINDS: dict[str, str] = {
 }
 AI_PAGE_SCHEMA = ('{"title": "<short page title>", "layout_note": "<one line on why this order and layout>", '
                   '"sections": [{"type": "<a section type>", "<field>": "<value>"}]}')
-AI_TEMPLATE_NOTE = "AI writing was not reachable, so this draft is built from Brand Brain facts only."
-AI_OFF_NOTE = "AI writing was turned off for this page, so this draft is built from Brand Brain facts only."
+AI_TEMPLATE_NOTE = ("AI writing was not reachable, so this draft is built from Brand Brain facts only. Anything "
+                    "marked [Add: ...] is missing from your brand files: fill it in before the page goes live.")
+AI_OFF_NOTE = ("AI writing was turned off for this page, so this draft is built from Brand Brain facts only. Anything "
+               "marked [Add: ...] is missing from your brand files: fill it in before the page goes live.")
 AI_SECTION_FAIL_NOTE = "AI writing was not reachable, so this section was not rewritten. You can edit the words by hand."
 _AI_COPY_KEYS = ("heading", "subheading", "badge", "bullets", "body", "cta_label", "risk_reversal", "items",
                  "failed_items", "checks", "reasons", "rows", "for_items", "not_for_items", "options")
@@ -3609,9 +3622,15 @@ def _ai_voice(truth: dict, grounding: dict | None) -> tuple[dict, list[str], lis
     """Tone notes plus banned words and claims, used to check the draft (not to script it)."""
     v = truth.get("voice") or {}
     g = grounding or {}
-    banned_words = [str(w) for w in (g.get("banned_words") or []) if str(w).strip()]
+    # The grounding packet keeps the owner's banned words and claims under voice_fingerprint.
+    vf = g.get("voice_fingerprint") if isinstance(g.get("voice_fingerprint"), dict) else {}
+    banned_words: list[str] = []
+    for w in [*(g.get("banned_words") or []), *(vf.get("banned_words") or [])]:
+        w = str(w).strip()
+        if w and w.lower() not in [b.lower() for b in banned_words]:
+            banned_words.append(w)
     banned_claims: list[str] = []
-    for c in [*(truth.get("banned_claims") or []), *(g.get("banned_claims") or [])]:
+    for c in [*(truth.get("banned_claims") or []), *(g.get("banned_claims") or []), *(vf.get("banned_claims") or [])]:
         c = _clean_text(c)
         if c and c.lower() not in [b.lower() for b in banned_claims]:
             banned_claims.append(c)
@@ -3986,7 +4005,7 @@ def _template_meta(use_ai: bool, error: str | None = None) -> dict:
 
 
 def _ai_rewrite_section(root: Path, truth: dict, page: dict, sec: dict, instruction: str, *, writer=None,
-                        checker=None) -> dict:
+                        checker=None, grounding: dict | None = None) -> dict:
     """Rewrite one section with the copywriting model; {ok, section, notes, model} or {ok: False, error}."""
     t = str(sec.get("type") or "")
     if t not in AI_SECTION_TYPES:
@@ -3994,7 +4013,8 @@ def _ai_rewrite_section(root: Path, truth: dict, page: dict, sec: dict, instruct
     prod = _pick_product(truth, page.get("product") or "")
     av = _find_avatar(truth, page.get("target_avatar") or "")
     quiz_base = (sec.get("quiz_config") or page.get("quiz_config")) if t == "quiz_engine" else None
-    grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+    if grounding is None:
+        grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
     voice, banned_words, banned_claims = _ai_voice(truth, grounding)
 
     def strip_media(v):
@@ -4422,7 +4442,7 @@ def clone_url_structure(
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
     })
-    saved = _persist_page_and_html(root, page)
+    saved = _persist_page_and_html(root, page, truth)
     return {"ok": True, "page": saved}
 
 
@@ -4522,7 +4542,7 @@ def generate_funnel_page(
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
     })
-    saved = _persist_page_and_html(root, page)
+    saved = _persist_page_and_html(root, page, truth)
     return {"ok": True, "page": saved}
 
 
@@ -4545,6 +4565,14 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
     act = str(action or "edit").strip().lower()
     rewritten: bool | None = None
     action_notes: list[str] = []
+    packets: dict[str, dict] = {}
+
+    def grounding_for(name: str) -> dict:
+        # One grounding packet per product per call: each build reads every Brand Brain file again.
+        key = str(name or "")
+        if key not in packets:
+            packets[key] = brand_grounding.build_grounding_packet(root, product_name=key)
+        return packets[key]
 
     # ---- AI-designed pages: changes go back to the designer with the page as it is now
     sid_in = str(payload.get("section_id") or payload.get("section") or "").strip()
@@ -4563,7 +4591,7 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
         prod = _pick_product(truth, page.get("product") or "")
         av = _find_avatar(truth, page.get("target_avatar") or "")
         ttype = page.get("template_type") if page.get("template_type") in TEMPLATE_TYPES else "pdp"
-        grounding = brand_grounding.build_grounding_packet(root, product_name=prod["name"])
+        grounding = grounding_for(prod["name"])
         # a fresh design for "regenerate" with no note; otherwise the current design is changed as asked
         current = page["design"] if designed and (instr_in or sid_in or act != "regenerate") else None
         dz = _ai_design_page(root, truth, prod, av, ttype=ttype, goal=_clean_text(page.get("goal") or ""),
@@ -4578,12 +4606,12 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
             page.update(fields)
             page["grounding_score"] = _designed_grounding_score(dz["design"], grounding)
             page["updated_at"] = _now_iso()
-            saved = _persist_page_and_html(root, page)
+            saved = _persist_page_and_html(root, page, truth)
             return {"ok": True, "page": saved, "rewritten": True, "notes": fields["copy_notes"]}
         if designed:
             page["copy_notes"] = [*(page.get("copy_notes") or []), AI_DESIGN_FAIL_NOTE][-12:]
             page["updated_at"] = _now_iso()
-            saved = _persist_page_and_html(root, page)
+            saved = _persist_page_and_html(root, page, truth)
             return {"ok": True, "page": saved, "rewritten": False, "notes": [AI_DESIGN_FAIL_NOTE]}
         # not designed and no designer: fall through to the section writer below
 
@@ -4634,7 +4662,8 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
             wants_ai = act in ("rewrite", "regenerate") or (act == "revise" and payload.get("instruction"))
             if wants_ai:
                 instr = _safe_copy_filter(payload.get("instruction") or "", truth)
-                r = _ai_rewrite_section(root, truth, page, sec, instr, writer=ai_caller, checker=ai_checker)
+                r = _ai_rewrite_section(root, truth, page, sec, instr, writer=ai_caller, checker=ai_checker,
+                                        grounding=grounding_for(_pick_product(truth, page.get("product") or "")["name"]))
                 if r["ok"]:
                     sections = [r["section"] if s is sec else s for s in sections]
                     rewritten = True
@@ -4654,7 +4683,7 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
         cloned = page.get("source_mode") == "cloned_url"
         ai = _ai_write_page(
             root, truth, prod, av, ttype=ttype, goal=_clean_text(page.get("goal") or ""),
-            grounding=brand_grounding.build_grounding_packet(root, product_name=prod["name"]),
+            grounding=grounding_for(prod["name"]),
             reference_order=page.get("detected_hierarchy") if cloned else None,
             mirror=page.get("clone_mode") == "faithful_mirror", design_variant=page.get("design_variant") or "B",
             writer=ai_caller, checker=ai_checker,
@@ -4677,10 +4706,10 @@ def update_page_section(root: Path, page_id: str, action: str, payload: dict | N
     quiz_sec = next((s for s in page["sections"] if s.get("type") == "quiz_engine"), None)
     if quiz_sec and quiz_sec.get("quiz_config"):
         page["quiz_config"] = quiz_sec["quiz_config"]
-    grounding = brand_grounding.build_grounding_packet(root, product_name=page.get("product") or "")
+    grounding = grounding_for(page.get("product") or "")
     page["grounding_score"] = _score_page_grounding(page["sections"], grounding)
     page["updated_at"] = _now_iso()
-    saved = _persist_page_and_html(root, page)
+    saved = _persist_page_and_html(root, page, truth)
     out = {"ok": True, "page": saved}
     if rewritten is not None:
         out["rewritten"] = rewritten
@@ -4695,11 +4724,13 @@ def render_page_html(root: Path, page_id: str) -> bytes:
     page = next((p for p in (st.get("pages") or []) if p.get("id") == page_id), None)
     if not page:
         raise ValueError(f"Landing page '{page_id}' not found")
-    truth = _brand_truth(root)
+    return _page_preview_html(root, page, _brand_truth(root)).encode("utf-8")
+
+
+def _page_preview_html(root: Path, page: dict, truth: dict) -> str:
     if _is_designed(page):
-        return _render_designed_html(page, truth, root=root).encode("utf-8")
-    html_str = _render_sections_html(page, truth, inline_local_assets=False, root=root)
-    return _clean_text(html_str).encode("utf-8")
+        return _render_designed_html(page, truth, root=root)
+    return _clean_text(_render_sections_html(page, truth, inline_local_assets=False, root=root))
 
 
 def _build_shopify_os2_pack(root: Path, page: dict, truth: dict) -> tuple[bytes, str]:
@@ -5115,7 +5146,7 @@ def _save_cro_state(root: Path, data: dict) -> dict:
 
 def get_cro_state(root: Path) -> dict:
     root = Path(root)
-    truth = _brand_truth(root)
+    truth = _brand_basics(root)
     st = _load_cro_state(root)
     pages = _load_pages_state(root).get("pages") or []
     env = env_util.load_env(root)
@@ -5265,7 +5296,7 @@ def run_cro_audit(root: Path, url: str = "", page_id: str = "", fetcher=None) ->
         page = next((p for p in (st_p.get("pages") or []) if p.get("id") == page_id), None)
         if not page:
             raise ValueError(f"Landing page '{page_id}' not found")
-        html_text = render_page_html(root, page_id).decode("utf-8", errors="replace")
+        html_text = _page_preview_html(root, page, truth)
         target_label = page["title"]
         target_kind = f"builder:{page['template_type']}"
     else:
@@ -6397,8 +6428,7 @@ def _discover_priority_links(home_url: str, html_text: str, max_links: int) -> l
 def crawl_site_snapshot(root: Path, store_url: str = "", max_pages: int = 8, fetcher=None) -> dict:
     """Crawl homepage + priority internal same-origin pages, extract tokens & DOM anatomy, and save faithful HTML."""
     root = Path(root)
-    truth = _brand_truth(root)
-    target_url = _normalize_url(store_url or truth["store_url"])
+    target_url = _normalize_url(store_url or _brand_basics(root)["store_url"])
     cap = max(1, min(20, int(max_pages or 8)))
 
     st, raw, ctype, _ = _call_fetcher(fetcher, target_url, method="GET", timeout=15)
@@ -6707,10 +6737,6 @@ def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str 
     quotes_all = grounding.get("customer_quotes") or []
     verified_quotes = [q for q in quotes_all if q.get("type") == "quote" and q.get("text")]
     objections = [q for q in quotes_all if q.get("type") == "objection" and q.get("text") and q.get("rebuttal")]
-    comp = truth["competitors"][0] if truth.get("competitors") else {
-        "name": "Standard Alternatives",
-        "gap": usps[0],
-    }
 
     # Retrieve RAG cards per stage/focus
     rag_hero = _retrieve_landing_cro_cards(root, "above fold hero headline CTA risk reversal", limit=3)
@@ -6794,7 +6820,7 @@ def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str 
     new_cta, _ = _clean_grounded_copy(new_cta[:40], grounding, truth)
 
     risk_copy, _ = _clean_grounded_copy(
-        f"{truth['payment_badge']} | Backed by {truth['brand_name']} direct support.",
+        f"{truth['payment_badge']}.",
         grounding,
         truth,
     )
@@ -7095,18 +7121,14 @@ def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str 
         quote_cards_data = [
             {
                 "quote": _clean_grounded_copy(q["text"], grounding, truth)[0],
-                "author": _clean_text(q.get("avatar") or "Verified Buyer"),
+                "author": _clean_text(q.get("avatar") or "Customer"),
             }
             for q in verified_quotes[:3]
         ]
     else:
-        quote_cards_data = [
-            {
-                "quote": _clean_grounded_copy(u, grounding, truth)[0],
-                "author": f"From {truth['brand_name']}",
-            }
-            for u in usps[:2]
-        ]
+        # No reviews on file: one marked gap for the owner, never brand promises shown as quotes.
+        quote_cards_data = [{"quote": _owner_gap("a real customer review (none are in your brand files yet)"),
+                             "author": "Owner to add"}]
     qmark = '"' if verified_quotes else ""
     quote_cards_html = "".join(
         f'<div class="aib-cro-qcard"><p>{qmark}{_html.escape(qc["quote"])}{qmark}</p>'
@@ -7187,7 +7209,8 @@ def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str 
             tid="s2_customer_quote_bar",
             stage=2,
             stage_label="Stage 2: New section",
-            title=("Add a strip of customer quotes" if verified_quotes else "Add a strip of brand promises"),
+            title=("Add a strip of customer quotes" if verified_quotes
+                   else "Add a review strip (add real reviews to your brand files first)"),
             change_type="insert_section",
             target_selector=hero_sel,
             insert_after_section=hero_sel,
@@ -7197,9 +7220,10 @@ def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str 
                 else "There are no customer quotes near the top of the page."
             ),
             proposed_change=(
-                f"Add a row of {len(quote_cards_data)} "
-                f"{'real buyer quotes' if verified_quotes else 'brand promises'} from your brand files, "
-                f"in your site fonts ({_font_label(site_hfont)} and {_font_label(site_bfont)})"
+                (f"Add a row of {len(quote_cards_data)} real buyer quotes from your brand files, "
+                 if verified_quotes else
+                 "Add real customer reviews to your brand files, then show them in a row near the top, ")
+                + f"in your site fonts ({_font_label(site_hfont)} and {_font_label(site_bfont)})"
             ),
             rationale=(
                 "Proof right after the first scroll backs up what the ad promised. The top section does not change."
@@ -7214,7 +7238,7 @@ def build_cro_evolution_ladder(root: Path, snapshot_id: str = "", page_key: str 
             ),
             html_patch=(
                 f'<section class="aib-cro-added-sec" data-aib-patch="s2_customer_quote_bar">'
-                f'<h2>{"What buyers say" if verified_quotes else "Why " + _html.escape(truth["brand_name"])}</h2>'
+                f'<h2>What buyers say</h2>'
                 f'<div class="aib-cro-qgrid">{quote_cards_html}</div></section>'
             ),
             shopify_liquid_snippet=_make_liquid_section_snippet(

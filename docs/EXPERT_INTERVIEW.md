@@ -2,7 +2,9 @@
 
 The account history shows *what* you did. It cannot show *why*: what you saw that the numbers did not, which rule of
 thumb you used, what you would do differently now. That knowledge lives in your head. The interview gets it out, one
-real decision at a time, and turns each answer into something the agent uses from the next run.
+real decision at a time, and turns each answer into something the agent uses from the next run. The interview
+works on the Meta ads history; the rules and corrections you give also reach the other areas through the Brand
+Brain and your rule cards.
 
 ## 1. The interview: your own calls, with the numbers
 

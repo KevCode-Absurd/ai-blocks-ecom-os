@@ -434,8 +434,7 @@ def recommendations(root: Path, con=None) -> dict:
         return out
     daily = _one_setting(daily, ["level", "campaign_id"])
     pr = _judge_mod()
-    from core.engine.tuning import Tuning  # noqa: PLC0415
-    k = pr.knobs(Tuning(root), root)
+    k = pr.knobs(api.tuning(root), root)
     cpa = float(acct.s.iloc[0] or 0) / max(float(acct.p.iloc[0] or 0), 1) if not acct.empty else 0
     cal = None
     cp = root / "inputs" / "sales_calendar.csv"

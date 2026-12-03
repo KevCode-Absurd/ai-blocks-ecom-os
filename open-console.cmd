@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to open the console for the active brand (Windows). Close this window to stop it.
+rem Double-click to open AI Blocks D2C OS for the active brand (Windows). Close this window to stop it.
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
   echo Not installed yet. Double-click setup.cmd first.

@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 from datetime import date
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -184,7 +183,7 @@ def test_e2e_multibrand_http_lifecycle_and_caching(tmp_path):
 
     srv = serve.make_server(ws_alpha, port=0, host="127.0.0.1")
     port = srv.server_address[1]
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     base = f"http://127.0.0.1:{port}"
 
@@ -259,7 +258,7 @@ def test_brand_isolation_header_and_live_today_state(tmp_path):
 
     srv = make_server(a_root, port=0, host="127.0.0.1")
     port = srv.server_address[1]
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{port}"
         with urlopen(f"{base}/api/brand") as r:

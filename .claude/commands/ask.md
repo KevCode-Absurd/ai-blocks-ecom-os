@@ -1,5 +1,5 @@
 ---
-description: Ask the media buyer a question about the active brand's account
+description: Ask a question about the active brand's ads, profit or results
 argument-hint: "<your question>"
 ---
 

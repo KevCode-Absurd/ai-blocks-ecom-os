@@ -1,12 +1,14 @@
-# Permissions guide for the Meta media buyer agent pack
+# Permissions, approvals and safety
 
-This guide is for the brand owner. It explains what access the agent needs, how to give it the least access that
-still works, and how to take that access back whenever you want. Follow it once, in order, and set aside about
-half an hour.
+This guide is for the brand owner. It explains what access AI Blocks D2C OS needs, how to give it the least access
+that still works, how to say yes or no to its proposals, and how to take access back whenever you want. Sections 1 to
+9 cover Meta ads and your store data, the first area most brands set up. Section 10 covers the keys for the other
+areas, and section 11 covers approvals.
 
-The short version is that **the agent only reads**: it studies your ad account, your pixel and your store orders, and
-then it writes proposals for you to review. It cannot change your ads unless you later decide to give it a separate
-key, and even then it needs your approval on every single change.
+The short version is that **the app only reads**: it studies your ad account, your pixel and your store orders, and
+then it writes proposals and drafts for you to review. It cannot change your ads unless you later decide to give it a
+separate key, and even then it needs your approval on every single change. It never sends a message to your customers
+and never publishes to your store.
 
 ## Contents
 
@@ -19,6 +21,8 @@ key, and even then it needs your approval on every single change.
 7. Gemini key (optional, for creative labels)
 8. How much the agent may do: autonomy levels
 9. How to take access back
+10. Keys for the other areas
+11. Approvals: say yes or no in one tap
 
 ## 1. What the agent needs at a glance
 
@@ -182,7 +186,8 @@ a one-way hash gives it exactly that without revealing anyone's identity.
 2. Replace each email (or the phone number, when there is no email) with a **SHA-256 hash**. Trim the email and turn
    it into lower case first, so that the same person always ends up with the same id.
 3. **Drop** names, emails, phone numbers, street addresses and order notes. Keep the city or state only if you want
-   the agent to look at regions.
+   the agent to look at regions. State and postal code are the finest location the app ever keeps; GA4 data keeps
+   region only.
 4. Save only the cleaned file as `clients/<your-brand>/inputs/order_lines.csv`, and delete the raw export from
    Downloads once you are done.
 
@@ -295,3 +300,229 @@ longer read anything.
 
 The data you already pulled stays in `clients/<your-brand>/` on your computer. Delete that folder as well if you want
 the data gone too.
+
+## 10. Keys for the other areas
+
+Every key goes in the brand's own `clients/<brand>/.env`, typed by you. The app never asks you to paste a key into a
+chat, and the console shows only whether a key is set, never its value. Store, Meta, courier, email and approval keys
+are walled to one brand. Tool keys (AI, media, crawl and speed tools) may be shared from the install's own `.env`
+(`core/env_util.py` lists both groups).
+
+| Area | Keys in `.env` | What they turn on | Without them |
+|---|---|---|---|
+| Store | `SHOPIFY_ACCESS_TOKEN` (read scopes), or `WOO_CONSUMER_KEY` and `WOO_CONSUMER_SECRET` (read) | Orders, products and stock read straight from the store | A CSV export in `inputs/drop/` works the same |
+| Store reports | `METABASE_API_KEY`, or `METABASE_USERNAME` and `METABASE_PASSWORD` | Daily store totals and SKU lines from the store's Metabase | CSV exports |
+| Google Ads | `GOOGLE_ADS_DEVELOPER_TOKEN`, `GOOGLE_ADS_CLIENT_ID`, `GOOGLE_ADS_CLIENT_SECRET`, `GOOGLE_ADS_REFRESH_TOKEN`, `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | Read-only sync of campaigns, search terms and keywords | A CSV export; the Google screens stay blank until one is added |
+| Email and SMS | `KLAVIYO_PRIVATE_API_KEY`; `WHATSAPP_TOKEN` and `WABA_ID`; `ONESIGNAL_API_KEY` | Pull what is live, and push drafts after you see the exact payload | Drafts and exports still work; Claude's Klaviyo connector also works |
+| Creative renders | `GEMINI_API_KEY`, and the image and video tool keys you choose | Image labels, images and video clips | Briefs, scripts and copy still work |
+| SEO and pages | `FIRECRAWL_API_KEY`, `PAGESPEED_API_KEY`, `GTMETRIX_API_KEY` | Site crawls and speed tests | Audits run on what can be read without them, and missing numbers stay marked as not measured |
+| Founder money | `SHIPROCKET_EMAIL` and `SHIPROCKET_PASSWORD` (an API user, not your own login) | Courier orders, charges and COD payouts | Files from a signed-in browser tab or an export |
+
+Writes to these platforms are drafts only: a Klaviyo template or draft campaign, a WhatsApp template submitted for
+review, a OneSignal draft. A push needs your click, follows the brand's `retention.platform_writes` setting, and is
+logged with who and when. Pages and theme sections are files you install yourself; the app never edits a live store
+theme.
+
+## 11. Approvals: say yes or no in one tap
+
+The app never changes your ads on its own unless you told it it may. Every other change waits for your yes. This
+guide shows how to get those questions where you already are: email, Slack, WhatsApp or Teams.
+
+Pick one channel. Email is free and works today. You can switch later.
+
+Open the console's **Approvals** screen while you set up. It shows which channel is set, who may approve, which
+`.env` names are filled in (it never shows the values), exactly what each waiting change would look like on each
+channel, the outbox and every decision so far. The same steps as below are there, ticked when your files show them
+done.
+
+### Before you start
+
+- Two files hold the setup, both in your brand folder (`clients/<brand>/`):
+  - `approvals.yaml`: which channel, and who may approve. Copy it from
+    `agents/d2c-meta-media-buyer/templates/approvals.example.yaml`.
+  - `.env`: keys and passwords. One `NAME=value` per line, no quotes. Never share this file or put it in git.
+- Nothing is sent while the brand's sending switch is off (Agent screen). Until then every message goes to
+  `outputs/act/outbox/` so you can read it first.
+- Dry run stays on until you say go live. Even an approved change is not made in Meta while it is on.
+- Every approve, reject or edit is saved twice: in the decision ledger (who, when, which channel) and as an eval case
+  labelled with your call. Traces > Evals re-checks those cases each time the rules change.
+
+### Email (free, works today)
+
+You get one email after each daily run. It lists every change that waits on you, numbered. You reply with one line:
+
+| Reply      | What happens                         |
+|------------|--------------------------------------|
+| `YES`      | approve all of them                  |
+| `YES 1 3`  | approve only numbers 1 and 3         |
+| `NO 2`     | reject number 2                      |
+| `NO`       | reject all of them                   |
+
+Anything you do not name keeps waiting. A reply works for 72 hours. A second reply about a change you already
+decided is refused, so an old email can never undo a decision.
+
+Steps:
+
+1. Make a mailbox just for the agent. A new Gmail account is fine. Using a separate mailbox matters: your replies
+   then carry your mail server's DMARC result, which the agent checks before it counts a reply.
+2. In that Google account, turn on 2-Step Verification. Then open https://myaccount.google.com/apppasswords, make an
+   app password and copy the 16 letters.
+3. Add to `.env`:
+
+   ```
+   AGENT_EMAIL=the-agent-mailbox@gmail.com
+   AGENT_EMAIL_APP_PASSWORD=the 16 letters
+   APPROVAL_LINK_SECRET=any long random text
+   ```
+
+   Make the random text with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   Not Gmail? Use `SMTP_URL=smtps://user%40host:password@smtp.host:465` and
+   `IMAP_URL=imaps://user%40host:password@imap.host:993` instead of the first two lines.
+4. In `approvals.yaml`:
+
+   ```yaml
+   channel: email
+   email_batch: true
+   email_to: you@yourbrand.com          # where the email goes
+   email_approvers: [you@yourbrand.com] # only replies from these count
+   ```
+
+5. Check the mailbox logs in. This sends nothing: `python -m core.act mail-check <brand>`
+6. On the Approvals screen press **Send a test email**. While sending is off it writes the email to the outbox and
+   shows it to you. Read it.
+7. When you are happy, turn sending on (Agent screen). The agent reads your replies from its own mailbox
+   (`python -m core.act inbox <brand>`, which the always-on agent runs for you).
+
+Optional: if you also want Approve and Reject links in the email, set `link_base_url` and `link_approvers` and make
+the approvals address reachable (see "Make the approvals address reachable" below).
+
+### Slack
+
+You get one card per change in a channel, with **Approve**, **Reject** and **Why**. Approve asks once more before it
+counts. After a tap the card changes to show who decided, and the buttons go away.
+
+1. Go to https://api.slack.com/apps, **Create New App**, **From scratch**, and pick your workspace.
+2. **OAuth & Permissions**: under Bot Token Scopes add `chat:write`. Press **Install to Workspace**. Copy the
+   **Bot User OAuth Token** (it starts `xoxb-`).
+3. **Basic Information**: copy the **Signing Secret**. It proves a button tap really came from Slack.
+4. Add to `.env`:
+
+   ```
+   SLACK_BOT_TOKEN=the bot token
+   SLACK_SIGNING_SECRET=the signing secret
+   ```
+
+5. **Interactivity & Shortcuts**: turn it on. Set the Request URL to your approvals address plus `/slack`, for example
+   `https://approvals.yourbrand.com/slack` (see "Make the approvals address reachable" below).
+6. In Slack, invite the app to the channel you read: `/invite @your-app`. Open the channel's details; the channel ID is
+   at the bottom. Copy each approver's member ID (their profile, **More**, **Copy member ID**).
+7. In `approvals.yaml`:
+
+   ```yaml
+   channel: slack
+   slack_channel_id: C0123456789
+   slack_approvers: [U0123456789]     # only these people's taps count
+   ```
+
+A tap from anyone not on the list is refused. A tap with a bad signature, or one older than 5 minutes, is refused.
+
+### WhatsApp
+
+You get the change as a WhatsApp message with **Approve**, **Reject** and **Why** buttons. WhatsApp allows buttons
+like these only within 24 hours of your last message to the agent's number. Outside that window the agent sends an
+approved template with **Approve** and **Reject** quick replies instead. Both work the same way.
+
+1. At https://developers.facebook.com/apps make a **Business** app and add the **WhatsApp** product. Add the number
+   the agent sends from and verify it.
+2. In Business settings, **System users**: make a system user, give it the app, and generate a permanent token with
+   `whatsapp_business_messaging`. That is `WHATSAPP_TOKEN`.
+3. **WhatsApp, API Setup**: copy the **Phone number ID**.
+4. **App settings, Basic**: copy the **App secret**. It proves a tap really came from WhatsApp.
+5. Add to `.env`:
+
+   ```
+   WHATSAPP_TOKEN=the permanent token
+   WHATSAPP_PHONE_NUMBER_ID=the phone number id
+   WHATSAPP_APP_SECRET=the app secret
+   WHATSAPP_VERIFY_TOKEN=any text you choose
+   WHATSAPP_OWNER_NUMBER=your number, digits only, with country code
+   ```
+
+6. **WhatsApp, Configuration**: set the callback URL to your approvals address plus `/whatsapp`, the verify token to
+   the same text as `WHATSAPP_VERIFY_TOKEN`, and subscribe to **messages**.
+7. In WhatsApp Manager, **Message templates**, make a template:
+   - name `aib_approval`, category **Utility**, language **English**
+   - body: `Your media buyer asks: {{1}}. Why: {{2}}. {{3}}. Ticket {{4}}.`
+   - two quick-reply buttons: `Approve` and `Reject`
+
+   Wait for Meta to approve it (often minutes, sometimes a day).
+8. Approver numbers are kept only as a hash. Make yours with
+   `python -c "from core.act.approvals import hashed; print(hashed('+<your number>'))"` and put it in
+   `approvals.yaml`:
+
+   ```yaml
+   channel: whatsapp
+   whatsapp_approver_hashes: [the hash]
+   ```
+
+Tip: send any message to the agent's number each morning. That opens the 24-hour window, so you get the richer card
+with the Why button.
+
+### Microsoft Teams
+
+You get a card in a Teams channel with **Approve** and **Reject**. Each opens a one-time link that asks for your
+work email before it counts.
+
+1. In the Teams channel: **More options**, **Workflows**, "Post to a channel when a webhook request is received".
+   Copy the URL.
+2. Add to `.env`:
+
+   ```
+   TEAMS_WEBHOOK_URL=the workflow URL
+   APPROVAL_LINK_SECRET=any long random text
+   ```
+
+3. In `approvals.yaml`:
+
+   ```yaml
+   channel: teams
+   link_base_url: https://approvals.yourbrand.com
+   link_approvers: [you@yourbrand.com]
+   ```
+
+Links expire after 72 hours and work once.
+
+### Make the approvals address reachable
+
+Email replies need none of this: the agent reads its own mailbox. Slack buttons, WhatsApp buttons and Teams or email
+links need an https address that reaches the small approvals endpoint on your computer.
+
+1. Start the endpoint. It listens on this computer only:
+
+   ```
+   python -m core.act serve <brand> --port 8787
+   ```
+
+   It answers `/slack`, `/whatsapp` and `/approve` (links).
+2. Put https in front of it with a Cloudflare tunnel (free). Install `cloudflared`, then:
+
+   ```
+   cloudflared tunnel --url http://127.0.0.1:8787
+   ```
+
+   It prints an address like `https://something.trycloudflare.com`. That quick address changes each time you start it.
+   For an address that never changes, make a named tunnel on your own domain (Cloudflare Zero Trust, Networks,
+   Tunnels) and point, say, `approvals.yourbrand.com` at `http://127.0.0.1:8787`.
+3. Put that address in `approvals.yaml` as `link_base_url`, in Slack's Request URL (plus `/slack`) and in WhatsApp's
+   callback URL (plus `/whatsapp`).
+4. Keep both running, for example as a task that starts when you sign in. While they are off, taps fail and the
+   change keeps waiting; nothing is approved by accident.
+
+### Safety, in short
+
+- Every tap or reply is checked: Slack's signing secret, WhatsApp's app secret, our own signature on email subjects
+  and links, the approver list, and for email the sender's DMARC or DKIM result.
+- A change decided once cannot be decided again from an old card or email.
+- Keys live only in `.env`. The console shows whether a name is set, never its value. Approver addresses are masked
+  on screen and phone numbers are stored only as hashes.
+- Previews on the Approvals screen are signed with a preview key, so a link copied from there approves nothing.

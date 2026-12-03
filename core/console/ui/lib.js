@@ -996,7 +996,7 @@
   window.SCREENS = window.SCREENS || [];
 
   /* ================================================================== the shell */
-  /* Simpler 3-tier nav (HANDOFF.md #1):
+  /* Simpler 3-tier nav (docs/SPEC.md):
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
@@ -1141,7 +1141,7 @@
     })).filter((g) => g.items.length);
     const close = drawer({
       title: "All screens",
-      sub: state.brand ? state.brand.name : "Console",
+      sub: state.brand ? state.brand.name : "AI Blocks D2C OS",
       body(el) {
         el.classList.add("rail-sheet");
         for (const g of grouped) {
@@ -1342,7 +1342,7 @@
     const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
     if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
-    document.title = `${sc.label} · ${state.brand ? state.brand.name : "Console"}`;
+    document.title = state.brand ? `${sc.label} · ${state.brand.name} · D2C OS` : `${sc.label} · AI Blocks D2C OS`;
     for (const a of document.querySelectorAll("#rail a")) {
       const cur = a.dataset.id === id;
       cur ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
@@ -1681,7 +1681,7 @@
           h("div", { class: "dp-cal" },
             h("div", { class: "dp-month dp-month-previous" }, h("div", { class: "dp-mh" }, nav(-1, false), head(left), h("span")), month(left)),
             h("div", { class: "dp-month dp-month-current" }, h("div", { class: "dp-mh" }, nav(-1, false, true), head(right), nav(1, right >= t.slice(0, 7))), month(right))),
-          h("div", { class: "dp-form" }, sel, field("from"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "–"), field("to")),
+          h("div", { class: "dp-form" }, sel, field("from"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "to"), field("to")),
           h("p", { class: "dp-say", "aria-live": "polite" }, pick.anchor ? "Now pick the last day."
             : dataTo && pick.to > dataTo ? `Daily reports through ${long(dataTo)}.` : `Selected: ${span(pick.from, pick.to)}.`),
           h("div", { class: "dp-foot" },
@@ -1818,7 +1818,7 @@
     syncMeta.stage = "live";
     syncQuiet = !!quiet;
     emitSyncState();
-    buildTape();
+    repaintTape();   // only the running state changed: no new reads
     try {
       const res = await api("/api/desk/sync/live", { method: "POST", body: { force, max_age_sec: maxAgeSec } });
       if (res && res.skipped) {
@@ -1912,7 +1912,7 @@
     syncRunning = true;
     syncMeta.stage = "yesterday & live";
     emitSyncState();
-    buildTape();
+    repaintTape();   // only the running state changed: no new reads
     try {
       await api("/api/desk/sync/reconcile", { method: "POST", body: { force: true, include_today: true } });
       if (!quiet) toast("Reconciling yesterday's numbers from Meta & store…", "ok");
@@ -1930,7 +1930,7 @@
     syncRunning = true;
     syncMeta.stage = "all sources";
     emitSyncState();
-    buildTape();
+    repaintTape();   // only the running state changed: no new reads
     try {
       await api("/api/desk/sync/all", { method: "POST", body: { include_today: true } });
       toast("Full sync started…", "ok");
@@ -1980,11 +1980,14 @@
     }
   }
 
-  let _lastTapeItems = [];
+  let _lastTapeItems = [], _lastSyncInfo = null;
+  /** redraw the tape from the last reads (a sync just started): the spinner shows without asking the server again */
+  function repaintTape() { renderTapeFromData(null, _lastSyncInfo && { ..._lastSyncInfo, stage: null, message: null }); }
   function renderTapeFromData(items, syncInfo) {
     const track = document.getElementById("tape-track");
     if (!track) return;
     if (items) _lastTapeItems = items;
+    if (syncInfo) _lastSyncInfo = syncInfo;
     const list = _lastTapeItems;
     const isRunning = syncRunning || (syncInfo && syncInfo.state === "running");
     const src = (syncInfo && syncInfo.sources) || {};
@@ -2561,7 +2564,7 @@
     loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     loadBrandAvatar(document.getElementById("head-brand-avatar"), state.brand);
     brandSwitcher();
-    try { const me = await api("/api/me"); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
+    try { const me = await ((window.ACCESS && window.ACCESS.ready) || api("/api/me")); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
     if (state.brand && state.brand.no_data) {   // a new brand: open on the Setup screen, which shows the next step
       if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = "#setup";
     }

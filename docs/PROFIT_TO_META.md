@@ -1,6 +1,6 @@
 # Profit to Meta
 
-This guide is for the owner. It explains what Profit to Meta does, how to set it up, how to check it, and how to use it in your ads without hurting them.
+This guide is for the owner. Profit to Meta is part of the Meta ads area of AI Blocks D2C OS. This guide explains what it does, how to set it up, how to check it, and how to use it in your ads without hurting them.
 
 It is **off** until you turn it on. Nothing is sent to Meta before that.
 

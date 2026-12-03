@@ -1054,3 +1054,71 @@ def test_ai_design_change_request_and_quiz_mount(tmp_path):
     assert qdoc.index('id="ecomos-quiz-root"') > start
     assert "evaluateQuiz" in qdoc and "Getting to work" in qdoc
     assert quiz["quiz_config"]["steps"][0]["options"][0]["weights"]
+
+
+def test_ai_voice_reads_owner_banned_words_from_voice_fingerprint():
+    """The grounding packet keeps banned words and claims under voice_fingerprint; the landing writer must see them."""
+    truth = {"voice": {}, "banned_claims": ["unbreakable"]}
+    grounding = {"voice_fingerprint": {"banned_words": ["cheap", "Cheap"], "banned_claims": ["miracle insulation"]}}
+    voice, words, claims = landing_desk._ai_voice(truth, grounding)  # noqa: SLF001
+    assert words == ["cheap"]
+    assert claims == ["unbreakable", "miracle insulation"]
+    assert voice["banned_words"] == ["cheap"] and voice["banned_claims"] == claims
+
+
+def test_html_export_never_inlines_a_file_outside_the_assets_folder(tmp_path):
+    root = _seed_example_brand(tmp_path / "brand")
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"not for the page")
+    url = "/api/desk/brandbrain/asset?path=../../../secret.png"
+    page = {"id": "lp_x", "title": "Test", "template_type": "pdp",
+            "sections": [{"id": "s1", "type": "discovery_callout", "heading": "Hi", "body": "Body", "image": url}]}
+    truth = landing_desk._brand_truth(root)  # noqa: SLF001
+    html_str = landing_desk._render_sections_html(page, truth, inline_local_assets=True, root=root)  # noqa: SLF001
+    assert "data:image/png;base64," not in html_str
+
+
+_LP_FILLER = ("1.85", "duo pack (", "complete routine (", "limited post-purchase", "standard baseline",
+              "everyday reliability", "1490.0", "direct support", "generic alternatives", "verified specification",
+              "4 min read", "trusted across", "most popular", "best value", "verified best seller",
+              "proven best-seller", "outperforms", "pending verification", "engineered for everyday")
+_LP_CLAIM_RE = re.compile(r"\b(warrant\w*|risk[- ]free|guarantee\w*|returns?|refund\w*|verified|tested|trusted|"
+                          r"best[- ]?sell\w*|star ratings?|dispatch|built to last|in stock|most popular|"
+                          r"outperform\w*|save|saves|savings)\b", re.I)
+
+
+def test_no_invented_template_filler_left(tmp_path):
+    src = Path(landing_desk.__file__).read_text(encoding="utf-8").lower()
+    assert [f for f in _LP_FILLER if f in src] == []
+
+    # A brand whose files hold products and prices but no reviews, offers or competitors
+    root = _seed_example_brand(tmp_path / "example-brand")
+    brand_brain.write_file(root, "customer-avatars.md", (
+        "# Customer Avatars: Example Craft\n\n> Last updated: 2026-12-01\n\n"
+        '## Avatar 1: "The Daily Commuter"\n*Carries coffee between home and desk*\n\n'
+        "### Why They Buy This Product\n- **Primary pain point**: Cups that leak in bags\n"
+        "- **Emotional driver**: An easy morning commute\n"), auto_strip_em_dash=True, log_change=False)
+    brand_brain.write_file(root, "competitors.md", "# Competitors: Example Craft\n\n> Last updated: 2026-12-01\n",
+                           auto_strip_em_dash=True, log_change=False)
+    prod_md = (root / "brand_brain" / "products-and-positioning.md").read_text(encoding="utf-8")
+    brand_brain.write_file(root, "products-and-positioning.md", prod_md.split("## Bundles & Offers")[0],
+                           auto_strip_em_dash=True, log_change=False)
+
+    real_prices = {"Rs 1,490", "Rs 2,490", "", "[Add: price]"}
+    for ttype in landing_desk.TEMPLATE_TYPES:
+        page = landing_desk.generate_funnel_page(root, ttype, use_ai=False)["page"]
+        types = [s["type"] for s in page["sections"]]
+        assert "comparison_table" not in types, ttype  # no competitor on file, no comparison
+        for sec in page["sections"]:
+            for opt in sec.get("options") or []:
+                if "price" in opt:
+                    assert opt["price"] in real_prices, (ttype, opt)
+            if sec["type"] == "hero":
+                assert sec.get("show_stars") is False
+            if sec["type"] == "reviews":
+                assert all(not it.get("grounded") and it["quote"].startswith("[Add:") for it in sec["items"])
+        words = json.dumps([{k: v for k, v in s.items() if k not in ("quiz_config", "image", "gallery", "cta_url")}
+                            for s in page["sections"]], ensure_ascii=False)
+        assert sorted({m.group(0).lower() for m in _LP_CLAIM_RE.finditer(words)}) == [], ttype
+        html_doc = landing_desk.render_page_html(root, page["id"]).decode("utf-8")
+        assert "&#9733;" not in html_doc

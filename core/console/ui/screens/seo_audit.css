@@ -1,5 +1,5 @@
 /* Technical SEO, AI-Crawler & llms.txt Audit (screens/seo_audit.js). Prefix sa-. */
-.sa-wrap { display:grid; gap:var(--sp-4); }
+.sa-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .sa-bar { display:grid; grid-template-columns:1fr 120px auto auto auto; gap:10px; align-items:end; }
 .sa-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
 .sa-fl .field { width:100%; }

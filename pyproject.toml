@@ -1,7 +1,7 @@
 [project]
-name = "aiblocks-revenue-os"
+name = "aiblocks-d2c-os"
 version = "0.1.0"
-description = "AI Blocks D2C Revenue Agent OS: profit-first Meta media buying, deterministic math, guarded writes."
+description = "AI Blocks D2C OS: one app for a D2C brand. Brand Brain, Meta and Google ads, creative, landing pages, SEO, retention, stock and founder money, with tested maths and guarded writes."
 requires-python = ">=3.11"
 dependencies = [
   "duckdb>=1.1,<2",          # dlt supports duckdb below 2.0

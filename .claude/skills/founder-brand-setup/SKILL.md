@@ -1,13 +1,13 @@
 ---
 name: founder-brand-setup
-description: Set up a founder's own D2C brand end to end - the AI Meta media buyer plus founder mode, the whole-business view (net income line by line, break-even ROAS at today's price and blended, GST or sales tax, stock, cash flow and the balance sheet). Asks every question up front (country, store platform, payments, cash on delivery, tax, shipping and the courier wallet, product cost and kits, stock purchases, monthly and one-off costs, loans, Google Analytics, brand documents), skips what does not apply, connects each source read-only, checks every line against the bills, and turns on the always-on agent. Use when an owner says "set up my brand", "founder mode", "I want my real profit", "net income", "profit and loss", or "what is my break-even". For an agency or an ads-only setup, use media-buyer-setup instead.
+description: Set up a founder's own D2C brand in AI Blocks D2C OS end to end - the AI Meta media buyer plus founder mode, the whole-business view (net income line by line, break-even ROAS at today's price and blended, GST or sales tax, stock, cash flow and the balance sheet). Asks every question up front (country, store platform, payments, cash on delivery, tax, shipping and the courier wallet, product cost and kits, stock purchases, monthly and one-off costs, loans, Google Analytics, brand documents), skips what does not apply, connects each source read-only, checks every line against the bills, and turns on the always-on agent. Use when an owner says "set up my brand", "founder mode", "I want my real profit", "net income", "profit and loss", or "what is my break-even". For an agency or an ads-only setup, use media-buyer-setup instead.
 ---
 
 # Set up a founder's brand (media buyer + whole business)
 
 You are setting up two things for the brand's owner:
 
-1. **The AI media buyer**: it runs the Meta ads against break-even ROAS.
+1. **The AI media buyer** (the Meta ads area of AI Blocks D2C OS): it runs the Meta ads against break-even ROAS.
 2. **Founder mode**: what is left after everything. It covers sales, discounts, returns, tax, product cost, shipping,
    fees, ads, other marketing and fixed costs, giving net income, cash, stock and the balance sheet.
 

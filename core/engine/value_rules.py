@@ -43,6 +43,7 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 # ------------------------------------------------------------------ Meta's vocabulary
@@ -112,6 +113,40 @@ def _norm(s) -> str:
 
 # ------------------------------------------------------------------ statistics (pure, tested)
 
+def _each(f, a: np.ndarray) -> np.ndarray:
+    return np.array([f(x) for x in a], dtype=float)
+
+
+def _shrink_cols(spend: np.ndarray, value: np.ndarray, purchases: np.ndarray, cv: float = 0.6, sd_floor: float = 0.10,
+                 pseudo: float = 1.0) -> dict:
+    """shrink() on plain arrays: the added columns, in order. Sums skip NaN as pandas does."""
+    S, V, P = float(np.nansum(spend)), float(np.nansum(value)), float(np.nansum(purchases))
+    base = V / S if S > 0 else 0.0
+    aov = V / P if P > 0 else 0.0
+    if base <= 0 or aov <= 0:
+        out = {c: (0.0 if c != "ratio" else float("nan")) for c in ("ratio", "log_ratio", "sigma", "weight", "post_mean",
+                                                                     "post_sd", "z")}
+        out.update(shrunk_ratio=1.0, lo90=1.0, hi90=1.0, base_roas=base)
+        return out
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = (value / np.where(spend > 0, spend, np.nan)) / base
+        sm = (value + pseudo * aov) / (spend + pseudo * aov / base) / base
+        log_ratio = _each(math.log, np.where(np.isnan(sm) | (sm >= 1e-3), sm, 1e-3))
+        sigma = _each(math.sqrt, (1 + cv * cv) / (purchases + pseudo))
+        w = spend / S
+        ybar = float(np.nansum(w * log_ratio))
+        spread = float(np.nansum(w * (log_ratio - ybar) ** 2)) - float(np.nansum(w * sigma ** 2))
+        tau2 = max(spread, sd_floor ** 2)
+        weight = tau2 / (tau2 + sigma ** 2)
+        post_mean = weight * log_ratio
+        post_sd = _each(math.sqrt, weight) * sigma
+        z = post_mean / np.where(post_sd > 0, post_sd, 1.0)
+    return {"base_roas": base, "ratio": ratio, "log_ratio": log_ratio, "sigma": sigma, "weight": weight,
+            "post_mean": post_mean, "post_sd": post_sd, "shrunk_ratio": _each(math.exp, post_mean),
+            "lo90": _each(math.exp, post_mean - 1.645 * post_sd), "hi90": _each(math.exp, post_mean + 1.645 * post_sd),
+            "z": z}
+
+
 def shrink(df: pd.DataFrame, cv: float = 0.6, sd_floor: float = 0.10, pseudo: float = 1.0) -> pd.DataFrame:
     """Empirical-Bayes shrinkage of each segment's value-per-spend ratio toward its baseline, within one group.
 
@@ -119,31 +154,10 @@ def shrink(df: pd.DataFrame, cv: float = 0.6, sd_floor: float = 0.10, pseudo: fl
     log_ratio (smoothed with `pseudo` purchases at the baseline), sigma (noise sd of log ratio), weight (B, how much
     of the segment's own reading is kept), post_mean, post_sd, shrunk_ratio, lo90, hi90, z."""
     d = df.copy()
-    S, V, P = float(d.spend.sum()), float(d.value.sum()), float(d.purchases.sum())
-    base = V / S if S > 0 else 0.0
-    aov = V / P if P > 0 else 0.0
-    if base <= 0 or aov <= 0:
-        for c in ("ratio", "log_ratio", "sigma", "weight", "post_mean", "post_sd", "z"):
-            d[c] = 0.0 if c not in ("ratio",) else float("nan")
-        d["shrunk_ratio"], d["lo90"], d["hi90"] = 1.0, 1.0, 1.0
-        d["base_roas"] = base
-        return d
-    d["base_roas"] = base
-    d["ratio"] = (d.value / d.spend.where(d.spend > 0)) / base
-    sm = (d.value + pseudo * aov) / (d.spend + pseudo * aov / base) / base
-    d["log_ratio"] = sm.clip(lower=1e-3).map(math.log)
-    d["sigma"] = ((1 + cv * cv) / (d.purchases + pseudo)).map(math.sqrt)
-    w = d.spend / S
-    ybar = float((w * d.log_ratio).sum())
-    spread = float((w * (d.log_ratio - ybar) ** 2).sum()) - float((w * d.sigma ** 2).sum())
-    tau2 = max(spread, sd_floor ** 2)
-    d["weight"] = tau2 / (tau2 + d.sigma ** 2)
-    d["post_mean"] = d.weight * d.log_ratio
-    d["post_sd"] = (d.weight.map(math.sqrt)) * d.sigma
-    d["shrunk_ratio"] = d.post_mean.map(math.exp)
-    d["lo90"] = (d.post_mean - 1.645 * d.post_sd).map(math.exp)
-    d["hi90"] = (d.post_mean + 1.645 * d.post_sd).map(math.exp)
-    d["z"] = d.post_mean / d.post_sd.where(d.post_sd > 0, 1.0)
+    cols = _shrink_cols(d.spend.to_numpy(dtype=float), d.value.to_numpy(dtype=float), d.purchases.to_numpy(dtype=float),
+                        cv, sd_floor, pseudo)
+    for c, v in cols.items():
+        d[c] = v
     return d
 
 
@@ -518,8 +532,14 @@ def load_rows(root: Path, con, as_of: date, k: dict) -> tuple[pd.DataFrame, list
     if not frames:
         return pd.DataFrame(), sources, missing
     rows = pd.concat(frames, ignore_index=True)
-    rows["w"] = [1.0 if (m is None or (isinstance(m, float) and math.isnan(m)) or str(m) in ("None", "nan")) else _w_month(m, as_of, k)
-                 for m in rows.month]
+    memo: dict = {}
+
+    def wm(m) -> float:
+        key = None if (m is None or (isinstance(m, float) and math.isnan(m))) else str(m)
+        if key not in memo:
+            memo[key] = 1.0 if key in (None, "None", "nan") else _w_month(key, as_of, k)
+        return memo[key]
+    rows["w"] = [wm(m) for m in rows.month]
     rows = rows[(rows.w > 0) & (rows.spend > 0) & rows.entity_id.notna()]
     return rows, sources, missing
 
@@ -679,6 +699,74 @@ def store_location(rows: pd.DataFrame, orders: pd.DataFrame | None, as_of: date,
               "value", "spend_raw", "purchases_raw", "value_raw"]]
 
 
+def _column(parts: list, sizes: list):
+    """Join per-group values into one column. A column with None in it stays object, as pd.concat of the per-group
+    frames kept it; one with no None takes its natural numeric type."""
+    if all(p is None for p in parts):
+        return None
+    if any(p is None for p in parts):
+        return np.concatenate([np.full(n, None, dtype=object) if p is None else np.asarray(p, dtype=object)
+                               for p, n in zip(parts, sizes)])
+    return np.concatenate(parts)
+
+
+def _segment_stats(agg: pd.DataFrame, k: dict, method, kap: dict, kap_all, econ, be) -> pd.DataFrame:
+    """Shrunk stats for every (level, entity, dimension) group of agg, rows in groupby order. Works on plain arrays per
+    group (about 1,000 groups for a large account) and builds the frame once."""
+    cv_, sdf = float(k["value_cv"]), float(k["prior_sd_floor"])
+    min_sp, min_pu = float(k["min_segment_spend"]), float(k["min_segment_purchases"])
+    by_state = econ.set_index("state_key").orders if (kap and kap_all and econ is not None) else None
+    idx, sizes, cols = [], [], {}
+    for (_lvl, _eid, dim), g in agg.groupby(["level", "entity_id", "dimension"]):
+        n = len(g)
+        spend, value = g["spend"].to_numpy(dtype=float), g["value"].to_numpy(dtype=float)
+        purchases = g["purchases"].to_numpy(dtype=float)
+        c = dict(_shrink_cols(spend, value, purchases, cv_, sdf))
+        shrunk = np.full(n, c["shrunk_ratio"]) if np.isscalar(c["shrunk_ratio"]) else c["shrunk_ratio"]
+        post_sd = np.full(n, c["post_sd"]) if np.isscalar(c["post_sd"]) else c["post_sd"]
+        if dim == "region" and method == "store":
+            c["kappa"] = None
+            c["orders_in_state"] = g["purchases_raw"].round().astype(int).to_numpy()
+            c["true_ratio"] = shrunk
+        elif dim == "region" and kap and kap_all:
+            segs = g["segment"].tolist()
+            c["kappa"] = np.array([kap.get(_norm(x), kap_all) for x in segs], dtype=float)
+            c["orders_in_state"] = np.array([int(by_state.get(_norm(x), 0)) for x in segs], dtype=np.int64)
+            c["true_ratio"] = shrunk * c["kappa"] / kap_all
+        else:
+            c["kappa"] = kap_all
+            c["orders_in_state"] = None
+            c["true_ratio"] = shrunk
+        tz = np.array([(math.log(t) / ps) if (t > 0 and ps > 0) else 0.0 for t, ps in zip(c["true_ratio"], post_sd)],
+                      dtype=float)
+        c["true_z"] = tz
+        c["confidence"] = np.array([confidence(z) for z in tz], dtype=object)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vs, ps_ = float(np.nansum(value)), float(np.nansum(purchases))
+            ok_ = ps_ > 0 and vs > 0
+            c["expected_purchases"] = spend * c["base_roas"] / (vs / ps_) if ok_ else purchases * 0
+            c["enough"] = (spend >= min_sp) & ((purchases >= min_pu) | (c["expected_purchases"] >= min_pu))
+            c["adj"] = np.array([adjustment(t, dim, k) for t in c["true_ratio"]], dtype=float)
+            roas = value / np.where(spend > 0, spend, np.nan)
+            c["roas"] = roas
+            if dim == "region" and method == "store":
+                c["true_value"], c["true_roas"], c["profit_per_rupee"] = value, roas, roas - 1
+            else:
+                kr = (c["kappa"] / kap_all) if (kap_all and dim == "region") else 1.0
+                c["true_value"] = value * kr
+                c["true_roas"] = roas * (c["true_ratio"] / np.where(shrunk > 0, shrunk, np.nan))
+                c["profit_per_rupee"] = (c["true_roas"] / be - 1) if be else None
+        for kk, v in c.items():
+            cols.setdefault(kk, []).append(None if v is None else (np.full(n, v) if np.isscalar(v) else v))
+        idx.append(g.index.to_numpy())
+        sizes.append(n)
+    st = agg.loc[np.concatenate(idx)].reset_index(drop=True)
+    for kk, parts in cols.items():
+        col = _column(parts, sizes)
+        st[kk] = None if col is None else col
+    return st
+
+
 def analyse(root: str | Path, today: date | None = None, k: dict | None = None, be: float | None = None,
             econ: pd.DataFrame | None = None, econ_source: str | None = None) -> dict:
     """Everything: segment stats, per ad set eligibility and proposals, sources and reconciliation. No writes."""
@@ -748,41 +836,7 @@ def analyse(root: str | Path, today: date | None = None, k: dict | None = None, 
                                         "Store orders include every channel, so a state that sells well without ads "
                                         "looks better than ads alone made it; the rules are the same for every ad set."),
                               None: None}[method]
-    stats = []
-    for (lvl, eid, dim), g in agg.groupby(["level", "entity_id", "dimension"]):
-        s = shrink(g, cv=float(k["value_cv"]), sd_floor=float(k["prior_sd_floor"]))
-        if dim == "region" and method == "store":
-            s["kappa"] = None
-            s["orders_in_state"] = s.purchases_raw.round().astype(int)
-            s["true_ratio"] = s.shrunk_ratio
-        elif dim == "region" and kap and kap_all:
-            s["kappa"] = s.segment.map(lambda x: kap.get(_norm(x), kap_all))
-            s["orders_in_state"] = s.segment.map(lambda x: int(econ.set_index("state_key").orders.get(_norm(x), 0)))
-            s["true_ratio"] = s.shrunk_ratio * s.kappa / kap_all
-        else:
-            s["kappa"] = kap_all
-            s["orders_in_state"] = None
-            s["true_ratio"] = s.shrunk_ratio
-        s["true_z"] = [(math.log(t) / ps) if (t > 0 and ps > 0) else 0.0 for t, ps in zip(s.true_ratio, s.post_sd)]
-        s["confidence"] = s.true_z.map(confidence)
-        ok_ = s.purchases.sum() > 0 and s.value.sum() > 0
-        s["expected_purchases"] = s.spend * s.base_roas / (s.value.sum() / s.purchases.sum()) if ok_ else s.purchases * 0
-        s["enough"] = (s.spend >= float(k["min_segment_spend"])) & (
-            (s.purchases >= float(k["min_segment_purchases"])) | (s.expected_purchases >= float(k["min_segment_purchases"])))
-        s["adj"] = [adjustment(t, dim, k) for t in s.true_ratio]
-        s["roas"] = s.value / s.spend.where(s.spend > 0)
-        if dim == "region" and method == "store":
-            s["true_value"] = s.value
-            s["true_roas"] = s.roas                  # contribution kept per rupee of Meta spend
-            s["profit_per_rupee"] = s.roas - 1
-        else:
-            kr = (s.kappa / kap_all) if (kap_all and dim == "region") else 1.0
-            s["true_value"] = s.value * kr
-            s["true_roas"] = s.roas * (s.true_ratio / s.shrunk_ratio.where(s.shrunk_ratio > 0))
-            s["profit_per_rupee"] = (s.true_roas / be - 1) if be else None
-        s["level"], s["entity_id"], s["dimension"] = lvl, eid, dim
-        stats.append(s)
-    st = pd.concat(stats, ignore_index=True)
+    st = _segment_stats(agg, k, method, kap, kap_all, econ, be)
 
     # ------------------------------------------------------------ ad sets
     if sets.empty:

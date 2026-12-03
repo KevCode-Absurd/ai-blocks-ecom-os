@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
+from core.engine.tuning import _yaml
 
 DEFAULTS = {
     "meta": {"route": "mcp", "account_id": ""},
@@ -66,7 +66,7 @@ SHIPPING_PROVIDERS = {"shiprocket": ("SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"),
 
 def load(brand_root: Path) -> dict:
     p = Path(brand_root) / "connections.yaml"
-    data = (yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else None) or {}
+    data = _yaml(p) or {}   # parsed once while the file is unchanged (a fresh copy each call)
     out = {k: {**v, **(data.get(k) or {})} for k, v in DEFAULTS.items()}
     for k, allowed in ROUTES.items():
         if out[k]["route"] not in allowed:
@@ -79,18 +79,6 @@ def load(brand_root: Path) -> dict:
     if isinstance(data.get("ad_channels"), dict):   # optional: ad spend outside Meta (core/connect/ad_channels.py)
         out["ad_channels"] = dict(data["ad_channels"])
     return out
-
-
-def write_default(brand_root: Path, account_id: str = "", store_route: str = "csv_drop") -> Path:
-    p = Path(brand_root) / "connections.yaml"
-    if p.exists():
-        return p
-    data = {k: dict(v) for k, v in DEFAULTS.items()}
-    data["meta"]["account_id"] = account_id
-    data["store"]["route"] = store_route
-    p.write_text("# How this brand's data gets in. Keys go in .env in this folder, never here.\n"
-                 + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    return p
 
 
 def env(brand_root: Path) -> dict[str, str]:

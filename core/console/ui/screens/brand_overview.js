@@ -551,10 +551,10 @@
 
     return K.card({
       id: "bov-desks",
-      title: "E-Commerce OS Desks",
+      title: "Your desks",
       sub: "6 connected desks",
       span: 12,
-      help: "Direct launchpad into every E-Commerce OS workspace: Meta Ads, Google Ads, Creative Desk, SEO/AEO/GEO, Landing & CRO, and Brand Brain & Coherence.",
+      help: "One tap into each part of AI Blocks D2C OS: Meta ads, Google ads, creative, SEO, landing pages and the Brand Brain.",
       body: grid,
     });
   }

@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -379,13 +381,21 @@ def regression(d: pd.DataFrame, aov: float | None = None, reps: int = 200, seed:
     resid = y - X @ b
     sst = float(((y - y.mean()) ** 2).sum())
     rng = np.random.default_rng(seed)
-    bs, bs_rev, bs_share = [], [], []
-    for _ in range(reps):
-        i = _blocks(len(y), 28, rng)
+    draws = [_blocks(len(y), 28, rng) for _ in range(reps)]   # drawn in order first, so the results do not change
+
+    def one(i):
         _, jj, Xi, bi = pick(i)
-        bs.append(float(bi[k]))
-        bs_rev.append(float(_fit(rev[i], Xi)[k]))
-        bs_share.append(1 - float(bi[k]) * A[:, jj].sum() / y.sum() if y.sum() else None)
+        return (float(bi[k]), float(_fit(rev[i], Xi)[k]),
+                1 - float(bi[k]) * A[:, jj].sum() / y.sum() if y.sum() else None)
+    # each draw is about ten least-squares fits; numpy lets go of the GIL inside them, so on a long history (a year or
+    # more, where one fit is slow) threads share the work. On a short one the threads cost more than they save.
+    workers = max(1, min(8, (os.cpu_count() or 2) - 1)) if len(y) >= 365 else 1
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            res = list(ex.map(one, draws))
+    else:
+        res = [one(i) for i in draws]
+    bs, bs_rev, bs_share = [r[0] for r in res], [r[1] for r in res], [r[2] for r in res]
     lo, hi = _q(bs)
     lo_r, hi_r = _q(bs_rev)
     sh_lo, sh_hi = _q(bs_share)

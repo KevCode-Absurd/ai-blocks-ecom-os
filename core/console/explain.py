@@ -530,8 +530,7 @@ def _plan(root: Path) -> dict:
 
 def _model(root: Path) -> str:
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
-        return str(Tuning(root).get("creative.gemini_model") or "gemini-flash-latest")
+        return str(api.tuning(root).get("creative.gemini_model") or "gemini-flash-latest")
     except Exception:  # noqa: BLE001
         return "gemini-flash-latest"
 

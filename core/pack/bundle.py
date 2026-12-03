@@ -45,7 +45,7 @@ REPO = Path(__file__).resolve().parents[2]
 AGENTS = REPO / "agents"
 CLIENTS = REPO / "clients"
 LIB = REPO / "knowledge" / "playbooks" / "meta"
-DOCS = REPO / "docs" / "agent-pack"
+DOCS = REPO / "docs"
 
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".git", "node_modules", ".venv", "dist"}
 SKIP_SUFFIX = (".pyc", ".duckdb.wal", ".wal", ".sqlite-journal")
@@ -210,7 +210,7 @@ def data_contract_md(agent_dir: Path) -> str:
 def handoff_md(brand: str | None, stage: Path) -> str:
     today = date.today().strftime("%d %B %Y")
     if not brand:
-        return (f"# Handoff\n\nBuilt {today}. This is a blank pack: no brand data. Follow `docs/SETUP.md` to make your brand "
+        return (f"# Handoff\n\nBuilt {today}. This is a blank pack: no brand data. Follow `docs/START_HERE.md` to make your brand "
                 "folder, connect Meta read-only (`docs/PERMISSIONS.md`), add your store data (`docs/DATA_CONTRACT.md`), run the "
                 "first history review, then do the owner interview (`docs/EXPERT_INTERVIEW.md`).\n")
     ws = stage / "clients" / brand
@@ -331,9 +331,9 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
     # Docs: the hand-written guides, plus the generated data contract and handoff.
     (stage / "docs").mkdir(exist_ok=True)
     files["root"] = copy_tree(DOCS / "root", stage)   # one-click setup scripts and the Claude Code commands (.claude/commands/)
-    if with_app:   # the Windows app (core/desktop/build.py): "AI Blocks Media Buyer.exe" and its app/ folder at the root
+    if with_app:   # the Windows app (core/desktop/build.py): "AI Blocks D2C OS.exe" and its app/ folder at the root
         with zipfile.ZipFile(with_app) as zf:
-            top = "AIBlocks-MediaBuyer/"
+            top = "AIBlocks-D2C-OS/"
             files["app"] = []
             for n in zf.namelist():
                 if n.startswith(top) and not n.endswith("/"):
@@ -342,10 +342,7 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
                     t.write_bytes(zf.read(n))
                     files["app"].append(n[len(top):])
     for p in sorted(DOCS.glob("*.md")):
-        if p.name in ("README.md", "CLAUDE.md"):
-            shutil.copy2(p, stage / p.name)
-        else:
-            shutil.copy2(p, stage / "docs" / p.name)
+        shutil.copy2(p, stage / "docs" / p.name)   # docs/README.md is the guides index; it stays in docs/
     (stage / "docs" / "DATA_CONTRACT.md").write_text(data_contract_md(AGENTS / agent), encoding="utf-8")
     (stage / "docs" / "HANDOFF.md").write_text(handoff_md(brand, stage), encoding="utf-8")
     (stage / ".gitignore").write_text(
@@ -413,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--forbid-name", action="append", default=[], help="a name that must not appear outside the brand's own data (repeatable)")
     ap.add_argument("--no-zip", action="store_true")
     ap.add_argument("--with-app", nargs="?", const="auto", help="include the Windows app: its zip, or the newest "
-                    "dist/AIBlocks-MediaBuyer-*-win64.zip (build it with python -m core.desktop build)")
+                    "dist/AIBlocks-D2C-OS-*-win64.zip (build it with python -m core.desktop build)")
     ap.add_argument("--force-gate", action="store_true", help="build although the release gate did not pass (recorded in PACK.json)")
     ap.add_argument("--run-tests", action="store_true", help="run the unit tests for the gate now (else the recorded result)")
     a = ap.parse_args(argv)
@@ -422,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     app = None
     if a.with_app:
         app = Path(a.with_app) if a.with_app != "auto" else max(
-            (REPO / "dist").glob("AIBlocks-MediaBuyer-*-win64.zip"), key=lambda p: p.stat().st_mtime, default=None)
+            (REPO / "dist").glob("AIBlocks-D2C-OS-*-win64.zip"), key=lambda p: p.stat().st_mtime, default=None)
         if app is None or not app.is_file():
             ap.error("no app zip: run python -m core.desktop build first, or give its path")
     names = a.forbid_name or [n for n in (os.environ.get("AIB_FORBID_NAMES", "").split(",")) if n]

@@ -23,7 +23,6 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
-import numpy as np
 
 from core.engine.select import knee
 from core.knowledge.embed import Embedder

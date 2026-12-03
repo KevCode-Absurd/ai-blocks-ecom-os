@@ -48,15 +48,18 @@ def _owner_message(cfg: dict, env: dict, text: str) -> tuple[str, str, dict, dic
 
 def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict | None = None, post=None,
              smtp=None) -> dict:
+    out_dir = Path(root) / "outputs" / "alwayson" / "outbox"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    n = {"sent": 0, "held": 0, "failed": 0, "dead": 0}
+    due = con.execute("SELECT * FROM outbox WHERE status IN ('pending','failed') AND next_at <= ? ORDER BY id",
+                      (store.iso(store.now()),)).fetchall()
+    if not due:      # most ticks: nothing to send, so skip loading the senders (core.act.refresh pulls in pandas)
+        return n
     from core.act import notify, refresh  # noqa: PLC0415
     cfg = cfg if cfg is not None else notify.load_config(root)
     env = env if env is not None else refresh.env(root)
     post = post or notify._post  # noqa: SLF001
-    out_dir = Path(root) / "outputs" / "alwayson" / "outbox"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    n = {"sent": 0, "held": 0, "failed": 0, "dead": 0}
-    for r in con.execute("SELECT * FROM outbox WHERE status IN ('pending','failed') AND next_at <= ? ORDER BY id",
-                         (store.iso(store.now()),)).fetchall():
+    for r in due:
         ch, url, body, headers = _owner_message(cfg, env, r["text"])
         (out_dir / f"{r['id']}.json").write_text(json.dumps({"channel": ch, "text": r["text"]}, ensure_ascii=False,
                                                             indent=2), encoding="utf-8")

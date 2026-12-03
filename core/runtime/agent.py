@@ -17,7 +17,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
 from core.orchestrator.run import RunContext
 from core.runtime.tools import autonomy_level, make_tools
 

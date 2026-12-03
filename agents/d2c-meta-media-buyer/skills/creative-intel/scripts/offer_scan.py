@@ -218,9 +218,6 @@ def run(ws_path: str, limit: int | None = None, workers: int = 6, model: str | N
             "skipped_no_media": sum(1 for r in recs if "skipped" in r), "errors": [r for r in recs if "error" in r][:5]}
 
 
-from core.connect.calendar_draft import creative_offers as offers_by_ad  # noqa: E402,F401  (one reader, kept in core)
-
-
 def _account(ws: Path) -> str | None:
     cy = ws / "connections.yaml"
     if not cy.exists():

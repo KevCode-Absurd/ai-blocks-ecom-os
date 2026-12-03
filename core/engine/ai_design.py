@@ -21,8 +21,10 @@ from __future__ import annotations
 import html as _html
 import json
 import re
+import threading
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
@@ -75,8 +77,8 @@ _DROP_WITH_CONTENT = {"script", "iframe", "object", "embed", "form", "noscript",
                       "applet", "select", "textarea", "svg", "math"}
 _DROP_TAG_ONLY = {"input", "base", "portal"}
 _VOID = {"area", "br", "col", "hr", "img", "link", "meta", "source", "wbr", "track"}
-_URL_ATTRS = {"href", "src", "srcset", "background", "poster", "action", "formaction", "xlink:href", "data"}
 _TEXT_SKIP = {"style", "head"}
+_FETCH_LOCK = threading.Lock()
 _FONT_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com", "fonts.bunny.net")
 _EMPTY_RE = re.compile(r"<(h[1-6]|p|li|a|button|span|strong|em|b|small|blockquote|figcaption|label)\b[^>]*>\s*</\1>",
                        re.I)
@@ -235,21 +237,23 @@ def existing_page(root: Path, store_url: str = "", *, page: str = "homepage", fe
         return {"digest": "", "url": store_url, "source": ""}
     cache = root / "outputs" / "ai_design" / "existing_page.html"
     raw = ""
-    if cache.is_file() and datetime.fromtimestamp(cache.stat().st_mtime) > datetime.now() - timedelta(days=1):
-        raw = _read(cache, 600000)
-    if not raw:
-        try:
-            if fetch is not None:
-                raw = str(fetch(store_url) or "")
-            else:
-                req = urllib.request.Request(store_url, headers={"User-Agent": "Mozilla/5.0 (ecomos page reader)"})
-                with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 (the brand's own public store)
-                    raw = r.read(1_500_000).decode("utf-8", errors="replace")
-            if raw:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(raw, encoding="utf-8")
-        except Exception:  # noqa: BLE001
-            raw = ""
+    # a flow designs its emails side by side: one of them reads the store, the others wait and use its cache
+    with _FETCH_LOCK:
+        if cache.is_file() and datetime.fromtimestamp(cache.stat().st_mtime) > datetime.now() - timedelta(days=1):
+            raw = _read(cache, 600000)
+        if not raw:
+            try:
+                if fetch is not None:
+                    raw = str(fetch(store_url) or "")
+                else:
+                    req = urllib.request.Request(store_url, headers={"User-Agent": "Mozilla/5.0 (ecomos page reader)"})
+                    with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 (the brand's own public store)
+                        raw = r.read(1_500_000).decode("utf-8", errors="replace")
+                if raw:
+                    cache.parent.mkdir(parents=True, exist_ok=True)
+                    cache.write_text(raw, encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                raw = ""
     return {"digest": page_digest(raw, store_url), "url": store_url, "source": "live store page" if raw else ""}
 
 
@@ -507,6 +511,17 @@ def _model_design_check(root, style: dict, html_doc: str, css: str, checker) -> 
     return out, None
 
 
+def _side_by_side(first, second, *, second_needed: bool = True):
+    """Run two independent model calls at the same time (each is its own `claude -p` process) and return both
+    results in order. An error in either is raised here, as if they had run one after the other."""
+    if not second_needed:
+        return first(), second()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        later = pool.submit(second)
+        a = first()
+        return a, later.result()
+
+
 def _anchor(issues: list[dict], texts: dict[str, str]) -> list[dict]:
     """Point each model flag at the line that really holds its quote (line numbers shift between drafts, and a
     model may name the wrong one). A quote found nowhere means the words are gone, so the flag is dropped."""
@@ -551,6 +566,48 @@ def _prompt(job, brief, facts, voice, style, existing, images, links, medium, sc
             + "\n".join(f"- {x}" for x in links or []) + f"\n\nSCHEMA\n{schema.strip()}")
 
 
+REPAIR_EXISTING = "(left out of this repair: YOUR DESIGN below already builds on it)"
+REPAIR_REPLY = ('Reply with only JSON, in one of two forms. When the fixes touch a few lines or rules, send only the '
+                'changes: {"edits": [{"field": "html", "find": "<exact text copied from YOUR DESIGN>", '
+                '"replace": "<the new text>"}]}. "field" is "html", "css" or another text field of YOUR DESIGN (such '
+                'as "subject"); "find" must appear in that field exactly as written; leave "find" empty to replace a '
+                "short field whole. When the fixes need wide changes, return the whole JSON object again instead.")
+
+
+def apply_repair(data: dict, reply) -> dict | None:
+    """The repaired design: the whole object the designer sent back, or YOUR DESIGN with its edits applied.
+
+    None when the reply is neither (no usable html, or no edit could be applied): the first design stands."""
+    if not isinstance(reply, dict):
+        return None
+    if str(reply.get("html") or "").strip():
+        return reply
+    edits = reply.get("edits")
+    if not isinstance(edits, list):
+        return None
+    new = dict(data)
+    applied = 0
+    for e in edits:
+        if not isinstance(e, dict):
+            continue
+        field = str(e.get("field") or "html")
+        cur = new.get(field)
+        find = str(e.get("find") or "")
+        rep = e.get("replace")
+        if not isinstance(cur, str) or not isinstance(rep, str):
+            continue
+        if not find:
+            if field in ("html", "css"):      # never swap the whole markup or stylesheet through an edit
+                continue
+            new[field] = rep
+        elif find in cur:
+            new[field] = cur.replace(find, rep, 1)
+        else:
+            continue
+        applied += 1
+    return new if applied and str(new.get("html") or "").strip() else None
+
+
 def _copy_fields(data: dict) -> dict[str, str]:
     return {k: v for k, v in ai_writer.flatten({k: v for k, v in data.items()
                                                  if k not in ("html", "css", "fonts", "design_notes")}).items()}
@@ -592,15 +649,19 @@ def design_checked(root, *, medium: str, job: str, brief: str, facts: dict, voic
     def issues_of(d, san, css, *, with_model: bool) -> list[dict]:
         texts = {**{f"page.{k}": v for k, v in san["texts"].items()}, **_copy_fields(d)}
         found = ai_writer.check(texts, facts, offer_ok=offer_ok, banned_words=banned_words, banned_claims=banned_claims)
-        if with_model and model_review:
-            mi, merr = ai_writer.model_check(root, texts, facts, voice or {}, checker=checker)
+        models_on = with_model and model_review
+        if models_on:
+            # the fact check and the design-guide check need nothing from each other: run them side by side
+            (mi, merr), (di, derr) = _side_by_side(
+                lambda: ai_writer.model_check(root, texts, facts, voice or {}, checker=checker),
+                lambda: _model_design_check(root, style, san["html"], css,
+                                            design_checker if design_checker is not None else checker),
+                second_needed=bool((style.get("guide") or "").strip()))
             found += _anchor(mi, san["texts"])
             if merr is None and "brand_check" not in out["checked_by"]:
                 out["checked_by"].append("brand_check")
         found += _basics(san["html"], css, style, medium)
-        if with_model and model_review:
-            di, derr = _model_design_check(root, style, san["html"], css,
-                                           design_checker if design_checker is not None else checker)
+        if models_on:
             found += di
             if derr is None and style.get("guide") and "design_check" not in out["checked_by"]:
                 out["checked_by"].append("design_check")
@@ -618,13 +679,17 @@ def design_checked(root, *, medium: str, job: str, brief: str, facts: dict, voic
             if i["field"] == "design":
                 return f"- design{(' (' + i['quote'] + ')') if i['quote'] else ''}: {i['why']}"
             return f"- {i['field']}: \"{i['quote']}\" ({i['why']})"
-        fix = (base + "\n\nYOUR DESIGN\n" + json.dumps(data, ensure_ascii=False)
+        # the repair works on YOUR DESIGN, so the existing page (up to 14K characters, or 40K for a change to a
+        # saved piece) is not sent a second time
+        repair_base = _prompt(job, brief, facts, voice, style, REPAIR_EXISTING if existing.strip() else "", images,
+                              links, medium, schema)
+        fix = (repair_base + "\n\nYOUR DESIGN\n" + json.dumps(data, ensure_ascii=False)
                + "\n\nTHE BRAND BRAIN CHECK FLAGGED THESE POINTS\n" + "\n".join(line(i) for i in issues)
                + "\n\nFix only these points so every line is true to FACTS and the design keeps to the brand's own "
-                 "rules. Keep the rest of the design as it is. Return the whole JSON object again.")
+                 "rules. Keep the rest of the design as it is.\n" + REPAIR_REPLY)
         raw2, _m, _e = ai_writer._call(root, DESIGN_TASK, DESIGNER_SYSTEM, fix, writer, max_tokens, timeout)
-        fixed = ai_writer.parse_json(raw2) if raw2 else None
-        if isinstance(fixed, dict) and str(fixed.get("html") or "").strip():
+        fixed = apply_repair(data, ai_writer.parse_json(raw2) if raw2 else None)
+        if fixed is not None:
             data = fixed
             d, san, css, fonts, removed = build(data)
             remaining = issues_of(d, san, css, with_model=False)

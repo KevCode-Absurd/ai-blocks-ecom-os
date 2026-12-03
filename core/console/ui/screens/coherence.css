@@ -1,5 +1,5 @@
 /* Cross-Domain Coherence & Closed-Loop Intelligence Bus (screens/coherence.js). Prefix coh-. */
-.coh-wrap { display:grid; gap:var(--sp-4); }
+.coh-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 
 /* Compact Coherence Pill embedded in Overview, LP Builder & CRO headers */
 .coh-pill { display:inline-flex; align-items:center; gap:7px; text-decoration:none; white-space:nowrap; }

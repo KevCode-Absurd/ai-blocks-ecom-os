@@ -215,3 +215,34 @@ def test_design_guide_check_can_use_its_own_checker(tmp_path):
                              images=IMG, links=LINKS, schema=SCHEMA, writer=_writer(DESIGN, DESIGN),
                              checker=copy_checker, design_checker=design_checker)
     assert seen == {"copy": 1, "design": 1}
+
+
+def test_fact_check_and_design_guide_check_run_side_by_side(tmp_path):
+    import threading
+    both = threading.Barrier(2, timeout=5)      # each check waits for the other: run one after the other, both fail
+
+    def checker(system, prompt):
+        both.wait()
+        return '{"issues": []}'
+    r = ai_design.design_checked(tmp_path, medium="web", job="p", brief="b", facts=FACTS,
+                                 style=dict(STYLE, guide="Never white text on peach."), images=IMG, links=LINKS,
+                                 schema=SCHEMA, writer=_writer(DESIGN, DESIGN), checker=checker)
+    assert r["checked_by"] == ["rules", "brand_check", "design_check"]
+
+
+def test_repair_can_send_only_edits_and_skips_the_existing_page(tmp_path):
+    edit = {"edits": [{"field": "html", "find": "<p>Over 50,000 hikers own one.</p>",
+                       "replace": "<p>Made for camp stoves.</p>"},
+                      {"field": "html", "find": "words that are not there", "replace": "x"},
+                      {"field": "title", "find": "", "replace": "Field Kettle for camp"}]}
+    w = _writer(DESIGN, edit)
+    r = ai_design.design_checked(tmp_path, medium="web", job="p", brief="b", facts=FACTS, style=STYLE, images=IMG,
+                                 links=LINKS, schema=SCHEMA, existing="Most used colours: #ABCDEF (9)", writer=w,
+                                 checker=_clean_checker)
+    assert "Made for camp stoves." in r["html"] and "50,000" not in r["html"] and r["notes"] == []
+    assert r["data"]["title"] == "Field Kettle for camp" and "<script" not in r["html"]
+    assert "#ABCDEF" in w.calls[0] and "#ABCDEF" not in w.calls[1] and '"edits"' in w.calls[1]
+    # a reply with no usable edit leaves the first design (and its flagged line goes)
+    assert ai_design.apply_repair(DESIGN, {"edits": [{"field": "html", "find": "", "replace": ""}]}) is None
+    assert ai_design.apply_repair(DESIGN, {"edits": [{"field": "html", "find": "nowhere", "replace": "x"}]}) is None
+    assert ai_design.apply_repair(DESIGN, "not json") is None

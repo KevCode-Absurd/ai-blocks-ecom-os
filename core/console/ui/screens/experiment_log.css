@@ -1,5 +1,5 @@
 /* Recursive Experimentation Hub & Self-Reflection Log (screens/experiment_log.js). Prefix elg-. */
-.elg-wrap { display:grid; gap:var(--sp-4); }
+.elg-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 
 /* Shared badges & card grids */
 .elg-win-grid,

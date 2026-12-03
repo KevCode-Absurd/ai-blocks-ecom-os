@@ -1,4 +1,4 @@
-"""Autonomous Launch Intelligence & Inline Editability tests (docs/PRD-autonomous-launch-intelligence.md).
+"""Autonomous Launch Intelligence & Inline Editability tests (see docs/SPEC.md).
 
 Covers:
 1) 1 Story (9:16) + 1 Feed (4:5) -> NEVER Carousel (even if mocked LLM hallucinates 'carousel'),

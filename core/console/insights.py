@@ -44,7 +44,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd

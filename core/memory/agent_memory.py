@@ -1,6 +1,6 @@
 """The agent's memory store: dated facts and episodes with outcomes, in <brand>/memory/memory.db (SQLite + FTS5).
 
-Design: docs/agent-pack/MEMORY.md. It sits beside the file memory (core/alwayson/memory.py: instructions.md, the
+Design: docs/MEMORY.md. It sits beside the file memory (core/alwayson/memory.py: instructions.md, the
 notes index) and never replaces it; that stays the always-loaded core.
 
     facts     statement, subject (an entity id, or account / brand / owner), kind (preference | constraint | pattern |

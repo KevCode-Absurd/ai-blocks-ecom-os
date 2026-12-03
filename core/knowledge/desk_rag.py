@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from datetime import date
 from pathlib import Path
 
 from core.knowledge.card_outcomes import load_outcomes
 from core.knowledge.card_retriever import (
     DOMAIN_DIRS,
     Retriever,
+    _resolve_domain_paths,
+    brand_filter,
     load_cards,
     load_cards_for,
     outcome_weight,
@@ -79,6 +83,42 @@ def _load_brain(root: str | Path | None) -> dict:
         return {}
 
 
+# Built retrievers, reused while nothing they were built from has changed: the card files (path, change time, size),
+# the brand's filter, its card outcomes and the day (cards age by date). A desk page asks for several at once.
+_RETR_CACHE: dict = {}
+_RETR_LOCK = threading.Lock()
+_RETR_MAX = 16
+
+
+def _card_files(root_path: Path | None, domains) -> tuple:
+    paths = list(_resolve_domain_paths(domains))
+    if root_path is not None:
+        paths.append(root_path / "knowledge" / "expert_cards.jsonl")
+    sig = []
+    for p in paths:
+        try:
+            st = p.stat()
+            sig.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((str(p), None, None))
+    return tuple(sig)
+
+
+def _retriever(root_path: Path | None, domains, brain: dict, outcomes: dict) -> Retriever:
+    key = (str(root_path), json.dumps(domains), _card_files(root_path, domains),
+           json.dumps(brand_filter(brain), sort_keys=True, default=str),
+           json.dumps(outcomes, sort_keys=True, default=str), date.today().isoformat())
+    with _RETR_LOCK:
+        r = _RETR_CACHE.get(key)
+    if r is None:
+        r = Retriever(load_cards_for(root_path, domains=domains), brain, outcomes=outcomes, embedder=None)
+        with _RETR_LOCK:
+            while len(_RETR_CACHE) >= _RETR_MAX:
+                _RETR_CACHE.pop(next(iter(_RETR_CACHE)))
+            _RETR_CACHE[key] = r
+    return r
+
+
 def _format_prompt_block(
     desk_key: str,
     domain_list: list[str],
@@ -131,9 +171,7 @@ def retrieve_for_desk(
 
     brain = _load_brain(root_path)
     outcomes = load_outcomes(root_path) if root_path else {}
-    cards = load_cards_for(root_path, domains=domain_arg)
-
-    retr = Retriever(cards, brain, outcomes=outcomes, embedder=None)
+    retr = _retriever(root_path, domain_arg, brain, outcomes)
     k = max(0, int(limit))
     pool_k = len(retr.cards) if k > 0 else 0
     hits = (
@@ -206,7 +244,8 @@ def library_summary(root: str | Path | None = None) -> dict:
     all_cards = load_cards_for(root_path, domains="all") if root_path else load_cards(domains="all")
     brain = _load_brain(root_path)
     outcomes = load_outcomes(root_path) if root_path else {}
-    retr = Retriever(all_cards, brain, outcomes=outcomes, embedder=None)
+    retr = (_retriever(root_path, "all", brain, outcomes) if root_path
+            else Retriever(all_cards, brain, outcomes=outcomes, embedder=None))
 
     tier_counts = {"1": 0, "2": 0, "3": 0}
     for c in all_cards:

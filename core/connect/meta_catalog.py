@@ -61,6 +61,25 @@ def _meta(root: Path) -> Path:
     return Path(root) / "meta"
 
 
+# A few text columns of campaigns.csv / adsets.csv, kept while each file is unchanged: adsets.csv runs to many MB and
+# catalog_campaigns() runs on every Stock screen read. path, columns -> ((change time, size), frame).
+_COLS: dict = {}
+
+
+def _columns(path: Path, cols: tuple[str, ...]) -> pd.DataFrame | None:
+    """Those of `cols` the file has, as text like landing.read; None when the file is missing. Shared: do not change it."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key, sig = (str(path), cols), (st.st_mtime_ns, st.st_size)
+    hit = _COLS.get(key)
+    if hit is None or hit[0] != sig:
+        hit = (sig, pd.read_csv(path, dtype=str, keep_default_na=False, low_memory=False, usecols=lambda c: c in cols))
+        _COLS[key] = hit
+    return hit[1]
+
+
 def _state(root: Path) -> dict:
     return meta_structure._state(_meta(root)).get("catalog") or {}  # noqa: SLF001
 
@@ -96,8 +115,9 @@ def catalog_campaigns(root: Path) -> dict[str, str]:
     if not ids:
         return {}
     out: dict[str, str] = {}
-    camp = read(_meta(root) / "campaigns.csv")
+    camp = _columns(_meta(root) / "campaigns.csv", ("campaign_id", "product_catalog_id", "promoted_object"))
     if camp is not None and "campaign_id" in camp.columns:
+        camp = camp.loc[camp["campaign_id"].isin(ids)]   # live campaigns only
         for r in camp.to_dict("records"):
             cid = str(r.get("campaign_id"))
             cat = str(r.get("product_catalog_id") or "").strip()
@@ -108,8 +128,9 @@ def catalog_campaigns(root: Path) -> dict[str, str]:
                     cat = ""
             if cid in ids and cat.isdigit():
                 out[cid] = cat
-    sets = read(_meta(root) / "adsets.csv")
+    sets = _columns(_meta(root) / "adsets.csv", ("campaign_id", "promoted_object"))
     if sets is not None and {"campaign_id", "promoted_object"} <= set(sets.columns):
+        sets = sets.loc[sets["campaign_id"].isin(ids), ["campaign_id", "promoted_object"]]   # a large file: live only
         for r in sets.to_dict("records"):
             cid = str(r.get("campaign_id"))
             if cid in ids and cid not in out:

@@ -712,14 +712,35 @@ def _product_priority_sort(items: list[dict], product_name: str | None, text_fn)
 
 # ------------------------------------------------------------------ Public Packet Builder
 
+def _packet_sources(root: Path) -> tuple[Path, ...]:
+    """Every file and folder the packet reads (a folder counts each entry directly inside it)."""
+    return (root / "brand_brain", root / "brand_brain" / ".claude", root / "brand_brain.json", root / "brand_theme.json",
+            root / "playbooks", root / "warehouse.duckdb", root / "warehouse.duckdb.wal",
+            root / "creative_library" / "tags_v2", root / "outputs" / "landing_desk" / "site_snapshots",
+            root / "outputs" / "desk" / "recursive_experiments.json")
+
+
 def build_grounding_packet(
     root: Path,
     *,
     product_name: str | None = None,
     avatar_name: str | None = None,
 ) -> dict:
-    """Build a unified, bounded, zero-em-dash brand grounding packet from all local truth sources."""
+    """Build a unified, bounded, zero-em-dash brand grounding packet from all local truth sources.
+
+    The packet is reused while none of its sources has changed (brand_brain.files_signature); callers get a copy."""
     root = Path(root)
+    key = ("brand_grounding.packet", str(root.absolute()), product_name or "", avatar_name or "")
+    sig = brand_brain.files_signature(*_packet_sources(root))
+    got = brand_brain.cache_get(key, sig)
+    if got is not None:
+        return got
+    packet = _build_grounding_packet(root, product_name=product_name, avatar_name=avatar_name)
+    brand_brain.cache_put(key, sig, packet)
+    return packet
+
+
+def _build_grounding_packet(root: Path, *, product_name: str | None, avatar_name: str | None) -> dict:
     ctx = brand_brain.compile_context(root, task_kind="general", max_chars=9000)
     bb_json = _read_json(root / "brand_brain.json", {})
     if not isinstance(bb_json, dict):

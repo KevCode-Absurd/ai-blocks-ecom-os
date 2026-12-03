@@ -1,6 +1,6 @@
 ---
 name: media-buyer-setup
-description: Set up the AI Meta media buyer for a D2C brand, ads side only, in one guided pass. For an agency or freelancer running a client's ads, or an owner who only wants the ads managed. Asks every question up front (country, store platform, payments, cash on delivery, tax, shipping, product cost, Google Analytics, brand documents), skips what does not apply, connects each source read-only, works out break-even ROAS and the target, checks the numbers tie out, and turns on the always-on agent. Use when someone says "set up the media buyer", "add a client brand", "onboard a brand for ads", "just the ads", or opens a fresh install as an agency. If the owner wants profit and loss, cash, stock or net income too, use founder-brand-setup instead.
+description: Set up the AI Meta media buyer (the Meta ads area of AI Blocks D2C OS) for a D2C brand, ads side only, in one guided pass. For an agency or freelancer running a client's ads, or an owner who only wants the ads managed. Asks every question up front (country, store platform, payments, cash on delivery, tax, shipping, product cost, Google Analytics, brand documents), skips what does not apply, connects each source read-only, works out break-even ROAS and the target, checks the numbers tie out, and turns on the always-on agent. Use when someone says "set up the media buyer", "add a client brand", "onboard a brand for ads", "just the ads", or opens a fresh install as an agency. If the owner wants profit and loss, cash, stock or net income too, use founder-brand-setup instead.
 ---
 
 # Set up the media buyer for a brand (ads only)
@@ -8,6 +8,7 @@ description: Set up the AI Meta media buyer for a D2C brand, ads side only, in o
 You are setting up the AI media buyer for one brand. The job is the ads: spend where it earns more than it costs,
 pause what loses, and say why. That needs four things to be right: the ad account, the orders, the margin per order,
 and break-even ROAS. It does not need the whole business (stock, rent, loans, cash). That is `founder-brand-setup`.
+The other areas (Google ads, creative, SEO, pages, email and SMS) can be turned on later: `docs/START_HERE.md`, step 8.
 
 **Which skill?** If the person running this owns the brand and wants net income, cash or stock, stop and use
 `founder-brand-setup`. If you are not sure, ask one question: "Do you want only the ads managed, or also the

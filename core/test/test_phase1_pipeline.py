@@ -14,8 +14,6 @@ from core.connect import calendar_draft, connections, landing, meta_mcp, store_a
 from core.connect.dlt_sources import load
 from core.memory import models, safe_query
 
-REPO = Path(__file__).resolve().parents[2]
-
 
 # ------------------------------------------------------------------ a tiny brand
 
@@ -40,7 +38,6 @@ def tiny_brand(root: Path, margins: bool = True) -> Path:
     if margins:
         pd.DataFrame({"metal": ["Gold", "Gold", "*"], "product_type": ["Chain", "Rings", "*"], "gross_margin_pct": [60, 50, 50],
                       "basis": "test"}).to_csv(root / "inputs" / "category_margins.csv", index=False)
-    (REPO / "clients" / "brand-01" / "inputs" / "cost_assumptions.csv").exists() and None
     pd.DataFrame({"key": ["tax_pct_included_in_price", "shipping_per_order", "gateway_fee_pct_prepaid"],
                   "value": [3, 100, 2], "unit": "", "basis": "test"}).to_csv(root / "inputs" / "cost_assumptions.csv", index=False)
     return root
@@ -244,21 +241,6 @@ line_id: per_order
     assert df.product_group.tolist() == ["Gold", "Silver", "Gold"] and df.line_id.tolist() == ["1", "2", "1"]
     assert df.price.tolist() == ["100", "45", "140"] and "c1" not in set(df.customer_id)
     assert store_map.run(root)["merge"] == {"added": 0, "changed": 0, "dropped": 0, "total": 3}  # same file again: nothing new
-
-
-def test_pilot_mapping_reproduces_the_old_import(tmp_path):
-    m = REPO / "clients" / "brand-01" / "inputs" / "store_mapping.yaml"
-    if not m.exists():
-        pytest.skip("pilot brand data is not on this machine")
-    import yaml
-    mp = yaml.safe_load(m.read_text(encoding="utf-8"))
-    raw = pd.DataFrame({"Order Ref": ["G1", "G1"], "Purchase Date": ["2025-01-01", "2025-01-01"], "SKU": ["a", "b"],
-                        "Product Name": ["Lab-grown Diamond Stud Earrings", "Sterling Silver 18K Ring"], "Qty": [1, 1],
-                        "Discount (INR)": [0, 0], "Net Value (INR)": [100, 50], "Order Status": ["Completed", "Pending"],
-                        "Customer ID": [7, 7]})
-    out = store_map.apply(raw, mp, "brand-01")
-    assert out.product_type.tolist() == ["Earrings - LGD", "Rings"] and out.product_group.tolist() == ["Gold", "Gold"]
-    assert out.status.tolist() == ["completed", "pending"]
 
 
 def test_shopify_pull_is_incremental_and_never_asks_for_personal_data(tmp_path):

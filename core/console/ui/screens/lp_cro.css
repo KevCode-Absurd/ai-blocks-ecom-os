@@ -1,5 +1,5 @@
 /* 10-Point D2C CRO Audit, Clarity/Hotjar Heatmaps & A/B Tracker (screens/lp_cro.js). Prefix lpc-. */
-.lpc-wrap { display:grid; gap:var(--sp-4); }
+.lpc-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .lpc-bar { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; align-items:end; }
 .lpc-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
 .lpc-fl .field { width:100%; }

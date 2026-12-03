@@ -144,6 +144,8 @@ def base_for(provider: str, env: dict) -> str | None:
 
 
 def _legacy(root: Path, task: str) -> str:
+    if task not in ("meta_reads", "questions"):     # only these two had an older knob
+        return TASKS[task]["default"]
     try:
         from core.engine.tuning import Tuning  # noqa: PLC0415
         t = Tuning(root)
@@ -157,8 +159,9 @@ def _legacy(root: Path, task: str) -> str:
 
 
 def _load(root: Path) -> dict:
+    from core.engine.tuning import _yaml  # noqa: PLC0415  (parsed once while the file is unchanged)
     try:
-        d = yaml.safe_load(_path(root).read_text(encoding="utf-8")) if _path(root).exists() else {}
+        d = _yaml(_path(root)) or {}
     except (OSError, yaml.YAMLError):
         d = {}
     return d if isinstance(d, dict) else {}
@@ -340,11 +343,13 @@ def load_models(root, provider: str, fetch=None) -> dict:
 def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 4000, timeout: int = 300,
              post=None, claude_runner=None) -> dict:
     """One plain-text call with the model chosen for this job. Returns {ok, text, model, provider, connection,
-    tokens_in, tokens_out, usd, error}. Claude on the plan goes through claude -p (no tools, API keys removed)."""
+    tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, usd, error}. tokens_in includes cache reads and writes.
+    Claude on the plan goes through claude -p (no tools, API keys removed)."""
     root = Path(root)
     c = choice(root, task)
     out = {"ok": False, "text": "", "model": c["model"], "provider": c["provider"], "connection": c["connection"],
-           "tokens_in": None, "tokens_out": None, "usd": None, "error": None, "seconds": None}
+           "tokens_in": None, "tokens_out": None, "tokens_cache_read": None, "tokens_cache_write": None, "usd": None,
+           "error": None, "seconds": None}
     t0 = time.time()
     try:
         if on_plan(c):
@@ -360,8 +365,7 @@ def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 400
                 j = send(f"{base}/messages", h, {"model": c["model"], "max_tokens": max_tokens, "system": system,
                                                   "messages": [{"role": "user", "content": prompt}]}, timeout)
                 out["text"] = "".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text")
-                u = j.get("usage") or {}
-                out["tokens_in"], out["tokens_out"] = u.get("input_tokens"), u.get("output_tokens")
+                out.update(_usage(j.get("usage")))
             elif c["provider"] == "google":
                 j = send(f"{base}/models/{c['model']}:generateContent", h,
                          {"systemInstruction": {"parts": [{"text": system}]},
@@ -389,6 +393,32 @@ def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 400
 
 
 _PLAN_STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+# A one-shot call needs only its own system prompt and prompt. These flags stop Claude Code loading user and project
+# settings (hooks, plugins, CLAUDE.md files, memory) and skills, and the call runs from an empty folder so no project
+# files are found. Measured 2 Dec 2026 on a tiny call: 2,336 input tokens from the brand folder, 687 after.
+_PLAN_LEAN = ("--setting-sources", "", "--disable-slash-commands")
+
+
+def _neutral_cwd(root: Path) -> str:
+    """An empty folder outside any project for one-shot calls (the brand folder if it cannot be made)."""
+    import tempfile  # noqa: PLC0415
+    d = Path(tempfile.gettempdir()) / "ai-blocks-oneshot"
+    try:
+        d.mkdir(exist_ok=True)
+        return str(d)
+    except OSError:
+        return str(root)
+
+
+def _usage(u) -> dict:
+    """Token counts from a Claude usage block. tokens_in counts cache reads and writes too (as trace.usage_tokens does),
+    so the console shows what the call really used; the cache parts are kept on their own as well."""
+    if not isinstance(u, dict):
+        return {}
+    n = lambda k: u.get(k) if isinstance(u.get(k), (int, float)) else None  # noqa: E731
+    parts = [n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens")]
+    return {"tokens_in": int(sum(x for x in parts if x is not None)) if any(x is not None for x in parts) else None,
+            "tokens_out": n("output_tokens"), "tokens_cache_write": parts[1], "tokens_cache_read": parts[2]}
 
 
 def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int, runner=None) -> dict:
@@ -401,14 +431,20 @@ def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int,
         raise RuntimeError("the Claude CLI was not found on this computer")
     env = {k: v for k, v in os.environ.items() if k not in _PLAN_STRIP_ENV}
     # On Windows, long prompts (>8 KB) can exceed CreateProcess's 32 KB argv limit; pipe via stdin when running live.
+    # A long system prompt goes in a file for the same reason.
     use_stdin = runner is None and len(prompt) > 8000
-    if use_stdin:
-        argv = [claude or "claude", "-p", "--system-prompt", system, "--tools", "", "--strict-mcp-config",
-                "--permission-mode", "dontAsk", "--output-format", "json", "--no-session-persistence", "--model", model]
-    else:
-        argv = [claude or "claude", "-p", prompt, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
-                "--permission-mode", "dontAsk", "--output-format", "json", "--no-session-persistence", "--model", model]
-    kw: dict = {"cwd": str(root), "capture_output": True, "text": True, "timeout": timeout,
+    cwd = _neutral_cwd(root)
+    sys_file = None
+    if runner is None and len(system) > 8000:
+        import tempfile  # noqa: PLC0415
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", dir=cwd, delete=False) as f:
+            f.write(system)
+            sys_file = f.name
+    argv = [claude or "claude", "-p", *([] if use_stdin else [prompt]),
+            *(["--system-prompt-file", sys_file] if sys_file else ["--system-prompt", system]), "--tools", "",
+            "--strict-mcp-config", *_PLAN_LEAN, "--permission-mode", "dontAsk", "--output-format", "json",
+            "--no-session-persistence", "--model", model]
+    kw: dict = {"cwd": cwd, "capture_output": True, "text": True, "timeout": timeout,
                 "encoding": "utf-8", "errors": "replace", "env": env}
     if use_stdin:
         kw["input"] = prompt
@@ -416,10 +452,13 @@ def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int,
         kw["stdin"] = subprocess.DEVNULL
     if runner is None and sys.platform == "win32":
         kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    p = (runner or subprocess.run)(argv, **kw)
+    try:
+        p = (runner or subprocess.run)(argv, **kw)
+    finally:
+        if sys_file:
+            Path(sys_file).unlink(missing_ok=True)
     j = json.loads(p.stdout or "{}")
-    u = j.get("usage") or {}
     ok = not j.get("is_error") and bool(str(j.get("result") or "").strip())
     return {"ok": ok, "text": str(j.get("result") or "") if ok else "", "usd": j.get("total_cost_usd"),
-            "tokens_in": u.get("input_tokens"), "tokens_out": u.get("output_tokens"),
+            "tokens_in": None, "tokens_out": None, **_usage(j.get("usage")),
             "error": None if ok else str(j.get("result") or p.stderr or "no answer")[:300]}

@@ -19,7 +19,7 @@ from typing import Any
 import duckdb
 from langchain_core.tools import BaseTool, tool
 
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
 from core.memory import safe_query, warehouse
 from core.orchestrator.run import RunContext, run_step
 

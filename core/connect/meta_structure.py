@@ -39,7 +39,7 @@ import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -968,10 +968,6 @@ def sniff(b: bytes, fallback: str) -> str:
     if b[4:8] == b"ftyp":
         return "avif" if b[8:12] in (b"avif", b"avis") else "mp4"
     return fallback
-
-
-def _index_rows(root: Path) -> pd.DataFrame | None:
-    return read(Path(root) / "creative_library" / "media" / "media_index.csv")
 
 
 def _append_index(root: Path, rows: list[dict]) -> None:

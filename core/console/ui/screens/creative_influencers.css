@@ -1,5 +1,5 @@
 /* Influencers & Creator Marketing (screens/creative_influencers.js). Prefix cin-. */
-.cin-wrap { display:grid; gap:var(--sp-4); }
+.cin-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .cin-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 
 .cin-form { display:grid; gap:10px; }

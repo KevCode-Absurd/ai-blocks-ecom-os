@@ -106,7 +106,7 @@ def test_brand_label_and_title(tmp_path):
     assert state.brand_label(_brand(tmp_path, "brand-q", label="Lumen Skin")) == "Lumen Skin"
     plain = _brand(tmp_path, "brand-r")
     assert state.brand_label(plain) == "brand-r"
-    assert state.title(plain) == "AI Blocks Media Buyer \u2014 brand-r"
+    assert state.title(plain) == "AI Blocks D2C OS \u00b7 brand-r"
     assert state.title(None).endswith("choose a brand")
 
 
@@ -122,7 +122,7 @@ def test_app_home_override(monkeypatch, tmp_path):
     monkeypatch.setenv("AIB_DESKTOP_HOME", str(tmp_path))
     assert state.app_home() == tmp_path
     monkeypatch.delenv("AIB_DESKTOP_HOME")
-    assert "MediaBuyer" in str(state.app_home()) or "mediabuyer" in str(state.app_home())
+    assert "D2C-OS" in str(state.app_home()) or "D2C OS" in str(state.app_home()) or "d2c-os" in str(state.app_home())
 
 
 # ------------------------------------------------------------------ links
@@ -204,7 +204,7 @@ def test_start_menu_shortcut_only_when_asked_and_values_through_env(tmp_path, mo
 
     monkeypatch.setattr(shortcut.sys, "platform", "win32")
     r = shortcut.add(tmp_path, tmp_path / "home", runner=runner)
-    assert r["ok"] and r["path"].endswith("AI Blocks Media Buyer.lnk")
+    assert r["ok"] and r["path"].endswith("AI Blocks D2C OS.lnk")
     assert "Start Menu" in seen["env"]["AIB_LNK"] and seen["env"]["AIB_ARGS"] == "-m core.desktop"
     assert seen["env"]["AIB_CWD"] == str(tmp_path) and Path(seen["env"]["AIB_ICON"]).is_file()
     assert str(tmp_path) not in " ".join(seen["cmd"])          # nothing from outside goes into the command text
@@ -284,7 +284,7 @@ def test_build_stages_core_without_tests_caches_or_secrets(tmp_path, monkeypatch
 
 def test_build_check_finds_missing_and_forbidden_files(tmp_path):
     from core.desktop import build
-    f = tmp_path / "AIBlocks-MediaBuyer"
+    f = tmp_path / "AIBlocks-D2C-OS"
     good = [f"{build.APP_NAME}.exe", "app/core/console/serve.py", "app/core/console/ui/index.html",
             "app/core/console/guide.md", "app/core/desktop/app.py", "app/core/sim/static/inter.woff2", "app/python311.dll"]
     for rel in good:

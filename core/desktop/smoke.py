@@ -1,7 +1,7 @@
 """End to end: start the app (the built exe or `python -m core.desktop`) for a brand folder, wait for its server, GET
 the overview, confirm the page's HTML loads, close the app through its channel, and confirm the port is free.
 
-    python -m core.desktop.smoke <brand_folder> [--exe "dist/.../AI Blocks Media Buyer.exe"] [--measure] [--runs 3]
+    python -m core.desktop.smoke <brand_folder> [--exe "dist/.../AI Blocks D2C OS.exe"] [--measure] [--runs 3]
 
 --measure also waits for the window's own timings (core/desktop/app.py --timing) and reads the memory of the app's
 process tree (the app plus its WebView2 processes). Each run gets a fresh app folder unless --home is given (a second

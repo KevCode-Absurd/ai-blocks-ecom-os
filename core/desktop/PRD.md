@@ -1,12 +1,13 @@
-# Desktop app: plan (Phase 10)
+# Desktop app: AI Blocks D2C OS in its own window
 
-The media buyer's console as a real app: double-click an icon, the buyer desk opens in its own window in about a
-second, with the brand's numbers. No terminal, no browser tab, no port numbers.
+The console as a real app: double-click an icon and AI Blocks D2C OS opens in its own window in about a second, with
+the brand's numbers. No terminal, no browser tab, no port numbers. Phones use the same console as an installable web
+app (docs/prds/09-PRD-LEAN-FAST-PREMIUM.md), so there is one codebase.
 
 ## Who and what "done" means
 
-- A media buyer or brand owner on Windows (Mac and Linux run the same code from source).
-- Done: unzip, double-click **AI Blocks Media Buyer**, pick or create a brand once, and the Overview is on screen.
+- A founder, operator or media buyer on Windows (Mac and Linux run the same code from source).
+- Done: unzip, double-click **AI Blocks D2C OS**, pick or create a brand once, and the Overview is on screen.
   Every console screen works inside the window, including uploads, downloads, links and the guide.
 - The always-on agent (nightly pull, rules, tickets) keeps running as a scheduled task whether the window is open or not.
 
@@ -34,8 +35,8 @@ requests, gzip, caches). Rendering is the same Edge engine in every option above
 
 ## Packaging
 
-- PyInstaller one-folder build with an icon and the pack version: `python -m core.desktop build` →
-  `dist/AIBlocks-MediaBuyer-<version>-win64.zip`.
+- PyInstaller one-folder build with an icon and the pack version: `python -m core.desktop build` writes the zip to
+  `dist/` (its folder and app names are set in `core/desktop/build.py` and `core/desktop/__init__.py`).
 - The pack zip (core/pack/bundle.py) includes the app folder for Windows.
 
 ## Speed budget (measured, not guessed)
@@ -84,4 +85,4 @@ What is left, and why:
   server is gone.
 - UI/UX pass on every screen in the window, light and dark, wide and narrow.
 - Speed pass against the budget above.
-- A handoff file for Neon (Gemini) to refine the UI further: `docs/HANDOFF-NEON.md`.
+- UI rules for any further polish: `core/console/DESIGN.md`.

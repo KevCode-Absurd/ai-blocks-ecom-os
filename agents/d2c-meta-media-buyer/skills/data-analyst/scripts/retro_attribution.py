@@ -15,7 +15,6 @@ Months before the store data use the average ratio of the months we have (tag RA
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 

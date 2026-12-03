@@ -1,5 +1,5 @@
 /* Site Speed, Dead App Bloat & Codebase Optimizer (screens/lp_speed.js). Prefix lps-. */
-.lps-wrap { display:grid; gap:var(--sp-4); }
+.lps-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .lps-bar { display:grid; grid-template-columns:1fr auto auto auto; gap:10px; align-items:end; }
 .lps-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
 .lps-fl .field { width:100%; }

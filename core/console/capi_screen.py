@@ -2,7 +2,7 @@
 
     GET  /api/capi          status, keys (names only), gates, sample payloads with their value breakdown, totals per
                             day (value that would be sent vs revenue), tiers, route steps, sent log, errors, switch log
-    GET  /api/capi/guide    docs/agent-pack/PROFIT_TO_META.md as text (the screen shows it in a drawer)
+    GET  /api/capi/guide    docs/PROFIT_TO_META.md as text (the screen shows it in a drawer)
     POST /api/capi/dry_run  (editor) the gate dry run on the last 7 days; saves outputs/capi/gate_dry_run.json
     POST /api/capi/test_send {code?}  (owner) one test event with test_event_code (Events Manager > Test events)
     POST /api/capi/switch   {on}      (owner) the master switch; on only when every gate passes; logged with who
@@ -18,7 +18,7 @@ from pathlib import Path
 from core.capi import send
 
 REPO = Path(__file__).resolve().parents[2]
-GUIDE = REPO / "docs" / "agent-pack" / "PROFIT_TO_META.md"
+GUIDE = REPO / "docs" / "PROFIT_TO_META.md"
 SAMPLE = 6
 LOSS_WORDS = {"cod_rto": ("expected_rto", "Failed COD orders (expected)"),
               "returns": ("expected_returns", "Returns (expected)"),
@@ -79,7 +79,7 @@ def info(root) -> dict:
            "switch_log": send._tail(f / "switch_log.jsonl", 10),  # noqa: SLF001
            "gate_dry_run": send._read_json(f / "gate_dry_run.json"), "test_send": send._read_json(f / "test_send.json"),  # noqa: SLF001
            "worker_config": (root / "capi" / "worker_config.json").exists(), "has_orders": (root / "inputs" / "order_lines.csv").exists(),
-           "guide": "docs/agent-pack/PROFIT_TO_META.md", "events": list(send.OUR_EVENTS), "max_batch": send.MAX_BATCH}
+           "guide": "docs/PROFIT_TO_META.md", "events": list(send.OUR_EVENTS), "max_batch": send.MAX_BATCH}
     if not out["has_orders"]:
         out.update(currency=None, losses=[], samples=[], days=[], tiers={}, totals=None)
         return out
@@ -115,7 +115,7 @@ def info(root) -> dict:
 
 
 def guide() -> dict:
-    return {"path": "docs/agent-pack/PROFIT_TO_META.md",
+    return {"path": "docs/PROFIT_TO_META.md",
             "markdown": GUIDE.read_text(encoding="utf-8") if GUIDE.exists() else "The guide is missing from this pack."}
 
 

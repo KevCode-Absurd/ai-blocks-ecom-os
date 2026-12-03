@@ -7,7 +7,6 @@ whether it stands on real, default or simulated data.
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,10 +16,8 @@ import pandas as pd
 from core.engine.metrics import CostAssumptions, MarginTable, load_cost_assumptions
 from core.engine.products import normalize
 
-REPO = Path(__file__).resolve().parents[2]
-# Which agent pack to use. A fork lives in agents/<its-id>/; `python -m core.pack run` sets AIB_AGENT from the
-# brand's workspace.yaml so every script in that run reads the fork's jobs, rules, tuning and templates.
-AGENT_DIR = Path(os.environ["AIB_AGENT_DIR"]) if os.environ.get("AIB_AGENT_DIR") else REPO / "agents" / os.environ.get("AIB_AGENT", "d2c-meta-media-buyer")
+# Which agent pack to use (AIB_AGENT_DIR / AIB_AGENT): set in core/engine/paths.py, which loads no pandas.
+from core.engine.paths import AGENT_DIR, REPO  # noqa: E402,F401  (re-exported: many modules import them from here)
 
 
 @dataclass

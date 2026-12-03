@@ -1,5 +1,8 @@
 # Running it week to week
 
+The weekly rhythm for AI Blocks D2C OS. The always-on agent does most of this on its own once it is switched on
+([START_HERE.md](START_HERE.md), step 9); the commands below are the same steps by hand.
+
 ## The rhythm
 
 | When | What | Command | Time |
@@ -12,6 +15,19 @@
 | Monthly | Add new store orders and costs; answer the agent's open questions | edit `inputs/`, `brand_brain/13_open_questions.md` | 20 min |
 
 Runs use your Claude plan. A weekly review uses a fair share of a day's plan allowance; the daily check is light.
+
+## The other areas, week to week
+
+| When | Area | What to do |
+|---|---|---|
+| Monday | Overall and Coherence | Read the overall numbers; fix the top mismatch between an ad and its landing page |
+| Weekly | Creative | Brief or make new ads for the angles the Meta review says are working; hand them to Launch |
+| Weekly | Email and SMS | Check the audit and the calendar; review drafts, then push the ones you like to your platform as drafts |
+| Weekly | SEO and pages | Check AI answer visibility and the speed report; review drafted articles and page fixes |
+| Weekly | Tests log | Record what won or lost; the next single change is suggested for you |
+| Weekly (founder mode) | Founder and stock | Read profit after everything and cash; check what to reorder and when |
+
+Every area writes drafts and proposals only. You send, publish and order.
 
 ## Reading the plan
 

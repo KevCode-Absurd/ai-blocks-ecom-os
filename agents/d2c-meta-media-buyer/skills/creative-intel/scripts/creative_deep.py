@@ -46,7 +46,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core.engine.stats import bh, month_adjusted_index, ols, weighted_ratio_ci  # noqa: E402
+from core.engine.stats import bh, month_adjusted_index, ols  # noqa: E402
 from core.engine.tuning import Tuning  # noqa: E402
 from core.engine.workspace import Workspace  # noqa: E402
 from creative_regression import copy_features, manifest_assets, role  # noqa: E402

@@ -201,7 +201,7 @@
     const first = S.setup || d.channel || "email";
     const seg = K.seg(TABS, first, (v) => { S.setup = v; paint(v); }, { small: true, label: "Set up" });
     const card = K.card({ id: "setup", title: "Set up a channel", span: 8, sub: " ", tools: [seg.el], body: box,
-      help: "The exact steps. A filled dot: the brand's files already show that step done. A hollow ring: not yet. Grey: a step you do once outside this console. Full guide: docs/agent-pack/APPROVALS.md." });
+      help: "The exact steps. A filled dot: the brand's files already show that step done. A hollow ring: not yet. Grey: a step you do once outside this console. Full guide: docs/PERMISSIONS.md, section 11." });
     sub = card.querySelector(".k-sub");
     paint(first);
     card._pick = (v) => { S.setup = v; seg.set(v); paint(v); };

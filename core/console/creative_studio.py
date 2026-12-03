@@ -1,6 +1,6 @@
 """Creative Studio v6: 2-Year Gemini Creative Analyzer, 18 Strategy Ideas, Landing Page Routing (#13),
 Reference Winning Creatives, On-Demand Deep Briefs (Settings-Configurable Model), Continuous Replenishment &
-1-Click Google Docs Export (PRD-creative-studio-v6-landing-pages-briefs.md).
+1-Click Google Docs Export (see docs/SPEC.md).
 
 Reverse-engineers what creatives a brand should build next from historical ad performance, visual element tags,
 demographics, category margins, and all 13 Living Brand Playbooks:
@@ -33,7 +33,6 @@ import re
 import secrets
 import shutil
 import subprocess
-import urllib.parse
 from datetime import date, datetime
 from pathlib import Path
 

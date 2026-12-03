@@ -1,5 +1,5 @@
-# One-click setup for Windows. Double-click setup.cmd (it runs this), or run:  powershell -ExecutionPolicy Bypass -File setup.ps1
-# It makes a private Python environment in .venv, installs the agent, checks it, then asks who you are and sets up
+# One-click setup of AI Blocks D2C OS for Windows. Double-click setup.cmd (it runs this), or run:  powershell -ExecutionPolicy Bypass -File setup.ps1
+# It makes a private Python environment in .venv, installs the app, checks it, then asks who you are and sets up
 # your first brand. Run it again any time: it skips what is already done. It never asks for or prints a key.
 param([switch]$SkipTests, [switch]$NoConsole, [Parameter(ValueFromRemainingArguments = $true)] $SetupArgs)
 $ErrorActionPreference = "Continue"   # pip and pytest print warnings on stderr; each step checks its exit code instead
@@ -7,6 +7,7 @@ Set-Location -LiteralPath $PSScriptRoot
 $env:PYTHONIOENCODING = "utf-8"
 
 function Say($t) { Write-Host ""; Write-Host "== $t" -ForegroundColor White }
+Write-Host "AI Blocks D2C OS setup" -ForegroundColor White
 
 Say "1/5  Python"
 $py = $null
@@ -30,16 +31,16 @@ $vpy = (Resolve-Path ".venv\Scripts\python.exe").Path
 if ($LASTEXITCODE -ne 0) { Write-Host "Install failed. Read the lines above, fix, and run setup again." -ForegroundColor Red; exit 1 }
 Write-Host "installed"
 
-Say "3/5  Checking the agent"
+Say "3/5  Checking the install"
 if ($SkipTests) { Write-Host "skipped (-SkipTests)" }
 else {
   & $vpy -m pytest core/test -q -x -p no:cacheprovider
   if ($LASTEXITCODE -ne 0) { Write-Host "A check failed. Send the lines above to whoever gave you this pack." -ForegroundColor Red; exit 1 }
 }
 
-Say "4/5  Claude Code (the agent thinks on your Claude plan)"
+Say "4/5  Claude Code (the AI runs on your Claude plan)"
 if (Get-Command claude -ErrorAction SilentlyContinue) { Write-Host "found. If it is not signed in yet, run 'claude' once and sign in." }
-else { Write-Host "not found. Install it from https://claude.com/claude-code and sign in to your Claude plan. Everything else works without it; questions and reviews need it." -ForegroundColor Yellow }
+else { Write-Host "not found. Install it from https://claude.com/claude-code and sign in to your Claude plan. Everything else works without it; questions, reviews and writing need it." -ForegroundColor Yellow }
 
 Say "5/5  Your business"
 & $vpy -m core.pack setup @SetupArgs
@@ -49,7 +50,7 @@ if (-not $NoConsole) {
   $open = Read-Host "`nOpen the console now? (Y/n)"
   if ($open -notmatch "^[nN]") {
     Start-Process "http://127.0.0.1:8767"
-    Write-Host "Console running at http://127.0.0.1:8767. Close this window to stop it. Next time, double-click open-console.cmd."
+    Write-Host "AI Blocks D2C OS is running at http://127.0.0.1:8767. Close this window to stop it. Next time, double-click open-console.cmd."
     & $vpy -m core.console
   }
 }

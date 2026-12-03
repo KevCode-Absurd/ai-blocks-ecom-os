@@ -1,5 +1,5 @@
 /* Static Ads Studio (screens/creative_static.js). Prefix cst-. */
-.cst-wrap { display:grid; gap:var(--sp-4); }
+.cst-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .cst-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .cst-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 

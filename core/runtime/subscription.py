@@ -23,7 +23,7 @@ from typing import Any
 from claude_agent_sdk import (AgentDefinition, AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher,
                               ResultMessage, SystemMessage, ToolUseBlock, create_sdk_mcp_server, tool)
 
-from core.engine.workspace import AGENT_DIR
+from core.engine.paths import AGENT_DIR
 from core.orchestrator.run import RunContext
 from core.runtime.agent import RUNTIME_DIR, system_prompt
 from core.runtime.tools import make_tools

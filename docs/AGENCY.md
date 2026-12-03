@@ -1,6 +1,6 @@
 # Running many brands: agencies and freelancers
 
-One install can run every brand you manage. Each brand gets its own folder, keys, data, memory, schedule and console
+One install of AI Blocks D2C OS can run every brand you manage. Each brand gets its own folder, keys, data, memory, schedule and console
 view, and the code stops any run for one brand from reading another brand's folder. A single-brand install is just an
 agency with one brand, so you can start with one and add more later.
 

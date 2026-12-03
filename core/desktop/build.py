@@ -2,7 +2,7 @@
 
     python -m core.desktop build [--version X.Y.Z] [--keep]
 
-Output: dist/AIBlocks-MediaBuyer-<version>-win64.zip holding AIBlocks-MediaBuyer/AI Blocks Media Buyer.exe and its
+Output: dist/AIBlocks-D2C-OS-<version>-win64.zip holding AIBlocks-D2C-OS/AI Blocks D2C OS.exe and its
 app/ folder (Python, the window engine's .NET parts, pandas, duckdb, and a clean copy of core/ as source files). The
 version is the pack version (core/desktop/state.py app_version). Work files go to dist/.desktop-build/ (git ignores
 dist/). Needs: pip install -e ".[desktop]".
@@ -31,7 +31,7 @@ from core.desktop.icon import write_ico
 REPO = state.repo_root()
 DIST = REPO / "dist"
 WORK = DIST / ".desktop-build"
-FOLDER = "AIBlocks-MediaBuyer"
+FOLDER = "AIBlocks-D2C-OS"
 CONTENTS = "app"
 
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "test", "tests"}
@@ -63,7 +63,7 @@ def stage_core(dst: Path) -> list[str]:
 
 
 def stage_agents(dst: Path) -> list[str]:
-    """A clean copy of agents/ (launch_defaults.yaml, pause_rules.py, signal_check.py, agent.yaml) — zero brand files."""
+    """A clean copy of agents/ (launch_defaults.yaml, pause_rules.py, signal_check.py, agent.yaml), with zero brand files."""
     if dst.exists():
         shutil.rmtree(dst)
     out = []

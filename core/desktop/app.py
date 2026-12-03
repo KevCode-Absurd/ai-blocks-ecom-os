@@ -72,6 +72,7 @@ class Server:
         self.error: str | None = None
         self.ready = threading.Event()
         self.thread: threading.Thread | None = None
+        self.on_switch = None   # fn(brand folder) after the brand menu switches brands (App remembers it)
 
     @property
     def url(self) -> str:
@@ -111,6 +112,8 @@ class Server:
             except OSError:   # the port was taken between the check and the bind: any free one
                 self.port = state.choose_port(None)
                 self.httpd = make_server(brand, self.port, host="127.0.0.1", bundles=pre.get("bundles"))
+            if self.on_switch is not None:
+                self.httpd.on_brand_switch(self.on_switch)
             self.timing.mark("server_ready")
         except BaseException as e:  # noqa: BLE001
             traceback.print_exc()
@@ -292,7 +295,7 @@ class Api:
         if not state.is_own(url, self._app.server.url):
             return self.open_external(url)
         import webview  # noqa: PLC0415
-        w = webview.create_window(f"{APP_NAME} — Guide" if "/guide" in str(url) else APP_NAME, str(url),
+        w = webview.create_window(f"{APP_NAME} · Guide" if "/guide" in str(url) else APP_NAME, str(url),
                                   width=1100, height=820, js_api=self, background_color=self._app.bg)
         w.events.loaded += lambda: w.run_js(LINKS_JS)
         return True
@@ -452,6 +455,13 @@ class App:
         self.place: dict = {}
         self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
         self.server = Server(state.choose_port(args.port or self.settings.get("port")), self.timing)
+        self.server.on_switch = self.remember_brand
+
+    def remember_brand(self, root: Path) -> None:
+        """The brand menu switched brands: save it now (a crash or a forced close would otherwise reopen the old one)."""
+        if self.settings.get("brand") != str(root):
+            self.settings["brand"] = str(root)
+            state.save_settings(self.home, self.settings)
 
     # ---- brand and server
     def open_brand(self, folder: Path | None) -> None:

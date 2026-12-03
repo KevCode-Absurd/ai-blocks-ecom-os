@@ -40,7 +40,7 @@ def add(repo: Path, home: Path, runner=subprocess.run) -> dict:
     lnk = start_menu_dir() / f"{APP_NAME}.lnk"
     lnk.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "AIB_LNK": str(lnk), "AIB_TARGET": t["target"], "AIB_ARGS": t["args"], "AIB_CWD": t["cwd"],
-           "AIB_ICON": t["icon"], "AIB_DESC": "The media buyer's console"}
+           "AIB_ICON": t["icon"], "AIB_DESC": "Your whole D2C brand in one app"}
     r = runner(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS], env=env, capture_output=True, text=True,
                timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0:

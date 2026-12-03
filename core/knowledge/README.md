@@ -1,7 +1,7 @@
 # core/knowledge
 
 Playbook Cards: 60-400 word, own-words, numbered claims the agent retrieves before it reasons. No naive RAG over raw
-transcripts. Compiled cards live in `knowledge/playbooks/meta/` on this computer (`/knowledge/` is gitignored).
+transcripts. Compiled cards live in `knowledge/playbooks/meta/` and are tracked in git with the rest of `knowledge/`.
 
 | File | What it does |
 | --- | --- |

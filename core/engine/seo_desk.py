@@ -3413,17 +3413,15 @@ def _md_to_html_body(md: str) -> str:
     out: list[str] = []
     in_ul = False
     in_tbl = False
-    tbl_hdr_done = False
 
     def _close_lists():
-        nonlocal in_ul, in_tbl, tbl_hdr_done
+        nonlocal in_ul, in_tbl
         if in_ul:
             out.append("</ul>")
             in_ul = False
         if in_tbl:
             out.append("</tbody></table>")
             in_tbl = False
-            tbl_hdr_done = False
 
     def _fmt_inline(s: str) -> str:
         esc = _html.escape(s)
@@ -3449,7 +3447,6 @@ def _md_to_html_body(md: str) -> str:
                 continue
             if not in_tbl:
                 in_tbl = True
-                tbl_hdr_done = True
                 out.append("<table><thead><tr>" + "".join(f"<th>{_fmt_inline(c)}</th>" for c in cells) + "</tr></thead><tbody>")
             else:
                 out.append("<tr>" + "".join(f"<td>{_fmt_inline(c)}</td>" for c in cells) + "</tr>")
@@ -3457,7 +3454,6 @@ def _md_to_html_body(md: str) -> str:
         if in_tbl:
             out.append("</tbody></table>")
             in_tbl = False
-            tbl_hdr_done = False
         if ln.startswith("### "):
             _close_lists()
             out.append(f"<h3>{_fmt_inline(ln[4:])}</h3>")

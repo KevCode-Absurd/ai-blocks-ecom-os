@@ -31,15 +31,80 @@ import yaml
 
 _build_lock = threading.Lock()
 JOB = {"state": "idle", "started": None, "finished": None, "message": ""}
+_REQ = threading.local()   # serve.py's read scope (read_scope below)
+
+
+class read_scope:
+    """`with api.read_scope():` around one GET. Opening the warehouse file costs about 0.1 s on a big brand, but DuckDB
+    reuses a database that is already open in this process. So the first _ro() of a warehouse inside the scope also
+    opens one anchor connection; every later _ro() in the same GET opens in well under a millisecond. Each caller still
+    gets its own connection (results never mix). The anchors close when the scope ends, so the daily run can write."""
+
+    def __enter__(self):
+        self.outer = getattr(_REQ, "anchors", None) is not None
+        if not self.outer:
+            _REQ.anchors = {}
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if not self.outer:
+            _release()
+
+
+def _release(key: str | None = None) -> None:
+    anchors = getattr(_REQ, "anchors", None) or {}
+    for k in [key] if key else list(anchors):
+        con = anchors.pop(k, None)
+        if con is not None:
+            try:
+                con.close()
+            except Exception:  # noqa: BLE001
+                pass
+    if key is None:
+        _REQ.anchors = None
 
 
 def _ro(root: Path):
     from core.memory.warehouse import connect  # noqa: PLC0415
-    return connect(Path(root) / "warehouse.duckdb", read_only=True)
+    path = Path(root) / "warehouse.duckdb"
+    anchors = getattr(_REQ, "anchors", None)
+    if anchors is not None:
+        key = str(path.resolve())
+        if key not in anchors:
+            anchors[key] = connect(path, read_only=True)
+    return connect(path, read_only=True)
+
+
+_TUNING: dict = {}   # brand -> (stamps of the three tuning files, Tuning)
+
+
+def _stamp(p: Path):
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def tuning(root: Path):
+    """The brand's Tuning (core/engine/tuning.py) for a read screen, kept until one of its three YAML files changes
+    (parsing them takes about 0.1 s). Read values from it; never change it. Safety switches read Tuning() directly."""
+    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    root = Path(root)
+    key = tuple(_stamp(p) for p in (AGENT_DIR / "tuning.yaml", root / "tuning.expert.yaml", root / "tuning.yaml"))
+    hit = _TUNING.get(str(root.resolve()))
+    if hit and hit[0] == key:
+        return hit[1]
+    t = Tuning(root)
+    _TUNING[str(root.resolve())] = (key, t)
+    return t
 
 
 def _rw(root: Path):
     from core.memory.warehouse import connect, init_schema  # noqa: PLC0415
+    if getattr(_REQ, "anchors", None):   # DuckDB will not open a file for writing while this process holds it read-only
+        _release(str((Path(root) / "warehouse.duckdb").resolve()))
     con = connect(Path(root) / "warehouse.duckdb")
     init_schema(con)
     return con

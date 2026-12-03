@@ -1,6 +1,8 @@
-# PRD: the media buyer's desk (console v2)
+# PRD: the Meta ads desk (the media buyer's desk)
 
-Owner: Kevin. Written 29 Nov 2026. Branch `claude/buyer-v2`. Status: in build.
+Written 29 Nov 2026; built. This is the spec of the Meta Ads area of AI Blocks D2C OS (the Meta Ads group in the
+sidebar). Code comments cite its section numbers, so keep them stable. The other areas are specified in `docs/prds/`;
+how they fit together is `docs/SPEC.md`.
 
 ## 1. The problem
 

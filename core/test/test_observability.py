@@ -1,4 +1,4 @@
-"""Observability (NEXT_BUILD 3b): one meter, the budget gate, the dashboard, run checks, the release gate, the agent
+"""Observability (docs/SPEC.md): one meter, the budget gate, the dashboard, run checks, the release gate, the agent
 reading its own traces, and the optional review. Temporary brands; every Claude subprocess is faked."""
 
 from __future__ import annotations

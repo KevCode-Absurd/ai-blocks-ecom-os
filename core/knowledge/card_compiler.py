@@ -68,12 +68,6 @@ def docx_lines(path: Path) -> list[str]:
     return out
 
 
-def source_text(path: Path) -> str:
-    if path.suffix.lower() == ".docx":
-        return "\n".join(docx_lines(path))
-    return path.read_text(encoding="utf-8", errors="ignore")
-
-
 def parse_header(lines: list[str]) -> tuple[dict, list[str]]:
     """key: value lines inside --- fences or after a 'Header.' line, at the top of the document. Returns (fields,
     problems). Lists like [MCR, MEA] become lists; a value continued on the next line is joined."""

@@ -1,6 +1,6 @@
 /* Settings, Models panel (screens/models.js). Ink only, like Channels: a filled dot is ready, a ring is not. */
 
-.mdl-wrap { display:grid; gap:var(--sp-4); }
+.mdl-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
 .mdl-grid { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:var(--sp-3); }
 .mdl-p { display:grid; align-content:start; gap:8px; padding:14px 16px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); min-width:0; }
 .mdl-p.ok { border-color:var(--line-2, var(--line)); }

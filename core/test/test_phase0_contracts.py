@@ -22,13 +22,21 @@ AGENT_DIR = REPO / "agents" / AGENT
 
 # ------------------------------------------------------------------ contracts
 
+def _agent_copy(tmp_path: Path, *files: str) -> Path:
+    """Only the pack files a check reads (copying the whole pack made each test slower for nothing)."""
+    a = tmp_path / AGENT
+    a.mkdir()
+    for f in files:
+        shutil.copy2(AGENT_DIR / f, a / f)
+    return a
+
+
 def test_all_pack_contracts_pass():
     assert contracts.check_all(AGENT) == []
 
 
 def test_tuning_cannot_loosen_a_hard_rule(tmp_path):
-    a = tmp_path / AGENT
-    shutil.copytree(AGENT_DIR, a, ignore=shutil.ignore_patterns("__pycache__"))
+    a = _agent_copy(tmp_path, "tuning.yaml")
     t = yaml.safe_load((a / "tuning.yaml").read_text(encoding="utf-8"))
     t["decisions"]["max_scale_pct_48h"]["max"] = 35        # rules.md R4 says 20
     t["decisions"]["kill_floor_cpa_multiple"]["min"] = 1.0  # rules.md R5 says 1.5
@@ -39,8 +47,7 @@ def test_tuning_cannot_loosen_a_hard_rule(tmp_path):
 
 
 def test_tuning_default_outside_its_range_is_caught(tmp_path):
-    a = tmp_path / AGENT
-    shutil.copytree(AGENT_DIR, a, ignore=shutil.ignore_patterns("__pycache__"))
+    a = _agent_copy(tmp_path, "tuning.yaml")
     t = yaml.safe_load((a / "tuning.yaml").read_text(encoding="utf-8"))
     t["creative"]["library_min_spend"]["value"] = 1
     (a / "tuning.yaml").write_text(yaml.safe_dump(t), encoding="utf-8")
@@ -53,8 +60,7 @@ def test_data_contract_requires_all_three_margin_tiers():
 
 
 def test_data_contract_refuses_paths_outside_the_brand(tmp_path):
-    a = tmp_path / AGENT
-    shutil.copytree(AGENT_DIR, a, ignore=shutil.ignore_patterns("__pycache__"))
+    a = _agent_copy(tmp_path, "data_contract.yaml")
     d = yaml.safe_load((a / "data_contract.yaml").read_text(encoding="utf-8"))
     d["inputs"]["meta_daily"]["files"] = ["../brand-01/meta/insights_campaign_daily.csv"]
     (a / "data_contract.yaml").write_text(yaml.safe_dump(d), encoding="utf-8")
@@ -75,7 +81,10 @@ def test_brand_list_rejects_bad_ids_and_duplicates(tmp_path):
 
 def _mini_repo(tmp_path: Path) -> Path:
     r = tmp_path / "repo"
-    shutil.copytree(AGENT_DIR, r / "agents" / AGENT, ignore=shutil.ignore_patterns("__pycache__", "manifest.json"))
+    ag = r / "agents" / AGENT
+    ag.mkdir(parents=True)
+    for f in ("agent.yaml", "rules.md", "validators.py", "tuning.yaml"):   # a few real pack files, not all of them
+        shutil.copy2(AGENT_DIR / f, ag / f)
     (r / "core").mkdir(parents=True)
     (r / "core" / "engine.py").write_text("x = 1\n", encoding="utf-8")
     (r / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
@@ -238,4 +247,34 @@ def test_the_pack_names_no_client_brand():
                     and "test" not in p.parts:
                 text = p.read_text(encoding="utf-8", errors="ignore").lower()
                 hits += [f"{p.relative_to(REPO).as_posix()}: {n}" for n in names if n in text]
+    assert hits == []
+
+
+# Older docs that still name a client, until the docs clean-up rewrites them. Take a line out once its file is
+# clean, and never add one: a new file that names a client fails.
+DOCS_STILL_NAMING_A_CLIENT: set[str] = set()
+WALL_ROOTS = ("agents", "core", "knowledge", "docs", ".claude", "workers")
+WALL_SUFFIX = {".py", ".md", ".yaml", ".yml", ".json", ".jsonl", ".csv", ".txt", ".toml", ".js", ".html", ".css",
+               ".cmd", ".sh", ".ps1"}
+WALL_SKIP = {"__pycache__", "node_modules", ".pytest_cache", ".wrangler"}
+
+
+def test_no_client_name_in_code_tests_docs_or_knowledge():
+    """No client brand in what the repo ships or keeps: core/ (tests too), agents/, knowledge/, docs/, .claude/,
+    workers/ and the root files. Works without client folders (hashed names) and also checks the ones on this
+    machine."""
+    from core.test.conftest import name_hits  # noqa: PLC0415
+
+    files = [p for p in REPO.iterdir() if p.is_file() and p.suffix in WALL_SUFFIX]
+    for r in WALL_ROOTS:
+        files += [p for p in (REPO / r).rglob("*") if p.is_file() and p.suffix in WALL_SUFFIX
+                  and not WALL_SKIP & set(p.parts) and p.name != ".embeddings.json"]
+    hits = []
+    for p in files:
+        rel = p.relative_to(REPO).as_posix()
+        if rel in DOCS_STILL_NAMING_A_CLIENT:
+            continue
+        found = name_hits(p.read_text(encoding="utf-8", errors="ignore"))
+        if found:
+            hits.append(f"{rel}: {', '.join(found)}")
     assert hits == []

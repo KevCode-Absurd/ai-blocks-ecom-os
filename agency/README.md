@@ -1,6 +1,7 @@
 # agency
 
-The brand switcher for one install. A single brand is just an agency with one brand.
+The brand switcher for one install of AI Blocks D2C OS. A single brand is just an agency with one brand.
+The full guide is `docs/AGENCY.md`.
 
 | File | In git? | What it holds |
 |---|---|---|

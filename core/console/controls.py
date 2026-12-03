@@ -63,8 +63,27 @@ def _log_path(root: Path) -> Path:
     return Path(root) / "outputs" / "act" / "controls.jsonl"
 
 
-def config(root: Path) -> dict:
-    """act.dry_run from the brand's tuning (true unless the owner said go live) and the Meta route from connections.yaml."""
+_ROUTE: dict = {}   # brand -> (file stamps, (route, account id)): parsing the tuning YAML takes about 0.1 s
+
+
+def _stamp(p: Path):
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _route(root: Path) -> tuple[str, str]:
+    """The Meta route and account id from the tuning files and connections.yaml, worked out again when one changes."""
+    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    root = Path(root)
+    k = str(root.resolve())
+    key = tuple(_stamp(p) for p in (AGENT_DIR / "tuning.yaml", root / "tuning.expert.yaml", root / "tuning.yaml",
+                                    root / "connections.yaml"))
+    hit = _ROUTE.get(k)
+    if hit and hit[0] == key:
+        return hit[1]
     from core.act import refresh  # noqa: PLC0415
     from core.connect import connections  # noqa: PLC0415
     s = refresh.settings(root)
@@ -73,10 +92,17 @@ def config(root: Path) -> dict:
     except Exception:  # noqa: BLE001
         meta = {}
     r = str(meta.get("route") or s.get("route") or "mcp").lower()
-    route = "api" if r in ("api", "token") else "mcp"
+    val = ("api" if r in ("api", "token") else "mcp", str(meta.get("account_id") or ""))
+    _ROUTE[k] = (key, val)
+    return val
+
+
+def config(root: Path) -> dict:
+    """The Ads Manager mode (read = dry run, read fresh on every call) and the Meta route from connections.yaml."""
+    route, account_id = _route(root)
     from core.console import manager  # noqa: PLC0415  (read / draft / publish, set on the Ads Manager)
     m = manager.mode(root)
-    return {"dry_run": m == "read", "mode": m, "route": route, "account_id": str(meta.get("account_id") or "")}
+    return {"dry_run": m == "read", "mode": m, "route": route, "account_id": account_id}
 
 
 # ------------------------------------------------------------------ the Ads screen's data

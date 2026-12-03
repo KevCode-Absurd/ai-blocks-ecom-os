@@ -200,6 +200,10 @@ def test_ladder_without_reviews_shows_no_stars_or_fake_quotes(brand, snap):
     quotes = next(t for t in lad["tweaks"] if t["id"] == "s2_customer_quote_bar")
     assert "quotes" not in quotes["title"].lower()
     assert "Standard" not in quotes["html_patch"]
+    # No reviews on file: a marked gap for the owner, never brand promises dressed up as quote cards
+    assert "[Add:" in quotes["html_patch"] and "From Example Craft" not in quotes["html_patch"]
+    risk = next(t for t in lad["tweaks"] if t["id"] == "s1_risk_reversal")
+    assert "Backed by" not in risk["new_copy"] and "support" not in risk["new_copy"].lower()
 
 
 def test_ladder_unknown_page_and_missing_snapshot(brand, snap):

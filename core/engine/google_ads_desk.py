@@ -279,13 +279,6 @@ def _has_table(con: duckdb.DuckDBPyConnection, schema: str, table: str) -> bool:
     return bool(row)
 
 
-def _table_cols(con: duckdb.DuckDBPyConnection, schema: str, table: str) -> set[str]:
-    try:
-        return {str(r[0]).lower() for r in con.execute(f"DESCRIBE {schema}.{table}").fetchall()}
-    except Exception:  # noqa: BLE001
-        return set()
-
-
 # ------------------------------------------------------------------ Brand Brain context extraction
 
 def _load_brand_context(root: Path) -> dict[str, Any]:
@@ -555,7 +548,6 @@ def _read_ga4_telemetry(root: Path, frm_used: str | None = None, to_used: str | 
         try:
             con = duckdb.connect(str(db_path), read_only=True)
             if _has_table(con, "ga4", "traffic_daily"):
-                tcols = _table_cols(con, "ga4", "traffic_daily")
                 df_t = con.execute("SELECT * FROM ga4.traffic_daily").df()
                 if not df_t.empty:
                     df_t.columns = [c.lower() for c in df_t.columns]
