@@ -1088,7 +1088,7 @@
   const ORDER = [
     "brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat",
     "crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding",
-    "today", "manager", "actions", "analysis", "plan", "launch", "playbooks",
+    "today", "manager", "actions", "analysis", "plan", "launch", "playbooks", "history",
     "google-overview", "google-keywords", "google-audit",
     "creative-static", "creative-video", "creative-influencers", "creative-google",
     "seo-geo", "seo-audit", "seo-content",
@@ -1102,7 +1102,7 @@
     "crm-today": "Clients & pipeline", "crm-pipeline": "Clients & pipeline", "crm-calls": "Clients & pipeline", "crm-reps": "Clients & pipeline", "crm-learning": "Clients & pipeline",
     "crm-contracts": "Clients & pipeline", "crm-onboarding": "Clients & pipeline",
     today: "Meta Ads", manager: "Meta Ads", actions: "Meta Ads", analysis: "Meta Ads",
-    plan: "Meta Ads", launch: "Meta Ads", playbooks: "Meta Ads",
+    plan: "Meta Ads", launch: "Meta Ads", playbooks: "Meta Ads", history: "Meta Ads",
     "google-overview": "Google Ads",
     "google-keywords": "Google Ads",
     "google-audit": "Google Ads",
@@ -1143,7 +1143,7 @@
   }
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
-  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder", "founder-stock"]);
+  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder", "founder-stock", "history"]);
   const moneyOff = (id) => state.money === false && MONEY_SCREENS.has(id);
 
   /** a screen may set when(state) -> false to stay out of the nav for this brand (Founder: state.brand.founder_mode) */
@@ -1328,6 +1328,7 @@
         analysis: ["/api/desk/campaigns", "/api/desk/analysis?scope=account"],
         plan: ["/api/desk/plan"],
         playbooks: ["/api/desk/playbooks"],
+        history: ["/api/desk/history"],
         valuerules: ["/api/desk/value-rules"],
         signals: ["/api/signals"],
         sources: ["/api/sources"],

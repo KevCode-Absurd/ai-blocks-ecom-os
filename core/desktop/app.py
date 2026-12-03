@@ -363,10 +363,35 @@ class Api:
         out.write_bytes(data)
         return {"ok": True, "path": str(out), "filename": out.name}
 
+    def save_history_pdf(self):
+        """Save the brand's account history PDF (core/engine/account_history.py) via the native Save dialog."""
+        import webview  # noqa: PLC0415
+        from core.engine import account_history  # noqa: PLC0415
+
+        root = self._app.server.brand_root() or self._app.brand
+        if root is None:
+            return {"error": "No brand is open."}
+        try:
+            data, _mime, fname = account_history.pdf_bytes(root)
+        except ValueError as e:
+            return {"error": str(e)}
+        dl_dir = Path.home() / "Downloads"
+        if not dl_dir.is_dir():
+            dl_dir = Path.home()
+        got = self._app.window.create_file_dialog(webview.FileDialog.SAVE, directory=str(dl_dir), save_filename=fname,
+                                                  file_types=("PDF (*.pdf)",))
+        if not got:
+            return {"cancelled": True}
+        out = Path(got[0] if isinstance(got, (list, tuple)) else got)
+        if out.suffix.lower() != ".pdf":
+            out = out.with_suffix(".pdf")
+        out.write_bytes(data)
+        return {"ok": True, "path": str(out), "filename": out.name}
+
     def open_file(self, path: str) -> bool:
-        """Open a saved local export file (.xlsx, .csv, .md, .html) with the OS default app."""
+        """Open a saved local export file (.xlsx, .csv, .md, .html, .pdf) with the OS default app."""
         p = Path(str(path or ""))
-        if not p.is_file() or p.suffix.lower() not in (".xlsx", ".csv", ".md", ".html"):
+        if not p.is_file() or p.suffix.lower() not in (".xlsx", ".csv", ".md", ".html", ".pdf"):
             return False
         if sys.platform == "win32":
             os.startfile(str(p))  # noqa: S606

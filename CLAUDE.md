@@ -52,6 +52,7 @@ you run anything, and never carry a fact, a number or a file from one brand into
 | Answer a question | `python -m core.runtime.ask clients/<brand> "<question>"`, or read the latest outputs and answer the same way |
 | Interview the owner | Follow `agents/d2c-meta-media-buyer/runtime/interview.md` |
 | Rebuild the report | `python agents/d2c-meta-media-buyer/skills/record-keeper/scripts/build_owner_report.py clients/<brand>` |
+| Build the account history report | `python -m core.pack history <brand>` (HTML + PDF in `clients/<brand>/outputs/account_history/`; console: Meta Ads > Account history) |
 | Record a decision | `python -m core.pack.decide approve|reject <brand> <ticket> --why "..."` (the owner's words only) |
 | Set up from scratch | Follow `docs/START_HERE.md` step by step with the owner |
 | Switch on the always-on agent | `python -m core.alwayson init <brand>`, then `python -m core.alwayson install <brand>` (prints the scheduler command; the owner runs it) |
