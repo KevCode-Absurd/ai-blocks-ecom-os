@@ -443,6 +443,12 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
     run["checks"] = checks(root, conn, today)
     if (run["fetch"].get("costs") or {}).get("gold_check"):  # sheet gold rate vs the agent's own daily price
         run["checks"]["gold_check"] = run["fetch"]["costs"]["gold_check"]
+    try:   # the account history report, built once when the brand's Meta history first lands (local data only)
+        from core.engine import account_history
+        if account_history.needs_first_build(root):
+            run["account_history"] = metered("account history report", root, account_history.build_on_sync, root)
+    except Exception as e:  # noqa: BLE001  (never stops the sync)
+        run["account_history"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     run["waiting_on_owner"] = waiting(root, conn, run["checks"]) + step_errors(run)
     run["finished"] = datetime.now().isoformat(timespec="seconds")
     out = root / "outputs" / "sync"

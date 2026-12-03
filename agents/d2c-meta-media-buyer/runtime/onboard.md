@@ -56,8 +56,11 @@ business's website, its public ads, and the files in its folder. You never chang
 7. **Machine summary.** Update `clients/<brand>/brand_brain.json` (schema: `core/memory/brand_brain.schema.json`) from
    the files: name, category, currency, price tier, store platform, markets.
 8. **Check.** Run `python -m core.pack doctor <brand>` and read its output.
+9. **Account history.** The first sync with Meta data builds the account history report: a PDF of everything the
+   ad accounts have done so far, for whoever takes them on. If `clients/<brand>/outputs/account_history/report.pdf`
+   is missing, run `python -m core.pack history <brand>`. It is in the console under Meta Ads > Account history.
 
 ## Finish
 Tell the owner, in plain words: what you filled, what you could not find, and the questions only they can answer
 (margins, costs, targets, promises they make, their rules for buying ads). Point them to `docs/EXPERT_INTERVIEW.md`
-for the rest.
+for the rest, and to the account history PDF for what the ad accounts have done so far.

@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 os.environ.setdefault("ECOMOS_AI_OFF", "1")
+os.environ.setdefault("ECOMOS_PDF_OFF", "1")   # no test starts a browser to print a PDF (core/engine/account_history.py)
 
 REPO = Path(__file__).resolve().parents[2]
 

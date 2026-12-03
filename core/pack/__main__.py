@@ -10,6 +10,7 @@
     python -m core.pack switch <brand>                                  make <brand> the active brand
     python -m core.pack sync <brand> [--plan] [--no-fetch] [--full]   fetch what is new, load the warehouse, check, report
     python -m core.pack costs <brand> <file> [--as-of D] [--activate]   match a SKU cost sheet to sold products
+    python -m core.pack history <brand> [--ai] [--no-pdf]              the account history report (HTML + PDF) for a new buyer
     python -m core.pack contracts                                       check agent.yaml, tuning.yaml, data_contract.yaml, brands, manifest
     python -m core.pack manifest [--check]                              write, or check, agents/<agent>/manifest.json (SHA-256 per file)
     python -m core.pack pull  <brand> --account act_<id> [--since YYYY-MM-DD] [--refresh] [--dry-run]  read-only Meta pull into meta/
@@ -265,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
     add_costs(sub)
     from core.engine.cost_index import add_parser as add_cost_index
     add_cost_index(sub)
+    from core.engine.account_history import add_parser as add_history
+    add_history(sub)
     p = sub.add_parser("manifest")
     p.add_argument("--agent", default="d2c-meta-media-buyer")
     p.add_argument("--check", action="store_true")
