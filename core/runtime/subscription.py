@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ SECRET_NAMES = (".env", ".dev.vars", "credentials", ".mcp.json")
 # Superseded, simulated or test-value files stay on disk for history; no tool reads them for an answer.
 SUPERSEDED = ("/brand_brain/archive/", "/inputs/simulated/", "_test.", "_test_")
 API_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+VIRTUAL_ROOT = re.compile(r"(?<![\w.-])/(workspace|agent)/")   # a virtual path in a prompt or tool result
 
 
 class Paths:
@@ -49,7 +51,10 @@ class Paths:
         self.out = (ctx.ws.outputs / "agent").resolve()
 
     def real(self, text: str) -> str:
-        return text.replace("/workspace/", self.ws.as_posix() + "/").replace("/agent/", self.agent.as_posix() + "/")
+        """One pass, and only where a virtual path starts: `/workspace/outputs/agent/brief.md` keeps its
+        `outputs/agent/` (two chained replaces turned it into the pack's folder)."""
+        roots = {"workspace": self.ws.as_posix() + "/", "agent": self.agent.as_posix() + "/"}
+        return VIRTUAL_ROOT.sub(lambda m: roots[m.group(1)], text)
 
     def virtual(self, p: str) -> str:
         q = Path(p).resolve().as_posix() if p else ""
@@ -134,6 +139,13 @@ def _subagents(paths: Paths, model: str) -> dict[str, AgentDefinition]:
     }
 
 
+def tool_names_note(mcp_names: list[str]) -> str:
+    """The prompt's list of tool names, built from the tools this run really has (so none is left out)."""
+    names = ", ".join(f"`{n}`" for n in mcp_names)
+    return (f"\n\n## Tool names here\nYour tools are {names}; read files with `Read` (use offset and limit for long "
+            "files), write the brief with `Write`, and call subagents with the subagent tool.")
+
+
 def _jsonable(m: Any) -> Any:
     if is_dataclass(m):
         return {"type": type(m).__name__, **{k: _jsonable(v) for k, v in asdict(m).items()}}
@@ -149,10 +161,7 @@ async def _run(ctx: RunContext, model: str, ask: str, audit: dict, run_dir: Path
     server = create_sdk_mcp_server(SERVER, tools=_mcp_tools(ctx, audit, paths))
     mcp_names = [f"mcp__{SERVER}__{n}" for n in make_tools(ctx, {}).keys()]
     rules = (AGENT_DIR / "rules.md").read_text(encoding="utf-8")
-    prompt = paths.real(system_prompt(ctx)) + "\n\n## rules.md (always applies)\n\n" + rules + (
-        "\n\n## Tool names here\nYour tools are `mcp__aib__run_job_step`, `mcp__aib__query_warehouse`, `mcp__aib__get_cards`, `mcp__aib__read_cards`, `mcp__aib__similar_ads`, "
-        "`mcp__aib__draft_ticket`, `mcp__aib__notify_owner`; read files with `Read` (use offset and limit for long files), "
-        "write the brief with `Write`, and call subagents with the subagent tool.")
+    prompt = paths.real(system_prompt(ctx)) + "\n\n## rules.md (always applies)\n\n" + rules + tool_names_note(mcp_names)
 
     async def pre_tool(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
         reason = guard(paths, input_data.get("tool_name", ""), input_data.get("tool_input") or {})

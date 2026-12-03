@@ -14,6 +14,8 @@ Gates, all in code, in this order:
   3. an `approved` event for this ticket in the ledger (R2): from the owner, or from the actor `autonomy` when the
      owner's standing approval covers it (kind `auto_approved`)
   4. act.dry_run false in the brand's tuning (true by default: the plan is written, nothing is sent)
+Exactly once: a ticket with an `executed` row is never written again; an API write logs a `note` of kind `intent`
+first, and an intent with no `executed` after it (a crash mid-write) is read back from Meta before anything is sent.
 After the write: `executed` with the before-state, then a read-back from Meta -> an `outcome` event with kind
 `verified` or `readback_mismatch`.
 Undo replays the before-state as its own approved write.
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -319,9 +322,49 @@ def mismatches(expected: dict, live_after: dict) -> list[str]:
     return bad
 
 
+def executed_at(con, ticket_id: str) -> str | None:
+    """When the ticket's change was made (its first `executed` row), or None if it never was."""
+    r = con.execute("SELECT created_at FROM decision_ledger WHERE ticket_id = ? AND event_type = 'executed' "
+                    "ORDER BY seq LIMIT 1", [ticket_id]).fetchone()
+    return f"{str(r[0])[:16]} UTC" if r else None
+
+
+def open_intent(con, ticket_id: str) -> dict | None:
+    """The last write intent with no `executed` after it: a write that started and was never confirmed (a crash)."""
+    rows = con.execute("SELECT event_type, CAST(payload AS VARCHAR) FROM decision_ledger WHERE ticket_id = ? "
+                       "AND event_type IN ('note', 'executed') ORDER BY seq", [ticket_id]).fetchall()
+    pending = None
+    for ev, pl in rows:
+        if ev == "executed":
+            pending = None
+            continue
+        p = json.loads(pl or "{}")
+        if p.get("kind") == "intent":
+            pending = p
+    return pending
+
+
+def _read_fields(expected: dict) -> list[str]:
+    return sorted({*expected, "configured_status"} - {"enhancements_on"})
+
+
+def _reconcile(con, plan: dict, executor, rec: dict, actor: str, intent: dict) -> dict | None:
+    """After a crash mid-write: read the entity back. If Meta already shows the change, record it once (route
+    `reconciled`) and verify; return None when the write still has to be made."""
+    expected = plan["readback"] or plan["after"]
+    live = normalise_live(executor.read(plan["entity_id"], _read_fields(expected)))
+    if not expected or mismatches(expected, live):
+        return None
+    append_event(con, ticket_id=plan["ticket_id"], event_type="executed", actor=actor,
+                 payload={**rec, "route": "reconciled", "intent_id": intent.get("intent_id"), "receipt": {}})
+    return {**verify(con, plan, live), "reconciled": True}
+
+
 def execute(con, root: Path, prepared: dict, *, dry_run: bool, executor: ApiExecutor | None = None,
             actor: str = "deployer", entity_name: str | None = None) -> dict:
-    """Make the change. With no executor the connector route is used: the calls are queued for the AI to run."""
+    """Make the change, exactly once. With no executor the connector route is used: the calls are queued for the AI
+    to run. A ticket that already has an `executed` row is never written again. An API write logs an intent first;
+    if an intent has no `executed` after it (the app stopped mid-write), Meta is read back before anything is sent."""
     plan = prepared["plan"]
     if prepared["status"] not in ("ready", "draft_only"):
         return {"done": False, "why": f"not ready: {prepared['status']} ({prepared.get('why', '')})"}
@@ -333,6 +376,9 @@ def execute(con, root: Path, prepared: dict, *, dry_run: bool, executor: ApiExec
         (out_dir / "dry_run").mkdir(exist_ok=True)
         (out_dir / "dry_run" / f"{plan['ticket_id']}.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
         return {"done": False, "dry_run": True, "why": "act.dry_run is on: the exact change is written, nothing sent"}
+    when = executed_at(con, plan["ticket_id"])
+    if when:
+        return {"done": False, "already": True, "why": f"already made {when}"}
     rec = {"op": plan["op"], "ticket_id": plan["ticket_id"], "entity_type": plan["entity_type"],
            "entity_id": plan["entity_id"], "entity_name": entity_name, "before": plan["before"], "after": plan["after"]}
     if executor is None:
@@ -346,10 +392,22 @@ def execute(con, root: Path, prepared: dict, *, dry_run: bool, executor: ApiExec
         return {"done": False, "queued": True, "why": "queued for the Meta connector; record the receipt after"}
     if not plan["api"]:
         return {"done": False, "why": "this change is connector-only"}
+    pending = open_intent(con, plan["ticket_id"])
+    if pending is not None:
+        done = _reconcile(con, plan, executor, rec, actor, pending)
+        if done is not None:
+            return done
+        if plan["op"] == "duplicate_draft":   # a copy cannot be read back, so a second write could make a second copy
+            return {"done": False, "why": "a copy was started earlier and never confirmed; check Ads Manager for it "
+                                          "before trying again"}
+    intent_id = uuid.uuid4().hex[:12]
+    append_event(con, ticket_id=plan["ticket_id"], event_type="note", actor=actor,
+                 payload={"kind": "intent", "intent_id": intent_id, "op": plan["op"], "entity_id": plan["entity_id"],
+                          "before": plan["before"], "after": plan["after"]})
     receipt = executor.run(plan)
     append_event(con, ticket_id=plan["ticket_id"], event_type="executed", actor=actor,
-                 payload={**rec, "route": "api", "receipt": receipt})
-    live_after = normalise_live(executor.read(plan["entity_id"], sorted({*plan["readback"], "configured_status"} - {"enhancements_on"})))
+                 payload={**rec, "route": "api", "intent_id": intent_id, "receipt": receipt})
+    live_after = normalise_live(executor.read(plan["entity_id"], _read_fields(plan["readback"])))
     return verify(con, plan, live_after)
 
 
@@ -360,6 +418,10 @@ def record_receipt(con, root: Path, ticket_id: str, receipt: dict, live_after: d
     item = next((i for i in items if i["ticket_id"] == ticket_id), None)
     if item is None:
         return {"done": False, "why": f"{ticket_id} is not in the connector queue"}
+    when = executed_at(con, ticket_id)
+    if when:   # recorded before (a second receipt for the same write): never a second `executed` row
+        q.write_text(json.dumps([i for i in items if i["ticket_id"] != ticket_id], indent=2), encoding="utf-8")
+        return {"done": False, "already": True, "why": f"already made {when}"}
     append_event(con, ticket_id=ticket_id, event_type="executed", actor="deployer",
                  payload={**item["record"], "route": "connector", "receipt": receipt})
     q.write_text(json.dumps([i for i in items if i["ticket_id"] != ticket_id], indent=2), encoding="utf-8")

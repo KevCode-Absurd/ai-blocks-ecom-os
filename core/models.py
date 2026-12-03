@@ -349,10 +349,12 @@ def load_models(root, provider: str, fetch=None) -> dict:
 
 
 def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 4000, timeout: int = 300,
-             post=None, claude_runner=None) -> dict:
+             post=None, claude_runner=None, json_schema: dict | None = None) -> dict:
     """One plain-text call with the model chosen for this job. Returns {ok, text, model, provider, connection,
     tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, usd, error}. tokens_in includes cache reads and writes.
-    Claude on the plan goes through claude -p (no tools, API keys removed)."""
+    Claude on the plan goes through claude -p (no tools, API keys removed). json_schema: Claude on the plan gets it as
+    --json-schema and text is then the structured JSON it returned; other providers ignore it (the caller's prompt
+    asks for JSON, and the caller checks the shape)."""
     root = Path(root)
     c = choice(root, task)
     out = {"ok": False, "text": "", "model": c["model"], "provider": c["provider"], "connection": c["connection"],
@@ -361,7 +363,7 @@ def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 400
     t0 = time.time()
     try:
         if on_plan(c):
-            out.update(_claude_plan(root, c["model"], system, prompt, timeout, claude_runner))
+            out.update(_claude_plan(root, c["model"], system, prompt, timeout, claude_runner, json_schema))
         else:
             env = _env(root)
             key, base = key_for(c["provider"], env), base_for(c["provider"], env)
@@ -429,7 +431,8 @@ def _usage(u) -> dict:
             "tokens_out": n("output_tokens"), "tokens_cache_write": parts[1], "tokens_cache_read": parts[2]}
 
 
-def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int, runner=None) -> dict:
+def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int, runner=None,
+                 json_schema: dict | None = None) -> dict:
     import os  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
     import sys  # noqa: PLC0415
@@ -451,7 +454,8 @@ def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int,
     argv = [claude or "claude", "-p", *([] if use_stdin else [prompt]),
             *(["--system-prompt-file", sys_file] if sys_file else ["--system-prompt", system]), "--tools", "",
             "--strict-mcp-config", *_PLAN_LEAN, "--permission-mode", "dontAsk", "--output-format", "json",
-            "--no-session-persistence", "--model", model]
+            "--no-session-persistence", "--model", model,
+            *(["--json-schema", json.dumps(json_schema, separators=(",", ":"))] if json_schema else [])]
     kw: dict = {"cwd": cwd, "capture_output": True, "text": True, "timeout": timeout,
                 "encoding": "utf-8", "errors": "replace", "env": env}
     if use_stdin:
@@ -466,7 +470,10 @@ def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int,
         if sys_file:
             Path(sys_file).unlink(missing_ok=True)
     j = json.loads(p.stdout or "{}")
-    ok = not j.get("is_error") and bool(str(j.get("result") or "").strip())
-    return {"ok": ok, "text": str(j.get("result") or "") if ok else "", "usd": j.get("total_cost_usd"),
+    text = str(j.get("result") or "")
+    if isinstance(j.get("structured_output"), (dict, list)):   # --json-schema: the CLI's checked object
+        text = json.dumps(j["structured_output"], ensure_ascii=False)
+    ok = not j.get("is_error") and bool(text.strip())
+    return {"ok": ok, "text": text if ok else "", "usd": j.get("total_cost_usd"),
             "tokens_in": None, "tokens_out": None, **_usage(j.get("usage")),
             "error": None if ok else str(j.get("result") or p.stderr or "no answer")[:300]}

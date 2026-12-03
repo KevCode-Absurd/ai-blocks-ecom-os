@@ -89,7 +89,21 @@ def system_prompt(ctx: RunContext) -> str:
     text = (RUNTIME_DIR / "prompt.md").read_text(encoding="utf-8")
     return (text.replace("{autonomy_level}", str(level))
                 .replace("{autonomy_words}", AUTONOMY_WORDS.get(level, AUTONOMY_WORDS[2]))
-                .replace("{steps}", steps)) + losses_note(ctx)
+                .replace("{steps}", steps)) + losses_note(ctx) + memory_note(ctx)
+
+
+def memory_note(ctx) -> str:
+    """What this job remembers (core/orchestrator/job_memory.py): working memory, the owner's decisions of the last
+    7 days and the top of this job's last brief. Built once per run; what went in is kept in the run manifest. A
+    memory that cannot be read never stops the job."""
+    if ctx.remembered is None:
+        try:
+            from core.orchestrator.job_memory import job_memory  # noqa: PLC0415
+            ctx.remembered, stats = job_memory(ctx.ws.root, ctx.job_name, ctx.job.get("purpose", ""), ctx.run_id)
+        except Exception as e:  # noqa: BLE001
+            ctx.remembered, stats = "", {"errors": [f"{type(e).__name__}: {str(e)[:160]}"], "chars": {"total": 0}}
+        ctx.manifest["memory"] = stats
+    return "\n\n" + ctx.remembered if ctx.remembered else ""
 
 
 def losses_note(ctx) -> str:

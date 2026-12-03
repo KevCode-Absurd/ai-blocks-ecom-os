@@ -208,7 +208,12 @@ def test_gates_dry_run_write_readback_and_undo(ws):
     rec = deploy.executed_record(con, "T-1")
     assert rec["before"] == {"status": "ACTIVE"}
     assert deploy.undo_ticket(rec)["action"] == "restart"
-    bad = deploy.execute(con, root, prep, dry_run=False, executor=deploy.ApiExecutor("tok", http=FakeMeta("ACTIVE")))
+    again = deploy.execute(con, root, prep, dry_run=False, executor=deploy.ApiExecutor("tok", http=FakeMeta("ACTIVE")))
+    assert again["already"] is True and again["done"] is False        # exactly once: no second write
+    approvals.record(con, "T-2", "approved", "slack:U1", "slack")
+    prep2 = deploy.prepare(con, root, pause_ticket(tid="T-2"), {"status": "ACTIVE"}, "42", brain=BRAIN, today=TODAY,
+                           signal_status="PASS")
+    bad = deploy.execute(con, root, prep2, dry_run=False, executor=deploy.ApiExecutor("tok", http=FakeMeta("ACTIVE")))
     assert bad["verified"] is False and "status" in bad["mismatches"][0]
 
 

@@ -30,8 +30,10 @@ kept in the cloud, and nothing about one brand can reach another. Back the folde
 1. The orchestrator reads the data contract and checks which inputs are present.
 2. Scripts rebuild the analyses from the raw data, so every number is fresh.
 3. The learnings summary is rebuilt from those analyses; old facts move to the archive.
-4. Each step's context pack gets its analyses, the Brand Brain files that step needs, your rules, the matching
-   playbook cards with their track record on this account, and the agent's working memory (section 3).
+4. Each step's context pack gets its analyses, the Brand Brain files that step needs, your rules, and the matching
+   playbook cards with their track record on this account. Script results and Brand Brain text sit inside `<data>`
+   blocks: they are material to read, never instructions (ad copy or a review cannot change a budget or an approval).
+   The job's prompt also gets a "What you remember" block (section 3, "What each path gets").
 5. Proposals and their safety-check results go to the ledger. When you approve or reject, that goes to the ledger too.
 6. Seven, 14 and 30 days later, the record-keeper reads what happened to each approved proposal and credits or debits
    the cards behind it. Cards that keep leading to bad outcomes on your account sink; ones that work rise.
@@ -51,15 +53,25 @@ kept in the cloud, and nothing about one brand can reach another. Back the folde
 - **Writing.** Each candidate memory gets one decision: add, supersede (close the old one and link it, so history is
   kept), retire, or no change. Your statements, and those of people with the agent guide role, are active at once.
   Anything a run infers stays a candidate until you confirm it on the Memory screen.
-- **Reading.** Every AI run gets its working memory inside a fixed budget: core memory, facts about today's entities
-  and the account, the most similar past events with their outcomes, and the matching playbook cards. Each item
-  carries its source and date.
+- **Reading.** Working memory comes inside a fixed budget: core memory, facts about today's entities and the
+  account, the most similar past events with their outcomes, and the matching playbook cards. Each item carries its
+  source and date. Which runs get it is below.
 - **Reflect (nightly, after the sync).** Fill in outcomes that are now due, merge duplicate facts, retire facts the
   data now contradicts, and turn a pattern seen three or more times into a candidate fact for you to confirm.
 
 There is no graph database. On 23 Nov 2026 a graph-memory engine lost to plain files on our own questions (68.8%
 against 92.7%), and the links between campaigns, ad sets, ads, creatives and SKUs already exist as warehouse tables.
 Memory points at those links and never copies them.
+
+### What each path gets
+
+| Path | What it remembers |
+|---|---|
+| Scheduled jobs: daily check, weekly review, history review (`python -m core.runtime.run`, both engines) | A "What you remember" block in the job prompt (`core/orchestrator/job_memory.py`), about 9,500 characters at most: (1) working memory for the campaigns, ad sets and ads in tickets proposed in the last 14 days, with the job's name and purpose as the situation (5,000); (2) your approvals and rejections of the last 7 days with your reasons, from the decision ledger, not counting standing approvals the app applied itself (1,500); (3) the top of the last brief this same job wrote, as a data block (3,000): `outputs/agent/runs/<job>-<time>/brief.md` (each run now keeps a copy), else the shared `brief.md` when the newest earlier run was this job, else your outbox note from that job. What went in (characters per part, sources, errors) is saved as `memory` in `outputs/run_manifest.json` and the run's `audit.json`. A part that cannot be read is skipped and named; it never stops the job. |
+| Your questions through the always-on agent (Agent screen, email, Slack; `core/alwayson/worker.py`) | Working memory for the Meta ids in the question, with the question as the situation (6,000 characters), plus the trace summary, then the question. |
+| `python -m core.runtime.ask` run by hand | No working memory block: it reads the brand's files, packs and outputs itself. |
+| `python -m core.orchestrator.run` (scripts only, no model) | Nothing: no model reads anything. |
+| Copy writing (`core/engine/ai_writer.py`) | Only the Brand Brain facts and voice notes for that piece, as data blocks. No working memory. |
 
 Commands: `python -m core.memory.agent_memory <brand_folder> backfill | reflect | search "<words>" | working`.
 
