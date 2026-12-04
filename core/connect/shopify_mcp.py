@@ -243,11 +243,16 @@ def _today_store_totals(orders: list[dict], day: date, excluded_names: set[str],
 
 
 def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None = None) -> dict:
-    """Merge fetched Shopify GraphQL orders into inputs/source/shopify_orders.json and land CSVs."""
+    """Merge fetched Shopify GraphQL orders into inputs/source/shopify_orders.json and land CSVs.
+    Whole days before `today` (in IST) land in the order files; `today`'s partial orders go only into the
+    returned `today` totals (for live_today) and never into the order tables."""
     from core.connect import founder_ingest  # noqa: PLC0415
+    from core.connect.founder_ingest import ist_iso  # noqa: PLC0415
     from core.engine.founder import load_settings  # noqa: PLC0415
 
     root = Path(root)
+    day = today or date.today()
+    want = day.isoformat()
     s = load_settings(root)
     ex = s.get("exclude") or {}
     excluded_names = {str(n).strip().lstrip("#") for n in ex.get("order_names") or []}
@@ -263,18 +268,28 @@ def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None
             existing_orders = []
 
     by_key: dict[str, dict] = {}
+    pruned_today = 0
     for o in existing_orders:
         if isinstance(o, dict) and o.get("name"):
+            ts = ist_iso(o.get("createdAt"))
+            if ts and ts[:10] >= want:
+                pruned_today += 1
+                continue
             by_key[str(o["name"]).strip()] = _normalize_order(o, None, excluded_names)
 
     added = 0
     updated = 0
+    today_orders: list[dict] = []
     for o in fetched_orders:
         if not isinstance(o, dict) or not o.get("name"):
             continue
         key = str(o["name"]).strip()
         prev = by_key.get(key)
         clean = _normalize_order(o, prev, excluded_names)
+        ts = ist_iso(clean.get("createdAt"))
+        if ts and ts[:10] >= want:
+            today_orders.append(clean)
+            continue
         if prev is None:
             added += 1
         else:
@@ -282,22 +297,25 @@ def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None
         by_key[key] = clean
 
     merged = sorted(by_key.values(), key=lambda x: (str(x.get("createdAt") or ""), str(x.get("name") or "")))
-    payload = {"pulled_at": datetime.now().isoformat(timespec="seconds"), "orders": merged}
-    src_p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = src_p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(src_p)
-
-    landed = founder_ingest.land(root)
-    day = today or date.today()
+    landed_whole = bool(added or updated or pruned_today or not src_p.is_file())
+    landed = None
+    if landed_whole:
+        payload = {"pulled_at": datetime.now().isoformat(timespec="seconds"), "orders": merged}
+        src_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = src_p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(src_p)
+        landed = founder_ingest.land(root)
     return {
         "ok": True,
         "fetched": len(fetched_orders),
         "added": added,
         "updated": updated,
+        "pruned_today": pruned_today,
         "total_orders": len(merged),
         "landed": landed,
-        "today": _today_store_totals(merged, day, excluded_names, skip_test),
+        "landed_whole": landed_whole,
+        "today": _today_store_totals(today_orders, day, excluded_names, skip_test),
     }
 
 

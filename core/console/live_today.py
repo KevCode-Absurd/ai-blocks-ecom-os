@@ -185,10 +185,16 @@ def from_warehouse(root: Path) -> tuple[bool, dict | None]:
     hit = _SNAP_CACHE.get(str(root.resolve()))
     if hit and hit[0] == key:
         return hit[1]
-    try:
-        from core.memory.read_scope import ro  # noqa: PLC0415
-        con = ro(db)
-    except Exception:  # noqa: BLE001  (locked by a write this moment: the last answer, if any)
+    con = None
+    for attempt in range(4):
+        try:
+            from core.memory.read_scope import ro  # noqa: PLC0415
+            con = ro(db)
+            break
+        except Exception:  # noqa: BLE001  (locked by a write this moment: retry briefly before falling back)
+            if attempt < 3:
+                time.sleep(0.1)
+    if con is None:
         return hit[1] if hit else (False, None)
     try:
         have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='main' "
@@ -391,7 +397,6 @@ def campaign_today_item(root: Path, day: date) -> dict | None:
             "time_increment": "1",
             "time_range": json.dumps({"since": day.isoformat(), "until": day.isoformat()}),
             "fields": meta_mcp.FIELDS_BY_LEVEL["campaign"],
-            "filtering": [{"field": "amount_spent", "operator": "GREATER_THAN", "value": ["0"]}],
             "object_state": "live",
             "limit": 500,
             "include_additional_context": False,
@@ -433,6 +438,8 @@ def campaign_totals(text: str) -> list[dict]:
             cur[k] += _num(r.get(k))
     out: list[dict] = []
     for cid, cur in by_id.items():
+        if not any(cur[k] > 0 for k in ("spend", "purchase_value", "purchases", "impressions", "link_clicks")):
+            continue
         t = _totals(cur)
         out.append({
             "id": cid,

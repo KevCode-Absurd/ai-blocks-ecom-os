@@ -58,24 +58,33 @@ def test_parse_stream_skips_lines_that_are_json_but_not_events():
 
 def test_merge_and_land_strips_pii_preserves_history_and_updates_csvs(tmp_path: Path):
     root = make_brand(tmp_path)
-    # Add two new orders on 2026-12-01 (plus PII fields that must be stripped)
-    o1 = sp_order(201, "2026-12-01T06:00:00Z", "cod", [("Starter Safety Kit", 1, 2799)])
+    # Two whole-day orders on 2026-11-30 (plus PII that must be stripped) and one partial order on today (2026-12-01)
+    o1 = sp_order(201, "2026-11-30T06:00:00Z", "cod", [("Starter Safety Kit", 1, 2799)])
     o1["shippingAddress"] = {"province": "Maharashtra", "zip": "400001"}
     o1["email"] = "secret@example.com"
-    o2 = sp_order(202, "2026-12-01T09:30:00Z", "prepaid", [("Starter Safety Kit", 1, 2799)])
+    o2 = sp_order(202, "2026-11-30T09:30:00Z", "prepaid", [("Starter Safety Kit", 1, 2799)])
     o2["shippingAddress"] = {"province": "Karnataka", "zip": "560001"}
+    o3 = sp_order(203, "2026-12-01T07:00:00Z", "prepaid", [("Starter Safety Kit", 1, 2799)])
+    o3["shippingAddress"] = {"province": "Delhi", "zip": "110001"}
 
-    res = shopify_mcp.merge_and_land(root, [o1, o2], today=date(2026, 12, 1))
-    assert res["ok"] is True and res["added"] == 2
-    assert res["today"] == {"revenue": 5598.0, "orders": 2, "source": "Shopify"}
+    res = shopify_mcp.merge_and_land(root, [o1, o2, o3], today=date(2026, 12, 1))
+    assert res["ok"] is True and res["added"] == 2 and res["landed_whole"] is True
+    assert res["today"] == {"revenue": 2799.0, "orders": 1, "source": "Shopify"}
 
     raw_text = (root / "inputs" / "source" / "shopify_orders.json").read_text(encoding="utf-8")
     assert "secret@example.com" not in raw_text and "Doeface" not in raw_text
+    assert "#203" not in raw_text  # today's partial order stays out of whole-day storage
 
     orders_csv = {r["order_name"]: r for r in csv.DictReader((root / "inputs" / "orders.csv").open(encoding="utf-8"))}
     assert "#201" in orders_csv and "#202" in orders_csv
+    assert "#203" not in orders_csv
     assert "#14" in orders_csv  # older history preserved
     assert orders_csv["#201"]["state"] == "Maharashtra"
+
+    # A second pull with only today's order does not land whole-day tables
+    res2 = shopify_mcp.merge_and_land(root, [o3], today=date(2026, 12, 1))
+    assert res2["ok"] is True and res2["landed_whole"] is False
+    assert res2["today"] == {"revenue": 2799.0, "orders": 1, "source": "Shopify"}
 
 
 def test_invalidate_all_caches_clears_founder_cache(tmp_path: Path):

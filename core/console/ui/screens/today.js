@@ -384,7 +384,7 @@
     L.editSlot = h("span", { class: "td-edit-slot" });
     L.box = h("div");
     const sec = h("section", { class: "card td-live", "aria-label": "Today so far" },
-      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Meta's numbers for today, read live. The rest of the screen shows the last 30 whole days."), L.earlyPill, L.asOf, L.editSlot, ref), L.box);
+      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Account totals for today from Meta, read live. Campaign and ad rows are read a few seconds apart, so the top numbers are the account total. The rest of the screen shows whole days."), L.earlyPill, L.asOf, L.editSlot, ref), L.box);
     drawLive(L);
     return sec;
   }
@@ -422,14 +422,14 @@
     const liveMer = st && ok(st.revenue) && +m.spend > 0 ? +st.revenue / +m.spend : null;
 
     const liveCatalog = [
-      { id: "spend", name: "Spend", note: "What Meta has charged so far today", group: "Core", make: () => ({
-        id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: early ? "Day just started" : null }) },
-      { id: "rev", name: "Revenue", note: "Ad-attributed sales Meta reports today", group: "Core", make: () => ({
-        id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Lags 2–4h" : "from ads" }) },
+      { id: "spend", name: "Spend", note: "Account total Meta has charged so far today", group: "Core", make: () => ({
+        id: "lv-spend", label: K.term("spend"), value: fmt.inr(m.spend), sub: early ? "Day just started" : "account total" }) },
+      { id: "rev", name: "Revenue", note: "Account total ad-attributed sales Meta reports today", group: "Core", make: () => ({
+        id: "lv-rev", label: "Revenue", value: early && !(+m.revenue > 0) ? "—" : fmt.inr(m.revenue), sub: early ? "Lags 2–4h" : "account total" }) },
       { id: "roas", name: "Meta ROAS", note: "Meta-attributed sales ÷ Meta ad spend today", group: "Core", make: () => ({
         id: "lv-roas", label: K.term("roas"), value: early ? "—" : ok(m.roas) ? fmt.roas(m.roas, { exact: true }) : "—", sub: early ? "Too early" : null }) },
-      { id: "orders", name: "Orders", note: "Purchases Meta counts today", group: "Core", make: () => ({
-        id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Early read" : null }) },
+      { id: "orders", name: "Orders", note: "Account total purchases Meta counts today", group: "Core", make: () => ({
+        id: "lv-orders", label: "Orders", value: early && !(+m.purchases > 0) ? "—" : fmt.num(m.purchases), sub: early ? "Early read" : "account total" }) },
       { id: "store", name: "Store revenue", note: "Every order in your store today", group: "Store", make: () => ({
         id: "lv-store", label: "Store revenue", value: st ? fmt.inr(st.revenue) : "—", sub: st ? `${fmt.num(st.orders)} orders` : "Loads overnight" }) },
       { id: "cpa", name: "Cost per order (CPA)", note: "Today's spend ÷ Meta purchases", group: "Efficiency", make: () => (

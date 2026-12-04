@@ -216,6 +216,8 @@ def h_email(root: Path, events: list, k: dict, con=None) -> str:
     """The owner's replies to the brief: recorded in the decision ledger (core.act inbox, read by the communications
     agent), then one short confirmation straight back (kind reply: it answers the owner, so it never waits). A question
     in the reply becomes a question event, answered like one asked on the Agent screen."""
+    if not k.get("send"):
+        return "SILENT"   # sending is off (e.g. side-by-side run): leave the shared inbox untouched
     import hashlib  # noqa: PLC0415
     p = _pack(["core.act", "inbox", str(root)], timeout=300)
     out = p.stdout or ""

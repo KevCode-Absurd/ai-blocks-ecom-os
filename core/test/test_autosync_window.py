@@ -306,3 +306,88 @@ def test_the_cogs_sheet_is_read_only_when_it_changed(tmp_path):
     assert first.get("sig") and not first.get("skipped")
     again = S.fetch_costs(root, conn, skip_if_sig=first["sig"])
     assert again["skipped"] == "unchanged"
+
+
+def test_non_monday_nightly_never_asks_for_7d_catalog_or_breakdowns(tmp_path, quiet, monkeypatch):
+    root = _brand(tmp_path)
+    load(root)
+    models.build(root)
+    seen = {}
+
+    def fake_window_plan(brand_root, account_id, today=None, **k):
+        seen.update(k)
+        return {"items": []}
+
+    monkeypatch.setattr(meta_mcp, "window_plan", fake_window_plan)
+    monkeypatch.setattr(autosync, "_value_rules", lambda root: {"skipped": "test"})
+    tuesday = date(2026, 10, 27)
+    r = autosync.run(root, "nightly", today=tuesday, runner=Fake())
+    assert seen["recheck_days"] == 0
+    assert "catalog" not in seen["extras"] and "breakdowns" not in seen["extras"]
+    assert "catalog" not in r["extras"] and "breakdowns" not in r["extras"]
+
+
+def test_failed_nightly_never_falls_back_to_full_sync(tmp_path, monkeypatch):
+    from core.act import refresh
+    from core.alwayson import notifications, worker
+
+    root = _brand(tmp_path)
+    monkeypatch.setattr(autosync, "nightly", lambda r: {"meta_store": {"state": "failed", "message": "timeout"}})
+    monkeypatch.setattr(notifications, "brief_mode", lambda r: True)
+    called = []
+    monkeypatch.setattr(S, "_sync", lambda *a, **k: called.append("full_sync") or {})
+    seen_refresh = {}
+
+    def fake_refresh(r, **k):
+        seen_refresh.update(k)
+        return {"day": T, "steps": {}, "tickets": []}
+
+    monkeypatch.setattr(refresh, "run", fake_refresh)
+    worker.h_daily(root, [{"kind": "job:daily", "payload": "{}"}], {"send": False})
+    assert seen_refresh.get("do_sync") is False
+    assert not called
+
+
+def test_scheduled_observe_skips_claude_when_no_signals_and_no_new_data(tmp_path, monkeypatch):
+    from core.alwayson import watchers, worker
+
+    root = _brand(tmp_path)
+    p = root / "outputs" / "alwayson" / "last_look.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"at": "2099-01-01T00:00:00"}), encoding="utf-8")
+    autosync._save(root, quick={"finished": "2026-10-22T09:00:00"})
+    monkeypatch.setattr(worker, "observer_on", lambda r: True)
+    monkeypatch.setattr(watchers, "detect", lambda r: [])
+    called = []
+    monkeypatch.setattr(worker, "_claude", lambda *a, **k: called.append(1) or "should not run")
+    res = worker.h_investigate(root, [{"kind": "job:observe", "payload": "{}"}], {"send": False, "max_ai": 10})
+    assert res == "SILENT" and not called
+
+
+def test_h_email_does_not_read_shared_inbox_when_send_is_off(tmp_path, monkeypatch):
+    from core.alwayson import worker
+
+    root = _brand(tmp_path)
+    called = []
+    monkeypatch.setattr(worker, "_pack", lambda *a, **k: called.append(a))
+    res = worker.h_email(root, [{"kind": "watch:email", "payload": "{}"}], {"send": False})
+    assert res == "SILENT" and not called
+
+
+def test_campaign_window_includes_paused_campaign_with_delayed_purchase(tmp_path):
+    root = _brand(tmp_path)
+    p = meta_mcp.window_plan(root, "act_1", TODAY)
+    camp = next(i for i in p["items"] if i["item"] == "campaign_daily")
+    assert "filtering" not in camp["args"]  # must not drop paused campaigns with spend=0 and delayed sales
+    raw = json.dumps({"ad_entities": json.dumps([
+        _ent(T, 1000, id="c1", name="Active", objective="OUTCOME_SALES"),
+        {"date_start": T, "date_stop": T, "id": "c2", "name": "Paused Delayed Sale", "objective": "OUTCOME_SALES",
+         "amount_spent": {"value": "0", "unit": "INR"}, "impressions": "0",
+         "omni_purchase": "1", "omni_purchase_values": {"value": "19840", "unit": "INR"}},
+        {"date_start": T, "date_stop": T, "id": "c3", "name": "Idle Zero", "objective": "OUTCOME_SALES",
+         "amount_spent": {"value": "0", "unit": "INR"}, "impressions": "0",
+         "omni_purchase": "0", "omni_purchase_values": {"value": "0", "unit": "INR"}},
+    ])})
+    camps = live_today.campaign_totals(raw)
+    assert [c["id"] for c in camps] == ["c1", "c2"]
+    assert sum(c["purchase_value"] for c in camps) == 22840.0

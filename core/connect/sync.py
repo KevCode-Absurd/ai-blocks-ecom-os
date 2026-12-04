@@ -536,7 +536,7 @@ def fetch_store_window(root: Path, conn: dict, since: date, today: date, *, allo
             out["shopify_mcp"] = {k: r.get(k) for k in ("ok", "fetched", "added", "updated", "total_orders", "seconds",
                                                         "cost_usd", "error")}
             if r.get("ok"):
-                out["today"], out["landed"] = r.get("today"), True
+                out["today"], out["landed"] = r.get("today"), bool(r.get("landed_whole", True))
             else:
                 out["note"] = f"Shopify not read: {str(r.get('error') or '')[:160]}"
             return out

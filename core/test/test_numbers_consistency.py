@@ -275,7 +275,9 @@ def test_all_configured_brands_pass_cross_screen_numerical_invariants():
     ]
     if not brands:
         pytest.skip("no configured brands with warehouse.duckdb on this machine")
+    from core.console import live_today  # noqa: PLC0415
     founder_routes.clear_cache()
+    live_today._SNAP_CACHE.clear()  # noqa: SLF001
     for b in brands:
         res = numbers_engine.verify_standard_windows(b)
         for win_name, w in res["windows"].items():

@@ -281,6 +281,7 @@ def test_key_is_never_stored_or_logged(brand, monkeypatch):
         _call(srv, "POST", "/api/goals/set", {}, {"X-Console-Key": "wrong-key-123"})
     finally:
         srv.shutdown()
+        srv.server_close()
     text = (brand / "people.yaml").read_text(encoding="utf-8")
     pf = yaml.safe_load(text)
     assert all(p["key_hash"].startswith("hmac-sha256:salt:") for p in pf["people"])

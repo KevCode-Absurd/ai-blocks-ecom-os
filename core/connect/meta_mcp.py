@@ -467,7 +467,7 @@ def _window_args(account_id: str, level: str, since: date, until: date, fields: 
             "time_range": json.dumps({"since": str(since), "until": str(until)}), "fields": fields,
             "object_state": "live", "limit": limit, "include_additional_context": False,
             "reporting_purpose": ["metric_lookup"], "advertiser_job": "report_measure_or_look_up"}
-    if level != "ad_account":
+    if level not in ("ad_account", "campaign") or breakdowns:
         args["filtering"] = [{"field": "amount_spent", "operator": "GREATER_THAN", "value": ["0"]}]
     if breakdowns:
         args["breakdowns"] = breakdowns

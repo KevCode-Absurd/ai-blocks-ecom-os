@@ -157,11 +157,12 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
     def R() -> Path:  # the brand folder being shown; an agency switches it from the top bar
         return state["root"]
 
-    try:
-        from core.console import scheduler as _scheduler  # noqa: PLC0415
-        _scheduler.start_daemon(R, interval_sec=15)
-    except Exception:  # noqa: BLE001
-        pass
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            from core.console import scheduler as _scheduler  # noqa: PLC0415
+            _scheduler.start_daemon(R, interval_sec=15)
+        except Exception:  # noqa: BLE001
+            pass
     _pull_on_open(R)
 
     def sim():
@@ -964,12 +965,13 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             traceback.print_exc()
     from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415  (already loaded by api)
     SHARED_TTL["coherence_summary"] = 10.0   # the first screen and the header badges share one cross-desk summary
-    threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
-    try:   # today's founder report, built while the page loads (shared with the first screen that asks)
-        from core.console import founder_routes  # noqa: PLC0415
-        founder_routes.prewarm(R())
-    except Exception:  # noqa: BLE001
-        pass
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
+        try:   # today's founder report, built while the page loads (shared with the first screen that asks)
+            from core.console import founder_routes  # noqa: PLC0415
+            founder_routes.prewarm(R())
+        except Exception:  # noqa: BLE001
+            pass
     return httpd
 
 

@@ -380,9 +380,8 @@ def _sources(root: Path, mode: str, r: dict, today: date, include_y: bool, meta_
             put("store_export", fs.get("store") == "landed", tomorrow_close, None, sig=fold.get("drop_sig"))
     ex = set(r.get("extras") or [])
     put("catalog", "catalog" in ex and meta_ok, "on Resync", None if "catalog" in ex else "on Resync only: kept")
-    put("breakdowns", "breakdowns" in ex and meta_ok,
-        str(today + timedelta(days=WEEKLY_DAYS)) if "breakdowns" in ex else str((src.get("breakdowns") or {}).get("next_due") or today),
-        None if "breakdowns" in ex else "weekly or on Resync")
+    put("breakdowns", "breakdowns" in ex and meta_ok, "on Resync",
+        None if "breakdowns" in ex else "on Resync only: kept")
     put("creatives", bool(r.get("structure_changed") or r.get("media")) or mode == "resync",
         "when new or edited ads appear, or on Resync", None if r.get("structure_changed") else "no new or edited ads: kept")
     return src
@@ -456,9 +455,8 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         except Exception:  # noqa: BLE001
             recheck = False
     srcs = state(root).get("sources") or {}
-    weekly_bd = mode == "nightly" and _days_since(srcs.get("breakdowns"), today) >= WEEKLY_DAYS
     weekly_pages = mode == "nightly" and _days_since(srcs.get("pages"), today) >= WEEKLY_DAYS
-    extras = {"quick": (), "nightly": ("activity", "rankings", "repair") + (("breakdowns",) if weekly_bd else ()),
+    extras = {"quick": (), "nightly": ("activity", "rankings", "repair"),
               "resync": ("activity", "breakdowns", "catalog")}.get(mode, ())
     ad_rows = "today" if mode == "quick" else "yesterday"
     r.update(yesterday=include_y, recheck=recheck, extras=list(extras), ad_rows=ad_rows)
