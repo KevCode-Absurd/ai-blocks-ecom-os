@@ -725,21 +725,40 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
 # ------------------------------------------------------------------ refresh data
 
 def refresh_status(root: Path) -> dict:
+    """The Refresh button's state: this process's run, or a pull another process (the worker, a second window) holds,
+    plus how old the data is (`minutes_since_last`) and whether the app should pull now that it opened (`on_open_due`)."""
     from core.act import mcp_runner  # noqa: PLC0415
+    from core.alwayson import autosync  # noqa: PLC0415
+    root = Path(root)
     s = None
-    p = Path(root) / "outputs" / "sync" / "last_sync.json"
+    p = root / "outputs" / "sync" / "last_sync.json"
     try:
         s = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
     except ValueError:
         s = None
-    mcp = config(root)["route"] == "mcp"
+    cfg = config(root)
+    mcp = cfg["route"] == "mcp"
     live = mcp and bool(mcp_runner.find_claude())
-    return {**REFRESH, "last_refreshed": (s or {}).get("finished"), "last_mode": (s or {}).get("mode"), "pulls_meta": live or not mcp,
-            "note": ("Starts Claude on this computer, which reads the new days from your Meta connector (read only, "
-                     "nothing is changed), then loads them into the warehouse. Takes a few minutes." if live else
+    out = {**REFRESH}
+    other = autosync.running(root) if REFRESH.get("state") != "running" else None
+    if other:     # a pull started elsewhere (the always-on worker, the app opening in another window)
+        out.update(state="running", message=other.get("message") or "Pulling today's numbers…", stage=other.get("stage"),
+                   mode=other.get("mode"), started=other.get("started"), brand=root.name)
+    try:
+        age = autosync.minutes_since_last(root)
+    except Exception:  # noqa: BLE001
+        age = None
+    last = [x for x in ((s or {}).get("finished"), REFRESH.get("finished") if REFRESH.get("brand") == root.name else None) if x]
+    return {**out, "last_refreshed": max(last) if last else None, "last_mode": (s or {}).get("mode"),
+            "minutes_since_last": None if age is None else round(age, 1),
+            "on_open_due": bool(live and autosync.on_open_due(root)),
+            "pulls_meta": live or not mcp,
+            "note": ("Starts Claude on this computer, which reads today's numbers and yesterday's (until it is final) "
+                     "from your Meta connector (read only, nothing is changed), with the store's orders for the same "
+                     "days, and writes them over the old ones in the warehouse. About a minute." if live else
                      "Meta numbers come in through the Meta connector in the nightly Claude run (the claude app is not "
                      "on this computer). This button rebuilds the warehouse from the files already here.") if mcp else
-                    "This button pulls new days from Meta (read only) and rebuilds the warehouse."}
+                    "This button pulls today and yesterday from Meta (read only) and updates the warehouse."}
 
 
 def _max_dates(root: Path) -> dict:
@@ -765,12 +784,17 @@ CORE_DAILY_ITEMS = frozenset({
 })
 
 
-def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, core_only: bool = False) -> dict:
+def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, core_only: bool = False,
+            resync: bool = False) -> dict:
     """Refresh data. Route mcp with the claude CLI here: a headless Claude makes the sync plan's read-only Meta calls,
     Python saves each result as returned (meta/incoming/) and runs the incremental sync. Without the CLI, or with
     local=True ("Rebuild from files"), only the local rebuild runs. If core_only=True, pulls only the core daily
     account/campaign/adset/ad/placement/live_status items (skipping heavy media catalog batches) for fast T-1
-    reconciliation. If the pull fails, the local rebuild runs anyway."""
+    reconciliation. If the pull fails, the local rebuild runs anyway.
+
+    A pull (route mcp with the claude app, or the read-only token) now goes through the one hands-free engine,
+    core/alwayson/autosync.py: today and yesterday (until it is final) only, written over in place; core_only is the
+    same pull. resync=True is the owner's "Resync catalog & creatives". local=True keeps the rebuild from files."""
     from core.act import mcp_runner  # noqa: PLC0415
     root = Path(root)
     if REFRESH["state"] == "running":
@@ -779,6 +803,8 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
     run = runner or mcp_runner
     pull = not local and route == "mcp" and bool(run.find_claude())
     local_only = local or (route == "mcp" and not pull)
+    if not local and (pull or route in ("api", "token")):
+        return _refresh_engine(root, runner, wait, "resync" if resync else "quick")
 
     def step(msg: str, stage: str) -> None:
         REFRESH.update(message=msg, stage=stage)
@@ -848,6 +874,48 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
     if wait:
         th.join()
     return refresh_status(root)
+
+
+def _refresh_engine(root: Path, runner, wait: bool, mode: str) -> dict:
+    """The button's pull through core/alwayson/autosync.run (the same engine the worker and the app's open use)."""
+    from core.alwayson import autosync  # noqa: PLC0415
+    root = Path(root)
+    other = autosync.running(root)
+    if other:
+        return refresh_status(root)
+
+    def step(msg: str, stage: str | None = None) -> None:
+        REFRESH.update(message=msg, stage=stage or REFRESH.get("stage"))
+
+    @trace.traced(f"button:refresh_data:{mode}", root=root, inputs={"mode": mode})
+    def job():
+        REFRESH.update(state="running", brand=root.name, started=datetime.now().isoformat(timespec="seconds"), finished=None,
+                       stage="started", mode="resync" if mode == "resync" else "today + yesterday", pull=None, result=None)
+        try:
+            r = autosync.run(root, mode, progress=step, runner=runner)
+            ms = r.get("meta_store") or {}
+            REFRESH.update(state={"done": "done", "busy": "done"}.get(ms.get("state"), "failed"), stage="done",
+                           message=ms.get("message") or "", pull=r.get("pull"),
+                           result={"seconds": r.get("seconds"), "timings": r.get("timings"), "yesterday": r.get("yesterday"),
+                                   "settled": (r.get("settle") or {}).get("settled"), "fold": r.get("fold")})
+        except BaseException as e:  # noqa: BLE001
+            REFRESH.update(state="failed", stage="done", message=f"{type(e).__name__}: {str(e)[:200]}")
+        REFRESH["finished"] = datetime.now().isoformat(timespec="seconds")
+        trace.current().outcome("failed" if REFRESH.get("state") == "failed" else "done", REFRESH.get("message"),
+                                pull=REFRESH.get("pull"), result=REFRESH.get("result"))
+
+    REFRESH.update(state="running", message="Starting…", stage="started", result=None, pull=None, brand=root.name)
+    th = threading.Thread(target=job, daemon=True, name=f"refresh-{mode}-{root.name}")
+    th.start()
+    if wait:
+        th.join()
+    return refresh_status(root)
+
+
+def resync(root: Path, runner=None, wait: bool = False) -> dict:
+    """The owner's "Resync catalog & creatives": the catalogue, every creative and media file not held yet, the
+    breakdowns and the change log (read only), then the full build."""
+    return refresh(root, runner=runner, wait=wait, resync=True)
 
 
 def _log_refresh(root: Path) -> None:

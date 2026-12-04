@@ -67,6 +67,10 @@ TASKS = {
                   "other": "Runs through the Deep Agents runtime with the same tools and checks. Billed by the provider."},
     "run_reviews": {"label": "Checking a run", "default": "claude-sonnet-5-5",
                     "what": "\"A model's view\" of one run on the Traces screen: what looks wrong or risky."},
+    "owner_comms": {"label": "Talking to you (the morning brief and your replies)", "default": "claude-sonnet-5-5",
+                    "what": "The communications agent: writes the one morning email (every open decision from every "
+                            "agent, in priority order, with pros, risks and money at stake), checks it against the "
+                            "numbers before it goes, and reads your replies (YES 1 3, NO 2 because...)."},
     "creative_briefs": {
         "label": "Creative & strategy briefs",
         "default": "claude-opus-5-5",

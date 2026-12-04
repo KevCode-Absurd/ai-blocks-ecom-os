@@ -1,15 +1,17 @@
-"""Today so far: a live, read-only snapshot of the current day for the Today screen.
+"""Today so far: today's numbers for the screens, kept in the warehouse (main.live_today), never in the day tables.
 
-The warehouse only keeps whole days (up to yesterday), so rules and memory never learn from half a day. This module keeps
-today apart: one read-only Meta read for the account's numbers so far today, plus today's store orders so far.
+The day tables (meta_daily_insights, the landing files) keep whole days only, so rules and learning never see half a
+day. Today's numbers live apart, in two small warehouse tables overwritten by every pull:
 
-Meta, in this order:
-  1. a read-only Meta token (META_ACCESS_TOKEN in the brand's .env): one GET to the Graph API through the same guarded
-     client as the history pull (core/connect/meta_pull.py: GET only, a token with write scopes is refused). No AI model.
-  2. otherwise the Meta connector in the owner's Claude (a headless Claude run with one read tool), where Claude is here.
-Store: whichever source the brand uses (store_api.today_totals): Shopify, WooCommerce, its own orders API, or Metabase
-with a key. An export or a Metabase opened in a signed-in browser can only be read overnight; the store side then waits.
-The snapshot lives in outputs/live/today.json and is never merged into meta/ or the warehouse.
+    main.live_today       one row per level: the account, each campaign and each ad (Meta, so far today; an ad's
+                          campaign in parent_id) and the store
+    main.live_today_info  one row: when, from where, the store's note, what the pull cost
+
+They are written by the hands-free pull (core/alwayson/autosync.py quick: ONE read-only Meta run brings yesterday's
+and today's day rows; today's are split off here) or, with a read-only Meta token (META_ACCESS_TOKEN), by one Graph
+API GET (core/connect/meta_pull.py: GET only, a token with write scopes is refused). The screens read them through
+snapshot(), so every number on screen comes from the database. outputs/live/today.json is no longer written; it is
+read only for a brand whose warehouse has no live_today table yet.
 
     GET  /api/today/live   -> the last snapshot (stale when it is from an earlier day) and the refresh state
     POST /api/today/live   -> start a refresh (editor and up); poll GET until state is no longer "running"
@@ -57,12 +59,209 @@ def _path(root: Path) -> Path:
     return Path(root) / "outputs" / "live" / "today.json"
 
 
-def snapshot(root: Path) -> dict:
+# ------------------------------------------------------------------ the warehouse tables
+
+LIVE_DDL = (
+    """CREATE TABLE IF NOT EXISTS main.live_today (
+        date DATE, as_of TIMESTAMP, level VARCHAR, entity_id VARCHAR, entity_name VARCHAR, objective VARCHAR,
+        spend DOUBLE, revenue DOUBLE, purchases DOUBLE, impressions DOUBLE, reach DOUBLE, link_clicks DOUBLE,
+        landing_page_views DOUBLE, add_to_cart DOUBLE, orders DOUBLE, source VARCHAR, parent_id VARCHAR)""",
+    "ALTER TABLE main.live_today ADD COLUMN IF NOT EXISTS parent_id VARCHAR",
+    """CREATE TABLE IF NOT EXISTS main.live_today_info (
+        date DATE, as_of TIMESTAMP, meta_as_of TIMESTAMP, store_as_of TIMESTAMP, meta_source VARCHAR,
+        store_note VARCHAR, cost_usd DOUBLE, seconds DOUBLE, live_status VARCHAR)""",
+)
+_LIVE_COLS = ("spend", "revenue", "purchases", "impressions", "reach", "link_clicks", "landing_page_views", "add_to_cart",
+              "orders")
+_SNAP_CACHE: dict[str, tuple] = {}
+
+
+def _db(root: Path) -> Path:
+    return Path(root) / "warehouse.duckdb"
+
+
+def _write_retry(root: Path, fn, tries: int = 40, wait: float = 0.5):
+    """Run fn(con) on a read-write warehouse connection. The console (another process) may hold the file for a read
+    for a moment: wait and try again rather than lose today's numbers."""
+    from core.memory.warehouse import connect  # noqa: PLC0415
+    last = None
+    for _ in range(tries):
+        try:
+            try:   # this thread's own read anchors would block the write (core/console/api.py _rw)
+                from core.console import api as _api  # noqa: PLC0415
+                if getattr(_api._REQ, "anchors", None):  # noqa: SLF001
+                    _api._release(str(_db(root).resolve()))  # noqa: SLF001
+            except Exception:  # noqa: BLE001
+                pass
+            con = connect(_db(root))
+        except Exception as e:  # noqa: BLE001  (duckdb IOException: the file is locked)
+            last = e
+            time.sleep(wait)
+            continue
+        try:
+            for ddl in LIVE_DDL:
+                con.execute(ddl)
+            return fn(con)
+        finally:
+            con.close()
+    raise RuntimeError(f"the warehouse stayed locked: {last}")
+
+
+def save(root: Path, day: date, *, meta: dict | None = None, campaigns: list[dict] | None = None,
+         ads: list[dict] | None = None, store: dict | None = None, store_note: str | None = None, store_done: bool = False, meta_source: str | None = None,
+         cost_usd=None, seconds=None, live_status: dict | None = None) -> None:
+    """Overwrite today's rows in the warehouse. Meta (meta given) and the store (store_done) are replaced on their own,
+    so the Meta numbers show while the store is still being read. Rows of an earlier day are dropped."""
+    now = datetime.now().replace(microsecond=0)
+    d = day.isoformat()
+
+    def row(level, eid, name, objective, m, source, parent=None):
+        return [d, now, level, eid, name, objective, *[None if m.get(k) is None else float(m.get(k) or 0) for k in _LIVE_COLS],
+                source, parent]
+
+    rows = []
+    if meta is not None:
+        m = dict(meta)
+        m.setdefault("revenue", m.get("purchase_value"))
+        rows.append(row("account", "account", "Account", None, m, meta_source))
+        for c in campaigns or []:
+            cm = {**c, "revenue": c.get("purchase_value") if c.get("purchase_value") is not None else c.get("revenue")}
+            rows.append(row("campaign", str(c.get("id")), c.get("name"), c.get("objective"), cm, meta_source))
+        for a in ads or []:
+            am = {**a, "revenue": a.get("purchase_value") if a.get("purchase_value") is not None else a.get("revenue")}
+            rows.append(row("ad", str(a.get("id")), a.get("name"), None, am, meta_source, str(a.get("campaign_id") or "")))
+    if store_done and isinstance(store, dict):
+        rows.append(row("store", "store", store.get("source") or "Store", None, store, store.get("source")))
+
+    def go(con):
+        con.execute("BEGIN")
+        try:
+            con.execute("DELETE FROM main.live_today WHERE date <> CAST(? AS DATE)", [d])
+            con.execute("DELETE FROM main.live_today_info WHERE date <> CAST(? AS DATE)", [d])
+            levels = (["account", "campaign"] if meta is not None else []) + (["ad"] if ads is not None else [])                 + (["store"] if store_done else [])
+            if levels:
+                con.execute(f"DELETE FROM main.live_today WHERE level IN ({', '.join('?' * len(levels))})", levels)
+            if rows:
+                cols = "date, as_of, level, entity_id, entity_name, objective, " + ", ".join(_LIVE_COLS) + ", source, parent_id"
+                con.executemany(f"INSERT INTO main.live_today ({cols}) VALUES ({', '.join('?' * 17)})", rows)
+            cur = con.execute("SELECT meta_as_of, store_as_of, meta_source, store_note, cost_usd, seconds, live_status "
+                              "FROM main.live_today_info").fetchone()
+            cur = list(cur) if cur else [None] * 7
+            if meta is not None:
+                cur[0], cur[2], cur[4], cur[5] = now, meta_source, cost_usd, seconds
+                if live_status is not None:
+                    cur[6] = json.dumps(live_status)
+            if store_done:
+                cur[1], cur[3] = now, store_note
+            con.execute("DELETE FROM main.live_today_info")
+            con.execute("INSERT INTO main.live_today_info VALUES (CAST(? AS DATE), ?, ?, ?, ?, ?, ?, ?, ?)", [d, now, *cur])
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+    _write_retry(root, go)
+    _SNAP_CACHE.pop(str(Path(root).resolve()), None)
+
+
+def _stamp(p: Path):
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _iso(v, n: int = 16) -> str | None:
+    return None if v is None else str(v).replace(" ", "T")[:n]
+
+
+def from_warehouse(root: Path) -> tuple[bool, dict | None]:
+    """(has the tables, today's snapshot from main.live_today or None). Cached until the warehouse file changes."""
+    root = Path(root)
+    db = _db(root)
+    if not db.exists():
+        return False, None
+    key = (_stamp(db), _stamp(db.with_name(db.name + ".wal")), date.today().isoformat())
+    hit = _SNAP_CACHE.get(str(root.resolve()))
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        from core.memory.read_scope import ro  # noqa: PLC0415
+        con = ro(db)
+    except Exception:  # noqa: BLE001  (locked by a write this moment: the last answer, if any)
+        return hit[1] if hit else (False, None)
+    try:
+        have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='main' "
+                                          "AND table_name IN ('live_today', 'live_today_info')").fetchall()}
+        if len(have) < 2:
+            val = (False, None)
+        else:
+            info = con.execute("SELECT date, as_of, meta_as_of, store_as_of, meta_source, store_note, cost_usd, seconds, "
+                               "live_status FROM main.live_today_info").fetchone()
+            pcol = "parent_id" if con.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='main' "
+                                              "AND table_name='live_today' AND column_name='parent_id'").fetchone()[0] else "NULL"
+            rows = con.execute("SELECT level, entity_id, entity_name, objective, " + ", ".join(_LIVE_COLS)
+                               + f", source, {pcol} FROM main.live_today ORDER BY level, spend DESC NULLS LAST").fetchall()
+            val = (True, _assemble(info, rows) if info else None)
+    except Exception:  # noqa: BLE001
+        val = (False, None)
+    finally:
+        con.close()
+    _SNAP_CACHE[str(root.resolve())] = (key, val)
+    return val
+
+
+def _assemble(info, rows) -> dict:
+    d, as_of, meta_as_of, store_as_of, meta_source, store_note, cost, secs, ls = info
+    cols = ("level", "entity_id", "entity_name", "objective", *_LIVE_COLS, "source", "parent_id")
+    recs = [dict(zip(cols, r)) for r in rows]
+    acct = next((r for r in recs if r["level"] == "account"), None)
+    meta = None
+    if acct:
+        meta = _totals({"spend": _num(acct["spend"]), "purchase_value": _num(acct["revenue"]), "purchases": _num(acct["purchases"]),
+                        "impressions": _num(acct["impressions"]), "link_clicks": _num(acct["link_clicks"])})
+    camps = []
+    for r in recs:
+        if r["level"] != "campaign":
+            continue
+        t = _totals({"spend": _num(r["spend"]), "purchase_value": _num(r["revenue"]), "purchases": _num(r["purchases"]),
+                     "impressions": _num(r["impressions"]), "link_clicks": _num(r["link_clicks"])})
+        camps.append({"id": r["entity_id"], "name": r["entity_name"] or r["entity_id"], "objective": r["objective"] or "",
+                      "purchase_value": round(_num(r["revenue"]), 2), "reach": int(_num(r["reach"])),
+                      "landing_page_views": int(_num(r["landing_page_views"])), "add_to_cart": int(_num(r["add_to_cart"])), **t})
+    ads = [{"id": r["entity_id"], "name": r["entity_name"] or r["entity_id"], "campaign_id": r["parent_id"] or "",
+            "purchase_value": round(_num(r["revenue"]), 2),
+            **_totals({"spend": _num(r["spend"]), "purchase_value": _num(r["revenue"]), "purchases": _num(r["purchases"]),
+                       "impressions": _num(r["impressions"]), "link_clicks": _num(r["link_clicks"])})}
+           for r in recs if r["level"] == "ad"]
+    st = next((r for r in recs if r["level"] == "store"), None)
+    store = None if st is None else {"revenue": round(_num(st["revenue"]), 2), "orders": int(_num(st["orders"])),
+                                     "source": st["source"] or st["entity_name"]}
+    try:
+        live_status = json.loads(ls) if ls else None
+    except ValueError:
+        live_status = None
+    return {"date": str(d)[:10], "as_of": _iso(meta_as_of or as_of), "store_as_of": _iso(store_as_of), "meta": meta,
+            "campaigns": camps, "ads": ads, "live_status": live_status, "meta_source": meta_source, "store": store,
+            "store_note": store_note, "cost_usd": cost, "seconds": secs, "from": "warehouse"}
+
+
+def _legacy(root: Path) -> dict | None:
     p = _path(root)
     try:
-        s = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
-    except ValueError:
-        s = None
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    except (OSError, ValueError):
+        return None
+
+
+def today_data(root: Path) -> dict | None:
+    """Today's numbers as one dict (the warehouse's live_today; a brand that has never written it: the old file)."""
+    has, s = from_warehouse(root)
+    return s if has else _legacy(root)
+
+
+def snapshot(root: Path) -> dict:
+    s = today_data(root)
     if isinstance(s, dict) and s.get("campaigns"):
         s = {**s, "meta": reconcile_snapshot_meta(s.get("meta"), s.get("campaigns"))}
     today = date.today().isoformat()
@@ -119,15 +318,9 @@ KEYS = ("spend", "purchase_value", "purchases", "impressions", "link_clicks")
 
 
 def fresh_campaigns(root: Path, day_str: str | None = None) -> dict[str, dict]:
-    """{campaign_id: today_metrics} when outputs/live/today.json is fresh for day_str (default today), else {}."""
+    """{campaign_id: today_metrics} when today's numbers (main.live_today) are for day_str (default today), else {}."""
     want = str(day_str or date.today().isoformat())[:10]
-    p = _path(root)
-    if not p.exists():
-        return {}
-    try:
-        s = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    s = today_data(root)
     if not isinstance(s, dict) or str(s.get("date") or "")[:10] != want:
         return {}
     out: dict[str, dict] = {}
@@ -252,6 +445,24 @@ def campaign_totals(text: str) -> list[dict]:
             **t,
         })
     out.sort(key=lambda x: (-(x.get("spend") or 0), x.get("name") or ""))
+    return out
+
+
+def ad_totals(text: str) -> list[dict]:
+    """Today's ad rows so far, one dict per ad (id, name, campaign_id, spend, purchases, purchase_value, ...)."""
+    from core.connect import meta_mcp  # noqa: PLC0415
+    by_id: dict[str, dict] = {}
+    for r in meta_mcp.insight_rows("ad_daily", {"result_raw": text}):
+        aid = str(r.get("ad_id") or "").strip()
+        if not aid:
+            continue
+        cur = by_id.setdefault(aid, {"id": aid, "name": r.get("ad_name") or aid, "campaign_id": str(r.get("campaign_id") or ""),
+                                     **{k: 0.0 for k in KEYS}})
+        for k in KEYS:
+            cur[k] += _num(r.get(k))
+    out = [{"id": c["id"], "name": c["name"], "campaign_id": c["campaign_id"], "purchase_value": round(c["purchase_value"], 2),
+            **_totals(c)} for c in by_id.values()]
+    out.sort(key=lambda x: -(x.get("spend") or 0))
     return out
 
 
@@ -408,6 +619,26 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                       started=datetime.now().isoformat(timespec="seconds"), finished=None)
         STATE.update(cur_st)
 
+    if runner is None and transport is None:
+        # The app's own refresh: the ONE hands-free pull (core/alwayson/autosync.py quick). It brings today (and
+        # yesterday while it is not final) in one read-only Meta run, writes today's numbers to the warehouse first,
+        # then folds yesterday in place. There is no second Meta run for "today".
+        def pull():
+            from core.alwayson import autosync  # noqa: PLC0415
+            try:
+                r = autosync.quick(root, progress=lambda msg, stage=None: _set_state(root, message=msg))
+                ms = r.get("meta_store") or {}
+                _set_state(root, state="done" if autosync.ok(r) else "failed", message=ms.get("message"),
+                           finished=datetime.now().isoformat(timespec="seconds"))
+            except Exception as e:  # noqa: BLE001
+                _set_state(root, state="failed", message=f"{type(e).__name__}: {str(e)[:240]}",
+                           finished=datetime.now().isoformat(timespec="seconds"))
+        th = threading.Thread(target=pull, name=f"live-pull-{root.name}", daemon=True)
+        th.start()
+        if wait:
+            th.join()
+        return snapshot(root)
+
     def job():
         day = date.today()
         allow_mcp_store = (runner is None and transport is None)
@@ -492,11 +723,8 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             snap = {"date": day.isoformat(), "as_of": datetime.now().isoformat(timespec="minutes"), "meta": meta,
                     "campaigns": campaigns, "live_status": live_status_stats,
                     "meta_source": how["label"], "store": store, "store_note": note, "cost_usd": cost, "seconds": secs}
-            p = _path(root)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(snap, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(p)
+            save(root, day, meta=meta, campaigns=campaigns, store=store, store_note=note, store_done=True,
+                 meta_source=how["label"], cost_usd=cost, seconds=secs, live_status=live_status_stats)
             orders_mtime_after = orders_csv.stat().st_mtime_ns if orders_csv.exists() else 0
             _sync_downstream_after_live(root, rebuild_warehouse=(orders_mtime_after != orders_mtime_before))
             done_msg = f"Live Meta & store synced at {snap['as_of'][11:16]}."

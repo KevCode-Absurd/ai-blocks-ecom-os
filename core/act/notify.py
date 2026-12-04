@@ -481,6 +481,8 @@ def _smtp(env: dict, cfg: dict, msg: dict) -> dict:
     m = EmailMessage()
     m["Subject"], m["From"], m["To"] = msg["subject"], cfg.get("email_from") or user or "agent@localhost", cfg["email_to"]
     m.set_content(msg["body"])
+    if msg.get("html"):              # the morning brief: the same words, laid out (core/alwayson/brief.py)
+        m.add_alternative(msg["html"], subtype="html")
     if ms.get("smtp_plain"):
         # smtp://host:port : a plain connection, upgraded with STARTTLS when the server offers it. A server on this
         # computer (a local relay, or the capture server in the tests) may take mail with no login.

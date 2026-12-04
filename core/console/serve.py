@@ -74,6 +74,7 @@ API (JSON):
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -121,6 +122,31 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
     make_server(root, port, owner, host, bundles).serve_forever()
 
 
+def _pull_on_open(R, delay: float = 3.0) -> threading.Thread | None:
+    """The app opened: when the last pull is older than notifications.yaml refresh.on_open_if_older_min (default 60),
+    start one quick pull (today, and yesterday until it is final) in the background a few seconds after start, so the
+    first screen paints from the warehouse at once and never waits for it. Never under the test suite."""
+    if os.environ.get("ECOMOS_AI_OFF") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+
+    def go():
+        time.sleep(delay)
+        try:
+            from core.alwayson import autosync  # noqa: PLC0415
+            from core.console import controls  # noqa: PLC0415
+            root = R()
+            if controls.config(root)["route"] not in ("mcp", "api", "token"):
+                return
+            if autosync.on_open_due(root):
+                controls.refresh(root)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
+    th = threading.Thread(target=go, daemon=True, name="pull-on-open")
+    th.start()
+    return th
+
+
 def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0.0.1",
                 bundles: speed.Bundles | None = None) -> ThreadingHTTPServer:
     """The console's server, bound and ready; the caller runs serve_forever() (the desktop app does it in a thread,
@@ -136,6 +162,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         _scheduler.start_daemon(R, interval_sec=15)
     except Exception:  # noqa: BLE001
         pass
+    _pull_on_open(R)
 
     def sim():
         if "sim" not in state:
@@ -738,7 +765,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     from core.console import desk_routes  # noqa: PLC0415
                     return self._send(200, desk_routes.handle_post(R(), p, b if isinstance(b, dict) else {},
                                                                    {"by": by, "nomoney": self._nomoney, "role": getattr(self, "_role", None)}, lock))
-                if p in ("controls", "controls/check", "ads/refresh", "refresh/meta", "ads/rebuild", "agent/state"):   # owner controls
+                if p in ("controls", "controls/check", "ads/refresh", "refresh/meta", "ads/rebuild", "ads/resync", "agent/state"):   # owner controls
                     from core.console import controls  # noqa: PLC0415
                     if p == "controls/check":   # read-only connector check through a headless Claude
                         return self._send(200, controls.check(R()))
@@ -749,6 +776,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                         return self._send(200, controls.refresh(R()))
                     if p == "ads/rebuild":                     # the local rebuild only
                         return self._send(200, controls.refresh(R(), local=True))
+                    if p == "ads/resync":                      # "Resync catalog & creatives" (read only)
+                        return self._send(200, controls.resync(R()))
                     return self._send(200, controls.set_agent_state(R(), bool(b.get("on")), by))
                 if p == "today/live":   # read today's numbers so far from Meta (read only, not stored in the warehouse)
                     from core.console import live_today  # noqa: PLC0415

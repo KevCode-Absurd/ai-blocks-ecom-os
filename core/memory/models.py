@@ -106,9 +106,8 @@ DAY_TAGS = """
 
 # ------------------------------------------------------------------ Meta
 
-def build_meta(con, raw: set[str]) -> dict:
-    out = {}
-    con.execute("DELETE FROM meta_daily_insights")
+def _meta_daily_parts(con, raw: set[str], where: str = "") -> list[str]:
+    """The SELECTs of meta_daily_insights, one per level; `where` (on date_start) narrows each to some days."""
     parts = []
     levels = [("account", "meta_account_daily", "'account'", "'account'", "NULL", "NULL", "NULL"),
               ("campaign", "meta_campaign_daily", "campaign_id", "campaign_name", "campaign_id", "NULL", "NULL"),
@@ -121,7 +120,7 @@ def build_meta(con, raw: set[str]) -> dict:
         ename = ename if ename.startswith("'") or ename in c else "NULL"
         parts.append(f"""SELECT CAST(date_start AS DATE) AS date, '{level}' AS level, {eid} AS entity_id, {ename} AS entity_name,
                                 {cid} AS campaign_id, {asid} AS adset_id, {adid} AS ad_id, {_attr(c)} AS attribution_setting,
-                                {_metrics(c)} FROM raw.{t}""")
+                                {_metrics(c)} FROM raw.{t}{(" WHERE " + where) if where else ""}""")
     if "meta_ad_daily" in raw and "meta_adset_daily" not in raw:
         # Ad set days are the sum of their ads' days (the pull fetches ads only). Reach and frequency do not add up: blank.
         c = _raw_cols(con, "meta_ad_daily")
@@ -138,13 +137,33 @@ def build_meta(con, raw: set[str]) -> dict:
                                       {S('add_to_cart', 'BIGINT')} AS add_to_cart, {S('initiate_checkout', 'BIGINT')} AS initiate_checkout,
                                       {S('purchases')} AS purchases, {S('purchase_value')} AS purchase_value,
                                       {S('thruplays', 'BIGINT')} AS thruplays
-                               FROM raw.meta_ad_daily WHERE adset_id IS NOT NULL AND adset_id <> ''
+                               FROM raw.meta_ad_daily WHERE adset_id IS NOT NULL AND adset_id <> ''{(" AND " + where) if where else ""}
                                GROUP BY 1, 2, 4) g""")
+    return parts
+
+
+def _insert_meta_daily(con, parts: list[str]) -> None:
     if parts:
         con.execute(f"""
             INSERT INTO meta_daily_insights
             SELECT m.*, COALESCE(t.is_promo_day, false), t.promo_event, t.confounder_type, t.discount_pct
             FROM ({' UNION ALL '.join(parts)}) m LEFT JOIN ({DAY_TAGS}) t ON t.day = m.date""")
+
+
+def build_meta_days(con, raw: set[str], lo: str, hi: str) -> int:
+    """meta_daily_insights again for the days [lo, hi] only (a hands-free pull touched just those): the same rows a
+    full build makes, without rewriting the rest of the history."""
+    con.execute("DELETE FROM meta_daily_insights WHERE date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)", [lo, hi])
+    where = f"TRY_CAST(date_start AS DATE) BETWEEN DATE '{lo}' AND DATE '{hi}'"
+    _insert_meta_daily(con, _meta_daily_parts(con, raw, where))
+    return con.execute("SELECT count(*) FROM meta_daily_insights WHERE date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)",
+                       [lo, hi]).fetchone()[0]
+
+
+def build_meta(con, raw: set[str]) -> dict:
+    out = {}
+    con.execute("DELETE FROM meta_daily_insights")
+    _insert_meta_daily(con, _meta_daily_parts(con, raw))
     out["meta_daily_insights"] = con.execute("SELECT count(*) FROM meta_daily_insights").fetchone()[0]
 
     con.execute("DELETE FROM meta_monthly_insights")
@@ -164,6 +183,12 @@ def build_meta(con, raw: set[str]) -> dict:
         con.execute("INSERT INTO meta_monthly_insights " + " UNION ALL ".join(parts))
     out["meta_monthly_insights"] = con.execute("SELECT count(*) FROM meta_monthly_insights").fetchone()[0]
 
+    out["meta_creatives"] = build_creatives(con, raw)
+    out["meta_activity_log"] = build_activity(con, raw)
+    return out
+
+
+def build_creatives(con, raw: set[str]) -> int:
     con.execute("DELETE FROM meta_creatives")
     if "meta_creatives" in raw:
         c = _raw_cols(con, "meta_creatives")
@@ -173,8 +198,10 @@ def build_meta(con, raw: set[str]) -> dict:
         tail = ["video_ids", "video_lengths_s", "image_url", "thumbnail_url"]
         sel = [_col(c, x) for x in cols] + [_col(c, x, "INTEGER") for x in ints] + [_col(c, x) for x in tail]
         con.execute(f"INSERT INTO meta_creatives SELECT {', '.join(sel)} FROM raw.meta_creatives")
-    out["meta_creatives"] = con.execute("SELECT count(*) FROM meta_creatives").fetchone()[0]
+    return con.execute("SELECT count(*) FROM meta_creatives").fetchone()[0]
 
+
+def build_activity(con, raw: set[str]) -> int:
     con.execute("DELETE FROM meta_activity_log")
     if "meta_activity_log" in raw:
         c = _raw_cols(con, "meta_activity_log")
@@ -188,8 +215,7 @@ def build_meta(con, raw: set[str]) -> dict:
         con.execute(f"""INSERT INTO meta_activity_log
             SELECT _row_key, {ts}, {', '.join(_col(c, x) for x in rest)}
             FROM raw.meta_activity_log WHERE {ts} IS NOT NULL""")
-    out["meta_activity_log"] = con.execute("SELECT count(*) FROM meta_activity_log").fetchone()[0]
-    return out
+    return con.execute("SELECT count(*) FROM meta_activity_log").fetchone()[0]
 
 
 # ------------------------------------------------------------------ store and costs
@@ -307,6 +333,51 @@ def build_shipments(con, raw: set[str]) -> dict:
     con.execute("INSERT INTO shipments SELECT * FROM _ship")
     con.unregister("_ship")
     return {"shipments": len(g)}
+
+
+def build_window(brand_root: str | Path, lo: str | None, hi: str | None, *, orders: bool = False,
+                 structure: bool = False, activity: bool = False, costs: bool = False, calendar: bool = False,
+                 channels: bool = False) -> dict:
+    """The build after a hands-free pull: meta_daily_insights for [lo, hi] only, and the order, cost, calendar,
+    channel, creative and change-log tables only when their files changed. One transaction, like build(). Every other
+    table is left as it is (a Resync or a first install runs the full build)."""
+    brand_root = Path(brand_root).resolve()
+    con = warehouse.connect(brand_root / "warehouse.duckdb")
+    try:
+        raw = _raw_tables(con)
+        con.execute("BEGIN")
+        out: dict = {}
+        if calendar:
+            out["sales_calendar"] = build_calendar(con, raw)
+        if costs:
+            out |= build_costs(con, raw)
+        if lo and hi:
+            out["meta_days"] = build_meta_days(con, raw, lo, hi)
+        if structure:
+            out["meta_creatives"] = build_creatives(con, raw)
+        if activity:
+            out["meta_activity_log"] = build_activity(con, raw)
+        if orders or costs:      # order margins are costed from the cost tables
+            out |= build_orders(con, raw, brand_root.name, brand_root)
+        if orders or costs or channels:
+            try:
+                from core.engine import blended  # noqa: PLC0415
+                out |= blended.build_tables(con, brand_root)
+            except Exception as e:  # noqa: BLE001
+                out["channel_spend"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        if structure or activity:
+            try:
+                from core.memory import derived  # noqa: PLC0415
+                out["derived"] = derived.build(brand_root, con)
+            except Exception as e:  # noqa: BLE001
+                out["derived"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        con.execute("COMMIT")
+        return out
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
 
 
 def build(brand_root: str | Path) -> dict:

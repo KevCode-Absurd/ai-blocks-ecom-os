@@ -310,8 +310,10 @@ def pull(
     claude_bin: str | None = None,
     timeout: int = 120,
     run: Callable | None = None,
+    since: str | None = None,
 ) -> dict:
-    """Pull recent Shopify orders via Claude's read-only Shopify MCP connector, merge, and land CSVs."""
+    """Pull recent Shopify orders via Claude's read-only Shopify MCP connector, merge, and land CSVs. `since` (an ISO
+    date or time, e.g. yesterday 00:00 IST) asks only for orders created or updated from then on; else the last `days`."""
     root = Path(root)
     dom = norm_domain(domain)
     if not dom:
@@ -321,7 +323,7 @@ def pull(
         return {"ok": False, "error": "claude CLI not found"}
 
     day = today or date.today()
-    since_str = (day - timedelta(days=max(1, int(days)))).isoformat()
+    since_str = since or (day - timedelta(days=max(1, int(days)))).isoformat()
     gql = ORDERS_QUERY_TEMPLATE % since_str
     prompt = (
         "Load ONLY these two read-only Shopify connector tools with ToolSearch: "

@@ -23,35 +23,34 @@ def _stub_freshness(monkeypatch, *, meta_latest: str, store_latest: str):
 
 
 def test_reconcile_schedule_windows(monkeypatch, tmp_path: Path):
-    # Before 00:05 local time -> never due yet
+    """From 00:30 (core/alwayson/autosync.FINAL_AFTER) the close pulls yesterday until it is final; no 06:15 T-8 re-pull."""
+    # Before 00:30 local time -> never due yet
     _stub_freshness(monkeypatch, meta_latest="2026-11-29", store_latest="2026-11-29")
-    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 0, 4))
+    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 0, 29))
     assert (due, phase) == (False, "")
 
-    # At 00:05 with yesterday (2026-11-30) missing -> due immediately
-    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 0, 5))
+    # At 00:30 with yesterday (2026-11-30) missing -> due immediately
+    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 0, 30))
     assert (due, phase) == (True, "missing_yesterday")
 
-    # Once yesterday IS loaded and reconciled at 00:10 -> not due at 03:00
+    # Yesterday is loaded but no pull after 00:30 has settled it yet -> due
     _stub_freshness(monkeypatch, meta_latest="2026-11-30", store_latest="2026-11-30")
+    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 3, 0))
+    assert (due, phase) == (True, "not_final")
+
+    # Pulled and checked after 00:30 today -> not due again (what is left is for the owner)
     sync_desk._save_reconcile_state(tmp_path, {
         "last_reconciled_for": "2026-11-30",
-        "last_ok_at": "2026-12-01T00:10:00",
+        "last_ok_at": "2026-12-01T00:40:00",
         "last_status": "ok",
     })
-    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 3, 0))
+    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 6, 15))
     assert (due, phase) == (False, "")
 
-    # At 06:15 -> morning attribution settle pass becomes due
-    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 6, 15))
-    assert (due, phase) == (True, "morning_settle")
-
-    # Once settled after 06:15 -> done for the day
-    sync_desk._save_reconcile_state(tmp_path, {
-        "last_reconciled_for": "2026-11-30",
-        "last_ok_at": "2026-12-01T06:18:00",
-        "last_status": "ok",
-    })
+    # Yesterday final (settled by a pull after 00:30) -> done for the day, even with no reconcile record
+    from core.alwayson import autosync
+    sync_desk._save_reconcile_state(tmp_path, {})
+    autosync._save(tmp_path, settle={"day": "2026-11-30", "settled": True}, yesterday_pulled_at="2026-12-01T00:45:00")
     due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 14, 0))
     assert (due, phase) == (False, "")
 

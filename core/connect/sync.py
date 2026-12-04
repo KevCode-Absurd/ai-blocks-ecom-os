@@ -74,12 +74,14 @@ def fetch_meta(root: Path, conn: dict, today: date) -> dict:
     return out
 
 
-def fetch_meta_api(root: Path, conn: dict, today: date) -> dict:
+def fetch_meta_api(root: Path, conn: dict, today: date, plan: dict | None = None) -> dict:
+    """The token route: the plan's windows (the full plan, or a hands-free window plan) through the read-only puller,
+    whole days only (a window ending today stops at yesterday)."""
     from core.connect.meta_pull import MetaPuller
     token = connections.env(root).get("META_ACCESS_TOKEN")
     if not token:
         return {"skipped": "no META_ACCESS_TOKEN in this brand's .env"}
-    plan = meta_mcp.plan(root, conn["meta"]["account_id"], today=today)
+    plan = plan or meta_mcp.plan(root, conn["meta"]["account_id"], today=today)
     stats = {}
     with tempfile.TemporaryDirectory() as tmp:
         for item in plan["items"]:
@@ -88,6 +90,8 @@ def fetch_meta_api(root: Path, conn: dict, today: date) -> dict:
             if not step:
                 continue
             since, until = (date.fromisoformat(x) for x in item["window"])
+            if since > today - timedelta(days=1):
+                continue
             MetaPuller(Path(tmp), conn["meta"]["account_id"], since, min(until, today - timedelta(days=1)), token=token,
                        only=[step], today=today, log=lambda *_: None).run()
             spec = meta_mcp.ITEMS[item["item"]]
@@ -161,17 +165,23 @@ def fetch_shipping(root: Path, conn: dict, today: date) -> dict:
     return {"provider": prov, "skipped": f"{prov} uses CSV drop or Claude connector sync"}
 
 
-def fetch_costs(root: Path, conn: dict) -> dict:
+def fetch_costs(root: Path, conn: dict, skip_if_sig: str | None = None) -> dict:
     """Costs from the owner's Google Sheet. The sheet may show today's metal-adjusted cost, but the warehouse keeps the
     base cost (costs.columns maps unit_cogs to the base column, costs.valid_from is the date those costs were set), and
     the engine re-costs each order with the metal price of its own week (core/engine/cost_index.py). So a gold move is
-    counted once. A private sheet can't be read by URL: the nightly AI run saves it to inputs/cogs_sheet_export.csv."""
+    counted once. A private sheet can't be read by URL: the nightly AI run saves it to inputs/cogs_sheet_export.csv.
+    The result carries `sig` (the export's time and size, or the sheet text's hash); when it equals `skip_if_sig` the
+    sheet has not changed since the last read and nothing is merged ({"skipped": "unchanged"})."""
     c = conn["costs"]
     if c["route"] != "google_sheet" or not c.get("google_sheet_id"):
         return {"route": "csv"}
     local = root / "inputs" / "cogs_sheet_export.csv"
     src = "local export"
     if local.exists() and (datetime.now().timestamp() - local.stat().st_mtime) < 36 * 3600:
+        st_ = local.stat()
+        sig = f"file:{st_.st_mtime_ns}:{st_.st_size}"
+        if skip_if_sig and sig == skip_if_sig:
+            return {"route": "google_sheet", "from": src, "skipped": "unchanged", "sig": sig}
         df = pd.read_csv(local, dtype=str)
     else:
         import httpx
@@ -183,7 +193,11 @@ def fetch_costs(root: Path, conn: dict) -> dict:
                 raise ValueError("the sheet is private (Google returned a sign-in page)")
         except Exception as e:  # noqa: BLE001 - costs stay as they were; the report says why
             return {"route": "google_sheet", "skipped": f"could not read the sheet: {e}. Costs kept from inputs/sku_cogs.csv"}
+        import hashlib  # noqa: PLC0415
         from io import StringIO
+        sig = "sheet:" + hashlib.sha256(r.text.encode("utf-8")).hexdigest()[:24]
+        if skip_if_sig and sig == skip_if_sig:
+            return {"route": "google_sheet", "from": "sheet link", "skipped": "unchanged", "sig": sig}
         df, src = pd.read_csv(StringIO(r.text), dtype=str), "sheet link"
     for std, col in (c.get("columns") or {}).items():
         if col in df.columns:
@@ -196,7 +210,8 @@ def fetch_costs(root: Path, conn: dict) -> dict:
     gold = gold_check(root, df)
     df = df[pd.to_numeric(df.unit_cogs, errors="coerce").notna() & df.sku.fillna("").ne("")]
     keep = [x for x in ("sku", "product_title", "product_group", "product_type", "unit_cogs", "valid_from") if x in df.columns]
-    out = {"route": "google_sheet", "from": src, **merge_rows(root / "inputs" / "sku_cogs.csv", df[keep], ["sku", "valid_from"])}
+    out = {"route": "google_sheet", "from": src, "sig": sig,
+           **merge_rows(root / "inputs" / "sku_cogs.csv", df[keep], ["sku", "valid_from"])}
     if gold:
         out["gold_check"] = gold
     return out
@@ -382,14 +397,14 @@ def waiting(root: Path, conn: dict, c: dict) -> list[str]:
 
 
 def sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full: bool = False, today: date | None = None,
-         only: list[str] | None = None) -> dict:
+         only: list[str] | None = None, store_done: dict | None = None) -> dict:
     """The sync (see _sync). Its fetch steps are metered onto the running trace (the daily run's); a sync started on its
     own (the console's Refresh data, the CLI) gets one trace of its own, kind "sync"."""
     from core import trace  # noqa: PLC0415
     if plan_only or no_fetch or trace.current().active:
-        return _sync(brand_root, plan_only, no_fetch, full, today, only)
+        return _sync(brand_root, plan_only, no_fetch, full, today, only, store_done)
     with trace.run(brand_root, "sync", {"full": full, "only": only}) as t:
-        r = _sync(brand_root, plan_only, no_fetch, full, today, only)
+        r = _sync(brand_root, plan_only, no_fetch, full, today, only, store_done)
         try:
             t.outcome("done", f"{sum((r.get('loaded') or {}).values())} rows loaded")
         except Exception:  # noqa: BLE001
@@ -398,7 +413,7 @@ def sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full
 
 
 def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, full: bool = False, today: date | None = None,
-          only: list[str] | None = None) -> dict:
+          only: list[str] | None = None, store_done: dict | None = None) -> dict:
     from core.connect.dlt_sources import load
     from core.memory.models import build
     root = Path(brand_root).resolve()
@@ -410,7 +425,8 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
                  "mode": "reload only" if no_fetch else ("full reload" if full else "incremental"), "fetch": {}}
     if not no_fetch:
         run["fetch"]["meta"] = guarded("Meta pull", root, fetch_meta, root, conn, today)
-        run["fetch"]["store"] = guarded("store export", root, fetch_store, root, conn)
+        # the hands-free nightly pulls the store's short window itself (fetch_store_window) and passes the result
+        run["fetch"]["store"] = store_done if store_done is not None else guarded("store export", root, fetch_store, root, conn)
         from core.engine.cost_index import update_daily  # yesterday's orders at yesterday's gold / silver price
         run["fetch"]["metal_prices"] = guarded("cost index (daily metal price)", root, update_daily, root)
         run["fetch"]["costs"] = guarded("Sheets export read (COGS)", root, fetch_costs, root, conn)
@@ -449,6 +465,319 @@ def _sync(brand_root: Path, plan_only: bool = False, no_fetch: bool = False, ful
             run["account_history"] = metered("account history report", root, account_history.build_on_sync, root)
     except Exception as e:  # noqa: BLE001  (never stops the sync)
         run["account_history"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+    run["waiting_on_owner"] = waiting(root, conn, run["checks"]) + step_errors(run)
+    run["finished"] = datetime.now().isoformat(timespec="seconds")
+    out = root / "outputs" / "sync"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "last_sync.json").write_text(json.dumps(run, indent=2, default=str), encoding="utf-8")
+    (out / "sync_report.md").write_text(report_md(root.name, run), encoding="utf-8")
+    with open(out / "sync_log.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"finished": run["finished"], "mode": run["mode"], "loaded": sum(run["loaded"].values()),
+                            "checks_ok": not run["checks"]["duplicate_rows"]}) + "\n")
+    return run
+
+
+# ------------------------------------------------------------------ the short window: a few days in, in place
+
+def _ist_midnight_utc(d: date) -> str:
+    """00:00 of day d in India (the brands' clock) as a UTC time Shopify's search takes."""
+    from datetime import timezone  # noqa: PLC0415
+    ist = timezone(timedelta(hours=5, minutes=30))
+    return datetime(d.year, d.month, d.day, tzinfo=ist).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_store_window(root: Path, conn: dict, since: date, today: date, *, allow_mcp: bool = True,
+                       metabase_since: date | None = None) -> dict:
+    """The store's orders for [since, today] only, whichever source the brand uses. Whole days before today land in
+    the store files as always; today's totals so far come back for the warehouse's live_today table and never land as
+    a day. Returns {"today": {revenue, orders, source} | None, "note": str | None, "landed": bool, ...}."""
+    root = Path(root)
+    st = conn.get("store") or {}
+    route = st.get("route", "csv_drop")
+    keys = connections.env(root)
+    out: dict = {"route": route, "today": None, "note": None, "landed": False}
+    try:
+        from core.connect import store_api  # noqa: PLC0415
+        if route in ("shopify_api", "woocommerce_api", "custom_api"):
+            # these pull only what changed since their last pull already; then today's totals
+            if route == "shopify_api" and keys.get("SHOPIFY_ACCESS_TOKEN") and st.get("domain"):
+                out["pull"] = store_api.pull_shopify(root, st["domain"], keys["SHOPIFY_ACCESS_TOKEN"])
+            elif route == "woocommerce_api" and keys.get("WOO_CONSUMER_KEY") and keys.get("WOO_CONSUMER_SECRET"):
+                out["pull"] = store_api.pull_woocommerce(root, st["domain"], keys["WOO_CONSUMER_KEY"], keys["WOO_CONSUMER_SECRET"])
+            elif route == "custom_api" and (st.get("custom_api") or {}).get("url"):
+                out["pull"] = store_api.pull_custom(root, st, keys)
+            out["landed"] = bool(out.get("pull"))
+            out["today"] = store_api.today_totals(root, conn, today)
+            return out
+        if st.get("metabase"):
+            from core.connect import metabase  # noqa: PLC0415
+            lo = min(since, metabase_since or since)
+            try:
+                payload = metabase.pull(st["metabase"], keys, lo, today, root=root)
+            except PermissionError:
+                out["note"] = "This store's orders load overnight."
+                return out
+            t = today.isoformat()
+            rows = [r for r in payload.get("daily") or [] if str(r[0])[:10] == t]
+            if rows:
+                out["today"] = {"revenue": round(sum(float(r[1] or 0) for r in rows), 2),
+                                "orders": int(sum(float(r[2] or 0) for r in rows)), "source": "Metabase"}
+            whole = {**payload, "daily": [r for r in payload.get("daily") or [] if str(r[0])[:10] < t],
+                     "sku_lines": [r for r in payload.get("sku_lines") or [] if str(r[0])[:10] < t]}
+            if whole["daily"]:
+                out["metabase"] = metabase.land(root, whole)
+                out["landed"] = True
+            out["days"] = [str(lo), t]
+            return out
+        from core.connect import shopify_mcp  # noqa: PLC0415
+        ok_mcp, dom = shopify_mcp.can_pull(root, conn)
+        if ok_mcp and allow_mcp:
+            r = shopify_mcp.pull(root, dom, today=today, since=_ist_midnight_utc(since))
+            out["shopify_mcp"] = {k: r.get(k) for k in ("ok", "fetched", "added", "updated", "total_orders", "seconds",
+                                                        "cost_usd", "error")}
+            if r.get("ok"):
+                out["today"], out["landed"] = r.get("today"), True
+            else:
+                out["note"] = f"Shopify not read: {str(r.get('error') or '')[:160]}"
+            return out
+        out["note"] = "This store's orders load overnight."
+        return out
+    except Exception as e:  # noqa: BLE001  (the Meta side still shows; the next pull tries again)
+        out["note"] = f"Store not read: {type(e).__name__}: {str(e)[:160]}"
+        out["error"] = out["note"]
+        return out
+
+
+WINDOW_OK_OTHER = {"structure", "creatives", "media_images", "media_videos", "live_status"}
+STRUCTURE_FILES = ("campaigns.csv", "adsets.csv", "ads.csv", "creatives.csv")
+
+
+def _pipeline(root: Path):
+    import dlt  # noqa: PLC0415
+    db = root / "warehouse.duckdb"
+    return dlt.pipeline(pipeline_name="aib_" + root.name.replace("-", "_"), pipelines_dir=str(root / ".dlt"),
+                        destination=dlt.destinations.duckdb(str(db)), dataset_name="raw")
+
+
+def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
+    """Load only the rows a hands-free pull changed into raw.*, instead of re-reading every landing file.
+
+    `touched` is meta_mcp.ingest's {file: [first day, last day] | None}. A day file loads just its rows in that window
+    (merged on the same key and hash dlt_sources uses, so the result is the row-for-row same as a full load), and rows
+    of the window that left the file (merge_rows dropped them) leave raw too. A whole-file entry (None) and the
+    structure files load the usual way. Anything else (breakdowns, catalogue) falls back to the full Meta load."""
+    import dlt  # noqa: PLC0415
+    from core.connect import dlt_sources as D  # noqa: PLC0415
+    root = Path(root).resolve()
+    db = root / "warehouse.duckdb"
+    meta = root / "meta"
+    other = set(touched.get("_other") or [])
+    if other - WINDOW_OK_OTHER:
+        return {"full_meta": D.load(root, only=["meta"])}
+    windows, cleanup, resources = {}, [], []
+    for f, win in touched.items():
+        if f == "_other":
+            continue
+        p = meta / f
+        if not p.exists():
+            continue
+        table, key = D.META_FILES.get(f) or ("meta_" + p.stem.removeprefix("insights_"), None)
+        if key is None:
+            key = D.breakdown_key(list(pd.read_csv(p, nrows=0).columns))
+        if win is None or "date_start" not in key:
+            r = D.file_resource(p, table, key, db)
+            if r is not None:
+                resources.append(r)
+            continue
+        df = read(p)
+        if df is None or df.empty:
+            continue
+        lo, hi = win
+        part = df[(df.date_start.astype(str).str[:10] >= lo) & (df.date_start.astype(str).str[:10] <= hi)]
+        hints = {c: {"data_type": "text"} for c in [*df.columns, "_row_key", "_row_hash"]}
+        prepared = D.prepare(part, key) if len(part) else None
+        seen = D._existing_hashes(db, table)  # noqa: SLF001
+        if prepared is not None:
+            changed = prepared[[seen.get(k) != h for k, h in zip(prepared["_row_key"], prepared["_row_hash"])]]
+            if len(changed):
+                recs = changed.replace({"": None}).to_dict("records")
+                resources.append(dlt.resource(recs, name=table, primary_key="_row_key", write_disposition="merge", columns=hints))
+            windows[table] = len(changed)
+        cleanup.append((table, lo, hi, set(prepared["_row_key"]) if prepared is not None else set()))
+    if structure:
+        for f in STRUCTURE_FILES:
+            p = meta / f
+            if p.exists() and f not in touched:
+                r = D.file_resource(p, D.META_FILES[f][0], D.META_FILES[f][1], db)
+                if r is not None:
+                    resources.append(r)
+    counts: dict = {}
+    if resources:
+        @dlt.source(name="meta")
+        def window_source():
+            yield from resources
+        pipe = _pipeline(root)
+        info = pipe.run(window_source())
+        info.raise_on_failed_jobs()
+        counts = {t: n for t, n in (pipe.last_trace.last_normalize_info.row_counts or {}).items() if not t.startswith("_dlt")}
+    removed = {}
+    if cleanup and db.exists():
+        con = duckdb.connect(str(db))
+        try:
+            have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='raw'").fetchall()}
+            for table, lo, hi, keep in cleanup:
+                if table not in have:
+                    continue
+                con.register("_keep", pd.DataFrame({"k": sorted(keep) or [""]}))
+                n = con.execute(f'''SELECT count(*) FROM raw."{table}" WHERE TRY_CAST(date_start AS DATE) BETWEEN ? AND ?
+                                    AND _row_key NOT IN (SELECT k FROM _keep)''', [lo, hi]).fetchone()[0]
+                if n:
+                    con.execute(f'''DELETE FROM raw."{table}" WHERE TRY_CAST(date_start AS DATE) BETWEEN ? AND ?
+                                    AND _row_key NOT IN (SELECT k FROM _keep)''', [lo, hi])
+                    removed[table] = int(n)
+                con.unregister("_keep")
+        finally:
+            con.close()
+    return {"loaded": counts, "window_rows": windows, "removed": removed}
+
+
+def fold_window(root: Path, touched: dict, *, store_landed: bool = False, structure: bool = False) -> dict:
+    """Into the warehouse, in place: the changed Meta rows and days, the store files when they changed, then the core
+    tables for those days only (core/memory/models.py build_window). Seconds, not a rebuild of the history."""
+    from core.connect.dlt_sources import load  # noqa: PLC0415
+    from core.memory.models import build_window  # noqa: PLC0415
+    root = Path(root).resolve()
+    out: dict = {}
+    t0 = datetime.now()
+    out["meta"] = load_window(root, touched, structure=structure)
+    if store_landed:
+        out["store"] = load(root, only=["store"])
+    days = [w for f, w in touched.items() if f != "_other" and isinstance(w, list)]
+    lo = min((w[0] for w in days), default=None)
+    hi = max((w[1] for w in days), default=None)
+    full_meta = "full_meta" in out["meta"]
+    out["built"] = build_window(root, None if full_meta else lo, None if full_meta else hi, orders=store_landed,
+                                structure=structure, activity="activity_log.csv" in touched)
+    if full_meta:   # breakdowns or catalogue came in: the whole core build, as the nightly does
+        from core.memory.models import build  # noqa: PLC0415
+        out["built"] = build(root)
+    out["days"] = [lo, hi]
+    out["seconds"] = round((datetime.now() - t0).total_seconds(), 1)
+    return out
+
+
+def _changed(r) -> bool:
+    """Did a fetch step land new or changed rows? (merge_rows counts; a step that only says it skipped did not.)"""
+    if not isinstance(r, dict) or r.get("skipped") or r.get("error"):
+        return False
+    n = sum(int(r.get(k) or 0) for k in ("added", "changed", "dropped") if isinstance(r.get(k), (int, float)))
+    return n > 0 or not any(k in r for k in ("added", "changed", "dropped"))
+
+
+def nightly_close(root: Path, touched: dict, *, today: date, store_done: dict | None, structure: bool = False,
+                  costs_sig: str | None = None, weekly: bool = False, drop_sig: str | None = None) -> dict:
+    """The nightly close without the full rebuild: yesterday's Meta rows (already in meta/ via ingest) and the store's
+    short window (store_done) go in with fold_window, and the slow steps run only when their source changed:
+
+      metal prices   one value a day (cost_index.update_daily), always
+      COGS sheet     read; merged and reloaded only when the export or the sheet text changed (costs_sig)
+      stock          the live stock source, nightly (stock is fast-moving)
+      product pages  page checks and the catalogue auto mode: weekly only (weekly=True), or on Resync
+      store export   an export dropped in inputs/drop/: mapped only when the folder changed (drop_sig)
+      ad channels    other channels' spend, when the brand has any
+      calendar       the sales calendar draft and its load
+      creatives      the creative library, only when structure or creatives changed
+
+    then the core tables for the changed days only (models.build_window), the checks, last_sync.json. Returns the run
+    with `sources` (what was pulled or skipped and why) and `costs_sig` / `drop_sig` for next time. Raises when the
+    fold fails, so the caller can fall back to the full build."""
+    from core.connect.dlt_sources import load  # noqa: PLC0415
+    from core.memory.models import build_window  # noqa: PLC0415
+    root = Path(root).resolve()
+    conn = connections.load(root)
+    run: dict = {"brand": root.name, "started": datetime.now().isoformat(timespec="seconds"), "mode": "nightly window",
+                 "fetch": {"store": store_done or {}}, "timings": {}}
+    T = run["timings"]
+
+    def timed(name, fn, *a, **k):
+        t0 = datetime.now()
+        try:
+            return fn(*a, **k)
+        finally:
+            T[name] = round((datetime.now() - t0).total_seconds(), 2)
+
+    from core.engine.cost_index import update_daily  # noqa: PLC0415
+    run["fetch"]["metal_prices"] = timed("metal_prices", guarded, "cost index (daily metal price)", root, update_daily, root)
+    run["fetch"]["costs"] = timed("costs", guarded, "Sheets export read (COGS)", root, fetch_costs, root, conn, costs_sig)
+    costs_changed = _changed(run["fetch"]["costs"]) and (run["fetch"]["costs"] or {}).get("route") == "google_sheet"
+    if isinstance(conn.get("shipping"), dict) and conn["shipping"].get("route") == "aggregator" and conn["shipping"].get("via") == "api_key":
+        try:
+            run["fetch"]["shipping"] = timed("shipping", metered, "shipping pull", root, fetch_shipping, root, conn, today)
+        except Exception as e:  # noqa: BLE001
+            run["fetch"]["shipping"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+    try:
+        from core.engine import catalog_stock, stock  # noqa: PLC0415
+        if weekly:
+            run["fetch"]["catalog_stock"] = timed("stock_pages", metered, "catalogue stock check", root, catalog_stock.nightly, root)
+        elif stock.source(root)["route"] in stock.LIVE_ROUTES:
+            r = timed("stock", stock.pull, root)
+            run["fetch"]["catalog_stock"] = {"stock": {k: r.get(k) for k in ("pulled", "route", "skus")},
+                                             "pages": {"skipped": "weekly, or on Resync"}}
+        else:
+            run["fetch"]["catalog_stock"] = {"skipped": "no live stock source"}
+    except Exception as e:  # noqa: BLE001
+        run["fetch"]["catalog_stock"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+    store_landed = bool((store_done or {}).get("landed"))
+    drop = root / "inputs" / "drop"
+    if (conn.get("store") or {}).get("route") == "csv_drop" and (root / "inputs" / "store_mapping.yaml").exists() \
+            and drop.exists() and any(drop.iterdir()):
+        sig = "drop:" + str(max(f.stat().st_mtime_ns for f in drop.rglob("*") if f.is_file()))
+        if sig != drop_sig:
+            from core.connect import store_map  # noqa: PLC0415
+            run["fetch"]["store_export"] = timed("store_export", guarded, "store export", root, store_map.run, root)
+            store_landed = True
+        else:
+            run["fetch"]["store_export"] = {"skipped": "unchanged"}
+        run["drop_sig"] = sig
+    channels = False
+    from core.connect import ad_channels  # noqa: PLC0415
+    if conn.get("ad_channels") or (root / ad_channels.CSV_FILE).exists():
+        run["fetch"]["ad_channels"] = timed("ad_channels", guarded, "other ad channels' spend", root, ad_channels.fetch, root, conn, today)
+        channels = True
+    calendar = False
+    if (root / "warehouse.duckdb").exists():
+        run["fetch"]["calendar"] = timed("calendar", guarded, "sales calendar draft", root, calendar_draft.write, root)
+        calendar = True
+    if structure:
+        try:
+            from core.connect import creative_library  # noqa: PLC0415
+            run["creative_library"] = timed("creative_library", metered, "creative library build", root, creative_library.build, root)
+        except Exception as e:  # noqa: BLE001
+            run["creative_library"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+    # into the warehouse: only what changed
+    only = (["costs"] if costs_changed else []) + (["calendar"] if calendar else []) + (["store"] if store_landed else [])
+    run["loaded"] = timed("load_other", load, root, only=only) if only else {}
+    t0 = datetime.now()
+    meta_part = load_window(root, touched, structure=structure)
+    T["load_meta_window"] = round((datetime.now() - t0).total_seconds(), 2)
+    run["loaded"] |= {k: v for k, v in (meta_part.get("loaded") or {}).items()}
+    days = [w for f, w in touched.items() if f != "_other" and isinstance(w, list)]
+    lo, hi = min((w[0] for w in days), default=None), max((w[1] for w in days), default=None)
+    full_meta = "full_meta" in meta_part
+    if full_meta:
+        from core.memory.models import build  # noqa: PLC0415
+        run["built"] = timed("build_full", build, root)
+    else:
+        run["built"] = timed("build_window", build_window, root, lo, hi, orders=store_landed, structure=structure,
+                             activity="activity_log.csv" in touched, costs=costs_changed, calendar=calendar,
+                             channels=channels)
+    run["days"] = [lo, hi]
+    run["checks"] = timed("checks", checks, root, conn, today)
+    if (run["fetch"].get("costs") or {}).get("gold_check"):
+        run["checks"]["gold_check"] = run["fetch"]["costs"]["gold_check"]
+    run["costs_sig"] = (run["fetch"].get("costs") or {}).get("sig") or costs_sig
+    run["sources"] = {"costs": "pulled" if costs_changed else (run["fetch"]["costs"] or {}).get("skipped") or "kept",
+                      "store": "landed" if store_landed else "unchanged", "full_build": full_meta}
     run["waiting_on_owner"] = waiting(root, conn, run["checks"]) + step_errors(run)
     run["finished"] = datetime.now().isoformat(timespec="seconds")
     out = root / "outputs" / "sync"

@@ -459,6 +459,120 @@ def plan(brand_root: Path, account_id: str, today: date | None = None, include_a
                       "Copy the saved tool output file; never retype numbers."]}
 
 
+# ------------------------------------------------------------------ the short window (hands-free pulls)
+
+def _window_args(account_id: str, level: str, since: date, until: date, fields: list[str], breakdowns=None,
+                 limit: int = 10000) -> dict:
+    args = {"ad_account_id": account_id.removeprefix("act_"), "level": level, "time_increment": "1",
+            "time_range": json.dumps({"since": str(since), "until": str(until)}), "fields": fields,
+            "object_state": "live", "limit": limit, "include_additional_context": False,
+            "reporting_purpose": ["metric_lookup"], "advertiser_job": "report_measure_or_look_up"}
+    if level != "ad_account":
+        args["filtering"] = [{"field": "amount_spent", "operator": "GREATER_THAN", "value": ["0"]}]
+    if breakdowns:
+        args["breakdowns"] = breakdowns
+    return args
+
+
+def window_plan(brand_root: Path, account_id: str, today: date | None = None, *, yesterday: bool = True,
+                recheck_days: int = 0, extras: tuple[str, ...] = (), ad_rows: str = "yesterday") -> dict:
+    """The read-only calls of a hands-free pull: only the days that move, never the history again.
+
+    Days: account and campaign rows for [from, today] in ONE call each (today's rows are split off by the caller into
+    the warehouse's live_today table and never land in meta/). `from` is yesterday (when `yesterday` is true: it is not
+    final yet), else today; any day missing since the last one held is added (the laptop was shut for a few days);
+    `recheck_days` reaches the account and campaign rows back that many days (the Monday re-check: Meta credits late
+    purchases to the click's day for 7 days). Ad rows: ad_rows="yesterday" (the nightly close) asks ad and placement
+    rows for [from, yesterday] once; ad_rows="today" (a quick pull in the day) asks today's ad rows only, which go to
+    live_today too; ad_rows="none" asks none. Always: the live on/off list, and structure calls for
+    new or edited campaigns, ad sets and ads only. `extras` adds: activity (the change log since the last event held),
+    rankings (the day's ranking snapshot), repair (short days and reconcile repulls), breakdowns (the current
+    window of the breakdown files), catalog (catalogue delivery and products)."""
+    today = today or date.today()
+    y = today - timedelta(days=1)
+    meta = Path(brand_root) / "meta"
+    items: list[dict] = []
+
+    def start(last: date | None, recheck: int = 0) -> date:
+        lo = (last + timedelta(days=1)) if last else y - timedelta(days=FIRST_PULL_DAYS)
+        if yesterday:
+            lo = min(lo, y)
+        if recheck:
+            lo = min(lo, y - timedelta(days=recheck - 1))
+        return min(lo, today)
+
+    for name in ("account_daily", "campaign_daily"):
+        spec = ITEMS[name]
+        lo = start(last_day(meta, spec["file"]), recheck_days)
+        items.append({"item": name, "tool": "ads_get_ad_entities", "today_split": True,
+                      "args": _window_args(account_id, spec["level"], lo, today, FIELDS_BY_LEVEL[spec["level"]]),
+                      "window": [str(lo), str(today)],
+                      "why": ("today so far" if lo == today else f"{lo} to yesterday (not final yet) and today so far")})
+    specs = {"ad_daily": ("ad", FIELDS_BY_LEVEL["ad"], None), "placement_daily": ("campaign", PLACEMENT_FIELDS, PLACEMENT_BREAKDOWNS)}
+    if ad_rows == "today":
+        items.append({"item": "ad_daily", "part": 1, "tool": "ads_get_ad_entities", "today_split": True,
+                      "args": _window_args(account_id, "ad", today, today, FIELDS_BY_LEVEL["ad"], limit=SEARCH_LIMIT),
+                      "window": [str(today), str(today)], "why": "today's ad rows so far (kept apart from the day tables)"})
+    for name, (lvl, fields, bd) in (specs.items() if ad_rows == "yesterday" else ()):
+        last = last_day(meta, ITEMS[name]["file"])
+        if last is None or backfill_todo(meta, name, today):
+            continue                       # the month backfill is its own job, never a hands-free pull
+        lo = start(last)
+        if lo > y:
+            continue
+        items.append({"item": name, "part": 1, "tool": "ads_get_ad_entities",
+                      "args": _window_args(account_id, lvl, lo, y, fields, bd, limit=SEARCH_LIMIT), "window": [str(lo), str(y)],
+                      "why": f"{lo} to yesterday"})
+    if "repair" in extras:
+        full = plan(brand_root, account_id, today=today, include_ad_daily=True)
+        items.extend(i for i in full["items"] if i["item"] in ("campaign_daily_repair", "account_daily_repull", "campaign_daily_repull")
+                     or (i["item"] == "ad_daily" and i["args"].get("object_ids")))
+    if "rankings" in extras:
+        rk = read(meta / ITEMS["ad_rankings"]["file"])
+        if rk is None or rk.empty or str(y) not in set(rk.snapshot_date):
+            s7 = y - timedelta(days=6)
+            args = {"ad_account_id": account_id.removeprefix("act_"), "level": "ad",
+                    "time_range": json.dumps({"since": str(s7), "until": str(y)}), "fields": RANKING_FIELDS,
+                    "filtering": [{"field": "amount_spent", "operator": "GREATER_THAN", "value": ["0"]}],
+                    "sort": "amount_spent_descending", "object_state": "live", "limit": 1000,
+                    "include_additional_context": False, "reporting_purpose": ["metric_lookup"],
+                    "advertiser_job": "report_measure_or_look_up"}
+            items.append({"item": "ad_rankings", "tool": "ads_get_ad_entities", "args": args, "window": [str(s7), str(y)],
+                          "why": "the day's snapshot of Meta's rankings (Meta keeps no history)"})
+    if "breakdowns" in extras:
+        items.extend(i for i in meta_breakdowns.plan_items(brand_root, account_id, today) if not i.get("backfill"))
+    items.extend(live_status_items(account_id))
+    items.extend(meta_structure.structure_items(brand_root, account_id, today))
+    if "catalog" in extras:
+        cat_items = meta_catalog.plan_items(brand_root, account_id, today)
+        items.extend(cat_items)
+        if not any(i["item"] == "catalog_delivery" for i in cat_items):
+            items.extend(meta_catalog.followup_items(brand_root, account_id, today))
+    if "activity" in extras:
+        act = read(meta / ITEMS["activity_log"]["file"])
+        st = (pd.to_datetime(act.datetime_ist).max() - timedelta(hours=1)) if act is not None and not act.empty \
+            else datetime(today.year - 3, 1, 1)
+        items.append({"item": "activity_log", "tool": "ads_account_get_activity_logs",
+                      "args": {"ad_account_id": account_id.removeprefix("act_"), "start_time": st.strftime("%Y-%m-%dT%H:%M:00+05:30"),
+                               "limit": 1000, "advertiser_job": "report_measure_or_look_up"},
+                      "window": [st.strftime("%Y-%m-%d"), str(today)], "why": "changes since the last one we hold"})
+    return {"account_id": account_id, "made": str(today), "read_only": True, "items": items, "save_results_to": "meta/incoming/",
+            "kind": "window", "yesterday": yesterday, "recheck_days": recheck_days, "extras": list(extras)}
+
+
+def split_today(text: str, today: date) -> tuple[list[dict], list[dict], dict | None]:
+    """(today's entities, the other days' entities, the parsed result) of one day-rows result."""
+    try:
+        r = json.loads(text)
+    except ValueError:
+        return [], [], None
+    if not isinstance(r, dict):
+        return [], [], None
+    ents = _entities({"result_raw": r})
+    t = str(today)
+    return [e for e in ents if str(e.get("date_start"))[:10] == t], [e for e in ents if str(e.get("date_start"))[:10] != t], r
+
+
 # ------------------------------------------------------------------ ingest
 
 def _num(v):
@@ -654,8 +768,13 @@ def ingest_placement_daily(meta: Path, raws: list[dict], tolerance: float = 0.00
     return stats
 
 
-def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
-    """Fold every result in meta/incoming/ into the landing files. Processed files move to meta/raw/mcp_sync/<stamp>/.
+RAW_KEEP = "latest"   # processed results go to meta/raw/mcp_sync/latest/, emptied first: one copy, no pile-up
+
+
+def ingest(brand_root: Path, download=None, today: date | None = None, archive: str = RAW_KEEP) -> dict:
+    """Fold every result in meta/incoming/ into the landing files. Processed files move to meta/raw/mcp_sync/latest/
+    (emptied first, so the copies never pile up; archive="stamp" keeps the old meta/raw/mcp_sync/<stamp>/ folders).
+    The stats say which landing files changed and over which days (`touched`), for the warehouse's window load.
 
     Structure, creatives and media go first, in that order (a creative row needs its ad, an image its creative), and
     before this run's activity log (the structure stamp is the newest event the plan could see). `download(url, cap)`
@@ -673,6 +792,7 @@ def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
         if item not in ITEMS:
             raise ValueError(f"{f.name}: unknown plan item {item!r}")
         groups.setdefault(item, []).append(raw)
+    groups_seen = {k: list(v) for k, v in groups.items()}
     stats = {}
     if "structure" in groups:
         stats["structure"] = meta_structure.ingest_structure(brand_root, groups.pop("structure"), today)
@@ -747,11 +867,42 @@ def ingest(brand_root: Path, download=None, today: date | None = None) -> dict:
             stats[item]["months_reopened"] = recheck_done_months(meta, _window_months(win["since"], win["until"]), today)
     if bd:   # after the daily files: a breakdown month is checked against their spend
         stats.update(meta_breakdowns.ingest(brand_root, bd, today))
-    done = meta / "raw" / "mcp_sync" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    stats["touched"] = _touched(groups_seen)
+    done = meta / "raw" / "mcp_sync" / (datetime.now().strftime("%Y%m%d-%H%M%S") if archive == "stamp" else RAW_KEEP)
+    if archive != "stamp" and done.exists():
+        shutil.rmtree(done, ignore_errors=True)
     done.mkdir(parents=True, exist_ok=True)
     for f in files:
         shutil.move(str(f), done / f.name)
     return stats
+
+
+def _touched(groups: dict[str, list[dict]]) -> dict:
+    """{landing file: [first day, last day]} of the day files this ingest folded, and the other files it changed."""
+    out: dict = {}
+    for item, raws in groups.items():
+        f = (ITEMS.get(item) or {}).get("file")
+        if not f:
+            out.setdefault("_other", [])
+            out["_other"].append(item)
+            continue
+        if item in ("activity_log", "ad_rankings"):
+            out[f] = None                  # small whole-file loads
+            continue
+        for raw in raws:
+            tr = (raw.get("input") or {}).get("time_range")
+            try:
+                w = json.loads(tr) if isinstance(tr, str) else (tr or {})
+            except ValueError:
+                w = {}
+            if not w.get("since"):
+                out[f] = None
+                continue
+            if f in out and out[f] is None:
+                continue
+            lo, hi = out.get(f) or [w["since"], w["until"]]
+            out[f] = [min(lo, w["since"]), max(hi, w["until"])]
+    return out
 
 
 # ------------------------------------------------------------------ the second hop

@@ -1,0 +1,308 @@
+"""The hands-free pull asks only for the days that move and writes them over in place (core/alwayson/autosync.py,
+core/connect/meta_mcp.window_plan, core/connect/sync.fold_window, core/console/live_today.save).
+
+Synthetic brand (core/test/test_phase1_pipeline.tiny_brand: Meta days 1-20 Oct 2026), today 22 Oct, a fake Claude
+runner. No network, no model."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import duckdb
+import pytest
+
+from core.alwayson import autosync
+from core.connect import meta_mcp, meta_structure
+from core.connect import sync as S
+from core.connect.dlt_sources import load
+from core.console import live_today, numbers_engine
+from core.memory import models
+from core.test.test_phase1_pipeline import tiny_brand
+
+TODAY = date(2026, 10, 22)
+Y = "2026-10-21"
+T = "2026-10-22"
+
+
+def _ent(day, spend, **kw):
+    return {"date_start": day, "date_stop": day, "amount_spent": {"value": str(spend), "unit": "INR"}, "impressions": "10",
+            "omni_purchase": "1", "omni_purchase_values": {"value": str(spend * 3), "unit": "INR"}, **kw}
+
+
+def _brand(tmp_path):
+    root = tiny_brand(tmp_path / "brand-w")
+    (root / "connections.yaml").write_text("meta:\n  route: mcp\n  account_id: act_1\n", encoding="utf-8")
+    return root
+
+
+class Fake:
+    """Answers each read-only call: the day rows for yesterday and today, nothing for the rest."""
+
+    def __init__(self, spend_y=70, spend_t=33):
+        self.asked: list[list[dict]] = []
+        self.spend_y, self.spend_t = spend_y, spend_t
+
+    def find_claude(self, *a):
+        return "claude"
+
+    def run_pull(self, items, **k):
+        self.asked.append(items)
+        out = []
+        for i, it in enumerate(items):
+            ents = []
+            if it["item"] in ("account_daily", "campaign_daily"):
+                lo, hi = it["window"]
+                camp = {"id": "1", "name": "BL - TOF - Diwali Sale - Chains - 05/10", "objective": "OUTCOME_SALES"} \
+                    if it["item"] == "campaign_daily" else {}
+                if lo <= Y <= hi:
+                    ents.append(_ent(Y, self.spend_y, **camp))
+                if lo <= T <= hi:
+                    ents.append(_ent(T, self.spend_t, **camp))
+            out.append({"index": i, "item": it["item"], "part": it.get("part") or 1, "page": 1,
+                        "text": json.dumps({"ad_entities": json.dumps(ents)})})
+        return {"ok": True, "results": out, "seconds": 1.0, "cost_usd": 0.01}
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """No structure calls, no store, no cross-screen checks: only the Meta days move."""
+    monkeypatch.setattr(meta_structure, "structure_items", lambda *a, **k: [])
+    monkeypatch.setattr(meta_structure, "new_structure_ids", lambda *a, **k: {"campaign": [], "adset": [], "ad": []})
+    monkeypatch.setattr(S, "fetch_store_window", lambda *a, **k: {"today": {"revenue": 5000.0, "orders": 2, "source": "Test store"},
+                                                                  "note": None, "landed": False})
+    monkeypatch.setattr(autosync, "settle", lambda root, day=None: {"day": str(day), "settled": True, "why_not": []})
+    monkeypatch.setattr(numbers_engine, "write_last_verify", lambda root: None)
+
+
+# ------------------------------------------------------------------ the plan
+
+def test_window_plan_asks_yesterday_and_today_in_one_call_each(tmp_path):
+    root = _brand(tmp_path)
+    p = meta_mcp.window_plan(root, "act_1", TODAY)
+    days = {i["item"]: i for i in p["items"] if i["item"] in ("account_daily", "campaign_daily")}
+    assert set(days) == {"account_daily", "campaign_daily"}
+    for it in days.values():
+        assert it["window"] == [Y, T] and it["today_split"]
+        assert json.loads(it["args"]["time_range"]) == {"since": Y, "until": T}
+    assert any(i["item"] == "live_status" for i in p["items"])
+    assert not any(i.get("backfill") for i in p["items"])
+    # the weekly re-check reaches back 7 days; extras add only what they name
+    p7 = meta_mcp.window_plan(root, "act_1", TODAY, recheck_days=7, extras=("activity",))
+    acc = next(i for i in p7["items"] if i["item"] == "account_daily")
+    assert acc["window"] == ["2026-10-15", T]
+    assert {i["item"] for i in p7["items"]} >= {"activity_log"}
+
+
+def test_window_plan_asks_today_only_once_yesterday_is_held_and_final(tmp_path):
+    root = _brand(tmp_path)
+    import pandas as pd
+    for f in ("insights_account_daily.csv", "insights_campaign_daily.csv"):
+        df = pd.read_csv(root / "meta" / f, dtype=str)
+        last = df[df.date_start == "2026-10-20"].assign(date_start=Y, date_stop=Y)
+        pd.concat([df, last]).to_csv(root / "meta" / f, index=False)
+    p = meta_mcp.window_plan(root, "act_1", TODAY, yesterday=False)
+    acc = next(i for i in p["items"] if i["item"] == "account_daily")
+    assert acc["window"] == [T, T]
+
+
+def test_split_today_keeps_today_apart():
+    text = json.dumps({"ad_entities": json.dumps([_ent(Y, 10), _ent(T, 5)])})
+    t, rest, parsed = meta_mcp.split_today(text, TODAY)
+    assert [e["date_start"] for e in t] == [T] and [e["date_start"] for e in rest] == [Y] and parsed is not None
+    assert meta_mcp.split_today("not json", TODAY)[2] is None
+
+
+# ------------------------------------------------------------------ today in the warehouse
+
+def test_live_today_is_written_to_the_warehouse_and_read_back(tmp_path):
+    root = _brand(tmp_path)
+    assert live_today.from_warehouse(root) == (False, None)
+    meta = {"spend": 120.0, "purchase_value": 480.0, "purchases": 2, "impressions": 900, "link_clicks": 30}
+    camps = [{"id": "1", "name": "A", "objective": "OUTCOME_SALES", "spend": 120.0, "purchase_value": 480.0, "purchases": 2}]
+    live_today.save(root, date.today(), meta=meta, campaigns=camps, meta_source="test")
+    s = live_today.today_data(root)
+    assert s["from"] == "warehouse" and s["meta"]["spend"] == 120.0 and s["campaigns"][0]["id"] == "1" and s["store"] is None
+    live_today.save(root, date.today(), store={"revenue": 9000.0, "orders": 3, "source": "Shop"}, store_done=True)
+    snap = live_today.snapshot(root)
+    assert snap["fresh"] and snap["snapshot"]["store"]["orders"] == 3 and snap["snapshot"]["meta"]["spend"] == 120.0
+    assert not (root / "outputs" / "live" / "today.json").exists()
+    # a later pull overwrites; an earlier day's rows are dropped
+    live_today.save(root, date.today(), meta={**meta, "spend": 150.0}, campaigns=[], meta_source="test")
+    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    try:
+        assert con.execute("SELECT count(*) FROM main.live_today WHERE level='account'").fetchone()[0] == 1
+        assert con.execute("SELECT count(*) FROM main.live_today WHERE level='campaign'").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM main.live_today_info").fetchone()[0] == 1
+    finally:
+        con.close()
+    assert live_today.today_data(root)["meta"]["spend"] == 150.0
+
+
+# ------------------------------------------------------------------ the whole quick pull
+
+def _meta_days(root):
+    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    try:
+        return {str(d)[:10]: float(s) for d, s in con.execute(
+            "SELECT date, sum(spend) FROM main.meta_daily_insights WHERE level='account' GROUP BY 1").fetchall()}
+    finally:
+        con.close()
+
+
+def test_quick_pull_writes_yesterday_in_place_and_today_apart(tmp_path, quiet):
+    root = _brand(tmp_path)
+    load(root)
+    models.build(root)
+    before = _meta_days(root)
+    assert max(before) == "2026-10-20"
+    fake = Fake()
+    r = autosync.run(root, "quick", today=TODAY, runner=fake)
+    assert autosync.ok(r), r
+    assert r["yesterday"] and set(r["timings"]) >= {"meta_pull", "fold"}
+    items = {i["item"] for i in fake.asked[0]}
+    assert {"account_daily", "campaign_daily", "live_status"} <= items and "placement_daily" not in items
+    ad = next(i for i in fake.asked[0] if i["item"] == "ad_daily")     # in the day: today's ad rows only
+    assert ad["window"] == [T, T] and ad["today_split"]
+    after = _meta_days(root)
+    assert after[Y] == 70.0 and T not in after                      # yesterday in the day table, never today
+    assert {k: v for k, v in after.items() if k != Y} == before       # older days untouched
+    snap = live_today.from_warehouse(root)[1]
+    assert snap["date"] == T and snap["meta"]["spend"] == 33.0 and snap["store"]["revenue"] == 5000.0
+    assert len(snap["campaigns"]) == 1
+    # one archive folder, emptied each run: no pile-up
+    kept = [p.name for p in (root / "meta" / "raw" / "mcp_sync").iterdir()]
+    assert kept == ["latest"] and not list((root / "meta" / "incoming").glob("*.json"))
+    assert not (root / "outputs" / "sync" / autosync.LOCK).exists()
+    st = autosync.state(root)
+    assert st["quick"]["timings"] and st.get("yesterday_pulled_at")
+    assert autosync.minutes_since_last(root) is not None and autosync.minutes_since_last(root) < 5
+
+    # the windowed rebuild gives the same day table as a full rebuild
+    load(root)
+    models.build(root)
+    assert _meta_days(root) == after
+
+    # a second pull: Meta raised yesterday's number; it is written over, not added
+    r = autosync.run(root, "quick", today=TODAY, runner=Fake(spend_y=75, spend_t=40))
+    assert autosync.ok(r) and _meta_days(root)[Y] == 75.0
+    assert live_today.from_warehouse(root)[1]["meta"]["spend"] == 40.0
+
+
+def test_once_yesterday_is_final_a_quick_pull_asks_for_today_only(tmp_path, quiet, monkeypatch):
+    root = _brand(tmp_path)
+    load(root)
+    models.build(root)
+    autosync.run(root, "quick", today=TODAY, runner=Fake())
+    autosync._save(root, settle={"day": Y, "settled": True}, yesterday_pulled_at=f"{T}T00:45:00")
+    assert autosync.yesterday_final(root, TODAY)
+    fake = Fake(spend_t=50)
+    r = autosync.run(root, "quick", today=TODAY, runner=fake)
+    assert autosync.ok(r) and not r["yesterday"]
+    acc = next(i for i in fake.asked[0] if i["item"] == "account_daily")
+    assert acc["window"] == [T, T]
+    assert live_today.from_warehouse(root)[1]["meta"]["spend"] == 50.0
+    assert _meta_days(root)[Y] == 70.0
+
+
+def test_a_pull_before_0030_never_makes_yesterday_final(tmp_path):
+    root = _brand(tmp_path)
+    autosync._save(root, settle={"day": Y, "settled": True}, yesterday_pulled_at=f"{T}T00:10:00")
+    assert not autosync.yesterday_final(root, TODAY)
+
+
+def test_one_pull_per_brand_at_a_time(tmp_path, quiet):
+    root = _brand(tmp_path)
+    assert autosync._take_lock(root, "nightly")
+    try:
+        r = autosync.run(root, "quick", today=TODAY, runner=Fake())
+        assert r["meta_store"]["state"] == "busy" and not autosync.ok(r)
+        assert autosync.running(root)["mode"] == "nightly"
+        assert not autosync.on_open_due(root)
+    finally:
+        autosync._drop_lock(root)
+    assert autosync.running(root) is None
+
+
+def test_on_open_follows_the_owner_setting(tmp_path, monkeypatch):
+    root = _brand(tmp_path)
+    from core.alwayson import notifications
+    monkeypatch.setattr(notifications, "load", lambda r: {"refresh": {"on": True, "on_open_if_older_min": 60}})
+    assert autosync.on_open_due(root)                      # never pulled
+    monkeypatch.setattr(autosync, "minutes_since_last", lambda r: 20.0)
+    assert not autosync.on_open_due(root)
+    monkeypatch.setattr(autosync, "minutes_since_last", lambda r: 61.0)
+    assert autosync.on_open_due(root)
+    monkeypatch.setattr(notifications, "load", lambda r: {"refresh": {"on": False}})
+    assert not autosync.on_open_due(root)
+
+
+def test_monday_nightly_rechecks_the_week_only_when_the_owner_asked(tmp_path, quiet, monkeypatch):
+    root = _brand(tmp_path)
+    from core.alwayson import notifications
+    seen = {}
+
+    def fake_window_plan(brand_root, account_id, today=None, **k):
+        seen.update(k)
+        return {"items": []}
+    monkeypatch.setattr(meta_mcp, "window_plan", fake_window_plan)
+    monkeypatch.setattr(S, "sync", lambda *a, **k: {"loaded": {}, "waiting_on_owner": []})
+    monkeypatch.setattr(autosync, "_value_rules", lambda root: {"skipped": "test"})
+    monday = date(2026, 10, 26)
+    monkeypatch.setattr(notifications, "load", lambda r: {"refresh": {"recheck_week": True}})
+    autosync.run(root, "nightly", today=monday, runner=Fake())
+    assert seen["recheck_days"] == 7 and "activity" in seen["extras"] and "catalog" not in seen["extras"]
+    assert seen["ad_rows"] == "yesterday"
+    monkeypatch.setattr(notifications, "load", lambda r: {"refresh": {"recheck_week": False}})
+    autosync.run(root, "nightly", today=monday, runner=Fake())
+    assert seen["recheck_days"] == 0 and "catalog" not in seen["extras"]
+
+
+def test_nightly_folds_yesterday_without_the_full_rebuild_and_records_each_source(tmp_path, quiet, monkeypatch):
+    root = _brand(tmp_path)
+    load(root)
+    models.build(root)
+    full = []
+    monkeypatch.setattr(models, "build", lambda *a, **k: full.append(1) or {})
+    monkeypatch.setattr(autosync, "_value_rules", lambda root: {"skipped": "test"})
+    # breakdowns and product pages were read this week: an ordinary night (once a week they come in, with a full build)
+    autosync._save(root, sources={"breakdowns": {"last_pulled": f"{T}T00:31:00"}, "pages": {"last_pulled": f"{T}T00:31:00"}})
+    r = autosync.run(root, "nightly", today=TODAY, runner=Fake())
+    assert autosync.ok(r), r
+    assert "breakdowns" not in r["extras"] and "catalog" not in r["extras"]
+    assert r["fold"]["full"] is False and not full, (r["fold"], r.get("pull", {}).get("items"))
+    assert _meta_days(root)[Y] == 70.0
+    src = autosync.state(root)["sources"]
+    assert {"meta_today", "meta_yesterday", "store", "cogs", "stock", "catalog", "creatives", "breakdowns"} <= set(src)
+    assert src["catalog"]["skipped"].startswith("on Resync") and src["meta_yesterday"]["last_pulled"]
+    assert all("next_due" in v for v in src.values())
+    assert json.loads((root / "outputs" / "sync" / "last_sync.json").read_text(encoding="utf-8"))["mode"] == "nightly window"
+
+
+def test_quick_pull_keeps_todays_ad_rows_apart(tmp_path, quiet):
+    root = _brand(tmp_path)
+    load(root)
+    models.build(root)
+
+    class WithAds(Fake):
+        def run_pull(self, items, **k):
+            r = super().run_pull(items, **k)
+            for x in r["results"]:
+                if x["item"] == "ad_daily":
+                    x["text"] = json.dumps({"ad_entities": json.dumps([_ent(T, 12, id="a1", name="Reel", campaign_id="1")])})
+            return r
+    r = autosync.run(root, "quick", today=TODAY, runner=WithAds())
+    assert autosync.ok(r)
+    ads = live_today.from_warehouse(root)[1]["ads"]
+    assert ads == [{**ads[0], "id": "a1", "campaign_id": "1", "spend": 12.0}]
+    assert not (root / "meta" / "insights_ad_daily.csv").exists()   # today never lands as a day
+
+
+def test_the_cogs_sheet_is_read_only_when_it_changed(tmp_path):
+    root = _brand(tmp_path)
+    (root / "inputs" / "cogs_sheet_export.csv").write_text("sku,unit_cogs\ns1,100\n", encoding="utf-8")
+    conn = {"costs": {"route": "google_sheet", "google_sheet_id": "x", "valid_from": "2026-10-01"}}
+    first = S.fetch_costs(root, conn)
+    assert first.get("sig") and not first.get("skipped")
+    again = S.fetch_costs(root, conn, skip_if_sig=first["sig"])
+    assert again["skipped"] == "unchanged"

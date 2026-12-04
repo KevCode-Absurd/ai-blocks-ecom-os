@@ -23,10 +23,17 @@ from core.alwayson import outbox, store
 
 
 def knobs(root: Path) -> dict:
+    from core.alwayson import notifications  # noqa: PLC0415
     from core.engine.tuning import Tuning  # noqa: PLC0415
     t = Tuning(root)
-    return {"max": int(t.get("alwayson.max_interrupts_per_day", 3)), "quiet": str(t.get("alwayson.quiet_hours", "") or ""),
-            "cost": float(t.get("alwayson.interrupt_cost_inr", 500)), "tz": t.get("alwayson.timezone", "") or None}
+    k = {"max": int(t.get("alwayson.max_interrupts_per_day", 3)), "quiet": str(t.get("alwayson.quiet_hours", "") or ""),
+         "cost": float(t.get("alwayson.interrupt_cost_inr", 500)), "tz": t.get("alwayson.timezone", "") or None,
+         "brief": False, "wake_me": True}
+    pol = notifications.load(root)
+    if pol["brief"]["on"]:   # the owner's Settings > Notifications decide (notifications.yaml)
+        k.update(max=int(pol["max_alerts_per_day"]), quiet=pol["quiet_hours"], brief=True, wake_me=bool(pol["wake_me"]),
+                 alerts=pol["alerts"])
+    return k
 
 
 def _local(at: datetime, tz: str | None) -> datetime:
@@ -65,6 +72,17 @@ def decide(con, root: Path, *, kind: str, money: float, urgent: bool = False, at
     k = k or knobs(root)
     local = _local(at or store.now(), k["tz"])
     sent = pings_today(con, local.date().isoformat())
+    if k.get("brief"):
+        from core.alwayson import notifications  # noqa: PLC0415
+        ak = notifications.alert_key(kind)
+        if not ak or not (k.get("alerts") or {}).get(ak):
+            return "digest", "this kind of alert is off in Settings > Notifications: it goes in the morning brief"
+        if in_quiet_hours(k["quiet"], local) and not k.get("wake_me"):
+            return "digest", f"quiet hours ({k['quiet']}): it goes in the morning brief"
+        if sent >= k["max"]:
+            return "digest", f"already {sent} alert(s) today (limit {k['max']}): it goes in the morning brief"
+        if urgent:
+            return "now", "urgent, and this alert is switched on"
     if urgent and sent < 2 * max(k["max"], 1):
         return "now", "urgent: money is going out wrong now, or something broke"
     if in_quiet_hours(k["quiet"], local):
@@ -87,7 +105,7 @@ def offer(con, root: Path, key: str, text: str, *, kind: str, money: float = 0.0
     k = k or knobs(root)
     route, why = decide(con, root, kind=kind, money=money, urgent=urgent, at=at, k=k)
     if route == "now":
-        if outbox.queue(con, root, key, text):
+        if outbox.queue(con, root, key, text, kind="alert"):
             day = _local(at or store.now(), k["tz"]).date().isoformat()
             store.put(con, f"pings:{day}", str(pings_today(con, day) + 1))
         return {"route": "now", "why": why}
@@ -111,6 +129,10 @@ def digest_text(con, at: datetime | None = None, heading: str = "") -> tuple[str
 
 
 def send_digest(con, root: Path, at: datetime | None = None, heading: str = "") -> dict:
+    from core.alwayson import notifications  # noqa: PLC0415
+    pol = notifications.load(root)
+    if pol["brief"]["on"] and not pol["evening_digest"]:
+        return {"items": 0, "kept_for_brief": True}     # the morning brief lists these (core/alwayson/brief.py)
     text, ids = digest_text(con, at, heading)
     if not ids:
         return {"items": 0}

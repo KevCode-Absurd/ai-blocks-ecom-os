@@ -348,37 +348,51 @@ def _fake_sync(calls):
     return sync
 
 
-def test_refresh_pulls_then_syncs(tmp_path, monkeypatch):
+def test_refresh_pulls_through_the_one_engine(tmp_path, monkeypatch):
+    """The Refresh button no longer runs the full plan and sync: it asks core/alwayson/autosync for today and
+    yesterday only, and shows the engine's message and timings."""
     root = _brand(tmp_path)
-    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))   # another test's background refresh may still be marked running
-    calls, saved = [], []
-    import core.connect.sync as S
-    from core.connect import mcp_capture
-    monkeypatch.setattr(S, "sync", _fake_sync(calls))
-    monkeypatch.setattr(mcp_capture, "capture", lambda root, item, text, part=1, suffix="": saved.append(item))
+    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))
+    from core.alwayson import autosync
+    calls = []
+
+    def fake_run(root_, mode, progress=None, runner=None, **k):
+        calls.append(mode)
+        progress("Claude is reading 6 things from Meta (read only)…", "meta")
+        return {"mode": mode, "seconds": 41.0, "timings": {"meta_pull": 30.1, "fold": 4.2}, "yesterday": True,
+                "pull": {"ok": True, "calls": 6, "cost_usd": 0.1},
+                "meta_store": {"state": "done", "message": "Pulled yesterday (2026-12-03) and today from Meta and the store."}}
+    monkeypatch.setattr(autosync, "run", fake_run)
 
     class R:
         find_claude = staticmethod(lambda *a: "claude")
-        run_pull = staticmethod(lambda items, **k: {"ok": True, "results": [
-            {"item": "account_daily", "part": 1, "page": 1, "text": "{}"}], "seconds": 30, "cost_usd": 0.1})
     st = controls.refresh(root, runner=R, wait=True)
-    assert calls == ["plan", "incremental"] and saved == ["account_daily"]
-    assert st["state"] == "done" and "Pulled from Meta" in st["message"] and st["result"]["rows_loaded"] == 12
+    assert calls == ["quick"] and st["state"] == "done" and "yesterday" in st["message"]
+    assert st["result"]["timings"]["meta_pull"] == 30.1 and st["pull"]["calls"] == 6
+    st = controls.resync(root, runner=R, wait=True)
+    assert calls == ["quick", "resync"]
 
 
-def test_refresh_falls_back_to_the_local_rebuild_when_the_pull_fails(tmp_path, monkeypatch):
+def test_refresh_reports_a_failed_pull(tmp_path, monkeypatch):
     root = _brand(tmp_path)
-    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))   # another test's background refresh may still be marked running
+    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))
+    from core.alwayson import autosync
+    monkeypatch.setattr(autosync, "run", lambda *a, **k: {"meta_store": {"state": "failed", "message": "Meta pull failed (timeout after 600s)."}})
+
+    class R:
+        find_claude = staticmethod(lambda *a: "claude")
+    st = controls.refresh(root, runner=R, wait=True)
+    assert st["state"] == "failed" and "timeout after 600s" in st["message"]
+
+
+def test_rebuild_from_files_still_runs_the_local_rebuild(tmp_path, monkeypatch):
+    root = _brand(tmp_path)
+    monkeypatch.setattr(controls, "REFRESH", dict(controls.REFRESH, state="idle"))
     calls = []
     import core.connect.sync as S
     monkeypatch.setattr(S, "sync", _fake_sync(calls))
-
-    class R:
-        find_claude = staticmethod(lambda *a: "claude")
-        run_pull = staticmethod(lambda items, **k: {"ok": False, "results": [], "error": "timeout after 600s"})
-    st = controls.refresh(root, runner=R, wait=True)
-    assert calls == ["plan", "local"] and st["state"] == "failed"
-    assert "timeout after 600s" in st["message"] and "rebuilt from the files" in st["message"]
+    st = controls.refresh(root, local=True, wait=True)
+    assert calls == ["local"] and st["state"] == "done"
     assert (root / "outputs" / "sync" / "refresh_log.jsonl").exists()
 
 

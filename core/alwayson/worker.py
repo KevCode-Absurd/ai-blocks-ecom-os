@@ -2,7 +2,10 @@
 
 Handlers are deterministic first. The AI (Claude, on the owner's plan, read-only) runs when a person asks something,
 and, on its own, when the observer takes a look (alwayson.observer, default on; counted in the daily AI cap):
-    job:daily        core.act.refresh.run: sync new days -> rules -> checks -> route each ticket (cards to the owner,
+    job:refresh      core.alwayson.autosync.quick: today so far + yesterday, every few hours in the day (no click)
+    job:brief        core.alwayson.brief: the ONE morning message (notifications.yaml); notes wait for it
+    job:daily        core.alwayson.autosync.nightly (pull everything new), then core.act.refresh.run: rules -> checks ->
+                     route each ticket (cards to the owner,
                      standing approvals written under act.dry_run). One short message only when the owner must act.
     job:weekly_review | job:<name>   the job's scripts (core.pack run --job <name>, no AI)
     watch:approvals  new human approvals in the decision ledger -> one `approval` event each
@@ -33,7 +36,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from core import trace
@@ -83,8 +86,21 @@ def daily_message(r: dict) -> str:
 
 
 def h_daily(root: Path, events: list, k: dict, con=None) -> str:
+    """The nightly close: pull everything new on its own (core/alwayson/autosync.py, no click, no Claude task), then
+    the rules, checks and tickets. While the morning brief is on, the tickets wait for it instead of going out now."""
     from core.act import refresh  # noqa: PLC0415
-    r = refresh.run(root, send=k["send"])
+    from core.alwayson import autosync, notifications  # noqa: PLC0415
+    pulled = None
+    try:
+        pulled = autosync.nightly(root)
+        trace.current().tool("autosync nightly", {}, json.dumps({k_: (v.get("state") if isinstance(v, dict) else v)
+                                                                 for k_, v in pulled.items()}, default=str)[:300],
+                             ok=autosync.ok(pulled))
+    except Exception as e:  # noqa: BLE001   (the rules still run on the data already here)
+        trace.current().tool("autosync nightly", {}, repr(e)[:300], ok=False)
+    brief_on = notifications.brief_mode(root)
+    # never a full re-pull here: a failed nightly is retried by the next quick refresh (only the short window)
+    r = refresh.run(root, do_sync=False, send=k["send"] and not brief_on)
     try:     # say why each change was proposed (the ticket's own reason), not how it was routed
         t = json.loads((Path(root) / "outputs" / "act" / "tickets.json").read_text(encoding="utf-8"))
         why = {x["ticket_id"]: x.get("why", "") for x in (t if isinstance(t, list) else t.values())}
@@ -93,6 +109,38 @@ def h_daily(root: Path, events: list, k: dict, con=None) -> str:
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return daily_message(r)
+
+
+def h_refresh(root: Path, events: list, k: dict, con=None) -> str:
+    """A quick pull in the day (today so far + yesterday again), only inside the owner's refresh window and when the
+    last pull (this, the nightly one, or the app's Refresh button) is older than the refresh interval."""
+    from datetime import datetime as _dt  # noqa: PLC0415
+    from core.alwayson import autosync, notifications  # noqa: PLC0415
+    pol = notifications.load(root)["refresh"]
+    if not pol["on"] or not notifications.in_refresh_window(root, _dt.now().strftime("%H:%M")):
+        return "SILENT"
+    age = autosync.minutes_since_last(root)
+    if age is not None and age < pol["every_hours"] * 60 * 0.75:
+        return "SILENT"
+    r = autosync.quick(root)
+    trace.current().tool("autosync quick", {}, str((r.get("meta_store") or {}).get("message"))[:300], ok=autosync.ok(r))
+    return "SILENT"
+
+
+def h_brief(root: Path, events: list, k: dict, con=None) -> str:
+    """The morning brief (core/alwayson/brief.py): one message, after a last quick pull so yesterday can settle."""
+    from core.alwayson import autosync, brief, notifications  # noqa: PLC0415
+    if not notifications.brief_mode(root):
+        return "SILENT"
+    age = autosync.minutes_since_last(root)
+    if age is None or age > 45:
+        try:
+            autosync.quick(root)
+        except Exception as e:  # noqa: BLE001
+            trace.current().tool("autosync quick", {}, repr(e)[:300], ok=False)
+    r = brief.queue(con, root, send=k["send"])
+    trace.current().tool("brief", {}, r.get("subject", ""), ok=bool(r.get("queued")))
+    return "SILENT"
 
 
 def _pack(args: list[str], timeout: int = 3 * 3600) -> subprocess.CompletedProcess:
@@ -165,7 +213,25 @@ def h_approval(root: Path, events: list, k: dict, con=None) -> str:
 
 
 def h_email(root: Path, events: list, k: dict, con=None) -> str:
-    _pack(["core.act", "inbox", str(root)], timeout=300)
+    """The owner's replies to the brief: recorded in the decision ledger (core.act inbox, read by the communications
+    agent), then one short confirmation straight back (kind reply: it answers the owner, so it never waits). A question
+    in the reply becomes a question event, answered like one asked on the Agent screen."""
+    import hashlib  # noqa: PLC0415
+    p = _pack(["core.act", "inbox", str(root)], timeout=300)
+    out = p.stdout or ""
+    try:
+        res = json.loads(out[out.index("["):]) if "[" in out else []
+    except ValueError:
+        res = []
+    for r in res if isinstance(res, list) else []:
+        if not isinstance(r, dict) or not r.get("message"):
+            continue
+        text = ("Got your reply. " + r["message"]) if r.get("ok") else ("I could not use your reply: " + r["message"])
+        key = "reply:" + hashlib.sha1(json.dumps(r, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        if con is not None:
+            outbox.queue(con, root, key, text, kind="reply", dedupe=False)
+            if r.get("question"):
+                store.add_event(con, "email", key, "question", {"text": r["question"]})
     return "SILENT"
 
 
@@ -301,6 +367,24 @@ def h_signal(root: Path, events: list, k: dict, con=None) -> str:
     return "SILENT"
 
 
+def _new_data_since_last_look(root: Path) -> bool:
+    """True when a pull finished after the last scheduled look (or there was no look yet). Records this look's time in
+    outputs/alwayson/last_look.json (one small file, overwritten)."""
+    from core.alwayson import autosync  # noqa: PLC0415
+    p = Path(root) / "outputs" / "alwayson" / "last_look.json"
+    try:
+        last = json.loads(p.read_text(encoding="utf-8")).get("at", "")
+    except (OSError, ValueError):
+        last = ""
+    s = autosync.state(root)
+    pulled = max((str((s.get(m) or {}).get("finished") or "") for m in ("quick", "nightly", "resync")), default="")
+    fresh = not last or (pulled and pulled > last)
+    if fresh:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"at": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+    return bool(fresh)
+
+
 def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
     """A look by the observer (core/alwayson/observer.py): read-only Claude, structured result, then code writes the
     progress file, the follow-up timer, the episode and the message (through the gate). Returns SILENT: the gate
@@ -319,6 +403,8 @@ def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
             signals = signals or watchers.detect(root)
         except Exception:  # noqa: BLE001
             pass
+        if not signals and not _new_data_since_last_look(root):
+            return "SILENT"    # nothing flagged and no new numbers since the last look: no Claude run
     elif notes and not signals:
         reason = "a follow-up you set for yourself came due"
     else:
@@ -393,7 +479,7 @@ def _ask_other(root: Path, prompt: str, q: str, c: dict) -> str:
 HANDLERS = {"job:daily": h_daily, "job:memory_reflect": h_reflect, "watch:approvals": h_watch_approvals, "approval": h_approval,
             "watch:email": h_email, "note": h_note, "question": h_question, "job:watch": h_watch, "signal": h_signal,
             "investigate": h_investigate, "job:observe": h_investigate, "job:digest": h_digest,
-            "job:catchup": h_catchup}
+            "job:catchup": h_catchup, "job:refresh": h_refresh, "job:brief": h_brief}
 AI_KINDS = {"question", "investigate", "job:observe"}
 RETRY_AFTER = [timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2)]   # then the run is marked failed
 
@@ -446,7 +532,8 @@ def run_one(con, root: Path, k: dict | None = None, wait: bool = True, handlers:
         outbox.queue(con, root, f"{run_id}:err", f"A {first['kind']} run failed {tries + 1} times. The reason is in "
                                                  f"outputs/alwayson/runs/{run_id}.txt.")
         return {"run": run_id, "kind": first["kind"], "status": "failed", "why": repr(e)[:200]}
-    queued = outbox.queue(con, root, f"{run_id}:0", msg, first["session"])
+    queued = outbox.queue(con, root, f"{run_id}:0", msg, first["session"],
+                          kind="reply" if first["kind"] == "question" else "note")
     store.finish(con, ids, "done", run_id)
     store.end_run(con, run_id, "done", (msg or "")[:500], ai=ai)
     return {"run": run_id, "kind": first["kind"], "status": "done", "events": len(ids), "message": bool(queued)}

@@ -7,7 +7,8 @@ Tables, after Anthropic's "Building always-on agents" and waku-agent's state.db:
     timers   follow-ups (once) and schedules (repeat). Code, never the model, moves a schedule to its next time.
     runs     one row per worker run; the outbox key of a run's reply is '<run id>:0', so a replayed run writes no
              second reply.
-    outbox   messages to the owner. pending -> sent | held (sending is off) | dead after the last retry.
+    outbox   messages to the owner. pending -> sent | held (sending is off) | dead after the last retry;
+             kind note|alert|reply|brief. While the brief is on, a note waits (for_brief -> in_brief).
     waits    things waiting on the owner (listed and cancelled by `waiting`).
     kv       small state, such as the last ledger row the approval watch has seen.
     digest   things the agent noticed that were not worth a ping; one evening message carries them (core/alwayson/gate.py)
@@ -77,6 +78,10 @@ def connect(root: Path | str) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=30000")
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(outbox)")}
+    for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'note'"), ("subject", "TEXT"), ("html", "TEXT")):
+        if col not in cols:   # older brand folders: the brief's columns (core/alwayson/brief.py)
+            con.execute(f"ALTER TABLE outbox ADD COLUMN {col} {ddl}")
     return con
 
 

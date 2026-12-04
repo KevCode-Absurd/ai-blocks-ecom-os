@@ -6,6 +6,10 @@ Sending is off until the owner turns it on (tuning alwayson.send, default false)
 outputs/alwayson/outbox/<id>.json and marked held. Retries after 10 s, 1 min, 10 min and 1 h; the fifth failure
 marks the row dead and writes outputs/alwayson/dead.md for the console. The same text inside a week is not sent
 again (memory/reported.md). An empty message or the single word SILENT writes no row.
+
+Kinds (core/alwayson/notifications.py): `reply` (an answer to the owner's own question), `alert` (passed the interrupt
+gate and the owner's alert switches), `brief` (the morning brief) and `note` (everything else: a daily-run line, a
+failed step). While the brief is on, a note is not sent on its own: it waits as for_brief and the next brief carries it.
 """
 
 from __future__ import annotations
@@ -19,18 +23,35 @@ from core.alwayson import memory, store
 BACKOFF = [timedelta(seconds=10), timedelta(minutes=1), timedelta(minutes=10), timedelta(hours=1)]
 
 
-def queue(con, root: Path, key: str, text: str, session: str = "owner") -> int | None:
+KINDS = ("note", "alert", "reply", "brief")
+
+
+def queue(con, root: Path, key: str, text: str, session: str = "owner", *, kind: str = "note", subject: str | None = None,
+          html: str | None = None, channel: str | None = None, dedupe: bool = True) -> int | None:
     text = (text or "").strip()
-    if not text or text.upper() == "SILENT" or memory.already_reported(root, text):
+    if not text or text.upper() == "SILENT" or (dedupe and memory.already_reported(root, text)):
         return None
-    cur = con.execute("INSERT OR IGNORE INTO outbox(idempotency_key, session, text, next_at, created_at) VALUES (?,?,?,?,?)",
-                      (key, session, text, store.iso(store.now()), store.iso(store.now())))
+    kind = kind if kind in KINDS else "note"
+    cur = con.execute("INSERT OR IGNORE INTO outbox(idempotency_key, session, text, next_at, created_at, kind, subject, html,"
+                      " channel) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (key, session, text, store.iso(store.now()), store.iso(store.now()), kind, subject, html, channel))
     return cur.lastrowid if cur.rowcount else None
 
 
-def _owner_message(cfg: dict, env: dict, text: str) -> tuple[str, str, dict, dict]:
-    """(channel, url, body, headers) for one plain-text message to the owner's channel."""
-    ch = cfg.get("channel") or "file"
+def _subject(cfg: dict, kind: str, text: str, subject: str | None) -> str:
+    """An email subject a person can read in the inbox list: the brand, what kind of message, its first line."""
+    if subject:
+        return subject
+    brand = cfg.get("brand_name") or "Your store"
+    first = (text.strip().splitlines() or [""])[0].strip().rstrip(".:")[:90]
+    return {"alert": f"{brand} alert: {first}", "reply": f"{brand}: the answer to your question"}.get(
+        kind, f"{brand}: {first}" if first else f"{brand}: a note from your media buyer")
+
+
+def _owner_message(cfg: dict, env: dict, text: str, channel: str | None = None, subject: str = "",
+                   html: str | None = None) -> tuple[str, str, dict, dict]:
+    """(channel, url, body, headers) for one message to the owner's channel (the row's own channel wins)."""
+    ch = channel or cfg.get("channel") or "file"
     if ch == "slack" and env.get("SLACK_WEBHOOK_URL") and not env.get("SLACK_BOT_TOKEN"):   # an incoming webhook only
         return ch, env["SLACK_WEBHOOK_URL"], {"text": text}, {}
     if ch == "slack":
@@ -43,7 +64,7 @@ def _owner_message(cfg: dict, env: dict, text: str) -> tuple[str, str, dict, dic
         return ch, f"https://graph.facebook.com/{ver}/{env.get('WHATSAPP_PHONE_NUMBER_ID', '')}/messages", \
             {"messaging_product": "whatsapp", "to": env.get("WHATSAPP_OWNER_NUMBER"), "type": "text",
              "text": {"body": text[:4000]}}, {"Authorization": f"Bearer {env.get('WHATSAPP_TOKEN', '')}"}
-    return ch, "", {"subject": "Your media buyer", "text": text}, {}
+    return ch, "", {"subject": subject or "Your media buyer", "text": text, "html": html}, {}
 
 
 def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict | None = None, post=None,
@@ -56,13 +77,23 @@ def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict 
     if not due:      # most ticks: nothing to send, so skip loading the senders (core.act.refresh pulls in pandas)
         return n
     from core.act import notify, refresh  # noqa: PLC0415
+    from core.alwayson import notifications  # noqa: PLC0415
     cfg = cfg if cfg is not None else notify.load_config(root)
     env = env if env is not None else refresh.env(root)
     post = post or notify._post  # noqa: SLF001
+    brief_on = notifications.brief_mode(root)
     for r in due:
-        ch, url, body, headers = _owner_message(cfg, env, r["text"])
-        (out_dir / f"{r['id']}.json").write_text(json.dumps({"channel": ch, "text": r["text"]}, ensure_ascii=False,
-                                                            indent=2), encoding="utf-8")
+        keys = r.keys()
+        kind = r["kind"] if "kind" in keys else "note"
+        if brief_on and kind == "note":       # waits for the morning brief instead of going out alone
+            con.execute("UPDATE outbox SET status='for_brief' WHERE id=?", (r["id"],))
+            n["for_brief"] = n.get("for_brief", 0) + 1
+            continue
+        subj = _subject(cfg, kind, r["text"], r["subject"] if "subject" in keys else None)
+        ch, url, body, headers = _owner_message(cfg, env, r["text"], r["channel"] if "channel" in keys else None, subj,
+                                                r["html"] if "html" in keys else None)
+        (out_dir / f"{r['id']}.json").write_text(json.dumps({"channel": ch, "kind": kind, "subject": subj, "text": r["text"]},
+                                                            ensure_ascii=False, indent=2), encoding="utf-8")
         if not send or ch == "file":
             con.execute("UPDATE outbox SET status='held', channel=? WHERE id=?", (ch, r["id"]))
             memory.mark_reported(root, r["text"])
@@ -70,7 +101,8 @@ def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict 
             continue
         try:
             if ch == "email":
-                (smtp or notify._smtp)(env, cfg, {"subject": body["subject"], "body": body["text"]})  # noqa: SLF001
+                (smtp or notify._smtp)(env, cfg, {"subject": body["subject"], "body": body["text"],  # noqa: SLF001
+                                                  **({"html": body["html"]} if body.get("html") else {})})
             else:
                 res = post(url, body, headers)
                 if isinstance(res, dict) and res.get("ok") is False:

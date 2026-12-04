@@ -351,18 +351,37 @@ def handle_email_reply(con, root, raw: bytes, cfg: dict, secret: str, now: float
     ok, why = sender_verified(msg, sender)
     if ok is False or (ok is None and not cfg.get("email_allow_unverified_sender")):
         return {"ok": False, "status": 401, "message": f"Could not confirm the reply came from {sender}: {why}."}
-    parsed = parse_reply(reply_text(msg), len(batch["tickets"]))
+    # the communications agent reads the reply: plain YES 1 3 by rule, anything with words or reasons by the model
+    from core.alwayson import comms  # noqa: PLC0415
+    tickets = {}
+    try:
+        full = json.loads((Path(root) / "outputs" / "act" / "tickets.json").read_text(encoding="utf-8"))
+        tickets = {t.get("ticket_id"): t for t in (full if isinstance(full, list) else full.values()) if isinstance(t, dict)}
+    except (OSError, ValueError):
+        pass
+    titles = {tid: notify.card(tickets[tid])["title"] for tid in batch["tickets"].values() if tid in tickets}
+    parsed = comms.read_reply(root, reply_text(msg), batch["tickets"], titles)
     if "error" in parsed:
         return {"ok": False, "status": 400, "message": parsed["error"]}
     results = []
+    who = f"email:{sender}"
     for k, decision in sorted(parsed["decisions"].items()):
         tid = batch["tickets"][str(k)]
-        r = record(con, tid, decision, f"email:{sender}", "email", why=f"reply to batch {batch['batch_id']}")
-        results.append({"n": k, "ticket_id": tid, "decision": decision, **r})
+        reason = (parsed.get("reasons") or {}).get(k, "")
+        r = record(con, tid, decision, who, "email", why=reason or f"reply to batch {batch['batch_id']}")
+        if decision == "rejected" and r.get("ok"):
+            try:      # the reason goes to memory, so the agents do not suggest the same thing the same way again
+                save_reject_reason(root, tickets.get(tid), tid, "other" if reason else "", reason, who)
+            except Exception:  # noqa: BLE001
+                pass
+        comms.log_decision(root, tid, decision, reason, who)
+        results.append({"n": k, "ticket_id": tid, "decision": decision, "reason": reason, "title": titles.get(tid, tid), **r})
     waiting = [batch["tickets"][k] for k in batch["tickets"] if int(k) not in parsed["decisions"]]
-    summary = "; ".join(f"{r['n']} {r['decision']}" + ("" if r["ok"] else " (already decided)") for r in results)
+    lines = [f"{r['n']}. {r['title']}: {r['decision']}" + (f" (your reason is kept: {r['reason']})" if r["reason"] else "")
+             + ("" if r["ok"] else " - it was already decided, so nothing changed") for r in results]
     return {"ok": True, "status": 200, "batch": batch["batch_id"], "results": results, "still_waiting": waiting,
-            "message": f"Recorded: {summary}." + (f" Still waiting: {len(waiting)}." if waiting else "")}
+            "question": parsed.get("question", ""), "read_by": parsed.get("read_by"),
+            "message": "Recorded:\n" + "\n".join(lines) + (f"\nStill waiting for you: {len(waiting)}." if waiting else "")}
 
 
 def poll_imap(con, root, env: dict, cfg: dict, imap=None) -> list[dict]:

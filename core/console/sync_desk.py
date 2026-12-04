@@ -17,11 +17,12 @@ from core.console import api, controls
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
 
-# Predetermined daily reconciliation schedule (local time):
-#   - 00:05  Midnight close: pulls and reconciles yesterday (T-1) right after the day closes
-#   - 06:15  Morning attribution settle: re-pulls T-8..T-1 once after late Meta conversions settle
-MIDNIGHT_RECONCILE_HM = (0, 5)
-MORNING_RECONCILE_HM = (6, 15)
+# Daily close (local time), when the always-on worker is not doing it: from 00:30 (core/alwayson/autosync.FINAL_AFTER)
+# one quick pull of yesterday and today (the one engine, core/alwayson/autosync.py) runs until yesterday is final:
+# Meta and the store have it and every cross-screen check passes (autosync.settle). No T-8 re-pull: the weekly
+# re-check of the last 7 days is the worker's Monday nightly (notifications.yaml refresh.recheck_week).
+MIDNIGHT_RECONCILE_HM = (0, 30)
+MORNING_RECONCILE_HM = (6, 15)   # kept for old callers; no longer a separate re-pull
 RETRY_COOLDOWN_SEC = 1800
 _RECONCILE_LOCK = threading.Lock()
 _RECONCILE_RUNNING = False
@@ -60,21 +61,24 @@ def _source_freshness(root: Path) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
-    # Check live-today snapshot (outputs/live/today.json)
+    # Today so far: the warehouse's live_today table (outputs/live/today.json only for a brand not moved yet)
     live_at = None
     live_date = None
     live_age_sec = None
     live_has_campaigns = False
-    live_p = root / "outputs" / "live" / "today.json"
-    if live_p.exists():
+    try:
+        from core.console import live_today  # noqa: PLC0415
+        lv = live_today.today_data(root) or {}
+    except Exception:  # noqa: BLE001
+        lv = {}
+    if lv:
+        live_at = lv.get("as_of") or lv.get("fetched_at") or lv.get("at")
+        live_date = str(lv.get("date") or "")[:10] or None
+        live_has_campaigns = isinstance(lv.get("campaigns"), list)
         try:
-            lv = json.loads(live_p.read_text(encoding="utf-8"))
-            live_at = lv.get("as_of") or lv.get("fetched_at") or lv.get("at")
-            live_date = str(lv.get("date") or "")[:10] or None
-            live_has_campaigns = isinstance(lv.get("campaigns"), list)
-            live_age_sec = max(0, int(datetime.now().timestamp() - live_p.stat().st_mtime))
-        except (OSError, ValueError):
-            pass
+            live_age_sec = max(0, int((datetime.now() - datetime.fromisoformat(str(live_at)[:19])).total_seconds()))
+        except (TypeError, ValueError):
+            live_age_sec = None
 
     # Check live Meta status snapshot (outputs/console/live_status.json)
     status_at = None
@@ -186,9 +190,9 @@ def _save_reconcile_state(root: Path, st: dict) -> None:
 def reconcile_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, str]:
     """Return (due, phase) for a brand's automatic daily T-1 reconciliation.
 
-    Phases:
-      - 'missing_yesterday': past 00:05 and Meta or Store daily tables don't yet have yesterday (T-1)
-      - 'morning_settle':    past 06:15 and yesterday was only reconciled before 06:15 today
+    Phases (from 00:30):
+      - 'missing_yesterday': Meta or Store daily tables don't yet have yesterday (T-1)
+      - 'not_final':         they have it, but no pull of it after 00:30 settled it yet (core/alwayson/autosync)
     """
     now_dt = now or datetime.now()
     if (now_dt.hour, now_dt.minute) < MIDNIGHT_RECONCILE_HM:
@@ -212,17 +216,14 @@ def reconcile_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, 
     if (meta_latest and meta_latest < yesterday) or (store_latest and store_latest < yesterday):
         return True, "missing_yesterday"
 
-    if (now_dt.hour, now_dt.minute) >= MORNING_RECONCILE_HM:
-        morning_cutoff = now_dt.replace(hour=MORNING_RECONCILE_HM[0], minute=MORNING_RECONCILE_HM[1], second=0, microsecond=0)
+    from core.alwayson import autosync  # noqa: PLC0415
+    if autosync.running(root):
+        return False, ""
+    if not autosync.yesterday_final(root, now_dt.date()):
         last_ok = st.get("last_ok_at")
-        ok_after_morning = False
-        if last_ok and st.get("last_reconciled_for") == yesterday:
-            try:
-                ok_after_morning = datetime.fromisoformat(str(last_ok)[:19]) >= morning_cutoff
-            except ValueError:
-                ok_after_morning = False
-        if not ok_after_morning:
-            return True, "morning_settle"
+        if last_ok and st.get("last_reconciled_for") == yesterday and str(last_ok)[:10] == now_dt.date().isoformat():
+            return False, ""          # pulled and checked after 00:30; what is left is for the owner (the brief says why)
+        return True, "not_final"
     return False, ""
 
 
@@ -239,7 +240,8 @@ def _discover_brands(active_root: Path) -> list[Path]:
 
 
 def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = True, wait: bool = False, now: datetime | None = None) -> dict:
-    """Fast core-daily T-1 reconciliation (Meta account/campaign/adset/ad/placement + Store + COGS + warehouse)."""
+    """Yesterday and today through the one engine (core/alwayson/autosync quick): Meta day rows, the live list, the
+    store's orders since yesterday 00:00, written over in place; then the settle check. Today is part of the same pull."""
     root = Path(root).resolve()
     now_dt = now or datetime.now()
     yesterday = (now_dt.date() - timedelta(days=1)).isoformat()
@@ -252,8 +254,9 @@ def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = Tr
         st["last_attempt_at"] = datetime.now().isoformat(timespec="seconds")
         st["last_phase"] = "manual" if force else phase
         _save_reconcile_state(root, st)
-        res = controls.refresh(root, local=False, wait=True, core_only=True)
-        ok_run = res.get("state") == "done"
+        from core.alwayson import autosync  # noqa: PLC0415
+        res = autosync.run(root, "nightly")      # the nightly close the worker would run: yesterday final, in place
+        ok_run = autosync.ok(res)
         fresh_after = _source_freshness(root)
         meta_after = (fresh_after.get("sources") or {}).get("meta", {}).get("latest") or ""
         st["last_status"] = "ok" if (ok_run and meta_after >= yesterday) else ("partial" if ok_run else "failed")
@@ -261,13 +264,8 @@ def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = Tr
         if st["last_status"] == "ok":
             st["last_ok_at"] = datetime.now().isoformat(timespec="seconds")
             st["last_reconciled_for"] = yesterday
+        st["settled"] = (res.get("settle") or {}).get("settled")
         _save_reconcile_state(root, st)
-        if include_today:
-            try:
-                from core.console import live_today  # noqa: PLC0415
-                live_today.refresh(root, include_live_status=True)
-            except Exception:  # noqa: BLE001
-                pass
 
     if wait:
         _run()
@@ -317,18 +315,18 @@ def intraday_every_min(root: Path) -> int:
 
 
 def _today_as_of(root: Path, now_dt: datetime) -> datetime | None:
-    """When today's live snapshot (outputs/live/today.json) was taken, or None when there is none for today."""
-    p = Path(root) / "outputs" / "live" / "today.json"
+    """When today's numbers in the warehouse (live_today) were taken, or None when there are none for today."""
     try:
-        lv = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        from core.console import live_today  # noqa: PLC0415
+        lv = live_today.today_data(Path(root))
+    except Exception:  # noqa: BLE001
         return None
     if not isinstance(lv, dict) or str(lv.get("date") or "")[:10] != now_dt.date().isoformat():
         return None
     raw = str(lv.get("as_of") or "")[:19]
     try:
-        return datetime.fromisoformat(raw) if raw else datetime.fromtimestamp(p.stat().st_mtime)
-    except (OSError, ValueError):
+        return datetime.fromisoformat(raw) if raw else None
+    except ValueError:
         return None
 
 
@@ -347,6 +345,9 @@ def intraday_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, s
         return False, "busy"
     from core.console import live_today  # noqa: PLC0415
     if live_today.brand_state(root).get("state") == "running":
+        return False, "busy"
+    from core.alwayson import autosync  # noqa: PLC0415
+    if autosync.running(root):
         return False, "busy"
     step = timedelta(minutes=every)
     with _INTRADAY_LOCK:
@@ -425,7 +426,7 @@ def status(root: Path) -> dict:
         "live_refresh": live_state,
         "intraday": _intraday_info(root),
         "reconcile": {
-            "schedule": "00:05 & 06:15 daily",
+            "schedule": "from 00:30 until yesterday is final",
             "needs_reconcile": due,
             "phase": phase,
             "last_reconciled_for": rec.get("last_reconciled_for"),
@@ -462,13 +463,7 @@ def trigger_live(root: Path, body: dict | None = None) -> dict:
 def trigger_all(root: Path, body: dict | None = None) -> dict:
     body = body or {}
     local = bool(body.get("local"))
-    res = controls.refresh(Path(root), local=local)
-    if body.get("include_today") and not local:
-        try:
-            from core.console import live_today  # noqa: PLC0415
-            live_today.refresh(Path(root))
-        except Exception:  # noqa: BLE001
-            pass
+    res = controls.refresh(Path(root), local=local)       # today is part of the same pull (core/alwayson/autosync)
     # Auto-create or weekly-refresh brand playbooks in background (non-blocking)
     try:
         import threading  # noqa: PLC0415

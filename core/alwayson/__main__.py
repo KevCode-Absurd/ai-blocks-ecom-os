@@ -61,6 +61,8 @@ def init(root: Path) -> dict:
                          "stage and promote a pack version that has it (python -m core.pack stage | replay-eval | promote)")
     spec = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
     memory.folder(root)
+    from core.alwayson import notifications  # noqa: PLC0415
+    notifications.ensure(root)          # the morning brief on, unless the owner already chose
     con = store.connect(root)
     from core.act import notify  # noqa: PLC0415
     channel = notify.load_config(root).get("channel")
@@ -72,6 +74,9 @@ def init(root: Path) -> dict:
             continue
         if t["name"] == "daily_run" and daily_at:
             t = {**t, "at": str(daily_at)}
+        if t["name"] == "morning_brief":   # the owner's own time (Settings > Notifications)
+            from core.alwayson import notifications  # noqa: PLC0415
+            t = {**t, "at": notifications.load(root)["brief"]["at"]}
         timers.add(con, t["kind"], name=t["name"], note=t.get("note", ""), repeat=t["repeat"], at_time=t.get("at"),
                    tz=_tz(root))
         made.append(t["name"])
@@ -313,7 +318,7 @@ def install_hint(root: Path, every: int) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m core.alwayson")
     ap.add_argument("cmd", choices=["init", "tick", "serve", "status", "waiting", "cancel", "say", "remember", "timer", "install",
-                                    "feedback", "digest"])
+                                    "feedback", "digest", "brief", "autosync"])
     ap.add_argument("brand")
     ap.add_argument("rest", nargs="*")
     ap.add_argument("--port", type=int, default=8790)
@@ -323,6 +328,7 @@ def main(argv=None) -> int:
     ap.add_argument("--note", default="")
     ap.add_argument("--name")
     ap.add_argument("--every", type=int, default=15, choices=EVERY_CHOICES, help="minutes between checks (install)")
+    ap.add_argument("--preview", action="store_true", help="brief: write and print it, send nothing")
     a = ap.parse_args(argv)
     if a.brand == "all":   # an agency: one scheduled task wakes every brand in turn, each behind its own brand wall and lock
         from core.pack.agency import Agency  # noqa: PLC0415
@@ -389,6 +395,28 @@ def main(argv=None) -> int:
     elif a.cmd == "digest":     # send what is waiting now (it also goes out on its own at the digest timer)
         from core.alwayson import gate  # noqa: PLC0415
         p(gate.send_digest(store.connect(root), root))
+    elif a.cmd == "brief":      # brief <brand> [--preview]: the morning brief now (preview: written, not queued)
+        from core.alwayson import brief  # noqa: PLC0415
+        con = store.connect(root)
+        if a.preview:            # number the changes as the real brief would, without registering a batch
+            from core.alwayson import comms  # noqa: PLC0415
+            its = comms.collect(root, con)
+            asks = [i["id"] for i in its if i.get("needs_yes") and i.get("kind") == "change"]
+            b_ = brief.build(root, con, items=its, batch={"tickets": {str(n): t for n, t in enumerate(asks, 1)}})
+            d = root / "outputs" / "alwayson" / "brief"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "preview.html").write_text(b_["html"], encoding="utf-8")
+            print(b_["text"])
+            print()
+            print(f"(html: {d / 'preview.html'})")
+        else:
+            p(brief.queue(con, root, send=worker.knobs(root)["send"]))
+    elif a.cmd == "autosync":   # autosync <brand> quick|nightly|settle: pull now, read-only, no click
+        from core.alwayson import autosync  # noqa: PLC0415
+        how = (a.rest or ["quick"])[0]
+        if how not in ("quick", "nightly", "settle"):
+            ap.error("autosync takes quick, nightly or settle")
+        p(getattr(autosync, how)(root))
     return 0
 
 

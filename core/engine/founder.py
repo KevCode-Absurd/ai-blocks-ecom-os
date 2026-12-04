@@ -378,17 +378,25 @@ def _load_orders_files(inp: Path) -> tuple[list[dict], dict[str, list[dict]], di
     return orders, lines, ships
 
 
+def _live_today(root: Path) -> dict | None:
+    """Today's numbers so far from the warehouse's live_today table (core/console/live_today.today_data)."""
+    try:
+        from core.console import live_today  # noqa: PLC0415
+        return live_today.today_data(Path(root))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _load_meta(root: Path) -> list[tuple[date, float]]:
     by_day: dict[date, float] = {}
     for r in _read_csv(Path(root) / "meta" / "insights_account_daily.csv"):
         d = _d(r.get("date_start") or r.get("date"))
         if d:
             by_day[d] = by_day.get(d, 0.0) + _f(r.get("spend"))
-    # Keep today's Meta spend synced 1-to-1 with Overview & Ads Manager when outputs/live/today.json is fresher
-    live_p = Path(root) / "outputs" / "live" / "today.json"
-    if live_p.is_file():
+    # Keep today's Meta spend synced 1-to-1 with Overview & Ads Manager when today's numbers (warehouse live_today) are fresher
+    snap = _live_today(root)
+    if snap:
         try:
-            snap = json.loads(live_p.read_text(encoding="utf-8"))
             snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
             if snap_day == date.today():
                 from core.console import live_today  # noqa: PLC0415
@@ -411,10 +419,9 @@ def _load_meta_value(root: Path) -> list[tuple[date, float, float]]:
             cur = by_day.setdefault(d, [0.0, 0.0])
             cur[0] += _f(r.get("purchases"))
             cur[1] += _f(r.get("purchase_value"))
-    live_p = Path(root) / "outputs" / "live" / "today.json"
-    if live_p.is_file():
+    snap = _live_today(root)
+    if snap:
         try:
-            snap = json.loads(live_p.read_text(encoding="utf-8"))
             snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
             if snap_day == date.today():
                 from core.console import live_today  # noqa: PLC0415

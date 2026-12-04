@@ -7,7 +7,7 @@
    numbers, then POST /api/controls makes an owner ticket. With dry run on (the default) the result is
    "dry run: would pause <name>" and nothing reaches Meta. Cards can be moved or hidden with "Edit layout".
    Reads GET /api/ads and GET /api/ads/refresh. Writes POST /api/controls, POST /api/controls/check (read-only check),
-   POST /api/refresh/meta and POST /api/ads/rebuild. Styles: screens/ads.css (prefix ads-). */
+   POST /api/refresh/meta, POST /api/ads/rebuild and POST /api/ads/resync. Styles: screens/ads.css (prefix ads-). */
 (() => {
   "use strict";
   const { h, fmt, toast, hover, tip } = window.UI;
@@ -282,17 +282,26 @@
       html(I.refresh), running ? "Refreshing…" : "Refresh data");
     const rebuild = h("button", { type: "button", class: "btn text sm ads-rb", disabled: running || null,
       onclick: go("/api/ads/rebuild", "Rebuilding from the files here.") }, "Rebuild from files");
+    const resync = h("button", { type: "button", class: "btn text sm ads-rb", disabled: running || null,
+      onclick: go("/api/ads/resync", "Claude is reading the catalogue and any new creatives from Meta (read only).") },
+      "Resync catalog & creatives");
+    K.tip(resync, { title: "Resync catalog & creatives", body: "Reads the product catalogue, every creative and image or video not held yet, and the breakdowns from Meta (read only), then rebuilds. A refresh reads only today and yesterday; new ads' creatives come in on their own." });
     const P0 = R.pull, cost = P0 && P0.cost_usd ? " · $" + (+P0.cost_usd).toFixed(2) : "";
     const line = running ? (R.message || "Working…") : R.state === "failed" ? `Last refresh: ${R.message}` :
       `Last refreshed ${when(R.last_refreshed)}` + (R.state === "done" && R.message ? ` · ${R.message}${cost}` : "");
     K.tip(b, { title: running ? "Refreshing" : "Refresh data", body: [line, R.note].filter(Boolean).join(". ") });
-    return h("div", { class: ["ads-ref", running && "run", R.state === "failed" && "bad"] }, b, R.pulls_meta ? rebuild : null);
+    return h("div", { class: ["ads-ref", running && "run", R.state === "failed" && "bad"] }, b, R.pulls_meta ? rebuild : null,
+      R.pulls_meta ? resync : null);
+  }
+  function agoMin(m) {
+    m = Math.round(+m);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`;
   }
   function refreshLine(d) {
     const R = d.refresh || {};
     const running = R.state === "running";
     return running ? K.chip(R.message || "Refreshing…", "attention") : R.state === "failed" ? K.chip("Last refresh failed", "bad")
-      : h("span", { class: "ads-ref-t num" }, `Data ${when(R.last_refreshed)}`);
+      : h("span", { class: "ads-ref-t num" }, R.minutes_since_last != null ? `Updated ${agoMin(R.minutes_since_last)}` : `Data ${when(R.last_refreshed)}`);
   }
   function watch(ctx) {
     clearTimeout(S.poll);

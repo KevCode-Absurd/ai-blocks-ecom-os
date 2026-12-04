@@ -6,8 +6,17 @@ timers:
   - name: daily_run
     kind: job:daily
     repeat: daily
-    at: "07:00"
-    note: Sync new days, rerun the rules and checks, route each ticket. Message the owner only when a change waits for a yes or a step failed.
+    at: "00:30"
+    note: The nightly close. Pull yesterday only, now final (Meta through a headless read-only Claude run, the store, ad and placement rows), and the last 7 days of account and campaign rows only on Monday when Settings > Notifications says so; write them over in place, check that yesterday adds up, then rerun the rules and checks and route each ticket. The tickets wait for the morning brief.
+  - name: quick_refresh
+    kind: job:refresh
+    repeat: every:30m
+    note: Today so far (and yesterday until it is final), every few hours inside the refresh window (Settings > Notifications); skipped when a pull ran recently.
+  - name: morning_brief
+    kind: job:brief
+    repeat: daily
+    at: "09:00"
+    note: The one morning message - yesterday final or not, today so far, changes waiting for a yes, what the agent noticed, how fresh each source is. Time from notifications.yaml.
   - name: weekly_review
     kind: job:weekly_review
     repeat: weekly:MON
@@ -40,4 +49,4 @@ timers:
     kind: job:digest
     repeat: daily
     at: "19:30"
-    note: One message with everything the interrupt gate kept back today (silent when there is nothing).
+    note: One message with everything the interrupt gate kept back today (silent when there is nothing). While the morning brief is on, this stays quiet and the brief carries it (unless evening_digest is on).

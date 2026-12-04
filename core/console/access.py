@@ -145,6 +145,7 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "refresh/meta": ("editor", "Read-only Meta pull, then the sync"),
     "today/live": ("editor", "Read today's numbers so far from Meta (read only, not stored)"),
     "ads/rebuild": ("editor", "Rebuild the local tables"),
+    "ads/resync": ("editor", "Read-only resync of the catalogue, creatives and breakdowns, then the full build"),
     "controls/check": ("editor", "Read-only check that Claude reaches the Meta connector"),
     # viewer: what-ifs that save nothing
     "sim/whatif": ("viewer", "A what-if on one rule (saves nothing)"),

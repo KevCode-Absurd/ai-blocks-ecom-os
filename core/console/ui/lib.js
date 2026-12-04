@@ -1991,9 +1991,9 @@
         startReconcileSync({ quiet: false });
         return;
       }
-      const needsLive = !sy.today_live_fresh || !sy.today_live_has_campaigns
-        || sy.live_status_age_sec == null || sy.live_status_age_sec > 300
-        || sy.today_live_age_sec == null || sy.today_live_age_sec > 300;
+      // the server's policy (notifications.yaml refresh.on_open_if_older_min, default 60): pull only when the last
+      // pull is older than that. The screens already painted from the warehouse; this never blocks them.
+      const needsLive = sy.on_open_due != null ? !!sy.on_open_due : (!sy.today_live_fresh || !sy.today_live_has_campaigns);
       if (needsLive) {
         sess.set(key, String(Date.now()));
         startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300 });
@@ -2136,8 +2136,11 @@
       syncMeta.todayAsOf = todayAt;
     }
     const ageText = (m) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)} h old` : `${m} min old`);
+    const agoT = (m) => (m == null ? "" : m < 1 ? "updated just now" : m < 60 ? `updated ${Math.round(m)} min ago`
+      : m < 1440 ? `updated ${Math.floor(m / 60)} h ago` : `updated ${Math.floor(m / 1440)} d ago`);
+    const sinceLast = syncInfo && syncInfo.minutes_since_last;
     const liveT = todayAt
-      ? `Today as of ${shortTime(todayAt)}${todayOld ? ` · ${ageText(intra.age_min)}` : ""}`
+      ? `Today · ${sinceLast != null ? agoT(sinceLast) : `as of ${shortTime(todayAt)}`}${todayOld ? ` · ${ageText(intra.age_min)}` : ""}`
       : src.meta && (src.meta.live_status_at || src.meta.today_live_at)
         ? `Synced ${shortTime(src.meta.live_status_at || src.meta.today_live_at)}`
         : `Meta ${metaD} · Store ${storeD}`;
@@ -2153,7 +2156,7 @@
       `Store / Metabase: complete through ${storeD}`,
       `COGS Sheet: ${cogsN}`,
       syncInfo && syncInfo.last_sync_at ? `Last full sync: ${shortTime(syncInfo.last_sync_at)}` : null,
-      "Click Refresh to sync live Meta campaigns + today's numbers (~18s); right-click for Full Sync.",
+      "Click Refresh to pull today (and yesterday until it is final) from Meta and the store; right-click for Full Sync.",
     ].filter(Boolean).join("\n");
 
     const refWrap = h("div", { class: "tape-ref-wrap" });
