@@ -833,8 +833,8 @@
         });
       }
 
-      // Draw uploaded creative stars + pill-backed anti-overlap labels on top
-      projected.filter((p) => p.overlay).forEach((pt) => {
+      // Draw uploaded creative stars + compact non-overlapping labels (numbered pills in mini mode so nothing clips)
+      projected.filter((p) => p.overlay).forEach((pt, oi) => {
         ctx.save();
         ctx.translate(pt.sx, pt.sy);
         ctx.fillStyle = cVio;
@@ -851,28 +851,27 @@
         ctx.restore();
 
         const rawShort = String(pt.n.name || "").replace(/\.(png|jpg|jpeg|webp|mp4|mov)$/i, "");
-        const shortName = rawShort.length > 18 ? rawShort.slice(0, 17) + "…" : rawShort;
-        const lblText = isQuad ? `${shortName} (${roas1(pt.n.with_roas)})` : shortName;
+        const shortName = rawShort.length > 16 ? rawShort.slice(0, 15) + "…" : rawShort;
+        const lblText = opts.mini ? `#${oi + 1} · ${roas1(pt.n.with_roas)}` : (isQuad ? `${shortName} (${roas1(pt.n.with_roas)})` : shortName);
         ctx.font = "600 10.5px Inter, system-ui, sans-serif";
         const tw = ctx.measureText(lblText).width + 12;
+        const minX = isQuad ? (opts.mini ? 46 : 54) : 8;
         const candidates = [
-          [pt.sx + 13, pt.sy],
-          [pt.sx - tw - 13, pt.sy],
-          [pt.sx + 13, pt.sy - 24],
-          [pt.sx + 13, pt.sy + 24],
-          [pt.sx - tw - 13, pt.sy - 24],
-          [pt.sx - tw - 13, pt.sy + 24],
-          [pt.sx + 13, pt.sy - 48],
-          [pt.sx + 13, pt.sy + 48],
+          [pt.sx + 12, pt.sy],
+          [pt.sx - tw - 12, pt.sy],
+          [pt.sx + 12, pt.sy - 22],
+          [pt.sx + 12, pt.sy + 22],
+          [pt.sx - tw - 12, pt.sy - 22],
+          [pt.sx - tw - 12, pt.sy + 22],
         ];
         let chosen = candidates[0];
         for (const [cx, cy] of candidates) {
-          const clampedX = Math.max(8, Math.min(w - tw - 8, cx));
-          const clampedY = Math.max(14, Math.min(h - 14, cy));
+          const clampedX = Math.max(minX, Math.min(w - tw - 8, cx));
+          const clampedY = Math.max(24, Math.min(h - 38, cy));
           const cand = { x: clampedX, y: clampedY - 9.5, w: tw, h: 19 };
           if (!overlaps(cand)) { chosen = [clampedX, clampedY]; break; }
         }
-        const box = drawPillLabel(ctx, lblText, Math.max(8, Math.min(w - tw - 8, chosen[0])), Math.max(14, Math.min(h - 14, chosen[1])), cPanel, cVio, cText, "600 10.5px Inter, system-ui, sans-serif");
+        const box = drawPillLabel(ctx, lblText, Math.max(minX, Math.min(w - tw - 8, chosen[0])), Math.max(24, Math.min(h - 38, chosen[1])), cPanel, cVio, cText, "600 10.5px Inter, system-ui, sans-serif");
         placedBoxes.push(box);
       });
     }
@@ -1112,7 +1111,15 @@
       if (!S.selectedId && S.data.nodes && S.data.nodes.length) {
         const first = S.data.nodes.find((n) => n.is_live) || S.data.nodes[0];
         selectNode(first);
-      } else drawMap();
+      } else {
+        drawMap();
+        if (S.neighborData) {
+          renderInspector(host.querySelector("#sv-insp"), S.neighborData, S.data.meta.breakeven_roas, (n) => selectNode(n));
+        } else if (S.selectedId) {
+          const found = (S.data.nodes || []).find((n) => n.id === S.selectedId);
+          if (found) selectNode(found);
+        }
+      }
     }
 
     function drawMap() {
