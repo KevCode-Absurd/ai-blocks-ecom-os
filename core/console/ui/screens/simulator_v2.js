@@ -93,8 +93,8 @@
       managerMode: null,
     },
     space: {
-      mode: "joint", level: "ad", dim: "3d", filter: "all", density: "top150",
-      clusterId: "", showClusters: true, search: "",
+      mode: "joint", level: "ad", dim: "quad", filter: "all", density: "top150",
+      clusterId: "", showClusters: false, search: "",
       data: null, selectedId: null, selectedLevel: "ad", neighborData: null,
       yaw: 0.62, pitch: 0.36, zoom: 1.0,
     },
@@ -485,28 +485,29 @@
   }
 
   function mountVectorCanvas(hostBox, opts) {
-    // opts: { nodes, overlayNodes?, clusters?, axisLabels?, showClusters?, space, dim, be, selectedId, mini?, fs?, onSelect, yaw, pitch, zoom, onCamera }
+    // opts: { nodes, overlayNodes?, neighborIds?, clusters?, axisLabels?, showClusters?, space, dim ("quad"|"3d"|"2d"), be, selectedId, mini?, fs?, onSelect, yaw, pitch, zoom, onCamera }
+    const isQuad = (opts.dim || "quad") === "quad";
     const wrapCls = `sim2-canvas-wrap${opts.mini ? " mini" : ""}${opts.fs ? " fs" : ""}`;
     const ax = opts.axisLabels || {};
     hostBox.innerHTML = `<div class="sim2-canvas-box">
-      <div class="${wrapCls}">
+      <div class="${wrapCls}" style="${isQuad ? "cursor:default" : ""}">
         <canvas></canvas>
-        <div class="sim2-canvas-actions">
+        ${!isQuad ? `<div class="sim2-canvas-actions">
           <button type="button" class="sim2-btn xs" data-act="zoomin" title="Zoom in">+</button>
           <button type="button" class="sim2-btn xs" data-act="zoomout" title="Zoom out">−</button>
           <button type="button" class="sim2-btn xs" data-act="reset" title="Reset camera">Reset</button>
-        </div>
+        </div>` : ""}
       </div>
       <div class="sim2-canvas-footer">
         <div class="sim2-canvas-legend">
           <span><i class="sim2-dot good"></i>Above break-even (${esc(roas1(opts.be))})</span>
           <span><i class="sim2-dot bad"></i>Below break-even</span>
-          <span><i class="sim2-ring-ic"></i>${opts.overlayNodes && opts.overlayNodes.length ? "Closest lookalike" : "Open today"}</span>
-          ${opts.overlayNodes && opts.overlayNodes.length ? '<span class="sim2-vio"><b>★</b> Uploaded creative</span>' : ""}
+          <span><i class="sim2-ring-ic"></i>${opts.overlayNodes && opts.overlayNodes.length ? "Closest vector lookalikes" : "Open today / vector twins"}</span>
+          ${opts.overlayNodes && opts.overlayNodes.length ? '<span class="sim2-vio"><b>★</b> Uploaded creative (optimized ROAS)</span>' : ""}
         </div>
-        <span>${opts.dim === "3d" ? "Drag to rotate · Scroll to zoom · Click dot to inspect" : "2D cluster view · Scroll to zoom · Click dot to inspect"}</span>
+        <span>${isQuad ? "Hover any dot · Click to inspect & trace vector neighbors" : opts.dim === "3d" ? "Drag to rotate · Scroll to zoom · Click dot to inspect" : "2D vector projection · Scroll to zoom · Click dot to inspect"}</span>
       </div>
-      ${(!opts.mini && ax.x && ax.y) ? `<div class="sim2-axis-strip">
+      ${(!isQuad && !opts.mini && ax.x && ax.y) ? `<div class="sim2-axis-strip">
         <span><b>Left ↔ Right:</b> ${esc(ax.x.neg)} ↔ ${esc(ax.x.pos)}</span>
         <span><b>Bottom ↔ Top:</b> ${esc(ax.y.neg)} ↔ ${esc(ax.y.pos)}</span>
       </div>` : ""}
@@ -523,15 +524,16 @@
     if (opts.overlayNodes) {
       opts.overlayNodes.forEach((ov) => (ov.lookalikeIds || []).forEach((id) => lookalikeSet.add(id)));
     }
+    const selNeighborSet = new Set(opts.neighborIds || []);
 
     const spKey = opts.space || "joint";
-    // Compute robust center & spread of visible points so the cloud fills the canvas cleanly instead of bunching in one corner
+    // Compute robust center & spread of visible points for 3D/2D PCA views
     const allPtsForFit = [
       ...(opts.nodes || []).map((n) => (n.coords && n.coords[spKey]) || [n.x || 0, n.y || 0, n.z || 0]),
       ...(opts.overlayNodes || []).map((ov) => (ov.coords && ov.coords[spKey]) || [0, 0, 0]),
     ];
     let cx0 = 0, cy0 = 0, cz0 = 0, normScale = 1.0;
-    if (allPtsForFit.length >= 3) {
+    if (!isQuad && allPtsForFit.length >= 3) {
       const qVal = (arr, p) => {
         const s = arr.slice().sort((a, b) => a - b);
         return s[Math.max(0, Math.min(s.length - 1, Math.floor(p * (s.length - 1))))];
@@ -580,55 +582,174 @@
       ctx.clearRect(0, 0, w, h);
 
       const cLine = cssVar("--grid", "rgba(128,128,128,0.18)");
+      const cFaint = cssVar("--faint", "#777");
       const cPos = cssVar("--pos", "#22c55e");
       const cNeg = cssVar("--neg", "#ef4444");
       const cVio = cssVar("--violet", "#7c6cf0");
       const cText = cssVar("--text", "#eee");
       const cPanel = cssVar("--panel", "#15171d");
       const cBorder = cssVar("--line-2", "rgba(128,128,128,0.35)");
-
-      // Subtle crosshair axes (full plain-English axis poles are displayed cleanly in the strip below the canvas)
-      const axes = [
-        { a: [-1.05, 0, 0], b: [1.05, 0, 0] },
-        { a: [0, -1.05, 0], b: [0, 1.05, 0] },
-        ...(opts.dim === "3d" ? [{ a: [0, 0, -1.05], b: [0, 0, 1.05] }] : []),
-      ];
-      ctx.strokeStyle = cLine;
-      ctx.lineWidth = 1;
-      axes.forEach((a) => {
-        const p1 = projectPt(a.a[0], a.a[1], a.a[2], w, h);
-        const p2 = projectPt(a.b[0], a.b[1], a.b[2], w, h);
-        ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
-      });
-
+      const be = Math.max(0.5, opts.be || 2.5);
       const hasOverlay = !!(opts.overlayNodes && opts.overlayNodes.length);
-      projected = (opts.nodes || []).map((n) => {
-        const c = normCoord((n.coords && n.coords[spKey]) || [n.x || 0, n.y || 0, n.z || 0]);
-        const p = projectPt(c[0], c[1], c[2], w, h);
-        const baseR = Math.max(2.6, Math.min(9.2, 2.2 + Math.log10(Math.max(10, (n.spend || 0) + 10)) * 1.2));
-        return { n, ...p, r: baseR * (opts.dim === "3d" ? Math.max(0.68, p.scale * 1.12) : 1), overlay: false, isLookalike: lookalikeSet.has(n.id) };
-      });
-      if (hasOverlay) {
-        opts.overlayNodes.forEach((ov) => {
-          const c = normCoord((ov.coords && ov.coords[spKey]) || [0, 0, 0]);
-          const p = projectPt(c[0], c[1], c[2], w, h);
-          projected.push({ n: ov, ...p, r: 9.5, overlay: true, isLookalike: false });
-        });
-      }
-      projected.sort((a, b) => (a.overlay !== b.overlay ? (a.overlay ? 1 : -1) : b.depth - a.depth));
 
-      // Connector dashed lines from uploaded stars to exact lookalikes
+      if (isQuad) {
+        // ---- INTERPRETABLE QUADRANT MAP: X = Spend scale (log), Y = ROAS, horizontal Break-even line, glowing Vector Similarity arcs ----
+        const padL = opts.mini ? 44 : 52, padR = 16, padT = 18, padB = 34;
+        const pw = Math.max(120, w - padL - padR), ph = Math.max(100, h - padT - padB);
+        const spends = [
+          ...(opts.nodes || []).map((n) => Math.max(100, +(n.spend || 0))),
+          ...(opts.overlayNodes || []).map((ov) => Math.max(100, +(ov.est_spend || 15000))),
+        ];
+        const roases = [
+          be * 1.45,
+          ...(opts.nodes || []).map((n) => Math.min(be * 2.8, Math.max(0, +(n.roas || 0)))),
+          ...(opts.overlayNodes || []).map((ov) => Math.min(be * 2.8, Math.max(0, +(ov.with_roas || 0)))),
+        ];
+        const minLogS = Math.floor(Math.log10(Math.max(100, Math.min(...(spends.length ? spends : [1000])))));
+        const maxLogS = Math.ceil(Math.log10(Math.max(10000, Math.max(...(spends.length ? spends : [100000])))));
+        const spanLog = Math.max(1, maxLogS - minLogS);
+        const yMax = Math.max(be * 1.6, Math.ceil(Math.max(...roases, be * 1.5) * 1.1));
+        const qX = (sp) => padL + ((Math.log10(Math.max(100, sp)) - minLogS) / spanLog) * pw;
+        const qY = (rv) => padT + (1 - Math.max(0, Math.min(yMax, rv)) / yMax) * ph;
+
+        const sortedSp = spends.slice().sort((a, b) => a - b);
+        const medSp = sortedSp.length ? sortedSp[Math.floor(sortedSp.length * 0.55)] : 15000;
+        const beY = qY(be);
+        const splitX = qX(medSp);
+
+        // Soft quadrant background tints
+        ctx.fillStyle = cPos; ctx.globalAlpha = 0.045;
+        ctx.fillRect(splitX, padT, padL + pw - splitX, Math.max(0, beY - padT));
+        ctx.fillStyle = cVio; ctx.globalAlpha = 0.04;
+        ctx.fillRect(padL, padT, Math.max(0, splitX - padL), Math.max(0, beY - padT));
+        ctx.fillStyle = cNeg; ctx.globalAlpha = 0.045;
+        ctx.fillRect(splitX, beY, padL + pw - splitX, Math.max(0, padT + ph - beY));
+        ctx.globalAlpha = 1;
+
+        // Horizontal Y grid & ROAS labels
+        const yStep = yMax > 14 ? 4 : yMax > 8 ? 2 : 1;
+        ctx.strokeStyle = cLine; ctx.lineWidth = 1;
+        ctx.font = "500 10.5px Inter, system-ui, sans-serif";
+        ctx.fillStyle = cFaint; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+        for (let v = 0; v <= yMax; v += yStep) {
+          const yy = qY(v);
+          ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + pw, yy); ctx.stroke();
+          ctx.fillText(v + "×", padL - 7, yy);
+        }
+
+        // Vertical X log-spend grid & labels
+        ctx.textAlign = "center"; ctx.textBaseline = "top";
+        for (let p10 = minLogS; p10 <= maxLogS; p10++) {
+          const val = Math.pow(10, p10);
+          const xx = qX(val);
+          ctx.beginPath(); ctx.moveTo(xx, padT); ctx.lineTo(xx, padT + ph); ctx.stroke();
+          ctx.fillText(inr(val), xx, padT + ph + 7);
+        }
+        ctx.fillStyle = cFaint; ctx.textAlign = "right";
+        ctx.fillText("Spend scale →", padL + pw, padT + ph + 20);
+
+        // Median spend split line
+        ctx.save();
+        ctx.setLineDash([3, 4]); ctx.strokeStyle = cBorder; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(splitX, padT); ctx.lineTo(splitX, padT + ph); ctx.stroke();
+        ctx.restore();
+
+        // Break-even horizontal rule
+        ctx.save();
+        ctx.setLineDash([5, 4]); ctx.strokeStyle = cNeg; ctx.lineWidth = 1.3; ctx.globalAlpha = 0.85;
+        ctx.beginPath(); ctx.moveTo(padL, beY); ctx.lineTo(padL + pw, beY); ctx.stroke();
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+        ctx.font = "600 10.5px Inter, system-ui, sans-serif";
+        ctx.fillStyle = cNeg; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+        ctx.fillText(`Break-even ${roas1(be)}`, padL + pw - 4, beY - 3);
+        ctx.restore();
+
+        // Clean corner quadrant labels (never block dots)
+        ctx.save();
+        ctx.font = "600 10px Inter, system-ui, sans-serif";
+        ctx.globalAlpha = 0.72;
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left"; ctx.fillStyle = cVio;
+        ctx.fillText(opts.mini ? "HIGH ROAS · TEST" : "HIDDEN GEMS · SCALE UP", padL + 8, padT + 6);
+        ctx.textAlign = "right"; ctx.fillStyle = cPos;
+        ctx.fillText(opts.mini ? "SCALED WINNERS" : "SCALE & PROTECT", padL + pw - 8, padT + 6);
+        ctx.textBaseline = "bottom";
+        ctx.textAlign = "left"; ctx.fillStyle = cFaint;
+        ctx.fillText("SMALL TESTS", padL + 8, padT + ph - 6);
+        ctx.textAlign = "right"; ctx.fillStyle = cNeg;
+        ctx.fillText(opts.mini ? "HIGH-SPEND LEAKS" : "MONEY LEAKS · PAUSE / FIX", padL + pw - 8, padT + ph - 6);
+        ctx.restore();
+
+        // Project nodes into quadrant coords
+        projected = (opts.nodes || []).map((n) => {
+          const sx = qX(Math.max(100, +(n.spend || 100)));
+          const sy = qY(Math.max(0, +(n.roas || 0)));
+          const baseR = Math.max(3.2, Math.min(8.5, 2.6 + Math.log10(Math.max(100, +(n.spend || 100))) * 0.95));
+          return { n, sx, sy, depth: 0, scale: 1, r: baseR, overlay: false, isLookalike: lookalikeSet.has(n.id) || selNeighborSet.has(n.id) };
+        });
+        if (hasOverlay) {
+          opts.overlayNodes.forEach((ov, idx) => {
+            const estSp = ov.est_spend || (medSp * (0.7 + idx * 0.22));
+            const sx = qX(estSp);
+            const sy = qY(ov.with_roas || 0);
+            const rawY = qY(ov.without_roas || 0);
+            projected.push({ n: ov, sx, sy, rawY, depth: 0, scale: 1, r: 9.5, overlay: true, isLookalike: false });
+          });
+        }
+      } else {
+        // ---- 3D / 2D VECTOR PROJECTION VIEW ----
+        const axes = [
+          { a: [-1.05, 0, 0], b: [1.05, 0, 0] },
+          { a: [0, -1.05, 0], b: [0, 1.05, 0] },
+          ...(opts.dim === "3d" ? [{ a: [0, 0, -1.05], b: [0, 0, 1.05] }] : []),
+        ];
+        ctx.strokeStyle = cLine;
+        ctx.lineWidth = 1;
+        axes.forEach((a) => {
+          const p1 = projectPt(a.a[0], a.a[1], a.a[2], w, h);
+          const p2 = projectPt(a.b[0], a.b[1], a.b[2], w, h);
+          ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+        });
+
+        projected = (opts.nodes || []).map((n) => {
+          const c = normCoord((n.coords && n.coords[spKey]) || [n.x || 0, n.y || 0, n.z || 0]);
+          const p = projectPt(c[0], c[1], c[2], w, h);
+          const baseR = Math.max(2.6, Math.min(9.2, 2.2 + Math.log10(Math.max(10, (n.spend || 0) + 10)) * 1.2));
+          return { n, ...p, r: baseR * (opts.dim === "3d" ? Math.max(0.68, p.scale * 1.12) : 1), overlay: false, isLookalike: lookalikeSet.has(n.id) || selNeighborSet.has(n.id) };
+        });
+        if (hasOverlay) {
+          opts.overlayNodes.forEach((ov) => {
+            const c = normCoord((ov.coords && ov.coords[spKey]) || [0, 0, 0]);
+            const p = projectPt(c[0], c[1], c[2], w, h);
+            projected.push({ n: ov, ...p, r: 9.5, overlay: true, isLookalike: false });
+          });
+        }
+        projected.sort((a, b) => (a.overlay !== b.overlay ? (a.overlay ? 1 : -1) : b.depth - a.depth));
+      }
+
+      // Draw glowing Vector Similarity arcs:
+      // (a) from uploaded stars to their closest historical lookalikes
+      // (b) from selected creative dot to its nearest vector neighbors
+      const byId = new Map(projected.filter((p) => !p.overlay).map((p) => [p.n.id, p]));
       if (hasOverlay) {
-        const byId = new Map(projected.filter((p) => !p.overlay).map((p) => [p.n.id, p]));
         projected.filter((p) => p.overlay).forEach((ov) => {
-          (ov.n.lookalikeIds || []).slice(0, 4).forEach((lid) => {
+          if (isQuad && ov.rawY != null && Math.abs(ov.rawY - ov.sy) > 4) {
+            // Vertical optimization lift arrow from raw ROAS -> optimized ROAS
+            ctx.save();
+            ctx.strokeStyle = cVio; ctx.lineWidth = 2; ctx.globalAlpha = 0.85;
+            ctx.beginPath(); ctx.moveTo(ov.sx, ov.rawY); ctx.lineTo(ov.sx, ov.sy); ctx.stroke();
+            ctx.fillStyle = cBorder;
+            ctx.beginPath(); ctx.arc(ov.sx, ov.rawY, 3.2, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+          }
+          (ov.n.lookalikeIds || []).slice(0, 3).forEach((lid) => {
             const t = byId.get(lid);
             if (!t) return;
             ctx.beginPath();
             ctx.setLineDash([4, 3]);
             ctx.strokeStyle = cVio;
             ctx.lineWidth = 1.2;
-            ctx.globalAlpha = 0.65;
+            ctx.globalAlpha = 0.6;
             ctx.moveTo(ov.sx, ov.sy);
             ctx.lineTo(t.sx, t.sy);
             ctx.stroke();
@@ -636,6 +757,24 @@
             ctx.globalAlpha = 1;
           });
         });
+      } else if (opts.selectedId && selNeighborSet.size) {
+        const src = byId.get(opts.selectedId);
+        if (src) {
+          selNeighborSet.forEach((nid) => {
+            const t = byId.get(nid);
+            if (!t || nid === opts.selectedId) return;
+            ctx.beginPath();
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = cVio;
+            ctx.lineWidth = 1.3;
+            ctx.globalAlpha = 0.65;
+            ctx.moveTo(src.sx, src.sy);
+            ctx.lineTo(t.sx, t.sy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 1;
+          });
+        }
       }
 
       // Draw regular dots
@@ -643,48 +782,50 @@
         if (pt.overlay) return;
         const isSel = opts.selectedId && pt.n.id === opts.selectedId;
         const isHov = idx === hoverIdx;
-        const prof = (pt.n.roas || 0) >= (opts.be || 2.5);
+        const prof = (pt.n.roas || 0) >= be;
         let alpha;
         if (hasOverlay) {
-          alpha = (pt.isLookalike || isSel || isHov) ? 0.92 : (opts.mini ? 0.16 : 0.22);
+          alpha = (pt.isLookalike || isSel || isHov) ? 0.92 : (opts.mini ? 0.2 : 0.25);
+        } else if (opts.selectedId && selNeighborSet.size) {
+          alpha = (isSel || isHov || pt.isLookalike || pt.n.is_live) ? 0.94 : 0.34;
         } else {
-          alpha = (pt.n.is_live || isSel || isHov) ? 0.95 : Math.max(0.28, Math.min(0.82, 0.7 - pt.depth * 0.18));
+          alpha = (pt.n.is_live || isSel || isHov) ? 0.95 : Math.max(0.32, Math.min(0.82, 0.72 - pt.depth * 0.16));
         }
         ctx.beginPath();
-        ctx.arc(pt.sx, pt.sy, pt.r + (isSel ? 2.5 : isHov ? 1.8 : pt.isLookalike ? 1.2 : 0), 0, Math.PI * 2);
+        ctx.arc(pt.sx, pt.sy, pt.r + (isSel ? 2.8 : isHov ? 1.8 : pt.isLookalike ? 1.2 : 0), 0, Math.PI * 2);
         ctx.fillStyle = prof ? cPos : cNeg;
         ctx.globalAlpha = alpha;
         ctx.fill();
         ctx.globalAlpha = 1;
         if (isSel || isHov || pt.isLookalike || (!hasOverlay && pt.n.is_live)) {
           ctx.beginPath();
-          ctx.arc(pt.sx, pt.sy, pt.r + (isSel ? 5 : 3.2), 0, Math.PI * 2);
+          ctx.arc(pt.sx, pt.sy, pt.r + (isSel ? 5.2 : 3.2), 0, Math.PI * 2);
           ctx.strokeStyle = isSel ? cText : cVio;
-          ctx.lineWidth = isSel ? 2 : 1.6;
+          ctx.lineWidth = isSel ? 2.2 : 1.5;
           ctx.stroke();
         }
       });
 
-      // Cluster centroid badges (non-overlapping) for immediate interpretability
+      // Optional cluster badges in 3D/2D mode ONLY when explicitly toggled ON (off by default to avoid clutter!)
       const placedBoxes = [];
       const overlaps = (b) => placedBoxes.some((a) => !(b.x + b.w + 4 < a.x || a.x + a.w + 4 < b.x || b.y + b.h + 4 < a.y || a.y + a.h + 4 < b.y));
 
-      if (opts.showClusters && opts.clusters && opts.clusters.length && !hasOverlay) {
-        opts.clusters.slice(0, opts.fs ? 8 : 5).forEach((cl) => {
+      if (!isQuad && opts.showClusters && opts.clusters && opts.clusters.length && !hasOverlay) {
+        opts.clusters.slice(0, opts.fs ? 6 : 4).forEach((cl) => {
           const c = normCoord((cl.coords && cl.coords[spKey]) || [0, 0, 0]);
           const p = projectPt(c[0], c[1], c[2], w, h);
           const lbl = `${cl.label} · ${roas1(cl.avg_roas)}`;
           ctx.font = "600 10.5px Inter, system-ui, sans-serif";
           const tw = ctx.measureText(lbl).width + 12;
-          let bx = Math.max(8, Math.min(w - tw - 8, p.sx - tw / 2));
-          let by = Math.max(14, Math.min(h - 14, p.sy));
+          const bx = Math.max(8, Math.min(w - tw - 8, p.sx - tw / 2));
+          const by = Math.max(14, Math.min(h - 14, p.sy));
           const shifts = [[0, 0], [0, -26], [0, 26], [56, -18], [-56, 18], [0, -52], [0, 52]];
           for (const [dx, dy] of shifts) {
             const cx = Math.max(8, Math.min(w - tw - 8, bx + dx));
             const cy = Math.max(14, Math.min(h - 14, by + dy));
             const cand = { x: cx, y: cy - 9.5, w: tw, h: 19 };
             if (!overlaps(cand)) {
-              const b = drawPillLabel(ctx, lbl, cx, cy, cPanel, cl.avg_roas >= (opts.be || 2.5) ? cPos : cBorder, cText, "600 10.5px Inter, system-ui, sans-serif");
+              const b = drawPillLabel(ctx, lbl, cx, cy, cPanel, cl.avg_roas >= be ? cPos : cBorder, cText, "600 10.5px Inter, system-ui, sans-serif");
               placedBoxes.push(b);
               break;
             }
@@ -710,9 +851,10 @@
         ctx.restore();
 
         const rawShort = String(pt.n.name || "").replace(/\.(png|jpg|jpeg|webp|mp4|mov)$/i, "");
-        const shortName = rawShort.length > 20 ? rawShort.slice(0, 19) + "…" : rawShort;
-        ctx.font = "600 11px Inter, system-ui, sans-serif";
-        const tw = ctx.measureText(shortName).width + 12;
+        const shortName = rawShort.length > 18 ? rawShort.slice(0, 17) + "…" : rawShort;
+        const lblText = isQuad ? `${shortName} (${roas1(pt.n.with_roas)})` : shortName;
+        ctx.font = "600 10.5px Inter, system-ui, sans-serif";
+        const tw = ctx.measureText(lblText).width + 12;
         const candidates = [
           [pt.sx + 13, pt.sy],
           [pt.sx - tw - 13, pt.sy],
@@ -722,8 +864,6 @@
           [pt.sx - tw - 13, pt.sy + 24],
           [pt.sx + 13, pt.sy - 48],
           [pt.sx + 13, pt.sy + 48],
-          [pt.sx - tw - 13, pt.sy - 48],
-          [pt.sx - tw - 13, pt.sy + 48],
         ];
         let chosen = candidates[0];
         for (const [cx, cy] of candidates) {
@@ -732,7 +872,7 @@
           const cand = { x: clampedX, y: clampedY - 9.5, w: tw, h: 19 };
           if (!overlaps(cand)) { chosen = [clampedX, clampedY]; break; }
         }
-        const box = drawPillLabel(ctx, shortName, Math.max(8, Math.min(w - tw - 8, chosen[0])), Math.max(14, Math.min(h - 14, chosen[1])), cPanel, cVio, cText);
+        const box = drawPillLabel(ctx, lblText, Math.max(8, Math.min(w - tw - 8, chosen[0])), Math.max(14, Math.min(h - 14, chosen[1])), cPanel, cVio, cText, "600 10.5px Inter, system-ui, sans-serif");
         placedBoxes.push(box);
       });
     }
@@ -802,9 +942,12 @@
       if (opts.onCamera) opts.onCamera(yaw, pitch, zoom);
       draw();
     }, { passive: false });
-    wrap.querySelector('[data-act="zoomin"]').onclick = () => { zoom = Math.min(2.8, zoom * 1.18); opts.onCamera?.(yaw, pitch, zoom); draw(); };
-    wrap.querySelector('[data-act="zoomout"]').onclick = () => { zoom = Math.max(0.55, zoom * 0.85); opts.onCamera?.(yaw, pitch, zoom); draw(); };
-    wrap.querySelector('[data-act="reset"]').onclick = () => { yaw = 0.62; pitch = 0.36; zoom = 1.0; opts.onCamera?.(yaw, pitch, zoom); draw(); };
+    const zIn = wrap.querySelector('[data-act="zoomin"]');
+    const zOut = wrap.querySelector('[data-act="zoomout"]');
+    const zRst = wrap.querySelector('[data-act="reset"]');
+    if (zIn) zIn.onclick = () => { zoom = Math.min(2.8, zoom * 1.18); opts.onCamera?.(yaw, pitch, zoom); draw(); };
+    if (zOut) zOut.onclick = () => { zoom = Math.max(0.55, zoom * 0.85); opts.onCamera?.(yaw, pitch, zoom); draw(); };
+    if (zRst) zRst.onclick = () => { yaw = 0.62; pitch = 0.36; zoom = 1.0; opts.onCamera?.(yaw, pitch, zoom); draw(); };
     const ro = new ResizeObserver(() => draw());
     ro.observe(wrap);
     draw();
@@ -826,8 +969,8 @@
           <div class="sim2-seg" id="sv-level" role="tablist" aria-label="Hierarchy level">
             ${[["ad", "Ads"], ["adset", "Ad sets"], ["campaign", "Campaigns"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${S.level === v ? "on" : ""}">${l}</button>`).join("")}
           </div>
-          <div class="sim2-seg" id="sv-dim" aria-label="Projection">
-            ${[["3d", "3D"], ["2d", "2D"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${S.dim === v ? "on" : ""}">${l}</button>`).join("")}
+          <div class="sim2-seg" id="sv-dim" aria-label="Map view">
+            ${[["quad", "Quadrant"], ["3d", "3D Vector"], ["2d", "2D Vector"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${S.dim === v ? "on" : ""}">${l}</button>`).join("")}
           </div>
           <select class="sim2-select" id="sv-density" aria-label="Map clarity">
             <option value="top150" ${S.density === "top150" ? "selected" : ""}>Top 150 by spend (clear)</option>
@@ -977,8 +1120,9 @@
       const nodes = filteredNodes();
       const total = (S.data.nodes || []).length;
       host.querySelector("#sv-count").textContent = `${nodes.length} of ${total} shown`;
+      const nbIds = (S.neighborData && S.neighborData.neighbors) ? S.neighborData.neighbors.slice(0, 6).map((x) => x.entity_id) : [];
       mountVectorCanvas(host.querySelector("#sv-canvas"), {
-        nodes, clusters: S.data.clusters, axisLabels: S.data.axis_labels, showClusters: S.showClusters,
+        nodes, neighborIds: nbIds, clusters: S.data.clusters, axisLabels: S.data.axis_labels, showClusters: S.showClusters,
         space: S.mode, dim: S.dim, be: S.data.meta.breakeven_roas,
         selectedId: S.selectedId, yaw: S.yaw, pitch: S.pitch, zoom: S.zoom,
         onCamera: (y, p, z) => { S.yaw = y; S.pitch = p; S.zoom = z; },
@@ -997,6 +1141,7 @@
         const cutQs = (!G.backtest && G.cutoff) ? `&cutoff=${encodeURIComponent(G.cutoff)}` : "";
         const nb = await api(`/api/desk/sim2/neighbors?entity_id=${encodeURIComponent(node.id)}&level=${encodeURIComponent(S.selectedLevel)}&space=${encodeURIComponent(S.mode)}&backtest=${G.backtest ? 1 : 0}&limit=8${cutQs}`);
         S.neighborData = nb;
+        drawMap();
         renderInspector(insp, nb, S.data.meta.breakeven_roas, (n) => selectNode(n, targetInsp));
       } catch (e) {
         insp.innerHTML = `<p class="sim2-neg">${esc(e.message)}</p>`;
@@ -1100,8 +1245,9 @@
           body.innerHTML = `<div class="sim2-topbar">
             <div class="sim2-controls">
               <div class="sim2-seg" id="fs-sv-dim">
-                <button type="button" data-v="3d" class="${S.dim === "3d" ? "on" : ""}">3D</button>
-                <button type="button" data-v="2d" class="${S.dim === "2d" ? "on" : ""}">2D</button>
+                <button type="button" data-v="quad" class="${S.dim === "quad" ? "on" : ""}">Quadrant</button>
+                <button type="button" data-v="3d" class="${S.dim === "3d" ? "on" : ""}">3D Vector</button>
+                <button type="button" data-v="2d" class="${S.dim === "2d" ? "on" : ""}">2D Vector</button>
               </div>
               <select class="sim2-select" id="fs-sv-den">
                 <option value="top150" ${S.density === "top150" ? "selected" : ""}>Top 150 by spend</option>
@@ -1123,8 +1269,9 @@
             if (cvInst) cvInst.disconnect();
             const nodes = filteredNodes();
             body.querySelector("#fs-sv-cnt").textContent = `${nodes.length} of ${(S.data.nodes || []).length} creatives shown`;
+            const nbIds = (S.neighborData && S.neighborData.neighbors) ? S.neighborData.neighbors.slice(0, 6).map((x) => x.entity_id) : [];
             cvInst = mountVectorCanvas(body.querySelector("#fs-sv-canvas"), {
-              nodes, clusters: S.data.clusters, axisLabels: S.data.axis_labels, showClusters: S.showClusters,
+              nodes, neighborIds: nbIds, clusters: S.data.clusters, axisLabels: S.data.axis_labels, showClusters: S.showClusters,
               space: S.mode, dim: S.dim, be: S.data.meta.breakeven_roas, fs: true,
               selectedId: S.selectedId, yaw: S.yaw, pitch: S.pitch, zoom: S.zoom,
               onCamera: (y, p, z) => { S.yaw = y; S.pitch = p; S.zoom = z; },
@@ -2091,9 +2238,14 @@
       });
 
       renderUploadChartInto(box.querySelector("#up-chart"), r, cur, scale, 275);
+      const upOverlay = overlayNodes.map((ov, idx) => {
+        const alloc = (r.consolidated.spend_allocation || []).find((a) => a.index === idx);
+        const share = alloc ? (alloc.share_pct / 100) : (1 / Math.max(1, overlayNodes.length));
+        return { ...ov, est_spend: Math.max(1500, r.daily_budget * r.horizon_days * share) };
+      });
       mountVectorCanvas(box.querySelector("#up-map"), {
-        nodes: miniNodes, overlayNodes, clusters: ST.space.data && ST.space.data.clusters,
-        space: "sem", dim: "3d", be, mini: true,
+        nodes: miniNodes, overlayNodes: upOverlay, clusters: ST.space.data && ST.space.data.clusters,
+        space: "sem", dim: "quad", be, mini: true,
       });
 
       // Full-screen Expand modals
@@ -2135,13 +2287,14 @@
           title: `Vector Space Placement — ${r.creatives.length} Uploaded Creative${r.creatives.length > 1 ? "s" : ""}`,
           subtitle: "Stars (★) show your uploaded creatives; dashed lines connect to their closest historical lookalikes",
           renderBody(fsBody, { addCleanup }) {
-            let dim = "3d";
+            let dim = "quad";
             fsBody.innerHTML = `<div class="sim2-topbar">
               <div class="sim2-takeaway" style="flex:1"><span>${placementVerdictText(r)}</span></div>
               <div class="sim2-controls">
                 <div class="sim2-seg" id="fs-um-dim">
-                  <button type="button" data-v="3d" class="on">3D</button>
-                  <button type="button" data-v="2d">2D</button>
+                  <button type="button" data-v="quad" class="on">Quadrant</button>
+                  <button type="button" data-v="3d">3D Vector</button>
+                  <button type="button" data-v="2d">2D Vector</button>
                 </div>
                 <button type="button" class="sim2-btn primary" id="fs-um-launch">Stage in Launch →</button>
               </div>
@@ -2166,7 +2319,7 @@
               if (cv) cv.disconnect();
               const nodes = allSpaceNodes.slice(0, 220);
               cv = mountVectorCanvas(fsBody.querySelector("#fs-um-cv"), {
-                nodes, overlayNodes, clusters: ST.space.data && ST.space.data.clusters,
+                nodes, overlayNodes: upOverlay, clusters: ST.space.data && ST.space.data.clusters,
                 axisLabels: ST.space.data && ST.space.data.axis_labels,
                 space: "sem", dim, be, fs: true,
               });
