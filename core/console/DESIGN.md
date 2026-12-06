@@ -77,7 +77,9 @@ the top of `ui/kit.js`. Tokens: top of `ui/app.css`; the chosen values and valid
 - **One accent** `--violet` (purple): focus ring, selection, the active nav icon, the primary chart series,
   sparklines. Green (`--pos`) and red (`--neg`) are for profit and loss only. Nothing else is coloured.
 - **Good/bad = an arrow.** `K.delta` prints `▲ +12%` with the number in ink and only the glyph tinted (`--up` green,
-  `--down` red). Status = a 7px dot + a word. **Never**: filled red/green chips, banners, or red buttons.
+  `--down` red). Status = a 7px dot + a word. **Never**: filled red/green chips, banners, red buttons, or thick colored
+  left-accent borders/stripes (`border-left: 2px–4px solid …` or left-edge `::before` bars) on cards, callouts, or
+  rounded boxes — always use uniform 1px `--line` hairlines + a 7px status dot instead.
   `--pos-soft` / `--neg-soft` are neutral.
 - **Charts**: profit marks `--pos` (= the accent), loss marks `--neg` (muted red), everything else greys `--s1..--s7`
   with a legend; magnitude uses the single-hue ramp `--seq1..--seq5` (low → high), never a rainbow.

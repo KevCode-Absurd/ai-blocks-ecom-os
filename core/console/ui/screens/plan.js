@@ -202,7 +202,7 @@
     rendered.querySelectorAll("p").forEach((p) => p.setAttribute("style", "margin:0 0 10px;"));
     rendered.querySelectorAll("ul, ol").forEach((l) => l.setAttribute("style", "margin:0 0 10px;padding-left:22px;"));
     rendered.querySelectorAll("li").forEach((li) => li.setAttribute("style", "margin:3px 0;"));
-    rendered.querySelectorAll("blockquote").forEach((bq) => bq.setAttribute("style", "margin:10px 0;padding:8px 12px;border-left:3px solid #5b67e0;background:#f4f5f9;color:#373b44;"));
+    rendered.querySelectorAll("blockquote").forEach((bq) => bq.setAttribute("style", "margin:10px 0;padding:8px 12px;border:1px solid #d8dde6;border-radius:6px;background:#f4f5f9;color:#373b44;"));
     rendered.querySelectorAll("code").forEach((cd) => cd.setAttribute("style", "padding:1px 5px;border-radius:4px;background:#f1f3f7;font-family:monospace;font-size:12.5px;"));
     rendered.querySelectorAll("a").forEach((a) => a.setAttribute("style", "color:#4b56d2;text-decoration:underline;"));
     rendered.querySelectorAll("hr").forEach((hr) => hr.setAttribute("style", "border:0;border-top:1px solid #d8dde6;margin:16px 0;"));

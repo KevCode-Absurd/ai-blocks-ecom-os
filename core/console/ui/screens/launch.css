@@ -213,7 +213,7 @@
   .la-st-drow { flex-wrap:wrap; }
   .la-st-drive { flex:1 1 180px; }
 }
-.la-st-note { font:400 12.5px/1.45 var(--sans); color:var(--text-2); padding:9px 12px; border-radius:var(--r-md); background:var(--bg); border:1px solid var(--line); border-left:2.5px solid var(--violet); }
+.la-st-note { font:400 12.5px/1.45 var(--sans); color:var(--text-2); padding:9px 12px; border-radius:var(--r-md); background:var(--bg); border:1px solid var(--line); }
 .la-st-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; }
 .la-sc { position:relative; display:flex; gap:10px; align-items:center; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--bg); cursor:pointer; transition:border-color var(--d-fast), background var(--d-fast), box-shadow var(--d-fast); }
 .la-sc:hover { border-color:var(--line-2); }

@@ -33,7 +33,7 @@
 .coh-mm-box { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel); display:grid; gap:4px; align-content:start; min-width:0; }
 .coh-mm-box small { font:600 10.5px var(--sans); text-transform:uppercase; letter-spacing:.04em; color:var(--faint); }
 .coh-mm-box p { margin:0; font:400 12.5px/1.45 var(--sans); color:var(--text-2); overflow-wrap:anywhere; }
-.coh-mm-fix { padding:9px 12px; border-left:3px solid var(--violet); border-radius:var(--r-sm); background:var(--panel-2); font:400 12.5px/1.45 var(--sans); color:var(--text); }
+.coh-mm-fix { padding:9px 12px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--panel-2); font:400 12.5px/1.45 var(--sans); color:var(--text); }
 .coh-mm-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 
 /* On-Demand Pair Checker */

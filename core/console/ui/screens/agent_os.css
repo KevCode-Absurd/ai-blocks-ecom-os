@@ -39,13 +39,10 @@
 /* Prioritized Action Cards with Simulator Reply */
 .aos-actions { display: flex; flex-direction: column; gap: 10px; }
 .aos-act-card { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-.aos-act-card.p0 { border-left: 3px solid var(--neg); }
-.aos-act-card.p1 { border-left: 3px solid var(--violet); }
-.aos-act-card.p2 { border-left: 3px solid var(--line-2); }
 .aos-act-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .aos-act-title { font-size: 13px; font-weight: 600; color: var(--text); }
 .aos-act-why { font-size: 12px; color: var(--muted); line-height: 1.4; }
-.aos-sim-reply { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--violet); border-radius: 6px; padding: 8px 10px; font-size: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.aos-sim-reply { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .aos-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .aos-pill { font-size: 11px; padding: 2px 7px; border-radius: 5px; background: var(--raise); border: 1px solid var(--line); color: var(--text); font-weight: 500; }
 .aos-pill.p0 { color: var(--neg); border-color: var(--neg); }

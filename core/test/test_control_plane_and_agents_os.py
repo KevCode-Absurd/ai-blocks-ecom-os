@@ -142,3 +142,25 @@ def test_desk_routes_registered():
         assert path in desk_routes.GET
     for path in ("desk/control/env/save", "desk/control/mcp/save", "desk/control/sync", "desk/agents/save", "desk/agents/run-cycle", "desk/agents/feedback"):
         assert path in desk_routes.POST
+
+
+def test_no_thick_left_border_card_slop():
+    """Guard DESIGN.md rule: never put thick colored left-accent borders on rounded cards/callouts."""
+    import re
+
+    ui_root = Path(__file__).resolve().parents[1] / "console" / "ui"
+    offenders: list[str] = []
+    block_re = re.compile(r"([^{}]+)\{([^{}]+)\}", re.S)
+    thick_bl = re.compile(r"border-left\s*:\s*(?:[2-9](?:\.\d+)?|\d{2,})px\s+solid", re.I)
+    left_bar = re.compile(r"left\s*:\s*0\s*;[^}]*top\s*:\s*0\s*;[^}]*bottom\s*:\s*0\s*;[^}]*(?<!min-)width\s*:\s*[2-5]px", re.I)
+    for css_path in sorted(ui_root.rglob("*.css")):
+        text = css_path.read_text(encoding="utf-8")
+        for sel, body in block_re.findall(text):
+            compact = body.replace(" ", "").lower()
+            if left_bar.search(body):
+                offenders.append(f"{css_path.relative_to(ui_root)}: {sel.strip()} (left bar)")
+                continue
+            if thick_bl.search(body) and "width:0" not in compact and "border-right:0" not in compact:
+                if not any(tok in sel for tok in ("::before", "::after", "-tick", "-lim", ".bem", ".k-def", ".k-hind")):
+                    offenders.append(f"{css_path.relative_to(ui_root)}: {sel.strip()}")
+    assert not offenders, f"Found thick left-border card/callout styles: {offenders}"

@@ -35,7 +35,7 @@
 .pb-h3 { font:600 14px/1.35 var(--sans); color:var(--text); margin:10px 0 0; }
 .pb-h4 { font:600 13px/1.35 var(--sans); color:var(--text); margin:6px 0 0; }
 .pb-md strong { color:var(--text); font-weight:600; }
-.pb-q { margin:0; padding:8px 12px; border-left:2.5px solid var(--violet); background:var(--bg); border-radius:var(--r-sm); color:var(--text-2); font-size:12.5px; }
+.pb-q { margin:0; padding:8px 12px; border:1px solid var(--line); background:var(--bg); border-radius:var(--r-sm); color:var(--text-2); font-size:12.5px; }
 .pb-ul, .pb-ol { margin:0; padding-left:20px; display:grid; gap:6px; }
 .pb-code { padding:1px 5px; border-radius:4px; background:var(--panel-2); border:1px solid var(--line); font-size:12px; color:var(--text); }
 .pb-tbl { width:100%; border-collapse:collapse; font-size:12.5px; }

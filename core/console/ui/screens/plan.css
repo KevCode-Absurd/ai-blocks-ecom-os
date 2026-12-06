@@ -63,7 +63,7 @@
 .pn-bmeta-l, .pn-bmeta-r { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .pn-btools { display:flex; flex-wrap:wrap; gap:var(--sp-2); margin-bottom:var(--sp-3); }
 .pn-ai svg { width:14px; height:14px; fill:none; stroke:var(--violet); stroke-width:1.8; stroke-linejoin:round; }
-.pn-bnote { margin:0 0 var(--sp-3); padding:var(--sp-2) var(--sp-3); border-radius:var(--r-md); background:var(--panel-2); box-shadow:inset 2px 0 0 var(--violet);
+.pn-bnote { margin:0 0 var(--sp-3); padding:var(--sp-2) var(--sp-3); border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2);
   font:400 12px var(--sans); color:var(--text-2); }
 .pn-md { min-width:0; font:400 13.5px/1.62 var(--sans); color:var(--text); }
 .pn-cs-briefdoc { padding-top:4px; }
@@ -190,7 +190,7 @@
 .pn-cs-pill.gap { color:var(--warn, #966d14); border-color:color-mix(in srgb, var(--warn, #966d14) 32%, transparent); background:color-mix(in srgb, var(--warn, #966d14) 7%, var(--bg)); }
 
 /* Suggested Landing Page Strip */
-.pn-cs-lp { display:grid; gap:4px; padding:9px 12px; border-radius:var(--r-md); background:var(--panel-2); border:1px solid var(--line); border-left:2.5px solid var(--violet); }
+.pn-cs-lp { display:grid; gap:4px; padding:9px 12px; border-radius:var(--r-md); background:var(--panel-2); border:1px solid var(--line); }
 .pn-cs-lprow { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
 .pn-cs-lptag { font:600 11px var(--sans); padding:2px 7px; border-radius:5px; background:color-mix(in srgb, var(--violet) 12%, var(--panel)); color:var(--violet); }
 .pn-cs-lptag.category_collection { background:color-mix(in srgb, var(--up, #30a46c) 12%, var(--panel)); color:var(--up, #30a46c); }
@@ -249,7 +249,7 @@ a.pn-cs-rname:hover { color:var(--violet); text-decoration:underline; text-under
 .pn-cs-empty { display:grid; justify-items:start; gap:8px; padding:22px; }
 
 .pn-md ol { margin:0 0 var(--sp-2); padding-left:20px; display:grid; gap:4px; }
-.pn-bq { margin:0 0 var(--sp-3); padding:8px 12px; border-left:2.5px solid var(--violet); background:var(--panel-2); border-radius:var(--r-sm); font-size:12.5px; color:var(--text-2); }
+.pn-bq { margin:0 0 var(--sp-3); padding:8px 12px; border:1px solid var(--line); background:var(--panel-2); border-radius:var(--r-sm); font-size:12.5px; color:var(--text-2); }
 .pn-code { padding:1px 5px; border-radius:4px; background:var(--panel-2); border:1px solid var(--line); font-size:12px; color:var(--text); }
 .pn-cs-wrap, .pn-cs-hero, .pn-cs-an, .pn-cs-card, .pn-cs-grid, .pn-cs-fbar { min-width:0; max-width:100%; }
 .pn-vbar .seg, .pn-cs-bar .seg { max-width:100%; flex-wrap:wrap; }

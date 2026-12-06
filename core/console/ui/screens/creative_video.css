@@ -27,7 +27,7 @@
 .cvd-hook-card { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:6px; }
 .cvd-hook-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
 .cvd-beats-sum { display:grid; gap:6px; margin-top:8px; }
-.cvd-beat-sum-row { padding:8px 10px; border-left:2.5px solid var(--violet); background:var(--bg); border-radius:var(--r-sm); font:400 12.5px/1.45 var(--sans); color:var(--text-2); }
+.cvd-beat-sum-row { padding:8px 10px; border:1px solid var(--line); background:var(--bg); border-radius:var(--r-sm); font:400 12.5px/1.45 var(--sans); color:var(--text-2); }
 .cvd-beat-sum-row b { color:var(--text); margin-right:6px; }
 
 /* Stage 2 Avatar Grid */
@@ -77,7 +77,7 @@
 .cvd-beat-sum-row { display:grid; grid-template-columns:auto auto minmax(0, 1fr); gap:2px 8px; align-items:baseline; }
 .cvd-beat-sum-row b { margin-right:0; }
 .cvd-beat-t { font:500 11px var(--sans); color:var(--faint); }
-.cvd-beat-sum-row.long { border-left-color:var(--warn, var(--down)); }
+.cvd-beat-sum-row.long { border-color:color-mix(in srgb, var(--warn, var(--down)) 45%, var(--line)); }
 .cvd-beat-warn { grid-column:1 / -1; font:500 11px var(--sans); color:var(--muted); }
 .cvd-hp { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; align-items:start; }
 .cvd-hp-col { display:grid; gap:8px; }

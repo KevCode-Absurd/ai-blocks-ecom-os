@@ -470,8 +470,8 @@
 
 .simulator-watch { display:grid; gap:var(--sp-2); }
 .simulator-wl { display:flex; flex-wrap:wrap; gap:var(--sp-3); padding-bottom:2px; }
-.simulator-wt { position:relative; flex:none; display:grid; gap:2px; min-width:170px; padding:var(--sp-3) 36px var(--sp-3) var(--sp-4); border-radius:var(--r-md); background:var(--panel); border:1px solid var(--line); box-shadow:inset 2px 0 0 var(--neutral); }
-.simulator-wt.good { box-shadow:inset 2px 0 0 var(--pos); } .simulator-wt.bad { box-shadow:inset 2px 0 0 var(--neg); }
+.simulator-wt { position:relative; flex:none; display:grid; gap:2px; min-width:170px; padding:var(--sp-3) 36px var(--sp-3) var(--sp-4); border-radius:var(--r-md); background:var(--panel); border:1px solid var(--line); }
+.simulator-wt.good { border-color:color-mix(in srgb, var(--pos) 42%, var(--line)); } .simulator-wt.bad { border-color:color-mix(in srgb, var(--neg) 42%, var(--line)); }
 .simulator-wtn { font:600 13px/1.25 var(--sans); }
 .simulator-wtn small { display:block; font:var(--t-label); font-size:11px; color:var(--muted); font-weight:400; }
 .simulator-wt > b { font:600 20px/1.1 var(--mono); letter-spacing:-0.02em; }

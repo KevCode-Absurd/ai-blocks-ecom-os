@@ -7,7 +7,7 @@
 .bb-span-6 { grid-column:span 6; min-width:0; }
 .bb-span-4 { grid-column:span 4; min-width:0; }
 
-.bb-diag-quote { margin:0 0 12px; padding:12px 14px; border-left:3px solid var(--violet); border-radius:var(--r-md); background:var(--panel-2); font:500 13.5px/1.55 var(--sans); color:var(--text); }
+.bb-diag-quote { margin:0 0 12px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2); font:500 13.5px/1.55 var(--sans); color:var(--text); }
 .bb-kv { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin:0; }
 .bb-kv-item { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); display:grid; gap:4px; }
 .bb-kv-item dt { font:500 11px var(--sans); text-transform:uppercase; letter-spacing:.03em; color:var(--faint); }
@@ -59,7 +59,7 @@
 .bb-av-role { font:400 12px var(--sans); color:var(--muted); margin-top:2px; }
 .bb-av-badges { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .bb-quotes { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
-.bb-quotes li { padding:8px 10px; border-left:2px solid var(--violet); background:var(--bg); border-radius:var(--r-sm); font:400 12px/1.45 var(--sans); color:var(--text-2); }
+.bb-quotes li { padding:8px 10px; border:1px solid var(--line); background:var(--bg); border-radius:var(--r-sm); font:400 12px/1.45 var(--sans); color:var(--text-2); }
 .bb-inferred-box { padding:9px 11px; border:1px dashed var(--warn); border-radius:var(--r-md); background:color-mix(in srgb, var(--warn) 8%, transparent); font:400 12px/1.45 var(--sans); color:var(--text-2); }
 
 .bb-assets-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
@@ -83,7 +83,7 @@
 
 .bb-md { display:grid; gap:8px; font:400 13px/1.6 var(--sans); color:var(--text-2); }
 .bb-md h2, .bb-md h3, .bb-md h4 { color:var(--text); margin:8px 0 2px; }
-.bb-md blockquote { margin:0; padding:8px 12px; border-left:2.5px solid var(--violet); background:var(--bg); border-radius:var(--r-sm); }
+.bb-md blockquote { margin:0; padding:8px 12px; border:1px solid var(--line); background:var(--bg); border-radius:var(--r-sm); }
 .bb-md pre { margin:0; padding:10px; border-radius:var(--r-md); background:var(--bg); border:1px solid var(--line); overflow:auto; }
 .bb-tbl { width:100%; border-collapse:collapse; font-size:12.5px; }
 .bb-tbl th { text-align:left; font-weight:600; color:var(--muted); border-bottom:1px solid var(--line-2); padding:7px 9px; }
@@ -103,7 +103,7 @@
 .bb-lint-ta { width:100%; min-height:112px; resize:vertical; font:400 12.5px/1.5 var(--sans); }
 .bb-lint-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); }
 .bb-viol-list { display:grid; gap:6px; max-height:260px; overflow-y:auto; }
-.bb-viol-row { display:grid; gap:4px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--down); border-radius:var(--r-sm); background:var(--bg); }
+.bb-viol-row { display:grid; gap:4px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--bg); }
 .bb-viol-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .bb-viol-match { font:500 12px/1.35 var(--sans); color:var(--text); overflow-wrap:anywhere; }
 .bb-viol-hint { font:400 11.5px/1.4 var(--sans); color:var(--muted); }

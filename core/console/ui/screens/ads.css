@@ -82,7 +82,7 @@
 .ads-f span { font:400 11px var(--sans); color:var(--muted); }
 .ads-f b { font:500 14px var(--mono); }
 .ads-m-safe { margin-top:var(--sp-3); font:500 12.5px/1.45 var(--sans); }
-.ads-m-safe.dry { padding:8px 10px; border-left:3px solid var(--text); background:var(--panel-2); }
+.ads-m-safe.dry { padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--panel-2); }
 
 /* under 860px the tree rows stack as cards: name, then status and the numbers in a labelled grid */
 @media (max-width:860px) {

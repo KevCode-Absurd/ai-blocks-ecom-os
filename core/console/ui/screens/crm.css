@@ -98,7 +98,7 @@
 .crm-card b { font:500 13px var(--sans); }
 .crm-card small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:400 11.5px var(--sans); }
 .crm-card-foot { display:flex; justify-content:space-between; gap:var(--sp-2); font:500 12px var(--sans); color:var(--text-2); }
-.crm-card.late { box-shadow:inset 2px 0 0 var(--violet), var(--sh-inset); }
+.crm-card.late { box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--violet) 45%, var(--line)); }
 
 /* table */
 .crm-tablewrap { overflow-x:auto; }
@@ -118,8 +118,8 @@
 .crm-cal-day.today .crm-cal-n { color:var(--btn-text); background:var(--btn); border-radius:999px; padding:0 6px; justify-self:start; }
 .crm-cal-n { font:500 12px var(--sans); color:var(--text-2); }
 .crm-cal-item { display:block; padding:2px 6px; border-radius:var(--r-sm); background:var(--raise); color:var(--text); font:500 11px/16px var(--sans); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.crm-cal-item.call { box-shadow:inset 2px 0 0 var(--text-2); }
-.crm-cal-item.late { box-shadow:inset 2px 0 0 var(--violet); color:var(--text); font-weight:500; }
+.crm-cal-item.call { box-shadow:inset 0 0 0 1px var(--line-2); }
+.crm-cal-item.late { box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--violet) 48%, var(--line)); color:var(--text); font-weight:500; }
 
 /* one lead */
 .crm-lead-head { display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
@@ -232,7 +232,7 @@
 .crm-lines-clip { max-height:none; }
 .crm-ln { display:grid; grid-template-columns:44px minmax(0,1fr); gap:var(--sp-2); padding:7px 6px; border-radius:var(--r-sm); }
 .crm-ln.rep { background:var(--panel-2); }
-.crm-ln.flash { box-shadow:inset 3px 0 0 var(--violet); background:color-mix(in srgb, var(--violet) 9%, var(--panel)); }
+.crm-ln.flash { background:color-mix(in srgb, var(--violet) 10%, var(--panel)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--violet) 38%, var(--line)); }
 .crm-ln:focus { outline:none; }
 .crm-ln-t { font:500 11.5px var(--sans); color:var(--muted); padding-top:2px; }
 .crm-ln-b { min-width:0; }
@@ -256,7 +256,7 @@
 .crm-dots i { width:8px; height:8px; border-radius:50%; background:var(--raise); box-shadow:inset 0 0 0 1px var(--line-2); }
 .crm-dots i.on { background:var(--text); box-shadow:none; }
 .crm-quote { display:block; width:100%; text-align:left; padding:6px 8px; border:0; border-radius:var(--r-sm); background:var(--panel-2); color:var(--text-2); font:italic 400 12.5px/1.45 var(--sans); cursor:pointer; overflow-wrap:anywhere; }
-.crm-quote:hover { color:var(--text); box-shadow:inset 2px 0 0 var(--violet); }
+.crm-quote:hover { color:var(--text); box-shadow:inset 0 0 0 1px var(--line-2); }
 .crm-quote .num { font-style:normal; font-weight:500; color:var(--muted); margin-right:4px; }
 .crm-good summary { font:500 11.5px var(--sans); color:var(--muted); cursor:pointer; }
 .crm-good p { margin:4px 0 0; }
@@ -296,7 +296,7 @@
 .crm-pb:first-child, .crm-obj-list > li:first-child, .crm-moments > li:first-child { border-top:0; }
 .crm-pb p, .crm-obj-list p { margin:0; }
 .crm-pb b, .crm-obj-list b, .crm-moments b { font:500 13px var(--sans); }
-.crm-pb.pb-approved { box-shadow:inset 2px 0 0 var(--violet); padding-left:10px; }
+.crm-pb.pb-approved { background:var(--panel-2); border-radius:var(--r-sm); padding:10px; }
 .crm-rubric { padding:10px 0; border-top:1px solid var(--line); }
 .crm-rubric:first-child { border-top:0; }
 .crm-rubric summary { cursor:pointer; font:400 13px var(--sans); }

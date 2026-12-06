@@ -117,7 +117,7 @@
 .goals-rank { list-style:none; margin:0; padding:6px; display:grid; gap:6px; min-height:64px; border-radius:var(--r-md); background:var(--panel-2); border:1.5px dashed transparent; transition:border-color var(--d-fast), background var(--d-fast); }
 .goals-builder.is-drag.from-pool .goals-rank { border-color:var(--line-2); background:var(--signal); }
 .goals-r { position:relative; display:grid; grid-template-columns:16px 28px minmax(0,1fr) auto auto; align-items:center; gap:10px; min-height:48px; padding:4px 6px 4px 8px;
-  border-radius:var(--r-sm); background:var(--panel); box-shadow:inset 4px 0 0 var(--mc), 0 0 0 1px var(--line); cursor:grab; transition:transform var(--d-fast), opacity var(--d-fast); }
+  border-radius:var(--r-sm); background:var(--panel); border:1px solid var(--line); cursor:grab; transition:transform var(--d-fast), opacity var(--d-fast); }
 .goals-r:active { cursor:grabbing; }
 .goals-r.dragging { opacity:.4; }
 .goals-r.drop-before::before, .goals-r.drop-after::after { content:""; position:absolute; left:6px; right:6px; height:3px; border-radius:2px; background:var(--text); }

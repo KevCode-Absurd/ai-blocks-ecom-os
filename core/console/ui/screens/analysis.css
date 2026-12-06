@@ -62,7 +62,7 @@
 .an-thumbs img { width:44px; height:44px; object-fit:cover; border-radius:var(--r-sm); background:var(--raise); box-shadow:var(--sh-inset); }
 
 /* Explain with AI */
-.an-aibox { margin-top:var(--sp-3); padding:var(--sp-3); border-radius:var(--r-md); background:var(--panel-2); box-shadow:inset 2px 0 0 var(--violet); }
+.an-aibox { margin-top:var(--sp-3); padding:var(--sp-3); border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2); }
 .an-aitext { margin:0; font:400 13px/1.55 var(--sans); color:var(--text); }
 .an-aimeta { display:flex; align-items:center; gap:var(--sp-2); margin-top:var(--sp-2); font:400 11px var(--sans); color:var(--faint); }
 .an-aimeta .grow { flex:1; }

@@ -726,9 +726,9 @@
 .cp-md blockquote {
   margin: 2px 0;
   padding: 8px 12px;
-  border-left: 2.5px solid var(--violet);
+  border: 1px solid var(--line);
   background: var(--panel-2);
-  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  border-radius: var(--r-sm);
   color: var(--text-2);
   font-size: 13px;
 }

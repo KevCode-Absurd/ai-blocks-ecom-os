@@ -137,7 +137,7 @@
 .drawer .tr-tl-ax small:first-child { transform:none; }
 .drawer .tr-tl-ax small:last-child { transform:translateX(-100%); }
 .drawer .dr-sec .tr-l h3 { margin:0; }
-.drawer .tr-rvb { margin-top:var(--sp-2); padding:8px 10px; border-left:2px solid var(--line-2); }
+.drawer .tr-rvb { margin-top:var(--sp-2); padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--panel-2); }
 
 @media (max-width:860px) {
   .tr .tr-hr { grid-template-columns:20px minmax(0,1fr); }

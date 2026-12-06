@@ -1124,7 +1124,7 @@
       box.innerHTML = `
         <div class="sim2-dna-trio">
           <div class="sim2-dna-card win">
-            <div class="sim2-dna-eyebrow"><span>1 · What worked</span><b class="num sim2-pos">${winCluster ? esc(roas1(winCluster.avg_roas)) : esc(roas1(topWinner.roas))} ROAS</b></div>
+            <div class="sim2-dna-eyebrow"><span><i class="sim2-dot good"></i>1 · What worked</span><b class="num sim2-pos">${winCluster ? esc(roas1(winCluster.avg_roas)) : esc(roas1(topWinner.roas))} ROAS</b></div>
             <div class="sim2-dna-title">${esc(winCluster ? winCluster.label : topWinner.name)}</div>
             <div class="sim2-dna-meta">
               <span>Spend <b>${esc(inr(winCluster ? winCluster.spend : topWinner.spend))}</b></span>
@@ -1137,7 +1137,7 @@
             </div>
           </div>
           <div class="sim2-dna-card leak">
-            <div class="sim2-dna-eyebrow"><span>2 · What didn't work</span><b class="num sim2-neg">${esc(inr(leakSpend))} below b/e</b></div>
+            <div class="sim2-dna-eyebrow"><span><i class="sim2-dot bad"></i>2 · What didn't work</span><b class="num sim2-neg">${esc(inr(leakSpend))} below b/e</b></div>
             <div class="sim2-dna-title">${esc(leakCluster ? leakCluster.label : `${leakNodes.length} underperforming creatives`)}</div>
             <div class="sim2-dna-meta">
               <span>Pocket ROAS <b class="sim2-neg">${esc(roas1(leakCluster ? leakCluster.avg_roas : 0))}</b></span>
@@ -1150,7 +1150,7 @@
             </div>
           </div>
           <div class="sim2-dna-card next">
-            <div class="sim2-dna-eyebrow"><span>3 · Launch next (Hidden gem)</span><b class="num sim2-vio">${gemNodes.length} high-ROAS gems</b></div>
+            <div class="sim2-dna-eyebrow"><span><i class="sim2-dot vio"></i>3 · Launch next (Hidden gem)</span><b class="num sim2-vio">${gemNodes.length} high-ROAS gems</b></div>
             <div class="sim2-dna-title">${esc(topGem ? (topGem.cluster_label || topGem.name) : "Explore proposed blueprints")}</div>
             <div class="sim2-dna-meta">
               <span>Observed <b class="sim2-pos">${esc(roas1(topGem ? topGem.roas : be))}</b></span>
