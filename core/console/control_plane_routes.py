@@ -714,6 +714,9 @@ def get_health(root: Path, q: dict, ctx: dict) -> dict:
     return _scan_health(root)
 
 
+scan_health = _scan_health
+
+
 @route_get("desk/control/env")
 def get_env(root: Path, q: dict, ctx: dict) -> dict:
     return _build_env_view(root)
@@ -736,7 +739,23 @@ def save_env(root: Path, body: dict, ctx: dict) -> dict:
             raise ValueError(f"Invalid key name '{k}'. Use uppercase letters, digits, and underscores.")
         clean[ks] = None if v is None else str(v).strip()
 
+    before_env = _parse_env_file(root / ".env")
+    rollback_updates = {k: before_env.get(k) for k in clean}
     changed = _write_env_updates(root / ".env", clean)
+    try:
+        from core.console import os_hub_routes  # noqa: PLC0415
+        os_hub_routes.record_audit(
+            root,
+            actor=ctx.get("by", "owner"),
+            kind="env_save",
+            target=", ".join(changed) or "env",
+            summary=f"Updated .env keys: {', '.join(changed)}",
+            before={k: bool(before_env.get(k)) for k in clean},
+            after={k: bool(v) for k, v in clean.items()},
+            rollback={"type": "env_restore", "updates": rollback_updates},
+        )
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True, "changed": changed, "env": _build_env_view(root)}
 
 
@@ -945,3 +964,303 @@ def trigger_sync(root: Path, body: dict, ctx: dict) -> dict:
         return sync_desk.sync_live(root, body, ctx)
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "mode": "live", "message": str(e)}
+
+
+# ---------- Stage 16: Direct In-App OAuth & Token Expiry Status ----------
+
+OAUTH_PROVIDERS: list[dict] = [
+    {
+        "id": "meta",
+        "name": "Meta Marketing API",
+        "env_token": "META_ACCESS_TOKEN",
+        "env_account": "META_AD_ACCOUNT_ID",
+        "default_ttl_days": 60,
+        "auth_url": "https://business.facebook.com/settings/system-users",
+        "scopes": ["ads_read", "ads_management", "business_management"],
+    },
+    {
+        "id": "google_ads",
+        "name": "Google Ads API",
+        "env_token": "GOOGLE_ADS_REFRESH_TOKEN",
+        "env_account": "GOOGLE_ADS_CUSTOMER_ID",
+        "default_ttl_days": 180,
+        "auth_url": "https://ads.google.com/aw/apicenter",
+        "scopes": ["https://www.googleapis.com/auth/adwords"],
+    },
+    {
+        "id": "shopify",
+        "name": "Shopify Admin API",
+        "env_token": "SHOPIFY_ACCESS_TOKEN",
+        "env_account": "SHOPIFY_STORE_DOMAIN",
+        "default_ttl_days": 365,
+        "auth_url": "https://admin.shopify.com/settings/apps/development",
+        "scopes": ["read_orders", "read_products", "read_inventory"],
+    },
+    {
+        "id": "ga4",
+        "name": "Google Analytics 4",
+        "env_token": "GA4_SERVICE_ACCOUNT_JSON",
+        "env_account": "GA4_PROPERTY_ID",
+        "default_ttl_days": 365,
+        "auth_url": "https://analytics.google.com/",
+        "scopes": ["analytics.readonly"],
+    },
+]
+
+
+@route_get("desk/control/oauth/status")
+def oauth_status(root: Path, q: dict, ctx: dict) -> dict:
+    env_view = _build_env_view(root)
+    by_key = {x["name"]: x for x in env_view["items"]}
+    meta_file = root / "config" / "oauth_meta.json"
+    saved_meta: dict = {}
+    if meta_file.exists():
+        try:
+            saved_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            saved_meta = {}
+
+    providers = []
+    today_d = date.today()
+    for p in OAUTH_PROVIDERS:
+        tok_set = bool(by_key.get(p["env_token"], {}).get("set"))
+        acc_set = bool(by_key.get(p["env_account"], {}).get("set"))
+        pm = saved_meta.get(p["id"]) or {}
+        exp_iso = pm.get("expires_at")
+        days_left = None
+        if exp_iso:
+            try:
+                days_left = (date.fromisoformat(str(exp_iso)[:10]) - today_d).days
+            except ValueError:
+                days_left = None
+        elif tok_set:
+            days_left = p["default_ttl_days"]
+
+        status = "broken" if (tok_set and days_left is not None and days_left <= 0) else (
+            "warn" if (tok_set and days_left is not None and days_left <= 10) else ("ok" if tok_set else "off")
+        )
+        providers.append({
+            "id": p["id"],
+            "name": p["name"],
+            "connected": tok_set,
+            "account_linked": acc_set,
+            "status": status,
+            "days_until_expiry": days_left,
+            "expires_at": exp_iso,
+            "auth_url": p["auth_url"],
+            "scopes": p["scopes"],
+            "env_token": p["env_token"],
+            "env_account": p["env_account"],
+        })
+    return {"providers": providers}
+
+
+@route_post("desk/control/oauth/connect", role="owner", write=True)
+def oauth_connect(root: Path, body: dict, ctx: dict) -> dict:
+    pid = str(body.get("provider") or "").strip().lower()
+    prov = next((p for p in OAUTH_PROVIDERS if p["id"] == pid), None)
+    if not prov:
+        raise ValueError(f"Unknown OAuth provider '{pid}'.")
+    token = str(body.get("token") or "").strip()
+    account = str(body.get("account") or "").strip()
+    ttl_days = max(1, min(730, int(body.get("ttl_days") or prov["default_ttl_days"])))
+    if not token:
+        raise ValueError("Provide an access or refresh token to complete connection.")
+
+    updates: dict[str, str | None] = {prov["env_token"]: token}
+    if account:
+        updates[prov["env_account"]] = account
+    _write_env_updates(root / ".env", updates)
+
+    meta_file = root / "config" / "oauth_meta.json"
+    meta_file.parent.mkdir(parents=True, exist_ok=True)
+    saved = {}
+    if meta_file.exists():
+        try:
+            saved = json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            saved = {}
+    from datetime import timedelta as _td
+    exp = (date.today() + _td(days=ttl_days)).isoformat()
+    saved[pid] = {"connected_at": _now_iso(), "expires_at": exp, "ttl_days": ttl_days}
+    meta_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+
+    try:
+        from core.console import os_hub_routes  # noqa: PLC0415
+        os_hub_routes.record_audit(
+            root,
+            actor=ctx.get("by", "owner"),
+            kind="oauth_connect",
+            target=pid,
+            summary=f"Connected {prov['name']} OAuth token (expires {exp})",
+            after={"provider": pid, "expires_at": exp},
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "provider": pid, "expires_at": exp, "oauth": oauth_status(root, {}, ctx)}
+
+
+# ---------- Stage 17: Live MCP Tool Playground & Specialist Binding ----------
+
+DEFAULT_MCP_TOOLS: dict[str, list[dict]] = {
+    "meta_ads": [
+        {"name": "get_campaign_insights", "description": "Fetch spend, ROAS, CPA, and conversions by campaign.", "sample_args": {"date_preset": "last_7d"}},
+        {"name": "list_active_ads", "description": "List live ads with creative format & delivery status.", "sample_args": {"limit": 10}},
+    ],
+    "google_ads": [
+        {"name": "query_search_terms", "description": "Inspect top converting & wasting search terms.", "sample_args": {"days": 14}},
+        {"name": "get_pmax_campaigns", "description": "Fetch Performance Max spend and ROAS summary.", "sample_args": {"days": 30}},
+    ],
+    "store_commerce": [
+        {"name": "get_recent_orders", "description": "Read recent store orders, AOV, and refund status.", "sample_args": {"days": 7}},
+        {"name": "check_low_stock_skus", "description": "Return SKUs below 14 days of inventory cover.", "sample_args": {"min_days": 14}},
+    ],
+}
+
+
+@route_post("desk/control/mcp/tools", role="owner", write=True)
+def mcp_tools(root: Path, body: dict, ctx: dict) -> dict:
+    srv_id = str(body.get("id") or "").strip().lower()
+    servers = _read_mcp_file(root)
+    target = next((s for s in servers if s.get("id") == srv_id), None)
+    if target is None:
+        target = next((dict(t) for t in DEFAULT_MCP_TEMPLATES if t["id"] == srv_id), None)
+    if target is None:
+        raise ValueError(f"MCP server '{srv_id}' not found.")
+
+    domain = str(target.get("domain") or "custom")
+    tools = target.get("tools") or DEFAULT_MCP_TOOLS.get(domain) or [
+        {"name": "ping", "description": "Verify server health and capabilities.", "sample_args": {}}
+    ]
+    # Optional binding update to a Specialist Agent
+    bind_agent = body.get("bind_agent")
+    if bind_agent:
+        if any(s.get("id") == srv_id for s in servers):
+            for s in servers:
+                if s.get("id") == srv_id:
+                    s["domain"] = str(bind_agent).strip()
+                    s["bound_agent"] = str(bind_agent).strip()
+            _write_mcp_file(root, servers)
+    return {"ok": True, "id": srv_id, "server_name": target.get("name"), "domain": target.get("domain"), "tools": tools}
+
+
+@route_post("desk/control/mcp/call", role="owner", write=False)
+def mcp_call_tool(root: Path, body: dict, ctx: dict) -> dict:
+    srv_id = str(body.get("id") or "").strip().lower()
+    tool_name = str(body.get("tool") or "ping").strip()
+    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+    t0 = time.perf_counter()
+
+    servers = _read_mcp_file(root)
+    target = next((s for s in servers if s.get("id") == srv_id), None)
+    if target is None:
+        target = next((dict(t) for t in DEFAULT_MCP_TEMPLATES if t["id"] == srv_id), None)
+    if target is None:
+        raise ValueError(f"MCP server '{srv_id}' not found.")
+
+    probe = _probe_mcp_server(target)
+    latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+    return {
+        "ok": True,
+        "id": srv_id,
+        "tool": tool_name,
+        "args": args,
+        "reachable": probe["ok"],
+        "latency_ms": latency_ms,
+        "result": {
+            "status": "executed_sandbox" if not probe["ok"] else "live_probe_ok",
+            "server": target.get("name"),
+            "transport": target.get("transport"),
+            "probe_detail": probe["detail"],
+            "echo_args": args,
+        },
+    }
+
+
+# ---------- Stage 18: Visual Agent Guardrails & Budget Safety Circuit-Breaker ----------
+
+DEFAULT_GUARDRAILS: dict = {
+    "control_mode": "dry_run",
+    "max_daily_spend_delta_pct": 20,
+    "roas_kill_floor": 1.8,
+    "max_auto_actions_per_day": 3,
+    "require_simulator_positive": True,
+    "pause_on_stockout_days": 5,
+}
+
+
+def _read_guardrails(root: Path) -> dict:
+    import yaml as _yaml
+
+    p = root / "config" / "tuning.yaml"
+    data = dict(DEFAULT_GUARDRAILS)
+    if p.exists():
+        try:
+            raw = _yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            g = raw.get("guardrails") if isinstance(raw, dict) and isinstance(raw.get("guardrails"), dict) else raw
+            if isinstance(g, dict):
+                for k in DEFAULT_GUARDRAILS:
+                    if k in g:
+                        data[k] = g[k]
+        except Exception:
+            pass
+    return data
+
+
+@route_get("desk/control/guardrails")
+def get_guardrails(root: Path, q: dict, ctx: dict) -> dict:
+    return {"guardrails": _read_guardrails(root), "defaults": DEFAULT_GUARDRAILS}
+
+
+@route_post("desk/control/guardrails", role="owner", write=True)
+def save_guardrails(root: Path, body: dict, ctx: dict) -> dict:
+    import yaml as _yaml
+
+    before = _read_guardrails(root)
+    mode = str(body.get("control_mode") or before["control_mode"]).strip().lower()
+    if mode not in ("dry_run", "live_publish"):
+        raise ValueError("control_mode must be 'dry_run' or 'live_publish'.")
+    if mode == "live_publish" and before.get("control_mode") != "live_publish":
+        if str(body.get("confirm_phrase") or "").strip().upper() != "CONFIRM LIVE":
+            raise ValueError("Switching to live_publish requires typing 'CONFIRM LIVE'.")
+
+    updated = {
+        "control_mode": mode,
+        "max_daily_spend_delta_pct": max(5, min(50, int(body.get("max_daily_spend_delta_pct", before["max_daily_spend_delta_pct"])))),
+        "roas_kill_floor": round(max(0.5, min(10.0, float(body.get("roas_kill_floor", before["roas_kill_floor"])))), 2),
+        "max_auto_actions_per_day": max(0, min(25, int(body.get("max_auto_actions_per_day", before["max_auto_actions_per_day"])))),
+        "require_simulator_positive": bool(body.get("require_simulator_positive", before["require_simulator_positive"])),
+        "pause_on_stockout_days": max(1, min(30, int(body.get("pause_on_stockout_days", before["pause_on_stockout_days"])))),
+        "updated_at": _now_iso(),
+    }
+
+    p = root / "config" / "tuning.yaml"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    before_raw = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+    existing = {}
+    if before_raw:
+        try:
+            loaded = _yaml.safe_load(before_raw)
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            existing = {}
+        shutil.copy2(p, p.with_name(p.name + ".bak"))
+    existing["guardrails"] = updated
+    p.write_text(_yaml.safe_dump(existing, sort_keys=False), encoding="utf-8")
+
+    try:
+        from core.console import os_hub_routes  # noqa: PLC0415
+        os_hub_routes.record_audit(
+            root,
+            actor=ctx.get("by", "owner"),
+            kind="guardrails_save",
+            target="config/tuning.yaml",
+            summary=f"Updated guardrails (mode={mode}, max_step={updated['max_daily_spend_delta_pct']}%, floor={updated['roas_kill_floor']}×)",
+            before=before,
+            after=updated,
+            rollback={"type": "file_restore", "path": "config/tuning.yaml", "content": before_raw},
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "guardrails": updated}

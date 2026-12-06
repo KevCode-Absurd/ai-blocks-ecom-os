@@ -678,12 +678,16 @@ def build_vector_store(
         has_clicks = "link_clicks" in mdi_cols
         has_impr = "impressions" in mdi_cols
         has_purch = "purchases" in mdi_cols
+        has_v3s = "video_3s_plays" in mdi_cols
+        has_thru = "thruplays" in mdi_cols
 
         promo_sel = "COALESCE(is_promo_day, FALSE)" if has_promo else "FALSE"
         freq_sel = "COALESCE(frequency, 0.0)" if has_freq else "0.0"
         clk_sel = "COALESCE(link_clicks, 0.0)" if has_clicks else "0.0"
         imp_sel = "COALESCE(impressions, 0.0)" if has_impr else "0.0"
         pur_sel = "COALESCE(purchases, 0.0)" if has_purch else "0.0"
+        v3s_sel = "COALESCE(video_3s_plays, 0.0)" if has_v3s else "0.0"
+        thru_sel = "COALESCE(thruplays, 0.0)" if has_thru else "0.0"
 
         # Ad-level daily rows <= cutoff
         ad_daily = con.execute(f"""
@@ -698,6 +702,8 @@ def build_vector_store(
                 SUM({pur_sel}) AS purchases,
                 SUM({imp_sel}) AS impressions,
                 SUM({clk_sel}) AS link_clicks,
+                SUM({v3s_sel}) AS video_3s_plays,
+                SUM({thru_sel}) AS thruplays,
                 AVG({freq_sel}) AS frequency,
                 BOOL_OR({promo_sel}) AS is_promo_day
             FROM meta_daily_insights
@@ -946,6 +952,22 @@ def build_vector_store(
         camp_name = camp_names.get(camp_id) or _clean_str(cre.get("campaign_name")) or camp_id
         adset_name = adset_names.get(adset_id) or adset_id
 
+        v3s_sum = float(grp["video_3s_plays"].sum()) if "video_3s_plays" in grp.columns else 0.0
+        thru_sum = float(grp["thruplays"].sum()) if "thruplays" in grp.columns else 0.0
+        hook_rate_3s = round(v3s_sum / impr, 4) if impr > 0 and v3s_sum > 0 else None
+        hold_rate = round(thru_sum / v3s_sum, 4) if v3s_sum > 0 and thru_sum > 0 else None
+        if hook_rate_3s is not None:
+            if hook_rate_3s >= 0.30 and (hold_rate or 0) >= 0.25:
+                hook_pattern = "Fast Visual Hook + Strong Hold"
+            elif hook_rate_3s >= 0.28:
+                hook_pattern = "Fast Visual Hook"
+            elif (hold_rate or 0) >= 0.28:
+                hook_pattern = "Story/Demo Hold"
+            else:
+                hook_pattern = "Weak Opening (<25% 3s)"
+        else:
+            hook_pattern = "Static / Catalog"
+
         rec = {
             "level": "ad",
             "entity_id": aid,
@@ -955,6 +977,9 @@ def build_vector_store(
             "adset_id": adset_id,
             "adset_name": adset_name,
             "format": fmt,
+            "hook_rate_3s": hook_rate_3s,
+            "hold_rate": hold_rate,
+            "hook_pattern": hook_pattern,
             "funnel_stage": attrs["funnel_stage"],
             "audience_type": attrs["audience_type"],
             "bucket": bucket,

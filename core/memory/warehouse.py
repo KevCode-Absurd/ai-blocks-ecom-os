@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import duckdb
@@ -331,6 +332,37 @@ DERIVED_TABLES = ("meta_daily_insights", "meta_monthly_insights", "meta_creative
 def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.DuckDBPyConnection:
     if path != ":memory:" and not read_only:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+    last_err: Exception | None = None
+    for attempt, delay in enumerate((0.0, 0.12, 0.25, 0.45, 0.8)):
+        if delay:
+            time.sleep(delay)
+        try:
+            con = duckdb.connect(str(path), read_only=read_only)
+            con.execute(f"SET memory_limit = '{MEMORY_LIMIT}'")
+            return con
+        except duckdb.ConnectionException as exc:
+            last_err = exc
+            msg = str(exc).lower()
+            if read_only and "different configuration" in msg:
+                # Same process already holds a RW connection (e.g. background sync write):
+                # reuse compatible mode rather than crashing read endpoints with HTTP 500.
+                try:
+                    con = duckdb.connect(str(path), read_only=False)
+                    con.execute(f"SET memory_limit = '{MEMORY_LIMIT}'")
+                    return con
+                except Exception:
+                    continue
+            if "conflicting lock" in msg or "being used by another process" in msg or "could not set lock" in msg:
+                continue
+            raise
+        except duckdb.IOException as exc:
+            last_err = exc
+            msg = str(exc).lower()
+            if any(k in msg for k in ("being used by another process", "conflicting lock", "could not set lock")):
+                continue
+            raise
+    if last_err is not None:
+        raise last_err
     con = duckdb.connect(str(path), read_only=read_only)
     con.execute(f"SET memory_limit = '{MEMORY_LIMIT}'")
     return con

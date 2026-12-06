@@ -1,0 +1,52 @@
+/* Unified 10x OS Hubs: Brand Structure (#brand-structure), Agency Matrix (#agency-matrix), Onboarding (#onboarding). */
+.osh-shell { display: flex; flex-direction: column; gap: 16px; }
+.osh-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.osh-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.osh-kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }
+.osh-kpi span { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.osh-kpi b { font-size: 18px; font-weight: 600; color: var(--text); letter-spacing: -0.015em; }
+.osh-kpi small { font-size: 11px; color: var(--faint); }
+
+.osh-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.osh-card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.osh-card-h h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.osh-sub { font-size: 12px; color: var(--muted); }
+
+/* Stage 10: Interactive Hierarchy Tree */
+.osh-tree { display: flex; flex-direction: column; gap: 10px; }
+.osh-funnel { border: 1px solid var(--line); border-radius: 9px; background: var(--bg); overflow: hidden; }
+.osh-node { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; cursor: pointer; transition: background .12s ease; flex-wrap: wrap; }
+.osh-node:hover { background: var(--panel-2); }
+.osh-node.camp { padding-left: 24px; border-top: 1px solid var(--line); background: var(--panel); }
+.osh-node.adset { padding-left: 40px; border-top: 1px solid var(--line); background: var(--bg); }
+.osh-node.ad { padding-left: 56px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.osh-node-left { display: flex; align-items: center; gap: 8px; min-width: 220px; flex: 1; }
+.osh-node-name { font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.osh-node.ad .osh-node-name { font-weight: 500; }
+.osh-node-meta { display: flex; align-items: center; gap: 14px; font-size: 12px; flex-wrap: wrap; }
+.osh-bar { width: 76px; height: 5px; border-radius: 3px; background: var(--raise); overflow: hidden; display: inline-block; vertical-align: middle; }
+.osh-bar > i { display: block; height: 100%; border-radius: 3px; }
+.osh-tag { font-size: 10.5px; padding: 2px 7px; border-radius: 5px; background: var(--raise); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.osh-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: 0 0 auto; background: var(--faint); }
+.osh-dot.ok { background: var(--pos); }
+.osh-dot.warn { background: var(--violet); }
+.osh-dot.broken { background: var(--neg); }
+.osh-acts { display: inline-flex; align-items: center; gap: 6px; }
+.osh-chev { font-size: 11px; color: var(--faint); width: 12px; display: inline-block; text-align: center; }
+
+/* Stage 27: Agency Multi-Brand Matrix */
+.osh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.osh-brand-card { background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.osh-brand-card.active { border-color: var(--violet); }
+.osh-brand-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.osh-brand-metrics > div { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+.osh-brand-metrics span { display: block; font-size: 10.5px; color: var(--muted); }
+.osh-brand-metrics b { font-size: 13.5px; font-weight: 600; color: var(--text); }
+
+/* Stage 28: Guided Onboarding Wizard */
+.osh-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 780px) { .osh-steps { grid-template-columns: repeat(2, 1fr); } }
+.osh-step { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.osh-step.on { border-color: var(--violet); color: var(--text); background: var(--panel-2); }
+.osh-step.done { color: var(--text); }
+.osh-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }

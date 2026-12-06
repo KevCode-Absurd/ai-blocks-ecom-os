@@ -1263,9 +1263,11 @@
       try {
         S.data = await api(`/api/desk/sim2/space${qs}`);
       } catch (e) {
-        host.querySelector("#sv-canvas").innerHTML = `<div style="padding:20px" class="sim2-neg">${esc(e.message)}</div>`;
+        const cv = host.querySelector("#sv-canvas");
+        if (cv) cv.innerHTML = `<div style="padding:20px" class="sim2-neg">${esc(e.message)}</div>`;
         return;
       }
+      if (!host.isConnected || !host.querySelector("#sv-meta")) return;
       const m = S.data.meta;
       syncDateMeta(m);
       host.querySelector("#sv-meta").innerHTML = `Cutoff <b>${esc(m.cutoff_date)}</b> · ${esc(m.embedding_mode === "gemini" ? "Gemini 768d" : "Offline TF-IDF")}`;
@@ -2924,6 +2926,173 @@
     await loadProposals();
   }
 
+  /* ═══════════════════════════════════════════════════════════════════════════
+     GROWTH LAB TAB (Stages 19–24: Cross-Channel MER, Fatigue Radar, LTV Overlay, Creative Gallery & Clone DNA)
+     ═══════════════════════════════════════════════════════════════════════════ */
+  async function renderGrowthLabTab(el, api, nav) {
+    ensureCss();
+    el.innerHTML = '<div class="sim2-card"><p class="sim2-sub">Loading Creative Gallery, Fatigue Radar, Cross-Channel MER &amp; Cohort LTV…</p></div>';
+    const [gallery, fatigue, ltv, mer0] = await Promise.all([
+      api("/api/desk/sim2/gallery?limit=16").catch(() => ({ items: [] })),
+      api("/api/desk/sim2/fatigue-radar").catch(() => ({ alerts: [] })),
+      api("/api/desk/sim2/ltv-overlay").catch(() => ({ campaigns: [], ltv_90d_mult: 1.25 })),
+      api("/api/desk/sim2/blended", { method: "POST", body: { meta_spend: 300000, google_spend: 80000, retention_spend: 20000 } }).catch(() => null),
+    ]);
+
+    const merState = { meta: 300000, google: 80000, ret: 20000, data: mer0 };
+
+    el.innerHTML = `<div class="sim2-shell">
+      <div class="sim2-card">
+        <div class="sim2-card-hd">
+          <div>
+            <h3>Cross-Channel Blended MER Simulator (Meta + Google + Retention)</h3>
+            <p class="sim2-sub">Shift monthly spend across channels to see diminishing-returns blended MER &amp; contribution profit.</p>
+          </div>
+          <span class="sim2-tag vio" id="lab-mer-badge">${mer0 ? `${roas(mer0.blended_mer)} Blended MER` : "Ready"}</span>
+        </div>
+        <div class="sim2-kpis" id="lab-mer-kpis"></div>
+        <div class="sim2-slider-row">
+          <span class="sim2-sub">Meta</span><input type="range" id="lab-s-meta" min="0" max="1500000" step="25000" value="${merState.meta}"/><b class="num" id="lab-v-meta">${esc(inr(merState.meta))}</b>
+          <span class="sim2-sub">Google</span><input type="range" id="lab-s-goog" min="0" max="600000" step="10000" value="${merState.google}"/><b class="num" id="lab-v-goog">${esc(inr(merState.google))}</b>
+          <span class="sim2-sub">Retention</span><input type="range" id="lab-s-ret" min="0" max="200000" step="5000" value="${merState.ret}"/><b class="num" id="lab-v-ret">${esc(inr(merState.ret))}</b>
+        </div>
+      </div>
+
+      <div class="sim2-split">
+        <div class="sim2-card">
+          <div class="sim2-card-hd">
+            <div><h3>Creative Fatigue Early-Warning Radar</h3><p class="sim2-sub">Active ads decaying 5–7 days before breaking below profitable ROAS.</p></div>
+            <span class="sim2-tag">${(fatigue.alerts || []).length} flagged</span>
+          </div>
+          ${(fatigue.alerts || []).length
+            ? `<div class="sim2-tbl-wrap"><table class="sim2-tbl"><thead><tr><th>Ad</th><th class="r">30d</th><th class="r">7d</th><th class="r">Decay</th><th></th></tr></thead><tbody>
+                ${(fatigue.alerts || []).slice(0, 8).map((a) => `<tr>
+                  <td><span class="sim2-clip" title="${esc(a.name)}">${esc(a.name)}</span><span class="sim2-sub">~${a.est_days_before_breakeven}d to floor · Freq ${a.freq_7d}</span></td>
+                  <td class="r num">${esc(roas(a.roas_30d))}</td>
+                  <td class="r num sim2-neg">${esc(roas(a.roas_7d))}</td>
+                  <td class="r num sim2-neg">${a.decay_pct}%</td>
+                  <td class="r"><button type="button" class="sim2-btn xs" data-clone-name="${esc(a.name)}" data-clone-roas="${a.roas_30d}">Clone 3 Briefs</button></td>
+                </tr>`).join("")}
+              </tbody></table></div>`
+            : `<p class="sim2-sub">No active winners showing severe fatigue inflection right now.</p>`}
+        </div>
+
+        <div class="sim2-card">
+          <div class="sim2-card-hd">
+            <div><h3>30 / 60 / 90-Day Cohort LTV Overlay</h3><p class="sim2-sub">Protects high-repeat acquisition campaigns from premature Day-1 ROAS kills.</p></div>
+            <span class="sim2-tag vio num">90d LTV ×${esc(ltv.ltv_90d_mult || 1.25)}</span>
+          </div>
+          ${(ltv.campaigns || []).length
+            ? `<div class="sim2-tbl-wrap"><table class="sim2-tbl"><thead><tr><th>Campaign</th><th class="r">Day-1</th><th class="r">60d LTV</th><th class="r">90d LTV</th></tr></thead><tbody>
+                ${(ltv.campaigns || []).slice(0, 8).map((c) => `<tr>
+                  <td><span class="sim2-clip" title="${esc(c.name)}">${esc(c.name)}</span>${c.protected_by_ltv ? '<span class="sim2-tag vio">LTV Protected</span>' : ""}</td>
+                  <td class="r num">${esc(roas(c.day1_roas))}</td>
+                  <td class="r num">${esc(roas(c.ltv60_roas))}</td>
+                  <td class="r num sim2-pos">${esc(roas(c.ltv90_roas))}</td>
+                </tr>`).join("")}
+              </tbody></table></div>`
+            : `<p class="sim2-sub">Sync store orders to overlay repeat-purchase cohort LTV multipliers.</p>`}
+        </div>
+      </div>
+
+      <div class="sim2-card">
+        <div class="sim2-card-hd">
+          <div><h3>Visual Creative Gallery Wall &amp; 3s Video Hook DNA</h3><p class="sim2-sub">Lazy-loaded creative cards with 3-second hook classification and 1-click Clone &amp; Remix.</p></div>
+          <span class="sim2-tag">${(gallery.items || []).length} creatives</span>
+        </div>
+        <div class="sim2-creative-cards">
+          ${(gallery.items || []).map((g) => `<div class="sim2-ccard">
+            <div class="sim2-ccard-hd">
+              ${g.thumbnail_url
+                ? `<img class="sim2-ccard-thumb" loading="lazy" src="${esc(g.thumbnail_url)}" data-fb="${esc((g.format || "AD").slice(0, 3).toUpperCase())}" alt="${esc(g.name)}" onerror="var d=document.createElement('div');d.className='sim2-ccard-thumb';d.textContent=this.dataset.fb||'AD';this.replaceWith(d);"/>`
+                : `<div class="sim2-ccard-thumb">${esc((g.format || "AD").slice(0, 3).toUpperCase())}</div>`}
+              <div style="min-width:0;flex:1">
+                <div class="sim2-clip" style="font-weight:600" title="${esc(g.name)}">${esc(g.name)}</div>
+                <div class="sim2-sub">${esc(g.format)} · ${esc(g.hook_pattern)}</div>
+              </div>
+            </div>
+            <div class="sim2-scores">
+              <div><span>ROAS</span><b class="num ${g.roas >= (gallery.breakeven_roas || 2.2) ? "sim2-pos" : "sim2-neg"}">${esc(roas(g.roas))}</b></div>
+              <div><span>Spend</span><b class="num">${esc(inr(g.spend))}</b></div>
+              <div><span>3s Hook</span><b class="num">${g.hook_rate_3s != null ? `${Math.round(g.hook_rate_3s * 100)}%` : "Static"}</b></div>
+            </div>
+            <div class="sim2-ccard-acts">
+              <button type="button" class="sim2-btn xs primary" data-clone-name="${esc(g.name)}" data-clone-fmt="${esc(g.format)}" data-clone-angle="${esc(g.angle)}" data-clone-roas="${g.roas}">Clone DNA → 3 Briefs</button>
+              <button type="button" class="sim2-btn xs" data-test-upload="${esc(g.name)}">Test in Upload Sim</button>
+            </div>
+          </div>`).join("")}
+        </div>
+      </div>
+    </div>`;
+
+    function drawMer(d) {
+      if (!d) return;
+      const badge = el.querySelector("#lab-mer-badge");
+      if (badge) badge.textContent = `${roas(d.blended_mer)} Blended MER`;
+      const kpis = el.querySelector("#lab-mer-kpis");
+      if (kpis) {
+        kpis.innerHTML = `
+          <div class="sim2-kpi"><span class="sim2-kpi-l">Total Monthly Spend</span><span class="sim2-kpi-v num">${esc(inr(d.total_spend))}</span></div>
+          <div class="sim2-kpi"><span class="sim2-kpi-l">Predicted Revenue</span><span class="sim2-kpi-v num">${esc(inr(d.total_revenue))}</span></div>
+          <div class="sim2-kpi"><span class="sim2-kpi-l">Blended MER</span><span class="sim2-kpi-v num sim2-pos">${esc(roas(d.blended_mer))}</span></div>
+          <div class="sim2-kpi"><span class="sim2-kpi-l">Est. Contribution Profit</span><span class="sim2-kpi-v">${moneySpan(d.contribution_profit)}</span></div>`;
+      }
+    }
+    drawMer(merState.data);
+
+    let merTimer = 0;
+    const recalcMer = () => {
+      clearTimeout(merTimer);
+      merTimer = setTimeout(async () => {
+        try {
+          merState.data = await api("/api/desk/sim2/blended", {
+            method: "POST",
+            body: { meta_spend: merState.meta, google_spend: merState.google, retention_spend: merState.ret },
+          });
+          drawMer(merState.data);
+        } catch (e) { /* ignore */ }
+      }, 120);
+    };
+    const bindSl = (id, vid, key) => {
+      const inp = el.querySelector(id), lbl = el.querySelector(vid);
+      if (!inp) return;
+      inp.oninput = () => { merState[key] = +inp.value; if (lbl) lbl.textContent = inr(merState[key]); recalcMer(); };
+    };
+    bindSl("#lab-s-meta", "#lab-v-meta", "meta");
+    bindSl("#lab-s-goog", "#lab-v-goog", "google");
+    bindSl("#lab-s-ret", "#lab-v-ret", "ret");
+
+    el.querySelectorAll("[data-clone-name]").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api("/api/desk/sim2/clone-dna", {
+            method: "POST",
+            body: { name: btn.dataset.cloneName, format: btn.dataset.cloneFmt || "Video", angle: btn.dataset.cloneAngle || "Winning DNA", roas: parseFloat(btn.dataset.cloneRoas) || 3.5 },
+          });
+          if (window.UI && UI.modal) {
+            UI.modal({
+              title: `Cloned Winning DNA · ${res.source}`,
+              body(b) {
+                b.innerHTML = (res.briefs || []).map((br) => `<div style="padding:10px 12px;margin-bottom:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)">
+                  <div style="font-weight:600;font-size:13px">${esc(br.title)}</div>
+                  <div style="font-size:11.5px;color:var(--muted);margin:3px 0">${esc(br.format)} · ${esc(br.angle)} · CTA: ${esc(br.cta)}</div>
+                  <div style="font-size:12px">${esc(br.hypothesis)}</div>
+                </div>`).join("");
+              },
+              actions: [
+                { label: "Close", kind: "line" },
+                { label: "Open Upload Simulator →", kind: "primary", onClick: () => nav?.switchTab("upload", { campaignName: res.source + " Remix" }) },
+              ],
+            });
+          }
+        } catch (e) { if (window.UI?.toast) UI.toast(e.message, "err"); }
+      };
+    });
+    el.querySelectorAll("[data-test-upload]").forEach((btn) => {
+      btn.onclick = () => nav?.switchTab("upload", { campaignName: btn.dataset.testUpload });
+    });
+  }
+
   window.SIM2 = {
     ensureCss,
     mountGlobalDateBar,
@@ -2932,6 +3101,7 @@
     renderLiveTab,
     renderUploadTab,
     renderProposedTab,
+    renderGrowthLabTab,
     resetCache() {
       ST.space.data = null; ST.space.selectedId = null;
       ST.live.overview = null; ST.live.selected = null; ST.live.forecast = null;

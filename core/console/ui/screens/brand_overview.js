@@ -559,6 +559,79 @@
     });
   }
 
+  function buildMorningCoffee(ctx, d, agentData, structData) {
+    const funnels = (structData && structData.funnels) || [];
+    const camps = funnels.flatMap((f) => f.campaigns || []);
+    const be = (structData && structData.breakeven_roas) || d.breakeven_roas || 2.2;
+    const winners = camps.filter((c) => c.roas >= be && c.spend > 0).sort((a, b) => b.profit - a.profit);
+    const leaks = camps.filter((c) => c.roas < be && c.spend > 0).sort((a, b) => a.profit - b.profit);
+    const topWin = winners[0] || camps[0] || null;
+    const topLeak = leaks[0] || null;
+    const moves = ((agentData && agentData.loop && agentData.loop.today_actions) || []).slice(0, 3);
+
+    async function quickApprove(act, btn) {
+      if (btn) { btn.disabled = true; btn.textContent = "Approved"; }
+      try {
+        await ctx.api("/api/desk/agents/feedback", { method: "POST", body: { action_id: act.id, decision: "approved" } });
+        UI.toast(`Approved: ${act.title}`, "ok");
+      } catch (e) {
+        UI.toast(e.message, "err");
+        if (btn) { btn.disabled = false; btn.textContent = "Approve"; }
+      }
+    }
+
+    return h("section", { class: "bov-coffee", "aria-label": "Morning Coffee 60-Second Executive Brief" },
+      // 1. What Worked
+      h("div", { class: "bov-coffee-card" },
+        h("div", { class: "bov-coffee-hd" },
+          h("span", null, h("i", { class: "bov-coffee-dot ok" }), "What Worked"),
+          topWin ? h("span", { class: "num up" }, `${fmt.roas(topWin.roas)} ROAS`) : null),
+        h("div", { class: "bov-coffee-title", title: topWin ? topWin.name : "" }, topWin ? topWin.name : "Sync Meta Ads to see top winners"),
+        h("div", { class: "bov-coffee-sub num" },
+          topWin
+            ? `Spend ${fmt.inr(topWin.spend)} · Est. profit ${fmt.inr(topWin.profit, { sign: true })} (${Math.round((topWin.spend_share || 0) * 100)}% share)`
+            : "Once synced, your highest-profit campaign & creative format appear here."),
+        h("div", { class: "bov-coffee-acts" },
+          h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale →"),
+          h("a", { class: "btn xs line", href: "#brand-structure" }, "Structure Tree"))),
+      // 2. What Leaked Money
+      h("div", { class: "bov-coffee-card" },
+        h("div", { class: "bov-coffee-hd" },
+          h("span", null, h("i", { class: "bov-coffee-dot bad" }), "What Leaked Money"),
+          topLeak ? h("span", { class: "num neg" }, `${fmt.roas(topLeak.roas)} ROAS`) : h("span", { class: "up" }, "No leaks")),
+        h("div", { class: "bov-coffee-title", title: topLeak ? topLeak.name : "" }, topLeak ? topLeak.name : "All active campaigns above break-even"),
+        h("div", { class: "bov-coffee-sub num" },
+          topLeak
+            ? `Spent ${fmt.inr(topLeak.spend)} below ${fmt.roas(be)} b/e · Est. drag ${fmt.inr(topLeak.profit, { sign: true })}`
+            : `Every tracked campaign is beating your ${fmt.roas(be)} break-even floor.`),
+        h("div", { class: "bov-coffee-acts" },
+          topLeak
+            ? h("button", {
+                type: "button", class: "btn xs line",
+                onclick: async (ev) => {
+                  ev.currentTarget.disabled = true;
+                  await ctx.api("/api/desk/os/structure/action", { method: "POST", body: { level: "campaign", entity_id: topLeak.id, entity_name: topLeak.name, action: "pause" } });
+                  UI.toast(`Queued pause for ${topLeak.name}.`, "ok");
+                },
+              }, "Queue Pause")
+            : null,
+          h("a", { class: "btn xs line", href: "#actions" }, "Review Queue →"))),
+      // 3. Top 3 Moves Today
+      h("div", { class: "bov-coffee-card" },
+        h("div", { class: "bov-coffee-hd" },
+          h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Top Moves Today"),
+          h("span", null, "Orchestrator + Sim")),
+        moves.length
+          ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
+              h("span", { title: m.title }, m.title),
+              m.status === "pending"
+                ? h("button", { type: "button", class: "btn xs primary", onclick: (e) => quickApprove(m, e.currentTarget) }, "Approve")
+                : h("span", { class: "up", style: { fontSize: "11px" } }, m.status))))
+          : h("div", { class: "bov-coffee-sub" }, "No pending proposals — run an Orchestrator cycle in Agent Command."),
+        h("div", { class: "bov-coffee-acts" },
+          h("a", { class: "btn xs line", href: "#agent-os" }, "Open Agent Command →"))));
+  }
+
   async function render(el, ctx) {
     K.skeleton(el, "dashboard");
     const r = reqDates(ctx.range || {});
@@ -585,6 +658,37 @@
     });
 
     el.append(rangeBar(ctx, d));
+
+    // Smart Date Fallback Banner when warehouse lags selected dates (Stage 7)
+    const revNow = d?.overall?.store_revenue || 0;
+    const spendNow = d?.overall?.total_ad_spend || 0;
+    const lastData = ctx.brand && ctx.brand.data_to;
+    if (revNow === 0 && spendNow === 0 && lastData && lastData !== "None") {
+      el.append(h("div", { class: "bov-stale-banner" },
+        h("span", null, `No synced rows yet in this date range — latest warehouse truth is through ${fmt.date(lastData, { year: true })}.`),
+        h("div", { style: { display: "flex", gap: "8px" } },
+          h("button", {
+            type: "button", class: "btn xs primary",
+            onclick: () => {
+              const btn = document.querySelector('#range button[data-preset="30d"]') || document.querySelector('#range button[data-preset="max"]');
+              if (btn) btn.click();
+              else location.hash = "#brand-structure";
+            },
+          }, "Jump to 30d Window"),
+          h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now →"))));
+    }
+
+    // Executive "Morning Coffee" 60-Second Mode slot (hydrated asynchronously for <50ms paint)
+    const coffeeSlot = h("div");
+    el.append(coffeeSlot);
+    Promise.all([
+      ctx.api("/api/desk/agents/overview").catch(() => null),
+      ctx.api("/api/desk/os/structure?days=30").catch(() => null),
+    ]).then(([ag, st]) => {
+      if (!coffeeSlot.isConnected) return;
+      coffeeSlot.replaceWith(buildMorningCoffee(ctx, d, ag, st));
+    });
+
     const tk = buildTakeaway(d);
     el.append(tk);
     const desks = desksCard(d);

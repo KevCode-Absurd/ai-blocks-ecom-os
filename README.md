@@ -21,6 +21,16 @@ It runs on your own computer, on your own Claude plan. Your brand data never lea
 | **Email, SMS, WhatsApp, push** | AI-designed emails and flows sized to your stage. Pushed to Klaviyo, WhatsApp or OneSignal as drafts only. It never sends to customers. |
 | **Founder** | Live stock from your store, reorder dates and quantities, cash needed, profit after every cost. |
 
+## Try the included Demo Brand (Instant End-to-End Preview)
+
+This repository ships with a **pre-populated, 100% synthetic demo brand** (`clients/example-brand/`) containing 90 days of Meta Ads, creative formats, 3s video hooks, store orders with 30/60/90-day repeat cohorts, COGS, fatigue alerts, and a ready Multi-Agent Daily Loop so you can explore the entire D2C OS end-to-end immediately after cloning:
+
+```bash
+python -m core.console clients/example-brand --port 8767
+```
+
+Open http://127.0.0.1:8767 to inspect **Overall Brand (Morning Coffee)**, **Agent Command**, **Campaign Structure**, **Predictive Creative Vector Simulator & Growth Lab**, **Control Plane (Zero-CLI .env, MCPs, OAuth, Guardrails & Audit Undo)**, and **Agency Matrix**. When you're ready to connect your own brand, open **Brand Setup Wizard** (`#onboarding`) — and you can delete `clients/example-brand/` anytime.
+
 ## Start
 
 **Windows:** double-click `setup.cmd`. **Mac or Linux:** `bash setup.sh`. **Claude Code:** open this folder and type

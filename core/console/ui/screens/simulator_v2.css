@@ -127,7 +127,8 @@
 .sim2-tbl tbody tr.sel { background: var(--raise); }
 .sim2-tbl .r { text-align: right; }
 .sim2-clip { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-.sim2-inspector .sim2-clip { max-width: 140px; }
+.sim2-inspector .sim2-clip { max-width: 118px; }
+.sim2-inspector .sim2-tbl th, .sim2-inspector .sim2-tbl td { padding: 6px 5px; font-size: 11.5px; }
 
 /* Live Hierarchy Tree */
 .sim2-tree { display: flex; flex-direction: column; gap: 6px; max-height: 640px; overflow-y: auto; }

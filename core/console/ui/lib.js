@@ -248,8 +248,9 @@
   const WAREHOUSE_RETRY_MS = [350, 850, 1800, 3000];
   const INFLIGHT = new Map();
   const READ_CACHE = new Map();
-  const READ_CACHE_MS = 25000;
-  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot|desk\/sync\/)/;
+  const READ_CACHE_MS = 22000;
+  const READ_SWR_MS = 120000;
+  const NO_CLIENT_CACHE = /^\/api\/(me|today\/live|agent(\/|$)|log|traces|brands|ads\/refresh|sources\/connectors|desk\/creative_tags\/progress|desk\/copilot|desk\/sync\/|desk\/control\/audit)/;
   const PREFETCHED = new Set();
 
   async function api(path, { method = "GET", body, fresh = false } = {}) {
@@ -257,14 +258,23 @@
     const isGet = method === "GET" && body === undefined;
     if (!isGet) {
       const readOnlyPost = (url === "/api/sources/add" && body && !body.save) || url === "/api/desk/founder/cogs/price"
-        || url === "/api/desk/ret/message/lint" || url === "/api/desk/ret/push/preview";
+        || url === "/api/desk/ret/message/lint" || url === "/api/desk/ret/push/preview"
+        || url === "/api/desk/sim2/blended" || url === "/api/desk/sim2/live/forecast";
       if (!readOnlyPost) {
         READ_CACHE.clear();
         PREFETCHED.clear();
       }
     } else if (!fresh && !NO_CLIENT_CACHE.test(url)) {
       const hit = READ_CACHE.get(url);
-      if (hit && Date.now() - hit.at < READ_CACHE_MS) return hit.data;
+      if (hit) {
+        const age = Date.now() - hit.at;
+        if (age < READ_CACHE_MS) return hit.data;
+        if (age < READ_SWR_MS) {
+          // Stage 25 Stale-While-Revalidate: return instantly (<5ms) and refresh silently in background
+          if (!INFLIGHT.has(url)) api(path, { fresh: true }).catch(() => {});
+          return hit.data;
+        }
+      }
     }
     if (isGet && !fresh && INFLIGHT.has(url)) return INFLIGHT.get(url);
 
@@ -1087,49 +1097,58 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
+  /* PRD 17 Stage 8: 5 Focused Primary Hubs + Collapsible Lab & Archive (100% #hash compatible). */
   const ORDER = [
-    "brand-overview", "agent-os", "simulator", "control-center", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat",
-    "crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding",
-    "today", "manager", "actions", "analysis", "plan", "launch", "playbooks", "history",
-    "google-overview", "google-keywords", "google-audit",
-    "creative-static", "creative-video", "creative-influencers", "creative-google",
+    // 1. Command (ungrouped top hub — instant daily clarity)
+    "brand-overview", "agent-os", "actions", "brand-structure", "agency-matrix", "chat",
+    // 2. Growth Channels
+    "today", "manager", "google-overview", "ret-overview", "creative-static", "mix",
+    // 3. Intelligence
+    "simulator", "profit", "costs", "brandbrain",
+    // 4. Control Plane
+    "control-center",
+    // 5. Workspace
+    "settings", "people", "onboarding",
+    // 6. Lab & Archive (collapsed by default — every legacy/specialist deep-dive stays 1 click away)
+    "plan", "launch", "playbooks", "analysis", "history", "coherence", "experiment-log", "founder", "founder-stock",
+    "google-keywords", "google-audit",
+    "creative-video", "creative-influencers", "creative-google",
     "seo-geo", "seo-audit", "seo-content",
     "lp-builder", "lp-cro", "lp-speed",
-    "ret-overview", "ret-email", "ret-flows", "ret-messages",
-    "profit", "budget", "pacing", "stock", "experiments", "signals", "lift", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
-    "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "access", "setup", "settings",
+    "ret-email", "ret-flows", "ret-messages",
+    "budget", "pacing", "stock", "experiments", "signals", "lift", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
+    "data", "sources", "inputs", "shipping", "capi", "memory", "learn", "rules", "log", "traces", "access", "setup",
+    "crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding",
   ];
-  const GROUP_ORDER = [null, "Clients & pipeline", "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS", "Weekly review", "Setup & data"];
+  const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Control Plane", "Workspace", "Lab & Archive"];
   const GROUP_OF = {
-    "crm-today": "Clients & pipeline", "crm-pipeline": "Clients & pipeline", "crm-calls": "Clients & pipeline", "crm-reps": "Clients & pipeline", "crm-learning": "Clients & pipeline",
-    "crm-contracts": "Clients & pipeline", "crm-onboarding": "Clients & pipeline",
-    today: "Meta Ads", manager: "Meta Ads", actions: "Meta Ads", analysis: "Meta Ads",
-    plan: "Meta Ads", launch: "Meta Ads", playbooks: "Meta Ads", history: "Meta Ads",
-    "google-overview": "Google Ads",
-    "google-keywords": "Google Ads",
-    "google-audit": "Google Ads",
-    "creative-static": "Creative desk",
-    "creative-video": "Creative desk",
-    "creative-influencers": "Creative desk",
-    "creative-google": "Creative desk",
-    "seo-geo": "SEO & AEO",
-    "seo-audit": "SEO & AEO",
-    "seo-content": "SEO & AEO",
-    "lp-builder": "Landing & CRO",
-    "lp-cro": "Landing & CRO",
-    "lp-speed": "Landing & CRO",
-    "ret-overview": "Email & SMS",
-    "ret-email": "Email & SMS",
-    "ret-flows": "Email & SMS",
-    "ret-messages": "Email & SMS",
-    profit: "Weekly review", budget: "Weekly review", pacing: "Weekly review",
-    stock: "Weekly review", experiments: "Weekly review", signals: "Weekly review", lift: "Weekly review",
-    lessons: "Weekly review", valuerules: "Weekly review", ads: "Weekly review",
-    agent: "Weekly review", approvals: "Weekly review", goals: "Weekly review",
-    data: "Setup & data", sources: "Setup & data", inputs: "Setup & data", shipping: "Setup & data",
-    costs: "Setup & data", capi: "Setup & data", memory: "Setup & data", learn: "Setup & data",
-    rules: "Setup & data", log: "Setup & data", traces: "Setup & data", people: "Setup & data",
-    access: "Setup & data", setup: "Setup & data", settings: "Setup & data",
+    // 2. Growth Channels
+    today: "Growth Channels", manager: "Growth Channels", "google-overview": "Growth Channels",
+    "ret-overview": "Growth Channels", "creative-static": "Growth Channels", mix: "Growth Channels",
+    // 3. Intelligence
+    simulator: "Intelligence", profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence",
+    // 4. Control Plane
+    "control-center": "Control Plane",
+    // 5. Workspace
+    settings: "Workspace", people: "Workspace", onboarding: "Workspace",
+    // 6. Lab & Archive (consolidated/deep-dive views)
+    plan: "Lab & Archive", launch: "Lab & Archive", playbooks: "Lab & Archive", analysis: "Lab & Archive",
+    history: "Lab & Archive", coherence: "Lab & Archive", "experiment-log": "Lab & Archive",
+    founder: "Lab & Archive", "founder-stock": "Lab & Archive",
+    "google-keywords": "Lab & Archive", "google-audit": "Lab & Archive",
+    "creative-video": "Lab & Archive", "creative-influencers": "Lab & Archive", "creative-google": "Lab & Archive",
+    "seo-geo": "Lab & Archive", "seo-audit": "Lab & Archive", "seo-content": "Lab & Archive",
+    "lp-builder": "Lab & Archive", "lp-cro": "Lab & Archive", "lp-speed": "Lab & Archive",
+    "ret-email": "Lab & Archive", "ret-flows": "Lab & Archive", "ret-messages": "Lab & Archive",
+    budget: "Lab & Archive", pacing: "Lab & Archive", stock: "Lab & Archive", experiments: "Lab & Archive",
+    signals: "Lab & Archive", lift: "Lab & Archive", lessons: "Lab & Archive", valuerules: "Lab & Archive",
+    ads: "Lab & Archive", agent: "Lab & Archive", approvals: "Lab & Archive", goals: "Lab & Archive",
+    data: "Lab & Archive", sources: "Lab & Archive", inputs: "Lab & Archive", shipping: "Lab & Archive",
+    capi: "Lab & Archive", memory: "Lab & Archive", learn: "Lab & Archive", rules: "Lab & Archive",
+    log: "Lab & Archive", traces: "Lab & Archive", access: "Lab & Archive", setup: "Lab & Archive",
+    "crm-today": "Lab & Archive", "crm-pipeline": "Lab & Archive", "crm-calls": "Lab & Archive",
+    "crm-reps": "Lab & Archive", "crm-learning": "Lab & Archive", "crm-contracts": "Lab & Archive",
+    "crm-onboarding": "Lab & Archive",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
@@ -1317,7 +1336,12 @@
       const qs = rq.from && rq.to ? `from=${encodeURIComponent(rq.from)}&to=${encodeURIComponent(rq.to)}` : "";
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
-        "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`, "/api/desk/brand/overview/pulse", "/api/desk/coherence/summary"],
+        "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`, "/api/desk/agents/overview", "/api/desk/os/structure?days=30"],
+        "agent-os": ["/api/desk/agents/overview"],
+        "control-center": ["/api/desk/control/health", "/api/desk/control/env", "/api/desk/control/mcp", "/api/desk/control/flow"],
+        simulator: ["/api/desk/sim2/space?space=joint&level=ad"],
+        "brand-structure": ["/api/desk/os/structure?days=30"],
+        "agency-matrix": ["/api/desk/os/agency-matrix"],
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
         "google-overview": qs ? [`/api/desk/google/overview?${qs}`] : ["/api/desk/google/overview"],
         "google-keywords": qs ? [`/api/desk/google/keywords?${qs}`] : ["/api/desk/google/keywords"],
@@ -1457,7 +1481,31 @@
     else { main.replaceChildren(page); if (changed) scrollTop(); }
     try {
       if (moneyOff(id)) empty(page, { title: "Hidden by the owner", hint: "Costs and profit are private on this console.", icon: "empty" });
-      else await sc.render(page, ctx());
+      else {
+        await sc.render(page, ctx());
+        const CONSOLIDATED = {
+          approvals: ["#actions", "Actions Queue"],
+          sources: ["#control-center/env", "Control Plane"],
+          setup: ["#control-center", "Control Plane"],
+          data: ["#control-center/sync", "Control Plane"],
+          learn: ["#brandbrain", "Brand Brain"],
+          lessons: ["#brandbrain", "Brand Brain"],
+          memory: ["#brandbrain", "Brand Brain"],
+          agent: ["#agent-os", "Agent Command"],
+        };
+        if (CONSOLIDATED[id] && my === state.token) {
+          const [href, label] = CONSOLIDATED[id];
+          page.prepend(h("div", {
+            style: {
+              display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap",
+              padding: "9px 13px", marginBottom: "12px", borderRadius: "8px", background: "var(--panel)",
+              border: "1px solid var(--line)", fontSize: "12.5px", color: "var(--muted)",
+            },
+          },
+            h("span", null, `Consolidated into ${label} — this legacy view remains available in Lab & Archive.`),
+            h("a", { class: "btn xs primary", href }, `Open ${label} →`)));
+        }
+      }
     }
     catch (e) {
       if (my === state.token) {

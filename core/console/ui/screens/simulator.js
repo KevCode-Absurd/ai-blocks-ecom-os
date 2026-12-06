@@ -181,6 +181,7 @@
     { value: "live", label: "Live Campaigns" },
     { value: "upload", label: "Upload & Test" },
     { value: "proposed", label: "Proposed Campaigns" },
+    { value: "lab", label: "Growth Lab" },
     { value: "legacy", label: "Rules & Replay" },
   ];
 
@@ -238,6 +239,8 @@
         SIM2.renderUploadTab(stage, api, preselect, nav);
       } else if (tab === "proposed") {
         SIM2.renderProposedTab(stage, api, preselect, nav);
+      } else if (tab === "lab" && SIM2.renderGrowthLabTab) {
+        SIM2.renderGrowthLabTab(stage, api, nav);
       }
     };
 

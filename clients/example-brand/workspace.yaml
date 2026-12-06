@@ -1,5 +1,9 @@
 agent: d2c-meta-media-buyer
 brand: example-brand
-created: '2026-11-29'
+name: Example D2C Brand (Demo)
+demo: true
 currency: INR
-store_platform: unknown
+store_platform: shopify
+store_url: https://example-d2c-brand.example.com
+gross_margin: 0.56
+created: '2026-09-01'

@@ -1,0 +1,7 @@
+guardrails:
+  control_mode: dry_run
+  max_daily_spend_delta_pct: 20
+  roas_kill_floor: 1.9
+  max_auto_actions_per_day: 3
+  require_simulator_positive: true
+  pause_on_stockout_days: 5

@@ -6,6 +6,7 @@
 !/clients/example-brand/
 /clients/example-brand/outputs/
 *.duckdb
+!/clients/example-brand/warehouse.duckdb
 *.duckdb.wal
 alwayson.db*
 alwayson.lock
@@ -26,6 +27,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.embeddings.json
+*.bak
+.dlt/
 .venv/
 dist/
 build/

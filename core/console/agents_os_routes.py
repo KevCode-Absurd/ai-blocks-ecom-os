@@ -41,3 +41,23 @@ def agents_run_cycle(root: Path, body: dict, ctx: dict) -> dict:
 @route_post("desk/agents/feedback", role="owner", write=True)
 def agents_feedback(root: Path, body: dict, ctx: dict) -> dict:
     return agent_os.record_feedback(root, body)
+
+
+@route_post("desk/agents/comms/deliver", role="owner", write=True)
+def agents_comms_deliver(root: Path, body: dict, ctx: dict) -> dict:
+    role = str(body.get("role") or "founder").strip()
+    channel = body.get("channel")
+    dry_run = bool(body.get("dry_run", False))
+    return agent_os.deliver_comms(root, role=role, channel=channel, dry_run=dry_run)
+
+
+@route_post("desk/agents/comms/reply", role="owner", write=True)
+def agents_comms_reply(root: Path, body: dict, ctx: dict) -> dict:
+    text = str(body.get("text") or "").strip()
+    role = str(body.get("role") or "founder").strip()
+    return agent_os.parse_comms_reply(root, text=text, role=role)
+
+
+@route_post("desk/agents/calibrate", role="owner", write=True)
+def agents_calibrate(root: Path, body: dict, ctx: dict) -> dict:
+    return agent_os.calibrate_eod(root)

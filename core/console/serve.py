@@ -83,7 +83,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from duckdb import IOException
+from duckdb import ConnectionException, IOException
 
 from core.console import access, api
 from core.console import bundle as speed
@@ -110,10 +110,16 @@ SHORT_CACHED_GET = {"approvals", "memory", "traces/overview"}   # short TTL so b
 CACHE_TTL = {"core": 600.0, "desk": 120.0, "short": 12.0}   # a backstop only: the key already carries the data version
 
 
-def _warehouse_busy(error: IOException) -> bool:
+def _warehouse_busy(error: BaseException) -> bool:
     message = str(error).lower()
-    return "warehouse.duckdb" in message and any(
-        phrase in message for phrase in ("being used by another process", "conflicting lock", "could not set lock")
+    return any(
+        phrase in message
+        for phrase in (
+            "being used by another process",
+            "conflicting lock",
+            "could not set lock",
+            "different configuration than existing connections",
+        )
     )
 
 
@@ -435,7 +441,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if bundles is not None and rel == "index.html" and not (q or {}).get("nobundle"):   # the shell, two bundles
                 try:
                     html, html_gz = bundles.page()
-                    return self._send(200, html, "text/html", gz_body=html_gz)
+                    return self._send(200, html, "text/html", "no-store", gz_body=html_gz, headers=[("Pragma", "no-cache")])
                 except Exception:  # noqa: BLE001  (fall back to the page with one tag per file)
                     traceback.print_exc()
             if bundles is not None and rel.startswith("b/"):   # /b/<hash>.css|js: content-named, cached for a year
@@ -449,7 +455,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if base.resolve() not in f.parents or not f.is_file() or f.suffix not in TYPES:   # no way out of the folder
                 return self._send(404, {"error": "not found"})
             if rel == "index.html":   # ?nobundle=1: the original page, never cached
-                return self._send(200, f.read_bytes(), TYPES[f.suffix])
+                return self._send(200, f.read_bytes(), TYPES[f.suffix], "no-store", headers=[("Pragma", "no-cache")])
             tag = speed.etag(f.stat())   # a file outside the bundles: the browser asks again, 304 when unchanged
             if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
                 self._code = 304
@@ -696,7 +702,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(409, {"error": f"No data yet. Run the first sync: python -m core.pack sync {R().name}", "no_data": True})
                 if isinstance(e, KeyboardInterrupt):
                     raise
-                if isinstance(e, IOException) and _warehouse_busy(e):
+                if isinstance(e, (IOException, ConnectionException)) and _warehouse_busy(e):
                     return self._send(503, {"code": "warehouse_busy", "error": "The reporting database is temporarily in use."})
                 traceback.print_exc()
                 if isinstance(e, IOException):
@@ -1001,6 +1007,8 @@ def main(argv=None, bundles: speed.Bundles | None = None) -> int:
         from core.pack.agency import Agency  # noqa: PLC0415
         ag = Agency()
         b = ag.active() or (ag.ids() or [None])[0]
+        if not b and (Path(__file__).resolve().parents[2] / "clients" / "example-brand" / "warehouse.duckdb").exists():
+            b = "example-brand"
         if not b:
             print("no brand yet: run  python -m core.pack setup")
             return 1

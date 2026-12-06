@@ -17,28 +17,40 @@
     env: null,
     mcp: null,
     flow: null,
+    oauth: null,
+    guardrails: null,
+    configs: null,
+    audit: null,
   };
 
   async function render(el, ctx) {
     const api = ctx.api || UI.api;
     const paramTab = (ctx.params && ctx.params[0]) || null;
-    if (paramTab && ["flow", "env", "mcp", "sync"].includes(paramTab)) S.tab = paramTab;
+    if (paramTab && ["flow", "env", "mcp", "guardrails", "sync", "audit"].includes(paramTab)) S.tab = paramTab;
     if (ctx.params && ctx.params[1] && S.tab === "env") S.highlightKey = ctx.params[1];
 
     el.classList.add("cc-shell");
     K.skeleton(el, "dashboard");
 
     async function loadAll() {
-      const [health, env, mcp, flow] = await Promise.all([
+      const [health, env, mcp, flow, oauth, guardrails, configs, audit] = await Promise.all([
         api("/api/desk/control/health"),
         api("/api/desk/control/env"),
         api("/api/desk/control/mcp"),
         api("/api/desk/control/flow"),
+        api("/api/desk/control/oauth/status").catch(() => ({ providers: [] })),
+        api("/api/desk/control/guardrails").catch(() => ({ guardrails: {} })),
+        api("/api/desk/control/configs").catch(() => ({ configs: [] })),
+        api("/api/desk/control/audit?limit=40").catch(() => ({ entries: [] })),
       ]);
       S.health = health;
       S.env = env;
       S.mcp = mcp;
       S.flow = flow;
+      S.oauth = oauth;
+      S.guardrails = guardrails;
+      S.configs = configs;
+      S.audit = audit;
       if (window.AIB_HEALTH_REFRESH) window.AIB_HEALTH_REFRESH(health);
       draw();
     }
@@ -290,8 +302,105 @@
           insp));
     }
 
+    function openOAuthConnectModal(prov) {
+      let tokIn, accIn, ttlIn;
+      UI.modal({
+        title: `Connect ${prov.name}`,
+        body(b) {
+          tokIn = h("input", { class: "field", type: "password", placeholder: `Paste ${prov.env_token}` });
+          accIn = h("input", { class: "field", type: "text", placeholder: `Optional ${prov.env_account}` });
+          ttlIn = h("input", { class: "field", type: "number", value: String(prov.days_until_expiry || 60), min: "1", max: "730" });
+          b.append(
+            h("p", { style: { margin: "0 0 10px", fontSize: "12.5px", color: "var(--muted)" } },
+              "Authorize in provider portal (", h("a", { href: prov.auth_url, target: "_blank", rel: "noopener" }, "open OAuth console ↗"), "), then paste token below to save & track expiry."),
+            h("div", { class: "cc-field", style: { marginBottom: "8px" } }, h("label", null, `Token (${prov.env_token})`), tokIn),
+            h("div", { class: "cc-field", style: { marginBottom: "8px" } }, h("label", null, `Account / Store (${prov.env_account})`), accIn),
+            h("div", { class: "cc-field" }, h("label", null, "Token expiry countdown (days)"), ttlIn)
+          );
+        },
+        actions: [
+          { label: "Cancel", kind: "line" },
+          {
+            label: "Save & Connect",
+            kind: "primary",
+            onClick: async () => {
+              if (!tokIn.value.trim()) { toast("Paste a token first.", "warn"); return false; }
+              try {
+                const r = await api("/api/desk/control/oauth/connect", {
+                  method: "POST",
+                  body: { provider: prov.id, token: tokIn.value.trim(), account: accIn.value.trim(), ttl_days: parseInt(ttlIn.value, 10) || 60 },
+                });
+                toast(`Connected ${prov.name} (expires ${r.expires_at}).`, "ok");
+                await loadAll();
+              } catch (e) { toast(e.message, "err"); return false; }
+            },
+          },
+        ],
+      });
+    }
+
+    async function openMcpPlayground(srv) {
+      let info;
+      try { info = await api("/api/desk/control/mcp/tools", { method: "POST", body: { id: srv.id } }); }
+      catch (e) { toast(e.message, "err"); return; }
+      const tools = info.tools || [];
+      let toolSel, argsIn, outPre;
+      UI.modal({
+        title: `MCP Tool Playground · ${srv.name}`,
+        body(b) {
+          toolSel = h("select", { class: "field", style: { width: "100%", maxWidth: "100%" } }, tools.map((t) => h("option", { value: t.name }, t.name)));
+          const toolDesc = h("div", { style: { fontSize: "12px", color: "var(--muted)", marginBottom: "8px" } }, (tools[0] && tools[0].description) || "");
+          argsIn = h("textarea", { class: "field", rows: "3" }, JSON.stringify((tools[0] && tools[0].sample_args) || {}, null, 2));
+          outPre = h("pre", { style: { margin: 0, padding: "10px", borderRadius: "7px", background: "var(--bg)", border: "1px solid var(--line)", fontSize: "11.5px", maxHeight: "200px", overflow: "auto" } }, "Click Run Tool Call to inspect live JSON response.");
+          toolSel.onchange = () => {
+            const t = tools.find((x) => x.name === toolSel.value);
+            toolDesc.textContent = (t && t.description) || "";
+            argsIn.value = JSON.stringify((t && t.sample_args) || {}, null, 2);
+          };
+          b.append(
+            h("div", { class: "cc-field", style: { marginBottom: "6px" } }, h("label", null, "Select MCP Tool"), toolSel),
+            toolDesc,
+            h("div", { class: "cc-field", style: { marginBottom: "8px" } }, h("label", null, "JSON Arguments"), argsIn),
+            outPre
+          );
+        },
+        actions: [
+          { label: "Close", kind: "line" },
+          {
+            label: "Run Tool Call",
+            kind: "primary",
+            onClick: async () => {
+              let parsed = {};
+              try { parsed = JSON.parse(argsIn.value || "{}"); } catch (e) { toast("Invalid JSON arguments.", "warn"); return false; }
+              try {
+                const res = await api("/api/desk/control/mcp/call", { method: "POST", body: { id: srv.id, tool: toolSel.value, args: parsed } });
+                outPre.textContent = JSON.stringify(res, null, 2);
+                toast(`Called ${toolSel.value} (${res.latency_ms}ms).`, "ok");
+              } catch (e) { toast(e.message, "err"); }
+              return false;
+            },
+          },
+        ],
+      });
+    }
+
     function renderEnvTab() {
       const E = S.env || { groups: [], set_count: 0, total: 0 };
+      const oauthProvs = (S.oauth && S.oauth.providers) || [];
+      const oauthBar = oauthProvs.length
+        ? h("section", { class: "cc-card" },
+            h("div", { class: "cc-card-hd" },
+              h("h3", null, "1-Click OAuth & Token Expiry Monitor"),
+              h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Proactive expiry alerts surface automatically in the shell Health Pill")),
+            h("div", { class: "cc-sync-grid" }, oauthProvs.map((p) =>
+              h("div", { class: "cc-sync-tile" },
+                h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
+                  h("h4", { style: { display: "inline-flex", alignItems: "center", gap: "7px" } }, h("i", { class: ["cc-dot", p.status] }), p.name),
+                  h("span", { class: "cc-tag num" }, p.connected ? (p.days_until_expiry != null ? `${p.days_until_expiry}d left` : "Active") : "Not connected")),
+                h("p", null, p.connected ? `Account linked: ${p.account_linked ? "Yes" : "Add account ID"}` : `Scopes: ${(p.scopes || []).join(", ")}`),
+                h("div", { class: "cc-actions", style: { marginTop: "auto" } },
+                  h("button", { type: "button", class: ["btn", "sm", p.connected ? "line" : "primary"], onclick: () => openOAuthConnectModal(p) }, p.connected ? "Renew / Edit" : "Connect OAuth"))))))
+        : null;
       const topBar = h("div", { class: "cc-card-hd" },
         h("div", null,
           h("h3", null, `Private API Keys & .env Vault (${E.set_count}/${E.total} configured)`),
@@ -361,7 +470,7 @@
               h("div", { class: "cc-env-hint" }, item.hint));
           }))));
 
-      return h("div", { class: "cc-shell" }, topBar, grid);
+      return h("div", { class: "cc-shell" }, oauthBar, topBar, grid);
     }
 
     function renderMcpTab() {
@@ -393,6 +502,7 @@
           srv.notes ? h("div", { style: { fontSize: "12px", color: "var(--muted)" } }, srv.notes) : null,
           h("div", { class: "cc-actions", style: { marginTop: "auto", paddingTop: "4px" } },
             h("button", { type: "button", class: "btn primary sm", onclick: () => openMcpModal(srv) }, "Edit"),
+            h("button", { type: "button", class: "btn line sm", onclick: () => openMcpPlayground(srv) }, "Tools Playground"),
             h("button", {
               type: "button",
               class: "btn line sm",
@@ -422,6 +532,141 @@
       }));
 
       return h("div", { class: "cc-shell" }, topBar, cards);
+    }
+
+    function renderGuardrailsTab() {
+      const g = (S.guardrails && S.guardrails.guardrails) || { control_mode: "dry_run", max_daily_spend_delta_pct: 20, roas_kill_floor: 1.8, max_auto_actions_per_day: 3, require_simulator_positive: true, pause_on_stockout_days: 5 };
+      const modeSel = h("select", { class: "field" }, [
+        ["dry_run", "Dry Run (Propose & Ask — Zero Live Ad Spend Writes)"],
+        ["live_publish", "Live Publish (Requires CONFIRM LIVE gate)"],
+      ].map(([v, l]) => h("option", { value: v, selected: g.control_mode === v || null }, l)));
+      const stepIn = h("input", { class: "field", type: "number", min: "5", max: "50", value: String(g.max_daily_spend_delta_pct) });
+      const floorIn = h("input", { class: "field", type: "number", step: "0.1", min: "0.5", max: "10", value: String(g.roas_kill_floor) });
+      const maxActIn = h("input", { class: "field", type: "number", min: "0", max: "25", value: String(g.max_auto_actions_per_day) });
+      const stockIn = h("input", { class: "field", type: "number", min: "1", max: "30", value: String(g.pause_on_stockout_days) });
+      const simChk = h("input", { type: "checkbox", checked: g.require_simulator_positive !== false || null });
+
+      const guardCard = h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Agent Guardrails & Budget Circuit-Breaker"),
+          h("span", { class: "cc-tag" }, g.control_mode === "live_publish" ? "LIVE PUBLISH" : "DRY-RUN SAFE")),
+        h("div", { class: "cc-inspector" },
+          h("div", { class: "cc-field" }, h("label", null, "Execution Mode"), modeSel),
+          h("div", { class: "cc-field" }, h("label", null, "Max Daily Spend Delta (%)"), stepIn),
+          h("div", { class: "cc-field" }, h("label", null, "ROAS Kill Floor (×)"), floorIn),
+          h("div", { class: "cc-field" }, h("label", null, "Max Auto-Actions / Day"), maxActIn),
+          h("div", { class: "cc-field" }, h("label", null, "Auto-Pause on Stockout (< N days)"), stockIn),
+          h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12.5px" } }, simChk, "Require Simulator positive forecast")),
+        h("div", { class: "cc-actions" },
+          h("button", {
+            type: "button", class: "btn primary sm",
+            onclick: async () => {
+              let confirmPhrase = "";
+              if (modeSel.value === "live_publish" && g.control_mode !== "live_publish") {
+                confirmPhrase = prompt('Type "CONFIRM LIVE" to enable live publish mode:') || "";
+                if (confirmPhrase.trim().toUpperCase() !== "CONFIRM LIVE") { toast("Live publish cancelled.", "warn"); return; }
+              }
+              try {
+                await api("/api/desk/control/guardrails", {
+                  method: "POST",
+                  body: {
+                    control_mode: modeSel.value,
+                    max_daily_spend_delta_pct: parseInt(stepIn.value, 10) || 20,
+                    roas_kill_floor: parseFloat(floorIn.value) || 1.8,
+                    max_auto_actions_per_day: parseInt(maxActIn.value, 10) || 3,
+                    pause_on_stockout_days: parseInt(stockIn.value, 10) || 5,
+                    require_simulator_positive: simChk.checked,
+                    confirm_phrase: confirmPhrase,
+                  },
+                });
+                toast("Guardrails saved to tuning.yaml (backup + audit recorded).", "ok");
+                await loadAll();
+              } catch (e) { toast(e.message, "err"); }
+            },
+          }, "Save Guardrails")));
+
+      const cfgs = (S.configs && S.configs.configs) || [];
+      const cfgCard = h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Inline Workspace & Config Editor (Zero YAML CLI)"),
+          h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Every save validates YAML, writes a .bak snapshot, and logs to Audit Undo")),
+        h("div", { class: "cc-sync-grid" }, cfgs.map((c) =>
+          h("div", { class: "cc-sync-tile" },
+            h("div", { style: { display: "flex", justifyContent: "space-between", gap: "6px", alignItems: "center" } },
+              h("h4", null, c.label),
+              h("span", { class: "cc-tag" }, c.name)),
+            h("p", null, c.hint),
+            h("div", { class: "cc-actions", style: { marginTop: "auto" } },
+              h("button", {
+                type: "button", class: "btn primary sm",
+                onclick: () => {
+                  let ta;
+                  UI.modal({
+                    title: `Edit ${c.name}`,
+                    body(b) {
+                      ta = h("textarea", { class: "field", rows: "12", style: { fontFamily: "monospace", fontSize: "12px" } }, c.raw || "");
+                      b.append(ta);
+                    },
+                    actions: [
+                      { label: "Cancel", kind: "line" },
+                      {
+                        label: "Validate & Save",
+                        kind: "primary",
+                        onClick: async () => {
+                          try {
+                            await api("/api/desk/control/configs/save", { method: "POST", body: { name: c.name, raw: ta.value } });
+                            toast(`Saved ${c.name} (backup created).`, "ok");
+                            await loadAll();
+                          } catch (e) { toast(e.message, "err"); return false; }
+                        },
+                      },
+                    ],
+                  });
+                },
+              }, "Edit Inline"),
+              c.has_backup
+                ? h("button", {
+                    type: "button", class: "btn line sm",
+                    onclick: async () => {
+                      await api("/api/desk/control/configs/rollback", { method: "POST", body: { name: c.name } });
+                      toast(`Restored ${c.name} from .bak snapshot.`, "ok");
+                      await loadAll();
+                    },
+                  }, "Rollback .bak")
+                : null)))));
+
+      return h("div", { class: "cc-shell" }, guardCard, cfgCard);
+    }
+
+    function renderAuditTab() {
+      const entries = (S.audit && S.audit.entries) || [];
+      return h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Immutable Audit Trail & 1-Click Undo Time-Machine"),
+          h("span", { class: "cc-tag num" }, `${entries.length} recorded changes`)),
+        entries.length
+          ? h("div", { class: "cc-issue-list" }, entries.map((e) =>
+              h("div", { class: "cc-issue-row" },
+                h("div", { class: "cc-issue-main" },
+                  h("div", { class: "cc-issue-title" },
+                    h("i", { class: ["cc-dot", e.reverted ? "off" : (e.kind === "undo" ? "warn" : "ok")] }),
+                    e.summary || `${e.kind} · ${e.target}`,
+                    e.reverted ? h("span", { class: "cc-tag" }, "Reverted") : null),
+                  h("div", { class: "cc-issue-detail num" }, `${e.at} · by ${e.actor} · target: ${e.target}`)),
+                e.rollback && !e.reverted
+                  ? h("button", {
+                      type: "button", class: "btn line sm",
+                      onclick: async (ev) => {
+                        ev.currentTarget.disabled = true;
+                        try {
+                          const r = await api("/api/desk/control/audit/undo", { method: "POST", body: { id: e.id } });
+                          toast(r.message || "Change reverted.", "ok");
+                          await loadAll();
+                        } catch (err) { toast(err.message, "err"); ev.currentTarget.disabled = false; }
+                      },
+                    }, "Undo / Rollback")
+                  : null)))
+          : h("p", { style: { margin: 0, fontSize: "12.5px", color: "var(--muted)" } }, "Every .env edit, guardrail update, YAML config change, and queued action is logged here with 1-click Undo."));
     }
 
     function renderSyncTab() {
@@ -460,11 +705,14 @@
         action: { label: "Sync Live Now", onClick: (e) => runSync("live", e && e.currentTarget) },
       });
 
+      const auditCnt = ((S.audit && S.audit.entries) || []).length;
       const tabDefs = [
         ["flow", "Signal Flow & Health", H.issues && H.issues.length ? String(H.issues.length) : "OK", H.broken_count ? "bad" : "good"],
-        ["env", "API Keys & .env", `${E.set_count}/${E.total}`, null],
+        ["env", "API Keys & OAuth", `${E.set_count}/${E.total}`, null],
         ["mcp", "MCP Servers", String(M.enabled_count), null],
+        ["guardrails", "Guardrails & Configs", null, null],
         ["sync", "Sync & Pipelines", null, null],
+        ["audit", "Audit & Undo", auditCnt ? String(auditCnt) : null, null],
       ];
       const tabBar = h("div", { class: "cc-tabs", role: "tablist" }, tabDefs.map(([id, label, badge, tone]) =>
         h("button", {
@@ -477,7 +725,9 @@
 
       const body = S.tab === "env" ? renderEnvTab()
         : S.tab === "mcp" ? renderMcpTab()
+        : S.tab === "guardrails" ? renderGuardrailsTab()
         : S.tab === "sync" ? renderSyncTab()
+        : S.tab === "audit" ? renderAuditTab()
         : renderFlowTab();
 
       el.replaceChildren(header, tabBar, body);

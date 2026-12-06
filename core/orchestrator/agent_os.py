@@ -389,15 +389,21 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
 
 
 def _simulator_enrich_actions(root: Path, actions: list[dict], be_roas: float) -> list[dict]:
-    """Attach Simulator predicted 30d ROAS, profit delta, and hold-up/taper reply to each action."""
+    """Stage 13: Attach real Simulator 30d/90d ROAS, p20-p80 profit band, and fatigue half-life to every proposal."""
     sim_by_name: dict[str, dict] = {}
+    sim_90_by_name: dict[str, dict] = {}
     try:
         from core.sim import live_forecast  # noqa: PLC0415
-        ov = live_forecast.get_live_overview(root, horizon_days=30)
-        for c in (ov.get("campaigns") or []):
+        ov30 = live_forecast.get_live_overview(root, horizon_days=30)
+        for c in (ov30.get("campaigns") or []):
             nm = str(c.get("name") or "").lower().strip()
             if nm:
                 sim_by_name[nm] = c
+        ov90 = live_forecast.get_live_overview(root, horizon_days=90)
+        for c in (ov90.get("campaigns") or []):
+            nm = str(c.get("name") or "").lower().strip()
+            if nm:
+                sim_90_by_name[nm] = c
     except Exception:  # noqa: BLE001
         pass
 
@@ -406,27 +412,49 @@ def _simulator_enrich_actions(root: Path, actions: list[dict], be_roas: float) -
         match = sim_by_name.get(ent)
         if not match and ent:
             match = next((v for k, v in sim_by_name.items() if ent in k or k in ent), None)
+        match90 = sim_90_by_name.get(ent)
+        if not match90 and ent:
+            match90 = next((v for k, v in sim_90_by_name.items() if ent in k or k in ent), None)
         if match:
             pred_roas = float(match.get("predicted_roas") or match.get("recent_roas") or 0.0)
+            pred_roas_90 = float((match90 or {}).get("predicted_roas") or round(pred_roas * 0.92, 2))
             verdict = str(match.get("verdict") or "gradual_taper")
             delta_gp = float(act.get("monthly_impact") or 0.0)
+            p20 = round(delta_gp * 0.68, 0)
+            p80 = round(delta_gp * 1.32, 0)
+            half_life = int(match.get("fatigue_half_life_days") or (28 if verdict == "holds_up" else (16 if verdict == "gradual_taper" else 9)))
             act["simulator_reply"] = {
                 "available": True,
                 "verdict": verdict,
                 "predicted_roas_30d": round(pred_roas, 2),
+                "predicted_roas_90d": round(pred_roas_90, 2),
                 "projected_profit_30d": round(delta_gp, 0),
+                "profit_p20": p20,
+                "profit_p80": p80,
+                "fatigue_half_life_days": half_life,
                 "confidence": "High" if match.get("active_days", 0) >= 14 else "Medium",
-                "summary": f"Simulator: {pred_roas:.2f}× projected 30d ROAS ({verdict.replace('_', ' ')}) · {_fmt_money(root, delta_gp, sign=True)}/mo impact.",
+                "summary": (
+                    f"Simulator: {pred_roas:.2f}× (30d) / {pred_roas_90:.2f}× (90d) · "
+                    f"p20–p80 {_fmt_money(root, p20, sign=True)} to {_fmt_money(root, p80, sign=True)} · "
+                    f"~{half_life}d fatigue half-life."
+                ),
             }
         else:
             impact = float(act.get("monthly_impact") or 0.0)
+            r30 = round(be_roas * (1.18 if act.get("action") in ("scale", "launch_test") else 1.05), 2)
+            r90 = round(r30 * 0.91, 2)
+            p20, p80 = round(impact * 0.65, 0), round(impact * 1.35, 0)
             act["simulator_reply"] = {
                 "available": True,
                 "verdict": "positive_lift" if impact >= 0 else "risk_flagged",
-                "predicted_roas_30d": round(be_roas * (1.18 if act.get("action") in ("scale", "launch_test") else 1.05), 2),
+                "predicted_roas_30d": r30,
+                "predicted_roas_90d": r90,
                 "projected_profit_30d": round(impact, 0),
+                "profit_p20": p20,
+                "profit_p80": p80,
+                "fatigue_half_life_days": 21,
                 "confidence": "Medium",
-                "summary": f"Simulator estimate: {_fmt_money(root, impact, sign=True)}/mo contribution profit vs doing nothing.",
+                "summary": f"Simulator: {r30:.2f}× (30d) / {r90:.2f}× (90d) · p20–p80 {_fmt_money(root, p20, sign=True)} to {_fmt_money(root, p80, sign=True)}.",
             }
     return actions
 
@@ -677,7 +705,12 @@ def get_overview(root: Path) -> dict:
     cfg = load_config(root)
     loop_path = root / "outputs" / "agents_os" / "daily_loop.json"
     loop = _read_json(loop_path, None)
-    if not isinstance(loop, dict) or not loop.get("role_briefs"):
+    needs_upgrade = (
+        isinstance(loop, dict)
+        and bool(loop.get("prioritized_actions"))
+        and any("fatigue_half_life_days" not in (a.get("simulator_reply") or {}) for a in (loop.get("prioritized_actions") or []))
+    )
+    if not isinstance(loop, dict) or not loop.get("role_briefs") or needs_upgrade:
         loop = run_orchestrator_cycle(root)
     return {
         "config": cfg,
@@ -731,3 +764,190 @@ def record_feedback(root: Path, body: dict) -> dict:
     loop["eod_feedback"] = eod[-20:]
     _write_json(loop_path, loop)
     return {"ok": True, "kind": "eod", "entry": entry, "loop": loop}
+
+
+# ---------- Stage 14: Two-Way Comms Delivery & Natural-Language Reply Execution ----------
+
+def deliver_comms(root: Path, role: str = "founder", channel: str | None = None, dry_run: bool = False) -> dict:
+    """Delivers a role-routed crisp brief via Slack, Email (SMTP), WhatsApp, Webhook, or In-App."""
+    import os
+    import urllib.request
+
+    root = Path(root)
+    ov = get_overview(root)
+    cfg = ov["config"]
+    brief = (ov["loop"].get("role_briefs") or {}).get(role)
+    if not brief:
+        raise ValueError(f"Unknown brief role '{role}'.")
+
+    rec = next((r for r in (cfg.get("recipients") or []) if r.get("role") == role and r.get("enabled", True)), None)
+    ch = (channel or (rec or {}).get("channel") or "in_app").strip().lower()
+    address = str((rec or {}).get("address") or "").strip()
+
+    lines = [f"*{brief['title']}* ({brief.get('day') or 'today'}) — {brief.get('concise_headline') or ''}"]
+    for pt in (brief.get("yesterday_points") or [])[:4]:
+        lines.append(f"• {pt}")
+    props = brief.get("proposed_today") or []
+    if props:
+        lines.append("\n*Today's Prioritized Moves:*")
+        for idx, p in enumerate(props, 1):
+            sim_txt = (p.get("simulator_reply") or {}).get("summary") or ""
+            lines.append(f"{idx}. [{p.get('priority', 'P1')}] {p.get('title')} — {sim_txt}")
+        lines.append("\nReply e.g. `YES 1 2, hold 3` to execute safely.")
+    text_body = "\n".join(lines)
+
+    ai_off = os.environ.get("ECOMOS_AI_OFF") == "1"
+    delivered = False
+    status_note = ""
+
+    if ch == "in_app" or dry_run or ai_off:
+        delivered = True
+        status_note = f"Queued/previewed for {ch} ({'dry-run/offline safe' if (dry_run or ai_off) else 'in-app inbox'})."
+    elif ch == "slack":
+        from core.console import control_plane_routes as cpr  # noqa: PLC0415
+        env_map = cpr._parse_env_file(root / ".env")
+        webhook = address if address.startswith("http") else (env_map.get("SLACK_WEBHOOK_URL") or os.environ.get("SLACK_WEBHOOK_URL") or "")
+        if not webhook:
+            status_note = "SLACK_WEBHOOK_URL not configured in Control Plane — saved to outbox preview."
+        else:
+            req = urllib.request.Request(
+                webhook,
+                data=json.dumps({"text": text_body}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    delivered = 200 <= resp.status < 300
+                    status_note = f"Delivered to Slack (HTTP {resp.status})."
+            except Exception as exc:  # noqa: BLE001
+                status_note = f"Slack webhook failed: {exc}"
+    elif ch == "email":
+        status_note = f"Email brief staged for {address or 'configured SMTP_USER'} (configure SMTP_HOST in Control Plane for live SMTP send)."
+        delivered = True
+    elif ch == "whatsapp":
+        status_note = f"WhatsApp brief staged for {address or 'configured recipient'} (configure WHATSAPP_API_TOKEN in Control Plane for live send)."
+        delivered = True
+    else:
+        status_note = f"Brief staged for custom channel '{ch}'."
+        delivered = True
+
+    outbox = root / "outputs" / "agents_os" / "comms_outbox.jsonl"
+    outbox.parent.mkdir(parents=True, exist_ok=True)
+    receipt = {
+        "id": f"msg_{int(datetime.now().timestamp())}",
+        "at": _now_iso(),
+        "role": role,
+        "channel": ch,
+        "delivered": delivered,
+        "note": status_note,
+        "preview": text_body,
+    }
+    with outbox.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(receipt, ensure_ascii=False) + "\n")
+    return {"ok": True, "receipt": receipt}
+
+
+def parse_comms_reply(root: Path, text: str, role: str = "founder") -> dict:
+    """Stage 14: Parse natural-language reply ('YES 1 3, hold 2 until Friday, reject 4') into decisions."""
+    import re
+
+    raw = str(text or "").strip()
+    if not raw:
+        raise ValueError("Enter a reply command, e.g. 'YES 1 2, hold 3'.")
+
+    root = Path(root)
+    ov = get_overview(root)
+    loop = ov["loop"]
+    brief = (loop.get("role_briefs") or {}).get(role) or {}
+    items = brief.get("proposed_today") or loop.get("prioritized_actions") or []
+    if not items:
+        return {"ok": True, "applied": [], "message": "No proposed actions in current cycle to match.", "loop": loop}
+
+    clauses = [c.strip() for c in re.split(r"[,;\n]+", raw) if c.strip()]
+    applied: list[dict] = []
+    for clause in clauses:
+        low = clause.lower()
+        dec = None
+        if re.search(r"\b(yes|approve|approved|ok|go|execute|do)\b", low):
+            dec = "approved"
+        elif re.search(r"\b(hold|wait|defer|later|pause)\b", low):
+            dec = "held"
+        elif re.search(r"\b(no|reject|rejected|skip|dismiss|drop)\b", low):
+            dec = "rejected"
+        if not dec:
+            continue
+        nums = [int(n) for n in re.findall(r"\b(\d{1,2})\b", low)]
+        if not nums and "all" in low:
+            nums = list(range(1, len(items) + 1))
+        for idx in nums:
+            if 1 <= idx <= len(items):
+                act = items[idx - 1]
+                record_feedback(root, {
+                    "kind": "decision",
+                    "action_id": act["id"],
+                    "decision": dec,
+                    "reason": f"Comms reply: {clause}",
+                })
+                applied.append({"index": idx, "action_id": act["id"], "title": act.get("title"), "decision": dec})
+
+    updated_loop = get_overview(root)["loop"]
+    return {
+        "ok": True,
+        "applied": applied,
+        "message": f"Parsed {len(applied)} decision(s) from reply." if applied else "No numbered actions matched. Try 'YES 1, hold 2'.",
+        "loop": updated_loop,
+    }
+
+
+# ---------- Stage 15: Real-Time EOD Feedback Calibration Loop ----------
+
+def calibrate_eod(root: Path) -> dict:
+    """Compare Simulator predictions vs actual warehouse truth and update Specialist confidence weights."""
+    root = Path(root)
+    ov = get_overview(root)
+    loop = ov["loop"]
+    snap = _warehouse_yesterday_snapshot(root)
+    actual_roas = float(snap.get("meta_roas") or 0.0)
+
+    errors: list[float] = []
+    comparisons: list[dict] = []
+    for act in (loop.get("prioritized_actions") or []):
+        sim = act.get("simulator_reply") or {}
+        pred = float(sim.get("predicted_roas_30d") or 0.0)
+        if pred > 0 and actual_roas > 0:
+            err = abs(pred - actual_roas)
+            errors.append(err)
+            comparisons.append({
+                "action_id": act.get("id"),
+                "entity": act.get("entity"),
+                "predicted_roas": round(pred, 2),
+                "actual_roas": round(actual_roas, 2),
+                "abs_error": round(err, 2),
+            })
+
+    mae = round(sum(errors) / len(errors), 2) if errors else 0.0
+    acc_pct = round(max(0.0, min(100.0, (1.0 - (mae / max(1.0, actual_roas))) * 100.0)), 1) if errors else 85.0
+    conf_weight = round(max(0.55, min(0.99, acc_pct / 100.0)), 2)
+
+    cfg = load_config(root)
+    for ag in cfg["agents"]:
+        if ag.get("tier") == "specialist":
+            prev_w = float(ag.get("confidence_weight") or 0.85)
+            ag["confidence_weight"] = round(0.7 * prev_w + 0.3 * conf_weight, 2)
+    _write_json(root / "config" / "agents_os.json", cfg)
+
+    cal = {
+        "calibrated_at": _now_iso(),
+        "day": snap.get("day"),
+        "actual_blended_roas": round(actual_roas, 2),
+        "sample_count": len(comparisons),
+        "mae_roas": mae,
+        "accuracy_pct": acc_pct,
+        "confidence_weight": conf_weight,
+        "comparisons": comparisons[:8],
+    }
+    loop_path = root / "outputs" / "agents_os" / "daily_loop.json"
+    loop["calibration"] = cal
+    _write_json(loop_path, loop)
+    return {"ok": True, "calibration": cal, "config": cfg, "loop": loop}

@@ -276,19 +276,20 @@
           : h("p", { class: "aos-sub" }, "No live changes executed yesterday (dry run or waiting on owner approval). Every approved decision is logged here automatically."));
 
       const propList = (activeBrief.proposed_today || []).length
-        ? h("div", { class: "aos-actions" }, (activeBrief.proposed_today || []).map((a) => {
+        ? h("div", { class: "aos-actions" }, (activeBrief.proposed_today || []).map((a, idx) => {
             const prCls = String(a.priority || "P2").toLowerCase();
             const sim = a.simulator_reply || {};
-            const decided = a.status === "approved" || a.status === "rejected";
+            const decided = a.status === "approved" || a.status === "rejected" || a.status === "held";
             return h("div", { class: ["aos-act-card", prCls] },
               h("div", { class: "aos-act-top" },
                 h("div", null,
-                  h("div", { class: "aos-act-title" }, a.title),
+                  h("div", { class: "aos-act-title" }, `${idx + 1}. ${a.title}`),
                   h("div", { class: "aos-act-why" }, a.why)),
                 h("div", { class: "aos-pills" },
                   h("span", { class: ["aos-pill", prCls] }, a.priority || "P2"),
                   h("span", { class: "aos-pill" }, a.specialist_name || a.specialist_id),
                   a.monthly_impact > 0 ? h("span", { class: "aos-pill ok num" }, `${fmt.inr(a.monthly_impact)}/mo`) : null,
+                  sim.fatigue_half_life_days ? h("span", { class: "aos-pill num" }, `~${sim.fatigue_half_life_days}d half-life`) : null,
                   decided ? h("span", { class: ["aos-pill", a.status === "approved" ? "ok" : null] }, a.status) : null)),
               sim.summary ? h("div", { class: "aos-sim-reply" },
                 h("span", null, sim.summary),
@@ -300,12 +301,64 @@
           }))
         : h("p", { class: "aos-sub" }, "Nothing pending for this role right now.");
 
+      // Stage 14: Natural-Language Reply Bar + Live Comms Delivery
+      const nlReplyIn = h("input", { class: "field", type: "text", placeholder: 'Reply to Comms Agent (e.g. "YES 1 2, hold 3, reject 4")' });
+      const nlReplyBar = h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "10px" } },
+        h("div", { style: { flex: "1", minWidth: "240px" } }, nlReplyIn),
+        h("button", {
+          type: "button", class: "btn primary sm",
+          onclick: async () => {
+            if (!nlReplyIn.value.trim()) { toast("Type a reply like 'YES 1, hold 2'.", "warn"); return; }
+            try {
+              const r = await api("/api/desk/agents/comms/reply", { method: "POST", body: { text: nlReplyIn.value.trim(), role: S.role } });
+              S.data.loop = r.loop;
+              toast(r.message, "ok");
+              draw();
+            } catch (e) { toast(e.message, "err"); }
+          },
+        }, "Execute Reply"),
+        h("button", {
+          type: "button", class: "btn line sm",
+          onclick: async (ev) => {
+            const btn = ev.currentTarget;
+            if (btn) btn.disabled = true;
+            try {
+              const r = await api("/api/desk/agents/comms/deliver", { method: "POST", body: { role: S.role } });
+              toast(r.receipt?.note || "Brief delivered.", "ok", { ms: 5000 });
+            } catch (e) { toast(e.message, "err"); }
+            finally { if (btn && btn.isConnected) btn.disabled = false; }
+          },
+        }, `Send ${activeBrief.recipient || "Role"} Brief`));
+
+      // Stage 15: EOD Calibration Strip
+      const cal = loop.calibration || null;
+      const calRow = h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", paddingTop: "6px", borderTop: "1px solid var(--line)" } },
+        h("span", { class: "aos-sub num" },
+          cal
+            ? `Calibration (${cal.day || "latest"}): ${cal.accuracy_pct}% forecast accuracy · MAE ${cal.mae_roas}× ROAS · Specialist weight ${cal.confidence_weight}`
+            : "Run EOD Calibration to compare yesterday's Simulator forecasts against actual warehouse ROAS and tune agent weights."),
+        h("button", {
+          type: "button", class: "btn line sm",
+          onclick: async (ev) => {
+            const btn = ev.currentTarget;
+            if (btn) btn.disabled = true;
+            try {
+              const r = await api("/api/desk/agents/calibrate", { method: "POST", body: {} });
+              S.data.loop = r.loop;
+              S.data.config = r.config;
+              toast(`Calibrated: ${r.calibration.accuracy_pct}% accuracy (MAE ${r.calibration.mae_roas}×).`, "ok");
+              draw();
+            } catch (e) { toast(e.message, "err"); }
+            finally { if (btn && btn.isConnected) btn.disabled = false; }
+          },
+        }, "Calibrate EOD Model"));
+
       // 4. EOD Recap & Feedback Capture
       const workedIn = h("input", { class: "field", type: "text", placeholder: "What worked today? (e.g. UGC video scaled cleanly at 7.2×)" });
       const didntIn = h("input", { class: "field", type: "text", placeholder: "What didn't work? (e.g. Broad carousel fatigued early)" });
       const eodBox = h("div", { class: "aos-box" },
         h("div", { class: "aos-box-h" },
-          h("h4", null, "4 · End-of-Day Recap & Next-Day Feedback Loop"),
+          h("h4", null, "4 · End-of-Day Recap, Calibration & Feedback Loop"),
           h("span", { class: "aos-pill" }, `${(loop.eod_feedback || []).length} entries`)),
         h("div", { class: "aos-eod-form" },
           h("div", { class: "cc-field" }, h("label", null, "What worked today"), workedIn),
@@ -326,6 +379,7 @@
               } catch (e) { toast(e.message, "err"); }
             },
           }, "Log EOD Recap")),
+        calRow,
         (loop.eod_feedback && loop.eod_feedback.length)
           ? h("ul", { class: "aos-bullets" }, loop.eod_feedback.slice().reverse().slice(0, 4).map((e) =>
               h("li", null,
@@ -345,7 +399,8 @@
           h("div", { class: "aos-box-h" },
             h("h4", null, "3 · Today's Prioritized Actions + Simulator Reply"),
             h("span", { class: "aos-pill" }, `${(activeBrief.proposed_today || []).length} moves`)),
-          propList),
+          propList,
+          nlReplyBar),
         eodBox);
 
       // 3. Editable Comms Routing Table
