@@ -267,7 +267,8 @@
       const by = new Map();
       for (const a of waiting) { const w = TYPE_WORD[a.action] || a.action; by.set(w, (by.get(w) || 0) + 1); }
       const ring = h("div");
-      K.charts.donut(ring, [...by.entries()].sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value })),
+      const PALETTE = ["var(--violet)", "var(--pos)", "var(--neg)", "var(--s2)", "var(--s5)"];
+      K.charts.donut(ring, [...by.entries()].sort((a, b) => b[1] - a[1]).map(([name, value], i) => ({ name, value, color: PALETTE[i % PALETTE.length] })),
         { center: String(waiting.length), sub: "waiting", fmt: (v) => fmt.num(v), size: 120, label: "Waiting proposals by kind" });
       const conf = (c) => waiting.filter((x) => x.confidence === c).length;
       body.append(ring, K.stats([

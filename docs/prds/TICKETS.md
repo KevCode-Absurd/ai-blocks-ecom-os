@@ -121,3 +121,11 @@
 | T16.2 | Phase 16 | PRD-16 | Path 3 | Proposal time-trajectory & budget-tier simulator with demographic/audience multipliers and `+%` lift vs account baseline | DONE |
 | T16.3 | Phase 16 | PRD-16 | Path 3 | `/api/desk/sim2/proposed` and `/api/desk/sim2/proposed/simulate` routes | DONE |
 | T16.4 | Phase 16 | PRD-16 | Path 3 UI | Proposed Campaigns tab (proposal cards, Proposed vs Baseline time & budget charts, interactive tuning, Load in Launch handoff) | DONE |
+| T17.1 | Phase 17 | PRD-17 | Simulator Personality | Brand Creative DNA Playbook (What Worked / What Didn't / Launch Next), interactive Format × Angle profit matrix, and Vector Space constellation glow/beacons | DONE |
+| T17.2 | Phase 17 | PRD-17 | Control Plane | Zero-CLI .env & API Key Vault backend + UI (masked preview, add/edit/delete, live connection test) | DONE |
+| T17.3 | Phase 17 | PRD-17 | Control Plane | Native in-app MCP Server Registry (HTTP/SSE/Stdio add/edit/toggle/delete/probe, zero Claude CLI dependency) | DONE |
+| T17.4 | Phase 17 | PRD-17 | Control Plane | Interactive editable Signal & Data Flow canvas (click node to inspect/edit/Sync Now) | DONE |
+| T17.5 | Phase 17 | PRD-17 | System Health | Unified /api/desk/control/health scanner + persistent shell Health Pill surfacing broken keys/syncs/MCPs with 1-click Fix | DONE |
+| T17.6 | Phase 17 | PRD-17 | Agent Command OS | 6 Specialist Agents + Orchestrator Agent + Role-Routed Comms Agent + Closed Daily Loop (Yesterday -> Executed -> Today + Simulator Feedback -> EOD Recap) | DONE |
+| T17.7 | Phase 17 | PRD-17 | App Clarity | Smart stale-date awareness, decluttered primary navigation surfacing Command & Control Plane, and Actions contrast/pricing polish | DONE |
+| T17.8 | Phase 17 | PRD-17 | Roadmap Stages 8-30 | Full 30-stage roadmap documented in 17-PRD-10X-D2C-OS-30-STAGE-ROADMAP.md (Stages 8, 10-30 queued for Wave 2-5) | PLANNED |

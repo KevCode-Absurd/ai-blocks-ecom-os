@@ -83,6 +83,8 @@
 <link rel="stylesheet" href="screens/lessons.css">
 <link rel="stylesheet" href="screens/valuerules.css">
 <link rel="stylesheet" href="screens/agent.css">
+<link rel="stylesheet" href="screens/agent_os.css">
+<link rel="stylesheet" href="screens/control_center.css">
 <link rel="stylesheet" href="screens/setup.css">
 <link rel="stylesheet" href="screens/data.css">
 <link rel="stylesheet" href="screens/rules.css">
@@ -153,6 +155,8 @@
 <script defer src="screens/lessons.js"></script>
 <script defer src="screens/valuerules.js"></script>
 <script defer src="screens/agent.js"></script>
+<script defer src="screens/agent_os.js"></script>
+<script defer src="screens/control_center.js"></script>
 <script defer src="screens/data.js"></script>
 <script defer src="screens/sources.js"></script>
 <script defer src="screens/inputs.js"></script>
@@ -208,7 +212,8 @@
     </header>
     <nav class="rail" id="rail" aria-label="Screens"></nav>
     <footer class="side-f hdr-right" id="hdr-right">
-      <a class="agent-pill" id="agent-pill" href="#agent"><i></i><span>Agent</span></a>
+      <a class="agent-pill" id="agent-pill" href="#agent-os"><i></i><span>Agents</span></a>
+      <a class="health-pill" id="health-pill" href="#control-center" title="System health, API keys, MCP servers & sync"><i></i><span>Health</span></a>
       <span class="grow"></span>
       <button class="icon-btn" id="theme" type="button" aria-label="Switch theme">
         <svg class="theme-to-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>

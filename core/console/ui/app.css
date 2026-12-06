@@ -128,6 +128,13 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
 .agent-pill i { width:7px; height:7px; flex:none; border-radius:50%; background:var(--neutral); }
 .agent-pill.on i { background:var(--up); }
 .agent-pill:hover { background:var(--raise); color:var(--text); }
+.health-pill { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 8px; border-radius:var(--r-md); font:500 12px var(--sans); color:var(--text-2); white-space:nowrap; text-decoration:none; min-width:0; }
+.health-pill i { width:7px; height:7px; flex:none; border-radius:50%; background:var(--neutral); }
+.health-pill.ok i { background:var(--up); }
+.health-pill.warn i { background:var(--violet); }
+.health-pill.broken i { background:var(--down); }
+.health-pill.broken { color:var(--text); }
+.health-pill:hover { background:var(--raise); color:var(--text); }
 .table-pill { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 8px; border-radius:var(--r-md); color:var(--muted); text-decoration:none; font:500 12px var(--sans); white-space:nowrap; order:5; width:100%; }
 .table-pill[hidden] { display:none; }
 .table-pill i { width:7px; height:7px; border-radius:50%; background:var(--accent); }
@@ -385,7 +392,7 @@ input[type="file"].field::file-selector-button:hover { background:var(--panel); 
   .rail .k-grph { height:1px; padding:0; margin:8px 4px; background:var(--line); font-size:0; }
   .rail-toggle { justify-content:center; padding:0; } .rail-gn, .rail-gcnt { display:none; }
   .rail .badge { position:absolute; top:1px; right:1px; margin:0; min-width:14px; height:14px; font-size:9px; line-height:14px; padding:0 3px; }
-  .side-f { flex-direction:column; padding:8px 4px; } .agent-pill span, .table-pill, .side-f .who-pill { display:none; }
+  .side-f { flex-direction:column; padding:8px 4px; } .agent-pill span, .health-pill span, .table-pill, .side-f .who-pill { display:none; }
 }
 @media (max-width:767px) {
   .app { display:block; height:auto; }

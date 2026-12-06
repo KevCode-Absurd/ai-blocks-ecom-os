@@ -1,0 +1,503 @@
+/* Control Plane (#control-center): Zero-CLI .env Vault, Native MCP Manager, Editable Signal Flow & Health Diagnostics. */
+(() => {
+  "use strict";
+  const UI = window.UI;
+  const K = window.K;
+  if (!UI || !K) return;
+  const { h, toast } = UI;
+
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="11" cy="18" r="2.2"/></svg>';
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  const S = {
+    tab: "flow",
+    selectedNodeId: null,
+    highlightKey: null,
+    health: null,
+    env: null,
+    mcp: null,
+    flow: null,
+  };
+
+  async function render(el, ctx) {
+    const api = ctx.api || UI.api;
+    const paramTab = (ctx.params && ctx.params[0]) || null;
+    if (paramTab && ["flow", "env", "mcp", "sync"].includes(paramTab)) S.tab = paramTab;
+    if (ctx.params && ctx.params[1] && S.tab === "env") S.highlightKey = ctx.params[1];
+
+    el.classList.add("cc-shell");
+    K.skeleton(el, "dashboard");
+
+    async function loadAll() {
+      const [health, env, mcp, flow] = await Promise.all([
+        api("/api/desk/control/health"),
+        api("/api/desk/control/env"),
+        api("/api/desk/control/mcp"),
+        api("/api/desk/control/flow"),
+      ]);
+      S.health = health;
+      S.env = env;
+      S.mcp = mcp;
+      S.flow = flow;
+      if (window.AIB_HEALTH_REFRESH) window.AIB_HEALTH_REFRESH(health);
+      draw();
+    }
+
+    async function runSync(mode, btn) {
+      if (btn) { btn.disabled = true; btn.dataset.old = btn.textContent; btn.textContent = "Running…"; }
+      try {
+        const res = await api("/api/desk/control/sync", { method: "POST", body: { mode } });
+        toast(res.message || `Sync (${mode}) triggered.`, res.ok === false ? "warn" : "ok", { ms: 5000 });
+        await loadAll();
+      } catch (e) {
+        toast(e.message || "Sync failed", "err");
+      } finally {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = btn.dataset.old || "Sync"; }
+      }
+    }
+
+    function openAddKeyModal() {
+      let kIn, vIn;
+      UI.modal({
+        title: "Add custom .env variable",
+        body(b) {
+          kIn = h("input", { class: "field", type: "text", placeholder: "e.g. KLAVIYO_API_KEY", autocomplete: "off" });
+          vIn = h("input", { class: "field", type: "password", placeholder: "Paste secret or value", autocomplete: "new-password" });
+          b.append(
+            h("div", { class: "cc-field", style: { marginBottom: "10px" } }, h("label", null, "Variable name (UPPER_SNAKE_CASE)"), kIn),
+            h("div", { class: "cc-field" }, h("label", null, "Value (stored privately in this brand's .env)"), vIn)
+          );
+        },
+        actions: [
+          { label: "Cancel", kind: "line" },
+          {
+            label: "Save key",
+            kind: "primary",
+            onClick: async () => {
+              const key = kIn.value.trim().toUpperCase();
+              const value = vIn.value.trim();
+              if (!key || !value) { toast("Enter both a key name and value.", "warn"); return false; }
+              try {
+                const r = await api("/api/desk/control/env/save", { method: "POST", body: { key, value } });
+                S.env = r.env;
+                toast(`Saved ${key} to .env.`, "ok");
+                await loadAll();
+              } catch (e) {
+                toast(e.message, "err");
+                return false;
+              }
+            },
+          },
+        ],
+      });
+    }
+
+    function openMcpModal(existing) {
+      const s = existing || { id: "", name: "", domain: "custom", transport: "http", url: "", command: "", args: [], enabled: true, env_keys: [], notes: "" };
+      let nameIn, idIn, domSel, trSel, urlIn, cmdIn, argsIn, envIn, notesIn, enChk;
+      UI.modal({
+        title: existing ? `Edit MCP Server · ${s.name}` : "Add Native MCP Server",
+        body(b) {
+          nameIn = h("input", { class: "field", type: "text", value: s.name || "", placeholder: "e.g. Meta Ads MCP" });
+          idIn = h("input", { class: "field", type: "text", value: s.id || "", placeholder: "auto-generated if blank", disabled: existing && !existing.is_template ? true : null });
+          domSel = h("select", { class: "field" }, [
+            ["meta_ads", "Meta Ads Specialist"],
+            ["google_ads", "Google Ads Specialist"],
+            ["store_commerce", "Store & Profit Specialist"],
+            ["retention_crm", "Retention & CRM Specialist"],
+            ["creative_lab", "Creative Studio Specialist"],
+            ["custom", "General / Custom"],
+          ].map(([v, l]) => h("option", { value: v, selected: s.domain === v || null }, l)));
+          trSel = h("select", { class: "field" }, [
+            ["http", "HTTP (Streamable MCP)"],
+            ["sse", "SSE (Server-Sent Events)"],
+            ["stdio", "Local Stdio Command"],
+          ].map(([v, l]) => h("option", { value: v, selected: (s.transport || "http") === v || null }, l)));
+          urlIn = h("input", { class: "field", type: "text", value: s.url || "", placeholder: "https://mcp.example.com/sse" });
+          cmdIn = h("input", { class: "field", type: "text", value: s.command || "", placeholder: "npx or python" });
+          argsIn = h("input", { class: "field", type: "text", value: (s.args || []).join(" "), placeholder: "-y @modelcontextprotocol/server-..." });
+          envIn = h("input", { class: "field", type: "text", value: (s.env_keys || []).join(", "), placeholder: "META_ACCESS_TOKEN, META_AD_ACCOUNT_ID" });
+          notesIn = h("input", { class: "field", type: "text", value: s.notes || "", placeholder: "What this MCP server connects to" });
+          enChk = h("input", { type: "checkbox", checked: s.enabled !== false || null });
+
+          const urlRow = h("div", { class: "cc-field" }, h("label", null, "Server URL (HTTP / SSE)"), urlIn);
+          const cmdRow = h("div", { class: "cc-field" }, h("label", null, "Executable command (Stdio)"), cmdIn);
+          const argRow = h("div", { class: "cc-field" }, h("label", null, "Command arguments"), argsIn);
+          const syncVis = () => {
+            const isStdio = trSel.value === "stdio";
+            urlRow.style.display = isStdio ? "none" : "flex";
+            cmdRow.style.display = isStdio ? "flex" : "none";
+            argRow.style.display = isStdio ? "flex" : "none";
+          };
+          trSel.onchange = syncVis;
+          syncVis();
+
+          b.append(
+            h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "10px" } },
+              h("div", { class: "cc-field" }, h("label", null, "Server name"), nameIn),
+              h("div", { class: "cc-field" }, h("label", null, "Server ID"), idIn),
+              h("div", { class: "cc-field" }, h("label", null, "Assigned specialist"), domSel),
+              h("div", { class: "cc-field" }, h("label", null, "Transport"), trSel)),
+            h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
+              urlRow, cmdRow, argRow,
+              h("div", { class: "cc-field" }, h("label", null, "Linked .env key names (comma separated)"), envIn),
+              h("div", { class: "cc-field" }, h("label", null, "Notes"), notesIn),
+              h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12.5px" } }, enChk, "Enabled for Specialist Agents"))
+          );
+        },
+        actions: [
+          { label: "Cancel", kind: "line" },
+          {
+            label: "Save & Test",
+            kind: "primary",
+            onClick: async () => {
+              try {
+                const r = await api("/api/desk/control/mcp/save", {
+                  method: "POST",
+                  body: {
+                    id: idIn.value.trim(),
+                    name: nameIn.value.trim(),
+                    domain: domSel.value,
+                    transport: trSel.value,
+                    url: urlIn.value.trim(),
+                    command: cmdIn.value.trim(),
+                    args: argsIn.value.trim(),
+                    env_keys: envIn.value.trim(),
+                    notes: notesIn.value.trim(),
+                    enabled: enChk.checked,
+                  },
+                });
+                toast(`Saved ${r.server.name} · ${r.probe.detail}`, r.probe.ok ? "ok" : "warn", { ms: 5500 });
+                await loadAll();
+              } catch (e) {
+                toast(e.message, "err");
+                return false;
+              }
+            },
+          },
+        ],
+      });
+    }
+
+    function renderFlowTab() {
+      const H = S.health || { issues: [], overall: "ok" };
+      const F = S.flow || { stages: [] };
+      const allNodes = F.stages.flatMap((st) => st.nodes || []);
+      if (!S.selectedNodeId && allNodes.length) S.selectedNodeId = allNodes[0].id;
+      const selNode = allNodes.find((n) => n.id === S.selectedNodeId) || allNodes[0];
+
+      const issuesBox = H.issues.length
+        ? h("section", { class: "cc-issues" },
+            h("div", { class: "cc-issues-hd" },
+              h("h3", null, h("i", { class: ["cc-dot", H.overall] }), `${H.issues.length} item${H.issues.length > 1 ? "s" : ""} needing attention`),
+              h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Fix directly in-app — no terminal needed")),
+            h("div", { class: "cc-issue-list" }, H.issues.map((it) =>
+              h("div", { class: ["cc-issue-row", it.severity] },
+                h("div", { class: "cc-issue-main" },
+                  h("div", { class: "cc-issue-title" }, h("i", { class: ["cc-dot", it.severity] }), h("span", null, it.title), h("span", { class: "cc-tag" }, it.area)),
+                  h("div", { class: "cc-issue-detail" }, it.detail)),
+                h("button", {
+                  type: "button",
+                  class: "btn primary sm",
+                  onclick: (e) => {
+                    if (it.fix_tab === "env") { S.tab = "env"; S.highlightKey = it.fix_target; draw(); }
+                    else if (it.fix_tab === "mcp") { S.tab = "mcp"; draw(); }
+                    else if (it.fix_target === "vectors") { runSync("vectors", e.currentTarget); }
+                    else { runSync("live", e.currentTarget); }
+                  },
+                }, it.fix_label || "Fix →")))))
+        : h("section", { class: "cc-issues" },
+            h("div", { class: "cc-issues-hd" },
+              h("h3", null, h("i", { class: "cc-dot ok" }), "All systems healthy — zero broken connectors or stale gates"),
+              h("button", { type: "button", class: "btn line sm", onclick: (e) => runSync("live", e.currentTarget) }, "Refresh live")));
+
+      const flowGrid = h("div", { class: "cc-flow-grid" }, F.stages.map((st) =>
+        h("div", { class: "cc-stage" },
+          h("div", { class: "cc-stage-h" }, st.label),
+          ...(st.nodes || []).map((nd) =>
+            h("button", {
+              type: "button",
+              class: ["cc-node", nd.id === S.selectedNodeId && "sel"],
+              onclick: () => { S.selectedNodeId = nd.id; draw(); },
+            },
+            h("div", { class: "cc-node-top" },
+              h("span", { class: "cc-node-name" }, nd.label),
+              h("i", { class: ["cc-dot", nd.status], title: nd.status })),
+            h("div", { class: "cc-node-met num" }, nd.metric),
+            h("div", { class: "cc-node-sub" }, nd.sub))))));
+
+      let insp = null;
+      if (selNode) {
+        const cfg = selNode.config || {};
+        const schedIn = h("input", { type: "text", value: cfg.schedule || "" });
+        const routeIn = h("input", { type: "text", value: cfg.route || "" });
+        const enSel = h("select", null,
+          h("option", { value: "true", selected: cfg.enabled !== false || null }, "Enabled"),
+          h("option", { value: "false", selected: cfg.enabled === false || null }, "Paused"));
+        insp = h("div", { class: "cc-inspector" },
+          h("div", { class: "cc-field" },
+            h("label", null, "Selected flow node"),
+            h("div", { style: { fontSize: "14px", fontWeight: "600", padding: "6px 0", display: "flex", alignItems: "center", gap: "8px" } },
+              h("i", { class: ["cc-dot", selNode.status] }), selNode.label)),
+          h("div", { class: "cc-field" }, h("label", null, "Status"), enSel),
+          h("div", { class: "cc-field" }, h("label", null, "Schedule / Trigger"), schedIn),
+          h("div", { class: "cc-field" }, h("label", null, "Route / Engine"), routeIn),
+          h("div", { class: "cc-actions" },
+            h("button", {
+              type: "button",
+              class: "btn primary sm",
+              onclick: async () => {
+                try {
+                  const r = await api("/api/desk/control/flow/node", {
+                    method: "POST",
+                    body: { id: selNode.id, enabled: enSel.value === "true", schedule: schedIn.value.trim(), route: routeIn.value.trim() },
+                  });
+                  S.flow = r.flow;
+                  toast(`Updated ${selNode.label} configuration.`, "ok");
+                  draw();
+                } catch (e) { toast(e.message, "err"); }
+              },
+            }, "Save node"),
+            h("button", {
+              type: "button",
+              class: "btn line sm",
+              onclick: (e) => {
+                if (selNode.sync_action === "mcp") { S.tab = "mcp"; draw(); }
+                else if (selNode.sync_action === "agents") { location.hash = "#agent-os"; }
+                else runSync(selNode.sync_action || "live", e.currentTarget);
+              },
+            }, selNode.sync_action === "mcp" ? "Manage MCPs →" : selNode.sync_action === "agents" ? "Open Agent Command →" : "Sync / Run Now"),
+            (cfg.env_keys && cfg.env_keys.length)
+              ? h("button", {
+                  type: "button",
+                  class: "btn text sm",
+                  onclick: () => { S.tab = "env"; S.highlightKey = cfg.env_keys[0]; draw(); },
+                }, `Edit ${cfg.env_keys[0]} →`)
+              : null));
+      }
+
+      return h("div", { class: "cc-shell" },
+        issuesBox,
+        h("section", { class: "cc-flow-wrap" },
+          h("div", { class: "cc-card-hd" },
+            h("div", null,
+              h("h3", null, "Live Signal & Agent Flow Map"),
+              h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Click any node to edit its schedule, route, or API keys — or trigger an immediate sync.")),
+            h("div", { class: "cc-actions" },
+              h("button", { type: "button", class: "btn line sm", onclick: (e) => runSync("live", e.currentTarget) }, "Sync Live Now"),
+              h("button", { type: "button", class: "btn primary sm", onclick: (e) => runSync("agents", e.currentTarget) }, "Run Orchestrator Cycle"))),
+          flowGrid,
+          insp));
+    }
+
+    function renderEnvTab() {
+      const E = S.env || { groups: [], set_count: 0, total: 0 };
+      const topBar = h("div", { class: "cc-card-hd" },
+        h("div", null,
+          h("h3", null, `Private API Keys & .env Vault (${E.set_count}/${E.total} configured)`),
+          h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Stored locally in this brand's .env with automatic .bak backups. Raw secret values are never sent back to the browser.")),
+        h("div", { class: "cc-actions" },
+          h("button", { type: "button", class: "btn primary sm", onclick: openAddKeyModal }, "+ Add Custom Key")));
+
+      const grid = h("div", { class: "cc-env-groups" }, E.groups.map((grp) =>
+        h("section", { class: "cc-card" },
+          h("div", { class: "cc-card-hd" },
+            h("h3", null, grp.name),
+            h("span", { class: ["cc-badge", grp.set_count ? "good" : null] }, `${grp.set_count}/${grp.total} set`)),
+          ...grp.items.map((item) => {
+            const inp = h("input", {
+              type: item.secret ? "password" : "text",
+              autocomplete: item.secret ? "new-password" : "off",
+              placeholder: item.set ? `Current: ${item.preview} (enter new value to replace)` : `Paste ${item.name}`,
+            });
+            return h("div", { class: ["cc-env-row", S.highlightKey === item.name && "hl"] },
+              h("div", { class: "cc-env-top" },
+                h("div", { class: "cc-env-name" },
+                  h("i", { class: ["cc-dot", item.set ? "ok" : "off"] }),
+                  h("span", null, item.label),
+                  h("code", null, item.name)),
+                h("span", { class: "cc-tag" }, item.set ? `${item.source} · ${item.preview}` : "Not set")),
+              h("div", { class: "cc-env-edit" },
+                inp,
+                h("button", {
+                  type: "button",
+                  class: "btn primary sm",
+                  onclick: async (e) => {
+                    const val = inp.value.trim();
+                    if (!val) { toast(`Paste a value for ${item.name} first.`, "warn"); inp.focus(); return; }
+                    e.currentTarget.disabled = true;
+                    try {
+                      await api("/api/desk/control/env/save", { method: "POST", body: { key: item.name, value: val } });
+                      inp.value = "";
+                      toast(`Saved ${item.name}.`, "ok");
+                      await loadAll();
+                    } catch (err) { toast(err.message, "err"); e.currentTarget.disabled = false; }
+                  },
+                }, "Save"),
+                h("button", {
+                  type: "button",
+                  class: "btn line sm",
+                  onclick: async () => {
+                    try {
+                      const r = await api("/api/desk/control/test", { method: "POST", body: { target: item.name } });
+                      toast(r.detail, r.ok ? "ok" : "warn");
+                    } catch (err) { toast(err.message, "err"); }
+                  },
+                }, "Test"),
+                item.set && item.source === "brand"
+                  ? h("button", {
+                      type: "button",
+                      class: "btn text sm",
+                      onclick: async () => {
+                        if (!confirm(`Remove ${item.name} from this brand's .env?`)) return;
+                        try {
+                          await api("/api/desk/control/env/delete", { method: "POST", body: { key: item.name } });
+                          toast(`Removed ${item.name}.`, "ok");
+                          await loadAll();
+                        } catch (err) { toast(err.message, "err"); }
+                      },
+                    }, "Clear")
+                  : null),
+              h("div", { class: "cc-env-hint" }, item.hint));
+          }))));
+
+      return h("div", { class: "cc-shell" }, topBar, grid);
+    }
+
+    function renderMcpTab() {
+      const M = S.mcp || { servers: [], imported: [] };
+      const topBar = h("div", { class: "cc-card-hd" },
+        h("div", null,
+          h("h3", null, "Native MCP Server Registry"),
+          h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Add, edit, toggle, and probe HTTP, SSE, or local Stdio MCP servers directly inside D2C OS — zero Claude Code setup required.")),
+        h("div", { class: "cc-actions" },
+          h("button", { type: "button", class: "btn primary sm", onclick: () => openMcpModal(null) }, "+ Add MCP Server")));
+
+      const cards = h("div", { class: "cc-mcp-grid" }, (M.servers || []).map((srv) => {
+        const stTone = !srv.enabled ? "off" : (srv.status === "connected" || srv.status === "reachable" || srv.status === "ready" || srv.status === "configured") ? "ok" : (srv.status === "unconfigured" ? "warn" : "broken");
+        return h("article", { class: ["cc-mcp-card", !srv.enabled && "disabled"] },
+          h("div", { class: "cc-card-hd" },
+            h("div", { style: { display: "flex", alignItems: "center", gap: "8px" } },
+              h("i", { class: ["cc-dot", stTone] }),
+              h("h3", null, srv.name)),
+            h("span", { class: "cc-tag" }, srv.enabled ? (srv.status || "enabled") : "Disabled")),
+          h("div", { class: "cc-mcp-meta" },
+            h("span", { class: "cc-tag" }, String(srv.transport || "http").toUpperCase()),
+            h("span", { class: "cc-tag" }, `Agent: ${srv.domain || "custom"}`),
+            srv.is_template ? h("span", { class: "cc-tag" }, "Starter template") : null),
+          h("div", { style: { fontSize: "12px", color: "var(--muted)", wordBreak: "break-all" } },
+            srv.transport === "stdio"
+              ? (srv.command ? `${srv.command} ${(srv.args || []).join(" ")}` : "Click Edit to set command")
+              : (srv.url || "Click Edit to configure endpoint URL")),
+          srv.last_error ? h("div", { style: { fontSize: "12px", color: "var(--neg)" } }, srv.last_error) : null,
+          srv.notes ? h("div", { style: { fontSize: "12px", color: "var(--muted)" } }, srv.notes) : null,
+          h("div", { class: "cc-actions", style: { marginTop: "auto", paddingTop: "4px" } },
+            h("button", { type: "button", class: "btn primary sm", onclick: () => openMcpModal(srv) }, "Edit"),
+            h("button", {
+              type: "button",
+              class: "btn line sm",
+              onclick: async (e) => {
+                e.currentTarget.disabled = true;
+                try {
+                  const r = await api("/api/desk/control/mcp/test", { method: "POST", body: { id: srv.id } });
+                  toast(`${srv.name}: ${r.probe.detail}`, r.ok ? "ok" : "warn", { ms: 5000 });
+                  await loadAll();
+                } catch (err) { toast(err.message, "err"); e.currentTarget.disabled = false; }
+              },
+            }, "Test"),
+            !srv.is_template
+              ? h("button", {
+                  type: "button",
+                  class: "btn text sm",
+                  onclick: async () => {
+                    if (!confirm(`Delete MCP server "${srv.name}"?`)) return;
+                    try {
+                      await api("/api/desk/control/mcp/delete", { method: "POST", body: { id: srv.id } });
+                      toast(`Deleted ${srv.name}.`, "ok");
+                      await loadAll();
+                    } catch (err) { toast(err.message, "err"); }
+                  },
+                }, "Delete")
+              : null));
+      }));
+
+      return h("div", { class: "cc-shell" }, topBar, cards);
+    }
+
+    function renderSyncTab() {
+      const tiles = [
+        { mode: "live", title: "Sync Today Live", desc: "Pulls read-only intraday spend & store orders so Today, Brand Overview, and Ads Manager stay current.", btn: "Sync Live" },
+        { mode: "all", title: "Full Multi-Source Sync", desc: "Runs Meta + Store + COGS ingest and rebuilds warehouse.duckdb end-to-end.", btn: "Run Full Sync" },
+        { mode: "vectors", title: "Rebuild Creative Vector Space", desc: "Re-embeds all creatives (Gemini 768d / Offline TF-IDF) and refreshes Quadrant & 3D Vector clusters.", btn: "Rebuild Vectors" },
+        { mode: "agents", title: "Run Orchestrator & Comms Cycle", desc: "Executes all Specialist Agents, scores actions with Simulator, and regenerates role-routed Comms briefs.", btn: "Run Agents" },
+      ];
+      return h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Manual Sync & Pipeline Triggers"),
+          h("a", { class: "btn text sm", href: "#sources" }, "Legacy Sources & CSV Upload →")),
+        h("div", { class: "cc-sync-grid" }, tiles.map((t) =>
+          h("div", { class: "cc-sync-tile" },
+            h("h4", null, t.title),
+            h("p", null, t.desc),
+            h("div", { style: { marginTop: "auto" } },
+              h("button", { type: "button", class: "btn primary sm", onclick: (e) => runSync(t.mode, e.currentTarget) }, t.btn))))));
+    }
+
+    function draw() {
+      const H = S.health || { overall: "ok", summary: "Checking…", broken_count: 0, warn_count: 0, ok_count: 0 };
+      const E = S.env || { set_count: 0, total: 0 };
+      const M = S.mcp || { enabled_count: 0, servers: [] };
+
+      const header = K.takeaway({
+        verdict: H.overall === "broken" ? "bad" : H.overall === "warn" ? "attention" : "good",
+        status: H.summary,
+        numbers: [
+          { id: "cc-health", label: "Broken items", value: String(H.broken_count), sub: `${H.warn_count} warnings · ${H.ok_count} ok` },
+          { id: "cc-env", label: ".env Keys", value: `${E.set_count}/${E.total}`, sub: "stored locally" },
+          { id: "cc-mcp", label: "MCP Servers", value: String(M.enabled_count), sub: `${(M.servers || []).length} registered` },
+          { id: "cc-cli", label: "CLI Required", value: "Zero", sub: "100% UI editable" },
+        ],
+        action: { label: "Sync Live Now", onClick: (e) => runSync("live", e && e.currentTarget) },
+      });
+
+      const tabDefs = [
+        ["flow", "Signal Flow & Health", H.issues && H.issues.length ? String(H.issues.length) : "OK", H.broken_count ? "bad" : "good"],
+        ["env", "API Keys & .env", `${E.set_count}/${E.total}`, null],
+        ["mcp", "MCP Servers", String(M.enabled_count), null],
+        ["sync", "Sync & Pipelines", null, null],
+      ];
+      const tabBar = h("div", { class: "cc-tabs", role: "tablist" }, tabDefs.map(([id, label, badge, tone]) =>
+        h("button", {
+          type: "button",
+          role: "tab",
+          class: ["cc-tab", S.tab === id && "on"],
+          "aria-selected": String(S.tab === id),
+          onclick: () => { S.tab = id; draw(); },
+        }, label, badge ? h("span", { class: ["cc-badge", tone] }, badge) : null)));
+
+      const body = S.tab === "env" ? renderEnvTab()
+        : S.tab === "mcp" ? renderMcpTab()
+        : S.tab === "sync" ? renderSyncTab()
+        : renderFlowTab();
+
+      el.replaceChildren(header, tabBar, body);
+    }
+
+    try {
+      await loadAll();
+    } catch (e) {
+      el.replaceChildren();
+      K.emptyState(el, { art: "plug", title: "Could not load Control Plane: " + e.message, action: { label: "Retry", onClick: () => render(el, ctx) } });
+    }
+  }
+
+  window.SCREENS = window.SCREENS || [];
+  window.SCREENS.push({
+    id: "control-center",
+    label: "Control Plane",
+    icon: ICON,
+    render,
+    keywords: "env api keys secrets mcp servers sync flow health broken diagnostics connectors",
+    about: "Edit every API key, .env variable, MCP server, and data/agent flow node directly inside D2C OS — plus see anything broken and trigger syncs immediately.",
+  });
+})();

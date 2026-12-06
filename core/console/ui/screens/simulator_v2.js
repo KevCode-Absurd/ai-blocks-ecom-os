@@ -618,13 +618,23 @@
         const splitX = qX(medSp);
 
         // Soft quadrant background tints
-        ctx.fillStyle = cPos; ctx.globalAlpha = 0.045;
+        ctx.fillStyle = cPos; ctx.globalAlpha = 0.05;
         ctx.fillRect(splitX, padT, padL + pw - splitX, Math.max(0, beY - padT));
-        ctx.fillStyle = cVio; ctx.globalAlpha = 0.04;
+        ctx.fillStyle = cVio; ctx.globalAlpha = 0.045;
         ctx.fillRect(padL, padT, Math.max(0, splitX - padL), Math.max(0, beY - padT));
-        ctx.fillStyle = cNeg; ctx.globalAlpha = 0.045;
+        ctx.fillStyle = cNeg; ctx.globalAlpha = 0.048;
         ctx.fillRect(splitX, beY, padL + pw - splitX, Math.max(0, padT + ph - beY));
         ctx.globalAlpha = 1;
+
+        // Live counts per quadrant for instant portfolio balance comprehension
+        let qGems = 0, qScale = 0, qTests = 0, qLeaks = 0;
+        (opts.nodes || []).forEach((n) => {
+          const sp = Math.max(100, +(n.spend || 100)), rv = Math.max(0, +(n.roas || 0));
+          if (rv >= be && sp >= medSp) qScale++;
+          else if (rv >= be && sp < medSp) qGems++;
+          else if (rv < be && sp >= medSp) qLeaks++;
+          else qTests++;
+        });
 
         // Horizontal Y grid & ROAS labels
         const yStep = yMax > 14 ? 4 : yMax > 8 ? 2 : 1;
@@ -664,20 +674,20 @@
         ctx.fillText(`Break-even ${roas1(be)}`, padL + pw - 4, beY - 3);
         ctx.restore();
 
-        // Clean corner quadrant labels (never block dots)
+        // Clean corner quadrant labels with live counts (never block dots)
         ctx.save();
         ctx.font = "600 10px Inter, system-ui, sans-serif";
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha = 0.82;
         ctx.textBaseline = "top";
         ctx.textAlign = "left"; ctx.fillStyle = cVio;
-        ctx.fillText(opts.mini ? "HIGH ROAS · TEST" : "HIDDEN GEMS · SCALE UP", padL + 8, padT + 6);
+        ctx.fillText(opts.mini ? `HIGH ROAS · ${qGems}` : `HIDDEN GEMS · SCALE UP (${qGems})`, padL + 8, padT + 6);
         ctx.textAlign = "right"; ctx.fillStyle = cPos;
-        ctx.fillText(opts.mini ? "SCALED WINNERS" : "SCALE & PROTECT", padL + pw - 8, padT + 6);
+        ctx.fillText(opts.mini ? `SCALED WINNERS · ${qScale}` : `SCALE & PROTECT (${qScale})`, padL + pw - 8, padT + 6);
         ctx.textBaseline = "bottom";
         ctx.textAlign = "left"; ctx.fillStyle = cFaint;
-        ctx.fillText("SMALL TESTS", padL + 8, padT + ph - 6);
+        ctx.fillText(`SMALL TESTS (${qTests})`, padL + 8, padT + ph - 6);
         ctx.textAlign = "right"; ctx.fillStyle = cNeg;
-        ctx.fillText(opts.mini ? "HIGH-SPEND LEAKS" : "MONEY LEAKS · PAUSE / FIX", padL + pw - 8, padT + ph - 6);
+        ctx.fillText(opts.mini ? `HIGH-SPEND LEAKS · ${qLeaks}` : `MONEY LEAKS · PAUSE / FIX (${qLeaks})`, padL + pw - 8, padT + ph - 6);
         ctx.restore();
 
         // Project nodes into quadrant coords
@@ -727,14 +737,30 @@
         projected.sort((a, b) => (a.overlay !== b.overlay ? (a.overlay ? 1 : -1) : b.depth - a.depth));
       }
 
-      // Draw glowing Vector Similarity arcs:
+      // Draw glowing curved Constellation Vector Similarity arcs:
       // (a) from uploaded stars to their closest historical lookalikes
       // (b) from selected creative dot to its nearest vector neighbors
       const byId = new Map(projected.filter((p) => !p.overlay).map((p) => [p.n.id, p]));
+      const drawArc = (x1, y1, x2, y2, alpha, lw) => {
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const dx = x2 - x1, dy = y2 - y1;
+        const bend = Math.min(34, Math.hypot(dx, dy) * 0.16);
+        const cx = mx - (dy / (Math.hypot(dx, dy) || 1)) * bend;
+        const cy = my + (dx / (Math.hypot(dx, dy) || 1)) * bend;
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = cVio;
+        ctx.lineWidth = lw;
+        ctx.globalAlpha = alpha;
+        ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(cx, cy, x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      };
       if (hasOverlay) {
         projected.filter((p) => p.overlay).forEach((ov) => {
           if (isQuad && ov.rawY != null && Math.abs(ov.rawY - ov.sy) > 4) {
-            // Vertical optimization lift arrow from raw ROAS -> optimized ROAS
             ctx.save();
             ctx.strokeStyle = cVio; ctx.lineWidth = 2; ctx.globalAlpha = 0.85;
             ctx.beginPath(); ctx.moveTo(ov.sx, ov.rawY); ctx.lineTo(ov.sx, ov.sy); ctx.stroke();
@@ -745,39 +771,30 @@
           (ov.n.lookalikeIds || []).slice(0, 3).forEach((lid) => {
             const t = byId.get(lid);
             if (!t) return;
-            ctx.beginPath();
-            ctx.setLineDash([4, 3]);
-            ctx.strokeStyle = cVio;
-            ctx.lineWidth = 1.2;
-            ctx.globalAlpha = 0.6;
-            ctx.moveTo(ov.sx, ov.sy);
-            ctx.lineTo(t.sx, t.sy);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.globalAlpha = 1;
+            drawArc(ov.sx, ov.sy, t.sx, t.sy, 0.65, 1.35);
           });
         });
       } else if (opts.selectedId && selNeighborSet.size) {
         const src = byId.get(opts.selectedId);
         if (src) {
+          // Subtle constellation spotlight radial glow behind selected creative
+          const radGlow = ctx.createRadialGradient(src.sx, src.sy, 2, src.sx, src.sy, 46);
+          radGlow.addColorStop(0, cVio);
+          radGlow.addColorStop(1, "rgba(124,108,240,0)");
+          ctx.save();
+          ctx.globalAlpha = 0.18;
+          ctx.fillStyle = radGlow;
+          ctx.beginPath(); ctx.arc(src.sx, src.sy, 46, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
           selNeighborSet.forEach((nid) => {
             const t = byId.get(nid);
             if (!t || nid === opts.selectedId) return;
-            ctx.beginPath();
-            ctx.setLineDash([4, 3]);
-            ctx.strokeStyle = cVio;
-            ctx.lineWidth = 1.3;
-            ctx.globalAlpha = 0.65;
-            ctx.moveTo(src.sx, src.sy);
-            ctx.lineTo(t.sx, t.sy);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.globalAlpha = 1;
+            drawArc(src.sx, src.sy, t.sx, t.sy, 0.72, 1.45);
           });
         }
       }
 
-      // Draw regular dots
+      // Draw regular dots with subtle personality: constellation beacon rings for live open ads & spotlight glow for selected
       projected.forEach((pt, idx) => {
         if (pt.overlay) return;
         const isSel = opts.selectedId && pt.n.id === opts.selectedId;
@@ -785,21 +802,32 @@
         const prof = (pt.n.roas || 0) >= be;
         let alpha;
         if (hasOverlay) {
-          alpha = (pt.isLookalike || isSel || isHov) ? 0.92 : (opts.mini ? 0.2 : 0.25);
+          alpha = (pt.isLookalike || isSel || isHov) ? 0.94 : (opts.mini ? 0.2 : 0.24);
         } else if (opts.selectedId && selNeighborSet.size) {
-          alpha = (isSel || isHov || pt.isLookalike || pt.n.is_live) ? 0.94 : 0.34;
+          alpha = (isSel || isHov || pt.isLookalike || pt.n.is_live) ? 0.95 : 0.30;
         } else {
-          alpha = (pt.n.is_live || isSel || isHov) ? 0.95 : Math.max(0.32, Math.min(0.82, 0.72 - pt.depth * 0.16));
+          alpha = (pt.n.is_live || isSel || isHov) ? 0.95 : Math.max(0.32, Math.min(0.84, 0.72 - pt.depth * 0.16));
+        }
+        const dotR = pt.r + (isSel ? 3.0 : isHov ? 2.0 : pt.isLookalike ? 1.2 : 0);
+        if (!hasOverlay && pt.n.is_live && !opts.mini) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pt.sx, pt.sy, dotR + 6.5, 0, Math.PI * 2);
+          ctx.strokeStyle = cVio;
+          ctx.globalAlpha = 0.22;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
         }
         ctx.beginPath();
-        ctx.arc(pt.sx, pt.sy, pt.r + (isSel ? 2.8 : isHov ? 1.8 : pt.isLookalike ? 1.2 : 0), 0, Math.PI * 2);
+        ctx.arc(pt.sx, pt.sy, dotR, 0, Math.PI * 2);
         ctx.fillStyle = prof ? cPos : cNeg;
         ctx.globalAlpha = alpha;
         ctx.fill();
         ctx.globalAlpha = 1;
         if (isSel || isHov || pt.isLookalike || (!hasOverlay && pt.n.is_live)) {
           ctx.beginPath();
-          ctx.arc(pt.sx, pt.sy, pt.r + (isSel ? 5.2 : 3.2), 0, Math.PI * 2);
+          ctx.arc(pt.sx, pt.sy, dotR + (isSel ? 3.2 : 2.2), 0, Math.PI * 2);
           ctx.strokeStyle = isSel ? cText : cVio;
           ctx.lineWidth = isSel ? 2.2 : 1.5;
           ctx.stroke();
@@ -989,6 +1017,7 @@
         <span class="sim2-meta-pill" id="sv-meta">Loading…</span>
       </div>
       <div id="sv-kpis"></div>
+      <div id="sv-dna-playbook" class="sim2-dna-wrap"></div>
       <div id="sv-bt-box"></div>
       <div id="sv-clusters-strip" class="sim2-clusters-bar"></div>
       <div class="sim2-grid-2">
@@ -1040,7 +1069,7 @@
         if (S.density === "live" && !n.is_live) return false;
         if (S.density === "winners" && (n.roas || 0) < be) return false;
         if (S.filter !== "all" && n.bucket !== S.filter) return false;
-        if (S.search && !`${n.name} ${n.campaign_name} ${n.adset_name} ${n.angle} ${n.cluster_label || ""}`.toLowerCase().includes(S.search)) return false;
+        if (S.search && !`${n.name} ${n.campaign_name} ${n.adset_name} ${n.angle} ${n.format || ""} ${n.cluster_label || ""}`.toLowerCase().includes(S.search)) return false;
         return true;
       });
       if (S.density === "top150" && !S.search && !S.clusterId && S.filter === "all" && list.length > 150) {
@@ -1049,6 +1078,160 @@
         list = [...live, ...rest];
       }
       return list;
+    }
+
+    function drawDnaPlaybook() {
+      const box = host.querySelector("#sv-dna-playbook");
+      if (!box || !S.data || !(S.data.nodes || []).length) return;
+      const nodes = S.data.nodes || [];
+      const clusters = S.data.clusters || [];
+      const be = S.data.meta.breakeven_roas || 2.5;
+      const totalSpend = Math.max(1, nodes.reduce((s, n) => s + (+n.spend || 0), 0));
+
+      // Aggregate creative formats for instant brand structure visibility
+      const byFmt = new Map();
+      nodes.forEach((n) => {
+        const rawF = String(n.format || "Other").trim() || "Other";
+        const key = rawF.replace(/_/g, " ");
+        const cur = byFmt.get(key) || { name: key, count: 0, spend: 0, rev: 0, wins: 0, live: 0 };
+        cur.count++;
+        cur.spend += (+n.spend || 0);
+        cur.rev += (+n.revenue || (+n.spend || 0) * (+n.roas || 0));
+        if ((+n.roas || 0) >= be) cur.wins++;
+        if (n.is_live) cur.live++;
+        byFmt.set(key, cur);
+      });
+      const fmts = [...byFmt.values()]
+        .map((f) => ({ ...f, roas: f.spend > 0 ? f.rev / f.spend : 0, share: f.spend / totalSpend, winRate: f.count ? (f.wins / f.count) * 100 : 0 }))
+        .sort((a, b) => b.spend - a.spend)
+        .slice(0, 6);
+
+      // 1. What Worked: highest-spend profitable cluster or top profitable node
+      const winCluster = clusters.filter((c) => (c.avg_roas || 0) >= be).sort((a, b) => (b.spend || 0) - (a.spend || 0))[0]
+        || clusters.slice().sort((a, b) => (b.avg_roas || 0) - (a.avg_roas || 0))[0];
+      const topWinner = nodes.filter((n) => (n.roas || 0) >= be).sort((a, b) => (b.spend || 0) - (a.spend || 0))[0] || nodes[0];
+
+      // 2. What Didn't Work: highest-spend losing cluster
+      const leakCluster = clusters.filter((c) => (c.avg_roas || 0) < be).sort((a, b) => (b.spend || 0) - (a.spend || 0))[0];
+      const leakNodes = nodes.filter((n) => (n.roas || 0) < be);
+      const leakSpend = leakNodes.reduce((s, n) => s + (+n.spend || 0), 0);
+
+      // 3. Launch Next: highest ROAS under-scaled pocket (Hidden Gem)
+      const medSpend = nodes.map((n) => +n.spend || 0).sort((a, b) => a - b)[Math.floor(nodes.length * 0.5)] || 10000;
+      const gemNodes = nodes.filter((n) => (n.roas || 0) >= be * 1.05 && (+n.spend || 0) < medSpend * 1.4).sort((a, b) => (b.roas || 0) - (a.roas || 0));
+      const topGem = gemNodes[0] || topWinner;
+
+      box.innerHTML = `
+        <div class="sim2-dna-trio">
+          <div class="sim2-dna-card win">
+            <div class="sim2-dna-eyebrow"><span>1 · What worked</span><b class="num sim2-pos">${winCluster ? esc(roas1(winCluster.avg_roas)) : esc(roas1(topWinner.roas))} ROAS</b></div>
+            <div class="sim2-dna-title">${esc(winCluster ? winCluster.label : topWinner.name)}</div>
+            <div class="sim2-dna-meta">
+              <span>Spend <b>${esc(inr(winCluster ? winCluster.spend : topWinner.spend))}</b></span>
+              <span>Win rate <b>${winCluster ? winCluster.pct_above_be : 100}%</b></span>
+              <span>Count <b>${winCluster ? winCluster.count : 1}</b></span>
+            </div>
+            <div class="sim2-dna-act">
+              <button type="button" class="sim2-btn sm" id="dna-focus-win">Spotlight on map</button>
+              <button type="button" class="sim2-btn sm primary" id="dna-clone-win">Clone DNA → Studio</button>
+            </div>
+          </div>
+          <div class="sim2-dna-card leak">
+            <div class="sim2-dna-eyebrow"><span>2 · What didn't work</span><b class="num sim2-neg">${esc(inr(leakSpend))} below b/e</b></div>
+            <div class="sim2-dna-title">${esc(leakCluster ? leakCluster.label : `${leakNodes.length} underperforming creatives`)}</div>
+            <div class="sim2-dna-meta">
+              <span>Pocket ROAS <b class="sim2-neg">${esc(roas1(leakCluster ? leakCluster.avg_roas : 0))}</b></span>
+              <span>Break-even <b>${esc(roas1(be))}</b></span>
+              <span>Affected <b>${leakNodes.length}</b></span>
+            </div>
+            <div class="sim2-dna-act">
+              <button type="button" class="sim2-btn sm" id="dna-focus-leak">Show leaks on map</button>
+              <button type="button" class="sim2-btn sm" id="dna-fix-live">Review live cuts →</button>
+            </div>
+          </div>
+          <div class="sim2-dna-card next">
+            <div class="sim2-dna-eyebrow"><span>3 · Launch next (Hidden gem)</span><b class="num sim2-vio">${gemNodes.length} high-ROAS gems</b></div>
+            <div class="sim2-dna-title">${esc(topGem ? (topGem.cluster_label || topGem.name) : "Explore proposed blueprints")}</div>
+            <div class="sim2-dna-meta">
+              <span>Observed <b class="sim2-pos">${esc(roas1(topGem ? topGem.roas : be))}</b></span>
+              <span>Low spend <b>${esc(inr(topGem ? topGem.spend : 0))}</b></span>
+              <span>Format <b>${esc(topGem ? (topGem.format || "Mixed") : "—")}</b></span>
+            </div>
+            <div class="sim2-dna-act">
+              <button type="button" class="sim2-btn sm primary" id="dna-open-prop">Proposed campaigns →</button>
+              <button type="button" class="sim2-btn sm" id="dna-open-upload">Test creative</button>
+            </div>
+          </div>
+        </div>
+        ${fmts.length ? `<div class="sim2-fmt-strip">
+          <div class="sim2-fmt-head">
+            <h4>Brand Creative Structure · Formats &amp; Win Rates</h4>
+            <span class="sim2-sub">Click any format to filter the Vector Map · Green = above ${esc(roas1(be))} break-even</span>
+          </div>
+          <div class="sim2-fmt-grid">
+            ${fmts.map((f) => {
+              const active = S.search && S.search === f.name.toLowerCase();
+              const good = f.roas >= be;
+              return `<button type="button" class="sim2-fmt-tile ${active ? "on" : ""}" data-fmt="${esc(f.name)}" title="Filter map to ${esc(f.name)} creatives">
+                <div class="sim2-fmt-top">
+                  <span class="sim2-fmt-name">${esc(f.name)}</span>
+                  <b class="num ${good ? "sim2-pos" : "sim2-neg"}">${esc(roas1(f.roas))}</b>
+                </div>
+                <div class="sim2-fmt-bar"><i style="width:${Math.max(4, Math.min(100, Math.round(f.share * 100)))}%;background:${good ? "var(--pos)" : "var(--neg)"}"></i></div>
+                <div class="sim2-fmt-foot">
+                  <span class="num">${Math.round(f.share * 100)}% spend · ${f.count} ads</span>
+                  <span class="num">${Math.round(f.winRate)}% win</span>
+                </div>
+              </button>`;
+            }).join("")}
+          </div>
+        </div>` : ""}`;
+
+      box.querySelector("#dna-focus-win")?.addEventListener("click", () => {
+        S.clusterId = winCluster ? winCluster.id : "";
+        S.filter = "all";
+        S.density = "all";
+        drawClustersBar();
+        if (topWinner) selectNode(topWinner);
+        else drawMap();
+      });
+      box.querySelector("#dna-clone-win")?.addEventListener("click", () => {
+        try {
+          sessionStorage.setItem("aib-creative-prefill", JSON.stringify({
+            source: "simulator_dna",
+            angle: (winCluster && winCluster.label) || (topWinner && topWinner.angle) || "",
+            format: (topWinner && topWinner.format) || "static",
+            reference_ad: topWinner ? topWinner.name : "",
+            notes: `Clone winning creative DNA (${roas1(winCluster ? winCluster.avg_roas : topWinner.roas)} ROAS).`,
+          }));
+        } catch (e) {}
+        if (window.UI && UI.toast) UI.toast("Winning Creative DNA loaded — opening Creative Studio.", "ok");
+        location.hash = "#creative-static";
+      });
+      box.querySelector("#dna-focus-leak")?.addEventListener("click", () => {
+        S.clusterId = leakCluster ? leakCluster.id : "";
+        S.filter = "sub_breakeven";
+        host.querySelector("#sv-filter").value = "sub_breakeven";
+        drawClustersBar();
+        drawMap();
+      });
+      box.querySelector("#dna-fix-live")?.addEventListener("click", () => { if (onJumpToLive) onJumpToLive(null); });
+      box.querySelector("#dna-open-prop")?.addEventListener("click", () => {
+        if (ST.nav && ST.nav.switchTab) ST.nav.switchTab("proposed");
+      });
+      box.querySelector("#dna-open-upload")?.addEventListener("click", () => {
+        if (ST.nav && ST.nav.switchTab) ST.nav.switchTab("upload");
+      });
+      box.querySelectorAll("[data-fmt]").forEach((btn) => {
+        btn.onclick = () => {
+          const v = btn.dataset.fmt.toLowerCase();
+          S.search = S.search === v ? "" : v;
+          const inp = host.querySelector("#sv-search");
+          if (inp) inp.value = S.search;
+          drawDnaPlaybook();
+          drawMap();
+        };
+      });
     }
 
     function drawClustersBar() {
@@ -1067,7 +1250,8 @@
       bar.querySelectorAll("[data-cid]").forEach((b) => {
         b.onclick = () => {
           S.clusterId = b.dataset.cid;
-          drawClustersBar();
+          drawDnaPlaybook();
+      drawClustersBar();
           drawMap();
         };
       });
@@ -1107,6 +1291,7 @@
         </div>`;
       } else btBox.innerHTML = "";
 
+      drawDnaPlaybook();
       drawClustersBar();
       if (!S.selectedId && S.data.nodes && S.data.nodes.length) {
         const first = S.data.nodes.find((n) => n.is_live) || S.data.nodes[0];

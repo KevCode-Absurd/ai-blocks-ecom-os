@@ -1088,7 +1088,7 @@
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   const ORDER = [
-    "brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat",
+    "brand-overview", "agent-os", "simulator", "control-center", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat",
     "crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding",
     "today", "manager", "actions", "analysis", "plan", "launch", "playbooks", "history",
     "google-overview", "google-keywords", "google-audit",
@@ -1096,7 +1096,7 @@
     "seo-geo", "seo-audit", "seo-content",
     "lp-builder", "lp-cro", "lp-speed",
     "ret-overview", "ret-email", "ret-flows", "ret-messages",
-    "profit", "budget", "pacing", "stock", "experiments", "signals", "lift", "simulator", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
+    "profit", "budget", "pacing", "stock", "experiments", "signals", "lift", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
     "data", "sources", "inputs", "shipping", "costs", "capi", "memory", "learn", "rules", "log", "traces", "people", "access", "setup", "settings",
   ];
   const GROUP_ORDER = [null, "Clients & pipeline", "Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS", "Weekly review", "Setup & data"];
@@ -1124,7 +1124,7 @@
     "ret-messages": "Email & SMS",
     profit: "Weekly review", budget: "Weekly review", pacing: "Weekly review",
     stock: "Weekly review", experiments: "Weekly review", signals: "Weekly review", lift: "Weekly review",
-    simulator: "Weekly review", lessons: "Weekly review", valuerules: "Weekly review", ads: "Weekly review",
+    lessons: "Weekly review", valuerules: "Weekly review", ads: "Weekly review",
     agent: "Weekly review", approvals: "Weekly review", goals: "Weekly review",
     data: "Setup & data", sources: "Setup & data", inputs: "Setup & data", shipping: "Setup & data",
     costs: "Setup & data", capi: "Setup & data", memory: "Setup & data", learn: "Setup & data",
@@ -1671,7 +1671,8 @@
     let custom = null;
     try { custom = JSON.parse(sess.get("aib-range-custom") || "null"); } catch (e) { custom = null; }
     let opens = (window.K && window.K.prefs && window.K.prefs.get("opens")) || "today";
-    if (state.brand && state.brand.demo && (opens === "today" || opens === "yesterday")) opens = "30d";   // a demo brand has no live day
+    const lagDays = state.brand && state.brand.data_to ? Math.max(0, dates.days(state.brand.data_to, todayIso()) - 1) : 0;
+    if ((opens === "today" || opens === "yesterday") && ((state.brand && state.brand.demo) || lagDays > 1)) opens = "7d";
     state.range = computeRange(sess.get("aib-range-pick") || opens, custom);
     const long = (iso) => fmt.date(iso, { year: true });
     const span = (a, b) => (a === b ? long(a) : fmt.range(a, b));
@@ -2217,12 +2218,29 @@
     renderTapeFromData(items, syncInfo);
   }
 
+  function paintHealthPill(hdata) {
+    const hp = document.getElementById("health-pill");
+    if (!hp || !hdata) return;
+    const ov = hdata.overall || "ok";
+    hp.classList.remove("ok", "warn", "broken");
+    hp.classList.add(ov);
+    const sp = hp.querySelector("span");
+    if (sp) {
+      sp.textContent = hdata.broken_count > 0
+        ? `${hdata.broken_count} broken`
+        : (hdata.warn_count > 0 ? `${hdata.warn_count} check` : "Healthy");
+    }
+    hp.title = hdata.summary || "System health & Control Plane";
+  }
+  window.AIB_HEALTH_REFRESH = paintHealthPill;
+
   let agentInfo = null;
   async function buildStatus() {
     const st = document.getElementById("status"), pillEl = document.getElementById("agent-pill");
-    let ag = null, act = null, log = null;
-    try { [ag, act, log] = await Promise.all([api("/api/agent").catch(() => null), api("/api/actions").catch(() => null), api("/api/log?limit=60").catch(() => null)]); }
+    let ag = null, act = null, log = null, hlth = null;
+    try { [ag, act, log, hlth] = await Promise.all([api("/api/agent").catch(() => null), api("/api/actions").catch(() => null), api("/api/log?limit=60").catch(() => null), api("/api/desk/control/health").catch(() => null)]); }
     catch (e) { /* status stays quiet */ }
+    if (hlth) paintHealthPill(hlth);
     agentInfo = ag;
     const online = !!(ag && ag.ready);
     const dry = act ? act.dry_run !== false : true;
