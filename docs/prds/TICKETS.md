@@ -98,3 +98,26 @@
 | T12.10 | Phase 12 | PRD-11 | QA | `test_crm.py`, `test_crm_console.py`, `test_crm_coach.py`; console, models, pack and desktop suites; browser check at desktop and phone widths | DONE |
 | T12.11 | Phase 12 | PRD-11 | Docs | `docs/pack/CRM.md` (in the pack), this PRD, CRM sections in the pack README, INSTRUCTIONS and the agency skill | DONE |
 | T12.12 | Phase 12 | PRD-11 | Coordinator | Link `CRM.md` from `HOW_IT_WORKS.md`, review, commit | DONE (linked; commit waits for the owner) |
+
+---
+
+## Phase 13–16: Predictive Creative Vector Simulator (PRDs 13–16)
+
+| Ticket | Phase | PRD | Owner | Scope | Status |
+|---|---|---|---|---|---|
+| T13.1 | Phase 13 | PRD-13 | Core Engine | DuckDB feature extraction & lifecycle trajectory builder with strict `cutoff_date` isolation (`core/sim/vector_store.py`) | DONE |
+| T13.2 | Phase 13 | PRD-13 | Core Engine | Dual-space encoder (`v_sem` via `gemini-embedding-001` + structured features + offline fallback; `v_perf` lifecycle/elasticity/fatigue; `v_joint`) + SVD 3D/2D projection basis | DONE |
+| T13.3 | Phase 13 | PRD-13 | Core Engine | Ad -> Ad Set -> Campaign spend-weighted centroid roll-up, bucket classifier, cosine k-NN neighbor engine, companion DuckDB persistence | DONE |
+| T13.4 | Phase 13 | PRD-13 | Core + UI | 30-day walk-forward backtest scorer + interactive 3D rotatable Canvas / 2D toggle Vector Map tab in `#simulator` | DONE |
+| T14.1 | Phase 14 | PRD-14 | Path 1 | Live entity discovery & hierarchical Campaign -> Ad Set -> Ad composite tree (`core/sim/live_forecast.py`) | DONE |
+| T14.2 | Phase 14 | PRD-14 | Path 1 | Own-overweighted trajectory & budget-elasticity forecaster with `meta_activity_log` awareness, hold-up vs taper-off verdicts, p20/p80 bands | DONE |
+| T14.3 | Phase 14 | PRD-14 | Path 1 | `/api/desk/sim2/live` and `/api/desk/sim2/live/forecast` routes + 30d backtest accuracy validation | DONE |
+| T14.4 | Phase 14 | PRD-14 | Path 1 UI | Live Campaigns tab (composite tree, single-ad isolation, budget slider, horizon & ROAS/Revenue/GP chart, neighbor drawer) | DONE |
+| T15.1 | Phase 15 | PRD-15 | Path 2 | Gemini 4 Neon Vision creative scanner (`core/sim/upload_sim.py`) with SHA-256 disk cache and offline deterministic fallback | DONE |
+| T15.2 | Phase 15 | PRD-15 | Path 2 | Live `v_sem` encoding, frozen-basis 3D/2D map projection, Meta winner-take-most consolidated campaign batch aggregator | DONE |
+| T15.3 | Phase 15 | PRD-15 | Path 2 | Empirical With vs Without Optimizations lift engine (placements, targeting, campaign placement, enhancements OFF, budget pacing) + `/api/desk/sim2/upload/simulate` | DONE |
+| T15.4 | Phase 15 | PRD-15 | Path 2 UI | Upload & Test tab (single/batch drag-and-drop, Gemini breakdown cards, live Vector Map overlay, Single vs Consolidated, With vs Without chart & waterfall) | DONE |
+| T16.1 | Phase 16 | PRD-16 | Path 3 | Account baseline calculator & multi-source proposal aggregator (`plan_next` + `creative_studio` + vector-cluster opportunity miner in `core/sim/proposed_sim.py`) | DONE |
+| T16.2 | Phase 16 | PRD-16 | Path 3 | Proposal time-trajectory & budget-tier simulator with demographic/audience multipliers and `+%` lift vs account baseline | DONE |
+| T16.3 | Phase 16 | PRD-16 | Path 3 | `/api/desk/sim2/proposed` and `/api/desk/sim2/proposed/simulate` routes | DONE |
+| T16.4 | Phase 16 | PRD-16 | Path 3 UI | Proposed Campaigns tab (proposal cards, Proposed vs Baseline time & budget charts, interactive tuning, Load in Launch handoff) | DONE |

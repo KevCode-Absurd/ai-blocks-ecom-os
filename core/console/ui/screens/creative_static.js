@@ -761,6 +761,20 @@
       return;
     }
     if (my !== S.token || !el.isConnected) return;
+    // Accept prefill handoffs from Simulator / Vector Map / Proposals
+    try {
+      const rawPre = sessionStorage.getItem("aib-creative-prefill");
+      if (rawPre) {
+        sessionStorage.removeItem("aib-creative-prefill");
+        const pre = JSON.parse(rawPre);
+        if (pre.mode && WORKFLOWS.some((w) => w.value === pre.mode)) S.mode = pre.mode;
+        if (pre.angle) S.angle = String(pre.angle);
+        if (pre.product) S.product = String(pre.product);
+        if (pre.avatar) S.avatar = String(pre.avatar);
+        if (pre.count) S.count = Number(pre.count) || S.count;
+        K.toast(`Pre-filled Static Ads Studio: ${pre.title || pre.angle || pre.mode}. Click Generate to build creatives.`, "ok");
+      }
+    } catch (e) { /* ignore */ }
     draw();
   }
 

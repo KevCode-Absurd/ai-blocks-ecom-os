@@ -83,6 +83,7 @@
 
   /* ---------------------------------------------------------------- module state (kept across visits) */
   const S = {
+    ptab: store.get("aib-sim-ptab") || "vector", legacyReady: false,
     view: store.get("aib-sim-view") || "spend", info: null, now: null, cv: null,
     sp: { id: null, spend: null, mode: store.get("aib-sim-spmode") === "roas" ? "roas" : "profit" }, nowBusy: null, policy: null, run: null, runBusy: false,
     wi: { rule: null, months: 12, knobs: {}, cache: new Map(), sweepTok: 0 },
@@ -175,23 +176,89 @@
     return close;
   }
 
+  const PRIMARY_TABS = [
+    { value: "vector", label: "Vector Map" },
+    { value: "live", label: "Live Campaigns" },
+    { value: "upload", label: "Upload & Test" },
+    { value: "proposed", label: "Proposed Campaigns" },
+    { value: "legacy", label: "Rules & Replay" },
+  ];
+
   /* ================================================================ render */
   async function render(el, ctx) {
     ensureCss();
+    if (window.SIM2 && SIM2.ensureCss) SIM2.ensureCss();
     api = (p, o) => ((ctx && ctx.api) || window.UI.api)(p, o);
+    if (!PRIMARY_TABS.some((t) => t.value === S.ptab)) S.ptab = "vector";
+    if (!VIEWS.some((v) => v.value === S.view)) S.view = "spend";
+
+    el.innerHTML = `<div class="sim2-shell">
+      <div class="simulator-head"><div id="sim-ptabs"></div></div>
+      <div id="sim-global-dates"></div>
+      <div id="sim2-stage"></div>
+      <div id="sim-legacy-wrap" hidden></div>
+    </div>`;
+
+    const stage = el.querySelector("#sim2-stage");
+    const legacyWrap = el.querySelector("#sim-legacy-wrap");
+    const ptabsEl = el.querySelector("#sim-ptabs");
+    const globalDatesEl = el.querySelector("#sim-global-dates");
+    S.legacyReady = false;
+
+    const mountPrimary = (tab, preselect) => {
+      S.ptab = tab;
+      store.set("aib-sim-ptab", tab);
+      UI.charts.segmented(ptabsEl, PRIMARY_TABS, S.ptab, (v) => mountPrimary(v), { label: "Simulator mode" });
+      if (tab === "legacy") {
+        globalDatesEl.hidden = true;
+        stage.hidden = true;
+        legacyWrap.hidden = false;
+        if (!S.legacyReady) mountLegacy(legacyWrap, ctx);
+        return;
+      }
+      globalDatesEl.hidden = false;
+      legacyWrap.hidden = true;
+      stage.hidden = false;
+      if (!window.SIM2) {
+        stage.innerHTML = '<div class="sim2-card"><p class="sim2-neg">Simulator v2 module failed to load.</p></div>';
+        return;
+      }
+      if (SIM2.mountGlobalDateBar) {
+        SIM2.mountGlobalDateBar(globalDatesEl, () => mountPrimary(S.ptab));
+      }
+      const nav = {
+        switchTab: (nextTab, opts) => mountPrimary(nextTab, opts),
+        refreshGlobalBar: () => SIM2.mountGlobalDateBar && SIM2.mountGlobalDateBar(globalDatesEl, () => mountPrimary(S.ptab)),
+      };
+      if (tab === "vector") {
+        SIM2.renderVectorTab(stage, api, (eid, lvl) => mountPrimary("live", { entity_id: eid, level: lvl }), nav);
+      } else if (tab === "live") {
+        SIM2.renderLiveTab(stage, api, preselect, nav);
+      } else if (tab === "upload") {
+        SIM2.renderUploadTab(stage, api, preselect, nav);
+      } else if (tab === "proposed") {
+        SIM2.renderProposedTab(stage, api, preselect, nav);
+      }
+    };
+
+    mountPrimary(S.ptab);
+  }
+
+  async function mountLegacy(el, ctx) {
+    S.legacyReady = true;
     K.skeleton(el, "dashboard");
     try {
       S.info = S.info || await api("/api/sim/info");
     } catch (e) {
+      S.legacyReady = false;
       el.replaceChildren();
       const box = document.createElement("div");
       el.append(box);
-      K.emptyState(box, { art: "plug", title: "The simulator could not start", action: { label: "Try again", onClick: () => render(el, ctx) } });
+      K.emptyState(box, { art: "plug", title: "The simulator could not start", action: { label: "Try again", onClick: () => mountLegacy(el, ctx) } });
       box.querySelector(".k-empty h3").title = e.message;
       return;
     }
     const I = S.info;
-    if (!VIEWS.some((v) => v.value === S.view)) S.view = "spend";
     el.innerHTML = `<div class="simulator-root" data-v="${esc(S.view)}">
       <div id="sim-hdr"></div>
       <div class="simulator-head"><div id="sim-view"></div><span class="simulator-meta">Data to ${esc(day(I.last_day, true))}</span></div>
@@ -1692,7 +1759,7 @@
     label: "Simulator",
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>',
     render,
-    keywords: "what-if response curve rules replay drivers regression",
-    about: "What a budget change would do (each campaign's response curve with a likely range), what the agent's rules would have earned over the last 12 months, a replay of any period, and which drivers move your results. Everything is worked out in code; nothing here talks to Meta.",
+    keywords: "vector map creative similarity what-if live forecast upload optimize proposed campaign response curve rules replay drivers regression",
+    about: "Dual-space creative vector map (semantic and performance similarity), live campaign/ad-set/ad trajectory forecasts, pre-launch upload simulator (with vs without account optimizations), agent-proposed campaign forecasts vs account baseline, and historical rule replay. Nothing here talks to Meta.",
   });
 })();

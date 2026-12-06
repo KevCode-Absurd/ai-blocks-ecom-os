@@ -189,7 +189,12 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
     cache = speed.ApiCache()
     try:
-        bundles = bundles or speed.Bundles(UI)
+        if bundles is None:
+            cache_dir = None
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                import tempfile  # noqa: PLC0415
+                cache_dir = Path(tempfile.gettempdir()) / "aiblocks-console-bundle-cache"
+            bundles = speed.Bundles(UI, cache_dir=cache_dir)
         bundles.fresh()
         print(f"  bundles: {bundles.info.get('files')} files in {len(bundles.info.get('bundles', []))} bundles, "
               f"{bundles.info.get('gzip_bytes', 0) // 1024} KB gzipped ({bundles.info.get('ms')} ms)")
@@ -206,12 +211,13 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             return "core"
         if p in SHORT_CACHED_GET:
             return "short"
-        if p.startswith("desk/") and "live" not in p:
+        if p.startswith("desk/"):
             from core.console import desk_routes  # noqa: PLC0415
             desk_routes.load()
             fn = desk_routes.GET.get(p)
             if fn is not None and not getattr(fn, "nocache", False) and not getattr(fn, "live", False):
-                return "short" if getattr(fn, "short", False) else "desk"
+                if "live" not in p or getattr(fn, "cacheable", False):
+                    return "short" if getattr(fn, "short", False) else "desk"
         return None
 
     class H(BaseHTTPRequestHandler):
@@ -228,14 +234,17 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
         def _send(self, code, body, ctype="application/json", cache_control="no-store", gz_body=None, headers=()):
             data = None
-            if code == 200 and self._ckey is not None and not isinstance(body, bytes):   # cached as JSON, before scrub
-                data = json.dumps(body, ensure_ascii=False, default=str).encode()
-                cache.put(self._ckey, data, self._cgen)
+            if code == 200 and self._ckey is not None and not isinstance(body, bytes):   # cached as compact JSON + pre-gzipped bytes
+                data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode()
+                gz_cached = speed.gz(data) if speed.compressible(ctype, len(data)) else None
+                cache.put(self._ckey, (data, gz_cached), self._cgen)
+                if gz_body is None and not getattr(self, "_nomoney", False):
+                    gz_body = gz_cached
             self._ckey = None
             if getattr(self, "_nomoney", False) and not isinstance(body, bytes):   # costs and profit hidden by the owner
-                body, data = access.scrub(body), None
+                body, data, gz_body = access.scrub(body), None, None
             if data is None:
-                data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
+                data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode()
             enc = None
             if (gz_body is not None or speed.compressible(ctype, len(data))) and speed.accepts_gzip(self.headers):
                 data, enc = (gz_body if gz_body is not None else speed.gz(data)), "gzip"
@@ -508,7 +517,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                             hit = cache.get(key, CACHE_TTL[kind])
                             self._xcache = "shared" if hit is not None else "miss"
                     if hit is not None:   # scrub stays per person: a person who may not see money gets it scrubbed
-                        return self._send(200, json.loads(hit) if self._nomoney else hit)
+                        raw_hit, gz_hit = hit if isinstance(hit, tuple) else (hit, None)
+                        return self._send(200, json.loads(raw_hit) if self._nomoney else raw_hit,
+                                          gz_body=None if self._nomoney else gz_hit)
                     self._ckey, self._cgen = key, cache.gen
                 if p.startswith("desk/"):   # the buyer's desk (PRD-buyer-desk.md): core/console/desk_routes.py
                     from core.console import desk_routes  # noqa: PLC0415
@@ -961,6 +972,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             from core.engine import coherence  # noqa: PLC0415
             with api.read_scope():   # built now, while the window opens: the first screen (Overall Brand) waits on it
                 coherence.cross_desk_summary(R())
+            if (R() / "outputs" / "sim_v2").is_dir():   # warm cached vector store in background so #simulator opens instantly
+                from core.sim import vector_store  # noqa: PLC0415
+                vector_store.build_vector_store(R(), allow_api=False)
         except Exception:  # noqa: BLE001  (the first desk request loads them again and reports the error)
             traceback.print_exc()
     from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415  (already loaded by api)

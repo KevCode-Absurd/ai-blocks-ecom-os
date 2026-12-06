@@ -1031,11 +1031,53 @@
   }
 
   /* ================================================================== cards and the person's layout */
-  function card({ id, title, help: hp, sub, tools, body, span, cls, hero } = {}) {
+  const EXPAND_ICO = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4M14 2l-5 5M6 14H2v-4M2 14l5-5"/></svg>';
+  let fsCardClose = null;
+  function expandCardNode(cardEl, bodyEl, title, sub) {
+    if (fsCardClose) fsCardClose();
+    if (UI.tip) UI.tip.hide();
+    const placeholder = document.createComment("k-expanded-body");
+    const parent = bodyEl.parentNode;
+    if (!parent) return;
+    parent.insertBefore(placeholder, bodyEl);
+    const closeBtn = h("button", { type: "button", class: "btn line sm", onclick: () => close() }, "✕ Close");
+    const host = h("div", { class: "k-fs-body" });
+    const modal = h("div", { class: "k-fs-modal", role: "dialog", "aria-modal": "true", "aria-label": title || "Expanded view" },
+      h("header", { class: "k-fs-head" },
+        h("div", null, title ? h("h2", null, title) : null, sub ? h("p", { class: "muted" }, sub) : null),
+        h("div", { class: "k-fs-acts" }, h("span", { class: "muted", style: { fontSize: "11.5px" } }, "Esc to close"), closeBtn)),
+      host);
+    const scrim = h("div", { class: "k-fs-scrim", onclick: (e) => { if (e.target === scrim) close(); } }, modal);
+    host.append(bodyEl);
+    document.body.append(scrim);
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    const onHash = () => close();
+    document.addEventListener("keydown", onKey, true);
+    addEventListener("hashchange", onHash);
+    requestAnimationFrame(() => { if (UI.charts && UI.charts.redraw) UI.charts.redraw(); });
+    function close() {
+      if (!scrim.isConnected) return;
+      document.removeEventListener("keydown", onKey, true);
+      removeEventListener("hashchange", onHash);
+      if (placeholder.parentNode) {
+        placeholder.parentNode.insertBefore(bodyEl, placeholder);
+        placeholder.remove();
+      }
+      scrim.remove();
+      fsCardClose = null;
+      requestAnimationFrame(() => { if (UI.charts && UI.charts.redraw) UI.charts.redraw(); });
+    }
+    fsCardClose = close;
+  }
+
+  function card({ id, title, help: hp, sub, tools, body, span, cls, hero, expand = true } = {}) {
     const b = h("div", { class: "k-body" });
+    const expBtn = (title && expand !== false)
+      ? h("button", { type: "button", class: "k-exp-btn", title: "Expand full screen", "aria-label": `Expand ${title} full screen`, onclick: () => expandCardNode(el, b, title, sub) }, html(EXPAND_ICO))
+      : null;
     const el = h("section", { class: ["card", "k-card", hero && "k-hero", cls], dataset: { card: id || "", span: String(span || 12) }, "aria-label": title || null },
       title || tools ? h("div", { class: "card-h" }, title ? h("h2", null, title) : null, hp ? help(hp) : null, sub ? h("span", { class: "k-sub" }, sub) : null,
-        h("span", { class: "grow" }), tools || null) : null, b);
+        h("span", { class: "grow" }), tools || null, expBtn) : null, b);
     if (typeof body === "function") body(b); else if (body) b.append(body);
     return el;
   }

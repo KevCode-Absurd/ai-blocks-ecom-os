@@ -319,12 +319,14 @@
     /** content: Node | string | array of Nodes. x,y are viewport coords of the point to sit above. */
     show(content, x, y) {
       const t = this.node;
-      t.replaceChildren(); append(t, [content]); t.hidden = false;
-      const r = t.getBoundingClientRect(), pad = 10;
+      t.replaceChildren(); append(t, [content]);
+      t.style.left = "0px"; t.style.top = "0px";
+      t.hidden = false;
+      const r = t.getBoundingClientRect(), pad = 12;
       let left = x - r.width / 2, top = y - r.height - 14;
       if (top < pad) top = y + 18;
-      left = clamp(left, pad, innerWidth - r.width - pad);
-      top = clamp(top, pad, innerHeight - r.height - pad);
+      left = clamp(left, pad, Math.max(pad, innerWidth - r.width - pad));
+      top = clamp(top, pad, Math.max(pad, innerHeight - r.height - pad));
       t.style.left = left + "px"; t.style.top = top + "px";
     },
     at(el, content) { const r = el.getBoundingClientRect(); this.show(content, r.left + r.width / 2, r.top); },
