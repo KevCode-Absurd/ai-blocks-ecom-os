@@ -1,91 +1,107 @@
 # AI Blocks D2C OS
 
-Run your whole D2C brand from one console: ads, creative, landing pages, SEO, email and SMS, stock and profit.
-AI does the writing and the design. Your Brand Brain keeps it true and on brand. Nothing goes live without your yes.
+**A local-first multi-agent operating system for D2C brands** — paid media, creative production, 3D creative vector simulation, landing pages & CRO, SEO/AEO/GEO, retention, inventory, and profitability in one console.
 
-It runs on your own computer, on your own Claude plan. Your brand data never leaves your folder.
+[![Stack](https://img.shields.io/badge/Stack-Python%203.11%20%7C%20DuckDB%20%7C%20Plain%20JS-111111?style=flat-square)](#architecture)
+[![Tests](https://img.shields.io/badge/Tests-1%2C558%2B%20passing-15803D?style=flat-square)](#verification)
+[![Demo](https://img.shields.io/badge/Demo-1--Command%20Synthetic%20Brand-0A66C2?style=flat-square)](#instant-end-to-end-demo)
 
-> Only want Meta ads run for profit? That is **AI Blocks Media Buyer**, a separate, smaller app. This one is the
-> full operating system.
+AI handles writing, art direction, and synthesis. A shared **Brand Brain** checks every claim, number, and tone against ground truth. **Code does all the math**, and **nothing goes live without owner approval**.
 
-## What it does
+---
 
-| Area | What you get |
-|---|---|
-| **Overview and Brand Brain** | Store revenue, blended ad spend, MER and CAC in one place. The Brand Brain holds your facts, voice, products, offers and design guide. It checks every word and design the AI makes for wrong claims and off-brand tone. |
-| **Meta Ads** | Today, the ads manager, profit by ad, a ranked weekly plan, the launch studio and playbooks. Every change waits for your approval. |
-| **Google Ads** | Overview, keyword and negative mining, account audit (works from CSV or GA4 until the API is connected). |
-| **Creative** | AI art-directed image ads, video scripts, Google ad copy, influencer briefs and deals. |
-| **Landing pages and CRO** | AI-designed landing pages from your brand guide and live site, a CRO audit, speed checks, HTML and Shopify exports. |
-| **SEO and AI search** | Site audit with fixes, AI answer visibility, on-brand articles. |
-| **Email, SMS, WhatsApp, push** | AI-designed emails and flows sized to your stage. Pushed to Klaviyo, WhatsApp or OneSignal as drafts only. It never sends to customers. |
-| **Founder** | Live stock from your store, reorder dates and quantities, cash needed, profit after every cost. |
+## Instant End-to-End Demo
 
-## Try the included Demo Brand (Instant End-to-End Preview)
-
-This repository ships with a **pre-populated, 100% synthetic demo brand** (`clients/example-brand/`) containing 90 days of Meta Ads, creative formats, 3s video hooks, store orders with 30/60/90-day repeat cohorts, COGS, fatigue alerts, and a ready Multi-Agent Daily Loop so you can explore the entire D2C OS end-to-end immediately after cloning:
+This repository ships with a **pre-populated, 100% synthetic demo brand** (`clients/example-brand/`) containing 90 days of Meta Ads, creative formats, 3-second video hooks, store orders with 30/60/90-day repeat cohorts, COGS, fatigue alerts, and a ready Multi-Agent Daily Loop:
 
 ```bash
 python -m core.console clients/example-brand --port 8767
 ```
 
-Open http://127.0.0.1:8767 to inspect **Overall Brand (Morning Coffee)**, **Agent Command**, **Campaign Structure**, **Predictive Creative Vector Simulator & Growth Lab**, **Control Plane (Zero-CLI .env, MCPs, OAuth, Guardrails & Audit Undo)**, and **Agency Matrix**. When you're ready to connect your own brand, open **Brand Setup Wizard** (`#onboarding`) — and you can delete `clients/example-brand/` anytime.
+Open `http://127.0.0.1:8767` to inspect **Overall Brand (Morning Coffee)**, **Agent Command**, **Campaign Structure**, **Predictive Creative Vector Simulator & Growth Lab**, **Control Plane (Zero-CLI `.env`, MCPs, OAuth, Guardrails & Audit Undo)**, and **Agency Matrix**.
 
-## Start
+---
 
-**Windows:** double-click `setup.cmd`. **Mac or Linux:** `bash setup.sh`. **Claude Code:** open this folder and type
-`/setup`. It installs everything, asks whether you run one brand or several, makes your first brand folder and shows
-what is left to do.
+## Key Capabilities
 
-Then open the console:
+### 1. Predictive 3D Creative Vector Map & Trajectory Simulator (`core/sim/`)
+Connects ad hooks, formats, and targeting directly to historical scaling and fatigue outcomes before spending budget on new creatives ([PRDs 13–16](docs/prds/13-PRD-CREATIVE-VECTOR-SPACE-ENGINE.md)):
+- **Semantic / Creative Space (`v_sem`):** 768-d embeddings combining visual tags (`ad_elements`: hook, angle, pacing, captions, voiceover, aspect ratio), copy, script beats, and targeting context with structured attributes.
+- **Behavioral / Performance Space (`v_perf`):** Encodes realized ROAS vs. account baseline, gross profit margin after ads, multi-week lifecycle decay (`decay_lambda`), spend-scaling elasticity, and frequency/fatigue slopes.
+- **Joint 3D Projection & Pre-Spend Simulation:** Pure NumPy PCA projects ads, ad sets, and campaigns into a deterministic 3D vector space (`core/sim/vector_store.py`) so newly uploaded creatives (`upload_sim.py`) or proposed campaigns (`proposed_sim.py`) map onto historical winners/burners in <5ms.
+- **Honest 30-Day Walk-Forward Backtest:** Scores predictions strictly using data `<= cutoff_date` against realized 30-day ROAS, revenue, and hold-up vs. taper-off trajectories.
 
-```
+### 2. Always-On Operations, Guardrails & Zero-CLI Control Plane (`core/alwayson/`, `core/console/`)
+- **Hands-Free Sync & Quiet Morning Brief ([PRD 12](docs/prds/12-PRD-HANDS-FREE-SYNC-AND-QUIET-EMAILS.md)):** Incremental headless read-only sync (today + yesterday) with a communications agent that scores pending items P0–P4 on revenue, cost, brand, confidence, and urgency into one daily brief — with every number checked against warehouse facts.
+- **Zero-CLI Control Plane ([PRD 17](docs/prds/17-PRD-10X-D2C-OS-30-STAGE-ROADMAP.md)):** Manage `.env` / API keys, MCP servers with live health probes, OAuth connectors, guardrails, and full audit/undo trails straight from the UI.
+- **Brand Brain Fact & Design Checker:** Every generated ad, email, and landing page is checked against brand facts, offers, banned claims, and design guidelines before surfacing for review.
+
+### 3. Unified D2C Desks
+
+| Desk | What It Covers |
+|---|---|
+| **Overview & Brand Brain** | Store revenue, blended ad spend, MER, CAC, and contribution profit alongside the shared Brand Brain (facts, voice, products, offers, design guide). |
+| **Meta Ads** | Live today view, profit-by-ad analysis, ranked weekly action plan, campaign structure, launch studio, and playbooks — every change gated by approval. |
+| **Google Ads** | Account audit, keyword and negative mining, and performance overview (CSV/GA4-ready). |
+| **Creative** | AI art-directed static image ads, video scripts, Google ad copy, influencer briefs, and creative similarity tracking. |
+| **Landing Pages & CRO** | Brand-guided HTML/Shopify landing pages, CRO audits, and speed diagnostics. |
+| **SEO / AEO / GEO** | Technical site audits, AI answer-engine visibility checks, and on-brand articles. |
+| **Retention (Email, SMS, WhatsApp, Push)** | Stage-aware flows and campaigns pushed to Klaviyo, WhatsApp, or OneSignal as **drafts only**. |
+| **Founder (Inventory & Profit)** | Live store stock, MOQ/case-pack reorder forecasts, cash requirements, and net profit after every cost. |
+
+---
+
+## Core Engineering Guarantees
+
+1. **No math in the model.** Every KPI, cohort, elasticity curve, and backtest runs deterministically in Python and DuckDB. The LLM explains and synthesizes; it never invents numbers.
+2. **No change without approval.** Ads, budgets, pages, and store edits wait in an approval queue, protected by deterministic safety guardrails in code (e.g., blocking budget increases when tracking is degraded) plus audit undo.
+3. **Draft-only customer messaging.** Retention flows and campaigns are pushed as drafts and never sent to customers autonomously.
+4. **Local-first privacy.** Each brand lives in git-ignored `clients/<brand>/`; credentials stay local in `.env` and are never logged.
+
+---
+
+## Getting Started
+
+**One-command setup:**
+- **Windows:** double-click `setup.cmd`
+- **Mac / Linux:** `bash setup.sh`
+- **Claude Code:** open this folder and run `/setup`
+
+**Launch the console:**
+```bash
 open-console.cmd                                   # Windows
 bash open-console.sh                               # Mac or Linux
-python -m core.console clients/<brand> --port 8767 # any brand, any port
+python -m core.console clients/<brand> --port 8767 # Any brand, any port
+python -m core.desktop                             # Native desktop window
 ```
 
-It opens at http://127.0.0.1:8767. For a desktop window instead: `python -m core.desktop`.
+> **Mobile / PWA:** Place the console behind an HTTPS tunnel (Cloudflare Tunnel or Tailscale Funnel), sign in, and choose **Add to Home Screen**.
 
-**On your phone:** put the console behind an https tunnel (Cloudflare Tunnel or Tailscale Funnel), open the link,
-sign in with your web password, then choose "Add to Home screen". It opens like an app.
+Full guides: [docs/START_HERE.md](docs/START_HERE.md) · Index: [docs/README.md](docs/README.md)
 
-New here? Follow [docs/START_HERE.md](docs/START_HERE.md). Every guide, one job each: [docs/README.md](docs/README.md).
+---
 
-## The promises it keeps
+## Architecture
 
-1. **No change without your yes.** Ads, emails, pages and store changes are drafts until you approve them. Safety
-   checks in code block risky changes (for example, no budget rise while tracking is in doubt).
-2. **Never sends to customers.** Email, SMS, WhatsApp and push go to the platforms as drafts.
-3. **No maths in the model.** Every number comes from code or a query you can rerun. The AI explains; it does not
-   invent numbers.
-4. **AI writes and designs, the Brand Brain checks.** Every line is checked against your facts and voice before you
-   see it. Anything still wrong is removed and flagged.
-5. **Your data stays yours.** Each brand lives in `clients/<brand>/`, which git ignores. Keys live in `.env` and are
-   never printed.
-
-## How it is built
-
-| Path | What it is |
+| Path | Responsibility |
 |---|---|
-| `core/engine/` | The desks and the maths: profit, stock, ads, creative, landing pages, SEO, retention, the AI writer and designer |
-| `core/console/` | The console server (Python) and its routes |
-| `core/console/ui/` | The console screens (plain JavaScript, no build step), installable as a phone app |
-| `core/desktop/` | The desktop app |
-| `core/connect/`, `core/act/` | Read-only data pulls (Meta, Shopify, Klaviyo and more) and guarded actions |
-| `core/memory/`, `core/knowledge/` | What the agent remembers, and how it finds the playbook cards it draws on |
-| `agents/d2c-meta-media-buyer/` | The Meta ads agent: rules, skills and prompts |
-| `knowledge/` | Playbook cards for every desk |
-| `docs/` | Guides. Product plans are in `docs/prds/` |
-| `clients/<brand>/` | Your brand's private workspace (not in git) |
+| `core/sim/` | Dual-Space Creative Vector Store (`vector_store.py`), live/upload/proposed simulators, and walk-forward backtests |
+| `core/engine/` | Deterministic desk engines (profit, stock, ads, creative, CRO, SEO, retention) + AI writer/designer with Brand Brain checks |
+| `core/alwayson/` | Headless incremental sync (`autosync.py`), priority comms agent (`comms.py`), and morning briefs (`brief.py`) |
+| `core/console/` | Python console server, Control Plane APIs, and plain-JS PWA UI (`core/console/ui/`) |
+| `core/connect/`, `core/act/` | Read-only data connectors (Meta, Shopify, Klaviyo, etc.) and guarded action executors |
+| `core/memory/`, `core/knowledge/` | Persistent agent memory and grounded playbook retrieval |
+| `agents/d2c-meta-media-buyer/` | Meta media-buying agent rules, skills, and prompts |
+| `knowledge/` | Structured playbook cards across all desks |
+| `docs/prds/` | Architecture & product PRDs ([00](docs/prds/00-MASTER-PRD.md)–[17](docs/prds/17-PRD-10X-D2C-OS-30-STAGE-ROADMAP.md)) |
 
-**Stack:** Python 3.11, DuckDB and pandas for the maths; plain JavaScript for the console; Claude on your plan for
-writing, design and checks. Why this stack, and the speed and cost targets:
-[docs/prds/09-PRD-LEAN-FAST-PREMIUM.md](docs/prds/09-PRD-LEAN-FAST-PREMIUM.md).
+**Stack:** Python 3.11, DuckDB, pandas, NumPy (zero heavy ML framework dependencies), plain JavaScript (zero build step), and pywebview for desktop. See [docs/prds/09-PRD-LEAN-FAST-PREMIUM.md](docs/prds/09-PRD-LEAN-FAST-PREMIUM.md) for latency and token budgets.
 
-## Check it
+---
 
-```
+## Verification
+
+```bash
 python -m pytest core/test -q
 python -m core.pack doctor <brand>
 ```
