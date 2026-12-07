@@ -259,17 +259,14 @@ def margin_mode(con) -> str:
     return "ROAS_MER_FALLBACK"
 
 
-def build_orders(con, raw: set[str], brand: str, brand_root: Path | None = None) -> dict:
-    con.execute("DELETE FROM orders_enriched")
-    if "store_order_lines" not in raw:
-        return {"orders_enriched": 0, "margin_mode": margin_mode(con)}
+def _cost_order_lines(con, raw: set[str], brand: str, df_raw: pd.DataFrame, brand_root: Path | None = None) -> tuple[pd.DataFrame, str, list[str], str]:
     from core.engine.products import normalize
-    df = normalize(_df(con, "store_order_lines").drop(columns=["_row_key", "_row_hash"], errors="ignore"))
+    df = normalize(df_raw.drop(columns=["_row_key", "_row_hash"], errors="ignore"))
     for c in ("utm_source", "utm_medium", "utm_campaign", "utm_content", "customer_id", "payment_mode", "status", "product_group",
               "product_type", "sku", "product_name"):
         if c not in df.columns:
             df[c] = None
-    df["order_ts"] = pd.to_datetime(df.order_ts)
+    df["order_ts"] = pd.to_datetime(df.order_ts, format="mixed")
     for c in ("quantity", "price", "discount", "refund"):
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
     df["returned"] = df.returned.astype(str).str.lower().isin(["true", "1", "yes"])
@@ -296,19 +293,71 @@ def build_orders(con, raw: set[str], brand: str, brand_root: Path | None = None)
     g["unit_cogs"] = g["unit_cogs"] if "unit_cogs" in g else None
     g["margin_mode"] = mode
     g["source_system"] = "inputs/order_lines.csv"
-    cols = ["order_id", "line_id", "customer_key", "order_ts", "order_date", "sku", "product_name", "product_type", "product_group",
-            "quantity", "price", "discount", "net_revenue", "returned", "refund", "payment_mode", "is_cod", "status",
-            "utm_source", "utm_medium", "utm_campaign", "utm_content", "unit_cogs", "product_gp", "order_costs",
-            "returns_loss", "gross_profit", "margin_mode"]
-    con.register("_orders", g[cols])
-    con.execute(f"""INSERT INTO orders_enriched
-        SELECT o.*, COALESCE(t.is_promo_day, false), t.promo_event, o_src.src
-        FROM _orders o
-        LEFT JOIN ({DAY_TAGS}) t ON t.day = o.order_date
-        CROSS JOIN (SELECT 'inputs/order_lines.csv' AS src) o_src""")
-    con.unregister("_orders")
-    return {"orders_enriched": len(g), "margin_mode": mode, "notes": notes,
-            "cost_assumptions": (costs[-1][1] if isinstance(costs, list) else costs).source}
+    cost_src = (costs[-1][1] if isinstance(costs, list) else costs).source
+    return g, mode, notes, cost_src
+
+
+_ORDER_ENRICHED_COLS = [
+    "order_id", "line_id", "customer_key", "order_ts", "order_date", "sku", "product_name", "product_type", "product_group",
+    "quantity", "price", "discount", "net_revenue", "returned", "refund", "payment_mode", "is_cod", "status",
+    "utm_source", "utm_medium", "utm_campaign", "utm_content", "unit_cogs", "product_gp", "order_costs",
+    "returns_loss", "gross_profit", "margin_mode",
+]
+
+
+def _insert_orders_enriched(con, g: pd.DataFrame) -> None:
+    if g.empty:
+        return
+    con.register("_orders", g[_ORDER_ENRICHED_COLS])
+    try:
+        con.execute(f"""INSERT INTO orders_enriched
+            SELECT o.*, COALESCE(t.is_promo_day, false), t.promo_event, o_src.src
+            FROM _orders o
+            LEFT JOIN ({DAY_TAGS}) t ON t.day = o.order_date
+            CROSS JOIN (SELECT 'inputs/order_lines.csv' AS src) o_src""")
+    finally:
+        con.unregister("_orders")
+
+
+def build_orders(con, raw: set[str], brand: str, brand_root: Path | None = None) -> dict:
+    con.execute("DELETE FROM orders_enriched")
+    if "store_order_lines" not in raw:
+        return {"orders_enriched": 0, "margin_mode": margin_mode(con)}
+    df_raw = _df(con, "store_order_lines")
+    if df_raw is None or df_raw.empty:
+        return {"orders_enriched": 0, "margin_mode": margin_mode(con)}
+    g, mode, notes, cost_src = _cost_order_lines(con, raw, brand, df_raw, brand_root)
+    _insert_orders_enriched(con, g)
+    return {"orders_enriched": len(g), "margin_mode": mode, "notes": notes, "cost_assumptions": cost_src}
+
+
+def build_orders_window(con, raw: set[str], brand: str, lo: str, hi: str, brand_root: Path | None = None) -> dict:
+    """In-place windowed order upsert for [lo, hi] only (e.g. yesterday + today): avoids wiping/re-costing 10k+
+    historical lines on every quick refresh. Falls back to full build_orders when orders_enriched is empty."""
+    if "store_order_lines" not in raw:
+        return {"orders_enriched": 0, "margin_mode": margin_mode(con)}
+    existing = con.execute("SELECT count(*) FROM orders_enriched").fetchone()[0]
+    if not existing:
+        return build_orders(con, raw, brand, brand_root)
+    df_raw = con.execute(
+        """SELECT * EXCLUDE (_dlt_load_id, _dlt_id) FROM raw.store_order_lines
+           WHERE TRY_CAST(order_ts AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)""",
+        [lo, hi],
+    ).df()
+    con.execute("DELETE FROM orders_enriched WHERE order_date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)", [lo, hi])
+    if df_raw.empty:
+        return {"orders_enriched_window": 0, "margin_mode": margin_mode(con)}
+    # Also drop any matching order_id whose timestamp shifted into this window so PK (order_id, line_id) never collides
+    oids = sorted({str(x) for x in df_raw["order_id"].dropna().tolist() if str(x)})
+    if oids:
+        con.register("_win_oids", pd.DataFrame({"oid": oids}))
+        try:
+            con.execute("DELETE FROM orders_enriched WHERE order_id IN (SELECT oid FROM _win_oids)")
+        finally:
+            con.unregister("_win_oids")
+    g, mode, notes, cost_src = _cost_order_lines(con, raw, brand, df_raw, brand_root)
+    _insert_orders_enriched(con, g)
+    return {"orders_enriched_window": len(g), "margin_mode": mode, "notes": notes, "cost_assumptions": cost_src}
 
 
 def build_shipments(con, raw: set[str]) -> dict:
@@ -335,11 +384,12 @@ def build_shipments(con, raw: set[str]) -> dict:
 
 
 def build_window(brand_root: str | Path, lo: str | None, hi: str | None, *, orders: bool = False,
+                 orders_lo: str | None = None, orders_hi: str | None = None,
                  structure: bool = False, activity: bool = False, costs: bool = False, calendar: bool = False,
                  channels: bool = False) -> dict:
     """The build after a hands-free pull: meta_daily_insights for [lo, hi] only, and the order, cost, calendar,
-    channel, creative and change-log tables only when their files changed. One transaction, like build(). Every other
-    table is left as it is (a Resync or a first install runs the full build)."""
+    channel, creative and change-log tables only when their files changed. When orders_lo/orders_hi are provided and
+    costs did not change, updates only that date window of orders_enriched in place instead of wiping all history."""
     brand_root = Path(brand_root).resolve()
     con = warehouse.connect(brand_root / "warehouse.duckdb")
     try:
@@ -357,7 +407,10 @@ def build_window(brand_root: str | Path, lo: str | None, hi: str | None, *, orde
         if activity:
             out["meta_activity_log"] = build_activity(con, raw)
         if orders or costs:      # order margins are costed from the cost tables
-            out |= build_orders(con, raw, brand_root.name, brand_root)
+            if orders and not costs and orders_lo and orders_hi:
+                out |= build_orders_window(con, raw, brand_root.name, orders_lo, orders_hi, brand_root)
+            else:
+                out |= build_orders(con, raw, brand_root.name, brand_root)
         if orders or costs or channels:
             try:
                 from core.engine import blended

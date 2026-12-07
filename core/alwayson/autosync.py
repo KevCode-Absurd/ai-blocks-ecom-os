@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -50,6 +51,12 @@ FINAL_AFTER = "00:30"        # a pull of yesterday at or after this time today c
 RECHECK_DAYS = 7
 _RUNS: dict[str, dict] = {}  # brand -> {"thread": ..., "result": ...}: one pull per brand in this process
 _GUARD = threading.Lock()
+_TIER2_LOCK = threading.Lock()
+_TIER2_STATE: dict[str, dict] = {}
+_FATAL_PULL_RE = re.compile(
+    r"weekly limit|rate limit|credit balance|not logged in|unauthorized|invalid_token|\b401\b|\b403\b|claude_not_found|refused",
+    re.I,
+)
 
 
 def _state_path(root: Path) -> Path:
@@ -164,15 +171,23 @@ def _write_incoming(root: Path, item: str, part: int, args: dict, text: str, suf
     return out
 
 
-def _pull(run, items: list[dict], root: Path, tries: int = 3) -> dict:
-    """One headless read-only run; the Meta connector is sometimes still loading in a fresh session: try again."""
+def _pull(run, items: list[dict], root: Path, tries: int = 3, *, fast: bool = False) -> dict:
+    """One headless read-only run; retries only transient connector warmup failures, failing fast on quota/auth errors."""
     from core.act import mcp_runner
     r: dict = {}
+    model = mcp_runner.model_for(root, fast=fast)
     for attempt in range(1, tries + 1):
-        r = run.run_pull(items, cwd=root, timeout=600, model=mcp_runner.model_for(root))
-        if r.get("results") or r.get("waiting") == "budget" or attempt == tries or run is not mcp_runner:
+        r = run.run_pull(items, cwd=root, timeout=600, model=model)
+        err = str(r.get("error") or "")
+        if (
+            r.get("results")
+            or r.get("waiting") == "budget"
+            or (err and _FATAL_PULL_RE.search(err))
+            or attempt == tries
+            or run is not mcp_runner
+        ):
             break
-        time.sleep(8 * attempt)
+        time.sleep(min(6, 3 * attempt))
     return r
 
 
@@ -239,23 +254,120 @@ def _media_rounds(run, root: Path, acct: str, rounds: int, backfill: bool | None
     return {"saved": saved, "rounds": done}
 
 
-def _store_since(root: Path, include_y: bool, today: date, recheck: bool) -> tuple[date, date | None]:
-    """(first day of the store window, first day for Metabase's daily rows when a day is missing since the last held)."""
+def _store_since(root: Path, include_y: bool, today: date, recheck: bool, *, delta_only: bool = False) -> tuple[date, date | None]:
+    """(first day of the store window, first day for Metabase's daily rows when a day is missing since the last held).
+    When delta_only=True (Tier-1 fast refresh), strictly pulls [yesterday, today] (or [today, today] if yesterday is
+    already final) so Refresh stays fast; multi-day gaps are filled on Resync or Tier-2 nightly."""
     y = today - timedelta(days=1)
     since = y if include_y else today
     mb_since = None
-    try:
-        from core.connect.landing import read
-        d = read(Path(root) / "inputs" / "store_daily.csv")
-        if d is not None and not d.empty:
-            last = date.fromisoformat(str(d.date.max())[:10])
-            if last + timedelta(days=1) < since:
-                mb_since = last + timedelta(days=1)
-    except Exception:
-        pass
-    if recheck:
-        since = min(since, y - timedelta(days=13))      # cancellations and refunds keep changing a day for ~2 weeks
+    if not delta_only:
+        try:
+            from core.connect.landing import read
+            d = read(Path(root) / "inputs" / "store_daily.csv")
+            if d is not None and not d.empty:
+                last = date.fromisoformat(str(d.date.max())[:10])
+                if last + timedelta(days=1) < since:
+                    mb_since = last + timedelta(days=1)
+        except Exception:
+            pass
+        if recheck:
+            since = min(since, y - timedelta(days=13))      # cancellations and refunds keep changing a day for ~2 weeks
     return since, mb_since
+
+
+def tier2_status(root: Path) -> dict:
+    """Current background Tier-2 enrichment state for this brand (non-blocking, separate from Tier-1 KPI refresh)."""
+    k = str(Path(root).resolve())
+    with _TIER2_LOCK:
+        st = _TIER2_STATE.get(k)
+        return dict(st) if st else {"state": "idle", "stage": None, "started": None, "finished": None}
+
+
+def schedule_tier2(
+    root: Path,
+    *,
+    acct: str = "",
+    today: date | None = None,
+    include_creatives: bool = True,
+    include_nightly: bool = False,
+) -> dict:
+    """Run non-critical secondary enrichments asynchronously in the background AFTER Tier-1 numeric KPIs have landed:
+    new-ad creative metadata/thumbnails, cross-screen verification cache, stock/COGS/calendar, and value rules.
+    Never blocks the Refresh button or UI KPI rendering, and skips cleanly if already running for this brand."""
+    root = Path(root).resolve()
+    k = str(root)
+    if os.environ.get("ECOMOS_AI_OFF") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return tier2_status(root)
+    with _TIER2_LOCK:
+        cur = _TIER2_STATE.get(k) or {}
+        if cur.get("state") == "running":
+            return dict(cur)
+        st = {"state": "running", "stage": "queued", "started": _now(), "finished": None, "error": None}
+        _TIER2_STATE[k] = st
+
+    day = today or date.today()
+
+    def _set(stage: str | None = None, **kw) -> None:
+        with _TIER2_LOCK:
+            d = _TIER2_STATE.setdefault(k, {})
+            if stage is not None:
+                d["stage"] = stage
+            d.update(kw)
+
+    def _bg() -> None:
+        try:
+            # 1. Cross-screen verification cache (was blocking every quick pull synchronously)
+            _set("verify")
+            try:
+                from core.console import numbers_engine
+                numbers_engine.write_last_verify(root)
+            except Exception:
+                pass
+
+            # 2. New-ad creatives & thumbnails (ONLY when genuinely new ad/adset/campaign IDs appeared)
+            if include_creatives and acct:
+                try:
+                    from core.act import mcp_runner
+                    from core.connect import meta_mcp, meta_structure, sync as S
+                    new_ids = meta_structure.new_structure_ids(root, day)
+                    if any(new_ids.values()) and mcp_runner.find_claude():
+                        _set("creatives")
+                        _media_rounds(mcp_runner, root, acct, 1, backfill=False)
+                        if (root / "meta" / "incoming").exists():
+                            stats = meta_mcp.ingest(root, today=day)
+                            touched = (stats or {}).pop("touched", {}) if stats else {}
+                            if touched:
+                                S.fold_window(root, touched, store_landed=False, structure=True)
+                                _clear_caches(root)
+                except Exception:
+                    pass
+
+            # 3. Nightly secondary tables (metal prices, COGS diff, stock, playbooks, value rules)
+            if include_nightly:
+                _set("enrich")
+                try:
+                    from core.engine.cost_index import update_daily
+                    update_daily(root)
+                except Exception:
+                    pass
+                try:
+                    from core.console import playbooks
+                    playbooks.refresh_if_due(root)
+                except Exception:
+                    pass
+                _set("value_rules")
+                try:
+                    _value_rules(root)
+                except Exception:
+                    pass
+                _clear_caches(root)
+            _set("done", state="done", finished=_now())
+        except Exception as e:
+            _set("error", state="error", error=f"{type(e).__name__}: {str(e)[:200]}", finished=_now())
+
+    threading.Thread(target=_bg, name=f"tier2-enrich-{root.name}", daemon=True).start()
+    return tier2_status(root)
 
 
 def _value_rules(root: Path) -> dict:
@@ -466,7 +578,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     st_cfg = conn.get("store") or {}
     store_by_claude = (not st_cfg.get("metabase") and st_cfg.get("route") in (None, "csv_drop")
                        and shopify_mcp.can_pull(root, conn)[0])
-    since, mb_since = _store_since(root, include_y, today, recheck)
+    since, mb_since = _store_since(root, include_y, today, recheck, delta_only=(mode == "quick"))
     store_box: dict = {}
 
     def pull_store() -> None:
@@ -475,13 +587,14 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         tick("store", t0)
 
     th = None
-    if not store_by_claude:
+    if not store_by_claude or route in ("api", "token"):
         th = threading.Thread(target=pull_store, name=f"store-{root.name}", daemon=True)
         th.start()
 
-    # ---- Meta: one read-only run for the days that move
+    # ---- Meta: Tier-1 read-only numeric pull for [yesterday, today] (never historical backfill)
     pull: dict = {}
     meta_ok = False
+    is_tier1_quick = (mode == "quick")
     claude = bool(run_.find_claude()) if hasattr(run_, "find_claude") else True
     if route in ("api", "token"):
         t0 = time.perf_counter()
@@ -495,8 +608,11 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
                 camps = []
             live_today.save(root, today, meta=live_today.reconcile_snapshot_meta(m, camps), campaigns=camps,
                             meta_source="Meta API, read-only token")
-            wplan = meta_mcp.window_plan(root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
-                                         extras=tuple(x for x in extras if x == "activity"), ad_rows=ad_rows)
+            wplan = meta_mcp.window_plan(
+                root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
+                extras=tuple(x for x in extras if x == "activity"), ad_rows=ad_rows,
+                max_days=2 if is_tier1_quick else None, include_structure=not is_tier1_quick,
+            )
             pull = {"route": "api", "landed": S.fetch_meta_api(root, conn, today, plan=wplan)}
             meta_ok = True
         except Exception as e:
@@ -504,16 +620,19 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         tick("meta_pull", t0)
     elif acct and claude:
         t0 = time.perf_counter()
-        wplan = meta_mcp.window_plan(root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
-                                     extras=extras, ad_rows=ad_rows)
+        wplan = meta_mcp.window_plan(
+            root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
+            extras=extras, ad_rows=ad_rows,
+            max_days=2 if is_tier1_quick else None, include_structure=not is_tier1_quick,
+        )
         plan_p = root / "outputs" / "sync" / "meta_window_plan.json"
         plan_p.parent.mkdir(parents=True, exist_ok=True)
         plan_p.write_text(json.dumps(wplan, indent=1), encoding="utf-8")
         items = wplan["items"]
         tick("plan", t0)
-        say(f"Claude is reading {len(items)} things from Meta (read only)…", "meta")
+        say(f"Reading {len(items)} Meta KPI feeds (read only)…", "meta")
         t0 = time.perf_counter()
-        res = _pull(run_, items, root)
+        res = _pull(run_, items, root, fast=is_tier1_quick)
         tick("meta_pull", t0)
         pull = {"ok": res.get("ok"), "calls": len(items), "saved": 0, "seconds": res.get("seconds"),
                 "cost_usd": res.get("cost_usd"), "error": res.get("error"), "unmatched": len(res.get("unmatched") or []),
@@ -529,21 +648,23 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
             say("Today's Meta numbers are in.", "today")
         tick("today_meta_saved", t0)
         meta_ok = bool(res.get("results"))
-        # new ads, ad sets or campaigns seen just now: their structure and creatives (only those)
-        from core.connect import meta_structure
-        rounds = {"quick": 1, "nightly": 2, "resync": 3}.get(mode, 1)
-        new_ids = meta_structure.new_structure_ids(root, today) if mode == "quick" else {"x": [1]}
-        if meta_ok and any(new_ids.values()):
-            t0 = time.perf_counter()
-            say("New ads came in: reading their settings and creatives…", "creatives")
-            r["media"] = _media_rounds(run_, root, acct, rounds, backfill=None if mode == "resync" else False)
-            tick("new_items", t0)
+        # Tier-1 quick defers non-numeric creative/media downloads to Tier-2 async background.
+        # Nightly/resync only fetch media rounds when genuinely new IDs exist (never unconditional).
+        if not is_tier1_quick:
+            from core.connect import meta_structure
+            rounds = {"nightly": 2, "resync": 3}.get(mode, 1)
+            new_ids = {"x": [1]} if mode == "resync" else meta_structure.new_structure_ids(root, today)
+            if meta_ok and any(new_ids.values()):
+                t0 = time.perf_counter()
+                say("New ads came in: reading their settings and creatives…", "creatives")
+                r["media"] = _media_rounds(run_, root, acct, rounds, backfill=None if mode == "resync" else False)
+                tick("new_items", t0)
     else:
         pull = {"skipped": "no Meta account id" if not acct else "the claude app is not on this computer"}
 
-    # ---- the store (after Meta when it is read through a Claude connector, so two sessions never contend)
-    if store_by_claude:
-        say("Reading the store's orders since yesterday…", "store")
+    # ---- the store (after Meta only when BOTH Meta and Store share a Claude connector)
+    if store_by_claude and th is None:
+        say("Reading store orders since yesterday…", "store")
         pull_store()
     elif th is not None:
         th.join(300)
@@ -556,8 +677,8 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     tick("today_store_saved", t0)
     r["pull"], r["store"] = pull, {k: v for k, v in store.items() if k != "pull"}
 
-    # ---- fold into the warehouse, in place
-    say("Writing yesterday into the warehouse…" if include_y else "Updating the warehouse…", "loading")
+    # ---- fold into the warehouse, in place (sub-second windowed upsert for yesterday+today)
+    say("Updating yesterday + today in the warehouse…" if include_y else "Updating today in the warehouse…", "loading")
     t0 = time.perf_counter()
     try:
         stats = meta_mcp.ingest(root, today=today) if (root / "meta" / "incoming").exists() else {}
@@ -566,7 +687,10 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         r["structure_changed"] = structure
         ingested = {k: (v if isinstance(v, (int, str)) else type(v).__name__) for k, v in (stats or {}).items()}
         if mode == "quick":
-            r["fold"] = S.fold_window(root, touched, store_landed=bool(store.get("landed")), structure=structure)
+            r["fold"] = S.fold_window(
+                root, touched, store_landed=bool(store.get("landed")), structure=structure,
+                store_window=(str(since), str(today)),
+            )
         elif mode == "resync" or _first_install(root):
             # the full load and build: the owner's Resync, or a brand whose warehouse has no days yet
             s = S.sync(root, today=today, store_done=r["store"])
@@ -594,7 +718,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         _save(root, yesterday_pulled_at=_now())
     _clear_caches(root)
 
-    # ---- the rest of the nightly close
+    # ---- Tier-2 secondary steps (deferred to async background in live quick pulls so UI updates immediately)
     if mode != "quick":
         t0 = time.perf_counter()
         r["value_rules"] = _value_rules(root)
@@ -604,13 +728,16 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         t0 = time.perf_counter()
         r["settle"] = settle(root, y)
         tick("settle", t0)
-    t0 = time.perf_counter()
-    try:
-        from core.console import numbers_engine
-        numbers_engine.write_last_verify(root)
-    except Exception:
-        pass
-    tick("verify", t0)
+    if runner is not None or mode != "quick":
+        t0 = time.perf_counter()
+        try:
+            from core.console import numbers_engine
+            numbers_engine.write_last_verify(root)
+        except Exception:
+            pass
+        tick("verify", t0)
+    elif meta_ok and fold_ok:
+        r["tier2"] = schedule_tier2(root, acct=acct, today=today, include_creatives=True, include_nightly=False)
 
     ok_ = meta_ok and fold_ok
     days = f"yesterday ({y}) and today" if include_y else "today"

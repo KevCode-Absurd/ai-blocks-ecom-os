@@ -2110,11 +2110,24 @@
     const src = (syncInfo && syncInfo.sources) || {};
     const stale = !!(syncInfo && syncInfo.stale);
     if (syncInfo) {
+      const prevMeta = syncMeta.metaLatest;
+      const prevStore = syncMeta.storeLatest;
+      const prevFull = syncMeta.fullSyncIso;
       syncMeta.stale = stale;
       syncMeta.stage = isRunning ? (syncInfo.stage || syncMeta.stage || "") : "";
       if (src.meta && src.meta.latest) syncMeta.metaLatest = src.meta.latest;
       if (src.store && src.store.latest) syncMeta.storeLatest = src.store.latest;
       if (syncInfo.last_sync_at) syncMeta.fullSyncIso = syncInfo.last_sync_at;
+      const dataAdvanced = !isRunning && (
+        (prevMeta && syncMeta.metaLatest && prevMeta !== syncMeta.metaLatest) ||
+        (prevStore && syncMeta.storeLatest && prevStore !== syncMeta.storeLatest) ||
+        (prevFull && syncMeta.fullSyncIso && prevFull !== syncMeta.fullSyncIso)
+      );
+      if (dataAdvanced) {
+        READ_CACHE.clear();
+        PREFETCHED.clear();
+        setTimeout(() => show({ keep: true }), 0);
+      }
       const latestLive = [src.meta && src.meta.today_live_at, src.meta && src.meta.live_status_at, syncInfo.last_sync_at]
         .filter(Boolean)
         .sort((a, b) => (Date.parse(b) || 0) - (Date.parse(a) || 0))[0];
@@ -2167,7 +2180,13 @@
       : src.meta && (src.meta.live_status_at || src.meta.today_live_at)
         ? `Synced ${shortTime(src.meta.live_status_at || src.meta.today_live_at)}`
         : `Meta ${metaD} · Store ${storeD}`;
-    const freshText = isRunning ? (syncInfo && syncInfo.stage ? `Syncing ${syncInfo.stage}…` : "Syncing Meta…") : liveT;
+    const tier2 = (syncInfo && syncInfo.tier2) || null;
+    const tier2Busy = !isRunning && tier2 && tier2.state === "running";
+    const freshText = isRunning
+      ? (syncInfo && syncInfo.stage ? `Syncing ${syncInfo.stage}…` : "Syncing KPIs…")
+      : tier2Busy
+        ? `${liveT} · background ${tier2.stage || "enrich"}…`
+        : liveT;
     const intraTip = !intra ? null
       : intra.on
         ? `Today's numbers refresh on their own every ${intra.every_min} minutes while the app is open${intra.next_at ? `. Next at about ${shortTime(intra.next_at)}` : ""}.`
@@ -2750,7 +2769,33 @@
     autoSyncOnOpen();
     refreshBadges();
     setInterval(() => { if (!document.hidden) { buildTape(); buildStatus(); } }, 120000);
-    setInterval(() => { if (!document.hidden) refreshBadges(); }, 60000);
+    setInterval(() => { if (!document.hidden) refreshBadges(); }, 300000);
+    // Returning to an open desktop/browser window after >60s: check midnight rollover + staleness immediately.
+    let _lastActiveDay = new Date().toISOString().slice(0, 10);
+    let _hiddenAt = 0;
+    const _onReturn = () => {
+      const nowDay = new Date().toISOString().slice(0, 10);
+      if (nowDay !== _lastActiveDay) {
+        _lastActiveDay = nowDay;
+        READ_CACHE.clear();
+        PREFETCHED.clear();
+        if (state.range && state.range.preset !== "custom") {
+          state.range = computeRange(state.range.preset, null);
+          if (state.rangeText) state.rangeText();
+        }
+        show({ keep: true });
+      }
+      if (!_hiddenAt || Date.now() - _hiddenAt > 60000) {
+        buildTape();
+        autoSyncOnOpen();
+      }
+      _hiddenAt = 0;
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) _hiddenAt = Date.now();
+      else _onReturn();
+    });
+    window.addEventListener("aib:window-focus", _onReturn);
   }
   // lib.js is the first deferred script: while it runs, readyState is already "interactive" but the screen files after
   // it have not run yet. DOMContentLoaded fires only after every deferred script, so wait for it unless the page is done.

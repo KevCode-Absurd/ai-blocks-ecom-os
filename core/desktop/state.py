@@ -42,19 +42,6 @@ def app_home() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "aiblocks-d2c-os"
 
 
-def is_pack_root(d: Path) -> bool:
-    return (d / "core" / "console" / "serve.py").is_file() and (d / "pyproject.toml").is_file()
-
-
-def find_pack_root(start: Path) -> Path | None:
-    """The pack (or repo) folder at or above `start`: the one with core/console/serve.py and pyproject.toml."""
-    start = Path(start).resolve()
-    for d in (start, *start.parents):
-        if is_pack_root(d):
-            return d
-    return None
-
-
 def repo_root() -> Path:
     """The folder the running core package belongs to (the pack when the app runs from it)."""
     return Path(__file__).resolve().parents[2]

@@ -22,10 +22,26 @@ from core.console.desk_routes import post as route_post
 # Meta and the store have it and every cross-screen check passes (autosync.settle). No T-8 re-pull: the weekly
 # re-check of the last 7 days is the worker's Monday nightly (notifications.yaml refresh.recheck_week).
 MIDNIGHT_RECONCILE_HM = (0, 30)
-MORNING_RECONCILE_HM = (6, 15)   # kept for old callers; no longer a separate re-pull
 RETRY_COOLDOWN_SEC = 1800
 _RECONCILE_LOCK = threading.Lock()
 _RECONCILE_RUNNING = False
+_BRAND_RECONCILE_ACTIVE: set[str] = set()
+
+
+def _is_demo_brand(root: Path) -> bool:
+    """True when workspace.yaml or brand.yaml marks this brand as a demo/sandbox fixture."""
+    import yaml
+    root = Path(root)
+    for fname in ("workspace.yaml", "brand.yaml"):
+        p = root / fname
+        if p.is_file():
+            try:
+                data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+                if isinstance(data, dict) and data.get("demo") is True:
+                    return True
+            except Exception:
+                pass
+    return False
 
 # Intraday: between those two daily pulls, today's numbers (core/console/live_today.py: read-only Meta GETs plus the
 # store's orders so far) refresh on a timer while the console runs, so no screen sits up to a day behind. The brand
@@ -37,7 +53,7 @@ _INTRADAY_LAST_TRY: dict[str, datetime] = {}
 _INTRADAY_LOCK = threading.Lock()
 
 
-def _source_freshness(root: Path) -> dict:
+def _source_freshness(root: Path, *, live_data: dict | None = None) -> dict:
     """Latest available dates across Meta, Store (Metabase/orders), COGS, and live-today snapshot."""
     root = Path(root)
     today_str = date.today().isoformat()
@@ -66,11 +82,14 @@ def _source_freshness(root: Path) -> dict:
     live_date = None
     live_age_sec = None
     live_has_campaigns = False
-    try:
-        from core.console import live_today
-        lv = live_today.today_data(root) or {}
-    except Exception:
-        lv = {}
+    if live_data is not None:
+        lv = live_data
+    else:
+        try:
+            from core.console import live_today
+            lv = live_today.today_data(root) or {}
+        except Exception:
+            lv = {}
     if lv:
         live_at = lv.get("as_of") or lv.get("fetched_at") or lv.get("at")
         live_date = str(lv.get("date") or "")[:10] or None
@@ -187,18 +206,21 @@ def _save_reconcile_state(root: Path, st: dict) -> None:
     tmp.replace(p)
 
 
-def reconcile_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, str]:
+def reconcile_needed(root: Path, *, now: datetime | None = None, fresh: dict | None = None) -> tuple[bool, str]:
     """Return (due, phase) for a brand's automatic daily T-1 reconciliation.
 
+    Demo/sandbox brands never trigger background reconciles.
     Phases (from 00:30):
       - 'missing_yesterday': Meta or Store daily tables don't yet have yesterday (T-1)
       - 'not_final':         they have it, but no pull of it after 00:30 settled it yet (core/alwayson/autosync)
     """
+    if _is_demo_brand(root):
+        return False, ""
     now_dt = now or datetime.now()
     if (now_dt.hour, now_dt.minute) < MIDNIGHT_RECONCILE_HM:
         return False, ""
     yesterday = (now_dt.date() - timedelta(days=1)).isoformat()
-    fresh = _source_freshness(root)
+    fresh = fresh if fresh is not None else _source_freshness(root)
     meta_latest = (fresh.get("sources") or {}).get("meta", {}).get("latest")
     store_latest = (fresh.get("sources") or {}).get("store", {}).get("latest")
     st = _load_reconcile_state(root)
@@ -228,44 +250,68 @@ def reconcile_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, 
 
 
 def _discover_brands(active_root: Path) -> list[Path]:
-    """Active brand first, then all sibling brands under clients/ that have workspace.yaml + warehouse.duckdb."""
+    """Active brand first (if non-demo), then non-demo sibling brands under clients/ with workspace.yaml + warehouse.duckdb."""
     active_root = Path(active_root).resolve()
-    out = [active_root]
+    out = [] if _is_demo_brand(active_root) else [active_root]
     parent = active_root.parent
     if parent.is_dir():
         for d in sorted(parent.iterdir()):
-            if d.is_dir() and d.resolve() != active_root and (d / "workspace.yaml").is_file() and (d / "warehouse.duckdb").is_file():
+            if (
+                d.is_dir()
+                and d.resolve() != active_root
+                and (d / "workspace.yaml").is_file()
+                and (d / "warehouse.duckdb").is_file()
+                and not _is_demo_brand(d)
+            ):
                 out.append(d.resolve())
     return out
 
 
 def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = True, wait: bool = False, now: datetime | None = None) -> dict:
-    """Yesterday and today through the one engine (core/alwayson/autosync quick): Meta day rows, the live list, the
-    store's orders since yesterday 00:00, written over in place; then the settle check. Today is part of the same pull."""
+    """Priority-tiered T-1 + today reconcile: runs Tier-1 fast yesterday+today numeric delta first so KPIs update in
+    seconds, then schedules Tier-2 secondary enrichments asynchronously in the background. Single-flight per brand."""
     root = Path(root).resolve()
+    if _is_demo_brand(root) and not force:
+        return {**status(root), "started": False, "skipped": True, "reason": "demo_brand"}
     now_dt = now or datetime.now()
     yesterday = (now_dt.date() - timedelta(days=1)).isoformat()
     due, phase = reconcile_needed(root, now=now_dt)
     if not force and not due:
         return {**status(root), "started": False, "skipped": True, "reason": "up_to_date"}
 
+    bk = str(root)
+    with _RECONCILE_LOCK:
+        if bk in _BRAND_RECONCILE_ACTIVE:
+            return {**status(root), "started": False, "skipped": True, "reason": "already_running"}
+        _BRAND_RECONCILE_ACTIVE.add(bk)
+
     def _run():
-        st = _load_reconcile_state(root)
-        st["last_attempt_at"] = datetime.now().isoformat(timespec="seconds")
-        st["last_phase"] = "manual" if force else phase
-        _save_reconcile_state(root, st)
-        from core.alwayson import autosync
-        res = autosync.run(root, "nightly")      # the nightly close the worker would run: yesterday final, in place
-        ok_run = autosync.ok(res)
-        fresh_after = _source_freshness(root)
-        meta_after = (fresh_after.get("sources") or {}).get("meta", {}).get("latest") or ""
-        st["last_status"] = "ok" if (ok_run and meta_after >= yesterday) else ("partial" if ok_run else "failed")
-        st["meta_latest"] = meta_after
-        if st["last_status"] == "ok":
-            st["last_ok_at"] = datetime.now().isoformat(timespec="seconds")
-            st["last_reconciled_for"] = yesterday
-        st["settled"] = (res.get("settle") or {}).get("settled")
-        _save_reconcile_state(root, st)
+        try:
+            st = _load_reconcile_state(root)
+            st["last_attempt_at"] = datetime.now().isoformat(timespec="seconds")
+            st["last_phase"] = "manual" if force else phase
+            _save_reconcile_state(root, st)
+            from core.alwayson import autosync
+            from core.connect import connections
+            # Tier 1: fast yesterday + today numeric delta (seconds, non-blocking for secondary work)
+            res = autosync.run(root, "quick", force_yesterday=True)
+            ok_run = autosync.ok(res)
+            fresh_after = _source_freshness(root)
+            meta_after = (fresh_after.get("sources") or {}).get("meta", {}).get("latest") or ""
+            st["last_status"] = "ok" if (ok_run and meta_after >= yesterday) else ("partial" if ok_run else "failed")
+            st["meta_latest"] = meta_after
+            if st["last_status"] == "ok":
+                st["last_ok_at"] = datetime.now().isoformat(timespec="seconds")
+                st["last_reconciled_for"] = yesterday
+            st["settled"] = (res.get("settle") or {}).get("settled")
+            _save_reconcile_state(root, st)
+            # Tier 2: schedule secondary nightly enrichments asynchronously after Tier-1 KPIs are live
+            if ok_run:
+                acct = str((connections.load(root).get("meta") or {}).get("account_id") or "")
+                autosync.schedule_tier2(root, acct=acct, include_creatives=True, include_nightly=True)
+        finally:
+            with _RECONCILE_LOCK:
+                _BRAND_RECONCILE_ACTIVE.discard(bk)
 
     if wait:
         _run()
@@ -314,13 +360,16 @@ def intraday_every_min(root: Path) -> int:
         return INTRADAY_DEFAULT_MIN
 
 
-def _today_as_of(root: Path, now_dt: datetime) -> datetime | None:
+def _today_as_of(root: Path, now_dt: datetime, *, live_data: dict | None = None) -> datetime | None:
     """When today's numbers in the warehouse (live_today) were taken, or None when there are none for today."""
-    try:
-        from core.console import live_today
-        lv = live_today.today_data(Path(root))
-    except Exception:
-        return None
+    if live_data is not None:
+        lv = live_data
+    else:
+        try:
+            from core.console import live_today
+            lv = live_today.today_data(Path(root))
+        except Exception:
+            return None
     if not isinstance(lv, dict) or str(lv.get("date") or "")[:10] != now_dt.date().isoformat():
         return None
     raw = str(lv.get("as_of") or "")[:19]
@@ -392,11 +441,11 @@ def refresh_intraday_if_due(root: Path, *, now: datetime | None = None, refreshe
     return {"started": True, "reason": why}
 
 
-def _intraday_info(root: Path, now: datetime | None = None) -> dict:
+def _intraday_info(root: Path, now: datetime | None = None, *, live_data: dict | None = None) -> dict:
     """What the top bar shows about today's numbers: when they are from, whether they are stale, the next refresh."""
     now_dt = now or datetime.now()
     every = intraday_every_min(root)
-    as_of = _today_as_of(root, now_dt)
+    as_of = _today_as_of(root, now_dt, live_data=live_data)
     limit = timedelta(minutes=(every or INTRADAY_DEFAULT_MIN) + INTRADAY_STALE_GRACE_MIN)
     age_min = int((now_dt - as_of).total_seconds() // 60) if as_of else None
     next_at = None
@@ -415,16 +464,22 @@ def _intraday_info(root: Path, now: datetime | None = None) -> dict:
 def status(root: Path) -> dict:
     root = Path(root)
     base = controls.refresh_status(root)
-    fresh = _source_freshness(root)
+    from core.alwayson import autosync
     from core.console import live_today
+    try:
+        lv = live_today.today_data(root) or {}
+    except Exception:
+        lv = {}
+    fresh = _source_freshness(root, live_data=lv)
     live_state = live_today.brand_state(root)
     rec = _load_reconcile_state(root)
-    due, phase = reconcile_needed(root)
+    due, phase = reconcile_needed(root, fresh=fresh)
     return {
         **base,
         **fresh,
         "live_refresh": live_state,
-        "intraday": _intraday_info(root),
+        "tier2": autosync.tier2_status(root),
+        "intraday": _intraday_info(root, live_data=lv),
         "reconcile": {
             "schedule": "from 00:30 until yesterday is final",
             "needs_reconcile": due,

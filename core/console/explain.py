@@ -550,9 +550,9 @@ def _model(root: Path) -> str:
         return "gemini-flash-latest"
 
 
-def status(root: Path) -> dict:
+def status(root: Path, *, has_key: bool | None = None) -> dict:
     root = Path(root)
-    key = insights.gemini_key_present(root)
+    key = bool(has_key) if has_key is not None else insights.gemini_key_present(root)
     pl = _plan(root)
     con = api._ro(root)
     try:
@@ -723,7 +723,7 @@ def run(root: Path, limit: int = 20, by: str = "owner", background: bool = True,
     pl = _plan(root)
     todo = pl["taggable"][:limit]
     if not todo:
-        raise ValueError(status(root)["needs_line"])
+        raise ValueError(status(root, has_key=bool(key))["needs_line"])
     with _job_lock:
         JOB.update(state="running", ads=len(todo), ads_done=0, assets=sum(len(a["assets"]) for a in todo), assets_done=0,
                    failed=[], started=datetime.now().isoformat(timespec="seconds"), finished=None, rebuilt=None, by=by,

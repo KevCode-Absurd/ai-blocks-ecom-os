@@ -143,15 +143,19 @@ class Server:
             brand = json.loads(raw.decode("utf-8")) if r.status == 200 and raw else {}
             data_to = brand.get("data_to")
             if brand and not brand.get("no_data"):
-                # The first screen's reads (Overall Brand, live today: its numbers, then its pulse), started before
-                # the page asks: the page's own requests wait for these answers instead of working them out again
-                # (serve.py in-flight sharing). One after the other, so the numbers are not slowed by the pulse.
+                # Warm the exact first screen's endpoints (Overall Brand + Agent Overview + OS Structure) sequentially
+                # so the page's own requests join in-flight without contending on DuckDB.
                 today = date.today().isoformat()
-                for path in (f"/api/desk/brand/overview?from={today}&to={today}&pulse=later", "/api/desk/brand/overview/pulse"):
+                for path in (
+                    f"/api/desk/brand/overview?from={today}&to={today}&pulse=later",
+                    "/api/desk/brand/overview/pulse",
+                    "/api/desk/agents/overview",
+                    "/api/desk/os/structure?days=30",
+                ):
                     c.request("GET", path, headers=hdrs)
                     c.getresponse().read()
-            # Let the first screen's other reads run uncontested before warming the other tabs
-            time.sleep(1.4)
+            # Let first paint & user interaction settle uncontested before warming secondary tabs
+            time.sleep(2.5)
             paths = ["/api/actions", "/api/ads"]
             if data_to and data_to != "None":
                 try:
@@ -200,6 +204,26 @@ class _Running:
     """ProcServer.httpd while its process answers: App only asks whether a server is up."""
 
 
+def _open_rotating_log(path: Path, max_bytes: int = 1_000_000):
+    """Open a log file in append mode, rotating to .1 if it exceeds max_bytes so desktop/server logs stay bounded."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.exists() and path.stat().st_size > max_bytes:
+            bak = path.with_suffix(path.suffix + ".1")
+            if bak.exists():
+                bak.unlink()
+            path.replace(bak)
+    except OSError:
+        pass
+    f = open(path, "a", encoding="utf-8", buffering=1)
+    try:
+        from datetime import datetime
+        f.write(f"\n--- session {datetime.now().isoformat(timespec='seconds')} ---\n")
+    except OSError:
+        pass
+    return f
+
+
 class ProcServer(Server):
     """The console server in its own process (core/desktop/server_proc.py), the default. The window engine and the
     server no longer share one Python: a cold first screen's reads ran about twice as slow when they did. Same
@@ -210,6 +234,8 @@ class ProcServer(Server):
         self.proc = None
         self.log_dir = log_dir
         self._root: Path | None = None
+        self.on_ready = None
+        self.on_crash = None
 
     def brand_root(self) -> Path | None:
         return self._root if self.httpd is not None else None
@@ -222,8 +248,7 @@ class ProcServer(Server):
         log = subprocess.DEVNULL
         if self.log_dir is not None:
             try:
-                self.log_dir.mkdir(parents=True, exist_ok=True)
-                log = open(self.log_dir / "server.log", "a", encoding="utf-8", buffering=1)
+                log = _open_rotating_log(self.log_dir / "server.log")
             except OSError:
                 log = subprocess.DEVNULL
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
@@ -258,6 +283,11 @@ class ProcServer(Server):
                     self.httpd = _Running()
                     self.timing.mark("server_ready", at=m.get("t"))
                     self.ready.set()
+                    if self.on_ready is not None:
+                        try:
+                            self.on_ready(self.port)
+                        except Exception:
+                            traceback.print_exc()
                     threading.Thread(target=self._warm, name="console-warm", daemon=True).start()
                 elif ev == "brand" and m.get("root"):
                     self._root = Path(m["root"])
@@ -271,10 +301,17 @@ class ProcServer(Server):
         except (OSError, ValueError):
             pass
         if proc is self.proc:   # the process has ended (stopped, crashed or killed)
+            was_ready = self.ready.is_set()
             self.httpd = None
-            if not self.ready.is_set():
-                self.error = self.error or f"The console server stopped (exit {proc.poll()}). See server.log."
+            msg = self.error or f"The console server stopped unexpectedly (exit {proc.poll()}). See server.log."
+            if not was_ready:
+                self.error = msg
                 self.ready.set()
+            elif self.on_crash is not None:
+                try:
+                    self.on_crash(msg)
+                except Exception:
+                    traceback.print_exc()
 
     def stop(self) -> None:
         """Ask the server to stop (it lets answers being written finish), wait for it to free the port, else end it."""
@@ -441,22 +478,35 @@ class Api:
         return True
 
     def save_excel(self, scope: str = "all", from_day: str = "", to_day: str = "", founder_period: str = "all"):
-        """Build the formatted Excel workbook and save it via the native Windows Save dialog."""
+        """Fetch the formatted Excel workbook from server_proc (keeping pandas/duckdb out of the GUI process) and save
+        it via the native Windows Save dialog."""
+        import http.client
+        import re as _re
+        import urllib.parse
         import webview
-        from core.console import excel_export
 
         root = self._app.server.brand_root() or self._app.brand
         if root is None:
             return {"error": "No brand is open."}
+        params = {k: v.strip() for k, v in (
+            ("scope", scope or "all"),
+            ("from", from_day or ""),
+            ("to", to_day or ""),
+            ("founder_period", founder_period or "all"),
+        ) if v and v.strip()}
         try:
-            data, _mime, fname = excel_export.build_workbook(
-                root,
-                from_day=(from_day or "").strip() or None,
-                to_day=(to_day or "").strip() or None,
-                scope=(scope or "all").strip(),
-                nomoney=False,
-                founder_period=(founder_period or "all").strip(),
-            )
+            c = http.client.HTTPConnection("127.0.0.1", self._app.server.port, timeout=120)
+            try:
+                c.request("GET", "/api/export/excel?" + urllib.parse.urlencode(params))
+                r = c.getresponse()
+                data = r.read()
+                if r.status != 200:
+                    return {"error": f"Export failed (HTTP {r.status})."}
+                cd = r.getheader("Content-Disposition") or ""
+                m = _re.search(r'filename="?([^";]+)"?', cd)
+                fname = m.group(1) if m else f"{root.name}-export.xlsx"
+            finally:
+                c.close()
         except Exception as e:
             return {"error": f"{type(e).__name__}: {e}"}
 
@@ -474,31 +524,6 @@ class Api:
         out = Path(got[0] if isinstance(got, (list, tuple)) else got)
         if out.suffix.lower() != ".xlsx":
             out = out.with_suffix(".xlsx")
-        out.write_bytes(data)
-        return {"ok": True, "path": str(out), "filename": out.name}
-
-    def save_history_pdf(self):
-        """Save the brand's account history PDF (core/engine/account_history.py) via the native Save dialog."""
-        import webview
-        from core.engine import account_history
-
-        root = self._app.server.brand_root() or self._app.brand
-        if root is None:
-            return {"error": "No brand is open."}
-        try:
-            data, _mime, fname = account_history.pdf_bytes(root)
-        except ValueError as e:
-            return {"error": str(e)}
-        dl_dir = Path.home() / "Downloads"
-        if not dl_dir.is_dir():
-            dl_dir = Path.home()
-        got = self._app.window.create_file_dialog(webview.FileDialog.SAVE, directory=str(dl_dir), save_filename=fname,
-                                                  file_types=("PDF (*.pdf)",))
-        if not got:
-            return {"cancelled": True}
-        out = Path(got[0] if isinstance(got, (list, tuple)) else got)
-        if out.suffix.lower() != ".pdf":
-            out = out.with_suffix(".pdf")
         out.write_bytes(data)
         return {"ok": True, "path": str(out), "filename": out.name}
 
@@ -603,14 +628,21 @@ class App:
         self.args = args
         self.home = state.app_home()
         self.timing = Timing(args.timing or os.environ.get("AIB_DESKTOP_TIMING"))
-        self.settings = state.load_settings(self.home)
+        self.settings: dict = {}
         self.brand: Path | None = None
         self.window = None
         self._closed = False
         self.place: dict = {}
+        self.bg = "#FFFFFF"
+        self.icon: str | None = None
+        self.server: Server | None = None
+
+    def _init_runtime(self) -> None:
+        """Load settings, icon, theme, and server only AFTER the single-instance lock succeeds (fast second-click focus)."""
+        self.settings = state.load_settings(self.home)
         self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
         self.icon = window_icon(self.home)
-        port = state.choose_port(args.port or self.settings.get("port"))
+        port = state.choose_port(self.args.port or self.settings.get("port"))
         self.server = (Server(port, self.timing) if os.environ.get("AIB_DESKTOP_INPROCESS")
                        else ProcServer(port, self.timing, log_dir=self.home))
         self.server.on_switch = self.remember_brand
@@ -693,6 +725,10 @@ class App:
                     if u32.IsIconic(hwnd):
                         u32.ShowWindow(hwnd, 9)   # SW_RESTORE
                     u32.SetForegroundWindow(hwnd)
+            try:
+                w.run_js("window.dispatchEvent(new Event('aib:window-focus'))")
+            except Exception:
+                pass
             return True
         except Exception:
             traceback.print_exc()
@@ -733,6 +769,16 @@ class App:
 
     def _run(self, inst: state.Instance) -> int:
         from core.desktop import splash
+        self._init_runtime()
+        assert self.server is not None
+        if isinstance(self.server, ProcServer):
+            self.server.on_ready = lambda p: inst.update(console_port=p)
+
+            def _on_server_crash(msg: str) -> None:
+                if not self._closed and self.window is not None:
+                    self.window.load_html(error_page(msg))
+
+            self.server.on_crash = _on_server_crash
         brand, why = state.choose_brand(self.args.brand_folder, self.settings, state.repo_root())
         self.brand = brand.resolve() if brand is not None else None
         place = state.window_place(self.settings.get("window"), splash.screens())
@@ -763,7 +809,8 @@ class App:
             sp.close()
 
         def on_closed():
-            """WinForms / WebView2 can hang after FormClosed; save state, release the lock, and force-exit if stuck."""
+            """WinForms / WebView2 can hang after FormClosed; save state and arm a fallback watchdog that gives
+            server.stop() (5s max) time to finish cleanly before hard-exiting."""
             self._closed = True
             self.window = None
             try:
@@ -774,10 +821,14 @@ class App:
                 state.save_settings(self.home, self.settings)
             except Exception:
                 pass
-            inst.release()
 
             def _watchdog():
-                time.sleep(1.5)
+                time.sleep(6.5)
+                try:
+                    self.server.stop()
+                except Exception:
+                    pass
+                inst.release()
                 _force_exit(0)
 
             threading.Thread(target=_watchdog, name="desktop-close-watchdog", daemon=True).start()
@@ -817,10 +868,9 @@ class App:
 
 
 def _log_to_file(home: Path) -> None:
-    """A windowed exe has no console: print() and tracebacks go to desktop.log in the app's folder."""
+    """A windowed exe has no console: print() and tracebacks go to rotating desktop.log in the app's folder."""
     if sys.stdout is None or sys.stderr is None:
-        home.mkdir(parents=True, exist_ok=True)
-        f = open(home / "desktop.log", "a", encoding="utf-8", buffering=1)
+        f = _open_rotating_log(home / "desktop.log")
         sys.stdout = sys.stdout or f
         sys.stderr = sys.stderr or f
 
@@ -899,17 +949,5 @@ def main(argv=None) -> int:
         print(r.get("path") or r.get("error"))
         return 0 if r.get("ok") else 1
     code = App(a).run()
-    # The window and server are closed and the settings saved. Leave now: daemon threads (a request still being
-    # answered, the window engine's own) must not run while Python shuts down.
-    for f in (sys.stdout, sys.stderr):
-        try:
-            f.flush()
-        except Exception:
-            pass
-    if sys.platform == "win32":   # not ExitProcess: the window engine's .NET parts can hang a normal exit
-        import ctypes
-        k = ctypes.windll.kernel32
-        k.GetCurrentProcess.restype = ctypes.c_void_p
-        k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        k.TerminateProcess(k.GetCurrentProcess(), code)
-    os._exit(code)
+    # The window and server are closed and the settings saved. Leave now: daemon threads must not hang shutdown.
+    _force_exit(code)

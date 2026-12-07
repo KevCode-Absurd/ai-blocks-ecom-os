@@ -338,16 +338,23 @@ def prompt_for(tool: str, args: dict) -> str:
 
 
 DEFAULT_MODEL = "claude-sonnet-5-5"   # the brand can set act.claude_model in its tuning.yaml (model_for)
+FAST_PULL_MODEL = "haiku"             # fast low-latency model for Tier-1 numeric JSON pass-through pulls
 
 
-def model_for(root) -> str:
-    """The Claude model for Meta reads: Settings > Models (core/models.py), else act.claude_model."""
+def model_for(root, *, fast: bool = False) -> str:
+    """The Claude model for Meta reads: Settings > Models (core/models.py), else act.claude_model.
+    When fast=True (Tier-1 numeric delta pull), uses haiku unless the brand explicitly overrode meta_reads."""
+    default = FAST_PULL_MODEL if fast else DEFAULT_MODEL
     try:
         from core import models
-        m = models.choice(root, "meta_reads")["model"] or DEFAULT_MODEL
+        ch = models.choice(root, "meta_reads")
+        if fast and ch.get("source") in (None, "default"):
+            m = FAST_PULL_MODEL
+        else:
+            m = ch.get("model") or default
     except Exception:
-        m = DEFAULT_MODEL
-    return m if re.fullmatch(r"[A-Za-z0-9._\[\]-]{2,64}", m) else DEFAULT_MODEL
+        m = default
+    return m if re.fullmatch(r"[A-Za-z0-9._\[\]-]{2,64}", m) else default
 
 
 def argv_for(claude: str, tool: str, args: dict, model: str | None = DEFAULT_MODEL) -> list[str]:

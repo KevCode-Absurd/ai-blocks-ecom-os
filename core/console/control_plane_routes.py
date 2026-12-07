@@ -954,14 +954,14 @@ def trigger_sync(root: Path, body: dict, ctx: dict) -> dict:
     if mode == "all":
         try:
             from core.console import sync_desk
-            return sync_desk.sync_all(root, body, ctx)
+            return sync_desk.trigger_all(root, body)
         except Exception as e:
             return {"ok": False, "mode": "all", "message": str(e)}
 
     # default: live intraday refresh
     try:
         from core.console import sync_desk
-        return sync_desk.sync_live(root, body, ctx)
+        return sync_desk.trigger_live(root, body)
     except Exception as e:
         return {"ok": False, "mode": "live", "message": str(e)}
 

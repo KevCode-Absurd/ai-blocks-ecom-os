@@ -475,19 +475,13 @@ def _window_args(account_id: str, level: str, since: date, until: date, fields: 
 
 
 def window_plan(brand_root: Path, account_id: str, today: date | None = None, *, yesterday: bool = True,
-                recheck_days: int = 0, extras: tuple[str, ...] = (), ad_rows: str = "yesterday") -> dict:
+                recheck_days: int = 0, extras: tuple[str, ...] = (), ad_rows: str = "yesterday",
+                max_days: int | None = None, include_structure: bool = True) -> dict:
     """The read-only calls of a hands-free pull: only the days that move, never the history again.
 
-    Days: account and campaign rows for [from, today] in ONE call each (today's rows are split off by the caller into
-    the warehouse's live_today table and never land in meta/). `from` is yesterday (when `yesterday` is true: it is not
-    final yet), else today; any day missing since the last one held is added (the laptop was shut for a few days);
-    `recheck_days` reaches the account and campaign rows back that many days (the Monday re-check: Meta credits late
-    purchases to the click's day for 7 days). Ad rows: ad_rows="yesterday" (the nightly close) asks ad and placement
-    rows for [from, yesterday] once; ad_rows="today" (a quick pull in the day) asks today's ad rows only, which go to
-    live_today too; ad_rows="none" asks none. Always: the live on/off list, and structure calls for
-    new or edited campaigns, ad sets and ads only. `extras` adds: activity (the change log since the last event held),
-    rankings (the day's ranking snapshot), repair (short days and reconcile repulls), breakdowns (the current
-    window of the breakdown files), catalog (catalogue delivery and products)."""
+    `max_days` (e.g. 2 for Tier-1 quick refresh) strictly caps the lookback to [yesterday, today] so Refresh stays fast
+    (historical gaps are filled on explicit Resync). `include_structure=False` skips non-numeric structure diffs during
+    Tier-1 numeric KPI pulls."""
     today = today or date.today()
     y = today - timedelta(days=1)
     meta = Path(brand_root) / "meta"
@@ -499,6 +493,9 @@ def window_plan(brand_root: Path, account_id: str, today: date | None = None, *,
             lo = min(lo, y)
         if recheck:
             lo = min(lo, y - timedelta(days=recheck - 1))
+        if max_days is not None and max_days >= 1:
+            floor = today - timedelta(days=max_days - 1)
+            lo = max(lo, floor)
         return min(lo, today)
 
     for name in ("account_daily", "campaign_daily"):
@@ -542,7 +539,8 @@ def window_plan(brand_root: Path, account_id: str, today: date | None = None, *,
     if "breakdowns" in extras:
         items.extend(i for i in meta_breakdowns.plan_items(brand_root, account_id, today) if not i.get("backfill"))
     items.extend(live_status_items(account_id))
-    items.extend(meta_structure.structure_items(brand_root, account_id, today))
+    if include_structure:
+        items.extend(meta_structure.structure_items(brand_root, account_id, today))
     if "catalog" in extras:
         cat_items = meta_catalog.plan_items(brand_root, account_id, today)
         items.extend(cat_items)

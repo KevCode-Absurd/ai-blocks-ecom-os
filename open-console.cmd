@@ -7,6 +7,6 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 set PYTHONIOENCODING=utf-8
-start "" "http://127.0.0.1:8767"
+start /b "" powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 40;$i++){try{$r=Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8767/healthz -TimeoutSec 1;if($r.StatusCode -eq 200){Start-Process http://127.0.0.1:8767;break}}catch{}Start-Sleep -Milliseconds 300}"
 ".venv\Scripts\python.exe" -m core.console %*
 pause

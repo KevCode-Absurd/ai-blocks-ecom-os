@@ -391,3 +391,81 @@ def test_campaign_window_includes_paused_campaign_with_delayed_purchase(tmp_path
     camps = live_today.campaign_totals(raw)
     assert [c["id"] for c in camps] == ["c1", "c2"]
     assert sum(c["purchase_value"] for c in camps) == 22840.0
+
+
+def test_tier1_delta_cap_and_fast_fail_on_quota_error(tmp_path, monkeypatch):
+    root = _brand(tmp_path)
+    # Even when the last landed Meta day is 2026-10-20 and today is 2026-11-10, max_days=2 strictly pulls [yesterday, today]
+    later = date(2026, 11, 10)
+    p = meta_mcp.window_plan(root, "act_1", later, yesterday=True, max_days=2, include_structure=False)
+    acc = next(i for i in p["items"] if i["item"] == "account_daily")
+    assert acc["window"] == ["2026-11-09", "2026-11-10"]
+
+    # Fatal quota error must fail fast on attempt 1 without sleeping
+    calls = []
+    from core.act import mcp_runner
+    monkeypatch.setattr(mcp_runner, "run_pull", lambda items, **k: calls.append(k) or {"ok": False, "results": [], "error": "You've hit your weekly limit"})
+    monkeypatch.setattr(autosync.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("should not sleep on fatal quota error")))
+    res = autosync._pull(mcp_runner, [{"item": "account_daily"}], root, tries=3, fast=True)
+    assert len(calls) == 1 and "weekly limit" in res["error"]
+
+
+def test_windowed_orders_upsert_updates_only_recent_days(tmp_path):
+    import pandas as pd
+    root = _brand(tmp_path)
+    load(root)
+    models.build(root)
+    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    try:
+        hist_before = con.execute("SELECT count(*), round(sum(net_revenue), 2) FROM main.orders_enriched WHERE order_date < DATE '2026-10-21'").fetchone()
+    finally:
+        con.close()
+    assert hist_before[0] > 0
+
+    # Append one order for yesterday (2026-10-21) to inputs/order_lines.csv and run fast windowed store upsert
+    p = root / "inputs" / "order_lines.csv"
+    df = pd.read_csv(p, dtype=str)
+    sample = df.iloc[0].to_dict()
+    sample.update(order_id="ORD-WIN-1", line_id="1", order_ts="2026-10-21 11:00:00", price="2500", discount="0", refund="0", quantity="1")
+    pd.concat([df, pd.DataFrame([sample])], ignore_index=True).to_csv(p, index=False)
+
+    out = S.fold_window(root, {}, store_landed=True, store_window=(Y, T))
+    assert out["store"].get("store_order_lines") == 1
+    assert out["built"].get("orders_enriched_window") == 1
+    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    try:
+        hist_after = con.execute("SELECT count(*), round(sum(net_revenue), 2) FROM main.orders_enriched WHERE order_date < DATE '2026-10-21'").fetchone()
+        new_row = con.execute("SELECT count(*), round(sum(net_revenue), 2) FROM main.orders_enriched WHERE order_date = DATE '2026-10-21'").fetchone()
+    finally:
+        con.close()
+    assert hist_after == hist_before
+    assert new_row[0] == 1 and float(new_row[1]) > 0
+    # Verify exact parity against a full rebuild
+    load(root)
+    models.build(root)
+    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    try:
+        full_row = con.execute("SELECT count(*), round(sum(net_revenue), 2) FROM main.orders_enriched WHERE order_date = DATE '2026-10-21'").fetchone()
+    finally:
+        con.close()
+    assert new_row == full_row
+
+
+def test_sync_desk_skips_demo_brands_and_control_plane_sync_routes_cleanly(tmp_path, monkeypatch):
+    from core.console import control_plane_routes, sync_desk
+    live_b = tmp_path / "live-brand"
+    demo_b = tmp_path / "demo-brand"
+    for b, is_demo in ((live_b, False), (demo_b, True)):
+        b.mkdir()
+        (b / "workspace.yaml").write_text(f"brand: {b.name}\ndemo: {'true' if is_demo else 'false'}\n", encoding="utf-8")
+        (b / "warehouse.duckdb").write_bytes(b"")
+    found = sync_desk._discover_brands(live_b)
+    assert [p.name for p in found] == ["live-brand"]
+    assert sync_desk.reconcile_needed(demo_b) == (False, "")
+
+    called = []
+    monkeypatch.setattr(sync_desk, "trigger_live", lambda r, b=None: called.append(("live", b)) or {"ok": True})
+    monkeypatch.setattr(sync_desk, "trigger_all", lambda r, b=None: called.append(("all", b)) or {"ok": True})
+    assert control_plane_routes.trigger_sync(live_b, {"mode": "live"}, {}) == {"ok": True}
+    assert control_plane_routes.trigger_sync(live_b, {"mode": "all"}, {}) == {"ok": True}
+    assert [c[0] for c in called] == ["live", "all"]

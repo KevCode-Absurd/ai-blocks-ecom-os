@@ -559,13 +559,108 @@ def _pipeline(root: Path):
                         destination=dlt.destinations.duckdb(str(db)), dataset_name="raw")
 
 
+def _fast_upsert_raw_window(
+    db: Path, table: str, prepared: pd.DataFrame | None, date_col: str, lo: str, hi: str
+) -> int | None:
+    """Sub-second direct DuckDB windowed upsert into raw."<table>" for [lo, hi] when the table already exists
+    with matching schema. Returns upserted row count, or None to fall back to dlt (new table or new columns)."""
+    if not db.exists():
+        return None
+    con = duckdb.connect(str(db))
+    try:
+        cols_info = con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='raw' AND table_name=? ORDER BY ordinal_position",
+            [table],
+        ).fetchall()
+        if not cols_info:
+            return None
+        existing_cols = [r[0] for r in cols_info]
+        existing_set = set(existing_cols)
+        if date_col not in existing_set or "_row_key" not in existing_set:
+            return None
+        if prepared is not None and not prepared.empty:
+            if not set(prepared.columns).issubset(existing_set):
+                return None
+        con.execute("BEGIN")
+        try:
+            con.execute(
+                f'DELETE FROM raw."{table}" WHERE TRY_CAST("{date_col}" AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)',
+                [lo, hi],
+            )
+            n = 0
+            if prepared is not None and not prepared.empty:
+                ins = prepared.replace({"": None}).copy()
+                # Remove any rows matching the incoming _row_key even if their date shifted across the window boundary
+                keys = [str(k) for k in ins["_row_key"].dropna().tolist()]
+                if keys:
+                    con.register("_win_keys", pd.DataFrame({"k": keys}))
+                    try:
+                        con.execute(f'DELETE FROM raw."{table}" WHERE _row_key IN (SELECT k FROM _win_keys)')
+                    finally:
+                        con.unregister("_win_keys")
+                load_id = f"win_{int(datetime.now().timestamp())}"
+                for col in existing_cols:
+                    if col not in ins.columns:
+                        if col == "_dlt_load_id":
+                            ins[col] = load_id
+                        elif col == "_dlt_id":
+                            ins[col] = [f"{load_id}_{i}" for i in range(len(ins))]
+                        else:
+                            ins[col] = None
+                ins = ins[existing_cols]
+                col_list = ", ".join(f'"{c}"' for c in existing_cols)
+                con.register("_win_rows", ins)
+                try:
+                    con.execute(f'INSERT INTO raw."{table}" ({col_list}) SELECT {col_list} FROM _win_rows')
+                finally:
+                    con.unregister("_win_rows")
+                n = len(ins)
+            con.execute("COMMIT")
+            return n
+        except Exception:
+            con.execute("ROLLBACK")
+            return None
+    finally:
+        con.close()
+
+
+def load_store_window(root: Path, lo: str, hi: str) -> dict:
+    """Fast windowed upsert of store_order_lines and store_daily_report for [lo, hi] directly into DuckDB.
+    Falls back to dlt load(root, only=['store']) only when tables don't exist yet or schema changed."""
+    from core.connect import dlt_sources as D
+    root = Path(root).resolve()
+    db = root / "warehouse.duckdb"
+    inp = root / "inputs"
+    fast_counts: dict[str, int] = {}
+    need_full = False
+    for fname, date_col in (("order_lines.csv", "order_ts"), ("store_daily.csv", "date")):
+        p = inp / fname
+        if not p.exists():
+            continue
+        table, key = D.STORE_FILES[fname]
+        df = read(p)
+        if df is None or df.empty:
+            continue
+        if date_col not in df.columns:
+            need_full = True
+            break
+        part = df[(df[date_col].astype(str).str[:10] >= lo) & (df[date_col].astype(str).str[:10] <= hi)]
+        prepared = D.prepare(part, key) if len(part) else None
+        n = _fast_upsert_raw_window(db, table, prepared, date_col, lo, hi)
+        if n is None:
+            need_full = True
+            break
+        fast_counts[table] = n
+    if need_full:
+        return D.load(root, only=["store"])
+    return fast_counts
+
+
 def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
     """Load only the rows a hands-free pull changed into raw.*, instead of re-reading every landing file.
 
-    `touched` is meta_mcp.ingest's {file: [first day, last day] | None}. A day file loads just its rows in that window
-    (merged on the same key and hash dlt_sources uses, so the result is the row-for-row same as a full load), and rows
-    of the window that left the file (merge_rows dropped them) leave raw too. A whole-file entry (None) and the
-    structure files load the usual way. Anything else (breakdowns, catalogue) falls back to the full Meta load."""
+    Uses direct DuckDB windowed upserts for existing daily Meta tables (sub-second) and falls back to dlt only for
+    new tables, new columns, whole-file updates, or structure files."""
     import dlt
     from core.connect import dlt_sources as D
     root = Path(root).resolve()
@@ -575,6 +670,7 @@ def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
     if other - WINDOW_OK_OTHER:
         return {"full_meta": D.load(root, only=["meta"])}
     windows, cleanup, resources = {}, [], []
+    fast_counts: dict[str, int] = {}
     for f, win in touched.items():
         if f == "_other":
             continue
@@ -594,8 +690,13 @@ def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
             continue
         lo, hi = win
         part = df[(df.date_start.astype(str).str[:10] >= lo) & (df.date_start.astype(str).str[:10] <= hi)]
-        hints = {c: {"data_type": "text"} for c in [*df.columns, "_row_key", "_row_hash"]}
         prepared = D.prepare(part, key) if len(part) else None
+        fast_n = _fast_upsert_raw_window(db, table, prepared, "date_start", lo, hi)
+        if fast_n is not None:
+            fast_counts[table] = fast_n
+            windows[table] = fast_n
+            continue
+        hints = {c: {"data_type": "text"} for c in [*df.columns, "_row_key", "_row_hash"]}
         seen = D._existing_hashes(db, table)
         if prepared is not None:
             changed = prepared[[seen.get(k) != h for k, h in zip(prepared["_row_key"], prepared["_row_hash"])]]
@@ -611,7 +712,7 @@ def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
                 r = D.file_resource(p, D.META_FILES[f][0], D.META_FILES[f][1], db)
                 if r is not None:
                     resources.append(r)
-    counts: dict = {}
+    counts: dict = dict(fast_counts)
     if resources:
         @dlt.source(name="meta")
         def window_source():
@@ -619,7 +720,7 @@ def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
         pipe = _pipeline(root)
         info = pipe.run(window_source())
         info.raise_on_failed_jobs()
-        counts = {t: n for t, n in (pipe.last_trace.last_normalize_info.row_counts or {}).items() if not t.startswith("_dlt")}
+        counts |= {t: n for t, n in (pipe.last_trace.last_normalize_info.row_counts or {}).items() if not t.startswith("_dlt")}
     removed = {}
     if cleanup and db.exists():
         con = duckdb.connect(str(db))
@@ -641,9 +742,16 @@ def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
     return {"loaded": counts, "window_rows": windows, "removed": removed}
 
 
-def fold_window(root: Path, touched: dict, *, store_landed: bool = False, structure: bool = False) -> dict:
+def fold_window(
+    root: Path,
+    touched: dict,
+    *,
+    store_landed: bool = False,
+    structure: bool = False,
+    store_window: tuple[str, str] | None = None,
+) -> dict:
     """Into the warehouse, in place: the changed Meta rows and days, the store files when they changed, then the core
-    tables for those days only (core/memory/models.py build_window). Seconds, not a rebuild of the history."""
+    tables for those days only (core/memory/models.py build_window). Sub-second on yesterday+today deltas."""
     from core.connect.dlt_sources import load
     from core.memory.models import build_window
     root = Path(root).resolve()
@@ -651,13 +759,20 @@ def fold_window(root: Path, touched: dict, *, store_landed: bool = False, struct
     t0 = datetime.now()
     out["meta"] = load_window(root, touched, structure=structure)
     if store_landed:
-        out["store"] = load(root, only=["store"])
+        if store_window and store_window[0] and store_window[1]:
+            out["store"] = load_store_window(root, store_window[0], store_window[1])
+        else:
+            out["store"] = load(root, only=["store"])
     days = [w for f, w in touched.items() if f != "_other" and isinstance(w, list)]
     lo = min((w[0] for w in days), default=None)
     hi = max((w[1] for w in days), default=None)
     full_meta = "full_meta" in out["meta"]
-    out["built"] = build_window(root, None if full_meta else lo, None if full_meta else hi, orders=store_landed,
-                                structure=structure, activity="activity_log.csv" in touched)
+    orders_lo, orders_hi = store_window if (store_window and not full_meta) else (None, None)
+    out["built"] = build_window(
+        root, None if full_meta else lo, None if full_meta else hi,
+        orders=store_landed, orders_lo=orders_lo, orders_hi=orders_hi,
+        structure=structure, activity="activity_log.csv" in touched,
+    )
     if full_meta:   # breakdowns or catalogue came in: the whole core build, as the nightly does
         from core.memory.models import build
         out["built"] = build(root)

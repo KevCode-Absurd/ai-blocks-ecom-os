@@ -1,5 +1,5 @@
 ---- MODULE GP2_OnboardingSync ----
-\* Verified trace conformance: Wave 2 store_map.py {col} safe arithmetic parity (ADR-005).
+\* Verified trace conformance: Wave 3 Tier-1 yesterday+today delta sync, direct DuckDB windowed upsert, and async Tier-2 enrichment preserve .pull.lock exclusivity and live_today isolation (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode

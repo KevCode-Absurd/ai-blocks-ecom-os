@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "ToolSearch",
+      "mcp__claude_ai_Meta_MCP__ads_get_ad_entities",
+      "mcp__claude_ai_Meta_MCP__ads_get_ad_videos",
+      "mcp__claude_ai_Meta_MCP__ads_get_ad_images",
+      "mcp__claude_ai_Meta_MCP__ads_get_ad_creatives",
+      "mcp__claude_ai_Meta_MCP__ads_account_get_activity_logs",
+      "mcp__claude_ai_Meta_MCP__ads_catalog_list_products",
+      "mcp__claude_ai_Shopify__get-shop-info",
+      "mcp__claude_ai_Shopify__graphql_query"
+    ]
+  }
+}

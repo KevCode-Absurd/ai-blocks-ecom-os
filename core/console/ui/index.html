@@ -150,6 +150,7 @@
   // Installable app (manifest.webmanifest + sw.js): the service worker caches the shell only, never /api/.
   // Browsers allow it on https or on this computer (localhost); a plain http LAN link skips it.
   (function () {
+    if (window.pywebview) return; // desktop WebView2 serves from local loopback directly; skip SW cache churn
     var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
     if (!("serviceWorker" in navigator) || !(location.protocol === "https:" || (location.protocol === "http:" && local))) return;
     addEventListener("load", function () { navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {}); });

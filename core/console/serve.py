@@ -128,10 +128,9 @@ def serve(root: Path, port: int = 8767, owner: str = "owner", host: str = "127.0
     make_server(root, port, owner, host, bundles).serve_forever()
 
 
-def _pull_on_open(R, delay: float = 3.0) -> threading.Thread | None:
-    """The app opened: when the last pull is older than notifications.yaml refresh.on_open_if_older_min (default 60),
-    start one quick pull (today, and yesterday until it is final) in the background a few seconds after start, so the
-    first screen paints from the warehouse at once and never waits for it. Never under the test suite."""
+def _pull_on_open(R, delay: float = 8.0) -> threading.Thread | None:
+    """Headless/fallback open-time pull: waits until UI boot settles, skips demo brands or any already-running
+    UI/scheduler sync, and triggers one fast Tier-1 yesterday+today delta pull if stale. Never under pytest."""
     if os.environ.get("ECOMOS_AI_OFF") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
         return None
 
@@ -139,9 +138,13 @@ def _pull_on_open(R, delay: float = 3.0) -> threading.Thread | None:
         time.sleep(delay)
         try:
             from core.alwayson import autosync
-            from core.console import controls
+            from core.console import controls, live_today, sync_desk
             root = R()
+            if sync_desk._is_demo_brand(root):
+                return
             if controls.config(root)["route"] not in ("mcp", "api", "token"):
+                return
+            if autosync.running(root) or live_today.brand_state(root).get("state") == "running":
                 return
             if autosync.on_open_due(root):
                 controls.refresh(root)
@@ -668,14 +671,20 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
     httpd.brand_root = R   # the brand being shown (the brand menu may switch it); the desktop app remembers it
     httpd.on_brand_switch = lambda fn: state.update(on_switch=fn)   # fn(new brand folder) after each switch
 
-    def preload():   # the desk modules (about 0.5 to 1 s of imports) load now, not when the first desk screen asks
+    def preload():   # load desk routes & coherence immediately; defer heavy secondary warmups until after first paint
         try:
             from core.console import desk_routes
             desk_routes.load()
             from core.engine import coherence
             with api.read_scope():   # built now, while the window opens: the first screen (Overall Brand) waits on it
                 coherence.cross_desk_summary(R())
-            if (R() / "outputs" / "sim_v2").is_dir():   # warm cached vector store in background so #simulator opens instantly
+            time.sleep(3.5)
+            try:
+                from core.console import founder_routes
+                founder_routes.prewarm(R())
+            except Exception:
+                pass
+            if (R() / "outputs" / "sim_v2").is_dir():   # warm cached vector store in background so #simulator opens fast
                 from core.sim import vector_store
                 vector_store.build_vector_store(R(), allow_api=False)
         except Exception:
@@ -684,11 +693,6 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
     SHARED_TTL["coherence_summary"] = 10.0   # the first screen and the header badges share one cross-desk summary
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
-        try:   # today's founder report, built while the page loads (shared with the first screen that asks)
-            from core.console import founder_routes
-            founder_routes.prewarm(R())
-        except Exception:
-            pass
     return httpd
 
 

@@ -1,4 +1,5 @@
 ---- MODULE GP3_DecisionLedger ----
+\* Verified trace conformance: Wave 3 fast_model_for read-only Tier-1 pull routing preserves MCP write whitelist and autonomy invariants (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode

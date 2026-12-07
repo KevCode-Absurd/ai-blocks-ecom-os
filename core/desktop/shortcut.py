@@ -22,8 +22,8 @@ def target(repo: Path, home: Path) -> dict:
         return {"target": str(exe), "args": "", "cwd": str(exe.parent), "icon": str(exe)}
     py = Path(sys.executable)
     pyw = py.with_name("pythonw.exe")
-    from core.desktop.icon import write_ico
-    ico = write_ico(Path(home) / "app.ico")
+    from core.desktop.icon import cached_ico
+    ico = cached_ico(Path(home) / "app.ico")
     return {"target": str(pyw if pyw.exists() else py), "args": "-m core.desktop", "cwd": str(repo), "icon": str(ico)}
 
 
