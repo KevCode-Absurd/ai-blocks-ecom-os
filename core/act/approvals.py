@@ -15,6 +15,7 @@ import hmac
 import json
 import re
 import time
+from pathlib import Path
 from urllib.parse import parse_qs
 
 from core.act import notify
@@ -48,11 +49,11 @@ def record(con, ticket_id: str, decision: str, actor: str, channel: str, why: st
     append_event(con, ticket_id=ticket_id, event_type=decision, actor=actor, payload=payload)
     out = {"ok": True, "status": 200, "message": f"{ticket_id} {decision}{' with your edit' if edit else ''} by {actor}."}
     try:
-        from core.eval import decision_cases  # noqa: PLC0415
+        from core.eval import decision_cases
         case = decision_cases.on_decision(con, ticket_id, decision, actor, channel, why, edit=edit, root=root)
         if case:
             out["eval_case"] = case["id"]
-    except Exception:  # noqa: BLE001  (the ledger event is the decision; the eval case is a copy for the evals)
+    except Exception:
         pass
     return out
 
@@ -60,7 +61,7 @@ def record(con, ticket_id: str, decision: str, actor: str, channel: str, why: st
 def note_whatsapp_inbound(root, body: bytes) -> bool:
     """After a verified WhatsApp webhook: save when the owner last wrote, which opens Meta's 24-hour window for reply
     buttons (outside it the agent uses the approved template)."""
-    from pathlib import Path  # noqa: PLC0415
+    from pathlib import Path
     try:
         data = json.loads(body)
         ts = max(int(m.get("timestamp") or 0) for e in data.get("entry", []) for ch in e.get("changes", [])
@@ -155,8 +156,8 @@ def reason_modal(ticket_id: str, title: str, channel: str = "", ts: str = "") ->
 def save_reject_reason(root, ticket: dict | None, ticket_id: str, kind: str, note: str, who: str) -> dict:
     """Keep the owner's reason: one dated episode (what was rejected and why) and, when they wrote something, one
     owner fact the agent reads before suggesting something similar again."""
-    from datetime import date  # noqa: PLC0415
-    from core.memory import agent_memory as mem  # noqa: PLC0415
+    from datetime import date
+    from core.memory import agent_memory as mem
     label = dict(REJECT_REASONS).get(kind, "No reason picked")
     title = notify.card(ticket)["title"] if ticket else ticket_id
     why = label + (f": {note.strip()}" if note and note.strip() else "")
@@ -217,9 +218,9 @@ def handle_slack(con, body: bytes, headers: dict, secret: str, approvers: list[s
 
 def _dry_run(root) -> bool:
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         return bool(Tuning(root).get("act.dry_run", True)) if root else True
-    except Exception:  # noqa: BLE001
+    except Exception:
         return True
 
 
@@ -258,14 +259,25 @@ def handle_whatsapp(con, body: bytes, headers: dict, app_secret: str, approver_h
 
 # ------------------------------------------------------------------ Teams and email (signed one-time links)
 
-def handle_link(con, token: str, secret: str, who: str, channel: str, now: float | None = None) -> dict:
+def handle_link(
+    con,
+    token: str,
+    secret: str,
+    who: str,
+    channel: str,
+    now: float | None = None,
+    allowed_approvers: set[str] | None = None,
+    root: Path | None = None,
+) -> dict:
     """`who` is the signed-in approver the link page asks for (Teams: the Microsoft account; email: the address the
     card went to). The link alone is not enough twice: once the ticket is decided, every later tap is refused."""
     got = notify.read_link(secret, token, now)
     if not got:
         return {"ok": False, "status": 401, "message": "This link is not valid or has expired."}
+    if allowed_approvers is not None and who not in allowed_approvers:
+        return {"ok": False, "status": 403, "message": "approver not on the allowed approver list"}
     ticket_id, decision = got
-    return record(con, ticket_id, decision, f"{channel}:{who}", channel)
+    return record(con, ticket_id, decision, f"{channel}:{who}", channel, root=root)
 
 
 # ------------------------------------------------------------------ email batch replies (YES / YES 1 3 / NO 2)
@@ -330,10 +342,10 @@ def sender_verified(msg, addr: str) -> tuple[bool | None, str]:
 
 
 def handle_email_reply(con, root, raw: bytes, cfg: dict, secret: str, now: float | None = None) -> dict:
-    import email  # noqa: PLC0415
-    from email import policy  # noqa: PLC0415
-    from email.utils import parseaddr  # noqa: PLC0415
-    from pathlib import Path  # noqa: PLC0415
+    import email
+    from email import policy
+    from email.utils import parseaddr
+    from pathlib import Path
     msg = email.message_from_bytes(raw, policy=policy.default)
     m = notify.BATCH_SUBJECT.search(str(msg.get("Subject", "")))
     if not m or not hmac.compare_digest(notify.batch_token(secret, m.group(1)), m.group(2)):
@@ -352,7 +364,7 @@ def handle_email_reply(con, root, raw: bytes, cfg: dict, secret: str, now: float
     if ok is False or (ok is None and not cfg.get("email_allow_unverified_sender")):
         return {"ok": False, "status": 401, "message": f"Could not confirm the reply came from {sender}: {why}."}
     # the communications agent reads the reply: plain YES 1 3 by rule, anything with words or reasons by the model
-    from core.alwayson import comms  # noqa: PLC0415
+    from core.alwayson import comms
     tickets = {}
     try:
         full = json.loads((Path(root) / "outputs" / "act" / "tickets.json").read_text(encoding="utf-8"))
@@ -372,7 +384,7 @@ def handle_email_reply(con, root, raw: bytes, cfg: dict, secret: str, now: float
         if decision == "rejected" and r.get("ok"):
             try:      # the reason goes to memory, so the agents do not suggest the same thing the same way again
                 save_reject_reason(root, tickets.get(tid), tid, "other" if reason else "", reason, who)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         comms.log_decision(root, tid, decision, reason, who)
         results.append({"n": k, "ticket_id": tid, "decision": decision, "reason": reason, "title": titles.get(tid, tid), **r})
@@ -387,11 +399,10 @@ def handle_email_reply(con, root, raw: bytes, cfg: dict, secret: str, now: float
 def poll_imap(con, root, env: dict, cfg: dict, imap=None) -> list[dict]:
     """Read unread replies to approval emails from the agent's mailbox (IMAP_URL=imaps://user:app-password@host:993),
     record them, and mark them read. `imap` is for tests."""
-    from urllib.parse import unquote, urlparse  # noqa: PLC0415
     secret = env.get("APPROVAL_LINK_SECRET", "")
     if imap is None:
-        import imaplib  # noqa: PLC0415
-        from core.act.notify import mail_settings  # noqa: PLC0415
+        import imaplib
+        from core.act.notify import mail_settings
         host, port, user, pw = mail_settings(env)["imap"]
         imap = imaplib.IMAP4_SSL(host, port)
         imap.login(user, pw)
@@ -406,6 +417,6 @@ def poll_imap(con, root, env: dict, cfg: dict, imap=None) -> list[dict]:
         imap.store(i, "+FLAGS", r"\Seen")
     try:
         imap.logout()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return out

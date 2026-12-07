@@ -23,9 +23,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from core.memory.safe_query import ORDER_ROW_PATHS, PRIVATE_PATHS, order_rows_allowed
+
 DATA_DIRS = ("inputs", "meta", "outputs", "creative_library", "brand_brain")
-# Superseded, simulated or test-value files: kept on disk for history, never used for an answer.
-from core.memory.safe_query import ORDER_ROW_PATHS, PRIVATE_PATHS, order_rows_allowed  # noqa: E402
 
 # Superseded, simulated or test-value files, plus everything behind the privacy wall: never read here.
 SUPERSEDED = ("/brand_brain/archive/", "/inputs/simulated/", "_test.", "_test_", "/.env", ".dev.vars", "credentials") + PRIVATE_PATHS

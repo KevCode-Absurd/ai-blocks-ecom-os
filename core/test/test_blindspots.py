@@ -13,7 +13,7 @@ import yaml
 from core.engine.workspace import REPO
 
 sys.path.insert(0, str(REPO / "agents" / "d2c-meta-media-buyer" / "skills" / "account-auditor" / "scripts"))
-import blindspots as B  # noqa: E402
+import blindspots as B
 
 
 def _brand(root, *, stale=True, holdout=False):

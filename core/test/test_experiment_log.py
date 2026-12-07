@@ -371,7 +371,7 @@ def test_record_verdict_updates_card_outcomes_recent_changes_and_respects_brand_
 def test_proven_winners_discovery_and_suggest_next_mutations_with_and_without_rag(tmp_path: Path, monkeypatch):
     root = _seed_multi_source_brand(tmp_path / "solis")
 
-    winners = experiment_log._discover_proven_winners(root)  # noqa: SLF001
+    winners = experiment_log._discover_proven_winners(root)
     sources_found = {w["source"] for w in winners}
     assert "ads_manager" in sources_found
     assert "cro_tracker" in sources_found

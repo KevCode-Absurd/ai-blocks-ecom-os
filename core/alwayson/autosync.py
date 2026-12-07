@@ -166,7 +166,7 @@ def _write_incoming(root: Path, item: str, part: int, args: dict, text: str, suf
 
 def _pull(run, items: list[dict], root: Path, tries: int = 3) -> dict:
     """One headless read-only run; the Meta connector is sometimes still loading in a fresh session: try again."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     r: dict = {}
     for attempt in range(1, tries + 1):
         r = run.run_pull(items, cwd=root, timeout=600, model=mcp_runner.model_for(root))
@@ -179,7 +179,7 @@ def _pull(run, items: list[dict], root: Path, tries: int = 3) -> dict:
 def _fold_results(root: Path, items: list[dict], results: list[dict], today: date) -> dict:
     """Split today's rows off the day results (they go to the warehouse's live_today table, never to meta/), save the
     rest to meta/incoming/ as returned, and write the live on/off list now. Returns today's Meta numbers."""
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     y = today - timedelta(days=1)
     today_ents: dict[str, list] = {}
     got: set[str] = set()
@@ -204,7 +204,7 @@ def _fold_results(root: Path, items: list[dict], results: list[dict], today: dat
             _write_incoming(root, it["item"], it.get("part") or 1, it["args"], x["text"], sfx)
             saved += 1
     out = {"saved": saved, "meta": None, "campaigns": [], "ads": None, "live_status": None}
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     if "account_daily" in got:
         out["meta"] = live_today.meta_totals(json.dumps({"ad_entities": today_ents.get("account_daily") or []}))
     if "campaign_daily" in got:
@@ -214,14 +214,14 @@ def _fold_results(root: Path, items: list[dict], results: list[dict], today: dat
     if live_raws:
         try:
             out["live_status"] = meta_mcp.ingest_live_status(root, live_raws)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["live_status_error"] = f"{type(e).__name__}: {str(e)[:160]}"
     return out
 
 
 def _media_rounds(run, root: Path, acct: str, rounds: int, backfill: bool | None) -> dict:
     """Creatives, images and videos of NEW ads only (and new or edited structure), each round one headless run."""
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     done, saved = [], 0
     for n in range(rounds):
         items = meta_mcp.media_plan(root, acct, backfill=backfill).get("items") or []
@@ -245,13 +245,13 @@ def _store_since(root: Path, include_y: bool, today: date, recheck: bool) -> tup
     since = y if include_y else today
     mb_since = None
     try:
-        from core.connect.landing import read  # noqa: PLC0415
+        from core.connect.landing import read
         d = read(Path(root) / "inputs" / "store_daily.csv")
         if d is not None and not d.empty:
             last = date.fromisoformat(str(d.date.max())[:10])
             if last + timedelta(days=1) < since:
                 mb_since = last + timedelta(days=1)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     if recheck:
         since = min(since, y - timedelta(days=13))      # cancellations and refunds keep changing a day for ~2 weeks
@@ -269,7 +269,7 @@ def _value_rules(root: Path) -> dict:
 
 def manual_sources(root: Path) -> list[dict]:
     """Sources only a signed-in browser can reach today: shown in the brief with when they last came in."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     c = connections.load(Path(root))
     out = []
     for key, label, f in (("shipping", "Shiprocket", "inputs/source/shiprocket_pull.json"),
@@ -289,7 +289,7 @@ def _clear_caches(root: Path) -> None:
                     ("core.console.founder_routes", "clear_cache")):
         try:
             getattr(__import__(mod, fromlist=[fn]), fn)()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
 
@@ -319,23 +319,23 @@ def _days_since(entry: dict | None, today: date) -> float:
 def _first_install(root: Path) -> bool:
     """No Meta days in the warehouse yet: the first nightly runs the full load and build."""
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         con = duckdb.connect(str(Path(root) / "warehouse.duckdb"), read_only=True)
         try:
             return not con.execute("SELECT count(*) FROM main.meta_daily_insights").fetchone()[0]
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return not (Path(root) / "warehouse.duckdb").exists()
 
 
 def _next_quick(root: Path) -> str:
     try:
-        from core.alwayson import notifications  # noqa: PLC0415
+        from core.alwayson import notifications
         pol = notifications.load(Path(root))["refresh"]
         if pol.get("on", True):
             return (datetime.now() + timedelta(hours=float(pol.get("every_hours") or 3))).isoformat(timespec="minutes")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return "on Refresh"
 
@@ -422,9 +422,9 @@ def run(root: Path, mode: str = "quick", *, progress=None, today: date | None = 
 
 
 def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_yesterday: bool) -> dict:
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.connect import connections, meta_mcp, sync as S  # noqa: PLC0415
-    from core.console import live_today  # noqa: PLC0415
+    from core.act import mcp_runner
+    from core.connect import connections, meta_mcp, sync as S
+    from core.console import live_today
     today = today or date.today()
     y = today - timedelta(days=1)
     run_ = runner or mcp_runner
@@ -436,7 +436,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         if progress:
             try:
                 progress(msg, stage)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
     def tick(name: str, t0: float) -> None:
@@ -450,9 +450,9 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     recheck = False
     if mode == "nightly" and today.weekday() == 0:
         try:
-            from core.alwayson import notifications  # noqa: PLC0415
+            from core.alwayson import notifications
             recheck = bool(notifications.load(root)["refresh"].get("recheck_week"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             recheck = False
     srcs = state(root).get("sources") or {}
     weekly_pages = mode == "nightly" and _days_since(srcs.get("pages"), today) >= WEEKLY_DAYS
@@ -462,7 +462,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     r.update(yesterday=include_y, recheck=recheck, extras=list(extras), ad_rows=ad_rows)
 
     # ---- the store's window, at the same time as Meta when it needs no Claude session
-    from core.connect import shopify_mcp  # noqa: PLC0415
+    from core.connect import shopify_mcp
     st_cfg = conn.get("store") or {}
     store_by_claude = (not st_cfg.get("metabase") and st_cfg.get("route") in (None, "csv_drop")
                        and shopify_mcp.can_pull(root, conn)[0])
@@ -491,7 +491,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
             m = live_today.meta_today_api(acct, token, today)
             try:
                 camps = live_today.meta_campaigns_today_api(acct, token, today)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 camps = []
             live_today.save(root, today, meta=live_today.reconcile_snapshot_meta(m, camps), campaigns=camps,
                             meta_source="Meta API, read-only token")
@@ -499,7 +499,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
                                          extras=tuple(x for x in extras if x == "activity"), ad_rows=ad_rows)
             pull = {"route": "api", "landed": S.fetch_meta_api(root, conn, today, plan=wplan)}
             meta_ok = True
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             pull = {"route": "api", "error": f"{type(e).__name__}: {str(e)[:200]}"}
         tick("meta_pull", t0)
     elif acct and claude:
@@ -530,7 +530,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         tick("today_meta_saved", t0)
         meta_ok = bool(res.get("results"))
         # new ads, ad sets or campaigns seen just now: their structure and creatives (only those)
-        from core.connect import meta_structure  # noqa: PLC0415
+        from core.connect import meta_structure
         rounds = {"quick": 1, "nightly": 2, "resync": 3}.get(mode, 1)
         new_ids = meta_structure.new_structure_ids(root, today) if mode == "quick" else {"x": [1]}
         if meta_ok and any(new_ids.values()):
@@ -551,7 +551,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     t0 = time.perf_counter()
     try:
         live_today.save(root, today, store=store.get("today"), store_note=store.get("note"), store_done=True)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         store["save_error"] = f"{type(e).__name__}: {str(e)[:160]}"
     tick("today_store_saved", t0)
     r["pull"], r["store"] = pull, {k: v for k, v in store.items() if k != "pull"}
@@ -580,13 +580,13 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
                 r["fold"] = {"full": False, "days": nc.get("days"), "timings": nc.get("timings"), "sources": nc.get("sources"),
                              "loaded": sum((nc.get("loaded") or {}).values()), "waiting_on_owner": nc.get("waiting_on_owner"),
                              "costs_sig": nc.get("costs_sig"), "drop_sig": nc.get("drop_sig")}
-            except Exception as e:  # noqa: BLE001  (the fold failed: the full load and build from the files here)
+            except Exception as e:
                 s = S.sync(root, today=today, no_fetch=True)
                 r["fold"] = {"full": True, "fold_error": f"{type(e).__name__}: {str(e)[:200]}",
                              "loaded": sum((s.get("loaded") or {}).values()), "days": [str(y), str(y)]}
         r["fold"]["ingested"] = ingested
         fold_ok = True
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         r["fold"] = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
         fold_ok = False
     tick("fold", t0)
@@ -606,9 +606,9 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         tick("settle", t0)
     t0 = time.perf_counter()
     try:
-        from core.console import numbers_engine  # noqa: PLC0415
+        from core.console import numbers_engine
         numbers_engine.write_last_verify(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     tick("verify", t0)
 
@@ -638,14 +638,14 @@ def settle(root: Path, day: date | None = None) -> dict:
     reasons = []
     meta_to = store_to = None
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
         try:
             meta_to = con.execute("SELECT max(date) FROM meta_daily_insights WHERE level='account'").fetchone()[0]
             store_to = con.execute("SELECT max(order_date) FROM orders_enriched").fetchone()[0]
         finally:
             con.close()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         reasons.append(f"the warehouse could not be read ({type(e).__name__})")
     meta_to = str(meta_to)[:10] if meta_to else None
     store_to = str(store_to)[:10] if store_to else None
@@ -655,12 +655,12 @@ def settle(root: Path, day: date | None = None) -> dict:
         reasons.append(f"store orders only up to {store_to or 'none'}")
     v = {}
     try:
-        from core.console import numbers_engine  # noqa: PLC0415
+        from core.console import numbers_engine
         v = numbers_engine.verify_window(root, ys, ys)
         for c in v.get("checks") or []:
             if not c.get("ok") and c.get("severity") == "error":
                 reasons.append(f"{c.get('name')}: {c.get('expected')} vs {c.get('actual')}")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         reasons.append(f"the number checks could not run ({type(e).__name__}: {str(e)[:120]})")
     out = {"day": ys, "settled": not reasons, "why_not": reasons, "meta_to": meta_to, "store_to": store_to,
            "numbers": (v.get("canonical") or {}), "checked_at": _now(),
@@ -693,9 +693,9 @@ def on_open_due(root: Path) -> bool:
     """Should the app pull now that it opened? When refresh is on and the last pull is older than
     notifications.yaml refresh.on_open_if_older_min (default 60), and no pull is running."""
     try:
-        from core.alwayson import notifications  # noqa: PLC0415
+        from core.alwayson import notifications
         pol = notifications.load(Path(root))["refresh"]
-    except Exception:  # noqa: BLE001
+    except Exception:
         pol = {"on": True, "on_open_if_older_min": 60}
     if not pol.get("on", True) or running(root):
         return False

@@ -1,12 +1,10 @@
 """Engine tests: profit maths, margin lookup, validators, retrieval filter, readiness. No client data needed."""
 
 import importlib.util
-import json
 import sys
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 from core.engine.metrics import CostAssumptions, MarginTable, breakeven_roas, is_roas_trap, order_gross_profit, poas
 from core.knowledge.card_retriever import Retriever, passes

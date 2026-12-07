@@ -99,7 +99,7 @@ def recorded_tests() -> dict:
 
 def check(root, tests: str = "recorded", by: str = "owner", record: bool = True, runner=None, for_version: str | None = None) -> dict:
     """tests: "run" (pytest now), "recorded" (the last run for this code), or a dict (a result already in hand)."""
-    from core.eval import cases, run_checks  # noqa: PLC0415
+    from core.eval import cases, run_checks
     root = Path(root)
     if isinstance(tests, dict):
         ut = {**tests, "how": tests.get("how", "given")}
@@ -118,17 +118,17 @@ def check(root, tests: str = "recorded", by: str = "owner", record: bool = True,
                                    "rate": r["rate"]}
         else:
             parts["eval_cases"] = {"passed": True, "cases": 0, "why": "no saved cases yet (seed them from the ledger on the Evals tab)"}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         parts["eval_cases"] = {"passed": False, "why": f"the cases could not run: {type(e).__name__}: {str(e)[:200]}"}
     try:
         f = run_checks.failures(root, DAYS)
         parts["run_checks"] = {"passed": not f["open"], "days": DAYS, "runs": f["runs"], "checks": f["checks"],
                                "open_failures": f["open"][:20], "acknowledged": len(f["acknowledged"])}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         parts["run_checks"] = {"passed": False, "why": f"the run checks could not be read: {type(e).__name__}: {str(e)[:200]}"}
     try:
         ver = cases.version(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         ver = {}
     passed = all(p.get("passed") for p in parts.values())
     res = {"at": datetime.now().isoformat(timespec="seconds"), "brand": root.name, "by": by, "passed": passed,
@@ -161,11 +161,11 @@ def history(root, limit: int = 20) -> list[dict]:
 
 def summary(root) -> dict:
     """GET evals/gate: the newest gate, the recent ones, the unit-test record, and a background run's state."""
-    from core.eval import run_checks  # noqa: PLC0415
+    from core.eval import run_checks
     h = history(root)
     try:
         f = run_checks.failures(root, DAYS)
-    except Exception:  # noqa: BLE001
+    except Exception:
         f = {"open": [], "acknowledged": []}
     rt = recorded_tests()
     return {"last": h[0] if h else None, "history": [{k: x.get(k) for k in ("at", "passed", "by", "version", "for_version", "say")} for x in h],
@@ -189,7 +189,7 @@ def start(root, tests: str = "run", by: str = "owner", wait: bool = False, runne
         try:
             r = check(root, tests=tests, by=by, runner=runner)
             STATE.update(state="done", message=r["say"], passed=r["passed"])
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             STATE.update(state="failed", message=f"{type(e).__name__}: {str(e)[:200]}")
         STATE["finished"] = datetime.now().isoformat(timespec="seconds")
 
@@ -201,7 +201,7 @@ def start(root, tests: str = "run", by: str = "owner", wait: bool = False, runne
 
 
 def main(argv=None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     ap = argparse.ArgumentParser(prog="python -m core.eval.release_gate", description=__doc__.split("\n")[0])
     ap.add_argument("brand")
     ap.add_argument("--run-tests", action="store_true", help="run pytest now (else use the recorded result)")

@@ -188,11 +188,11 @@ def writes_enabled(root: Path, settings: dict | None = None) -> bool:
     p = Path(root) / "brand.yaml"
     if p.exists():
         try:
-            import yaml  # noqa: PLC0415
+            import yaml
             data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
             if ((data.get("retention") or {}) if isinstance(data, dict) else {}).get("platform_writes") is False:
                 return False
-        except Exception:  # noqa: BLE001 - an unreadable brand.yaml must not turn writes on or crash status
+        except Exception:
             return False
     return True
 
@@ -274,12 +274,12 @@ def _error_text(body) -> str:
 # ------------------------------------------------------------------ default transport
 
 def _urllib_transport(method: str, url: str, headers: dict, json_body: dict | None) -> tuple[int, dict]:
-    import urllib.error  # noqa: PLC0415
-    import urllib.request  # noqa: PLC0415
+    import urllib.error
+    import urllib.request
     data = json.dumps(json_body).encode("utf-8") if json_body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - fixed https hosts only
+        with urllib.request.urlopen(req, timeout=30) as r:
             status, txt = r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         status, txt = e.code, (e.read() or b"").decode("utf-8", "replace")
@@ -312,7 +312,7 @@ def _request(transport, method, url, headers, body, *, secrets, sleep, retries=M
             status, data = transport(method, url, headers, body)
         except PlatformError as e:
             raise PlatformError(scrub(str(e), secrets)) from None
-        except Exception as e:  # noqa: BLE001 - any transport failure becomes a scrubbed PlatformError
+        except Exception as e:
             raise PlatformError(scrub(f"{type(e).__name__}: {e}", secrets)) from None
         if (status == 429 or status in (500, 502, 503, 504)) and attempt < retries:
             wait = 2 ** attempt
@@ -1224,7 +1224,7 @@ def import_klaviyo_csv(root: Path, kind: str, csv_text: str) -> dict:
     idkey = "flow_id" if kind == "flows" else "campaign_id"
     rows, items = [], {}
     for r in reader:
-        get = lambda f: (r.get(col[f]) if f in col else None)  # noqa: E731
+        get = lambda f: (r.get(col[f]) if f in col else None)
         name = (get("name") or "").strip()
         if not name:
             continue

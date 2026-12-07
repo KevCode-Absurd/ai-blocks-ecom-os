@@ -124,7 +124,7 @@ def record_hedge(root: Path, body: dict, by: str = "owner") -> dict:
 # ------------------------------------------------------------------ prices
 
 def _yahoo_daily(symbol: str, start: str):
-    from core.engine.cost_index import _yahoo_daily as f  # noqa: PLC0415
+    from core.engine.cost_index import _yahoo_daily as f
     return f(symbol, start)
 
 
@@ -132,7 +132,7 @@ def refresh_prices(root: Path, days: int = 400, fetch=_yahoo_daily) -> dict:
     """For inputs that name a public `source.primary.symbol` (not a cost-index column): fetch the primary feed, fall back
     to `source.fallback` when it fails, and flag a gap over `source.tolerance_pct` (default 3%) between the two. The
     owner's rate (source.owner_rate) is not written here: it wins at read time. Writes inputs/input_prices.csv."""
-    from core.engine.cost_index import build_weekly  # noqa: PLC0415
+    from core.engine.cost_index import build_weekly
     root = Path(root)
     weekly_cols = set(_weekly(root).columns)
     start = (pd.Timestamp.now().normalize() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
@@ -151,7 +151,7 @@ def refresh_prices(root: Path, days: int = 400, fetch=_yahoo_daily) -> dict:
             try:
                 got[tier] = build_weekly({m["series"]: spec}, start, fetch=fetch)[m["series"]]
                 used = used or tier
-            except Exception as e:  # noqa: BLE001  (fall back to the next source instead of failing)
+            except Exception as e:
                 err.append(f"{tier}: {type(e).__name__}: {e}"[:160])
         if used is None:
             report[m["key"]] = {"ok": False, "errors": err, "kept": m["series"] in old.columns}
@@ -234,10 +234,10 @@ class Book:
         ci = None
         rules_series = set()
         try:
-            from core.engine.cost_index import CostIndex  # noqa: PLC0415
+            from core.engine.cost_index import CostIndex
             ci = CostIndex.load(self.root)
             rules_series = {r["index"] for r in (ci.rules if ci else [])}
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.notes.append(f"Cost index rules not read: {e}")
         for m in self.mats:
             s, src = price_series(self.root, m)
@@ -268,7 +268,7 @@ class Book:
 
     @classmethod
     def load(cls, root: Path) -> "Book":
-        import duckdb  # noqa: PLC0415
+        import duckdb
         root = Path(root)
         con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
         try:
@@ -279,15 +279,15 @@ class Book:
                 camp = con.execute("""SELECT date, entity_id, any_value(entity_name) AS name, sum(spend) AS spend,
                         sum(purchase_value) AS purchase_value FROM main.meta_daily_insights WHERE level='campaign'
                         GROUP BY 1, 2""").df()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 camp = None
         finally:
             con.close()
         be = None
         try:
-            from core.console.api import breakeven  # noqa: PLC0415
+            from core.console.api import breakeven
             be = breakeven(root)
-        except Exception:  # noqa: BLE001
+        except Exception:
             be = None
         return cls(root, lines, meta, camp, be)
 
@@ -403,7 +403,7 @@ def trends(b: Book) -> list[dict]:
                                       "gp_effect_pct": _r(eff / gp_month, 4) if gp_month else None}
         row["why"] = {
             "price_now": f"{m['name']} per {m.get('unit') or 'unit'} on {as_of}, from {src}. The owner's rate wins when you set one.",
-            "change": f"Today's price against the price N days before. A rise costs gross profit, a fall adds to it.",
+            "change": "Today's price against the price N days before. A rise costs gross profit, a fall adds to it.",
             "gp_effect": (f"The last 30 days used {_r(_disp(m, q), 1)} {m['qty_unit']} of {m['name'].lower()}. Bought at today's price "
                           "instead of the price N days ago, a month of gross profit changes by this much, if selling prices stay the same."),
             "share": f"{m['name']} cost in the last 30 days divided by all product cost (COGS) in those days.",
@@ -517,7 +517,7 @@ def media_buyer_signal(b: Book, threshold: float = 0.01) -> dict:
                     for r in c[(c.roas >= lo) & (c.roas < hi)].sort_values("spend", ascending=False).itertuples()][:8]
         above = [{"campaign": r.name, "roas": _r(r.roas, 2), "spend_7d": _r(r.spend, 0)}
                  for r in c[c.roas >= be_now].sort_values("spend", ascending=False).itertuples()][:8]
-    f = lambda x: f"{x:.2f}×" if x else "n/a"  # noqa: E731
+    f = lambda x: f"{x:.2f}×" if x else "n/a"
     roas_txt = f"ROAS over the last 7 days is {f(roas7)} against {f(roas28)} in the 4 weeks before"
     if move >= threshold and holding and roas7 is not None and be_now and roas7 < be_now:
         state = "hold"
@@ -670,7 +670,7 @@ def inputs(root: Path) -> dict:
 
 
 def main(argv=None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     ap = argparse.ArgumentParser(prog="python -m core.engine.input_costs")
     ap.add_argument("brand")
     ap.add_argument("--refresh", action="store_true", help="fetch prices for inputs that name a public symbol")

@@ -14,7 +14,6 @@ from core.engine.drivers import Driver, analyse
 from core.memory.warehouse import connect
 from core.sim import bench, goals
 from core.sim.run import Sim
-from core.test.test_sim import ws  # noqa: F401  (the synthetic account fixture)
 
 
 # ---------------------------------------------------------------- goals: the rubric
@@ -52,7 +51,7 @@ def test_a_floor_rules_an_outcome_out_whatever_it_gains():
 
 # ---------------------------------------------------------------- goals on a replayed account
 
-def test_each_goal_picks_what_it_rewards(ws):  # noqa: F811
+def test_each_goal_picks_what_it_rewards(ws):
     root, con = ws
     con.close()
     s = Sim(root)
@@ -66,14 +65,14 @@ def test_each_goal_picks_what_it_rewards(ws):  # noqa: F811
     assert rev["goal_line"]["pct"]["revenue"] >= roas["goal_line"]["pct"]["revenue"]
     assert any(d["campaign"] == "Bad evergreen" for d in rev["decisions"])
     again = goals.evaluate(s, goals.make(["revenue"], floors={"max_gross_profit_drop_pct": None}), "2025-08-01")
-    strip = lambda r: {k: v for k, v in r.items() if k != "ran_at"}  # noqa: E731
+    strip = lambda r: {k: v for k, v in r.items() if k != "ran_at"}
     assert strip(again) == strip(rev)                        # deterministic
     c = goals.compare(s, [goals.preset("revenue"), goals.preset("roas")], "2025-08-01", space=sp)
     assert [x["name"] for x in c["goals"]] == ["revenue", "roas"]
     assert "Goal test" in goals.report_md(rev, c) and "<table>" in goals.report_html(rev, c)
 
 
-def test_setting_a_goal_writes_its_files_inside_the_ranges_and_logs_it(ws):  # noqa: F811
+def test_setting_a_goal_writes_its_files_inside_the_ranges_and_logs_it(ws):
     root, con = ws
     con.close()
     s = Sim(root)
@@ -146,7 +145,7 @@ def test_tracking_reads_the_direction_from_the_regression(tmp_path, monkeypatch)
         bench.track(tmp_path, res, ["aov"], by="owner")
 
 
-def test_bench_rows_and_the_identity_flag(ws):  # noqa: F811
+def test_bench_rows_and_the_identity_flag(ws):
     root, con = ws
     d = bench.rows(con, "campaign_week", 3.0)
     assert {"roas", "cpm", "ctr", "aov", "gross_profit", "role", "age_weeks"} <= set(d.columns)

@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[5]))
-import gemini_tag as G  # noqa: E402
+import gemini_tag as G
 
 TAX = json.loads((HERE.parents[1] / "taxonomy.json").read_text(encoding="utf-8"))
 FIELDS = TAX["v2_fields"]
@@ -122,8 +122,8 @@ class GeminiEngine:
         self.model = model
 
     def label(self, path: Path) -> dict:
-        import base64  # noqa: PLC0415
-        import mimetypes  # noqa: PLC0415
+        import base64
+        import mimetypes
         path = G.as_supported(path)
         ext = path.suffix.lower()
         kind = "video" if ext in G.VIDEO_EXT else "image"
@@ -150,7 +150,7 @@ class ClaudeEngine:
         self.model = model
 
     async def _ask(self, files: list[Path], kind: str) -> str:
-        from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query  # noqa: PLC0415
+        from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
         opts = ClaudeAgentOptions(model=self.model, allowed_tools=["Read"], tools=["Read"], setting_sources=[],
                                   permission_mode="dontAsk", cwd=str(files[0].parent), add_dirs=[str(f.parent) for f in files],
                                   system_prompt="You label ad creatives. Read the image files you are given, then output JSON only.")
@@ -164,7 +164,7 @@ class ClaudeEngine:
         return result or "\n".join(texts)
 
     def label(self, path: Path) -> dict:
-        from core.runtime.subscription import subscription_env  # noqa: PLC0415  (bill the plan, never the API)
+        from core.runtime.subscription import subscription_env
         path = G.as_supported(path)
         kind = "video" if path.suffix.lower() in G.VIDEO_EXT else "image"
         files = keyframes(path) if kind == "video" else [path]
@@ -188,7 +188,7 @@ def engine(ws: Path, which: str, model: str | None):
     if which == "gemini" or (which == "auto" and key):
         if not key:
             raise SystemExit(f"no GEMINI_API_KEY in the environment or {ws / '.env'}; add it there or use --engine claude")
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         return GeminiEngine(key, model or Tuning(ws).get("creative.gemini_model"))
     return ClaudeEngine(model or "claude-sonnet-5-5")
 
@@ -233,7 +233,7 @@ def run(ws_path: str, which: str = "auto", model: str | None = None, limit: int 
                                          "secs": round(time.time() - t0)}) + "\n")
         except PlanLimit:
             stop.set()
-        except Exception as e:  # noqa: BLE001  (keep going; the failure list says what to retry)
+        except Exception as e:
             if PLAN_LIMIT.search(str(e)):             # the SDK reports the plan limit as an error result
                 stop.set()
                 return

@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 import yaml
 
 from core.console import explore as ex
+from core.engine.stock import ADD_ROUTES as STOCK_ROUTES
 
 REPO = Path(__file__).resolve().parents[2]
 CACHE = Path("outputs") / "console" / "claude_connectors.json"
@@ -123,13 +124,13 @@ REFRESH: dict[str, dict] = {}            # brand folder -> {"state": "checking" 
 # ------------------------------------------------------------------ small helpers
 
 def _yaml(p: Path) -> dict:
-    d = ex._yaml(p)  # noqa: SLF001
+    d = ex._yaml(p)
     return d if isinstance(d, dict) else {}
 
 
 def _env_names(root: Path) -> set[str]:
     """Names of the .env slots that hold a value (the brand's .env, then the install's). Values are never kept."""
-    from core.pack import setup  # noqa: PLC0415
+    from core.pack import setup
     root = Path(root)
     names = set(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=", setup.ENV_SLOTS))
     for c in ex.CHANNELS.values():
@@ -156,8 +157,8 @@ def mask_email(s) -> str:
 
 def _connect(root: Path):
     try:
-        return ex._connect(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001  (no warehouse yet, or it is busy)
+        return ex._connect(root)
+    except Exception:
         return None
 
 
@@ -165,7 +166,7 @@ def _count(con, table: str | None):
     if con is None or not table:
         return None
     s, n = table.split(".", 1)
-    return ex._max(con, f"SELECT count(*) FROM {ex._qi(s)}.{ex._qi(n)}")  # noqa: SLF001,S608  (names from this file)
+    return ex._max(con, f"SELECT count(*) FROM {ex._qi(s)}.{ex._qi(n)}")
 
 
 def _fresh_of(p: dict | None) -> dict:
@@ -269,13 +270,13 @@ def _could(root: Path) -> dict[str, bool]:
 
 
 def _read_cache(root: Path) -> dict | None:
-    d = ex._json(Path(root) / CACHE)  # noqa: SLF001
+    d = ex._json(Path(root) / CACHE)
     return d if isinstance(d, dict) else None
 
 
 def connectors(root: Path, auto: bool = False) -> dict:
     """The cached connector list for this brand, each marked used or not. auto starts a check when there is no cache."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     root = Path(root)
     cache = _read_cache(root)
     st = REFRESH.get(str(root.resolve()), {})
@@ -326,7 +327,7 @@ def _run_list(claude: str) -> str:
 
 def refresh_connectors(root: Path, wait: bool = False) -> dict:
     """Start `claude mcp list` in a background thread; the parsed list goes to outputs/console/claude_connectors.json."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     root = Path(root)
     key = str(root.resolve())
     claude = mcp_runner.find_claude()
@@ -346,7 +347,7 @@ def refresh_connectors(root: Path, wait: bool = False) -> dict:
                 out["error"] = "claude mcp list returned no servers."
         except subprocess.TimeoutExpired:
             out["error"] = f"claude mcp list took longer than {MCP_TIMEOUT} seconds. Try again."
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["error"] = f"Could not run claude mcp list ({type(e).__name__})."
         out["checked_at"] = datetime.now().isoformat(timespec="seconds")
         old = _read_cache(root)
@@ -384,7 +385,7 @@ def _connector_state(conns: dict, role: str) -> str | None:
 # ------------------------------------------------------------------ channels config
 
 def _channel_cfg(root: Path) -> dict:
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     root = Path(root)
     appr = notify.load_config(root) or {}
     blk = _yaml(root / "connections.yaml").get("channels") or {}
@@ -477,11 +478,11 @@ def _entry(sid: str, kind: str, name: str, used: bool, route: str, route_detail:
 
 def sources(root: Path, today=None, conns: dict | None = None) -> dict:
     root = Path(root)
-    today = ex._today(today)  # noqa: SLF001
+    today = ex._today(today)
     cn = _yaml(root / "connections.yaml")
     meta, store, costs = cn.get("meta") or {}, cn.get("store") or {}, cn.get("costs") or {}
     prices_blk = cn.get("prices") or {}
-    last = ex._json(root / "outputs" / "sync" / "last_sync.json") or {}  # noqa: SLF001
+    last = ex._json(root / "outputs" / "sync" / "last_sync.json") or {}
     env = _env_names(root)
     conns = conns if conns is not None else connectors(root)
     con = _connect(root)
@@ -490,7 +491,7 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
         if con is not None:
             try:
                 pipe = {p["id"]: p for p in ex.pipeline(root, con, today)}
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pipe = {}
         out = []
 
@@ -633,9 +634,9 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
 
         # ---- Web analytics (optional; GA4 via the signed-in browser, core/connect/ga4_ingest.py)
         try:
-            from core.connect import ga4_ingest  # noqa: PLC0415
+            from core.connect import ga4_ingest
             out.append(ga4_ingest.sources_entry(root, con))
-        except Exception:  # noqa: BLE001  (an optional lane never breaks the Sources screen)
+        except Exception:
             pass
 
         # ---- Stock (optional; core/engine/stock.py)
@@ -644,11 +645,11 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
         # ---- Knowledge and test sources (Phase 8): playbook cards, brand proof, store page copies, test log
         try:
             out += _knowledge_entries(root)
-        except Exception:  # noqa: BLE001  (an optional lane never breaks the Sources screen)
+        except Exception:
             pass
 
         # ---- Other ad channels (optional): Google Ads and the channel CSV (core/console/sources_channels.py)
-        from core.console import sources_channels  # noqa: PLC0415
+        from core.console import sources_channels
         out += sources_channels.entries(root, cn, con)
 
         # ---- Channels
@@ -696,7 +697,7 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
 
 
 def _outbox(root: Path) -> dict[str, dict]:
-    con = ex._ro_sqlite(root)  # noqa: SLF001
+    con = ex._ro_sqlite(root)
     if con is None:
         return {}
     out: dict[str, dict] = {}
@@ -708,7 +709,7 @@ def _outbox(root: Path) -> dict[str, dict]:
                 d["sent"] = r["last"]
             if r["status"] == "held":
                 d["held"] += r["n"]
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     finally:
         con.close()
@@ -748,12 +749,12 @@ def _nightly(root: Path) -> list[dict]:
 
 
 def _timers(root: Path) -> list[dict]:
-    con = ex._ro_sqlite(root)  # noqa: SLF001
+    con = ex._ro_sqlite(root)
     if con is None:
         return []
     try:
         rows = con.execute("SELECT name, kind, repeat, at_time, due_at, last_fired, status FROM timers ORDER BY due_at").fetchall()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         con.close()
@@ -762,7 +763,7 @@ def _timers(root: Path) -> list[dict]:
 
 
 def admin(root: Path) -> dict:
-    from core.pack import setup  # noqa: PLC0415
+    from core.pack import setup
     root = Path(root)
     env = _env_names(root)
     slots = [{"name": n, "set": n in env, "group": "Setup"} for n in re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=", setup.ENV_SLOTS)]
@@ -790,7 +791,7 @@ def admin(root: Path) -> dict:
             uniq.append(r)
     cn = _yaml(root / "connections.yaml")
     sch = cn.get("schedule") or {}
-    tick = ex._json(root / "outputs" / "alwayson" / "last_tick.json") or {}  # noqa: SLF001
+    tick = ex._json(root / "outputs" / "alwayson" / "last_tick.json") or {}
     people = []
     pf = _yaml(root / "people.yaml")
     for p in (pf.get("people") if isinstance(pf.get("people"), list) else []) or []:
@@ -808,7 +809,7 @@ def admin(root: Path) -> dict:
 
 def _shipping_entry(root: Path, cn: dict, env: set[str], con) -> dict:
     """Shipping data: optional. A CSV drop, a courier aggregator (export, key or connector) or the store's addresses."""
-    from core.connect.connections import SHIPPING_PROVIDERS  # noqa: PLC0415
+    from core.connect.connections import SHIPPING_PROVIDERS
     blk = cn.get("shipping") or {}
     f = root / "inputs" / "shipments.csv"
     used = bool(blk) or f.exists()
@@ -837,7 +838,7 @@ def _shipping_entry(root: Path, cn: dict, env: set[str], con) -> dict:
         try:
             v = con.execute("SELECT max(coalesce(status_date, ship_date)) FROM main.shipments").fetchone()[0]
             newest = str(v)[:10] if v else None
-        except Exception:  # noqa: BLE001
+        except Exception:
             newest = None
     if used and newest is None and f.exists():
         newest = date.fromtimestamp(f.stat().st_mtime).isoformat()
@@ -888,8 +889,8 @@ def _fresh_day(newest: str | None, label: str, stale_after: int | None = None) -
 def _knowledge_entries(root: Path) -> list[dict]:
     """Sources-screen nodes for what grounds the agent's advice and copy: the playbook card libraries (per domain,
     with counts), the brand proof files, the saved store page copies and the cross-desk test log. Read only."""
-    from core.engine import coherence  # noqa: PLC0415
-    from core.knowledge import card_retriever, desk_rag  # noqa: PLC0415
+    from core.engine import coherence
+    from core.knowledge import card_retriever, desk_rag
     root = Path(root)
     out: list[dict] = []
 
@@ -1012,7 +1013,7 @@ def _messaging_entry(root: Path) -> dict:
 
 def _stock_entry(root: Path, env: set[str]) -> dict:
     """Stock levels: optional. A file the owner keeps, or the store's own stock (read only)."""
-    from core.engine import stock  # noqa: PLC0415
+    from core.engine import stock
     si = stock.source_info(root, env)
     fresh = {"newest": si["newest"], "label": ("updated " + si["newest"]) if si["newest"] else "nothing yet", "stale": False,
              "days_old": None, "stale_after_days": None}
@@ -1028,8 +1029,6 @@ def _f(name, label, required=True, hint="", placeholder="", choices=None):
         out["choices"] = choices
     return out
 
-
-from core.engine.stock import ADD_ROUTES as STOCK_ROUTES  # noqa: E402  (stock levels: core/engine/stock.py)
 
 ADD_SPEC = {"kinds": [
     {"id": "meta", "label": "Meta ads", "routes": [
@@ -1251,7 +1250,7 @@ def _plan(root: Path, kind: str, route: str, fields: dict, env: set[str]) -> dic
             steps.append(f"Describe its columns once in {mp} (start from preset: shopify_orders_export).")
             write = {"store": {"route": "csv_drop", "mapping": mp}}
     elif kind == "shipping":
-        from core.connect.connections import SHIPPING_PROVIDERS  # noqa: PLC0415
+        from core.connect.connections import SHIPPING_PROVIDERS
         files.append("inputs/shipments.csv")
         steps.append("Columns: order_id and status (delivered, rto, returned, chargeback, in_transit, lost) are needed; "
                      "ship_date, pincode or zip, city, state, country, courier, payment_mode, status_date and shipping_cost help.")
@@ -1287,14 +1286,14 @@ def _plan(root: Path, kind: str, route: str, fields: dict, env: set[str]) -> dic
                              "inputs/shipments.csv. Its own column names are fine: the sync maps them.")
             write = {"shipping": blk}
     elif kind == "stock":
-        from core.engine import stock  # noqa: PLC0415
+        from core.engine import stock
         sp = stock.plan_source(root, route, fields)
         slots += sp["slots"]
         files += sp["files"]
         steps += sp["steps"]
         write = sp["write"]
     elif kind == "meta":
-        from core.pack import setup  # noqa: PLC0415
+        from core.pack import setup
         acct = g.get("account_id", "")
         if not acct:
             missing.append("account_id")
@@ -1412,8 +1411,8 @@ def add_source(root: Path, body: dict) -> dict:
 
 
 def _allowed_env_slots() -> set[str]:
-    from core.connect.connections import SHIPPING_PROVIDERS  # noqa: PLC0415
-    from core.pack import setup  # noqa: PLC0415
+    from core.connect.connections import SHIPPING_PROVIDERS
+    from core.pack import setup
     slots = set(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=", setup.ENV_SLOTS))
     for ks in SHIPPING_PROVIDERS.values():
         slots.update(ks)
@@ -1457,7 +1456,7 @@ def save_env(root: Path, body: dict) -> dict:
         shutil.copy2(env_p, env_p.with_name(".env.bak"))
         lines = env_p.read_text(encoding="utf-8", errors="ignore").splitlines()
     else:
-        from core.pack import setup  # noqa: PLC0415
+        from core.pack import setup
         lines = setup.ENV_SLOTS.splitlines()
     seen: set[str] = set()
     new_lines: list[str] = []
@@ -1480,9 +1479,9 @@ def save_env(root: Path, body: dict) -> dict:
 
 def upload_file(root: Path, body: dict) -> dict:
     """Save an uploaded CSV (COGS, shipments, orders, stock, channel spend) or brand logo inside clients/<brand>/."""
-    import base64  # noqa: PLC0415
-    import io  # noqa: PLC0415
-    import pandas as pd  # noqa: PLC0415
+    import base64
+    import io
+    import pandas as pd
 
     root = Path(root)
     if not isinstance(body, dict):
@@ -1524,7 +1523,7 @@ def upload_file(root: Path, body: dict) -> dict:
     inputs = root / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     if target == "shipments_csv":
-        from core.engine import shipping  # noqa: PLC0415
+        from core.engine import shipping
         df = pd.read_csv(io.StringIO(text), dtype=str)
         cleaned = shipping.clean(df)
         dest = inputs / "shipments.csv"
@@ -1532,7 +1531,7 @@ def upload_file(root: Path, body: dict) -> dict:
         return {"ok": True, "target": target, "path": "inputs/shipments.csv", "rows": int(len(cleaned)),
                 "note": "PII stripped and statuses normalised automatically."}
     if target == "cogs_csv":
-        from core.connect import sku_costs  # noqa: PLC0415
+        from core.connect import sku_costs
         df = pd.read_csv(io.StringIO(text), dtype=str)
         low = {}
         for c in df.columns:

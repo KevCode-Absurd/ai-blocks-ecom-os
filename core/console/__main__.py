@@ -3,13 +3,16 @@ from pathlib import Path
 
 from core.console import bundle
 
-# Build the page's two bundles (a node syntax check and gzip, mostly outside Python's lock) while pandas and duckdb
-# import below: about half a second off the time to the first answer.
-_bundles = bundle.Bundles(Path(bundle.__file__).with_name("ui"))
-_t = threading.Thread(target=_bundles.fresh, name="console-bundles", daemon=True)
-_t.start()
 
-from core.console.serve import main  # noqa: E402
+def _start() -> int:
+    # Build the page's two bundles while pandas and duckdb import below.
+    bundles = bundle.Bundles(Path(bundle.__file__).with_name("ui"))
+    t = threading.Thread(target=bundles.fresh, name="console-bundles", daemon=True)
+    t.start()
+    from core.console.serve import main
 
-_t.join()
-raise SystemExit(main(bundles=_bundles if _bundles.stamp is not None else None))
+    t.join()
+    return main(bundles=bundles if bundles.stamp is not None else None)
+
+
+raise SystemExit(_start())

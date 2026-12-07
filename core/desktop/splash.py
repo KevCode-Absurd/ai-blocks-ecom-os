@@ -22,7 +22,7 @@ def screens() -> list[tuple[int, int, int, int]]:
     if sys.platform != "win32":
         return []
     try:
-        import ctypes  # noqa: PLC0415
+        import ctypes
         u = ctypes.windll.user32
         u.SetProcessDPIAware()
         hdc = u.GetDC(None)
@@ -30,7 +30,7 @@ def screens() -> list[tuple[int, int, int, int]]:
         u.ReleaseDC(None, hdc)
         x, y, wd, ht = (u.GetSystemMetrics(i) for i in (76, 77, 78, 79))
         return [(int(x / scale), int(y / scale), int(wd / scale), int(ht / scale))]
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
@@ -57,20 +57,20 @@ class Splash:
 
     def close(self) -> None:
         if self.hwnd and sys.platform == "win32":
-            import ctypes  # noqa: PLC0415
-            from ctypes import wintypes as w  # noqa: PLC0415
+            import ctypes
+            from ctypes import wintypes as w
             ctypes.windll.user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
             ctypes.windll.user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
 
     def _run(self) -> None:
         try:
             self._loop()
-        except Exception:  # noqa: BLE001  (a splash is a nicety: never stop the app)
+        except Exception:
             self.shown.set()
 
     def _loop(self) -> None:
-        import ctypes  # noqa: PLC0415
-        from ctypes import wintypes as w  # noqa: PLC0415
+        import ctypes
+        from ctypes import wintypes as w
         u, g, k = ctypes.windll.user32, ctypes.windll.gdi32, ctypes.windll.kernel32
         LRESULT = ctypes.c_ssize_t
         WNDPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, w.WPARAM, w.LPARAM)

@@ -66,19 +66,19 @@ _lock = threading.Lock()
 
 
 def _f(v) -> float:
-    return insights._f(v)  # noqa: SLF001
+    return insights._f(v)
 
 
 def _r(v, nd=2):
-    return insights._r(v, nd)  # noqa: SLF001
+    return insights._r(v, nd)
 
 
 def _inr(v) -> str:
-    return insights._inr(v)  # noqa: SLF001
+    return insights._inr(v)
 
 
 def _day(d, n=0) -> str:
-    return insights._day(d, n)  # noqa: SLF001
+    return insights._day(d, n)
 
 
 def _store(root: Path) -> Path:
@@ -112,13 +112,13 @@ def detectable_lift(n: float) -> float | None:
 
 def account(root: Path) -> dict:
     """The last 90 data days: spend, purchases and adds to cart a day, cost per purchase and per add to cart."""
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        last = insights._last_date(con)  # noqa: SLF001
+        last = insights._last_date(con)
         if last is None:
             return {"as_of": None}
         frm = _day(last, -(ACCOUNT_DAYS - 1))
-        cols = insights._cols(con, "main", "meta_daily_insights")  # noqa: SLF001
+        cols = insights._cols(con, "main", "meta_daily_insights")
         atc = "CAST(sum(add_to_cart) AS DOUBLE)" if "add_to_cart" in cols else "NULL"
         r = con.execute(f"SELECT CAST(sum(spend) AS DOUBLE), CAST(sum(purchases) AS DOUBLE), {atc}, count(DISTINCT date) "
                         "FROM main.meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?", [frm, last]).fetchone()
@@ -197,7 +197,7 @@ def _ab(how: str) -> dict:
 
 
 def suggest(root: Path, money: bool = True) -> list[dict]:
-    from core.console import plan_next  # noqa: PLC0415  (plan_next imports this module for the client brief)
+    from core.console import plan_next
     root = Path(root)
     bd = plan_next.board(root, money)
     acct = account(root)
@@ -243,8 +243,8 @@ def suggest(root: Path, money: bool = True) -> list[dict]:
     reads.sort(key=lambda x: -abs(x[1]["eff"] or 0))
     base = bd.get("baseline")
     for kind, it in reads[:2]:
-        val = insights._mtxt(it["value"], m)  # noqa: SLF001
-        bs = insights._mtxt(base, m)  # noqa: SLF001
+        val = insights._mtxt(it["value"], m)
+        bs = insights._mtxt(base, m)
         why = f"{it['label']}: {val} vs {bs} for the account ({it['conf']} read). From {it['camps']} campaigns / {_inr(it['spend'])} spend."
         if kind == "placement":
             if it["dir"] == "bad":
@@ -351,10 +351,10 @@ def _metric(root: Path, money: bool = True) -> str:
     if g["first"] == "new_customers":
         return "cpa"
     if g["first"] == "gp_after_ads" and money:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
-            last = insights._last_date(con)  # noqa: SLF001
-            ok = last is not None and api._gp_ratio(con, _day(last, -89), last)[1] is not None  # noqa: SLF001
+            last = insights._last_date(con)
+            ok = last is not None and api._gp_ratio(con, _day(last, -89), last)[1] is not None
         finally:
             con.close()
         return "poas" if ok else "roas"
@@ -386,8 +386,8 @@ def create_from_lever(root: Path, lever: dict, by: str = "owner", money: bool = 
 def _register(root: Path, e: dict) -> bool:
     """Append the running test to main.experiments (pre-registration). False when the warehouse takes no write now."""
     try:
-        con = api._rw(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001  (the daily pull holds the warehouse: the desk file still has it)
+        con = api._rw(root)
+    except Exception:
         return False
     try:
         if con.execute("SELECT 1 FROM main.experiments WHERE experiment_id = ?", [e["id"]]).fetchone():
@@ -398,7 +398,7 @@ def _register(root: Path, e: dict) -> bool:
                                                                                        "target": e.get("target")}, default=str),
                      e["start_date"], e["readout_date"]])
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
     finally:
         con.close()
@@ -446,24 +446,24 @@ def set_status(root: Path, exp_id: str, status: str, by: str = "owner", start_da
 
 def _remember_test(root: Path, e: dict, by: str) -> None:
     try:
-        from core.memory import agent_memory as mem  # noqa: PLC0415
+        from core.memory import agent_memory as mem
         word = "worked" if e["result"]["verdict"] == "worked" else "did not work"
         mem.remember_fact(root, f"We tested \"{e['title']}\" ({e.get('start_date')} to {str(e.get('finished_at'))[:10]}): it {word}."
                           + (f" {e['result']['note']}" if e["result"].get("note") else ""),
                           source="owner", kind="pattern", subject=str((e.get("target") or {}).get("id") or "account"),
                           key=f"desk-test:{e['id']}", evidence=[e["id"]], by=by)
-    except Exception:  # noqa: BLE001  (memory is a help, never a blocker)
+    except Exception:
         pass
 
 
 # ------------------------------------------------------------------ running and finished: the readout
 
 def _warehouse_tests(root: Path, known: set) -> list[dict]:
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        if not insights._cols(con, "main", "experiments"):  # noqa: SLF001
+        if not insights._cols(con, "main", "experiments"):
             return []
-        df = insights._q(con, "SELECT experiment_id, name, hypothesis, primary_metric, status, CAST(start_date AS VARCHAR) s, "  # noqa: SLF001
+        df = insights._q(con, "SELECT experiment_id, name, hypothesis, primary_metric, status, CAST(start_date AS VARCHAR) s, "
                               "CAST(readout_date AS VARCHAR) r, CAST(result AS VARCHAR) result FROM main.experiments")
     finally:
         con.close()
@@ -565,7 +565,7 @@ def _sums(con, level: str, eid: str | None, frm: str, to: str) -> dict | None:
     if eid:
         sql += " AND CAST(entity_id AS VARCHAR) = ?"
         args.append(eid)
-    df = insights._q(con, insights._one_sql(sql, "eid", ["eid", "date"]), args)  # noqa: SLF001
+    df = insights._q(con, insights._one_sql(sql, "eid", ["eid", "date"]), args)
     if df.empty:
         return None
     return {k: float(df[k].fillna(0).sum()) for k in insights.SUMS} | {"days": int(df["date"].nunique())}
@@ -605,7 +605,7 @@ def _measure(con, r: dict, metric: str, last: str | None) -> dict:
     end = _day(at, MEASURE_DAYS)
     b = _sums(con, level, eid, _day(at, -MEASURE_DAYS), _day(at, -1))
     a = _sums(con, level, eid, _day(at, 1), min(end, last))
-    ratio = api._gp_ratio(con, _day(at, -MEASURE_DAYS), min(end, last))[1] if metric == "poas" else None  # noqa: SLF001
+    ratio = api._gp_ratio(con, _day(at, -MEASURE_DAYS), min(end, last))[1] if metric == "poas" else None
     vb, va = _mval(b, metric, ratio), _mval(a, metric, ratio)
     out |= {"before": _r(vb, 0 if metric == "cpa" else 2), "after": _r(va, 0 if metric == "cpa" else 2),
             "spend_before": _r(b["spend"] / max(b["days"], 1), 0) if b else None,
@@ -646,9 +646,9 @@ def ledger(root: Path, money: bool = True, remember: bool = True) -> list[dict]:
     if not rows:
         return []
     metric = _metric(root, money)
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        last = insights._last_date(con)  # noqa: SLF001
+        last = insights._last_date(con)
         out = []
         for r in rows[:200]:
             m = _measure(con, r, metric, last)
@@ -670,8 +670,8 @@ def _remember_ledger(root: Path, rows: list[dict]) -> None:
     if not todo:
         return
     try:
-        from core.memory import agent_memory as mem  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
+        from core.memory import agent_memory as mem
+    except Exception:
         return
     for r in todo:
         try:
@@ -694,7 +694,7 @@ def _remember_ledger(root: Path, rows: list[dict]) -> None:
             mem.remember_fact(root, stmt, source="data", kind="pattern", subject=subject, key=f"desk-outcome:{r['ticket_id']}",
                               evidence=[r["ticket_id"]], by="desk")
             done.add(r["ticket_id"])
-        except Exception:  # noqa: BLE001  (memory is a help; the ledger still shows)
+        except Exception:
             continue
     done_p.parent.mkdir(parents=True, exist_ok=True)
     done_p.write_text(json.dumps({"written": sorted(done)}), encoding="utf-8")
@@ -799,17 +799,17 @@ def overview(root: Path, money: bool = True) -> dict:
         t["draft_id"] = drafted.get(t["id"])
         t["tested"] = done.get(t["id"])
     led = ledger(root, money)
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        last = insights._last_date(con)  # noqa: SLF001
+        last = insights._last_date(con)
         for e in items:
             e["readout"] = _readout(con, e, last) if e["status"] in ("running", "finished") else None
     finally:
         con.close()
-    slim = lambda e: {k: e.get(k) for k in ("id", "status", "title", "hypothesis", "metric", "metric_label", "design", "size",  # noqa: E731
+    slim = lambda e: {k: e.get(k) for k in ("id", "status", "title", "hypothesis", "metric", "metric_label", "design", "size",
                                            "size_line", "why", "target", "source", "start_date", "readout_date", "result",
                                            "readout", "created_at", "created_by", "kind", "suggestion_id", "registered")}
-    by = lambda s: [slim(e) for e in sorted(items, key=lambda x: str(x.get("created_at") or x.get("start_date") or ""), reverse=True)  # noqa: E731
+    by = lambda s: [slim(e) for e in sorted(items, key=lambda x: str(x.get("created_at") or x.get("start_date") or ""), reverse=True)
                     if e["status"] == s]
     n = {v: sum(1 for r in led if r["verdict"] == v) for v in ("worked", "didnt", "too_early", "not_applied")}
     return {"as_of": acct.get("as_of"), "metric": m, "metric_label": METRIC_LABEL.get(m, m), "account": acct,

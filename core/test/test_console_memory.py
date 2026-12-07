@@ -19,7 +19,7 @@ import pytest
 from core.console import memory_screen as ms
 from core.memory import agent_memory as am
 
-DONE = lambda pct: {"status": "done", "roas_before": 4.0, "roas_after": round(4.0 * (1 + pct / 100), 2),  # noqa: E731
+DONE = lambda pct: {"status": "done", "roas_before": 4.0, "roas_after": round(4.0 * (1 + pct / 100), 2),
                     "roas_change_pct": pct, "spend_before": 1000.0, "spend_after": 1300.0,
                     "purchases_before": 10.0, "purchases_after": 9.0, "promo_days": 0}
 

@@ -72,7 +72,7 @@ def is_shopify_domain(domain: str | None) -> bool:
 
 def can_pull(root: Path, conn: dict | None = None, *, claude_bin: str | None = None) -> tuple[bool, str]:
     """Return (ready, domain) when this brand can pull Shopify orders via Claude's Shopify MCP connector."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     root = Path(root)
     c = conn if conn is not None else connections.load(root)
     store = c.get("store") or {}
@@ -176,7 +176,7 @@ def _parse_stream(stdout: str, domain: str) -> dict:
                 uid = str(part.get("tool_use_id") or "")
                 if uid in uses:
                     c = part.get("content")
-                    txt = mcp_runner._result_text(c)  # noqa: SLF001
+                    txt = mcp_runner._result_text(c)
                     if not txt:
                         txt = "".join(b.get("text", "") for b in c if isinstance(b, dict)) if isinstance(c, list) else str(c or "")
                     results[uid] = (txt, bool(part.get("is_error")))
@@ -224,7 +224,7 @@ def _parse_stream(stdout: str, domain: str) -> dict:
 
 def _today_store_totals(orders: list[dict], day: date, excluded_names: set[str], skip_shopify_test: bool = True) -> dict:
     """Compute today's real (non-test, non-cancelled) Shopify store totals in local IST time."""
-    from core.connect.founder_ingest import ist_iso, money  # noqa: PLC0415
+    from core.connect.founder_ingest import ist_iso, money
     want = day.isoformat()
     rev = 0.0
     count = 0
@@ -246,9 +246,9 @@ def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None
     """Merge fetched Shopify GraphQL orders into inputs/source/shopify_orders.json and land CSVs.
     Whole days before `today` (in IST) land in the order files; `today`'s partial orders go only into the
     returned `today` totals (for live_today) and never into the order tables."""
-    from core.connect import founder_ingest  # noqa: PLC0415
-    from core.connect.founder_ingest import ist_iso  # noqa: PLC0415
-    from core.engine.founder import load_settings  # noqa: PLC0415
+    from core.connect import founder_ingest
+    from core.connect.founder_ingest import ist_iso
+    from core.engine.founder import load_settings
 
     root = Path(root)
     day = today or date.today()

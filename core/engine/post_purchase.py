@@ -159,8 +159,8 @@ def words(rows: dict) -> str:
 
 def from_csv(path) -> dict:
     """Latest value per key of a cost_assumptions.csv (latest valid_from wins; blank = from the start)."""
-    import csv  # noqa: PLC0415
-    from pathlib import Path  # noqa: PLC0415
+    import csv
+    from pathlib import Path
     p = Path(path)
     if not p.exists():
         return {}
@@ -171,6 +171,6 @@ def from_csv(path) -> dict:
 
 def for_brand(root) -> dict:
     """The current cost_assumptions rows of a brand folder (the pack's defaults when the brand has none)."""
-    from pathlib import Path  # noqa: PLC0415
+    from pathlib import Path
     p = Path(root) / "inputs" / "cost_assumptions.csv"
     return from_csv(p)

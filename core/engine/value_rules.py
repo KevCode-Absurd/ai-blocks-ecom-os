@@ -86,13 +86,13 @@ CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 def knobs(root: Path | None) -> dict:
     out = dict(DEFAULTS)
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         t = Tuning(root)
         for k in DEFAULTS:
             v = t.get(f"value_rules.{k}")
             if v is not None:
                 out[k] = v
-    except Exception:  # noqa: BLE001  (a broken tuning file: the pack defaults above)
+    except Exception:
         pass
     return out
 
@@ -343,7 +343,7 @@ def order_outcomes(root: Path) -> tuple[pd.DataFrame | None, str]:
     db = root / "warehouse.duckdb"
     if not db.exists():
         return None, "no warehouse"
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     con = warehouse.connect(db, read_only=True)
     try:
         if not warehouse.has_table(con, "main.shipments"):
@@ -356,8 +356,8 @@ def order_outcomes(root: Path) -> tuple[pd.DataFrame | None, str]:
                            FROM main.orders_enriched GROUP BY 1""").df()
     finally:
         con.close()
-    from core.engine import shipping  # noqa: PLC0415
-    k = shipping._costs(root)  # noqa: SLF001
+    from core.engine import shipping
+    k = shipping._costs(root)
     sh["order_id"], o["order_id"] = sh.order_id.astype(str), o.order_id.astype(str)
     d = sh.merge(o, on="order_id", how="inner")
     d = d[d.gross > 0].copy()
@@ -434,8 +434,8 @@ def _w_month(month: str, as_of: date, k: dict) -> float:
 def load_rows(root: Path, con, as_of: date, k: dict) -> tuple[pd.DataFrame, list[dict], list[str]]:
     """All segment rows (level, entity_id, campaign_id, dimension, segment, month, w, spend, impressions, purchases,
     value) plus the sources used and what is missing."""
-    from core.memory import warehouse  # noqa: PLC0415
-    has = lambda t: warehouse.has_table(con, t)  # noqa: E731
+    from core.memory import warehouse
+    has = lambda t: warehouse.has_table(con, t)
     num = "CAST(coalesce(try_cast({c} AS DOUBLE), 0) AS DOUBLE)"
     cols = f"{num.format(c='spend')} spend, {num.format(c='impressions')} impressions, " \
            f"{num.format(c='purchases')} purchases, {num.format(c='purchase_value')} AS \"value\""
@@ -557,7 +557,7 @@ def aggregate(rows: pd.DataFrame) -> pd.DataFrame:
 # ------------------------------------------------------------------ the run
 
 def _structure(root: Path, con) -> tuple[pd.DataFrame, pd.DataFrame]:
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     sets = con.execute("SELECT * FROM raw.meta_adsets").df() if warehouse.has_table(con, "raw.meta_adsets") else pd.DataFrame()
     camps = con.execute("SELECT * FROM raw.meta_campaigns").df() if warehouse.has_table(con, "raw.meta_campaigns") else pd.DataFrame()
     for df, idc in ((sets, "adset_id"), (camps, "campaign_id")):
@@ -617,7 +617,7 @@ def site_signal(root: Path) -> dict:
     cols = {c.lower(): c for c in d.columns}
     if {"dimension", "segment", "sessions", "purchases"} <= set(cols):
         return _site_signal_long(d.rename(columns={v: k for k, v in cols.items()}))
-    pick = lambda *names: next((cols[n] for n in names if n in cols), None)  # noqa: E731
+    pick = lambda *names: next((cols[n] for n in names if n in cols), None)
     ses, pur = pick("sessions"), pick("purchases", "transactions", "ecommerce_purchases")
     if not ses or not pur:
         return {}
@@ -650,7 +650,7 @@ def _site_signal_long(d: pd.DataFrame) -> dict:
         d = d[d["scope"].astype(str) == ("meta_paid" if "meta_paid" in scopes else sorted(scopes)[0])]
     if "window" in d and (d["window"].astype(str) == "all").any():
         d = d[d["window"].astype(str) == "all"]
-    num = lambda v: float(pd.to_numeric(v, errors="coerce")) if pd.notna(pd.to_numeric(v, errors="coerce")) else None  # noqa: E731
+    num = lambda v: float(pd.to_numeric(v, errors="coerce")) if pd.notna(pd.to_numeric(v, errors="coerce")) else None
     out: dict = {}
     for dim in ("region", "device", "os"):
         g = d[d["dimension"].astype(str) == dim]
@@ -777,7 +777,7 @@ def analyse(root: str | Path, today: date | None = None, k: dict | None = None, 
     db = root / "warehouse.duckdb"
     if not db.exists():
         return {**out, "status": "NO_DATA", "reason": "No warehouse yet: run the first sync."}
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     con = warehouse.connect(db, read_only=True)
     try:
         last = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
@@ -979,11 +979,11 @@ def impact(rules: list[dict], st: pd.DataFrame, aid: str, cid: str, levels: dict
 
 def _breakeven(root: Path) -> float | None:
     try:
-        from core.act.refresh import _breakeven as be  # noqa: PLC0415
-        from core.engine.workspace import Workspace  # noqa: PLC0415
+        from core.act.refresh import _breakeven as be
+        from core.engine.workspace import Workspace
         v = be(root, Workspace(str(root)).brain())
         return float(v) if v else None
-    except BaseException:  # noqa: BLE001  (no retro yet: relative numbers only)
+    except BaseException:
         return None
 
 
@@ -1020,7 +1020,7 @@ def _q1(con, sql, args):
     try:
         r = con.execute(sql, args).fetchone()
         return r[0] if r else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -1072,7 +1072,7 @@ def readout(root: Path, adset_id: str, applied_at: str, days: int | None = None,
     k = knobs(root)
     days = int(days or k["readout_days"])
     t0 = pd.Timestamp(str(applied_at)[:10])
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     con = warehouse.connect(root / "warehouse.duckdb", read_only=True)
     try:
         d = con.execute("""SELECT date, CAST(spend AS DOUBLE) spend, CAST(purchases AS DOUBLE) purchases,
@@ -1156,7 +1156,7 @@ def latest_actions(con, brand: str) -> dict:
     """adset_id -> its newest action row (status: sheet, staged, applied, rolled_back, failed, ...)."""
     try:
         df = con.execute("""SELECT * FROM value_rules.actions WHERE brand = ? ORDER BY acted_at""", [brand]).df()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     out = {}
     for r in df.to_dict("records"):
@@ -1177,10 +1177,10 @@ def write(root: Path, res: dict) -> dict:
         stats.to_csv(out_dir / "segment_stats.csv", index=False)
     wrote = {"files": [str((out_dir / "proposals.json").relative_to(root))]}
     acct = _account(root)
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     try:
         con = warehouse.connect(root / "warehouse.duckdb")
-    except Exception as e:  # noqa: BLE001  (the console or a sync holds the file: the files still land)
+    except Exception as e:
         wrote["warehouse"] = f"not written: {str(e).splitlines()[0][:160]}"
         con = None
     acts = {}
@@ -1218,7 +1218,7 @@ def write(root: Path, res: dict) -> dict:
                     act.get("rule_set_id"), act.get("ticket_id"), act.get("acted_at") if act.get("status") == "applied" else None,
                     None, now])
             wrote["warehouse"] = "value_rules.segment_stats, value_rules.proposals"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             wrote["warehouse"] = f"not written: {type(e).__name__}: {str(e)[:160]}"
         finally:
             con.close()
@@ -1236,10 +1236,10 @@ def write(root: Path, res: dict) -> dict:
 
 def _account(root: Path) -> str | None:
     try:
-        from core.connect import connections  # noqa: PLC0415
+        from core.connect import connections
         a = (connections.load(root).get("meta") or {}).get("account_id")
         return str(a).removeprefix("act_") if a else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 

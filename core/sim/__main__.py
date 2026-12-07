@@ -1,4 +1,4 @@
-"""python -m core.sim run|learn|adopt|agent|goal|serve <brand dir> ..."""
+"""python -m core.sim run|learn|adopt|agent|goal <brand dir> ..."""
 
 from __future__ import annotations
 
@@ -49,9 +49,6 @@ def main(argv=None) -> None:
     gl.add_argument("--set", action="store_true", help="adopt it (writes goal.yaml, tuning.yaml, a ledger event)")
     gl.add_argument("--by")
     gl.add_argument("--why", default="")
-    sv = sub.add_parser("serve", help="the scenario picker page on this computer")
-    sv.add_argument("brand")
-    sv.add_argument("--port", type=int, default=8766)
     a = ap.parse_args(argv)
     if a.cmd == "run":
         s = Sim(Path(a.brand))
@@ -65,13 +62,13 @@ def main(argv=None) -> None:
     elif a.cmd == "adopt":
         print(json.dumps(adopt(Path(a.brand), a.rule, a.by, a.why), indent=2))
     elif a.cmd == "agent":
-        from core.sim import agent  # noqa: PLC0415
+        from core.sim import agent
         s = Sim(Path(a.brand))
         out = (agent.now(s, cache=not a.fresh) if a.what == "now" else
                agent.whatif(s, a.rule, json.loads(a.knobs), a.test_from, a.test_to, a.money))
         print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
     elif a.cmd == "goal":
-        from core.sim import goals  # noqa: PLC0415
+        from core.sim import goals
         root = Path(a.brand)
         if not (a.priority or a.preset):
             print(json.dumps(goals.load(root), indent=2, ensure_ascii=False))
@@ -92,9 +89,6 @@ def main(argv=None) -> None:
             if not a.by or not a.why:
                 raise SystemExit("--set needs --by and --why")
             print(json.dumps(goals.adopt(root, g, ev, a.by, a.why), indent=2, ensure_ascii=False))
-    elif a.cmd == "serve":
-        from core.sim.serve import serve  # noqa: PLC0415
-        serve(Path(a.brand), a.port)
 
 
 if __name__ == "__main__":

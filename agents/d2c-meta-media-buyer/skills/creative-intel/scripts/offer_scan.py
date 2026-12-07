@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[5]))
 sys.path.insert(0, str(HERE.parent))
 
-from core.connect.calendar_draft import families_for, family  # noqa: E402
+from core.connect.calendar_draft import families_for, family
 
 MAX_INLINE_MB = 19.0
 BATCH = 25  # ids per connector call
@@ -180,7 +180,7 @@ def scan_one(g, row, out_dir: Path, local, links) -> dict:
         rec = {"ad_id": row.ad_id, "campaign_name": row.campaign_name, "family": row.family,
                "source": "video" if video else "image", "media_from": src[0], **res,
                "_model": g.model, "_tokens_in": usage.get("promptTokenCount"), "_tokens_out": usage.get("candidatesTokenCount")}
-    except Exception as e:  # noqa: BLE001  (one bad file never stops the batch)
+    except Exception as e:
         return {"ad_id": row.ad_id, "error": f"{type(e).__name__}: {str(e)[:200]}"}
     (out_dir / f"{row.ad_id}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
     return rec

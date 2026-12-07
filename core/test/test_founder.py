@@ -428,7 +428,7 @@ PASSBOOK = "\n".join([
     "12-Nov-2026 10:00,18,AWB18,R,90.00,",
     "14-Nov-2026 10:00,18-C,AWB118,F,200.00,",      # reshipment folds into order 18
     "20-Nov-2026 10:00,777,AWB777,F,100.00,",      # a reference that is no store order
-    f"#REMIT created_at_epoch,cod_payable,deduction,recharged_to_wallet,reversal,remitted",
+    "#REMIT created_at_epoch,cod_payable,deduction,recharged_to_wallet,reversal,remitted",
     f"{_epoch('2026-11-15')},8397.00,30.00,0.00,0.00,8367.00",
     f"{_epoch('2026-11-25')},5598.00,100.00,98.00,0.00,5400.00",
 ]) + "\n"

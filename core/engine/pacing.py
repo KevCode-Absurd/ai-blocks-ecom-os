@@ -35,7 +35,7 @@ MAX_STEP_PCT = 20   # rules.md R4
 
 
 def knobs(root: Path | None) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     return {k: t.get(f"pacing.{k}", v) for k, v in DEFAULTS.items()}
 
@@ -44,14 +44,14 @@ def _ro(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return None
-    import duckdb  # noqa: PLC0415
+    import duckdb
     return duckdb.connect(str(p), read_only=True)
 
 
 def _q(con, sql: str, args=None) -> pd.DataFrame | None:
     try:
         return con.execute(sql, args or []).df()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -142,7 +142,7 @@ def _f(x) -> float | None:
 def weights(hist: pd.DataFrame, cal: pd.DataFrame | None, days: pd.DatetimeIndex, col: str, history_days: int,
             until: pd.Timestamp) -> tuple[pd.Series, dict]:
     """A weight per day of `days` for metric `col`, and how it was made."""
-    from core.engine.days import day_types  # noqa: PLC0415
+    from core.engine.days import day_types
     h = hist[(hist.index > until - pd.Timedelta(days=history_days)) & (hist.index <= until)]
     typ = day_types(cal, h.index) if len(h) else pd.Series(dtype=str)
     normal = h[typ.eq("evergreen")] if len(h) else h
@@ -228,7 +228,7 @@ def proposals(sp: dict, rv: dict, month: str, today: date, sym: str = "₹") -> 
 
 
 def pacing(root: Path, today: date | None = None) -> dict:
-    from core.engine import playbooks  # noqa: PLC0415
+    from core.engine import playbooks
     root = Path(root)
     k = knobs(root)
     con = _ro(root)
@@ -253,7 +253,7 @@ def pacing(root: Path, today: date | None = None) -> dict:
         hh = hist.assign(profit=hist.gp - hist.spend)
         profit = pace(hh, cal, month, until, "profit", tg.get("profit"), int(k["history_days"]), float(k["alert_pct"]))
         profit.pop("days", None)
-    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    from core.engine.currency import brand_currency, symbol
     sym = symbol(brand_currency(root))
     tk = proposals(sp, rv, month, today, sym)
     pb = playbooks.playbooks(root, today, hist, cal, int(k["playbook_horizon_days"]))

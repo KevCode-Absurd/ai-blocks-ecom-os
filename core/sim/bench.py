@@ -175,7 +175,7 @@ def rows(con, level: str, be: float, months: int = 24, min_spend: float | None =
             return g
         return _derive(g, level, be, min_spend)
     lv = {"campaign_week": "campaign", "ad_week": "ad", "account_day": "account"}[level]
-    n = lambda c: f"COALESCE(CAST({c} AS DOUBLE), 0)"  # noqa: E731
+    n = lambda c: f"COALESCE(CAST({c} AS DOUBLE), 0)"
     d = con.execute(f"""SELECT date, entity_id, entity_name, campaign_id, {', '.join(f'{n(c)} AS {c}' for c in SUM)},
                                {n('frequency')} AS frequency, COALESCE(is_promo_day, false) AS is_promo_day,
                                {n('discount_pct')} AS discount_pct
@@ -194,7 +194,7 @@ def rows(con, level: str, be: float, months: int = 24, min_spend: float | None =
             st = con.execute("SELECT date, CAST(gross_profit AS DOUBLE) AS store_gp FROM safe.orders_daily").df()
             st["date"] = pd.to_datetime(st.date)
             g = g.merge(st.groupby("date", as_index=False).store_gp.sum(), on="date", how="left")
-        except Exception:  # noqa: BLE001  (no store data: Meta's numbers only)
+        except Exception:
             g["store_gp"] = np.nan
         g["weekday"] = g.date.dt.day_name().str[:3]
         g["is_sale"] = g.is_promo_day.astype(bool)
@@ -228,9 +228,9 @@ def _monthly(con, level: str, months: int) -> pd.DataFrame:
                                       "AND table_name = ?", [t]).fetchall()}
     if not have:
         return pd.DataFrame()
-    n = lambda c: f"COALESCE(TRY_CAST({c} AS DOUBLE), 0)" if c in have else f"0.0"  # noqa: E731
-    nn = lambda c: f"TRY_CAST({c} AS DOUBLE)" if c in have else "NULL"  # noqa: E731
-    s = lambda c: f"CAST({c} AS VARCHAR)" if c in have else "''"  # noqa: E731
+    n = lambda c: f"COALESCE(TRY_CAST({c} AS DOUBLE), 0)" if c in have else "0.0"
+    nn = lambda c: f"TRY_CAST({c} AS DOUBLE)" if c in have else "NULL"
+    s = lambda c: f"CAST({c} AS VARCHAR)" if c in have else "''"
     d = con.execute(f"""SELECT month, CAST({eid} AS VARCHAR) AS entity_id, {s(ename)} AS entity_name, {s('campaign_id')} AS campaign_id,
                                {s('campaign_name')} AS campaign_name, {', '.join(f'{n(c)} AS {c}' for c in SUM + CURVE)},
                                {nn('frequency')} AS frequency
@@ -254,7 +254,7 @@ def _monthly(con, level: str, months: int) -> pd.DataFrame:
         sd["sale_share"] = _div(sd.ss, sd.sp)
         d = d.merge(sd[["entity_id", "ym", "sale_share"]], left_on=["entity_id", "week"], right_on=["entity_id", "ym"],
                     how="left").drop(columns="ym")
-    except Exception:  # noqa: BLE001
+    except Exception:
         d["sale_share"] = np.nan
     d["store_gp"] = np.nan
     return d
@@ -266,7 +266,7 @@ def _with_ranks(con, g: pd.DataFrame) -> pd.DataFrame:
         g[k] = np.nan
     try:
         r = con.execute("SELECT * FROM raw.meta_ad_rankings").df()
-    except Exception:  # noqa: BLE001  (no snapshots saved yet)
+    except Exception:
         return g
     if r.empty:
         return g
@@ -364,9 +364,9 @@ def run(root: Path, outcome: str, drivers: list[str], level: str = "campaign_wee
     if outcome in drivers:
         raise ValueError("the outcome cannot also be a driver")
     root = Path(root)
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     if be is None:
-        from core.sim.run import breakeven  # noqa: PLC0415
+        from core.sim.run import breakeven
         be = breakeven(root)
     own = con is None
     con = con or connect(root / "warehouse.duckdb", read_only=True)
@@ -511,8 +511,8 @@ def watch(root: Path, con=None) -> list[dict]:
     items = tracked(root)
     if not items:
         return out
-    from core.memory.warehouse import connect  # noqa: PLC0415
-    from core.sim.run import breakeven  # noqa: PLC0415
+    from core.memory.warehouse import connect
+    from core.sim.run import breakeven
     own = con is None
     con = con or connect(Path(root) / "warehouse.duckdb", read_only=True)
     try:
@@ -555,7 +555,7 @@ def watch(root: Path, con=None) -> list[dict]:
 def rule_from(root: Path, res: dict, driver: str, by: str, text: str | None = None) -> dict:
     """Turn a finding into an owner rule: an expert input of type rule (core/expert), confirmed by the owner who wrote
     it, compiled into an authority-1 card the agent ranks above practitioner cards. The regression is its evidence."""
-    from core import expert  # noqa: PLC0415
+    from core import expert
     f = next((x for x in res.get("focus", []) if x["driver"] == driver), None)
     m = next((r for r in res.get("multiple", []) if r.get("col") == driver), None)
     if m is None:
@@ -581,8 +581,8 @@ def rule_from(root: Path, res: dict, driver: str, by: str, text: str | None = No
 
 
 def _ledger(root: Path, by: str, payload: dict) -> None:
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event
+    from core.memory.warehouse import connect
     con = connect(Path(root) / "warehouse.duckdb")
     try:
         append_event(con, ticket_id="BENCH", event_type="note", actor=by, payload=payload)
@@ -626,15 +626,15 @@ RANK_MEANS = {"quality_ranking": ("Quality", "what people say about the ad and t
 def rankings(root: Path, con=None) -> dict:
     """The newest snapshot of Meta's three rankings, next to each ad's own results over the same 7 days.
     Meta ranks only ads with enough impressions (about 500+), so 'Not ranked' is common."""
-    from core.memory.warehouse import connect  # noqa: PLC0415
-    from core.sim.run import breakeven  # noqa: PLC0415
+    from core.memory.warehouse import connect
+    from core.sim.run import breakeven
     root = Path(root)
     own = con is None
     con = con or connect(root / "warehouse.duckdb", read_only=True)
     try:
         try:
             snap = con.execute("SELECT * FROM raw.meta_ad_rankings").df()
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {"status": "NO_SNAPSHOT", "say": "No rankings saved yet: the next sync saves the first one."}
         if snap.empty:
             return {"status": "NO_SNAPSHOT", "say": "No rankings saved yet: the next sync saves the first one."}

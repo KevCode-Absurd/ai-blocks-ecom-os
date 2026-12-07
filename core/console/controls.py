@@ -79,7 +79,7 @@ def _stamp(p: Path):
 
 def _route(root: Path) -> tuple[str, str]:
     """The Meta route and account id from the tuning files and connections.yaml, worked out again when one changes."""
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR
     root = Path(root)
     k = str(root.resolve())
     key = tuple(_stamp(p) for p in (AGENT_DIR / "tuning.yaml", root / "tuning.expert.yaml", root / "tuning.yaml",
@@ -87,12 +87,12 @@ def _route(root: Path) -> tuple[str, str]:
     hit = _ROUTE.get(k)
     if hit and hit[0] == key:
         return hit[1]
-    from core.act import refresh  # noqa: PLC0415
-    from core.connect import connections  # noqa: PLC0415
+    from core.act import refresh
+    from core.connect import connections
     s = refresh.settings(root)
     try:
         meta = connections.load(root).get("meta") or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         meta = {}
     r = str(meta.get("route") or s.get("route") or "mcp").lower()
     val = ("api" if r in ("api", "token") else "mcp", str(meta.get("account_id") or ""))
@@ -103,7 +103,7 @@ def _route(root: Path) -> tuple[str, str]:
 def config(root: Path) -> dict:
     """The Ads Manager mode (read = dry run, read fresh on every call) and the Meta route from connections.yaml."""
     route, account_id = _route(root)
-    from core.console import manager  # noqa: PLC0415  (read / draft / publish, set on the Ads Manager)
+    from core.console import manager
     m = manager.mode(root)
     return {"dry_run": m == "read", "mode": m, "route": route, "account_id": account_id}
 
@@ -113,7 +113,7 @@ def config(root: Path) -> dict:
 def _q(con, sql: str, args=()) -> pd.DataFrame:
     try:
         return con.execute(sql, list(args)).df()
-    except Exception:  # noqa: BLE001  (a brand without that raw table yet)
+    except Exception:
         return pd.DataFrame()
 
 
@@ -149,7 +149,7 @@ def _append(root: Path, t: dict) -> None:
 def ads(root: Path) -> dict:
     root = Path(root)
     cfg = config(root)
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         to = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
         if to is None:
@@ -165,12 +165,12 @@ def ads(root: Path) -> dict:
                 CAST(sum(purchases) AS DOUBLE) purchases, CAST(sum(purchase_value) AS DOUBLE) purchase_value
             FROM main.meta_daily_insights WHERE level IN ('campaign','adset','ad') AND date BETWEEN ? AND ?
             GROUP BY level, entity_id, date""", [frm, to]).df()
-        ratio, win = api._gp_ratio(con, frm, to)  # noqa: SLF001
+        ratio, win = api._gp_ratio(con, frm, to)
     finally:
         con.close()
     poas = win is not None
     if not m.empty:
-        m = api._with_gp(m, ratio, win)  # noqa: SLF001
+        m = api._with_gp(m, ratio, win)
         m["y"] = m.spend.where(m.date == to, 0.0)
         g = m.groupby(["level", "entity_id"]).agg(name=("name", "last"), cid=("cid", "last"), sid=("sid", "last"), spend=("spend", "sum"), y=("y", "sum"),
                                                   purchases=("purchases", "sum"), value=("purchase_value", "sum"),
@@ -200,11 +200,11 @@ def ads(root: Path) -> dict:
                          "parent": _s(r.get(parent_col)) if parent_col else None,
                          "campaign_id": (_s(r.get("campaign_id")) or eid) if level != "campaign" else eid,
                          "status": _s(r.get("status")), "effective": _s(r.get("eff")) or _s(r.get("status")),
-                         "budget": api._num(r.get("budget"), 0),  # noqa: SLF001
-                         "y_spend": api._num(x.get("y"), 0), "spend": api._num(sp, 0),  # noqa: SLF001
-                         "purchases": api._num(x.get("purchases"), 1), "revenue": api._num(x.get("value"), 0),  # noqa: SLF001
-                         "roas": api._num(api._div(x.get("value"), sp)),  # noqa: SLF001
-                         "poas": api._num(api._div(x.get("gp"), sp)) if poas else None,  # noqa: SLF001
+                         "budget": api._num(r.get("budget"), 0),
+                         "y_spend": api._num(x.get("y"), 0), "spend": api._num(sp, 0),
+                         "purchases": api._num(x.get("purchases"), 1), "revenue": api._num(x.get("value"), 0),
+                         "roas": api._num(api._div(x.get("value"), sp)),
+                         "poas": api._num(api._div(x.get("gp"), sp)) if poas else None,
                          "last_control": last.get((level, eid)), "d7": ser.get((level, eid)) if any(ser.get((level, eid)) or []) else None})
 
     add("campaign", camps, None)
@@ -215,10 +215,10 @@ def ads(root: Path) -> dict:
             parent = _s(x.get("sid")) if level == "ad" else _s(x.get("cid")) if level == "adset" else None
             rows.append({"id": eid, "level": level, "name": _s(x.get("name")) or eid, "parent": parent,
                          "campaign_id": _s(x.get("cid")) or (eid if level == "campaign" else None),
-                         "status": None, "effective": "UNKNOWN", "budget": None, "y_spend": api._num(x.get("y"), 0),  # noqa: SLF001
-                         "spend": api._num(x.get("spend"), 0), "purchases": api._num(x.get("purchases"), 1),  # noqa: SLF001
-                         "revenue": api._num(x.get("value"), 0), "roas": api._num(api._div(x.get("value"), x.get("spend"))),  # noqa: SLF001
-                         "poas": api._num(api._div(x.get("gp"), x.get("spend"))) if poas else None,  # noqa: SLF001
+                         "status": None, "effective": "UNKNOWN", "budget": None, "y_spend": api._num(x.get("y"), 0),
+                         "spend": api._num(x.get("spend"), 0), "purchases": api._num(x.get("purchases"), 1),
+                         "revenue": api._num(x.get("value"), 0), "roas": api._num(api._div(x.get("value"), x.get("spend"))),
+                         "poas": api._num(api._div(x.get("gp"), x.get("spend"))) if poas else None,
                          "last_control": None, "d7": ser.get((level, eid))})
     _overlay_live_status(root, rows)
     counts = {lv: sum(1 for r in rows if r["level"] == lv) for lv in ("campaign", "adset", "ad")}
@@ -313,7 +313,7 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
     Crucially, also APPENDS net-new ACTIVE campaigns/adsets/ads present in live_status.json (e.g. launched today)
     that are not yet in raw.meta_* so Atlas AI, Overview, and Ads Manager never miss a same-day launch.
     """
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     ls = live_status_data(root)
     today_camps = live_today.fresh_campaigns(root)
     seen: set[tuple[str, str]] = {(str(r.get("level") or ""), str(r.get("id") or "")) for r in rows}
@@ -334,7 +334,7 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
                 if hit.get("name"):
                     r["name"] = str(hit["name"])
                 if hit.get("daily_budget") is not None and lvl != "ad":
-                    r["budget"] = api._num(hit.get("daily_budget"), 0)  # noqa: SLF001
+                    r["budget"] = api._num(hit.get("daily_budget"), 0)
             elif str(r.get("effective") or r.get("status") or "").upper() == "ACTIVE":
                 r["status"] = "PAUSED"
                 r["effective"] = "PAUSED"
@@ -366,12 +366,12 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
                     "campaign_id": cid,
                     "status": _s(x.get("status")) or "ACTIVE",
                     "effective": _s(x.get("effective_status")) or "ACTIVE",
-                    "budget": api._num(x.get("daily_budget"), 0) if lvl != "ad" else None,  # noqa: SLF001
+                    "budget": api._num(x.get("daily_budget"), 0) if lvl != "ad" else None,
                     "y_spend": 0,
-                    "spend": api._num(sp, 0),  # noqa: SLF001
-                    "purchases": api._num(t_pur, 1) if t_pur else 0,  # noqa: SLF001
-                    "revenue": api._num(t_rev, 0) if t_rev else 0,  # noqa: SLF001
-                    "roas": api._num(api._div(t_rev, sp)) if t_rev and sp else None,  # noqa: SLF001
+                    "spend": api._num(sp, 0),
+                    "purchases": api._num(t_pur, 1) if t_pur else 0,
+                    "revenue": api._num(t_rev, 0) if t_rev else 0,
+                    "roas": api._num(api._div(t_rev, sp)) if t_rev and sp else None,
                     "poas": None,
                     "last_control": None,
                     "launched_today": True,
@@ -385,10 +385,10 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
             t_row = today_camps.get(str(r.get("id") or ""))
             if not t_row:
                 continue
-            r["today_spend"] = api._num(t_row.get("spend"), 0)  # noqa: SLF001
-            r["today_revenue"] = api._num(t_row.get("revenue") or t_row.get("purchase_value"), 0)  # noqa: SLF001
-            r["today_purchases"] = api._num(t_row.get("purchases"), 1)  # noqa: SLF001
-            r["today_roas"] = api._num(t_row.get("roas"), 2)  # noqa: SLF001
+            r["today_spend"] = api._num(t_row.get("spend"), 0)
+            r["today_revenue"] = api._num(t_row.get("revenue") or t_row.get("purchase_value"), 0)
+            r["today_purchases"] = api._num(t_row.get("purchases"), 1)
+            r["today_roas"] = api._num(t_row.get("roas"), 2)
         for cid, t_row in today_camps.items():
             if ("campaign", cid) in seen:
                 continue
@@ -399,12 +399,12 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
             rows.append({
                 "id": cid, "level": "campaign", "name": _s(t_row.get("name")) or cid,
                 "parent": None, "campaign_id": cid, "status": st_val, "effective": st_val,
-                "budget": None, "y_spend": 0, "spend": api._num(t_sp, 0),  # noqa: SLF001
-                "purchases": api._num(t_pur, 1) if t_pur else 0, "revenue": api._num(t_rev, 0) if t_rev else 0,  # noqa: SLF001
-                "roas": api._num(api._div(t_rev, t_sp)) if t_rev and t_sp else None,  # noqa: SLF001
+                "budget": None, "y_spend": 0, "spend": api._num(t_sp, 0),
+                "purchases": api._num(t_pur, 1) if t_pur else 0, "revenue": api._num(t_rev, 0) if t_rev else 0,
+                "roas": api._num(api._div(t_rev, t_sp)) if t_rev and t_sp else None,
                 "poas": None, "last_control": None, "launched_today": True,
-                "today_spend": api._num(t_sp, 0), "today_revenue": api._num(t_rev, 0),  # noqa: SLF001
-                "today_purchases": api._num(t_pur, 1), "today_roas": api._num(t_row.get("roas"), 2),  # noqa: SLF001
+                "today_spend": api._num(t_sp, 0), "today_revenue": api._num(t_rev, 0),
+                "today_purchases": api._num(t_pur, 1), "today_roas": api._num(t_row.get("roas"), 2),
             })
             seen.add(("campaign", cid))
     # Also apply any verified live control ticket finished after live_status.json["as_of"]
@@ -437,7 +437,7 @@ def _overlay_live_status(root: Path, rows: list[dict]) -> None:
                 elif c.get("action") == "restart":
                     r["status"], r["effective"] = "ACTIVE", "ACTIVE"
                 elif c.get("action") == "budget" and c.get("value") is not None:
-                    r["budget"] = api._num(c.get("value"), 0)  # noqa: SLF001
+                    r["budget"] = api._num(c.get("value"), 0)
             elif lvl == "adset" and str(r.get("campaign_id") or "") in paused_camps:
                 r["effective"] = "CAMPAIGN_PAUSED"
             elif lvl == "ad" and (str(r.get("campaign_id") or "") in paused_camps or str(r.get("parent") or "") in paused_sets):
@@ -450,9 +450,9 @@ def _entity(root: Path, level: str, entity_id: str) -> dict:
     tbl, idc, namec = {"campaign": ("meta_campaigns", "campaign_id", "campaign_name"),
                        "adset": ("meta_adsets", "adset_id", "adset_name"), "ad": ("meta_ads", "ad_id", "ad_name")}[level]
     bud = "try_cast(daily_budget AS DOUBLE)" if level != "ad" else "NULL"
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        r = con.execute(f"SELECT {namec}, status, effective_status, {bud} FROM raw.{tbl} WHERE {idc} = ?", [entity_id]).fetchone()  # noqa: S608
+        r = con.execute(f"SELECT {namec}, status, effective_status, {bud} FROM raw.{tbl} WHERE {idc} = ?", [entity_id]).fetchone()
     finally:
         con.close()
     ls = live_status_data(root)
@@ -475,7 +475,7 @@ def _entity(root: Path, level: str, entity_id: str) -> dict:
             "budget": float(ls_hit["daily_budget"]) if level != "ad" and ls_hit.get("daily_budget") is not None else None,
         }
     if level == "campaign":
-        from core.console import live_today  # noqa: PLC0415
+        from core.console import live_today
         t_hit = live_today.fresh_campaigns(root).get(str(entity_id))
         if t_hit:
             st_val = "PAUSED" if ls is not None else "ACTIVE"
@@ -503,7 +503,7 @@ def _placements_fanout(root: Path, body: dict, by: str, executor=None) -> dict:
     """Remove placements across every live ad set of a campaign, or of the whole account: one ticket per ad set."""
     drop = _drop_list(body)
     lv = str(body.get("level", ""))
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         sql = "SELECT adset_id FROM raw.meta_adsets WHERE upper(status) = 'ACTIVE'"
         args: list = []
@@ -536,7 +536,7 @@ def _seven(root: Path, level: str, entity_id: str) -> dict:
 @trace.traced("button:owner_control", inputs=lambda root, body, by="owner", *a, **k: {k2: (body or {}).get(k2) for k2 in ("level", "entity_id", "action")} | {"by": by})
 def create(root: Path, body: dict, by: str = "owner", executor=None) -> dict:
     """The owner pressed Pause or Turn on: write the ticket, approve it (the owner pressed it), run the executor."""
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event
     root = Path(root)
     action = ACTIONS.get(str(body.get("action", "")))
     if action == "placements" and str(body.get("level", "")) in ("account", "campaign") or \
@@ -594,7 +594,7 @@ def create(root: Path, body: dict, by: str = "owner", executor=None) -> dict:
          "action": action, "level": level, "entity_id": eid, "entity_name": ent["name"],
          "status_before": ent["status"], "effective_before": ent["effective"], "why": str(body.get("why") or "")[:300],
          "seven_day": _seven(root, level, eid), "mode": cfg0.get("mode", "publish"), **extra}
-    con = api._rw(root)  # noqa: SLF001
+    con = api._rw(root)
     try:
         blocked = money_gate(con, root, t, cfg0)
         if blocked:   # a hard money rule stops the press: logged and shown, never approved or sent
@@ -609,7 +609,7 @@ def create(root: Path, body: dict, by: str = "owner", executor=None) -> dict:
                                   "entity_id": eid, "entity_name": ent["name"], **extra})
             try:
                 t.update(execute(con, root, t, executor=executor))
-            except Exception as e:  # noqa: BLE001  (the ticket is kept, marked failed, never retried blindly)
+            except Exception as e:
                 t.update(status="failed", result=f"not made: {type(e).__name__}: {str(e)[:200]}")
             append_event(con, ticket_id=tid, event_type="note", actor="owner_control",
                          payload={"kind": "owner_control", "status": t["status"], "result": t["result"],
@@ -644,8 +644,8 @@ def money_gate(con, root: Path, t: dict, cfg: dict | None = None) -> str | None:
     Only changes that add spend are checked. A budget cut, a pause and a placement change lower spend; turning
     something back on has no rule in validators.py. There is no owner override for a blocked rule: the owner changes
     the rule's setting (the Brand Brain guardrails) or makes the change in smaller steps."""
-    from core.act import deploy, spend_facts  # noqa: PLC0415
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.act import deploy, spend_facts
+    from core.engine.workspace import Workspace
     vt = {"ticket_id": t["ticket_id"], "level": t["level"], "entity_id": t["entity_id"], "entity_name": t["entity_name"]}
     facts = None
     if t["action"] == "budget":
@@ -659,9 +659,9 @@ def money_gate(con, root: Path, t: dict, cfg: dict | None = None) -> str | None:
         return None
     try:
         brain = Workspace(root).brain()
-    except Exception:  # noqa: BLE001
+    except Exception:
         brain = {}
-    checks = deploy._validators().run_spend(vt, brain, signal_status=_signal(root), facts=facts,  # noqa: SLF001
+    checks = deploy._validators().run_spend(vt, brain, signal_status=_signal(root), facts=facts,
                                             for_write=not (cfg or {}).get("dry_run", True), brand_root=root,
                                             today=datetime.now().date().isoformat())
     blocks = [c.reason for c in checks if c.status == "BLOCK"]
@@ -671,12 +671,12 @@ def money_gate(con, root: Path, t: dict, cfg: dict | None = None) -> str | None:
 def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) -> dict:
     """The one executor for owner changes. It never calls Meta itself: dry run writes the plan, the connector route
     queues the call for a Claude session with the Meta connector, and the token route is not wired yet (TODO)."""
-    from core.act import deploy, refresh  # noqa: PLC0415
+    from core.act import deploy, refresh
     cfg = cfg or config(root)
     verb = VERB[t["action"]]
     try:
         live = refresh.live_entity(con, t["level"], t["entity_id"]) or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         live = {}
     if not live or (t.get("action") == "budget" and live.get("daily_budget") is None):
         ls = live_status_data(root)
@@ -707,7 +707,7 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
         if not r.get("queued"):
             return {"status": "failed", "dry_run": False, "route": "mcp", "calls": calls, "result": f"not queued: {r.get('why')}"}
         c = calls[0] if calls else {}
-        from core.act import mcp_runner  # noqa: PLC0415
+        from core.act import mcp_runner
         if mcp_runner.find_claude():         # a click starts Claude now (background thread, see _finish_live)
             return {"status": "running", "dry_run": False, "route": "mcp", "calls": calls,
                     "result": f"running: Claude is about to {verb} {t['entity_name']} in Meta"}
@@ -727,8 +727,8 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
 def refresh_status(root: Path) -> dict:
     """The Refresh button's state: this process's run, or a pull another process (the worker, a second window) holds,
     plus how old the data is (`minutes_since_last`) and whether the app should pull now that it opened (`on_open_due`)."""
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.alwayson import autosync  # noqa: PLC0415
+    from core.act import mcp_runner
+    from core.alwayson import autosync
     root = Path(root)
     s = None
     p = root / "outputs" / "sync" / "last_sync.json"
@@ -746,7 +746,7 @@ def refresh_status(root: Path) -> dict:
                    mode=other.get("mode"), started=other.get("started"), brand=root.name)
     try:
         age = autosync.minutes_since_last(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         age = None
     last = [x for x in ((s or {}).get("finished"), REFRESH.get("finished") if REFRESH.get("brand") == root.name else None) if x]
     return {**out, "last_refreshed": max(last) if last else None, "last_mode": (s or {}).get("mode"),
@@ -763,12 +763,12 @@ def refresh_status(root: Path) -> dict:
 
 def _max_dates(root: Path) -> dict:
     try:
-        con = api._ro(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        con = api._ro(root)
+    except Exception:
         return {}
     try:
         return {lv: str(d)[:10] for lv, d in con.execute("SELECT level, max(date) FROM main.meta_daily_insights GROUP BY 1").fetchall()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     finally:
         con.close()
@@ -795,7 +795,7 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
     A pull (route mcp with the claude app, or the read-only token) now goes through the one hands-free engine,
     core/alwayson/autosync.py: today and yesterday (until it is final) only, written over in place; core_only is the
     same pull. resync=True is the owner's "Resync catalog & creatives". local=True keeps the rebuild from files."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     root = Path(root)
     if REFRESH["state"] == "running":
         return refresh_status(root)
@@ -811,8 +811,8 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
 
     @trace.traced("button:refresh_data", root=root, inputs={"pull": pull, "local": local_only, "core_only": core_only})
     def job():
-        from core.connect.sync import sync  # noqa: PLC0415
-        with api._build_lock:  # noqa: SLF001
+        from core.connect.sync import sync
+        with api._build_lock:
             REFRESH.update(state="running", brand=root.name, started=datetime.now().isoformat(timespec="seconds"), finished=None, stage="started",
                            mode="reconcile" if (pull and core_only) else ("meta pull" if pull else "local rebuild" if local_only else "sync"), pull=None)
             before = _max_dates(root)
@@ -832,7 +832,7 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
                     r = run.run_pull(items, cwd=root, timeout=600, model=mcp_runner.model_for(root))
                     saved = 0
                     if r.get("results"):
-                        from core.connect import mcp_capture  # noqa: PLC0415
+                        from core.connect import mcp_capture
                         for x in r["results"]:
                             sfx = "" if x["page"] == 1 else f"_c{x['page']}"
                             mcp_capture.capture(root, x["item"], x["text"], part=x["part"], suffix=sfx)
@@ -855,14 +855,14 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
                 REFRESH.update(state="failed" if fell_back else "done", stage="done",
                                message=(note + " " if note else "") + f"{head}: {rows if rows is None else format(rows, ',')} rows, Meta days to {after.get('account', '?')}."
                                + (" Waiting on you: " + "; ".join(map(str, wait_))[:200] if wait_ else ""))
-            except BaseException as e:  # noqa: BLE001
+            except BaseException as e:
                 REFRESH.update(state="failed", stage="done", message=f"{type(e).__name__}: {str(e)[:200]}")
             REFRESH["finished"] = datetime.now().isoformat(timespec="seconds")
             try:
-                from core.console import bundle as _bundle, insights as _insights  # noqa: PLC0415
+                from core.console import bundle as _bundle, insights as _insights
                 _insights.clear_cache()
                 _bundle.invalidate_all_caches()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             _log_refresh(root)
             trace.current().outcome("failed" if REFRESH.get("state") == "failed" else "done", REFRESH.get("message"),
@@ -878,7 +878,7 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
 
 def _refresh_engine(root: Path, runner, wait: bool, mode: str) -> dict:
     """The button's pull through core/alwayson/autosync.run (the same engine the worker and the app's open use)."""
-    from core.alwayson import autosync  # noqa: PLC0415
+    from core.alwayson import autosync
     root = Path(root)
     other = autosync.running(root)
     if other:
@@ -898,7 +898,7 @@ def _refresh_engine(root: Path, runner, wait: bool, mode: str) -> dict:
                            message=ms.get("message") or "", pull=r.get("pull"),
                            result={"seconds": r.get("seconds"), "timings": r.get("timings"), "yesterday": r.get("yesterday"),
                                    "settled": (r.get("settle") or {}).get("settled"), "fold": r.get("fold")})
-        except BaseException as e:  # noqa: BLE001
+        except BaseException as e:
             REFRESH.update(state="failed", stage="done", message=f"{type(e).__name__}: {str(e)[:200]}")
         REFRESH["finished"] = datetime.now().isoformat(timespec="seconds")
         trace.current().outcome("failed" if REFRESH.get("state") == "failed" else "done", REFRESH.get("message"),
@@ -930,7 +930,7 @@ def _log_refresh(root: Path) -> None:
 # ------------------------------------------------------------------ the always-on agent's switch
 
 def agent_state(root: Path) -> dict:
-    from core.alwayson import store, worker  # noqa: PLC0415
+    from core.alwayson import store, worker
     root = Path(root)
     cfg = config(root)
     k = worker.knobs(root)
@@ -951,7 +951,7 @@ def agent_state(root: Path) -> dict:
         lt = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
     except ValueError:
         lt = None
-    from core.console.agent import _label  # noqa: PLC0415
+    from core.console.agent import _label
     return {"ready": True, "on": on, **base,
             "last_tick": {"at": lt.get("at"), "skipped": lt.get("skipped"), "runs": len(lt.get("runs") or [])} if lt else None,
             "next_run": {"at": nxt["due_at"], "label": _label(nxt["kind"])} if nxt else None,
@@ -960,7 +960,7 @@ def agent_state(root: Path) -> dict:
 
 
 def set_agent_state(root: Path, on: bool, by: str = "owner") -> dict:
-    from core.alwayson import memory, store  # noqa: PLC0415
+    from core.alwayson import memory, store
     root = Path(root)
     if not (root / "alwayson.db").exists():
         raise ValueError("set up the always-on agent first (Agent screen)")
@@ -997,8 +997,8 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
       placements  read the ad set's live targeting, remove the placements (every other key unchanged, checked), write
                   it, publish the staged edit the same way
       launch      ads_duplicate_entity (one copy of the ad, paused), then ads_activate_entity on the copy"""
-    from core.act import deploy, mcp_runner  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.act import deploy, mcp_runner
+    from core.memory.episodic_ledger import append_event
     run = runner or mcp_runner
     root = Path(root)
     tid, name, act = t["ticket_id"], t["entity_name"], t["action"]
@@ -1086,7 +1086,7 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
                 if isinstance(mcp_runner.as_json(live.get("targeting")), dict) else None
         bad = deploy.mismatches(check, got) if rb.get("ok") else ["not read back"]
         receipt = {"steps": steps, "readback": {k: rb.get(k) for k in ("ok", "live", "error", "seconds")}}
-        con = api._rw(root)  # noqa: SLF001
+        con = api._rw(root)
         try:
             deploy.record_receipt(con, root, tid, receipt, {k: got.get(k) for k in ("status", "effective_status", "daily_budget")})
             what = {"budget": lambda: f" to {fmt_money(t.get('value'))} a day",
@@ -1106,7 +1106,7 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
                                   "entity_name": name, "calls": len(steps), "readback": live})
         finally:
             con.close()
-    except Exception as e:  # noqa: BLE001  (_Stop or anything else: off the queue, so no later run repeats it unasked)
+    except Exception as e:
         q = root / "outputs" / "act" / "mcp_queue.json"
         try:
             if q.exists():
@@ -1121,7 +1121,7 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
                 rbf = run.read_status(acct0, t["level"], t.get("new_ad_id") or t["entity_id"], cwd=root, model=model) if acct0 else {}
                 lv = rbf.get("live") or {}
                 shows = lv.get("effective_status") or lv.get("status")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 shows = None
         t.update(status="failed", result=f"not made: {str(e)[:300]}" + (f" (done before it stopped: {', '.join(done_steps)})" if done_steps else "")
                  + (f" (Meta shows {shows})" if shows else ""), receipt={"steps": steps})
@@ -1140,12 +1140,12 @@ def wait(ticket_id: str, timeout: float | None = None) -> None:
 @trace.traced("button:connector_check", inputs={"read_only": True})
 def check(root: Path, runner=None) -> dict:
     """Read-only: one campaign read through a headless Claude and the Meta connector. Allowed with dry run on."""
-    import time  # noqa: PLC0415
-    from core.act import mcp_runner  # noqa: PLC0415
+    import time
+    from core.act import mcp_runner
     root = Path(root)
     run = runner or mcp_runner
     cfg = config(root)
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         r = con.execute("SELECT c.campaign_id, c.campaign_name FROM raw.meta_campaigns c LEFT JOIN (SELECT entity_id, "
                         "sum(spend) s FROM main.meta_daily_insights WHERE level='campaign' GROUP BY 1) m "

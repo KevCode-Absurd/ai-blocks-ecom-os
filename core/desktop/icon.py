@@ -98,7 +98,7 @@ def write_ico(path: Path, sizes=SIZES) -> Path:
 def cached_ico(folder: Path) -> Path:
     """The app's .ico in `folder`, drawn once: drawing it in pure Python takes about 1.6 s, which would delay the first
     window on every start. The file name carries a hash of this module, so a new icon design draws a new file."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     folder = Path(folder)
     tag = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
     path = folder / f"app-{tag}.ico"

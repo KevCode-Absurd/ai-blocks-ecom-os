@@ -112,7 +112,7 @@ def test_daily_cap_then_digest_then_one_message(ws):
 
 
 def test_quiet_hours_wrap_midnight():
-    t = lambda h, m=0: datetime(2026, 1, 1, h, m)  # noqa: E731
+    t = lambda h, m=0: datetime(2026, 1, 1, h, m)
     assert gate.in_quiet_hours("22:00-08:00", t(23)) and gate.in_quiet_hours("22:00-08:00", t(7, 59))
     assert not gate.in_quiet_hours("22:00-08:00", t(8)) and not gate.in_quiet_hours("", t(23))
     assert gate.in_quiet_hours("13:00-14:00", t(13, 30)) and not gate.in_quiet_hours("13:00-14:00", t(15))
@@ -211,7 +211,7 @@ def test_install_script_runs_at_logon_and_on_battery(tmp_path, monkeypatch):
     brand.mkdir(parents=True)
     vbs = brand / "run_tick_hidden.vbs"
     vbs.write_text("x", encoding="utf-8")
-    ps1 = cli._install_ps1(brand, vbs, 15).read_text(encoding="utf-8")  # noqa: SLF001
+    ps1 = cli._install_ps1(brand, vbs, 15).read_text(encoding="utf-8")
     for need in ("-AtLogOn", "-RepetitionInterval (New-TimeSpan -Minutes 15)", "-AllowStartIfOnBatteries",
                  "-DontStopIfGoingOnBatteries", "-StartWhenAvailable", "-MultipleInstances IgnoreNew"):
         assert need in ps1

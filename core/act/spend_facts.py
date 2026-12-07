@@ -29,7 +29,7 @@ PENDING = ("running", "waiting_for_agent", "queued", "done")   # owner changes t
 def _rows(con, sql: str, args: list | None = None) -> list | None:
     try:
         return con.execute(sql, args or []).fetchall()
-    except Exception:  # noqa: BLE001 - a table or column this brand does not have
+    except Exception:
         return None
 
 
@@ -45,7 +45,7 @@ def entity_budget(con, level: str, entity_id: str) -> float | None:
     tbl, idc = ("meta_adsets", "adset_id") if level in ("adset", "ad_set") else ("meta_campaigns", "campaign_id")
     if level == "ad":
         return None
-    r = _rows(con, f"SELECT try_cast(daily_budget AS DOUBLE) FROM raw.{tbl} WHERE {idc} = ?", [str(entity_id)])  # noqa: S608
+    r = _rows(con, f"SELECT try_cast(daily_budget AS DOUBLE) FROM raw.{tbl} WHERE {idc} = ?", [str(entity_id)])
     return _f(r[0][0]) if r else None
 
 
@@ -115,9 +115,9 @@ def recompute(root, t: dict, con=None, current: float | None = None, now: dateti
             out["errors"].append("no warehouse")
             return out
         try:
-            import duckdb  # noqa: PLC0415
+            import duckdb
             con = duckdb.connect(str(db), read_only=True)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["errors"].append(f"warehouse: {type(e).__name__}")
             return out
     try:

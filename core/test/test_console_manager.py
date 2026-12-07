@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from core.console import controls, manager
-from core.test.test_console_controls import DAYS, _brand, no_real_claude  # noqa: F401  (fixture)
+from core.test.test_console_controls import DAYS, _brand
 
 FRM, TO = DAYS[0], DAYS[-1]
 

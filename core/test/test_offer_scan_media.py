@@ -23,7 +23,7 @@ def test_media_comes_from_disk_then_fresh_video_then_image_links(tmp_path):
     (lib / "media_links" / "images_x.json").write_text(json.dumps({"ad_images": [{"hash": "H1", "url": "https://i/1"}]}),
                                                        encoding="utf-8")
     local, links = os_.local_media(tmp_path), os_.fresh_links(tmp_path)
-    row = lambda **k: SimpleNamespace(**{"ad_id": "Z", "video_ids": "", "image_hash": "", "image_url": None, **k})  # noqa: E731
+    row = lambda **k: SimpleNamespace(**{"ad_id": "Z", "video_ids": "", "image_hash": "", "image_url": None, **k})
     assert os_.media_for(row(ad_id="A"), local, links)[0] == "file"
     assert os_.media_for(row(video_ids="V2", image_hash="H1"), local, links) == ("url", "https://v/2")   # video wins
     assert os_.media_for(row(video_ids="V3", image_hash="H1"), local, links) == ("url", "https://i/1")   # no download link

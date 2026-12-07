@@ -48,3 +48,5 @@ Thumbs.db
 /deploy/server/claude.env
 /deploy/tunnel/config.yml
 /deploy/tunnel/console.log
+
+tools/tla/tla2tools.jar

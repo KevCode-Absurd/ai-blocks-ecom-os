@@ -34,7 +34,7 @@ def _utc_now() -> datetime:
 
 
 def _ledger_rows(db: Path, sql: str, args: list) -> list[tuple]:
-    import duckdb  # noqa: PLC0415
+    import duckdb
     if not Path(db).exists():
         return []
     con = duckdb.connect(str(db), read_only=True)
@@ -113,7 +113,7 @@ def _part(stats: dict, name: str, fn):
     """Run one part; on any error note it and return an empty result so the job goes on."""
     try:
         return fn()
-    except Exception as e:  # noqa: BLE001 - memory must never stop a job
+    except Exception as e:
         stats["errors"].append(f"{name}: {type(e).__name__}: {str(e)[:160]}")
         return None
 
@@ -130,7 +130,7 @@ def job_memory(root: Path, job: str, purpose: str = "", run_id: str = "", now: d
 
     def mem() -> str:
         if memory_fn is None:
-            from core.memory import agent_memory  # noqa: PLC0415
+            from core.memory import agent_memory
             fn = agent_memory.working_memory
         else:
             fn = memory_fn

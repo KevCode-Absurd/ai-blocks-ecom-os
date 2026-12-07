@@ -50,7 +50,7 @@ def _name(con, subject: str) -> str:
 
 
 def _val(row) -> float | None:
-    v = am._loads(row["value"], {})  # noqa: SLF001
+    v = am._loads(row["value"], {})
     return v.get("value") if isinstance(v, dict) and isinstance(v.get("value"), (int, float)) else None
 
 
@@ -65,7 +65,7 @@ def questions(root: Path, today: str) -> list[dict]:
             qs.append({"type": "current_value", "entities": [r["subject"]],
                        "question": f"What is the current daily budget of '{_name(con, r['subject'])}' (id {r['subject']})?",
                        "expected": {"answer_type": "number", "value": _val(r), "tolerance": 0.01}, "from": f"F{r['id']}"})
-        from core.engine import post_purchase as pp  # noqa: PLC0415
+        from core.engine import post_purchase as pp
         rto_on = pp.state(pp.for_brand(root))["cod_rto"]   # a loss switched off is never asked about
         for metric, q in (("target_roas", "What is the brand's break-even (target) ROAS right now?"),
                           *((("cod_rto_pct", "What share of cash-on-delivery orders come back undelivered (RTO), in percent?"),) if rto_on else ()),
@@ -86,7 +86,7 @@ def questions(root: Path, today: str) -> list[dict]:
         n = 0
         for e in con.execute("SELECT * FROM episodes WHERE source='meta_change' AND action IN ('budget_up','budget_down',"
                              "'reactivate') ORDER BY date DESC, id DESC").fetchall():
-            o = am._loads(e["outcome"], {}).get("3") or {}  # noqa: SLF001
+            o = am._loads(e["outcome"], {}).get("3") or {}
             if o.get("status") != "done" or o.get("roas_after") is None or o.get("roas_before") is None:
                 continue
             if e["entities"] in seen:

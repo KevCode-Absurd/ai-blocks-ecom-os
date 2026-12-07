@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
                        structured=r.get("structured"), source=r.get("source"))
             print(f"{e['id']} draft ({r['type']}) from {r.get('source', 'review page')}")
     elif a.cmd == "audit":
-        from core.expert import bias_auditor  # noqa: PLC0415
+        from core.expert import bias_auditor
         return bias_auditor.main([a.brand, "--propose"])
     elif a.cmd == "gate":
         print(json.dumps(ex.gate(root), indent=1, ensure_ascii=False))

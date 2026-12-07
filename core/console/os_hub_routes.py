@@ -23,7 +23,7 @@ import json
 import re
 import shutil
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -517,81 +517,84 @@ def control_configs_rollback(root: Path, body: dict, ctx: dict) -> dict:
 
 @route_get("desk/os/agency-matrix")
 def os_agency_matrix(root: Path, q: dict, ctx: dict) -> dict:
+    # Brand wall: non-owner roles only see the active brand, never sibling client workspaces
+    who = (ctx or {}).get("who") or {}
+    owner_scope = not who or who.get("role") == "owner"
     clients_dir = root.parent if root.parent.name == "clients" else (root / "clients")
     brands: list[dict] = []
-    if clients_dir.is_dir():
-        for child in sorted(clients_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(".") or child.name.startswith("_"):
-                continue
-            if not ((child / "workspace.yaml").exists() or (child / "warehouse.duckdb").exists()):
-                continue
-            b_name = child.name.replace("-", " ").replace("_", " ").title()
-            currency = "INR"
-            ws = child / "workspace.yaml"
-            if ws.exists():
-                try:
-                    w = yaml.safe_load(ws.read_text(encoding="utf-8")) or {}
-                    b_name = str(w.get("name") or w.get("brand_name") or b_name)
-                    currency = str(w.get("currency") or currency)
-                except Exception:
-                    pass
-
-            spend_30d = 0.0
-            rev_30d = 0.0
-            last_day = None
-            wh = child / "warehouse.duckdb"
-            if wh.exists():
-                try:
-                    con = wh_connect(wh, read_only=True)
-                    try:
-                        mx = con.execute("SELECT MAX(date) FROM meta_daily_insights").fetchone()
-                        if mx and mx[0]:
-                            last_day = str(mx[0])
-                            s_day = mx[0] - timedelta(days=29)
-                            row = con.execute(
-                                "SELECT COALESCE(SUM(spend),0), COALESCE(SUM(purchase_value),0) FROM meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?",
-                                [s_day, mx[0]],
-                            ).fetchone()
-                            if row:
-                                spend_30d = float(row[0] or 0)
-                                rev_30d = float(row[1] or 0)
-                    finally:
-                        con.close()
-                except Exception:
-                    pass
-
-            # Quick health & pending actions
-            broken = 0
-            pending_p0 = 0
+    candidates = [child for child in sorted(clients_dir.iterdir())] if (owner_scope and clients_dir.is_dir()) else [root]
+    for child in candidates:
+        if not child.is_dir() or child.name.startswith(".") or child.name.startswith("_"):
+            continue
+        if not ((child / "workspace.yaml").exists() or (child / "warehouse.duckdb").exists()):
+            continue
+        b_name = child.name.replace("-", " ").replace("_", " ").title()
+        currency = "INR"
+        ws = child / "workspace.yaml"
+        if ws.exists():
             try:
-                from core.console import control_plane_routes as cpr  # noqa: PLC0415
-                h = cpr.scan_health(child)
-                broken = int(h.get("broken_count") or 0)
+                w = yaml.safe_load(ws.read_text(encoding="utf-8")) or {}
+                b_name = str(w.get("name") or w.get("brand_name") or b_name)
+                currency = str(w.get("currency") or currency)
+            except (OSError, yaml.YAMLError):
+                pass
+
+        spend_30d = 0.0
+        rev_30d = 0.0
+        last_day = None
+        wh = child / "warehouse.duckdb"
+        if wh.exists():
+            try:
+                con = wh_connect(wh, read_only=True)
+                try:
+                    mx = con.execute("SELECT MAX(date) FROM meta_daily_insights").fetchone()
+                    if mx and mx[0]:
+                        last_day = str(mx[0])
+                        s_day = mx[0] - timedelta(days=29)
+                        row = con.execute(
+                            "SELECT COALESCE(SUM(spend),0), COALESCE(SUM(purchase_value),0) FROM meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?",
+                            [s_day, mx[0]],
+                        ).fetchone()
+                        if row:
+                            spend_30d = float(row[0] or 0)
+                            rev_30d = float(row[1] or 0)
+                finally:
+                    con.close()
             except Exception:
                 pass
-            loop_file = child / "outputs" / "agent_os" / "daily_loop.json"
-            if loop_file.exists():
-                try:
-                    ld = json.loads(loop_file.read_text(encoding="utf-8"))
-                    pending_p0 = sum(1 for a in (ld.get("today_actions") or []) if a.get("status") == "pending")
-                except Exception:
-                    pass
 
-            mer = round(rev_30d / spend_30d, 2) if spend_30d > 0 else 0.0
-            status = "broken" if broken > 0 else ("ok" if spend_30d > 0 else "warn")
-            brands.append({
-                "id": child.name,
-                "name": b_name,
-                "currency": currency,
-                "active": child.resolve() == root.resolve(),
-                "spend_30d": round(spend_30d, 2),
-                "revenue_30d": round(rev_30d, 2),
-                "roas_30d": mer,
-                "last_synced": last_day,
-                "broken_count": broken,
-                "pending_actions": pending_p0,
-                "status": status,
-            })
+        broken = 0
+        pending_p0 = 0
+        try:
+            from core.console import control_plane_routes as cpr
+            h = cpr.scan_health(child)
+            broken = int(h.get("broken_count") or 0)
+        except Exception:
+            pass
+        loop_file = child / "outputs" / "agents_os" / "daily_loop.json"
+        if loop_file.exists():
+            try:
+                ld = json.loads(loop_file.read_text(encoding="utf-8"))
+                actions_list = ld.get("prioritized_actions") or ld.get("today_actions") or []
+                pending_p0 = sum(1 for a in actions_list if a.get("status") in (None, "pending", "proposed"))
+            except (OSError, ValueError):
+                pass
+
+        mer = round(rev_30d / spend_30d, 2) if spend_30d > 0 else 0.0
+        status = "broken" if broken > 0 else ("ok" if spend_30d > 0 else "warn")
+        brands.append({
+            "id": child.name,
+            "name": b_name,
+            "currency": currency,
+            "active": child.resolve() == root.resolve(),
+            "spend_30d": round(spend_30d, 2),
+            "revenue_30d": round(rev_30d, 2),
+            "roas_30d": mer,
+            "last_synced": last_day,
+            "broken_count": broken,
+            "pending_actions": pending_p0,
+            "status": status,
+        })
 
     return {
         "active_brand": root.name,
@@ -642,7 +645,7 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
     env_keys = body.get("env") if isinstance(body.get("env"), dict) else {}
     saved_keys: list[str] = []
     if env_keys:
-        from core.console import control_plane_routes as cpr  # noqa: PLC0415
+        from core.console import control_plane_routes as cpr
         clean_updates = {str(k).strip().upper(): str(v).strip() for k, v in env_keys.items() if str(v).strip()}
         if clean_updates:
             saved_keys = cpr._write_env_updates(target / ".env", clean_updates)
@@ -656,7 +659,7 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
         )
 
     # Seed default Agent OS config & initial cycle
-    from core.orchestrator import agent_os  # noqa: PLC0415
+    from core.orchestrator import agent_os
     agent_os.run_orchestrator_cycle(target)
 
     record_audit(
@@ -723,7 +726,7 @@ def control_audit_undo(root: Path, body: dict, ctx: dict) -> dict:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(str(content), encoding="utf-8")
     elif rb_type == "env_restore":
-        from core.console import control_plane_routes as cpr  # noqa: PLC0415
+        from core.console import control_plane_routes as cpr
         updates = rb.get("updates")
         if isinstance(updates, dict):
             cpr._write_env_updates(root / ".env", updates)

@@ -91,8 +91,20 @@ def apply(df: pd.DataFrame, m: dict, brand: str) -> pd.DataFrame:
             raise KeyError(f"mapping says {std} comes from column {col!r}, which the file does not have")
         out[std] = src[col]
     for std, expr in (m.get("compute") or {}).items():
-        num = src.apply(pd.to_numeric, errors="coerce").fillna(0)
-        out[std] = num.eval(_ref(expr), engine="python")
+        from core.common import safe_eval_arithmetic
+        num = src.apply(pd.to_numeric, errors="coerce").fillna(0.0)
+        # Map column names to safe identifier placeholders for AST evaluation
+        col_names = sorted(num.columns, key=len, reverse=True)
+        ident_map: dict[str, str] = {}
+        rewritten = str(expr)
+        for idx_c, col_name in enumerate(col_names):
+            ident = f"__c{idx_c}"
+            ident_map[ident] = col_name
+            rewritten = rewritten.replace(f"`{col_name}`", ident).replace(col_name, ident)
+        out[std] = [
+            safe_eval_arithmetic(rewritten, {k: float(row[v]) for k, v in ident_map.items()})
+            for _, row in num.iterrows()
+        ]
     for c in m.get("fill_down") or []:
         out[c] = out[c].replace("", pd.NA).groupby(out["order_id"]).ffill()
     for std, rule in (m.get("derive") or {}).items():

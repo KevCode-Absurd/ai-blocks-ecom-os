@@ -198,7 +198,7 @@ def _engine_report(root: Path, start: str | None, end: str | None) -> dict:
     if fx:
         return json.loads(Path(fx).read_text(encoding="utf-8"))
     try:
-        from core.engine import founder as engine  # noqa: PLC0415  (being written alongside this module)
+        from core.engine import founder as engine
     except ImportError as e:
         return {"enabled": False, "why": f"The founder engine is not installed yet ({e})."}
     return engine.report(root, start=start, end=end)
@@ -230,7 +230,7 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
     try:
         try:
             rep = _engine_report(root, start, end)
-        except Exception as e:  # noqa: BLE001  (show the reason on the screen, not a blank page)
+        except Exception as e:
             return {"enabled": False, "why": f"The founder report could not be built: {type(e).__name__}: {e}"}
         if not isinstance(rep, dict):
             return {"enabled": False, "why": "The founder engine returned no report."}
@@ -258,7 +258,7 @@ def prewarm(root: Path) -> None:
                 # a demo brand opens on the last 30 days (core/console/ui/lib.js presetDays "30d")
                 frm, to = (today - timedelta(days=30)).isoformat(), (today - timedelta(days=1)).isoformat()
             threading.Thread(target=build_report, args=(Path(root), frm, to), name="founder-prewarm", daemon=True).start()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -391,6 +391,8 @@ founder_cogs.nocache = True
 def founder_price(root, body, ctx):
     """Price an order: {items: [{product, qty}]} -> {lines, total}. Loose parts with no kit packaging add the
     part-order packaging once."""
+    if ctx.get("nomoney"):
+        raise PermissionError("The owner keeps costs private.")
     off = _off(root)
     if off:
         raise ValueError(off["why"])
@@ -785,7 +787,7 @@ def resolve_warning(root: Path, body: dict, by: str = "owner") -> dict:
         stmt = f"Founder check resolved: {short_w} — Context: {note}"
         if save_to_memory or prev_fid:
             try:
-                from core.console import memory_screen  # noqa: PLC0415
+                from core.console import memory_screen
                 if prev_fid:
                     res = memory_screen.write(root, "edit", {"id": prev_fid, "statement": stmt}, by=by)
                 else:
@@ -796,7 +798,7 @@ def resolve_warning(root: Path, body: dict, by: str = "owner") -> dict:
                     }, by=by)
                 mem_fid = res.get("id") or prev_fid
                 saved_mem = True
-            except Exception:  # noqa: BLE001
+            except Exception:
                 saved_mem = prev_saved
 
         entry = {
@@ -815,9 +817,9 @@ def resolve_warning(root: Path, body: dict, by: str = "owner") -> dict:
         _save_resolved_warnings(root, items)
 
     try:
-        from core.console import bundle as _bundle  # noqa: PLC0415
+        from core.console import bundle as _bundle
         _bundle.invalidate_all_caches()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {"ok": True, "item": entry, "resolved_count": len(items)}
 
@@ -836,14 +838,14 @@ def reopen_warning(root: Path, body: dict, by: str = "owner") -> dict:
         prev_fid = removed.get("memory_fact_id") if isinstance(removed, dict) else None
         if prev_fid:
             try:
-                from core.console import memory_screen  # noqa: PLC0415
+                from core.console import memory_screen
                 memory_screen.write(root, "retire", {"id": prev_fid, "why": "Reopened founder check"}, by=by)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     try:
-        from core.console import bundle as _bundle  # noqa: PLC0415
+        from core.console import bundle as _bundle
         _bundle.invalidate_all_caches()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {"ok": True, "key": key, "resolved_count": len(after)}
 

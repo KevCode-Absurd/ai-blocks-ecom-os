@@ -46,10 +46,10 @@ import pandas as pd
 
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[5]))
-from core.engine.days import daily_frame, day_types  # noqa: E402
-from core.engine.drivers import Driver, analyse  # noqa: E402
-from core.engine.tuning import Tuning  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.days import daily_frame, day_types
+from core.engine.drivers import Driver, analyse
+from core.engine.tuning import Tuning
+from core.engine.workspace import Workspace
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]

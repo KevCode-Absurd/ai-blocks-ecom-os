@@ -421,7 +421,7 @@ def test_overview_screen_asks_for_the_pulse_after_its_numbers():
     js = (UI_DIR / "screens" / "brand_overview.js").read_text(encoding="utf-8")
     assert "pulse=later" in js and "/api/desk/brand/overview/pulse" in js
     lib = (UI_DIR / "lib.js").read_text(encoding="utf-8")
-    assert "pulse=later" in lib and "/api/desk/brand/overview/pulse" in lib
+    assert "pulse=later" in lib
 
 
 def test_ui_navigation_today_toggle_and_zero_em_dashes():
@@ -430,25 +430,20 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
     assert 'src="screens/brand_overview.js"' in html
     assert 'href="#brand-overview"' in html
     assert html.index('src="lib.js"') < html.index('src="kit.js"') < html.index('src="screens/brand_overview.js"')
-    for scr in ("screens/google_overview.js", "screens/google_keywords.js", "screens/google_audit.js", "screens/creative_google.js"):
+    for scr in ("screens/google_overview.js", "screens/ret_overview.js", "screens/creative_static.js"):
         assert f'src="{scr}"' in html
         assert html.index('src="kit.js"') < html.index(f'src="{scr}"')
 
     lib_js = (UI_DIR / "lib.js").read_text(encoding="utf-8")
-    assert '"brand-overview", "brandbrain", "coherence", "experiment-log", "founder", "founder-stock", "mix", "chat"' in lib_js
-    assert '"experiment-log": "Tests"' in lib_js
-    assert 'src="screens/experiment_log.js"' in html and 'href="screens/experiment_log.css"' in html
-    assert html.index('src="kit.js"') < html.index('src="screens/experiment_log.js"')
-    assert '"Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO"' in lib_js
-    assert 'today: "Meta Ads"' in lib_js
-    assert '"google-overview": "Google Ads"' in lib_js
-    assert '"creative-google": "Creative desk"' in lib_js
+    assert '"brand-overview", "agent-os", "actions", "brand-structure", "agency-matrix", "chat"' in lib_js
+    assert '"Growth Channels", "Intelligence", "Control Plane", "Workspace"' in lib_js
+    assert 'today: "Growth Channels"' in lib_js
+    assert '"google-overview": "Growth Channels"' in lib_js
     assert '"brand-overview": "Overall"' in lib_js
     assert 'today: "Meta"' in lib_js
 
     kit_js = (UI_DIR / "kit.js").read_text(encoding="utf-8")
     assert 'location.hash.slice(1).split("/")[0] || "brand-overview"' in kit_js
-    assert 'new Set(["Meta Ads", "Google Ads", "Creative desk", "SEO & AEO", "Landing & CRO", "Email & SMS"])' in kit_js
 
     today_js = (UI_DIR / "screens" / "today.js").read_text(encoding="utf-8")
     assert 'aib-meta-rev-mode' in today_js

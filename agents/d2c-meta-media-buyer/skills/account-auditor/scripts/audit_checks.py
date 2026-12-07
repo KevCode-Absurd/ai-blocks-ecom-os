@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.workspace import Workspace
 
 LEARN_CONV_PER_WEEK = 50
 

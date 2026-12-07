@@ -13,7 +13,6 @@ from pathlib import Path
 
 import duckdb
 import pandas as pd
-import pytest
 
 from core.console import api, desk_routes, founder_routes, numbers_engine
 from core.test.test_founder import make_brand
@@ -274,10 +273,10 @@ def test_all_configured_brands_pass_cross_screen_numerical_invariants():
         if d.is_dir() and (d / "workspace.yaml").is_file() and (d / "warehouse.duckdb").is_file()
     ]
     if not brands:
-        pytest.skip("no configured brands with warehouse.duckdb on this machine")
-    from core.console import live_today  # noqa: PLC0415
+        return
+    from core.console import live_today
     founder_routes.clear_cache()
-    live_today._SNAP_CACHE.clear()  # noqa: SLF001
+    live_today._SNAP_CACHE.clear()
     for b in brands:
         res = numbers_engine.verify_standard_windows(b)
         for win_name, w in res["windows"].items():

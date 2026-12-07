@@ -152,13 +152,14 @@ def ask_missing(a: Namespace, adding: bool) -> Namespace:
 
 def make_brand(a: Namespace, repo: Path = REPO) -> dict:
     """Make clients/<brand>/ the same way `core.pack init` does, then fill in what setup knows."""
-    from core.pack.__main__ import cmd_init  # noqa: PLC0415
+    from core.pack.__main__ import cmd_init
     check_brand_id(a.brand_id)
     if a.store not in STORES:
         raise BrandWallError(f"--store must be one of {', '.join(STORES)}")
     if a.currency not in CURRENCIES:
         raise BrandWallError(f"--currency must be one of {', '.join(CURRENCIES)}")
-    import contextlib, io  # noqa: E401,PLC0415
+    import contextlib
+    import io
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):   # init's own hints are for the bare command; setup prints the checklist instead
         rc = cmd_init(Namespace(brand=a.brand_id, agent=a.agent, currency=a.currency, store=a.store), repo=repo)
@@ -215,7 +216,7 @@ def create_brand_from_ui(repo: Path, body: dict) -> dict:
     Only `brand_name` is required; every data source (Meta, Store, COGS, Shipping, Logo, Economics) is
     optional and modular so any brand can connect whatever sources it has now and add/change more anytime.
     """
-    from core.console import sources as src_mod  # noqa: PLC0415
+    from core.console import sources as src_mod
     repo = Path(repo).resolve()
     body = body if isinstance(body, dict) else {}
     brand_name = str(body.get("brand_name") or "").strip()
@@ -337,9 +338,9 @@ def create_brand_from_ui(repo: Path, body: dict) -> dict:
 def set_losses(ws: Path, market: str | None, cod: str | None = None, currency: str = "INR") -> dict:
     """The market's losses after the sale (core/engine/post_purchase.py) into inputs/cost_assumptions.csv, and the
     market into workspace.yaml. A brand that already has switch rows keeps them (setup never overwrites the owner)."""
-    import csv  # noqa: PLC0415
-    from core.engine import post_purchase as pp  # noqa: PLC0415
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    import csv
+    from core.engine import post_purchase as pp
+    from core.engine.workspace import AGENT_DIR
     if not market:
         return {}
     if market not in MARKETS:
@@ -384,7 +385,7 @@ def _env_has(ws: Path, key: str) -> bool:
 
 
 def _has_loss_switches(ws: Path) -> bool:
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     return pp.has_switches(pp.for_brand(ws))
 
 
@@ -407,10 +408,10 @@ def checklist(ws: Path) -> dict:
     has_orders = any((inputs / f).exists() for f in ("order_lines.csv", "store_monthly.csv")) or any((inputs / "drop").glob("*.csv"))
     has_costs = (inputs / "sku_cogs.csv").exists() or (inputs / "category_margins.csv").exists()
     meta_files = [p for p in (ws / "meta").glob("*.csv")] if (ws / "meta").exists() else []
-    st = lambda done: "done" if done else "todo"  # noqa: E731
+    st = lambda done: "done" if done else "todo"
     steps = [
         {"id": "folder", "title": "Brand folder", "gives": "a private home for this brand's data",
-         "status": st((ws / "workspace.yaml").exists()), "cmd": f"python -m core.pack setup"},
+         "status": st((ws / "workspace.yaml").exists()), "cmd": "python -m core.pack setup"},
         {"id": "meta_access", "title": "Meta, read-only", "gives": "the agent can read the ad account",
          "status": st(route == "mcp" or _env_has(ws, "META_ACCESS_TOKEN")),
          "cmd": f"put META_ACCESS_TOKEN in clients/{b}/.env (docs/PERMISSIONS.md, section 2)",
@@ -463,7 +464,7 @@ def brands(ws: Path) -> dict:
     repo = ws.parents[1]
     ag = Agency(repo)
     prof = load_profile(repo)
-    from core.console.founder_routes import founder_on  # noqa: PLC0415
+    from core.console.founder_routes import founder_on
     rows = []
     for b in ag.brands():
         f = ag.clients / b["id"]
@@ -559,7 +560,7 @@ def cmd_losses(a) -> int:
         return 1
     w = (yaml.safe_load((ws / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (ws / "workspace.yaml").exists() else {}
     r = set_losses(ws, a.market, a.cod, w.get("currency") or "INR")
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     print(("Kept the switches already set. " if r.get("kept") else "") + pp.words(pp.for_brand(ws)))
     return 0
 

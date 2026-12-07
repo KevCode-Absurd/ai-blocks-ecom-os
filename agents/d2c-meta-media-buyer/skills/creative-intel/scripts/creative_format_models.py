@@ -36,12 +36,12 @@ import pandas as pd
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[5]))
 sys.path.insert(0, str(HERE.parent))
-import creative_regression as cr  # noqa: E402
+import creative_regression as cr
 
-from core.engine.days import day_types  # noqa: E402
-from core.engine.stats import bh, ols  # noqa: E402
-from core.engine.tuning import Tuning  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.days import day_types
+from core.engine.stats import bh, ols
+from core.engine.tuning import Tuning
+from core.engine.workspace import Workspace
 
 FORMATS = {"image": ["single_image"], "video": ["video"], "carousel": ["carousel"],
            "dynamic": ["dynamic_creative"], "catalogue": ["catalog_dpa"]}

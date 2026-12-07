@@ -330,7 +330,7 @@ def _stream(items, results):
 def test_pull_takes_each_result_from_the_stream_as_returned(monkeypatch):
     monkeypatch.setattr(mcp_runner, "find_claude", lambda *a, **k: "claude")
     texts = [json.dumps({"ad_entities": [{"date_start": "2026-11-27", "amount_spent": "1000.5"}]}), json.dumps({"result": []})]
-    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=_stream(PLAN_ITEMS, texts), stderr="")  # noqa: E731
+    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=_stream(PLAN_ITEMS, texts), stderr="")
     r = mcp_runner.run_pull(PLAN_ITEMS, run=run)
     assert r["ok"] and [x["item"] for x in r["results"]] == ["account_daily", "activity_log"]
     assert r["results"][0]["text"] == texts[0] and r["cost_usd"] == 0.12

@@ -251,7 +251,7 @@ def test_brand_isolation_header_and_live_today_state(tmp_path):
     b_root = tmp_path / "clients" / "beta-brand"
 
     # Per-brand live_today state never bleeds across brands
-    live_today._set_state(a_root, state="running", message="Syncing Alpha")  # noqa: SLF001
+    live_today._set_state(a_root, state="running", message="Syncing Alpha")
     assert live_today.snapshot(a_root)["state"] == "running"
     assert live_today.snapshot(b_root)["state"] == "idle"
     assert live_today.snapshot(b_root)["message"] is None

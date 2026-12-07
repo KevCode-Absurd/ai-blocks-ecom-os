@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import struct
 import zlib
 from pathlib import Path
 
-import pytest
 
 from core.act import launch_defaults, mcp_runner
-from core.console import launch, launch_studio, sync_desk
+from core.console import launch, launch_studio
 from core.desktop import build as desktop_build
 
 

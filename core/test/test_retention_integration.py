@@ -10,18 +10,18 @@ from core.engine import experiment_log
 
 
 def test_copilot_routes_email_sms_and_whatsapp_questions_to_the_retention_cards():
-    assert copilot._detect_rag_desks("How do I fix my abandoned cart emails?")[0] == "retention"  # noqa: SLF001
-    assert copilot._detect_rag_desks("Write a WhatsApp message for our sale") == ["retention"]  # noqa: SLF001
-    assert copilot._detect_rag_desks("Is our Klaviyo welcome flow any good?") == ["retention"]  # noqa: SLF001
-    assert copilot._detect_rag_desks("How do we get named in ChatGPT answers?") == ["seo_aeo"]  # noqa: SLF001
-    assert copilot._screen_rag_desk("ret-flows") == "retention"  # noqa: SLF001
+    assert copilot._detect_rag_desks("How do I fix my abandoned cart emails?")[0] == "retention"
+    assert copilot._detect_rag_desks("Write a WhatsApp message for our sale") == ["retention"]
+    assert copilot._detect_rag_desks("Is our Klaviyo welcome flow any good?") == ["retention"]
+    assert copilot._detect_rag_desks("How do we get named in ChatGPT answers?") == ["seo_aeo"]
+    assert copilot._screen_rag_desk("ret-flows") == "retention"
     assert copilot.PLAYBOOK_CARD_ID_RE.search("see [EM-FLW-0003]")
 
 
 def test_copilot_retention_context_reads_saved_files_only(tmp_path: Path):
     root = tmp_path / "brand-x"
     root.mkdir()
-    assert copilot._retention_context(root) == {}  # noqa: SLF001
+    assert copilot._retention_context(root) == {}
     assert not (root / "outputs").exists()
     base = root / "outputs" / "retention_desk"
     (base / "platform").mkdir(parents=True)
@@ -35,7 +35,7 @@ def test_copilot_retention_context_reads_saved_files_only(tmp_path: Path):
                                                          "name": "Welcome series", "lint": {"ok": True}}), encoding="utf-8")
     (base / "push_log.jsonl").write_text(json.dumps({"platform": "klaviyo", "object_type": "flow", "object_id": "f1",
                                                      "at": "2026-12-01T10:00:00", "ok": True}) + "\n", encoding="utf-8")
-    ctx = copilot._retention_context(root)  # noqa: SLF001
+    ctx = copilot._retention_context(root)
     assert ctx["klaviyo"]["live_flows"] == 1
     assert ctx["audit"]["score"] == 62 and ctx["audit"]["top_fixes"][0]["cards"] == ["EM-DLV-0001"]
     assert ctx["flows"][0]["flow_key"] == "welcome" and ctx["flows"][0]["checks_ok"] is True
@@ -48,7 +48,7 @@ def test_sources_lists_messaging_platforms_without_key_values(tmp_path: Path):
     root.mkdir()
     secret = "pk_live_should_never_show_123"
     (root / ".env").write_text(f"KLAVIYO_PRIVATE_API_KEY={secret}\n", encoding="utf-8")
-    e = sources._messaging_entry(root)  # noqa: SLF001
+    e = sources._messaging_entry(root)
     assert e["id"] == "messaging" and e["used"] is True
     assert {x["name"]: x["set"] for x in e["env"]}["KLAVIYO_PRIVATE_API_KEY"] is True
     assert [s["id"] for s in e["screens"]][:4] == ["ret-overview", "ret-email", "ret-flows", "ret-messages"]

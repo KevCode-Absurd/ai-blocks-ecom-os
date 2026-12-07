@@ -6,7 +6,6 @@ Regenerate the shared expected results after a deliberate change to the maths:  
 
 import json
 import os
-import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -98,7 +97,6 @@ def test_dry_run_orders_leave_out_unconfirmed(tmp_path):
     assert ids == {"o0", "o2"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_worker_tests_pass():
     r = subprocess.run(["node", "--test", "test/parity.test.mjs", "test/worker.test.mjs"], cwd=WORKER, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]

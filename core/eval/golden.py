@@ -100,7 +100,7 @@ HARD = [
 
 
 def _validators():
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR
     spec = importlib.util.spec_from_file_location("pack_validators", AGENT_DIR / "validators.py")
     m = importlib.util.module_from_spec(spec)
     sys.modules["pack_validators"] = m          # dataclasses look their module up while the file loads
@@ -109,7 +109,7 @@ def _validators():
 
 
 def run_hard() -> list[dict]:
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
     V = _validators()
     out = []
     for cid, title, t, x, rule, want in HARD:
@@ -133,12 +133,12 @@ def run_hard() -> list[dict]:
 
 def build(root: Path, n: int = N_DECISIONS) -> dict:
     """Pick decision days from the brand's own past and label them by what happened next. Deterministic."""
-    from core.sim.engine import roll, span  # noqa: PLC0415
-    from core.sim.run import Sim  # noqa: PLC0415
+    from core.sim.engine import roll, span
+    from core.sim.run import Sim
     root = Path(root)
     sim = Sim(root)
     p = sim.panel
-    from core.sim.engine import Context  # noqa: PLC0415
+    from core.sim.engine import Context
     ctx = Context(p, sim.rules0)
     T = len(p.dates)
     s14, v14 = roll(ctx.csS, 14), roll(ctx.csV, 14)
@@ -201,7 +201,7 @@ def build(root: Path, n: int = N_DECISIONS) -> dict:
 
 def _numbers_build(root: Path, sim) -> list[dict]:
     """Facts from plain SQL, frozen with the cases; the engine must reproduce them."""
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     p = sim.panel
     end = str(p.dates[-1].date())
     con = connect(root / "warehouse.duckdb", read_only=True)
@@ -225,9 +225,9 @@ def _numbers_build(root: Path, sim) -> list[dict]:
 
 
 def run_brand(root: Path) -> list[dict]:
-    from core.sim import goals  # noqa: PLC0415
-    from core.sim.engine import span  # noqa: PLC0415
-    from core.sim.run import Sim  # noqa: PLC0415
+    from core.sim import goals
+    from core.sim.engine import span
+    from core.sim.run import Sim
     root = Path(root)
     f = root / FILE
     if not f.exists():
@@ -256,7 +256,7 @@ def run_brand(root: Path) -> list[dict]:
     if doc.get("data_to"):      # the numbers were frozen on the data to that day; newer days must not move the windows
         try:
             end = min(end, p.idx(doc["data_to"]))
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     for x in doc["numbers"]:
         if x["metric"] in ("account_spend", "account_revenue"):

@@ -30,7 +30,7 @@ import pandas as pd
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.workspace import Workspace
 
 OUT = "outputs/account-auditor/blindspots.json"
 SEV = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -71,7 +71,7 @@ def _windows(last_month: pd.Period, n: int = 3) -> list[tuple[str, pd.Period, pd
 def _price_factor(ws: Workspace, lines: pd.DataFrame) -> pd.Series | None:
     """Per line: how much the commodity part of its price has moved, relative to the cost index's as-of date.
     Price tracks cost for indexed products, so price / factor is the line's revenue at today's metal price."""
-    from core.engine.cost_index import CostIndex  # noqa: PLC0415
+    from core.engine.cost_index import CostIndex
     ci = CostIndex.load(ws.root)
     if ci is None or not len(lines):
         return None
@@ -201,9 +201,9 @@ def _measured(root) -> dict:
     if root is None:
         return {}
     try:
-        from core.engine.incrementality import measured  # noqa: PLC0415
+        from core.engine.incrementality import measured
         return measured(Path(root)) or {}
-    except Exception:  # noqa: BLE001 - an older pack without the Lift screen
+    except Exception:
         return {}
 
 
@@ -218,7 +218,7 @@ def incrementality(con, meta_spend_12m: float, root=None) -> dict:
         try:
             n = con.execute("SELECT count(*) FROM main.experiments WHERE regexp_matches(lower(coalesce(CAST(design AS VARCHAR), '') || ' ' || "
                             "coalesce(name, '')), 'holdout|lift|geo|incrementality') AND status = 'read_out'").fetchone()[0]
-        except Exception:  # noqa: BLE001 - no experiments table yet
+        except Exception:
             n = 0
     m = _measured(root)
     read = [t for t in m.get("tests") or [] if t.get("state") == "finished" and (t.get("readout") or {}).get("iroas") is not None]
@@ -451,10 +451,10 @@ def run(path: str | Path) -> dict:
     con = None
     db = root / "warehouse.duckdb"
     if db.exists():
-        from core.memory.warehouse import connect  # noqa: PLC0415
+        from core.memory.warehouse import connect
         try:
             con = connect(db, read_only=True)
-        except Exception:  # noqa: BLE001 - the daily run may hold the write lock
+        except Exception:
             con = None
     try:
         checks.append(incrementality(con, spend12, root))

@@ -21,8 +21,8 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.store_gp import monthly_gp  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.store_gp import monthly_gp
+from core.engine.workspace import Workspace
 
 BREAKDOWNS = {
     "age_gender": ("insights_account_monthly_by_age_gender.csv", ["age", "gender"]),

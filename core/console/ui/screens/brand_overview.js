@@ -627,7 +627,7 @@
               m.status === "pending"
                 ? h("button", { type: "button", class: "btn xs primary", onclick: (e) => quickApprove(m, e.currentTarget) }, "Approve")
                 : h("span", { class: "up", style: { fontSize: "11px" } }, m.status))))
-          : h("div", { class: "bov-coffee-sub" }, "No pending proposals — run an Orchestrator cycle in Agent Command."),
+          : h("div", { class: "bov-coffee-sub" }, "No pending proposals  -  run an Orchestrator cycle in Agent Command."),
         h("div", { class: "bov-coffee-acts" },
           h("a", { class: "btn xs line", href: "#agent-os" }, "Open Agent Command →"))));
   }
@@ -665,7 +665,7 @@
     const lastData = ctx.brand && ctx.brand.data_to;
     if (revNow === 0 && spendNow === 0 && lastData && lastData !== "None") {
       el.append(h("div", { class: "bov-stale-banner" },
-        h("span", null, `No synced rows yet in this date range — latest warehouse truth is through ${fmt.date(lastData, { year: true })}.`),
+        h("span", null, `No synced rows yet in this date range  -  latest warehouse truth is through ${fmt.date(lastData, { year: true })}.`),
         h("div", { style: { display: "flex", gap: "8px" } },
           h("button", {
             type: "button", class: "btn xs primary",

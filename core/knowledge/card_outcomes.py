@@ -68,7 +68,7 @@ def load_outcomes(root: str | Path) -> dict:
         except json.JSONDecodeError:
             cards = {}
     try:
-        from core.expert import state  # noqa: PLC0415 - optional layer; avoids an import cycle
+        from core.expert import state
 
         for e in state(Path(root)):
             if e["status"] == "confirmed" and e["type"] == "correction":

@@ -27,9 +27,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.cells import cell_table, expected_by, say  # noqa: E402
-from core.engine.stats import ols  # noqa: E402
-from core.engine.tuning import Tuning  # noqa: E402
+from core.engine.cells import cell_table, expected_by, say
+from core.engine.stats import ols
+from core.engine.tuning import Tuning
 
 LAL_SEEDS = ["purchase", "add_to_cart", "visitors", "engagers"]
 LAL_WIDTHS = ["0-2%", "up to 5%", "5-10%", "stacked 0-10%"]
@@ -38,7 +38,7 @@ SPEND_BANDS = [(0, 0.5, "under 0.5x"), (0.5, 0.8, "0.5-0.8x"), (0.8, 1.25, "usua
 
 
 def _con(root: Path):
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     return warehouse.connect(root / "warehouse.duckdb", read_only=True)
 
 
@@ -49,7 +49,7 @@ def _num(df, cols):
 
 
 def load(root: Path) -> dict:
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     con = _con(root)
     try:
         aud = con.execute("SELECT * FROM main.adset_audiences").df()

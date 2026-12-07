@@ -41,7 +41,6 @@ import numpy as np
 
 from core.console.launch_studio import (
     GEMINI_INLINE_MIMES,
-    IMG_EXTS,
     MEDIA_EXTS,
     VID_EXTS,
     _gemini_json,
@@ -477,7 +476,7 @@ def scan_uploaded_creative(
             raw_bytes = base64.b64decode(b64_body, validate=False)
             size_bytes = len(raw_bytes)
             file_hash = hashlib.sha256(raw_bytes).hexdigest()
-        except Exception:  # noqa: BLE001
+        except Exception:
             raw_bytes = b""
     elif file_path and file_path.is_file():
         try:
@@ -614,7 +613,7 @@ def _table_exists(con, name: str, schema: str = "main") -> bool:
             [schema, name],
         ).fetchone()
         return bool(r and r[0] > 0)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -692,7 +691,7 @@ def compute_account_optimization_lifts(
                         HAVING SUM(COALESCE(m.spend, 0.0)) > 0
                         ORDER BY sp DESC
                     """, [cutoff]).fetchall()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     aspect_rows = []
 
             if has_mdi and has_aud:
@@ -711,7 +710,7 @@ def compute_account_optimization_lifts(
                         HAVING SUM(COALESCE(m.spend, 0.0)) > 0
                         ORDER BY sp DESC
                     """, [cutoff]).fetchall()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     placement_rows = []
 
                 try:
@@ -732,7 +731,7 @@ def compute_account_optimization_lifts(
                         HAVING SUM(COALESCE(m.spend, 0.0)) > 0
                         ORDER BY sp DESC
                     """, [cutoff]).fetchall()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     aud_rows = []
 
             if has_mdi:
@@ -762,7 +761,7 @@ def compute_account_optimization_lifts(
                         JOIN camp_span c ON c.cid = a.cid
                         GROUP BY 1
                     """, [cutoff, cutoff]).fetchall()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     evn_rows = []
 
                 try:
@@ -784,7 +783,7 @@ def compute_account_optimization_lifts(
                         sweet_spot_daily = float(np.median(prof_daily))
                     elif all_daily:
                         sweet_spot_daily = float(np.median(all_daily))
-                except Exception:  # noqa: BLE001
+                except Exception:
                     sweet_spot_daily = 0.0
 
                 if _table_exists(con, "meta_creatives", schema="raw"):
@@ -802,7 +801,7 @@ def compute_account_optimization_lifts(
                               AND COALESCE(m.spend, 0.0) > 0
                             GROUP BY 1
                         """, [cutoff]).fetchall()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         enh_rows = []
         finally:
             con.close()

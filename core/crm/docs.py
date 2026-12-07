@@ -375,7 +375,7 @@ def sign(crm: CRM, token: str, name: str, agree: bool, ip: str, email: str = "",
             crm._activity(con, d["lead_id"], "stage", f"Moved to {'Won' if target == 'won' else 'Negotiation'} (signed)", by="prospect")
     onboarding = None
     if d["kind"] == "contract":
-        from core.crm import onboard  # noqa: PLC0415
+        from core.crm import onboard
         onboarding = onboard.ensure(crm, d["lead_id"], by="prospect")
     return {"ok": True, "doc_id": d["id"], "signed_at": at, "record_hash": rec_hash,
             "onboard_token": onboarding["token"] if onboarding else None}

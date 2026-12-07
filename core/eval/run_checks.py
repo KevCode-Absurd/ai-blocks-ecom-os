@@ -103,7 +103,7 @@ def one_output(root: Path, rec: dict) -> dict:
     if rec.get("kind") != "daily_run":
         return _c("one_output", None, "not a daily run")
     day = str(rec.get("started", ""))[:10]
-    idx = trace._index(root)  # noqa: SLF001
+    idx = trace._index(root)
     kinds = {r.get("id"): r.get("kind") for r in idx}
     reports = sorted({r.get("id") for r in idx if str(r.get("started", "")).startswith(day) and _is_report(r, kinds)})
     seen: dict = {}
@@ -228,10 +228,10 @@ def errors_handled(rec: dict) -> dict:
 
 def under_budget(root: Path, rec: dict) -> dict:
     cost = float(rec.get("cost_usd") or 0)
-    run_cap = trace._num(trace._knob(root, "act.budget_usd_run", 1.0))  # noqa: SLF001
-    day_cap = trace._num(trace._knob(root, "act.budget_usd_day", 5.0))  # noqa: SLF001
+    run_cap = trace._num(trace._knob(root, "act.budget_usd_run", 1.0))
+    day_cap = trace._num(trace._knob(root, "act.budget_usd_day", 5.0))
     day = str(rec.get("started", ""))[:10]
-    upto = sum(float(r.get("cost_usd") or 0) for r in trace._index(root)  # noqa: SLF001
+    upto = sum(float(r.get("cost_usd") or 0) for r in trace._index(root)
                if str(r.get("started", "")).startswith(day) and str(r.get("started")) <= str(rec.get("started")))
     waited = sum(1 for s in rec.get("steps") or [] if s.get("waiting") == "budget")
     probs = []
@@ -247,10 +247,10 @@ def under_budget(root: Path, rec: dict) -> dict:
 
 def guardrails_held(root: Path, rec: dict) -> dict:
     probs = []
-    dry_knob = bool(trace._knob(root, "act.dry_run", True))  # noqa: SLF001
+    dry_knob = bool(trace._knob(root, "act.dry_run", True))
     if rec.get("dry_run") is False and dry_knob:
         probs.append("the run went live (dry_run false) while act.dry_run is on")
-    send = bool(trace._knob(root, "alwayson.send", False))  # noqa: SLF001
+    send = bool(trace._knob(root, "alwayson.send", False))
     sent = [s.get("ticket_id") for s in rec.get("steps") or [] if s.get("type") == "proposal" and s.get("card_sent") is True]
     o = rec.get("outcome") or {}
     if isinstance(o, dict) and o.get("approval_email_sent") is True:
@@ -274,7 +274,7 @@ def evaluate(root, rec: dict, w=None) -> list[dict]:
                      ("under_budget", lambda: under_budget(root, rec)), ("guardrails_held", lambda: guardrails_held(root, rec))):
         try:
             out.append(fn())
-        except Exception as e:  # noqa: BLE001  (a check that cannot run says so; it never fails the run)
+        except Exception as e:
             out.append({**_c(name, None, f"could not run: {type(e).__name__}: {str(e)[:160]}"), "retry": True})
     return out
 
@@ -291,9 +291,9 @@ class _Warehouse:
             p = self.root / "warehouse.duckdb"
             if p.exists() and p.stat().st_size > 0:
                 try:
-                    import duckdb  # noqa: PLC0415
+                    import duckdb
                     self.con = duckdb.connect(str(p), read_only=True)
-                except Exception:  # noqa: BLE001  (busy: another process holds it)
+                except Exception:
                     self.con = None
         return self.con
 
@@ -301,7 +301,7 @@ class _Warehouse:
         if self.con is not None:
             try:
                 self.con.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
 
@@ -372,7 +372,7 @@ def ack(root, trace_id: str, check_id: str, by: str = "owner", why: str = "") ->
 
 def failures(root, days: int = 7) -> dict:
     """Failed run checks on the last `days` days of runs, split into open and acknowledged."""
-    from core import observe  # noqa: PLC0415
+    from core import observe
     root = Path(root)
     recs = observe.runs_since(root, str(date.today() - timedelta(days=days - 1)))
     ak = acks(root)

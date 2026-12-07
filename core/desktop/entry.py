@@ -65,10 +65,10 @@ def as_python(argv: list[str]) -> bool:
         runpy.run_module(args[1], run_name="__main__", alter_sys=True)
     elif args[0] == "-c":
         sys.argv = ["-c", *args[2:]]
-        exec(compile(args[1], "<string>", "exec"), {"__name__": "__main__"})  # noqa: S102
+        exec(compile(args[1], "<string>", "exec"), {"__name__": "__main__"})
     elif args[0] == "-":
         sys.argv = ["-", *args[1:]]
-        exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})  # noqa: S102
+        exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})
     else:
         sys.argv = args
         runpy.run_path(args[0], run_name="__main__")

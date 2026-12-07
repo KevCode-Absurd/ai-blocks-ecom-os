@@ -13,6 +13,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 os.environ.setdefault("ECOMOS_AI_OFF", "1")
 os.environ.setdefault("ECOMOS_PDF_OFF", "1")   # no test starts a browser to print a PDF (core/engine/account_history.py)
 
@@ -58,16 +60,13 @@ def name_hits(text: str, names: frozenset = CLIENT_NAMES) -> list[str]:
     return sorted(hits)
 
 
-import pytest  # noqa: E402
-
-
 @pytest.fixture(autouse=True)
 def _no_shared_coherence_summary():
     """A test that starts the console server turns on the shared cross-desk summary for the whole process
     (core/memory/read_scope.py SHARED_TTL). Each test ends with it off and empty, so no test sees another's copy."""
     yield
-    import sys  # noqa: PLC0415
-    from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415
+    import sys
+    from core.memory.read_scope import SHARED_TTL
     SHARED_TTL.clear()
     coh = sys.modules.get("core.engine.coherence")
     if coh is not None:

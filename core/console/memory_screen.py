@@ -60,13 +60,13 @@ def _names(root: Path) -> dict[str, dict]:
     """entity id -> {level, name} from the warehouse (read only). Empty when it is missing or busy."""
     w = None
     try:
-        w = am._warehouse(root)  # noqa: SLF001
-        if w is None or "meta_daily_insights" not in am._tables(w):  # noqa: SLF001
+        w = am._warehouse(root)
+        if w is None or "meta_daily_insights" not in am._tables(w):
             return {}
         rows = w.execute("SELECT entity_id, any_value(level), any_value(entity_name) FROM meta_daily_insights "
                          "WHERE entity_name IS NOT NULL GROUP BY entity_id").fetchall()
         return {str(r[0]): {"level": r[1], "name": r[2]} for r in rows}
-    except Exception:  # noqa: BLE001  (busy during a sync: ids only)
+    except Exception:
         return {}
     finally:
         if w is not None:
@@ -85,13 +85,13 @@ def _subject(subject: str, names: dict) -> dict:
 
 def _fact(r, names: dict, replaced: dict | None = None) -> dict:
     d = dict(r)
-    flags = am._loads(d.get("flags"), {})  # noqa: SLF001
+    flags = am._loads(d.get("flags"), {})
     return {"id": d["id"], "statement": d["statement"], "kind": d["kind"], "kind_label": KIND_LABEL.get(d["kind"], d["kind"]),
             "status": d["status"], "source": d["source"], "source_group": _src_group(d["source"]),
             "source_label": _src_label(d["source"]), "source_by": d.get("source_by"),
             "subject": _subject(d["subject"], names), "since": d["valid_from"], "until": d.get("valid_to"),
-            "superseded_by": d.get("superseded_by"), "value": am._loads(d.get("value"), None),  # noqa: SLF001
-            "evidence": am._loads(d.get("evidence"), []), "confidence": d.get("confidence"),  # noqa: SLF001
+            "superseded_by": d.get("superseded_by"), "value": am._loads(d.get("value"), None),
+            "evidence": am._loads(d.get("evidence"), []), "confidence": d.get("confidence"),
             "use_count": d.get("use_count") or 0, "last_used": d.get("last_used"),
             "contradicted": flags.get("contradicted"), "conflicts_with": flags.get("conflicts_with"),
             "edited_from": flags.get("edited_from"), "flags": flags,
@@ -122,8 +122,8 @@ def _episode(r, names: dict) -> dict:
             "who": d.get("who"), "actor_type": d.get("actor_type"), "why": d.get("why"), "source": d["source"],
             "change_pct": d.get("change_pct"), "campaign_id": d.get("campaign_id"),
             "entities": [_subject(e, names) for e in ents[:6]], "entities_more": max(0, len(ents) - 6),
-            "outcome": _outcome(am._loads(d.get("outcome"), {})),  # noqa: SLF001
-            "outcome_text": am.outcome_text(am._loads(d.get("outcome"), {}))}  # noqa: SLF001
+            "outcome": _outcome(am._loads(d.get("outcome"), {})),
+            "outcome_text": am.outcome_text(am._loads(d.get("outcome"), {}))}
 
 
 REF = re.compile(r"^([FE])(\d+)$")
@@ -228,8 +228,8 @@ def overview(root: Path, kind: str = "", source: str = "", subject: str = "", of
             where.append("subject=?")
             args.append(subject)
         w = " AND ".join(where)
-        total = con.execute(f"SELECT COUNT(*) FROM facts WHERE {w}", args).fetchone()[0]  # noqa: S608  (fixed clauses)
-        rows = con.execute(f"SELECT * FROM facts WHERE {w} ORDER BY valid_from DESC, id DESC LIMIT ? OFFSET ?",  # noqa: S608
+        total = con.execute(f"SELECT COUNT(*) FROM facts WHERE {w}", args).fetchone()[0]
+        rows = con.execute(f"SELECT * FROM facts WHERE {w} ORDER BY valid_from DESC, id DESC LIMIT ? OFFSET ?",
                            (*args, lim, off)).fetchall()
         kinds = [{"id": k, "label": KIND_LABEL.get(k, k), "n": n} for k, n in con.execute(
             "SELECT kind, COUNT(*) FROM facts WHERE status='active' AND valid_to IS NULL GROUP BY kind ORDER BY 2 DESC").fetchall()]
@@ -241,12 +241,12 @@ def overview(root: Path, kind: str = "", source: str = "", subject: str = "", of
         ew, eargs = "", []
         if episode_kind:
             ew, eargs = "WHERE kind=?", [episode_kind]
-        etotal = con.execute(f"SELECT COUNT(*) FROM episodes {ew}", eargs).fetchone()[0]  # noqa: S608
-        eps = con.execute(f"SELECT * FROM episodes {ew} ORDER BY date DESC, at DESC, id DESC LIMIT ? OFFSET ?",  # noqa: S608
+        etotal = con.execute(f"SELECT COUNT(*) FROM episodes {ew}", eargs).fetchone()[0]
+        eps = con.execute(f"SELECT * FROM episodes {ew} ORDER BY date DESC, at DESC, id DESC LIMIT ? OFFSET ?",
                           (*eargs, elim, eoff)).fetchall()
         ekinds = [{"id": k, "label": EPISODE_LABEL.get(k, k), "n": n}
                   for k, n in con.execute("SELECT kind, COUNT(*) FROM episodes GROUP BY kind ORDER BY 2 DESC").fetchall()]
-        last = am._kv(con, "last_reflect")  # noqa: SLF001
+        last = am._kv(con, "last_reflect")
     finally:
         con.close()
     fm = root / "memory" / "facts.md"
@@ -356,7 +356,7 @@ def write(root: Path, action: str, body: dict, by: str = BY, source: str = "owne
                 stmt = str(body.get("statement") or "").strip()
                 if not stmt:
                     raise ValueError("write the fact first")
-                kind = str(body.get("kind") or "").strip() or am._guess_kind(stmt)  # noqa: SLF001
+                kind = str(body.get("kind") or "").strip() or am._guess_kind(stmt)
                 subject = str(body.get("subject") or "").strip() or "account"
                 r = am.remember_fact(root, stmt, source=source or "owner", by=by, subject=subject, kind=kind, valid_from=td, con=con)
                 fid = r["id"]

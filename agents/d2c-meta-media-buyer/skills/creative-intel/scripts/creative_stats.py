@@ -19,9 +19,9 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.store_gp import monthly_gp  # noqa: E402
-from core.engine.products import focus_from_name, matchers  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.store_gp import monthly_gp
+from core.engine.products import focus_from_name, matchers
+from core.engine.workspace import Workspace
 
 TRAITS = {
     "festive": r"diwali|dhanteras|akshaya|navratri|karwa|valentine|mother'?s day|wedding|festive|raksha|onam|christmas|new year",

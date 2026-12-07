@@ -131,8 +131,8 @@ def pick_from_argv(argv: list[str] | None = None) -> None:
 # ------------------------------------------------------------------ install and stage
 
 def _manifest(d: Path) -> dict:
-    from core.pack.manifest import file_hash  # noqa: PLC0415
-    import hashlib  # noqa: PLC0415
+    from core.pack.manifest import file_hash
+    import hashlib
     files = {p.relative_to(d).as_posix(): file_hash(p) for p in sorted(d.rglob("*"))
              if p.is_file() and not (set(p.relative_to(d).parts) & SKIP) and p.name not in ("manifest.json", "stage.json")}
     sha = hashlib.sha256("".join(f"{k}\t{v}\n" for k, v in files.items()).encode()).hexdigest()
@@ -141,7 +141,7 @@ def _manifest(d: Path) -> dict:
 
 def install(agent: str, version: str, src: Path | None = None, by: str = "owner", note: str = "") -> dict:
     """Copy a pack folder into pack_versions/<agent>/<version>/ with its manifest. Refuses to overwrite a version."""
-    from core.pack.manifest import SEMVER  # noqa: PLC0415
+    from core.pack.manifest import SEMVER
     if not SEMVER.match(version):
         raise ValueError(f"{version!r} is not a version like 1.0.1")
     src = Path(src) if src else dev_dir(agent)
@@ -245,20 +245,20 @@ def tasks(sim, last_n: int, horizon: int, ledger_days: list[str]) -> list[dict]:
 
 def worker(brand_root: Path, last_n: int = 10, horizon: int = HORIZON) -> dict:
     """Runs inside the version's own process (AIB_AGENT_DIR set): what this version decides on each task day."""
-    import numpy as np  # noqa: PLC0415
+    import numpy as np
 
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
-    from core.pack.contracts import check_agent, check_tuning  # noqa: PLC0415
-    from core.sim import goals  # noqa: PLC0415
-    from core.sim.engine import first_fire  # noqa: PLC0415
-    from core.sim.run import Sim  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR
+    from core.pack.contracts import check_agent, check_tuning
+    from core.sim import goals
+    from core.sim.engine import first_fire
+    from core.sim.run import Sim
     root = Path(brand_root).resolve()
     out = {"agent_dir": str(AGENT_DIR), "version": yaml.safe_load((AGENT_DIR / "agent.yaml").read_text(encoding="utf-8")).get("version"),
            "contracts": check_agent(AGENT_DIR) + check_tuning(AGENT_DIR)}
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         out["brand_settings"] = Tuning(root, AGENT_DIR).problems()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         out["brand_settings"] = [f"the brand's tuning.yaml does not load on this version: {e}"]
     sim = Sim(root)
     goal = goals.load(root)
@@ -294,24 +294,24 @@ def worker(brand_root: Path, last_n: int = 10, horizon: int = HORIZON) -> dict:
     out["tasks"] = res
     out["goal"] = {"label": goal["label"], "weights": goal["weights"], "freed_budget": kn["freed_budget"]}
     try:
-        from core.eval import golden  # noqa: PLC0415
+        from core.eval import golden
         out["golden"] = golden.run(root)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         out["golden"] = {"error": str(e)[:300]}
     return out
 
 
 def _ledger_days(root: Path) -> list[str]:
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     try:
         con = connect(Path(root) / "warehouse.duckdb", read_only=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     try:
         rows = con.execute("SELECT DISTINCT CAST(CAST(created_at AS TIMESTAMP) AS DATE) FROM decision_ledger "
                            "WHERE event_type = 'proposed'").fetchall()
         return [str(r[0]) for r in rows]
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         con.close()
@@ -449,7 +449,7 @@ def promote(brand_root: Path, version: str, by: str, why: str, force: bool = Fal
             raise ValueError(f"replay {version} on this brand first (python -m core.pack replay-eval {brand_root.name})")
         if card["verdict"] == "hold":
             raise ValueError("the replay says hold: " + "; ".join(card["blocks"]) + " (use --force with a reason to override)")
-    from core.eval import release_gate  # noqa: PLC0415
+    from core.eval import release_gate
     gate = release_gate.check(brand_root, tests=gate_tests, by=by, for_version=version)
     if not gate["passed"] and not force_gate:
         raise ValueError(gate["say"] + " (python -m core.eval.release_gate <brand> --run-tests, or --force-gate with a reason)")
@@ -500,14 +500,14 @@ def rollback(brand_root: Path, by: str, why: str, to: str | None = None) -> dict
 
 
 def _ledger(root: Path, by: str, payload: dict) -> None:
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event
+    from core.memory.warehouse import connect
     w = Path(root) / "warehouse.duckdb"
     if not w.exists():
         return
     try:
         con = connect(w)
-    except Exception:  # noqa: BLE001  (the warehouse is busy: the pointer change still stands; workspace.yaml has it)
+    except Exception:
         return
     try:
         append_event(con, ticket_id="VERSION", event_type="note", actor=by, payload=payload)

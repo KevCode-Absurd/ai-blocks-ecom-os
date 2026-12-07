@@ -49,7 +49,7 @@ def _db_text(repo: Path) -> str:
     con = sqlite3.connect(repo / "agency" / "crm" / "crm.sqlite")
     out = []
     for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'"):
-        for row in con.execute(f"SELECT * FROM {t}"):   # noqa: S608 (table names from sqlite_master)
+        for row in con.execute(f"SELECT * FROM {t}"):
             out.append(json.dumps(row, default=str))
     con.close()
     return "\n".join(out)

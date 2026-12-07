@@ -154,11 +154,30 @@ def sim2_sample_files(root: Path, q: dict, ctx: dict):
 
 @post("desk/sim2/upload/simulate", role="viewer")
 def sim2_upload_simulate(root: Path, body: dict, ctx: dict):
+    from core.common import confine_path
     files = body.get("files")
     if not isinstance(files, list) or not files:
         raise ValueError("Provide at least one creative in files")
     if len(files) > 20:
         raise ValueError("At most 20 creatives per simulation")
+    # Confine any caller-supplied file path strictly inside brand uploads or creative_library
+    allowed_dirs = (
+        (Path(root) / "outputs" / "launch" / "uploads").resolve(),
+        (Path(root) / "creative_library").resolve(),
+    )
+    for spec in files:
+        if isinstance(spec, dict) and spec.get("path"):
+            raw_p = Path(str(spec["path"]))
+            ok = False
+            for base in allowed_dirs:
+                try:
+                    confine_path(base, raw_p)
+                    ok = True
+                    break
+                except ValueError:
+                    continue
+            if not ok:
+                raise ValueError("Creative file path must reside inside the brand's uploads or creative_library folder")
     daily_budget = _float_or_none(body.get("daily_budget"))
     cutoff = _cutoff(body.get("cutoff"))
     horizon = _resolve_horizon(body.get("horizon_days"), cutoff, body.get("end_date"), default=30)
@@ -250,13 +269,13 @@ def sim2_gallery(root: Path, q: dict, ctx: dict):
 
 @post("desk/sim2/blended", role="viewer")
 def sim2_blended_mer(root: Path, body: dict, ctx: dict):
-    import math
+    from core.common import safe_float
     from core.memory.warehouse import connect as wh_connect
 
-    meta_spend = max(0.0, float(body.get("meta_spend") or 300000.0))
-    google_spend = max(0.0, float(body.get("google_spend") or 80000.0))
-    retention_spend = max(0.0, float(body.get("retention_spend") or 20000.0))
-    gross_margin = max(0.15, min(0.95, float(body.get("gross_margin") or 0.55)))
+    meta_spend = max(0.0, safe_float(body.get("meta_spend"), default=300000.0))
+    google_spend = max(0.0, safe_float(body.get("google_spend"), default=80000.0))
+    retention_spend = max(0.0, safe_float(body.get("retention_spend"), default=20000.0))
+    gross_margin = max(0.15, min(0.95, safe_float(body.get("gross_margin"), default=0.55)))
 
     base_meta_roas = 3.2
     base_meta_spend = 300000.0

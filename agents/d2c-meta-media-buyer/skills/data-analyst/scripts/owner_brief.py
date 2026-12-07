@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.workspace import Workspace
 
 SYMBOL = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AUD": "A$", "CAD": "C$", "AED": "AED "}
 TIER_WORDS = {
@@ -181,8 +181,8 @@ def build(path: str) -> dict:
         sections.append(("Can we trust the numbers?", ["Not checked yet: run signal-qa/scripts/signal_check.py."]))
 
     # 2. how profit was worked out
-    from core.engine import post_purchase as pp  # noqa: PLC0415
-    from core.engine.metrics import current  # noqa: PLC0415
+    from core.engine import post_purchase as pp
+    from core.engine.metrics import current
     c = current(ws.costs())
     ca = ws.csv("inputs/cost_assumptions.csv")
     pp_rows = pp.for_brand(ws.root)

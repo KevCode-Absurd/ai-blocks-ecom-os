@@ -4,7 +4,6 @@ occurrences); the outbox (SILENT, idempotency, held while sending is off, retrie
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -91,7 +90,7 @@ def test_outbox_silent_idempotent_held_and_no_repeats(ws):
 def test_retries_then_dead(ws, monkeypatch):
     root, con = ws
     outbox.queue(con, root, "r9:0", "hello")
-    boom = lambda *a: (_ for _ in ()).throw(RuntimeError("down"))  # noqa: E731
+    boom = lambda *a: (_ for _ in ()).throw(RuntimeError("down"))
     cfg = {"channel": "slack", "slack_channel_id": "C1"}
     for i in range(5):
         con.execute("UPDATE outbox SET next_at=?", (store.iso(store.now() - timedelta(seconds=1)),))

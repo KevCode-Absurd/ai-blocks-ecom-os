@@ -20,7 +20,7 @@ from core.test.test_desk_insights import DAYS, _brand
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     insights.clear_cache()
-    goal_prefs._defaults_cache.clear()  # noqa: SLF001
+    goal_prefs._defaults_cache.clear()
     monkeypatch.setattr("core.knowledge.embed.api_key", lambda *a, **k: None)
     yield
     insights.clear_cache()
@@ -177,6 +177,6 @@ def test_overview_history_and_routes(tmp_path):
 
 def test_lesson_line():
     s = "[by placement x format] text overlay type, social_proof, instagram feed, video: index 1.68 (1.36-1.97), 39 units, ₹6.7L spend, ROAS 5.64"
-    assert experiments._lesson_line(s) == ("Text overlay type social proof on instagram feed, video: 1.68 times the usual ROAS "  # noqa: SLF001
+    assert experiments._lesson_line(s) == ("Text overlay type social proof on instagram feed, video: 1.68 times the usual ROAS "
                                            "(5.64×, ₹6.7L spend)")
-    assert experiments._lesson_line("something else") is None  # noqa: SLF001
+    assert experiments._lesson_line("something else") is None

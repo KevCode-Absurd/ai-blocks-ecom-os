@@ -5,7 +5,7 @@ try:
     from core.pack.versions import pick_from_argv as _pick
 
     _pick()
-except Exception:  # noqa: BLE001  (never block an import over this)
+except Exception:
     pass
 
 # Every command prints rupee signs and other non-ASCII text; a Windows console's default code page cannot show them.
@@ -15,5 +15,5 @@ for _s in (_sys.stdout, _sys.stderr):
     try:
         if (getattr(_s, "encoding", "") or "").lower().replace("-", "") != "utf8":
             _s.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass

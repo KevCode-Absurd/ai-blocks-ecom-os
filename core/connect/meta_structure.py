@@ -589,7 +589,7 @@ def targeting_summary(t) -> dict:
     g = lst(t.get("genders"))
     gender = "all" if not g else ",".join({1: "male", 2: "female"}.get(int(x), str(x)) for x in g)
     pp = lst(t.get("publisher_platforms"))
-    j = lambda k: ",".join(map(str, lst(t.get(k)))) or None  # noqa: E731
+    j = lambda k: ",".join(map(str, lst(t.get(k)))) or None
     return {
         "age_min": t.get("age_min"), "age_max": t.get("age_max"), "age_range_suggestion": js(t.get("age_range")),
         "genders": gender,
@@ -681,7 +681,7 @@ def creative_row(ad: dict, c: dict, vid_len: dict, dynamic: bool) -> dict:
     afs = c.get("asset_feed_spec") or {}
     ld, vd, td = oss.get("link_data") or {}, oss.get("video_data") or {}, oss.get("template_data") or {}
     children = lst(c.get("child_attachments")) or lst(ld.get("child_attachments"))
-    cta = lambda d: (d.get("call_to_action") or {})  # noqa: E731
+    cta = lambda d: (d.get("call_to_action") or {})
     bodies = _uniq([ld.get("message"), vd.get("message"), td.get("message"), c.get("body")] + [b.get("text") for b in lst(afs.get("bodies"))])
     titles = _uniq([ld.get("name"), vd.get("title"), td.get("name"), c.get("title")] + [b.get("text") for b in lst(afs.get("titles"))])
     descs = _uniq([ld.get("description"), ld.get("link_description"), vd.get("link_description"), td.get("description"),
@@ -740,7 +740,7 @@ def creative_row(ad: dict, c: dict, vid_len: dict, dynamic: bool) -> dict:
 # ------------------------------------------------------------------ ingest: structure
 
 def _headers(today: date) -> dict[str, list[str]]:
-    from core.connect.meta_pull import structure_headers  # noqa: PLC0415
+    from core.connect.meta_pull import structure_headers
     m = today.year * 12 + today.month - 1 - 36
     return structure_headers(date(m // 12, m % 12 + 1, 1), today - timedelta(days=1))
 
@@ -775,7 +775,7 @@ def _rollups(meta: Path, campaigns: set[str], adsets: set[str]) -> None:
         rows = []
         for r in camps[camps.campaign_id.isin(campaigns)].to_dict("records"):
             s = sets_[sets_.campaign_id == r["campaign_id"]] if sets_ is not None else pd.DataFrame()
-            j = lambda col: ",".join(sorted({x for x in s[col] if x})) if len(s) and col in s.columns else ""  # noqa: E731
+            j = lambda col: ",".join(sorted({x for x in s[col] if x})) if len(s) and col in s.columns else ""
             n = int((ads.campaign_id == r["campaign_id"]).sum()) if ads is not None else 0
             rows.append({**r, "n_adsets": _s(float(len(s)), True) if len(s) else "", "adset_optimization_goals": j("optimization_goal"),
                          "adset_conversion_events": j("conversion_event"), "adset_attribution_settings": j("attribution_setting"),
@@ -860,7 +860,7 @@ def sync_creative_rows(root: Path, new: dict[str, dict]) -> int:
     sets_ = read(meta / "adsets.csv")
     dyn = {r["adset_id"]: str(r.get("is_dynamic_creative")) == "True" for r in sets_.to_dict("records")} if sets_ is not None else {}
     vlen = _video_lengths(root)
-    from core.connect.meta_pull import HEADERS  # noqa: PLC0415
+    from core.connect.meta_pull import HEADERS
     cols = list(cre.columns) if cre is not None else HEADERS["creatives.csv"]
     rows = []
     for ad in ads.to_dict("records"):
@@ -1038,7 +1038,7 @@ def ingest_media(root: Path, images: list[dict], videos: list[dict], download=No
                     continue
                 try:
                     b = fetch(download, url, "image")
-                except Exception as e:  # noqa: BLE001  (one bad file must not stop the rest)
+                except Exception as e:
                     fail(aid, e)
                     continue
                 file, sha = _save(root, f"{aid}.{sniff(b, 'jpg')}", b)
@@ -1057,7 +1057,7 @@ def ingest_media(root: Path, images: list[dict], videos: list[dict], download=No
                                   "title_or_name": x.get("title")})
                     out["pictures_saved"] += 1
                     saved_any = True
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     err = e
             if x.get("download_hd_url"):
                 try:
@@ -1068,7 +1068,7 @@ def ingest_media(root: Path, images: list[dict], videos: list[dict], download=No
                                   "title_or_name": x.get("title")})
                     out["videos_saved"] += 1
                     saved_any = True
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     err = e
             if saved_any:
                 failed.pop(aid, None)

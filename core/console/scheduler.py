@@ -151,7 +151,7 @@ def _brand_mode(root: Path) -> str:
     try:
         cfg = controls.config(root)
         return "dry_run" if cfg.get("dry_run") else "live"
-    except Exception:  # noqa: BLE001
+    except Exception:
         return "dry_run"
 
 
@@ -308,7 +308,7 @@ def execute_job(root: Path, job_id: str, *, by: str = "owner", executor=None) ->
             if job.get("refresh_meta"):
                 try:
                     live_today.refresh(root)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
             now_iso = _now_iso()
             rem = {
@@ -336,7 +336,7 @@ def execute_job(root: Path, job_id: str, *, by: str = "owner", executor=None) ->
             }
         else:
             raise ValueError(f"unsupported action: {action!r}")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         now_iso = _now_iso()
         updates = {
             "status": "failed",
@@ -396,17 +396,17 @@ def _daemon_loop() -> None:
                 tick_once(Path(r))
                 if (_DAEMON_STATE.get("ticks", 0) % 4) == 0:
                     try:
-                        from core.console import sync_desk  # noqa: PLC0415
+                        from core.console import sync_desk
                         # the daily close and settle first; between them, today's numbers on their timer (read-only)
                         if not sync_desk.reconcile_due_brands(Path(r)):
                             sync_desk.refresh_intraday_if_due(Path(r))
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
             with _DAEMON_LOCK:
                 _DAEMON_STATE["last_tick_at"] = _now_iso()
                 _DAEMON_STATE["ticks"] = int(_DAEMON_STATE["ticks"]) + 1
                 _DAEMON_STATE["last_error"] = None
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             with _DAEMON_LOCK:
                 _DAEMON_STATE["last_tick_at"] = _now_iso()
                 _DAEMON_STATE["ticks"] = int(_DAEMON_STATE["ticks"]) + 1
@@ -415,7 +415,7 @@ def _daemon_loop() -> None:
 
 def start_daemon(get_root_fn: Callable[[], Path | str | None], *, interval_sec: int = 15) -> threading.Thread:
     """Start (or retarget) the singleton background scheduler daemon thread."""
-    global _DAEMON_THREAD, _DAEMON_ROOT_FN  # noqa: PLW0603
+    global _DAEMON_THREAD, _DAEMON_ROOT_FN
     clean_interval = interval_sec if isinstance(interval_sec, int) and interval_sec >= 1 else max(0.05, float(interval_sec))
     with _DAEMON_LOCK:
         _DAEMON_ROOT_FN = get_root_fn

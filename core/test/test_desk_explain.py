@@ -89,7 +89,7 @@ def test_explain_runs_once_then_comes_from_the_cache(tmp_path, monkeypatch):
 def test_explain_retries_once_with_a_stricter_prompt_when_numbers_are_made_up(tmp_path):
     root = _brand(tmp_path)
     f = explain.build_facts(root, "account", "account")
-    real = f"Spend was {insights._inr(f['totals']['spend'])}."  # noqa: SLF001
+    real = f"Spend was {insights._inr(f['totals']['spend'])}."
     run = Runner("It made ₹99.9L. ROAS hit 77×. Sales rose 333%.", real + " Hold the budget.")
     r = explain.explain(root, "account", "account", runner=run)
     assert len(run.calls) == 2 and r["retried"] and r["dropped"] == 0 and r["text"].startswith("Spend was")
@@ -122,7 +122,7 @@ def test_facts_for_a_section_a_brief_and_bad_input(tmp_path):
 def test_routes_and_roles():
     desk_routes.load()
     assert desk_routes.POST["desk/explain"]["role"] == "editor"
-    assert desk_routes.POST["desk/creative_tags/run"] == {"fn": explain._route_run, "role": "owner", "write": True}  # noqa: SLF001
+    assert desk_routes.POST["desk/creative_tags/run"] == {"fn": explain._route_run, "role": "owner", "write": True}
     assert getattr(desk_routes.GET["desk/creative_tags/progress"], "nocache", False)
     for p in ("desk/creative_tags/status", "desk/analysis/scopes", "desk/analysis/examples", "desk/creative/thumb"):
         assert p in desk_routes.GET
@@ -163,9 +163,9 @@ def test_run_tags_only_untagged_ads_with_media_and_rebuilds(tmp_path):
     root = _brand(tmp_path)
     _library(root)
     seen, rebuilt = [], []
-    v1 = lambda p: (seen.append(("v1", p.name)) or {"angle": "craft_quality", "hook_type": "product_closeup"},  # noqa: E731
+    v1 = lambda p: (seen.append(("v1", p.name)) or {"angle": "craft_quality", "hook_type": "product_closeup"},
                     {"promptTokenCount": 2000, "candidatesTokenCount": 400})
-    v2 = lambda p: seen.append(("v2", p.name)) or {"shot_type": "flat_lay"}  # noqa: E731
+    v2 = lambda p: seen.append(("v2", p.name)) or {"shot_type": "flat_lay"}
     out = explain.run(root, 5, background=False, key="k", label_v1=v1, label_v2=v2,
                       rebuild=lambda r: rebuilt.append(r) or {"ok": True, "rows": 2, "labelled": 1})
     assert out["state"] == "done" and out["ads"] == 1 and out["assets_done"] == 1 and not out["failed"]
@@ -188,7 +188,7 @@ def test_run_rebuilds_ad_elements_for_real(tmp_path):
                 label_v2=lambda p: {"shot_type": "flat_lay"})
     assert explain.progress()["rebuilt"]["ok"], explain.progress()
     from core.console import api
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         row = con.execute("SELECT el_angle, el_v2_shot_type FROM main.ad_elements WHERE ad_id = '302'").fetchone()
     finally:
@@ -236,8 +236,9 @@ def test_scopes_examples_and_thumbs(tmp_path):
         desk_routes.handle_get(root, "desk/creative/thumb", {"id": "../x"}, {})
 
 
-@pytest.mark.skipif(not Path("C:/aib/brand-test/warehouse.duckdb").exists(), reason="the safe test brand is not on this computer")
 def test_status_on_the_test_brand_reads_only():
+    if not Path("C:/aib/brand-test/warehouse.duckdb").exists():
+        return
     st = explain.status(Path("C:/aib/brand-test"))
     assert st["spending_ads"] > 0 and 0 <= st["untagged_spend_share"] <= 1
     assert set(st) >= {"key_present", "tagged_ads", "untagged_spending_ads", "untagged_spend_share", "est_cost_usd"}

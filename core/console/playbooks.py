@@ -95,7 +95,7 @@ def load_config(root: Path) -> dict:
     try:
         d = launch.defaults(root)
         default_url = str((d.get("ad") or {}).get("link_url") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     def _opt_int(v, default, lo=0, hi=10_000_000):
         if v is None or v == "":
@@ -188,7 +188,7 @@ def sync_ad_copy_doc(root: Path, url: str | None = None) -> dict:
             if p.returncode == 0 and dst.exists() and dst.stat().st_size > 20:
                 save_config(root, {"ad_copy_doc_url": doc_url, "doc_synced_at": datetime.now().isoformat(timespec="seconds")})
                 return {"ok": True, "bytes": dst.stat().st_size, "source": "gdrive", "doc_id": doc_id}
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     # 2. Fallback: public export link
@@ -203,7 +203,7 @@ def sync_ad_copy_doc(root: Path, url: str | None = None) -> dict:
                     dst.write_text(txt, encoding="utf-8")
                     save_config(root, {"ad_copy_doc_url": doc_url, "doc_synced_at": datetime.now().isoformat(timespec="seconds")})
                     return {"ok": True, "bytes": len(txt), "source": "public_link", "doc_id": doc_id}
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     if dst.exists() and dst.stat().st_size > 20:
@@ -236,7 +236,7 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60, cfg: dict | None = No
     items: list[dict] = []
     recent_cutoff = (date.today() - timedelta(days=days_recent)).isoformat()
     try:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
             existing_tbls = {
                 r[0] for r in con.execute(
@@ -330,7 +330,7 @@ def scrape_ad_copy_repo(root: Path, days_recent: int = 60, cfg: dict | None = No
                 "funnel_stage": _clean_s(r.get("funnel_stage"), 24),
                 "budget_level": _clean_s(r.get("budget_level"), 32),
             })
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     payload = {
@@ -469,7 +469,7 @@ def _extract_warehouse_urls_and_utm(root: Path, site_host: str = "") -> tuple[li
     pages: dict[str, dict] = {}
     utm_counts: Counter = Counter()
     try:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
             rows = con.execute("""
                 SELECT c.destination_url,
@@ -516,11 +516,11 @@ def _extract_warehouse_urls_and_utm(root: Path, site_host: str = "") -> tuple[li
                     u_clean = str(ut or "").strip().lstrip("?&")
                     if u_clean:
                         utm_counts[u_clean] += int(_num(cnt))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     out_pages = []
@@ -606,7 +606,7 @@ def _crawl_site_pages(site_url: str, html: str) -> list[dict]:
                         found[base] = {"url": base, "title": _url_slug_title(base), "source": src_kind, "spend": 0, "roas": 0.0, "n_ads": 0}
                         if len(found) >= 10000:
                             break
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
                 if len(found) >= 10000:
                     break
@@ -623,7 +623,7 @@ def _crawl_site_pages(site_url: str, html: str) -> list[dict]:
                 found[base] = {"url": base, "title": _url_slug_title(base), "source": "sitemap_collection", "spend": 0, "roas": 0.0, "n_ads": 0}
                 if len(found) >= 10000:
                     break
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return list(found.values())
@@ -631,7 +631,7 @@ def _crawl_site_pages(site_url: str, html: str) -> list[dict]:
 
 def sync_website_context(root: Path, url: str | None = None) -> dict:
     """Pull active offers, sale banners, trust props, live site map & historical UTM template for the brand."""
-    import html as _html  # noqa: PLC0415
+    import html as _html
     cfg = load_config(root)
     site = str(url if url is not None else cfg.get("website_url") or "").strip()
     site_host = urllib.parse.urlsplit(site).netloc.lower() if re.match(r"^https?://", site, re.I) else ""
@@ -682,7 +682,7 @@ def sync_website_context(root: Path, url: str | None = None) -> dict:
                 out["trust_signals"].append(s[:130])
             if len(out["trust_signals"]) >= 8:
                 break
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         prev = _read_json(_dir(root) / "website_context.json", None)
         if prev and prev.get("offers"):
             out.update({k: prev[k] for k in ("title", "description", "offers", "trust_signals") if prev.get(k)})
@@ -759,7 +759,7 @@ def resolve_destination_url(root: Path, query: str, override_url: str | None = N
     if not home:
         try:
             home = str((launch.defaults(root).get("ad") or {}).get("link_url") or "")
-        except Exception:  # noqa: BLE001
+        except Exception:
             home = ""
     home = _norm_base_url(home) or home
 
@@ -1014,7 +1014,7 @@ def retrieve_avoid_patterns(root: Path, archetype_hints: dict | None = None, k: 
 
 def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: list[dict], recent_themes: list[str], site: dict) -> str | None:
     """Use the owner's local Claude CLI subscription (NOT Anthropic API) to synthesize a crisp Ad Copy Playbook."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     claude = mcp_runner.find_claude()
     if not claude:
         return None
@@ -1035,7 +1035,7 @@ def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: l
         f"MASTER AD COPY DOC EXCERPT:\n{doc_excerpt[:7000]}"
     )
     try:
-        from core import models  # noqa: PLC0415
+        from core import models
         argv = [claude, "-p", prompt, "--tools", "", "--strict-mcp-config", *models._PLAN_LEAN, "--permission-mode",
                 "dontAsk", "--no-session-persistence"]
         p = subprocess.run(argv, cwd=models._neutral_cwd(root), capture_output=True, text=True, timeout=90,
@@ -1043,7 +1043,7 @@ def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: l
         txt = (p.stdout or "").strip()
         if p.returncode == 0 and len(txt) >= 200 and "# " in txt:
             return txt
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return None
 
@@ -1118,8 +1118,8 @@ def _warehouse_landing_page_stats(root: Path, *, bypass_cache: bool = False) -> 
 
     rows: list[tuple] = []
     try:
-        con = api._ro(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        con = api._ro(root)
+    except Exception:
         return empty
 
     try:
@@ -1212,7 +1212,7 @@ def _warehouse_landing_page_stats(root: Path, *, bypass_cache: bool = False) -> 
             HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) > 0
         """
         rows = con.execute(sql).fetchall()
-    except Exception:  # noqa: BLE001
+    except Exception:
         rows = []
     finally:
         con.close()
@@ -1491,14 +1491,14 @@ def _warehouse_playbook_stats_fresh(root: Path, lp_st: dict) -> dict:
     for k in ("lp_by_type", "lp_by_stage", "lp_by_audience", "lp_top_urls", "lp_bleeding_urls", "lp_untested_types"):
         out[k] = lp_st.get(k, [])
     try:
-        con = api._ro(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        con = api._ro(root)
+    except Exception:
         return out
 
     def _q(sql: str) -> list[dict]:
         try:
             return con.execute(sql).df().to_dict("records")
-        except Exception:  # noqa: BLE001
+        except Exception:
             return []
 
     try:
@@ -1855,7 +1855,7 @@ def _fmt_roas_row(r: dict, label_key: str = "label") -> str:
 
 def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict) -> dict[str, str]:
     """Generate all 10 playbooks deterministically from real DuckDB performance, ad copy repo, and website facts."""
-    from core.act import launch_defaults  # noqa: PLC0415
+    from core.act import launch_defaults
     d = launch.defaults(root)
     st = _warehouse_playbook_stats(root)
     data = d.get("data") or {}
@@ -1872,9 +1872,9 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
 
     bd = {}
     try:
-        from core.console import plan_next  # noqa: PLC0415
+        from core.console import plan_next
         bd = plan_next.board(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     blocks = {b["id"]: b for b in (bd.get("blocks") or [])}
     what_b = blocks.get("what") or {}
@@ -2468,12 +2468,12 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     ])
 
     try:   # the nightly creative-intel pipeline: Gemini's labels, script maps and trait tests next to each library ad
-        from core.console import creative_digest  # noqa: PLC0415
+        from core.console import creative_digest
         gem_md = creative_digest.markdown(root)
         if gem_md:   # first, right under the intro: Autonomous Launch reads only the top of each playbook
             head, sep, rest = archetypes_md.partition("\n## ")
             archetypes_md = head.rstrip("\n") + "\n\n" + gem_md + ("\n## " + rest if sep else "")
-    except Exception:  # noqa: BLE001  (a playbook refresh never fails on this section)
+    except Exception:
         pass
 
     return {
@@ -2724,7 +2724,7 @@ def recommend_landing_page(
     if not home:
         try:
             home = _norm_base_url(str((launch.defaults(root).get("ad") or {}).get("link_url") or ""))
-        except Exception:  # noqa: BLE001
+        except Exception:
             home = ""
 
     type_map = {r["lp_type"]: r for r in (lp_sum.get("by_type") or [])}

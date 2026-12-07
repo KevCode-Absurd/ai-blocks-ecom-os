@@ -146,7 +146,7 @@ def update_daily(root: str | Path, days: int = 35, fetch=_yahoo_daily) -> dict:
     start = (pd.Timestamp.now().normalize() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
     try:
         d = build_weekly(cfg.get("fetch") or {}, start, fetch=fetch)
-    except Exception as e:  # noqa: BLE001 - keep yesterday's series; the sync report says why
+    except Exception as e:
         return {"skipped": f"metal prices not reachable: {e}"}
     old = pd.read_csv(inputs / WEEKLY, parse_dates=["week"]).set_index("week") if (inputs / WEEKLY).exists() else None
     out = d if old is None else pd.concat([old[old.index < d.index.min()], d]).sort_index()

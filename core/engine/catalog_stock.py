@@ -77,8 +77,8 @@ def _ro(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return None
-    from core.console import api  # noqa: PLC0415
-    return api._ro(root)  # noqa: SLF001
+    from core.console import api
+    return api._ro(root)
 
 
 def _f(v) -> float:
@@ -162,7 +162,7 @@ def parse_page(html: str) -> dict:
 
 
 def safe_url(url: str) -> bool:
-    from urllib.parse import urlparse  # noqa: PLC0415
+    from urllib.parse import urlparse
     u = str(url or "").strip()
     try:
         p = urlparse(u)
@@ -175,7 +175,7 @@ def safe_url(url: str) -> bool:
 
 def default_fetch(url: str) -> str:
     """GET a product page: https only (redirects too), PAGE_TIMEOUT seconds, at most PAGE_BYTES."""
-    import urllib.request  # noqa: PLC0415
+    import urllib.request
     if not safe_url(url):
         raise ValueError("not an https page")
 
@@ -186,7 +186,7 @@ def default_fetch(url: str) -> str:
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (stock check)", "Accept": "text/html,*/*"})
-    with urllib.request.build_opener(_Https).open(req, timeout=PAGE_TIMEOUT) as r:   # noqa: S310  (https only)
+    with urllib.request.build_opener(_Https).open(req, timeout=PAGE_TIMEOUT) as r:
         return r.read(PAGE_BYTES).decode("utf-8", errors="replace")
 
 
@@ -220,7 +220,7 @@ def check_pages(root: Path, urls: list[str], fetch: PageFetch | None = None, tod
         read_now += 1
         try:
             cache[u] = {"day": str(today), **parse_page(fetch(u)), "error": None}
-        except Exception as e:  # noqa: BLE001  (a page that does not answer decides nothing)
+        except Exception as e:
             errors += 1
             old = cache.get(u) or {}
             cache[u] = {"day": str(today), "verdict": None, "how": None, "error": f"{type(e).__name__}"[:80],
@@ -239,7 +239,7 @@ def check_pages(root: Path, urls: list[str], fetch: PageFetch | None = None, tod
 
 def store_stock(root: Path) -> tuple[dict[str, float] | None, str | None]:
     """retailer key -> units on hand from the brand's stock source (core/engine/stock.py), and the source's name."""
-    from core.engine import stock  # noqa: PLC0415
+    from core.engine import stock
     src = stock.source(root)
     if src["route"] == "none" or not src["path"].exists():
         return None, None
@@ -321,7 +321,7 @@ def _products_frame(root: Path, today: date | None = None) -> tuple[list[dict], 
 
 def _ad_destinations(root: Path, today: date | None, skip_campaigns: set[str]) -> list[dict]:
     """Single-product ads: live ads outside the catalogue campaigns that spent in the window, with their link."""
-    from core.connect import meta_structure  # noqa: PLC0415
+    from core.connect import meta_structure
     meta = Path(root) / "meta"
     daily = read(meta / "insights_ad_daily.csv")
     cre = read(meta / "creatives.csv")
@@ -334,7 +334,7 @@ def _ad_destinations(root: Path, today: date | None, skip_campaigns: set[str]) -
     w = w[w.spend_n > 0]
     if w.empty:
         return []
-    live = {str(a.get("id")) for a in meta_structure._live(root)["ad"] if a.get("id")}  # noqa: SLF001
+    live = {str(a.get("id")) for a in meta_structure._live(root)["ad"] if a.get("id")}
     links = {str(a): str(u) for a, u in zip(cre.ad_id, cre.link_url) if str(u).startswith("https://")}
     out = []
     for ad, g in w.groupby("ad_id"):
@@ -368,17 +368,17 @@ def auto_on(root: Path) -> bool:
     if con is None:
         return False
     try:
-        from core.act import autonomy  # noqa: PLC0415
+        from core.act import autonomy
         return autonomy.current(con)["actions"].get(ACTION, {}).get("mode") == "auto"
-    except Exception:  # noqa: BLE001  (no ledger yet: off)
+    except Exception:
         return False
     finally:
         con.close()
 
 
 def _connect_options(root: Path) -> dict:
-    from core.connect import connections  # noqa: PLC0415
-    from core.engine import stock  # noqa: PLC0415
+    from core.connect import connections
+    from core.engine import stock
     env = set(connections.env(Path(root)))
     keys = {"shopify_api": ["SHOPIFY_ACCESS_TOKEN"], "woocommerce_api": ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"]}
     return {"upload": {"types": [".csv", ".xlsx"], "needs": "a SKU column and a stock column (any of the usual names)",
@@ -392,9 +392,9 @@ def _connect_options(root: Path) -> dict:
 def _stock_ads(root: Path) -> list[dict]:
     """core/engine/stock.py's own pause proposals (its ad -> product map), when a stock source is set."""
     try:
-        from core.engine import stock  # noqa: PLC0415
+        from core.engine import stock
         d = stock.stock(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     if not d.get("configured"):
         return []
@@ -412,7 +412,7 @@ def _stock_ads(root: Path) -> list[dict]:
 
 def report(root: Path, today: date | None = None) -> dict:
     """What the Stock screen's "Sold out but still advertised" block shows. Reads files only (no network)."""
-    from core.console import controls  # noqa: PLC0415
+    from core.console import controls
     root = Path(root)
     store, store_label = store_stock(root)
     pages = page_cache(root)
@@ -535,9 +535,9 @@ def batches(items: list[dict], visibility: str) -> list[dict]:
 def apply(root: Path, body: dict, by: str = "owner", runner=None, wait: bool = False, auto: bool = False,
           today: date | None = None) -> dict:
     """Hide the sold-out products (action hide) or show ours again (action show): one ticket, every call whitelisted."""
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.console import api, controls  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.act import mcp_runner
+    from core.console import api, controls
+    from core.memory.episodic_ledger import append_event
     root = Path(root)
     body = body or {}
     action = str(body.get("action") or "")
@@ -577,7 +577,7 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, wait: bool = F
          "spend_week": spend, "batches": calls, "mode": cfg["mode"], "auto": auto, "campaign_id": cid or None,
          "why": str(body.get("why") or (f"{n} sold out, ₹{spend:,.0f} of spend in {WINDOW_DAYS} days" if action == "hide"
                                         else f"{n} back in stock"))[:300]}
-    con = api._rw(root)  # noqa: SLF001
+    con = api._rw(root)
     try:
         payload = {"why": t["why"], "channel": "nightly" if auto else "console", "source": "catalog_stock",
                    "action": ACTION if auto else f"catalog_{action}", "op": f"catalog_{action}", "products": n,
@@ -605,7 +605,7 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, wait: bool = F
                      payload={"kind": "catalog_stock", "status": t["status"], "result": t["result"], "calls": len(calls)})
     finally:
         con.close()
-    controls._append(root, t)  # noqa: SLF001
+    controls._append(root, t)
     if t["status"] == "running":
         if wait:
             return _finish(root, dict(t), runner)
@@ -616,7 +616,7 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, wait: bool = F
 
 
 def _visibility_of(resp) -> dict[str, str]:
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     out = {}
     for p in meta_catalog.product_rows({"result_raw": mcp_runner.as_json(resp) if not isinstance(resp, dict) else resp}):
         out[str(p.get("retailer_id"))] = str(p.get("visibility") or "").lower()
@@ -624,16 +624,16 @@ def _visibility_of(resp) -> dict[str, str]:
 
 
 def _finish(root: Path, t: dict, runner=None) -> dict:
-    from core.console import controls  # noqa: PLC0415
-    with controls._LIVE:  # noqa: SLF001  (live changes one at a time, like the owner controls)
+    from core.console import controls
+    with controls._LIVE:
         return _finish_one(root, t, runner)
 
 
 def _finish_one(root: Path, t: dict, runner=None) -> dict:
     """Each batch through `claude -p` (one allowed tool), then read the products back. Never raises."""
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.console import api, controls  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.act import mcp_runner
+    from core.console import api, controls
+    from core.memory.episodic_ledger import append_event
     run = runner or mcp_runner
     root = Path(root)
     model = mcp_runner.model_for(root)
@@ -644,7 +644,7 @@ def _finish_one(root: Path, t: dict, runner=None) -> dict:
     for c in t.get("batches") or []:
         try:
             r = run.run_call(c["tool"], c["args"], cwd=root, model=model)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         steps.append({k: r.get(k) for k in ("ok", "tool", "error", "seconds", "cost_usd")} | {"response": str(r.get("response"))[:1500]})
         if not r.get("ok"):
@@ -668,7 +668,7 @@ def _finish_one(root: Path, t: dict, runner=None) -> dict:
                     "filter": json.dumps(meta_catalog.retailer_filter(rids[i:i + meta_catalog.RETAILER_IDS_PER_CALL])), "limit": 100}
             try:
                 r = run.run_call("ads_catalog_list_products", args, cwd=root, model=model)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 r = {"ok": False, "error": str(e)}
             steps.append({k: r.get(k) for k in ("ok", "tool", "error", "seconds")} | {"read_back": True})
             if r.get("ok"):
@@ -695,16 +695,16 @@ def _finish_one(root: Path, t: dict, runner=None) -> dict:
              receipt={"steps": steps}, confirmed=confirmed, warning="SOURCE_MAY_OVERWRITE" if warn else None,
              finished=datetime.now().isoformat(timespec="seconds"))
     try:
-        con = api._rw(root)  # noqa: SLF001
+        con = api._rw(root)
         try:
             append_event(con, ticket_id=t["ticket_id"], event_type="note", actor="catalog_stock",
                          payload={"kind": "catalog_stock", "status": t["status"], "result": t["result"], "sent": len(done),
                                   "confirmed": len(confirmed), "warning": t["warning"]})
         finally:
             con.close()
-    except Exception:  # noqa: BLE001  (the ticket line below still records it)
+    except Exception:
         pass
-    controls._append(root, t)  # noqa: SLF001
+    controls._append(root, t)
     RUNNING.pop(t["ticket_id"], None)
     return t
 
@@ -713,7 +713,7 @@ def _note_visibility(root: Path, vis: dict[str, str]) -> None:
     """What the read-back saw goes into catalog_products.csv at once, so the list is right before the next sync."""
     if not vis:
         return
-    from core.connect import meta_structure  # noqa: PLC0415
+    from core.connect import meta_structure
     held = meta_catalog.products(root)
     if held is None or held.empty:
         return
@@ -722,7 +722,7 @@ def _note_visibility(root: Path, vis: dict[str, str]) -> None:
         if str(r.get("retailer_id")) in vis:
             rows.append({**r, "visibility": vis[str(r["retailer_id"])]})
     if rows:
-        meta_structure._upsert(Path(root) / "meta" / meta_catalog.PRODUCTS_FILE, rows, "product_id",  # noqa: SLF001
+        meta_structure._upsert(Path(root) / "meta" / meta_catalog.PRODUCTS_FILE, rows, "product_id",
                                meta_catalog.PRODUCT_COLS, float_cols=set())
 
 
@@ -735,7 +735,7 @@ def wait(ticket_id: str, timeout: float | None = None) -> None:
 # ------------------------------------------------------------------ automatic mode and the nightly step
 
 def set_auto(root: Path, on: bool, by: str = "owner") -> dict:
-    from core.console import api  # noqa: PLC0415
+    from core.console import api
     api.set_autonomy(root, ACTION, "auto" if on else "ask", by,
                      "Owner turned on: hide sold-out products in the catalogue and show them again, every night" if on
                      else "Owner turned off the nightly catalogue hide and show")
@@ -743,12 +743,12 @@ def set_auto(root: Path, on: bool, by: str = "owner") -> dict:
 
 
 def _auto_left(root: Path) -> int:
-    from core.act import autonomy  # noqa: PLC0415
-    from core.console import api  # noqa: PLC0415
-    con = api._rw(root)  # noqa: SLF001
+    from core.act import autonomy
+    from core.console import api
+    con = api._rw(root)
     try:
         lim = autonomy.current(con)["actions"].get(ACTION, {}).get("limits") or autonomy.DEFAULT_LIMITS[ACTION]
-        used = autonomy._auto_count_today(con, ACTION, str(date.today()))  # noqa: SLF001
+        used = autonomy._auto_count_today(con, ACTION, str(date.today()))
     finally:
         con.close()
     return max(0, int(lim.get("max_per_day", 0)) - int(used))
@@ -758,7 +758,7 @@ def auto_run(root: Path, runner=None, today: date | None = None) -> dict:
     """With the dial on auto: hide what is sold out and show ours again, one ticket each (waits for the result)."""
     if not auto_on(root):
         return {"auto": False}
-    from core.console import controls  # noqa: PLC0415
+    from core.console import controls
     if controls.config(root)["mode"] == "draft":
         return {"auto": True, "skipped": "draft permission: catalogue changes need Publish"}
     out: dict = {"auto": True, "tickets": []}
@@ -782,14 +782,14 @@ def enabled(root: Path) -> bool:
 
 def nightly(root: Path, page_fetch: PageFetch | None = None, stock_fetch=None, runner=None) -> dict:
     """The sync's step: read a shared stock file or the store's stock, check the pages that need it, then auto mode."""
-    from core.engine import stock  # noqa: PLC0415
+    from core.engine import stock
     root = Path(root)
     out: dict = {}
     if stock.source(root)["route"] in stock.LIVE_ROUTES:
         try:
             r = stock.pull(root, fetch=stock_fetch)
             out["stock"] = {k: r.get(k) for k in ("pulled", "route", "skus")}
-        except Exception as e:  # noqa: BLE001  (a stock source that fails keeps the last file)
+        except Exception as e:
             out["stock"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     if enabled(root):
         out["pages"] = refresh_pages(root, fetch=page_fetch)
@@ -800,7 +800,7 @@ def nightly(root: Path, page_fetch: PageFetch | None = None, stock_fetch=None, r
 # ------------------------------------------------------------------ connecting stock from the block
 
 def _write_stock_block(root: Path, block: dict) -> str | None:
-    from core.console import sources  # noqa: PLC0415
+    from core.console import sources
     bak = sources.write_section(Path(root) / "connections.yaml", "stock", block)
     return bak.name if bak else None
 
@@ -812,7 +812,7 @@ def _summary(root: Path, df: pd.DataFrame, used: dict) -> dict:
 
 def upload(root: Path, body: dict) -> dict:
     """A stock file the owner picked (CSV or Excel, any column names): saved as inputs/stock.csv, stock route csv."""
-    from core.engine import stock  # noqa: PLC0415
+    from core.engine import stock
     body = body or {}
     name = str(body.get("name") or "stock.csv")[:200]
     data = str(body.get("data") or "")
@@ -832,7 +832,7 @@ def upload(root: Path, body: dict) -> dict:
 
 def link(root: Path, body: dict, fetch=None) -> dict:
     """A shared file that refreshes itself (Google Sheet or any https CSV): read once now, then every night."""
-    from core.engine import stock  # noqa: PLC0415
+    from core.engine import stock
     url = stock.sheet_csv_url(str((body or {}).get("url") or ""))
     data = (fetch or stock.fetch_url)(url)
     df, used = stock.map_columns(stock.table_from_bytes(data, url.split("?")[0]))
@@ -843,7 +843,7 @@ def link(root: Path, body: dict, fetch=None) -> dict:
 
 def store(root: Path, body: dict) -> dict:
     """Connect Shopify or WooCommerce stock: the shop's address goes in connections.yaml, the keys only in .env."""
-    from core.console import sources  # noqa: PLC0415
+    from core.console import sources
     body = body or {}
     route = str(body.get("route") or "")
     if route not in ("shopify_api", "woocommerce_api"):

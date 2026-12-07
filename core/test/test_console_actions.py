@@ -10,7 +10,7 @@ import pytest
 
 from core.act import deploy, mcp_runner
 from core.console import controls
-from core.test.test_console_controls import _brand, _live, no_real_claude  # noqa: F401  (the fixture applies here too)
+from core.test.test_console_controls import _brand, _live
 
 TARGETING = {"age_min": 18, "geo_locations": {"countries": ["IN"]}, "targeting_automation": {"advantage_audience": 1}}
 

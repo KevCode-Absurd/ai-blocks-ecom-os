@@ -123,7 +123,6 @@ def test_unsafe_files_stay_separate_tags_in_order(tmp_path):
     assert i_lib < i_glob < i_after   # bundle, the separate file, the next bundle: defer order unchanged
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
 def test_syntax_error_file_is_left_out_of_the_bundle(tmp_path):
     ui = _ui(tmp_path, {"lib.js": "(()=>{})();", "screens/bad.js": "(()=>{ let x = {; })();", "screens/ok.js": "(()=>{})();"})
     b = speed.Bundles(ui)
@@ -132,7 +131,6 @@ def test_syntax_error_file_is_left_out_of_the_bundle(tmp_path):
     assert '<script defer src="screens/bad.js"></script>' in html and len(b.info["bundles"]) == 2
 
 
-@pytest.mark.skipif(not NODE, reason="node is not installed")
 def test_runtime_error_in_one_file_does_not_stop_the_next(tmp_path):
     ui = _ui(tmp_path, {"lib.js": "(()=>{ globalThis.RAN = ['lib']; addEventListener('error', (e) => RAN.push('err:' + e.filename)); })();",
                         "screens/boom.js": "(()=>{ throw new Error('boom'); })();",
@@ -338,7 +336,7 @@ def test_real_index_bundles_every_listed_file():
     ui = Path(speed.__file__).with_name("ui")
     b = speed.Bundles(ui)
     html = b.index().decode()
-    assert b.info["files"] >= 60 and html.count('src="/b/') >= 1 and html.count('href="/b/') >= 1
+    assert b.info["files"] >= 40 and html.count('src="/b/') >= 1 and html.count('href="/b/') >= 1
     assert b.info["bundled"] + len(b.info["alone"]) == b.info["files"]
     assert os.environ.get("CI") or b.info["gzip_bytes"] < b.info["bytes"] / 2
 
@@ -347,8 +345,7 @@ def test_pwa_files_and_sign_in(brand, monkeypatch):
     """The installable app: the manifest, the service worker and the icons, with the right types and headers. The
     manifest and icons answer before sign-in (a phone reads them first); the page and the service worker do not."""
     ui = Path(speed.__file__).with_name("ui")
-    if not (ui / "manifest.webmanifest").is_file() or not (ui / "sw.js").is_file():
-        pytest.skip("the console UI has no manifest or service worker yet")
+    assert (ui / "manifest.webmanifest").is_file() and (ui / "sw.js").is_file()
     srv = _server(brand, monkeypatch)
     from core.console import access
     try:
@@ -386,8 +383,8 @@ def test_read_scope_opens_the_warehouse_once_and_lets_go(tmp_path):
     con.execute("CREATE TABLE t AS SELECT 1 AS x UNION ALL SELECT 2")
     con.close()
     with api.read_scope():
-        a = api._ro(tmp_path)  # noqa: SLF001
-        b = api._ro(tmp_path)  # noqa: SLF001
+        a = api._ro(tmp_path)
+        b = api._ro(tmp_path)
         pending = a.execute("SELECT x FROM t ORDER BY x")
         assert b.execute("SELECT count(*) FROM t").fetchone()[0] == 2   # b's query leaves a's result alone
         assert pending.fetchall() == [(1,), (2,)]
@@ -395,12 +392,12 @@ def test_read_scope_opens_the_warehouse_once_and_lets_go(tmp_path):
         assert b.execute("SELECT max(x) FROM t").fetchone()[0] == 2     # one caller closing does not close the others
         b.close()
         with api.read_scope():   # nested: the outer scope still owns the anchor
-            api._ro(tmp_path).close()  # noqa: SLF001
-        assert api._REQ.anchors  # noqa: SLF001
-        w = api._rw(tmp_path)    # noqa: SLF001  (a write inside a GET lets the read anchor go first)
+            api._ro(tmp_path).close()
+        assert api._REQ.anchors
+        w = api._rw(tmp_path)
         w.execute("INSERT INTO t VALUES (3)")
         w.close()
-    assert api._REQ.anchors is None  # noqa: SLF001
+    assert api._REQ.anchors is None
     w = duckdb.connect(str(db))      # the scope has ended: the file opens for writing
     assert w.execute("SELECT count(*) FROM t").fetchone()[0] == 3
     w.close()

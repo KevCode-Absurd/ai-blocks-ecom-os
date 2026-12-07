@@ -113,7 +113,7 @@ def _r(v, nd=2):
 
 
 def _q(con, sql: str, args=()) -> pd.DataFrame:
-    return manager._q(con, sql, args)  # noqa: SLF001
+    return manager._q(con, sql, args)
 
 
 def _day(d, n: int = 0) -> str:
@@ -128,7 +128,7 @@ def _cols(con, schema: str, table: str) -> set:
     try:
         return {r[0] for r in con.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=? AND table_name=?",
                                           [schema, table]).fetchall()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
 
 
@@ -246,7 +246,7 @@ def _structure_as_of(con, cols: set) -> str | None:
         try:
             v = con.execute("SELECT max(updated_time) FROM raw.meta_campaigns").fetchone()[0]
             return str(v)[:10] if v is not None else None
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
     return None
 
@@ -320,7 +320,7 @@ def _status(root: Path, con) -> dict:
                for a in lf.get("ads") or [] if str(a.get("effective_status") or "ACTIVE").upper() in live_effs}
         return {"source": "meta_live", "as_of": lf["as_of"], "camps": camps, "adsets": adsets, "ads": ads,
                 "has_adsets": bool(lf.get("adsets")), "has_ads": bool(lf.get("ads")), "structure": st}
-    act = lambda df: df[df["eff"].astype(str) == "ACTIVE"].to_dict("records") if not df.empty else []  # noqa: E731
+    act = lambda df: df[df["eff"].astype(str) == "ACTIVE"].to_dict("records") if not df.empty else []
     camps = {r["id"]: {**r, "status": "ACTIVE", "spend_7d": None} for r in act(st["campaigns"])}
     adsets = {r["id"]: r for r in act(st["adsets"])}
     ads = {r["id"]: r for r in act(st["ads"])}
@@ -362,7 +362,7 @@ def _budget_level(c: dict, kids: list[dict]) -> str | None:
 
 
 def _sets(root: Path, con) -> dict:
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     last = _last_date(con)
     status = _status(root, con)
     out = {"live": [], "not_delivering": [], "non_sales": [], "as_of": last, "status_source": status["source"],
@@ -446,7 +446,7 @@ def campaign_sets(root: Path, con=None) -> dict:
 
 
 def _public_sets(root: Path) -> dict:
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         d = _sets(root, con)
     finally:
@@ -491,8 +491,8 @@ def _context(root: Path, con, scope: str, frm, to, goal, money: bool) -> _Ctx:
     c.first = g["first"]
     c.step = _f(g["floors"].get("max_budget_step_pct") or 20) / 100
     c.min_roas = g["floors"].get("min_roas")
-    c.ratio, c.win = api._gp_ratio(con, c.long_frm, c.to)  # noqa: SLF001
-    c.win_short = api._gp_ratio(con, c.frm, c.to)[1] if c.win is not None else None  # noqa: SLF001
+    c.ratio, c.win = api._gp_ratio(con, c.long_frm, c.to)
+    c.win_short = api._gp_ratio(con, c.frm, c.to)[1] if c.win is not None else None
     c.metric, c.unit = _goal_metric(c.first, money, c.win is not None)
     a = con.execute("SELECT CAST(sum(spend) AS DOUBLE), CAST(sum(purchases) AS DOUBLE) FROM main.meta_daily_insights "
                     "WHERE level='account' AND date BETWEEN ? AND ?", [_day(c.to, -89), c.to]).fetchone()
@@ -542,7 +542,7 @@ def _gp(df: pd.DataFrame, c: _Ctx, flat: float | None = None) -> pd.DataFrame:
     if flat is not None or "date" not in df:
         df["gross_profit"] = df["purchase_value"] * (flat if flat is not None else c.win)
         return df
-    return api._with_gp(df, c.ratio, c.win)  # noqa: SLF001
+    return api._with_gp(df, c.ratio, c.win)
 
 
 # ------------------------------------------------------------------ slices, findings, sections
@@ -791,9 +791,9 @@ def _monthly(con, c: _Ctx, table: str, keycols: list[str]) -> tuple[pd.DataFrame
     if not cols:
         return pd.DataFrame(), _window(c.frm, c.to)
     sums = ", ".join(f"coalesce(try_cast({k} AS DOUBLE), 0) {k}" if k in cols else f"0.0 {k}" for k in SUMS)
-    sql = (f"SELECT CAST(month AS VARCHAR) AS month, CAST(date_start AS VARCHAR) ds, CAST(date_stop AS VARCHAR) de, CAST(campaign_id AS VARCHAR) campaign_id, "
+    sql = ("SELECT CAST(month AS VARCHAR) AS month, CAST(date_start AS VARCHAR) ds, CAST(date_stop AS VARCHAR) de, CAST(campaign_id AS VARCHAR) campaign_id, "
            + ", ".join(f"coalesce(CAST({k} AS VARCHAR), 'unknown') {k}" for k in keycols)
-           + f", attribution_setting, {sums} FROM raw.{table} WHERE CAST(month AS VARCHAR) IN ({', '.join('?' for _ in months)})")  # noqa: S608
+           + f", attribution_setting, {sums} FROM raw.{table} WHERE CAST(month AS VARCHAR) IN ({', '.join('?' for _ in months)})")
     args = list(months)
     if c.cid:
         sql += " AND CAST(campaign_id AS VARCHAR) = ?"
@@ -802,7 +802,7 @@ def _monthly(con, c: _Ctx, table: str, keycols: list[str]) -> tuple[pd.DataFrame
     if df.empty:
         return df, _window(c.frm, c.to)
     w = _window(min(str(x)[:10] for x in df["ds"]), max(str(x)[:10] for x in df["de"]))
-    flat = api._gp_ratio(con, w["from"], w["to"])[1] if c.money and c.win is not None else None  # noqa: SLF001
+    flat = api._gp_ratio(con, w["from"], w["to"])[1] if c.money and c.win is not None else None
     df = _gp(df, c, flat=flat if flat is not None else c.win)
     return df, w
 
@@ -814,7 +814,7 @@ def _sec_age_gender(con, c: _Ctx, include_early: bool) -> dict:
         return _empty("age_gender", title, w, "age and gender", c)
     days = w["days"]
     base = _sums(df)
-    lab = lambda k: f"{GENDER.get(str(k[1]), _label(k[1]))} {k[0]}"  # noqa: E731
+    lab = lambda k: f"{GENDER.get(str(k[1]), _label(k[1]))} {k[0]}"
     sl = _slices(df, ["age", "gender"], c, base, days, lab)
     cands = []
     for s in sl:
@@ -1015,7 +1015,7 @@ def _budget_steps(root: Path, con, c: _Ctx, ads: pd.DataFrame) -> tuple[pd.DataF
             d = d.assign(net=pd.to_numeric(d["net_roas_change_3d"], errors="coerce"),
                          clean=d["clean"].astype(str).str.lower().eq("true"))
             return d[["date", "entity_id", "entity_name", "step_pct", "band", "net", "clean", "old_budget", "new_budget"]], "budget_steps"
-        except Exception:  # noqa: BLE001  (an older file shape: fall through to the plain read)
+        except Exception:
             pass
     ev = _q(con, "SELECT CAST(date AS VARCHAR) date, CAST(entity_id AS VARCHAR) entity_id, entity_name, old_budget, new_budget, step_pct "
                  "FROM main.budget_events WHERE level='campaign' AND date BETWEEN ? AND ?", [c.long_frm, c.to])
@@ -1135,7 +1135,7 @@ def gemini_key_present(root: Path | None = None) -> bool:
     """Whether a Gemini key is set, by core/knowledge/embed.py api_key()'s rule (GEMINI_API_KEY in the environment, or
     the nearest .env above the brand folder or above the code), without importing it (it loads an HTTP client). Only
     the yes or no leaves this function; the value is never kept."""
-    import os  # noqa: PLC0415
+    import os
     if (os.environ.get("GEMINI_API_KEY") or "").strip():
         return True
     starts = ([Path(root)] if root else []) + [Path(__file__).resolve().parent.parent / "knowledge"]
@@ -1223,7 +1223,7 @@ def _copy_features(cm: pd.DataFrame) -> pd.DataFrame:
     t = cm["primary_text"].fillna("").astype(str)
     both = t + " " + cm["headline"].fillna("").astype(str)
     n = t.str.len()
-    yes = lambda rx, a, b: both.str.contains(rx).map({True: a, False: b})  # noqa: E731
+    yes = lambda rx, a, b: both.str.contains(rx).map({True: a, False: b})
     return pd.DataFrame({
         "ad_id": cm["ad_id"],
         "length": pd.cut(n, [-1, 0, 79, 200, 10 ** 9], labels=["No primary text", "Short copy (under 80 characters)",
@@ -1295,7 +1295,7 @@ def analyse(root: Path, scope: str = "account", frm: str | None = None, to: str 
 
 def _analyse(root: Path, scope: str, frm, to, goal, include_early: bool, money: bool) -> dict:
     t0 = time.perf_counter()
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         c = _context(root, con, scope, frm, to, goal, money)
         sets = _sets(root, con)
@@ -1344,7 +1344,7 @@ def _analyse(root: Path, scope: str, frm, to, goal, include_early: bool, money: 
         totals["gross_profit"] = _r(tot["gross_profit"], 0)
         totals["poas"] = _r(_val(tot, "poas"), 2)
     order = {"placements": 0, "age_gender": 1, "region_device": 2, "audiences": 3, "structure": 4, "budget": 5, "creatives": 6, "copy": 7}
-    weight = lambda s: 0 if (c.cid and s["id"] == "structure") else sum(abs(f.get("effect_week_inr") or 0) for f in s["findings"])  # noqa: E731
+    weight = lambda s: 0 if (c.cid and s["id"] == "structure") else sum(abs(f.get("effect_week_inr") or 0) for f in s["findings"])
     secs.sort(key=lambda s: (-weight(s), order[s["id"]]))
     return {"scope": scope, "scope_name": name, "window": {"from": c.frm, "to": c.to}, "goal": c.goal, "as_of": c.last,
             "metric": c.metric, "effect_unit": c.unit, "totals": totals, "confidence_rule": CONFIDENCE_RULE,
@@ -1393,7 +1393,7 @@ def _brief(root: Path, cid: str, money: bool) -> dict:
                      + (f" ({_x(t['roas'])}× ROAS)." if m == "poas" and t.get("roas") is not None else "."))
     else:
         lines.append(f"No spend in the last {_ndays(a['window']['from'], a['window']['to'])} days of data.")
-    own = lambda an: [f for s in an["sections"] if s["id"] != "structure" for f in s["findings"]]  # noqa: E731  (structure is account-wide)
+    own = lambda an: [f for s in an["sections"] if s["id"] != "structure" for f in s["findings"]]
     allf = own(a)
     early = False
     if not allf:
@@ -1408,7 +1408,7 @@ def _brief(root: Path, cid: str, money: bool) -> dict:
     levers = []
     try:
         rec = manager.recommendations(root).get(("campaign", cid))
-    except Exception:  # noqa: BLE001
+    except Exception:
         rec = None
     rl = _rec_lever(rec, cid, camp.get("name") or cid)
     if rl:

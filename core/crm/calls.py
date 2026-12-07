@@ -228,7 +228,7 @@ def rules_analysis(text: str, lead: dict | None = None) -> dict:
 
 
 def _coerce(d: dict) -> dict:
-    lst = lambda v: [str(x).strip()[:200] for x in (v if isinstance(v, list) else []) if str(x).strip()][:8]  # noqa: E731
+    lst = lambda v: [str(x).strip()[:200] for x in (v if isinstance(v, list) else []) if str(x).strip()][:8]
     b = d.get("budget") if isinstance(d.get("budget"), dict) else {}
     amt = b.get("amount")
     try:
@@ -254,18 +254,18 @@ def analyse(root: Path | None, text: str, lead: dict | None = None, caller=None)
     if caller is not None:
         try:
             reply, model = str(caller(SYSTEM, prompt) or ""), "injected"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             err = str(e)[:200]
     else:
-        from core.engine.ai_writer import ai_on  # noqa: PLC0415
+        from core.engine.ai_writer import ai_on
         if ai_on() and root is not None:
-            from core import models  # noqa: PLC0415
+            from core import models
             r = models.complete(root, "sales_calls", SYSTEM, prompt, max_tokens=1500, timeout=180)
             reply, model, err = (r.get("text") or "") if r.get("ok") else "", str(r.get("model") or ""), r.get("error")
         else:
             err = "AI is off on this computer"
     if reply:
-        from core.engine.ai_writer import parse_json  # noqa: PLC0415
+        from core.engine.ai_writer import parse_json
         d = parse_json(reply)
         if isinstance(d, dict) and d.get("summary"):
             return {**_coerce(d), "method": "claude", "model": model}

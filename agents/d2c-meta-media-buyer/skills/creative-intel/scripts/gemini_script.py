@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gemini_tag import VIDEO_EXT, Gemini, api_key  # noqa: E402
+from gemini_tag import VIDEO_EXT, Gemini, api_key
 
 BEATS = ["hook", "problem_or_desire", "product_reveal", "product_detail", "try_on_or_styling", "social_proof",
          "credibility", "offer", "price", "urgency", "gift_moment", "story", "cta", "brand_signoff", "other"]

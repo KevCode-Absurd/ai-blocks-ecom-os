@@ -37,7 +37,7 @@ def _root(b: str) -> Path:
 
 
 def _con(root: Path):
-    from core.memory.warehouse import connect, init_schema  # noqa: PLC0415
+    from core.memory.warehouse import connect, init_schema
     con = connect(root / "warehouse.duckdb")
     init_schema(con)
     return con
@@ -98,8 +98,8 @@ def main(argv=None) -> int:
                 "email": notify.email(c, cfg["link_base_url"], e["APPROVAL_LINK_SECRET"])})
         elif a.cmd == "deploy":
             t = _tickets(root)[a.rest[0]]
-            from core.engine.workspace import Workspace  # noqa: PLC0415
-            from core.connect import connections  # noqa: PLC0415
+            from core.engine.workspace import Workspace
+            from core.connect import connections
             ws = Workspace(root)
             acct = connections.load(root)["meta"].get("account_id", "")
             cfg = refresh.settings(root)
@@ -138,13 +138,13 @@ def main(argv=None) -> int:
                 got[key] = reconcile.meta_totals_from_incoming(json.loads(f.read_text(encoding="utf-8")))
             _p(reconcile.run(root, con, got, today))
         elif a.cmd == "placements":
-            from core.engine.workspace import Workspace  # noqa: PLC0415
+            from core.engine.workspace import Workspace
             be = refresh._breakeven(root, Workspace(root).brain())
             _p(launch_defaults.placement_review(con, launch_defaults.load(root), be))
         elif a.cmd == "structure":
             _p({"consolidation": structure.consolidation(con, today), "diversity": structure.diversity(con, root)})
         elif a.cmd == "early-read":
-            from core.engine.workspace import Workspace  # noqa: PLC0415
+            from core.engine.workspace import Workspace
             be = refresh._breakeven(root, Workspace(root).brain())
             df = early_read.launches(con, be)
             info = early_read.train(df)
@@ -178,8 +178,8 @@ def main(argv=None) -> int:
 
 def serve(root: Path, port: int) -> None:
     """One small endpoint for all four channels. Put it behind https (a tunnel or the hosted console in Phase 10)."""
-    from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: PLC0415
-    from urllib.parse import parse_qs, urlparse  # noqa: PLC0415
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs, urlparse
     e = refresh.env(root)
     cfg = notify.load_config(root)
 
@@ -190,7 +190,7 @@ def serve(root: Path, port: int) -> None:
             self.end_headers()
             self.wfile.write((r.get("message") or json.dumps(r)).encode())
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path == "/whatsapp" and q.get("hub.verify_token", [""])[0] == e.get("WHATSAPP_VERIFY_TOKEN"):
@@ -205,7 +205,7 @@ def serve(root: Path, port: int) -> None:
                 return self.wfile.write(html.encode())
             self._reply({"status": 404, "message": "not found"})
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             u = urlparse(self.path)
             con = _con(root)
@@ -216,20 +216,20 @@ def serve(root: Path, port: int) -> None:
                     bot = {"Authorization": f"Bearer {e.get('SLACK_BOT_TOKEN', '')}"}
                     if r.get("open_modal"):   # Reject: ask why first (the trigger is valid for 3 seconds)
                         try:
-                            notify._post("https://slack.com/api/views.open", r.pop("open_modal"), bot)  # noqa: SLF001
-                        except Exception:  # noqa: BLE001
+                            notify._post("https://slack.com/api/views.open", r.pop("open_modal"), bot)
+                        except Exception:
                             pass
                     if r.get("slack_reply") and str(r.get("response_url", "")).startswith("https://hooks.slack.com/"):
                         try:   # swap the card for the decided one (buttons gone), so nobody taps a stale card
-                            notify._post(r["response_url"], r["slack_reply"], {})  # noqa: SLF001
-                        except Exception:  # noqa: BLE001
+                            notify._post(r["response_url"], r["slack_reply"], {})
+                        except Exception:
                             pass
                     tr = r.pop("thread_reply", None)
                     if tr and tr.get("channel"):   # the reason was saved: say so under the card
                         try:
-                            notify._post("https://slack.com/api/chat.postMessage",  # noqa: SLF001
+                            notify._post("https://slack.com/api/chat.postMessage",
                                          {k: v for k, v in tr.items() if v}, bot)
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             pass
                 elif u.path == "/whatsapp":
                     r = approvals.handle_whatsapp(con, body, dict(self.headers), e["WHATSAPP_APP_SECRET"],

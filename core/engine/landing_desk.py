@@ -337,11 +337,11 @@ def _call_fetcher(
             raw_err = b""
             try:
                 raw_err = exc.read(max_bytes) if hasattr(exc, "read") else b""
-            except Exception:  # noqa: BLE001
+            except Exception:
                 raw_err = str(exc).encode("utf-8")
             hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
             return int(exc.code or 500), raw_err, (hdrs.get("content-type") or "text/plain").lower(), hdrs
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return 0, str(exc).encode("utf-8"), "text/plain", {}
 
     try:
@@ -365,7 +365,7 @@ def _call_fetcher(
             res = fetcher(url, payload)
         else:
             res = fetcher(url)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return 0, str(exc).encode("utf-8"), "text/plain", {}
 
     if res is None:
@@ -643,7 +643,7 @@ def _brand_truth(root: Path) -> dict:
     competitors: list[dict] = []
     for row in comp.get("landscape") or []:
         cname = _clean_text(row.get("Competitor") or row.get("Brand / listing") or row.get("Name") or "")
-        if cname and not brand_brain._is_placeholder(cname):  # noqa: SLF001
+        if cname and not brand_brain._is_placeholder(cname):
             competitors.append({
                 "name": cname,
                 "positioning": _clean_text(row.get("Positioning") or row.get("What it is") or ""),
@@ -853,7 +853,7 @@ def _scan_html_bloat(html_text: str, shopify_script_tags: list[dict] | None = No
     parser = _HtmlBloatParser()
     try:
         parser.feed(html_text or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     app_hits: list[dict] = []
@@ -1134,7 +1134,7 @@ def run_speed_benchmark(
         try:
             psi_json = json.loads(psi_raw.decode("utf-8", errors="replace"))
             psi_metrics = _parse_lighthouse_payload(psi_json, source="pagespeed_v5", target_url=target_url)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             psi_status = "error"
             psi_error = f"PageSpeed parse error: {exc}"
     else:
@@ -1163,7 +1163,7 @@ def run_speed_benchmark(
                     gt_json = json.loads(gt_raw.decode("utf-8", errors="replace"))
                     gt_info["status"] = "ok"
                     gt_info["metrics"] = _parse_lighthouse_payload(gt_json, source="gtmetrix", target_url=target_url)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     gt_info["status"] = "error"
                     gt_info["error"] = str(exc)
             else:
@@ -1814,7 +1814,7 @@ def scan_codebase(root: Path, target_dir: str) -> dict:
 def _try_convert_local_webp(base_dir: Path, src_ref: str, created_files: list[str]) -> bool:
     """Optionally convert local PNG/JPG to WebP if Pillow is installed; gracefully skip if absent."""
     try:
-        from PIL import Image  # noqa: PLC0415
+        from PIL import Image
     except ImportError:
         return False
     clean_rel = src_ref.split("?")[0].lstrip("./")
@@ -2096,9 +2096,9 @@ def get_builder_state(root: Path) -> dict:
     st = _load_pages_state(root)
     env = env_util.load_env(root)
     try:
-        from core import models  # noqa: PLC0415
+        from core import models
         writing_model = str(models.choice(root, ai_writer.WRITE_TASK).get("model") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         writing_model = ""
     return {
         "brand_name": truth["brand_name"],
@@ -3141,7 +3141,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
         elif stype == "reviews":
             # Stars and quote marks only on a real review; a gap left for the owner shows as plain text.
             rcards = "".join(
-                f'<article class="lp-rev-card">'
+                '<article class="lp-rev-card">'
                 + ('<div class="lp-stars">&#9733;&#9733;&#9733;&#9733;&#9733;</div>' if it.get("grounded") is not False else "")
                 + (f'<p>"{_html.escape(it.get("quote", ""))}"</p>' if it.get("grounded") is not False
                    else f'<p>{_html.escape(it.get("quote", ""))}</p>')
@@ -4373,7 +4373,7 @@ def clone_url_structure(
         dom = _DomHierarchyParser()
         try:
             dom.feed(html_txt)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         detected = list(dom.sections)
@@ -4885,7 +4885,7 @@ def _build_shopify_os2_pack(root: Path, page: dict, truth: dict) -> tuple[bytes,
     fallback_img_liquid = (
         f"{{{{ '{hero_asset_name}' | asset_url | image_tag: class: 'ecomos-img', loading: 'eager', fetchpriority: 'high', alt: section.settings.heading }}}}"
         if hero_asset_name
-        else f"<div class=\"ecomos-block\">{{{{ section.settings.heading | escape }}}}</div>"
+        else "<div class=\"ecomos-block\">{{ section.settings.heading | escape }}</div>"
     )
 
     liquid_content = _clean_text(f"""{{{{ '{sec_name}.css' | asset_url | stylesheet_tag }}}}
@@ -6130,7 +6130,7 @@ def _extract_dom_anatomy(html_text: str) -> list[dict]:
     parser = _DomTreeParser(html_text or "")
     try:
         parser.feed(html_text or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     body = _find_first_tag(parser.root, ("body",)) or parser.root
@@ -6481,7 +6481,7 @@ def crawl_site_snapshot(root: Path, store_url: str = "", max_pages: int = 8, fet
         tree_parser = _DomTreeParser(phtml)
         try:
             tree_parser.feed(phtml)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         anatomy = _extract_dom_anatomy(phtml)
         sanitized = _sanitize_snapshot_html(phtml, purl, anatomy)
@@ -6551,7 +6551,7 @@ def crawl_site_snapshot(root: Path, store_url: str = "", max_pages: int = 8, fet
 def _retrieve_landing_cro_cards(root: Path, query: str, *, topic: str | None = None, limit: int = 5) -> list[dict]:
     """Optional lazy retrieval from core.knowledge.desk_rag for landing_cro (graceful fallback if unavailable)."""
     try:
-        from core.knowledge import desk_rag  # noqa: PLC0415
+        from core.knowledge import desk_rag
         fn = getattr(desk_rag, "retrieve_for_desk", None)
         if fn is None:
             return []
@@ -6559,7 +6559,7 @@ def _retrieve_landing_cro_cards(root: Path, query: str, *, topic: str | None = N
             res = fn(root, "landing_cro", query, topic=topic, limit=limit)
         except TypeError:
             res = fn(root, query)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
     raw_cards = res.get("cards", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])

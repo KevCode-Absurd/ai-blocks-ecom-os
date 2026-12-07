@@ -732,7 +732,7 @@ def contrast_cases(h: History) -> list[dict]:
         if u.campaign_id in used or p.campaign_id in used or stake <= 0:
             continue
         used |= {u.campaign_id, p.campaign_id}
-        cases.append({"category": "contrast", "title": f"Two campaigns that looked alike: you raised one and paused the other",
+        cases.append({"category": "contrast", "title": "Two campaigns that looked alike: you raised one and paused the other",
                       "campaign": f"{u.campaign_name} | {p.campaign_name}", "campaign_id": f"{u.campaign_id}|{p.campaign_id}",
                       "date": str(min(u.day, p.day).date()), "change": "raise vs pause",
                       "rupees": round(stake), "rupees_basis": "the raise's 7-day gross-profit change plus a week of the paused one's gross profit",

@@ -85,7 +85,7 @@ from urllib.parse import parse_qs, urlparse
 
 from duckdb import ConnectionException, IOException
 
-from core.console import access, api
+from core.console import access, api, router
 from core.console import bundle as speed
 from core.pack import setup
 
@@ -138,14 +138,14 @@ def _pull_on_open(R, delay: float = 3.0) -> threading.Thread | None:
     def go():
         time.sleep(delay)
         try:
-            from core.alwayson import autosync  # noqa: PLC0415
-            from core.console import controls  # noqa: PLC0415
+            from core.alwayson import autosync
+            from core.console import controls
             root = R()
             if controls.config(root)["route"] not in ("mcp", "api", "token"):
                 return
             if autosync.on_open_due(root):
                 controls.refresh(root)
-        except Exception:  # noqa: BLE001
+        except Exception:
             traceback.print_exc()
 
     th = threading.Thread(target=go, daemon=True, name="pull-on-open")
@@ -165,20 +165,20 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         try:
-            from core.console import scheduler as _scheduler  # noqa: PLC0415
+            from core.console import scheduler as _scheduler
             _scheduler.start_daemon(R, interval_sec=15)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     _pull_on_open(R)
 
     def sim():
         if "sim" not in state:
-            from core.sim.run import Sim  # noqa: PLC0415
+            from core.sim.run import Sim
             state["sim"] = Sim(R())
         return state["sim"]
 
     def switch(brand: str) -> dict:
-        from core.pack.agency import Agency  # noqa: PLC0415
+        from core.pack.agency import Agency
         ag = Agency(R().parents[1])
         ag.switch(brand)                     # refuses an unknown brand or a missing folder
         new_root = (R().parent / brand).resolve()
@@ -189,7 +189,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         if state["on_switch"] is not None:   # the desktop app remembers the brand now, so a crash never reopens the old one
             try:
                 state["on_switch"](new_root)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 traceback.print_exc()
         return setup.brands(R())
 
@@ -198,13 +198,13 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         if bundles is None:
             cache_dir = None
             if not os.environ.get("PYTEST_CURRENT_TEST"):
-                import tempfile  # noqa: PLC0415
+                import tempfile
                 cache_dir = Path(tempfile.gettempdir()) / "aiblocks-console-bundle-cache"
             bundles = speed.Bundles(UI, cache_dir=cache_dir)
         bundles.fresh()
         print(f"  bundles: {bundles.info.get('files')} files in {len(bundles.info.get('bundles', []))} bundles, "
               f"{bundles.info.get('gzip_bytes', 0) // 1024} KB gzipped ({bundles.info.get('ms')} ms)")
-    except Exception:  # noqa: BLE001  (a bundling fault must not stop the console: it serves the files one by one)
+    except Exception:
         traceback.print_exc()
         bundles = None
 
@@ -218,7 +218,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         if p in SHORT_CACHED_GET:
             return "short"
         if p.startswith("desk/"):
-            from core.console import desk_routes  # noqa: PLC0415
+            from core.console import desk_routes
             desk_routes.load()
             fn = desk_routes.GET.get(p)
             if fn is not None and not getattr(fn, "nocache", False) and not getattr(fn, "live", False):
@@ -320,15 +320,15 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             return access.client_ip(self.headers, self.client_address[0], self.headers.get("Host"))
 
         def _public_get(self, u, q: dict):
-            from core.crm import public  # noqa: PLC0415
+            from core.crm import public
             try:
                 r = public.handle_get(R().parents[1], u.path, q, self._public_ip())
-            except Exception:  # noqa: BLE001
+            except Exception:
                 r = (500, b"Something went wrong. Try again in a minute.", "text/plain", public.HEADERS)
             self._public_reply(*r)
 
         def _public_post(self, n: int):
-            from core.crm import public  # noqa: PLC0415
+            from core.crm import public
             if n > public.MAX_BODY:
                 self.close_connection = True
                 return self._public_reply(413, b"That is too large to send.", "text/plain", public.HEADERS)
@@ -339,12 +339,15 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 return self._public_reply(403, b"A page from another site may not post here.", "text/plain", public.HEADERS)
             try:
                 r = public.handle_post(R().parents[1], u.path, raw, self.headers, self._public_ip())
-            except Exception:  # noqa: BLE001  (never echo an error here: the body may hold a key the client pasted)
+            except Exception:
                 r = (500, b"Something went wrong. Try again in a minute.", "text/plain", public.HEADERS)
             return self._public_reply(*r)
 
         def _gate_get(self, u, q: dict):
-            """None: answered here (bad key 403, the ?k= redirect, nobody, GET /api/me, sign-in and sign-out). Else who."""
+            """None: answered here (healthz, bad key 403, ?k= redirect, nobody, GET /api/me, sign-in/out). Else who."""
+            if u.path == "/healthz":
+                self._send(200, {"ok": True, "brand": R().name})
+                return None
             if u.path.startswith("/p/"):
                 self._public_get(u, q)
                 return None
@@ -394,7 +397,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
         def _data_nomoney(self, p: str, q: dict):
             """The Data screen for a person who may not see money: no cost tables, no money columns, no money filters."""
-            from core.console import explore  # noqa: PLC0415
+            from core.console import explore
             if p == "data":
                 d = explore.catalog(R())
                 d["tables"] = [t for t in d["tables"] if not access.money_table(t["id"])]
@@ -411,8 +414,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 t["columns"] = [t["columns"][i] for i in keep]
                 t["rows"] = [[r[i] for i in keep] for r in t["rows"]]
                 return self._send(200, t)
-            import csv  # noqa: PLC0415
-            import io  # noqa: PLC0415
+            import csv
+            import io
             body, ctype, fname = explore.table_csv(R(), name, q.get("col"), q.get("q"), q.get("sort"), q.get("desc", ""))
             rows = list(csv.reader(io.StringIO(body.decode("utf-8-sig"))))
             keep = [i for i, c in enumerate(rows[0] if rows else []) if not access.is_money_key(c)]
@@ -442,7 +445,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 try:
                     html, html_gz = bundles.page()
                     return self._send(200, html, "text/html", "no-store", gz_body=html_gz, headers=[("Pragma", "no-cache")])
-                except Exception:  # noqa: BLE001  (fall back to the page with one tag per file)
+                except Exception:
                     traceback.print_exc()
             if bundles is not None and rel.startswith("b/"):   # /b/<hash>.css|js: content-named, cached for a year
                 a = bundles.asset(rel[2:])
@@ -471,14 +474,14 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                                   headers=[("ETag", tag), ("Service-Worker-Allowed", "/")])
             return self._send(200, f.read_bytes(), TYPES[f.suffix], "no-cache", headers=[("ETag", tag)])
 
-        def do_HEAD(self):  # noqa: N802
+        def do_HEAD(self):
             self._head = True
             try:
                 self.do_GET()
             finally:
                 self._head = False
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             self._ckey, self._xcache, self._t0 = None, None, time.perf_counter()
             u = urlparse(self.path)
             q = {k: v[-1] for k, v in parse_qs(u.query).items()}
@@ -501,7 +504,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(200, access.people(R()))
                 if not u.path.startswith("/api/"):
                     if u.path.rstrip("/") == "/guide":   # the reference guide (core/console/guide.py via desk_routes)
-                        from core.console import desk_routes  # noqa: PLC0415
+                        from core.console import desk_routes
                         page = desk_routes.handle_page(R(), "/guide")
                         if page is not None:
                             return self._send(200, page.encode("utf-8"), "text/html")
@@ -527,177 +530,28 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                         return self._send(200, json.loads(raw_hit) if self._nomoney else raw_hit,
                                           gz_body=None if self._nomoney else gz_hit)
                     self._ckey, self._cgen = key, cache.gen
-                if p.startswith("desk/"):   # the buyer's desk (PRD-buyer-desk.md): core/console/desk_routes.py
-                    from core.console import desk_routes  # noqa: PLC0415
-                    r = desk_routes.handle_get(R(), p, q, {"by": self._by, "nomoney": self._nomoney, "role": getattr(self, "_role", None)})
-                    if isinstance(r, tuple):
-                        if len(r) == 2:
-                            return self._send(200, r[0], r[1])
-                        return self._download(*r)
-                    return self._send(200, r)
                 if self._nomoney and p in ("data", "data/table", "data/csv"):
                     return self._data_nomoney(p, q)
-                if p == "prefs":   # this person's look and layout (core/console/prefs.py)
-                    from core.console import prefs  # noqa: PLC0415
-                    return self._send(200, prefs.get(R(), self._by))
-                if p == "brand":
-                    return self._send(200, api.brand(R()))
-                if p == "brand/logo":
-                    loc = api.local_brand_logo(R())
-                    if loc is None:
-                        return self._send(404, {"error": "no local brand logo"})
-                    return self._send(200, loc[0], loc[1])
-                if p == "brands":
-                    return self._send(200, setup.brands(R()))
-                if p == "setup":
-                    return self._send(200, setup.checklist(R()))
-                if p == "setup/intake":
-                    from core.pack import intake  # noqa: PLC0415
-                    sec = (q.get("section") or "").strip() or None
-                    st_i = intake.status(R())
-                    nxt_i = intake.next_questions(R(), section=sec)
-                    return self._send(200, {"status": st_i, "next": nxt_i, "answers": intake.values(R())})
-                if p == "today":
-                    return self._send(200, api.today(R(), q.get("from"), q.get("to")))
-                if p == "profit":
-                    return self._send(200, api.profit(R(), q.get("from"), q.get("to"), q.get("days", "all")))
-                if p == "costs":
-                    return self._send(200, api.costs(R(), q.get("q", "")))
-                if p == "shipping":
-                    return self._send(200, api.shipping(R()))
-                if p in ("capi", "capi/guide"):   # Profit to Meta screen (core/console/capi_screen.py)
-                    from core.console import capi_screen  # noqa: PLC0415
-                    return self._send(200, capi_screen.get(R(), p, q))
-                if p == "shipping/cod_off.csv":
-                    body, ctype, fname = api.shipping_cod_csv(R())
-                    return self._download(body, ctype, fname)
-                if p == "actions":
-                    return self._send(200, api.actions(R()))
-                if p == "manager/workbench":
-                    from core.console import buyer  # noqa: PLC0415
-                    return self._send(200, buyer.report(R(), q.get("from"), q.get("to"), q.get("view", "review"),
-                                                        q.get("level", "account"), q.get("id"), not self._nomoney))
-                if p in ("manager", "manager/breakdown"):   # Ads Manager (core/console/manager.py), read-only
-                    from core.console import manager  # noqa: PLC0415
-                    frm, to = q.get("from") or "", q.get("to") or ""
-                    if not (len(frm) == 10 and len(to) == 10):
-                        raise ValueError("give from and to as yyyy-mm-dd")
-                    if p == "manager":
-                        return self._send(200, manager.rows(R(), frm, to, q.get("level") or "campaign", q.get("parent") or None,
-                                                            show=q.get("show") or "delivery", include_profit=not self._nomoney))
-                    return self._send(200, manager.breakdown(R(), frm, to, q.get("level") or "account", q.get("by") or "",
-                                                             [x for x in (q.get("ids") or "").split(",") if x]))
-                if p == "settings":
-                    return self._send(200, api.settings(R()))
-                if p == "models":   # Settings > Models (core/models.py): which model does each job; key set or not, never its value
-                    from core import models  # noqa: PLC0415
-                    return self._send(200, models.info(R()))
-                if p == "impact":
-                    with lock:
-                        return self._send(200, api.impact(R(), sim()))
-                if p == "goals":
-                    with lock:
-                        return self._send(200, api.goals_info(R(), sim()))
-                if p == "bench":
-                    return self._send(200, api.bench_info(R()))
-                if p == "learn":
-                    return self._send(200, api.learn_info(R()))
-                if p == "today/live":   # today so far, read-only snapshot (core/console/live_today.py)
-                    from core.console import live_today  # noqa: PLC0415
-                    return self._send(200, live_today.snapshot(R()))
-                if p in ("ads", "controls", "ads/refresh", "agent/state"):   # owner controls (core/console/controls.py)
-                    from core.console import controls  # noqa: PLC0415
-                    fn = {"ads": controls.ads, "controls": controls.controls, "ads/refresh": controls.refresh_status,
-                          "agent/state": controls.agent_state}[p]
-                    return self._send(200, fn(R()))
-                if p == "agent":
-                    from core.console import agent  # noqa: PLC0415
-                    return self._send(200, agent.info(R()))
-                if p == "lessons":
-                    from core.console import lessons  # noqa: PLC0415
-                    with lock:
-                        return self._send(200, lessons.lessons(R()))
-                if p in ("data", "data/table", "rules", "channels"):   # Data, Rules, Settings channels (core/console/explore.py)
-                    from core.console import explore  # noqa: PLC0415
-                    if p == "data":
-                        return self._send(200, explore.catalog(R()))
-                    if p == "data/table":
-                        return self._send(200, explore.table(R(), q.get("name", ""), q.get("col"), q.get("q"), q.get("sort"),
-                                                             q.get("desc", ""), q.get("limit", 200)))
-                    return self._send(200, explore.rules(R()) if p == "rules" else explore.channels(R()))
-                if p in ("sources", "sources/connectors"):   # Sources screen (core/console/sources.py)
-                    from core.console import sources  # noqa: PLC0415
-                    if p == "sources":
-                        return self._send(200, sources.sources(R(), conns=sources.connectors(R(), auto=True)))
-                    return self._send(200, sources.connectors(R()))
-                if p in ("approvals", "approvals/outbox"):   # Approvals screen (core/console/approvals_screen.py)
-                    from core.console import approvals_screen  # noqa: PLC0415
-                    r = approvals_screen.get(R(), p, q)
-                    return self._send(200, r) if r is not None else self._send(404, {"error": "not found"})
-                if p == "lift":   # Lift screen: how many sales Meta really causes (core/engine/incrementality.py)
-                    from core.engine import incrementality  # noqa: PLC0415
-                    return self._send(200, incrementality.lift(R(), **q))
-                if p == "mix":   # Channels mix screen: blended MER, spend by channel, Meta claimed vs store (core/console/mix_screen.py)
-                    from core.console import mix_screen  # noqa: PLC0415
-                    return self._send(200, mix_screen.mix(R()))
-                if p in ("stock", "stock/sets.csv"):   # Stock screen: cover, spend on sold-out products (core/engine/stock.py)
-                    from core.engine import stock  # noqa: PLC0415
-                    if p == "stock":
-                        return self._send(200, stock.stock(R()))
-                    body, ctype, fname = stock.sets_csv(R())
-                    return self._download(body, ctype, fname)
-                if p == "pacing":   # Pacing screen: month pace and sale playbooks (core/engine/pacing.py, playbooks.py)
-                    from core.engine import pacing  # noqa: PLC0415
-                    return self._send(200, pacing.pacing(R()))
-                if p == "inputs":   # Input costs screen: trends, GP swing, signal, exposure, hedges (core/engine/input_costs.py)
-                    from core.engine import input_costs  # noqa: PLC0415
-                    return self._send(200, input_costs.inputs(R()))
-                if p in ("traces", "history", "evals", "traces/overview", "evals/gate") or p.startswith("trace/"):   # Traces screen (core/console/traces_screen.py)
-                    from core.console import traces_screen  # noqa: PLC0415
-                    r = traces_screen.get(R(), p, q)
-                    return self._send(200, r) if r is not None else self._send(404, {"error": "not found"})
-                if p == "memory" or p.startswith("memory/"):   # Memory screen (core/console/memory_screen.py)
-                    from core.console import memory_screen  # noqa: PLC0415
-                    r = memory_screen.get(R(), p, q)
-                    return self._send(200, r) if r is not None else self._send(404, {"error": "not found"})
-                if p == "data/csv":
-                    from core.console import explore  # noqa: PLC0415
-                    body, ctype, fname = explore.table_csv(R(), q.get("name", ""), q.get("col"), q.get("q"), q.get("sort"), q.get("desc", ""))
-                    return self._download(body, ctype, fname)
-                if p == "versions/scorecard":
-                    body, ctype, fname = api.versions_scorecard(R(), q.get("version", ""))
-                    return self._download(body, ctype, fname)
-                if p == "goals/report":
-                    body, ctype, fname = api.goals_report(R(), q.get("format", "html"))
-                    return self._download(body, ctype, fname)
-                if p == "export/excel":
-                    from core.console import excel_export  # noqa: PLC0415
-                    body, ctype, fname = excel_export.build_workbook(
-                        R(),
-                        from_day=q.get("from") or None,
-                        to_day=q.get("to") or None,
-                        scope=q.get("scope") or "all",
-                        nomoney=self._nomoney,
-                        founder_period=q.get("founder_period") or "auto",
-                    )
-                    return self._download(body, ctype, fname)
-                if p == "sim/info":
-                    return self._send(200, sim().info())
-                if p == "sim/now":
-                    from core.sim import agent  # noqa: PLC0415
-                    with lock:
-                        return self._send(200, agent.now(sim(), cache=q.get("fresh") != "1"))
-                if p == "curves":
-                    from core.sim import curves  # noqa: PLC0415
-                    with lock:
-                        return self._send(200, curves.curves(sim(), q.get("from"), q.get("to")))
-                if p in ("signals", "knowledge", "compliance", "log"):   # tracking, Meta facts, ad checks, the agent's log
-                    from core.console import signals  # noqa: PLC0415
-                    return self._send(200, getattr(signals, p)(R(), **q))
-                return self._send(404, {"error": "not found"})
+                rctx = router.RouteContext(
+                    root_fn=R,
+                    sim_fn=sim,
+                    switch_fn=switch,
+                    lock=lock,
+                    by=self._by,
+                    role=getattr(self, "_role", None),
+                    nomoney=self._nomoney,
+                )
+                res = router.dispatch_get(rctx, p, q)
+                if isinstance(res, router.DownloadReply):
+                    return self._download(res.body, res.ctype, res.filename)
+                if isinstance(res, router.RawReply):
+                    return self._send(res.status, res.body, res.ctype)
+                return self._send(200, res)
+            except PermissionError as e:
+                return self._send(403, {"error": str(e)})
             except (ValueError, KeyError) as e:
                 return self._send(400, {"error": str(e)})
-            except BaseException as e:  # noqa: BLE001  (SystemExit from a script must not drop the connection)
+            except BaseException as e:
                 if not (R() / "warehouse.duckdb").exists():   # a new brand: data screens wait for the first sync
                     return self._send(409, {"error": f"No data yet. Run the first sync: python -m core.pack sync {R().name}", "no_data": True})
                 if isinstance(e, KeyboardInterrupt):
@@ -709,7 +563,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(500, {"error": "The console couldn't read the report data."})
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             """The role check, people/*, a guide's words to memory, then the routes below; every POST is logged."""
             self._ckey, self._xcache, self._t0 = None, None, time.perf_counter()
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():   # unread body: never reuse this
@@ -732,7 +586,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             self._code = 500
             try:
                 origin = self.headers.get("Origin")
-                if origin and urlparse(origin).netloc != (self.headers.get("Host") or ""):   # another site posting here
+                if origin and (origin == "null" or urlparse(origin).netloc != (self.headers.get("Host") or "")):   # another site posting here
                     return self._send(403, {"error": "A page from another site may not change this console.", "needs": need})
                 if u.path == "/login":   # the web link's sign-in: the console password, a few tries per address
                     if not access.password_info(R())["set"]:
@@ -757,9 +611,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 if r is not None:
                     return self._send(200, r)
                 return self._do_post()
+            except PermissionError as e:
+                return self._send(403, {"error": str(e)})
             except (ValueError, KeyError, TypeError) as e:
                 return self._send(400, {"error": str(e)})
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 traceback.print_exc()
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             finally:
@@ -771,193 +627,34 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                         coh.clear_summary_memo()
                 try:
                     access.log_action(R(), who, p, body, getattr(self, "_code", 500), need)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     traceback.print_exc()
 
         def _do_post(self):
             try:
-                b = json.loads(self._raw or b"{}")
+                raw_body = json.loads(self._raw or b"{}")
+                b = raw_body if isinstance(raw_body, dict) else {}
                 p = urlparse(self.path).path[5:]
-                by = self._by
-                if p.startswith("desk/"):   # the buyer's desk: core/console/desk_routes.py
-                    from core.console import desk_routes  # noqa: PLC0415
-                    return self._send(200, desk_routes.handle_post(R(), p, b if isinstance(b, dict) else {},
-                                                                   {"by": by, "nomoney": self._nomoney, "role": getattr(self, "_role", None)}, lock))
-                if p in ("controls", "controls/check", "ads/refresh", "refresh/meta", "ads/rebuild", "ads/resync", "agent/state"):   # owner controls
-                    from core.console import controls  # noqa: PLC0415
-                    if p == "controls/check":   # read-only connector check through a headless Claude
-                        return self._send(200, controls.check(R()))
-                    if p == "controls":
-                        with lock:
-                            return self._send(200, controls.create(R(), b, by))
-                    if p in ("ads/refresh", "refresh/meta"):   # read-only Meta pull (mcp + claude CLI), then the sync
-                        return self._send(200, controls.refresh(R()))
-                    if p == "ads/rebuild":                     # the local rebuild only
-                        return self._send(200, controls.refresh(R(), local=True))
-                    if p == "ads/resync":                      # "Resync catalog & creatives" (read only)
-                        return self._send(200, controls.resync(R()))
-                    return self._send(200, controls.set_agent_state(R(), bool(b.get("on")), by))
-                if p == "today/live":   # read today's numbers so far from Meta (read only, not stored in the warehouse)
-                    from core.console import live_today  # noqa: PLC0415
-                    return self._send(200, live_today.refresh(R()))
-                if p == "prefs":   # save this person's look and layout (theme, density, rail, cards)
-                    from core.console import prefs  # noqa: PLC0415
-                    return self._send(200, prefs.save(R(), by, b))
-                if p == "brands/switch":
-                    return self._send(200, switch(b["brand"]))
-                if p == "brands/create":
-                    with lock:
-                        created = setup.create_brand_from_ui(R().parents[1], b)
-                    switched = switch(created["brand"])
-                    return self._send(200, {**created, "brands": switched})
-                if p == "setup/intake":
-                    from core.pack import intake  # noqa: PLC0415
-                    out: dict = {}
-                    if b.get("infer"):
-                        out["inferred"] = intake.infer(R())
-                    if isinstance(b.get("answers"), dict) and b["answers"]:
-                        out["recorded"] = intake.record(R(), b["answers"], by=by)
-                    if b.get("apply"):
-                        out["applied"] = intake.apply(R())
-                    sec = (b.get("section") or "").strip() or None
-                    out["status"] = intake.status(R())
-                    out["next"] = intake.next_questions(R(), section=sec)
-                    out["answers"] = intake.values(R())
-                    return self._send(200, out)
-                if p == "costs/sku":
-                    return self._send(200, api.edit_sku_cost(R(), b["sku"], float(b["unit_cost"]), by, b.get("from"), b.get("why", "")))
-                if p == "costs/assumption":
-                    return self._send(200, api.edit_assumption(R(), b["key"], float(b["value"]), by, b.get("from"), b.get("why", "")))
-                if p == "costs/post_purchase":
-                    return self._send(200, api.edit_post_purchase(R(), b, by))
-                if p in ("manager/reject", "manager/mode"):   # Ads Manager: the owner's no, and the permission level
-                    from core.console import manager  # noqa: PLC0415
-                    if p == "manager/reject":
-                        return self._send(200, manager.reject(R(), b, by))
-                    return self._send(200, manager.set_mode(R(), str(b.get("mode") or ""), by))
-                if p == "actions/decide":
-                    r = api.decide(R(), b["ticket_id"], b["decision"], by, b.get("why", ""), b.get("edit"))
-                    return self._send(r.get("status", 200), r)
-                if p == "settings/control_mode":
-                    return self._send(200, api.set_control_mode(R(), b["mode"], by, b.get("why", "")))
-                if p == "settings/autonomy":
-                    return self._send(200, api.set_autonomy(R(), b["action"], b["mode"], by, b.get("why", "")))
-                if p == "settings/channel":
-                    return self._send(200, api.set_channel(R(), b["channel"], b.get("email_to"), by))
-                if p == "models/set":
-                    from core import models  # noqa: PLC0415
-                    return self._send(200, models.set_task(R(), str(b.get("task", "")), str(b.get("provider", "")),
-                                                           str(b.get("model", "")), str(b.get("connection", "api")), by))
-                if p == "models/load":
-                    from core import models  # noqa: PLC0415
-                    return self._send(200, models.load_models(R(), str(b.get("provider", ""))))
-                if p == "channels/test":
-                    from core.console import explore  # noqa: PLC0415
-                    return self._send(200, explore.channel_test(R(), str(b.get("channel", ""))))
-                if p in ("sources/add", "sources/env", "sources/upload", "sources/connectors/refresh"):
-                    from core.console import sources  # noqa: PLC0415
-                    if p == "sources/add":
-                        return self._send(200, sources.add_source(R(), b))
-                    if p == "sources/env":
-                        return self._send(200, sources.save_env(R(), b))
-                    if p == "sources/upload":
-                        return self._send(200, sources.upload_file(R(), b))
-                    return self._send(200, sources.refresh_connectors(R()))
-                if p in ("capi/dry_run", "capi/test_send", "capi/switch", "capi/route"):   # Profit to Meta (capi_screen.py)
-                    from core.console import capi_screen  # noqa: PLC0415
-                    return self._send(200, capi_screen.post(R(), p, b, by))
-                if p == "approvals/test_email":   # Approvals screen: render (sending off) or send one test email
-                    from core.console import approvals_screen  # noqa: PLC0415
-                    return self._send(200, approvals_screen.post(R(), p, b, by))
-                if p in ("lift/design", "lift/test", "lift/factor"):   # Lift screen (inputs/lift_tests.yaml keeps a .bak)
-                    from core.engine import incrementality as inc  # noqa: PLC0415
-                    if p == "lift/design":   # the test designer with other numbers: saves nothing
-                        return self._send(200, inc.lift(R(), b.get("share"), b.get("days"), b.get("holdout"))["design"])
-                    if p == "lift/test":
-                        return self._send(200, inc.record_test(R(), b, by))
-                    return self._send(200, inc.set_factor(R(), b, by))
-                if p in ("stock/pull", "stock/propose"):   # Stock screen: read the store's stock; save proposals (dry run)
-                    from core.engine import stock  # noqa: PLC0415
-                    return self._send(200, stock.pull(R()) if p == "stock/pull" else stock.propose(R()))
-                if p in ("pacing/propose", "pacing/playbook"):   # Pacing screen: save proposals (dry run); pick a template
-                    from core.engine import pacing, playbooks  # noqa: PLC0415
-                    if p == "pacing/propose":
-                        return self._send(200, pacing.propose(R()))
-                    return self._send(200, playbooks.pick(R(), str(b.get("template", "")), bool(b.get("on", True)), by))
-                if p == "inputs/hedge":   # record one hedge in inputs/hedges.yaml (keeps a .bak)
-                    from core.engine import input_costs  # noqa: PLC0415
-                    return self._send(200, input_costs.record_hedge(R(), b, by))
-                if p in ("evals/run", "traces/dry_run", "evals/gate/run", "evals/gate/ack") or (
-                        p.startswith("traces/") and p.endswith("/review")):   # Traces screen: evals, dry run, gate, review
-                    from core.console import traces_screen  # noqa: PLC0415
-                    return self._send(200, traces_screen.post(R(), p, b, by))
-                if p.startswith("memory/"):   # confirm, reject, retire, edit, add: the owner's word on a memory
-                    from core.console import memory_screen  # noqa: PLC0415
-                    return self._send(200, memory_screen.write(R(), p.split("/", 1)[1], b, by))
-                if p == "learn/draft":
-                    return self._send(200, api.learn_draft(R(), b, by))
-                if p.startswith("versions/"):
-                    return self._send(200, api.versions_action(R(), p.split("/", 1)[1], b, by))
-                if p.startswith("agent/"):
-                    from core.console import agent  # noqa: PLC0415
-                    act = p.split("/", 1)[1]
-                    if act == "say":
-                        return self._send(200, agent.say(R(), b.get("text", ""), b.get("kind", "question")))
-                    if act == "run":
-                        return self._send(200, agent.run_now(R()))
-                    if act == "timer":
-                        return self._send(200, agent.add_timer(R(), b))
-                    if act == "cancel":
-                        return self._send(200, agent.cancel(R(), b.get("ref", "")))
-                    if act == "memory":
-                        return self._send(200, agent.save_instructions(R(), b.get("instructions", ""), by))
-                    if act == "send":
-                        return self._send(200, agent.set_send(R(), bool(b.get("on")), by))
-                    if act == "setup":
-                        return self._send(200, agent.setup(R()))
-                    if act == "feedback":
-                        return self._send(200, agent.feedback(R(), b.get("kind", ""), bool(b.get("useful")), by))
-                    if act == "digest":
-                        return self._send(200, agent.digest_now(R()))
-                if p == "lessons/refresh":
-                    from core.console import lessons  # noqa: PLC0415
-                    with lock:
-                        return self._send(200, lessons.refresh(R()))
-                if p == "golden/run":
-                    with lock:
-                        return self._send(200, api.golden_run(R()))
-                if p == "settings/enhancement":
-                    return self._send(200, api.set_enhancement(R(), b["name"], bool(b["on"]), by))
-                with lock:
-                    if p == "sim/run":
-                        from core.sim.run import write  # noqa: PLC0415
-                        r = sim().run(b["test_from"], b.get("test_to") or None, b.get("money"), b.get("efficiency"),
-                                      b.get("scenarios"), b.get("policy_rules"))
-                        if b.get("write", True):     # false: a quick read (the Simulator header) that must not replace the owner's last replay
-                            write(R(), r)
-                        return self._send(200, r)
-                    if p == "sim/whatif":
-                        from core.sim import agent  # noqa: PLC0415
-                        return self._send(200, agent.whatif(sim(), b["rule"], b.get("knobs") or {}, b["test_from"],
-                                                            b.get("test_to"), b.get("money")))
-                    if p == "bench/run":
-                        return self._send(200, api.bench_run(R(), b))
-                    if p == "bench/track":
-                        return self._send(200, api.bench_track(R(), b, by))
-                    if p == "bench/rule":
-                        return self._send(200, api.bench_rule(R(), b, by))
-                    if p == "goals/test":
-                        return self._send(200, api.goals_test(R(), sim(), b))
-                    if p == "goals/set":
-                        return self._send(200, api.goals_set(R(), sim(), b, by))
-                    if p == "curves/plan":
-                        from core.sim import curves  # noqa: PLC0415
-                        return self._send(200, curves.plan(sim(), float(b.get("budget_change", 0)), b.get("from"), b.get("to"),
-                                                           keep=b.get("keep"), pause=b.get("pause")))
-                return self._send(404, {"error": "not found"})
+                rctx = router.RouteContext(
+                    root_fn=R,
+                    sim_fn=sim,
+                    switch_fn=switch,
+                    lock=lock,
+                    by=self._by,
+                    role=getattr(self, "_role", None),
+                    nomoney=self._nomoney,
+                )
+                res = router.dispatch_post(rctx, p, b)
+                if isinstance(res, router.DownloadReply):
+                    return self._download(res.body, res.ctype, res.filename)
+                if isinstance(res, router.RawReply):
+                    return self._send(res.status, res.body, res.ctype)
+                return self._send(200, res)
+            except PermissionError as e:
+                return self._send(403, {"error": str(e)})
             except (ValueError, KeyError, TypeError) as e:
                 return self._send(400, {"error": str(e)})
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 traceback.print_exc()
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
@@ -973,30 +670,30 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
     def preload():   # the desk modules (about 0.5 to 1 s of imports) load now, not when the first desk screen asks
         try:
-            from core.console import desk_routes  # noqa: PLC0415
+            from core.console import desk_routes
             desk_routes.load()
-            from core.engine import coherence  # noqa: PLC0415
+            from core.engine import coherence
             with api.read_scope():   # built now, while the window opens: the first screen (Overall Brand) waits on it
                 coherence.cross_desk_summary(R())
             if (R() / "outputs" / "sim_v2").is_dir():   # warm cached vector store in background so #simulator opens instantly
-                from core.sim import vector_store  # noqa: PLC0415
+                from core.sim import vector_store
                 vector_store.build_vector_store(R(), allow_api=False)
-        except Exception:  # noqa: BLE001  (the first desk request loads them again and reports the error)
+        except Exception:
             traceback.print_exc()
-    from core.memory.read_scope import SHARED_TTL  # noqa: PLC0415  (already loaded by api)
+    from core.memory.read_scope import SHARED_TTL
     SHARED_TTL["coherence_summary"] = 10.0   # the first screen and the header badges share one cross-desk summary
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         threading.Thread(target=preload, name="console-desk-preload", daemon=True).start()
         try:   # today's founder report, built while the page loads (shared with the first screen that asks)
-            from core.console import founder_routes  # noqa: PLC0415
+            from core.console import founder_routes
             founder_routes.prewarm(R())
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return httpd
 
 
 def main(argv=None, bundles: speed.Bundles | None = None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     ap = argparse.ArgumentParser(prog="python -m core.console")
     ap.add_argument("brand_folder", nargs="?", help="clients/<brand>; leave out to open the active brand")
     ap.add_argument("--port", type=int, default=8767)
@@ -1004,7 +701,7 @@ def main(argv=None, bundles: speed.Bundles | None = None) -> int:
     a = ap.parse_args(argv)
     folder = a.brand_folder
     if not folder:
-        from core.pack.agency import Agency  # noqa: PLC0415
+        from core.pack.agency import Agency
         ag = Agency()
         b = ag.active() or (ag.ids() or [None])[0]
         if not b and (Path(__file__).resolve().parents[2] / "clients" / "example-brand" / "warehouse.duckdb").exists():

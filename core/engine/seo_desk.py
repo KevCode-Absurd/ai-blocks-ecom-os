@@ -265,6 +265,7 @@ def _normalize_host(netloc: str) -> str:
 
 
 def _canonicalize_url(raw_url: str, *, allow_empty: bool = False) -> str:
+    from core.http_client import validate_public_url
     raw = str(raw_url or "").strip()
     if not raw:
         if allow_empty:
@@ -275,6 +276,7 @@ def _canonicalize_url(raw_url: str, *, allow_empty: bool = False) -> str:
             raw = "https:" + raw
         else:
             raw = "https://" + raw
+    validate_public_url(raw, allow_http=True, resolve_dns=False)
     p = urllib.parse.urlsplit(raw)
     if p.scheme.lower() not in ("http", "https") or not p.netloc:
         raise ValueError(f"Invalid http/https URL: {raw_url}")
@@ -306,12 +308,11 @@ class _RedirectLimitHandler(urllib.request.HTTPRedirectHandler):
         self.redirect_count = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        from core.http_client import validate_public_url
         self.redirect_count += 1
         if self.redirect_count > self.max_redirects:
             raise urllib.error.HTTPError(req.full_url, code, "Too many redirects", headers, fp)
-        parsed = urllib.parse.urlsplit(newurl)
-        if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
-            raise urllib.error.URLError(f"Blocked non-http redirect scheme: {parsed.scheme}")
+        validate_public_url(newurl, allow_http=True, resolve_dns=False)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -350,11 +351,11 @@ def _call_fetcher(
             raw_err = b""
             try:
                 raw_err = exc.read(max_bytes) if hasattr(exc, "read") else b""
-            except Exception:  # noqa: BLE001
+            except Exception:
                 raw_err = str(exc).encode("utf-8")
             hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
             return int(exc.code or 500), raw_err, (hdrs.get("content-type") or "text/plain").lower(), hdrs
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return 0, str(exc).encode("utf-8"), "text/plain", {}
 
     try:
@@ -371,7 +372,7 @@ def _call_fetcher(
             res = fetcher(url, payload)
         else:
             res = fetcher(url)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return 0, str(exc).encode("utf-8"), "text/plain", {}
 
     if res is None:
@@ -489,7 +490,7 @@ def _brand_truth(root: Path) -> dict:
     if ident.get("store_domain"):
         try:
             owned_hosts.add(_normalize_host(str(ident["store_domain"]).split("/")[0]))
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     aliases: list[str] = [brand_name]
@@ -532,14 +533,14 @@ def _brand_truth(root: Path) -> dict:
     competitors: list[dict] = []
     for row in comp.get("landscape") or []:
         cname = _clean_text(row.get("Competitor") or row.get("Brand / listing") or row.get("Name") or "")
-        if not cname or brand_brain._is_placeholder(cname):  # noqa: SLF001
+        if not cname or brand_brain._is_placeholder(cname):
             continue
         curl = _clean_text(row.get("URL") or row.get("Channel") or "")
         cdom = ""
         if "." in curl:
             try:
                 cdom = _normalize_host(urllib.parse.urlsplit(_canonicalize_url(curl)).netloc)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 cdom = ""
         competitors.append({
             "name": cname,
@@ -553,12 +554,12 @@ def _brand_truth(root: Path) -> dict:
 
     # Fallback bullet parsing from competitors.md if table was empty
     if not competitors:
-        raw_comp_md = brand_brain._read_text(root, "competitors.md")  # noqa: SLF001
+        raw_comp_md = brand_brain._read_text(root, "competitors.md")
         for line in raw_comp_md.splitlines():
             m = re.match(r"^[-*]\s+([^:]{2,50}):\s*(.+)$", line.strip())
             if m:
                 cname = _clean_text(m.group(1).strip("* "))
-                if cname and not brand_brain._is_placeholder(cname):  # noqa: SLF001
+                if cname and not brand_brain._is_placeholder(cname):
                     competitors.append({
                         "name": cname,
                         "url": "",
@@ -1251,7 +1252,7 @@ def _query_gemini_search(api_key: str, query: str) -> dict:
 
 def _claude_plan_ready() -> bool:
     """True when the Claude CLI is installed, so Claude answers run on the owner's Claude plan."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     return bool(mcp_runner.find_claude())
 
 
@@ -1264,11 +1265,11 @@ _CLAUDE_ASK = (
 def _query_claude_plan(root: Path, query: str, proc_runner=None, timeout: int = 180) -> dict:
     """Ask Claude through the Claude CLI with web search, on the owner's Claude plan. Any Anthropic API key in the
     environment is removed first, so this never bills per word."""
-    import os  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-    import sys  # noqa: PLC0415
-    from core import models  # noqa: PLC0415
-    from core.act import mcp_runner  # noqa: PLC0415
+    import os
+    import subprocess
+    import sys
+    from core import models
+    from core.act import mcp_runner
     claude = mcp_runner.find_claude()
     if not claude and proc_runner is None:
         return {"status": "unmeasured", "error": "Claude CLI not found. Install Claude Code and sign in to your Claude plan."}
@@ -1305,7 +1306,7 @@ def _invoke_runner(runner, engine: str, prompt: dict) -> dict:
             res = runner(engine, prompt["query"], prompt)
         else:
             res = runner(engine, prompt["query"])
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"status": "error", "error": _clean_text(str(exc))}
 
     if res is None:
@@ -2068,7 +2069,7 @@ def inspect_citation_url(root: Path, url: str, fetcher=None) -> dict:
     parser = _CitationHTMLParser()
     try:
         parser.feed(html_str)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     author = _clean_text(parser.meta.get("author") or parser.meta.get("article:author") or "")
@@ -2967,7 +2968,7 @@ def run_seo_audit(
         if html_text and is_html:
             try:
                 parser.feed(html_text)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
         title = _clean_text(parser.title)
@@ -3513,6 +3514,7 @@ def _build_free_tool_html(truth: dict, title: str, keyword: str, product: dict, 
     brand = truth["brand_name"]
     accent = next((c["hex"] for c in truth["colors"] if c.get("hex")), "#2541B2")
     catalog = truth["catalog"] or [product]
+    from core.http_client import validate_href_scheme
     skus_json = json.dumps([
         {
             "name": _clean_text(p.get("name") or truth["hero_product"]),
@@ -3521,11 +3523,12 @@ def _build_free_tool_html(truth: dict, title: str, keyword: str, product: dict, 
             "features": _clean_text(p.get("key_features") or p.get("what_it_is") or ""),
             "benefit": _clean_text(p.get("core_benefit") or (truth["usps"][0] if truth["usps"] else "Built for daily reliability")),
             "who": _clean_text(p.get("who_buys") or "Daily users"),
-            "url": _clean_text(p.get("url") or truth["store_url"] or "#"),
+            "url": validate_href_scheme(_clean_text(p.get("url") or truth["store_url"] or "#")),
         }
         for p in catalog[:6]
-    ], ensure_ascii=False)
-    ld_script = f'<script type="application/ld+json">\n{json.dumps(json_ld, ensure_ascii=False, indent=2)}\n</script>'
+    ], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+    ld_json = json.dumps(json_ld, ensure_ascii=False, indent=2).replace("<", "\\u003c").replace(">", "\\u003e")
+    ld_script = f'<script type="application/ld+json">\n{ld_json}\n</script>'
     cur_sym = "Rs " if truth["currency"] == "INR" else (f"{truth['currency']} ")
     usps = truth["usps"][:3] or ["Durability & materials", "Daily convenience", "Value & longevity"]
 
@@ -3579,14 +3582,15 @@ def _build_free_tool_html(truth: dict, title: str, keyword: str, product: dict, 
         "    var uses = Math.round(days * 4.33 * months);\n"
         "    var perUse = uses > 0 ? (sku.price_num / uses) : sku.price_num;\n"
         "    var out = document.getElementById('ft-out');\n"
-        "    out.innerHTML = '<h2>Recommended Match: ' + sku.name + '</h2>' +\n"
-        "      '<div style=\"font-size:13px;color:#373b44\">' + sku.benefit + ' (' + sku.features + ')</div>' +\n"
+        "    function esc(s){return String(s||'').replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\n"
+        "    out.innerHTML = '<h2>Recommended Match: ' + esc(sku.name) + '</h2>' +\n"
+        "      '<div style=\"font-size:13px;color:#373b44\">' + esc(sku.benefit) + ' (' + esc(sku.features) + ')</div>' +\n"
         "      '<div class=\"ft-kpis\">' +\n"
-        "        '<div class=\"ft-kpi\"><small>Catalog Price</small><b>' + sku.price + '</b></div>' +\n"
+        "        '<div class=\"ft-kpi\"><small>Catalog Price</small><b>' + esc(sku.price) + '</b></div>' +\n"
         "        '<div class=\"ft-kpi\"><small>Total Uses</small><b>' + uses + 'x</b></div>' +\n"
-        "        '<div class=\"ft-kpi\"><small>Cost Per Use</small><b>' + CUR + perUse.toFixed(2) + '</b></div>' +\n"
+        "        '<div class=\"ft-kpi\"><small>Cost Per Use</small><b>' + esc(CUR) + perUse.toFixed(2) + '</b></div>' +\n"
         "      '</div>' +\n"
-        "      '<a class=\"ft-cta\" href=\"' + sku.url + '\" target=\"_blank\" rel=\"noopener\">View ' + sku.name + '</a>';\n"
+        "      '<a class=\"ft-cta\" href=\"' + esc(sku.url) + '\" target=\"_blank\" rel=\"noopener\">View ' + esc(sku.name) + '</a>';\n"
         "  }\n"
         "  document.getElementById('ft-calc').addEventListener('click', runTool);\n"
         "  document.getElementById('ft-prio').addEventListener('change', runTool);\n"

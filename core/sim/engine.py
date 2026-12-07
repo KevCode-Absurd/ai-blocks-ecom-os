@@ -94,7 +94,7 @@ LEVELS = ("campaign", "adset", "ad", "placement")
 def _placement_days(con) -> pd.DataFrame:
     """Account-wide placement days (publisher:position), summed over campaigns, from the campaign x placement x day
     backfill. An exclusion is set per placement, so the placement is the thing a rule pauses."""
-    n = lambda c: f"COALESCE(TRY_CAST(NULLIF({c}, '') AS DOUBLE), 0)"  # noqa: E731
+    n = lambda c: f"COALESCE(TRY_CAST(NULLIF({c}, '') AS DOUBLE), 0)"
     return con.execute(f"""
         SELECT CAST(date_start AS DATE) AS date, publisher_platform || ':' || platform_position AS cid,
                publisher_platform || ' ' || replace(platform_position, '_', ' ') AS nm,
@@ -132,14 +132,14 @@ def load_panel(con, be: float, hold_days: int = 3, level: str = "campaign") -> P
         a = d.groupby("date", as_index=False)[["spend", "purchase_value", "purchases"]].sum()
     a["date"] = pd.to_datetime(a.date)
     dates = pd.date_range(min(d.date.min(), a.date.min()), max(d.date.max(), a.date.max()))
-    piv = lambda col: d.pivot_table(index="cid", columns="date", values=col, aggfunc="sum").reindex(columns=dates, fill_value=0).fillna(0)  # noqa: E731
+    piv = lambda col: d.pivot_table(index="cid", columns="date", values=col, aggfunc="sum").reindex(columns=dates, fill_value=0).fillna(0)
     S = piv("spend")
     ids = list(S.index)
     names = d.sort_values("date").groupby("cid").nm.last().reindex(ids).fillna("").tolist()
     acc = a.groupby("date")[["spend", "purchase_value", "purchases"]].sum().reindex(dates, fill_value=0)
     try:
         cal = con.execute("SELECT event_name, start_date, end_date, status FROM main.sales_calendar").df()
-    except Exception:  # noqa: BLE001
+    except Exception:
         cal = None
     hold, on = sale_days(cal, dates, hold_days)
     return Panel(dates, ids, names, S.to_numpy(float), piv("purchase_value").reindex(ids).to_numpy(float),
@@ -325,7 +325,7 @@ def decisions(ctx: Context, fire: np.ndarray, g: dict, b: int, label_of, mode: s
 def early_read_cond(ctx: Context, a: int, b: int, early_days: int = 5, require_usable: bool = False,
                     label: str = "breakeven") -> tuple[np.ndarray, list, dict]:
     """label: breakeven (will it reach break-even by day 14) or baseline (will it beat the account's own ROAS)."""
-    from core.act import early_read  # noqa: PLC0415
+    from core.act import early_read
     p = ctx.p
     cond = np.zeros_like(p.S, dtype=bool)
     acct = pd.DataFrame({"date": p.dates, "spend": p.aS, "purchase_value": p.aV})

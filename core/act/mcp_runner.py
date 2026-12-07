@@ -110,7 +110,7 @@ def check_allowed(tool: str, args: dict) -> None:
     """Raise Refused unless this exact call is one the owner controls may make."""
     if not isinstance(args, dict):
         raise Refused("arguments must be an object")
-    digits = lambda v: isinstance(v, str) and v.isdigit()  # noqa: E731
+    digits = lambda v: isinstance(v, str) and v.isdigit()
     if tool == "ads_duplicate_entity":
         if set(args) != {"ad_account_id", "entity_type", "copy_requests"} or args.get("entity_type") != "ad":
             raise Refused("ads_duplicate_entity copies one ad: exactly ad_account_id, entity_type ad and copy_requests")
@@ -137,7 +137,8 @@ def check_allowed(tool: str, args: dict) -> None:
             except ValueError:
                 f = None
             ok = f == {"status": "PAUSED"} \
-                or (isinstance(f, dict) and set(f) == {"daily_budget"} and isinstance(f["daily_budget"], int) and f["daily_budget"] > 0
+                or (isinstance(f, dict) and set(f) == {"daily_budget"} and not isinstance(f["daily_budget"], bool)
+                    and isinstance(f["daily_budget"], int) and f["daily_budget"] > 0
                     and args["entity_type"] in ("campaign", "ad_set")) \
                 or (isinstance(f, dict) and set(f) == {"targeting"} and isinstance(f["targeting"], dict) and args["entity_type"] == "ad_set") \
                 or (args["entity_type"] == "ad_set" and value_rules_fields_ok(f))
@@ -236,7 +237,7 @@ def _banned_keys(x, path: str = "") -> None:
 
 def _check_launch(tool: str, args: dict) -> None:
     """The Launch screen's calls: only the keys its plan sends, nothing that switches anything on, ids that are ids."""
-    digits = lambda v: isinstance(v, str) and v.isdigit()  # noqa: E731
+    digits = lambda v: isinstance(v, str) and v.isdigit()
     need, opt = LAUNCH_KEYS[tool]
     keys = set(args) - {"hide_ui"}
     if not (need <= keys <= need | opt):
@@ -247,8 +248,8 @@ def _check_launch(tool: str, args: dict) -> None:
     if "ACTIVE" in json.dumps(args, ensure_ascii=False).upper().replace("INACTIVE", ""):
         raise Refused(f"{tool}: nothing in a launch call may say ACTIVE; everything is staged as a draft or paused")
     _banned_keys(args)
-    texts = lambda v, n=5: isinstance(v, list) and 1 <= len(v) <= n and all(isinstance(s, str) for s in v)  # noqa: E731
-    pos_int = lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0  # noqa: E731
+    texts = lambda v, n=5: isinstance(v, list) and 1 <= len(v) <= n and all(isinstance(s, str) for s in v)
+    pos_int = lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0
     if tool == "ads_create_campaign":
         if not str(args["objective"]).startswith("OUTCOME_") or args["buying_type"] != "AUCTION" \
                 or not isinstance(args["campaign_name"], str):
@@ -342,9 +343,9 @@ DEFAULT_MODEL = "claude-sonnet-5-5"   # the brand can set act.claude_model in it
 def model_for(root) -> str:
     """The Claude model for Meta reads: Settings > Models (core/models.py), else act.claude_model."""
     try:
-        from core import models  # noqa: PLC0415
+        from core import models
         m = models.choice(root, "meta_reads")["model"] or DEFAULT_MODEL
-    except Exception:  # noqa: BLE001
+    except Exception:
         m = DEFAULT_MODEL
     return m if re.fullmatch(r"[A-Za-z0-9._\[\]-]{2,64}", m) else DEFAULT_MODEL
 
@@ -383,7 +384,7 @@ def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin
     The claude.ai connectors load in the background, so a fresh session can find the Meta tool not there yet. That
     reply means no request reached Meta, so (and only then) the call is tried again, up to `retries` more times."""
     check_allowed(tool, args)                       # raises Refused before anything starts
-    from core import trace  # noqa: PLC0415  (core/trace.py: the budget gate, then one meter entry for the call)
+    from core import trace
     gate = trace.budget_gate(cwd, f"the Claude call {tool}") if cwd else None
     if gate:
         return {"ok": False, "tool": tool, "args": args, "response": None, "error": gate["error"], "seconds": 0,
@@ -408,7 +409,7 @@ def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin
 
 def _meter_set(m, r: dict, costs: list, **extra) -> None:
     """The call's real figures on its meter entry: Claude's own total_cost_usd (summed over tries), its token usage."""
-    from core import trace  # noqa: PLC0415
+    from core import trace
     tin, tout = trace.usage_tokens(r.get("usage"))
     res = {k: r.get(k) for k in ("ok", "error", "seconds", "tries", "refused_tools") if r.get(k) is not None}
     if "results" in r:
@@ -698,7 +699,7 @@ def parse_stream(stdout: str, items: list[dict]) -> dict:
 def run_pull(items: list[dict], *, cwd: str | Path | None = None, **kw) -> dict:
     """One headless session makes the plan's read-only calls (see _run_pull). Budget-gated and metered (core/trace.py):
     one model entry, with each Meta tool call the session's stream shows as a sub-entry."""
-    from core import trace  # noqa: PLC0415
+    from core import trace
     tools = ",".join(sorted({str(i.get("tool")) for i in items}))
     gate = trace.budget_gate(cwd, "the read-only Meta pull") if cwd else None
     if gate:

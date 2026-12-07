@@ -68,7 +68,7 @@ def _table_cols(con: duckdb.DuckDBPyConnection, schema: str, table: str) -> set[
     try:
         rows = con.execute(f"DESCRIBE {schema}.{table}").fetchall()
         return {str(r[0]).lower() for r in rows}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
 
 
@@ -82,7 +82,7 @@ def _has_google_csv_inputs(root: Path) -> bool:
             df = pd.read_csv(gfile, nrows=1)
             if not df.empty:
                 return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return False
 
@@ -92,7 +92,7 @@ def _has_google_config(root: Path) -> bool:
         cfg = ad_channels.config(root)
         g = cfg.get("google_ads") if isinstance(cfg, dict) else None
         return isinstance(g, dict) and bool(g)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -117,7 +117,7 @@ def _fallback_window(root: Path, db_path: Path, frm: str | None, to: str | None)
                         candidates.append(str(row[0])[:10])
             if candidates:
                 last_iso = max(candidates)
-        except Exception:  # noqa: BLE001
+        except Exception:
             last_iso = None
         finally:
             if con is not None:
@@ -218,7 +218,7 @@ def _read_channel_spend(
     # Fallback: landing CSVs exist on disk before sync populates main.channel_spend
     try:
         df = ad_channels.spend_rows(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         df = pd.DataFrame()
     if df is not None and not df.empty:
         df = df.copy()
@@ -433,7 +433,7 @@ def get_os_pulse(root: Path) -> dict:
     root = Path(root)
     try:
         desk_sum = coherence.cross_desk_summary(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         desk_sum = {}
     return _os_pulse(root, desk_sum)
 
@@ -522,7 +522,7 @@ def _os_pulse(root: Path, desk_sum: dict, pending: bool = False) -> dict:
 
 def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None, pulse: bool = True) -> dict:
     """Return the Overall Brand executive overview payload for [frm, to]."""
-    from core.console import api, founder_routes  # noqa: PLC0415
+    from core.console import api, founder_routes
 
     root = Path(root)
     db_path = root / "warehouse.duckdb"
@@ -532,7 +532,7 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
     if db_path.is_file():
         try:
             t = api.today(root, frm, to)
-        except Exception:  # noqa: BLE001
+        except Exception:
             t = {}
 
     if t and t.get("from") and t.get("to") and str(t.get("from")) != "None" and str(t.get("to")) != "None":
@@ -576,7 +576,7 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
         if db_path.is_file():
             try:
                 con = duckdb.connect(str(db_path), read_only=True)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 con = None
         by_ch, cs_daily, google_any_in_db = _read_channel_spend(con, root, frm_used, to_used)
         ga4, ga4_daily_sessions = _read_ga4(con, frm_used, to_used)
@@ -819,7 +819,7 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
                 }
             elif isinstance(rep, dict) and rep.get("why"):
                 founder_block = {"enabled": False, "why": rep.get("why")}
-    except Exception:  # noqa: BLE001
+    except Exception:
         founder_block = {"enabled": False}
 
     # 8. OS Pulse: Brand Brain + Coherence + 6-desk readiness. pulse=False leaves the cross-desk part pending: the

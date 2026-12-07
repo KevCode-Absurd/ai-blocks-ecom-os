@@ -38,9 +38,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.stats import bh, month_adjusted_index  # noqa: E402
-from core.engine.tuning import Tuning  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.stats import bh, month_adjusted_index
+from core.engine.tuning import Tuning
+from core.engine.workspace import Workspace
 
 BUYERS = re.compile(r"purchase|buyer|customer|client list|klaviyo|purchased", re.I)
 BOF = re.compile(r"add to cart|atc|initiate|checkout|view content|website visitor|all website|\bwv\b|visitors", re.I)

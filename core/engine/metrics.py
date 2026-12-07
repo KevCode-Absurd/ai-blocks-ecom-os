@@ -71,7 +71,7 @@ def load_cost_assumptions(path: str | Path | dict, source: str = "brand") -> Cos
         except (TypeError, ValueError):
             return default
 
-    from core.engine.post_purchase import state, truthy  # noqa: PLC0415
+    from core.engine.post_purchase import state, truthy
     on = state(rows)
     rto, ret, cb, rnr = on["cod_rto"], on["returns"], on["chargebacks"], on["refunds_no_return"]
     return CostAssumptions(
@@ -112,7 +112,7 @@ class MarginTable:
     """Category margin lookup with '*' wildcards; most specific row wins."""
 
     def __init__(self, df: pd.DataFrame):
-        from core.engine.products import normalize  # noqa: PLC0415
+        from core.engine.products import normalize
         df = normalize(df)
         self.rows = [
             (str(r.product_group), str(r.product_type), float(r.gross_margin_pct) / 100)

@@ -287,7 +287,7 @@ def card_text(c: dict) -> str:
 
 def default_embedder():
     """The cached Gemini embedder for the card library, or None when there is no key."""
-    from core.knowledge.embed import Embedder, api_key  # noqa: PLC0415 - keeps the retriever importable without httpx
+    from core.knowledge.embed import Embedder, api_key
 
     key = api_key()
     if not key:              # no key: skip reading the cache file at all

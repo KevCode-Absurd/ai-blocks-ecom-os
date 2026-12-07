@@ -81,14 +81,14 @@ query Stock($cursor: String) {
 # ------------------------------------------------------------------ the source
 
 def knobs(root: Path | None) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     return {k: t.get(f"stock.{k}", v) for k, v in DEFAULTS.items()}
 
 
 def source(root: Path) -> dict:
     """The stock block from connections.yaml, with route none when there is nothing to read."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     root = Path(root)
     try:
         blk = dict(connections.load(root).get("stock") or {})
@@ -107,7 +107,7 @@ def source(root: Path) -> dict:
 def _store_route(root: Path) -> str | None:
     """The brand's own store, when it can be read without any setup: a Shopify or WooCommerce key in .env, or a
     Shopify store read through the owner's signed-in Claude Shopify connector."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     try:
         conn = connections.load(root)
     except (ValueError, OSError):
@@ -121,7 +121,7 @@ def _store_route(root: Path) -> str | None:
         return "shopify_api"
     if env.get("WOO_CONSUMER_KEY") and env.get("WOO_CONSUMER_SECRET"):
         return "woocommerce_api"
-    from core.connect import shopify_mcp  # noqa: PLC0415
+    from core.connect import shopify_mcp
     ok, _dom = shopify_mcp.can_pull(root, conn)
     return "shopify_mcp" if ok else None
 
@@ -133,7 +133,7 @@ def _pick(cols, names) -> str | None:
 
 def read_stock(path: Path) -> pd.DataFrame:
     """inputs/stock.csv (any of the usual column names) as sku, on_hand, incoming, incoming_date, lead_time_days."""
-    from core.connect.sku_costs import key  # noqa: PLC0415
+    from core.connect.sku_costs import key
     raw = pd.read_csv(path, dtype=str)
     out = pd.DataFrame(index=raw.index)
     for std, names in ALIASES.items():
@@ -159,7 +159,7 @@ def read_stock(path: Path) -> pd.DataFrame:
 # ------------------------------------------------------------------ store readers (read only)
 
 def _http(method: str, url: str, headers: dict, body: dict | None):
-    import httpx  # noqa: PLC0415
+    import httpx
     with httpx.Client(timeout=60) as c:
         r = c.request(method, url, headers=headers, json=body)
         r.raise_for_status()
@@ -245,8 +245,8 @@ Fetch = Callable[[str], bytes]
 
 def sheet_csv_url(url: str) -> str:
     """An https link to a CSV. A Google Sheet's own link (.../spreadsheets/d/<id>/edit#gid=N) becomes its CSV export."""
-    import re  # noqa: PLC0415
-    from urllib.parse import urlparse  # noqa: PLC0415
+    import re
+    from urllib.parse import urlparse
     u = str(url or "").strip()
     pu = urlparse(u)
     if pu.scheme != "https" or not pu.hostname or "@" in pu.netloc or len(u) > 2000 or any(c.isspace() for c in u):
@@ -263,7 +263,7 @@ def sheet_csv_url(url: str) -> str:
 
 def fetch_url(url: str, timeout: int = 30) -> bytes:
     """GET an https file, at most MAX_STOCK_BYTES. Redirects must stay on https."""
-    import urllib.request  # noqa: PLC0415
+    import urllib.request
 
     class _Https(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -272,7 +272,7 @@ def fetch_url(url: str, timeout: int = 30) -> bytes:
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     req = urllib.request.Request(sheet_csv_url(url), headers={"User-Agent": "stock-reader/1.0", "Accept": "text/csv,*/*"})
-    with urllib.request.build_opener(_Https).open(req, timeout=timeout) as r:   # noqa: S310  (https only, checked above)
+    with urllib.request.build_opener(_Https).open(req, timeout=timeout) as r:
         data = r.read(MAX_STOCK_BYTES + 1)
     if len(data) > MAX_STOCK_BYTES:
         raise ValueError("the stock file is over 20 MB")
@@ -286,7 +286,7 @@ def table_from_bytes(data: bytes, name: str = "") -> pd.DataFrame:
     if name.lower().endswith((".xlsx", ".xlsm", ".xls")) or data[:2] == b"PK":
         try:
             return pd.read_excel(io.BytesIO(data), dtype=str)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise ValueError(f"could not read that Excel file: {type(e).__name__}") from None
     text = None
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
@@ -304,7 +304,7 @@ def table_from_bytes(data: bytes, name: str = "") -> pd.DataFrame:
 
 def map_columns(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """Any of the usual column names -> sku, on_hand, incoming, incoming_date, lead_time_days; and which column was used."""
-    import re  # noqa: PLC0415
+    import re
     raw = raw.rename(columns=lambda c: re.sub(r"[\s.-]+", "_", str(c).strip().lower()))   # "Variant SKU" -> variant_sku
     used = {std: _pick(raw.columns, names) for std, names in ALIASES.items()}
     if used["sku"] is None:
@@ -337,7 +337,7 @@ def save_stock(root: Path, df: pd.DataFrame, file: str = "inputs/stock.csv") -> 
 def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = None, mcp_run=None) -> dict:
     """Read the store's stock (or the shared stock file) into inputs/stock.csv (the old file is kept as a .bak).
     Read only on the store."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     root = Path(root)
     src = source(root)
     route = src["route"]
@@ -358,7 +358,7 @@ def pull(root: Path, transport: Transport | None = None, fetch: Fetch | None = N
         raise ValueError("stock: set the shop's address (stock.domain or store.domain in connections.yaml)")
     extra: dict = {}
     if route == "shopify_mcp":
-        from core.connect import shopify_mcp  # noqa: PLC0415
+        from core.connect import shopify_mcp
         r = (mcp_run or shopify_mcp.pull_stock)(root, domain)
         if not r.get("ok"):
             raise RuntimeError(f"Could not read stock through the Shopify connector: {r.get('error')}")
@@ -463,7 +463,7 @@ def source_info(root: Path, env_names: set[str]) -> dict:
 
 def plan_source(root: Path, route: str, fields: dict) -> dict:
     """Sources > Add a source > Stock: what to write in connections.yaml and what the owner must do."""
-    import re  # noqa: PLC0415
+    import re
     g = {k: str(v).strip() for k, v in (fields or {}).items() if v is not None and str(v).strip()}
     steps, slots, files = [], [], []
     if route == "csv":
@@ -504,22 +504,22 @@ def _ro(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return None
-    import duckdb  # noqa: PLC0415
+    import duckdb
     return duckdb.connect(str(p), read_only=True)
 
 
 def _q(con, sql: str, args=None) -> pd.DataFrame | None:
     try:
         return con.execute(sql, args or []).df()
-    except Exception:  # noqa: BLE001  (a brand without that table)
+    except Exception:
         return None
 
 
 def load_lines(root: Path, con) -> pd.DataFrame:
     """Order lines: order_date, sku (keyed), product_name, product_group, product_type, quantity, price, returned,
     status, utm_campaign, utm_content."""
-    from core.connect.sku_costs import key  # noqa: PLC0415
-    from core.engine.products import normalize  # noqa: PLC0415
+    from core.connect.sku_costs import key
+    from core.engine.products import normalize
     df = _q(con, "SELECT * FROM main.orders_enriched") if con is not None else None
     if df is None:
         p = Path(root) / "inputs" / "order_lines.csv"
@@ -546,7 +546,7 @@ def load_lines(root: Path, con) -> pd.DataFrame:
 
 def unit_costs(root: Path, today: date) -> dict[str, float]:
     """Latest unit cost per SKU on or before today, from inputs/sku_cogs.csv."""
-    from core.connect.sku_costs import key  # noqa: PLC0415
+    from core.connect.sku_costs import key
     p = Path(root) / "inputs" / "sku_cogs.csv"
     if not p.exists():
         return {}
@@ -561,7 +561,7 @@ def unit_costs(root: Path, today: date) -> dict[str, float]:
 
 
 def type_margins(root: Path) -> dict[tuple[str, str], float]:
-    from core.engine.products import normalize  # noqa: PLC0415
+    from core.engine.products import normalize
     p = Path(root) / "inputs" / "category_margins.csv"
     if not p.exists():
         return {}
@@ -691,7 +691,7 @@ def own_map(root: Path) -> pd.DataFrame | None:
     p = Path(root) / "inputs" / "ad_products.csv"
     if not p.exists():
         return None
-    from core.connect.sku_costs import key  # noqa: PLC0415
+    from core.connect.sku_costs import key
     m = pd.read_csv(p, dtype=str).fillna("")
     if "entity_id" not in m:
         return None
@@ -705,7 +705,7 @@ def own_map(root: Path) -> pd.DataFrame | None:
 def ad_weights(ads: pd.DataFrame, lines: pd.DataFrame, rates: pd.DataFrame, ms, mapping: pd.DataFrame | None,
                today: date) -> dict[str, tuple[dict[str, float], str]]:
     """ad_id -> ({sku: weight summing to 1}, how it was found)."""
-    from core.engine.products import focus_from_name  # noqa: PLC0415
+    from core.engine.products import focus_from_name
     t = pd.Timestamp(today)
     recent = lines[(lines.order_date >= t - pd.Timedelta(days=90)) & (lines.order_date < t)]
     mix = recent.groupby("sku").price.sum()
@@ -955,7 +955,7 @@ def _empty(src: dict, why: str = "") -> dict:
 
 
 def _frame(root: Path, today: date | None = None) -> dict:
-    from core.engine.products import matchers  # noqa: PLC0415
+    from core.engine.products import matchers
     root = Path(root)
     src = source(root)
     if src["route"] == "none":
@@ -983,9 +983,9 @@ def _frame(root: Path, today: date | None = None) -> dict:
     finally:
         if con is not None:
             con.close()
-    from core.console.api import breakeven  # noqa: PLC0415
+    from core.console.api import breakeven
     be = breakeven(root)
-    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    from core.engine.currency import brand_currency, symbol
     tk = proposals(ad, sets, cov, k, today, int(k["spend_days"]), be, budgets, symbol(brand_currency(root)))
     return {"src": src, "k": k, "today": today, "cov": cov, "ad": ad, "sets": sets, "tickets": tk, "be": be,
             "stock_mtime": datetime.fromtimestamp(src["path"].stat().st_mtime).isoformat(timespec="minutes")}
@@ -1016,7 +1016,7 @@ def stock(root: Path, today: date | None = None) -> dict:
     spend = float(ad.spend.sum()) if len(ad) else 0.0
     by_status = {s: round(float((ad[f"share_{s}"] * ad.spend).sum()), 0) if len(ad) else 0 for s in (*STATUSES, "untracked")}
     sold_share = by_status["sold_out"] / spend if spend else 0
-    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    from core.engine.currency import brand_currency, symbol
     sym = symbol(brand_currency(root))
     take = (f"{sym}{by_status['sold_out']:,.0f} of the last {k['spend_days']} days' ad spend ({sold_share:.0%}) went to products that are "
             f"sold out" if spend else "No ad spend in the window") + (
@@ -1048,9 +1048,10 @@ def sets_csv(root: Path, today: date | None = None) -> tuple[bytes, str, str]:
     f = _frame(root, today)
     if "empty" in f:
         raise ValueError("No stock source yet: add one on the Sources screen.")
-    buf = io.StringIO()
-    sets_frame(f["cov"]).to_csv(buf, index=False)
-    return buf.getvalue().encode("utf-8"), "text/csv", f"product_sets_{f['today']}.csv"
+    from core.common import render_safe_csv
+    df = sets_frame(f["cov"])
+    csv_text = render_safe_csv(list(df.columns), df.values.tolist())
+    return csv_text.encode("utf-8"), "text/csv", f"product_sets_{f['today']}.csv"
 
 
 def propose(root: Path, today: date | None = None) -> dict:

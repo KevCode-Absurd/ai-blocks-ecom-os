@@ -36,8 +36,10 @@ MAX_IDS = 80
 
 
 def person(by: str | None) -> str:
-    """'owner' for this computer (or no email); else 'p-<12 hex>' from the email."""
+    """'owner' for this computer (or no email); 'password-session' for web password; else 'p-<12 hex>' from email."""
     s = str(by or "").strip().lower()
+    if s == "password sign-in":
+        return "password-session"
     if not s or s == "owner" or "@" not in s:
         return "owner"
     return "p-" + hashlib.sha256(s.encode()).hexdigest()[:12]

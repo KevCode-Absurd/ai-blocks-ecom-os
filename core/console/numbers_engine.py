@@ -25,7 +25,7 @@ from core.console.desk_routes import get as route_get
 
 def live_snapshot(root: Path, frm: str, to: str, *, today_str: str | None = None) -> tuple[bool, dict | None, dict]:
     """Return (includes_today, fresh_snapshot_or_none, raw_snap_info) for a date range [frm, to]."""
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     today_s = today_str or str(pd.Timestamp.today().date())
     inc = bool(str(frm)[:10] <= today_s <= str(to)[:10])
     if not inc:
@@ -39,7 +39,7 @@ def overlay_meta_account(df: pd.DataFrame, snap: dict | None, today_str: str, *,
     """Replace today's stale/missing account-level Meta row with live_today.json when live spend is fresher."""
     if not isinstance(snap, dict):
         return df
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     lm = snap.get("meta") or {}
     if not lm:
         return df
@@ -156,7 +156,7 @@ def _chk(cid: str, name: str, ok: bool, expected, actual, *, tol: float = 1.0, s
 
 def verify_window(root: Path, frm: str, to: str) -> dict:
     """Verify mathematical and cross-screen consistency across Overview, Profit, and Founder for [frm, to]."""
-    from core.console import api, founder_routes  # noqa: PLC0415
+    from core.console import api, founder_routes
 
     root = Path(root)
     today_s = date.today().isoformat()
@@ -353,7 +353,7 @@ def write_last_verify(root: Path) -> dict | None:
         tmp.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(p)
         return res
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 

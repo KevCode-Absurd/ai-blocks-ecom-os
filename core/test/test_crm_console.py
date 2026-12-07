@@ -18,7 +18,7 @@ import pytest
 from core.console import access, desk_routes
 from core.crm import docs, onboard, public
 from core.crm.store import CRM
-from core.test.test_console_access import _call, _server, brand  # noqa: F401  (fixture)
+from core.test.test_console_access import _call, _server
 
 CF = {"Host": "console.example.com", "Cf-Connecting-Ip": "203.0.113.7", "Cf-Ray": "abc", "X-Forwarded-Proto": "https"}
 PW = "correct horse battery"

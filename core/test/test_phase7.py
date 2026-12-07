@@ -8,7 +8,6 @@ import hmac
 import json
 import time
 from datetime import date, timedelta
-from pathlib import Path
 from urllib.parse import quote
 
 import numpy as np

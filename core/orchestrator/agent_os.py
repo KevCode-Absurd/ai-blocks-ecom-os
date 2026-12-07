@@ -264,7 +264,7 @@ def save_recipient(root: Path, rec_payload: dict) -> dict:
 def _fmt_money(root: Path, val: float, sign: bool = False) -> str:
     try:
         return cur_mod.fmt_money(val, root, sign=sign)
-    except Exception:  # noqa: BLE001
+    except Exception:
         s = "+" if sign and val > 0 else ("−" if val < 0 else "")
         return f"{s}₹{abs(val):,.0f}"
 
@@ -290,9 +290,9 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
         return out
 
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         con = duckdb.connect(str(wh), read_only=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return out
 
     try:
@@ -301,7 +301,7 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
             r_be = con.execute("SELECT avg(breakeven_roas) FROM main.daily_summary WHERE breakeven_roas > 0").fetchone()
             if r_be and r_be[0]:
                 out["breakeven_roas"] = round(float(r_be[0]), 2)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         r_max = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account' AND spend > 0").fetchone()
@@ -333,7 +333,7 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
             if r_st:
                 out["store_orders"] = int(r_st[0] or 0)
                 out["store_revenue"] = round(float(r_st[1] or 0.0), 2)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         # Top winning campaign & biggest leak on latest day
@@ -380,7 +380,7 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
                 {"id": str(r[0]), "status": str(r[1]), "at": str(r[2])[:16], "note": str(r[3] or "")}
                 for r in led
             ]
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     finally:
         con.close()
@@ -393,7 +393,7 @@ def _simulator_enrich_actions(root: Path, actions: list[dict], be_roas: float) -
     sim_by_name: dict[str, dict] = {}
     sim_90_by_name: dict[str, dict] = {}
     try:
-        from core.sim import live_forecast  # noqa: PLC0415
+        from core.sim import live_forecast
         ov30 = live_forecast.get_live_overview(root, horizon_days=30)
         for c in (ov30.get("campaigns") or []):
             nm = str(c.get("name") or "").lower().strip()
@@ -404,7 +404,7 @@ def _simulator_enrich_actions(root: Path, actions: list[dict], be_roas: float) -
             nm = str(c.get("name") or "").lower().strip()
             if nm:
                 sim_90_by_name[nm] = c
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     for act in actions:
@@ -534,7 +534,7 @@ def _collect_specialist_proposals(root: Path, snap: dict) -> list[dict]:
 
     # 3. Creative Studio Specialist: proactive creative refresh from Simulator Vector Space
     try:
-        from core.sim import proposed_sim  # noqa: PLC0415
+        from core.sim import proposed_sim
         prop = proposed_sim.get_proposals(root, horizon_days=30)
         best_p = next((p for p in (prop.get("proposals") or []) if float((p.get("summary") or {}).get("extra_gp") or 0) > 0), None)
         if best_p:
@@ -553,7 +553,7 @@ def _collect_specialist_proposals(root: Path, snap: dict) -> list[dict]:
                 "status": "waiting",
                 "next_route": "#simulator",
             })
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     # 4. Store & Profit Specialist: data freshness or margin watch
@@ -804,7 +804,7 @@ def deliver_comms(root: Path, role: str = "founder", channel: str | None = None,
         delivered = True
         status_note = f"Queued/previewed for {ch} ({'dry-run/offline safe' if (dry_run or ai_off) else 'in-app inbox'})."
     elif ch == "slack":
-        from core.console import control_plane_routes as cpr  # noqa: PLC0415
+        from core.console import control_plane_routes as cpr
         env_map = cpr._parse_env_file(root / ".env")
         webhook = address if address.startswith("http") else (env_map.get("SLACK_WEBHOOK_URL") or os.environ.get("SLACK_WEBHOOK_URL") or "")
         if not webhook:
@@ -820,7 +820,7 @@ def deliver_comms(root: Path, role: str = "founder", channel: str | None = None,
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     delivered = 200 <= resp.status < 300
                     status_note = f"Delivered to Slack (HTTP {resp.status})."
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 status_note = f"Slack webhook failed: {exc}"
     elif ch == "email":
         status_note = f"Email brief staged for {address or 'configured SMTP_USER'} (configure SMTP_HOST in Control Plane for live SMTP send)."

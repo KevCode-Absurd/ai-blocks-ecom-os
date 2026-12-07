@@ -58,9 +58,9 @@ def _goal_yaml(root: Path) -> dict:
     if not p.exists():
         return {}
     try:
-        import yaml  # noqa: PLC0415
+        import yaml
         d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except Exception:  # noqa: BLE001  (a broken goal file: fall back to the pack default)
+    except Exception:
         return {}
     return d.get("goal") or d
 
@@ -104,19 +104,19 @@ def _mtime(p: Path) -> float:
 
 
 def _defaults(root: Path) -> dict:
-    from core.console import manager  # noqa: PLC0415  (its break-even is cached per warehouse)
+    from core.console import manager
     be = None
     try:
-        be = manager._breakeven(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        be = manager._breakeven(root)
+    except Exception:
         be = None
     share, step = 1.0, HARD_STEP_CEILING
     try:
-        from core.console.api import tuning  # noqa: PLC0415
+        from core.console.api import tuning
         t = tuning(root)
         share = float(t.get("decisions.pause_share_of_breakeven", 1.0) or 1.0)
         step = float(t.get("decisions.scale_step_pct", HARD_STEP_CEILING) or HARD_STEP_CEILING)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     bb = Path(root) / "brand_brain.json"
     try:
@@ -217,9 +217,9 @@ def save(root: Path, body: dict, by: str = "owner") -> dict:
     p.write_text(json.dumps({"order": order, "floors": floors, "by": by,
                              "at": datetime.now().isoformat(timespec="seconds")}, indent=1), encoding="utf-8")
     try:
-        from core.console import insights  # noqa: PLC0415  (rankings follow the goal: drop cached analyses)
+        from core.console import insights
         insights.clear_cache()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return get(root)
 

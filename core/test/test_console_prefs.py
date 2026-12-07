@@ -35,9 +35,9 @@ def test_each_person_has_their_own_file_without_their_email_in_the_name(tmp_path
 
 
 def test_route_is_open_to_viewers_and_wired():
+    from core.console import router
     assert access.POST_ROLES["prefs"][0] == "viewer"
-    src = (Path(prefs.__file__).with_name("serve.py")).read_text(encoding="utf-8")
-    assert src.count('if p == "prefs"') == 2                                # GET and POST
+    assert "prefs" in router.GET_ROUTES and "prefs" in router.POST_ROUTES
 
 
 def test_kit_loads_before_the_screens_and_hooks_the_rail():

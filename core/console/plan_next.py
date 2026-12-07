@@ -91,11 +91,11 @@ _s = insights
 
 
 def _f(v) -> float:
-    return insights._f(v)  # noqa: SLF001
+    return insights._f(v)
 
 
 def _r(v, nd=2):
-    return insights._r(v, nd)  # noqa: SLF001
+    return insights._r(v, nd)
 
 
 def _nd(c) -> int:
@@ -138,7 +138,7 @@ def _item(sl: dict, c, camps: dict) -> dict:
 def _dim(df: pd.DataFrame, key, c, label=None, days: int | None = None, n: int = N_ITEMS, keep_small: bool = False,
          split: bool = True) -> dict:
     """One dimension per period: the items (top by spend, then ranked by the goal metric), the baseline, the slices."""
-    label = label or insights._label  # noqa: SLF001
+    label = label or insights._label
     out, raw = {}, {}
     if df is None or df.empty:
         return {"periods": {}, "slices": {}}
@@ -146,8 +146,8 @@ def _dim(df: pd.DataFrame, key, c, label=None, days: int | None = None, n: int =
         if part.empty or float(part["spend"].sum()) <= 0:
             continue
         d = days if days is not None and name == "all" else (part["date"].nunique() if "date" in part else (days or 30))
-        base = insights._sums(part)  # noqa: SLF001
-        sl = insights._slices(part, key, c, base, max(int(d), 1), label)  # noqa: SLF001
+        base = insights._sums(part)
+        sl = insights._slices(part, key, c, base, max(int(d), 1), label)
         if not sl:
             continue
         camps = {}
@@ -156,7 +156,7 @@ def _dim(df: pd.DataFrame, key, c, label=None, days: int | None = None, n: int =
             camps = {k: v for k, v in g.items()}
         big = [s for s in sl if keep_small or s["share"] >= MIN_SHARE] or sl[:3]
         items = _order([_item(s, c, camps) for s in big[:n if name == "all" else N_SPLIT]], c)
-        out[name] = {"baseline": _r(insights._val(base, c.metric), _nd(c)), "items": items}  # noqa: SLF001
+        out[name] = {"baseline": _r(insights._val(base, c.metric), _nd(c)), "items": items}
         raw[name] = sl
     return {"periods": out, "slices": raw}
 
@@ -167,7 +167,7 @@ def _chart(cid: str, title: str, dim: dict, c, what: str, help_: str | None = No
         return None
     sl = dim["slices"].get("all") or []
     return {"id": cid, "title": title, "kind": kind, "metric": c.metric, "help": help_, "note": note,
-            "takeaway": insights._takeaway([s for s in sl if s["share"] >= MIN_SHARE] or sl, c, what),  # noqa: SLF001
+            "takeaway": insights._takeaway([s for s in sl if s["share"] >= MIN_SHARE] or sl, c, what),
             "periods": dim["periods"]}
 
 
@@ -178,15 +178,15 @@ def _firm(sl: list[dict], direction: str) -> list[dict]:
 
 
 def _mt(v, c) -> str:
-    return insights._mtxt(v, c.metric)  # noqa: SLF001
+    return insights._mtxt(v, c.metric)
 
 
 def _inr(v) -> str:
-    return insights._inr(v)  # noqa: SLF001
+    return insights._inr(v)
 
 
 def _pct(v) -> str:
-    return insights._pct(v)  # noqa: SLF001
+    return insights._pct(v)
 
 
 def _vs(s: dict, c) -> str:
@@ -204,28 +204,28 @@ def _placements(con, c) -> pd.DataFrame:
            "coalesce(platform_position, 'unknown') pos, attribution_setting, "
            + ", ".join(f"coalesce(try_cast({k} AS DOUBLE), 0) {k}" for k in insights.SUMS)
            + " FROM raw.meta_campaign_daily_by_placement WHERE CAST(date_start AS VARCHAR) BETWEEN ? AND ?")
-    if not insights._cols(con, "raw", "meta_campaign_daily_by_placement"):  # noqa: SLF001
+    if not insights._cols(con, "raw", "meta_campaign_daily_by_placement"):
         return pd.DataFrame()
-    df = insights._q(con, insights._one_sql(sql, "campaign_id", ["campaign_id", "date", "pf", "pos"]), [c.frm, c.to])  # noqa: SLF001
+    df = insights._q(con, insights._one_sql(sql, "campaign_id", ["campaign_id", "date", "pf", "pos"]), [c.frm, c.to])
     if df.empty:
         return df
-    df = insights._gp(df, c)  # noqa: SLF001
+    df = insights._gp(df, c)
     df["sale"] = df["date"].str[:10].isin(c.promo)
     return df
 
 
 def _adset_meta(con) -> pd.DataFrame:
-    cols = insights._cols(con, "main", "adset_audiences")  # noqa: SLF001
+    cols = insights._cols(con, "main", "adset_audiences")
     if not cols:
         return pd.DataFrame(columns=["adset_id", "audience_type", "funnel_stage", "budget_level"])
-    return insights._q(con, "SELECT " + insights._sel(cols, {  # noqa: SLF001
+    return insights._q(con, "SELECT " + insights._sel(cols, {
         "adset_id": ("adset_id", "CAST(adset_id AS VARCHAR)"), "audience_type": ("audience_type", "coalesce(audience_type, 'unknown')"),
         "funnel_stage": ("funnel_stage", "coalesce(funnel_stage, 'unknown')"),
         "budget_level": ("budget_level", "budget_level")}) + " FROM main.adset_audiences")
 
 
 def _elements(con) -> pd.DataFrame:
-    cols = insights._cols(con, "main", "ad_elements")  # noqa: SLF001
+    cols = insights._cols(con, "main", "ad_elements")
     want = [k for k in ELEMENTS if k in cols]
     if "el_angle" not in cols or not want:
         return pd.DataFrame()
@@ -235,12 +235,12 @@ def _elements(con) -> pd.DataFrame:
 
 def _taxonomy() -> dict:
     try:
-        from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+        from core.engine.workspace import AGENT_DIR
         t = json.loads((AGENT_DIR / "skills" / "creative-intel" / "taxonomy.json").read_text(encoding="utf-8"))
         out = {k: v.get("values") for k, v in (t.get("fields") or {}).items() if isinstance(v, dict) and v.get("values")}
         out.update({k: v.get("values") for k, v in (t.get("v2_fields") or {}).items() if isinstance(v, dict) and v.get("values")})
         return {k: [x for x in vals if x not in ("other", "mixed")] for k, vals in out.items()}
-    except Exception:  # noqa: BLE001  (no agent folder: the built-in list)
+    except Exception:
         return FALLBACK_TAXONOMY
 
 
@@ -262,7 +262,7 @@ def _fatigue(ads: pd.DataFrame, c) -> dict | None:
     d["age"] = (pd.to_datetime(d["date"]) - pd.to_datetime(d["ad_id"].map(launched))).dt.days
     d["wk"] = d["age"] // 7
     w = d.groupby(["ad_id", "wk"])[cols].sum().reset_index()
-    tot = insights._sums(ads)  # noqa: SLF001
+    tot = insights._sums(ads)
     acct_roas = tot["purchase_value"] / tot["spend"] if tot["spend"] else None
     # the curve: weeks 0-1 pooled as the base
     f14 = d[d["age"] < WINNER_DAYS].groupby("ad_id")[cols].sum()
@@ -300,10 +300,10 @@ def _fatigue(ads: pd.DataFrame, c) -> dict | None:
         if life is None:
             ages = d.loc[d["ad_id"] == ad, "age"]
             life = int(ages.max()) + 1
-            if str(d.loc[d["ad_id"] == ad, "date"].max()) >= insights._day(last_day, -6):  # noqa: SLF001
+            if str(d.loc[d["ad_id"] == ad, "date"].max()) >= insights._day(last_day, -6):
                 running += 1
         lives.append(life)
-    recent = ads[(ads["date"].str[:10] >= insights._day(c.to, -(RECENT_DAYS - 1))) & (ads["spend"] > 0)]  # noqa: SLF001
+    recent = ads[(ads["date"].str[:10] >= insights._day(c.to, -(RECENT_DAYS - 1))) & (ads["spend"] > 0)]
     live_core = None
     if not recent.empty:
         by = recent.groupby("ad_id")["spend"].sum().sort_values(ascending=False)
@@ -375,11 +375,11 @@ def _structure(ads: pd.DataFrame, meta: pd.DataFrame, c) -> dict:
     n_sets = live.groupby("campaign_id")["adset_id"].nunique()
     lv = {}
     if not meta.empty and "budget_level" in meta:
-        lv = {str(k): insights._norm_level(v) for k, v in zip(meta["adset_id"], meta["budget_level"])}  # noqa: SLF001
+        lv = {str(k): insights._norm_level(v) for k, v in zip(meta["adset_id"], meta["budget_level"])}
     df = ads.assign(
         budget=ads["adset_id"].map(lambda x: lv.get(str(x)) or "Unknown"),
-        ads_bucket=ads["adset_id"].map(lambda x: insights._bucket(int(n_ads.get(x, 0)), [(2, "1-2 ads per ad set"), (5, "3-5 ads per ad set")], "6+ ads per ad set")),  # noqa: SLF001
-        sets_bucket=ads["campaign_id"].map(lambda x: insights._bucket(int(n_sets.get(x, 0)), [(1, "1 ad set"), (3, "2-3 ad sets")], "4+ ad sets")))  # noqa: SLF001
+        ads_bucket=ads["adset_id"].map(lambda x: insights._bucket(int(n_ads.get(x, 0)), [(2, "1-2 ads per ad set"), (5, "3-5 ads per ad set")], "6+ ads per ad set")),
+        sets_bucket=ads["campaign_id"].map(lambda x: insights._bucket(int(n_sets.get(x, 0)), [(1, "1 ad set"), (3, "2-3 ad sets")], "4+ ad sets")))
     return {"budget": _dim(df, "budget", c, label=lambda k: {"CBO": "CBO campaigns", "ABO": "ABO campaigns"}.get(str(k), "Budget level unknown")),
             "ads": _dim(df, "ads_bucket", c, label=str, keep_small=True),
             "sets": _dim(df, "sets_bucket", c, label=lambda k: f"Campaigns with {k}", keep_small=True)}
@@ -389,36 +389,36 @@ def _structure(ads: pd.DataFrame, meta: pd.DataFrame, c) -> dict:
 
 def board(root: Path, money: bool = True) -> dict:
     root = Path(root)
-    return insights._cached(insights._cache_key(root, "plan_board", bool(money)), lambda: _board(root, money))  # noqa: SLF001
+    return insights._cached(insights._cache_key(root, "plan_board", bool(money)), lambda: _board(root, money))
 
 
 def _context(root: Path, con, money: bool):
-    last = insights._last_date(con)  # noqa: SLF001
+    last = insights._last_date(con)
     if last is None:
         raise ValueError("no Meta days in the warehouse yet")
-    return insights._context(root, con, "account", insights._day(last, -(LONG_DAYS - 1)), last, None, money)  # noqa: SLF001
+    return insights._context(root, con, "account", insights._day(last, -(LONG_DAYS - 1)), last, None, money)
 
 
 def _board(root: Path, money: bool) -> dict:
     t0 = time.perf_counter()
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         c = _context(root, con, money)
-        ads = insights._ad_frame(con, c)  # noqa: SLF001
+        ads = insights._ad_frame(con, c)
         meta = _adset_meta(con)
-        cm = insights._once(root, "creative_meta", lambda: insights._creative_meta(con))  # noqa: SLF001
+        cm = insights._once(root, "creative_meta", lambda: insights._creative_meta(con))
         el = _elements(con)
         pl = _placements(con, c)
-        ag, ag_w = insights._monthly(con, c, "meta_campaign_monthly_by_age_gender", ["age", "gender"])  # noqa: SLF001
-        rg, rg_w = insights._monthly(con, c, "meta_campaign_monthly_by_region", ["region"])  # noqa: SLF001
+        ag, ag_w = insights._monthly(con, c, "meta_campaign_monthly_by_age_gender", ["age", "gender"])
+        rg, rg_w = insights._monthly(con, c, "meta_campaign_monthly_by_region", ["region"])
         # the budget and copy sections are insights' own (what analyse() runs for the same window)
-        bsec = insights._sec_budget(root, con, c, ads, {}, {"live": []}, False)  # noqa: SLF001
-        csec = insights._sec_copy(c, ads, cm, False)  # noqa: SLF001
+        bsec = insights._sec_budget(root, con, c, ads, {}, {"live": []}, False)
+        csec = insights._sec_copy(c, ads, cm, False)
     finally:
         con.close()
-    tot = insights._sums(ads) if not ads.empty else {k: 0.0 for k in insights.SUMS} | {"gross_profit": None}  # noqa: SLF001
+    tot = insights._sums(ads) if not ads.empty else {k: 0.0 for k in insights.SUMS} | {"gross_profit": None}
     first = max(c.frm, str(ads["date"].min())[:10]) if not ads.empty else c.frm   # the history may be shorter than a year
-    days = insights._ndays(first, c.to)  # noqa: SLF001
+    days = insights._ndays(first, c.to)
     periods = {"all": {"days": days, "spend": _r(tot["spend"], 0)}}
     if not ads.empty:
         for name, part in list(_periods(ads))[1:]:
@@ -427,17 +427,17 @@ def _board(root: Path, money: bool) -> dict:
     blocks = [_who(ads, meta, ag, ag_w, rg, rg_w, c), _where(pl, c), _what(ads, cm, el, c, fz),
               _how(ads, meta, bsec, c, fz)]
     numbers = {"spend": _r(tot["spend"], 0), "purchases": _r(tot["purchases"], 0), "revenue": _r(tot["purchase_value"], 0),
-               "roas": _r(insights._val(tot, "roas"), 2), "cpa": _r(insights._val(tot, "cpa"), 0),  # noqa: SLF001
-               "value": _r(insights._val(tot, c.metric), _nd(c)),  # noqa: SLF001
+               "roas": _r(insights._val(tot, "roas"), 2), "cpa": _r(insights._val(tot, "cpa"), 0),
+               "value": _r(insights._val(tot, c.metric), _nd(c)),
                "per_month": fz.get("per_month") if fz else None, "life_days": fz.get("life_days") if fz else None,
                "campaigns": int(ads.loc[ads["spend"] > 0, "campaign_id"].nunique()) if not ads.empty else 0}
     if c.money and c.win is not None:
-        numbers["poas"] = _r(insights._val(tot, "poas"), 2)  # noqa: SLF001
+        numbers["poas"] = _r(insights._val(tot, "poas"), 2)
     bps = _blueprints(blocks, numbers, c)
     pqueue = _production_queue(blocks, numbers)
     return {"as_of": c.last, "window": {"from": first, "to": c.to, "days": days}, "metric": c.metric,
             "effect_unit": c.unit, "goal": {"first": c.first, "mode_line": c.goal.get("mode_line")},
-            "baseline": _r(insights._val(tot, c.metric), _nd(c)), "confidence_rule": insights.CONFIDENCE_RULE,  # noqa: SLF001
+            "baseline": _r(insights._val(tot, c.metric), _nd(c)), "confidence_rule": insights.CONFIDENCE_RULE,
             "periods": periods, "period_names": PERIOD_NAMES, "numbers": numbers, "blocks": blocks,
             "blueprints": bps, "production_queue": pqueue,
             "copy": {"takeaway": csec.get("takeaway"), "findings": [{"text": f["text"], "dir": f["direction"], "conf": f["confidence"]}
@@ -581,7 +581,7 @@ def _lead(cands: list[tuple[dict, str]], c, fallback: str) -> str:
     if not best:
         return fallback
     s, _ = best[0]
-    return insights._text(s, c, "for the account")  # noqa: SLF001
+    return insights._text(s, c, "for the account")
 
 
 def _who(ads, meta, ag, ag_w, rg, rg_w, c) -> dict:
@@ -591,9 +591,9 @@ def _who(ads, meta, ag, ag_w, rg, rg_w, c) -> dict:
         df["funnel_stage"] = df["funnel_stage"].fillna("unknown")
     aud = _dim(df, "audience_type", c)
     fun = _dim(df, "funnel_stage", c, label=lambda k: f"Funnel stage {k}")
-    lab = lambda k: f"{insights.GENDER.get(str(k[1]), insights._label(k[1]))} {k[0]}"  # noqa: E731, SLF001
+    lab = lambda k: f"{insights.GENDER.get(str(k[1]), insights._label(k[1]))} {k[0]}"
     age = _dim(ag, ["age", "gender"], c, label=lab, days=ag_w["days"], split=False) if not ag.empty else {"periods": {}, "slices": {}}
-    gen = _dim(ag, "gender", c, label=lambda k: insights.GENDER.get(str(k), insights._label(k)), days=ag_w["days"], split=False) if not ag.empty else {"periods": {}, "slices": {}}  # noqa: SLF001
+    gen = _dim(ag, "gender", c, label=lambda k: insights.GENDER.get(str(k), insights._label(k)), days=ag_w["days"], split=False) if not ag.empty else {"periods": {}, "slices": {}}
     charts = [_chart("audiences", "Audience type", aud, c, "audience", "Broad, interest, lookalike, retargeting and past buyers, by ad set. [[audiences]]"),
               _chart("funnel", "Funnel stage", fun, c, "funnel stage", "Top (TOF), middle (MOF) and bottom (BOF) of the funnel. [[funnel-stage]]"),
               _chart("age_gender", "Age and gender", age, c, "age and gender", "Meta gives age and gender by whole month. [[age-gender]]",
@@ -605,8 +605,8 @@ def _who(ads, meta, ag, ag_w, rg, rg_w, c) -> dict:
             reg = _chart("regions", "Regions", _dim(rg, "region", c, days=rg_w["days"], split=False), c, "region",
                          "Spend and sales by region, by whole month. [[regions-devices]]")
         else:
-            base = insights._sums(rg)  # noqa: SLF001
-            sl = insights._slices(rg, "region", c, base, rg_w["days"])  # noqa: SLF001
+            base = insights._sums(rg)
+            sl = insights._slices(rg, "region", c, base, rg_w["days"])
             cc = rg[rg["spend"] > 0].groupby("region")["campaign_id"].nunique().to_dict()
             items = [{"label": s["label"], "key": str(s["key"]), "value": _r(s["share"], 3), "share": _r(s["share"], 3),
                       "spend": _r(s["spend"], 0), "n": None, "camps": int(cc.get(s["key"], 0)), "conf": None, "dir": None, "eff": None}
@@ -638,7 +638,7 @@ def _who(ads, meta, ag, ag_w, rg, rg_w, c) -> dict:
 
 
 def _where(pl, c) -> dict:
-    dim = _dim(pl, ["pf", "pos"], c, label=insights._placement_label) if not pl.empty else {"periods": {}, "slices": {}}  # noqa: SLF001
+    dim = _dim(pl, ["pf", "pos"], c, label=insights._placement_label) if not pl.empty else {"periods": {}, "slices": {}}
     sl = dim["slices"].get("all", [])
     good, bad = _firm(sl, "good"), _firm(sl, "bad")
     nxt = []
@@ -687,8 +687,8 @@ def _what(ads, cm, el, c, fz) -> dict:
         return _block("what", "What", [], "No creative data yet.", [], gaps=[], fatigue=None, tagged_share=None)
     df = ads.merge(cm[["ad_id", "format", "video_lengths_s"]], on="ad_id", how="left")
     df["format"] = df["format"].fillna("unknown")
-    df["length"] = [(insights._length_bucket(v) if f == "video" else None) for v, f in zip(df["video_lengths_s"], df["format"])]  # noqa: SLF001
-    fmt = _dim(df, "format", c, label=lambda k: insights.FORMAT.get(str(k), insights._label(k)))  # noqa: SLF001
+    df["length"] = [(insights._length_bucket(v) if f == "video" else None) for v, f in zip(df["video_lengths_s"], df["format"])]
+    fmt = _dim(df, "format", c, label=lambda k: insights.FORMAT.get(str(k), insights._label(k)))
     vid = df[df["length"].notna()]
     ln = _dim(vid, "length", c, label=lambda k: f"Videos {str(k).lower()}") if not vid.empty else {"periods": {}, "slices": {}}
     charts = [_chart("formats", "Formats", fmt, c, "format", "Video, image, carousel and catalogue ads. [[creatives]]"),
@@ -815,7 +815,7 @@ def _how(ads, meta, bsec, c, fz) -> dict:
         learned = bsec.get("learned_step") or {}
         if learned.get("firm") and learned.get("step_pct"):
             step_pct = _f(learned["step_pct"])
-        band = insights._band(step_pct)  # noqa: SLF001
+        band = insights._band(step_pct)
         here = next((i for i in items if i["label"] == f"Raises of {band}" and i["n"] and i["value"] is not None), None)
         nxt.append(f"Raise budgets by up to {step_pct:g}% at a time"
                    + (f" (here {here['label'].lower()} held ROAS {round(here['value'] * here['n'])} of {here['n']} times)." if here else "."))
@@ -853,7 +853,7 @@ def _losers(items: list[dict]) -> list[dict]:
 
 
 def _val_txt(v, metric) -> str:
-    return insights._mtxt(v, metric)  # noqa: SLF001
+    return insights._mtxt(v, metric)
 
 
 def _d(iso) -> str:
@@ -887,10 +887,10 @@ def _alloc(n: int, weights: dict) -> dict:
 
 def _top_copy(root: Path, c, money: bool, n: int = 3) -> list[dict]:
     """The headlines and opening lines of the ads that sold best (spend of 3 purchases or more at the account's cost)."""
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        cm = insights._once(root, "creative_meta", lambda: insights._creative_meta(con))  # noqa: SLF001
-        ads = insights._q(con, "SELECT CAST(entity_id AS VARCHAR) ad_id, CAST(sum(spend) AS DOUBLE) spend, CAST(sum(purchases) AS DOUBLE) purchases, "  # noqa: SLF001
+        cm = insights._once(root, "creative_meta", lambda: insights._creative_meta(con))
+        ads = insights._q(con, "SELECT CAST(entity_id AS VARCHAR) ad_id, CAST(sum(spend) AS DOUBLE) spend, CAST(sum(purchases) AS DOUBLE) purchases, "
                                 "CAST(sum(purchase_value) AS DOUBLE) purchase_value FROM main.meta_daily_insights WHERE level='ad' AND date BETWEEN ? AND ? GROUP BY 1",
                           [c.frm, c.to])
     finally:
@@ -922,11 +922,11 @@ def _top_copy(root: Path, c, money: bool, n: int = 3) -> list[dict]:
 def _next_sale(root: Path, as_of: str) -> dict | None:
     """The next sale on the sales calendar after the last data day; else the same event a year earlier, moved on a
     year, within the next 120 days. With how that event did last time (Meta spend a day and ROAS)."""
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        if not insights._cols(con, "main", "sales_calendar"):  # noqa: SLF001
+        if not insights._cols(con, "main", "sales_calendar"):
             return None
-        cal = insights._q(con, "SELECT event_name, CAST(start_date AS VARCHAR) s, CAST(end_date AS VARCHAR) e, coalesce(is_sale, false) is_sale, "  # noqa: SLF001
+        cal = insights._q(con, "SELECT event_name, CAST(start_date AS VARCHAR) s, CAST(end_date AS VARCHAR) e, coalesce(is_sale, false) is_sale, "
                                "event_type, discount_pct, status FROM main.sales_calendar WHERE coalesce(status, '') <> 'rejected' ORDER BY start_date")
         if cal.empty:
             return None
@@ -936,8 +936,8 @@ def _next_sale(root: Path, as_of: str) -> dict | None:
             pick = ahead.iloc[0].to_dict()
         else:
             yr = cal.copy()
-            yr["next_s"] = yr["s"].map(lambda d: insights._day(d, 365))  # noqa: SLF001
-            yr = yr[(yr["next_s"] > as_of) & (yr["next_s"] <= insights._day(as_of, 120))].sort_values("next_s")  # noqa: SLF001
+            yr["next_s"] = yr["s"].map(lambda d: insights._day(d, 365))
+            yr = yr[(yr["next_s"] > as_of) & (yr["next_s"] <= insights._day(as_of, 120))].sort_values("next_s")
             if not yr.empty:
                 pick, guessed, last = yr.iloc[0].to_dict(), True, yr.iloc[0].to_dict()
         if pick is None:
@@ -955,7 +955,7 @@ def _next_sale(root: Path, as_of: str) -> dict | None:
                 lt = {"from": last["s"], "to": last["e"], "spend_per_day": _r(_f(r[0]) / max(int(r[3] or 1), 1), 0),
                       "roas": _r(_f(r[1]) / _f(r[0]), 2), "purchases": _r(r[2], 0), "discount_pct": _r(last.get("discount_pct"), 1)}
         start = pick["next_s"] if guessed else pick["s"]
-        end = insights._day(pick["e"], 365) if guessed else pick["e"]  # noqa: SLF001
+        end = insights._day(pick["e"], 365) if guessed else pick["e"]
         return {"name": name, "start": start, "end": end, "guessed": guessed, "is_sale": bool(pick.get("is_sale")),
                 "type": pick.get("event_type"), "last_time": lt}
     finally:
@@ -1004,11 +1004,11 @@ def _creative_plan(bd: dict, root: Path, money: bool) -> dict:
     angles, hooks, talent, shots = ranked("angle"), ranked("hook_type"), ranked("talent"), ranked("v2_shot_type")
     offers_all = ranked("offer_type")
     sale = _next_sale(root, bd["as_of"])
-    soon = bool(sale and sale.get("is_sale") and sale["start"] <= insights._day(bd["as_of"], 30))  # noqa: SLF001
+    soon = bool(sale and sale.get("is_sale") and sale["start"] <= insights._day(bd["as_of"], 30))
     per = "sale" if soon else "non_sale"
     po = [i for i in _items(what, "offer_type", per) if i["dir"] == "good"]
     offer = po[0]["label"].split(": ", 1)[-1] if po else (offers_all[0] if soon and offers_all else "none")
-    pick = lambda lst, i, d="": lst[i % len(lst)] if lst else d  # noqa: E731
+    pick = lambda lst, i, d="": lst[i % len(lst)] if lst else d
     rows = []
     i = 0
     for fk in ("video", "single_image", "carousel"):
@@ -1184,9 +1184,9 @@ def _client_md(root: Path, bd: dict, p: dict, money: bool) -> tuple[str, dict]:
             do += b.get("next", [])[:1]
     tests = []
     try:
-        from core.console import experiments  # noqa: PLC0415
+        from core.console import experiments
         tests = experiments.suggest(root, money=money)[:3]
-    except Exception:  # noqa: BLE001  (the plan still stands without the test list)
+    except Exception:
         tests = []
     for t in tests:
         sz = t.get("size") or {}
@@ -1202,7 +1202,7 @@ def _client_md(root: Path, bd: dict, p: dict, money: bool) -> tuple[str, dict]:
         lt = s.get("last_time")
         need.append(f"For {s['name']} (from {_d(s['start'])}" + (", going by last year's date" if s["guessed"] else "") + "): confirm the offer"
                     + (f" (last time {lt['discount_pct']:g}% off)" if lt and lt.get("discount_pct") else "")
-                    + f" and stock of the best sellers by {_d(insights._day(s['start'], -14))}"  # noqa: SLF001
+                    + f" and stock of the best sellers by {_d(insights._day(s['start'], -14))}"
                     + (f". Last time Meta ran at {_inr(lt['spend_per_day'])} a day for {_val_txt(lt['roas'], 'roas')}." if lt else "."))
     if tests:
         tot = sum(_f((t.get("size") or {}).get("daily_total_inr")) for t in tests[:1])
@@ -1225,10 +1225,10 @@ def _client_md(root: Path, bd: dict, p: dict, money: bool) -> tuple[str, dict]:
 
 
 def _recent_spend(root: Path, as_of: str) -> float | None:
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         r = con.execute("SELECT CAST(sum(spend) AS DOUBLE) FROM main.meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?",
-                        [insights._day(as_of, -29), as_of]).fetchone()  # noqa: SLF001
+                        [insights._day(as_of, -29), as_of]).fetchone()
     finally:
         con.close()
     return _r(_f(r[0]) / 30, 0) if r and r[0] else None
@@ -1251,12 +1251,12 @@ def brief(root: Path, kind: str = "creative", money: bool = True) -> dict:
     root = Path(root)
     if kind not in KINDS:
         raise ValueError("kind must be creative or client")
-    return insights._cached(insights._cache_key(root, "plan_brief", kind, bool(money), _mtime_log(root)),  # noqa: SLF001
+    return insights._cached(insights._cache_key(root, "plan_brief", kind, bool(money), _mtime_log(root)),
                             lambda: _brief(root, kind, money))
 
 
 def _mtime_log(root: Path) -> float:
-    return insights._mtime(Path(root) / "outputs" / "desk" / "lever_log.jsonl")  # noqa: SLF001
+    return insights._mtime(Path(root) / "outputs" / "desk" / "lever_log.jsonl")
 
 
 def _brief(root: Path, kind: str, money: bool) -> dict:
@@ -1306,20 +1306,20 @@ def ai_brief(root: Path, kind: str = "creative", money: bool = True, fresh: bool
     root = Path(root)
     out = dict(brief(root, kind, money))
     try:
-        from core.console import explain  # noqa: PLC0415
-        call, verify = explain._call, explain.verify  # noqa: SLF001
+        from core.console import explain
+        call, verify = explain._call, explain.verify
     except (ImportError, AttributeError):
         return {**out, "ai": False, "note": "AI writing is not set up on this console; this is the version built from the data."}
     facts = out["facts"]
     key = "plan:" + explain.cache_key("account", f"plan_{kind}", None, None, None, money, {"facts": facts, "md": out["markdown"]})
     if not fresh:
-        hit = explain._read_cache(root).get(key)  # noqa: SLF001
+        hit = explain._read_cache(root).get(key)
         if hit and hit.get("markdown"):
             return {**out, "markdown": hit["markdown"], "ai": True, "cached": True, "draft": out["markdown"]}
     try:
-        from core import trace  # noqa: PLC0415
+        from core import trace
         gate = trace.budget_gate(root, "Write the brief with AI")
-    except Exception:  # noqa: BLE001
+    except Exception:
         gate = None
     if gate:
         return {**out, "ai": False, "note": gate.get("error") or "The model budget for today is used up."}
@@ -1350,8 +1350,8 @@ def ai_brief(root: Path, kind: str = "creative", money: bool = True, fresh: bool
             new = f"{head}\n\n{kept[tag]}\n" + (f"\n{bullets}\n" if tag == "NEED" and bullets else "") + ("\n" if b >= 0 else "")
             md = md[:a] + new + (md[b + 1:] if b >= 0 else "")
     try:
-        explain._write_cache(root, key, {"markdown": md, "at": datetime.now().isoformat(timespec="seconds"), "kind": f"plan_{kind}"})  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        explain._write_cache(root, key, {"markdown": md, "at": datetime.now().isoformat(timespec="seconds"), "kind": f"plan_{kind}"})
+    except Exception:
         pass
     return {**out, "markdown": md, "ai": True, "cached": False, "draft": out["markdown"]}
 

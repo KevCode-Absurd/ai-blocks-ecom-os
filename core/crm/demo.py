@@ -36,8 +36,8 @@ STAGES = (["won"] * 6 + ["lost"] * 5 + ["nurture"] * 2 + ["negotiation"] * 3 + [
 def _discovery(rng, rep, who, q, brand, spend, roas_then, roas_now, aov):
     R, P = rep.split(" ")[0], who.split(" ")[0]
     lines = []
-    say = lambda s, x: lines.append((s, x))  # noqa: E731
-    ok = lambda bonus=0.0: rng.random() < min(0.97, q + bonus)  # noqa: E731
+    say = lambda s, x: lines.append((s, x))
+    ok = lambda bonus=0.0: rng.random() < min(0.97, q + bonus)
     if ok(0.1):
         say(rep, f"Thanks for the time, {P}. Quick plan for this call: I will ask about {brand} and your numbers for about twenty minutes, "
                  "then share what we would do, and by the end of the call we agree a next step. Sound fair?")
@@ -113,8 +113,8 @@ def _discovery(rng, rep, who, q, brand, spend, roas_then, roas_now, aov):
 def _closing(rng, rep, who, q, brand, spend, roas_then, roas_now):
     R, P = rep.split(" ")[0], who.split(" ")[0]
     lines = []
-    say = lambda s, x: lines.append((s, x))  # noqa: E731
-    ok = lambda bonus=0.0: rng.random() < min(0.97, q + bonus)  # noqa: E731
+    say = lambda s, x: lines.append((s, x))
+    ok = lambda bonus=0.0: rng.random() < min(0.97, q + bonus)
     if ok(0.1):
         say(rep, f"Hi {P}. Today I will walk you through the proposal, answer open questions, and see if we can make a decision today.")
     else:
@@ -250,7 +250,7 @@ def clear(crm: CRM, by: str = "owner") -> dict:
 
 
 if __name__ == "__main__":
-    from core.crm import install_mode  # noqa: PLC0415
+    from core.crm import install_mode
     if install_mode() != "agency":
         print("The CRM is for agency installs (agency/brands.yaml mode: agency).")
         sys.exit(1)

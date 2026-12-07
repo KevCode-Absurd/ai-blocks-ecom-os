@@ -322,7 +322,7 @@ def infer(ws: Path, setup_dir: Path | None = None) -> dict:
     """Prefill answers from the files a brand already has (workspace, connections, founder.yaml), marked inferred.
     Never replaces an answer already given."""
     ws = Path(ws)
-    y = lambda n: (yaml.safe_load((ws / n).read_text(encoding="utf-8")) or {}) if (ws / n).exists() else {}  # noqa: E731
+    y = lambda n: (yaml.safe_load((ws / n).read_text(encoding="utf-8")) or {}) if (ws / n).exists() else {}
     w, c, f = y("workspace.yaml"), y("connections.yaml"), y("founder.yaml")
     have = values(ws)
     guess: dict = {}
@@ -461,7 +461,7 @@ def _pct(v):
 
 def apply(ws: Path, setup_dir: Path | None = None) -> dict:
     """Turn the answers into the brand's files. Fills only what is missing; reports what it kept."""
-    from core.pack import setup as S  # noqa: PLC0415
+    from core.pack import setup as S
     ws = Path(ws)
     vals = values(ws)
     ctx = context(vals, setup_dir)
@@ -510,7 +510,7 @@ def apply(ws: Path, setup_dir: Path | None = None) -> dict:
         _fill_missing(c, "ga4.via", vals.get("ga4_access") or "signed_in_browser", kept, "connections", added)
     if vals.get("cogs_source") == "google_sheet" and vals.get("cogs_sheet"):
         m = re.search(r"/d/([A-Za-z0-9_-]{20,})", str(vals["cogs_sheet"]))
-        _fill_missing(c, "costs.route", "csv", kept, "connections", added)
+        _fill_missing(c, "costs.route", "google_sheet", kept, "connections", added)
         if m:
             _fill_missing(c, "costs.google_sheet_id", m.group(1), kept, "connections", added)
     docs = [r.get("link") for r in vals.get("brand_doc_links") or [] if r.get("link")]
@@ -753,7 +753,7 @@ def export_skill(out: Path, name: str = "media-buyer-setup") -> Path:
     """<name>.zip: the skill folder (SKILL.md, with the question bank, presets, connection steps and lessons as
     references), ready to add to Claude (Settings > Capabilities > Skills) or drop into .claude/skills/. A pack skill
     also carries the setup skill it builds on, the pack's INSTRUCTIONS.md and anything in its own references/."""
-    import zipfile  # noqa: PLC0415
+    import zipfile
     if name not in SKILLS and name not in PACK_SKILLS:
         raise ValueError(f"unknown setup skill {name!r}; one of {', '.join([*SKILLS, *PACK_SKILLS])}")
     out = Path(out)
@@ -780,7 +780,7 @@ def export_skills(out: Path, kind: str = "both") -> list[Path]:
 
 
 def cmd_intake(a) -> int:
-    from core.pack.agency import Agency  # noqa: PLC0415
+    from core.pack.agency import Agency
     ws = Agency().clients / a.brand
     if not ws.is_dir():
         print(f"no folder clients/{a.brand}/: run  python -m core.pack setup")

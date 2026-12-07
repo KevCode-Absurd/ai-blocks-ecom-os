@@ -29,7 +29,7 @@ from core.orchestrator.run import RunContext
 from core.runtime.agent import RUNTIME_DIR, system_prompt
 from core.runtime.tools import make_tools
 
-from core.memory.safe_query import order_rows_allowed, private_path  # noqa: E402
+from core.memory.safe_query import order_rows_allowed, private_path
 
 SERVER = "aib"
 BUILTIN = ["Read", "Glob", "Grep", "Write", "Edit", "Agent", "Task"]
@@ -112,7 +112,7 @@ def _mcp_tools(ctx: RunContext, audit: dict, paths: Paths) -> list:
             async def handler(args: dict[str, Any]) -> dict[str, Any]:
                 try:
                     text = await asyncio.to_thread(lc_tool.invoke, args)
-                except Exception as e:  # noqa: BLE001 - return the error to the model
+                except Exception as e:
                     text = f"TOOL ERROR: {type(e).__name__}: {e}"
                 return {"content": [{"type": "text", "text": paths.real(str(text))}]}
             return handler

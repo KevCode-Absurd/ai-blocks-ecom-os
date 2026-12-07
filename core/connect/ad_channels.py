@@ -180,7 +180,7 @@ GAQL = ("SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, 
 
 
 def _http(method: str, url: str, headers: dict, body: dict | None) -> dict:
-    import httpx  # noqa: PLC0415
+    import httpx
     form = headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded")
     for attempt in range(4):
         with httpx.Client(timeout=60) as c:
@@ -306,7 +306,7 @@ def fetch(root: Path, conn: dict | None = None, today: date | None = None, trans
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(json.dumps(st, indent=2), encoding="utf-8")
                 out["google_ads"] = res
-            except Exception as e:  # noqa: BLE001 - the sync goes on; the report says why
+            except Exception as e:
                 out["google_ads"] = {"error": str(e)[:300]}
     rel = (blk.get("csv") or {}).get("file") if isinstance(blk.get("csv"), dict) else None
     df, problems = read_csv_spend(root, rel or CSV_FILE)
@@ -322,7 +322,7 @@ def spend_rows(root: Path) -> pd.DataFrame:
     blk = {}
     try:
         blk = connections.load(root).get("ad_channels") or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         blk = {}
     rel = (blk.get("csv") or {}).get("file") if isinstance(blk.get("csv"), dict) else None
     csv, _ = read_csv_spend(root, rel or CSV_FILE)
@@ -366,7 +366,7 @@ def setup(root: Path) -> list[dict]:
     root = Path(root)
     try:
         blk = config(root)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         blk, err = {}, str(e)
     else:
         err = None

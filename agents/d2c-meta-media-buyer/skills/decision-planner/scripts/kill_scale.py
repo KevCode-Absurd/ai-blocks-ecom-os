@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.tuning import Tuning  # noqa: E402
+from core.engine.tuning import Tuning
 
 
 # ---------------------------------------------------------------- Poisson tails without scipy
@@ -113,8 +113,8 @@ def lines(target: float, alpha: float, s_min: float, s_max: float, n: int = 90) 
 
 
 def run(path: str, days: int = 90) -> dict:
-    from core.memory import warehouse  # noqa: PLC0415
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.memory import warehouse
+    from core.engine.workspace import Workspace
     root = Path(path).resolve()
     con = warehouse.connect(root / "warehouse.duckdb", read_only=True)
     try:
@@ -141,9 +141,9 @@ def run(path: str, days: int = 90) -> dict:
     src = "brand target ROAS"
     if not target_roas:
         try:
-            from core.sim.run import breakeven  # noqa: PLC0415
+            from core.sim.run import breakeven
             target_roas, src = breakeven(root), "break-even ROAS"
-        except BaseException:  # noqa: BLE001
+        except BaseException:
             target_roas = None
     target = float(eco.get("target_cpa") or (aov / float(target_roas) if aov and target_roas else (tot_sp / tot_p if tot_p else 0)))
     if eco.get("target_cpa"):

@@ -10,7 +10,6 @@ import json
 import re
 import socketserver
 import threading
-import time
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from pathlib import Path
@@ -70,7 +69,7 @@ class _SMTP(socketserver.StreamRequestHandler):
     def _say(self, line: str) -> None:
         self.wfile.write((line + "\r\n").encode())
 
-    def handle(self):  # noqa: D102
+    def handle(self):
         self._say("220 capture.local ESMTP test")
         mail_from, rcpt = None, []
         while True:

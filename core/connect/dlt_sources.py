@@ -172,7 +172,7 @@ def meta_source(brand_root: Path, db: Path, full: bool = False):
 @dlt.source(name="store")
 def store_source(brand_root: Path, db: Path, full: bool = False):
     yield from _resources(brand_root / "inputs", STORE_FILES, db, full)
-    from core.engine.shipping import clean  # noqa: PLC0415
+    from core.engine.shipping import clean
     for rel, (table, key) in SHIPPING_FILES.items():
         p = brand_root / "inputs" / rel
         if p.exists():

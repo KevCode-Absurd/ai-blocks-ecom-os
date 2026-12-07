@@ -116,5 +116,5 @@ def test_missing_slices_and_empty_csvs_are_read_as_nothing(tmp_path):
 
 
 def _ws(root: Path):
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.engine.workspace import Workspace
     return Workspace(root)

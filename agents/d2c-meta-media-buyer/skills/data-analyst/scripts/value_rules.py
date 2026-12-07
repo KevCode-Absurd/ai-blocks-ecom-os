@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine import value_rules  # noqa: E402
+from core.engine import value_rules
 
 
 def main(path: str) -> dict:

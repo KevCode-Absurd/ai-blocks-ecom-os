@@ -112,7 +112,8 @@ def write_progress(root: Path, task: dict, day: str, observation: str) -> Path:
 
 # ------------------------------------------------------------------ the prompt and the reply
 def data_block(source: str, text: str) -> str:
-    return f'<data source="{source}">\n{text.strip()}\n</data>'
+    from core.runtime.data_block import defuse
+    return f'<data source="{source}">\n{defuse(text).strip()}\n</data>'
 
 
 def build_prompt(root: Path, reason: str, signals: list[dict], memory_text: str, note: str = "") -> str:
@@ -223,13 +224,13 @@ def apply(con, root: Path, run_id: int, r: dict, signals: list[dict], *, reason:
             for p in r["proposals"][:3]:
                 f.write(json.dumps({"run": run_id, "day": day, "severity": r["severity"], **p}, ensure_ascii=False) + "\n")
     try:     # the look as an episode, so a similar situation later brings it (and its outcome) back
-        from core.memory import agent_memory  # noqa: PLC0415
+        from core.memory import agent_memory
         ents = [s.get("entity") for s in signals if s.get("entity")]
         agent_memory.record_episode(root, key=f"observe:{run_id}", date=day, what=r["observation"][:500],
                                     source=f"outputs/alwayson observer run {run_id}", kind="observation",
                                     entities=ents, why=r.get("why_now") or reason, situation=reason)
         done["episode"] = True
-    except Exception:  # noqa: BLE001  (memory is a help, never a reason to lose the look)
+    except Exception:
         done["episode"] = False
     kind = "observe:" + ("+".join(sorted({s["type"] for s in signals})) if signals else "scheduled")
     text = message(r)

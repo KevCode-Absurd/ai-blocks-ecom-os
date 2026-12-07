@@ -276,8 +276,9 @@ def test_routes_are_registered_with_their_roles():
     assert desk_routes.POST["desk/launch/draft"]["role"] == "editor"
 
 
-@pytest.mark.skipif(not (TEST_BRAND / "warehouse.duckdb").exists(), reason="the safe test brand is not on this computer")
 def test_test_brand_dry_run_writes_the_plan_and_sends_nothing():
+    if not (TEST_BRAND / "warehouse.duckdb").exists():
+        return
     from core.console import controls
     cfg = controls.config(TEST_BRAND)
     assert cfg["mode"] == "read" and cfg["dry_run"] is True, "the test brand must be in read mode before any create"

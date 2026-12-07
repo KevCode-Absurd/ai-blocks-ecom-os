@@ -21,10 +21,10 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.founder import pack_breakeven  # noqa: E402
-from core.engine.store_gp import monthly_gp, type_ratios  # noqa: E402
-from core.engine.products import focus_from_name, matchers  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.founder import pack_breakeven
+from core.engine.store_gp import monthly_gp, type_ratios
+from core.engine.products import focus_from_name, matchers
+from core.engine.workspace import Workspace
 
 WINDOWS = {"lifetime": None, "last_12m": 12, "last_3m": 3}
 

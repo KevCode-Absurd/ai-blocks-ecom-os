@@ -41,7 +41,7 @@ def since_day(since) -> str:
 def runs_since(root, first_day: str, checks: bool = True) -> list[dict]:
     """Each saved run started on or after first_day, newest first, full record (with its run checks)."""
     root = Path(root)
-    rows = [r for r in trace._index(root) if str(r.get("day") or str(r.get("started", ""))[:10]) >= first_day]  # noqa: SLF001
+    rows = [r for r in trace._index(root) if str(r.get("day") or str(r.get("started", ""))[:10]) >= first_day]
     rows.sort(key=lambda r: (str(r.get("started")), str(r.get("id"))), reverse=True)
     out, seen = [], set()
     for r in rows:
@@ -57,9 +57,9 @@ def runs_since(root, first_day: str, checks: bool = True) -> list[dict]:
             continue
     if checks and out:
         try:
-            from core.eval import run_checks  # noqa: PLC0415
+            from core.eval import run_checks
             run_checks.ensure_many(root, out)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return out
 
@@ -280,7 +280,7 @@ def trace_context(root, days: int = 2, max_chars: int = CONTEXT_MAX) -> str:
             if block != title:
                 text += "\n" + block
         return text[:max_chars]
-    except Exception:  # noqa: BLE001
+    except Exception:
         return ""
 
 
@@ -302,7 +302,7 @@ def query_text(root, failed: bool = False, slow: bool = False, cost: bool = Fals
     if cost or every:
         ov = overview(root, 30 if first < str(date.today() - timedelta(days=6)) else 7 if first < str(date.today()) else 1)
         b = ov["budget"]
-        L.append(f"Spend by day (Claude's own figures): " + ", ".join(f"{d['day']} ${d['usd']:.2f}" for d in ov["by_day"] if d["day"] >= first))
+        L.append("Spend by day (Claude's own figures): " + ", ".join(f"{d['day']} ${d['usd']:.2f}" for d in ov["by_day"] if d["day"] >= first))
         L += [f"- model {m['model']}: {m['calls']} calls, " + (f"${m['usd']:.4f}" if m["usd"] is not None else "cost unknown") for m in ov["models"][:5]]
         L.append(f"Today ${b['spent_today_usd']:.2f} of the ${b['day_cap_usd'] or 0:.2f} daily cap; per-run cap ${b['run_cap_usd'] or 0:.2f}."
                  + (f" Over: {b['why']}." if b["over"] else ""))

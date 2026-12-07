@@ -78,8 +78,8 @@ def _client(cfg: dict, keys: dict, root: Path | None = None):
     elif keys.get("METABASE_SESSION"):
         c.headers["X-Metabase-Session"] = keys["METABASE_SESSION"]
     elif user and keys.get("METABASE_PASSWORD"):
-        c._aib_login = (user, keys["METABASE_PASSWORD"], _session_file(root))  # noqa: SLF001
-        saved = _read_session(c._aib_login[2], user)  # noqa: SLF001
+        c._aib_login = (user, keys["METABASE_PASSWORD"], _session_file(root))
+        saved = _read_session(c._aib_login[2], user)
         if saved.get("device"):
             c.cookies.set("metabase.DEVICE", saved["device"], domain=c.base_url.host)
         if saved.get("id"):
@@ -128,7 +128,7 @@ def _run(c, cfg: dict, dc: int, card: int, day: str) -> list:
     for i in range(TRIES):
         try:
             r = c.post(url, json=body)
-        except Exception as e:  # noqa: BLE001  (a dropped connection or a timeout: try again)
+        except Exception as e:
             err = f"{type(e).__name__}: {e}"
             time.sleep(1.5 * (i + 1))
             continue

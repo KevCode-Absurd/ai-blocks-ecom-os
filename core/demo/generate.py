@@ -1147,7 +1147,7 @@ def write_tracker(root: Path, spec: dict, od: pd.DataFrame, ln: pd.DataFrame, md
 
 
 def write_retention(root: Path, spec: dict, od: pd.DataFrame, ln: pd.DataFrame, today: date, rng) -> dict:
-    from core.connect import messaging_platforms as mp  # noqa: PLC0415
+    from core.connect import messaging_platforms as mp
     rev = ln.groupby("order_id").price.sum()
     o = od.assign(rev=od.order_id.map(rev))
     t = pd.Timestamp(today)
@@ -1471,7 +1471,7 @@ def write_example(root: Path) -> dict:
 # ------------------------------------------------------------------ build and check
 
 def build(root: Path, today: date | None = None, sync: bool = True) -> dict:
-    import time  # noqa: PLC0415
+    import time
     root = Path(root).resolve()
     spec = _spec(root)
     today = today or date.today()
@@ -1512,8 +1512,8 @@ def build(root: Path, today: date | None = None, sync: bool = True) -> dict:
     step("media", copy_media(root, lib, prods))
     out = {"steps": log, "economics": economics(root)}
     if sync:
-        import subprocess  # noqa: PLC0415
-        import sys  # noqa: PLC0415
+        import subprocess
+        import sys
         r = subprocess.run([sys.executable, "-m", "core.pack", "sync", root.name, "--no-fetch"], cwd=root.parent.parent,
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         out["sync"] = {"code": r.returncode, "tail": (r.stdout or "")[-3000:] + (r.stderr or "")[-2000:]}

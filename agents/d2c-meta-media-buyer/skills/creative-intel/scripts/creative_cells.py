@@ -26,8 +26,8 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.cells import cell_table, expected_by, say  # noqa: E402
-from core.engine.tuning import Tuning  # noqa: E402
+from core.engine.cells import cell_table, expected_by, say
+from core.engine.tuning import Tuning
 
 ELEMENTS = ["format", "cta_button", "shot", "el_production", "el_talent", "el_talent_age_band", "el_hook_type", "el_angle",
             "el_offer_type", "el_proof_type", "el_length_bucket", "el_aspect_ratio", "el_text_density", "el_tone",
@@ -60,7 +60,7 @@ def _shot(r) -> str | None:
 
 
 def load(root: Path) -> dict:
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     con = warehouse.connect(root / "warehouse.duckdb", read_only=True)
     try:
         el = con.execute("SELECT * FROM main.ad_elements").df()

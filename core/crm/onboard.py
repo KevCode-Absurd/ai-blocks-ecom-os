@@ -154,8 +154,8 @@ def summary(o: dict) -> dict:
 
 # ------------------------------------------------------------------ making one
 def _brand_id(crm: CRM, name: str) -> str:
-    from core.pack.agency import Agency  # noqa: PLC0415
-    from core.pack.setup import slug  # noqa: PLC0415
+    from core.pack.agency import Agency
+    from core.pack.setup import slug
     base = slug(name) or "client"
     taken = set(Agency(crm.repo).ids())
     with crm.db() as con:
@@ -260,7 +260,7 @@ def set_status(crm: CRM, oid: str, item: str, status: str, by: str = "owner") ->
 
 
 def _client_dir(crm: CRM, brand_id: str) -> Path:
-    from core.pack.agency import check_brand_id  # noqa: PLC0415
+    from core.pack.agency import check_brand_id
     check_brand_id(brand_id)
     clients = (crm.repo / "clients").resolve()
     d = (clients / brand_id).resolve()
@@ -364,9 +364,9 @@ def _save_upload(crm: CRM, brand_id: str, item: str, up: dict) -> str:
 def create_client(crm: CRM, oid: str, by: str = "owner", force: bool = False) -> dict:
     """Make the brand from what the client gave: folder, brands.yaml, connections.yaml, setup answers. Keeps the
     console's active brand as it was."""
-    from core.console import sources as src_mod  # noqa: PLC0415
-    from core.pack.agency import Agency  # noqa: PLC0415
-    from core.pack.setup import load_profile, make_brand  # noqa: PLC0415
+    from core.console import sources as src_mod
+    from core.pack.agency import Agency
+    from core.pack.setup import load_profile, make_brand
     o = get(crm, oid, raw=True)
     if o["status"] == "created":
         raise ValueError("this client is already created")
@@ -389,7 +389,7 @@ def create_client(crm: CRM, oid: str, by: str = "owner", force: bool = False) ->
                    orders="key" if orders.get("way") in ("shopify_token", "woocommerce") else "export", currency=currency,
                    account=(meta.get("details") or {}).get("ad_account_id") or "", website=lead.get("website") or "",
                    market="india_prepaid" if currency == "INR" else "global_prepaid", cod=None, agent="d2c-meta-media-buyer", yes=True)
-    from core.pack.contracts import CURRENCIES  # noqa: PLC0415
+    from core.pack.contracts import CURRENCIES
     if ns.currency not in CURRENCIES:
         ns.currency, ns.market = "INR", "india_prepaid"
     res = make_brand(ns, repo=crm.repo)
@@ -397,7 +397,7 @@ def create_client(crm: CRM, oid: str, by: str = "owner", force: bool = False) ->
     if before and before != o["brand_id"] and (crm.repo / "clients" / before).is_dir():
         try:
             ag.switch(before)   # creating a client never moves the console off the brand it shows
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     has_token = "META_ACCESS_TOKEN" in (meta.get("keys") or [])
     src_mod.write_section(ws / "connections.yaml", "meta", {"route": "api" if has_token else "mcp",
@@ -408,7 +408,7 @@ def create_client(crm: CRM, oid: str, by: str = "owner", force: bool = False) ->
     if costs.get("way") == "sheet" and (costs.get("details") or {}).get("sheet_url"):
         try:
             src_mod.add_source(ws, {"kind": "costs", "route": "google_sheet", "fields": {"sheet": costs["details"]["sheet_url"]}, "save": True})
-        except Exception:  # noqa: BLE001  (the sheet can be added later on the Sources screen)
+        except Exception:
             pass
     gad = (items.get("google_ads") or {}).get("details") or {}
     if gad.get("customer_id"):
@@ -417,19 +417,19 @@ def create_client(crm: CRM, oid: str, by: str = "owner", force: bool = False) ->
     if ga4.get("property_id"):
         src_mod.write_section(ws / "connections.yaml", "web_analytics", {"provider": "ga4", "property_id": ga4["property_id"]})
     try:
-        from core.pack import intake as pack_intake  # noqa: PLC0415
+        from core.pack import intake as pack_intake
         given = {"who": "agency", "brand_name": ns.brand_name, "currency": ns.currency}
         if lead.get("website"):
             given["website"] = lead["website"]
         pack_intake.record(ws, given, by=by)
-    except Exception:  # noqa: BLE001  (the interview asks again later)
+    except Exception:
         pass
     with crm.db() as con:
         con.execute("UPDATE onboarding SET status='created', client_created_at=?, updated_at=? WHERE id=?", (now(), now(), oid))
         con.execute("UPDATE leads SET client_brand_id=?, stage='won', updated_at=? WHERE id=?", (o["brand_id"], now(), o["lead_id"]))
         crm._activity(con, o["lead_id"], "onboarding", f"Client created: clients/{o['brand_id']}/", by=by)
         crm.log(con, by, "onboarding", oid, "create_client", {"brand_id": o["brand_id"], "store": store, "meta_route": "api" if has_token else "mcp"})
-    from core.crm.checklist import access_checklist  # noqa: PLC0415
+    from core.crm.checklist import access_checklist
     return {"ok": True, "brand": o["brand_id"], "folder": f"clients/{o['brand_id']}", "checklist": access_checklist(ws)}
 
 

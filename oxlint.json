@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-debugger": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error",
+    "no-unreachable": "error",
+    "valid-typeof": "error"
+  },
+  "ignorePatterns": [
+    ".venv/**",
+    "clients/**",
+    "dist/**"
+  ]
+}

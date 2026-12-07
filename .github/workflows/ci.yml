@@ -1,0 +1,138 @@
+name: Golden Path Verification & Unbypassable Guards
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards-and-lint:
+    name: Unbypassable Guards, Lint, Types & Drift Lock
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      affected_paths: ${{ steps.plan.outputs.affected_paths }}
+      unit_tests: ${{ steps.plan.outputs.unit_tests }}
+      e2e_tests: ${{ steps.plan.outputs.e2e_tests }}
+      tla_paths: ${{ steps.plan.outputs.tla_paths }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install package and dev guard toolchain
+        run: pip install -e ".[dev]"
+
+      - name: Compute affected Golden Paths
+        id: plan
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          base = os.environ["BASE_REF"]
+          raw = subprocess.check_output(["python", "tools/affected_paths.py", "--base", base, "--json"], text=True)
+          plan = json.loads(raw)
+          print(raw)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"mode={plan['mode']}\n")
+              fh.write(f"affected_paths={' '.join(plan['affected_paths'])}\n")
+              fh.write(f"unit_tests={' '.join(plan['unit_tests'])}\n")
+              fh.write(f"e2e_tests={' '.join(plan['e2e_tests'])}\n")
+              fh.write(f"tla_paths={' '.join(plan['tla_paths'])}\n")
+          PY
+
+      - name: Run unbypassable ADR guard checks
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            python tools/guards/check_guards.py --base "$BASE_REF"
+          else
+            python tools/guards/check_guards.py
+          fi
+
+      - name: Run ast-grep structural ADR rules
+        run: ast-grep scan --config sgconfig.yml --error core specs tools workers
+
+      - name: Run Ruff static analysis (Python)
+        run: ruff check core specs tools
+
+      - name: Run Pyright strict type check
+        run: pyright
+
+      - name: Run Oxlint & node syntax check (JS)
+        run: |
+          npx --yes oxlint -c oxlint.json core/console/ui/screens/simulator.js workers/profit-capi-worker/src
+          for f in core/console/ui/*.js core/console/ui/screens/*.js; do
+            node --check "$f"
+          done
+
+      - name: Check TLA+ spec drift lock
+        if: github.event_name == 'pull_request'
+        run: python specs/check_drift.py --base "origin/${{ github.base_ref }}"
+
+  verify-golden-paths:
+    name: Formal Verification (TLA+ TLC), Seeded E2E & Boundary Fuzz
+    needs: guards-and-lint
+    if: needs.guards-and-lint.outputs.mode != 'fast'
+    runs-on: ubuntu-latest
+    env:
+      ECOMOS_AI_OFF: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install package and dev dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Download TLA+ TLC (tla2tools.jar)
+        run: |
+          mkdir -p tools/tla
+          curl -fsSL -o tools/tla/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+
+      - name: Run TLC formal verification (valid specs PASS + broken configs MUST FAIL)
+        run: |
+          if [ "${{ needs.guards-and-lint.outputs.mode }}" = "full" ]; then
+            python specs/verify_specs.py
+          else
+            python specs/verify_specs.py --paths ${{ needs.guards-and-lint.outputs.tla_paths }}
+          fi
+
+      - name: Run boundary fuzz tests
+        run: pytest core/test/fuzz -q -p no:cacheprovider
+
+      - name: Run seeded-DB E2E tests
+        run: pytest ${{ needs.guards-and-lint.outputs.e2e_tests }} -q -p no:cacheprovider
+
+      - name: Run affected unit tests (or full suite on core changes)
+        run: pytest ${{ needs.guards-and-lint.outputs.unit_tests }} -q -p no:cacheprovider

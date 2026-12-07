@@ -100,11 +100,11 @@ def _call(root: Path, task: str, system: str, prompt: str, caller: Caller | None
     if caller is not None:
         try:
             return str(caller(system, prompt) or ""), "injected", None
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return "", "injected", str(e)[:200]
     if not ai_on():
         return "", "", "AI writing is off on this computer"
-    from core import models  # noqa: PLC0415
+    from core import models
     r = models.complete(root, task, system, prompt, max_tokens=max_tokens, timeout=timeout, json_schema=json_schema)
     return (r.get("text") or "") if r.get("ok") else "", str(r.get("model") or ""), r.get("error")
 

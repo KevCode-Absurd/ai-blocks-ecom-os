@@ -16,15 +16,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Milestone 4-5 model routing and prompt optimisation.
-llm = ["litellm", "dspy"]
 # The agent on the owner's Claude plan (Claude Code login; no API key) and the Deep Agents runtime it shares tools with.
 agent = ["claude-agent-sdk>=0.2.187", "deepagents>=0.7.41,<0.8", "langchain-anthropic>=1.7", "langgraph-checkpoint-sqlite>=3.1"]
 # Other providers for Settings > Models when a job runs through Deep Agents (OpenAI, DeepSeek, Gemini, OpenAI-compatible).
 models = ["langchain-openai>=1.0", "langchain-deepseek>=1.0", "langchain-google-genai>=2.0"]
 # The console as a desktop app (core/desktop): the window (Edge WebView2 on Windows) and the builder of the .exe.
 desktop = ["pywebview>=6.2,<7", "pyinstaller>=6.22"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.11", "pyright>=1.1", "ast-grep-cli>=0.30", "hypothesis>=6.100"]
 
 [build-system]
 requires = ["setuptools>=69"]
@@ -37,3 +35,13 @@ include = ["core*"]
 pythonpath = ["."]
 testpaths = ["core/test"]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 140
+exclude = [".venv", "clients", "dist", "pack_versions"]
+
+[tool.ruff.lint]
+select = ["E4", "E9", "F401", "F541", "F821", "B006", "B009", "B033", "S307", "S602", "S605"]
+ignore = []
+per-file-ignores = {}

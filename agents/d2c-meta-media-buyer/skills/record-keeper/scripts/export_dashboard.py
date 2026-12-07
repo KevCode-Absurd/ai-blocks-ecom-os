@@ -22,8 +22,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
-from core.engine.workspace import AGENT_DIR, Workspace  # noqa: E402
-from core.knowledge.card_retriever import Retriever, load_cards  # noqa: E402
+from core.engine.workspace import AGENT_DIR, Workspace
+from core.knowledge.card_retriever import Retriever, load_cards
 
 
 def clean(v):

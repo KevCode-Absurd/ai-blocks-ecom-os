@@ -42,7 +42,7 @@ R4_CAP_PCT = 20   # rules.md R4 [hard]: never more than +20% in 48 hours; only t
 
 def learned_step(root) -> float | None:
     """The scale step this account's own budget history supports (budget_response.py), when it is firm."""
-    import json  # noqa: PLC0415
+    import json
     try:
         L = json.loads((Path(root) / "outputs/decision-planner/budget_summary.json").read_text(encoding="utf-8"))["learned"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -171,7 +171,7 @@ def founder_breakeven(ws_root: Path) -> float | None:
     """A founder-mode brand's current break-even ROAS, measured by the founder engine (core.engine.founder)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
     try:
-        from core.engine.founder import pack_breakeven  # noqa: PLC0415
+        from core.engine.founder import pack_breakeven
     except ImportError:
         return None
     return pack_breakeven(Path(ws_root))
@@ -193,8 +193,8 @@ def breakeven_for(ws_root: Path, brain: dict) -> float | None:
 def main(path: str) -> dict:
     root = Path(path)
     sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-    from core.engine.tuning import Tuning  # noqa: PLC0415
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.engine.tuning import Tuning
+    from core.engine.workspace import Workspace
     ws = Workspace(path)
     daily = ws.meta_table("insights_campaign_daily.csv")
     if daily is None:

@@ -63,7 +63,7 @@ def load_runs(root) -> list[dict]:
 
 # ------------------------------------------------------------------ the rules and prompts version
 def _agent_dir() -> Path:
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    from core.engine.workspace import AGENT_DIR
     return Path(AGENT_DIR)
 
 
@@ -92,11 +92,11 @@ def version(root=None) -> dict:
 # ------------------------------------------------------------------ the rules' own words (the "why" tooltips)
 def rule_text() -> dict[int, dict]:
     """rule number -> {id, what, why, hard, section}: what it checks (plain words) and why (the rule's own text)."""
-    from core.console import explore  # noqa: PLC0415
+    from core.console import explore
     p = _agent_dir() / "rules.md"
     text = p.read_text(encoding="utf-8") if p.exists() else ""
     out = {}
-    for r in explore._parse_rules(text):  # noqa: SLF001
+    for r in explore._parse_rules(text):
         out[r["n"]] = {"id": f"R{r['n']}", "what": explore.PLAIN.get(r["n"]) or r["full"].split(". ")[0] + ".",
                        "why": r["full"], "hard": r["hard"], "section": r["section"]}
     return out
@@ -104,9 +104,9 @@ def rule_text() -> dict[int, dict]:
 
 def why_for(label: str, rules: dict[int, dict] | None = None) -> dict | None:
     """The tooltip for a check label such as 'R4 max scale step' or 'R10-13 Meta API payload'."""
-    from core.console import explore  # noqa: PLC0415
+    from core.console import explore
     rules = rules if rules is not None else rule_text()
-    ns = [n for n in explore._rule_ids(label) if n in rules]  # noqa: SLF001
+    ns = [n for n in explore._rule_ids(label) if n in rules]
     if not ns:
         return None
     if len(ns) == 1:
@@ -123,17 +123,17 @@ def rubric(root=None) -> list[dict]:
     for c in load_cases(root) if root else []:
         for lab in (c.get("expected") or {}).get("checks") or {}:
             tested[lab] = tested.get(lab, 0) + 1
-    from core.console import explore  # noqa: PLC0415
+    from core.console import explore
     by_n: dict[int, int] = {}
     for lab, n in tested.items():
-        for k in explore._rule_ids(lab):  # noqa: SLF001
+        for k in explore._rule_ids(lab):
             by_n[k] = by_n.get(k, 0) + n
     return [{**r, "n": n, "cases": by_n.get(n, 0), "in_code": r["hard"]} for n, r in sorted(rules.items())]
 
 
 # ------------------------------------------------------------------ seeding from the ledger
 def _ledger(root: Path) -> list[dict]:
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return []
@@ -274,8 +274,8 @@ def judge(case: dict, got: dict, accepted: set[str]) -> tuple[bool, str]:
 
 def run(root, by: str = "owner", record: bool = True) -> dict:
     """Run every saved case through the rules this process loads; append the run to evals/runs.jsonl."""
-    from core import trace  # noqa: PLC0415
-    from core.eval.golden import _validators  # noqa: PLC0415
+    from core import trace
+    from core.eval.golden import _validators
     root = Path(root)
     cases = load_cases(root)
     ver = version(root)
@@ -291,7 +291,7 @@ def run(root, by: str = "owner", record: bool = True) -> dict:
                 got = V.run_all(dict(ins.get("ticket") or {}), ins.get("brain") or {"guardrails": {}}, signal_status=ins.get("signal"),
                                 approved=set(), brand_root=root, today=ins.get("today"))
                 ok, why = judge(c, got, accepted)
-            except Exception as e:  # noqa: BLE001  (a case the rules cannot read fails, with the reason)
+            except Exception as e:
                 ok, why, got = False, f"the rules could not run: {type(e).__name__}: {str(e)[:160]}", {}
             res = {"id": c["id"], "pass": ok, "why": why, "verdict": got.get("verdict"), "source": c.get("source")}
             if prev_pass.get(c["id"]) is True and not ok:
@@ -332,7 +332,7 @@ def summary(root) -> dict:
     for c in cases:
         by[c.get("source")] = by.get(c.get("source"), 0) + 1
     ver = version(root)
-    from core.eval import decision_cases  # noqa: PLC0415  (owner-labelled cases by call and channel)
+    from core.eval import decision_cases
     ran = {r["id"] for r in (last or {}).get("results") or []}
     return {"brand": root.name, "cases": len(cases), "by_source": by, "decisions": decision_cases.counts(root),
             "not_run_yet": sum(1 for c in cases if c.get("id") not in ran),
@@ -343,7 +343,7 @@ def summary(root) -> dict:
 
 
 def main(argv=None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     ap = argparse.ArgumentParser(prog="python -m core.eval.cases")
     ap.add_argument("brand_folder")
     ap.add_argument("--seed", action="store_true", help="add cases from the decision ledger first")

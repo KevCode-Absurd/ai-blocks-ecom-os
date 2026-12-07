@@ -203,15 +203,15 @@ def test_copilot_navigate_new_hub_and_google_screens(tmp_path: Path, monkeypatch
     )
     assert nav_res["ok"] is True and nav_res["mode"] == "navigate" and nav_res["screen"] == "google-overview"
 
-    ctx = copilot._build_stack_context(tmp_path, "Google Ads check")  # noqa: SLF001
+    ctx = copilot._build_stack_context(tmp_path, "Google Ads check")
     assert "\u2014" not in json.dumps(ctx["ecom_os_summary"], ensure_ascii=False)
-    assert "\u2014" not in copilot._build_system_prompt(ctx)  # noqa: SLF001
+    assert "\u2014" not in copilot._build_system_prompt(ctx)
 
 
 # ------------------------------------------------------------------ Phase 8 (T8.7): Experiment Log, cards, grounding
 
 def _seed_tests(root: Path) -> tuple[dict, dict]:
-    from core.engine import experiment_log  # noqa: PLC0415
+    from core.engine import experiment_log
 
     running = experiment_log.create_experiment(root, {
         "title": "Pain-first hook on hero static", "hypothesis": "Opening on the buyer's pain beats the product shot",
@@ -233,7 +233,7 @@ def test_experiment_log_route_is_registered():
     assert getattr(desk_routes.GET["desk/experiment-log"], "nocache", False) is True
     for p in ("desk/experiment-log/create", "desk/experiment-log/verdict", "desk/experiment-log/iterate"):
         assert p in desk_routes.POST and desk_routes.POST[p]["write"] is True
-    assert "experiment-log" in copilot._NAVIGATE_ALLOWLIST  # noqa: SLF001
+    assert "experiment-log" in copilot._NAVIGATE_ALLOWLIST
 
 
 def test_copilot_context_has_experiment_log_cards_and_grounding(tmp_path: Path, monkeypatch):
@@ -241,7 +241,7 @@ def test_copilot_context_has_experiment_log_cards_and_grounding(tmp_path: Path, 
     monkeypatch.setattr(controls, "config", lambda root: {"dry_run": True, "mode": "read", "route": "mcp", "account_id": "act_1"})
     running, won = _seed_tests(tmp_path)
 
-    ctx = copilot._build_stack_context(tmp_path, "Write 3 new hooks for our static ads",  # noqa: SLF001
+    ctx = copilot._build_stack_context(tmp_path, "Write 3 new hooks for our static ads",
                                        screen_ctx={"screen": "creative-static"})
     xl = ctx["experiment_log"]
     assert xl["summary"]["total"] == 2 and xl["summary"]["running"] == 1 and xl["summary"]["won"] == 1
@@ -261,18 +261,18 @@ def test_copilot_context_has_experiment_log_cards_and_grounding(tmp_path: Path, 
     assert os_sum["experiment_log"]["total"] == 2
     assert "lint_pass_rate_pct" in os_sum["grounding"]
 
-    sys_prompt = copilot._build_system_prompt(ctx)  # noqa: SLF001
+    sys_prompt = copilot._build_system_prompt(ctx)
     assert "PLAYBOOK CARDS" in sys_prompt and "EXPERIMENT LOG" in sys_prompt and "experiment-log" in sys_prompt
     assert "\u2014" not in json.dumps({k: ctx[k] for k in ("experiment_log", "playbook_cards", "ecom_os_summary")},
                                        ensure_ascii=False)
     assert "\u2014" not in sys_prompt
 
     # Desk routing: Google, SEO and landing questions pull their own libraries; a Meta-only question pulls none
-    assert copilot._detect_rag_desks("Which negative keywords should we add?") == ["google_ads"]  # noqa: SLF001
-    assert copilot._detect_rag_desks("How do we get named in ChatGPT answers?") == ["seo_aeo"]  # noqa: SLF001
-    assert copilot._detect_rag_desks("Why is our PDP conversion rate low?") == ["landing_cro"]  # noqa: SLF001
-    assert copilot._detect_rag_desks("What should I fix here?", "lp-cro") == ["landing_cro"]  # noqa: SLF001
-    meta_ctx = copilot._build_stack_context(tmp_path, "Pause the BFCM campaign at midnight")  # noqa: SLF001
+    assert copilot._detect_rag_desks("Which negative keywords should we add?") == ["google_ads"]
+    assert copilot._detect_rag_desks("How do we get named in ChatGPT answers?") == ["seo_aeo"]
+    assert copilot._detect_rag_desks("Why is our PDP conversion rate low?") == ["landing_cro"]
+    assert copilot._detect_rag_desks("What should I fix here?", "lp-cro") == ["landing_cro"]
+    meta_ctx = copilot._build_stack_context(tmp_path, "Pause the BFCM campaign at midnight")
     assert "playbook_cards" not in meta_ctx and "experiment_log" in meta_ctx
 
 
@@ -285,7 +285,7 @@ def test_copilot_cites_only_real_cards_and_never_writes_the_log(tmp_path: Path, 
     before = (store.read_bytes(), events.read_bytes())
 
     q = "Which Google Ads keywords and negatives should we test next?"
-    ctx = copilot._build_stack_context(tmp_path, q)  # noqa: SLF001
+    ctx = copilot._build_stack_context(tmp_path, q)
     real_id = ctx["playbook_cards"]["cards"][0]["id"]
     assert real_id.startswith(("GA-", "LP-"))
     fake_reply = (

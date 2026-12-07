@@ -1,0 +1,33 @@
+id: no-python-disable-comments
+language: python
+severity: error
+message: "ADR-006 violation: Linter/type-checker disable comments (# noqa, # type: ignore, # pyright: ignore, # pylint: disable) are forbidden. Fix: remove the comment and fix the underlying violation."
+rule:
+  kind: comment
+  regex: '(?i)#\s*(noqa|type:\s*ignore|pyright:\s*ignore|pylint:\s*disable|ruff:\s*ignore)'
+---
+id: no-python-skipped-tests
+language: python
+severity: error
+message: "ADR-006 violation: Skipping tests (@pytest.mark.skip/skipif/xfail or pytest.skip) is forbidden. Fix: remove the skip and make the test deterministic offline using fixtures."
+rule:
+  any:
+    - pattern: pytest.skip($$$ARGS)
+    - pattern: pytest.mark.skip($$$ARGS)
+    - pattern: pytest.mark.skipif($$$ARGS)
+    - pattern: pytest.mark.xfail($$$ARGS)
+---
+id: no-pandas-python-eval
+language: python
+severity: error
+message: "ADR-004 violation: pandas .eval(..., engine='python') executes arbitrary Python expressions. Fix: use core.common.safe_eval_arithmetic()."
+rule:
+  pattern: $OBJ.eval($$$A, engine="python", $$$B)
+---
+id: no-js-disable-comments
+language: javascript
+severity: error
+message: "ADR-006 violation: JS/TS suppression comments (@ts-ignore, @ts-nocheck, eslint-disable, oxlint-disable) are forbidden. Fix: remove the suppression comment and fix the underlying issue."
+rule:
+  kind: comment
+  regex: '(?i)(@ts-ignore|@ts-nocheck|eslint-disable|oxlint-disable)'

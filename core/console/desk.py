@@ -119,8 +119,8 @@ def _daily(con, ids: list[str], start: str, to: str):
     marks = ", ".join("?" for _ in ids)
     sql = ("SELECT CAST(date AS VARCHAR) date, CAST(entity_id AS VARCHAR) id, attribution_setting, CAST(spend AS DOUBLE) spend, "
            "CAST(purchase_value AS DOUBLE) purchase_value, CAST(purchases AS DOUBLE) purchases FROM main.meta_daily_insights "
-           f"WHERE level='campaign' AND date BETWEEN ? AND ? AND CAST(entity_id AS VARCHAR) IN ({marks})")  # noqa: S608
-    df = insights._q(con, insights._one_sql(sql, "id", ["id", "date"]), [start, to, *ids])  # noqa: SLF001
+           f"WHERE level='campaign' AND date BETWEEN ? AND ? AND CAST(entity_id AS VARCHAR) IN ({marks})")
+    df = insights._q(con, insights._one_sql(sql, "id", ["id", "date"]), [start, to, *ids])
     for k in ("spend", "purchase_value", "purchases"):
         df[k] = df[k].astype(float).fillna(0.0) if not df.empty else df[k]
     return df
@@ -130,7 +130,7 @@ def _first_spend(con, ids: list[str]) -> dict:
     if not ids:
         return {}
     marks = ", ".join("?" for _ in ids)
-    rows = con.execute(f"SELECT CAST(entity_id AS VARCHAR), min(date) FROM main.meta_daily_insights WHERE level='campaign' "  # noqa: S608
+    rows = con.execute(f"SELECT CAST(entity_id AS VARCHAR), min(date) FROM main.meta_daily_insights WHERE level='campaign' "
                        f"AND spend > 0 AND CAST(entity_id AS VARCHAR) IN ({marks}) GROUP BY 1", ids).fetchall()
     return {r[0]: str(r[1])[:10] for r in rows if r[1] is not None}
 
@@ -141,7 +141,7 @@ def _parents(con, ids: set[str]) -> dict:
     if not ids:
         return {}
     marks = ", ".join("?" for _ in ids)
-    rows = con.execute(f"SELECT DISTINCT CAST(entity_id AS VARCHAR), CAST(campaign_id AS VARCHAR) FROM main.meta_daily_insights "  # noqa: S608
+    rows = con.execute(f"SELECT DISTINCT CAST(entity_id AS VARCHAR), CAST(campaign_id AS VARCHAR) FROM main.meta_daily_insights "
                        f"WHERE level IN ('adset', 'ad') AND CAST(entity_id AS VARCHAR) IN ({marks})", list(ids)).fetchall()
     return {r[0]: r[1] for r in rows if r[1]}
 
@@ -149,15 +149,15 @@ def _parents(con, ids: set[str]) -> dict:
 def _waiting(root: Path, con) -> list[dict]:
     """The agent's proposals that wait for the buyer (as on the Actions screen): routed ask_owner, not yet decided."""
     run = _read(Path(root) / "outputs" / "act" / "daily_run.json")
-    tk = api._tickets(root) if (Path(root) / "outputs" / "act" / "tickets.json").exists() else {}  # noqa: SLF001
+    tk = api._tickets(root) if (Path(root) / "outputs" / "act" / "tickets.json").exists() else {}
     asks = [r for r in run.get("tickets") or [] if r.get("route") == "ask_owner" and r.get("ticket_id")]
     if not asks:
         return []
     marks = ", ".join("?" for _ in asks)
     try:
-        done = {r[0] for r in con.execute(f"SELECT DISTINCT ticket_id FROM decision_ledger WHERE event_type IN ('approved', 'rejected') "  # noqa: S608
+        done = {r[0] for r in con.execute(f"SELECT DISTINCT ticket_id FROM decision_ledger WHERE event_type IN ('approved', 'rejected') "
                                           f"AND ticket_id IN ({marks})", [r["ticket_id"] for r in asks]).fetchall()}
-    except Exception:  # noqa: BLE001  (no ledger yet)
+    except Exception:
         done = set()
     out = []
     for r in asks:
@@ -170,17 +170,17 @@ def _waiting(root: Path, con) -> list[dict]:
 
 def _changes(root: Path) -> list[dict]:
     try:
-        from core.console import controls  # noqa: PLC0415
+        from core.console import controls
         return controls.controls(root, 80)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
 def _recs(root: Path) -> dict:
     try:
-        from core.console import manager  # noqa: PLC0415
+        from core.console import manager
         return manager.recommendations(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -253,7 +253,7 @@ VERB = {"pause": "Pause", "restart": "Turn on", "budget": "Set budget", "exclude
 
 
 def _inr(v) -> str:
-    return insights._inr(v)  # noqa: SLF001
+    return insights._inr(v)
 
 
 def _lever(lv: dict | None, cid: str, row: dict | None = None) -> dict | None:
@@ -287,8 +287,8 @@ def _lever(lv: dict | None, cid: str, row: dict | None = None) -> dict | None:
 
 def _levers_mod():
     try:
-        from core.console import levers  # noqa: PLC0415
-    except Exception:  # noqa: BLE001  (T5 not here yet, or broken: fall back to the brief)
+        from core.console import levers
+    except Exception:
         return None
     return levers if callable(getattr(levers, "for_campaign", None)) else None
 
@@ -308,11 +308,11 @@ _warm_lock = threading.Lock()
 
 def _data_key(root: Path) -> tuple:
     root = Path(root)
-    return (insights._mtime(root / "warehouse.duckdb"), insights._mtime(root / "warehouse.duckdb.wal"),  # noqa: SLF001
-            insights._mtime(root / "outputs" / "console" / "live_status.json"),  # noqa: SLF001
-            insights._mtime(root / "outputs" / "live" / "today.json"),  # noqa: SLF001
-            insights._mtime(goal_prefs.path(root)), insights._mtime(root / "goal.yaml"),  # noqa: SLF001
-            insights._mtime(root / "outputs" / "act" / "controls.jsonl"))  # noqa: SLF001
+    return (insights._mtime(root / "warehouse.duckdb"), insights._mtime(root / "warehouse.duckdb.wal"),
+            insights._mtime(root / "outputs" / "console" / "live_status.json"),
+            insights._mtime(root / "outputs" / "live" / "today.json"),
+            insights._mtime(goal_prefs.path(root)), insights._mtime(root / "goal.yaml"),
+            insights._mtime(root / "outputs" / "act" / "controls.jsonl"))
 
 
 def _compute_lever(root: Path, cid: str, money: bool, row: dict | None) -> dict | None:
@@ -326,11 +326,11 @@ def _compute_lever(root: Path, cid: str, money: bool, row: dict | None) -> dict 
             lv = _lever(_first_lever(got), cid, row)
             if lv:
                 return lv
-        except Exception:  # noqa: BLE001  (a levers fault must not empty the Overview)
+        except Exception:
             pass
     try:
         b = insights.brief(root, cid, money=money)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     return _lever(_first_lever(b.get("top_levers")), cid, row)
 
@@ -384,9 +384,9 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
         f_sets = ex.submit(insights.campaign_sets, root)
         f_recs = ex.submit(_recs, root)
         f_changes = ex.submit(_changes, root)
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
-            last = insights._last_date(con)  # noqa: SLF001
+            last = insights._last_date(con)
             sets = f_sets.result()
             live = sets.get("live") or []
             ids = [c["id"] for c in live]
@@ -406,7 +406,7 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
                 first = _first_spend(con, ids)
                 gp_goal = money and goal["first"] == "gp_after_ads"   # POAS needs the store's margins by day
                 gp_start = min(start, _day(wh_to, -29)) if includes_today else start
-                ratio, win = api._gp_ratio(con, gp_start, wh_to) if gp_goal else (None, None)  # noqa: SLF001
+                ratio, win = api._gp_ratio(con, gp_start, wh_to) if gp_goal else (None, None)
                 waiting = _waiting(root, con)
                 changes = f_changes.result()
                 want = {str(c.get("entity_id")) for c in changes if c.get("level") in ("adset", "ad")}
@@ -417,17 +417,17 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
         recs = f_recs.result()
         changes = f_changes.result()
 
-    metric, unit = insights._goal_metric(goal["first"], money, win is not None)  # noqa: SLF001
+    metric, unit = insights._goal_metric(goal["first"], money, win is not None)
     mlabel = _metric_label(metric)
     floors = goal.get("floors") or {}
     target = (floors.get("min_roas") if metric == "roas" else 1.0 if metric == "poas" else None)
     target_label = "floor" if metric == "roas" else "break-even" if metric == "poas" else None
     if df is not None and not df.empty and metric == "poas":
-        df = api._with_gp(df, ratio, win)  # noqa: SLF001
+        df = api._with_gp(df, ratio, win)
     trend_end = min(to2, last) if (to2 and last) else to2
     days = [_day(trend_end, -i) for i in range(TREND_DAYS - 1, -1, -1)] if trend_end else []
 
-    camp_of = lambda level, eid: str(eid) if level == "campaign" else parents.get(str(eid))  # noqa: E731
+    camp_of = lambda level, eid: str(eid) if level == "campaign" else parents.get(str(eid))
     recent = _day(last, -RECENT_CHANGE_DAYS) if last else None
     change_by: dict = {}
     for c in changes:   # newest first
@@ -502,7 +502,7 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
         lv = e["levers"].get(cid) if e is not None and cid in e["levers"] else None
         pending = e is not None and cid not in e["levers"]
         if lv is None and pending:   # not worked out yet: the agent's rule lever, if its rule fired
-            lv = _lever(insights._rec_lever(rec, cid, c["name"]), cid, row) if rec else None  # noqa: SLF001
+            lv = _lever(insights._rec_lever(rec, cid, c["name"]), cid, row) if rec else None
         row["top_lever"], row["lever_pending"] = lv, pending
         rows.append(row)
 
@@ -520,9 +520,9 @@ def overview(root: Path, frm: str | None = None, to: str | None = None, money: b
     ns = [{"id": c["id"], "name": c["name"], "objective": c.get("objective"), "spend_7d": c.get("spend_7d")}
           for c in sets.get("non_sales") or [] if not (why.get(c["id"]) or {}).get("reason")]
     try:
-        from core.console import desk_routes  # noqa: PLC0415
+        from core.console import desk_routes
         has = {"explain": "desk/explain" in desk_routes.POST, "levers": _levers_mod() is not None}
-    except Exception:  # noqa: BLE001
+    except Exception:
         has = {"explain": False, "levers": False}
     return {"goal": {"first": goal["first"], "order": goal["order"], "floors": floors, "mode_line": goal["mode_line"],
                      "labels": goal.get("labels"), "defaults": goal.get("defaults")},

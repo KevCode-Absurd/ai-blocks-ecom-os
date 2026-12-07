@@ -326,7 +326,7 @@ def _read_duckdb_ad_copy(root: Path, limit: int = 24) -> list[dict]:
     if not db_path.is_file():
         return []
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         con = duckdb.connect(str(db_path), read_only=True)
         try:
             tbls = {
@@ -433,7 +433,7 @@ def _read_duckdb_ad_copy(root: Path, limit: int = 24) -> list[dict]:
             return out
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 

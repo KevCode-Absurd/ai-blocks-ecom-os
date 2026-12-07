@@ -38,10 +38,10 @@ def _read_yaml(p: Path) -> dict:
     if not p.is_file():
         return {}
     try:
-        import yaml  # noqa: PLC0415
+        import yaml
         d = yaml.safe_load(p.read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
-    except Exception:  # noqa: BLE001  (a broken file never stops a screen)
+    except Exception:
         return {}
 
 

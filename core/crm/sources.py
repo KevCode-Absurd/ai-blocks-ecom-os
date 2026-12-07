@@ -258,11 +258,11 @@ def _emails_in(obj) -> list[str]:
 def transcribe_audio(data: bytes, filename: str) -> list[dict]:
     """Words from an audio file, on this computer, with faster-whisper (optional). No file leaves the machine."""
     try:
-        from faster_whisper import WhisperModel  # noqa: PLC0415
+        from faster_whisper import WhisperModel
     except ImportError as e:
         raise ValueError("Audio needs faster-whisper on this computer: run  .venv/Scripts/python -m pip install faster-whisper  "
                          "then try again. Or upload the transcript from your recorder instead.") from e
-    import tempfile  # noqa: PLC0415
+    import tempfile
     suffix = Path(filename or "call.mp3").suffix or ".mp3"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
         f.write(data)
@@ -352,7 +352,7 @@ def _http(method: str, url: str, headers: dict | None = None, data: bytes | None
     if not url.startswith("https://"):
         raise ValueError("only https addresses")
     req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310 (https only, checked above)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read(25_000_000)
 
 
@@ -368,7 +368,7 @@ def zoom_token(env: dict, http=None) -> str:
     url = "https://zoom.us/oauth/token?" + urllib.parse.urlencode({"grant_type": "account_credentials", "account_id": env["ZOOM_ACCOUNT_ID"]})
     try:
         j = json.loads((http or _http)("POST", url, {"Authorization": f"Basic {basic}"}, b""))
-    except Exception as e:  # noqa: BLE001  (never pass on the error text: it may echo the request)
+    except Exception as e:
         raise ValueError("Zoom did not give a token. Check the app is active and has cloud_recording:read scopes.") from e
     if not j.get("access_token"):
         raise ValueError("Zoom did not give a token")
@@ -395,7 +395,7 @@ def zoom_recordings(env: dict, days: int = 14, http=None) -> list[dict]:
         try:   # who took part (needs the meeting:read scope; skipped if the app lacks it)
             pj = json.loads(h("GET", f"https://api.zoom.us/v2/past_meetings/{urllib.parse.quote(urllib.parse.quote(str(m.get('uuid')), safe=''), safe='')}/participants?page_size=50", auth))
             p["participants"] = sorted({(x.get("user_email") or "").lower() for x in pj.get("participants") or [] if x.get("user_email")})
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         out.append(p)
     return out
@@ -410,7 +410,7 @@ def google_token(env: dict, http=None) -> str:
                                    "refresh_token": env["GOOGLE_REFRESH_TOKEN"], "grant_type": "refresh_token"}).encode()
     try:
         j = json.loads((http or _http)("POST", "https://oauth2.googleapis.com/token", {"Content-Type": "application/x-www-form-urlencoded"}, body))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise ValueError("Google did not give a token. Make a new refresh token with the read-only scopes.") from e
     if not j.get("access_token"):
         raise ValueError("Google did not give a token")
@@ -432,7 +432,7 @@ def google_meet_transcripts(env: dict, days: int = 14, http=None) -> list[dict]:
                 for p in pj.get("participants") or []:
                     who = p.get("signedinUser") or p.get("anonymousUser") or p.get("phoneUser") or {}
                     names[p.get("name")] = who.get("displayName") or ""
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             tj = json.loads(h("GET", f"https://meet.googleapis.com/v2/{r['name']}/transcripts", auth))
             for t in tj.get("transcripts") or []:
@@ -446,7 +446,7 @@ def google_meet_transcripts(env: dict, days: int = 14, http=None) -> list[dict]:
                 out.append(p)
         if out:
             return out
-    except Exception:  # noqa: BLE001  (not a Workspace account, or the Meet scope is missing: use Drive)
+    except Exception:
         out = []
     q = f"mimeType='application/vnd.google-apps.document' and name contains 'Transcript' and modifiedTime > '{since}' and trashed=false"
     fj = json.loads(h("GET", "https://www.googleapis.com/drive/v3/files?" + urllib.parse.urlencode(
@@ -515,7 +515,7 @@ def ingest(crm: CRM, p: dict, by: str = "owner", lead_id: str | None = None, rep
            demo: bool = False) -> dict:
     """Store one parsed call against its lead and rep, then score it with the rules (fast, no model). Returns
     {ok, transcript, lead, matched_by, new} or {ok: False, why} when no lead can be found."""
-    from core.crm import coach  # noqa: PLC0415
+    from core.crm import coach
     if not p.get("segments"):
         raise ValueError("there are no words in that transcript")
     how = "given" if lead_id else ""

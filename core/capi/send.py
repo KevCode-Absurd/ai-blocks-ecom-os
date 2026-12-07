@@ -125,7 +125,7 @@ def keys(root) -> dict:
 
 
 def settings(root) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     route = t.get("capi.route", "batch")
     return {"send": t.get("capi.send", False) is True, "route": route if route in ROUTES else "batch"}
@@ -158,17 +158,17 @@ def sent_ids(root) -> set[str]:
 
 def _redact(s) -> str:
     try:
-        from core import trace  # noqa: PLC0415
+        from core import trace
         return trace.redact_text(str(s), 500)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return str(s)[:500]
 
 
 # ------------------------------------------------------------------ the brand's tuning.yaml (owner switch, route)
 def _write_tuning(root, key: str, value) -> None:
-    import yaml  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
-    msg = Tuning(root)._check(f"capi.{key}", value)  # noqa: SLF001
+    import yaml
+    from core.engine.tuning import Tuning
+    msg = Tuning(root)._check(f"capi.{key}", value)
     if msg:
         raise ValueError(msg)
     p = Path(root) / "tuning.yaml"
@@ -215,7 +215,7 @@ HASHED_COLS = {"em": ("em_sha256", "email_sha256"), "ph": ("ph_sha256", "phone_s
 def _contacts(root, ids: set[str]) -> dict:
     """Optional customer contact columns the store export may carry, by order id. Read into memory only: raw values
     are hashed by capi.user_data() before they leave, and never written to any file."""
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
     p = Path(root) / "inputs" / "order_lines.csv"
     cols = pd.read_csv(p, nrows=0).columns
     want = {c for grp in (*CONTACT_COLS.values(), *HASHED_COLS.values()) for c in grp if c in cols}
@@ -310,7 +310,7 @@ def http_post(url: str, body: dict, timeout: float = 30) -> tuple:
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310  (a fixed https Graph API URL)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
@@ -328,7 +328,7 @@ def post_batch(url: str, body: dict, transport: Transport, sleep=time.sleep) -> 
     for attempt in range(RETRIES + 1):
         try:
             status, resp = transport(url, body)
-        except Exception as e:  # noqa: BLE001  (network: retried)
+        except Exception as e:
             status, resp = 0, {"error": {"message": f"{type(e).__name__}: {e}"}}
         resp = resp if isinstance(resp, dict) else {"raw": str(resp)[:300]}
         if 200 <= int(status) < 300:
@@ -349,7 +349,7 @@ def _error_text(res: dict) -> str:
 def send_events(root, events: list[dict], token: str, dataset: str, *, test_code: str | None = None,
                 transport: Transport | None = None, sleep=time.sleep, api_version: str = API_VERSION) -> list[dict]:
     """Post events in batches of MAX_BATCH, metered as one tool call. Returns one result per batch."""
-    from core import trace  # noqa: PLC0415
+    from core import trace
     transport = transport or http_post
     url = f"{GRAPH}/{api_version}/{dataset}/events"
     out = []
@@ -445,7 +445,7 @@ def on_tick(root, **kw) -> dict:
     """The always-on tick's hook. Never raises: a failure is logged and the tick goes on."""
     try:
         return run(root, **kw)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         why = _redact(f"{type(e).__name__}: {e}")
         try:
             _append(folder(root) / "errors.jsonl", [{"at": _iso(_now()), "error": why}])

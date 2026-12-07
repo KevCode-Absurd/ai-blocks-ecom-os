@@ -159,19 +159,19 @@ def _legacy(root: Path, task: str) -> str:
     if task not in ("meta_reads", "questions"):     # only these two had an older knob
         return TASKS[task]["default"]
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         t = Tuning(root)
         if task == "meta_reads":
             return str(t.get("act.claude_model", TASKS[task]["default"]) or TASKS[task]["default"])
         if task == "questions":
             return str(t.get("alwayson.model", TASKS[task]["default"]) or TASKS[task]["default"])
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return TASKS[task]["default"]
 
 
 def _load(root: Path) -> dict:
-    from core.engine.tuning import _yaml  # noqa: PLC0415  (parsed once while the file is unchanged)
+    from core.engine.tuning import _yaml
     try:
         d = _yaml(_path(root)) or {}
     except (OSError, yaml.YAMLError):
@@ -279,13 +279,13 @@ def _req(url: str, headers: dict, body: dict | None = None, timeout: int = 60) -
     r = urllib.request.Request(url, data=data, headers={**headers, **({"Content-Type": "application/json"} if data else {})},
                                method="POST" if data else "GET")
     try:
-        with urllib.request.urlopen(r, timeout=timeout) as f:  # noqa: S310  (fixed provider hosts, or the owner's base URL)
+        with urllib.request.urlopen(r, timeout=timeout) as f:
             return json.loads(f.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as e:
         try:
             msg = json.loads(e.read().decode("utf-8", "replace"))
             msg = (msg.get("error") or {}).get("message") if isinstance(msg.get("error"), dict) else msg.get("error") or msg
-        except Exception:  # noqa: BLE001
+        except Exception:
             msg = e.reason
         raise RuntimeError(f"{e.code}: {str(msg)[:200]}") from None
 
@@ -400,7 +400,7 @@ def complete(root, task: str, system: str, prompt: str, *, max_tokens: int = 400
             out["ok"] = bool(out["text"].strip())
             if not out["ok"]:
                 out["error"] = "the model returned no text"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         out["error"] = str(e)[:300]
     out["seconds"] = round(time.time() - t0, 1)
     return out
@@ -415,7 +415,7 @@ _PLAN_LEAN = ("--setting-sources", "", "--disable-slash-commands")
 
 def _neutral_cwd(root: Path) -> str:
     """An empty folder outside any project for one-shot calls (the brand folder if it cannot be made)."""
-    import tempfile  # noqa: PLC0415
+    import tempfile
     d = Path(tempfile.gettempdir()) / "ai-blocks-oneshot"
     try:
         d.mkdir(exist_ok=True)
@@ -429,7 +429,7 @@ def _usage(u) -> dict:
     so the console shows what the call really used; the cache parts are kept on their own as well."""
     if not isinstance(u, dict):
         return {}
-    n = lambda k: u.get(k) if isinstance(u.get(k), (int, float)) else None  # noqa: E731
+    n = lambda k: u.get(k) if isinstance(u.get(k), (int, float)) else None
     parts = [n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens")]
     return {"tokens_in": int(sum(x for x in parts if x is not None)) if any(x is not None for x in parts) else None,
             "tokens_out": n("output_tokens"), "tokens_cache_write": parts[1], "tokens_cache_read": parts[2]}
@@ -437,10 +437,10 @@ def _usage(u) -> dict:
 
 def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int, runner=None,
                  json_schema: dict | None = None) -> dict:
-    import os  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-    import sys  # noqa: PLC0415
-    from core.act import mcp_runner  # noqa: PLC0415
+    import os
+    import subprocess
+    import sys
+    from core.act import mcp_runner
     claude = mcp_runner.find_claude()
     if not claude and not runner:
         raise RuntimeError("the Claude CLI was not found on this computer")
@@ -451,7 +451,7 @@ def _claude_plan(root: Path, model: str, system: str, prompt: str, timeout: int,
     cwd = _neutral_cwd(root)
     sys_file = None
     if runner is None and len(system) > 8000:
-        import tempfile  # noqa: PLC0415
+        import tempfile
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", dir=cwd, delete=False) as f:
             f.write(system)
             sys_file = f.name

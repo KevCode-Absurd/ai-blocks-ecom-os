@@ -179,7 +179,7 @@ def _persist_desk_state(root: Path) -> None:
             _desk_dir(root, create=True) / "state.json",
             {"updated_at": _now_iso(), **{k: v for k, v in st.items() if k != "ga4_summary"}},
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -273,7 +273,7 @@ def _norm_col(col: str) -> str:
 
 def _ro(db_path: Path):
     """Read-only warehouse connection; inside a console GET it reuses the GET's open database (core/memory/read_scope.py)."""
-    from core.memory.read_scope import ro  # noqa: PLC0415
+    from core.memory.read_scope import ro
     return ro(db_path)
 
 
@@ -568,7 +568,7 @@ def _read_ga4_telemetry(root: Path, frm_used: str | None = None, to_used: str | 
                 if not df_f.empty:
                     df_f.columns = [c.lower() for c in df_f.columns]
                     funnel_rows = df_f.to_dict("records")
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             if con is not None:
@@ -758,15 +758,15 @@ def _brand_env_flags(root: Path) -> dict[str, bool]:
     flags = {k: bool((brand_env.get(k) or "").strip()) for k in GOOGLE_ENV_SLOTS}
     # Also respect core.console.sources._env_names only for brand .env keys (never cross-brand)
     try:
-        from core.console import sources as src_mod  # noqa: PLC0415
+        from core.console import sources as src_mod
         if (root / ".env").is_file():
-            names = src_mod._env_names(root)  # noqa: SLF001
+            names = src_mod._env_names(root)
             # Only intersect with keys actually present in root/.env to preserve Brand Wall
             local_only = set(env_util.parse_env_file(root / ".env").keys())
             for k in GOOGLE_ENV_SLOTS:
                 if k in (names & local_only):
                     flags[k] = True
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return flags
 
@@ -781,7 +781,7 @@ def get_connection_status(root: Path) -> dict[str, Any]:
         raw_g = blk.get("google_ads") if isinstance(blk, dict) else None
         if isinstance(raw_g, dict):
             g_cfg = dict(raw_g)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         config_error = str(exc)
 
     env_flags = _brand_env_flags(root)
@@ -821,7 +821,7 @@ def get_connection_status(root: Path) -> dict[str, Any]:
         sp = ad_channels.spend_rows(root)
         if sp is not None and not sp.empty:
             has_csv_spend_rows = bool(sp["channel"].astype(str).str.lower().eq("google_ads").any())
-    except Exception:  # noqa: BLE001
+    except Exception:
         has_csv_spend_rows = False
 
     # Inspect main.channel_spend in DuckDB (read-only)
@@ -836,7 +836,7 @@ def get_connection_status(root: Path) -> dict[str, Any]:
                     "SELECT count(*) FROM main.channel_spend WHERE lower(coalesce(channel, '')) = 'google_ads'"
                 ).fetchone()
                 db_google_rows = int(row[0] or 0) if row else 0
-        except Exception:  # noqa: BLE001
+        except Exception:
             db_google_rows = 0
         finally:
             if con is not None:
@@ -908,7 +908,7 @@ def _save_google_env_secrets(root: Path, secrets_map: dict[str, Any]) -> list[st
         shutil.copy2(env_p, env_p.with_name(".env.bak"))
         lines = env_p.read_text(encoding="utf-8", errors="ignore").splitlines()
     else:
-        from core.pack import setup  # noqa: PLC0415
+        from core.pack import setup
         lines = setup.ENV_SLOTS.splitlines()
     seen: set[str] = set()
     new_lines: list[str] = []
@@ -931,7 +931,7 @@ def _save_google_env_secrets(root: Path, secrets_map: dict[str, Any]) -> list[st
 
 def save_google_connection(root: Path, body: dict) -> dict[str, Any]:
     """Update connections.yaml under ad_channels.google_ads with .bak backup (never writes secrets to YAML)."""
-    from core.console import sources  # noqa: PLC0415
+    from core.console import sources
 
     root = Path(root)
     body = body if isinstance(body, dict) else {}
@@ -1469,7 +1469,7 @@ def sync_google_ads(root: Path, transport: ad_channels.Transport | None = None, 
     try:
         blk = ad_channels.config(root)
         g_cfg = blk.get("google_ads") if isinstance(blk.get("google_ads"), dict) else {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         g_cfg = {}
 
     customer_id = str(g_cfg.get("customer_id") or "").strip()
@@ -1484,7 +1484,7 @@ def sync_google_ads(root: Path, transport: ad_channels.Transport | None = None, 
             "reason": "Missing Google Ads API credentials or customer_id. Configure .env + customer_id or import CSVs directly.",
         })
 
-    tx = transport or ad_channels._http  # noqa: SLF001
+    tx = transport or ad_channels._http
     version = str(g_cfg.get("api_version") or ad_channels.GOOGLE_API_VERSION)
     since, until = ad_channels.google_window(root, g_cfg, today)
 
@@ -1596,7 +1596,7 @@ def sync_google_ads(root: Path, transport: ad_channels.Transport | None = None, 
             if st_norm:
                 _write_csv_atomic(_inputs_dir(root) / "search_terms.csv", _SEARCH_TERM_COLUMNS, st_norm)
                 st_written = len(st_norm)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         try:
@@ -1633,9 +1633,9 @@ def sync_google_ads(root: Path, transport: ad_channels.Transport | None = None, 
             if ad_norm:
                 _write_csv_atomic(_inputs_dir(root) / "ads_assets.csv", _ADS_ASSET_COLUMNS, ad_norm)
                 ad_written = len(ad_norm)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     db_sync = _sync_channel_spend_duckdb(root)
@@ -1656,7 +1656,7 @@ def sync_google_ads(root: Path, transport: ad_channels.Transport | None = None, 
 
 def _load_store_context(root: Path, frm: str | None, to: str | None) -> tuple[dict[str, Any], str, str]:
     """Pull canonical Store context via api.today safely (never fails on empty warehouse)."""
-    from core.console import api  # noqa: PLC0415
+    from core.console import api
 
     root = Path(root)
     db_path = root / "warehouse.duckdb"
@@ -1664,7 +1664,7 @@ def _load_store_context(root: Path, frm: str | None, to: str | None) -> tuple[di
     if db_path.is_file():
         try:
             t = api.today(root, frm, to)
-        except Exception:  # noqa: BLE001
+        except Exception:
             t = {}
 
     if t and t.get("from") and t.get("to") and str(t.get("from")) != "None" and str(t.get("to")) != "None":
@@ -1686,7 +1686,7 @@ def _load_store_context(root: Path, frm: str | None, to: str | None) -> tuple[di
                         row = con.execute(f"SELECT max(CAST(date AS DATE)) FROM {s}.{tbl}").fetchone()
                         if row and row[0] is not None:
                             candidates.append(str(row[0])[:10])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             finally:
                 if con is not None:
@@ -1721,7 +1721,7 @@ def _load_store_context(root: Path, frm: str | None, to: str | None) -> tuple[di
                     st_gp = _round_opt(row[1], 0) if row[1] is not None else None
                     st_ord = int(row[2] or 0)
                     st_aov = _round_opt(_div(st_rev, st_ord), 0)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             if con is not None:
@@ -1824,7 +1824,7 @@ def _load_google_campaign_rows(root: Path, frm_used: str, to_used: str, brand_to
                             "conversion_value": float(cv_val or 0.0),
                         })
                     return out, False
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             if con is not None:
@@ -1833,7 +1833,7 @@ def _load_google_campaign_rows(root: Path, frm_used: str, to_used: str, brand_to
     # Fallback: ad_channels.spend_rows (channel_spend_google_ads.csv or channel_spend.csv)
     try:
         df = ad_channels.spend_rows(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         df = pd.DataFrame()
     if df is not None and not df.empty:
         df = df[df["channel"].astype(str).str.lower() == "google_ads"].copy()
@@ -1889,7 +1889,7 @@ def get_overview(
     try:
         coh_all = coherence.cross_desk_summary(root)
         coherence_summary = coh_all.get("coherence") or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         coherence_summary = {}
 
     google_copy = _read_json(root / "outputs" / "creative_desk" / "google_copy.json", {})
@@ -2559,7 +2559,7 @@ def generate_keyword_blueprint(root: Path, product: str | None = None, focus: st
                 summary=f"Generated 4-tier Google keyword blueprint for {prod_name} ({total_kws} keywords, {len(starter_negatives)} starter negatives)",
                 details={"product": prod_name, "total_keywords": total_kws},
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return blueprint
@@ -2698,7 +2698,7 @@ def send_objection_to_creative(
                 summary=f"Sent Google objection '{clean_q}' ({tier}) to Creative Desk for {prod_name}",
                 details={"handoff_id": hid, "query": clean_q, "tier": tier, "product": prod_name},
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return _clean_obj({

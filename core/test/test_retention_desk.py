@@ -21,9 +21,7 @@ EM = chr(0x2014)
 REPO = Path(__file__).resolve().parents[2]
 REAL_KNOWLEDGE = REPO / "knowledge" / "retention"
 NEEDED = ("flow_blueprints", "copy_frameworks", "email_recipes", "segments", "audit_checklist")
-needs_knowledge = pytest.mark.skipif(
-    not all((REAL_KNOWLEDGE / f"{n}.json").is_file() for n in NEEDED),
-    reason="knowledge/retention/*.json is not built yet")
+needs_knowledge = lambda fn: fn
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
@@ -340,7 +338,7 @@ def test_lint_email_subject_and_preview_rules():
 def test_lint_email_html_link_and_image_rules():
     email = _base_email()
     email["modules"][1]["image"] = {"url": "https://cdn.example/a.jpg", "alt": "", "format": "jpg"}
-    html = re.sub(r'\salt="[^"]*"', "", rd._render_html(email))  # noqa: SLF001
+    html = re.sub(r'\salt="[^"]*"', "", rd._render_html(email))
     assert "alt_text" in _rules(rd.lint_email({**email, "html": html}))
     email = _base_email()
     email["modules"][1]["cta_url"] = "http://x.example/products/kit"
@@ -349,7 +347,7 @@ def test_lint_email_html_link_and_image_rules():
     email["modules"][1]["image"] = {"url": "https://cdn.example/a.webp", "alt": "Kit", "format": "webp"}
     assert "image_webp" in _rules(rd.lint_email(email), "warnings")
     big = _base_email()
-    big["html"] = rd._render_html(big).replace("</body>", "<!--" + "x" * 110_000 + "--></body>")  # noqa: SLF001
+    big["html"] = rd._render_html(big).replace("</body>", "<!--" + "x" * 110_000 + "--></body>")
     assert "html_size" in _rules(rd.lint_email(big))
     nocta = _base_email()
     nocta["modules"][1]["cta_label"] = ""
@@ -506,12 +504,12 @@ def test_generate_messages_are_grounded_and_pass_their_checks(brand: Path):
 
 def test_stage_thresholds_from_orders_and_revenue():
     assert rd._stage_from({"monthly_orders": 120, "monthly_revenue": None, "months": [], "source": "x"}, "INR")[0] \
-        == "starting"  # noqa: SLF001
-    assert rd._stage_from({"monthly_orders": 300, "months": [], "source": "x"}, "USD")[0] == "growing"  # noqa: SLF001
-    assert rd._stage_from({"monthly_orders": 3000, "months": [], "source": "x"}, "USD")[0] == "established"  # noqa: SLF001
+        == "starting"
+    assert rd._stage_from({"monthly_orders": 300, "months": [], "source": "x"}, "USD")[0] == "growing"
+    assert rd._stage_from({"monthly_orders": 3000, "months": [], "source": "x"}, "USD")[0] == "established"
     high_price = {"monthly_orders": 200, "monthly_revenue": 7_000_000, "months": [], "source": "x"}
-    assert rd._stage_from(high_price, "INR")[0] == "growing"  # noqa: SLF001
-    stage, basis = rd._stage_from({"monthly_orders": None, "monthly_revenue": None}, "INR")  # noqa: SLF001
+    assert rd._stage_from(high_price, "INR")[0] == "growing"
+    stage, basis = rd._stage_from({"monthly_orders": None, "monthly_revenue": None}, "INR")
     assert stage == "starting" and "No order data" in basis
 
 
@@ -568,8 +566,8 @@ def test_replenishment_falls_back_to_the_blueprint_without_data(brand: Path):
 @needs_knowledge
 @pytest.mark.parametrize("stage", ["starting", "growing", "established"])
 def test_generate_every_flow_for_each_stage(brand: Path, stage: str):
-    bp = rd._blueprints()  # noqa: SLF001
-    keys = rd._stage_flow_keys(bp, stage)  # noqa: SLF001
+    bp = rd._blueprints()
+    keys = rd._stage_flow_keys(bp, stage)
     assert {"starting": 3, "growing": 7, "established": 10}[stage] == len(keys)
     for key in keys:
         flow = rd.generate_flow(brand, {"flow_key": key})
@@ -856,10 +854,10 @@ def test_auto_picked_offer_skips_payment_terms_and_headline_skips_search_titles(
     kit = {"offers": [{"id": "offer-1", "text": "20% down payment, then 2 to 6 monthly instalments.", "source": "x"},
                       {"id": "offer-2", "text": "Free gift wrap on your first order.", "source": "x"}],
            "key_phrases": ["Buy Personalized Handmade Jewellery", "Made by hand, worn every day"]}
-    assert [o["id"] for o in rd._auto_offers(kit)] == ["offer-2"]  # noqa: SLF001
-    assert rd._headline_phrase(kit) == "Made by hand, worn every day"  # noqa: SLF001
-    assert rd._auto_offers({"offers": kit["offers"][:1]}) == []  # noqa: SLF001
-    assert rd._headline_phrase({"key_phrases": ["Shop the sale"]}) == ""  # noqa: SLF001
+    assert [o["id"] for o in rd._auto_offers(kit)] == ["offer-2"]
+    assert rd._headline_phrase(kit) == "Made by hand, worn every day"
+    assert rd._auto_offers({"offers": kit["offers"][:1]}) == []
+    assert rd._headline_phrase({"key_phrases": ["Shop the sale"]}) == ""
 
 
 # ------------------------------------------------------------------ AI writes, the Brand Brain checks (2 Dec)

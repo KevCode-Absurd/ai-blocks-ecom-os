@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import html
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 ASK_ROUTES = ("ask_owner",)
@@ -70,12 +70,12 @@ def _vs(now, avg) -> str:
 
 def _numbers(root: Path, y: date) -> tuple[dict, dict]:
     """(yesterday, 7-day daily average before it): spend, meta sales, purchases, store sales, orders, profit."""
-    from core.console import numbers_engine  # noqa: PLC0415
+    from core.console import numbers_engine
 
     def pick(v: dict, days: int) -> dict:
         c = v.get("canonical") or {}
         ov, fo = c.get("overview") or {}, c.get("founder") or {}
-        f = lambda x: (float(x) / days) if isinstance(x, (int, float)) else None  # noqa: E731
+        f = lambda x: (float(x) / days) if isinstance(x, (int, float)) else None
         return {"spend": f(ov.get("meta_spend")), "meta_sales": f(ov.get("meta_revenue")),
                 "purchases": f(ov.get("meta_purchases")), "store_sales": f(ov.get("store_revenue")),
                 "orders": f(ov.get("store_orders")),
@@ -88,7 +88,7 @@ def _numbers(root: Path, y: date) -> tuple[dict, dict]:
 
 def _tickets(root: Path) -> tuple[list[dict], list[dict]]:
     """(waiting for a yes, view-only suggestions) as cards, from the last daily run."""
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     run = _read(Path(root) / "outputs" / "act" / "daily_run.json", {}) or {}
     full = _read(Path(root) / "outputs" / "act" / "tickets.json", []) or []
     by_id = {t.get("ticket_id"): t for t in (full if isinstance(full, list) else full.values()) if isinstance(t, dict)}
@@ -124,7 +124,7 @@ def _notes(con) -> tuple[list[dict], list[int], list[int]]:
 
 
 def _sources(root: Path, settle: dict) -> list[str]:
-    from core.alwayson import autosync  # noqa: PLC0415
+    from core.alwayson import autosync
     out = []
     if settle.get("meta_to"):
         out.append(f"Meta: days up to {settle['meta_to']}")
@@ -150,8 +150,8 @@ def build(root: Path, con=None, today: date | None = None, batch: dict | None = 
     """{subject, text, html, ...}. The communications agent (core/alwayson/comms.py) collects, scores and writes the
     items; this lays them out. `batch` (notify.send_batch, dry run) numbers the changes that need a yes and puts the
     reply tag in the subject, so a reply of YES 1 3 approves those."""
-    from core.act import notify  # noqa: PLC0415
-    from core.alwayson import autosync, comms  # noqa: PLC0415
+    from core.act import notify
+    from core.alwayson import autosync, comms
     root = Path(root)
     today = today or date.today()
     y = today - timedelta(days=1)
@@ -162,9 +162,9 @@ def build(root: Path, con=None, today: date | None = None, batch: dict | None = 
         st = autosync.settle(root, y)
     try:
         yd, avg = _numbers(root, y)
-    except Exception:  # noqa: BLE001
+    except Exception:
         yd, avg = {}, {}
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     snap = live_today.snapshot(root) or {}
     live = snap.get("snapshot") if isinstance(snap.get("snapshot"), dict) else snap
     live_ok = isinstance(live, dict) and live.get("date") == today.isoformat()
@@ -175,7 +175,7 @@ def build(root: Path, con=None, today: date | None = None, batch: dict | None = 
     day_name = f"{y:%a} {y.day} {y:%b}"
     settled = bool(st.get("settled"))
     roas = _ratio(yd.get("meta_sales"), yd.get("spend"))
-    rnd = lambda d: {k: (round(v) if isinstance(v, float) else v) for k, v in (d or {}).items()}  # noqa: E731
+    rnd = lambda d: {k: (round(v) if isinstance(v, float) else v) for k, v in (d or {}).items()}
     context = {"brand": brand, "yesterday": day_name, "yesterday_final": settled,
                "why_not_final": st.get("why_not") or [], "yesterday_numbers": rnd(yd),
                "seven_day_daily_average": rnd(avg),
@@ -293,7 +293,7 @@ CSS = ("body{margin:0;background:#f6f6f6;font:15px/1.55 -apple-system,Segoe UI,R
 
 
 def _html(brand, day_name, head, settled, rows, roas, live, shown, w, nums, sources, has_batch, val) -> str:
-    from core.alwayson import comms  # noqa: PLC0415
+    from core.alwayson import comms
     e = html.escape
     H = [f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>",
          f"<h1>{e(brand)} · {e(day_name)}</h1>"]
@@ -353,8 +353,8 @@ def _html(brand, day_name, head, settled, rows, roas, live, shown, w, nums, sour
 def queue(con, root: Path, send: bool, today: date | None = None, *, caller=None, checker=None) -> dict:
     """Build today's brief and put it in the outbox (kind 'brief'); the notes and digest rows it covers are marked,
     and each item is logged (outputs/comms/log.jsonl) with its priority and score."""
-    from core.act import notify, refresh  # noqa: PLC0415
-    from core.alwayson import comms, notifications, outbox, store  # noqa: PLC0415
+    from core.act import notify, refresh
+    from core.alwayson import comms, notifications, outbox, store
     root = Path(root)
     pol = notifications.load(root)
     cfg = notify.load_config(root)
@@ -370,7 +370,7 @@ def queue(con, root: Path, send: bool, today: date | None = None, *, caller=None
             batch = notify.send_batch(root, waiting, refresh.env(root), dry_run=True)
             rec = _read(root / "outputs" / "act" / "outbox" / f"batch_{batch['batch']}.json", {}) if batch.get("batch") else {}
             batch["subject"] = rec.get("subject", "")
-        except Exception:  # noqa: BLE001
+        except Exception:
             batch = None
     b = build(root, con, today, batch, items=items, caller=caller, checker=checker)
     d = root / "outputs" / "alwayson" / "brief"

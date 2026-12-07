@@ -350,8 +350,8 @@ def test_google_ads_and_ga4_screen_mappings(tmp_path):
 
 def test_knowledge_and_test_sources(tmp_path):
     """Phase 8 lanes: playbook card libraries per area, brand proof files, store page copies and the test log."""
-    from core.engine import experiment_log  # noqa: PLC0415
-    from core.knowledge import desk_rag  # noqa: PLC0415
+    from core.engine import experiment_log
+    from core.knowledge import desk_rag
 
     root = _brand(tmp_path)
     s = {e["id"]: e for e in src.sources(root, today=TODAY, conns={"connectors": []})["sources"]}

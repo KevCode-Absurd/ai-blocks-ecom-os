@@ -225,7 +225,7 @@ def undo_ticket(executed: dict) -> dict:
 
 def _validators():
     sys.path.insert(0, str(AGENT_DIR))
-    import validators  # noqa: PLC0415
+    import validators
     return validators
 
 
@@ -244,7 +244,7 @@ def prepare(con, root: Path, ticket: dict, live: dict, account_id: str, *, brain
     t = {**ticket, "payload": {"op": plan.op, "body": plan.after}}
     facts = None
     if ticket.get("proposed_daily_budget") is not None:
-        from core.act import spend_facts  # noqa: PLC0415
+        from core.act import spend_facts
         facts = spend_facts.recompute(root, ticket, con=con, current=(live or {}).get("daily_budget"))
     v = _validators().run_all(t, brain, signal_status=signal_status, approved={ticket.get("ticket_id")},
                               brand_root=root, today=today, facts=facts, for_write=not dry_run)
@@ -291,12 +291,12 @@ class ApiExecutor:
 
 
 def _http(method: str, url: str, data: dict) -> dict:
-    import urllib.parse  # noqa: PLC0415
-    import urllib.request  # noqa: PLC0415
+    import urllib.parse
+    import urllib.request
     body = urllib.parse.urlencode({k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in data.items()})
     req = urllib.request.Request(url + ("?" + body if method == "GET" else ""), data=None if method == "GET" else body.encode(),
                                  method=method)
-    with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode() or "{}")
 
 

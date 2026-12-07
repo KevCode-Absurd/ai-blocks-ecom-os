@@ -66,7 +66,7 @@ def refresh(root: Path, only: list[str] | None = None) -> dict:
         try:
             _script(skill, name).run(str(root))
             out[k] = "ok"
-        except Exception as e:  # noqa: BLE001  (one part failing never blanks the others)
+        except Exception as e:
             out[k] = f"{type(e).__name__}: {e}"[:300]
     return out
 

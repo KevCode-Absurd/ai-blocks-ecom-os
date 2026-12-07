@@ -259,19 +259,19 @@ def _has(con, schema: str, table: str) -> bool:
     try:
         return bool(con.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema=? AND table_name=?",
                                 [schema, table]).fetchone()[0])
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
 def _q(con, sql: str, args=()) -> pd.DataFrame:
     try:
         return con.execute(sql, list(args)).df()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return pd.DataFrame()
 
 
 def _table(con, schema: str, table: str, csv: Path | None = None) -> pd.DataFrame:
-    df = _q(con, f"SELECT * FROM {schema}.{table}") if con is not None and _has(con, schema, table) else pd.DataFrame()  # noqa: S608
+    df = _q(con, f"SELECT * FROM {schema}.{table}") if con is not None and _has(con, schema, table) else pd.DataFrame()
     if df.empty and csv is not None and csv.is_file():
         try:
             df = pd.read_csv(csv, dtype=str)
@@ -302,10 +302,10 @@ def load(root: Path) -> dict:
                "lines": pd.DataFrame(), "margin_mode": None, "data_to": None}
     con = None
     if db.is_file():
-        from core.memory.warehouse import connect  # noqa: PLC0415
+        from core.memory.warehouse import connect
         try:
             con = connect(db, read_only=True)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise RuntimeError("The warehouse is busy (a sync may be running). Try again in a minute.") from e
     try:
         cols = ("month, level, CAST(entity_id AS VARCHAR) AS entity_id, entity_name, CAST(campaign_id AS VARCHAR) AS campaign_id, "
@@ -313,7 +313,7 @@ def load(root: Path) -> dict:
                 "spend, impressions, link_clicks, purchases, purchase_value")
         m = pd.DataFrame()
         if con is not None and _has(con, "main", "meta_monthly_insights"):
-            m = _q(con, f"SELECT {cols} FROM main.meta_monthly_insights")  # noqa: S608
+            m = _q(con, f"SELECT {cols} FROM main.meta_monthly_insights")
         if m.empty and con is not None and _has(con, "main", "meta_daily_insights"):
             m = _q(con, "SELECT strftime(date, '%Y-%m') AS month, level, CAST(entity_id AS VARCHAR) AS entity_id, "
                         "any_value(entity_name) AS entity_name, any_value(CAST(campaign_id AS VARCHAR)) AS campaign_id, "
@@ -336,11 +336,11 @@ def load(root: Path) -> dict:
         f["audiences"] = _table(con, "main", "adset_audiences")
         if f["audiences"].empty and not f["adsets"].empty:
             try:
-                from core.memory.derived import _classifier  # noqa: PLC0415
+                from core.memory.derived import _classifier
                 A = _classifier()
                 rows = f["adsets"].drop_duplicates("adset_id", keep="last").to_dict("records")
                 f["audiences"] = pd.DataFrame([{"adset_id": str(r.get("adset_id")), **A.classify(r)} for r in rows])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 f["audiences"] = pd.DataFrame()
         f["creatives"] = _table(con, "main", "meta_creatives", root / "meta" / "creatives.csv")
         if con is not None and _has(con, "main", "orders_enriched"):
@@ -377,7 +377,7 @@ def brand_info(root: Path) -> dict:
     except (OSError, ValueError, AttributeError):
         pass
     try:
-        import yaml  # noqa: PLC0415
+        import yaml
         ws = yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}
         name = name if name != root.name else (ws.get("name") or name)
         demo = bool(ws.get("demo"))
@@ -388,19 +388,19 @@ def brand_info(root: Path) -> dict:
 
 def load_google(root: Path) -> dict:
     """Google Ads, when connected (API sync or exports): campaigns by type, search terms, keywords, negatives, copy."""
-    from core.engine import google_ads_desk as g  # noqa: PLC0415
+    from core.engine import google_ads_desk as g
     root = Path(root)
     try:
         conn = g.get_connection_status(root)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {"connected": False, "why": f"Could not read the Google Ads connection ({type(e).__name__})."}
     if not conn.get("has_google_ads"):
         return {"connected": False, "why": "Google Ads is not connected, so this report covers Meta only."}
-    ctx = g._load_brand_context(root)  # noqa: SLF001
-    rows, _ = g._load_google_campaign_rows(root, "0000-01-01", "9999-12-31", ctx.get("brand_tokens") or [])  # noqa: SLF001
+    ctx = g._load_brand_context(root)
+    rows, _ = g._load_google_campaign_rows(root, "0000-01-01", "9999-12-31", ctx.get("brand_tokens") or [])
     try:
         kw = g.get_keywords_state(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         kw = {}
     ads = []
     p = root / "inputs" / "google_ads" / "ads_assets.csv"
@@ -703,7 +703,7 @@ def _ad_mix(lines: pd.DataFrame, ads: pd.DataFrame) -> dict:
     if lines.empty or "utm_content" not in lines.columns or ads.empty:
         return out
     ln = lines.copy()
-    low = lambda c: ln[c].fillna("").astype(str).str.strip().str.lower() if c in ln.columns else pd.Series("", index=ln.index)  # noqa: E731
+    low = lambda c: ln[c].fillna("").astype(str).str.strip().str.lower() if c in ln.columns else pd.Series("", index=ln.index)
     meta = low("utm_source").isin(META_SOURCES) & low("utm_medium").isin(PAID_MEDIUMS)
     out["summary"]["meta_paid_lines"] = int(meta.sum())
     ids = set(ads.index.astype(str))
@@ -898,11 +898,11 @@ def analyse_google(g: dict | None) -> dict:
                                     "reason": x.get("reason")} for x in sugg][:12],
                         "to_add_spend": _r(sum((x.get("wasted_spend") or 0) for x in sugg))}
     # messaging: the angles in the responsive search ads' headlines and descriptions
-    from core.engine import google_ads_desk as gd  # noqa: PLC0415
+    from core.engine import google_ads_desk as gd
     angles: dict[str, dict] = {}
     for a in g.get("ads") or []:
         text = f"{a.get('headlines', '')} {a.get('descriptions', '')}".replace("|", " ")
-        found = gd._classify_copy_angles(text, g.get("brand_tokens") or [], set()) or ["plain"]  # noqa: SLF001
+        found = gd._classify_copy_angles(text, g.get("brand_tokens") or [], set()) or ["plain"]
         s = float(pd.to_numeric(a.get("spend"), errors="coerce") or 0)
         v = float(pd.to_numeric(a.get("conversion_value"), errors="coerce") or 0)
         main = found[0]
@@ -942,7 +942,7 @@ def _google_findings(g: dict) -> list[dict]:
 def findings(rep: dict, adf: pd.DataFrame) -> list[dict]:
     """What could have been done better, each tied to the numbers that show it, ranked by the money it touches."""
     cur = rep["brand"]["currency"]
-    money = lambda v: currency.fmt_money(v, cur, compact=False)  # noqa: E731
+    money = lambda v: currency.fmt_money(v, cur, compact=False)
     out: list[dict] = []
     tot, costs = rep["totals"], rep["costs"]
     if not costs["known"]:
@@ -1050,7 +1050,7 @@ def findings(rep: dict, adf: pd.DataFrame) -> list[dict]:
 def day_one(rep: dict) -> list[dict]:
     """The five things a new buyer must know on day one, from the numbers above."""
     cur = rep["brand"]["currency"]
-    money = lambda v, **k: currency.fmt_money(v, cur, **k)  # noqa: E731
+    money = lambda v, **k: currency.fmt_money(v, cur, **k)
     tot, costs = rep["totals"], rep["costs"]
     pts = []
     pts.append({"title": "What has been spent",
@@ -1107,7 +1107,7 @@ def day_one(rep: dict) -> list[dict]:
 def ai_summary(root: Path, rep: dict, *, writer=None, checker=None) -> dict | None:
     """A short "In short" paragraph written by AI from the day-one points and totals. Every number in it must be in
     those facts (core/engine/ai_writer.check); lines still flagged after one repair are dropped."""
-    from core.engine import ai_writer  # noqa: PLC0415
+    from core.engine import ai_writer
     if not rep.get("has_meta"):
         return None
     if writer is None and not ai_writer.ai_on():
@@ -1136,9 +1136,9 @@ _IMG = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp
 
 def _thumb(root: Path, ad_id: str, creative: dict | None) -> str | None:
     try:
-        from core.console.explain import _thumb_file  # noqa: PLC0415
+        from core.console.explain import _thumb_file
         hit = _thumb_file(root, str(ad_id), creative or {})
-    except Exception:  # noqa: BLE001
+    except Exception:
         hit = None
     if not hit:
         return None
@@ -1201,7 +1201,7 @@ def _svg_columns(vals: list[float], labels: list[str], fmt, *, w=520, h=150, pl=
     span = (hi - lo) or 1.0
     L, R, T, B = 44, 6, 8, 20
     bw = max(2.0, (w - L - R) / n * 0.62)
-    Y = lambda v: T + (hi - v) / span * (h - T - B)  # noqa: E731
+    Y = lambda v: T + (hi - v) / span * (h - T - B)
     out = [f'<svg viewBox="0 0 {w} {h}" class="chart" role="img">']
     for t in (lo, (lo + hi) / 2, hi) if lo < 0 else (0, hi / 2, hi):
         out.append(f'<line x1="{L}" x2="{w - R}" y1="{Y(t):.1f}" y2="{Y(t):.1f}" class="grid"/>'
@@ -1229,8 +1229,8 @@ def _svg_line(vals: list[float | None], labels: list[str], fmt, *, w=520, h=150,
     lo, hi = 0.0, max(vs) * 1.1
     L, R, T, B = 44, 6, 8, 20
     n = len(vals)
-    X = lambda i: L + i * (w - L - R) / max(n - 1, 1)  # noqa: E731
-    Y = lambda v: T + (hi - v) / (hi - lo or 1) * (h - T - B)  # noqa: E731
+    X = lambda i: L + i * (w - L - R) / max(n - 1, 1)
+    Y = lambda v: T + (hi - v) / (hi - lo or 1) * (h - T - B)
     out = [f'<svg viewBox="0 0 {w} {h}" class="chart" role="img">']
     for t in (0, hi / 2, hi):
         out.append(f'<line x1="{L}" x2="{w - R}" y1="{Y(t):.1f}" y2="{Y(t):.1f}" class="grid"/>'
@@ -1407,7 +1407,7 @@ def render_html(rep: dict, *, ai: dict | None = None) -> str:
             body += _google_html(g, F)
         return head + body + foot
     tot, costs = rep["totals"], rep["costs"]
-    K = lambda l, v, s="": f'<div class="kpi"><div class="l">{l}</div><div class="v">{v}</div><div class="s">{s}</div></div>'  # noqa: E731
+    K = lambda l, v, s="": f'<div class="kpi"><div class="l">{l}</div><div class="v">{v}</div><div class="s">{s}</div></div>'
     kpis = (K("Spent on Meta", _e(F.m(tot["spend"], compact=True)), f'{tot["months"]} months')
             + K("Sales Meta claims", _e(F.m(tot["revenue"], compact=True)), f'ROAS {_e(F.x(tot["roas"]))}')
             + K("Purchases", _e(F.n(tot["purchases"])), f'CPA {_e(F.m(tot["cpa"]))}')
@@ -1503,14 +1503,14 @@ def render_html(rep: dict, *, ai: dict | None = None) -> str:
         prod_sec = ('<section><h2>Products</h2><p class="sub">What sold through Meta ads, the ads that sold it, and the store\'s '
                     'best sellers across every channel.</p>')
         if mrows_p:
-            prod_sec += (f'<h3>Sold through Meta ads</h3><table class="t"><thead><tr><th>Product and its top ads</th><th class="n">Sales</th>'
-                         f'<th class="n">Orders</th><th class="n">Ad spend</th><th class="n">ROAS</th>'
+            prod_sec += ('<h3>Sold through Meta ads</h3><table class="t"><thead><tr><th>Product and its top ads</th><th class="n">Sales</th>'
+                         '<th class="n">Orders</th><th class="n">Ad spend</th><th class="n">ROAS</th>'
                          + ('<th class="n">Profit after ads</th>' if costs["known"] else "") + f'</tr></thead><tbody>{mrows_p}</tbody></table>'
                          f'<p class="note">Read from {_e(pr.get("basis"))}. Ad spend per product splits each ad\'s spend by the '
                          f'products its tracked orders bought; it covers {_e(F.p(pr.get("spend_covered")))} of Meta spend.</p>')
         if srows_p:
-            prod_sec += (f'<h3>Store best sellers, all channels</h3><table class="t"><thead><tr><th>Product</th><th class="n">Sales</th>'
-                         f'<th class="n">Share</th><th class="n">Units</th>' + ('<th class="n">Margin after costs</th>' if costs["known"] else "")
+            prod_sec += ('<h3>Store best sellers, all channels</h3><table class="t"><thead><tr><th>Product</th><th class="n">Sales</th>'
+                         '<th class="n">Share</th><th class="n">Units</th>' + ('<th class="n">Margin after costs</th>' if costs["known"] else "")
                          + f'</tr></thead><tbody>{srows_p}</tbody></table>')
         prod_sec += "</section>"
 
@@ -1539,10 +1539,10 @@ def render_html(rep: dict, *, ai: dict | None = None) -> str:
             f'<td class="n">{_e(F.m(a["spend"]))}</td><td class="n">{_e(F.p(a["share"]))}</td><td class="n">{_e(F.x(a["roas"]))}</td>'
             f'<td class="n">{_e(F.m(a["cpa"]))}</td>' + (f'<td class="n">{F.pl(a.get("profit"))}</td>' if costs["known"] else "")
             + "</tr>" for a in ang)
-        msg_sec = (f'<section><h2>Messaging and angles</h2><p class="sub">Each ad\'s main angle, read from its own primary text '
-                   f'and headline. The line under each angle is the first line of its biggest ad.</p>'
-                   f'<table class="t"><thead><tr><th>Angle</th><th class="n">Ads</th><th class="n">Spend</th><th class="n">Share</th>'
-                   f'<th class="n">ROAS</th><th class="n">CPA</th>' + ('<th class="n">Profit after ads</th>' if costs["known"] else "")
+        msg_sec = ('<section><h2>Messaging and angles</h2><p class="sub">Each ad\'s main angle, read from its own primary text '
+                   'and headline. The line under each angle is the first line of its biggest ad.</p>'
+                   '<table class="t"><thead><tr><th>Angle</th><th class="n">Ads</th><th class="n">Spend</th><th class="n">Share</th>'
+                   '<th class="n">ROAS</th><th class="n">CPA</th>' + ('<th class="n">Profit after ads</th>' if costs["known"] else "")
                    + f'</tr></thead><tbody>{arows}</tbody></table><p class="note">An ad with words from more than one angle '
                      f'counts under the first in this order: offer, gift, social proof, urgency, new launch, problem and fix, '
                      f'quality, story, fun.</p></section>')
@@ -1756,7 +1756,7 @@ def build(root: Path, *, ai: bool = False, pdf: bool = True, writer=None, checke
     brand = brand_info(root)
     try:
         google = load_google(root)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         google = {"connected": False, "why": f"Could not read Google Ads ({type(e).__name__})."}
     rep = analyse(f, brand=brand, google=google, today=t0.date().isoformat())
     if rep.get("has_meta"):
@@ -1841,7 +1841,7 @@ def html_bytes(root: Path) -> tuple[bytes, str]:
 # ------------------------------------------------------------------ command line
 
 def cmd_history(a) -> int:
-    from core.pack.agency import Agency, BrandWallError  # noqa: PLC0415
+    from core.pack.agency import Agency, BrandWallError
     try:
         scope = Agency().scope(a.brand)
     except BrandWallError as e:
@@ -1861,7 +1861,7 @@ def add_parser(sub) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     ap = argparse.ArgumentParser(prog="python -m core.engine.account_history")
     ap.add_argument("brand_root")
     ap.add_argument("--ai", action="store_true")

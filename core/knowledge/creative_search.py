@@ -59,7 +59,7 @@ class CreativeIndex:
 
     def _tfidf(self, a: Counter, b: Counter) -> float:
         n = len(self.docs)
-        w = lambda d: {t: c * math.log(1 + n / (1 + self.df[t])) for t, c in d.items()}  # noqa: E731
+        w = lambda d: {t: c * math.log(1 + n / (1 + self.df[t])) for t, c in d.items()}
         wa, wb = w(a), w(b)
         dot = sum(v * wb.get(t, 0) for t, v in wa.items())
         na, nb = math.sqrt(sum(v * v for v in wa.values())), math.sqrt(sum(v * v for v in wb.values()))

@@ -83,18 +83,18 @@ def _db(root: Path) -> Path:
 def _write_retry(root: Path, fn, tries: int = 40, wait: float = 0.5):
     """Run fn(con) on a read-write warehouse connection. The console (another process) may hold the file for a read
     for a moment: wait and try again rather than lose today's numbers."""
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     last = None
     for _ in range(tries):
         try:
             try:   # this thread's own read anchors would block the write (core/console/api.py _rw)
-                from core.console import api as _api  # noqa: PLC0415
-                if getattr(_api._REQ, "anchors", None):  # noqa: SLF001
-                    _api._release(str(_db(root).resolve()))  # noqa: SLF001
-            except Exception:  # noqa: BLE001
+                from core.console import api as _api
+                if getattr(_api._REQ, "anchors", None):
+                    _api._release(str(_db(root).resolve()))
+            except Exception:
                 pass
             con = connect(_db(root))
-        except Exception as e:  # noqa: BLE001  (duckdb IOException: the file is locked)
+        except Exception as e:
             last = e
             time.sleep(wait)
             continue
@@ -188,10 +188,10 @@ def from_warehouse(root: Path) -> tuple[bool, dict | None]:
     con = None
     for attempt in range(4):
         try:
-            from core.memory.read_scope import ro  # noqa: PLC0415
+            from core.memory.read_scope import ro
             con = ro(db)
             break
-        except Exception:  # noqa: BLE001  (locked by a write this moment: retry briefly before falling back)
+        except Exception:
             if attempt < 3:
                 time.sleep(0.1)
     if con is None:
@@ -209,7 +209,7 @@ def from_warehouse(root: Path) -> tuple[bool, dict | None]:
             rows = con.execute("SELECT level, entity_id, entity_name, objective, " + ", ".join(_LIVE_COLS)
                                + f", source, {pcol} FROM main.live_today ORDER BY level, spend DESC NULLS LAST").fetchall()
             val = (True, _assemble(info, rows) if info else None)
-    except Exception:  # noqa: BLE001
+    except Exception:
         val = (False, None)
     finally:
         con.close()
@@ -337,13 +337,13 @@ def fresh_campaigns(root: Path, day_str: str | None = None) -> dict[str, dict]:
 
 
 def _account_id(root: Path) -> str:
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     return str((connections.load(Path(root)).get("meta") or {}).get("account_id") or "")
 
 
 def meta_item(root: Path, day: date) -> dict:
     """The sync plan's account-level item, narrowed to one day. Read-only: the same tool and fields as the nightly pull."""
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     plan_p = Path(root) / "outputs" / "sync" / "meta_mcp_plan.json"
     base = None
     if plan_p.exists():
@@ -384,7 +384,7 @@ def meta_item(root: Path, day: date) -> dict:
 
 def campaign_today_item(root: Path, day: date) -> dict | None:
     """Read-only campaign-level insights for today so far (spend, purchases, revenue, clicks per campaign)."""
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     acct = _account_id(root)
     if not acct:
         return None
@@ -409,14 +409,14 @@ def campaign_today_item(root: Path, day: date) -> dict | None:
 
 
 def meta_totals(text: str) -> dict:
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     rows = meta_mcp.insight_rows("account_daily", {"result_raw": text})
     return _totals({k: sum(_num(r.get(k)) for r in rows) for k in KEYS})
 
 
 def campaign_totals(text: str) -> list[dict]:
     """Parse campaign-level today insights into normalized per-campaign dicts."""
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     rows = meta_mcp.insight_rows("campaign_daily", {"result_raw": text})
     by_id: dict[str, dict] = {}
     extra_keys = ("reach", "landing_page_views", "add_to_cart")
@@ -457,7 +457,7 @@ def campaign_totals(text: str) -> list[dict]:
 
 def ad_totals(text: str) -> list[dict]:
     """Today's ad rows so far, one dict per ad (id, name, campaign_id, spend, purchases, purchase_value, ...)."""
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.connect import meta_mcp
     by_id: dict[str, dict] = {}
     for r in meta_mcp.insight_rows("ad_daily", {"result_raw": text}):
         aid = str(r.get("ad_id") or "").strip()
@@ -476,7 +476,7 @@ def ad_totals(text: str) -> list[dict]:
 def meta_today_api(account_id: str, token: str, day: date, transport=None) -> dict:
     """Today's account totals so far through the Graph API with a read-only token (no AI model). The token's scopes are
     checked first and a token that can write is refused, exactly as the history pull does."""
-    from core.connect import meta_pull as mp  # noqa: PLC0415
+    from core.connect import meta_pull as mp
     client = mp.GraphClient(token, transport=transport, log=lambda *_: None, max_retries=3)
     mp.check_token(client, token)
     act = account_id if str(account_id).startswith("act_") else f"act_{account_id}"
@@ -490,7 +490,7 @@ def meta_today_api(account_id: str, token: str, day: date, transport=None) -> di
 
 def meta_campaigns_today_api(account_id: str, token: str, day: date, transport=None) -> list[dict]:
     """Today's campaign-level totals via read-only Graph API token (best-effort)."""
-    from core.connect import meta_pull as mp  # noqa: PLC0415
+    from core.connect import meta_pull as mp
     client = mp.GraphClient(token, transport=transport, log=lambda *_: None, max_retries=2)
     act = account_id if str(account_id).startswith("act_") else f"act_{account_id}"
     client.step = "live_today_campaigns"
@@ -520,7 +520,7 @@ def meta_campaigns_today_api(account_id: str, token: str, day: date, transport=N
 
 def meta_route(root: Path, has_claude) -> dict:
     """How today's Meta numbers can be read here: {"route": "api" | "claude" | None, ...}. The token wins: no AI needed."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     conn = connections.load(Path(root))
     acct = (conn.get("meta") or {}).get("account_id") or ""
     token = os.environ.get("META_ACCESS_TOKEN") or connections.env(Path(root)).get("META_ACCESS_TOKEN")
@@ -541,7 +541,7 @@ def store_today(root: Path, day: date, *, allow_mcp: bool = False) -> tuple[dict
     Profit, and Warehouse all update together on a single Refresh."""
     root = Path(root)
     try:
-        from core.connect import connections, store_api  # noqa: PLC0415
+        from core.connect import connections, store_api
         conn = connections.load(root)
         st_cfg = conn.get("store") or {}
         keys = connections.env(root)
@@ -549,13 +549,13 @@ def store_today(root: Path, day: date, *, allow_mcp: bool = False) -> tuple[dict
         if st_cfg.get("route") == "shopify_api" and keys.get("SHOPIFY_ACCESS_TOKEN") and st_cfg.get("domain"):
             try:
                 store_api.pull_shopify(root, st_cfg["domain"], keys["SHOPIFY_ACCESS_TOKEN"])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         res = store_api.today_totals(root, conn, day)
         if res is not None:
             return res, None
         if allow_mcp:
-            from core.connect import shopify_mcp  # noqa: PLC0415
+            from core.connect import shopify_mcp
             ok_mcp, dom = shopify_mcp.can_pull(root, conn)
             if ok_mcp:
                 pulled = shopify_mcp.pull(root, dom, days=14, today=day)
@@ -563,7 +563,7 @@ def store_today(root: Path, day: date, *, allow_mcp: bool = False) -> tuple[dict
                     return pulled.get("today"), None
                 return None, f"Shopify MCP not read: {str(pulled.get('error') or '')[:160]}"
         return None, "This store's orders load overnight."
-    except Exception as e:  # noqa: BLE001  (a key missing or the store refusing: the Meta side still shows)
+    except Exception as e:
         return None, f"Store not read: {str(e)[:160]}"
 
 
@@ -572,32 +572,32 @@ def _sync_downstream_after_live(root: Path, *, rebuild_warehouse: bool = False) 
     root = Path(root)
     if rebuild_warehouse and (root / "warehouse.duckdb").exists():
         try:
-            from core.connect import sync as _sync  # noqa: PLC0415
+            from core.connect import sync as _sync
             _sync.sync(root, no_fetch=True)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     try:
-        from core.console import founder_routes  # noqa: PLC0415
+        from core.console import founder_routes
         founder_routes.clear_cache()
         if founder_routes.founder_on(root):
-            from core.engine import founder as _founder  # noqa: PLC0415
+            from core.engine import founder as _founder
             rep = _founder.report(root)
             out_p = root / "outputs" / "founder" / "report.json"
             out_p.parent.mkdir(parents=True, exist_ok=True)
             tmp = out_p.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(rep, indent=1, ensure_ascii=False), encoding="utf-8")
             tmp.replace(out_p)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     try:
-        from core.console import bundle as _bundle  # noqa: PLC0415
+        from core.console import bundle as _bundle
         _bundle.invalidate_all_caches()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     try:
-        from core.console import numbers_engine as _ne  # noqa: PLC0415
+        from core.console import numbers_engine as _ne
         _ne.write_last_verify(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -605,8 +605,8 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
     """Start a unified live refresh of today so far: Meta (account + campaign today + live ACTIVE status) AND
     the brand's store orders (Shopify API / Shopify MCP / Metabase / WooCommerce), then propagate to warehouse,
     Founder report, and invalidate every cache. runner (tests) stands in for Claude, transport for Graph API."""
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.connect import meta_mcp  # noqa: PLC0415
+    from core.act import mcp_runner
+    from core.connect import meta_mcp
     root = Path(root)
     run = runner or mcp_runner
     bk = _brand_key(root)
@@ -616,7 +616,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             return snapshot(root)
         try:
             how = meta_route(root, (lambda: True) if runner else (lambda: bool(run.find_claude())))
-        except Exception as e:  # noqa: BLE001  (a broken connections.yaml)
+        except Exception as e:
             how = {"route": None, "why": f"{type(e).__name__}: {str(e)[:160]}"}
         if not how["route"]:
             cur_st.update(state="failed", message=how["why"], finished=datetime.now().isoformat(timespec="seconds"))
@@ -631,13 +631,13 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
         # yesterday while it is not final) in one read-only Meta run, writes today's numbers to the warehouse first,
         # then folds yesterday in place. There is no second Meta run for "today".
         def pull():
-            from core.alwayson import autosync  # noqa: PLC0415
+            from core.alwayson import autosync
             try:
                 r = autosync.quick(root, progress=lambda msg, stage=None: _set_state(root, message=msg))
                 ms = r.get("meta_store") or {}
                 _set_state(root, state="done" if autosync.ok(r) else "failed", message=ms.get("message"),
                            finished=datetime.now().isoformat(timespec="seconds"))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 _set_state(root, state="failed", message=f"{type(e).__name__}: {str(e)[:240]}",
                            finished=datetime.now().isoformat(timespec="seconds"))
         th = threading.Thread(target=pull, name=f"live-pull-{root.name}", daemon=True)
@@ -660,7 +660,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
 
         # Run direct-HTTP store pulls (Metabase, Shopify API, WooCommerce) in parallel with Meta;
         # serialize Claude Shopify MCP after Claude Meta MCP so two `claude -p` sessions never contend on MCP auth locks.
-        from core.connect import shopify_mcp as _smcp  # noqa: PLC0415
+        from core.connect import shopify_mcp as _smcp
         uses_mcp_store = allow_mcp_store and _smcp.can_pull(root)[0]
         run_store_parallel = not (how["route"] == "claude" and uses_mcp_store)
         store_th = None
@@ -676,7 +676,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                 meta = meta_today_api(how["account"], how["token"], day, transport)
                 try:
                     campaigns = meta_campaigns_today_api(how["account"], how["token"], day, transport)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     campaigns = []
                 secs = round(time.time() - t0, 1)
             else:   # run_pull meters and budget-gates the Claude call itself
@@ -704,7 +704,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                 if camp_res:
                     try:
                         campaigns = campaign_totals(camp_res[0]["text"])
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         campaigns = []
                 live_res = [x for x in res if x.get("item") == "live_status"]
                 if live_res:
@@ -715,9 +715,9 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                         live_raws.append({"plan_item": "live_status", "input": inp, "result_raw": x["text"]})
                     try:
                         live_status_stats = meta_mcp.ingest_live_status(root, live_raws)
-                        from core.console import insights  # noqa: PLC0415
+                        from core.console import insights
                         insights.clear_cache()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         live_status_stats = None
                 cost, secs = r.get("cost_usd"), r.get("seconds")
             if store_th is not None:
@@ -739,7 +739,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
                 done_msg = f"Meta synced at {snap['as_of'][11:16]} · {note}"
             _set_state(root, state="done", message=done_msg,
                        finished=datetime.now().isoformat(timespec="seconds"))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if store_th is not None:
                 store_th.join(timeout=5)
             _set_state(root, state="failed", message=f"{type(e).__name__}: {str(e)[:240]}",

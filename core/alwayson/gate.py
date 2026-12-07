@@ -23,8 +23,8 @@ from core.alwayson import outbox, store
 
 
 def knobs(root: Path) -> dict:
-    from core.alwayson import notifications  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.alwayson import notifications
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     k = {"max": int(t.get("alwayson.max_interrupts_per_day", 3)), "quiet": str(t.get("alwayson.quiet_hours", "") or ""),
          "cost": float(t.get("alwayson.interrupt_cost_inr", 500)), "tz": t.get("alwayson.timezone", "") or None,
@@ -37,7 +37,7 @@ def knobs(root: Path) -> dict:
 
 
 def _local(at: datetime, tz: str | None) -> datetime:
-    from core.alwayson.timers import _zone  # noqa: PLC0415
+    from core.alwayson.timers import _zone
     return at.astimezone(_zone(tz))
 
 
@@ -73,7 +73,7 @@ def decide(con, root: Path, *, kind: str, money: float, urgent: bool = False, at
     local = _local(at or store.now(), k["tz"])
     sent = pings_today(con, local.date().isoformat())
     if k.get("brief"):
-        from core.alwayson import notifications  # noqa: PLC0415
+        from core.alwayson import notifications
         ak = notifications.alert_key(kind)
         if not ak or not (k.get("alerts") or {}).get(ak):
             return "digest", "this kind of alert is off in Settings > Notifications: it goes in the morning brief"
@@ -129,7 +129,7 @@ def digest_text(con, at: datetime | None = None, heading: str = "") -> tuple[str
 
 
 def send_digest(con, root: Path, at: datetime | None = None, heading: str = "") -> dict:
-    from core.alwayson import notifications  # noqa: PLC0415
+    from core.alwayson import notifications
     pol = notifications.load(root)
     if pol["brief"]["on"] and not pol["evening_digest"]:
         return {"items": 0, "kept_for_brief": True}     # the morning brief lists these (core/alwayson/brief.py)

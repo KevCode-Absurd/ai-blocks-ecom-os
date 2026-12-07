@@ -29,9 +29,10 @@ from urllib.parse import urlsplit, urlunsplit
 import pandas as pd
 import yaml
 
+from core.memory.read_scope import REQ as _REQ   # serve.py's read scope (read_scope below), shared with the engine
+
 _build_lock = threading.Lock()
 JOB = {"state": "idle", "started": None, "finished": None, "message": ""}
-from core.memory.read_scope import REQ as _REQ   # serve.py's read scope (read_scope below), shared with the engine
 
 
 class read_scope:
@@ -58,14 +59,14 @@ def _release(key: str | None = None) -> None:
         if con is not None:
             try:
                 con.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     if key is None:
         _REQ.anchors = None
 
 
 def _ro(root: Path):
-    from core.memory.read_scope import ro  # noqa: PLC0415
+    from core.memory.read_scope import ro
     return ro(Path(root) / "warehouse.duckdb")
 
 
@@ -83,8 +84,8 @@ def _stamp(p: Path):
 def tuning(root: Path):
     """The brand's Tuning (core/engine/tuning.py) for a read screen, kept until one of its three YAML files changes
     (parsing them takes about 0.1 s). Read values from it; never change it. Safety switches read Tuning() directly."""
-    from core.engine.tuning import Tuning  # noqa: PLC0415
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    from core.engine.tuning import Tuning
+    from core.engine.workspace import AGENT_DIR
     root = Path(root)
     key = tuple(_stamp(p) for p in (AGENT_DIR / "tuning.yaml", root / "tuning.expert.yaml", root / "tuning.yaml"))
     hit = _TUNING.get(str(root.resolve()))
@@ -96,7 +97,7 @@ def tuning(root: Path):
 
 
 def _rw(root: Path):
-    from core.memory.warehouse import connect, init_schema  # noqa: PLC0415
+    from core.memory.warehouse import connect, init_schema
     if getattr(_REQ, "anchors", None):   # DuckDB will not open a file for writing while this process holds it read-only
         _release(str((Path(root) / "warehouse.duckdb").resolve()))
     con = connect(Path(root) / "warehouse.duckdb")
@@ -119,9 +120,9 @@ def _div(a, b):
 
 def breakeven(root: Path) -> float | None:
     try:
-        from core.sim.run import breakeven as be  # noqa: PLC0415
+        from core.sim.run import breakeven as be
         return be(Path(root))
-    except BaseException:  # noqa: BLE001  (SystemExit when the brand has no retro yet)
+    except BaseException:
         return None
 
 
@@ -177,20 +178,20 @@ def _brand_logo_url(identity: dict, root: Path | None = None) -> tuple[str | Non
 
 
 def brand(root: Path) -> dict:
-    from core.act.notify import load_config  # noqa: PLC0415
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.act.notify import load_config
+    from core.engine.workspace import Workspace
     root = Path(root)
     try:
         ident = Workspace(str(root)).brain().get("identity") or {}
-    except Exception:  # noqa: BLE001  (a brand folder that is not filled in yet)
+    except Exception:
         ident = {}
-    import yaml  # noqa: PLC0415
+    import yaml
     ws = (yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}) if (root / "workspace.yaml").exists() else {}
     name = load_config(root).get("brand_name") or ident.get("brand_name") or ident.get("name") or ws.get("name") or root.name
     logo_url, logo_transparent = _brand_logo_url(ident, root)
-    from core.console.founder_routes import founder_on  # noqa: PLC0415  (founder.yaml says founder_mode: true)
-    from core.engine.currency import brand_currency  # noqa: PLC0415  (brand brain, then workspace.yaml, founder.yaml, INR)
-    from core.crm import install_mode  # noqa: PLC0415  (agency installs get the CRM screens; founders the access checklist)
+    from core.console.founder_routes import founder_on
+    from core.engine.currency import brand_currency
+    from core.crm import install_mode
     identity = {"id": root.name, "name": name, "logo_url": logo_url, "logo_transparent": logo_transparent,
                 "founder_mode": founder_on(root), "currency": brand_currency(root, ident),
                 "install": install_mode(root.resolve().parents[1]), "demo": bool(ws.get("demo"))}
@@ -207,9 +208,9 @@ def brand(root: Path) -> dict:
         con.close()
     try:
         be = breakeven(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         be = None
-    from core.connect.meta_pull import API_VERSION  # noqa: PLC0415  (the status bar shows the pinned Meta API version)
+    from core.connect.meta_pull import API_VERSION
     out = {**identity, "breakeven_roas": be, "data_from": str(first), "data_to": str(last), "orders_to": str(orders_to),
            "margin_tier": tier, "meta_api": API_VERSION}
     if last is None:   # the warehouse exists but no Meta days are in it yet
@@ -256,7 +257,6 @@ def _with_gp(df: pd.DataFrame, ratio: pd.Series, win: float | None) -> pd.DataFr
 
 
 def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
-    from core.console import live_today  # noqa: PLC0415
     root = Path(root)
     today_str = date.today().isoformat()
     con = _ro(root)
@@ -269,7 +269,7 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         opt_cols = ("reach", "landing_page_views", "add_to_cart", "initiate_checkout", "video_3s_plays", "thruplays")
         try:
             avail = {str(r[0]).lower() for r in con.execute("DESCRIBE main.meta_daily_insights").fetchall()}
-        except Exception:  # noqa: BLE001
+        except Exception:
             avail = set()
         extra = "".join(f", {c}" for c in opt_cols if c in avail)
         q = (f"SELECT date, spend, purchase_value, purchases, impressions, link_clicks, is_promo_day{extra} "
@@ -293,7 +293,7 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
     finally:
         con.close()
 
-    from core.console import numbers_engine as _ne  # noqa: PLC0415
+    from core.console import numbers_engine as _ne
     today_only = bool(str(frm)[:10] == today_str and str(to)[:10] == today_str)
     includes_today, snap_obj, snap_info = _ne.live_snapshot(root, frm, to, today_str=today_str)
     today_live_as_of = snap_obj.get("as_of") if isinstance(snap_obj, dict) else None
@@ -390,7 +390,6 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
 
 
 def profit(root: Path, frm: str | None = None, to: str | None = None, days: str = "all") -> dict:
-    from core.console import live_today  # noqa: PLC0415
     root = Path(root)
     today_str = str(pd.Timestamp.today().date())
     con = _ro(root)
@@ -426,7 +425,7 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
     for c in num:
         d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0.0)
     # Keep Today 1-to-1 with Overview & live_today.json through the shared canonical numbers engine
-    from core.console import numbers_engine as _ne  # noqa: PLC0415
+    from core.console import numbers_engine as _ne
     includes_today, snap_obj, _ = _ne.live_snapshot(root, frm, to, today_str=today_str) if days != "promo" else (False, None, {})
     if includes_today and isinstance(snap_obj, dict):
         acct = _ne.overlay_meta_account(acct, snap_obj, today_str, extra_cols=("purchases", "impressions", "link_clicks"))
@@ -544,7 +543,7 @@ def costs(root: Path, q: str = "", limit: int = 400) -> dict:
     ca = _read_csv(inp / "cost_assumptions.csv")
     cur_ca = _current_assumptions(ca)
     log = [json.loads(x) for x in _log_path(root).read_text(encoding="utf-8").splitlines()] if _log_path(root).exists() else []
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     pp_keys = set(pp.FIELDS) | set(pp.SWITCHES)
     return {"skus": items[:limit], "sku_count": len(by), "margins": [{**r, "gross_margin_pct": _num(r.get("gross_margin_pct"), 1)}
                                                                       for r in _read_csv(inp / "category_margins.csv")],
@@ -586,7 +585,7 @@ def cod_share_pct(root: Path) -> float | None:
 
 def post_purchase_view(root: Path, rows: list[dict], cur: dict) -> dict:
     """The "Losses after the sale" card: each loss, on or off, with its numbers, a why, and the market's defaults."""
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     latest = {}
     for r in sorted(rows, key=lambda r: r.get("valid_from") or ""):
         latest[r["key"]] = r.get("value")
@@ -613,7 +612,7 @@ def edit_post_purchase(root: Path, body: dict, by: str) -> dict:
     """{loss, on} switches one loss on or off for every day (a switch is about whether the brand has this loss at all);
     {loss, values: {key: number}, from?, why?} changes its numbers from today (or restates from a date, with a reason);
     {defaults: market} takes that market's switches and fills any number an on loss needs. Logged, then profit rebuilt."""
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     root = Path(root)
     if not isinstance(body, dict):
         raise ValueError("send {loss, on} or {loss, values} or {defaults: market}")
@@ -626,7 +625,7 @@ def edit_post_purchase(root: Path, body: dict, by: str) -> dict:
     latest = {}
     for r in sorted(rows, key=lambda r: r.get("valid_from") or ""):
         latest[r["key"]] = r.get("value")
-    from core.engine.currency import brand_currency  # noqa: PLC0415
+    from core.engine.currency import brand_currency
     unit = brand_currency(root)
     changed = []
 
@@ -700,7 +699,7 @@ def edit_post_purchase(root: Path, body: dict, by: str) -> dict:
 
 def shipping(root: Path) -> dict:
     """GET /api/shipping: the Shipping screen (core/engine/shipping.py). Without shipping data, the empty state."""
-    from core.engine import shipping as sh  # noqa: PLC0415
+    from core.engine import shipping as sh
     root = Path(root)
     r = sh.analyse(root, breakeven=breakeven(root))
     r["source"] = sh.source(root)
@@ -711,7 +710,7 @@ def shipping(root: Path) -> dict:
 
 
 def shipping_cod_csv(root: Path) -> tuple[bytes, str, str]:
-    from core.engine import shipping as sh  # noqa: PLC0415
+    from core.engine import shipping as sh
     r = sh.analyse(Path(root), breakeven=breakeven(Path(root)))
     csv_text = (((r.get("proposals") or {}).get("store") or {}).get("csv") or "pincode,cod_orders,rto,rto_rate\n")
     return csv_text.encode("utf-8"), "text/csv", f"{Path(root).name}_cod_off_pincodes.csv"
@@ -781,10 +780,10 @@ def rebuild(root: Path) -> dict:
         with _build_lock:
             JOB.update(state="running", started=datetime.now().isoformat(timespec="seconds"), finished=None, message="")
             try:
-                from core.connect.sync import sync  # noqa: PLC0415
+                from core.connect.sync import sync
                 sync(Path(root), no_fetch=True)
                 JOB.update(state="done", message="Profit recomputed with the new costs.")
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 JOB.update(state="failed", message=f"{type(e).__name__}: {str(e)[:200]}")
             JOB["finished"] = datetime.now().isoformat(timespec="seconds")
     threading.Thread(target=run, daemon=True).start()
@@ -801,7 +800,7 @@ def _tickets(root: Path) -> dict:
 
 
 def actions(root: Path) -> dict:
-    from core.act import approvals, notify  # noqa: PLC0415
+    from core.act import approvals, notify
     root = Path(root)
     run_p = root / "outputs" / "act" / "daily_run.json"
     run = json.loads(run_p.read_text(encoding="utf-8")) if run_p.exists() else {}
@@ -831,9 +830,9 @@ def actions(root: Path) -> dict:
     finally:
         con.close()
     try:   # what a click does now (Ads Manager: read / draft / publish), not what the last daily run had
-        from core.console import manager  # noqa: PLC0415
+        from core.console import manager
         mode = manager.mode(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         mode = "read" if run.get("dry_run", True) else "publish"
     return {"day": run.get("day"), "dry_run": mode == "read", "mode": mode, "run_dry_run": run.get("dry_run", True), "items": items}
 
@@ -842,11 +841,17 @@ def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "", ed
     """Approve or reject from the console. A rejection of a rule's proposal is the owner's override: it needs a reason,
     which is logged and comes back as an interview question if the same override repeats. Nothing is sent to Meta here:
     the deployer acts on approved tickets, and dry run stays on until the owner says go live."""
-    from core.act import approvals  # noqa: PLC0415
+    from core.act import approvals
     if decision not in ("approved", "rejected"):
         raise ValueError("decision must be approved or rejected")
-    if ticket_id not in {i["ticket_id"] for i in actions(root)["items"]}:
+    items = {i["ticket_id"]: i for i in actions(root)["items"]}
+    if ticket_id not in items:
         raise ValueError(f"unknown ticket {ticket_id}")
+    if decision == "approved" and (
+        str(items[ticket_id].get("status") or "").upper() in ("BLOCK", "BLOCKED")
+        or str(items[ticket_id].get("route") or "").lower() == "blocked"
+    ):
+        raise ValueError(f"ticket {ticket_id} is BLOCKED by safety validators and cannot be approved")
     if decision == "rejected" and not why.strip():
         raise ValueError("say why (one line): it is logged as your override")
     con = _rw(root)
@@ -860,7 +865,7 @@ def decide(root: Path, ticket_id: str, decision: str, by: str, why: str = "", ed
 # ------------------------------------------------------------------ settings
 
 def settings(root: Path) -> dict:
-    from core.act import autonomy, launch_defaults, notify, refresh  # noqa: PLC0415
+    from core.act import autonomy, launch_defaults, notify, refresh
     root = Path(root)
     con = _ro(root)
     try:
@@ -889,7 +894,7 @@ def settings(root: Path) -> dict:
 
 
 def set_control_mode(root: Path, mode: str, by: str, why: str = "") -> dict:
-    from core.act import autonomy  # noqa: PLC0415
+    from core.act import autonomy
     con = _rw(root)
     try:
         return autonomy.set_control_mode(con, mode, by=by, why=why)
@@ -898,7 +903,7 @@ def set_control_mode(root: Path, mode: str, by: str, why: str = "") -> dict:
 
 
 def set_autonomy(root: Path, action: str, mode: str, by: str, why: str = "") -> dict:
-    from core.act import autonomy  # noqa: PLC0415
+    from core.act import autonomy
     con = _rw(root)
     try:
         return autonomy.set_mode(con, action, mode, by=by, why=why)
@@ -923,7 +928,7 @@ def set_channel(root: Path, channel: str, email_to: str | None = None, by: str =
 
 def set_enhancement(root: Path, name: str, on: bool, by: str) -> dict:
     """Switch one of Meta's automatic creative extras on or off brand-wide (clients/<brand>/launch_defaults.yaml)."""
-    from core.act import launch_defaults  # noqa: PLC0415
+    from core.act import launch_defaults
     root = Path(root)
     allowed = set((launch_defaults.load(root).get("creative_enhancements") or {}).get("opt_out", [])) | \
         set((launch_defaults.load(root).get("creative_enhancements") or {}).get("turned_on", []))
@@ -959,12 +964,12 @@ def impact(root: Path, sim=None) -> dict:
     save  Placements / weak ads / ad sets   the 12-month walk-forward replay gain / 12 (a record, not a promise)
     Approvals waiting is shown on its own: its tickets come from the same rules, so it is not added to the total.
     Levers overlap a little, so the headline sums the campaign-level levers and only the largest level lever."""
-    import numpy as np  # noqa: PLC0415
-    from core.sim.agent import load_now  # noqa: PLC0415
-    from core.sim.engine import Context, combos  # noqa: PLC0415
+    import numpy as np
+    from core.sim.agent import load_now
+    from core.sim.engine import Context, combos
     root = Path(root)
     if sim is None:
-        from core.sim.run import Sim  # noqa: PLC0415
+        from core.sim.run import Sim
         sim = Sim(root)
     p, rules = sim.panel, sim.rules0
     ctx = Context(p, rules)
@@ -979,7 +984,7 @@ def impact(root: Path, sim=None) -> dict:
         S, V = float(p.S[mask, a:t + 1].sum()), float(p.V[mask, a:t + 1].sum())
         return (S * rest * eff - V) / p.be, S, V
 
-    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    from core.engine.currency import brand_currency, symbol
     sym = symbol(brand_currency(root))
     for rid, label in (("below_bar", "Cut losing campaigns"), ("no_purchase", "Stop no-sale spend")):
         k = combos(rules["campaign_rules"][rid]["grid"])[0]
@@ -991,7 +996,7 @@ def impact(root: Path, sim=None) -> dict:
                                   if names else "Nothing live is under the rule today"),
                        "items": names[:8], "go": "#actions", "source": "pack rule, last 30 days"})
     try:
-        from core.sim import curves  # noqa: PLC0415
+        from core.sim import curves
         plan = curves.plan(sim, 0.0)
         rel = curves.curves(sim).get("curve_reliability") or {}
         trusted = (rel.get("median_mape") is not None and rel.get("naive_median_mape") is not None
@@ -1007,7 +1012,7 @@ def impact(root: Path, sim=None) -> dict:
             levers.append({"id": "budget_test", "kind": "learn", "label": "Run a budget step test", "per_month": None,
                            "in_total": False, "detail": "Raise one steady campaign 20% for 14 non-sale days, then re-read its curve",
                            "items": [], "go": "#budget", "source": "budget curves reliability"})
-    except Exception:  # noqa: BLE001  (curves not built yet, or not enough history)
+    except Exception:
         pass
     nw = load_now(root) or {}
     lv = []
@@ -1055,7 +1060,7 @@ def impact(root: Path, sim=None) -> dict:
 
 def goals_info(root: Path, sim) -> dict:
     """The brand's goal now, the metrics and presets to build one from, the floors, and the last test if any."""
-    from core.sim import goals  # noqa: PLC0415
+    from core.sim import goals
     root = Path(root)
     last = root / "outputs" / "goals" / "latest.json"
     return {"goal": goals.load(root), "metrics": goals.METRICS, "presets": goals.presets(),
@@ -1066,7 +1071,7 @@ def goals_info(root: Path, sim) -> dict:
 
 def goals_test(root: Path, sim, body: dict) -> dict:
     """Test a goal on the brand's past, next to every preset on the same months; write the downloadable report."""
-    from core.sim import goals  # noqa: PLC0415
+    from core.sim import goals
     g = goals.from_dict(body.get("goal") or {})
     sp = goals.Space(sim)
     ev = goals.evaluate(sim, g, body.get("test_from"), body.get("test_to"), space=sp)
@@ -1081,8 +1086,8 @@ def goals_test(root: Path, sim, body: dict) -> dict:
 def goals_set(root: Path, sim, body: dict, by: str) -> dict:
     """The owner sets the goal. It is tested first (the knobs it writes are the ones it picked on the past); a reason
     is required, as for any rule change."""
-    from core.sim import goals  # noqa: PLC0415
-    from core.sim.engine import load_rules  # noqa: PLC0415
+    from core.sim import goals
+    from core.sim.engine import load_rules
     why = (body.get("why") or "").strip()
     if not why:
         raise ValueError("say why you are changing the goal (it goes in the log)")
@@ -1124,16 +1129,16 @@ def goals_report(root: Path, fmt: str = "html") -> tuple[bytes, str, str]:
 def bench_info(root: Path) -> dict:
     """Outcomes, levels, the driver catalogue per level, the pre-made questions, what the agent tracks and how those
     tracked drivers moved this week."""
-    from core.sim import bench  # noqa: PLC0415
+    from core.sim import bench
     root = Path(root)
     last = root / "outputs" / "bench" / "latest.json"
     try:
         watch = bench.watch(root)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         watch = {"error": str(e)}
     try:
         ranks = bench.rankings(root)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         ranks = {"status": "ERROR", "say": str(e)}
     return {"outcomes": bench.OUTCOMES, "levels": bench.LEVELS, "rankings": ranks,
             "catalog": {lv: bench.catalog(lv) for lv in bench.LEVELS}, "presets": bench.presets(),
@@ -1142,7 +1147,7 @@ def bench_info(root: Path) -> dict:
 
 
 def _bench_args(body: dict) -> tuple[str, list[str], str, int]:
-    from core.sim import bench  # noqa: PLC0415
+    from core.sim import bench
     if body.get("preset"):
         pr = bench.PRESETS[body["preset"]]
         return pr["outcome"], list(pr["drivers"]), pr["level"], int(body.get("months", 24))
@@ -1150,7 +1155,7 @@ def _bench_args(body: dict) -> tuple[str, list[str], str, int]:
 
 
 def bench_run(root: Path, body: dict) -> dict:
-    from core.sim import bench  # noqa: PLC0415
+    from core.sim import bench
     o, d, lv, m = _bench_args(body)
     res = bench.run(Path(root), o, d, lv, m)
     if res.get("status") == "OK":
@@ -1161,7 +1166,7 @@ def bench_run(root: Path, body: dict) -> dict:
 def bench_track(root: Path, body: dict, by: str) -> dict:
     """The agent starts (or stops) watching drivers from a result. The regression is re-run here from the same
     settings, so what is stored is the server's numbers, not the page's."""
-    from core.sim import bench  # noqa: PLC0415
+    from core.sim import bench
     o, d, lv, m = _bench_args(body)
     res = bench.run(Path(root), o, d, lv, m)
     if res.get("status") != "OK":
@@ -1171,7 +1176,7 @@ def bench_track(root: Path, body: dict, by: str) -> dict:
 
 def bench_rule(root: Path, body: dict, by: str) -> dict:
     """A finding becomes an owner rule the agent follows (an authority-1 card), with the regression as its evidence."""
-    from core.sim import bench  # noqa: PLC0415
+    from core.sim import bench
     text = (body.get("text") or "").strip()
     if not text:
         raise ValueError("write the rule in your own words (one sentence)")
@@ -1188,7 +1193,7 @@ def learn_info(root: Path) -> dict:
     """Everything the Learning screen shows: the pack versions (active, staged, replay scorecards), the golden suite's
     last run, every past call scored at 7/14/30 days and the drafts from the owner's rejections. (The blind bench and the
     owner's grading sheet left the screen on 28 Nov; _bench_summary, grade_sheet and grade_save stay for the CLI.)"""
-    from core.pack import versions  # noqa: PLC0415
+    from core.pack import versions
     root = Path(root)
     st = versions.status(root)
     vd = root / "outputs" / "versions"
@@ -1255,7 +1260,7 @@ def _bench_summary(root: Path) -> dict | None:
                              "lift_pct": None if not (ma and mp) else round(100 * (ma / mp - 1), 1),
                              "win_rate": round(wins["agent"] / n, 3)}
         out.append(_BENCH_CACHE[key])
-    from core.eval import owner_grades  # noqa: PLC0415
+    from core.eval import owner_grades
     return {"runs": out, "gate": {"needs_lift_pct": owner_grades.NEEDS_LIFT_PCT, "measured_on": "owner grades (blind)",
                                   "note": "Judges are Claude on the owner's plan. The gate counts the owner's own blind grades.",
                                   "owner": owner_grades.gate(root, write=False)}}
@@ -1263,20 +1268,20 @@ def _bench_summary(root: Path) -> dict | None:
 
 def grade_sheet(root: Path, run: str | None = None) -> dict:
     """The owner's blind grading page: answers A and B per question (which is the agent stays on the server)."""
-    from core.eval import owner_grades  # noqa: PLC0415
+    from core.eval import owner_grades
     return owner_grades.sheet(Path(root), run or None)
 
 
 def grade_save(root: Path, body: dict, by: str) -> dict:
-    from core.eval import owner_grades  # noqa: PLC0415
+    from core.eval import owner_grades
     return owner_grades.save(Path(root), body["run"], body["qid"], body.get("A"), body.get("B"), by, body.get("note", ""))
 
 
 def golden_run(root: Path) -> dict:
     """The golden suite on the version this console runs; saved for the Learning screen."""
-    from core.eval import golden  # noqa: PLC0415
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
-    import yaml  # noqa: PLC0415
+    from core.eval import golden
+    from core.engine.workspace import AGENT_DIR
+    import yaml
     r = golden.run(Path(root))
     r["version"] = yaml.safe_load((AGENT_DIR / "agent.yaml").read_text(encoding="utf-8")).get("version")
     r["ran_at"] = datetime.now().isoformat(timespec="seconds")
@@ -1287,14 +1292,14 @@ def golden_run(root: Path) -> dict:
 
 
 def learn_draft(root: Path, body: dict, by: str) -> dict:
-    from core.learn import rejections  # noqa: PLC0415
+    from core.learn import rejections
     return rejections.decide(Path(root), body["ticket_id"], bool(body.get("accept")), by, (body.get("why") or "").strip())
 
 
 def versions_action(root: Path, action: str, body: dict, by: str) -> dict:
     """stage | replay | promote | rollback. Promote and roll back move only the brand's pointer; the daily run uses
     the new version from its next start, and this console from its next restart."""
-    from core.pack import versions  # noqa: PLC0415
+    from core.pack import versions
     root = Path(root)
     if action == "stage":
         return versions.stage(root, body["version"], by)

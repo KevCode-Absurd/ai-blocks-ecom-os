@@ -13,7 +13,7 @@ from core.console import controls
 from core.memory.episodic_ledger import append_event
 from core.memory.warehouse import connect
 from core.test.test_console_actions import Meta, _done
-from core.test.test_console_controls import _brand, _live, money_ready, no_real_claude  # noqa: F401
+from core.test.test_console_controls import _brand, _live, money_ready
 
 BRAIN = {"guardrails": {"max_daily_spend": 100000, "max_scale_pct_48h": 20}}
 
@@ -28,7 +28,7 @@ def ledger(root, tid=None):
 
 
 def validators():
-    return deploy._validators()  # noqa: SLF001
+    return deploy._validators()
 
 
 # ------------------------------------------------------------------ owner controls (task: no skipped validators)

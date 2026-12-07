@@ -59,13 +59,13 @@ def _agent_on(root: Path) -> bool | None:
     if not (root / "alwayson.db").exists():
         return None
     try:
-        from core.alwayson import store  # noqa: PLC0415
+        from core.alwayson import store
         con = store.connect(root)
         try:
             return store.is_on(con)
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -75,9 +75,9 @@ def info(root) -> dict:
     f = send.folder(root)
     out = {"send": s["send"], "route": s["route"], "keys": k, "env_names": {"dataset": send.ENV_DATASET, "token": send.ENV_TOKEN,
            "test_code": send.ENV_TEST}, "gates": send.gates(root), "agent_on": _agent_on(root), "state": send.state(root),
-           "sent": send._tail(f / "sent.jsonl", 50), "errors": send._tail(f / "errors.jsonl", 20),  # noqa: SLF001
-           "switch_log": send._tail(f / "switch_log.jsonl", 10),  # noqa: SLF001
-           "gate_dry_run": send._read_json(f / "gate_dry_run.json"), "test_send": send._read_json(f / "test_send.json"),  # noqa: SLF001
+           "sent": send._tail(f / "sent.jsonl", 50), "errors": send._tail(f / "errors.jsonl", 20),
+           "switch_log": send._tail(f / "switch_log.jsonl", 10),
+           "gate_dry_run": send._read_json(f / "gate_dry_run.json"), "test_send": send._read_json(f / "test_send.json"),
            "worker_config": (root / "capi" / "worker_config.json").exists(), "has_orders": (root / "inputs" / "order_lines.csv").exists(),
            "guide": "docs/PROFIT_TO_META.md", "events": list(send.OUR_EVENTS), "max_batch": send.MAX_BATCH}
     if not out["has_orders"]:
@@ -86,7 +86,7 @@ def info(root) -> dict:
     d = send.dry_run(root, send.GATE_DAYS)
     cfg, rows = d["cfg"], d["rows"]
     rows.sort(key=lambda r: (r["order"]["created_at"], r["order"]["order_id"]))
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     out["currency"] = cfg.get("currency")
     out["losses"] = [{"id": x, "label": pp.BY_ID[x]["label"]} for x in cfg.get("losses") or [] if x in pp.BY_ID]
     out["losses_off"] = [pp.BY_ID[x["id"]]["label"] for x in pp.LOSSES if x["id"] not in (cfg.get("losses") or [])]

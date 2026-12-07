@@ -89,9 +89,9 @@ def test_table_reads_only_whitelisted_names_and_columns(tmp_path):
 
 def test_connections_are_read_only_and_closed_after_each_call(tmp_path):
     root = _brand(tmp_path)
-    con = ex._connect(root)  # noqa: SLF001
+    con = ex._connect(root)
     try:
-        with pytest.raises(Exception):  # noqa: B017  (duckdb: cannot write in read-only mode)
+        with pytest.raises(Exception):
             con.execute("CREATE TABLE main.z (a INTEGER)")
     finally:
         con.close()
@@ -195,9 +195,9 @@ def test_email_test_uses_smtp_and_needs_an_owner_address(tmp_path):
 
 
 def test_outbox_uses_the_slack_webhook_when_there_is_no_bot_token():
-    ch, url, body, headers = outbox._owner_message({"channel": "slack"}, {"SLACK_WEBHOOK_URL": "https://hooks.example/x"}, "hi")  # noqa: SLF001
+    ch, url, body, headers = outbox._owner_message({"channel": "slack"}, {"SLACK_WEBHOOK_URL": "https://hooks.example/x"}, "hi")
     assert (ch, url, body, headers) == ("slack", "https://hooks.example/x", {"text": "hi"}, {})
-    ch, url, _, headers = outbox._owner_message({"channel": "slack"}, {"SLACK_BOT_TOKEN": "b", "SLACK_WEBHOOK_URL": "w"}, "hi")  # noqa: SLF001
+    ch, url, _, headers = outbox._owner_message({"channel": "slack"}, {"SLACK_BOT_TOKEN": "b", "SLACK_WEBHOOK_URL": "w"}, "hi")
     assert url.endswith("chat.postMessage") and headers["Authorization"] == "Bearer b"
 
 

@@ -54,7 +54,7 @@ def _connect(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         raise FileNotFoundError(f"No warehouse yet for {Path(root).name}. Run the first sync.")
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     return connect(p, read_only=True)
 
 
@@ -147,8 +147,8 @@ def _newest(con, t: dict) -> tuple[str | None, date | None, str]:
             if col in ("month",):
                 expr = f"max(try_cast(left(CAST({_qi(col)} AS VARCHAR), 7) || '-01' AS DATE))"
         try:
-            v = con.execute(f"SELECT {expr} FROM {ref}").fetchone()[0]  # noqa: S608  (whitelisted names, quoted)
-        except Exception:  # noqa: BLE001
+            v = con.execute(f"SELECT {expr} FROM {ref}").fetchone()[0]
+        except Exception:
             continue
         d = _as_date(v)
         if d is not None:
@@ -176,8 +176,8 @@ def catalog(root: Path, today=None) -> dict:
         tables = []
         for k, t in listing.items():
             try:
-                n = con.execute(f"SELECT count(*) FROM {_qi(t['schema'])}.{_qi(t['name'])}").fetchone()[0]  # noqa: S608
-            except Exception:  # noqa: BLE001  (a view whose source is gone)
+                n = con.execute(f"SELECT count(*) FROM {_qi(t['schema'])}.{_qi(t['name'])}").fetchone()[0]
+            except Exception:
                 n = None
             col, d, kind = _newest(con, t)
             tables.append({"id": k, "schema": t["schema"], "name": t["name"], "type": t["type"], "rows": n,
@@ -207,7 +207,7 @@ def _route(r) -> str:
 def _max(con, sql: str):
     try:
         return con.execute(sql).fetchone()[0]
-    except Exception:  # noqa: BLE001  (this brand does not have the table yet)
+    except Exception:
         return None
 
 
@@ -243,7 +243,7 @@ def pipeline(root: Path, con=None, today=None) -> list[dict]:
             "safe.orders_daily")
         cogs_file = root / "inputs" / "sku_cogs.csv"
         cogs_how = ("Google Sheet" if (cn.get("costs") or {}).get("google_sheet_id") else
-                    f"Cost sheet file inputs/sku_cogs.csv" if cogs_file.exists() else _route(cost_r))
+                    "Cost sheet file inputs/sku_cogs.csv" if cogs_file.exists() else _route(cost_r))
         add("cogs", "COGS sheet", _max(con, "SELECT max(valid_from) FROM main.sku_cogs_master"),
             cogs_how + ", read each night; base costs dated when they were set, re-costed daily by metal price", "main.sku_cogs_master",
             rows=_max(con, "SELECT count(DISTINCT sku) FROM main.sku_cogs_master"), stale_days=31)   # prices change when the sheet does
@@ -288,8 +288,8 @@ def _select(root: Path, name: str, col=None, q=None, sort=None, desc=False, limi
                 raise KeyError(f"unknown column {sort!r}")
             order = f" ORDER BY {_qi(sort)} {'DESC' if str(desc).lower() in ('1', 'true', 'desc') else 'ASC'} NULLS LAST"
         ref = f"{_qi(t['schema'])}.{_qi(t['name'])}"
-        total = con.execute(f"SELECT count(*) FROM {ref}{where}", args).fetchone()[0]  # noqa: S608
-        rows = con.execute(f"SELECT * FROM {ref}{where}{order} LIMIT {int(limit)}", args).fetchall()  # noqa: S608
+        total = con.execute(f"SELECT count(*) FROM {ref}{where}", args).fetchone()[0]
+        rows = con.execute(f"SELECT * FROM {ref}{where}{order} LIMIT {int(limit)}", args).fetchall()
     finally:
         con.close()
     return t, total, rows
@@ -390,7 +390,7 @@ def _ledger(root: Path) -> list[tuple]:
     try:
         return con.execute("SELECT event_type, skill, actor, CAST(payload AS VARCHAR), created_at FROM main.decision_ledger "
                            "ORDER BY seq").fetchall()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         con.close()
@@ -448,7 +448,7 @@ def _account_roas(root: Path, days: int) -> float | None:
                         "WHERE level = 'account' GROUP BY date) SELECT sum(v) / nullif(sum(s), 0) FROM a "
                         "WHERE date > (SELECT max(date) FROM a) - CAST(? AS INTEGER)", [int(days)]).fetchone()
         return float(r[0]) if r and r[0] is not None else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     finally:
         con.close()
@@ -463,13 +463,13 @@ def _inr(x) -> str:
 
 def rules(root: Path) -> dict:
     """The rules the agent follows for this brand right now."""
-    from core.console.api import tuning  # noqa: PLC0415
+    from core.console.api import tuning
     root = Path(root)
     tu = tuning(root)
-    g = lambda k, d=None: tu.get(k, d)  # noqa: E731
+    g = lambda k, d=None: tu.get(k, d)
     brain = _json(root / "brand_brain.json") or {}
     guard, econ = brain.get("guardrails") or {}, brain.get("economics") or {}
-    from core.console.api import breakeven  # noqa: PLC0415
+    from core.console.api import breakeven
     be = breakeven(root)
     pr = _json(root / "outputs" / "decision-planner" / "pause_rules.json") or {}
     ks = _json(root / "outputs" / "decision-planner" / "kill_scale.json") or {}
@@ -482,11 +482,11 @@ def rules(root: Path) -> dict:
     try:
         con = _connect(root)
         try:
-            from core.act import autonomy  # noqa: PLC0415
+            from core.act import autonomy
             ctrl = autonomy.current(con)
         finally:
             con.close()
-    except Exception:  # noqa: BLE001  (no warehouse yet)
+    except Exception:
         ctrl = {"control_mode": "view_only", "actions": {}}
     modes = [a.get("mode") for a in ctrl["actions"].values()]
     acct_days = int(g("decisions.account_window_days", 7) or 7)
@@ -496,9 +496,9 @@ def rules(root: Path) -> dict:
     grace = max(int(g("decisions.launch_grace_days", 0) or 0), 2 * int(g("decisions.purchase_cycle_days", 0) or 0))
     ld = _yaml(root / "launch_defaults.yaml") or _yaml(AGENT_DIR / "launch_defaults.yaml")
     try:
-        from core.connect.meta_pull import API_VERSION  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
-        API_VERSION = None  # noqa: N806
+        from core.connect.meta_pull import API_VERSION
+    except Exception:
+        API_VERSION = None
     sale_only = 0
     aw = root / "outputs" / "creative-intel" / "ad_windows.csv"
     if aw.exists():
@@ -644,14 +644,14 @@ CHANNELS = {
 
 
 def _env(root: Path) -> dict:
-    from core.act import refresh  # noqa: PLC0415
+    from core.act import refresh
     return refresh.env(root)
 
 
 def channels(root: Path) -> dict:
     """Each channel: connected or not (from .env as set / not set only), the lines to add, and whether a test can go."""
-    from core.act import notify  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.act import notify
+    from core.engine.tuning import Tuning
     root = Path(root)
     env = _env(root)
     cfg = notify.load_config(root)
@@ -686,7 +686,7 @@ def channels(root: Path) -> dict:
 
 def channel_test(root: Path, channel: str, post=None, smtp=None) -> dict:
     """One test message to the owner. Refused while the brand's sending switch is off, or the channel is not connected."""
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     root = Path(root)
     info = {c["id"]: c for c in channels(root)["channels"]}
     if channel not in info:
@@ -762,7 +762,7 @@ def activity_items(root: Path, days: int = 30, limit: int = 1500) -> list[dict]:
             "SELECT event_time, event_type, actor_name, application_name, object_name, change_type, old_value, new_value "
             "FROM main.meta_activity_log WHERE event_time > (SELECT max(event_time) FROM main.meta_activity_log) - "
             "to_days(CAST(? AS INTEGER)) ORDER BY event_time DESC LIMIT ?", [int(days), int(limit)]).fetchall()
-    except Exception:  # noqa: BLE001  (a brand without the activity log yet)
+    except Exception:
         return []
     finally:
         con.close()

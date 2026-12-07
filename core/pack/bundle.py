@@ -140,8 +140,8 @@ def clean_card(c: dict, practitioner: bool) -> dict:
 
 def build_cards(dst: Path, with_practitioner: bool) -> dict:
     sys.path.insert(0, str(REPO))
-    from core.knowledge.card_retriever import card_text  # noqa: PLC0415
-    from core.knowledge.embed import Embedder  # noqa: PLC0415
+    from core.knowledge.card_retriever import card_text
+    from core.knowledge.embed import Embedder
 
     dst.mkdir(parents=True, exist_ok=True)
     kept, stats = [], {}
@@ -231,7 +231,7 @@ def pack_root_files(stage: Path) -> list[str]:
 def pack_skills(stage: Path) -> list[str]:
     """The two pack skills as zips in skills/, each with SKILL.md and its references (core.pack.intake)."""
     sys.path.insert(0, str(REPO))
-    from core.pack.intake import export_skills  # noqa: PLC0415
+    from core.pack.intake import export_skills
     return [f"skills/{z.name}" for z in export_skills(stage / "skills", PACK_SKILLS)]
 
 
@@ -282,7 +282,7 @@ def scrub_brand(ws: Path, brand: str) -> int:
     """Take local paths out of the brand's text outputs (context packs, summaries): the repo root becomes '.', the
     brand folder 'clients/<brand>/', home and Python become ~ and <python>. Hash-chained logs are left untouched."""
     sys.path.insert(0, str(REPO))
-    from core.runtime.action_log import scrub  # noqa: PLC0415
+    from core.runtime.action_log import scrub
 
     roots = {(CLIENTS / brand).resolve().as_posix(): f"clients/{brand}/", REPO.resolve().as_posix(): "./"}
     n = 0
@@ -439,7 +439,7 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
         scrub_brand(stage / "clients" / brand, brand)
         wh = stage / "clients" / brand / "warehouse.duckdb"
         if wh.exists():  # a readable copy of the decision ledger next to the database that holds it
-            import duckdb  # noqa: PLC0415
+            import duckdb
             con = duckdb.connect(str(wh), read_only=True)
             try:
                 cols = [c[0] for c in con.execute("SELECT * FROM decision_ledger LIMIT 0").description]
@@ -522,7 +522,7 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
 def release_gate_for(brand: str | None, tests="recorded") -> dict:
     """The release gate (core/eval/release_gate.py) for a brand pack; a generic pack has no brand runs or cases, so
     only its unit tests count."""
-    from core.eval import release_gate  # noqa: PLC0415
+    from core.eval import release_gate
     if brand:
         return release_gate.check(CLIENTS / brand, tests=tests, by="bundle")
     ut = release_gate.run_tests() if tests == "run" else release_gate.recorded_tests()

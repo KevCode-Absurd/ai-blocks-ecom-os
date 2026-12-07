@@ -29,7 +29,7 @@ def _root_of(con) -> Path | None:
     """The brand folder: the warehouse file's folder."""
     try:
         r = con.execute("SELECT path FROM duckdb_databases() WHERE database_name = current_database()").fetchone()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     return Path(r[0]).parent if r and r[0] else None
 
@@ -65,7 +65,7 @@ def _sums(con, day: str, where: str = "", args: list | None = None) -> dict | No
         r = con.execute("SELECT SUM(spend), SUM(purchases), SUM(purchase_value), COUNT(DISTINCT date) "
                         f"FROM main.meta_daily_insights WHERE date >= ? AND date < ? {where}",
                         [start, end, *(args or [])]).fetchone()
-    except Exception:  # noqa: BLE001  (a brand with no Meta table yet)
+    except Exception:
         return None
     if not r or r[0] is None:
         return None
@@ -111,16 +111,16 @@ def on_decision(con, ticket_id: str, decision: str, actor: str, channel: str, wh
         exp["edit"] = edit
     proposed = {**t, "ticket_id": ticket_id}
     proposed.pop("validator", None)
-    ins = {"ticket": proposed, "signal": cases._signal((t.get("validator") or {}).get("checks") or []),  # noqa: SLF001
-           "today": day, "brain": cases._guardrails(root),  # noqa: SLF001
+    ins = {"ticket": proposed, "signal": cases._signal((t.get("validator") or {}).get("checks") or []),
+           "today": day, "brain": cases._guardrails(root),
            "numbers": numbers(con, root, t, str(_run(root).get("day") or day))}
     verb = {"approved": "approved", "rejected": "rejected", "edited": "edited and approved"}[call]
     case = {"id": cid, "source": "owner_label", "day": day, "at": now.isoformat(timespec="seconds"), "ticket_id": ticket_id,
             "title": f"You {verb} {str(t.get('action') or 'change').replace('_', ' ')}: {t.get('entity_name') or ticket_id}"[:140],
             "inputs": ins, "expected": exp, "channel": channel,
             "label_from": f"decision_ledger seq {seq} ({decision} by {actor} via {channel})",
-            "key": cases._key(proposed, exp, day), "saved_at": now.isoformat(timespec="seconds")}  # noqa: SLF001
-    cases._append(root / cases.CASES, [case])  # noqa: SLF001
+            "key": cases._key(proposed, exp, day), "saved_at": now.isoformat(timespec="seconds")}
+    cases._append(root / cases.CASES, [case])
     return case
 
 

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
 
 from core.console import agents_os_routes, control_plane_routes, desk_routes
-from core.orchestrator import agent_os
 
 
 @pytest.fixture()

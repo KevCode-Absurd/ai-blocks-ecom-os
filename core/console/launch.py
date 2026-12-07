@@ -132,7 +132,7 @@ def _dir(root: Path, *parts) -> Path:
 def _q(con, sql: str, args=()) -> pd.DataFrame:
     try:
         return con.execute(sql, list(args)).df()
-    except Exception:  # noqa: BLE001  (a brand without that table yet)
+    except Exception:
         return pd.DataFrame()
 
 
@@ -169,8 +169,8 @@ def _one(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     """One attribution setting per entity (the most recent), as the Ads Manager screen does."""
     if frame.empty or "attribution_setting" not in frame or frame.attribution_setting.nunique() <= 1:
         return frame
-    from core.console import manager  # noqa: PLC0415
-    return manager._one_setting(frame, keys)  # noqa: SLF001
+    from core.console import manager
+    return manager._one_setting(frame, keys)
 
 
 def _sums(df: pd.DataFrame) -> dict:
@@ -270,7 +270,7 @@ def _audience_lists(con) -> dict:
     a["spend"] = pd.to_numeric(a.spend, errors="coerce").fillna(0)
     a["n_excl"] = pd.to_numeric(a.n_excl, errors="coerce").fillna(0)
     a = a.sort_values(["ready", "spend", "n_excl", "time_created"], ascending=False)
-    row = lambda r: {"id": str(r.audience_id), "name": str(r.name)[:90], "size": _r(r.approx_size_lower), "ready": bool(r.ready)}  # noqa: E731
+    row = lambda r: {"id": str(r.audience_id), "name": str(r.name)[:90], "size": _r(r.approx_size_lower), "ready": bool(r.ready)}
     lal = a[a.subtype.astype(str).str.upper().eq("LOOKALIKE")]
     rest = a[~a.subtype.astype(str).str.upper().eq("LOOKALIKE")]
     buyers = rest[rest.name.astype(str).str.contains(BUYERS) & ~rest.name.astype(str).str.contains(NOT_BUYERS)]
@@ -311,7 +311,7 @@ def _age_gender(con, frm: str, to: str) -> dict:
 
 
 def _placements(con, preset: dict, be: float | None) -> dict:
-    from core.act import launch_defaults  # noqa: PLC0415
+    from core.act import launch_defaults
     pl = preset["placements"]
     ex = {f"{a}:{b}" for a, b in launch_defaults.excluded(preset)}
     positions = [f"{p}:{x}" for p in pl["publisher_platforms"] for x in pl.get(f"{p}_positions") or []
@@ -320,7 +320,7 @@ def _placements(con, preset: dict, be: float | None) -> dict:
     if be:
         try:
             losers = [r for r in launch_defaults.placement_review(con, preset, be) if not r["already_excluded"]]
-        except Exception:  # noqa: BLE001  (no placement table yet)
+        except Exception:
             losers = []
     cut = {r["placement"] for r in losers if r["proposal"] == "exclude"}
     manual = not pl["advantage_plus_placements"] or bool(cut)
@@ -386,9 +386,9 @@ def _insights(root: Path) -> dict:
     """T2's insights engine (core/console/insights.py): each account section's takeaway, with its top finding's
     confidence, labels the matching suggestion. {slot: {"text", "confidence", "section"}}; {} when it is not there."""
     try:
-        from core.console import insights  # noqa: PLC0415
+        from core.console import insights
         res = insights.analyse(root, "account")
-    except Exception:  # noqa: BLE001  (not built yet, or no data: the screen's own numbers still stand)
+    except Exception:
         return {}
     slots = {"age_gender": "age_gender", "placements": "placements", "audiences": "audience", "structure": "structure",
              "budget": "budget", "copy": "copy", "creatives": "creatives"}
@@ -407,11 +407,11 @@ def defaults(root: Path) -> dict:
     key = ("defaults", _wh_key(root), (root / "launch_defaults.yaml").stat().st_mtime if (root / "launch_defaults.yaml").exists() else 0)
     if _cache.get("defaults_key") == key:
         return _cache["defaults"]
-    from core.act import launch_defaults  # noqa: PLC0415
-    from core.console import controls  # noqa: PLC0415
+    from core.act import launch_defaults
+    from core.console import controls
     preset = launch_defaults.load(root)
     be = api.breakeven(root)
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         frm, to = _window(con)
         naming = _naming(con)
@@ -469,7 +469,7 @@ def defaults(root: Path) -> dict:
 
 
 def _why_placements(plc: dict, be) -> str:
-    seen = lambda x: f"{_place(x['placement'])} {x['roas']:.1f}× on {_money(x['spend'])}"  # noqa: E731
+    seen = lambda x: f"{_place(x['placement'])} {x['roas']:.1f}× on {_money(x['spend'])}"
     cut = [x for x in plc["losing"] if x["proposal"] == "exclude"]
     test = [x for x in plc["losing"] if x["proposal"] == "test"]
     if cut:
@@ -491,7 +491,7 @@ def _place(p: str) -> str:
 
 
 def _all_positions(plat: str) -> list[str]:
-    from core.act import deploy  # noqa: PLC0415
+    from core.act import deploy
     return deploy.ALL_POSITIONS.get(plat, [])
 
 
@@ -519,7 +519,7 @@ def creatives(root: Path, q: dict | None = None) -> dict:
     q = q or {}
     key = ("creatives", _wh_key(root))
     if _cache.get("creatives_key") != key:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
             c = _q(con, """SELECT m.ad_id, m.creative_id, m.ad_name, m.format, m.primary_text, m.headline, m.cta, m.destination_url,
                                   coalesce(m.thumbnail_url, m.image_url) thumb, m.video_lengths_s, a.effective_status, a.created_time
@@ -823,7 +823,7 @@ def _targeting(a: dict, setup: dict, preset: dict) -> tuple[dict, str | None]:
 def build_plan(draft: dict, d: dict, ticket_id: str, preset: dict | None = None, today: date | None = None) -> dict:
     """The exact connector calls, in order. Later calls name earlier results as {{campaign_id}}, {{ad_set_id:N}},
     {{creative_id:N}} and new uploads as {{upload:<file>}}; whoever runs the plan fills them from the replies."""
-    from core.act import deploy, launch_defaults  # noqa: PLC0415
+    from core.act import deploy, launch_defaults
     preset = preset or launch_defaults.load()
     acct = str(d.get("account_id") or "").removeprefix("act_")
     setup = _setup(draft, d)
@@ -1048,9 +1048,9 @@ def create(root: Path, body: dict, by: str = "owner", runner=None, post=None, sl
     """One ticket for the whole launch, approved by the person who pressed Create. Dry run writes the plan only. Live,
     with the claude CLI here, a background thread builds it in Meta now (see _run_live); `runner`, `post` and `sleep`
     stand in for the Claude session, the upload POST and the video wait in tests."""
-    from core.act import deploy, launch_defaults, mcp_runner  # noqa: PLC0415
-    from core.console import controls  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.act import deploy, launch_defaults, mcp_runner
+    from core.console import controls
+    from core.memory.episodic_ledger import append_event
     root = Path(root)
     draft = body.get("draft") if isinstance(body.get("draft"), dict) else body
     d = defaults(root)
@@ -1064,7 +1064,7 @@ def create(root: Path, body: dict, by: str = "owner", runner=None, post=None, sl
     tid = f"LA-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     plan = build_plan(draft, d, tid, launch_defaults.load(root))
     prepared = {"status": "ready", "plan": plan}
-    con = api._rw(root)  # noqa: SLF001
+    con = api._rw(root)
     try:
         append_event(con, ticket_id=tid, event_type="approved", actor=by,
                      payload={"why": "Created on the Launch screen", "channel": "console", "source": "launch", "action": "launch_new",
@@ -1170,7 +1170,7 @@ def _label(ref: str) -> str:
 
 def _is_draft(resp) -> bool:
     """Meta's draft mode: the reply says is_draft true or status DRAFT (nothing is live until it is published)."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     return mcp_runner.find_key(resp, "is_draft") is True or str(mcp_runner.find_key(resp, "status") or "").upper() == "DRAFT"
 
 
@@ -1180,7 +1180,7 @@ def run_queued(root: Path, ticket_id: str, runner, uploads: dict | None = None, 
     connector, or a fake in tests), filling each {{...}} from the earlier replies. Refuses in read mode, and refuses
     any call that is not a paused create. `uploads` maps a file name to its Meta image hash or video id. `on_step(label)`
     runs before each call and `on_done(step)` after it (the live progress file)."""
-    from core.console import controls  # noqa: PLC0415
+    from core.console import controls
     if runner is None:
         raise ValueError("no runner")
     if controls.config(root)["dry_run"]:
@@ -1255,7 +1255,7 @@ def pending_uploads(calls: list[dict]) -> list[dict]:
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """The upload headers carry Meta's upload key: never follow a redirect to some other host with them."""
-    def redirect_request(self, *a, **k):  # noqa: ANN002, ANN003
+    def redirect_request(self, *a, **k):
         return None
 
 
@@ -1288,7 +1288,7 @@ def _upload_file(root: Path, name: str) -> Path:
 
 
 def _video_status(resp) -> str:
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     v = mcp_runner.find_key(resp, "video_status")
     if v is None:
         s = mcp_runner.find_key(resp, "status")
@@ -1303,7 +1303,7 @@ def upload_media(root: Path, account_id: str, calls: list[dict], runner, *, post
     upload_headers exactly plus Content-Type application/octet-stream and Offset 0; `post` is injectable), then
     ads_finalize_upload. A video is read back with ads_get_ad_videos until its status is ready (at most `polls` reads,
     `pause` seconds apart). Raises LaunchError with a plain reason; nothing is retried blindly."""
-    from core.act import mcp_runner  # noqa: PLC0415
+    from core.act import mcp_runner
     acct = str(account_id).removeprefix("act_")
     post = post or _http_post
     todo = pending_uploads(calls)
@@ -1404,7 +1404,7 @@ def upload_media(root: Path, account_id: str, calls: list[dict], runner, *, post
 class _Meta:
     """The real runner: one `claude -p` per call, with the brand's chosen model."""
     def __init__(self, root: Path):
-        from core.act import mcp_runner  # noqa: PLC0415
+        from core.act import mcp_runner
         self._m, self.model = mcp_runner, mcp_runner.model_for(root)
 
     def run_call(self, tool: str, args: dict, cwd=None) -> dict:
@@ -1445,9 +1445,9 @@ def ads_manager_link(account_id: str, campaign_id: str | None) -> str:
 
 
 def _run_live(root: Path, tid: str, calls: list[dict], account_id: str, **kw) -> dict:
-    from core.console import controls  # noqa: PLC0415  (the same lock as owner changes: one live change at a time)
+    from core.console import controls
     try:
-        with controls._LIVE:  # noqa: SLF001
+        with controls._LIVE:
             return _run_live_one(Path(root), tid, calls, account_id, **kw)
     finally:
         RUNS.pop(tid, None)
@@ -1457,7 +1457,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                   draft_id=None, name: str = "", publish_live: bool = False, schedule: dict | None = None, by: str = "owner") -> dict:
     """Uploads, then the plan's calls, writing the progress file after every step. Never raises. When publish_live is
     True (explicit user choice in Publish mode), activates the new campaign via ads_activate_entity after all creates."""
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event
     st = _run_start(tid, {"mcp": calls, "after": {"campaign_name": name}})
     if publish_live:
         st["of"] = st["of"] + 1
@@ -1499,7 +1499,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                 st.update(status="created", staged_as_draft=bool(out["staged_as_draft"]), published_live=False, campaign_id=cid)
         else:
             st.update(status="failed", error=out["why"])
-    except Exception as e:  # noqa: BLE001  (a LaunchError, a refusal by the whitelist, anything: the run says why)
+    except Exception as e:
         st.update(status="failed", error=f"{str(e)[:300]}" if isinstance(e, (LaunchError, ValueError)) else f"{type(e).__name__}: {str(e)[:300]}")
     if st["status"] == "failed":   # off the queue, so no later run repeats a half-made launch unasked
         q = root / "outputs" / "act" / "mcp_queue.json"
@@ -1516,7 +1516,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
         end_t = str(schedule.get("end_time") or "23:59").strip() or "23:59"
         if end_d and schedule.get("auto_pause_on_end") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", end_d):
             try:
-                from core.console import scheduler  # noqa: PLC0415
+                from core.console import scheduler
                 hhmm = end_t if re.fullmatch(r"\d{2}:\d{2}(?::\d{2})?", end_t) else "23:59"
                 run_at = f"{end_d}T{hhmm}" if len(hhmm) == 5 else f"{end_d}T{hhmm}"
                 job = scheduler.add_job(root, {
@@ -1528,7 +1528,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                     "why": "Scheduled auto-pause from Autonomous Launch Studio",
                 }, by=by)
                 st["scheduled_auto_pause"] = {"id": job["id"], "run_at": job["run_at"], "title": job["title"]}
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 st["schedule_error"] = str(e)[:180]
     if st["status"] == "created":
         if st.get("published_live"):
@@ -1544,7 +1544,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
         if st.get("scheduled_auto_pause"):
             st["result"] += f" Auto-pause scheduled for {st['scheduled_auto_pause']['run_at'].replace('T', ' ')}."
     else:
-        st["result"] = (f"Not made: {st['error']}" + (f" Made before it stopped, all paused or in the draft: "
+        st["result"] = (f"Not made: {st['error']}" + (" Made before it stopped, all paused or in the draft: "
                         + ", ".join(f"{s['label']} {s['id']}" for s in made) + ". Delete them in Ads Manager, or keep them."
                         if made else ""))
     st["finished"] = datetime.now().isoformat(timespec="seconds")
@@ -1554,7 +1554,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                 "campaign_id": st.get("campaign_id"), "staged_as_draft": st.get("staged_as_draft"), "steps": st["steps"],
                 "campaign_name": name})
     try:
-        con = api._rw(root)  # noqa: SLF001
+        con = api._rw(root)
         try:
             append_event(con, ticket_id=tid, event_type="note", actor="launch",
                          payload={"kind": "launch", "status": st["status"], "result": st["result"], "campaign_id": st.get("campaign_id"),
@@ -1562,7 +1562,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                                   "steps": [{k: s.get(k) for k in ("ref", "tool", "id", "draft")} for s in st["steps"]]})
         finally:
             con.close()
-    except Exception as e:  # noqa: BLE001  (the run file and launches.jsonl already hold the result)
+    except Exception as e:
         st["ledger_error"] = f"{type(e).__name__}: {str(e)[:200]}"
         _write_run(root, tid, st)
     _mark_draft(root, draft_id, "created" if st["status"] == "created" else "failed", tid)
@@ -1628,7 +1628,7 @@ def _r_check(root, body, ctx):
     d = defaults(root)
     out = check(draft, d)
     if out["ok"]:
-        from core.act import launch_defaults  # noqa: PLC0415
+        from core.act import launch_defaults
         plan = build_plan(draft, d, "preview", launch_defaults.load(root))
         out["calls"] = [{"ref": c["ref"], "tool": c["tool"]} for c in plan["mcp"]]
         out["campaign_name"] = plan["after"]["campaign_name"]

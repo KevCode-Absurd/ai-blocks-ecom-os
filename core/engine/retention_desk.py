@@ -236,7 +236,7 @@ def _lower_first(text: str) -> str:
 
 def _is_placeholder(text: str) -> bool:
     s = _clean(text)
-    return (not s) or bool(_PLACEHOLDER_RE.search(s)) or brand_brain._is_placeholder(s)  # noqa: SLF001
+    return (not s) or bool(_PLACEHOLDER_RE.search(s)) or brand_brain._is_placeholder(s)
 
 
 def _strip_label(text: str) -> tuple[str, str]:
@@ -323,7 +323,7 @@ def _scrub(text: str, root: Path | None = None) -> str:
     if root is not None:
         try:
             env = env_util.load_env(Path(root))
-        except Exception:  # noqa: BLE001
+        except Exception:
             env = {}
         for k in SECRET_KEYS:
             v = (env.get(k) or "").strip()
@@ -448,9 +448,9 @@ def _options() -> dict:
 def _cards(root: Path, query: str, limit: int = 4, prefix: str | None = None) -> list[str]:
     """Card ids from the retention desk when it exists; an empty list when it does not yet."""
     try:
-        from core.knowledge import desk_rag  # noqa: PLC0415
+        from core.knowledge import desk_rag
         res = desk_rag.retrieve_for_desk(root, "retention", query, limit=max(limit * 2, limit))
-    except Exception:  # noqa: BLE001 - the retention desk or its cards may not be built yet
+    except Exception:
         return []
     ids = [str(c.get("id")) for c in res.get("cards") or [] if c.get("id")]
     if prefix:
@@ -460,11 +460,11 @@ def _cards(root: Path, query: str, limit: int = 4, prefix: str | None = None) ->
 
 def _card_count() -> int:
     try:
-        from core.knowledge.card_retriever import DOMAIN_DIRS, load_cards  # noqa: PLC0415
+        from core.knowledge.card_retriever import DOMAIN_DIRS, load_cards
         if "email_sms" not in DOMAIN_DIRS:
             return 0
         return len(load_cards(domains="email_sms"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return 0
 
 
@@ -585,7 +585,7 @@ def _kit_colors(gl: dict, theme: dict, manifest: dict | None) -> tuple[dict, dic
     out: dict = {"primary": "", "secondary": "", "background": "", "surface": "", "ink": "", "border": "",
                  "palette": []}
     src: dict = {}
-    from_guidelines = bool((brand_brain._read_text(_KIT_ROOT[0], "brand-guidelines.md") if _KIT_ROOT else ""))  # noqa: SLF001
+    from_guidelines = bool((brand_brain._read_text(_KIT_ROOT[0], "brand-guidelines.md") if _KIT_ROOT else ""))
     gsrc = "brand_brain/brand-guidelines.md (Color Palette)" if from_guidelines else "brand_theme.json"
     if colors:
         pick = {
@@ -997,7 +997,7 @@ def get_brand_kit(root: Path) -> dict:
     sources["address"] = addr_src
 
     creative = bb_json.get("creative") or {}
-    banned_words, banned_claims = brand_grounding._extract_banned_words(  # noqa: SLF001
+    banned_words, banned_claims = brand_grounding._extract_banned_words(
         voice.get("donts") or [], gl.get("guardrails") or [], bb_json)
     banned_words = list(dict.fromkeys([*banned_words, *_list_like_banned(voice.get("donts") or []),
                                        *[_clean(w) for w in creative.get("banned_words") or []]]))
@@ -1060,7 +1060,7 @@ def get_brand_kit(root: Path) -> dict:
 def _grounding(root: Path, kit: dict, product_name: str | None = None) -> dict:
     try:
         g = brand_grounding.build_grounding_packet(root, product_name=product_name)
-    except Exception:  # noqa: BLE001 - grounding is best effort; the kit alone is enough to write copy
+    except Exception:
         g = {"brand_name": kit.get("name"), "voice_fingerprint": {}}
     vf = dict(g.get("voice_fingerprint") or {})
     vf["banned_words"] = list(dict.fromkeys([*(vf.get("banned_words") or []), *kit.get("banned_words", [])]))
@@ -1210,7 +1210,7 @@ def _row(inner: str, d: dict, *, bg: str | None = None, pad: str = "32px 40px", 
     return (f'<tr><td class="px {cls}" bgcolor="{bg}" style="background-color:{bg};padding:{pad};">{inner}</td></tr>')
 
 
-def _module_html(m: dict, d: dict, email: dict) -> str:  # noqa: C901 - one renderer per module type
+def _module_html(m: dict, d: dict, email: dict) -> str:
     t = m.get("type")
     if t == "header":
         logo = m.get("logo") or {}
@@ -1292,7 +1292,7 @@ def _module_html(m: dict, d: dict, email: dict) -> str:  # noqa: C901 - one rend
                     + "</a></td>")
             cells.append(cell)
             if len(cells) == cols or i == len(items) - 1:
-                gap = f'<td class="gap" width="16" style="width:16px;font-size:1px;">&nbsp;</td>'
+                gap = '<td class="gap" width="16" style="width:16px;font-size:1px;">&nbsp;</td>'
                 rows.append("<tr>" + gap.join(cells) + "</tr>")
                 cells = []
         inner = (_h(m["heading"], d, 2) if m.get("heading") else "") + \
@@ -1572,13 +1572,13 @@ def _facts(kit: dict, product: dict | None, payload: dict, stage_info: dict | No
     }
 
 
-def _angle_copy(angle: str, f: dict) -> dict:  # noqa: C901 - a plain table of angles
+def _angle_copy(angle: str, f: dict) -> dict:
     B, noun, short = f["brand"], f["noun"], f["short"] or f["brand"]
     ben = f["benefit"]
     c: dict = {"eyebrow": "", "headline": "", "subhead": "", "body": [], "cta": "Shop now", "subject": "",
                "preview": "", "sms": "", "push_title": "", "push_body": ""}
     if angle == "intro":
-        c.update(eyebrow=f"Welcome to {B}", headline=f["phrase"] or (ben or f"Glad you are here"),
+        c.update(eyebrow=f"Welcome to {B}", headline=f["phrase"] or (ben or "Glad you are here"),
                  subhead=f["story"] or ben,
                  body=[f"{f['greet']} thanks for signing up.",
                        f"A good place to start is {noun}. {ben}".strip() if f["short"] else ben],
@@ -1592,7 +1592,7 @@ def _angle_copy(angle: str, f: dict) -> dict:  # noqa: C901 - a plain table of a
                  body=[f["story"] or ben, f"That is the idea behind {noun}. {ben}".strip() if f["short"] else ""],
                  cta=f"See {noun}" if len(noun) <= 22 else f"Visit {B}",
                  subject=f"Where {B} began", preview=f["story"] or ben,
-                 sms=f"here is our story, and what we make:", push_title=f"Where {B} began",
+                 sms="here is our story, and what we make:", push_title=f"Where {B} began",
                  push_body=f["story"] or ben)
     elif angle == "proof":
         c.update(eyebrow="From our customers", headline=f"What customers say about {short}",
@@ -1629,7 +1629,7 @@ def _angle_copy(angle: str, f: dict) -> dict:  # noqa: C901 - a plain table of a
                                     "We will email you when it ships, and the next email shows how to get the most from it."],
                  cta="View your product", subject=f"Thank you for your {B} order",
                  preview=f"What happens next with your order, and how to get the most from {noun}.",
-                 sms=f"thank you for your order. We will text you when it ships.", push_title="Thank you for your order",
+                 sms="thank you for your order. We will text you when it ships.", push_title="Thank you for your order",
                  push_body=f"We will let you know when {noun} ships.")
     elif angle == "education":
         c.update(eyebrow="Getting started", headline=f"Get the most from {short}",
@@ -1669,16 +1669,16 @@ def _angle_copy(angle: str, f: dict) -> dict:  # noqa: C901 - a plain table of a
                                     f"Customers keep coming back for {noun}. {ben}".strip() if f["short"] else ben],
                  cta=f"Shop {B}", subject=f"It has been a while. Here is what is new at {B}"[:60],
                  preview=f"A quick catch up from {B}, with what customers buy most.",
-                 sms=f"it has been a while. See what is new:", push_title=f"New at {B}",
-                 push_body=f"See what is new since your last order.")
+                 sms="it has been a while. See what is new:", push_title=f"New at {B}",
+                 push_body="See what is new since your last order.")
     elif angle == "vip":
         c.update(eyebrow="Thank you", headline="You are one of our best customers",
                  subhead=f"Thank you for coming back to {B} again and again.",
                  body=[f"{f['greet']} you have ordered from {B} more than most, and we noticed.",
                        "As a thank you, you get first look at what is coming next."],
                  cta="Take a first look", subject=f"A thank you from {B}",
-                 preview=f"You are one of our best customers. Here is a first look at what is next.",
-                 sms=f"thank you for being one of our best customers. Your first look:", push_title=f"A thank you from {B}",
+                 preview="You are one of our best customers. Here is a first look at what is next.",
+                 sms="thank you for being one of our best customers. Your first look:", push_title=f"A thank you from {B}",
                  push_body="You are one of our best customers. Here is a first look.")
     elif angle == "sunset":
         c.update(eyebrow="Quick check", headline="Do you still want our emails?",
@@ -1687,7 +1687,7 @@ def _angle_copy(angle: str, f: dict) -> dict:  # noqa: C901 - a plain table of a
                        "If you want to stay, tap the button below. If you do nothing, we will stop emailing you soon."],
                  cta="Keep me subscribed", subject=f"Do you still want emails from {B}?",
                  preview="One tap keeps you on the list. Otherwise we will stop emailing you soon.",
-                 sms=f"do you still want texts from us? Reply STOP to opt out.", push_title="Still want updates?",
+                 sms="do you still want texts from us? Reply STOP to opt out.", push_title="Still want updates?",
                  push_body=f"Tap to keep getting updates from {B}.")
     elif angle == "founder":
         c.update(eyebrow="A note from us", headline=f"A note from the {B} team",
@@ -1695,7 +1695,7 @@ def _angle_copy(angle: str, f: dict) -> dict:  # noqa: C901 - a plain table of a
                                                    "Thank you for being part of this. Reply any time; we read every email."],
                  cta=f"Visit {B}", subject=f"A note from the {B} team"[:60],
                  preview=f"What we do, who we do it for, and a thank you. {f['story'] or ''}".strip(),
-                 sms=f"a short note from our team:", push_title=f"A note from {B}",
+                 sms="a short note from our team:", push_title=f"A note from {B}",
                  push_body=(f["story"] or ben))
     elif angle == "problem":
         pain = f["pain"]
@@ -2047,7 +2047,7 @@ def _ai_designed_email(root: Path, kit: dict, payload: dict, f: dict, chosen: li
                        writer=None, checker=None, current_html: str = "", instruction: str = "") -> dict:
     """The design model lays out and writes the whole email as HTML; the Brand Brain checks facts, safety and the
     brand's own design rules. {ok, html, subject, preview, notes, warnings, meta} or {ok: False, error}."""
-    from core.engine import ai_design  # noqa: PLC0415
+    from core.engine import ai_design
     products = list(chosen or kit.get("products") or [])
     lines = _ai_brief_lines(kit, payload, f, chosen, arc, fw, purpose, flow_key, step, verb="Design and write")
     if current_html:
@@ -2092,7 +2092,7 @@ def _ai_email(root: Path, kit: dict, payload: dict, f: dict, chosen: list[dict],
               art_keys: list[str], writer=None, checker=None) -> dict:
     """Ask the copywriting model for the whole email (subject, layout and every line), check it against the Brand Brain,
     and build the modules. {ok, modules, subject, preview, art_direction, notes, meta} or {ok: False, error}."""
-    from core.engine import ai_writer  # noqa: PLC0415
+    from core.engine import ai_writer
     brief_lines = _ai_brief_lines(kit, payload, f, chosen, arc, fw, purpose, flow_key, step)
     schema = (
         '{"subject": "under 60 characters", "preview_text": "40 to 110 characters that add to the subject", '
@@ -2355,7 +2355,7 @@ def _visible_text(html_doc: str) -> list[str]:
 
 def _finish_email(root: Path, email: dict, grounding: dict | None, *, cards: bool = True) -> dict:
     if email.get("designed_html"):
-        from core.engine import ai_design  # noqa: PLC0415
+        from core.engine import ai_design
         doc = ai_design.finish_email(email["designed_html"], footer_html=_designed_footer(email),
                                      preview_text=email.get("preview_text") or "")
         if "color-scheme" not in doc:
@@ -3128,7 +3128,7 @@ _AI_MSG_SCHEMA = {
 
 def _ai_message(root: Path, kit: dict, channel: str, payload: dict, f: dict, product: dict | None, offer: dict | None,
                 flow_key: str | None, step: int | None, jur: str, writer=None, checker=None) -> dict:
-    from core.engine import ai_writer  # noqa: PLC0415
+    from core.engine import ai_writer
     what = f"step {step} of the {flow_key.replace('_', ' ')} flow" if flow_key and step else (
         f"a {flow_key.replace('_', ' ')} message" if flow_key else "a campaign message")
     brief = [f"Write {what} as {'an SMS' if channel == 'sms' else 'a WhatsApp marketing template' if channel == 'whatsapp' else 'a push notification'} "
@@ -3350,9 +3350,9 @@ def _duck(root: Path):
     if not db.is_file():
         return None
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         return duckdb.connect(str(db), read_only=True)
-    except Exception:  # noqa: BLE001 - locked or unreadable warehouse: fall back to files
+    except Exception:
         return None
 
 
@@ -3360,7 +3360,7 @@ def _has_table(con, schema: str, table: str) -> bool:
     try:
         return bool(con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=?",
                                 [schema, table]).fetchone())
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -3392,12 +3392,12 @@ def _monthly_numbers(root: Path, today: date | None = None) -> dict:
             rows = [r for r in rows if str(r[0]) < this_month][:STAGE_MONTHS]
             if rows:
                 out["source"] = "warehouse safe.orders_daily"
-    except Exception:  # noqa: BLE001
+    except Exception:
         rows = []
     finally:
         try:
             con.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     if rows:
         orders = [float(r[1]) for r in rows if r[1] is not None]
@@ -3447,12 +3447,12 @@ def _replenishment(root: Path) -> dict:
                         gaps.append(int(gap))
                         per.setdefault(str(p), []).append(int(gap))
                 source = "warehouse orders_enriched"
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             try:
                 con.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     if not source:
         path = Path(root) / "inputs" / "order_lines.csv"
@@ -3515,12 +3515,12 @@ def _order_gap(root: Path) -> dict:
                     "SELECT gap FROM g WHERE gap IS NOT NULL").fetchall()
                 gaps = [int(r[0]) for r in rows if r[0] is not None and int(r[0]) >= MIN_GAP_DAYS]
                 source = "warehouse orders_enriched"
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             try:
                 con.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     if not source:
         path = Path(root) / "inputs" / "order_lines.csv"
@@ -3745,7 +3745,7 @@ def generate_flow(root: Path, payload: dict, by: str = "owner", *, writer=None, 
     try:
         plan = {"stage": _stage_from(_monthly_numbers(root), kit.get("currency") or "")[0]}
         nums_stage = plan["stage"]
-    except Exception:  # noqa: BLE001
+    except Exception:
         nums_stage = None
     category = _clean(payload.get("category") or kit.get("category") or "")
     cat_key = _category_key(category) or (category if category in (blue.get("category_notes") or {}) else "")
@@ -3757,7 +3757,7 @@ def generate_flow(root: Path, payload: dict, by: str = "owner", *, writer=None, 
     ctx = _flow_context(blue, channels)
     jobs: dict[int, object] = {}
     # Write every step at the same time (each is one AI call plus its Brand Brain check), then save them in order.
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=4)
     for i, st in enumerate(blue.get("steps") or [], 1):
         ch = str(st.get("channel") or "email")
@@ -3874,12 +3874,12 @@ def _occasions(root: Path, start: date, end: date) -> list[dict]:
                     if start <= sd <= end:
                         out.append({"name": _clean(name), "date": sd.isoformat(), "type": et,
                                     "source": "warehouse sales_calendar", "status": status})
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             try:
                 con.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     if not out:
         path = Path(root) / "inputs" / "sales_calendar.csv"
@@ -4049,9 +4049,9 @@ def _doh_resolver(name: str, rtype: str) -> list[str]:
     url = "https://dns.google/resolve?" + urllib.parse.urlencode({"name": name, "type": rtype})
     req = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "retention-audit/1"})
     try:
-        with urllib.request.urlopen(req, timeout=4) as resp:  # noqa: S310 - fixed https host
+        with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise _DnsUnavailable(str(e)) from None
     if data.get("Status") not in (0, 3):
         raise _DnsUnavailable(f"status {data.get('Status')}")
@@ -4118,7 +4118,7 @@ def _dns_checks(domain: str, resolver) -> dict:
     except _DnsUnavailable:
         for k in ("spf", "dkim", "dmarc"):
             res.setdefault(k, {"status": "unknown", "evidence": "The DNS lookup could not be made right now."})
-    except Exception as e:  # noqa: BLE001 - an injected resolver may raise anything
+    except Exception as e:
         for k in ("spf", "dkim", "dmarc"):
             res.setdefault(k, {"status": "unknown", "evidence": f"The DNS lookup failed: {str(e)[:80]}"})
     return res
@@ -4302,7 +4302,7 @@ def run_audit(root: Path, *, dns_resolver=None) -> dict:
 
 def _platforms():
     try:
-        from core.connect import messaging_platforms as mp  # noqa: PLC0415
+        from core.connect import messaging_platforms as mp
     except ImportError:
         raise ValueError("The messaging platforms connector (core/connect/messaging_platforms.py) is not installed "
                          "yet.") from None
@@ -4329,7 +4329,7 @@ def pull_platform(root: Path, platform: str, *, transport=None) -> dict:
     fn = getattr(mp, "pull_klaviyo", None) or getattr(mp, "pull_platform", None)
     try:
         res = _call_with_transport(fn, root, transport=transport)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise ValueError(_scrub(str(e), root)) from None
     return _clean_obj(res)
 
@@ -4437,7 +4437,7 @@ def push_to_platform(root: Path, platform: str, object_type: str, object_id: str
         return _clean_obj({**rec, "warnings": pre.get("warnings") or []})
     try:
         res = _call_with_transport(mp.push, root, platform, obj, brand_kit=get_brand_kit(root), transport=transport)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         rec["error"] = _scrub(str(e), root)
         _log_push(root, rec)
         raise ValueError(rec["error"]) from None
@@ -4494,12 +4494,12 @@ def _store_revenue(root: Path, days: int) -> float | None:
                             f"INTERVAL {int(days)} DAY").fetchone()
             if r and r[0] is not None:
                 return float(r[0])
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     finally:
         try:
             con.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return None
 
@@ -4513,7 +4513,7 @@ def _connections(root: Path) -> dict:
     """Per platform: has_key (all keys set, a yes or no), keys (which ones), last_pulled and a count summary."""
     try:
         raw = _platforms().platform_status(root)
-    except Exception:  # noqa: BLE001 - connector missing: read key presence only
+    except Exception:
         flags = env_util.key_status(root, SECRET_KEYS)
         per = {"klaviyo": ("KLAVIYO_PRIVATE_API_KEY",), "whatsapp": ("WHATSAPP_TOKEN", "WHATSAPP_BUSINESS_ACCOUNT_ID"),
                "onesignal": ("ONESIGNAL_APP_ID", "ONESIGNAL_API_KEY")}

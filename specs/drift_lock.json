@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "policy": "Any change to a modeled code file requires updating its paired TLA+ spec (or recording a verified trace conformance update in the spec's changelog header). CI fails on unreviewed code/spec drift (ADR-005).",
+  "locks": [
+    {
+      "path_id": "GP-1",
+      "spec": "specs/tla/GP1_AuthBrandWall.tla",
+      "files": [
+        "core/console/access.py",
+        "core/console/prefs.py",
+        "core/pack/agency.py"
+      ]
+    },
+    {
+      "path_id": "GP-2",
+      "spec": "specs/tla/GP2_OnboardingSync.tla",
+      "files": [
+        "core/pack/intake.py",
+        "core/connect/sync.py",
+        "core/connect/store_map.py",
+        "core/alwayson/autosync.py",
+        "core/memory/warehouse.py"
+      ]
+    },
+    {
+      "path_id": "GP-3",
+      "spec": "specs/tla/GP3_DecisionLedger.tla",
+      "files": [
+        "core/act/autonomy.py",
+        "core/act/approvals.py",
+        "core/act/deploy.py",
+        "core/act/mcp_runner.py",
+        "core/memory/episodic_ledger.py"
+      ]
+    },
+    {
+      "path_id": "GP-4",
+      "spec": "specs/tla/GP4_AlwaysOnMemory.tla",
+      "files": [
+        "core/alwayson/worker.py",
+        "core/alwayson/observer.py",
+        "core/memory/agent_memory.py",
+        "core/console/control_plane_routes.py"
+      ]
+    },
+    {
+      "path_id": "GP-5",
+      "spec": "specs/tla/GP5_LaunchCapiSim.tla",
+      "files": [
+        "core/console/launch.py",
+        "core/console/launch_studio.py",
+        "core/console/sim_v2_routes.py",
+        "core/capi/send.py"
+      ]
+    },
+    {
+      "path_id": "GP-6",
+      "spec": "specs/tla/GP6_BrandBrainClaim.tla",
+      "files": [
+        "core/engine/brand_brain.py",
+        "core/engine/ai_writer.py",
+        "core/engine/ai_design.py",
+        "core/engine/coherence.py"
+      ]
+    },
+    {
+      "path_id": "GP-7",
+      "spec": "specs/tla/GP7_GrowthDraftSafety.tla",
+      "files": [
+        "core/engine/retention_desk.py",
+        "core/connect/messaging_platforms.py",
+        "core/engine/seo_desk.py",
+        "core/engine/landing_desk.py"
+      ]
+    },
+    {
+      "path_id": "GP-8",
+      "spec": "specs/tla/GP8_FounderInventory.tla",
+      "files": [
+        "core/engine/founder.py",
+        "core/console/founder_routes.py",
+        "core/console/excel_export.py",
+        "core/engine/catalog_stock.py",
+        "core/desktop/app.py"
+      ]
+    }
+  ]
+}

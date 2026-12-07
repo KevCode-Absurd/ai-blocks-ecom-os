@@ -33,7 +33,7 @@ def _http_json(method: str, url: str, headers: dict | None = None, body: dict | 
         data = json.dumps(body).encode("utf-8")
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=30) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw or "{}")
 
@@ -143,7 +143,7 @@ def pull(
         try:
             old_df = shipping.clean(pd.read_csv(dest, dtype=str))
             merged = shipping.clean(pd.concat([old_df, new_df], ignore_index=True))
-        except Exception:  # noqa: BLE001
+        except Exception:
             merged = new_df
     else:
         merged = new_df

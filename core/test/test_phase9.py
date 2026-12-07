@@ -14,13 +14,12 @@ from core.eval import golden
 from core.memory.episodic_ledger import append_event
 from core.memory.warehouse import connect
 from core.pack import versions as V
-from core.test.test_sim import ws  # noqa: F401  (the synthetic account fixture)
 
 AGENT = "d2c-meta-media-buyer"
 
 
 @pytest.fixture()
-def brand(ws, tmp_path_factory, monkeypatch):  # noqa: F811
+def brand(ws, tmp_path_factory, monkeypatch):
     root, con = ws
     con.close()
     (root / "workspace.yaml").write_text(yaml.safe_dump({"agent": AGENT, "brand": "brand-t"}), encoding="utf-8")
@@ -119,7 +118,7 @@ def test_golden_hard_rules_pass_on_the_pack_and_catch_a_loosened_cap(tmp_path, m
     assert "H02" in r["must_pass_failed"]                          # +25% now slips through: the version is held
 
 
-def test_golden_brand_cases_are_frozen_and_scored(ws):  # noqa: F811
+def test_golden_brand_cases_are_frozen_and_scored(ws):
     root, con = ws
     con.close()
     doc = golden.build(root)

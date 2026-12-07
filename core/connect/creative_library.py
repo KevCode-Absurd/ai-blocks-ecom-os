@@ -138,7 +138,7 @@ def _min_spend(root: Path, given: float | None) -> float:
     if given is not None:
         return float(given)
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         return float(Tuning(root).get("creative.library_min_spend"))
     except Exception:  # a broken tuning file must not stop the nightly sync: use the pack default
         return 40000.0
@@ -371,7 +371,7 @@ def manifest(life: pd.DataFrame, cr: pd.DataFrame | None, media: Media, min_spen
                  product_set_id=k.get("product_set_id", ""), product_set_name="", local_files="|".join(files),
                  poster_files="|".join(posters), dpa_preview_files="|".join(dpa), assets_not_stored="|".join(missing), media_status=status,
                  video_length_s=max(lens) if lens else np.nan, video_lengths_s="|".join(f"{x:g}" for x in lens))
-        sd = lambda a, b: (a / b) if (a == a and b == b and b) else np.nan  # noqa: E731
+        sd = lambda a, b: (a / b) if (a == a and b == b and b) else np.nan
         r.update(hook_rate_3s=sd(v3, im), hook_rate_2s=sd(v2, im), hook_rate_plays=sd(d["video_plays"], im),
                  hold_rate_3s=sd(d["thruplays"], v3), hold_rate_2s=sd(d["thruplays"], v2), thruplay_rate=sd(d["thruplays"], im),
                  p25_rate=sd(d["video_p25"], im), p50_rate=sd(d["video_p50"], im), p75_rate=sd(d["video_p75"], im),
@@ -413,9 +413,9 @@ def copies(life: pd.DataFrame, cr: pd.DataFrame | None) -> pd.DataFrame:
     for k in cr.drop_duplicates("ad_id").to_dict("records"):
         aid = str(k["ad_id"])
         d = L.loc[aid] if aid in L.index else None
-        val = lambda c, dflt="": (d[c] if d is not None and d[c] == d[c] else dflt)  # noqa: E731
+        val = lambda c, dflt="": (d[c] if d is not None and d[c] == d[c] else dflt)
         afs = _json(k.get("asset_feed_spec_json")) or {}
-        split = lambda v: [x.strip() for x in str(v).split("|||")] if str(v or "") not in ("", "nan") else []  # noqa: E731
+        split = lambda v: [x.strip() for x in str(v).split("|||")] if str(v or "") not in ("", "nan") else []
         bodies = [b.get("text", "") for b in afs.get("bodies") or []] or split(k.get("primary_text"))
         titles = [b.get("text", "") for b in afs.get("titles") or []] or split(k.get("headline"))
         descs = [b.get("text", "") for b in afs.get("descriptions") or []] or split(k.get("description"))
@@ -426,7 +426,7 @@ def copies(life: pd.DataFrame, cr: pd.DataFrame | None) -> pd.DataFrame:
                   "lifetime_spend": round(float(val("spend", 0)), 2), "purchases": float(val("purchases", 0)),
                   "purchase_value": round(float(val("purchase_value", 0)), 2),
                   "roas": round(float(val("roas")), 4) if val("roas") != "" else ""}
-        first = lambda xs: xs[0] if xs else ""  # noqa: E731
+        first = lambda xs: xs[0] if xs else ""
         rows.append({**common, "variant": "base", "body": first(bodies), "title": first(titles), "description": first(descs),
                      "cta": k.get("cta") if str(k.get("cta") or "") != "nan" else "",
                      "link": k.get("destination_url") if str(k.get("destination_url") or "") != "nan" else ""})
@@ -477,7 +477,7 @@ def all_copies_md(brand: str, U: list[dict], rows: pd.DataFrame, window: str) ->
     for r in rows.to_dict("records"):
         if isinstance(r["title"], str) and r["title"].strip() and not r["variant"].startswith("card_"):
             heads[r["ad_id"]].add(r["title"].strip())
-    inr = lambda x: f"₹{x:,.0f}"  # noqa: E731
+    inr = lambda x: f"₹{x:,.0f}"
     out = [f"# {brand}: every Meta ad primary text", "",
            f"Built by `python -m core.connect.creative_library` on {datetime.now():%Y-%m-%d} from `meta_ad_copies.csv`.",
            "Each block is one distinct primary text (Unicode NFKC, lower case, spaces collapsed). Grouped by the year it first "
@@ -534,7 +534,7 @@ def reconcile(meta: Path, life: pd.DataFrame, m: pd.DataFrame) -> dict:
 
 def readme(brand: str, min_spend: float, life: pd.DataFrame, man: pd.DataFrame, rec: dict, mrows: int, crows: pd.DataFrame,
            U: list[dict], media: Media, three: pd.Series) -> str:
-    inr = lambda x: f"₹{x:,.0f}"  # noqa: E731
+    inr = lambda x: f"₹{x:,.0f}"
     tot = float(life.spend.sum()) or 1.0
     sel = float(man.spend.sum())
     L = [f"# {brand}: Meta creative library", "",

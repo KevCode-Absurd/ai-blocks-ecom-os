@@ -1097,7 +1097,7 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  /* PRD 17 Stage 8: 5 Focused Primary Hubs + Collapsible Lab & Archive (100% #hash compatible). */
+  /* 5 Focused Primary Hubs (100% #hash compatible). */
   const ORDER = [
     // 1. Command (ungrouped top hub — instant daily clarity)
     "brand-overview", "agent-os", "actions", "brand-structure", "agency-matrix", "chat",
@@ -1109,18 +1109,8 @@
     "control-center",
     // 5. Workspace
     "settings", "people", "onboarding",
-    // 6. Lab & Archive (collapsed by default — every legacy/specialist deep-dive stays 1 click away)
-    "plan", "launch", "playbooks", "analysis", "history", "coherence", "experiment-log", "founder", "founder-stock",
-    "google-keywords", "google-audit",
-    "creative-video", "creative-influencers", "creative-google",
-    "seo-geo", "seo-audit", "seo-content",
-    "lp-builder", "lp-cro", "lp-speed",
-    "ret-email", "ret-flows", "ret-messages",
-    "budget", "pacing", "stock", "experiments", "signals", "lift", "lessons", "valuerules", "ads", "agent", "approvals", "goals",
-    "data", "sources", "inputs", "shipping", "capi", "memory", "learn", "rules", "log", "traces", "access", "setup",
-    "crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding",
   ];
-  const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Control Plane", "Workspace", "Lab & Archive"];
+  const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Control Plane", "Workspace"];
   const GROUP_OF = {
     // 2. Growth Channels
     today: "Growth Channels", manager: "Growth Channels", "google-overview": "Growth Channels",
@@ -1131,24 +1121,6 @@
     "control-center": "Control Plane",
     // 5. Workspace
     settings: "Workspace", people: "Workspace", onboarding: "Workspace",
-    // 6. Lab & Archive (consolidated/deep-dive views)
-    plan: "Lab & Archive", launch: "Lab & Archive", playbooks: "Lab & Archive", analysis: "Lab & Archive",
-    history: "Lab & Archive", coherence: "Lab & Archive", "experiment-log": "Lab & Archive",
-    founder: "Lab & Archive", "founder-stock": "Lab & Archive",
-    "google-keywords": "Lab & Archive", "google-audit": "Lab & Archive",
-    "creative-video": "Lab & Archive", "creative-influencers": "Lab & Archive", "creative-google": "Lab & Archive",
-    "seo-geo": "Lab & Archive", "seo-audit": "Lab & Archive", "seo-content": "Lab & Archive",
-    "lp-builder": "Lab & Archive", "lp-cro": "Lab & Archive", "lp-speed": "Lab & Archive",
-    "ret-email": "Lab & Archive", "ret-flows": "Lab & Archive", "ret-messages": "Lab & Archive",
-    budget: "Lab & Archive", pacing: "Lab & Archive", stock: "Lab & Archive", experiments: "Lab & Archive",
-    signals: "Lab & Archive", lift: "Lab & Archive", lessons: "Lab & Archive", valuerules: "Lab & Archive",
-    ads: "Lab & Archive", agent: "Lab & Archive", approvals: "Lab & Archive", goals: "Lab & Archive",
-    data: "Lab & Archive", sources: "Lab & Archive", inputs: "Lab & Archive", shipping: "Lab & Archive",
-    capi: "Lab & Archive", memory: "Lab & Archive", learn: "Lab & Archive", rules: "Lab & Archive",
-    log: "Lab & Archive", traces: "Lab & Archive", access: "Lab & Archive", setup: "Lab & Archive",
-    "crm-today": "Lab & Archive", "crm-pipeline": "Lab & Archive", "crm-calls": "Lab & Archive",
-    "crm-reps": "Lab & Archive", "crm-learning": "Lab & Archive", "crm-contracts": "Lab & Archive",
-    "crm-onboarding": "Lab & Archive",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;

@@ -149,11 +149,11 @@ def _video_band(sec: float) -> str:
 
 def _breakeven_roas(root: Path) -> float:
     try:
-        from core.sim.run import breakeven  # noqa: PLC0415
+        from core.sim.run import breakeven
         be = float(breakeven(root))
         if math.isfinite(be) and be > 0:
             return be
-    except (Exception, SystemExit):  # noqa: BLE001
+    except (Exception, SystemExit):
         pass
     return 2.5
 
@@ -165,7 +165,7 @@ def _table_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
             [name],
         ).fetchone()
         return bool(r and r[0] > 0)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -174,7 +174,7 @@ def _table_cols(con: duckdb.DuckDBPyConnection, name: str) -> set[str]:
         return set()
     try:
         return {str(r[0]).lower() for r in con.execute(f'DESCRIBE "{name}"').fetchall()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
 
 
@@ -607,7 +607,7 @@ def _persist_duckdb(
             con.execute("INSERT INTO sim_creative_trajectories SELECT * FROM _t_df")
             con.unregister("_t_df")
         con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         # Companion DuckDB is an analytical mirror; never fail the primary cache if locked
         pass
 
@@ -667,7 +667,7 @@ def build_vector_store(
                             with _MEM_LOCK:
                                 _MEM_CACHE[cache_key] = store
                             return store
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
 
         # ---------------- Extract raw data <= cutoff_date ----------------
@@ -830,7 +830,7 @@ def build_vector_store(
                 aid = _clean_str(row.get("ad_id"))
                 if aid:
                     sim_idx_map[aid] = row
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     # ---------------- Pooled budget elasticity b across ads (7-day rolling windows) ----------------
@@ -1435,7 +1435,7 @@ def _warehouse_date_bounds(root: str | Path) -> dict[str, str | None]:
                 res = {"min_date": str(r[0])[:10], "max_date": str(r[1])[:10]}
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     _DATE_BOUNDS_CACHE[k] = (now, res)
     return res

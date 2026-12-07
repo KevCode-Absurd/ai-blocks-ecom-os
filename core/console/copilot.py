@@ -274,8 +274,8 @@ def _playbook_cards_context(root: Path, user_msg: str, screen: str | None = None
     if not desks:
         return {}
     try:
-        from core.knowledge import desk_rag  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
+        from core.knowledge import desk_rag
+    except Exception:
         return {}
     cards: list[dict] = []
     seen: set[str] = set()
@@ -283,7 +283,7 @@ def _playbook_cards_context(root: Path, user_msg: str, screen: str | None = None
     for desk in desks:
         try:
             res = desk_rag.retrieve_for_desk(root, desk, user_msg, limit=_RAG_CARDS_PER_DESK)
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         if not isinstance(res, dict):
             continue
@@ -328,7 +328,7 @@ def _retention_context(root: Path) -> dict:
     def _rj(p: Path):
         try:
             return json.loads(p.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
 
     out: dict = {"screens": {"overview": "#ret-overview", "email": "#ret-email", "flows": "#ret-flows",
@@ -375,14 +375,14 @@ def _retention_context(root: Path) -> dict:
             out["recent_pushes"] = [{"platform": r.get("platform"), "object_type": r.get("object_type"),
                                      "object_id": r.get("object_id"), "at": r.get("at") or r.get("ts"),
                                      "ok": r.get("ok")} for r in recs if isinstance(r, dict)]
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return _strip_em_dashes_obj(out) if len(out) > 1 else {}
 
 
 def _experiment_hub_cached(root: Path) -> dict:
     """The Experiment Log hub, cached for a minute per brand and per change to the log file."""
-    from core.engine import experiment_log  # noqa: PLC0415
+    from core.engine import experiment_log
 
     store = Path(root) / "outputs" / "desk" / "recursive_experiments.json"
     try:
@@ -407,7 +407,7 @@ def _experiment_log_context(root: Path) -> dict:
     """Open tests, latest results and the top next test from the Experiment Log (read-only)."""
     try:
         hub = _experiment_hub_cached(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     if not isinstance(hub, dict):
         return {}
@@ -495,7 +495,7 @@ def _cited_cards(text: str, offered: list[dict]) -> list[dict]:
     bare = [cid for cid in cited if by_id[cid].get("title") in (None, "", cid)]
     if bare:   # card ids that came from a test row: look up their title and main point in the card files
         try:
-            from core.knowledge import card_retriever  # noqa: PLC0415
+            from core.knowledge import card_retriever
             lib = {c.get("id"): c for c in card_retriever.load_cards(domains="all") if isinstance(c, dict)}
             folder_desk = {"CR": "creative", "LP": "landing_cro", "GA": "google_ads", "SA": "seo_aeo"}
             for cid in bare:
@@ -503,7 +503,7 @@ def _cited_cards(text: str, offered: list[dict]) -> list[dict]:
                 if hit:
                     by_id[cid] = {"id": cid, "title": hit.get("title") or cid, "claim": hit.get("claim") or "",
                                   "desk": folder_desk.get(cid.split("-", 1)[0], "")}
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     out: list[dict] = []
     for cid in cited:
@@ -539,7 +539,7 @@ def _offered_cards(ctx: dict) -> list[dict]:
 def _get_scheduler():
     """Import core.console.scheduler lazily so parallel builds and isolated tests import cleanly."""
     try:
-        from core.console import scheduler  # noqa: PLC0415
+        from core.console import scheduler
         return scheduler
     except ImportError:
         return None
@@ -551,7 +551,7 @@ def _safe_list_jobs(root: Path, limit: int | None = None) -> list[dict]:
         return []
     try:
         jobs = list(sch.list_jobs(Path(root)) or [])
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     return jobs[:limit] if limit is not None else jobs
 
@@ -563,7 +563,7 @@ def _safe_daemon_status() -> dict:
     try:
         st = sch.daemon_status()
         return st if isinstance(st, dict) else {"running": bool(st)}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {"running": False}
 
 
@@ -651,7 +651,7 @@ def _time_anchor() -> dict:
         is_dst = time.localtime().tm_isdst > 0
         if time.tzname:
             tz_name = (time.tzname[1] if (is_dst and len(time.tzname) > 1 and time.tzname[1]) else time.tzname[0]) or "local"
-    except Exception:  # noqa: BLE001
+    except Exception:
         tz_name = "local"
     return {
         "now_iso": now.isoformat(timespec="seconds"),
@@ -674,7 +674,7 @@ def _model_info(root: Path) -> dict:
     except ValueError:
         try:
             return models.choice(root, "questions")
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {"provider": "anthropic", "connection": "plan", "model": "claude-opus-5-5"}
 
 
@@ -947,7 +947,7 @@ def _playbooks_digest(root: Path) -> dict:
                     for u in (lp.get("untested_types") or [])[:4]
                 ],
             }
-        except Exception:  # noqa: BLE001
+        except Exception:
             base["landing_pages_pb13"] = None
 
         try:
@@ -959,7 +959,7 @@ def _playbooks_digest(root: Path) -> dict:
                 "existing_sustained_scale_pct": evn.get("existing_sustained_scale_pct"),
                 "default_mode": evn.get("default_mode"),
             }
-        except Exception:  # noqa: BLE001
+        except Exception:
             base["existing_vs_new_pb11"] = None
 
         with _DIGEST_CACHE_LOCK:
@@ -1067,8 +1067,8 @@ def _dynamic_deep_slice(root: Path, user_msg: str) -> dict:
         return out
 
     try:
-        con = api._ro(Path(root))  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        con = api._ro(Path(root))
+    except Exception:
         return out
 
     try:
@@ -1108,7 +1108,7 @@ def _dynamic_deep_slice(root: Path, user_msg: str) -> dict:
                         GROUP BY 1
                         ORDER BY revenue DESC NULLS LAST
                         LIMIT 10
-                    """).fetchall()  # noqa: S608
+                    """).fetchall()
                     if rows:
                         out["top_categories_90d"] = [
                             {
@@ -1137,13 +1137,13 @@ def _dynamic_deep_slice(root: Path, user_msg: str) -> dict:
                         GROUP BY 1
                         ORDER BY revenue DESC NULLS LAST
                         LIMIT 10
-                    """).fetchall()  # noqa: S608
+                    """).fetchall()
                     if srows:
                         out["top_skus_90d"] = [
                             {"sku": r[0], "orders": int(r[1] or 0), "revenue": _num(r[2], 0), "aov": _num(r[3], 0)}
                             for r in srows
                         ]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
         if want_creative_aud and "meta_creatives" in tbls and "meta_daily_insights" in tbls:
@@ -1174,7 +1174,7 @@ def _dynamic_deep_slice(root: Path, user_msg: str) -> dict:
                         HAVING SUM(TRY_CAST(m.spend AS DOUBLE)) > 0
                         ORDER BY spend DESC
                         LIMIT 8
-                    """).fetchall()  # noqa: S608
+                    """).fetchall()
                     if crows:
                         out["top_creatives_30d"] = [
                             {
@@ -1191,7 +1191,7 @@ def _dynamic_deep_slice(root: Path, user_msg: str) -> dict:
                             }
                             for r in crows
                         ]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
         if want_shipping and "shipments" in tbls:
@@ -1255,7 +1255,7 @@ def _dynamic_deep_slice(root: Path, user_msg: str) -> dict:
                             for r in st_rows
                         ]
                     out["shipping_summary"] = ship_sum
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     finally:
         con.close()
@@ -1298,7 +1298,7 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
     entity_index: dict[tuple[str, str], dict] = {}
     try:
         ads_data = controls.ads(root) or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return [], [], entity_index
 
     rows = ads_data.get("rows") or []
@@ -1429,7 +1429,7 @@ def _build_stack_context(
     ctx["time"] = _time_anchor()
 
     # 2. Brand Identity & Safety Mode
-    from core.engine.currency import brand_currency  # noqa: PLC0415
+    from core.engine.currency import brand_currency
     cur = brand_currency(root)
     brand_info: dict[str, Any] = {"name": root.name, "currency": cur, "breakeven_roas": None}
     try:
@@ -1443,13 +1443,13 @@ def _build_stack_context(
             "orders_to": b.get("orders_to"),
             "margin_tier": b.get("margin_tier"),
         }
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     ctrl_cfg: dict[str, Any] = {"mode": "read", "dry_run": True, "route": "mcp", "account_id": ""}
     try:
         ctrl_cfg = controls.config(root) or ctrl_cfg
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     ctx["brand"] = brand_info
@@ -1504,7 +1504,7 @@ def _build_stack_context(
             }
         else:
             ctx["today_live"] = {"date": lt.get("date"), "fresh": False, "snapshot": None}
-    except Exception:  # noqa: BLE001
+    except Exception:
         ctx["today_live"] = None
 
     # 4. Account Performance (30d & 7d)
@@ -1519,9 +1519,9 @@ def _build_stack_context(
                 frm7 = (date.fromisoformat(str(to_str)[:10]) - timedelta(days=6)).isoformat()
                 t7 = api.today(root, frm=frm7, to=str(to_str)[:10])
                 perf_7d = _compact_perf(t7)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 perf_7d = None
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     ctx["performance_30d"] = perf_30d
     ctx["performance_7d"] = perf_7d
@@ -1553,7 +1553,7 @@ def _build_stack_context(
             }
             for a in waiting
         ]
-    except Exception:  # noqa: BLE001
+    except Exception:
         ctx["pending_recommendations"] = []
 
     try:
@@ -1571,13 +1571,13 @@ def _build_stack_context(
             }
             for c in rec_ctrls
         ]
-    except Exception:  # noqa: BLE001
+    except Exception:
         ctx["recent_controls"] = []
 
     # 7. Playbooks Digest (13 Playbooks + PB #13 LP + PB #11 + Website Offers + Creative Studio v6)
     try:
         ctx["playbooks_digest"] = _playbooks_digest(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         ctx["playbooks_digest"] = {}
 
     # 8. Currently Scheduled Actions & Reminders
@@ -1607,23 +1607,23 @@ def _build_stack_context(
         deep = _dynamic_deep_slice(root, user_msg)
         if deep:
             ctx["deep_slice"] = deep
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     # 10. Cross-Domain E-Commerce OS, Overall Brand Hub, Google Ads & Coherence Summary
     os_summary: dict[str, Any] = {}
     try:
-        from core.engine import coherence as _coherence  # noqa: PLC0415
+        from core.engine import coherence as _coherence
         raw_sum = _coherence.cross_desk_summary(root)
         if isinstance(raw_sum, dict):
             os_summary = dict(raw_sum)
-    except Exception:  # noqa: BLE001
+    except Exception:
         os_summary = {}
 
     overall_brand: dict[str, Any] = {}
     ga4_search_sessions: int | None = None
     try:
-        from core.engine import brand_overview as _brand_overview  # noqa: PLC0415
+        from core.engine import brand_overview as _brand_overview
         bov = _brand_overview.get_brand_overview(root) or {}
         ov = bov.get("overall") or {}
         ga4_blk = bov.get("ga4") or {}
@@ -1643,7 +1643,7 @@ def _build_stack_context(
         }
         if not nomoney:
             overall_brand["blended_poas"] = ov.get("blended_poas")
-    except Exception:  # noqa: BLE001
+    except Exception:
         overall_brand = {}
 
     gads_blk = dict(os_summary.get("google_ads") or {}) if isinstance(os_summary.get("google_ads"), dict) else {}
@@ -1689,7 +1689,7 @@ def _build_stack_context(
     active_screen = str((screen_ctx or {}).get("screen") or "") if isinstance(screen_ctx, dict) else ""
     try:
         pc_ctx = _playbook_cards_context(root, user_msg, active_screen)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pc_ctx = {}
     if pc_ctx:
         ctx["playbook_cards"] = pc_ctx
@@ -1697,7 +1697,7 @@ def _build_stack_context(
     # 12. Retention desk (email, SMS, WhatsApp, push): saved files only, read-only
     try:
         ret_ctx = _retention_context(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         ret_ctx = {}
     if ret_ctx:
         ctx["retention"] = ret_ctx
@@ -2099,7 +2099,7 @@ def send_message(root: Path, body: dict, by: str = "owner", nomoney: bool = Fals
     err_msg: str | None = None
     try:
         res = _complete_copilot(root, system_prompt, user_prompt)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         m_cfg = _model_info(root)
         res = {
             "ok": False,
@@ -2451,7 +2451,7 @@ def _top_active(root: Path) -> str | None:
         camps, _, _ = _extract_ads_context(root, "")
         active = [c for c in camps if str(c.get("status") or "").upper() == "ACTIVE"]
         top = active[0].get("name") if active else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     _TOP_ACTIVE[str(root)] = (key, top)
     return top
@@ -2513,7 +2513,7 @@ def get_state(root: Path) -> dict:
     cfg: dict[str, Any] = {"mode": "read", "dry_run": True, "route": "mcp"}
     try:
         cfg = controls.config(root) or cfg
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     ls_meta = controls.live_status_data(root) or {}
@@ -2541,7 +2541,7 @@ def get_schedules(root: Path) -> dict:
     cfg: dict[str, Any] = {"mode": "read", "dry_run": True}
     try:
         cfg = controls.config(root) or cfg
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {
         "schedules": _safe_list_jobs(root),

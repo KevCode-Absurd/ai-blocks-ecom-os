@@ -391,7 +391,7 @@ def _infer_cro_axis(section: str) -> str:
 def _safe_grounding_packet(root: Path) -> dict:
     try:
         return brand_grounding.build_grounding_packet(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -566,7 +566,7 @@ def _discover_proven_winners(root: Path) -> list[dict]:
     # Also inspect real winning-ads.md structured ads (read-only)
     try:
         wa_ads = (brand_brain.parse_winning_ads(root) or {}).get("ads") or []
-    except Exception:  # noqa: BLE001
+    except Exception:
         wa_ads = []
 
     for wa in wa_ads[:6]:
@@ -743,7 +743,7 @@ def compute_probability_score(
     card_ids = _extract_card_ids(grounded_cards or [])
     try:
         outcomes = card_outcomes.load_outcomes(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         outcomes = {}
 
     total_right = sum(int((outcomes.get(cid) or {}).get("right") or 0) for cid in card_ids)
@@ -778,14 +778,14 @@ def _lazy_rag_cards(root: Path, desk: str, query: str, limit: int = 3) -> tuple[
     """Safely query core.knowledge.desk_rag with graceful fallback if unavailable."""
     rag_desk = DESK_RAG_MAP.get(desk, "experiment")
     try:
-        from core.knowledge import desk_rag  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
+        from core.knowledge import desk_rag
+    except Exception:
         return [], []
     if desk_rag is None or not hasattr(desk_rag, "retrieve_for_desk"):
         return [], []
     try:
         res = desk_rag.retrieve_for_desk(root, rag_desk, _clean_text(query), limit=limit)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return [], []
     cards = res.get("cards") if isinstance(res, dict) else []
     if not isinstance(cards, list):
@@ -1542,7 +1542,7 @@ def _axis_win_rates(exps: list[dict]) -> list[dict]:
 def _top_rag_cards(root: Path, exps: list[dict], mutations: list[dict]) -> list[dict]:
     try:
         outcomes = card_outcomes.load_outcomes(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         outcomes = {}
 
     # Optional card title/topic enrichment via desk_rag (lazy + graceful fallback)

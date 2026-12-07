@@ -69,7 +69,7 @@ def _names(meta: Path, file: str, key: str, cols: list[str]) -> pd.DataFrame | N
 
 def rollup(meta: Path) -> dict:
     meta = Path(meta)
-    from core.connect.meta_breakdowns import placement_monthly  # noqa: PLC0415
+    from core.connect.meta_breakdowns import placement_monthly
     placement = placement_monthly(meta)   # account and campaign x month x placement, from campaign x placement x day
     if not owned(meta):
         return {"skipped": "monthly files came from Meta", "placement": placement}

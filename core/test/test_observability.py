@@ -72,7 +72,7 @@ def test_the_pull_meters_each_meta_tool_the_stream_shows(tmp_path):
                                                              "input": {"ad_account_id": "1", "level": "campaign"}}]}},
              {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": '{"data": []}'}]}},
              {"type": "result", "result": '{"ok": true, "calls": 1}', "total_cost_usd": 0.03, "usage": {"input_tokens": 9, "output_tokens": 3}}]
-    fake = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout="\n".join(json.dumps(x) for x in lines), stderr="")  # noqa: E731
+    fake = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout="\n".join(json.dumps(x) for x in lines), stderr="")
     with trace.run(root, "button:refresh") as t:
         r = mcp_runner.run_pull(items, cwd=root, claude_bin=__file__, run=fake)
     assert r["ok"]
@@ -301,7 +301,7 @@ def test_gate_passes_fails_on_an_open_check_and_an_ack_clears_it(tmp_path):
 def test_gate_runs_pytest_as_a_subprocess_and_records_it_for_this_code(tmp_path, monkeypatch):
     monkeypatch.setattr(release_gate, "TESTS_FILE", tmp_path / "ut.json")
     seen = []
-    fake = lambda argv, **kw: seen.append(argv) or subprocess.CompletedProcess(argv, 0, stdout="12 passed in 3.0s", stderr="")  # noqa: E731
+    fake = lambda argv, **kw: seen.append(argv) or subprocess.CompletedProcess(argv, 0, stdout="12 passed in 3.0s", stderr="")
     root = brand(tmp_path)
     g = release_gate.check(root, tests="run", runner=fake)
     assert g["passed"] and "pytest" in seen[0] and g["parts"]["unit_tests"]["counts"] == {"passed": 12}

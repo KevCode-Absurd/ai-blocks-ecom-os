@@ -1,0 +1,20 @@
+{
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "strict",
+  "include": [
+    "core/types.py",
+    "core/common.py",
+    "core/http_client.py",
+    "specs/verify_specs.py",
+    "specs/trace_validator.py",
+    "specs/check_drift.py",
+    "tools/affected_paths.py",
+    "tools/guards/check_guards.py"
+  ],
+  "exclude": [
+    ".venv",
+    "clients",
+    "dist"
+  ],
+  "reportMissingTypeStubs": false
+}

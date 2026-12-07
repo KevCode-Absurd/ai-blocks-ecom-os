@@ -465,7 +465,7 @@ def apply_meta_webhook(crm: CRM, payload: dict, by: str = "meta", fetch=None) ->
             if fetch is not None:
                 try:
                     obj = fetch(lid)
-                except Exception:  # noqa: BLE001  (a failed read leaves the lead waiting; it never breaks the webhook)
+                except Exception:
                     obj = None
             fetched = bool(obj and obj.get("field_data"))
             if fetched:

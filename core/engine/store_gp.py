@@ -61,7 +61,7 @@ def monthly_gp(ws: Workspace) -> pd.DataFrame | None:
     st = ws.csv("inputs/store_monthly.csv")
     if st is None:
         return None
-    from core.engine.metrics import current  # noqa: PLC0415
+    from core.engine.metrics import current
     c = current(ws.costs())
     mt = ws.margins()
     cat = ws.csv("inputs/sales_by_category_monthly.csv")

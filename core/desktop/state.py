@@ -98,11 +98,11 @@ def choose_brand(arg: str | None, settings: dict, repo: Path | None) -> tuple[Pa
     if is_brand(last):
         return Path(last).resolve(), "last used"
     if repo is not None:
-        from core.pack.agency import Agency  # noqa: PLC0415  (yaml only: light)
+        from core.pack.agency import Agency
         ag = Agency(Path(repo))
         try:
             b = ag.active() or (ag.ids() or [None])[0]
-        except Exception:  # noqa: BLE001  (a broken brands.yaml must not stop the app: it asks instead)
+        except Exception:
             b = None
         if b and (ag.clients / b).is_dir():
             return (ag.clients / b).resolve(), "active brand"
@@ -124,7 +124,7 @@ def brand_label(folder: Path | None) -> str:
 
 
 def title(folder: Path | None) -> str:
-    from core.desktop import APP_NAME  # noqa: PLC0415
+    from core.desktop import APP_NAME
     return f"{APP_NAME} · {brand_label(folder)}"
 
 
@@ -177,14 +177,14 @@ class Instance:
     def acquire(self) -> bool:
         """True: this is the first copy (keep the object alive). False: another copy holds the lock."""
         self.home.mkdir(parents=True, exist_ok=True)
-        fh = open(self.lock_path, "a+b")  # noqa: SIM115  (held open for the life of the process)
+        fh = open(self.lock_path, "a+b")
         try:
             fh.seek(0)
             if sys.platform == "win32":
-                import msvcrt  # noqa: PLC0415
+                import msvcrt
                 msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             else:
-                import fcntl  # noqa: PLC0415
+                import fcntl
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             fh.close()
@@ -223,7 +223,7 @@ class Instance:
                             c.sendall(b"no\n")
                             continue
                         c.sendall(b"ok\n")
-                    except Exception:  # noqa: BLE001  (a bad caller must not end the channel)
+                    except Exception:
                         pass
 
         threading.Thread(target=loop, name="desktop-channel", daemon=True).start()
@@ -251,9 +251,9 @@ class Instance:
             return False
         if cmd == "focus" and sys.platform == "win32" and info.get("pid"):
             try:   # let the running copy take the foreground (Windows only lets the active app hand it over)
-                import ctypes  # noqa: PLC0415
+                import ctypes
                 ctypes.windll.user32.AllowSetForegroundWindow(int(info["pid"]))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         try:
             with socket.create_connection(("127.0.0.1", int(info["channel"])), timeout=timeout) as c:
@@ -278,7 +278,7 @@ class Instance:
             try:
                 self._fh.seek(0)
                 if sys.platform == "win32":
-                    import msvcrt  # noqa: PLC0415
+                    import msvcrt
                     msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
             except OSError:
                 pass
@@ -349,7 +349,7 @@ def app_version(repo: Path, agent: str = "d2c-meta-media-buyer") -> str:
     if vs:
         return max(vs, key=lambda v: tuple(int(x) for x in v.split(".")))
     try:
-        import yaml  # noqa: PLC0415
+        import yaml
         v = str((yaml.safe_load((repo / "agents" / agent / "agent.yaml").read_text(encoding="utf-8")) or {}).get("version") or "")
         if SEMVER.match(v):
             return v

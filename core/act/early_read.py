@@ -52,7 +52,7 @@ def launches_from(d: pd.DataFrame, breakeven_roas: float, early_days: int = 5, h
             continue
         s, imp, clk = e.spend.sum(), e.impressions.sum(), e.link_clicks.sum()
         atc, ic, v3 = e.add_to_cart.sum(), e.initiate_checkout.sum(), e.video_3s_plays.sum()
-        sl = lambda x: np.log1p(x)  # noqa: E731
+        sl = lambda x: np.log1p(x)
         complete = start + timedelta(days=horizon - 1) <= last_data
         rows.append({
             "campaign_id": cid, "name": g["nm"].iloc[0], "launched": start.date(), "complete": complete,

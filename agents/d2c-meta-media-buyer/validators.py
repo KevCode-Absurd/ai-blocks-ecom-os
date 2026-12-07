@@ -185,7 +185,7 @@ def sale_only_ads(brand_root) -> dict[str, str]:
     p = Path(brand_root) / "outputs" / "creative-intel" / "ad_windows.csv"
     if not p.exists():
         return {}
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
     a = pd.read_csv(p, dtype={"ad_id": str})
     a = a[a.sale_only_winner.astype(str).str.lower().eq("true")]
     return dict(zip(a.ad_id.astype(str), a.ad_name.astype(str)))
@@ -195,7 +195,7 @@ def load_calendar(brand_root):
     p = Path(brand_root) / "inputs" / "sales_calendar.csv"
     if not p.exists():
         return None
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
     return pd.read_csv(p)
 
 
@@ -210,8 +210,8 @@ def sale_mirage(t: dict, sale_only: dict[str, str] | None, calendar=None, today=
     hit = [i for i in ids if i in sale_only] + [i for i, n in sale_only.items() if n.strip().lower() in names]
     if not hit:
         return Check("R23 sale-only winners", "PASS", "no sale-only winner in this ticket")
-    from datetime import date as _d, timedelta  # noqa: PLC0415
-    import pandas as pd  # noqa: PLC0415
+    from datetime import date as _d, timedelta
+    import pandas as pd
     day = pd.Timestamp(today or _d.today()).date()
     nxt = None
     if calendar is not None and len(calendar):
@@ -237,7 +237,7 @@ def spend_facts_for(t: dict, brand_root) -> dict | None:
     if not brand_root or t.get("action") not in BUDGET_ACTIONS or t.get("proposed_daily_budget") is None:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from core.act import spend_facts  # noqa: PLC0415
+    from core.act import spend_facts
     return spend_facts.recompute(brand_root, t)
 
 

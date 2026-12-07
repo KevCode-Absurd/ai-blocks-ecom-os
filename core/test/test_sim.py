@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from email.message import EmailMessage
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -122,7 +121,7 @@ def test_full_run_is_deterministic_and_complete(ws):
     s = Sim(root)
     r1 = s.run("2025-07-01", "2025-12-31", "cut")
     r2 = s.run("2025-07-01", "2025-12-31", "cut")
-    strip = lambda r: {k: v for k, v in r.items() if k != "ran_at"}  # noqa: E731
+    strip = lambda r: {k: v for k, v in r.items() if k != "ran_at"}
     assert json.dumps(strip(r1), default=str) == json.dumps(strip(r2), default=str)
     sc = r1["scenarios"]
     assert sc["below_breakeven"]["lines"]["learned"]["gain"] > 0

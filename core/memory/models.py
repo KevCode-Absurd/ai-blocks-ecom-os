@@ -21,7 +21,6 @@ import hashlib
 import sys
 from pathlib import Path
 
-import duckdb
 import pandas as pd
 
 from core.engine.metrics import MarginTable, load_cost_assumptions
@@ -126,7 +125,7 @@ def _meta_daily_parts(con, raw: set[str], where: str = "") -> list[str]:
         c = _raw_cols(con, "meta_ad_daily")
         name = ("(SELECT any_value(adset_name) FROM raw.meta_adsets s WHERE s.adset_id = a.adset_id)"
                 if "meta_adsets" in raw and "adset_name" in _raw_cols(con, "meta_adsets") else "NULL")
-        S = lambda n, t="DOUBLE": f"sum({_col(c, n, t)})"  # noqa: E731
+        S = lambda n, t="DOUBLE": f"sum({_col(c, n, t)})"
         parts.append(f"""SELECT date, 'adset', adset_id, {name.replace('a.adset_id', 'g.adset_id')}, campaign_id, adset_id, NULL,
                                 attribution_setting, spend, impressions, NULL, NULL, link_clicks, landing_page_views, add_to_cart,
                                 initiate_checkout, purchases, purchase_value, NULL, thruplays
@@ -277,7 +276,7 @@ def build_orders(con, raw: set[str], brand: str, brand_root: Path | None = None)
     mode = margin_mode(con)
     ca = con.execute("SELECT * FROM raw.cost_assumptions").df() if "cost_assumptions" in raw else None
     if ca is not None and len(ca):
-        from core.engine.metrics import dated_cost_assumptions  # noqa: PLC0415
+        from core.engine.metrics import dated_cost_assumptions
         periods = dated_cost_assumptions(ca.fillna("").to_dict("records"), "brand")
         costs = periods if len(periods) > 1 else periods[0][1]
     else:
@@ -317,7 +316,7 @@ def build_shipments(con, raw: set[str]) -> dict:
     con.execute("DELETE FROM shipments")
     if "store_shipments" not in raw:
         return {"shipments": 0}
-    from core.engine.shipping import STATUSES, typed  # noqa: PLC0415
+    from core.engine.shipping import STATUSES, typed
     df = _df(con, "store_shipments").drop(columns=["_row_key", "_row_hash"], errors="ignore").fillna("")
     if df.empty:
         return {"shipments": 0}
@@ -361,15 +360,15 @@ def build_window(brand_root: str | Path, lo: str | None, hi: str | None, *, orde
             out |= build_orders(con, raw, brand_root.name, brand_root)
         if orders or costs or channels:
             try:
-                from core.engine import blended  # noqa: PLC0415
+                from core.engine import blended
                 out |= blended.build_tables(con, brand_root)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 out["channel_spend"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         if structure or activity:
             try:
-                from core.memory import derived  # noqa: PLC0415
+                from core.memory import derived
                 out["derived"] = derived.build(brand_root, con)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 out["derived"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         con.execute("COMMIT")
         return out
@@ -393,19 +392,19 @@ def build(brand_root: str | Path) -> dict:
         out |= build_orders(con, raw, brand_root.name, brand_root)
         out |= build_shipments(con, raw)
         try:  # other ad channels' spend and each order's channel (core/engine/blended.py); never blocks the money tables
-            from core.engine import blended  # noqa: PLC0415
+            from core.engine import blended
             out |= blended.build_tables(con, brand_root)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["channel_spend"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         try:  # derived tables (budget events, audiences, ad elements); a gap here never blocks the money tables
-            from core.memory import derived  # noqa: PLC0415
+            from core.memory import derived
             out["derived"] = derived.build(brand_root, con)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["derived"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         try:  # web analytics (GA4) from inputs/ga4: schema ga4; a brand without it is skipped quietly
-            from core.connect import ga4_ingest  # noqa: PLC0415
+            from core.connect import ga4_ingest
             out["ga4"] = ga4_ingest.load_warehouse(brand_root, con)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["ga4"] = {"error": f"{type(e).__name__}: {e}"[:300]}
         safe_query.build_views(con)
         con.execute("COMMIT")

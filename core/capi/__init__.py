@@ -47,14 +47,14 @@ COD = re.compile(r"cash.?on.?delivery|\bcod\b", re.I)
 # ---- config the worker reads -------------------------------------------------------------------------------------
 def build_config(root: str | Path) -> dict:
     """Everything the worker needs to price an order, from the brand's own files. No secrets, no customer data."""
-    import csv  # noqa: PLC0415
+    import csv
 
-    import yaml  # noqa: PLC0415
+    import yaml
 
     root = Path(root)
     brain = json.loads((root / "brand_brain.json").read_text(encoding="utf-8")) if (root / "brand_brain.json").exists() else {}
     eco = brain.get("economics") or {}
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     ca = pp.from_csv(root / "inputs/cost_assumptions.csv")   # latest value per key (dated edits: the newest wins)
     on = pp.state(ca)
 
@@ -97,7 +97,7 @@ def build_config(root: str | Path) -> dict:
     elif "return_rate_pct" in ca:
         cfg["return_rate"] = num("return_rate_pct") / 100
     elif sm.exists():
-        import pandas as pd  # noqa: PLC0415
+        import pandas as pd
         m = pd.read_csv(sm).tail(12)
         if {"refunds", "sales"} <= set(m.columns) and m.sales.sum() > 0:
             base = float(m.sales.sum())
@@ -111,9 +111,9 @@ def build_config(root: str | Path) -> dict:
     cfg["return_rate"] = cfg["return_rate"] or 0.0
     if on["cod_rto"]:   # region-aware RTO: each order's pincode / ZIP area rate, when the brand has shipping data
         try:
-            from core.engine import shipping  # noqa: PLC0415
+            from core.engine import shipping
             cfg["rto_by_region"] = shipping.capi_rates(root, cfg["rto_rate_of_cod"])
-        except Exception:  # noqa: BLE001  (no shipping data, or it cannot be read: the account rate stands)
+        except Exception:
             cfg["rto_by_region"] = None
     # category margins: brand brain {"Gold/Chain": 17.3, "*/*": 19.2, "default": 19.2} or inputs/category_margins.csv
     cm = eco.get("category_margins_pct") or {}
@@ -132,11 +132,11 @@ def build_config(root: str | Path) -> dict:
         cfg["default_margin"] = star[0] if star else None
     # SKU costs, re-costed to the latest week of the brand's cost index (gold, cotton...) when it has one
     if (root / "inputs/sku_cogs.csv").exists():
-        import pandas as pd  # noqa: PLC0415
+        import pandas as pd
         s = pd.read_csv(root / "inputs/sku_cogs.csv", dtype={"sku": str})
         s = s[pd.to_numeric(s.unit_cogs, errors="coerce").gt(0)].copy()
         s["unit_cogs"] = s.unit_cogs.astype(float)
-        from core.engine.cost_index import CostIndex  # noqa: PLC0415
+        from core.engine.cost_index import CostIndex
         ci = CostIndex.load(root)
         if ci is not None and len(s):
             latest = ci.weekly.index.max()
@@ -340,7 +340,7 @@ def build_events(order: dict, cfg: dict, now: float | None = None) -> dict:
 # ---- dry run on a brand's order export ----------------------------------------------------------------------------
 def orders_from_lines(root: str | Path, days: int = 7) -> list[dict]:
     """Normalised orders from inputs/order_lines.csv (hashed customer ids only: no email or phone here)."""
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
     d = pd.read_csv(Path(root) / "inputs/order_lines.csv", parse_dates=["order_ts"], dtype={"sku": str, "order_id": str})
     d = d[d.order_ts > d.order_ts.max() - pd.Timedelta(days=days)]
     d = d[~d.status.astype(str).str.lower().isin(UNCONFIRMED)]

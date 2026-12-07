@@ -23,7 +23,7 @@ def _zone(tz: str | None):
     if tz:
         try:
             return ZoneInfo(tz)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return datetime.now().astimezone().tzinfo
 

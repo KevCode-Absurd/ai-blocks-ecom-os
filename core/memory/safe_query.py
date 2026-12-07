@@ -38,7 +38,7 @@ VIEWS = {
                round(sum(price), 2) AS revenue, round(sum(discount), 2) AS discount, round(sum(gross_profit), 2) AS gross_profit,
                any_value(margin_mode) AS margin_mode, bool_or(is_promo_day) AS is_promo_day, any_value(promo_event) AS promo_event
         FROM main.orders_enriched GROUP BY 1""",
-    "orders_monthly_by_product": f"""
+    "orders_monthly_by_product": """
         SELECT strftime(order_date, '%Y-%m') AS month, product_group, product_type,
                count(DISTINCT order_id) AS orders, sum(quantity) AS units, round(sum(price), 2) AS revenue,
                round(sum(gross_profit), 2) AS gross_profit, any_value(margin_mode) AS margin_mode
@@ -78,10 +78,10 @@ def build_views(con: duckdb.DuckDBPyConnection) -> None:
 
 def order_rows_allowed(brand_root) -> bool:
     """The owner's switch (tuning.yaml privacy.agent_reads_order_rows). Default on; off means totals only."""
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     try:
         return bool(Tuning(brand_root).get("privacy.agent_reads_order_rows"))
-    except Exception:  # noqa: BLE001 - if the switch cannot be read, fail closed
+    except Exception:
         return False
 
 

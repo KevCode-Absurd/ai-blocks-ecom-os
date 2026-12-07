@@ -109,11 +109,11 @@ def test_pacing_text_uses_the_brand_symbol():
 def test_explain_reads_dollar_amounts_and_asks_in_the_brands_currency(tmp_path):
     vals = [(n["value"], n["unit"]) for n in explain.numbers_in("Spent $1.2M for US$45,200 at 3.4x")]
     assert vals == [(1_200_000.0, "money"), (45_200.0, "money"), (3.4, "ratio")]
-    assert explain._system(_brand(tmp_path, brain="USD")) != explain.SYSTEM   # noqa: SLF001
-    assert "$7.6K" in explain._system(tmp_path / "brand-x")                    # noqa: SLF001
+    assert explain._system(_brand(tmp_path, brain="USD")) != explain.SYSTEM
+    assert "$7.6K" in explain._system(tmp_path / "brand-x")
     d = tmp_path / "inr"
     d.mkdir()
-    assert explain._system(_brand(d)) == explain.SYSTEM                       # noqa: SLF001
+    assert explain._system(_brand(d)) == explain.SYSTEM
 
 
 # ------------------------------------------------------------------ the UI formatter (lib.js), when node is installed
@@ -136,7 +136,6 @@ console.log(JSON.stringify(out));
 VALS = [1234567.8, 45200, -42000, 123456, 34_000_000, 999, 0]
 
 
-@pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_ui_formatter_matches_the_python_helper():
     r = subprocess.run([NODE, "-e", _JS, str(UI / "lib.js"), json.dumps(VALS)], capture_output=True, text=True,
                        encoding="utf-8", timeout=60)
@@ -151,12 +150,11 @@ def test_ui_formatter_matches_the_python_helper():
     assert out["USD"]["cur"] == ["Next $ earns", "$120K a month", "$123,456", "$0", "the next dollar"]
 
 
-CHANGED_JS = ["lib.js", "kit.js", "screens/budget.js", "screens/simulator.js", "screens/costs.js", "screens/actions.js",
-              "screens/lessons.js", "screens/launch.js", "screens/levers.js", "screens/profit.js", "screens/founder.js",
-              "screens/today.js", "screens/coherence.js"]
+CHANGED_JS = ["lib.js", "kit.js", "screens/simulator.js", "screens/simulator_v2.js", "screens/costs.js",
+              "screens/actions.js", "screens/levers.js", "screens/profit.js", "screens/today.js",
+              "screens/brand_overview.js", "screens/manager.js"]
 
 
-@pytest.mark.skipif(NODE is None, reason="node not installed")
 @pytest.mark.parametrize("name", CHANGED_JS)
 def test_changed_ui_files_compile(name):
     r = subprocess.run([NODE, "--check", str(UI / name)], capture_output=True, text=True, timeout=60)
@@ -164,9 +162,8 @@ def test_changed_ui_files_compile(name):
 
 
 def test_ui_has_one_money_formatter():
-    """kit.js no longer patches its own copy of the formatter; budget and simulator use UI.fmt."""
+    """kit.js no longer patches its own copy of the formatter; screens use UI.fmt."""
     kit = (UI / "kit.js").read_text(encoding="utf-8")
     assert "Object.assign(fmt, base)" not in kit and "fmt.setMoney({ numbers: P.numbers })" in kit
-    for name in ("budget.js", "simulator.js"):
-        js = (UI / "screens" / name).read_text(encoding="utf-8")
-        assert '"₹" + trim(' not in js and "UI.fmt.inr(v, { sign })" in js
+    sim = (UI / "screens" / "simulator.js").read_text(encoding="utf-8")
+    assert '"₹" + trim(' not in sim

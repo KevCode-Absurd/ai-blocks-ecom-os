@@ -27,7 +27,7 @@ DP = AGENT_DIR / "skills" / "decision-planner" / "scripts"
 
 
 def settings(root: Path) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     return {"dry_run": bool(t.get("act.dry_run", True)), "route": t.get("act.route", "connector")}
 
@@ -61,13 +61,13 @@ def live_entity(con, level: str, entity_id: str) -> dict:
 
 def _breakeven(root: Path, brain: dict) -> float | None:
     sys.path.insert(0, str(DP))
-    import pause_rules  # noqa: PLC0415
+    import pause_rules
     return pause_rules.breakeven_for(root, brain)
 
 
 def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool = False) -> dict:
     """The daily run, traced (core/trace.py: outputs/traces/): its steps, each ticket's rule checks, routes, outcome."""
-    from core import trace  # noqa: PLC0415
+    from core import trace
     with trace.run(root, "daily_run", {"day": str(today or date.today()), "sync": do_sync, "send": send}) as t:
         r = _run(root, today, do_sync, send)
         tp = Path(root) / "outputs" / "act" / "tickets.json"
@@ -80,21 +80,21 @@ def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool 
 
 
 def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool = False) -> dict:
-    from core.engine.workspace import Workspace  # noqa: PLC0415
-    from core.memory.warehouse import connect, init_schema  # noqa: PLC0415
+    from core.engine.workspace import Workspace
+    from core.memory.warehouse import connect, init_schema
     root = Path(root).resolve()
     today = today or date.today()
     cfg = settings(root)
     report: dict = {"brand": root.name, "day": str(today), "started": datetime.now().isoformat(timespec="seconds"),
                     "dry_run": cfg["dry_run"], "steps": {}}
-    from core import trace  # noqa: PLC0415
+    from core import trace
     laps = trace.Laps(report)       # each phase's real start and duration, for the trace (report["timing"])
     if do_sync:
         try:
-            from core.connect.sync import sync  # noqa: PLC0415
+            from core.connect.sync import sync
             s = sync(root, today=today)
             report["steps"]["sync"] = {"ok": True, "loaded": sum(s.get("loaded", {}).values())}
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             report["steps"]["sync"] = {"ok": False, "error": str(e)[:300]}
         laps.lap("sync")
     r = subprocess.run([sys.executable, str(DP / "build_tickets.py"), str(root)], capture_output=True, text=True,
@@ -114,11 +114,11 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
         cal = None
         cp = root / "inputs" / "sales_calendar.csv"
         if cp.exists():
-            import pandas as pd  # noqa: PLC0415
+            import pandas as pd
             cal = pd.read_csv(cp)
         ladder = bid_ladder.tickets(con, be, today, margin_mode, cal) if be else []
         sys.path.insert(0, str(AGENT_DIR))
-        import validators  # noqa: PLC0415
+        import validators
         signal = (json.loads((root / "outputs/signal-qa/signal.json").read_text(encoding="utf-8"))
                   if (root / "outputs/signal-qa/signal.json").exists() else {}).get("status")
         for i, t in enumerate(ladder, start=1):
@@ -141,7 +141,7 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
                                           signal, root)
         laps.lap("early_read")
         try:    # shipping data (optional): the digest, the store's COD-off list, location tickets (always the owner's yes)
-            from core.engine import shipping  # noqa: PLC0415
+            from core.engine import shipping
             sh = shipping.for_daily_run(root, today, be or None)
             if sh:
                 for t in sh.get("tickets") or []:
@@ -149,7 +149,7 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
                 tickets += sh.get("tickets") or []
                 report["shipping"] = {k: v for k, v in sh.items() if k != "tickets"}
                 report["shipping"]["tickets"] = [t["ticket_id"] for t in sh.get("tickets") or []]
-        except Exception as ex:  # noqa: BLE001  (shipping is optional: a bad file never stops the run)
+        except Exception as ex:
             report["shipping_error"] = str(ex)[:200]
         laps.lap("shipping")
         state_p = root / "outputs" / "sync" / "reconcile.json"
@@ -166,7 +166,7 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
         ncfg = notify.load_config(root)
         batch_email = ncfg.get("channel") == "email" and ncfg.get("email_batch", True)
         waiting: list = []
-        from core.sim import agent as sim_agent  # noqa: PLC0415
+        from core.sim import agent as sim_agent
         sim_now = sim_agent.load_now(root)      # the simulator's last answer (python -m core.sim agent <brand> now)
         for t in tickets:
             note = sim_agent.ticket_note(sim_now, t)
@@ -205,45 +205,45 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
     finally:
         con.close()
     try:    # what the agent optimises for, and the drivers the owner asked it to watch (core/sim)
-        from core.sim import bench, goals  # noqa: PLC0415
+        from core.sim import bench, goals
         g = goals.load(root)
         report["goal"] = {"label": g["label"], "weights": g["weights"], "adopted": g["adopted"]}
         report["tracked_drivers"] = bench.watch(root)
-    except Exception as ex:  # noqa: BLE001
+    except Exception as ex:
         report["tracked_drivers_error"] = str(ex)[:200]
     laps.lap("goal")
     try:    # learning loops: calls scored at 7/14/30 days (card weights), and owner rejections drafted as changes
-        from core.knowledge import card_outcomes  # noqa: PLC0415
-        from core.learn import rejections  # noqa: PLC0415
+        from core.knowledge import card_outcomes
+        from core.learn import rejections
         co = card_outcomes.run(root)
         dr = rejections.draft(root)
         report["learning"] = {"scored_now": co["scored_now"], "cards_with_a_score": co["cards_with_a_score"],
                               "new_drafts": [{k: d.get(k) for k in ("ticket_id", "kind", "diff", "why")} for d in dr["new"]],
                               "open_drafts": len(dr["open"])}
-    except Exception as ex:  # noqa: BLE001
+    except Exception as ex:
         report["learning_error"] = str(ex)[:200]
     laps.lap("learning")
     try:    # blindspots: what a rupee-only read misses (buyers vs prices, line break-evens, untested lift, stale numbers)
         sys.path.insert(0, str(AGENT_DIR / "skills" / "account-auditor" / "scripts"))
-        import blindspots  # noqa: PLC0415
+        import blindspots
         bs = blindspots.run(root)
         report["blindspots"] = {"flags": bs["flags"], "say": bs["say"][:8]}
-    except Exception as ex:  # noqa: BLE001
+    except Exception as ex:
         report["blindspots_error"] = str(ex)[:200]
     laps.lap("blindspots")
     try:    # Meta value rules: proposals per ad set refreshed after each sync (applying one is the owner's click)
-        from core.engine import value_rules  # noqa: PLC0415
+        from core.engine import value_rules
         vr = value_rules.summary(value_rules.run(root))   # as of the last day the warehouse holds
         report["value_rules"] = {k: vr.get(k) for k in ("status", "counts", "rules", "reason")}
-    except Exception as ex:  # noqa: BLE001
+    except Exception as ex:
         report["value_rules_error"] = str(ex)[:200]
     laps.lap("value_rules")
     try:    # Meta's quality, engagement and conversion rankings, newest snapshot (meta/ad_rankings.csv)
-        from core.sim import bench  # noqa: PLC0415
+        from core.sim import bench
         rk = bench.rankings(root)
         if rk.get("status") == "OK":
             report["rankings"] = {"snapshot": rk["snapshot"], "say": rk["say"], "flags": rk["flags"][:10]}
-    except Exception as ex:  # noqa: BLE001
+    except Exception as ex:
         report["rankings_error"] = str(ex)[:200]
     laps.lap("rankings")
     out = root / "outputs" / "act"
@@ -260,7 +260,7 @@ def early_read_tickets(con, er: dict, existing: list, today: date, margin_mode: 
     """A launch the proven early-read model calls a loser gets a pause ticket before day 14. It always asks the owner:
     the automatic pause limit only covers the baseline rules."""
     sys.path.insert(0, str(AGENT_DIR))
-    import validators  # noqa: PLC0415
+    import validators
     have = {str(t.get("entity_id")) for t in existing}
     out = []
     for i, x in enumerate([x for x in er.get("live", []) if x["acts_on_it"]], start=1):
@@ -293,7 +293,7 @@ def early_read_tickets(con, er: dict, existing: list, today: date, margin_mode: 
 
 
 def _conn(root: Path) -> dict:
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     return connections.load(root)
 
 

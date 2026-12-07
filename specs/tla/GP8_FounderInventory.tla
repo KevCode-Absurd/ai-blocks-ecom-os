@@ -1,0 +1,66 @@
+---- MODULE GP8_FounderInventory ----
+EXTENDS Naturals
+
+CONSTANTS BugMode, MaxBatch
+
+VARIABLES
+    assets,          \* Nat (scaled integer cents)
+    liabilities,     \* Nat
+    equity,          \* Nat
+    hiddenBatchSize, \* 0..MaxBatch+5
+    unownedTouched   \* BOOLEAN
+
+vars == <<assets, liabilities, equity, hiddenBatchSize, unownedTouched>>
+
+Init ==
+    /\ assets = 100
+    /\ liabilities = 40
+    /\ equity = 60
+    /\ hiddenBatchSize = 0
+    /\ unownedTouched = FALSE
+
+RecordSale ==
+    /\ assets < 150
+    /\ assets' = assets + 10
+    /\ equity' = equity + 10
+    /\ UNCHANGED <<liabilities, hiddenBatchSize, unownedTouched>>
+
+RecordRtoReversal ==
+    /\ assets >= 10
+    /\ equity >= 10
+    /\ IF BugMode THEN
+           /\ assets' = assets - 10
+           /\ equity' = equity
+       ELSE
+           /\ assets' = assets - 10
+           /\ equity' = equity - 10
+    /\ UNCHANGED <<liabilities, hiddenBatchSize, unownedTouched>>
+
+HideSoldOutBatch ==
+    /\ IF BugMode THEN
+           hiddenBatchSize' = MaxBatch + 1
+       ELSE
+           hiddenBatchSize' = MaxBatch
+    /\ UNCHANGED <<assets, liabilities, equity, unownedTouched>>
+
+RollbackHidden ==
+    /\ IF BugMode THEN
+           unownedTouched' = TRUE
+       ELSE
+           unownedTouched' = FALSE
+    /\ UNCHANGED <<assets, liabilities, equity, hiddenBatchSize>>
+
+Next ==
+    \/ RecordSale
+    \/ RecordRtoReversal
+    \/ HideSoldOutBatch
+    \/ RollbackHidden
+
+Spec == Init /\ [][Next]_vars
+
+BalanceSheetBalances == assets = liabilities + equity
+BatchWithinLimit == hiddenBatchSize <= MaxBatch
+OnlyOwnedHiddenRestored == ~unownedTouched
+
+Safety == BalanceSheetBalances /\ BatchWithinLimit /\ OnlyOwnedHiddenRestored
+====

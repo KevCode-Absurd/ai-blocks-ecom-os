@@ -1631,7 +1631,7 @@ def _extract_ad_metrics_from_duckdb(root: Path) -> tuple[list[dict], str] | None
     if not db.is_file():
         return None
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         con = duckdb.connect(str(db), read_only=True)
         try:
             tbls = {r[0] for r in con.execute(
@@ -1694,7 +1694,7 @@ def _extract_ad_metrics_from_duckdb(root: Path) -> tuple[list[dict], str] | None
             return (rows, "duckdb") if rows else None
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -1744,7 +1744,7 @@ def _extract_ad_metrics_from_csv(root: Path) -> tuple[list[dict], str] | None:
                         cur["min_date"] = dt
                     if dt and (not cur["max_date"] or dt > cur["max_date"]):
                         cur["max_date"] = dt
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         rows = [v for v in agg.values() if v["spend"] > 0]
         if rows:
@@ -2023,7 +2023,7 @@ def _default_fetcher(url: str, timeout: int = 12) -> tuple[int, bytes, str]:
 def _fetch_call(fetcher, url: str) -> tuple[int, bytes, str]:
     try:
         res = fetcher(url)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return 0, b"", str(exc)
     if res is None:
         return 404, b"", ""
@@ -2496,7 +2496,7 @@ def _synthesize_from_legacy(root: Path, legacy: dict[str, str], bb_json: dict, t
         f"- **Brand Story**: {story}",
         f"- **Mission**: Serve customers in {category} with clarity, verified craft, and honest claims.",
         f"- **Elevator Pitch**: {story}",
-        f"- **Brand Promise**: Honest product positioning backed by brand guidelines and verified specs.",
+        "- **Brand Promise**: Honest product positioning backed by brand guidelines and verified specs.",
         f"- **Category**: {category}",
         f"- **Website**: {store_url or 'Not set'}",
         "",
@@ -2595,7 +2595,7 @@ def _synthesize_from_legacy(root: Path, legacy: dict[str, str], bb_json: dict, t
                 f"- **What it is**: {pname} ({r.get('Earlier') or 'Core catalog item'})",
                 f"- **Who buys it**: Core customers of {brand_name}",
                 f"- **Core benefit**: Solves primary category use case for {brand_name} buyers",
-                f"- **Positioning angle**: Lead with concrete specs and clear fit",
+                "- **Positioning angle**: Lead with concrete specs and clear fit",
                 "",
             ])
     else:
@@ -2722,11 +2722,11 @@ def _synthesize_from_legacy(root: Path, legacy: dict[str, str], bb_json: dict, t
             *grounded_lines,
             "",
             "### Who They Are",
-            f"- **Age**: 25 to 40",
+            "- **Age**: 25 to 40",
             f"- **Profile**: {who_txt}",
             "",
             "### What They Care About",
-            f"- **Values**: Clarity, quality, honest expectations",
+            "- **Values**: Clarity, quality, honest expectations",
             f"- **Aspirations**: {wants_txt}",
             "",
             "### Why They Buy This Product",

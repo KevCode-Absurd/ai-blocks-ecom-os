@@ -28,7 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import brand_theme  # noqa: E402
+import brand_theme
 
 E = html.escape
 CUR = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AED": "AED "}
@@ -192,7 +192,7 @@ def svg_lines(labels: list[str], series: list[tuple[str, list, str]], fmt, heigh
     hi = max(vals) * 1.08 or 1
     lo = min(0, min(vals))
     xw = (W - L - R) / max(len(labels) - 1, 1)
-    y = lambda v: T + (H - T - B) * (1 - (v - lo) / (hi - lo))  # noqa: E731
+    y = lambda v: T + (H - T - B) * (1 - (v - lo) / (hi - lo))
     parts = [f'<svg viewBox="0 0 {W} {H}" class="chart" role="img">']
     for k in range(5):
         v = lo + (hi - lo) * k / 4
@@ -231,7 +231,7 @@ def svg_hbars(rows: list[tuple[str, float, str]], fmt, ref: float | None = None,
     H = rh * len(rows) + 30
     vmax = max([abs(v) for _, v, _ in rows] + ([abs(ref)] if ref else [])) * 1.05 or 1
     vmin = min(0, min(v for _, v, _ in rows))
-    x = lambda v: L + (W - L - R) * (v - vmin) / (vmax - vmin)  # noqa: E731
+    x = lambda v: L + (W - L - R) * (v - vmin) / (vmax - vmin)
     parts = [f'<svg viewBox="0 0 {W} {H}" class="chart" role="img">']
     for i, (lab, v, note) in enumerate(rows):
         yy = 8 + i * rh
@@ -258,7 +258,7 @@ def svg_ci(rows: list[tuple[str, float, float, float, bool]], ref: float = 1.0, 
     H = rh * len(rows) + 34
     lo = min([r[2] for r in rows] + [ref]) * 0.95
     hi = max([r[3] for r in rows] + [ref]) * 1.05
-    x = lambda v: L + (W - L - R) * (v - lo) / (hi - lo)  # noqa: E731
+    x = lambda v: L + (W - L - R) * (v - lo) / (hi - lo)
     parts = [f'<svg viewBox="0 0 {W} {H}" class="chart" role="img">',
              f'<line x1="{x(ref):.1f}" x2="{x(ref):.1f}" y1="2" y2="{H - 26}" class="ref"/>',
              f'<text x="{x(ref):.1f}" y="{H - 10}" class="ax refl" text-anchor="middle">{ref:g} = {E(label)}</text>']
@@ -294,7 +294,7 @@ def chip(text: str, kind: str) -> str:
     return f'<span class="chip {kind}">{E(text)}</span>'
 
 
-chip_fmt = lambda kind_of: (lambda v: chip(str(v), kind_of(v)))  # noqa: E731
+chip_fmt = lambda kind_of: (lambda v: chip(str(v), kind_of(v)))
 
 
 def raw(f):
@@ -336,9 +336,9 @@ class Data:
         self.tickets = [t for t in tk if runs and str(t.get("ticket_id", "")).startswith(runs[-1])]
         ws = root / "workspace.yaml"
         try:
-            import yaml  # noqa: PLC0415
+            import yaml
             self.ws = (yaml.safe_load(ws.read_text(encoding="utf-8")) or {}) if ws.exists() else {}
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.ws = {}
         self.fmt = Fmt(self.ws.get("currency", "INR"))
 
@@ -374,7 +374,7 @@ class Report:
     def safe(self, fn):
         try:
             fn()
-        except Exception as e:  # noqa: BLE001 - one broken table must not sink the whole report
+        except Exception as e:
             self.notes.append(f"{fn.__name__}: {type(e).__name__}: {e}")
 
     # -------------------------------------------------- cover numbers
@@ -420,7 +420,7 @@ class Report:
     # -------------------------------------------------- 2 data and trust
     def s_data(self):
         ds = self.d.t("data_status")
-        kind = lambda v: {"present": "win", "fallback": "warn", "default": "warn", "missing": "lose"}.get(v, "flat")  # noqa: E731
+        kind = lambda v: {"present": "win", "fallback": "warn", "default": "warn", "missing": "lose"}.get(v, "flat")
         found = table(ds, [("label", "Data", None), ("status", "Status", raw(chip_fmt(kind))), ("effect", "What it means", None),
                            ("unlocks", "Adding it unlocks", None)])
         sig = self.d.t("signal")
@@ -634,8 +634,8 @@ class Report:
             found += "<h3>What each creative choice is worth (every label tested against the rest)</h3>" + svg_ci(
                 [(trait_label(r["trait"], r["value"]), r.get("roas_ratio"), r.get("ci90_lo"), r.get("ci90_hi"),
                   bool(r.get("discovery_fdr10"))) for r in rows], label="same as the rest of your ads")
-            core = lambda r: str(r["trait"]).replace("tag_", "") not in NOT_CREATIVE  # noqa: E731
-            briefable = lambda r: core(r) and str(r["trait"]).replace("tag_", "") not in TIMING  # noqa: E731
+            core = lambda r: str(r["trait"]).replace("tag_", "") not in NOT_CREATIVE
+            briefable = lambda r: core(r) and str(r["trait"]).replace("tag_", "") not in TIMING
             win = [r for r in rows if r.get("discovery_fdr10") and r.get("direction") == "better" and core(r)]
             lose = [r for r in rows if r.get("discovery_fdr10") and r.get("direction") == "worse" and core(r)]
             if win:
@@ -727,7 +727,7 @@ class Report:
         # Show the ads that together made half of all profit after ads, and those that made half of all losses.
         pos = [r for r in ranked if (r.get("gp_after_ads") or 0) > 0]
         neg = sorted([r for r in ranked if (r.get("gp_after_ads") or 0) < 0], key=lambda r: r["gp_after_ads"])
-        pick = lambda rows: [r for i, r in enumerate(rows) if sum(abs(x["gp_after_ads"]) for x in rows[:i]) < 0.5 * sum(abs(x["gp_after_ads"]) for x in rows)]  # noqa: E731
+        pick = lambda rows: [r for i, r in enumerate(rows) if sum(abs(x["gp_after_ads"]) for x in rows[:i]) < 0.5 * sum(abs(x["gp_after_ads"]) for x in rows)]
 
         def cards(rows):
             out = []
@@ -875,7 +875,7 @@ class Report:
     def s_audit(self):
         au = self.d.t("audit")
         lv = self.d.live.get("campaigns") or []
-        sev = lambda v: {"high": "lose", "medium": "warn", "low": "flat"}.get(v, "flat")  # noqa: E731
+        sev = lambda v: {"high": "lose", "medium": "warn", "low": "flat"}.get(v, "flat")
         found = table(sorted(au, key=lambda r: -(r.get("rupees_per_month") or 0)), [
             ("area", "Area", None), ("check", "Check", None), ("finding", "Finding", None), ("severity", "Severity", raw(chip_fmt(sev))),
             ("rupees_per_month", "Rupees a month", self.f.money)])
@@ -1016,7 +1016,7 @@ def run(root: str | Path) -> Path:
             shutil.copy2(src, dst)
     (out / "index.html").write_text(page, encoding="utf-8")
     # One file to open or send anywhere: the same page with its images built in.
-    import base64  # noqa: PLC0415
+    import base64
     mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 
     def inline(m):

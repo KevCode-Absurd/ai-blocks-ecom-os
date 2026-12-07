@@ -30,8 +30,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.tuning import Tuning  # noqa: E402
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.tuning import Tuning
+from core.engine.workspace import Workspace
 
 
 def ols(y: np.ndarray, X: np.ndarray, names: list[str]) -> dict:

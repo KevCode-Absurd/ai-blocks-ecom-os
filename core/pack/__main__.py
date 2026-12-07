@@ -134,7 +134,7 @@ def cmd_doctor(a) -> int:
     bb = ws / "brand_brain"
     filled = [p.name for p in sorted(bb.glob("[0-9]*.md")) if "[observed]" in p.read_text(encoding="utf-8") or "[owner]" in p.read_text(encoding="utf-8")]
     print(f"brand brain: {len(filled)} of {len(list(bb.glob('[0-9]*.md')))} files have sourced facts")
-    import re  # noqa: PLC0415
+    import re
     has_key = bool(os.environ.get("GEMINI_API_KEY")) or any(
         (d / ".env").exists() and re.search(r"(?m)^[ \t]*GEMINI_API_KEY[ \t]*=[ \t]*\S+", (d / ".env").read_text(encoding="utf-8", errors="ignore"))
         for d in [ws.resolve(), *ws.resolve().parents])  # same lookup as gemini_tag.py; an empty slot is not a key; never printed

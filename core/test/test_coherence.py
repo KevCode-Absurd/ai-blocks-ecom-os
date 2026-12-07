@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from core.console import copilot, desk_routes
-from core.engine import brand_brain, coherence, creative_desk, landing_desk, seo_desk
+from core.engine import brand_brain, coherence, creative_desk, landing_desk
 
 
 def _collect_em_dashes(obj, prefix: str = "root") -> list[str]:
@@ -358,11 +358,11 @@ def test_copilot_context_and_routes(tmp_path: Path):
     assert (root / "outputs" / "coherence" / "state.json").is_file()
 
     # Copilot context includes ecom_os_summary & system prompt documents cross-domain screens
-    ctx = copilot._build_stack_context(root, "How is our coherence and AEO?")  # noqa: SLF001
+    ctx = copilot._build_stack_context(root, "How is our coherence and AEO?")
     assert "ecom_os_summary" in ctx
     assert ctx["ecom_os_summary"]["brand_name"] == "Example Craft"
     assert ctx["ecom_os_summary"]["coherence"]["audited"] is True
-    sys_prompt = copilot._build_system_prompt(ctx)  # noqa: SLF001
+    sys_prompt = copilot._build_system_prompt(ctx)
     assert "ecom_os_summary" in sys_prompt
     assert "coherence" in sys_prompt and "lp-builder" in sys_prompt
 
@@ -409,7 +409,7 @@ def test_cross_desk_summary_unconnected_google_and_packs(tmp_path: Path):
 
 
 def test_google_rsa_coherence_pairs_and_cross_desk_summary(tmp_path: Path):
-    from core.engine import google_ads_desk  # noqa: PLC0415
+    from core.engine import google_ads_desk
 
     root = _seed_example_brand(tmp_path / "example-brand")
     meta_dir = root / "meta"
@@ -495,8 +495,8 @@ def test_google_rsa_coherence_pairs_and_cross_desk_summary(tmp_path: Path):
 
 
 def test_copilot_overall_brand_and_google_ads_truth_gate(tmp_path: Path):
-    import duckdb  # noqa: PLC0415
-    import pandas as pd  # noqa: PLC0415
+    import duckdb
+    import pandas as pd
 
     root = _seed_example_brand(tmp_path / "example-brand")
     con = duckdb.connect(str(root / "warehouse.duckdb"))
@@ -539,7 +539,7 @@ def test_copilot_overall_brand_and_google_ads_truth_gate(tmp_path: Path):
     finally:
         con.close()
 
-    ctx = copilot._build_stack_context(root, "How are Overall Brand and Google Ads doing?")  # noqa: SLF001
+    ctx = copilot._build_stack_context(root, "How are Overall Brand and Google Ads doing?")
     os_sum = ctx["ecom_os_summary"]
     assert "overall_brand" in os_sum
     ob = os_sum["overall_brand"]
@@ -554,7 +554,7 @@ def test_copilot_overall_brand_and_google_ads_truth_gate(tmp_path: Path):
     assert ga["ga4_search_sessions"] is None
 
     # Viewer/nomoney scrub omits blended_poas
-    ctx_nomoney = copilot._build_stack_context(root, "How is Overall Brand doing?", nomoney=True)  # noqa: SLF001
+    ctx_nomoney = copilot._build_stack_context(root, "How is Overall Brand doing?", nomoney=True)
     assert "blended_poas" not in ctx_nomoney["ecom_os_summary"]["overall_brand"]
 
     # GA4-only state surfaces verified GA4 search sessions without inventing Google Ads spend/ROAS
@@ -565,13 +565,13 @@ def test_copilot_overall_brand_and_google_ads_truth_gate(tmp_path: Path):
         "2026-11-28,Organic Search,google,organic,google / organic,420,310,40,18,6,15000\n",
         encoding="utf-8",
     )
-    ctx_ga4 = copilot._build_stack_context(root, "What does GA4 Search show for Google?")  # noqa: SLF001
+    ctx_ga4 = copilot._build_stack_context(root, "What does GA4 Search show for Google?")
     assert ctx_ga4["ecom_os_summary"]["google_ads"]["status"] == "ga4_only"
     assert ctx_ga4["ecom_os_summary"]["google_ads"]["has_ga4"] is True
     assert ctx_ga4["ecom_os_summary"]["google_ads"]["ga4_search_sessions"] == 420
     assert ctx_ga4["ecom_os_summary"]["overall_brand"]["google_state"] == "ga4_only"
 
-    sys_prompt = copilot._build_system_prompt(ctx_ga4)  # noqa: SLF001
+    sys_prompt = copilot._build_system_prompt(ctx_ga4)
     for expected in (
         "overall_brand",
         "google_ads",
@@ -624,10 +624,10 @@ def _seed_phase8_outputs(root: Path, *, crawled_at: str = "2026-11-25T10:00:00")
 
 
 def test_phase8_signals_in_cross_desk_summary(tmp_path: Path):
-    from core.engine import experiment_log  # noqa: PLC0415
+    from core.engine import experiment_log
 
     root = _seed_example_brand(tmp_path / "example-brand")
-    _seed_phase8_outputs(root, crawled_at=coherence._now_iso())  # noqa: SLF001
+    _seed_phase8_outputs(root, crawled_at=coherence._now_iso())
     run = experiment_log.create_experiment(root, {
         "title": "Homepage hero quick win", "hypothesis": "A proof line under the hero lifts add to cart",
         "desk": "landing_cro", "mutation_axis": "section_layout", "status": "running",
@@ -674,7 +674,7 @@ def test_phase8_signals_are_read_only_on_an_empty_brand(tmp_path: Path):
 
 
 def test_phase8_stale_snapshot_and_stale_running_test(tmp_path: Path):
-    from core.engine import experiment_log  # noqa: PLC0415
+    from core.engine import experiment_log
 
     root = _seed_example_brand(tmp_path / "example-brand")
     _seed_phase8_outputs(root, crawled_at="2026-01-01T09:00:00")

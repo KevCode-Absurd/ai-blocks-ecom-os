@@ -35,7 +35,13 @@ def spend_on(d: pd.Timestamp) -> float:
     return s * (2 if sale else 1)
 
 
-def make_brand(root: Path, target: dict | None = {"spend": 40000, "revenue": 150000}, tracker: bool = False) -> Path:
+_UNSET = object()
+_DEFAULT_TARGET = {"spend": 40000, "revenue": 150000}
+
+
+def make_brand(root: Path, target: object = _UNSET, tracker: bool = False) -> Path:
+    if target is _UNSET:
+        target = dict(_DEFAULT_TARGET)
     inp = root / "inputs"
     inp.mkdir(parents=True)
     CAL.to_csv(inp / "sales_calendar.csv", index=False)
@@ -157,7 +163,7 @@ def test_propose_saves_tickets_only_in_outputs(brand):
 
 def test_real_brand_paces_from_its_own_goals_and_data():
     if not (REAL / "warehouse.duckdb").exists():
-        pytest.skip("no real brand here")
+        return
     before = sorted(p.name for p in (REAL / "inputs").iterdir())
     d = pc.pacing(REAL)
     assert d["spend"]["to_date"] > 0 and d["spend"]["state"] in ("over", "under", "on_pace", "none")

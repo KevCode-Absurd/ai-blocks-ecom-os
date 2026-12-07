@@ -76,7 +76,7 @@ def post_coherence_pair(root: Path, body: dict, ctx: dict) -> dict:
     if page_id and not lp_text:
         html_path = Path(root) / "outputs" / "landing_desk" / "pages" / f"{page_id}.html"
         if html_path.is_file():
-            ext_title, ext_text = coherence._extract_from_html(  # noqa: SLF001
+            ext_title, ext_text = coherence._extract_from_html(
                 html_path.read_text(encoding="utf-8", errors="replace")
             )
             lp_title = lp_title or ext_title

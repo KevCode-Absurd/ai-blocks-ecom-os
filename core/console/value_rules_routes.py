@@ -78,9 +78,9 @@ def _append(root: Path, t: dict) -> None:
     with _LOG, p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(t, ensure_ascii=False, default=str) + "\n")
     try:   # the warehouse copy (the engine reads it to carry status into value_rules.proposals); the file is the record
-        from core.console import api  # noqa: PLC0415
-        from core.engine import value_rules as vr  # noqa: PLC0415
-        con = api._rw(root)  # noqa: SLF001
+        from core.console import api
+        from core.engine import value_rules as vr
+        con = api._rw(root)
         try:
             vr.ensure_tables(con)
             con.execute("INSERT INTO value_rules.actions VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -88,7 +88,7 @@ def _append(root: Path, t: dict) -> None:
                          t.get("rule_set_id"), t.get("mode"), t.get("result"), json.dumps(t, default=str)])
         finally:
             con.close()
-    except Exception:  # noqa: BLE001  (the warehouse is busy: the jsonl line above is enough)
+    except Exception:
         pass
 
 
@@ -145,8 +145,8 @@ def _clear_cache() -> None:
 
 @get("desk/value-rules")
 def screen(root: Path, q: dict, ctx: dict) -> dict:
-    from core.console import controls  # noqa: PLC0415
-    from core.engine import value_rules as vr  # noqa: PLC0415
+    from core.console import controls
+    from core.engine import value_rules as vr
     root = Path(root)
     key = str(root.resolve())
     sig = _vr_sig(root)
@@ -166,7 +166,7 @@ def screen(root: Path, q: dict, ctx: dict) -> dict:
         if s.get("status") in ("applied", "rolled_back") and s.get("applied_at"):
             try:
                 a["readout"] = vr.readout(root, a["adset_id"], s["applied_at"], be=d.get("breakeven_roas"))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 a["readout"] = {"error": str(e)[:200]}
     d["mode"] = cfg.get("mode")
     d["route"] = cfg.get("route")
@@ -190,7 +190,7 @@ screen.nocache = True   # this module caches on its own mtimes; writes clear imm
 
 @post("desk/value-rules/refresh", role="owner", write=True)
 def refresh(root: Path, body: dict, ctx: dict) -> dict:
-    from core.engine import value_rules as vr  # noqa: PLC0415
+    from core.engine import value_rules as vr
     _clear_cache()
     res = vr.summary(vr.run(root))
     _clear_cache()
@@ -208,8 +208,8 @@ def apply_route(root: Path, body: dict, ctx: dict) -> dict:
 def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | None = None, wait: bool = False) -> dict:
     """One step of the owner's apply flow. runner (tests): an object with run_call and read_status, like
     core.act.mcp_runner; with it the live part runs at once in this thread, so tests never start Claude or reach Meta."""
-    from core.console import controls  # noqa: PLC0415
-    from core.engine import value_rules as vr  # noqa: PLC0415
+    from core.console import controls
+    from core.engine import value_rules as vr
     root = Path(root)
     step = str(body.get("step") or "")
     aid = str(body.get("adset_id") or "").strip()
@@ -264,7 +264,7 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | No
     call = ({"tool": "ads_update_entity", "args": {**base, "fields": json.dumps(fields)}} if fields is not None
             else {"tool": "ads_activate_entity", "args": {**base, "publish_as_active": False}})
     if acct.isdigit():
-        from core.act import mcp_runner  # noqa: PLC0415
+        from core.act import mcp_runner
         mcp_runner.check_allowed(call["tool"], call["args"])   # the whitelist, before anything is written
     plan = {"ticket_id": tid, "op": op, "entity_type": "ad_set", "entity_id": aid, "account_id": acct, "before": before,
             "after": fields or {"published": True}, "mcp": [call],
@@ -274,10 +274,10 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | No
          "campaign_id": item.get("campaign_id"), "rule_set_id": rs, "mode": cfg.get("mode"), "route": cfg.get("route"),
          "calls": [call], "before": before, "rules": item.get("rules") if step == "attach" else None,
          "why": str(body.get("why") or "")[:300]}
-    from core.act import deploy  # noqa: PLC0415
-    from core.console import api  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
-    con = api._rw(root)  # noqa: SLF001
+    from core.act import deploy
+    from core.console import api
+    from core.memory.episodic_ledger import append_event
+    con = api._rw(root)
     try:
         append_event(con, ticket_id=tid, event_type="approved", actor=by,
                      payload={"why": t["why"] or f"Owner chose to {verb} {item.get('adset_name')} on the Value rules screen",
@@ -299,7 +299,7 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | No
             if not r.get("queued"):
                 t.update(status="failed", result=f"not queued: {r.get('why')}")
             else:
-                from core.act import mcp_runner  # noqa: PLC0415
+                from core.act import mcp_runner
                 if runner is not None or mcp_runner.find_claude():
                     t.update(status="running", result=f"running: Claude is about to {verb} {item.get('adset_name')} in Meta")
                 else:
@@ -321,15 +321,15 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | No
 
 def _finish(root: Path, t: dict, runner=None) -> dict:
     """Run the one queued call through a headless Claude, read the ad set back, record the receipt. Never raises."""
-    from core.console import controls  # noqa: PLC0415
-    with controls._LIVE:  # noqa: SLF001  (one live change at a time, with the Ads screen's changes too)
+    from core.console import controls
+    with controls._LIVE:
         return _finish_one(root, t, runner)
 
 
 def _finish_one(root: Path, t: dict, runner=None) -> dict:
-    from core.act import deploy, mcp_runner  # noqa: PLC0415
-    from core.console import api  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.act import deploy, mcp_runner
+    from core.console import api
+    from core.memory.episodic_ledger import append_event
     run = runner or mcp_runner
     root = Path(root)
     call = t["calls"][0]
@@ -360,7 +360,7 @@ def _finish_one(root: Path, t: dict, runner=None) -> dict:
                    else "Meta applied it at once: value rules off on")
         if errs:
             say += f". Meta flagged: {str(errs)[:200]}"
-        con = api._rw(root)  # noqa: SLF001
+        con = api._rw(root)
         try:
             deploy.record_receipt(con, root, t["ticket_id"], receipt, {"status": live.get("status")})
             t.update(status=status, receipt=receipt,
@@ -371,7 +371,7 @@ def _finish_one(root: Path, t: dict, runner=None) -> dict:
                                   "is_draft": staged})
         finally:
             con.close()
-    except Exception as e:  # noqa: BLE001  (off the queue so no later run repeats it unasked)
+    except Exception as e:
         q = root / "outputs" / "act" / "mcp_queue.json"
         try:
             if q.exists():

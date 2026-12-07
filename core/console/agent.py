@@ -45,15 +45,15 @@ def _tick_running(root: Path) -> bool:
 
 
 def info(root: Path) -> dict:
-    from core.alwayson import store, timers, worker  # noqa: PLC0415
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415
+    from core.alwayson import store, timers, worker
+    from core.engine.workspace import AGENT_DIR
     root = Path(root)
     pack_has_it = (AGENT_DIR / "always_on.yaml").exists()
     if not _ready(root):
         return {"ready": False, "pack_has_it": pack_has_it, "pack": AGENT_DIR.name}
     con = store.connect(root)
     k = worker.knobs(root)
-    q = lambda sql, a=(): [dict(r) for r in con.execute(sql, a).fetchall()]  # noqa: E731
+    q = lambda sql, a=(): [dict(r) for r in con.execute(sql, a).fetchall()]
     counts = {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) n FROM events GROUP BY status")}
     ocounts = {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) n FROM outbox GROUP BY status")}
     tm = [{**r, "label": _label(r["kind"])} for r in q("SELECT id, name, kind, note, repeat, at_time, due_at, status, last_fired "
@@ -82,8 +82,8 @@ STOPPED_AFTER_MIN = 45     # no tick for this long while the console is open (so
 def proactive(root: Path, con) -> dict:
     """What the agent does on its own: is it awake, what it is following up, what waits for the digest, what it
     proposed, and how useful the owner found each kind of finding."""
-    from core.alwayson import __main__ as cli, gate, observer  # noqa: PLC0415
-    from core.alwayson import store  # noqa: PLC0415
+    from core.alwayson import __main__ as cli, gate, observer
+    from core.alwayson import store
     last = con.execute("SELECT MAX(at) FROM heartbeat").fetchone()[0]
     age = (store.now() - store.parse(last)).total_seconds() / 60 if last else None
     props = []
@@ -107,7 +107,7 @@ def proactive(root: Path, con) -> dict:
 
 
 def feedback(root: Path, kind: str, useful: bool, by: str) -> dict:
-    from core.alwayson import gate, store  # noqa: PLC0415
+    from core.alwayson import gate, store
     if not re.fullmatch(r"[a-z_]+(:[a-z_+]+)?", kind or ""):
         raise ValueError("kind is like signal:roas_drop or observe:scheduled")
     con = store.connect(root)
@@ -115,7 +115,7 @@ def feedback(root: Path, kind: str, useful: bool, by: str) -> dict:
 
 
 def digest_now(root: Path) -> dict:
-    from core.alwayson import gate, store  # noqa: PLC0415
+    from core.alwayson import gate, store
     return gate.send_digest(store.connect(root), Path(root))
 
 
@@ -127,7 +127,7 @@ def _json(p: Path):
 
 
 def memory_info(root: Path) -> dict:
-    from core.alwayson import memory  # noqa: PLC0415
+    from core.alwayson import memory
     m = memory.folder(root)
     notes = []
     for p in sorted((m / "notes").glob("*.md"), key=lambda p: -p.stat().st_mtime)[:50]:
@@ -198,7 +198,7 @@ def run_now(root: Path) -> dict:
     root = Path(root)
     d = root / "outputs" / "alwayson"
     d.mkdir(parents=True, exist_ok=True)
-    log = open(d / "tick.log", "a", encoding="utf-8")  # noqa: SIM115
+    log = open(d / "tick.log", "a", encoding="utf-8")
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     p = subprocess.Popen([sys.executable, "-m", "core.alwayson", "tick", str(root)], cwd=REPO, stdout=log, stderr=log,
                          creationflags=flags)
@@ -208,7 +208,7 @@ def run_now(root: Path) -> dict:
 
 
 def threading_wait(p, pidfile: Path) -> None:
-    import threading  # noqa: PLC0415
+    import threading
 
     def w():
         p.wait()
@@ -220,7 +220,7 @@ def threading_wait(p, pidfile: Path) -> None:
 
 
 def say(root: Path, text: str, kind: str = "question") -> dict:
-    from core.alwayson import store  # noqa: PLC0415
+    from core.alwayson import store
     text = (text or "").strip()
     if kind not in ("question", "note") or not text:
         raise ValueError("write something, as a question or a note")
@@ -230,8 +230,8 @@ def say(root: Path, text: str, kind: str = "question") -> dict:
 
 
 def add_timer(root: Path, b: dict) -> dict:
-    from core.alwayson import store, timers, worker  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.alwayson import store, timers, worker
+    from core.engine.tuning import Tuning
     kind = b.get("kind", "question")
     if worker.handler_for(kind) is None:
         raise ValueError(f"no handler for {kind}")
@@ -243,14 +243,14 @@ def add_timer(root: Path, b: dict) -> dict:
 
 
 def cancel(root: Path, ref: str) -> dict:
-    from core.alwayson import __main__ as cli  # noqa: PLC0415
+    from core.alwayson import __main__ as cli
     if not re.fullmatch(r"[tem]\d+", ref or ""):
         raise ValueError("ref is t<id>, e<id> or m<id>")
     return {"cancelled": cli.cancel(Path(root), ref)}
 
 
 def save_instructions(root: Path, text: str, by: str) -> dict:
-    from core.alwayson import memory  # noqa: PLC0415
+    from core.alwayson import memory
     m = memory.folder(root)
     text = (text or "").strip()
     if len(text) > 20000:
@@ -263,10 +263,10 @@ def save_instructions(root: Path, text: str, by: str) -> dict:
 
 def set_send(root: Path, on: bool, by: str) -> dict:
     """The owner's sending switch, written to the brand's tuning.yaml the way `core.pack tune` does it."""
-    import yaml  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    import yaml
+    from core.engine.tuning import Tuning
     root = Path(root)
-    msg = Tuning(root)._check("alwayson.send", bool(on))  # noqa: SLF001
+    msg = Tuning(root)._check("alwayson.send", bool(on))
     if msg:
         raise ValueError(msg)
     p = root / "tuning.yaml"
@@ -275,12 +275,12 @@ def set_send(root: Path, on: bool, by: str) -> dict:
     data.setdefault("alwayson", {})["send"] = bool(on)
     header = "".join(l for l in raw.splitlines(True) if l.startswith("#"))
     p.write_text(header + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    from core.alwayson import memory  # noqa: PLC0415
+    from core.alwayson import memory
     with (memory.folder(root) / "progress" / "_instructions_log.md").open("a", encoding="utf-8") as f:
         f.write(f"- {time.strftime('%Y-%m-%d %H:%M')} sending turned {'on' if on else 'off'} by {by}\n")
     return {"send": bool(Tuning(root).get("alwayson.send", False))}
 
 
 def setup(root: Path) -> dict:
-    from core.alwayson import __main__ as cli  # noqa: PLC0415
+    from core.alwayson import __main__ as cli
     return cli.init(Path(root))

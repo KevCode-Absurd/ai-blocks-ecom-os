@@ -941,8 +941,8 @@ def media_plan(brand_root: Path, account_id: str, today: date | None = None, bac
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse  # noqa: PLC0415
-    import sys  # noqa: PLC0415
+    import argparse
+    import sys
     ap = argparse.ArgumentParser(prog="python -m core.connect.meta_mcp")
     sub = ap.add_subparsers(dest="cmd", required=True)
     mp = sub.add_parser("media-plan", help="creatives, images and videos the saved results make known")
@@ -954,7 +954,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(a.brand_folder)
     acct = a.account_id
     if not acct:
-        from core.connect import connections  # noqa: PLC0415
+        from core.connect import connections
         acct = (connections.load(root).get("meta") or {}).get("account_id")
     if not acct:
         print("set meta.account_id in connections.yaml first (or pass --account-id)", file=sys.stderr)

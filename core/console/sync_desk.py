@@ -45,7 +45,7 @@ def _source_freshness(root: Path) -> dict:
     orders_max = None
     cogs_skus = 0
     try:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
             r = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()
             if r and r[0]:
@@ -58,7 +58,7 @@ def _source_freshness(root: Path) -> dict:
                 cogs_skus = int(r3[0])
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     # Today so far: the warehouse's live_today table (outputs/live/today.json only for a brand not moved yet)
@@ -67,9 +67,9 @@ def _source_freshness(root: Path) -> dict:
     live_age_sec = None
     live_has_campaigns = False
     try:
-        from core.console import live_today  # noqa: PLC0415
+        from core.console import live_today
         lv = live_today.today_data(root) or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         lv = {}
     if lv:
         live_at = lv.get("as_of") or lv.get("fetched_at") or lv.get("at")
@@ -216,7 +216,7 @@ def reconcile_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, 
     if (meta_latest and meta_latest < yesterday) or (store_latest and store_latest < yesterday):
         return True, "missing_yesterday"
 
-    from core.alwayson import autosync  # noqa: PLC0415
+    from core.alwayson import autosync
     if autosync.running(root):
         return False, ""
     if not autosync.yesterday_final(root, now_dt.date()):
@@ -254,7 +254,7 @@ def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = Tr
         st["last_attempt_at"] = datetime.now().isoformat(timespec="seconds")
         st["last_phase"] = "manual" if force else phase
         _save_reconcile_state(root, st)
-        from core.alwayson import autosync  # noqa: PLC0415
+        from core.alwayson import autosync
         res = autosync.run(root, "nightly")      # the nightly close the worker would run: yesterday final, in place
         ok_run = autosync.ok(res)
         fresh_after = _source_freshness(root)
@@ -277,7 +277,7 @@ def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = Tr
 
 def reconcile_due_brands(active_root: Path, *, now: datetime | None = None) -> list[str]:
     """Check all configured brands and reconcile any that are due (00:05 close / 06:15 settle) in a background thread."""
-    global _RECONCILE_RUNNING  # noqa: PLW0603
+    global _RECONCILE_RUNNING
     now_dt = now or datetime.now()
     brands = _discover_brands(active_root)
     due_list: list[tuple[Path, str]] = []
@@ -293,7 +293,7 @@ def reconcile_due_brands(active_root: Path, *, now: datetime | None = None) -> l
         _RECONCILE_RUNNING = True
 
     def _worker():
-        global _RECONCILE_RUNNING  # noqa: PLW0603
+        global _RECONCILE_RUNNING
         try:
             for b, _ph in due_list:
                 reconcile_brand(b, force=True, include_today=True, wait=True)
@@ -308,18 +308,18 @@ def reconcile_due_brands(active_root: Path, *, now: datetime | None = None) -> l
 def intraday_every_min(root: Path) -> int:
     """Minutes between automatic refreshes of today's numbers for this brand (0 = off)."""
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         return max(0, int(Tuning(Path(root)).get("sync.intraday_refresh_min", INTRADAY_DEFAULT_MIN)))
-    except Exception:  # noqa: BLE001  (a broken tuning.yaml keeps the default)
+    except Exception:
         return INTRADAY_DEFAULT_MIN
 
 
 def _today_as_of(root: Path, now_dt: datetime) -> datetime | None:
     """When today's numbers in the warehouse (live_today) were taken, or None when there are none for today."""
     try:
-        from core.console import live_today  # noqa: PLC0415
+        from core.console import live_today
         lv = live_today.today_data(Path(root))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     if not isinstance(lv, dict) or str(lv.get("date") or "")[:10] != now_dt.date().isoformat():
         return None
@@ -343,10 +343,10 @@ def intraday_needed(root: Path, *, now: datetime | None = None) -> tuple[bool, s
         return False, "off"
     if _RECONCILE_RUNNING or controls.REFRESH.get("state") == "running":
         return False, "busy"
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     if live_today.brand_state(root).get("state") == "running":
         return False, "busy"
-    from core.alwayson import autosync  # noqa: PLC0415
+    from core.alwayson import autosync
     if autosync.running(root):
         return False, "busy"
     step = timedelta(minutes=every)
@@ -367,8 +367,8 @@ def refresh_intraday_if_due(root: Path, *, now: datetime | None = None, refreshe
 
     Skips quietly when no read-only Meta route exists for the brand (no token and no Claude). Under the test suite
     (ECOMOS_AI_OFF set) the real refresh never starts from the timer: a test passes its own `refresher`."""
-    import os  # noqa: PLC0415
-    from core.console import live_today  # noqa: PLC0415
+    import os
+    from core.console import live_today
     root = Path(root)
     if refresher is None and os.environ.get("ECOMOS_AI_OFF"):
         return {"started": False, "reason": "ai_off"}
@@ -380,11 +380,11 @@ def refresh_intraday_if_due(root: Path, *, now: datetime | None = None, refreshe
         _INTRADAY_LAST_TRY[str(root.resolve())] = now_dt
     if has_claude is None:
         def has_claude() -> bool:
-            from core.act import mcp_runner  # noqa: PLC0415
+            from core.act import mcp_runner
             return bool(mcp_runner.find_claude())
     try:
         how = live_today.meta_route(root, has_claude)
-    except Exception:  # noqa: BLE001  (a broken connections.yaml: the Refresh button shows the reason)
+    except Exception:
         return {"started": False, "reason": "no_route"}
     if not how.get("route"):
         return {"started": False, "reason": "no_route"}
@@ -416,7 +416,7 @@ def status(root: Path) -> dict:
     root = Path(root)
     base = controls.refresh_status(root)
     fresh = _source_freshness(root)
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     live_state = live_today.brand_state(root)
     rec = _load_reconcile_state(root)
     due, phase = reconcile_needed(root)
@@ -439,7 +439,7 @@ def status(root: Path) -> dict:
 def trigger_live(root: Path, body: dict | None = None) -> dict:
     """Fast live Meta sync: active campaigns/adsets/ads + today's account & campaign metrics + store orders.
     Skips if already fresh within max_age_sec unless force=True."""
-    from core.console import live_today  # noqa: PLC0415
+    from core.console import live_today
     root = Path(root)
     body = body or {}
     force = bool(body.get("force", True))
@@ -466,10 +466,10 @@ def trigger_all(root: Path, body: dict | None = None) -> dict:
     res = controls.refresh(Path(root), local=local)       # today is part of the same pull (core/alwayson/autosync)
     # Auto-create or weekly-refresh brand playbooks in background (non-blocking)
     try:
-        import threading  # noqa: PLC0415
-        from core.console import playbooks  # noqa: PLC0415
+        import threading
+        from core.console import playbooks
         threading.Thread(target=lambda: playbooks.refresh_if_due(Path(root)), daemon=True).start()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {**res, **_source_freshness(Path(root))}
 

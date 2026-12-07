@@ -83,9 +83,9 @@ class Recorder(BaseCallbackHandler):
 def _picked(root: Path, a) -> dict:
     """Settings > Models for the long reviews (core/models.py), unless --engine / --model were given. Sets a.engine."""
     try:
-        from core import models  # noqa: PLC0415
+        from core import models
         c = models.choice(root, "deep_jobs")
-    except Exception:  # noqa: BLE001
+    except Exception:
         c = {"provider": "anthropic", "connection": "plan", "model": ""}
     if a.engine is None:
         a.engine = "subscription" if c["provider"] == "anthropic" and c["connection"] == "plan" else "deepagents"
@@ -93,7 +93,7 @@ def _picked(root: Path, a) -> dict:
         return {}
     if a.engine == "subscription":
         return {"model": c["model"]} if c["provider"] == "anthropic" else {}
-    from core import models  # noqa: PLC0415
+    from core import models
     return {"model": models.langchain_id(c), "provider": c["provider"]}
 
 
@@ -136,12 +136,12 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     status, extra = "ok", {}
     if a.engine == "subscription":
-        from core.runtime.subscription import run_subscription  # noqa: PLC0415
+        from core.runtime.subscription import run_subscription
 
         model = model.split(":", 1)[-1]
         try:
             rec = run_subscription(ctx, model, ask, audit, run_dir, max_turns=a.max_model_calls)
-        except Exception as e:  # noqa: BLE001 - keep the audit even when the run dies
+        except Exception as e:
             rec = {"tool_calls": [], "auth": None, "result": None}
             status = f"error: {type(e).__name__}: {e}"
             print(status, file=sys.stderr)
@@ -165,9 +165,9 @@ def main(argv: list[str] | None = None) -> int:
         if key and not os.environ.get(key):
             print(f"{key} is not set. Set it in your own shell or in the repo's .env (gitignored), then run again.")
             return 3
-        from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: PLC0415 - only needed for API runs
+        from langgraph.checkpoint.sqlite import SqliteSaver
 
-        from core.runtime.agent import build_agent  # noqa: PLC0415
+        from core.runtime.agent import build_agent
 
         saver = SqliteSaver(sqlite3.connect(str(agent_dir(ctx) / "checkpoints.sqlite"), check_same_thread=False))
         agent = build_agent(ctx, model, checkpointer=saver, audit=audit, model_call_limit=a.max_model_calls)
@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
                 for update in agent.stream({"messages": [{"role": "user", "content": ask}]}, config=config, stream_mode="updates"):
                     tf.write(json.dumps(update, default=str, ensure_ascii=False) + "\n")
                     tf.flush()
-            except Exception as e:  # noqa: BLE001 - keep the audit even when the run dies
+            except Exception as e:
                 status = f"error: {type(e).__name__}: {e}"
                 print(status, file=sys.stderr)
         tool_calls, usage = rec_cb.tool_calls, rec_cb.usage
@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     # The owner's full report embeds the brief, which the agent writes after the record-keeper step: rebuild it now.
     rep_script = AGENT_DIR / "skills" / "record-keeper" / "scripts" / "build_owner_report.py"
     if rep_script.exists() and brief.exists() and brief.stat().st_mtime >= t0:
-        import subprocess  # noqa: PLC0415
+        import subprocess
         rc = subprocess.run([sys.executable, str(rep_script), str(ws.root)], capture_output=True, text=True, encoding="utf-8",
                             errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         report["owner_report"] = {"path": "outputs/report/index.html", "ok": rc.returncode == 0,

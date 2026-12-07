@@ -117,7 +117,7 @@ def test_auto_capture_matches_saved_results_to_the_plan(tmp_path):
         f.write_text(json.dumps(d))
         os.utime(f, (1000 + t, 1000 + t))
 
-    ad = lambda d: _ent(d, 50, id="a1", name="x", campaign_id="1", adset_id="s1")  # noqa: E731
+    ad = lambda d: _ent(d, 50, id="a1", name="x", campaign_id="1", adset_id="s1")
     put("paged", [ad(d) for d in _days()], cursor=True, t=1)
     put("half1", [ad(d) for d in _days("2026-10-01", "2026-10-10")], t=2)
     put("half2", [ad(d) for d in _days("2026-10-11", "2026-10-21")], t=3)

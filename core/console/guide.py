@@ -189,9 +189,9 @@ def render(md: str) -> dict:
 def confidence_rule() -> str:
     """The confidence rule as the insights engine states it (CONFIDENCE_RULE), else the PRD's wording."""
     try:
-        from core.console import insights  # noqa: PLC0415
+        from core.console import insights
         rule = getattr(insights, "CONFIDENCE_RULE", None)
-    except Exception:  # noqa: BLE001  (not built yet, or failing to import: the guide still renders)
+    except Exception:
         rule = None
     if not rule:
         return CONFIDENCE_FALLBACK
@@ -475,5 +475,5 @@ def html_page() -> str:
 
 
 @page("/guide")
-def guide_page(root: Path) -> str:   # noqa: ARG001  (the same guide for every brand)
+def guide_page(root: Path) -> str:
     return html_page()

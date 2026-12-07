@@ -124,7 +124,7 @@ def payment_of(v) -> str:
 
 
 def postal_prefix(code, n: int = 3) -> str | None:
-    from core.capi import postal_prefix as pp  # noqa: PLC0415  (one definition, shared with the profit value)
+    from core.capi import postal_prefix as pp
     return pp(code, n)
 
 
@@ -133,7 +133,7 @@ def postal_prefix(code, n: int = 3) -> str | None:
 def source(root: Path) -> dict:
     """Is shipping data connected? {connected, route, file, rows, newest}."""
     root = Path(root)
-    import yaml  # noqa: PLC0415
+    import yaml
     cp = root / "connections.yaml"
     try:
         cn = (yaml.safe_load(cp.read_text(encoding="utf-8")) or {}) if cp.exists() else {}
@@ -153,10 +153,10 @@ def _orders_from_warehouse(root: Path):
     db = Path(root) / "warehouse.duckdb"
     if not db.exists():
         return None, None
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     try:
         con = connect(db, read_only=True)
-    except Exception:  # noqa: BLE001  (busy: the caller falls back to the files)
+    except Exception:
         return None, None
     try:
         have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='main'").fetchall()}
@@ -177,14 +177,14 @@ def _orders_from_files(root: Path):
     f = root / "inputs" / "shipments.csv"
     if not f.exists():
         return None, None
-    from core.connect.landing import read  # noqa: PLC0415
+    from core.connect.landing import read
     sh = clean(read(f))
     sh = typed(sh)
     o = None
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.engine.workspace import Workspace
     try:
         g, _ = Workspace(root).lines_with_gp()
-    except Exception:  # noqa: BLE001
+    except Exception:
         g = None
     if g is not None and len(g):
         g = g.assign(utm_campaign=g.get("utm_campaign"), order_date=pd.to_datetime(g.order_ts).dt.date)
@@ -256,7 +256,7 @@ def wilson(k: float, n: float, z: float = 1.96) -> tuple[float | None, float | N
 
 def _costs(root: Path) -> dict:
     """The brand's own loss numbers (as entered, even for a loss switched off: this is what the data shows)."""
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     rows = pp.for_brand(root)
 
     def num(k, d):
@@ -328,15 +328,15 @@ def campaign_names(root: Path) -> dict[str, str]:
     db = Path(root) / "warehouse.duckdb"
     if not db.exists():
         return {}
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     try:
         con = connect(db, read_only=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     try:
         rows = con.execute("SELECT entity_id, any_value(entity_name) FROM main.meta_daily_insights WHERE level='campaign' "
                            "GROUP BY 1").fetchall()
-    except Exception:  # noqa: BLE001
+    except Exception:
         rows = []
     finally:
         con.close()
@@ -354,10 +354,10 @@ def _meta_window(root: Path, days: int = 90) -> dict:
     out = {"roas": None, "regions": {}, "spend": None}
     if not db.exists():
         return out
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     try:
         con = connect(db, read_only=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return out
     try:
         r = con.execute("""SELECT sum(spend), sum(purchase_value) FROM main.meta_daily_insights WHERE level='account'
@@ -373,7 +373,7 @@ def _meta_window(root: Path, days: int = 90) -> dict:
                                                  FROM raw.meta_account_monthly_by_region)
                                  GROUP BY 1""").fetchall()
             out["regions"] = {_norm(a): {"name": a, "spend": float(b or 0), "value": float(c or 0)} for a, b, c in reg if b}
-    except Exception:  # noqa: BLE001  (an older warehouse: no ROAS, so no exclusion tickets)
+    except Exception:
         pass
     finally:
         con.close()
@@ -382,19 +382,19 @@ def _meta_window(root: Path, days: int = 90) -> dict:
 
 def _breakeven(root: Path) -> float | None:
     try:
-        from core.sim.run import breakeven  # noqa: PLC0415
+        from core.sim.run import breakeven
         return breakeven(Path(root))
-    except BaseException:  # noqa: BLE001  (SystemExit when there is no retro yet)
+    except BaseException:
         return None
 
 
 def settings(root: Path) -> dict:
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         t = Tuning(root)
         return {"min_orders": int(t.get("shipping.min_orders", 30) or 30), "min_pincode_orders": int(t.get("shipping.min_pincode_orders", 10) or 10),
                 "days": int(t.get("shipping.days", 180) or 180)}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {"min_orders": 30, "min_pincode_orders": 10, "days": 180}
 
 
@@ -460,9 +460,9 @@ def analyse(root: Path, today: date | None = None, breakeven: float | None = Non
             into.append({"campaign": r["key"], "share": share, "orders": r["orders"]})
     into.sort(key=lambda x: -x["share"] * x["orders"])
     try:
-        from core.engine.workspace import Workspace  # noqa: PLC0415
+        from core.engine.workspace import Workspace
         mode = Workspace(root).margin_mode()
-    except Exception:  # noqa: BLE001
+    except Exception:
         mode = "ROAS_MER_FALLBACK"
     r = {"connected": True, "currency": ws_currency, "margin_mode": mode, "min_orders": min_orders, "days": days, "lead": lead,
          "lead_label": LEAD_LABEL[lead], "account_rate": acct, "summary": summary, "by": by, "campaign_into_flagged": into[:8],
@@ -646,7 +646,9 @@ def cod_off(d: pd.DataFrame, r: dict, cfg: dict, k: dict, cur: str) -> dict:
     rows.sort(key=lambda x: (-x["ci_low"], -x["cod_orders"]))
     buf = io.StringIO()
     if rows:
-        pd.DataFrame(rows).to_csv(buf, index=False)
+        from core.common import render_safe_csv
+        headers = list(rows[0].keys())
+        buf.write(render_safe_csv(headers, [[r[h] for h in headers] for r in rows]))
     text = (f"Switch off cash on delivery (or ask for prepaid) on {len(rows)} pincode(s) where COD orders come back far more "
             f"than the {acct:.0%} average: " + ", ".join(f"{x['pincode']} ({x['rto_rate']:.0%} of {x['cod_orders']})" for x in rows[:6])
             + (" ..." if len(rows) > 6 else "") + ". The list is a CSV for your store or courier settings "

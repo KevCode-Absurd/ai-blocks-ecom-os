@@ -209,7 +209,7 @@ def to_md(r: dict) -> str:
 
 
 def propose(brand_root: Path, r: dict) -> list[str]:
-    from core import expert as ex  # noqa: PLC0415
+    from core import expert as ex
 
     seen = {e.get("source") for e in ex.state(brand_root)}
     added = []

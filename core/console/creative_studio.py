@@ -255,14 +255,14 @@ def _call_analysis_json(
     """Call the Settings-configured creative_analysis model (default Gemini 4 Hydrogen/Neon) and return (parsed_dict, model_name)."""
     root = Path(root)
     cfg = models.creative_analysis_choice(root)
-    explicit = bool((models._load(root).get("tasks") or {}).get("creative_analysis"))  # noqa: SLF001
+    explicit = bool((models._load(root).get("tasks") or {}).get("creative_analysis"))
 
     def _run_gemini(pref_models: list[str]) -> tuple[dict | None, str]:
-        key = launch_studio._gemini_key(root)  # noqa: SLF001
+        key = launch_studio._gemini_key(root)
         if not key:
             return None, ""
         model_list = list(dict.fromkeys([str(m).strip() for m in pref_models if str(m or "").strip()]))
-        meta = launch_studio._gemini_json(  # noqa: SLF001
+        meta = launch_studio._gemini_json(
             key,
             [{"text": prompt_text}],
             timeout=timeout,
@@ -316,8 +316,8 @@ def _fetch_reference_creatives(root: Path, limit: int = 40) -> list[dict]:
     )
 
     try:
-        con = api._ro(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        con = api._ro(root)
+    except Exception:
         return []
 
     out: list[dict] = []
@@ -338,7 +338,7 @@ def _fetch_reference_creatives(root: Path, limit: int = 40) -> list[dict]:
         if "ad_elements" in tbls:
             try:
                 e_cols = {r[0] for r in con.execute("DESCRIBE main.ad_elements").fetchall()}
-            except Exception:  # noqa: BLE001
+            except Exception:
                 e_cols = set()
 
         def _csel(col: str, alias: str | None = None) -> str:
@@ -410,7 +410,7 @@ def _fetch_reference_creatives(root: Path, limit: int = 40) -> list[dict]:
                 "talent": _clean_str(rec.get("talent"), 60),
                 "product_category": _clean_str(rec.get("product_category"), 60),
             })
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         con.close()
@@ -429,7 +429,7 @@ def _match_reference_creatives(pool: list[dict], camp: dict, k: int = 2) -> list
     ang_toks = _kw_tokens(f"{camp.get('angle', '')} {camp.get('one_line_hook', '')} {camp.get('strategy_track', '')}")
     lp = camp.get("suggested_landing_page") if isinstance(camp.get("suggested_landing_page"), dict) else {}
     camp_lp_url = _clean_url(lp.get("url") or camp.get("destination_url"))
-    camp_lp_path = playbooks._norm_lp_path(camp_lp_url) if camp_lp_url else ""  # noqa: SLF001
+    camp_lp_path = playbooks._norm_lp_path(camp_lp_url) if camp_lp_url else ""
     camp_lp_toks = _kw_tokens(camp_lp_path.replace("/", " ").replace("-", " "))
 
     scored: list[tuple[float, dict, str]] = []
@@ -462,7 +462,7 @@ def _match_reference_creatives(pool: list[dict], camp: dict, k: int = 2) -> list
 
         ad_url = _clean_url(ad.get("destination_url"))
         if camp_lp_path and ad_url:
-            ad_path = playbooks._norm_lp_path(ad_url)  # noqa: SLF001
+            ad_path = playbooks._norm_lp_path(ad_url)
             if ad_path == camp_lp_path:
                 score += 3.5
                 reasons.append("Same landing page")
@@ -554,8 +554,8 @@ def _compute_element_lifts(root: Path, lookback_days: int | None = None, cfg: di
         "flop_ads": [],
     }
     try:
-        con = api._ro(root)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        con = api._ro(root)
+    except Exception:
         return out
 
     try:
@@ -576,7 +576,7 @@ def _compute_element_lifts(root: Path, lookback_days: int | None = None, cfg: di
         existing_cols = set()
         try:
             existing_cols = {r[0] for r in con.execute("DESCRIBE main.ad_elements").fetchall()}
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         lifts = []
@@ -601,7 +601,7 @@ def _compute_element_lifts(root: Path, lookback_days: int | None = None, cfg: di
                     GROUP BY 1
                     HAVING SUM(spend) >= {max(8000, min_sp)} AND COUNT(*) >= 3
                 """).fetchall()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 continue
             for val, n_ads, sp, rv, pu in rows:
                 sval = _clean_str(val)
@@ -656,7 +656,7 @@ def _compute_element_lifts(root: Path, lookback_days: int | None = None, cfg: di
             win_pool = [r for r in ad_rows if (r["purchases"] >= 1 if req_purch else True)]
             out["top_ads"] = sorted(win_pool, key=lambda x: -x["roas"])[:14]
             out["flop_ads"] = sorted(ad_rows, key=lambda x: (x["roas"], -x["spend"]))[:10]
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     finally:
         con.close()
@@ -802,7 +802,7 @@ def _brand_category_slots(root: Path, analysis: dict, lp_summary: dict) -> list[
 
     for u in (lp_summary.get("top_urls") or []):
         if isinstance(u, dict) and u.get("lp_type") in ("category_collection", "product_pdp"):
-            _add(playbooks._url_slug_title(str(u.get("url") or "")))  # noqa: SLF001
+            _add(playbooks._url_slug_title(str(u.get("url") or "")))
 
     site = _read_json(Path(root) / "playbooks" / "website_context.json", {})
     for cat in (site.get("categories") or [])[:15]:
@@ -1163,14 +1163,14 @@ def current_prices(root: Path) -> str:
     """Today's selling prices for prompts: the setup interview's price list, else the price table in the brand's
     products file. Empty when neither exists (the prompt then says nothing about price)."""
     try:
-        import yaml  # noqa: PLC0415
+        import yaml
         ans = Path(root) / "setup" / "answers.yaml"
         rows = ((yaml.safe_load(ans.read_text(encoding="utf-8")) or {}).get("answers") or {}).get("price_list") if ans.exists() else None
         rows = rows.get("value") if isinstance(rows, dict) else rows
         if rows:
             return "\n".join(f"- {r.get('product')}: {r.get('price')}" + (f" (since {r['since']})" if r.get("since") else "")
                              for r in rows if isinstance(r, dict) and r.get("product"))[:1200]
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     p = Path(root) / "brand_brain" / "02_products.md"
     if p.exists():
@@ -1361,7 +1361,7 @@ def generate_test_campaigns(root: Path, body: dict | None = None) -> dict:
 
     # Speed optimization: split >=12 ideas into 3 parallel batches of 6 (e.g. 6+6+6=18) on Gemini Hydrogen/Neon (~14-20s total, zero MAX_TOKENS!)
     if count >= 12:
-        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+        from concurrent.futures import ThreadPoolExecutor
         n1 = count // 3
         n2 = (count - n1) // 2
         n3 = count - n1 - n2
@@ -2053,7 +2053,7 @@ def export_brief_gdoc(root: Path, body: dict) -> dict:
     html_path.write_text(html_doc, encoding="utf-8")
 
     folder_id = _clean_str(body.get("folder_id")) or _clean_str(
-        models._env(root).get("GOOGLE_DRIVE_BRIEF_FOLDER_ID")  # noqa: SLF001
+        models._env(root).get("GOOGLE_DRIVE_BRIEF_FOLDER_ID")
     )
     gdrive_bin = shutil.which("gdrive")
     gdrive_err = None
@@ -2093,7 +2093,7 @@ def export_brief_gdoc(root: Path, body: dict) -> dict:
                 gdrive_err = "Unexpected response from gdrive CLI."
             else:
                 gdrive_err = _clean_str(proc.stderr or proc.stdout, 200) or f"gdrive exited with code {proc.returncode}"
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             gdrive_err = str(exc)[:200]
 
     return {

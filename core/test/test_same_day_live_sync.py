@@ -14,9 +14,8 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 
-import duckdb
 
-from core.console import controls, copilot, desk, insights, live_today, manager, sync_desk
+from core.console import controls, copilot, desk, insights, manager, sync_desk
 
 
 def _make_brand(tmp_path: Path) -> Path:
@@ -179,14 +178,14 @@ def test_same_day_campaign_visible_in_controls_overview_manager_and_atlas(tmp_pa
     assert [r["id"] for r in mgr_adsets["rows"]] == ["9002"]
 
     # 5. Atlas AI context includes BOTH active sale campaigns (1001 and 9001) + today_live.campaigns
-    ctx = copilot._build_stack_context(root, "Turn off all sale campaigns at midnight")  # noqa: SLF001
+    ctx = copilot._build_stack_context(root, "Turn off all sale campaigns at midnight")
     camp_ids = {c["id"] for c in ctx["campaigns"] if str(c.get("status")).upper() == "ACTIVE"}
     assert "1001" in camp_ids and "9001" in camp_ids
     assert any(c["id"] == "9001" and c.get("launched_today") for c in ctx["campaigns"])
     assert any(c["id"] == "9001" and c.get("spend") == 2500.0 for c in ctx["today_live"]["campaigns"])
 
     # 6. controls.create() can pause AND change budget on net-new campaign 9001 without "no campaign in the warehouse"
-    ent = controls._entity(root, "campaign", "9001")  # noqa: SLF001
+    ent = controls._entity(root, "campaign", "9001")
     assert ent["name"] == "TOF _ Sale - Last Day - Today" and ent["budget"] == 6000.0
     ticket = controls.create(root, {"level": "campaign", "entity_id": "9001", "action": "pause", "why": "Test pause"})
     assert ticket["entity_id"] == "9001" and ticket["action"] == "pause" and ticket["status"] == "dry_run"
@@ -247,7 +246,7 @@ def test_creative_studio_respects_never_allowed_guardrails(tmp_path):
     )
     rules = creative_studio.never_allowed_rules(tmp_path)
     assert "countdowns" in rules.lower() and "deadline urgency" in rules.lower()
-    prompt = creative_studio._build_campaigns_prompt(  # noqa: SLF001
+    prompt = creative_studio._build_campaigns_prompt(
         5, "Maximize ROAS", "", 3000, {}, {}, {}, {}, prices="- Kit: ₹2,799", never_allowed=rules,
     )
     assert "BRAND GUARDRAILS" in prompt

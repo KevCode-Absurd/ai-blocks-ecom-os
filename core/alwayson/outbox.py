@@ -76,11 +76,11 @@ def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict 
                       (store.iso(store.now()),)).fetchall()
     if not due:      # most ticks: nothing to send, so skip loading the senders (core.act.refresh pulls in pandas)
         return n
-    from core.act import notify, refresh  # noqa: PLC0415
-    from core.alwayson import notifications  # noqa: PLC0415
+    from core.act import notify, refresh
+    from core.alwayson import notifications
     cfg = cfg if cfg is not None else notify.load_config(root)
     env = env if env is not None else refresh.env(root)
-    post = post or notify._post  # noqa: SLF001
+    post = post or notify._post
     brief_on = notifications.brief_mode(root)
     for r in due:
         keys = r.keys()
@@ -101,7 +101,7 @@ def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict 
             continue
         try:
             if ch == "email":
-                (smtp or notify._smtp)(env, cfg, {"subject": body["subject"], "body": body["text"],  # noqa: SLF001
+                (smtp or notify._smtp)(env, cfg, {"subject": body["subject"], "body": body["text"],
                                                   **({"html": body["html"]} if body.get("html") else {})})
             else:
                 res = post(url, body, headers)
@@ -111,7 +111,7 @@ def dispatch(con, root: Path, *, send: bool, cfg: dict | None = None, env: dict 
                         (store.iso(store.now()), ch, r["id"]))
             memory.mark_reported(root, r["text"])
             n["sent"] += 1
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             a = r["attempts"] + 1
             if a > len(BACKOFF):
                 con.execute("UPDATE outbox SET status='dead', attempts=?, error=? WHERE id=?", (a, str(e)[:500], r["id"]))

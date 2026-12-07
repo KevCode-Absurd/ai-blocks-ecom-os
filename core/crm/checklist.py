@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from core.pack.setup import _env_has, _sourced, checklist as setup_steps  # noqa: PLC2701
+from core.pack.setup import _env_has, _sourced, checklist as setup_steps
 
 
 def _yaml(p: Path) -> dict:
@@ -33,14 +33,14 @@ def _newest_meta_day(ws: Path) -> str | None:
     if not wh.exists():
         return None
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         con = duckdb.connect(str(wh), read_only=True)
         try:
             v = con.execute("SELECT max(date) FROM main.meta_daily_insights").fetchone()[0]
         finally:
             con.close()
         return str(v)[:10] if v else None
-    except Exception:  # noqa: BLE001  (busy or not built yet: the file's own date stands in)
+    except Exception:
         return date.fromtimestamp(wh.stat().st_mtime).isoformat()
 
 
@@ -49,7 +49,7 @@ def access_checklist(ws: Path, mode: str | None = None, today: date | None = Non
     b = ws.name
     today = today or date.today()
     conn = _yaml(ws / "connections.yaml")
-    env = lambda k: _env_has(ws, k)  # noqa: E731  (presence only)
+    env = lambda k: _env_has(ws, k)
     items: list[dict] = []
 
     def add(id_, group, title, ok, detail, fix="", optional=False, stale=False, screen=None):
@@ -112,18 +112,18 @@ def access_checklist(ws: Path, mode: str | None = None, today: date | None = Non
     add("brand_brain", "Data", "Brand Brain", len(sourced) >= 2 and _sourced(bb / "09_economics.md"),
         f"{len(sourced)} of {total_bb} files have sourced facts" + ("" if _sourced(bb / "09_economics.md") else "; margins missing"),
         f"in Claude Code: /onboard {b}", screen="brandbrain")
-    from core.pack import intake as pack_intake  # noqa: PLC0415
+    from core.pack import intake as pack_intake
     try:
         st = pack_intake.status(ws)
         answered = len(st.get("answered") or [])
         asked = answered + len(st.get("open") or [])
-    except Exception:  # noqa: BLE001
+    except Exception:
         answered, asked = 0, 0
     add("interview", "Data", "Setup answers", bool(asked) and answered >= asked * 0.6,
         f"{answered} of {asked} questions answered" if asked else "Not started", f"python -m core.pack intake {b} next", optional=True, screen="setup")
 
     # ---- running
-    from core.act.mcp_runner import find_claude  # noqa: PLC0415
+    from core.act.mcp_runner import find_claude
     add("claude", "Running", "Claude Code", bool(find_claude()), "Found on this computer" if find_claude() else "Not found on this computer",
         "install Claude Code and sign in to your Claude plan (no API key)")
     tick = ws / "outputs" / "alwayson" / "last_tick.json"
@@ -132,11 +132,11 @@ def access_checklist(ws: Path, mode: str | None = None, today: date | None = Non
         ("Last woke " + (f"{t_age:.0f} hours ago" if t_age is not None and t_age >= 1 else "within the hour") if t_age is not None
          else "Set up, not scheduled yet") if (ws / "alwayson.db").exists() else "Not set up",
         f"python -m core.alwayson init {b}", stale=bool(t_age is not None and t_age > 26), screen="agent")
-    from core.console.access import password_info  # noqa: PLC0415
+    from core.console.access import password_info
     pw = password_info(ws)["set"]
     add("password", "Running", "Console password", pw, "Set" if pw else "Not set: needed before the web link",
         f"python -m core.console.access password clients/{b}", optional=True, screen="people")
-    from core.console.founder_routes import founder_on  # noqa: PLC0415
+    from core.console.founder_routes import founder_on
     if mode == "founder" or (ws / "founder.yaml").exists():
         add("founder", "Running", "Founder money view", founder_on(ws), "On" if founder_on(ws) else "Off: founder.yaml is missing or off",
             f"in Claude Code: /setup (founder questions), or write clients/{b}/founder.yaml", optional=mode != "founder", screen="founder")

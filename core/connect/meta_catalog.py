@@ -81,13 +81,13 @@ def _columns(path: Path, cols: tuple[str, ...]) -> pd.DataFrame | None:
 
 
 def _state(root: Path) -> dict:
-    return meta_structure._state(_meta(root)).get("catalog") or {}  # noqa: SLF001
+    return meta_structure._state(_meta(root)).get("catalog") or {}
 
 
 def _save_state(root: Path, cat: dict) -> None:
-    st = meta_structure._state(_meta(root))  # noqa: SLF001
+    st = meta_structure._state(_meta(root))
     st["catalog"] = cat
-    meta_structure._save_state(_meta(root), st)  # noqa: SLF001
+    meta_structure._save_state(_meta(root), st)
 
 
 def norm_availability(v) -> str:
@@ -110,7 +110,7 @@ def product_id_of(v) -> tuple[str, str]:
 def catalog_campaigns(root: Path) -> dict[str, str]:
     """Live campaign id -> its catalogue id (campaigns.csv product_catalog_id, else an ad set's promoted_object)."""
     root = Path(root)
-    live = meta_structure._live(root)  # noqa: SLF001
+    live = meta_structure._live(root)
     ids = {str(c.get("id")) for c in live["campaign"] if c.get("id")}
     if not ids:
         return {}
@@ -170,7 +170,7 @@ def delivery(root: Path) -> pd.DataFrame | None:
 def _incoming_inputs(root: Path, items: tuple[str, ...]) -> list[dict]:
     out = []
     for it in items:
-        out += [(raw.get("input") or {}) for _, raw in meta_structure._incoming(root, it)]  # noqa: SLF001
+        out += [(raw.get("input") or {}) for _, raw in meta_structure._incoming(root, it)]
     return out
 
 
@@ -261,9 +261,9 @@ def plan_items(root: Path, account_id: str, today: date | None = None) -> list[d
         cat = str(r.get("catalog_id") or "")
         if cat.isdigit() and cat not in snap and rid not in fresh_rids and rid not in asked_r:
             by_cat.setdefault(cat, []).append(rid)
-    part = meta_structure._next_part(root, "catalog_products")  # noqa: SLF001
+    part = meta_structure._next_part(root, "catalog_products")
     for cat, rids in by_cat.items():
-        for chunk in meta_structure._chunks(rids, RETAILER_IDS_PER_CALL):  # noqa: SLF001
+        for chunk in meta_structure._chunks(rids, RETAILER_IDS_PER_CALL):
             items.append({"item": "catalog_products", "part": part, "tool": "ads_catalog_list_products",
                           "args": _list_args(cat, retailer_filter(chunk)), "window": [str(today), str(today)],
                           "why": f"{len(chunk)} product(s) we hid in the catalogue: are they back in stock?"})
@@ -274,7 +274,7 @@ def plan_items(root: Path, account_id: str, today: date | None = None) -> list[d
 def _delivered_ids(root: Path, today: date) -> dict[str, str]:
     """product id -> campaign id, from delivery results saved but not folded in yet, else the held file's window."""
     out: dict[str, str] = {}
-    inc = meta_structure._incoming(root, "catalog_delivery")  # noqa: SLF001
+    inc = meta_structure._incoming(root, "catalog_delivery")
     if inc:
         for _, raw in inc:
             for r in delivery_rows(raw):
@@ -320,9 +320,9 @@ def followup_items(root: Path, account_id: str, today: date | None = None) -> li
         else:
             want_p.append((pid, cat))
     items: list[dict] = []
-    part = meta_structure._next_part(root, "catalog_lookup")  # noqa: SLF001
+    part = meta_structure._next_part(root, "catalog_lookup")
     for cat, rids in want_r.items():
-        for chunk in meta_structure._chunks(sorted(set(rids)), RETAILER_IDS_PER_CALL):  # noqa: SLF001
+        for chunk in meta_structure._chunks(sorted(set(rids)), RETAILER_IDS_PER_CALL):
             items.append({"item": "catalog_lookup", "part": part, "tool": "ads_catalog_list_products",
                           "args": _list_args(cat, retailer_filter(chunk)), "window": [str(today), str(today)],
                           "why": f"{len(chunk)} catalogue product(s) the ads showed this week: availability and page now"})
@@ -346,17 +346,17 @@ def followup_items(root: Path, account_id: str, today: date | None = None) -> li
 # ------------------------------------------------------------------ ingest
 
 def _num(v):
-    from core.connect.meta_mcp import _num as n  # noqa: PLC0415
+    from core.connect.meta_mcp import _num as n
     return n(v)
 
 
 def _fmt(v):
-    from core.connect.meta_mcp import _fmt as f  # noqa: PLC0415
+    from core.connect.meta_mcp import _fmt as f
     return f(v)
 
 
 def delivery_rows(raw: dict) -> list[dict]:
-    from core.connect.meta_mcp import _entities  # noqa: PLC0415
+    from core.connect.meta_mcp import _entities
     out = []
     for e in _entities(raw):
         pid, label = product_id_of(e.get("product_id"))
@@ -371,7 +371,7 @@ def delivery_rows(raw: dict) -> list[dict]:
 
 def product_rows(raw: dict) -> list[dict]:
     """Every product dict in a list-products result, wherever the connector put the list."""
-    r = meta_structure._result(raw)  # noqa: SLF001
+    r = meta_structure._result(raw)
     found: list[dict] = []
 
     def walk(x):
@@ -394,7 +394,7 @@ def product_rows(raw: dict) -> list[dict]:
 
 
 def _has_next(raw: dict) -> bool:
-    r = meta_structure._result(raw)  # noqa: SLF001
+    r = meta_structure._result(raw)
     pi = r.get("page_info") or r.get("paging") or {}
     if isinstance(pi, str):
         try:
@@ -471,7 +471,7 @@ def ingest(root: Path, groups: dict[str, list[dict]], today: date | None = None)
         for r in prod_rows:
             if not r["catalog_id"]:
                 r["catalog_id"] = old_cat.get(r["product_id"], "")
-        stats["catalog_products"] = meta_structure._upsert(meta / PRODUCTS_FILE, prod_rows, "product_id", PRODUCT_COLS,  # noqa: SLF001
+        stats["catalog_products"] = meta_structure._upsert(meta / PRODUCTS_FILE, prod_rows, "product_id", PRODUCT_COLS,
                                                            float_cols=set())
     for c, done in snap_done.items():
         if done:

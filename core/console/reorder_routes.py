@@ -28,7 +28,7 @@ def _gate(root, ctx) -> dict | None:
 
 
 def _engine():
-    from core.engine import reorder  # noqa: PLC0415
+    from core.engine import reorder
     return reorder
 
 
@@ -84,7 +84,7 @@ def reorder_refresh_stock(root, body, ctx):
     g = _gate(root, ctx)
     if g:
         raise ValueError(g["why"])
-    from core.engine import stock  # noqa: PLC0415
+    from core.engine import stock
     src = stock.source(root)
     if src["route"] not in stock.LIVE_ROUTES:
         raise ValueError("No store is connected for stock. Connect Shopify or WooCommerce on Sources, or keep "

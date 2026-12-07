@@ -277,7 +277,7 @@ def _optimal(f: dict, be: float, base: float) -> float:
 
 def _verdict(f: dict, be: float, alt: float) -> tuple[str, str, float]:
     a_, b_, now = f["a"], f["b"], f["spend_now"]
-    gp = lambda s: rev(a_, b_, s) / be - s  # noqa: E731
+    gp = lambda s: rev(a_, b_, s) / be - s
     r_now, m_now = float(roas_at(a_, b_, now)), float(marginal_at(a_, b_, now))
     opt = _optimal(f, be, now)
     if m_now > be:

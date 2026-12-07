@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -451,15 +451,15 @@ def ai_review(root, rubric: dict, segs: list[dict], rep: str, lead: dict | None,
     if caller is not None:
         reply, model = str(caller(SYSTEM, prompt) or ""), "injected"
     else:
-        from core.engine.ai_writer import ai_on  # noqa: PLC0415
+        from core.engine.ai_writer import ai_on
         if not ai_on() or root is None:
             return None
-        from core import models  # noqa: PLC0415
+        from core import models
         r = models.complete(root, "sales_calls", SYSTEM, prompt, max_tokens=4000, timeout=300)
         if not r.get("ok"):
             return None
         reply, model = r.get("text") or "", str(r.get("model") or "")
-    from core.engine.ai_writer import parse_json  # noqa: PLC0415
+    from core.engine.ai_writer import parse_json
     d = parse_json(reply)
     if not isinstance(d, dict) or not isinstance(d.get("criteria"), list):
         return None
@@ -495,10 +495,10 @@ def ai_review(root, rubric: dict, segs: list[dict], rep: str, lead: dict | None,
                 continue
             res.append({**{k: str(x.get(k) or "")[:300] for k in keys}, "i": i, "t": segs[i].get("t")})
         return res[:10]
-    strs = lambda v: [str(x)[:240] for x in v if isinstance(x, (str, int, float))][:8] if isinstance(v, list) else []  # noqa: E731
+    strs = lambda v: [str(x)[:240] for x in v if isinstance(x, (str, int, float))][:8] if isinstance(v, list) else []
     fu = d.get("follow_up") if isinstance(d.get("follow_up"), dict) else {}
     ss = d.get("suggested_stage") if isinstance(d.get("suggested_stage"), dict) else {}
-    from core.crm.store import STAGE_IDS  # noqa: PLC0415
+    from core.crm.store import STAGE_IDS
     return {"criteria": out, "score": score_of(out), "summary": str(d.get("summary") or "")[:800],
             "went_well": strs(d.get("went_well")), "went_wrong": strs(d.get("went_wrong")),
             "missed": lined(d.get("missed"), ("they_said", "should_ask")),
@@ -522,7 +522,7 @@ def _clock(t) -> str:
 def segments_of(t: dict) -> list[dict]:
     if t.get("segments"):
         return t["segments"]
-    from core.crm.sources import _plain  # noqa: PLC0415
+    from core.crm.sources import _plain
     return _plain(t.get("text") or "")
 
 

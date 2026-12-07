@@ -103,7 +103,7 @@ def _con(root: Path):
         return None
     try:
         return _ro(root)
-    except Exception:  # noqa: BLE001  (locked or missing: the screen still draws from the files)
+    except Exception:
         return None
 
 
@@ -112,7 +112,7 @@ def _q(con, sql: str, args=None) -> pd.DataFrame:
         return pd.DataFrame()
     try:
         return con.execute(sql, args or []).df()
-    except Exception:  # noqa: BLE001  (a table this brand does not have yet)
+    except Exception:
         return pd.DataFrame()
 
 
@@ -187,13 +187,13 @@ def _refresh_calls(root: Path, dataset_id: str | None, today: date) -> list[dict
         ]
     acct = None
     try:
-        import yaml  # noqa: PLC0415
+        import yaml
         c = yaml.safe_load((root / "connections.yaml").read_text(encoding="utf-8")) or {}
         acct = ((c.get("meta") or {}).get("account_id")) if isinstance(c, dict) else None
     except (OSError, ValueError, AttributeError):
         acct = None
     if acct:
-        from core.act.reconcile import plan_items  # noqa: PLC0415
+        from core.act.reconcile import plan_items
         for it in plan_items(str(acct), today):
             out.append({"tool": it["tool"], "args": it["args"], "every": "weekly", "why": it["why"],
                         "saves_to": "outputs/sync/reconcile.json"})
@@ -468,7 +468,7 @@ def knowledge(root, today=None, **_) -> dict:
     audit = _json(root / "outputs" / "account-auditor" / "audit.json") or {}
     rep = _json(META_DOCS / "sync_report.json") or {}
     sig = signals(root, today)
-    from core.act import launch_defaults  # noqa: PLC0415
+    from core.act import launch_defaults
     preset = launch_defaults.load(root)
 
     con = _con(root)
@@ -623,7 +623,7 @@ def _plain(t) -> str:
 
 
 def compliance(root, today=None, **_) -> dict:
-    from core.governance import compliance_check as cc  # noqa: PLC0415
+    from core.governance import compliance_check as cc
     root = Path(root)
     brain = _json(root / "brand_brain.json") or {}
     cal_p = root / "inputs" / "sales_calendar.csv"
@@ -822,7 +822,7 @@ def _daily(root: Path) -> list[dict]:
 
 def log(root, limit=200, kind=None, activity_days=0, **_) -> dict:
     """The one timeline. activity_days > 0 adds that many days of Meta's activity log (the Log screen asks for 30)."""
-    from core.console import explore  # noqa: PLC0415  (always-on ticks and Meta's activity log)
+    from core.console import explore
     root = Path(root)
     try:
         adays = max(0, int(activity_days))

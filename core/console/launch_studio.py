@@ -22,7 +22,6 @@ import secrets
 import shutil
 import struct
 import subprocess
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,18 +59,18 @@ GDOC_RE = re.compile(r"docs\.google\.com/document/d/([A-Za-z0-9_-]{10,})")
 
 def _gemini_key(root: Path) -> str | None:
     try:
-        from core.connect import connections  # noqa: PLC0415
+        from core.connect import connections
         k = connections.env(root).get("GEMINI_API_KEY")
         if k:
             return k
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     try:
-        from core.knowledge.embed import api_key  # noqa: PLC0415
+        from core.knowledge.embed import api_key
         k = api_key(root)
         if k:
             return k
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return os.environ.get("GEMINI_API_KEY") or None
 
@@ -118,7 +117,7 @@ def _gemini_json(
                 if with_tb and e.code == 400:
                     continue
                 break
-            except Exception:  # noqa: BLE001
+            except Exception:
                 break
     return None
 
@@ -152,7 +151,7 @@ def _gemini_text(
             txt = "".join(non_thought or [p.get("text", "") for p in cparts]).strip()
             if txt:
                 return txt
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
     return None
 
@@ -351,7 +350,7 @@ def _run_gdrive(args: list[str], timeout: int = 90) -> tuple[bool, str]:
     try:
         p = subprocess.run([bin_, *args], capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
         return (p.returncode == 0), (p.stdout if p.returncode == 0 else (p.stderr or p.stdout))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return False, str(e)
 
 
@@ -389,7 +388,7 @@ def _download_public_file(file_id: str, dst_dir: Path, name_hint: str = "") -> P
         out = dst_dir / _safe_upload_name(fn or f"drive_{file_id[:8]}", ext)
         out.write_bytes(raw)
         return out
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -401,7 +400,7 @@ def _download_public_doc_text(doc_id: str) -> str | None:
             if "text/plain" not in ctype:
                 return None
             return r.read().decode("utf-8", "replace").strip()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -475,7 +474,7 @@ def drive_import(root: Path, body: dict) -> dict:
                 if fid not in seen_ids:
                     seen_ids.add(fid)
                     entries.append({"id": fid, "name": fn})
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if not entries:
@@ -577,7 +576,7 @@ def scan_creatives(root: Path, body: dict) -> dict:
             continue
 
         ai_tags = None
-        mime = launch._upload_mime(nm) or mimetypes.guess_type(nm)[0] or ("video/mp4" if meta["kind"] == "video" else "image/jpeg")  # noqa: SLF001
+        mime = launch._upload_mime(nm) or mimetypes.guess_type(nm)[0] or ("video/mp4" if meta["kind"] == "video" else "image/jpeg")
         if key and mime in GEMINI_INLINE_MIMES and p.stat().st_size <= 15 * 1024 * 1024:
             b64 = base64.b64encode(p.read_bytes()).decode("ascii")
             prompt = (
@@ -910,7 +909,7 @@ def organize_creatives(root: Path, body: dict) -> dict:
     3) Checks for an explicit/visual sequence order (or suggests highest-converting order).
     4) Generates 1 tailored Headline + 1 Sub-headline + auto-matched site Landing URL per creative/card.
     """
-    from core.console import playbooks  # noqa: PLC0415
+    from core.console import playbooks
 
     root = Path(root)
     body = body or {}
@@ -939,7 +938,7 @@ def organize_creatives(root: Path, body: dict) -> dict:
     if not scans:
         raise ValueError("No readable uploaded creatives found.")
 
-    site = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}  # noqa: SLF001
+    site = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}
     trust_line = (site.get("trust_signals") or ["Free insured delivery"])[0][:30]
     n_total = len(scans)
 
@@ -1141,7 +1140,7 @@ def organize_creatives(root: Path, body: dict) -> dict:
 def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
     """Pull top-performing historical ad copy snippets from warehouse (compact, <400 tokens)."""
     try:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
             df = con.execute("""
                 SELECT c.ad_id, c.primary_text, c.headline,
@@ -1169,7 +1168,7 @@ def _top_winning_copies(root: Path, limit: int = 5) -> list[dict]:
                 "body": str(r.get("primary_text") or "")[:240],
             })
         return out
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
@@ -1424,7 +1423,7 @@ def ideate(root: Path, body: dict) -> dict:
             "adset_indexes": adset_idxs,
         })
 
-    from core.act import launch_defaults  # noqa: PLC0415
+    from core.act import launch_defaults
     preset = launch_defaults.load(root)
     enh_off = list(preset.get("creative_enhancements", {}).get("opt_out") or [])
 
@@ -1510,12 +1509,15 @@ def set_autonomy(root: Path, body: dict, by: str = "owner") -> dict:
 
 def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> dict:
     """Explicitly publish/activate a created campaign (and optional child ad sets/ads) in Meta via Claude CLI + Meta MCP."""
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
+    from core.act import mcp_runner
+    from core.memory.episodic_ledger import append_event
     root = Path(root)
     cfg = controls.config(root)
-    if cfg.get("dry_run"):
-        raise ValueError("Mode is Read-only. Switch to Publish mode in Ads Manager or Settings to publish live.")
+    if cfg.get("dry_run") or cfg.get("mode") != "publish":
+        raise ValueError("Mode must be Publish (not Read-only or Draft) to publish a campaign live.")
+    auto = get_autonomy(root)
+    if auto.get("level") == "draft_only":
+        raise ValueError("Autonomy level is draft_only. Switch autonomy level before publishing live.")
     acct = str(cfg.get("account_id") or "").removeprefix("act_")
     if not acct:
         raise ValueError("No Meta ad account configured in connections.yaml.")
@@ -1535,13 +1537,13 @@ def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> 
     status = "published" if r.get("ok") else "failed"
     msg = f"Published campaign {cid} live in Meta via Claude." if r.get("ok") else f"Publish stopped: {r.get('error')}"
     try:
-        con = api._rw(root)  # noqa: SLF001
+        con = api._rw(root)
         try:
             append_event(con, ticket_id=tid, event_type="note", actor=by,
                          payload={"kind": "launch_publish", "status": status, "campaign_id": cid, "result": msg})
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return {
@@ -1632,7 +1634,7 @@ def _detect_active_sale_context(
     running_names = [str(c.get("name") or "") for c in (running_campaigns or []) if str(c.get("name") or "").strip()]
     if not running_names:
         try:
-            con = api._ro(root)  # noqa: SLF001
+            con = api._ro(root)
             try:
                 rows = con.execute(
                     "SELECT campaign_name FROM raw.meta_campaigns WHERE upper(coalesce(effective_status,'')) = 'ACTIVE' LIMIT 25"
@@ -1640,7 +1642,7 @@ def _detect_active_sale_context(
                 running_names = [str(r[0]) for r in rows if r and r[0]]
             finally:
                 con.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     running_txt = re.sub(r"[_-]+", " ", " ".join(running_names))
     site_offers = [str(x) for x in (site.get("offers") or []) if str(x).strip()]
@@ -1763,10 +1765,10 @@ def _detect_active_sale_context(
 def _value_rules_context(root: Path) -> dict:
     """Summarize the brand's Value Rules proposals and any known Meta rule_set_ids (strictly brand-local)."""
     try:
-        from core.console import value_rules_routes  # noqa: PLC0415
-        prop = value_rules_routes._proposals(root)  # noqa: SLF001
+        from core.console import value_rules_routes
+        prop = value_rules_routes._proposals(root)
         states = value_rules_routes.state_by_adset(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         prop, states = {}, {}
 
     adsets = prop.get("adsets") if isinstance(prop, dict) else []
@@ -1937,8 +1939,8 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     + deterministic placement routing (never merges mixed 9:16 + Feed into Carousel; splits mixed batches cleanly)
     + active sale detection (enforces New Campaign + schedule end date) + Value Rules context
     -> complete autonomous campaign tree ready for inline editing & 1-click publish."""
-    from core.act import launch_defaults  # noqa: PLC0415
-    from core.console import playbooks  # noqa: PLC0415
+    from core.act import launch_defaults
+    from core.console import playbooks
     root = Path(root)
     body = body or {}
     uploads = list(body.get("uploads") or [])
@@ -2007,7 +2009,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
                 "note": note,
                 "force_format": req_ad_format if req_ad_format in ("carousel", "individual", "split") else "",
             })
-        except Exception:  # noqa: BLE001
+        except Exception:
             org_meta = None
 
     resolved_ad_format = (
@@ -2054,7 +2056,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
     studio_ctx = body.get("studio_context") if isinstance(body.get("studio_context"), dict) else None
     evn = playbooks.existing_vs_new_summary(root)
     running = evn.get("running_campaigns") or []
-    site_preview = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}  # noqa: SLF001
+    site_preview = playbooks._read_json(playbooks._dir(root) / "website_context.json", {}) or {}
     sale_ctx = _detect_active_sale_context(root, note, scans, site_preview, running, orig_names=orig_names)
     vr_ctx = _value_rules_context(root)
 
@@ -2752,7 +2754,7 @@ def launch_history(root: Path, limit: int = 20) -> dict:
     baseline_roas = None
     camp_stats: dict[str, dict] = {}
     try:
-        con = api._ro(root)  # noqa: SLF001
+        con = api._ro(root)
         try:
             r = con.execute("""
                 SELECT SUM(TRY_CAST(spend AS DOUBLE)) s, SUM(TRY_CAST(purchase_value AS DOUBLE)) v
@@ -2779,7 +2781,7 @@ def launch_history(root: Path, limit: int = 20) -> dict:
                 }
         finally:
             con.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     p = root / "outputs" / "launch" / "launches.jsonl"
@@ -2836,7 +2838,7 @@ def _r_ideate(root, body, ctx):
 
 def generate_copy_from_sample(root: Path, body: dict) -> dict:
     """Fast standalone endpoint to turn a pasted sample copy into N variations + headlines with chosen emoji style."""
-    from core.console import playbooks  # noqa: PLC0415
+    from core.console import playbooks
     root = Path(root)
     body = body or {}
     sample = str(body.get("sample_copy") or "").strip()[:3000]

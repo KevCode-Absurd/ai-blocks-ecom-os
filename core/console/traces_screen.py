@@ -40,10 +40,10 @@ _dry_lock = threading.Lock()
 
 # ------------------------------------------------------------------ runs
 def _with_why(rec: dict) -> dict:
-    from core.eval import cases  # noqa: PLC0415
+    from core.eval import cases
     try:
         rules = cases.rule_text()
-    except Exception:  # noqa: BLE001
+    except Exception:
         rules = {}
     seen: dict = {}
     for s in rec.get("steps") or []:
@@ -66,12 +66,12 @@ def trace_one(root: Path, tid: str) -> dict | None:
     if not rec:
         return None
     try:
-        from core.eval import run_checks  # noqa: PLC0415
+        from core.eval import run_checks
         run_checks.ensure(root, rec)
         ak = run_checks.acks(root)
         for c in rec.get("checks") or []:
             c["acknowledged"] = (tid, c.get("id")) in ak
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     rec["timeline"] = timeline(rec)
     rec["review_available"] = review_available(root)
@@ -80,10 +80,10 @@ def trace_one(root: Path, tid: str) -> dict | None:
 
 def timeline(rec: dict) -> dict:
     """The run's steps on its own time axis: each step's offset and duration (ms), the slowest marked."""
-    from core import observe  # noqa: PLC0415
+    from core import observe
     rows, total = [], (rec.get("seconds") or 0) * 1000
     for i, s in enumerate(rec.get("steps") or []):
-        ms = observe._step_ms(s)  # noqa: SLF001
+        ms = observe._step_ms(s)
         rows.append({"i": i, "name": s.get("name") or s.get("rule") or s.get("ticket_id") or s.get("type"), "type": s.get("type"),
                      "t_ms": round(float(s.get("t") or 0) * 1000, 1), "ms": ms, "usd": s.get("usd", s.get("cost_usd")),
                      "ok": s.get("ok"), "timing": s.get("timing") or ("measured" if ms is not None else "point")})
@@ -103,9 +103,9 @@ REVIEW_PROMPT = ("You are checking one run of a Meta ad-buying agent for its own
 
 def review_available(root: Path) -> dict:
     try:
-        from core.console.api import tuning  # noqa: PLC0415
+        from core.console.api import tuning
         on = bool(tuning(root).get("act.review_runs", False))
-    except Exception:  # noqa: BLE001
+    except Exception:
         on = False
     return {"ok": on, "why": "" if on else "Run reviews are off: set act.review_runs: true in the brand's tuning.yaml",
             "label": "a model's view", "who": "owner"}
@@ -114,10 +114,10 @@ def review_available(root: Path) -> dict:
 def review(root: Path, tid: str, by: str = "owner", runner=None, claude_bin: str | None = None) -> dict:
     """claude -p on the owner's plan (no API key: any key is removed from the call's environment), with no tools at
     all, reads the run's reply and tool outputs; the answer is stored on the trace as review, labelled a model's view."""
-    import os  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-    from core.act import mcp_runner  # noqa: PLC0415
-    from core.runtime.subscription import API_ENV  # noqa: PLC0415
+    import os
+    import subprocess
+    from core.act import mcp_runner
+    from core.runtime.subscription import API_ENV
     root = Path(root)
     av = review_available(root)
     if not av["ok"]:
@@ -125,7 +125,7 @@ def review(root: Path, tid: str, by: str = "owner", runner=None, claude_bin: str
     rec = trace.get_run(root, tid)
     if rec is None:
         raise ValueError("no such run")
-    from core import models  # noqa: PLC0415
+    from core import models
     mc = models.choice(root, "run_reviews")
     claude = mcp_runner.find_claude(claude_bin)
     if not claude and models.on_plan(mc):
@@ -181,9 +181,9 @@ def dry_run_available(root: Path) -> dict:
     """The daily run is safe to start from here only while act.dry_run is on (nothing reaches Meta) and nothing is sent
     (send=False: cards and the approval email stay in the outbox)."""
     try:
-        from core.act import refresh  # noqa: PLC0415
+        from core.act import refresh
         on = bool(refresh.settings(root)["dry_run"])
-    except Exception:  # noqa: BLE001
+    except Exception:
         on = False
     ready = (Path(root) / "warehouse.duckdb").exists()
     why = ("" if on and ready else "act.dry_run is off for this brand, so the console will not start a run"
@@ -206,7 +206,7 @@ def dry_run(root: Path, wait: bool = False) -> dict:
     def job():
         try:
             with trace.run(root, "button:dry_run", {"sync": False, "send": False}) as t:
-                from core.act import refresh  # noqa: PLC0415
+                from core.act import refresh
                 if not refresh.settings(root)["dry_run"]:      # checked again at the start, in case it changed
                     t.rule("R26 dry run on", False, "act.dry_run is off: not started")
                     raise ValueError("act.dry_run is off")
@@ -217,7 +217,7 @@ def dry_run(root: Path, wait: bool = False) -> dict:
                 n = len(r.get("tickets") or [])
                 t.outcome("done", f"Dry run done: {n} tickets routed, nothing sent", child=child)
                 DRY.update(state="done", trace=child or t.id, message=f"Done: {n} tickets routed, nothing sent.")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             DRY.update(state="failed", message=f"{type(e).__name__}: {str(e)[:200]}")
         DRY["finished"] = datetime.now().isoformat(timespec="seconds")
 
@@ -289,7 +289,7 @@ def _owner_facts(root: Path) -> list[dict]:
         return []
     finally:
         con.close()
-    from core.console.explore import _local  # noqa: PLC0415  (facts are stored in UTC; the screen shows local time)
+    from core.console.explore import _local
     return [{"at": _local(r["created_at"])[:19], "who": "people", "actor": r["source_by"] or "owner", "kind": "fact",
              "title": str(r["statement"])[:120], "detail": f"{r['kind']} about {r['subject']} · {r['status']}"
              + (f" · from {r['valid_from']}" if r["valid_from"] else ""), "ref": f"memory fact {r['id']}", "fact_id": r["id"]}
@@ -298,7 +298,7 @@ def _owner_facts(root: Path) -> list[dict]:
 
 def _person_actions(root: Path) -> list[dict]:
     """Every console POST a person made, from outputs/console/access_log.jsonl (core/console/access.py)."""
-    from core.console import access  # noqa: PLC0415
+    from core.console import access
     out = []
     for r in access.read_log(root):
         what = r.get("what") or {}
@@ -319,14 +319,14 @@ def _traced(root: Path) -> list[dict]:
 
 
 def history(root: Path, kind=None, who=None, q=None, from_=None, to=None, offset=0, limit=50, activity_days=90, **_) -> dict:
-    from core.console import explore, signals  # noqa: PLC0415
+    from core.console import explore, signals
     root = Path(root)
     try:
         adays = max(0, min(3650, int(activity_days)))
     except (TypeError, ValueError):
         adays = 90
     items = []
-    for x in signals._ledger(root):  # noqa: SLF001
+    for x in signals._ledger(root):
         items.append({**x, "who": "owner" if x.get("kind") in ("approval", "rejection", "autonomy", "rule") and x.get("who") != "autonomy"
                       else x.get("who") or "agent"})
     items += _notes(root) + _owner_facts(root) + _person_actions(root) + _traced(root)
@@ -369,7 +369,7 @@ def history(root: Path, kind=None, who=None, q=None, from_=None, to=None, offset
 
 # ------------------------------------------------------------------ dispatch (serve.py)
 def get(root: Path, p: str, q: dict):
-    from core.eval import cases  # noqa: PLC0415
+    from core.eval import cases
     if p == "traces":
         return traces(root, q)
     if p.startswith("trace/"):
@@ -380,16 +380,16 @@ def get(root: Path, p: str, q: dict):
     if p == "evals":
         return cases.summary(root)
     if p == "traces/overview":
-        from core import observe  # noqa: PLC0415
+        from core import observe
         return observe.overview(root, q.get("days", 1))
     if p == "evals/gate":
-        from core.eval import release_gate  # noqa: PLC0415
+        from core.eval import release_gate
         return release_gate.summary(root)
     return None
 
 
 def post(root: Path, p: str, b: dict, by: str = "owner"):
-    from core.eval import cases  # noqa: PLC0415
+    from core.eval import cases
     if p == "evals/run":
         seeded = cases.seed(root) if b.get("seed", True) else None
         r = cases.run(root, by=by)
@@ -398,11 +398,11 @@ def post(root: Path, p: str, b: dict, by: str = "owner"):
     if p == "traces/dry_run":
         return dry_run(root)
     if p == "evals/gate/run":
-        from core.eval import release_gate  # noqa: PLC0415
+        from core.eval import release_gate
         tests = "run" if b.get("tests") == "run" else "recorded"
         return {**release_gate.start(root, tests=tests, by=by), "summary": release_gate.summary(root)}
     if p == "evals/gate/ack":
-        from core.eval import run_checks  # noqa: PLC0415
+        from core.eval import run_checks
         return run_checks.ack(root, str(b.get("trace") or ""), str(b.get("check") or ""), by, str(b.get("why") or ""))
     m = re.fullmatch(r"traces/([A-Za-z0-9_.:-]{1,120})/review", p)
     if m:

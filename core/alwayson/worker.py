@@ -55,7 +55,7 @@ class Deferred(Exception):
 
 
 def knobs(root: Path) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     return {"send": bool(t.get("alwayson.send", False)), "batch_wait_s": float(t.get("alwayson.batch_wait_s", 3)),
             "max_ai": int(t.get("alwayson.max_ai_runs_per_day", 10)), "model": t.get("alwayson.model", "claude-opus-5-5")}
@@ -88,15 +88,15 @@ def daily_message(r: dict) -> str:
 def h_daily(root: Path, events: list, k: dict, con=None) -> str:
     """The nightly close: pull everything new on its own (core/alwayson/autosync.py, no click, no Claude task), then
     the rules, checks and tickets. While the morning brief is on, the tickets wait for it instead of going out now."""
-    from core.act import refresh  # noqa: PLC0415
-    from core.alwayson import autosync, notifications  # noqa: PLC0415
+    from core.act import refresh
+    from core.alwayson import autosync, notifications
     pulled = None
     try:
         pulled = autosync.nightly(root)
         trace.current().tool("autosync nightly", {}, json.dumps({k_: (v.get("state") if isinstance(v, dict) else v)
                                                                  for k_, v in pulled.items()}, default=str)[:300],
                              ok=autosync.ok(pulled))
-    except Exception as e:  # noqa: BLE001   (the rules still run on the data already here)
+    except Exception as e:
         trace.current().tool("autosync nightly", {}, repr(e)[:300], ok=False)
     brief_on = notifications.brief_mode(root)
     # never a full re-pull here: a failed nightly is retried by the next quick refresh (only the short window)
@@ -114,8 +114,8 @@ def h_daily(root: Path, events: list, k: dict, con=None) -> str:
 def h_refresh(root: Path, events: list, k: dict, con=None) -> str:
     """A quick pull in the day (today so far + yesterday again), only inside the owner's refresh window and when the
     last pull (this, the nightly one, or the app's Refresh button) is older than the refresh interval."""
-    from datetime import datetime as _dt  # noqa: PLC0415
-    from core.alwayson import autosync, notifications  # noqa: PLC0415
+    from datetime import datetime as _dt
+    from core.alwayson import autosync, notifications
     pol = notifications.load(root)["refresh"]
     if not pol["on"] or not notifications.in_refresh_window(root, _dt.now().strftime("%H:%M")):
         return "SILENT"
@@ -129,14 +129,14 @@ def h_refresh(root: Path, events: list, k: dict, con=None) -> str:
 
 def h_brief(root: Path, events: list, k: dict, con=None) -> str:
     """The morning brief (core/alwayson/brief.py): one message, after a last quick pull so yesterday can settle."""
-    from core.alwayson import autosync, brief, notifications  # noqa: PLC0415
+    from core.alwayson import autosync, brief, notifications
     if not notifications.brief_mode(root):
         return "SILENT"
     age = autosync.minutes_since_last(root)
     if age is None or age > 45:
         try:
             autosync.quick(root)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             trace.current().tool("autosync quick", {}, repr(e)[:300], ok=False)
     r = brief.queue(con, root, send=k["send"])
     trace.current().tool("brief", {}, r.get("subject", ""), ok=bool(r.get("queued")))
@@ -160,17 +160,17 @@ def h_job(root: Path, events: list, k: dict, con=None) -> str:
 def watch_approvals(con, root: Path) -> list[int]:
     """New human approvals in the ledger become `approval` events (the standing-approval route deploys its own; an
     owner control `OC-...` from the console's Ads screen is executed by core/console/controls.py at the press)."""
-    import duckdb  # noqa: PLC0415
+    import duckdb
     last = int(store.get(con, "ledger_seq", "0"))
     try:
         w = duckdb.connect(str(Path(root) / "warehouse.duckdb"), read_only=True)
-    except Exception:  # noqa: BLE001  (the warehouse is busy: try at the next tick)
+    except Exception:
         return []
     try:
         rows = w.execute("SELECT seq, ticket_id, actor FROM decision_ledger WHERE event_type='approved' AND seq > ? "
                          "AND actor <> 'autonomy' AND ticket_id NOT LIKE 'OC-%' ORDER BY seq", [last]).fetchall()
         done = {r[0] for r in w.execute("SELECT DISTINCT ticket_id FROM decision_ledger WHERE event_type='executed'").fetchall()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         w.close()
@@ -218,7 +218,7 @@ def h_email(root: Path, events: list, k: dict, con=None) -> str:
     in the reply becomes a question event, answered like one asked on the Agent screen."""
     if not k.get("send"):
         return "SILENT"   # sending is off (e.g. side-by-side run): leave the shared inbox untouched
-    import hashlib  # noqa: PLC0415
+    import hashlib
     p = _pack(["core.act", "inbox", str(root)], timeout=300)
     out = p.stdout or ""
     try:
@@ -243,19 +243,19 @@ def h_note(root: Path, events: list, k: dict, con=None) -> str:
         if t.strip():
             p = memory.remember(root, t)
             try:      # the same note as a dated owner fact; the file note above stays if the store cannot be written
-                from core.memory import agent_memory  # noqa: PLC0415
+                from core.memory import agent_memory
                 ids = ENTITY_ID.findall(t)
                 agent_memory.remember_fact(root, t.strip(), source="owner", by="note",
                                            subject=ids[0] if len(ids) == 1 else "account",
-                                           kind=agent_memory._guess_kind(t),  # noqa: SLF001
+                                           kind=agent_memory._guess_kind(t),
                                            evidence=[f"memory/notes/{p.name}"], key=f"note:{p.name}")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     return "SILENT"
 
 
 def h_reflect(root: Path, events: list, k: dict, con=None) -> str:
-    from core.memory import agent_memory  # noqa: PLC0415
+    from core.memory import agent_memory
     agent_memory.reflect(root)
     return "SILENT"                       # candidates wait on the Memory screen; nothing to message
 
@@ -267,9 +267,9 @@ def working_memory(root: Path, text: str) -> str:
     """The run's memory block: core memory, facts, similar episodes and cards for what the owner asked. Falls back to
     the file memory alone if the store cannot be read."""
     try:
-        from core.memory import agent_memory  # noqa: PLC0415
+        from core.memory import agent_memory
         return agent_memory.working_memory(root, entities=list(dict.fromkeys(ENTITY_ID.findall(text))), situation=text)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return memory.context(root)
 
 
@@ -284,19 +284,19 @@ def _claude(root: Path, prompt: str, k: dict, con, *, label: str, what: str, arg
         try:     # the owner is told once a day; the work waits for tomorrow, it is not dropped
             if con is not None:
                 outbox.queue(con, root, f"budget:{store.now():%Y-%m-%d}", f"{waits}: " + gate_["error"])
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         raise Deferred(gate_["error"], store.now().replace(hour=23, minute=59) + timedelta(minutes=5))
-    from core import models  # noqa: PLC0415
+    from core import models
     c = models.choice(root, "questions")
     k = {**k, "model": c["model"] or k["model"]}
     if not models.on_plan(c):    # another provider (or Claude by API key): it answers from the memory put in front of it
         return _ask_other(root, prompt, args.get("question", what), c)
-    from core.runtime.ask import ask  # noqa: PLC0415
+    from core.runtime.ask import ask
     with trace.meter("model", label, root=root, model=k["model"], via="core.runtime.ask") as m:
         try:
             rec = ask(root, prompt, model=k["model"])
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if PLAN_LIMIT.search(str(e)):
                 raise Deferred("the Claude plan's limit", store.now() + timedelta(hours=1)) from e
             raise
@@ -321,9 +321,9 @@ def h_question(root: Path, events: list, k: dict, con=None) -> str:
         return "SILENT"
     mem = working_memory(root, q)
     try:     # what failed, what was slow, what it cost (core/observe.py), unless working memory already has it
-        from core import observe  # noqa: PLC0415
+        from core import observe
         tc = "" if observe.CONTEXT_HEAD in mem else observe.trace_context(root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         tc = ""
     prompt = ("What you remember (standing instructions and notes index, then dated facts, past episodes with what "
               "happened next, and playbook cards; each item names its source and date: cite it, and say you do not "
@@ -336,13 +336,13 @@ def h_question(root: Path, events: list, k: dict, con=None) -> str:
 
 # ------------------------------------------------------------------ proactive: watchers, signals, the observer, the digest
 def observer_on(root: Path) -> bool:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     return bool(Tuning(root).get("alwayson.observer", True))
 
 
 def h_watch(root: Path, events: list, k: dict, con=None) -> str:
     """Cheap code checks on the warehouse; each new finding becomes one `signal` event (once a day per finding)."""
-    from core.alwayson import watchers  # noqa: PLC0415
+    from core.alwayson import watchers
     sigs = watchers.detect(root)
     new = watchers.to_events(con, sigs) if con is not None else []
     trace.current().step("watchers", {"signals": len(sigs), "new": len(new)})
@@ -352,7 +352,7 @@ def h_watch(root: Path, events: list, k: dict, con=None) -> str:
 def h_signal(root: Path, events: list, k: dict, con=None) -> str:
     """Urgent signals start a look by the observer (one per day per set of signal types); the rest go through the
     interrupt gate, which usually keeps them for the evening digest."""
-    from core.alwayson import gate  # noqa: PLC0415
+    from core.alwayson import gate
     sigs = [json.loads(e["payload"]) for e in events]
     urgent = [s for s in sigs if s.get("severity") == "urgent"]
     look = bool(urgent) and observer_on(root) and store.ai_runs_today(con) < k["max_ai"]
@@ -372,7 +372,7 @@ def h_signal(root: Path, events: list, k: dict, con=None) -> str:
 def _new_data_since_last_look(root: Path) -> bool:
     """True when a pull finished after the last scheduled look (or there was no look yet). Records this look's time in
     outputs/alwayson/last_look.json (one small file, overwritten)."""
-    from core.alwayson import autosync  # noqa: PLC0415
+    from core.alwayson import autosync
     p = Path(root) / "outputs" / "alwayson" / "last_look.json"
     try:
         last = json.loads(p.read_text(encoding="utf-8")).get("at", "")
@@ -391,7 +391,7 @@ def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
     """A look by the observer (core/alwayson/observer.py): read-only Claude, structured result, then code writes the
     progress file, the follow-up timer, the episode and the message (through the gate). Returns SILENT: the gate
     already decided whether and when the owner hears about it."""
-    from core.alwayson import observer  # noqa: PLC0415
+    from core.alwayson import observer
     if not observer_on(root):
         return "SILENT"
     payloads = [json.loads(e["payload"]) for e in events]
@@ -401,9 +401,9 @@ def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
     if scheduled:
         reason = "the scheduled look (observe timer)"
         try:
-            from core.alwayson import watchers  # noqa: PLC0415
+            from core.alwayson import watchers
             signals = signals or watchers.detect(root)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         if not signals and not _new_data_since_last_look(root):
             return "SILENT"    # nothing flagged and no new numbers since the last look: no Claude run
@@ -414,16 +414,16 @@ def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
     situation = reason + " " + " ".join(s.get("text", "") for s in signals) + " " + " ".join(notes)
     ents = [s.get("entity") for s in signals if str(s.get("entity", "")).isdigit()]
     try:
-        from core.memory import agent_memory  # noqa: PLC0415
+        from core.memory import agent_memory
         mem = agent_memory.working_memory(root, entities=ents, situation=situation[:2000], budget_chars=5000)
-    except Exception:  # noqa: BLE001
+    except Exception:
         mem = memory.context(root)
     prompt = observer.build_prompt(root, reason, signals, mem, note="\n".join(notes))
     trace.current().step("observer prompt", {"chars": len(prompt), "signals": len(signals), "notes": len(notes)})
     ans = _claude(root, prompt, k, con, label="Claude observer (read-only)", what="a look on its own",
                   args={"question": reason[:300]}, waits="A look the agent wanted to take waits")
     r = observer.parse(ans)
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     done = observer.apply(con, root, events[0]["id"], r, signals, reason=reason,
                           max_followups=int(Tuning(root).get("alwayson.max_followups", 5)))
     trace.current().step("observer result", {"severity": r["severity"], "proposals": len(r.get("proposals") or []),
@@ -433,7 +433,7 @@ def h_investigate(root: Path, events: list, k: dict, con=None) -> str:
 
 
 def h_digest(root: Path, events: list, k: dict, con=None) -> str:
-    from core.alwayson import gate  # noqa: PLC0415
+    from core.alwayson import gate
     gate.send_digest(con, root)
     gate.prune(con)
     return "SILENT"
@@ -442,7 +442,7 @@ def h_digest(root: Path, events: list, k: dict, con=None) -> str:
 def h_catchup(root: Path, events: list, k: dict, con=None) -> str:
     """The laptop was asleep or off for a while: check everything now and send ONE "while you were away" message with
     what waited, instead of a burst of old alarms."""
-    from core.alwayson import gate, watchers  # noqa: PLC0415
+    from core.alwayson import gate, watchers
     p = json.loads(events[0]["payload"])
     watchers.to_events(con, watchers.detect(root))
     for e in list(_drain_signals(con)):
@@ -467,7 +467,7 @@ OTHER_SYSTEM = ("You are this brand's Meta media-buying agent, answering the own
 
 
 def _ask_other(root: Path, prompt: str, q: str, c: dict) -> str:
-    from core import models  # noqa: PLC0415
+    from core import models
     with trace.meter("model", f"{models.PROVIDERS[c['provider']]['label']} ask (memory only)", root=root, model=c["model"],
                      via="core.models.complete") as m:
         r = models.complete(root, "questions", OTHER_SYSTEM, prompt)
@@ -519,7 +519,7 @@ def run_one(con, root: Path, k: dict | None = None, wait: bool = True, handlers:
         store.defer(con, ids, d.until)
         store.end_run(con, run_id, "deferred", str(d))
         return {"run": run_id, "kind": first["kind"], "status": "deferred", "why": str(d), "until": store.iso(d.until)}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         tries = max(int(e_["attempts"] or 0) for e_ in burst)
         if tries < len(RETRY_AFTER):   # a passing problem (busy warehouse, network, a crash): try again later, capped
             store.defer(con, ids, store.now() + RETRY_AFTER[tries])

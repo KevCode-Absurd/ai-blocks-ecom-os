@@ -188,12 +188,12 @@ def _write_csv(path: Path, columns: list[str], rows: list[dict]) -> None:
 
 
 def _settings(root: Path) -> dict:
-    from core.engine.founder import load_settings  # noqa: PLC0415
+    from core.engine.founder import load_settings
     return load_settings(root)
 
 
 def _costing(root: Path, settings: dict):
-    from core.engine.founder import Costing  # noqa: PLC0415
+    from core.engine.founder import Costing
     try:
         return Costing.load(root, settings)
     except (OSError, ValueError):
@@ -362,7 +362,7 @@ def shiprocket_shipments(payload: dict, known_orders: set[str] | None = None,
                          order_meta: dict[str, dict] | None = None) -> list[dict]:
     """One shipments.csv row per store order from a Shiprocket orders+shipments pull (costs summed over the order's
     shipments; status from the latest shipment that has an AWB)."""
-    from core.engine.shipping import status_of  # noqa: PLC0415  (the pack's one courier-status mapping)
+    from core.engine.shipping import status_of
     known = set(known_orders or ())
     order_meta = order_meta or {}
     sr_orders = payload.get("orders") or []

@@ -32,7 +32,7 @@ MONEY = re.compile(r"([\d,]+(?:\.\d+)?)\s*[A-Z]{3}\s*Per day", re.I)
 def _df(con, sql: str) -> pd.DataFrame | None:
     try:
         return con.execute(sql).df()
-    except Exception:  # noqa: BLE001  (table missing for this brand)
+    except Exception:
         return None
 
 
@@ -69,7 +69,7 @@ def budget_events(con) -> pd.DataFrame:
 
 
 def _classifier():
-    from core.engine.workspace import AGENT_DIR  # noqa: PLC0415  (the brand's pinned pack)
+    from core.engine.workspace import AGENT_DIR
     p = AGENT_DIR / "skills" / "data-analyst" / "scripts" / "audience_analysis.py"
     spec = importlib.util.spec_from_file_location("_aud", p)
     mod = importlib.util.module_from_spec(spec)
@@ -120,7 +120,7 @@ def adset_audiences(con) -> pd.DataFrame:
     dt = a.get("detailed_targeting", pd.Series([None] * len(a))).fillna("")
     out["n_interests"] = dt.map(lambda s: len([x for x in str(s).split(";") if x.strip()]))
     out["interest_stack"] = out.n_interests.map(lambda n: "none" if n == 0 else ("single" if n == 1 else ("2-3" if n <= 3 else "4+")))
-    num = lambda c: pd.to_numeric(a.get(c, pd.Series([None] * len(a))), errors="coerce")  # noqa: E731
+    num = lambda c: pd.to_numeric(a.get(c, pd.Series([None] * len(a))), errors="coerce")
     out["age_min"], out["age_max"] = num("age_min"), num("age_max")
     out["age_range"] = [f"{int(x) if x == x else 18}-{int(y) if y == y else 65}" for x, y in zip(out.age_min, out.age_max)]
     out["placements"] = a.get("placements_mode", pd.Series(["unknown"] * len(a))).fillna("unknown").str.replace("_", " ")

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import html
 from html.parser import HTMLParser
 import json
 import re
@@ -301,7 +300,7 @@ def run(offline: Path | None = None, today: date | None = None, out: Path = OUT,
                    "rules": len(rules), "rules_needing_review": needs, "cards": len(out_cards)})
     (out / "sync_report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     md = [f"# Meta docs sync, {today.isoformat()}", "", f"**Pinned Marketing API version: {pin['status']}.** {pin.get('reason', '')}", "",
-          f"Pages: " + ", ".join(f"{k} {v}" for k, v in report["pages"].items()),
+          "Pages: " + ", ".join(f"{k} {v}" for k, v in report["pages"].items()),
           f"Policy articles on file: {len(seen)}; changed since last sync: {len(report['articles_changed'])}.",
           f"Rules needing a re-read: {', '.join(needs) or 'none'}.",
           f"Help areas with no saved answer yet: {', '.join(missing) or 'none'} (run help_plan.json through the connector).",

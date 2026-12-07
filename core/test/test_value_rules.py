@@ -5,7 +5,6 @@ claude CLI lookup is forced off."""
 from __future__ import annotations
 
 import json
-from datetime import date
 from pathlib import Path
 
 import pandas as pd

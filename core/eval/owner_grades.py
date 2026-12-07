@@ -27,7 +27,7 @@ GRADE_KEYS = ["G1_useful", "G2_interpretable", "G3_depth", "G4_unique_insight", 
 
 
 def _bench():
-    from core.eval import ask_bench  # noqa: PLC0415
+    from core.eval import ask_bench
     return ask_bench
 
 
@@ -76,7 +76,7 @@ def _labels(root: Path) -> dict:
     B = _bench()
     try:
         B.configure(Path(root))
-    except Exception:  # noqa: BLE001  (labels only; the brand brief may be missing)
+    except Exception:
         pass
     return {k: B.GRADE_TEMPLATES[k].format(brand=B.BRAND) for k in GRADE_KEYS}
 

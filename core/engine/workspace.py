@@ -17,7 +17,7 @@ from core.engine.metrics import CostAssumptions, MarginTable, load_cost_assumpti
 from core.engine.products import normalize
 
 # Which agent pack to use (AIB_AGENT_DIR / AIB_AGENT): set in core/engine/paths.py, which loads no pandas.
-from core.engine.paths import AGENT_DIR, REPO  # noqa: E402,F401  (re-exported: many modules import them from here)
+from core.engine.paths import AGENT_DIR
 
 
 @dataclass
@@ -53,7 +53,7 @@ class Workspace:
         if p.exists():
             df = pd.read_csv(p, dtype=str, keep_default_na=False)
             if "valid_from" in df and df.valid_from.str.strip().ne("").any():
-                from core.engine.metrics import dated_cost_assumptions  # noqa: PLC0415
+                from core.engine.metrics import dated_cost_assumptions
                 return dated_cost_assumptions(df.to_dict("records"), "brand")
             return load_cost_assumptions(p, "brand")
         return load_cost_assumptions(AGENT_DIR / "templates" / "cost_assumptions.csv", "default")
@@ -88,7 +88,7 @@ class Workspace:
 
     def provenance(self) -> Provenance:
         _, kind = self.order_lines()
-        from core.engine.metrics import current  # noqa: PLC0415
+        from core.engine.metrics import current
         c = current(self.costs())
         notes = []
         if kind == "simulated":
@@ -197,7 +197,7 @@ def add_gross_profit(df: pd.DataFrame, mode: str, c: CostAssumptions, mt: Margin
     starts = [pd.Timestamp(d) if d else pd.Timestamp.min for d, _ in periods]
     pick = np.searchsorted(np.array(starts, dtype="datetime64[ns]"), when.to_numpy(dtype="datetime64[ns]"), side="right") - 1
     pick = np.clip(pick, 0, len(periods) - 1)
-    A = lambda attr: pd.Series([getattr(periods[i][1], attr) for i in pick], index=df.index)  # noqa: E731
+    A = lambda attr: pd.Series([getattr(periods[i][1], attr) for i in pick], index=df.index)
     df["net_revenue"] = df.price / (1 + A("tax_pct"))
     if mode == "POAS_EXACT":
         # The imported cost sheet is the base for every date (latest import wins, as before). Costs edited in the

@@ -16,15 +16,15 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
-from core.engine.workspace import AGENT_DIR, Workspace  # noqa: E402
+from core.engine.workspace import AGENT_DIR, Workspace
 
 spec = importlib.util.spec_from_file_location("validators", AGENT_DIR / "validators.py")
 validators = importlib.util.module_from_spec(spec)
 sys.modules["validators"] = validators
 spec.loader.exec_module(validators)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pause_rules  # noqa: E402
-from core.engine.tuning import Tuning  # noqa: E402
+import pause_rules
+from core.engine.tuning import Tuning
 
 CUT_STEP = 0.20
 
@@ -71,8 +71,8 @@ def run(path: str) -> dict:
     tickets, n = [], 0
     # The brand's business goal (core/sim/goals.py, clients/<brand>/goal.yaml): what a pause's freed money does, and
     # the order tickets are shown in. Without a goal file the pack default is profit first.
-    from core.sim import goals  # noqa: PLC0415
-    from core.sim.engine import load_rules  # noqa: PLC0415
+    from core.sim import goals
+    from core.sim.engine import load_rules
     goal = goals.load(ws.root)
     money = load_rules(ws.root)["money"]
     freed, eff = money.get("count", "move"), float(money.get("move_efficiency", 0.8))

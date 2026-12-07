@@ -235,7 +235,7 @@ BROWSER_JS = r"""(() => {
 def _yaml(p: Path) -> dict:
     if not p.exists():
         return {}
-    import yaml  # noqa: PLC0415
+    import yaml
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
 
 
@@ -738,7 +738,7 @@ def load_warehouse(root: Path, con=None) -> dict:
         return {"skipped": "no GA4 data for this brand"}
     own = con is None
     if own:
-        from core.memory import warehouse  # noqa: PLC0415
+        from core.memory import warehouse
         con = warehouse.connect(root / "warehouse.duckdb")
     try:
         con.execute("CREATE SCHEMA IF NOT EXISTS ga4")
@@ -779,7 +779,7 @@ def source_info(root: Path) -> dict:
 def sources_entry(root: Path, con=None) -> dict:
     """The Sources screen lane for web analytics (core/console/sources.py), built on its _entry like the other lanes.
     Grey ("Not used") until the brand has a web_analytics block or landed GA4 files."""
-    from core.console import sources as src  # noqa: PLC0415
+    from core.console import sources as src
     root = Path(root)
     si = source_info(root)
     used = si["used"]
@@ -793,7 +793,7 @@ def sources_entry(root: Path, con=None) -> dict:
         if con is not None:
             try:
                 rows = con.execute("SELECT count(*) FROM ga4.traffic_daily").fetchone()[0]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 rows = si["rows"]
     pid = si["property_id"]
     detail = (f"Google Analytics 4 property {pid}, read in your signed-in browser tab (read only); the pull lands in "
@@ -805,9 +805,9 @@ def sources_entry(root: Path, con=None) -> dict:
         if si["totals_ok"] is False:
             notes.append("The last pull did not add up to GA's own totals: pull again.")
         notes.append("Aggregates only: no user or click ids; landing pages without their query strings.")
-    return src._entry("web_analytics", "web_analytics", "Web analytics (GA4)", used,  # noqa: SLF001
+    return src._entry("web_analytics", "web_analytics", "Web analytics (GA4)", used,
                       "browser" if used else "none", detail, fresh, rows,
-                      [src._rel(root, *f.split("/")) for f in si["files"]] if used else [],  # noqa: SLF001
+                      [src._rel(root, *f.split("/")) for f in si["files"]] if used else [],
                       [f"ga4.{t}" for t in WAREHOUSE_TABLES] if used else [], False,
                       link=({"url": f"https://analytics.google.com/analytics/web/#/p{pid}/reports/intelligenthome",
                              "label": "Google Analytics"} if (used and pid.isdigit()) else None),

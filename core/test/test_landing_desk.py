@@ -468,7 +468,7 @@ process.stdout.write(JSON.stringify({ rCommute, rHome, rBudgetEntry, rNoMatch, r
         assert "sections" in tpl_obj and "order" in tpl_obj
 
         # Strict Shopify Liquid lint checks (zero parens inside if, zero include, balanced tags)
-        assert landing_desk._validate_liquid_and_schema(liq_txt, liq_name) == []  # noqa: SLF001
+        assert landing_desk._validate_liquid_and_schema(liq_txt, liq_name) == []
 
     # 7. Standalone HTML export
     hbytes, hmime, hname = landing_desk.export_page_package(root, five_res["page"]["id"], fmt="html")
@@ -873,7 +873,7 @@ def _fake_designer(design: dict, calls: list[str], repair: dict | None = None):
 
 
 def _product_image(root: Path) -> str:
-    return landing_desk._brand_truth(root)["catalog"][0]["images"][0]["preview_url"]  # noqa: SLF001
+    return landing_desk._brand_truth(root)["catalog"][0]["images"][0]["preview_url"]
 
 
 def _mosaic_design(img: str) -> dict:
@@ -944,7 +944,7 @@ def test_ai_design_markup_used_as_given_and_made_safe(tmp_path):
         assert "Cold at five, dry all day" in liq and "| asset_url" in liq
         assert "/api/desk/brandbrain/asset" not in liq
         assert any(n.startswith("assets/") and n.endswith(".png") for n in names)
-        assert landing_desk._validate_liquid_and_schema(liq, liq_name) == []  # noqa: SLF001
+        assert landing_desk._validate_liquid_and_schema(liq, liq_name) == []
         assert "\u2014" not in liq
 
 
@@ -1060,7 +1060,7 @@ def test_ai_voice_reads_owner_banned_words_from_voice_fingerprint():
     """The grounding packet keeps banned words and claims under voice_fingerprint; the landing writer must see them."""
     truth = {"voice": {}, "banned_claims": ["unbreakable"]}
     grounding = {"voice_fingerprint": {"banned_words": ["cheap", "Cheap"], "banned_claims": ["miracle insulation"]}}
-    voice, words, claims = landing_desk._ai_voice(truth, grounding)  # noqa: SLF001
+    voice, words, claims = landing_desk._ai_voice(truth, grounding)
     assert words == ["cheap"]
     assert claims == ["unbreakable", "miracle insulation"]
     assert voice["banned_words"] == ["cheap"] and voice["banned_claims"] == claims
@@ -1073,8 +1073,8 @@ def test_html_export_never_inlines_a_file_outside_the_assets_folder(tmp_path):
     url = "/api/desk/brandbrain/asset?path=../../../secret.png"
     page = {"id": "lp_x", "title": "Test", "template_type": "pdp",
             "sections": [{"id": "s1", "type": "discovery_callout", "heading": "Hi", "body": "Body", "image": url}]}
-    truth = landing_desk._brand_truth(root)  # noqa: SLF001
-    html_str = landing_desk._render_sections_html(page, truth, inline_local_assets=True, root=root)  # noqa: SLF001
+    truth = landing_desk._brand_truth(root)
+    html_str = landing_desk._render_sections_html(page, truth, inline_local_assets=True, root=root)
     assert "data:image/png;base64," not in html_str
 
 

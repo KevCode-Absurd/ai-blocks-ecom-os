@@ -204,7 +204,7 @@ def weekdays(ctx: Context, a: int, b: int, mode: str) -> dict:
         g = (s - v / p.be) if mode == "cut" else (s * strong_roas * ctx.eff - v) / p.be
         return g, s, v, [days[i] for i in np.where(weak)[0]]
 
-    from core.sim.engine import month_starts  # noqa: PLC0415
+    from core.sim.engine import month_starts
     ms = month_starts(p, a, b)
     bounds = [(m0, (ms[j + 1] - 1) if j + 1 < len(ms) else b) for j, m0 in enumerate(ms)]
     lines = {"fixed_defaults": [], "learned": [], "hindsight_best": []}

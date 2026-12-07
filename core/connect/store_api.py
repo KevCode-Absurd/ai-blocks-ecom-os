@@ -325,7 +325,7 @@ def woo_rows(order: dict, brand: str) -> list[dict]:
 
 def woo_channel_row(order: dict) -> dict:
     meta = {m.get("key"): m.get("value") for m in order.get("meta_data") or []}
-    a = lambda k: meta.get(f"_wc_order_attribution_{k}") or ""  # noqa: E731
+    a = lambda k: meta.get(f"_wc_order_attribution_{k}") or ""
     utm = {"source": a("utm_source"), "medium": a("utm_medium"), "campaign": a("utm_campaign")}
     return _channel_row(str(order["id"]), order["date_created_gmt"] + "Z", "woocommerce", order.get("created_via") or "",
                         a("source_type"), a("session_entry"), a("referrer"), {}, utm, source_type=a("source_type"))
@@ -381,7 +381,7 @@ def _land(brand_root: Path, rows: list[dict], state_path: Path, state: dict, key
 
 def setup_status(brand_root: Path, conn: dict | None = None) -> dict:
     """The store's setup steps with what is done: for the console (Channels mix) and the Sources screen."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     root = Path(brand_root)
     conn = conn or connections.load(root)
     route = conn["store"]["route"]
@@ -640,7 +640,7 @@ def today_totals(brand_root: Path, conn: dict, day, transport: Transport | None 
     """Today's store orders so far from whichever source the brand uses: Shopify, WooCommerce, its own API or Metabase
     with a key or read-only user in .env (signed in directly, no browser). None when the source can only be read later
     (an export, or a Metabase with no sign-in in .env)."""
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     root, store = Path(brand_root), conn.get("store") or {}
     route, keys = store.get("route", "csv_drop"), connections.env(Path(brand_root))
     if route == "shopify_api" and keys.get("SHOPIFY_ACCESS_TOKEN") and store.get("domain"):
@@ -650,7 +650,7 @@ def today_totals(brand_root: Path, conn: dict, day, transport: Transport | None 
     elif route == "custom_api" and (store.get("custom_api") or {}).get("url"):
         res = today_custom(store, keys, day, transport)
     elif store.get("metabase"):
-        from core.connect import metabase  # noqa: PLC0415
+        from core.connect import metabase
         try:
             payload = metabase.pull(store["metabase"], keys, day, day, root=root)
         except PermissionError:   # no sign-in in .env (or it was refused): the store side loads overnight

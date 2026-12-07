@@ -27,7 +27,7 @@ from core.alwayson import store
 
 
 def knobs(root: Path) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     return {"min_spend": float(t.get("alwayson.watch_min_daily_spend", 1000)),
             "jump": float(t.get("alwayson.watch_spend_jump", 1.5)), "drop": float(t.get("alwayson.watch_drop", 0.6))}
@@ -150,10 +150,10 @@ def detect(root: Path, today: date | None = None, w=None) -> list[dict]:
         p = Path(root) / "warehouse.duckdb"
         if not p.exists():
             return []
-        import duckdb  # noqa: PLC0415
+        import duckdb
         try:
             w = duckdb.connect(str(p), read_only=True)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return []
     k = knobs(root)
     out: list[dict] = []
@@ -175,7 +175,7 @@ def detect(root: Path, today: date | None = None, w=None) -> list[dict]:
 def _safe(fn, default):
     try:
         return fn()
-    except Exception:  # noqa: BLE001  (a brand without that table simply has no such signal)
+    except Exception:
         return default
 
 

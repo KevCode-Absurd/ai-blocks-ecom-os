@@ -200,7 +200,7 @@ def read_link(secret: str, token: str, now: float | None = None) -> tuple[str, s
     try:
         raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
         ticket_id, decision, exp, mac = raw.split("|")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     good = hmac.new(secret.encode(), f"{ticket_id}|{decision}|{exp}".encode(), hashlib.sha256).hexdigest()[:32]
     if not hmac.compare_digest(good, mac) or int(exp) < (now or time.time()) or decision not in ("approved", "rejected"):
@@ -213,7 +213,7 @@ def read_link(secret: str, token: str, now: float | None = None) -> tuple[str, s
 def slack(c: dict, channel_id: str) -> dict:
     """chat.postMessage body: the card as Block Kit. Section (the card), actions (Approve with a confirm step, Reject,
     Why), context (ticket id and the undo). A tap posts to https://<endpoint>/slack (approvals.handle_slack)."""
-    btn = lambda label, aid, style=None: {**{"type": "button", "text": {"type": "plain_text", "text": label},  # noqa: E731
+    btn = lambda label, aid, style=None: {**{"type": "button", "text": {"type": "plain_text", "text": label},
                                             "action_id": aid, "value": c["ticket_id"]}, **({"style": style} if style else {})}
     approve = {**btn("Approve", "aib_approve", "primary"), "confirm": {
         "title": {"type": "plain_text", "text": "Approve this change?"},
@@ -255,7 +255,7 @@ def slack_after(c: dict, decision: str, who: str, dry_run: bool = True, action: 
 
 
 def teams(c: dict, link_base: str, secret: str, now: float | None = None) -> dict:
-    url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"  # noqa: E731
+    url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"
     body = [{"type": "TextBlock", "text": c["title"], "weight": "Bolder", "wrap": True},
             {"type": "TextBlock", "text": c["why"], "wrap": True}]
     body += [{"type": "TextBlock", "text": f"• {f}", "wrap": True, "spacing": "None"} for f in c["facts"]]
@@ -323,7 +323,7 @@ def whatsapp_pick(c: dict, to_number: str, window_open: bool, cfg: dict | None =
 
 
 def email(c: dict, link_base: str, secret: str, now: float | None = None) -> dict:
-    url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"  # noqa: E731
+    url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"
     return {"subject": f"Approve? {c['title']}",
             "body": _text(c).replace("*", "") + f"\n\nApprove: {url('approved')}\nReject: {url('rejected')}\n"
                     "Links work once and expire in 72 hours."}
@@ -335,7 +335,7 @@ def load_config(root: Path) -> dict:
     p = Path(root) / "approvals.yaml"
     if not p.exists():
         return {"channel": None}
-    import yaml  # noqa: PLC0415
+    import yaml
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {"channel": None}
 
 
@@ -377,10 +377,10 @@ def send(root: Path, t: dict, route_reason: str, env: dict, *, dry_run: bool = T
 
 
 def _post(url: str, body: dict, headers: dict) -> dict:
-    import urllib.request  # noqa: PLC0415
+    import urllib.request
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", **headers})
-    with urllib.request.urlopen(req, timeout=20) as r:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=20) as r:
         txt = r.read().decode() or "{}"
     try:
         return json.loads(txt)
@@ -436,7 +436,7 @@ def mail_settings(env: dict) -> dict:
         AGENT_EMAIL=agent@gmail.com + AGENT_EMAIL_APP_PASSWORD=abcd efgh ijkl mnop   (Gmail servers filled in)
         SMTP_URL=smtps://user%40host:pw@smtp.host:465 + IMAP_URL=imaps://user%40host:pw@imap.host:993
     Spaces in an app password are dropped (Gmail shows it in groups of four)."""
-    from urllib.parse import unquote, urlparse  # noqa: PLC0415
+    from urllib.parse import unquote, urlparse
     out = {}
     user, pw = env.get("AGENT_EMAIL", "").strip(), env.get("AGENT_EMAIL_APP_PASSWORD", "").replace(" ", "")
     if user and pw:
@@ -456,8 +456,8 @@ def mail_settings(env: dict) -> dict:
 
 def mail_check(env: dict) -> dict:
     """Log in to the agent mailbox (send and read) without sending anything. Never prints the password."""
-    import imaplib  # noqa: PLC0415
-    import smtplib  # noqa: PLC0415
+    import imaplib
+    import smtplib
     m = mail_settings(env)
     out = {"agent_mailbox": (m.get("smtp") or (None, None, None))[2], "approval_secret_set": bool(env.get("APPROVAL_LINK_SECRET"))}
     if not m:
@@ -467,15 +467,15 @@ def mail_check(env: dict) -> dict:
         try:
             fn(*m["smtp" if name == "send" else "imap"])
             out[name] = "ok"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out[name] = f"failed: {type(e).__name__}: {str(e)[:160]}"
     out["ok"] = out.get("send") == "ok" and out.get("read") == "ok" and out["approval_secret_set"]
     return out
 
 
 def _smtp(env: dict, cfg: dict, msg: dict) -> dict:
-    import smtplib  # noqa: PLC0415
-    from email.message import EmailMessage  # noqa: PLC0415
+    import smtplib
+    from email.message import EmailMessage
     ms = mail_settings(env)
     host, port, user, pw = ms["smtp"]
     m = EmailMessage()
@@ -529,7 +529,7 @@ def email_batch(cards: list[dict], brand: str, batch_id: str, secret: str, link_
         body.append(f"{i}. {c['title']}")
         body += [f"   {x}" for x in [c["why"], *[f"• {f}" for f in c["facts"]], c["money"], f"Undo: {c['undo']}"] if x]
         if link_base:
-            url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"  # noqa: E731
+            url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"
             body.append(f"   Approve: {url('approved')}   Reject: {url('rejected')}")
         body.append(f"   Ticket {c['ticket_id']}")
         body.append("")
@@ -540,7 +540,7 @@ def send_batch(root: Path, items: list[tuple[dict, str]], env: dict, *, dry_run:
                smtp=None) -> dict:
     """items: (ticket, route reason) for every ticket waiting on the owner. Writes the batch (numbers -> tickets) and
     the email to the outbox; sends it only when dry_run is False and the brand's channel is email."""
-    import secrets as _s  # noqa: PLC0415
+    import secrets as _s
     if not items:
         return {"sent": False, "batch": None, "why": "nothing waiting"}
     cfg = load_config(root)

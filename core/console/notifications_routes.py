@@ -31,7 +31,7 @@ def _tail_jsonl(p: Path, n: int) -> list[dict]:
 
 
 def _messages(root: Path) -> list[dict]:
-    from core.alwayson import store  # noqa: PLC0415
+    from core.alwayson import store
     con = store.connect(root)
     rows = con.execute("SELECT kind, subject, substr(text, 1, 160) AS text, status, created_at, sent_at, channel "
                        "FROM outbox ORDER BY id DESC LIMIT ?", (LAST,)).fetchall()
@@ -40,7 +40,7 @@ def _messages(root: Path) -> list[dict]:
 
 @get("desk/notifications")
 def notifications_view(root, q, ctx):
-    from core.alwayson import notifications  # noqa: PLC0415
+    from core.alwayson import notifications
     root = Path(root)
     s = notifications.load(root)
     log = _tail_jsonl(root / "outputs" / "comms" / "log.jsonl", 40)
@@ -60,7 +60,7 @@ notifications_view.nocache = True
 
 
 def _move_brief_timer(root: Path, at: str) -> bool:
-    from core.alwayson import store, timers  # noqa: PLC0415
+    from core.alwayson import store, timers
     con = store.connect(root)
     t = con.execute("SELECT kind, note, repeat, tz FROM timers WHERE name='morning_brief'").fetchone()
     if not t:
@@ -71,7 +71,7 @@ def _move_brief_timer(root: Path, at: str) -> bool:
 
 @post("desk/notifications/save", role="owner", write=True)
 def notifications_save(root, body, ctx):
-    from core.alwayson import notifications  # noqa: PLC0415
+    from core.alwayson import notifications
     root = Path(root)
     before = notifications.load(root)
     c = notifications.save(root, body or {})
@@ -83,7 +83,7 @@ def notifications_save(root, body, ctx):
 def notifications_preview(root, body, ctx):
     """The brief as it would go out now. Plain wording by default (seconds); ai=true has the communications agent
     write it (about a minute). Numbers the changes like the real brief, without registering a batch or sending."""
-    from core.alwayson import brief, comms, store  # noqa: PLC0415
+    from core.alwayson import brief, comms, store
     root = Path(root)
     con = store.connect(root)
     items = comms.collect(root, con)

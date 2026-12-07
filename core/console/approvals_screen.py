@@ -45,18 +45,18 @@ ENV = {
 
 
 def _env(root: Path) -> dict:
-    from core.act import refresh  # noqa: PLC0415
+    from core.act import refresh
     return refresh.env(root)
 
 
 def _switches(root: Path) -> dict:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(root)
     return {"send": bool(t.get("alwayson.send", False)), "dry_run": bool(t.get("act.dry_run", True))}
 
 
 def _mask(x: str) -> str:
-    from core.console.access import mask  # noqa: PLC0415
+    from core.console.access import mask
     return mask(x)
 
 
@@ -91,15 +91,15 @@ def _ledger(root: Path) -> list[tuple]:
     p = root / "warehouse.duckdb"
     if not p.exists():
         return []
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     try:
         con = connect(p, read_only=True)
-    except Exception:  # noqa: BLE001  (the daily run holds the write lock)
+    except Exception:
         return []
     try:
         return con.execute("SELECT seq, ticket_id, event_type, actor, CAST(payload AS VARCHAR), created_at FROM decision_ledger "
                            "WHERE event_type IN ('approved', 'rejected') ORDER BY seq DESC LIMIT 400").fetchall()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         con.close()
@@ -117,7 +117,7 @@ def pending(root: Path, decided: set[str] | None = None) -> list[tuple[dict, str
 
 def previews(c: dict, cfg: dict) -> dict:
     """Exactly what each channel would carry for one card (signed with the preview key)."""
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     base = cfg.get("link_base_url") or PREVIEW_BASE
     return {"email": notify.email(c, base, PREVIEW_SECRET),
             "slack": notify.slack(c, cfg.get("slack_channel_id") or "<slack_channel_id>"),
@@ -128,7 +128,7 @@ def previews(c: dict, cfg: dict) -> dict:
 
 
 def batch_preview(root: Path, items: list[tuple[dict, str]], cfg: dict) -> dict | None:
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     if not items:
         return None
     cards = [notify.card(t, why) for t, why in items]
@@ -168,7 +168,7 @@ def outbox_file(root: Path, name: str) -> dict | None:
 
 
 def history(root: Path, rows: list[tuple], tickets: dict) -> list[dict]:
-    from core.eval import cases  # noqa: PLC0415
+    from core.eval import cases
     have = {c.get("id") for c in cases.load_cases(root)}
     out = []
     for seq, tid, et, actor, pay, at in rows:
@@ -196,7 +196,7 @@ def _step(text: str, done=None, code: str | None = None, link: str | None = None
 
 
 def checklists(root: Path, cfg: dict, env: dict, sw: dict) -> dict:
-    s = lambda k: bool(env.get(k))  # noqa: E731
+    s = lambda k: bool(env.get(k))
     brand = root.name
     mail = s("AGENT_EMAIL") and s("AGENT_EMAIL_APP_PASSWORD") or s("SMTP_URL")
     return {
@@ -270,8 +270,8 @@ def checklists(root: Path, cfg: dict, env: dict, sw: dict) -> dict:
 
 
 def overview(root) -> dict:
-    from core.act import notify  # noqa: PLC0415
-    from core.eval import decision_cases  # noqa: PLC0415
+    from core.act import notify
+    from core.eval import decision_cases
     root = Path(root)
     cfg = notify.load_config(root)
     env = _env(root)
@@ -312,7 +312,7 @@ def overview(root) -> dict:
 def test_email(root, by: str = "owner", smtp=None) -> dict:
     """While sending is off: the email the owner would get now (every pending change, numbered; or a plain test when
     nothing waits), written to the outbox and returned. With sending on: one real test email (notify.send_test)."""
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     root = Path(root)
     cfg = notify.load_config(root)
     sw = _switches(root)

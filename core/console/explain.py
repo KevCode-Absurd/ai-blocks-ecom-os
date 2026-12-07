@@ -74,7 +74,7 @@ SYSTEM = (
 
 def _system(root: Path) -> str:
     """SYSTEM in the brand's currency: an INR brand gets it exactly as written; a USD brand is shown $7.6K and $2.9M."""
-    from core.engine.currency import brand_currency, symbol  # noqa: PLC0415
+    from core.engine.currency import brand_currency, symbol
     cur = brand_currency(root)
     if cur == "INR":
         return SYSTEM
@@ -316,8 +316,8 @@ def _prompt(facts: dict, kind: str) -> str:
 
 
 def _call(root: Path, system: str, prompt: str, timeout: int, runner=None) -> dict:
-    from core import models, trace  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
+    from core import models, trace
+    import subprocess
     with trace.meter("model", "claude -p: explain", root=root, standalone_kind="button:explain", model=MODEL,
                      via="desk/explain") as m:
         box = {}
@@ -327,7 +327,7 @@ def _call(root: Path, system: str, prompt: str, timeout: int, runner=None) -> di
             box["out"] = getattr(p, "stdout", "")
             return p
         try:
-            r = models._claude_plan(Path(root), MODEL, system, prompt, timeout, capture)  # noqa: SLF001
+            r = models._claude_plan(Path(root), MODEL, system, prompt, timeout, capture)
             try:
                 tin, tout = trace.usage_tokens((json.loads(box.get("out") or "{}") or {}).get("usage"))
                 if tin is not None:
@@ -349,8 +349,8 @@ def _add(a, b):
 def explain(root: Path, scope: str = "account", kind: str = "account", section_id: str | None = None, frm=None, to=None,
             money: bool = True, fresh: bool = False, runner=None) -> dict:
     root = Path(root)
-    frm, to = insights._date_ok(frm), insights._date_ok(to)  # noqa: SLF001
-    scope = insights._scope_ok(scope)  # noqa: SLF001
+    frm, to = insights._date_ok(frm), insights._date_ok(to)
+    scope = insights._scope_ok(scope)
     if kind == "brief" and scope == "account":
         kind = "account"
     if kind == "account":
@@ -364,7 +364,7 @@ def explain(root: Path, scope: str = "account", kind: str = "account", section_i
             hit = _read_cache(root).get(key)
             if hit and hit.get("text"):
                 return {**hit, "cached": True}
-        from core import trace  # noqa: PLC0415
+        from core import trace
         gate = trace.budget_gate(root, "Explain with AI")
         if gate:
             raise ValueError(gate["error"])
@@ -427,8 +427,8 @@ _job_lock = threading.Lock()
 def gemini_key(root: Path) -> str | None:
     """The key itself, for the tagger only (never returned by a route, never logged)."""
     try:
-        from core.knowledge import embed  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
+        from core.knowledge import embed
+    except Exception:
         return None
     return embed.api_key(Path(root)) or embed.api_key()
 
@@ -447,7 +447,7 @@ def _asset_files(root: Path) -> dict[str, Path]:
 def _manifest(root: Path) -> dict[str, dict]:
     """ad -> its saved files: the creative library's manifest, plus media/ad_media.csv for ads the nightly pull has
     mapped since (core/connect/meta_structure.py; same local_files column)."""
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
     out: dict[str, dict] = {}
     for name in ("media/ad_media.csv", "manifest.csv"):          # the manifest wins where both hold an ad
         p = Path(root) / "creative_library" / name
@@ -481,14 +481,14 @@ def _media_for(ad: dict, man: dict, files: dict) -> list[str]:
 
 def _recent_ads(root: Path) -> list[dict]:
     """Ads that spent in the last TAG_DAYS data days, with their format, labels and media ids."""
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        last = insights._last_date(con)  # noqa: SLF001
+        last = insights._last_date(con)
         if not last:
             return []
         frm = str(date.fromisoformat(last) - timedelta(days=TAG_DAYS - 1))
-        ecols = insights._cols(con, "main", "ad_elements")  # noqa: SLF001
-        ccols = insights._cols(con, "main", "meta_creatives")  # noqa: SLF001
+        ecols = insights._cols(con, "main", "ad_elements")
+        ccols = insights._cols(con, "main", "meta_creatives")
         el = ("e.el_angle" if "el_angle" in ecols else "NULL") + " AS el_angle, " + ("e.asset_id" if "asset_id" in ecols else "NULL") + " AS asset_id"
         cr = (("c.format" if "format" in ccols else "NULL") + " AS format, "
               + ("c.video_ids" if "video_ids" in ccols else "NULL") + " AS video_ids")
@@ -546,7 +546,7 @@ def _plan(root: Path) -> dict:
 def _model(root: Path) -> str:
     try:
         return str(api.tuning(root).get("creative.gemini_model") or "gemini-flash-latest")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return "gemini-flash-latest"
 
 
@@ -554,10 +554,10 @@ def status(root: Path) -> dict:
     root = Path(root)
     key = insights.gemini_key_present(root)
     pl = _plan(root)
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         all_tagged = (con.execute("SELECT count(*) FROM main.ad_elements WHERE el_angle IS NOT NULL").fetchone()[0]
-                      if "el_angle" in insights._cols(con, "main", "ad_elements") else 0)  # noqa: SLF001
+                      if "el_angle" in insights._cols(con, "main", "ad_elements") else 0)
     finally:
         con.close()
     toks = _usage_tokens(root, pl["files"])
@@ -620,12 +620,12 @@ def _taggers():
 
 def _rebuild_elements(root: Path, tries: int = 12) -> dict:
     """main.ad_elements again from the label files (core/memory/derived.py), waiting for readers to let go."""
-    from core.memory import derived, warehouse  # noqa: PLC0415
+    from core.memory import derived, warehouse
     last = None
     for i in range(tries):
         try:
             con = warehouse.connect(Path(root) / "warehouse.duckdb")
-        except Exception as e:  # noqa: BLE001  (a reader holds the file: wait and try again)
+        except Exception as e:
             last = e
             time.sleep(0.5 + i * 0.5)
             continue
@@ -633,7 +633,7 @@ def _rebuild_elements(root: Path, tries: int = 12) -> dict:
             el = derived.ad_elements(con, Path(root).resolve())
             if el.empty:
                 return {"ok": False, "error": "no creatives to label"}
-            n = derived._replace(con, "ad_elements", el)  # noqa: SLF001
+            n = derived._replace(con, "ad_elements", el)
             return {"ok": True, "rows": int(n or len(el)), "labelled": int(el["asset_id"].notna().sum())}
         finally:
             con.close()
@@ -646,7 +646,7 @@ def _set(**kw):
 
 
 def _work(root: Path, todo: list[dict], key: str, model: str, label_v1=None, label_v2=None, rebuild=None) -> None:
-    from core import trace  # noqa: PLC0415
+    from core import trace
     try:
         if label_v1 is None or label_v2 is None:
             G, V = _taggers()
@@ -683,7 +683,7 @@ def _work(root: Path, todo: list[dict], key: str, model: str, label_v1=None, lab
                                 m.set(ok=True)
                             vt.update({"_asset": s, "_engine": "gemini", "_model": model})
                             (tags2 / f"{s}.json").write_text(json.dumps(vt, indent=1, ensure_ascii=False), encoding="utf-8")
-                    except Exception as e:  # noqa: BLE001  (keep going; the list says what to retry)
+                    except Exception as e:
                         with _job_lock:
                             JOB["failed"].append({"ad": ad["ad_id"], "asset": s, "error": f"{type(e).__name__}: {str(e)[:160]}"})
                     with _job_lock:
@@ -700,7 +700,7 @@ def _work(root: Path, todo: list[dict], key: str, model: str, label_v1=None, lab
         _set(state="done" if rb.get("ok") else "error", rebuilt=rb, finished=datetime.now().isoformat(timespec="seconds"),
              message=(f"Tagged {len(todo) - len({f['ad'] for f in JOB['failed']})} of {len(todo)} ads." if rb.get("ok")
                       else "Labels saved, but the creative table could not be updated: " + str(rb.get("error"))))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         _set(state="error", finished=datetime.now().isoformat(timespec="seconds"), message=f"{type(e).__name__}: {str(e)[:200]}")
 
 
@@ -767,9 +767,9 @@ _route_status.nocache = True
 @route_get("desk/analysis/scopes")
 def _route_scopes(root, q, ctx):
     qq = str((q or {}).get("q") or "").strip().lower()
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        last = insights._last_date(con)  # noqa: SLF001
+        last = insights._last_date(con)
         if not last:
             return {"items": [], "as_of": None}
         frm = str(date.fromisoformat(last) - timedelta(days=364))
@@ -822,10 +822,10 @@ def _route_thumb(root, q, ctx):
     if not ad.isdigit():
         raise ValueError("bad id")
     row = None
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        ecols = insights._cols(con, "main", "ad_elements")  # noqa: SLF001
-        ccols = insights._cols(con, "main", "meta_creatives")  # noqa: SLF001
+        ecols = insights._cols(con, "main", "ad_elements")
+        ccols = insights._cols(con, "main", "meta_creatives")
         row = {"video_ids": (con.execute("SELECT any_value(video_ids) FROM main.meta_creatives WHERE CAST(ad_id AS VARCHAR) = ?", [ad]).fetchone()[0]
                              if "video_ids" in ccols else None),
                "asset_id": (con.execute("SELECT any_value(asset_id) FROM main.ad_elements WHERE CAST(ad_id AS VARCHAR) = ?", [ad]).fetchone()[0]
@@ -861,14 +861,14 @@ def _route_examples(root, q, ctx):
     if not sec or not sec["findings"]:
         return {"items": {}}
     cid = None if a["scope"] == "account" else a["scope"]
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        ecols = insights._cols(con, "main", "ad_elements")  # noqa: SLF001
-        ccols = insights._cols(con, "main", "meta_creatives")  # noqa: SLF001
+        ecols = insights._cols(con, "main", "ad_elements")
+        ccols = insights._cols(con, "main", "meta_creatives")
         want = [c for c in insights.ELEMENTS if c in ecols] + (["asset_id"] if "asset_id" in ecols else [])
         sel = ", ".join(f"e.{c}" for c in want) or "NULL AS el_angle"
-        sql = (f"WITH s AS (SELECT CAST(entity_id AS VARCHAR) ad_id, any_value(entity_name) AS name, sum(spend) AS spend "
-               f"FROM main.meta_daily_insights WHERE level = 'ad' AND date BETWEEN ? AND ? "
+        sql = ("WITH s AS (SELECT CAST(entity_id AS VARCHAR) ad_id, any_value(entity_name) AS name, sum(spend) AS spend "
+               "FROM main.meta_daily_insights WHERE level = 'ad' AND date BETWEEN ? AND ? "
                + ("AND CAST(campaign_id AS VARCHAR) = ? " if cid else "") + "GROUP BY 1 HAVING sum(spend) > 0) "
                f"SELECT s.*, {sel}, " + ("c.format, c.video_lengths_s, c.video_ids" if ccols else "NULL format, NULL video_lengths_s, NULL video_ids")
                + " FROM s " + ("LEFT JOIN main.ad_elements e ON CAST(e.ad_id AS VARCHAR) = s.ad_id " if ecols else "")
@@ -880,7 +880,7 @@ def _route_examples(root, q, ctx):
     if df.empty:
         return {"items": {}}
     df["format"] = df["format"].fillna("unknown")
-    df["length"] = [(insights._length_bucket(v) if f == "video" else None)  # noqa: SLF001
+    df["length"] = [(insights._length_bucket(v) if f == "video" else None)
                     for v, f in zip(df["video_lengths_s"], df["format"])]
     man, files = _manifest(Path(root)), _asset_files(Path(root))
     rows = {r["ad_id"]: r for r in df.to_dict("records")}

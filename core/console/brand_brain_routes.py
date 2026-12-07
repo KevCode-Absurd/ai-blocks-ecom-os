@@ -387,7 +387,7 @@ def get_knowledge_search(root: Path, q: dict, ctx: dict) -> dict:
             return {"ok": False, "available": False, "cards": [], "query": brand_brain.strip_em_dashes(query)}
         desk = _normalize_desk_arg(desk_raw, desk_rag)
         res = _call_rag_fn(fn, root, desk=desk, query=query, domain=domain, skill=skill, topic=topic, k=k)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {"ok": False, "available": False, "cards": [], "query": brand_brain.strip_em_dashes(query)}
 
     if isinstance(res, list):
@@ -398,7 +398,7 @@ def get_knowledge_search(root: Path, q: dict, ctx: dict) -> dict:
         payload = {"ok": bool(res.get("ok", True)), "available": True, "query": query, **res, "cards": cards, "total": len(cards)}
     else:
         payload = {"ok": False, "available": False, "cards": [], "query": query}
-    return brand_grounding._clean_obj(payload)  # noqa: SLF001
+    return brand_grounding._clean_obj(payload)
 
 
 get_knowledge_search.nocache = True
@@ -421,12 +421,12 @@ def get_knowledge_summary(root: Path, q: dict, ctx: dict) -> dict:
             res = fn(root)
         else:
             res = fn()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {"ok": False, "available": False, "domains": {}, "total_cards": 0}
 
     if isinstance(res, dict):
         payload = {"ok": bool(res.get("ok", True)), "available": True, **res}
-        return brand_grounding._clean_obj(payload)  # noqa: SLF001
+        return brand_grounding._clean_obj(payload)
     return {"ok": False, "available": False, "domains": {}, "total_cards": 0}
 
 

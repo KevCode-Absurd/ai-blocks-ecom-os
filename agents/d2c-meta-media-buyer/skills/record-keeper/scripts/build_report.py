@@ -16,9 +16,9 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.workspace import Workspace  # noqa: E402
-from core.memory import warehouse  # noqa: E402
-from core.memory.episodic_ledger import verify_chain  # noqa: E402
+from core.engine.workspace import Workspace
+from core.memory import warehouse
+from core.memory.episodic_ledger import verify_chain
 
 
 def j(ws, rel):

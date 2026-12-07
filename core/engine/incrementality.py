@@ -129,9 +129,9 @@ def _con(root: Path):
     if not db.exists():
         return None
     try:
-        from core.memory.warehouse import connect  # noqa: PLC0415
+        from core.memory.warehouse import connect
         return connect(db, read_only=True)
-    except Exception:  # noqa: BLE001 - the daily run may hold the write lock: fall back to the files
+    except Exception:
         return None
 
 
@@ -140,7 +140,7 @@ def _sql(con, sql: str, args=None) -> pd.DataFrame:
         return pd.DataFrame()
     try:
         return con.execute(sql, args or []).df()
-    except Exception:  # noqa: BLE001 - a table this brand does not have
+    except Exception:
         return pd.DataFrame()
 
 
@@ -156,7 +156,7 @@ def frame(store: pd.DataFrame, meta: pd.DataFrame, calendar: pd.DataFrame | None
     """One row per day over the days Meta data covers: orders, revenue, gp, spend, meta_value, meta_purchases,
     day_type, sale, post_sale, weekday. Missing store days are zero orders; days before Meta data starts are dropped
     (no data is not zero spend)."""
-    from core.engine.days import day_types  # noqa: PLC0415
+    from core.engine.days import day_types
     s = store.copy()
     s["date"] = pd.to_datetime(s["date"]).dt.normalize()
     s = s.groupby("date")[[c for c in ("orders", "revenue", "gp") if c in s]].sum()
@@ -202,7 +202,7 @@ def load(root: Path, con=None) -> tuple[pd.DataFrame, dict]:
                          "max(purchases)::DOUBLE AS meta_purchases FROM main.meta_daily_insights WHERE level = 'account' GROUP BY 1")
         src["meta"] = "main.meta_daily_insights"
         if meta.empty and (root / "meta" / "insights_account_daily.csv").exists():
-            from core.engine.workspace import Workspace  # noqa: PLC0415
+            from core.engine.workspace import Workspace
             md = Workspace.norm_meta(pd.read_csv(root / "meta" / "insights_account_daily.csv"))
             meta = md.rename(columns={"purchase_value": "meta_value", "purchases": "meta_purchases"})[
                 [c for c in ("date", "spend", "meta_value", "meta_purchases") if c in md.rename(columns={"purchase_value": "meta_value", "purchases": "meta_purchases"})]]
@@ -401,7 +401,7 @@ def regression(d: pd.DataFrame, aov: float | None = None, reps: int = 200, seed:
     sh_lo, sh_hi = _q(bs_share)
     a = A[:, j]
     inc = beta * a.sum()
-    share = lambda bb: 1 - bb * a.sum() / y.sum() if y.sum() else None  # noqa: E731
+    share = lambda bb: 1 - bb * a.sum() / y.sum() if y.sum() else None
     meta_roas = d.meta_value.sum() / d.spend.sum() if d.spend.sum() else None
     io = beta * aov / 1e5
     nonsale = ~d.sale.to_numpy()
@@ -1028,15 +1028,15 @@ def _stamp(root: Path) -> tuple:
 
 def _breakeven(root: Path) -> tuple[float | None, float | None]:
     try:
-        from core.console.api import breakeven  # noqa: PLC0415
+        from core.console.api import breakeven
         be = breakeven(Path(root))
-    except Exception:  # noqa: BLE001
+    except Exception:
         be = None
     tr = None
     try:
-        from core.engine.workspace import Workspace  # noqa: PLC0415
+        from core.engine.workspace import Workspace
         tr = (Workspace(str(root)).brain().get("economics") or {}).get("target_roas")
-    except Exception:  # noqa: BLE001
+    except Exception:
         tr = None
     return be, (float(tr) if tr not in (None, "") else None)
 

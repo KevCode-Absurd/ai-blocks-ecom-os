@@ -14,9 +14,8 @@ How it stays honest
 - All math is Python (numpy/pandas). No model, no randomness: the same inputs give the same answer.
 
 Modules: engine.py (data, daily campaign rules, early read, learner), monthly.py (placements, ad set and ad
-pauses, day-of-week budgets, optimisation goal), run.py (scenarios, outputs, learned rules), page.html (picker).
+pauses, day-of-week budgets, optimisation goal), run.py (scenarios, outputs, learned rules).
 
     python -m core.sim run clients/brand-01 --test-from 2026-05-01
     python -m core.sim learn clients/brand-01
-    python -m core.sim serve clients/brand-01
 """

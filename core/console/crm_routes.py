@@ -157,7 +157,7 @@ def calls_list(root, q, ctx):
 
 
 def _has_whisper() -> bool:
-    import importlib.util  # noqa: PLC0415
+    import importlib.util
     return importlib.util.find_spec("faster_whisper") is not None
 
 
@@ -258,7 +258,7 @@ def checklist(root, q, ctx):
     root = Path(root).resolve()
     b = str(q.get("brand") or "")
     if b and b != root.name:
-        from core.pack.agency import Agency, check_brand_id  # noqa: PLC0415
+        from core.pack.agency import Agency, check_brand_id
         check_brand_id(b)
         ag = Agency(_repo(root))
         if b not in ag.ids() or not (ag.clients / b).is_dir():
@@ -324,7 +324,7 @@ def import_(root, body, ctx):
     if kind == "calendly_csv":
         return intake.import_calendly_csv(crm, text, by=by)
     if kind == "calendly_json":
-        import json  # noqa: PLC0415
+        import json
         try:
             payload = json.loads(text)
         except ValueError as e:
@@ -339,7 +339,7 @@ def import_(root, body, ctx):
     if kind == "meta_csv":
         return intake.import_meta_csv(crm, text, by=by)
     if kind == "meta_json":
-        import json  # noqa: PLC0415
+        import json
         try:
             payload = json.loads(text)
         except ValueError as e:
@@ -603,7 +603,7 @@ def playbook_decide(root, body, ctx):
 @post("desk/crm/demo", role="owner", write=True)
 def demo_data(root, body, ctx):
     """Made-up sales team, leads and calls to try the screens with, marked demo. clear removes every demo row."""
-    from core.crm import demo  # noqa: PLC0415
+    from core.crm import demo
     crm = _crm(root)
     act = str(body.get("action") or "")
     if act == "seed":

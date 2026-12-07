@@ -80,7 +80,7 @@ POSITION = {
 }
 NOT_PULLED = "Not in the last full Meta pull yet. Refresh the data, then apply."
 
-_f, _r, _x, _inr, _mtxt = insights._f, insights._r, insights._x, insights._inr, insights._mtxt  # noqa: SLF001
+_f, _r, _x, _inr, _mtxt = insights._f, insights._r, insights._x, insights._inr, insights._mtxt
 
 
 # ------------------------------------------------------------------ paths and small helpers
@@ -105,7 +105,7 @@ def _append(p: Path, row: dict) -> None:
 
 def lever_id(cid: str, kind: str, level: str, target_id: str, key=None) -> str:
     raw = "|".join(str(x) for x in (cid, kind, level, target_id, json.dumps(key, sort_keys=True, default=str) if key is not None else ""))
-    return "lv_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]   # noqa: S324  (an id, not a secret)
+    return "lv_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
 def to_target(value: str) -> str | None:
@@ -138,7 +138,7 @@ def _conf(spend: float, purchases: float, gap, acct_cpa) -> str:
 
 
 def _val(s: dict, metric: str):
-    return insights._val(s, metric)  # noqa: SLF001
+    return insights._val(s, metric)
 
 
 def _gap(v, b, metric: str):
@@ -179,23 +179,23 @@ def _metric_word(metric: str) -> str:
 def _stats(root: Path, cid: str, window: int, money: bool) -> dict:
     """Per entity of the campaign (campaign, ad sets, ads) over the rule's window and its two halves, plus who belongs
     to it (120 days of rows), the live status and the account's cost per purchase."""
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        last = insights._last_date(con)  # noqa: SLF001
+        last = insights._last_date(con)
         if last is None:
             raise ValueError("no Meta days in the warehouse yet")
-        frm = insights._day(last, -(window - 1))  # noqa: SLF001
-        mid = insights._day(last, -(window // 2) + 1)  # noqa: SLF001   (second half: the last window//2 days)
+        frm = insights._day(last, -(window - 1))
+        mid = insights._day(last, -(window // 2) + 1)
         sql = ("SELECT CAST(date AS VARCHAR) date, level, CAST(entity_id AS VARCHAR) eid, entity_name AS ename, "
                "CAST(adset_id AS VARCHAR) adset_id, attribution_setting, CAST(spend AS DOUBLE) spend, "
                "CAST(purchases AS DOUBLE) purchases, CAST(purchase_value AS DOUBLE) purchase_value "
                "FROM main.meta_daily_insights WHERE level IN ('campaign', 'adset', 'ad') AND date BETWEEN ? AND ? AND "
                "(CAST(campaign_id AS VARCHAR) = ? OR (level = 'campaign' AND CAST(entity_id AS VARCHAR) = ?))")
-        df = insights._q(con, sql, [insights._day(last, -119), last, cid, cid])  # noqa: SLF001
-        ratio, win = api._gp_ratio(con, frm, last) if money else (pd.Series(dtype=float), None)  # noqa: SLF001
-        st = insights._status(root, con)  # noqa: SLF001
+        df = insights._q(con, sql, [insights._day(last, -119), last, cid, cid])
+        ratio, win = api._gp_ratio(con, frm, last) if money else (pd.Series(dtype=float), None)
+        st = insights._status(root, con)
         a = con.execute("SELECT CAST(sum(spend) AS DOUBLE), CAST(sum(purchases) AS DOUBLE) FROM main.meta_daily_insights "
-                        "WHERE level='account' AND date BETWEEN ? AND ?", [insights._day(last, -89), last]).fetchone()  # noqa: SLF001
+                        "WHERE level='account' AND date BETWEEN ? AND ?", [insights._day(last, -89), last]).fetchone()
     finally:
         con.close()
     acct_cpa = _f(a[0]) / _f(a[1]) if a and _f(a[1]) else None
@@ -206,12 +206,12 @@ def _stats(root: Path, cid: str, window: int, money: bool) -> dict:
     for k in ("spend", "purchases", "purchase_value"):
         df[k] = pd.to_numeric(df[k], errors="coerce").fillna(0.0)
     if df["attribution_setting"].nunique() > 1:
-        df = manager._one_setting(df, ["level", "eid"])  # noqa: SLF001
+        df = manager._one_setting(df, ["level", "eid"])
     names = df.sort_values("date").groupby(["level", "eid"])["ename"].last().to_dict()
     parent = df[df.level == "ad"].groupby("eid")["adset_id"].last().to_dict()
     w = df[df["date"] >= frm].copy()
     if win is not None and not w.empty:
-        w = api._with_gp(w, ratio, win)  # noqa: SLF001
+        w = api._with_gp(w, ratio, win)
     else:
         w["gross_profit"] = float("nan")
     for (lv, eid), g in df.groupby(["level", "eid"]):
@@ -234,21 +234,21 @@ def _sum(x: pd.DataFrame) -> dict:
 
 
 def _account_base(root: Path, frm: str, to: str, money: bool) -> dict:
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
-        x = insights._q(con, "SELECT CAST(date AS VARCHAR) date, attribution_setting, CAST(spend AS DOUBLE) spend, "  # noqa: SLF001
+        x = insights._q(con, "SELECT CAST(date AS VARCHAR) date, attribution_setting, CAST(spend AS DOUBLE) spend, "
                              "CAST(purchases AS DOUBLE) purchases, CAST(purchase_value AS DOUBLE) purchase_value "
                              "FROM main.meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?", [frm, to])
-        ratio, win = api._gp_ratio(con, frm, to) if money else (pd.Series(dtype=float), None)  # noqa: SLF001
+        ratio, win = api._gp_ratio(con, frm, to) if money else (pd.Series(dtype=float), None)
     finally:
         con.close()
     if x.empty:
         return _sum(x)
     if x["attribution_setting"].nunique() > 1:
         x["level"], x["eid"] = "account", "act"
-        x = manager._one_setting(x, ["level", "eid"])  # noqa: SLF001
+        x = manager._one_setting(x, ["level", "eid"])
     if win is not None:
-        x = api._with_gp(x, ratio, win)  # noqa: SLF001
+        x = api._with_gp(x, ratio, win)
     else:
         x["gross_profit"] = float("nan")
     return _sum(x)
@@ -396,7 +396,7 @@ def _from_step(b: _B) -> list[dict]:
         roas = s["purchase_value"] / s["spend"]
         v = _val(s, b.metric)
         halves = [_val(s[h], b.metric) for h in ("first_half", "second_half")]
-        beats = lambda x: x is not None and tgt is not None and (x <= tgt if b.metric == "cpa" else x >= tgt)  # noqa: E731
+        beats = lambda x: x is not None and tgt is not None and (x <= tgt if b.metric == "cpa" else x >= tgt)
         judged.append((lv, eid, name, cur, s, roas))
         if b.min_roas is not None and roas < b.min_roas:
             new = _round_to(cur * (1 - b.step), cur)
@@ -515,7 +515,7 @@ def _budgets(b: _B) -> dict:
 def _pulled(b: _B) -> dict:
     """Ids controls can change: the ones in the structure tables (controls reads the entity from there)."""
     s = b.st["status"]["structure"]
-    ids = lambda df: set(df["id"].astype(str)) if not df.empty and "id" in df else set()  # noqa: E731
+    ids = lambda df: set(df["id"].astype(str)) if not df.empty and "id" in df else set()
     live_sets = set()
     if not s["adsets"].empty and "campaign_id" in s["adsets"]:
         a = s["adsets"]
@@ -568,7 +568,7 @@ def _finish(b: _B, cands: list[dict], include_muted: bool) -> tuple[list[dict], 
                 drop.add(x["id"])
     levers = [x for x in levers if x["id"] not in drop]
     # the owner said no in the last 14 days
-    muted = manager._muted(b.root)  # noqa: SLF001
+    muted = manager._muted(b.root)
     n_muted = 0
     keep = []
     for x in levers:
@@ -625,7 +625,7 @@ def _finish(b: _B, cands: list[dict], include_muted: bool) -> tuple[list[dict], 
 
 def _build(root: Path, campaign_id: str, money: bool = True, include_muted: bool = False) -> dict:
     root = Path(root)
-    cid = insights._scope_ok(campaign_id)  # noqa: SLF001
+    cid = insights._scope_ok(campaign_id)
     if cid == "account":
         raise ValueError("give a campaign id")
     b = _B()
@@ -645,7 +645,7 @@ def _build(root: Path, campaign_id: str, money: bool = True, include_muted: bool
     b.max_daily_loss = g["floors"].get("max_daily_loss")
     try:
         b.recs = manager.recommendations(root)
-    except Exception:  # noqa: BLE001  (no rules on this brand yet: findings and the step still work)
+    except Exception:
         b.recs = {}
     basis = b.recs.get("_basis") or {}
     b.window = int(basis.get("window_days") or DEFAULT_WINDOW)
@@ -664,9 +664,9 @@ def _build(root: Path, campaign_id: str, money: bool = True, include_muted: bool
     cands = _from_rules(b) + _from_step(b) + _from_findings(b)
     levers, n_muted = _finish(b, cands, include_muted)
     try:   # catalogue campaigns: hide what is sold out, show ours again (first: it is money on nothing to buy)
-        from core.engine import catalog_stock  # noqa: PLC0415
+        from core.engine import catalog_stock
         levers = catalog_stock.levers_for(root, cid, lambda *k: lever_id(*k)) + levers
-    except Exception:  # noqa: BLE001  (a catalogue problem never takes the other levers down)
+    except Exception:
         pass
     camp = {"id": cid, "name": (b.camp or {}).get("name") or b.a["scope_name"], "group": group,
             "budget_level": (b.camp or {}).get("budget_level"), "daily_budget": _r(b.budgets.get(("campaign", cid)), 0)}
@@ -714,7 +714,7 @@ def _create(root: Path, body: dict, by: str) -> list[dict]:
 
 def _test(root: Path, lv: dict, by: str) -> dict:
     try:
-        from core.console import experiments  # noqa: PLC0415  (owned by the Experiments ticket)
+        from core.console import experiments
         r = experiments.create_from_lever(root, lv, by)
         return {"ticket_id": (r or {}).get("id"), "status": "test_draft", "message": "Saved as a draft test"}
     except (ImportError, AttributeError):
@@ -733,7 +733,7 @@ def _apply_one(root: Path, b: dict, lv: dict, item: dict, by: str) -> tuple[list
     if kind == "test":
         return [_test(root, {**lv, "campaign_id": b["campaign"]["id"]}, by)], lv.get("proposed")
     if kind in ("catalog_hide", "catalog_show"):
-        from core.engine import catalog_stock  # noqa: PLC0415
+        from core.engine import catalog_stock
         t = catalog_stock.apply(root, {"action": "hide" if kind == "catalog_hide" else "show", "campaign_id": b["campaign"]["id"],
                                        "retailer_ids": lv.get("retailer_ids"), "why": why}, by)
         return [_ticket(t)], lv["proposed"]
@@ -774,7 +774,7 @@ def apply(root: Path, body: dict, by: str = "owner") -> dict:
     """Apply the ticked levers (each re-checked), and record the skipped ones that carry a reason."""
     root = Path(root)
     body = body or {}
-    cid = insights._scope_ok(body.get("campaign_id"))  # noqa: SLF001
+    cid = insights._scope_ok(body.get("campaign_id"))
     if cid == "account":
         raise ValueError("give campaign_id")
     items = [x for x in body.get("levers") or [] if isinstance(x, dict)]
@@ -861,7 +861,7 @@ def skip(root: Path, body: dict, by: str = "owner") -> dict:
     """The owner skipped levers: each goes to memory as a rejection and is muted for 14 days."""
     root = Path(root)
     body = body or {}
-    cid = insights._scope_ok(body.get("campaign_id"))  # noqa: SLF001
+    cid = insights._scope_ok(body.get("campaign_id"))
     if cid == "account":
         raise ValueError("give campaign_id")
     items = [x for x in body.get("levers") or [] if isinstance(x, dict)]

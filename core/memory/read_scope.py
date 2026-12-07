@@ -20,7 +20,7 @@ SHARED_TTL: dict[str, float] = {}
 
 def ro(path: str | Path):
     """A read-only connection to the warehouse at `path`, cheap after the first one inside a console GET."""
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     path = Path(path)
     anchors = getattr(REQ, "anchors", None)
     if anchors is not None:

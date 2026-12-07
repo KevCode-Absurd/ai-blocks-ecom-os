@@ -54,13 +54,13 @@ SIM_KNOBS = {"decisions.launch_grace_days": ("below_bar", "launch_days"),
 
 
 def _kind(action: str) -> str | None:
-    from core.knowledge.card_outcomes import kind  # noqa: PLC0415
+    from core.knowledge.card_outcomes import kind
     return kind(action or "")
 
 
 def rejections(root: Path) -> list[dict]:
     """Each rejected ticket with the owner's reason and the ticket it rejected."""
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.warehouse import connect
     con = connect(Path(root) / "warehouse.duckdb", read_only=True)
     try:
         rows = con.execute("""SELECT ticket_id, event_type, actor, CAST(payload AS VARCHAR), created_at FROM decision_ledger
@@ -93,10 +93,10 @@ def _sim_check(root: Path, knob: str, value) -> dict | None:
     """What the changed setting would have done over the last 12 months, against today's settings, in goal points."""
     if knob not in SIM_KNOBS:
         return None
-    from datetime import timedelta  # noqa: PLC0415
+    from datetime import timedelta
 
-    from core.sim import goals  # noqa: PLC0415
-    from core.sim.run import Sim  # noqa: PLC0415
+    from core.sim import goals
+    from core.sim.run import Sim
     sim = Sim(root)
     sp = goals.Space(sim)
     goal = goals.load(root)
@@ -108,7 +108,7 @@ def _sim_check(root: Path, knob: str, value) -> dict | None:
     b = len(p.dates) - 1
     a = p.idx(p.dates[-1] - timedelta(days=365))
     o0, o1 = goals._fixed_outcome(sp, goal, cur, a, b), goals._fixed_outcome(sp, goal, new, a, b)
-    d = lambda k: round(o1[k] - o0[k])  # noqa: E731
+    d = lambda k: round(o1[k] - o0[k])
     return {"period": [str(p.dates[a].date()), str(p.dates[b].date())], "goal": goal["label"],
             "goal_points": None if o1["score"] is None or o0["score"] is None else round(o1["score"] - o0["score"], 2),
             "revenue": d("revenue"), "gross_profit": d("gross_profit"), "pauses": [o0["pauses"], o1["pauses"]],
@@ -129,8 +129,8 @@ def _save(root: Path, doc: dict) -> None:
 
 def draft(root: Path) -> dict:
     """Draft a change for every rejection not drafted yet. Returns the new drafts."""
-    from core import expert  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core import expert
+    from core.engine.tuning import Tuning
     root = Path(root)
     doc = _load(root)
     done = {d["ticket_id"] for d in doc["drafts"]}
@@ -157,7 +157,7 @@ def draft(root: Path) -> dict:
                          diff=f"{knob}: {cur} -> {val} (allowed {spec.get('min')}..{spec.get('max')})")
                 try:
                     d["replay"] = _sim_check(root, knob, val)
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     d["replay"] = {"error": str(e)[:200]}
         structured = ({"knob": d.get("knob"), "value": d.get("proposed"), "why": r["why"]} if kind == "threshold" else
                       {"title": r["why"][:90], "claim": r["why"], "body": ctx, "skill": "decision-planner", "hard": False,
@@ -177,8 +177,8 @@ def draft(root: Path) -> dict:
 
 def decide(root: Path, ticket_id: str, accept: bool, by: str, why: str = "") -> dict:
     """The owner accepts or declines a draft. Accepting a setting writes it to the brand's tuning.yaml."""
-    from core import expert  # noqa: PLC0415
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core import expert
+    from core.engine.tuning import Tuning
     root = Path(root)
     doc = _load(root)
     d = next((x for x in doc["drafts"] if x["ticket_id"] == ticket_id and x["status"] == "draft"), None)
@@ -217,8 +217,8 @@ def _set_knob(root: Path, knob: str, value, note: str) -> None:
 
 
 def _ledger(root: Path, by: str, payload: dict) -> None:
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event
+    from core.memory.warehouse import connect
     con = connect(Path(root) / "warehouse.duckdb")
     try:
         append_event(con, ticket_id="LEARN", event_type="note", actor=by, payload=payload)

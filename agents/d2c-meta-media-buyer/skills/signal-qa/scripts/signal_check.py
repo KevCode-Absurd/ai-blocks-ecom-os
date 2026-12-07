@@ -14,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.workspace import Workspace
 
 SHARE_SWING = 15     # points of Meta's share of store orders, month on month
 SOURCE_GAP = 0.10    # store DB vs owner tracker sales

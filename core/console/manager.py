@@ -84,7 +84,7 @@ def mode(root: Path) -> str:
         return m
     key = ("mode", str(root), _mtime(Path(root) / "tuning.yaml"))
     if _cache.get("mode_key") != key:
-        from core.act import refresh  # noqa: PLC0415
+        from core.act import refresh
         _cache.update(mode_key=key, mode_val="read" if refresh.settings(root)["dry_run"] else "publish")
     return _cache["mode_val"]
 
@@ -103,13 +103,13 @@ def set_mode(root: Path, m: str, by: str = "owner") -> dict:
 def _q(con, sql: str, args=()) -> pd.DataFrame:
     try:
         return con.execute(sql, list(args)).df()
-    except Exception:  # noqa: BLE001  (a brand without that table yet)
+    except Exception:
         return pd.DataFrame()
 
 
 def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | None = None, show: str = "delivery",
          include_profit: bool = True) -> dict:
-    from core.console import controls, live_today  # noqa: PLC0415
+    from core.console import controls, live_today
     t0 = time.perf_counter()
     root = Path(root)
     if level not in LEVELS:
@@ -117,7 +117,7 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
     tbl, idc, namec, parc = LEVELS[level]
     today_str = date.today().isoformat()
     includes_today = str(to)[:10] >= today_str
-    con = api._ro(root)  # noqa: SLF001
+    con = api._ro(root)
     try:
         last_wh = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
         last_wh_str = str(last_wh)[:10] if last_wh is not None else None
@@ -129,22 +129,22 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
                 raise ValueError("parent must be a numeric id of the level above")
             where, args = f" WHERE {parc} = ?", [str(parent)]
         ents = _q(con, f"SELECT CAST({idc} AS VARCHAR) id, {namec} AS name, {('CAST(' + parc + ' AS VARCHAR)') if parc else 'NULL'} AS parent, "
-                       f"CAST({camp} AS VARCHAR) campaign_id, status, effective_status AS eff, {bud} AS budget FROM {tbl}{where}", args)  # noqa: S608
+                       f"CAST({camp} AS VARCHAR) campaign_id, status, effective_status AS eff, {bud} AS budget FROM {tbl}{where}", args)
         mw, margs = "level = ? AND date BETWEEN ? AND ?", [level, frm, to]
         if parent:
             mw += f" AND CAST({ 'campaign_id' if level == 'adset' else 'adset_id' } AS VARCHAR) = ?"
             margs.append(str(parent))
-        m = _q(con, f"SELECT CAST(entity_id AS VARCHAR) entity_id, any_value(entity_name) AS name, date, attribution_setting, "
+        m = _q(con, "SELECT CAST(entity_id AS VARCHAR) entity_id, any_value(entity_name) AS name, date, attribution_setting, "
                     + ", ".join(f"CAST(sum({k}) AS DOUBLE) {k}" for k in SUMS)
-                    + f" FROM main.meta_daily_insights WHERE {mw} GROUP BY entity_id, date, attribution_setting", margs)  # noqa: S608
+                    + f" FROM main.meta_daily_insights WHERE {mw} GROUP BY entity_id, date, attribution_setting", margs)
         gp_to = min(str(to)[:10], last_wh_str) if last_wh_str else str(to)[:10]
         gp_frm = min(str(frm)[:10], gp_to)
-        ratio, win = api._gp_ratio(con, gp_frm, gp_to)  # noqa: SLF001
+        ratio, win = api._gp_ratio(con, gp_frm, gp_to)
         kids = {}
         if level in CHILD:
             ctbl, cidc, _, cparc = LEVELS[CHILD[level]]
             k = _q(con, f"SELECT CAST({cparc} AS VARCHAR) p, count(*) n, sum(CASE WHEN upper(effective_status)='ACTIVE' THEN 1 ELSE 0 END) live "
-                        f"FROM {ctbl} GROUP BY 1")  # noqa: S608
+                        f"FROM {ctbl} GROUP BY 1")
             kids = {r["p"]: (int(r["n"]), int(r["live"] or 0)) for r in k.to_dict("records")}
         recs = recommendations(root, con)
     finally:
@@ -156,7 +156,7 @@ def rows(root: Path, frm: str, to: str, level: str = "campaign", parent: str | N
         if mixed_attribution:
             m = _one_setting(m, ["entity_id"])
         if poas:
-            m = api._with_gp(m, ratio, win)  # noqa: SLF001
+            m = api._with_gp(m, ratio, win)
         cols = list(SUMS) + (["gross_profit"] if poas and "gross_profit" in m else [])
         g = m.groupby("entity_id").agg({**{c: "sum" for c in cols}, "name": "last"})
         agg = {i: r for i, r in zip(g.index, g.to_dict("records"))}
@@ -344,14 +344,14 @@ def breakdown(root: Path, frm: str, to: str, level: str, by: str, ids: list[str]
     elif by in ("age", "gender", "age_gender"):
         key = {"age": "age", "gender": "gender", "age_gender": "gender || ' ' || age"}[by]
         tbl = "raw.meta_campaign_monthly_by_age_gender" if level in ("account", "campaign") else "raw.meta_ad_monthly_by_age_gender"
-        sql = f"SELECT {grp} g, {key} k, {sums} FROM {tbl} WHERE CAST(month AS VARCHAR) IN ({mlist})"  # noqa: S608
+        sql = f"SELECT {grp} g, {key} k, {sums} FROM {tbl} WHERE CAST(month AS VARCHAR) IN ({mlist})"
         args = months
         note = f"Meta gives age and gender by whole month: {months[0]}" + (f" to {months[-1]}" if len(months) > 1 else "") + "."
     else:   # device, region
         if level not in ("account", "campaign"):
             return {"groups": {}, "note": f"Meta gives {BREAKDOWNS[by].lower()} per campaign here.", "by": by}
         col = "device_platform" if by == "device" else "region"
-        sql = f"SELECT {grp} g, {col} k, {sums} FROM raw.meta_campaign_monthly_by_{by} WHERE CAST(month AS VARCHAR) IN ({mlist})"  # noqa: S608
+        sql = f"SELECT {grp} g, {col} k, {sums} FROM raw.meta_campaign_monthly_by_{by} WHERE CAST(month AS VARCHAR) IN ({mlist})"
         args = months
         note = f"Meta gives {BREAKDOWNS[by].lower()} by whole month: {months[0]}" + (f" to {months[-1]}" if len(months) > 1 else "") + "."
     if ids and level != "account":
@@ -360,7 +360,7 @@ def breakdown(root: Path, frm: str, to: str, level: str, by: str, ids: list[str]
         sql += f" AND CAST({pre}{col} AS VARCHAR) IN ({', '.join('?' for _ in ids)})"
         args += ids
     sql += " GROUP BY 1, 2"
-    con = api._ro(Path(root))  # noqa: SLF001
+    con = api._ro(Path(root))
     try:
         df = _q(con, sql, args)
     finally:
@@ -378,10 +378,10 @@ def breakdown(root: Path, frm: str, to: str, level: str, by: str, ids: list[str]
 # ------------------------------------------------------------------ recommendations (the agent's own rules)
 
 def _judge_mod():
-    from core.act import refresh  # noqa: PLC0415
+    from core.act import refresh
     if str(refresh.DP) not in sys.path:
         sys.path.insert(0, str(refresh.DP))
-    import pause_rules  # noqa: PLC0415
+    import pause_rules
     return pause_rules
 
 
@@ -396,7 +396,7 @@ def recommendations(root: Path, con=None) -> dict:
     """{(level, id): rec} for every live campaign, ad set and ad, on the last whole days. Cached until new data."""
     root = Path(root)
     own = con is None
-    con = con or api._ro(root)  # noqa: SLF001
+    con = con or api._ro(root)
     try:
         last = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()[0]
         if last is None:
@@ -419,7 +419,7 @@ def recommendations(root: Path, con=None) -> dict:
         live, budgets = {}, {}
         for lv, (tbl, idc, _, _) in LEVELS.items():
             b = "try_cast(daily_budget AS DOUBLE)" if lv != "ad" else "NULL"
-            e = _q(con, f"SELECT CAST({idc} AS VARCHAR) id, effective_status eff, {b} budget FROM {tbl}")  # noqa: S608
+            e = _q(con, f"SELECT CAST({idc} AS VARCHAR) id, effective_status eff, {b} budget FROM {tbl}")
             live[lv] = set(e[e.eff.astype(str).str.upper().eq("ACTIVE")].id) if not e.empty else set()
             budgets[lv] = {r["id"]: r["budget"] for r in e.to_dict("records") if r.get("budget") == r.get("budget") and r.get("budget")}
         acct = _q(con, "SELECT CAST(sum(spend) AS DOUBLE) s, CAST(sum(purchases) AS DOUBLE) p FROM main.meta_daily_insights "
@@ -441,7 +441,7 @@ def recommendations(root: Path, con=None) -> dict:
     if cp.exists():
         try:
             cal = pd.read_csv(cp)
-        except Exception:  # noqa: BLE001
+        except Exception:
             cal = None
     for lv in LEVELS:
         d = daily[daily.level == lv].drop(columns=["level"])
@@ -449,7 +449,7 @@ def recommendations(root: Path, con=None) -> dict:
             continue
         try:
             v = pr.judge(d, be, cpa, k, live[lv], cal)
-        except Exception:  # noqa: BLE001  (a level the rules cannot read: no recommendation there)
+        except Exception:
             continue
         evidence_to = str(d["date"].max())[:10]
         by_entity = d.set_index("campaign_id")["attribution_setting"].to_dict()
@@ -524,8 +524,8 @@ def _muted(root: Path) -> set:
 def reject(root: Path, b: dict, who: str = "owner") -> dict:
     """The owner said no to a recommendation: why goes to the agent's memory (a dated episode and, with words, an owner
     fact it reads before suggesting the same again), and the row stops showing it for 14 days."""
-    from core.act.approvals import REJECT_REASONS  # noqa: PLC0415
-    from core.memory import agent_memory as mem  # noqa: PLC0415
+    from core.act.approvals import REJECT_REASONS
+    from core.memory import agent_memory as mem
     root = Path(root)
     level, eid = str(b.get("level") or ""), str(b.get("id") or "")
     if level not in LEVELS or not eid.isdigit():

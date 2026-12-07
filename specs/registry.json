@@ -1,0 +1,389 @@
+{
+  "version": 1,
+  "core_files": [
+    "core/types.py",
+    "core/common.py",
+    "core/http_client.py",
+    "core/models.py",
+    "core/console/serve.py",
+    "core/console/router.py",
+    "core/console/desk_routes.py",
+    "core/memory/warehouse.py",
+    "specs/registry.json",
+    "specs/drift_lock.json"
+  ],
+  "protected_guard_files": [
+    "pyproject.toml",
+    "pyrightconfig.json",
+    "oxlint.json",
+    "sgconfig.yml",
+    "tools/guards/check_guards.py",
+    "tools/guards/sg_rules/adr_rules.yml",
+    "specs/registry.json",
+    "specs/drift_lock.json",
+    "specs/verify_specs.py",
+    "specs/check_drift.py",
+    ".github/workflows/ci.yml",
+    ".github/workflows/deploy-azure-webapp.yml"
+  ],
+  "paths": [
+    {
+      "id": "GP-1",
+      "slug": "auth-rbac-brand-wall",
+      "name": "Auth, RBAC, Money Privacy & Multi-Brand Isolation",
+      "entry_points": [
+        "GET /healthz",
+        "GET /login",
+        "POST /login",
+        "GET /logout",
+        "GET /api/me",
+        "GET /api/people",
+        "POST /api/people/*",
+        "GET|POST /api/prefs",
+        "POST /api/brands/switch"
+      ],
+      "state_mutated": [
+        "people.yaml",
+        ".console_password.json",
+        ".console_sessions.json",
+        "outputs/console/access_log.jsonl",
+        "outputs/console/prefs/*.json",
+        "agency/active_brand"
+      ],
+      "owner_files": [
+        "core/console/access.py",
+        "core/console/prefs.py",
+        "core/console/router.py",
+        "core/console/serve.py",
+        "core/pack/agency.py",
+        "core/console/ui/access.js",
+        "core/console/ui/screens/people.js"
+      ],
+      "tla_spec": "specs/tla/GP1_AuthBrandWall.tla",
+      "tla_cfg": "specs/tla/GP1_AuthBrandWall.cfg",
+      "tla_broken_cfg": "specs/tla/GP1_AuthBrandWall_broken.cfg",
+      "unit_tests": [
+        "core/test/test_console_access.py",
+        "core/test/test_console_web_login.py",
+        "core/test/test_console_money.py",
+        "core/test/test_console_prefs.py",
+        "core/test/test_phase0_contracts.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp1_auth_e2e.py",
+      "fuzz_marker": "gp1"
+    },
+    {
+      "id": "GP-2",
+      "slug": "onboarding-sync-warehouse",
+      "name": "Brand Setup, Onboarding & Data Sync Pipeline",
+      "entry_points": [
+        "python -m core.pack setup|add-brand|intake|sync|pull|costs|doctor",
+        "POST /api/brands/create",
+        "GET|POST /api/setup/intake",
+        "POST /api/sources/*",
+        "POST /api/desk/sync/*"
+      ],
+      "state_mutated": [
+        "workspace.yaml",
+        "connections.yaml",
+        ".env",
+        "warehouse.duckdb (raw.*, main.DERIVED_TABLES, main.live_today)",
+        "outputs/sync/*"
+      ],
+      "owner_files": [
+        "core/pack/setup.py",
+        "core/pack/intake.py",
+        "core/connect/sync.py",
+        "core/connect/store_map.py",
+        "core/connect/dlt_sources.py",
+        "core/memory/warehouse.py",
+        "core/memory/models.py",
+        "core/alwayson/autosync.py",
+        "core/console/sources.py",
+        "core/console/sync_desk.py",
+        "core/console/live_today.py"
+      ],
+      "tla_spec": "specs/tla/GP2_OnboardingSync.tla",
+      "tla_cfg": "specs/tla/GP2_OnboardingSync.cfg",
+      "tla_broken_cfg": "specs/tla/GP2_OnboardingSync_broken.cfg",
+      "unit_tests": [
+        "core/test/test_pack_setup.py",
+        "core/test/test_intake.py",
+        "core/test/test_phase1_pipeline.py",
+        "core/test/test_autosync_window.py",
+        "core/test/test_daily_reconcile.py",
+        "core/test/test_console_sources.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp2_onboarding_sync_e2e.py",
+      "fuzz_marker": "gp2"
+    },
+    {
+      "id": "GP-3",
+      "slug": "core-decision-execution-loop",
+      "name": "Core Decision Loop: Approvals, Guardrails, Ledger & Guarded Execution",
+      "entry_points": [
+        "python -m core.act daily|deploy|undo",
+        "POST /api/actions/decide",
+        "POST /api/controls",
+        "POST /api/settings/control_mode",
+        "POST /api/settings/autonomy",
+        "POST /approve"
+      ],
+      "state_mutated": [
+        "warehouse.duckdb:decision_ledger (hash-chained)",
+        "expert/inputs.jsonl (hash-chained)",
+        "outputs/act/mode.json",
+        "outputs/act/dry_run/*"
+      ],
+      "owner_files": [
+        "core/act/autonomy.py",
+        "core/act/approvals.py",
+        "core/act/deploy.py",
+        "core/act/mcp_runner.py",
+        "core/memory/episodic_ledger.py",
+        "core/expert/__init__.py",
+        "core/console/api.py",
+        "core/console/controls.py",
+        "core/console/manager.py",
+        "agents/d2c-meta-media-buyer/validators.py"
+      ],
+      "tla_spec": "specs/tla/GP3_DecisionLedger.tla",
+      "tla_cfg": "specs/tla/GP3_DecisionLedger.cfg",
+      "tla_broken_cfg": "specs/tla/GP3_DecisionLedger_broken.cfg",
+      "unit_tests": [
+        "core/test/test_console_actions.py",
+        "core/test/test_console_controls.py",
+        "core/test/test_money_rules.py",
+        "core/test/test_approvals_channels.py",
+        "core/test/test_deploy_once.py",
+        "core/test/test_expert.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp3_decision_loop_e2e.py",
+      "fuzz_marker": "gp3"
+    },
+    {
+      "id": "GP-4",
+      "slug": "alwayson-agent-control-plane",
+      "name": "Always-On Multi-Agent OS, Control Plane & Runtime/Memory",
+      "entry_points": [
+        "python -m core.alwayson init|tick|status",
+        "GET|POST /api/agent*",
+        "GET|POST /api/desk/agents/*",
+        "GET|POST /api/desk/control/*",
+        "GET|POST /api/memory*",
+        "GET /api/traces*"
+      ],
+      "state_mutated": [
+        "alwayson.db",
+        "memory/memory.db",
+        "tuning.yaml",
+        ".env",
+        "outputs/traces/*",
+        "outputs/agents_os/*"
+      ],
+      "owner_files": [
+        "core/alwayson/worker.py",
+        "core/alwayson/store.py",
+        "core/alwayson/observer.py",
+        "core/alwayson/gate.py",
+        "core/alwayson/outbox.py",
+        "core/orchestrator/agent_os.py",
+        "core/memory/agent_memory.py",
+        "core/runtime/data_block.py",
+        "core/console/control_plane_routes.py",
+        "core/console/os_hub_routes.py",
+        "core/trace.py"
+      ],
+      "tla_spec": "specs/tla/GP4_AlwaysOnMemory.tla",
+      "tla_cfg": "specs/tla/GP4_AlwaysOnMemory.cfg",
+      "tla_broken_cfg": "specs/tla/GP4_AlwaysOnMemory_broken.cfg",
+      "unit_tests": [
+        "core/test/test_alwayson.py",
+        "core/test/test_alwayson_proactive.py",
+        "core/test/test_control_plane_and_agents_os.py",
+        "core/test/test_agent_memory.py",
+        "core/test/test_runtime.py",
+        "core/test/test_trace_history_evals.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp4_alwayson_control_e2e.py",
+      "fuzz_marker": "gp4"
+    },
+    {
+      "id": "GP-5",
+      "slug": "meta-ads-launch-simulator",
+      "name": "Meta Ads Desk, Launch Studio, Predictive Simulator & Profit CAPI",
+      "entry_points": [
+        "GET /api/today*",
+        "GET /api/manager*",
+        "POST /api/desk/launch/*",
+        "GET|POST /api/desk/sim2/*",
+        "GET|POST /api/capi*"
+      ],
+      "state_mutated": [
+        "outputs/launch/drafts/*",
+        "outputs/sim_v2/vectors.duckdb",
+        "outputs/capi/*",
+        "tuning.yaml (capi.send)"
+      ],
+      "owner_files": [
+        "core/console/desk.py",
+        "core/console/launch.py",
+        "core/console/launch_studio.py",
+        "core/console/sim_v2_routes.py",
+        "core/console/capi_screen.py",
+        "core/sim/vector_store.py",
+        "core/sim/upload_sim.py",
+        "core/capi/send.py",
+        "core/console/ui/screens/simulator.js",
+        "core/console/ui/screens/simulator_v2.js"
+      ],
+      "tla_spec": "specs/tla/GP5_LaunchCapiSim.tla",
+      "tla_cfg": "specs/tla/GP5_LaunchCapiSim.cfg",
+      "tla_broken_cfg": "specs/tla/GP5_LaunchCapiSim_broken.cfg",
+      "unit_tests": [
+        "core/test/test_desk_launch.py",
+        "core/test/test_launch_studio.py",
+        "core/test/test_sim_v2.py",
+        "core/test/test_capi.py",
+        "core/test/test_capi_send.py",
+        "core/test/test_desk_overview.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp5_launch_capi_sim_e2e.py",
+      "fuzz_marker": "gp5"
+    },
+    {
+      "id": "GP-6",
+      "slug": "brand-brain-coherence-evals",
+      "name": "Brand Brain, Overall Brand, Coherence, Grounding & RAG/Evals",
+      "entry_points": [
+        "GET|POST /api/desk/brandbrain/*",
+        "GET /api/desk/brand/overview*",
+        "GET|POST /api/desk/coherence/*",
+        "GET|POST /api/desk/experiments/*"
+      ],
+      "state_mutated": [
+        "brand_brain/*.md",
+        "outputs/coherence/state.json",
+        "outputs/desk/recursive_experiments.json",
+        "outputs/record-keeper/card_outcomes.json"
+      ],
+      "owner_files": [
+        "core/engine/brand_brain.py",
+        "core/engine/brand_grounding.py",
+        "core/engine/brand_overview.py",
+        "core/engine/coherence.py",
+        "core/engine/ai_writer.py",
+        "core/engine/ai_design.py",
+        "core/engine/experiment_log.py",
+        "core/console/brand_overview_routes.py",
+        "core/console/brand_brain_routes.py"
+      ],
+      "tla_spec": "specs/tla/GP6_BrandBrainClaim.tla",
+      "tla_cfg": "specs/tla/GP6_BrandBrainClaim.cfg",
+      "tla_broken_cfg": "specs/tla/GP6_BrandBrainClaim_broken.cfg",
+      "unit_tests": [
+        "core/test/test_brand_brain.py",
+        "core/test/test_brand_grounding.py",
+        "core/test/test_brand_overview.py",
+        "core/test/test_coherence.py",
+        "core/test/test_ai_writer.py",
+        "core/test/test_ai_design.py",
+        "core/test/test_experiment_log.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp6_brand_brain_e2e.py",
+      "fuzz_marker": "gp6"
+    },
+    {
+      "id": "GP-7",
+      "slug": "growth-desks",
+      "name": "Growth Desks: Google Ads, Creative, SEO/AEO, Landing/CRO, Retention",
+      "entry_points": [
+        "GET|POST /api/desk/lp/*",
+        "GET|POST /api/desk/creative/*",
+        "GET|POST /api/desk/ret/*",
+        "GET|POST /api/desk/seo/*",
+        "GET|POST /api/desk/google/*"
+      ],
+      "state_mutated": [
+        "outputs/landing_desk/*",
+        "outputs/creative_desk/*",
+        "outputs/retention_desk/*",
+        "outputs/seo_desk/*",
+        "outputs/google_ads_desk/*",
+        "outputs/retention_desk/push_log.jsonl"
+      ],
+      "owner_files": [
+        "core/engine/landing_desk.py",
+        "core/engine/creative_desk.py",
+        "core/engine/retention_desk.py",
+        "core/engine/seo_desk.py",
+        "core/engine/google_ads_desk.py",
+        "core/connect/messaging_platforms.py",
+        "core/console/retention_desk_routes.py",
+        "core/console/seo_desk_routes.py",
+        "core/console/landing_desk_routes.py"
+      ],
+      "tla_spec": "specs/tla/GP7_GrowthDraftSafety.tla",
+      "tla_cfg": "specs/tla/GP7_GrowthDraftSafety.cfg",
+      "tla_broken_cfg": "specs/tla/GP7_GrowthDraftSafety_broken.cfg",
+      "unit_tests": [
+        "core/test/test_landing_desk.py",
+        "core/test/test_creative_desk.py",
+        "core/test/test_retention_desk.py",
+        "core/test/test_retention_routes.py",
+        "core/test/test_seo_desk.py",
+        "core/test/test_google_ads_desk.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp7_growth_desks_e2e.py",
+      "fuzz_marker": "gp7"
+    },
+    {
+      "id": "GP-8",
+      "slug": "founder-money-stock-crm",
+      "name": "Founder Money, Stock/Reorder, Shipping, Agency CRM & Desktop",
+      "entry_points": [
+        "python -m core.engine.founder",
+        "GET|POST /api/desk/founder/*",
+        "GET /api/export/excel",
+        "GET|POST /api/stock*",
+        "GET /api/shipping*",
+        "GET|POST /api/desk/crm/*",
+        "python -m core.desktop"
+      ],
+      "state_mutated": [
+        "outputs/founder/report.json",
+        "inputs/sku_cogs.csv",
+        "inputs/stock.csv",
+        "outputs/reorder/orders.jsonl",
+        "agency/crm/crm.sqlite"
+      ],
+      "owner_files": [
+        "core/engine/founder.py",
+        "core/console/founder_routes.py",
+        "core/console/excel_export.py",
+        "core/engine/stock.py",
+        "core/engine/reorder.py",
+        "core/engine/catalog_stock.py",
+        "core/engine/shipping.py",
+        "core/engine/currency.py",
+        "core/crm/store.py",
+        "core/desktop/app.py"
+      ],
+      "tla_spec": "specs/tla/GP8_FounderInventory.tla",
+      "tla_cfg": "specs/tla/GP8_FounderInventory.cfg",
+      "tla_broken_cfg": "specs/tla/GP8_FounderInventory_broken.cfg",
+      "unit_tests": [
+        "core/test/test_founder.py",
+        "core/test/test_founder_routes.py",
+        "core/test/test_excel_export.py",
+        "core/test/test_stock.py",
+        "core/test/test_reorder.py",
+        "core/test/test_shipping.py",
+        "core/test/test_crm.py",
+        "core/test/test_desktop.py"
+      ],
+      "e2e_test": "core/test/e2e/test_gp8_founder_inventory_e2e.py",
+      "fuzz_marker": "gp8"
+    }
+  ]
+}

@@ -43,7 +43,7 @@ def _get(port: int, path: str, timeout: float = 30) -> tuple[int, bytes]:
 
 def sandbox_brand(src: Path, dst: Path, big: int = 20_000_000) -> Path:
     """A throwaway copy of a brand folder that cannot reach Meta (see the module note). Returns dst."""
-    import yaml  # noqa: PLC0415
+    import yaml
     src, dst = Path(src).resolve(), Path(dst)
     for p in src.rglob("*"):
         if not p.is_file() or ".env" in p.name:
@@ -86,7 +86,7 @@ def tree_memory(pid: int) -> dict:
     except ValueError:
         return {"error": (r.stderr or "")[:200]}
     rows = rows if isinstance(rows, list) else [rows]
-    mb = lambda b: round(float(b or 0) / 1048576, 1)  # noqa: E731
+    mb = lambda b: round(float(b or 0) / 1048576, 1)
     own = [x for x in rows if x.get("ProcessId") == pid]
     return {"app_mb": mb(own[0]["WorkingSetSize"]) if own else None,
             "private_by_process": sorted([(x.get("Name"), mb(int(x.get("PrivateWS") or 0))) for x in rows], key=lambda t: -t[1]),
@@ -102,7 +102,7 @@ def run_once(cmd: list[str], brand: Path, home: Path, measure: bool = False, tim
     timing = home / "timing.json"
     timing.unlink(missing_ok=True)
     env = {**os.environ, "AIB_DESKTOP_HOME": str(home), "PYTHONIOENCODING": "utf-8"}
-    log = open(home / "smoke.log", "w", encoding="utf-8")  # noqa: SIM115
+    log = open(home / "smoke.log", "w", encoding="utf-8")
     started = time.time()
     p = subprocess.Popen([*cmd, str(brand), "--timing", str(timing)], env=env, cwd=str(cwd) if cwd else None,
                          stdout=log, stderr=subprocess.STDOUT)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import duckdb
 
@@ -14,7 +13,7 @@ from core.pack.decide import main as decide
 
 
 def test_brand_files_that_never_ship():
-    keep = lambda rel: bundle.keep_brand(rel, with_media=False)  # noqa: E731
+    keep = lambda rel: bundle.keep_brand(rel, with_media=False)
     for rel in (".env", "inputs/simulated/order_lines.csv", "category_margins_test.csv", "inputs/category_margins_test_30_20.csv",
                 "brand_brain/archive/09_old.md", "evals/ask_bench_24nov/Q01_agent.json", "inputs/source/export.xlsx",
                 "outputs/agent/runs/r1/transcript.jsonl", "creative_library/media/assets/a.mp4", "meta/raw/001.json",

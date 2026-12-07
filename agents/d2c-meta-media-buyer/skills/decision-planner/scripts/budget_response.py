@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.tuning import Tuning  # noqa: E402
+from core.engine.tuning import Tuning
 
 BANDS = [(-1000, 0, "cut"), (0, 10, "+0-10%"), (10, 20, "+10-20%"), (20, 30, "+20-30%"), (30, 50, "+30-50%"),
          (50, 100, "+50-100%"), (100, 1e9, "over +100%")]
@@ -55,9 +55,9 @@ def _knobs(root: Path) -> dict:
 
 def _breakeven(root: Path) -> float | None:
     try:
-        from core.sim.run import breakeven  # noqa: PLC0415
+        from core.sim.run import breakeven
         return breakeven(root)
-    except BaseException:  # noqa: BLE001
+    except BaseException:
         return None
 
 
@@ -285,7 +285,7 @@ def learned(b: pd.DataFrame, k: dict, be: float | None) -> dict:
 
 
 def run(path: str) -> dict:
-    from core.memory import warehouse  # noqa: PLC0415
+    from core.memory import warehouse
     root = Path(path).resolve()
     con = warehouse.connect(root / "warehouse.duckdb", read_only=True)
     try:

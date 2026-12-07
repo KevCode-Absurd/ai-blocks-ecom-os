@@ -29,8 +29,8 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from core.engine.days import day_types, first_orders  # noqa: E402,F401  (shared with seasonality.py)
-from core.engine.workspace import Workspace  # noqa: E402
+from core.engine.days import day_types, first_orders
+from core.engine.workspace import Workspace
 
 
 def run(path: str) -> dict:

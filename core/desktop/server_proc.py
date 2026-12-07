@@ -45,15 +45,15 @@ def main(argv=None) -> int:
             except (OSError, ValueError):   # the app has gone
                 pass
 
-    from core.desktop.app import Server, quiet_children  # noqa: PLC0415  (light: no window engine, no pandas)
-    from core.desktop import state  # noqa: PLC0415
+    from core.desktop.app import Server, quiet_children
+    from core.desktop import state
     quiet_children()
     brand = Path(a.brand_folder).resolve()
     try:
         pre: dict = {}
-        tb = threading.Thread(target=Server._bundle, args=(pre,), name="console-bundles", daemon=True)  # noqa: SLF001
+        tb = threading.Thread(target=Server._bundle, args=(pre,), name="console-bundles", daemon=True)
         tb.start()
-        from core.console.serve import make_server  # noqa: PLC0415  (pandas, duckdb: the slow imports)
+        from core.console.serve import make_server
         say(event="imported")
         tb.join(15)
         try:
@@ -61,7 +61,7 @@ def main(argv=None) -> int:
         except OSError:   # the port was taken between the app's check and the bind: any free one
             httpd = make_server(brand, state.choose_port(None), host="127.0.0.1", bundles=pre.get("bundles"))
         httpd.on_brand_switch(lambda root: say(event="brand", root=str(root)))
-    except BaseException as e:  # noqa: BLE001
+    except BaseException as e:
         traceback.print_exc()
         say(event="error", error=f"{type(e).__name__}: {e}")
         sys.stderr.flush()
@@ -88,7 +88,7 @@ def main(argv=None) -> int:
     for f in (sys.stdout, sys.stderr):
         try:
             f.flush()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     os._exit(0)   # daemon threads (a job's reader, the founder prewarm) must not hold the process open
 

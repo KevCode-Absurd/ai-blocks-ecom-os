@@ -119,7 +119,7 @@ def post_headline_angles(root: Path, body: dict, ctx: dict) -> dict:
 
 @route_get("desk/creative/strategic_audit")
 def get_strategic_audit(root: Path, q: dict, ctx: dict) -> dict:
-    latest = creative_desk._read_json(creative_desk._desk_dir(root) / "strategic_audit.json", None)  # noqa: SLF001
+    latest = creative_desk._read_json(creative_desk._desk_dir(root) / "strategic_audit.json", None)
     return {"ok": True, "audit": latest}
 
 
@@ -153,7 +153,7 @@ def post_static_to_launch(root: Path, body: dict, ctx: dict) -> dict:
 def get_media(root: Path, q: dict, ctx: dict) -> tuple[bytes, str]:
     rel = str((q or {}).get("path") or "").strip()
     target = creative_desk.resolve_safe_media_path(root, rel)
-    return target.read_bytes(), creative_desk._media_mime(target)  # noqa: SLF001
+    return target.read_bytes(), creative_desk._media_mime(target)
 
 
 get_media.nocache = True

@@ -224,7 +224,7 @@ def test_media_plan_reads_creatives_saved_but_not_folded_in(tmp_path):
 
 def test_downloader_only_takes_meta_https_links_under_the_cap(monkeypatch):
     calls = []
-    fake = lambda u, cap: calls.append(u) or b"x" * 10  # noqa: E731
+    fake = lambda u, cap: calls.append(u) or b"x" * 10
     for bad in ("http://scontent.xx.fbcdn.net/a.jpg", "https://evilfbcdn.net/a.jpg", "https://fbcdn.net.evil.com/a.jpg",
                 "https://example.com/a.jpg", "file:///c:/a.jpg"):
         with pytest.raises(ValueError):
@@ -289,9 +289,9 @@ def test_media_is_downloaded_once_indexed_mapped_and_thumbnailed(tmp_path):
     assert meta_mcp.media_plan(root, ACCT, today=TODAY)["items"] == []
     # the console finds the new ad's media through ad_media.csv (it is not in the manifest)
     from core.console import explain
-    files, man = explain._asset_files(root), explain._manifest(root)  # noqa: SLF001
-    assert explain._media_for({"ad_id": "32"}, man, files) == ["h902", "v902"]  # noqa: SLF001
-    assert explain._thumb_file(root, "32")[0] == "launch"  # noqa: SLF001
+    files, man = explain._asset_files(root), explain._manifest(root)
+    assert explain._media_for({"ad_id": "32"}, man, files) == ["h902", "v902"]
+    assert explain._thumb_file(root, "32")[0] == "launch"
 
 
 def test_a_failed_download_is_retried_a_few_nights_then_left(tmp_path):

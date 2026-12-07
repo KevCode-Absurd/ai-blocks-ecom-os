@@ -33,8 +33,8 @@ LABELS = {
 
 
 def breakeven(root: Path) -> float:
-    from core.act.refresh import _breakeven  # noqa: PLC0415
-    from core.engine.workspace import Workspace  # noqa: PLC0415
+    from core.act.refresh import _breakeven
+    from core.engine.workspace import Workspace
     be = _breakeven(root, Workspace(str(root)).brain())
     if not be:
         raise SystemExit("No break-even ROAS for this brand yet (run the data-analyst retro first).")
@@ -45,7 +45,7 @@ class Sim:
     """Loads the warehouse once; `run` can then be called many times (the picker page does this)."""
 
     def __init__(self, root: Path, con=None):
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         self.root = Path(root).resolve()
         self.con = con            # None: the warehouse is opened read-only only while loading or running, so the
         self.be = breakeven(self.root)   # daily run can still write to it while the picker page is open
@@ -70,7 +70,7 @@ class Sim:
         return self._panels[level]
 
     def _open(self):
-        from core.memory.warehouse import connect  # noqa: PLC0415
+        from core.memory.warehouse import connect
         return self.con or connect(self.root / "warehouse.duckdb", read_only=True)
 
     def _close(self, c) -> None:
@@ -79,8 +79,8 @@ class Sim:
 
     def info(self) -> dict:
         p = self.panel
-        from core.act.notify import load_config  # noqa: PLC0415
-        from core.engine.workspace import Workspace  # noqa: PLC0415
+        from core.act.notify import load_config
+        from core.engine.workspace import Workspace
         ident = (Workspace(str(self.root)).brain().get("identity") or {})
         name = load_config(self.root).get("brand_name") or ident.get("brand_name") or ident.get("name") or self.root.name
         return {"brand": name, "first_day": str(p.dates[0].date()), "last_day": str(p.dates[-1].date()),
@@ -188,10 +188,10 @@ class Sim:
                 out["scenarios"][sc] = {"label": LABELS[sc], "grain": "daily",
                                         **levels.run_level(self, level, rules, tf, tt, mode)}
         if "placements" in scenarios and "placement" not in self.daily_levels:
-            from core.act import launch_defaults  # noqa: PLC0415
+            from core.act import launch_defaults
             try:
                 ex = launch_defaults.load(self.root)["placements"]["excluded"]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 ex = []
             out["scenarios"]["placements"] = {"label": LABELS["placements"], "grain": "monthly",
                                               **monthly.placements(con, self.be, rules, tf, tt, mode, ex)}
@@ -230,7 +230,7 @@ def summary_md(r: dict) -> str:
         L = s.get("lines") or {}
         if not L:
             continue
-        cell = lambda k: (f"₹{L[k]['gain']:,}" + (f" ({L[k]['pauses']} pauses)" if "pauses" in L[k] else "")) if k in L else "-"  # noqa: E731
+        cell = lambda k: (f"₹{L[k]['gain']:,}" + (f" ({L[k]['pauses']} pauses)" if "pauses" in L[k] else "")) if k in L else "-"
         if "vs_account" in L:
             for k, nm in (("vs_breakeven", "vs break-even"), ("vs_account", "vs the account")):
                 lines.append(f"| {s['label']} ({nm}) | - | {cell(k)} | - |")
@@ -322,8 +322,8 @@ def learn_now(sim: Sim, months_back: int = 12) -> dict:
 def adopt(root: Path, rule: str, by: str, why: str = "") -> dict:
     """Owner adopts the learner's knobs for one rule: written to clients/<brand>/tuning.yaml and logged. The pack's
     ranges still apply (Tuning refuses values outside them), so a [hard] rule cannot be loosened this way."""
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.memory.episodic_ledger import append_event
+    from core.memory.warehouse import connect
     root = Path(root)
     lr = json.loads((root / "outputs" / "sim" / "learned_rules.json").read_text(encoding="utf-8"))
     prop = lr["proposals"].get(rule) or {}

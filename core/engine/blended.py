@@ -107,7 +107,7 @@ def _orders(con, root: Path) -> pd.DataFrame:
     cols = ["order_id", "date", "ts", "revenue", "customer", "utm_source", "utm_medium", "ad_channel"]
     if not _table(con, "main.orders_enriched"):
         return pd.DataFrame(columns=cols)
-    o = con.execute(f"""
+    o = con.execute("""
         SELECT order_id, min(order_date) AS date, min(order_ts) AS ts, sum(price)::DOUBLE AS revenue,
                max(nullif(customer_key, '')) AS customer, max(nullif(utm_source, '')) AS utm_source,
                max(nullif(utm_medium, '')) AS utm_medium, max(lower(coalesce(status, ''))) AS status
@@ -140,7 +140,7 @@ def _channel_spend(con, root: Path) -> pd.DataFrame:
 def _move_pct(root: Path) -> float:
     try:
         return float((ad_channels.config(root) or {}).get("flag_move_pct", MOVE_PCT))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return MOVE_PCT
 
 
@@ -237,7 +237,7 @@ def flag(w7: dict, w30: dict, move_pct: float = MOVE_PCT) -> dict:
 
 def blended(root: Path, con=None, today: date | None = None) -> dict:
     """The read-out for one brand (opens its warehouse read-only unless given a connection)."""
-    import duckdb  # noqa: PLC0415
+    import duckdb
     root = Path(root)
     own = con is None
     if own:

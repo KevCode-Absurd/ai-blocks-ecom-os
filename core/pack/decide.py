@@ -18,10 +18,12 @@ import json
 import sys
 from pathlib import Path
 
+from core.memory.episodic_ledger import append_event, verify_chain
+from core.memory.warehouse import connect, init_schema
+
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
-from core.memory.episodic_ledger import append_event, verify_chain  # noqa: E402
-from core.memory.warehouse import connect, init_schema  # noqa: E402
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
 
 def ws_path(brand: str) -> Path:

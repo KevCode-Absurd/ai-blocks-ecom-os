@@ -85,7 +85,7 @@ OWNED = "bd_lifetime_owned"
 
 
 def _mcp():
-    from core.connect import meta_mcp  # noqa: PLC0415  (meta_mcp imports this module)
+    from core.connect import meta_mcp
     return meta_mcp
 
 

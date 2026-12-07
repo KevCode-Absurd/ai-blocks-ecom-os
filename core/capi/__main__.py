@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     root = Path(a.brand)
     if a.cmd in ("gates", "send"):   # the switch's checklist, or one batch pass (nothing is sent while capi.send is false)
-        from core.capi import send  # noqa: PLC0415
+        from core.capi import send
         if a.cmd == "gates":
             send.run_gate_dry_run(root, a.days, by="cli")
             print(json.dumps({**send.settings(root), **send.gates(root)}, indent=1, ensure_ascii=False))
@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     # a dry run prices orders as if they had just been paid, so the 7-day age limit does not hide them
     rows = []
     for o in orders:
-        from datetime import datetime  # noqa: PLC0415
+        from datetime import datetime
         r = capi.build_events(o, cfg, now=datetime.fromisoformat(o["created_at"]).timestamp())
         rows.append({"order_id": o["order_id"], "skipped": r["skipped"], "events": [e["event_name"] for e in r["events"]],
                      **{k: r["profit"][k] for k in ("revenue", "gross_profit", "margin_tier")}, "payload": r["events"]})

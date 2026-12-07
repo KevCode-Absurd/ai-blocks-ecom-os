@@ -28,7 +28,7 @@ def _root(b: str) -> Path:
 
 
 def _tz(root: Path) -> str | None:
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     return Tuning(root).get("alwayson.timezone", "") or None
 
 
@@ -37,16 +37,16 @@ class Lock:
     """An OS file lock on clients/<brand>/alwayson.lock: a second serve or tick on the same brand stops at once."""
 
     def __init__(self, root: Path):
-        self.f = open(Path(root) / "alwayson.lock", "a+")  # noqa: SIM115
+        self.f = open(Path(root) / "alwayson.lock", "a+")
 
     def acquire(self) -> bool:
         try:
             if os.name == "nt":
-                import msvcrt  # noqa: PLC0415
+                import msvcrt
                 self.f.seek(0)
                 msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
             else:
-                import fcntl  # noqa: PLC0415
+                import fcntl
                 fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError:
@@ -61,13 +61,13 @@ def init(root: Path) -> dict:
                          "stage and promote a pack version that has it (python -m core.pack stage | replay-eval | promote)")
     spec = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
     memory.folder(root)
-    from core.alwayson import notifications  # noqa: PLC0415
+    from core.alwayson import notifications
     notifications.ensure(root)          # the morning brief on, unless the owner already chose
     con = store.connect(root)
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     channel = notify.load_config(root).get("channel")
     made = []
-    from core.connect import connections  # noqa: PLC0415
+    from core.connect import connections
     daily_at = (connections.load(Path(root)).get("schedule") or {}).get("daily_at")  # the brand's own sync time
     for t in spec.get("timers", []):
         if t.get("only_if_channel") and t["only_if_channel"] != channel:
@@ -75,7 +75,7 @@ def init(root: Path) -> dict:
         if t["name"] == "daily_run" and daily_at:
             t = {**t, "at": str(daily_at)}
         if t["name"] == "morning_brief":   # the owner's own time (Settings > Notifications)
-            from core.alwayson import notifications  # noqa: PLC0415
+            from core.alwayson import notifications
             t = {**t, "at": notifications.load(root)["brief"]["at"]}
         timers.add(con, t["kind"], name=t["name"], note=t.get("note", ""), repeat=t["repeat"], at_time=t.get("at"),
                    tz=_tz(root))
@@ -113,7 +113,7 @@ def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_ru
     while len(runs) < max_runs and (r := worker.run_one(con, root, k, wait=wait)):
         runs.append(r)
     sent = outbox.dispatch(con, root, send=k["send"])
-    from core.capi import send as capi_send  # noqa: PLC0415  (Profit to Meta: does nothing while capi.send is false)
+    from core.capi import send as capi_send
     out = {"at": store.iso(store.now()), "timers_fired": len(fired), "runs": runs, "outbox": sent,
            "capi": capi_send.on_tick(root), **({"away": away} if away else {})}
     (d / "last_tick.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
@@ -157,7 +157,7 @@ def awake_share(con, days: int = 7, every_min: int = 15) -> float | None:
 
 def status(root: Path) -> dict:
     con = store.connect(root)
-    c = lambda sql: [dict(r) for r in con.execute(sql).fetchall()]  # noqa: E731
+    c = lambda sql: [dict(r) for r in con.execute(sql).fetchall()]
     nxt = timers.earliest(con)
     return {"events": c("SELECT status, COUNT(*) n FROM events GROUP BY status"),
             "outbox": c("SELECT status, COUNT(*) n FROM outbox GROUP BY status"),
@@ -189,12 +189,12 @@ def cancel(root: Path, ref: str) -> bool:
     if not m:
         return False
     table, col = {"t": ("timers", "status"), "e": ("events", "status"), "m": ("outbox", "status")}[m.group(1)]
-    return con.execute(f"UPDATE {table} SET {col}='cancelled' WHERE id=?", (int(m.group(2)),)).rowcount == 1  # noqa: S608
+    return con.execute(f"UPDATE {table} SET {col}='cancelled' WHERE id=?", (int(m.group(2)),)).rowcount == 1
 
 
 # ------------------------------------------------------------------ serve
 def serve(root: Path, port: int) -> None:
-    from core.act import refresh  # noqa: PLC0415
+    from core.act import refresh
     lock = Lock(root)
     if not lock.acquire():
         raise SystemExit(f"another always-on worker already runs for {root.name}")
@@ -207,7 +207,7 @@ def serve(root: Path, port: int) -> None:
         def log_message(self, *a):  # quiet
             pass
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             if self.path != "/events" or not token or self.headers.get("Authorization") != f"Bearer {token}":
                 self.send_response(404 if not token else 401)
                 self.end_headers()
@@ -225,7 +225,7 @@ def serve(root: Path, port: int) -> None:
                 self.send_response(202)
                 self.end_headers()
                 self.wfile.write(json.dumps({"event": eid, "duplicate": eid is None}).encode())
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.send_response(400)
                 self.end_headers()
                 self.wfile.write(str(e)[:200].encode())
@@ -331,7 +331,7 @@ def main(argv=None) -> int:
     ap.add_argument("--preview", action="store_true", help="brief: write and print it, send nothing")
     a = ap.parse_args(argv)
     if a.brand == "all":   # an agency: one scheduled task wakes every brand in turn, each behind its own brand wall and lock
-        from core.pack.agency import Agency  # noqa: PLC0415
+        from core.pack.agency import Agency
         ids = [b for b in Agency(REPO).ids() if (REPO / "clients" / b).is_dir()]
         if a.cmd == "install":
             print(install_hint(REPO / "clients" / "all", a.every))
@@ -348,7 +348,7 @@ def main(argv=None) -> int:
                 rc = 1
         return rc
     root = _root(a.brand)
-    p = lambda x: print(json.dumps(x, indent=2, default=str, ensure_ascii=False))  # noqa: E731
+    p = lambda x: print(json.dumps(x, indent=2, default=str, ensure_ascii=False))
     if a.cmd == "init":
         p(init(root))
     elif a.cmd == "tick":
@@ -386,20 +386,20 @@ def main(argv=None) -> int:
     elif a.cmd == "install":
         print(install_hint(root, a.every))
     elif a.cmd == "feedback":   # feedback <brand> <kind> useful|not [note]: how readily this kind of finding pings next time
-        from core.alwayson import gate  # noqa: PLC0415
+        from core.alwayson import gate
         if len(a.rest) < 2 or a.rest[1] not in ("useful", "not"):
             ap.error("feedback <brand> <kind> useful|not [note]")
         con = store.connect(root)
         p({"kind": a.rest[0], "now_likely_useful": round(gate.record_feedback(con, a.rest[0], a.rest[1] == "useful",
                                                                                " ".join(a.rest[2:])), 2)})
     elif a.cmd == "digest":     # send what is waiting now (it also goes out on its own at the digest timer)
-        from core.alwayson import gate  # noqa: PLC0415
+        from core.alwayson import gate
         p(gate.send_digest(store.connect(root), root))
     elif a.cmd == "brief":      # brief <brand> [--preview]: the morning brief now (preview: written, not queued)
-        from core.alwayson import brief  # noqa: PLC0415
+        from core.alwayson import brief
         con = store.connect(root)
         if a.preview:            # number the changes as the real brief would, without registering a batch
-            from core.alwayson import comms  # noqa: PLC0415
+            from core.alwayson import comms
             its = comms.collect(root, con)
             asks = [i["id"] for i in its if i.get("needs_yes") and i.get("kind") == "change"]
             b_ = brief.build(root, con, items=its, batch={"tickets": {str(n): t for n, t in enumerate(asks, 1)}})
@@ -412,7 +412,7 @@ def main(argv=None) -> int:
         else:
             p(brief.queue(con, root, send=worker.knobs(root)["send"]))
     elif a.cmd == "autosync":   # autosync <brand> quick|nightly|settle: pull now, read-only, no click
-        from core.alwayson import autosync  # noqa: PLC0415
+        from core.alwayson import autosync
         how = (a.rest or ["quick"])[0]
         if how not in ("quick", "nightly", "settle"):
             ap.error("autosync takes quick, nightly or settle")

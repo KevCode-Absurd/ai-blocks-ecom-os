@@ -351,7 +351,7 @@ def compute_account_baseline(
                     n_live_campaigns = int(r30[3])
             if r30 and _safe_float(r30[1]) > 0:
                 baseline_roas = _safe_float(r30[2]) / _safe_float(r30[1])
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             con.close()
@@ -785,7 +785,7 @@ def _load_saved_studio_proposals(
             continue
         try:
             doc = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         camps = doc.get("campaigns") if isinstance(doc, dict) else (doc if isinstance(doc, list) else [])
         if isinstance(camps, list):
@@ -875,7 +875,7 @@ def _load_saved_plan_next_proposals(
     for p in sorted(pn_dir.glob("*.json")):
         try:
             doc = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         if isinstance(doc, dict) and isinstance(doc.get("blueprints"), list):
             raw_bps.extend(b for b in doc["blueprints"] if isinstance(b, dict))

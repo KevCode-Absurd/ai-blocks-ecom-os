@@ -589,7 +589,7 @@ def _call_fetcher(fetcher, url: str, payload: dict | None = None, headers: dict 
                 return status, resp.read(), ctype
         except urllib.error.HTTPError as exc:
             return int(exc.code or 500), exc.read() if hasattr(exc, "read") else str(exc).encode("utf-8"), "application/json"
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return 0, str(exc).encode("utf-8"), "text/plain"
 
     try:
@@ -606,7 +606,7 @@ def _call_fetcher(fetcher, url: str, payload: dict | None = None, headers: dict 
             res = fetcher(url, payload)
         else:
             res = fetcher(url)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return 0, str(exc).encode("utf-8"), "text/plain"
 
     if res is None:
@@ -810,7 +810,7 @@ def _historical_video_signals(root: Path) -> dict:
     db_path = Path(root) / "warehouse.duckdb"
     if db_path.is_file():
         try:
-            import duckdb  # noqa: PLC0415
+            import duckdb
             con = duckdb.connect(str(db_path), read_only=True)
             try:
                 tbls = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='main'").fetchall()}
@@ -837,7 +837,7 @@ def _historical_video_signals(root: Path) -> dict:
                         signals["source"] = "warehouse+brand_brain"
             finally:
                 con.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return signals
 
@@ -859,14 +859,14 @@ def _get_grounding_and_rag(
     )
     rag_res: dict = {"ok": False, "cards": [], "citations": [], "prompt_block": ""}
     try:
-        from core.knowledge import desk_rag  # noqa: PLC0415
+        from core.knowledge import desk_rag
 
         fn = getattr(desk_rag, "retrieve_for_desk", None)
         if fn is not None:
             raw_rag = fn(root, "creative", _clean_text(desk_query or "creative hooks"), limit=4)
             if isinstance(raw_rag, dict):
                 rag_res = _clean_obj(raw_rag)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return _clean_obj(grounding), rag_res
 
@@ -1412,7 +1412,7 @@ def _collect_winner_baselines(root: Path, ctx: dict, grounding: dict) -> list[di
         _add({
             "title": ad.get("ad_name") or ad.get("headline") or "Top Ads Manager Winner",
             "format": ad.get("format") or "Static",
-            "hook": ad.get("headline") or brand_grounding._first_hook_line(ad.get("primary_text") or ""),  # noqa: SLF001
+            "hook": ad.get("headline") or brand_grounding._first_hook_line(ad.get("primary_text") or ""),
             "primary_text": ad.get("primary_text") or "",
             "visual": f"Proven {ad.get('format') or 'ad'} layout for {ad.get('campaign_name') or 'core offer'}",
             "why_worked": f"{ad.get('roas') or 0}x ROAS across {ad.get('purchases') or 0} purchases",
@@ -1420,11 +1420,11 @@ def _collect_winner_baselines(root: Path, ctx: dict, grounding: dict) -> list[di
             "source": "ad_copy_repo",
         })
 
-    for db_ad in brand_grounding._read_duckdb_ad_copy(root, limit=8):  # noqa: SLF001
+    for db_ad in brand_grounding._read_duckdb_ad_copy(root, limit=8):
         _add({
             "title": db_ad.get("ad_name") or db_ad.get("headline") or "DuckDB Winner",
             "format": db_ad.get("format") or "Static",
-            "hook": db_ad.get("headline") or brand_grounding._first_hook_line(db_ad.get("primary_text") or ""),  # noqa: SLF001
+            "hook": db_ad.get("headline") or brand_grounding._first_hook_line(db_ad.get("primary_text") or ""),
             "primary_text": db_ad.get("primary_text") or "",
             "visual": f"Warehouse top performer ({db_ad.get('format') or 'ad'})",
             "why_worked": f"{db_ad.get('roas') or 0}x ROAS in warehouse insights",
@@ -1875,12 +1875,12 @@ def _art_direct_batch(root: Path, jobs: list[dict], actx: dict, *, designer, che
     """Art-direct every static in parallel (4 at a time) so a 10 to 50 ad sprint is not one long queue."""
     if not jobs:
         return []
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor
 
     def run(job):
         try:
             return _art_direct_one(root, job, actx, designer=designer, checker=checker)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return {"ok": False, "model": "", "error": str(e)[:200]}
 
     with ThreadPoolExecutor(max_workers=_ART_WORKERS) as pool:
@@ -1905,7 +1905,7 @@ def _art_direct_items(root: Path, items: list[dict], jobs: list[dict], *, ctx: d
     if not why and jobs:
         try:
             logo_url = str(brand_brain.sync_assets_index(root).get("logo") or "")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logo_url = ""
         actx = _art_context(root, ctx, prod, av, grounding, guardrails, logo_url=logo_url)
         results = _art_direct_batch(root, jobs, actx, designer=designer, checker=checker)
@@ -2817,7 +2817,7 @@ def _audit_collect_records(root: Path, ctx: dict, brand_tokens: set[str]) -> tup
             "source": "ad_copy_repo",
         })
 
-    for ad in brand_grounding._read_duckdb_ad_copy(root, limit=200):  # noqa: SLF001
+    for ad in brand_grounding._read_duckdb_ad_copy(root, limit=200):
         counts["warehouse"] += 1
         _upsert({
             "ad_id": str(ad.get("ad_id") or ""),
@@ -3065,7 +3065,7 @@ def run_strategic_creative_audit(root: Path, *, product: str | None = None) -> d
 
     # Classify every record deterministically
     for r in records:
-        hook_line = r.get("headline") or brand_grounding._first_hook_line(r.get("body") or "")  # noqa: SLF001
+        hook_line = r.get("headline") or brand_grounding._first_hook_line(r.get("body") or "")
         full = _clean_text(f"{r.get('headline') or ''}. {r.get('body') or ''}").strip(". ")
         r["has_copy"] = len(full) >= 8
         if r["has_copy"]:
@@ -3128,7 +3128,7 @@ def run_strategic_creative_audit(root: Path, *, product: str | None = None) -> d
         "needs": "At least 4 past videos with spend, and hook and hold rates in the ad library (sync your Meta data).",
     }
     if len(vids) >= 4:
-        import statistics  # noqa: PLC0415
+        import statistics
 
         hook_mid = statistics.median([v["hook_rate"] for v in vids])
         hold_mid = statistics.median([v["hold_rate"] for v in vids])
@@ -3866,7 +3866,7 @@ def _build_stage1_script(
             setup_line = idea_body or f"Every day people blame themselves instead of noticing why {pain.lower()} keeps repeating."
             demo_line = idea_proof or f"{pname} holds steady with {features.lower()}, so {benefit.lower()}."
             turn_line = f"Nothing flashy. Just consistent performance backed by {rebuttal.lower()}."
-            cta_line = idea_cta or f"Some daily tools are built to outlast the morning rush."
+            cta_line = idea_cta or "Some daily tools are built to outlast the morning rush."
         elif eff_style == "cgi_doc":
             hook_line = idea_hook or win_hook or f"Here is why {pain.lower()} happens even after spending more."
             setup_line = idea_body or (ref_body[:140] if ref_body else f"The weak link sits inside standard builds that ignore {features.lower()}.")
@@ -3877,7 +3877,7 @@ def _build_stage1_script(
             hook_line = idea_hook or f"Visual-only 5s pattern interrupt: real-time tactile close-up of {pname} in natural light."
             setup_line = idea_body or f"Show the crisp physical motion around {features.lower()} with zero narrator voiceover."
             demo_line = idea_proof or f"Hold on the ASMR sensory contact beat highlighting {benefit.lower()}."
-            turn_line = f"Clean settle onto natural surface, letting texture and light carry the proof."
+            turn_line = "Clean settle onto natural surface, letting texture and light carry the proof."
             cta_line = idea_cta or f"Minimal clean end-card cue: {pname}."
         elif eff_style == "podcast":
             hook_line = idea_hook or ref_hook or f"Wait, why did nobody test {pname} against {pain.lower()} sooner?"
@@ -4443,7 +4443,7 @@ def _build_shot_architect_storyboard(
             "MEDIUM · 50MM · ACROSS TABLE",
             "50mm eye-level witness position across the tabletop",
             f"{'Real-time tactile motion showing ' + pname + ' in use' if is_no_avatar else lead_name + ' (' + lead_app + ') demonstrating ' + pname + ' mid-routine'}",
-            f"True-to-life window key light casting soft contact shadows; authentic lived-in background with zero studio gloss.",
+            "True-to-life window key light casting soft contact shadows; authentic lived-in background with zero studio gloss.",
         ),
         (
             "MACRO · 85MM · TEXTURE & MECHANISM",
@@ -4455,7 +4455,7 @@ def _build_shot_architect_storyboard(
             "WIDE · 35MM · DOORWAY WITNESS",
             "35mm observational doorway framing pulling back into full room context",
             f"{'Clean resting hero lockup of ' + pname + ' anchored in calm daylight' if is_no_avatar else lead_name + ' setting ' + pname + ' down with an understated nod of confidence'}",
-            f"Balanced room atmosphere, honest everyday props, natural color rendition, real photograph finish.",
+            "Balanced room atmosphere, honest everyday props, natural color rendition, real photograph finish.",
         ),
     ]
 
@@ -5157,7 +5157,7 @@ def generate_hook_pack(
                 "Direct Proof Offer",
                 "Most Aware",
                 f"{exp_note or mats['benefit']}: {mats['offers'][0] if mats['offers'] else rebuttal}.",
-                f"Crisp product-in-hand framing with clean storefront offer pill.",
+                "Crisp product-in-hand framing with clean storefront offer pill.",
                 f"{pname} offer",
             ),
         ],
@@ -6390,12 +6390,12 @@ def _read_google_desk_context(root: Path) -> dict:
         "negative_highlights": [],
     }
     try:
-        from core.engine import google_ads_desk  # noqa: PLC0415
+        from core.engine import google_ads_desk
 
-        kw_rows = google_ads_desk._read_csv_dicts(root / "inputs" / "google_ads" / "keywords.csv")  # noqa: SLF001
+        kw_rows = google_ads_desk._read_csv_dicts(root / "inputs" / "google_ads" / "keywords.csv")
         out["imported_keywords"] = _coerce_str_list([r.get("keyword") or "" for r in kw_rows])
 
-        ads_rows = google_ads_desk._read_csv_dicts(root / "inputs" / "google_ads" / "ads_assets.csv")  # noqa: SLF001
+        ads_rows = google_ads_desk._read_csv_dicts(root / "inputs" / "google_ads" / "ads_assets.csv")
         hls: list[str] = []
         descs: list[str] = []
         for r in ads_rows:
@@ -6403,7 +6403,7 @@ def _read_google_desk_context(root: Path) -> dict:
             descs.extend(x for x in str(r.get("descriptions") or "").split("|") if x.strip())
         out["imported_past_headlines"] = _coerce_str_list(hls)
         out["imported_past_descriptions"] = _coerce_str_list(descs)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     bp = _read_json(root / "outputs" / "google_ads_desk" / "keyword_blueprint.json", None)
@@ -6616,7 +6616,7 @@ def _write_google_copy(
         return {"ok": False, "error": "AI writing was switched off for this run"}
     try:
         grounding = brand_grounding.build_grounding_packet(root, product_name=prod.get("name"), avatar_name=av.get("name"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         grounding = {}
     problems = [
         f"over the limit: {'; '.join(past_insights.get('over_limit') or [])}" if past_insights.get("over_limit") else "",
@@ -6832,7 +6832,7 @@ def generate_google_copy_pack(
     }
     if past_hl_list:
         try:
-            from core.engine import google_ads_desk  # noqa: PLC0415
+            from core.engine import google_ads_desk
 
             audit = google_ads_desk.analyze_past_headlines(
                 root,
@@ -6872,7 +6872,7 @@ def generate_google_copy_pack(
                 "recommendations": list(audit.get("recommendations") or []),
                 "upgrade_rationale": rationale,
             }
-        except Exception:  # noqa: BLE001
+        except Exception:
             over_fb = [h for h in past_hl_list if len(h) > 30]
             past_insights = {
                 "analyzed": True,
@@ -6958,7 +6958,7 @@ def generate_google_copy_pack(
             (spec_3, "Material/Spec", "Unpinned"),
             (phrase_1, "Brand", "Unpinned"),
             (kw2, "Keyword Match", "Unpinned"),
-            (f"Side By Side Specs", "Comparison", "Unpinned"),
+            ("Side By Side Specs", "Comparison", "Unpinned"),
             (f"See {prod_short} Details", "CTA", "Unpinned"),
         ]
     elif norm_type == "pmax_asset_group":
@@ -7191,7 +7191,7 @@ def generate_google_copy_pack(
         (
             "Buyer Reviews" if quotes else f"About {prod_short}",
             proof_short,
-            f"In their own words" if quotes else spec_2,
+            "In their own words" if quotes else spec_2,
             "/pages/reviews" if quotes else prod_url_path,
         ),
         (
@@ -7299,7 +7299,7 @@ def generate_google_copy_pack(
             (f"AI wrote 15 distinct headlines of 30 characters or less for {pname}, checked against the {brand_name} "
              "Brand Brain facts." if ai_enriched else
              f"Built 15 distinct <=30-char RSA headlines from the {brand_name} Brand Brain facts and {pname} specs."),
-            f"Front-loaded 3 Shopping Feed titles inside the 70-char matching zone (Product Type -> Material -> Colour -> Size -> Feature -> Brand).",
+            "Front-loaded 3 Shopping Feed titles inside the 70-char matching zone (Product Type -> Material -> Colour -> Size -> Feature -> Brand).",
         ]
 
     pack_id = _new_id("gcp")
@@ -7338,7 +7338,7 @@ def generate_google_copy_pack(
     _save_google_copy_state_raw(root, stored)
 
     try:
-        from core.engine import coherence  # noqa: PLC0415
+        from core.engine import coherence
 
         ev_fn = getattr(coherence, "append_loop_event", None) or getattr(coherence, "record_cross_desk_event", None)
         if ev_fn is not None:
@@ -7356,7 +7356,7 @@ def generate_google_copy_pack(
                     "keyword_coverage_pct": kw_cov_pct,
                 },
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return {

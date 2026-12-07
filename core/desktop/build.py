@@ -41,7 +41,7 @@ SKIP_FILE = re.compile(r"(\.pyc$|\.pyo$|\.log$|\.duckdb|\.wal$|\.sqlite|\.db$|(^
 EXCLUDES = ["tkinter", "_tkinter", "matplotlib", "IPython", "jupyter", "notebook", "pytest", "_pytest", "scipy", "torch",
             "sklearn", "langchain", "langchain_core", "langchain_anthropic", "langchain_openai", "langchain_deepseek",
             "langchain_google_genai", "langgraph", "langsmith", "deepagents", "claude_agent_sdk", "anthropic", "openai",
-            "litellm", "dspy", "tiktoken", "google.genai", "google.generativeai", "dlt", "PyInstaller", "setuptools", "pip"]
+            "tiktoken", "google.genai", "google.generativeai", "dlt", "PyInstaller", "setuptools", "pip"]
 FORBIDDEN = re.compile(r"(^|/)(clients|agency|pack_versions)/|(^|/)\.env($|\.)|\.duckdb|warehouse|(^|/)brand_brain", re.I)
 
 
@@ -150,8 +150,8 @@ def build(version: str | None = None, keep: bool = False, runner=subprocess.run)
     src = WORK / "src"
     staged = stage_core(src / "core")
     staged_agents = stage_agents(src / "agents")
-    import compileall  # noqa: PLC0415  (bytecode next to the sources: the first start need not compile 270 files)
-    import py_compile  # noqa: PLC0415
+    import compileall
+    import py_compile
     compileall.compile_dir(str(src / "core"), quiet=1, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
     ico = write_ico(WORK / "app.ico")
     ver = version_file(WORK / "version.txt", version)

@@ -30,15 +30,15 @@ def process_start() -> float:
     """When this process started (epoch seconds): the moment of the double-click, as near as the system knows."""
     if sys.platform == "win32":
         try:
-            import ctypes  # noqa: PLC0415
-            from ctypes import wintypes as w  # noqa: PLC0415
+            import ctypes
+            from ctypes import wintypes as w
             k = ctypes.windll.kernel32
             k.GetCurrentProcess.restype = w.HANDLE
             k.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
             ft = [w.FILETIME() for _ in range(4)]
             if k.GetProcessTimes(k.GetCurrentProcess(), *[ctypes.byref(f) for f in ft]):
                 return ((ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime) / 1e7 - 11644473600
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return time.time()
 
@@ -93,12 +93,12 @@ class Server:
         """The page's two bundles (core/console/bundle.py), built while the slow imports run: the build is mostly a
         node syntax check (another process) and gzip, which both leave Python free."""
         try:
-            from core.console import bundle as speed  # noqa: PLC0415  (light: standard library only)
+            from core.console import bundle as speed
             ui = Path(speed.__file__).with_name("ui")
             b = speed.Bundles(ui, cache_dir=bundle_cache_dir(ui))
             b.fresh()
             out["bundles"] = b
-        except Exception:  # noqa: BLE001  (make_server builds them itself)
+        except Exception:
             traceback.print_exc()
 
     def _run(self, brand: Path) -> None:
@@ -106,7 +106,7 @@ class Server:
             pre: dict = {}
             tb = threading.Thread(target=self._bundle, args=(pre,), name="console-bundles", daemon=True)
             tb.start()
-            from core.console.serve import make_server  # noqa: PLC0415  (pandas, duckdb: the slow imports, off the window's thread)
+            from core.console.serve import make_server
             self.timing.mark("server_imported")
             tb.join(15)
             try:
@@ -117,7 +117,7 @@ class Server:
             if self.on_switch is not None:
                 self.httpd.on_brand_switch(self.on_switch)
             self.timing.mark("server_ready")
-        except BaseException as e:  # noqa: BLE001
+        except BaseException as e:
             traceback.print_exc()
             self.error = f"{type(e).__name__}: {e}"
             self.ready.set()
@@ -129,8 +129,8 @@ class Server:
     def _warm(self) -> None:
         """Warm the brand metadata at once, then quietly pre-warm the core buyer-desk screens on a single keep-alive
         connection after Overview has rendered, so switching screens hits the in-memory cache in milliseconds."""
-        import http.client  # noqa: PLC0415
-        from datetime import date, timedelta  # noqa: PLC0415
+        import http.client
+        from datetime import date, timedelta
         try:
             c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
             hdrs = {"Accept-Encoding": "gzip"}
@@ -138,7 +138,7 @@ class Server:
             r = c.getresponse()
             raw = r.read()
             if r.getheader("Content-Encoding") == "gzip":
-                import gzip  # noqa: PLC0415
+                import gzip
                 raw = gzip.decompress(raw)
             brand = json.loads(raw.decode("utf-8")) if r.status == 200 and raw else {}
             data_to = brand.get("data_to")
@@ -176,10 +176,10 @@ class Server:
                 try:
                     c.request("GET", p, headers=hdrs)
                     c.getresponse().read()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     break
             c.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     def stop(self) -> None:
@@ -215,7 +215,7 @@ class ProcServer(Server):
         return self._root if self.httpd is not None else None
 
     def start(self, brand: Path) -> None:
-        import subprocess  # noqa: PLC0415
+        import subprocess
         self.ready.clear()
         self.error = None
         self._root = Path(brand).resolve()
@@ -223,7 +223,7 @@ class ProcServer(Server):
         if self.log_dir is not None:
             try:
                 self.log_dir.mkdir(parents=True, exist_ok=True)
-                log = open(self.log_dir / "server.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+                log = open(self.log_dir / "server.log", "a", encoding="utf-8", buffering=1)
             except OSError:
                 log = subprocess.DEVNULL
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
@@ -264,7 +264,7 @@ class ProcServer(Server):
                     if self.on_switch is not None:
                         try:
                             self.on_switch(self._root)
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             traceback.print_exc()
                 elif ev == "error":
                     self.error = m.get("error") or "The console server stopped."
@@ -278,7 +278,7 @@ class ProcServer(Server):
 
     def stop(self) -> None:
         """Ask the server to stop (it lets answers being written finish), wait for it to free the port, else end it."""
-        import subprocess  # noqa: PLC0415
+        import subprocess
         p, self.proc = self.proc, None
         self.httpd = None
         if p is None:
@@ -301,7 +301,7 @@ def dark_mode() -> bool:
     if sys.platform != "win32":
         return False
     try:
-        import winreg  # noqa: PLC0415
+        import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
             return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
     except OSError:
@@ -408,14 +408,14 @@ class Api:
     def open_window(self, url: str) -> bool:
         if not state.is_own(url, self._app.server.url):
             return self.open_external(url)
-        import webview  # noqa: PLC0415
+        import webview
         w = webview.create_window(f"{APP_NAME} · Guide" if "/guide" in str(url) else APP_NAME, str(url),
                                   width=1100, height=820, js_api=self, background_color=self._app.bg)
         w.events.loaded += lambda: w.run_js(LINKS_JS)
         return True
 
     def pick_brand(self):
-        import webview  # noqa: PLC0415
+        import webview
         got = self._app.window.create_file_dialog(webview.FileDialog.FOLDER)
         if not got:
             return {"cancelled": True}
@@ -431,7 +431,7 @@ class Api:
         return {"ok": True}
 
     def add_shortcut(self):
-        from core.desktop import shortcut  # noqa: PLC0415
+        from core.desktop import shortcut
         r = shortcut.add(state.repo_root(), self._app.home)
         self._app.settings["shortcut_offered"] = True
         return r
@@ -442,8 +442,8 @@ class Api:
 
     def save_excel(self, scope: str = "all", from_day: str = "", to_day: str = "", founder_period: str = "all"):
         """Build the formatted Excel workbook and save it via the native Windows Save dialog."""
-        import webview  # noqa: PLC0415
-        from core.console import excel_export  # noqa: PLC0415
+        import webview
+        from core.console import excel_export
 
         root = self._app.server.brand_root() or self._app.brand
         if root is None:
@@ -457,7 +457,7 @@ class Api:
                 nomoney=False,
                 founder_period=(founder_period or "all").strip(),
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return {"error": f"{type(e).__name__}: {e}"}
 
         dl_dir = Path.home() / "Downloads"
@@ -479,8 +479,8 @@ class Api:
 
     def save_history_pdf(self):
         """Save the brand's account history PDF (core/engine/account_history.py) via the native Save dialog."""
-        import webview  # noqa: PLC0415
-        from core.engine import account_history  # noqa: PLC0415
+        import webview
+        from core.engine import account_history
 
         root = self._app.server.brand_root() or self._app.brand
         if root is None:
@@ -503,18 +503,33 @@ class Api:
         return {"ok": True, "path": str(out), "filename": out.name}
 
     def open_file(self, path: str) -> bool:
-        """Open a saved local export file (.xlsx, .csv, .md, .html, .pdf) with the OS default app."""
+        """Open a saved local export file (.xlsx, .csv, .md, .html, .pdf) inside allowed export directories."""
+        from core.common import confine_path
         p = Path(str(path or ""))
         if not p.is_file() or p.suffix.lower() not in (".xlsx", ".csv", ".md", ".html", ".pdf"):
             return False
+        root = self._app.server.brand_root() or self._app.brand
+        allowed_roots = [Path.home() / "Downloads"]
+        if root is not None:
+            allowed_roots.append(Path(root) / "outputs")
+        permitted = False
+        for base in allowed_roots:
+            try:
+                confine_path(base, p)
+                permitted = True
+                break
+            except ValueError:
+                continue
+        if not permitted:
+            return False
         if sys.platform == "win32":
-            os.startfile(str(p))  # noqa: S606
+            os.startfile(str(p))
             return True
         return False
 
     def timing(self, data: dict):
         """The page's own clock (epoch ms) turned into ms after the process started."""
-        ms = lambda v: round(float(v) - T0 * 1000, 1) if v else None  # noqa: E731
+        ms = lambda v: round(float(v) - T0 * 1000, 1) if v else None
         self._app.timing.mark("timing_done", page_start=ms(data.get("page_start")), overview_api=ms(data.get("overview_api")),
                               pulse_api=ms(data.get("pulse_api")),
                               overview_rendered=ms(data.get("overview_rendered")), first_screen=data.get("first_screen"),
@@ -527,8 +542,8 @@ def _win32_window_handles(pid: int) -> list[int]:
     if sys.platform != "win32" or not pid:
         return []
     try:
-        import ctypes  # noqa: PLC0415
-        from ctypes import wintypes as wt  # noqa: PLC0415
+        import ctypes
+        from ctypes import wintypes as wt
         u32 = ctypes.windll.user32
         found: list[int] = []
         cb_type = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
@@ -543,7 +558,7 @@ def _win32_window_handles(pid: int) -> list[int]:
 
         u32.EnumWindows(cb_type(cb), 0)
         return found
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
@@ -552,7 +567,7 @@ def _terminate_pid(pid: int) -> None:
     if sys.platform != "win32" or not pid or int(pid) == os.getpid():
         return
     try:
-        import ctypes  # noqa: PLC0415
+        import ctypes
         k32 = ctypes.windll.kernel32
         h = k32.OpenProcess(0x0001, False, int(pid))   # PROCESS_TERMINATE
         if h:
@@ -560,7 +575,7 @@ def _terminate_pid(pid: int) -> None:
                 k32.TerminateProcess(h, 0)
             finally:
                 k32.CloseHandle(h)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -569,16 +584,16 @@ def _force_exit(code: int = 0) -> None:
     for f in (sys.stdout, sys.stderr):
         try:
             f.flush()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     if sys.platform == "win32":
         try:
-            import ctypes  # noqa: PLC0415
+            import ctypes
             k = ctypes.windll.kernel32
             k.GetCurrentProcess.restype = ctypes.c_void_p
             k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
             k.TerminateProcess(k.GetCurrentProcess(), code)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     os._exit(code)
 
@@ -635,7 +650,7 @@ class App:
         w = self.window
         try:
             url = w.get_current_url() or ""
-        except Exception:  # noqa: BLE001
+        except Exception:
             url = ""
         if not state.is_own(url, self.server.url):
             return
@@ -672,14 +687,14 @@ class App:
             w.on_top = True
             w.on_top = False
             if sys.platform == "win32":
-                import ctypes  # noqa: PLC0415
+                import ctypes
                 u32 = ctypes.windll.user32
                 for hwnd in handles:
                     if u32.IsIconic(hwnd):
                         u32.ShowWindow(hwnd, 9)   # SW_RESTORE
                     u32.SetForegroundWindow(hwnd)
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             traceback.print_exc()
             return False
 
@@ -717,7 +732,7 @@ class App:
             inst.release()
 
     def _run(self, inst: state.Instance) -> int:
-        from core.desktop import splash  # noqa: PLC0415
+        from core.desktop import splash
         brand, why = state.choose_brand(self.args.brand_folder, self.settings, state.repo_root())
         self.brand = brand.resolve() if brand is not None else None
         place = state.window_place(self.settings.get("window"), splash.screens())
@@ -735,7 +750,7 @@ class App:
         # 2. the in-thread server (AIB_DESKTOP_INPROCESS): its slow imports overlap with the real window loading
         if not own_process and self.brand is not None:
             self.server.start(self.brand)
-        import webview  # noqa: PLC0415
+        import webview
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         html = loading_page(label) if self.brand else first_run_page()
@@ -757,7 +772,7 @@ class App:
                 if root is not None:
                     self.settings["brand"] = str(root)
                 state.save_settings(self.home, self.settings)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             inst.release()
 
@@ -787,9 +802,9 @@ class App:
         # the window is closed: stop the server, remember the brand, the port and the window's place
         self.window = None
         try:   # a safety net: if anything below hangs, name the threads in the log and end the process anyway
-            import faulthandler  # noqa: PLC0415
+            import faulthandler
             faulthandler.dump_traceback_later(15, exit=True, file=sys.stderr)
-        except Exception:  # noqa: BLE001  (no real stderr file)
+        except Exception:
             pass
         root = self.server.brand_root() or self.brand
         self.server.stop()
@@ -805,7 +820,7 @@ def _log_to_file(home: Path) -> None:
     """A windowed exe has no console: print() and tracebacks go to desktop.log in the app's folder."""
     if sys.stdout is None or sys.stderr is None:
         home.mkdir(parents=True, exist_ok=True)
-        f = open(home / "desktop.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        f = open(home / "desktop.log", "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stdout or f
         sys.stderr = sys.stderr or f
 
@@ -813,7 +828,7 @@ def _log_to_file(home: Path) -> None:
 def bundle_cache_dir(ui: Path) -> Path:
     """The console's built page bundles, kept between starts (core/console/bundle.py Bundles._load): one folder per
     copy of the app's ui/ folder, so a source checkout and an installed exe never read each other's build."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     base = Path(os.environ.get("AIB_BUNDLE_CACHE") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AIBlocks" / "bundle-cache")
     return base / hashlib.sha1(str(Path(ui).resolve()).lower().encode("utf-8")).hexdigest()[:12]
 
@@ -827,16 +842,16 @@ def window_icon(home: Path) -> str | None:
         return None
     try:
         if not getattr(sys, "frozen", False):
-            import ctypes  # noqa: PLC0415
+            import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIBlocks.D2COS.Dev")
-        from core.desktop.icon import cached_ico  # noqa: PLC0415
+        from core.desktop.icon import cached_ico
         shared = Path(os.environ.get("LOCALAPPDATA") or home) / "AIBlocks" / "icon-cache"   # one per user, any app folder
         try:
             shared.mkdir(parents=True, exist_ok=True)
         except OSError:
             shared = home
         return str(cached_ico(shared))   # drawn once per icon design, not on every start (it took 1.6 s)
-    except Exception:  # noqa: BLE001
+    except Exception:
         traceback.print_exc()
         return None
 
@@ -846,8 +861,8 @@ def quiet_children() -> bool:
     python jobs) would open a black console window of its own. Start them without one. True when applied."""
     if sys.platform != "win32":
         return False
-    import ctypes  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
+    import ctypes
+    import subprocess
     if ctypes.windll.kernel32.GetConsoleWindow() or getattr(subprocess.Popen, "_aib_quiet", False):
         return False   # started from a terminal: children share it, as they would from the command line
     orig = subprocess.Popen.__init__
@@ -876,7 +891,7 @@ def main(argv=None) -> int:
     _log_to_file(home)
     quiet_children()
     if a.add_shortcut:
-        from core.desktop import shortcut  # noqa: PLC0415
+        from core.desktop import shortcut
         r = shortcut.add(state.repo_root(), home)
         s = state.load_settings(home)
         s["shortcut_offered"] = True
@@ -889,10 +904,10 @@ def main(argv=None) -> int:
     for f in (sys.stdout, sys.stderr):
         try:
             f.flush()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     if sys.platform == "win32":   # not ExitProcess: the window engine's .NET parts can hang a normal exit
-        import ctypes  # noqa: PLC0415
+        import ctypes
         k = ctypes.windll.kernel32
         k.GetCurrentProcess.restype = ctypes.c_void_p
         k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]

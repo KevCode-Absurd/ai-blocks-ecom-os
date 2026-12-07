@@ -68,7 +68,7 @@ def test_never_while_another_sync_runs(tmp_path: Path, monkeypatch):
 def test_the_timer_starts_one_read_only_refresh_and_waits_an_interval_after_a_try(tmp_path: Path, monkeypatch):
     _route(monkeypatch, "api")
     calls = []
-    fake = lambda root, **kw: calls.append((Path(root), kw))  # noqa: E731
+    fake = lambda root, **kw: calls.append((Path(root), kw))
     r = sync_desk.refresh_intraday_if_due(tmp_path, now=NOW, refresher=fake)
     assert r == {"started": True, "reason": "no_today_yet"}
     assert calls == [(tmp_path, {"include_live_status": True})]
@@ -83,7 +83,7 @@ def test_the_timer_starts_one_read_only_refresh_and_waits_an_interval_after_a_tr
 def test_no_route_or_test_suite_starts_nothing(tmp_path: Path, monkeypatch):
     _route(monkeypatch, None)
     calls = []
-    fake = lambda root, **kw: calls.append(root)  # noqa: E731
+    fake = lambda root, **kw: calls.append(root)
     assert sync_desk.refresh_intraday_if_due(tmp_path, now=NOW, refresher=fake) == {"started": False, "reason": "no_route"}
     _route(monkeypatch, "api")
     monkeypatch.setattr(sync_desk, "_INTRADAY_LAST_TRY", {})
@@ -94,15 +94,15 @@ def test_no_route_or_test_suite_starts_nothing(tmp_path: Path, monkeypatch):
 
 
 def test_status_says_when_todays_numbers_are_from_and_when_they_are_stale(tmp_path: Path):
-    info = sync_desk._intraday_info(tmp_path, now=NOW)  # noqa: SLF001
+    info = sync_desk._intraday_info(tmp_path, now=NOW)
     assert info["on"] is True and info["every_min"] == 120
     assert info["today_as_of"] is None and info["stale"] is True and info["next_at"] is None
     _snap(tmp_path, as_of="2026-12-01T10:00")
-    info = sync_desk._intraday_info(tmp_path, now=NOW)  # noqa: SLF001
+    info = sync_desk._intraday_info(tmp_path, now=NOW)
     assert info["today_as_of"] == "2026-12-01T10:00" and info["age_min"] == 60
     assert info["stale"] is False and info["next_at"] == "2026-12-01T12:00"
     _snap(tmp_path, as_of="2026-12-01T08:30")                          # 150 minutes: past 120 + 15 grace
-    info = sync_desk._intraday_info(tmp_path, now=NOW)  # noqa: SLF001
+    info = sync_desk._intraday_info(tmp_path, now=NOW)
     assert info["stale"] is True and info["age_min"] == 150 and info["next_at"] == "2026-12-01T11:00"
     st = sync_desk.status(tmp_path)
     assert {"on", "every_min", "today_as_of", "stale", "next_at"} <= set(st["intraday"])

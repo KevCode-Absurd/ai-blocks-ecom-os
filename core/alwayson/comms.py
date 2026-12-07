@@ -136,15 +136,15 @@ def decided_ids(root: Path, ids: list) -> set:
     if not ids:
         return set()
     try:
-        import duckdb  # noqa: PLC0415
+        import duckdb
         w = duckdb.connect(str(Path(root) / "warehouse.duckdb"), read_only=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
     try:
         q = ",".join("?" * len(ids))
         return {r[0] for r in w.execute(f"SELECT DISTINCT ticket_id FROM decision_ledger WHERE ticket_id IN ({q}) AND "
                                         "event_type IN ('approved','rejected')", ids).fetchall()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
     finally:
         w.close()
@@ -152,7 +152,7 @@ def decided_ids(root: Path, ids: list) -> set:
 
 def collect(root: Path, con=None) -> list[dict]:
     """Every open item, scored and sorted (P0 first, then score)."""
-    from core.act import notify  # noqa: PLC0415
+    from core.act import notify
     root = Path(root)
     brand = notify.load_config(root).get("brand_name") or root.name
     items: list[dict] = []
@@ -265,8 +265,8 @@ def template_text(it: dict) -> dict:
 
 def write(root: Path, items: list[dict], context: dict, *, caller=None, checker=None) -> dict:
     """{opening, texts: {id: {...fields}}, model, checked, flagged, error}. Falls back to the template per item."""
-    from core.engine import ai_writer  # noqa: PLC0415
-    from core.runtime.data_block import data_block  # noqa: PLC0415
+    from core.engine import ai_writer
+    from core.runtime.data_block import data_block
     texts = {it["id"]: template_text(it) for it in items}
     out = {"opening": "", "texts": texts, "model": "", "checked": False, "flagged": [], "error": None}
     if not items:
@@ -351,9 +351,9 @@ def read_reply(root: Path, text: str, numbered: dict[str, str], titles: dict[str
                caller=None) -> dict:
     """{'decisions': {n: 'approved'|'rejected'}, 'reasons': {n: str}, 'question': str} or {'error': ...}.
     numbered: {"1": ticket_id, ...}. The plain parser runs first; the model reads anything it cannot."""
-    from core.act import approvals  # noqa: PLC0415
-    from core.engine import ai_writer  # noqa: PLC0415
-    from core.runtime.data_block import data_block  # noqa: PLC0415
+    from core.act import approvals
+    from core.engine import ai_writer
+    from core.runtime.data_block import data_block
     n = len(numbered)
     plain = approvals.parse_reply(text, n)
     has_words = bool(re.search(r"\b(because|since|as|reason|but|don't|dont|not now|wait|why)\b", text, re.I))

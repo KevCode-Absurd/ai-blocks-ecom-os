@@ -104,7 +104,7 @@ def outside_guard(snap: Path, repo_marker: str):
 
 
 async def session(prompt: str, model: str, cwd: Path, tools: list[str], guard, system=None) -> dict:
-    from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher,  # noqa: PLC0415
+    from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher,
                                   ResultMessage, TextBlock, ToolUseBlock)
     opts = ClaudeAgentOptions(
         model=model, cwd=str(cwd), tools=tools, allowed_tools=tools, permission_mode="dontAsk", setting_sources=[],
@@ -214,7 +214,7 @@ async def main_async(brand: Path, qfile: Path, out: Path, snap: Path) -> None:
                 try:
                     rec = await make()
                     break
-                except Exception as e:  # noqa: BLE001 - a failed session is retried, then recorded
+                except Exception as e:
                     rec = {"error": f"{type(e).__name__}: {e}"}
                     await asyncio.sleep(20 * (attempt + 1))
             if PLAN_LIMIT.search(" ".join(str(rec.get(k) or "") for k in ("answer", "raw", "error"))):
@@ -223,7 +223,7 @@ async def main_async(brand: Path, qfile: Path, out: Path, snap: Path) -> None:
         print(f"done {path.name}", flush=True)
         return rec
 
-    from core.runtime.ask import ask_async  # noqa: PLC0415
+    from core.runtime.ask import ask_async
 
     async def answers(q):
         agent = one(out / f"{q['id']}_agent.json", lambda: ask_async(brand, q["q"], MODEL, TODAY))
@@ -252,7 +252,7 @@ async def main_async(brand: Path, qfile: Path, out: Path, snap: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from core.runtime.subscription import subscription_env  # noqa: PLC0415
+    from core.runtime.subscription import subscription_env
     a = argv or sys.argv[1:]
     removed = subscription_env()  # bill the Claude plan, never the API
     if removed:

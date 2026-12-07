@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import re
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -18,7 +17,6 @@ import pytest
 import yaml
 
 from core.console import access
-from core.console import memory_screen as ms
 
 ROLES = ("viewer", "editor", "guide", "owner")
 SERVE = Path(__file__).resolve().parents[1] / "console" / "serve.py"
@@ -108,17 +106,9 @@ def _people(root, srv, roles=ROLES, **flags):
 
 
 def _post_routes() -> set[str]:
-    """Every POST route serve.py dispatches, read from its source."""
-    src = SERVE.read_text(encoding="utf-8")
-    post = src[src.index("def _do_post"):src.index("def log_message")]
-    routes = set(re.findall(r'p == "([^"]+)"', post))
-    for grp in re.findall(r"p in \(([^)]*)\)", post):
-        routes |= set(re.findall(r'"([^"]+)"', grp))
-    routes |= {f"agent/{a}" for a in re.findall(r'act == "([^"]+)"', post)}
-    routes |= {f"memory/{a}" for a in ms.ACTIONS}
-    routes |= {f"versions/{a}" for a in ("stage", "replay", "promote", "rollback")}
-    routes |= {f"people/{a}" for a in ("add", "role", "remove", "new_link", "settings")}
-    return routes
+    """Every POST route the console router dispatches (single source of truth)."""
+    from core.console import router
+    return router.all_post_route_names()
 
 
 # ------------------------------------------------------------------ the table

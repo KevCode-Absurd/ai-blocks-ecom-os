@@ -184,7 +184,7 @@ def _founder_settings(root: Path) -> dict | None:
     """founder.yaml merged over the founder defaults, or None when founder mode is off."""
     if not (Path(root) / "founder.yaml").is_file():
         return None
-    from core.engine import founder as fe  # noqa: PLC0415
+    from core.engine import founder as fe
     s = fe.load_settings(Path(root))
     return s if s.get("founder_mode") is True else None
 
@@ -766,10 +766,10 @@ def _series(by_day: dict[date, float], start: date, end: date, missing: set) -> 
 
 
 def _costing(root: Path, fs: dict | None):
-    from core.engine import founder as fe  # noqa: PLC0415
+    from core.engine import founder as fe
     try:
         c = fe.Costing.load(Path(root), fs)
-    except Exception:  # noqa: BLE001  (a broken BOM never blocks the plan)
+    except Exception:
         return None
     return c if c.bom else None
 
@@ -801,9 +801,9 @@ def _purchases(fs: dict | None, costing) -> tuple[list[tuple[date | None, str, f
 
 def _founder_cash(root: Path) -> dict:
     try:
-        from core.console import founder_routes  # noqa: PLC0415  (its cache: the same report the Founder screen shows)
+        from core.console import founder_routes
         rep = founder_routes.build_report(Path(root))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {"balance": None, "why": f"The founder report could not be read ({type(e).__name__})."}
     h = rep.get("headline") if isinstance(rep, dict) else None
     if not rep.get("enabled", True) or not isinstance(h, dict) or _num(h.get("cash")) is None:
@@ -1130,14 +1130,14 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
     tax = None
     gst_rate, incl_price = None, False
     if fs:
-        from core.engine import founder as fe  # noqa: PLC0415
+        from core.engine import founder as fe
         tax = fe.Tax(fs)
         gst_rate, incl_price = tax.rate, bool(tax.incl and tax.registered)
 
     def tax_fn(cost: float) -> tuple[float, float]:
         if tax is None:
             return 0.0, cost
-        from core.engine import founder as fe  # noqa: PLC0415
+        from core.engine import founder as fe
         _, g, c = fe._purchase({"amount": cost}, tax, False)
         return g, c
 
@@ -1544,8 +1544,8 @@ def _chart(y: list, end: date, f: Forecast | None, bt: dict | None, s: dict, tod
 
 def _takeaway(counts: dict, need: dict, cash: dict, dead: dict, items: list, s: dict, cur: str = "INR",
               gst: bool = True) -> str:
-    from core.engine.currency import fmt_money  # noqa: PLC0415  (the brand's currency: $2.5M, not 2,478,159)
-    m = lambda v: fmt_money(v, cur)  # noqa: E731
+    from core.engine.currency import fmt_money
+    m = lambda v: fmt_money(v, cur)
     now, soon = counts["order_now_total"], counts["order_soon_total"]
     if not now and not soon:
         first = next((p for p in items if p.get("order_by")), None)
@@ -1621,7 +1621,7 @@ def export_csv(root: Path, today: date | None = None) -> tuple[bytes, str, str]:
 
 
 def main(argv=None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     ap = argparse.ArgumentParser(description="Stock and reorder plan (read only).")
     ap.add_argument("brand_root")
     a = ap.parse_args(argv)

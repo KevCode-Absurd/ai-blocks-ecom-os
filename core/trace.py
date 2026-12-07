@@ -138,7 +138,7 @@ class Trace:
                 return self
             d = {"at": _now(), "t": round(time.monotonic() - self._t0, 2), **d}
             self.rec["steps"].append(redact(d))
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return self
 
@@ -176,7 +176,7 @@ class Trace:
             self.rec["outcome"] = o
             if status:
                 self.rec["status"] = str(status)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return self
 
@@ -186,7 +186,7 @@ class Trace:
             for k, v in kw.items():
                 if k not in ("id", "steps", "parent", "brand", "started"):
                     self.rec[k] = redact(v)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return self
 
@@ -225,7 +225,7 @@ class Trace:
             with (self.root / DIR / INDEX).open("a", encoding="utf-8") as f:
                 f.write(json.dumps(self.summary(), ensure_ascii=False, default=str) + "\n")
             return p
-        except Exception:  # noqa: BLE001  (a trace that cannot be written is lost, the run is not)
+        except Exception:
             return None
 
 
@@ -262,7 +262,7 @@ def run(root, kind: str, inputs: dict | None = None):
     rp = _brand_root(root)
     try:
         t = Trace(rp, kind, inputs, parent) if rp is not None else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         t = None
     if t is None:
         yield NULL
@@ -300,7 +300,7 @@ def traced(kind: str, root=None, inputs=None):
             r0 = root if root is not None else (k.get("root") if "root" in k else (a[0] if a else None))
             try:
                 ins = inputs(*a, **k) if callable(inputs) else (inputs or {})
-            except Exception:  # noqa: BLE001
+            except Exception:
                 ins = {}
             with run(r0, kind, ins) as t:
                 r = fn(*a, **k)
@@ -402,7 +402,7 @@ class meter:
     def set(self, **kw) -> "meter":
         try:
             self.fields.update(kw)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return self
 
@@ -410,7 +410,7 @@ class meter:
         try:
             if len(self.sub) < 60:
                 self.sub.append({"name": str(name), "ok": ok, **kw})
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return self
 
@@ -441,7 +441,7 @@ class meter:
                                          {"via": "meter", "kind": self.kind, "name": self.name,
                                           **{k: v for k, v in self.meta.items() if k in ("tool", "via", "model")}}))
                     self._es = es
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return self
 
@@ -471,8 +471,8 @@ class meter:
                 t = _current.get()
                 if t is not None:
                     e["at"] = self._start[:19]
-                    e["t"] = round(self._t0 - t._t0, 2)  # noqa: SLF001
-                    t._add(e)  # noqa: SLF001
+                    e["t"] = round(self._t0 - t._t0, 2)
+                    t._add(e)
                     if e["usd"]:
                         t.cost(e["usd"])
                     if self._es is not None:
@@ -484,18 +484,18 @@ class meter:
                         d.mkdir(parents=True, exist_ok=True)
                         with (d / METER_LOG).open("a", encoding="utf-8") as fh:
                             fh.write(json.dumps(redact({**e, "brand": rp.name}), ensure_ascii=False, default=str) + "\n")
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         finally:
             try:
                 if self._tok is not None:
                     _meter_stack.reset(self._tok)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             try:
                 if self._es is not None:
                     self._es.__exit__(None, None, None)   # the failure is already recorded; the exception goes on as is
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         return False
 
@@ -513,10 +513,10 @@ def usage_tokens(usage) -> tuple:
 # ------------------------------------------------------------------ the budget gate
 def _knob(root, key: str, default):
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         v = Tuning(root).get(key, default)
         return default if v is None else v
-    except Exception:  # noqa: BLE001
+    except Exception:
         return default
 
 
@@ -532,8 +532,8 @@ def spend_on(root, day: str | None = None) -> float:
         while t is not None:
             if t.rec["started"].startswith(day) and Path(t.root).resolve() == Path(root).resolve():
                 tot += float(t.rec.get("cost_usd") or 0)
-            t = t._parent  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+            t = t._parent
+    except Exception:
         pass
     return round(tot, 6)
 
@@ -546,12 +546,12 @@ def _run_spend() -> tuple[float, str | None]:
     chain, x = [], t
     while x is not None:
         chain.append(x)
-        x = x._parent  # noqa: SLF001
+        x = x._parent
     ids = {c.id for c in chain}
     tot = sum(float(c.rec.get("cost_usd") or 0) for c in chain)
     try:
         tot += sum(float(r.get("cost_usd") or 0) for r in _index(chain[-1].root) if r.get("parent") in ids)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return round(tot, 6), chain[-1].id
 
@@ -581,7 +581,7 @@ def budget_gate(root, what: str) -> dict | None:
     running trace (or its own trace), and the caller gets {"error", "budget"} to show the owner."""
     try:
         b = budget(root)
-    except Exception:  # noqa: BLE001  (a gate that cannot read the caps lets the call go: metering never stops a run)
+    except Exception:
         return None
     if not b["over"]:
         return None
@@ -598,7 +598,7 @@ def budget_gate(root, what: str) -> dict | None:
                 with run(rp, "budget_wait", {"what": what}) as t2:
                     t2.step("waiting: budget", detail, ok=False, waiting="budget")
                     t2.outcome("waiting", msg)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {"error": msg, "budget": b, "waiting": "budget"}
 
@@ -660,7 +660,7 @@ class Laps:
             self.report.setdefault("timing", {})[str(name)] = {"at": self._at, "t": self._t,
                                                                "ms": round((now - self._m) * 1000, 1)}
             self._reset()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
 
@@ -668,8 +668,8 @@ def clock() -> float | None:
     """Seconds since the running trace started (its steps' `t`), or None outside a run."""
     t = _current.get()
     try:
-        return round(time.monotonic() - t._t0, 2) if t is not None else None  # noqa: SLF001
-    except Exception:  # noqa: BLE001
+        return round(time.monotonic() - t._t0, 2) if t is not None else None
+    except Exception:
         return None
 
 
@@ -762,7 +762,7 @@ def from_daily(t, report: dict, tickets: list | None) -> None:
                   + (" (dry run: nothing sent to Meta)" if report.get("dry_run") else ""),
                   broken=broken, control_mode=(report.get("autonomy") or {}).get("control_mode"),
                   approval_email_sent=mail.get("sent") if mail else None)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         t.step("trace could not read the report", str(e), ok=False)
 
 
@@ -820,8 +820,8 @@ def get_run(root, trace_id: str) -> dict | None:
 def main(argv=None) -> int:
     """python -m core.trace query <brand> [--failed] [--slow] [--since D] [--cost]: a short text answer from the traces.
     <brand> is a folder under clients/ or a path; --since is a number of days (default 2) or a date (YYYY-MM-DD)."""
-    import argparse  # noqa: PLC0415
-    import sys  # noqa: PLC0415
+    import argparse
+    import sys
     ap = argparse.ArgumentParser(prog="python -m core.trace", description="Read the agent's own traces.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("query", help="what failed, what was slow, what it cost")
@@ -831,7 +831,7 @@ def main(argv=None) -> int:
     q.add_argument("--cost", action="store_true", help="spend by day, model and tool, against the caps")
     q.add_argument("--since", default="2", help="days back (a number) or a date YYYY-MM-DD")
     a = ap.parse_args(argv)
-    from core import observe  # noqa: PLC0415
+    from core import observe
     root = Path(a.brand)
     if not root.is_dir():
         root = Path(__file__).resolve().parents[1] / "clients" / a.brand
@@ -840,7 +840,7 @@ def main(argv=None) -> int:
         return 2
     try:
         sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     print(observe.query_text(root, failed=a.failed, slow=a.slow, cost=a.cost, since=a.since))
     return 0

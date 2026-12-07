@@ -748,14 +748,14 @@ class MetaPuller:
 
     def plan_text(self) -> str:
         tok, where = (self._token, "given") if self._token else load_token(self.brand)
-        L = [f"Meta pull plan (dry run: nothing is called)",
+        L = ["Meta pull plan (dry run: nothing is called)",
              f"  account      {self.account}",
              f"  folder       {self.meta}",
              f"  API          {BASE_URL} (GET only{'; async insights POST allowed' if self.use_async else ''})",
              f"  window       {self.since} to {self.until} (Meta keeps {INSIGHTS_RETENTION_MONTHS} months of insights)",
-             f"  attribution  each ad set's own setting (use_unified_attribution_setting=true); omni and website purchases",
+             "  attribution  each ad set's own setting (use_unified_attribution_setting=true); omni and website purchases",
              f"  token        {'found (' + where + ')' if tok else 'NOT FOUND: set META_ACCESS_TOKEN in the brand .env'}",
-             f"  first call   GET /me/permissions and /debug_token: refuse if any write scope, require ads_read",
+             "  first call   GET /me/permissions and /debug_token: refuse if any write scope, require ads_read",
              f"  raw copies   {self.raw}/<step>/NNNN.json (token redacted)", "", "steps:"]
         state = self.state = self._load_state()
         for s in self.steps:
@@ -1034,15 +1034,15 @@ class MetaPuller:
 
     def _step_ad_rankings(self) -> int:
         """Today's snapshot of the rankings for the 7 days to `until`, folded into meta/ad_rankings.csv by date."""
-        from core.connect.landing import merge_rows  # noqa: PLC0415
-        from core.connect.meta_mcp import RANKING_COLS  # noqa: PLC0415
+        from core.connect.landing import merge_rows
+        from core.connect.meta_mcp import RANKING_COLS
         s7 = self.until - timedelta(days=6)
         rows = self._insights("ad", ["spend", "impressions", "quality_ranking", "engagement_rate_ranking",
                                      "conversion_rate_ranking"], s7, self.until, "all_days")   # ads with delivery only
         out = [{"snapshot_date": str(self.until), "since": str(s7), "ad_id": r.get("ad_id"), "ad_name": r.get("ad_name"),
                 "spend": fmt(num(r.get("spend"))), "impressions": fmt(num(r.get("impressions"))),
                 **{k: r.get(k) or "UNKNOWN" for k in RANKING_COLS[-3:]}} for r in rows]
-        import pandas as pd  # noqa: PLC0415
+        import pandas as pd
         merge_rows(self.meta / "ad_rankings.csv", pd.DataFrame(out, columns=RANKING_COLS), ["snapshot_date", "ad_id"])
         return len(out)
 
@@ -1244,7 +1244,7 @@ class MetaPuller:
         excl = [f"{k}:{it.get('name') if isinstance(it, dict) else it}" for k, v in (t.get("exclusions") or {}).items() for it in lst(v)]
         g = lst(t.get("genders"))
         pp = lst(t.get("publisher_platforms"))
-        J = lambda k: ",".join(map(str, lst(t.get(k)))) or None  # noqa: E731
+        J = lambda k: ",".join(map(str, lst(t.get(k)))) or None
         return {
             "age_min": t.get("age_min"), "age_max": t.get("age_max"), "age_range_suggestion": js(t.get("age_range")),
             "genders": "all" if not g else ",".join({1: "male", 2: "female"}.get(int(x), str(x)) for x in g),
@@ -1336,7 +1336,7 @@ class MetaPuller:
         ads_by_camp = {}
         for a in ads:
             ads_by_camp[a["campaign_id"]] = ads_by_camp.get(a["campaign_id"], 0) + 1
-        J = lambda rows, k: ",".join(sorted({str(r[k]) for r in rows if r.get(k) not in (None, "")}))  # noqa: E731
+        J = lambda rows, k: ",".join(sorted({str(r[k]) for r in rows if r.get(k) not in (None, "")}))
         for cid, c in camps.items():
             rows = by_camp.get(cid, [])
             settings = {r["attribution_setting"] for r in rows if r.get("attribution_setting")}

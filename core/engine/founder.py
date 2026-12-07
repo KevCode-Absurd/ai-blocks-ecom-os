@@ -94,7 +94,7 @@ def load_settings(root: Path) -> dict:
         raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     s = _merge(DEFAULTS, raw if isinstance(raw, dict) else {})
     if not (isinstance(raw, dict) and raw.get("currency")):   # founder.yaml names no currency: the brand's own, else INR
-        from core.engine.currency import brand_currency  # noqa: PLC0415
+        from core.engine.currency import brand_currency
         s["currency"] = brand_currency(root)
     return s
 
@@ -381,9 +381,9 @@ def _load_orders_files(inp: Path) -> tuple[list[dict], dict[str, list[dict]], di
 def _live_today(root: Path) -> dict | None:
     """Today's numbers so far from the warehouse's live_today table (core/console/live_today.today_data)."""
     try:
-        from core.console import live_today  # noqa: PLC0415
+        from core.console import live_today
         return live_today.today_data(Path(root))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -399,7 +399,7 @@ def _load_meta(root: Path) -> list[tuple[date, float]]:
         try:
             snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
             if snap_day == date.today():
-                from core.console import live_today  # noqa: PLC0415
+                from core.console import live_today
                 lm = live_today.reconcile_snapshot_meta(snap.get("meta"), snap.get("campaigns"))
                 live_spend = _f(lm.get("spend"))
                 if live_spend > by_day.get(snap_day, 0.0):
@@ -424,7 +424,7 @@ def _load_meta_value(root: Path) -> list[tuple[date, float, float]]:
         try:
             snap_day = _d(snap.get("date")) if isinstance(snap, dict) else None
             if snap_day == date.today():
-                from core.console import live_today  # noqa: PLC0415
+                from core.console import live_today
                 lm = live_today.reconcile_snapshot_meta(snap.get("meta"), snap.get("campaigns"))
                 lp, lv = _f(lm.get("purchases")), _f(lm.get("revenue"))
                 cur = by_day.get(snap_day, [0.0, 0.0])
@@ -2144,7 +2144,7 @@ def report(root: Path, start=None, end=None) -> dict:
     if Tax(s).rate:   # with no GST both readings are the same books: skip the second build (it doubles the time)
         try:
             other = _build(root, alt, start, end, light=True)
-        except Exception:  # noqa: BLE001  (a sensitivity line never blocks the report)
+        except Exception:
             other = None
     now = bool(s["gst"].get("shipping_rates_include_gst"))
     h = out["headline"]
@@ -2385,7 +2385,7 @@ def summary(rep: dict) -> str:
 
 
 def _land_if_newer(root: Path) -> dict | None:
-    from core.connect import founder_ingest as fi  # noqa: PLC0415
+    from core.connect import founder_ingest as fi
     inp = root / "inputs"
     pairs = [(inp / "source" / "shopify_orders.json", inp / "orders.csv"),
              (inp / "source" / "shiprocket_pull.json", inp / "shipments.csv")]
@@ -2434,7 +2434,7 @@ def sync_pack(root: Path, rep: dict) -> dict:
     """Hands the founder engine's measured numbers to the media-buyer pack, for a founder-mode brand:
     inputs/cost_assumptions.csv per-order cost rows (computed, marked [observed]) and the 'Break-even (measured)'
     section of brand_brain/09_economics.md. Writes only files that already exist. Returns what changed."""
-    from core.engine.currency import code, symbol  # noqa: PLC0415
+    from core.engine.currency import code, symbol
     root = Path(root)
     rep_cur = code(rep.get("currency"))
     sym = symbol(rep_cur)
@@ -2483,7 +2483,7 @@ def sync_pack(root: Path, rep: dict) -> dict:
                 rows.append({"key": k, "value": f"{v:g}" if isinstance(v, float) else str(v),
                              "unit": "%" if k.endswith("_pct") or k.endswith("pct_prepaid") else (rep_cur or "INR"), "basis": why,
                              "valid_from": ""})
-        import io  # noqa: PLC0415
+        import io
         buf = io.StringIO()
         w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
         w.writeheader()

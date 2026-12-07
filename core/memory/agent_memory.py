@@ -451,7 +451,7 @@ def edit(root: Path, fact_id: int, statement: str | None = None, value=None, by:
 
 # ------------------------------------------------------------------ read API
 def _fts_query(text: str) -> str | None:
-    from core.knowledge.card_retriever import tokens  # noqa: PLC0415
+    from core.knowledge.card_retriever import tokens
     toks = list(dict.fromkeys(t for t in tokens(text or "") if not t.isdigit() or len(t) >= 6))[:24]
     for k in sorted(concepts(text or "")):     # shorthand finds the spelled-out form and back ("RTO" finds "return-to-origin")
         toks += [re.sub(r"[^a-z0-9]+", " ", f).strip() for f in ALIASES[k]]
@@ -591,16 +591,16 @@ def _embedder(root: Path, use: bool | None):
     if use is False:
         return None
     try:
-        from core.knowledge.embed import Embedder  # noqa: PLC0415
+        from core.knowledge.embed import Embedder
         e = Embedder(cache=Path(root) / "memory" / ".embeddings.json")
         return e if e.key else None
-    except Exception:  # noqa: BLE001  (no httpx, no key: FTS alone)
+    except Exception:
         return None
 
 
 def _cards(root: Path, situation: str, k: int = 4) -> list[dict]:
-    from core.knowledge.card_outcomes import load_outcomes  # noqa: PLC0415
-    from core.knowledge.card_retriever import Retriever, load_cards_for  # noqa: PLC0415
+    from core.knowledge.card_outcomes import load_outcomes
+    from core.knowledge.card_retriever import Retriever, load_cards_for
     bp = Path(root) / "brand_brain.json"
     brain = _loads(bp.read_text(encoding="utf-8"), {}) if bp.exists() else {}
     r = Retriever(load_cards_for(root), brain, outcomes=load_outcomes(root), embedder=None)
@@ -614,17 +614,17 @@ def working_memory(root: Path, entities: list[str] | None = None, situation: str
     """The memory block for one AI run, in this order: core memory, facts valid today (these entities, then the
     account), the most similar past episodes with outcomes, playbook cards for the situation. Within budget_chars:
     core memory always goes in (cut if it alone is over); later sections drop their last items first."""
-    from core.alwayson import memory as filemem  # noqa: PLC0415
+    from core.alwayson import memory as filemem
     root = Path(root)
     entities = [str(e).strip() for e in (entities or []) if str(e).strip()]
     td = _day(today)
     core = filemem.context(root).strip()
     try:      # what failed, what was slow, what it cost (core/observe.py), when it fits in half the budget
-        from core import observe  # noqa: PLC0415
+        from core import observe
         tc = observe.trace_context(root)
         if tc and len(core) + len(tc) + 2 <= budget_chars // 2:
             core = f"{core}\n\n{tc}" if core else tc
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     out = ["## Core memory (standing instructions and notes index)", core[:max(200, budget_chars - 200)]]
     used = sum(len(x) + 1 for x in out)
@@ -651,7 +651,7 @@ def working_memory(root: Path, entities: list[str] | None = None, situation: str
         acc_rows = valid_facts(con, list(ACCOUNT_SUBJECTS), td)
         acc_rows = [r for r in acc_rows if r["subject"] not in entities]
         if situation:      # the account's facts closest to today's situation first, so a tight budget keeps them
-            from core.knowledge.card_retriever import tokens  # noqa: PLC0415
+            from core.knowledge.card_retriever import tokens
             q, qc = set(tokens(situation)), concepts(situation)
             acc_rows = sorted(acc_rows, key=lambda r: -(len(q & set(tokens(r["statement"])))
                                                         + 2 * len(qc & concepts(r["statement"]))))
@@ -671,7 +671,7 @@ def working_memory(root: Path, entities: list[str] | None = None, situation: str
     if cards and situation:
         try:
             hits = _cards(root, situation)
-        except Exception:  # noqa: BLE001  (no library in a bare folder)
+        except Exception:
             hits = []
         section("## Playbook cards for this situation", [f"- [{c['id']} | card | {c.get('platform_era', '')}] {c['title']}: "
                                                          f"{c['claim'][:240]}" for c in hits])
@@ -680,16 +680,16 @@ def working_memory(root: Path, entities: list[str] | None = None, situation: str
 
 # ------------------------------------------------------------------ warehouse helpers
 def _tz(root: Path):
-    from zoneinfo import ZoneInfo  # noqa: PLC0415
+    from zoneinfo import ZoneInfo
     name = DEFAULT_TZ
     try:
-        from core.engine.tuning import Tuning  # noqa: PLC0415
+        from core.engine.tuning import Tuning
         name = Tuning(root).get("alwayson.timezone", "") or DEFAULT_TZ
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     try:
         return ZoneInfo(name)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return ZoneInfo(DEFAULT_TZ)
 
 
@@ -697,10 +697,10 @@ def _warehouse(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return None
-    import duckdb  # noqa: PLC0415
+    import duckdb
     try:
         return duckdb.connect(str(p), read_only=True)
-    except Exception:  # noqa: BLE001  (busy: the next run tries again)
+    except Exception:
         return None
 
 
@@ -712,7 +712,7 @@ class Daily:
     """meta_daily_insights, one row per entity and day (the entity's usual attribution setting wins a day with two)."""
 
     def __init__(self, w):
-        import pandas as pd  # noqa: PLC0415
+        import pandas as pd
         self.ok = w is not None and "meta_daily_insights" in _tables(w)
         self.by: dict = {}
         self.names: dict = {}
@@ -748,11 +748,11 @@ class Daily:
         frames = [self.by[(level, str(i))] for i in ids if (level, str(i)) in self.by]
         if not frames:
             return {"status": "no data", "level": level}
-        import pandas as pd  # noqa: PLC0415
+        import pandas as pd
         g = pd.concat(frames).groupby(level=0).sum()
         b0, b1, a0, a1 = day - timedelta(days=h), day - timedelta(days=1), day + timedelta(days=1), day + timedelta(days=h)
         bw, aw = g[(g.index >= b0) & (g.index <= b1)], g[(g.index >= a0) & (g.index <= a1)]
-        roas = lambda w: round(float(w.purchase_value.sum() / w.spend.sum()), 2) if w.spend.sum() > 0 else None  # noqa: E731
+        roas = lambda w: round(float(w.purchase_value.sum() / w.spend.sum()), 2) if w.spend.sum() > 0 else None
         rb, ra = roas(bw), roas(aw)
         return {"status": "done", "level": level, "window_before": [str(b0), str(b1)], "window_after": [str(a0), str(a1)],
                 "spend_before": round(float(bw.spend.sum()) / h, 2), "spend_after": round(float(aw.spend.sum()) / h, 2),
@@ -1028,9 +1028,9 @@ def _guess_kind(text: str) -> str:
 def _expert_facts(root: Path) -> list[dict]:
     """Confirmed expert inputs (owner interview answers, bias-audit rules the owner confirmed) are owner facts."""
     try:
-        from core.expert import state  # noqa: PLC0415
+        from core.expert import state
         rows = state(Path(root))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     out = []
     kinds = {"rule": "constraint", "preference": "preference", "correction": "constraint"}
@@ -1066,7 +1066,7 @@ def _brain_facts(root: Path) -> list[dict]:
     b = _loads(p.read_text(encoding="utf-8"), {})
     vf = str(b.get("updated_at") or "")[:10] or None
     out = []
-    from core.engine import post_purchase as pp  # noqa: PLC0415
+    from core.engine import post_purchase as pp
     on = pp.state(pp.for_brand(root))
     for sect in ("economics", "guardrails"):
         for k, v in (b.get(sect) or {}).items():
@@ -1079,7 +1079,7 @@ def _brain_facts(root: Path) -> list[dict]:
                         "by": f"brand_brain.json {sect}", "evidence": [f"brand_brain.json:{sect}.{k}"]})
     g = Path(root) / "goal.yaml"
     if g.exists():
-        import yaml  # noqa: PLC0415
+        import yaml
         y = yaml.safe_load(g.read_text(encoding="utf-8")) or {}
         goal = y.get("goal") or {}
         if goal.get("label") or goal.get("name"):
@@ -1096,9 +1096,9 @@ def _brain_facts(root: Path) -> list[dict]:
 
 def _rejection_facts(root: Path) -> list[dict]:
     try:
-        from core.learn.rejections import classify, rejections  # noqa: PLC0415
+        from core.learn.rejections import classify, rejections
         rows = rejections(Path(root))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     out = []
     for r in rows:
@@ -1144,7 +1144,7 @@ def backfill(root: Path, today=None) -> dict:
 
 
 def counts(con) -> dict:
-    q = lambda s: con.execute(s).fetchone()[0]  # noqa: E731
+    q = lambda s: con.execute(s).fetchone()[0]
     return {"facts_active": q("SELECT COUNT(*) FROM facts WHERE status='active'"),
             "candidates": q("SELECT COUNT(*) FROM facts WHERE status='candidate'"),
             "facts_superseded_total": q("SELECT COUNT(*) FROM facts WHERE status='superseded'"),
@@ -1212,7 +1212,7 @@ def _data_value(w, metric: str, subject: str, today: str):
         return _money(last[2])[0]
     if metric in ("cod_share_pct", "return_rate_pct") and "orders_enriched" in t:
         col = "is_cod" if metric == "cod_share_pct" else "returned"
-        r = w.execute(f"SELECT AVG(CASE WHEN {col} THEN 1.0 ELSE 0.0 END) * 100 FROM orders_enriched "  # noqa: S608
+        r = w.execute(f"SELECT AVG(CASE WHEN {col} THEN 1.0 ELSE 0.0 END) * 100 FROM orders_enriched "
                       "WHERE order_date > CAST(? AS DATE) - INTERVAL 90 DAY AND order_date <= CAST(? AS DATE)",
                       [today, today]).fetchone()
         return round(float(r[0]), 1) if r and r[0] is not None else None
@@ -1237,7 +1237,7 @@ def check_contradictions(con, w, today: str, tolerance: float = 0.15) -> int:
             continue
         try:
             dv = _data_value(w, metric, r["subject"], today)
-        except Exception:  # noqa: BLE001
+        except Exception:
             dv = None
         flags = _loads(r["flags"], {})
         if dv is None:
@@ -1324,7 +1324,7 @@ def write_mirror(con, root: Path, today: str) -> dict:
     m = Path(root) / "memory"
     act = con.execute("SELECT * FROM facts WHERE status='active' AND valid_to IS NULL ORDER BY subject, kind, id").fetchall()
     cand = con.execute("SELECT * FROM facts WHERE status='candidate' ORDER BY id").fetchall()
-    meta = lambda r: f" | {r['source']}, {r['valid_from']}, {r['subject']}, {r['kind']}"  # noqa: E731
+    meta = lambda r: f" | {r['source']}, {r['valid_from']}, {r['subject']}, {r['kind']}"
     L = [FACTS_HEAD, f"Written {today}.", "", "## Active", ""]
     L += [f"- [F{r['id']}] {r['statement']}{meta(r)}" for r in act] or ["(none yet)"]
     L += ["", "## Candidates (waiting for the owner)", ""]
@@ -1432,7 +1432,7 @@ def main(argv=None) -> int:
     ap.add_argument("--budget", type=int, default=6000)
     a = ap.parse_args(argv)
     root = Path(a.brand).resolve()
-    p = lambda x: print(json.dumps(x, indent=2, default=str, ensure_ascii=False))  # noqa: E731
+    p = lambda x: print(json.dumps(x, indent=2, default=str, ensure_ascii=False))
     if a.cmd == "backfill":
         p(backfill(root, a.today))
     elif a.cmd == "reflect":

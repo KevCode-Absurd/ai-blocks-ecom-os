@@ -218,7 +218,7 @@ class Space:
             m = e[mode]
             return float(m["dS"].sum()), float(m["dV"].sum()), float(m["dP"].sum())
         mv = np.asarray(mode) == "move"
-        pick = lambda k: float(np.where(mv, e["move"][k], e["cut"][k]).sum())  # noqa: E731
+        pick = lambda k: float(np.where(mv, e["move"][k], e["cut"][k]).sum())
         return pick("dS"), pick("dV"), pick("dP")
 
     def best(self, goal: dict, t0: int, t1: int) -> dict:
@@ -298,9 +298,9 @@ def _test_outcome(sp: Space, goal: dict, a: int, b: int, month_picks: list[dict]
 
 def _current(sim) -> dict:
     """The knobs the daily run uses now (pack defaults merged with the brand's tuning.yaml)."""
-    from core.engine.tuning import Tuning  # noqa: PLC0415
+    from core.engine.tuning import Tuning
     t = Tuning(sim.root)
-    g = lambda k, d: t.get(k, d)  # noqa: E731
+    g = lambda k, d: t.get(k, d)
     return {"below_bar": {"window_days": int(g("decisions.pause_window_days", 14)),
                           "share_of_account": float(g("decisions.pause_share_of_account", 0.75)),
                           "launch_days": int(g("decisions.launch_grace_days", 14)),
@@ -319,7 +319,7 @@ def _fixed_outcome(sp: Space, goal: dict, kn: dict, a: int, b: int) -> dict:
 
 
 def _pub(o: dict, goal: dict, be: float) -> dict:
-    r = lambda x, n=0: round(float(x), n)  # noqa: E731
+    r = lambda x, n=0: round(float(x), n)
     return {"spend": r(o["spend"]), "revenue": r(o["revenue"]), "orders": r(o["orders"]),
             "gross_profit": r(o["gross_profit"]), "roas": r(o["roas"], 2),
             "change": {k: r(v, 2 if k == "roas" else 0) for k, v in o["change"].items()},
@@ -449,9 +449,9 @@ def adopt(root: Path, goal: dict, evaluation: dict | None, by: str, why: str = "
     """The owner sets the goal: clients/<brand>/goal.yaml (with the rubric and the replay record), the knobs the goal
     picked for next month in tuning.yaml (inside the pack's ranges), freed-money counting in sim_rules.yaml, a brand
     brief the agent reads (knowledge/goal.md), and a ledger event."""
-    from core.engine.tuning import Tuning  # noqa: PLC0415
-    from core.memory.episodic_ledger import append_event  # noqa: PLC0415
-    from core.memory.warehouse import connect  # noqa: PLC0415
+    from core.engine.tuning import Tuning
+    from core.memory.episodic_ledger import append_event
+    from core.memory.warehouse import connect
     root = Path(root)
     goal = from_dict(goal)
     knobs, freed = {}, goal["freed_budget"]
@@ -545,9 +545,9 @@ def report_md(ev: dict, comp: dict | None = None) -> str:
     g = ev["goal"]
     r = ev["rubric"]
     gl, cr, a = ev["goal_line"], ev["current_rules"], ev["actual"]
-    inr = lambda x: f"₹{x:,.0f}"  # noqa: E731
-    sg = lambda x: f"{x:+.1f}%"  # noqa: E731
-    dv = lambda line, k: f"{'+' if line['change'][k] >= 0 else '-'}{inr(abs(line['change'][k]))} ({sg(line['pct'][k])})"  # noqa: E731
+    inr = lambda x: f"₹{x:,.0f}"
+    sg = lambda x: f"{x:+.1f}%"
+    dv = lambda line, k: f"{'+' if line['change'][k] >= 0 else '-'}{inr(abs(line['change'][k]))} ({sg(line['pct'][k])})"
     L = [f"# Goal test: {g['label']}", "",
          f"Brand {ev['brand']}. Replay {ev['test_from']} to {ev['test_to']}, walk-forward. Break-even ROAS "
          f"{ev['breakeven_roas']:.2f}. Made {ev['ran_at'][:16].replace('T', ' ')}.", "",
@@ -597,7 +597,7 @@ def report_md(ev: dict, comp: dict | None = None) -> str:
 
 def report_html(ev: dict, comp: dict | None = None) -> str:
     """The same report as one self-contained page (prints cleanly to PDF)."""
-    import html  # noqa: PLC0415
+    import html
     md = report_md(ev, comp)
     out, table = [], []
 

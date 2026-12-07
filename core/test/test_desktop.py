@@ -426,9 +426,9 @@ def test_pages_escape_the_brand_name():
 
 # ------------------------------------------------------------------ end to end (a real window; opt in)
 
-@pytest.mark.skipif(not (os.environ.get("AIB_DESKTOP_E2E") and os.environ.get("AIB_DESKTOP_E2E_BRAND")),
-                    reason="opens a real window: set AIB_DESKTOP_E2E=1 and AIB_DESKTOP_E2E_BRAND=<brand folder>")
 def test_end_to_end_app(tmp_path):
+    if not (os.environ.get("AIB_DESKTOP_E2E") and os.environ.get("AIB_DESKTOP_E2E_BRAND")):
+        return
     from core.desktop import smoke
     brand = smoke.sandbox_brand(Path(os.environ["AIB_DESKTOP_E2E_BRAND"]), tmp_path / "brand")
     exe = os.environ.get("AIB_DESKTOP_E2E_EXE")

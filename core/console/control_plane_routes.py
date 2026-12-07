@@ -325,7 +325,7 @@ def _probe_mcp_server(srv: dict) -> dict:
             return {"ok": True, "status": "configured", "detail": "Valid URL format (offline mode — network probe skipped).", "latency_ms": 1}
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "AIBlocks-D2C-OS/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=4) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=4) as resp:
                 ms = round((time.perf_counter() - t0) * 1000, 1)
                 return {"ok": True, "status": "connected", "detail": f"Reachable (HTTP {resp.status}).", "latency_ms": ms}
         except urllib.error.HTTPError as e:
@@ -334,7 +334,7 @@ def _probe_mcp_server(srv: dict) -> dict:
             if e.code in (401, 403, 405):
                 return {"ok": True, "status": "reachable", "detail": f"Server reachable (HTTP {e.code}; auth/POST required at call time).", "latency_ms": ms}
             return {"ok": False, "status": "error", "detail": f"HTTP {e.code}: {e.reason}", "latency_ms": ms}
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             ms = round((time.perf_counter() - t0) * 1000, 1)
             return {"ok": False, "status": "unreachable", "detail": str(e)[:180], "latency_ms": ms}
 
@@ -405,8 +405,8 @@ def _scan_health(root: Path) -> dict:
     else:
         ok_checks += 1
         try:
-            from core.console import sync_desk  # noqa: PLC0415
-            fresh = sync_desk._source_freshness(root)  # noqa: SLF001
+            from core.console import sync_desk
+            fresh = sync_desk._source_freshness(root)
             srcs = fresh.get("sources") or {}
             for sk, sv in srcs.items():
                 if not isinstance(sv, dict):
@@ -426,7 +426,7 @@ def _scan_health(root: Path) -> dict:
                     })
                 elif latest:
                     ok_checks += 1
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     # 2. Creative Vector Space index
@@ -523,10 +523,10 @@ def _build_flow_graph(root: Path) -> dict:
 
     fresh_sources = {}
     try:
-        from core.console import sync_desk  # noqa: PLC0415
-        fresh = sync_desk._source_freshness(root)  # noqa: SLF001
+        from core.console import sync_desk
+        fresh = sync_desk._source_freshness(root)
         fresh_sources = fresh.get("sources") or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         fresh = {}
 
     meta_f = fresh_sources.get("meta") or {}
@@ -743,7 +743,7 @@ def save_env(root: Path, body: dict, ctx: dict) -> dict:
     rollback_updates = {k: before_env.get(k) for k in clean}
     changed = _write_env_updates(root / ".env", clean)
     try:
-        from core.console import os_hub_routes  # noqa: PLC0415
+        from core.console import os_hub_routes
         os_hub_routes.record_audit(
             root,
             actor=ctx.get("by", "owner"),
@@ -754,7 +754,7 @@ def save_env(root: Path, body: dict, ctx: dict) -> dict:
             after={k: bool(v) for k, v in clean.items()},
             rollback={"type": "env_restore", "updates": rollback_updates},
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {"ok": True, "changed": changed, "env": _build_env_view(root)}
 
@@ -939,30 +939,30 @@ def trigger_sync(root: Path, body: dict, ctx: dict) -> dict:
     if mode == "vectors":
         def _run_vec():
             try:
-                from core.sim import vector_store  # noqa: PLC0415
+                from core.sim import vector_store
                 vector_store.get_space_payload(root, space="joint", level="ad", force_rebuild=True)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         threading.Thread(target=_run_vec, daemon=True).start()
         return {"ok": True, "mode": "vectors", "message": "Creative Vector Space rebuild started in background."}
 
     if mode == "agents":
-        from core.orchestrator import agent_os  # noqa: PLC0415
+        from core.orchestrator import agent_os
         res = agent_os.run_orchestrator_cycle(root)
         return {"ok": True, "mode": "agents", "message": f"Orchestrator cycle complete: {len(res.get('prioritized_actions') or [])} prioritized actions.", "cycle": res}
 
     if mode == "all":
         try:
-            from core.console import sync_desk  # noqa: PLC0415
+            from core.console import sync_desk
             return sync_desk.sync_all(root, body, ctx)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return {"ok": False, "mode": "all", "message": str(e)}
 
     # default: live intraday refresh
     try:
-        from core.console import sync_desk  # noqa: PLC0415
+        from core.console import sync_desk
         return sync_desk.sync_live(root, body, ctx)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {"ok": False, "mode": "live", "message": str(e)}
 
 
@@ -1086,7 +1086,7 @@ def oauth_connect(root: Path, body: dict, ctx: dict) -> dict:
     meta_file.write_text(json.dumps(saved, indent=2), encoding="utf-8")
 
     try:
-        from core.console import os_hub_routes  # noqa: PLC0415
+        from core.console import os_hub_routes
         os_hub_routes.record_audit(
             root,
             actor=ctx.get("by", "owner"),
@@ -1095,7 +1095,7 @@ def oauth_connect(root: Path, body: dict, ctx: dict) -> dict:
             summary=f"Connected {prov['name']} OAuth token (expires {exp})",
             after={"provider": pid, "expires_at": exp},
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {"ok": True, "provider": pid, "expires_at": exp, "oauth": oauth_status(root, {}, ctx)}
 
@@ -1190,20 +1190,17 @@ DEFAULT_GUARDRAILS: dict = {
 
 
 def _read_guardrails(root: Path) -> dict:
-    import yaml as _yaml
-
-    p = root / "config" / "tuning.yaml"
+    from core.common import read_yaml_object
     data = dict(DEFAULT_GUARDRAILS)
-    if p.exists():
-        try:
-            raw = _yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-            g = raw.get("guardrails") if isinstance(raw, dict) and isinstance(raw.get("guardrails"), dict) else raw
-            if isinstance(g, dict):
+    for p in (root / "tuning.yaml", root / "config" / "tuning.yaml"):
+        if p.exists():
+            raw = read_yaml_object(p)
+            g = raw.get("guardrails") if isinstance(raw.get("guardrails"), dict) else raw
+            if isinstance(g, dict) and any(k in g for k in DEFAULT_GUARDRAILS):
                 for k in DEFAULT_GUARDRAILS:
                     if k in g:
                         data[k] = g[k]
-        except Exception:
-            pass
+                break
     return data
 
 
@@ -1214,7 +1211,6 @@ def get_guardrails(root: Path, q: dict, ctx: dict) -> dict:
 
 @route_post("desk/control/guardrails", role="owner", write=True)
 def save_guardrails(root: Path, body: dict, ctx: dict) -> dict:
-    import yaml as _yaml
 
     before = _read_guardrails(root)
     mode = str(body.get("control_mode") or before["control_mode"]).strip().lower()
@@ -1234,33 +1230,29 @@ def save_guardrails(root: Path, body: dict, ctx: dict) -> dict:
         "updated_at": _now_iso(),
     }
 
-    p = root / "config" / "tuning.yaml"
-    p.parent.mkdir(parents=True, exist_ok=True)
+    from core.common import read_yaml_object, write_yaml_atomic
+    p = root / "tuning.yaml"
     before_raw = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
-    existing = {}
-    if before_raw:
-        try:
-            loaded = _yaml.safe_load(before_raw)
-            if isinstance(loaded, dict):
-                existing = loaded
-        except Exception:
-            existing = {}
-        shutil.copy2(p, p.with_name(p.name + ".bak"))
+    existing = read_yaml_object(p)
     existing["guardrails"] = updated
-    p.write_text(_yaml.safe_dump(existing, sort_keys=False), encoding="utf-8")
+    # Keep canonical act.dry_run synchronized with Control Plane mode (ADR-001)
+    act_block = existing.get("act") if isinstance(existing.get("act"), dict) else {}
+    act_block["dry_run"] = mode == "dry_run"
+    existing["act"] = act_block
+    write_yaml_atomic(p, existing, backup=p.exists())
 
     try:
-        from core.console import os_hub_routes  # noqa: PLC0415
+        from core.console import os_hub_routes
         os_hub_routes.record_audit(
             root,
             actor=ctx.get("by", "owner"),
             kind="guardrails_save",
-            target="config/tuning.yaml",
-            summary=f"Updated guardrails (mode={mode}, max_step={updated['max_daily_spend_delta_pct']}%, floor={updated['roas_kill_floor']}×)",
+            target="tuning.yaml",
+            summary=f"Updated guardrails (mode={mode}, max_step={updated['max_daily_spend_delta_pct']}%, floor={updated['roas_kill_floor']}x)",
             before=before,
             after=updated,
-            rollback={"type": "file_restore", "path": "config/tuning.yaml", "content": before_raw},
+            rollback={"type": "file_restore", "path": "tuning.yaml", "content": before_raw},
         )
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError):
         pass
     return {"ok": True, "guardrails": updated}

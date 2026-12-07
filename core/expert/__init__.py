@@ -176,7 +176,7 @@ def structure_prompt(kind: str, raw: str, brand_root: Path | None) -> str:
 
 
 async def _model(prompt: str, model: str, system: str = "You structure expert knowledge faithfully. Output JSON only.") -> str:
-    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query  # noqa: PLC0415
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
     opts = ClaudeAgentOptions(model=model, tools=[], allowed_tools=[], setting_sources=[], permission_mode="dontAsk",
                               system_prompt=system)
@@ -198,8 +198,8 @@ def parse_json(text: str) -> dict | None:
 
 
 def structure(kind: str, raw: str, brand_root: Path | None, model: str = "claude-opus-5-5") -> dict | None:
-    from core.runtime.subscription import subscription_env  # noqa: PLC0415 - bill the plan, never the API
-    import os  # noqa: PLC0415
+    from core.runtime.subscription import subscription_env
+    import os
 
     removed = subscription_env()
     try:
@@ -430,7 +430,7 @@ def expert_block(root: Path | None, skill: str) -> list[str]:
 # ------------------------------------------------------------------ learning from what happened
 
 def learn(brand_root: Path) -> dict:
-    from core.knowledge.card_outcomes import load_outcomes  # noqa: PLC0415
+    from core.knowledge.card_outcomes import load_outcomes
 
     brand_root = Path(brand_root)
     st = state(brand_root)
@@ -544,8 +544,8 @@ def _phrase_ok(c: dict, qs) -> list[dict] | None:
 def phrase_questions(cases: list[dict], model: str = "claude-opus-5-5", batch: int = 12) -> int:
     """Rephrase each case's template questions on the owner's Claude plan. Returns how many cases took the model's wording;
     a case whose model questions break a rule (a number not in its evidence, an unknown answer type) keeps its templates."""
-    from core.runtime.subscription import subscription_env  # noqa: PLC0415 - bill the plan, never the API
-    import os  # noqa: PLC0415
+    from core.runtime.subscription import subscription_env
+    import os
 
     done = 0
     removed = subscription_env()
@@ -579,7 +579,7 @@ def interview(brand_root: Path, skill: str | None = None, model: str = "claude-o
               min_rupees: float | None = None) -> Path:
     """Pick the cases, phrase the questions (model on the plan, or templates), write interview_<stamp>.md and .json.
     Returns the .md path; the .json sits next to it."""
-    from core.expert.interview_cases import BECOMES, pick, template_questions  # noqa: PLC0415
+    from core.expert.interview_cases import BECOMES, pick, template_questions
 
     brand_root = Path(brand_root)
     res = pick(brand_root, min_rupees)
@@ -610,7 +610,7 @@ def _brand_arg(brand_root: Path) -> str:
 
 
 def _when(c: dict) -> str:
-    from core.expert.interview_cases import day  # noqa: PLC0415
+    from core.expert.interview_cases import day
 
     if not c.get("date"):
         return "—"
@@ -619,7 +619,7 @@ def _when(c: dict) -> str:
 
 def sheet_md(s: dict, brand_root: Path) -> str:
     """The readable sheet: each case's evidence, its questions and a blank slot under each (read back by `answers`)."""
-    from core.expert.interview_cases import inr  # noqa: PLC0415
+    from core.expert.interview_cases import inr
 
     sym, m, cases, b, lo = s["sym"], s["materiality"], s["cases"], s["basis"], s["left_out"]
     ranked = [c for c in cases if c.get("rupees") is not None]
@@ -805,9 +805,9 @@ GATE_RULES = 30   # confirmed founder and expert rules (incl. case studies) the 
 def gate(brand_root: Path, today=None) -> dict:
     """Where the founder-reasoning gate stands: confirmed founder/expert rules, brand preferences, verified sales-calendar
     confounders, and the anti-mirage proof (every sale-only winner of this brand blocked on an everyday day)."""
-    import importlib.util  # noqa: PLC0415
+    import importlib.util
 
-    import pandas as pd  # noqa: PLC0415
+    import pandas as pd
 
     brand_root = Path(brand_root)
     st = state(brand_root)
@@ -820,7 +820,7 @@ def gate(brand_root: Path, today=None) -> dict:
     cal = brand_root / "inputs" / "sales_calendar.csv"
     c = pd.read_csv(cal) if cal.exists() else pd.DataFrame()
     status = c["status"].astype(str).str.lower().value_counts().to_dict() if "status" in c else {}
-    import sys  # noqa: PLC0415
+    import sys
 
     v = sys.modules.get("validators")
     if v is None:

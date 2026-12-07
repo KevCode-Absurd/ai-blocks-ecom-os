@@ -211,7 +211,7 @@ def mask(email) -> str:
 # ------------------------------------------------------------------ keys
 def _secret(root: Path, kind: str, create: bool = False) -> bytes | None:
     if kind == "env":
-        from core.connect.connections import env  # noqa: PLC0415
+        from core.connect.connections import env
         s = env(root).get("APPROVAL_LINK_SECRET", "")
         return s.encode() if s else None
     f = Path(root) / SALT_FILE
@@ -225,7 +225,7 @@ def _secret(root: Path, kind: str, create: bool = False) -> bytes | None:
 
 def hash_key(root: Path, key: str) -> str:
     """The stored form of a new key: hmac-sha256:<env|salt>:<hex>. Never the key itself."""
-    from core.connect.connections import env  # noqa: PLC0415
+    from core.connect.connections import env
     kind = "env" if env(root).get("APPROVAL_LINK_SECRET") else "salt"
     sec = _secret(root, kind, create=True)
     return f"hmac-sha256:{kind}:" + hmac.new(sec, key.encode(), hashlib.sha256).hexdigest()
@@ -268,7 +268,7 @@ def key_from(headers, query: dict, port: int) -> tuple[str | None, str]:
     c = SimpleCookie()
     try:
         c.load(headers.get("Cookie") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None, ""
     m = c.get(cookie_name(port))
     return (m.value, "cookie") if m and m.value else (None, "")
@@ -314,7 +314,7 @@ def needed(p: str, body: dict | None, d: dict | None = None) -> str:
     if re.fullmatch(r"traces/[^/]+/review", str(p)):
         return POST_ROLES["traces/review"][0]
     if str(p).startswith("desk/"):   # the buyer's desk routes declare their own role (core/console/desk_routes.py)
-        from core.console import desk_routes  # noqa: PLC0415
+        from core.console import desk_routes
         return desk_routes.post_role(p) or "owner"
     return POST_ROLES.get(p, ("owner", ""))[0]
 
@@ -331,12 +331,17 @@ def denied(need: str, who: dict) -> dict:
 
 
 def me(root: Path, who: dict) -> dict:
+    from core.console import desk_routes
+    desk_routes.load()
     d = load(root)
     role = who.get("role")
+    routes = {k: needed(k, {"save": True}, d) for k in POST_ROLES}
+    for dk in list(desk_routes.POST):
+        routes[dk] = needed(dk, {"save": True}, d)
     return {"email": mask(who.get("email")) if who.get("email") else None, "role": role, "label": LABEL.get(role or "", None),
             "via": who.get("via"), "can": CAN.get(role or "", "Nothing yet: open the console with your personal link."),
             "roles": [{"role": r, "label": LABEL[r], "can": CAN[r]} for r in ROLES],
-            "routes": {k: needed(k, {"save": True}, d) for k in POST_ROLES},
+            "routes": routes,
             "editor_can_pause": bool(d.get("editor_can_pause")), "people": len(d["people"]),
             "see_money": sees_money(root, who, d), "money_visible_to": d["money_visible_to"]}
 
@@ -552,7 +557,7 @@ def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "12
 # ------------------------------------------------------------------ an agent guide's words become memory facts
 def guide_note(root: Path, text: str, email: str, subject: str = "account", kind: str | None = None) -> dict:
     """One guide instruction or note as an active memory fact: source guide:<email>, source_by <email>."""
-    from core.console import memory_screen  # noqa: PLC0415
+    from core.console import memory_screen
     return memory_screen.write(root, "add", {"statement": text, "kind": kind or "", "subject": subject},
                                by=email, source=f"guide:{email}")
 
@@ -580,7 +585,7 @@ def guide_post(root: Path, p: str, b: dict, who: dict) -> dict | None:
         if not text:
             raise ValueError("write something, as a question or a note")
         fact = guide_note(root, text[:2000], email)
-        from core.console import agent  # noqa: PLC0415
+        from core.console import agent
         r = agent.say(root, text, "note")
         return {**r, "fact": fact.get("id")}
     return None
@@ -588,12 +593,12 @@ def guide_post(root: Path, p: str, b: dict, who: dict) -> dict | None:
 
 def _instructions_log(root: Path, line: str) -> None:
     try:
-        from core.alwayson import memory  # noqa: PLC0415
+        from core.alwayson import memory
         f = memory.folder(root) / "progress" / "_instructions_log.md"
         f.parent.mkdir(parents=True, exist_ok=True)
         with f.open("a", encoding="utf-8") as fh:
             fh.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {line}\n")
-    except Exception:  # noqa: BLE001  (the log is a courtesy; the facts are the record)
+    except Exception:
         pass
 
 
@@ -704,7 +709,8 @@ def _sessions(root: Path) -> dict:
 
 
 def _save_sessions(root: Path, d: dict) -> None:
-    (Path(root) / SESS_FILE).write_text(json.dumps(d), encoding="utf-8")
+    from core.common import write_json_atomic
+    write_json_atomic(Path(root) / SESS_FILE, d)
 
 
 def new_session(root: Path, role: str) -> str:
@@ -720,10 +726,11 @@ def new_session(root: Path, role: str) -> str:
 def session_role(root: Path, token: str | None) -> str | None:
     if not token:
         return None
-    s = _sessions(root).get(hashlib.sha256(token.encode()).hexdigest())
-    if not s or s.get("expires", 0) < time.time() or not password_info(root)["set"]:
-        return None
-    return s.get("role")
+    with _lock:
+        s = _sessions(root).get(hashlib.sha256(token.encode()).hexdigest())
+        if not s or s.get("expires", 0) < time.time() or not password_info(root)["set"]:
+            return None
+        return s.get("role")
 
 
 def end_session(root: Path, token: str | None) -> None:
@@ -770,8 +777,8 @@ document.getElementById("f").addEventListener("submit", async (ev) => {
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse  # noqa: PLC0415
-    import getpass  # noqa: PLC0415
+    import argparse
+    import getpass
     ap = argparse.ArgumentParser(prog="python -m core.console.access", description="The console's web password.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     pw = sub.add_parser("password", help="set, show or turn off the console password for a brand")

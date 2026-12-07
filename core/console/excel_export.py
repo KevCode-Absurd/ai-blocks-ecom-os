@@ -391,7 +391,7 @@ class _SheetWriter:
 def _safe(fn, default=None):
     try:
         return fn()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return default
 
 
@@ -403,7 +403,7 @@ def _load_bundle(
     nomoney: bool,
     founder_period: str = "auto",
 ) -> dict[str, Any]:
-    from core.console import api, founder_routes, manager, mix_screen  # noqa: PLC0415
+    from core.console import api, founder_routes, manager, mix_screen
 
     brand = _safe(lambda: api.brand(root), {}) or {}
     today = _safe(lambda: api.today(root, from_day, to_day), {}) or {}
@@ -446,7 +446,7 @@ def _load_bundle(
     pacing = {}
     lift = {}
     if want_an:
-        from core.console import desk_routes  # noqa: PLC0415
+        from core.console import desk_routes
         desk_routes.load()
         ctx_d = {"by": "export", "nomoney": nomoney}
         q_an = {"scope": "account"}
@@ -457,7 +457,7 @@ def _load_bundle(
         plan = _safe(lambda: desk_routes.handle_get(root, "desk/plan", {}, ctx_d), {}) or {}
         value_rules = _safe(lambda: desk_routes.handle_get(root, "desk/value-rules", {}, ctx_d), {}) or {}
         actions = _safe(lambda: api.actions(root), {}) or {}
-        from core.engine import incrementality, pacing as pacing_eng  # noqa: PLC0415
+        from core.engine import incrementality, pacing as pacing_eng
         pacing = _safe(lambda: pacing_eng.pacing(root), {}) or {}
         lift = _safe(lambda: incrementality.lift(root), {}) or {}
 
@@ -469,7 +469,7 @@ def _load_bundle(
         if not nomoney:
             costs = _safe(lambda: api.costs(root, ""), {}) or {}
         shipping = _safe(lambda: api.shipping(root), {}) or {}
-        from core.engine import input_costs, stock as stock_eng  # noqa: PLC0415
+        from core.engine import input_costs, stock as stock_eng
         if not nomoney:
             inputs = _safe(lambda: input_costs.inputs(root), {}) or {}
         stock = _safe(lambda: stock_eng.stock(root), {}) or {}
@@ -1369,13 +1369,17 @@ def _build_actions_and_levers_sheet(
                 for rl in rules:
                     if not isinstance(rl, dict):
                         continue
-                    adj = _num(rl.get("adjustment") or rl.get("bid_adjustment") or rl.get("delta"))
+                    adj = _num(rl.get("adjustment") if rl.get("adjustment") is not None else (
+                        rl.get("adj") if rl.get("adj") is not None else (
+                            rl.get("bid_adjustment") if rl.get("bid_adjustment") is not None else rl.get("delta")
+                        )
+                    ))
                     if adj is not None and abs(adj) > 2.0:
                         adj = adj / 100.0
                     sw.data_row(
                         [adset.get("campaign_name"), adset.get("adset_name"), adset.get("status"),
                          adset.get("spend_30d"), rl.get("segment") or rl.get("label") or rl.get("dimension"),
-                         adj, rl.get("why") or rl.get("reason") or ""],
+                         adj, rl.get("why") or rl.get("reason") or rl.get("confidence") or ""],
                         kinds_v,
                         zebra=(v_i % 2 == 1),
                         wrap_cols={7},
@@ -1743,7 +1747,7 @@ def _build_inputs_and_stock_sheet(
             sw.gap(1)
 
     if has_stock:
-        items = list(stock.get("items") or stock.get("skus") or stock.get("rows") or [])
+        items = list(stock.get("items") or stock.get("products") or stock.get("skus") or stock.get("rows") or [])
         if items:
             sw.section(f"Inventory & Stock Cover ({len(items)} items)", 6)
             sw.header([("SKU / Product", "text"), ("On Hand", "int"), ("Daily Sales", "dec2"), ("Days of Cover", "dec2"), ("Ad Spend at Risk", "money"), ("Status", "center")])
@@ -1752,7 +1756,9 @@ def _build_inputs_and_stock_sheet(
                     continue
                 sw.data_row(
                     [it.get("title") or it.get("sku") or it.get("name"), it.get("on_hand") or it.get("stock"),
-                     it.get("daily_sales"), it.get("days_cover"), it.get("spend_at_risk") or it.get("spend"),
+                     it.get("daily_sales") if it.get("daily_sales") is not None else it.get("rate_per_day"),
+                     it.get("days_cover") if it.get("days_cover") is not None else it.get("cover_days"),
+                     it.get("spend_at_risk") or it.get("spend"),
                      it.get("status") or it.get("band") or ""],
                     ["text", "int", "dec2", "dec2", "money", "center"],
                     zebra=(idx % 2 == 1),

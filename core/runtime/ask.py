@@ -46,7 +46,7 @@ def ask_prompt(ctx, today: str | None = None) -> str:
     level = autonomy_level(ctx)
     text = (RUNTIME_DIR / "ask.md").read_text(encoding="utf-8")
     text = text.replace("{today}", today or time.strftime("%d %B %Y")).replace("{autonomy_level}", str(level)).replace("{autonomy_words}", AUTONOMY_WORDS.get(level, AUTONOMY_WORDS[2]))
-    from core.runtime.agent import losses_note  # noqa: PLC0415
+    from core.runtime.agent import losses_note
     return text + losses_note(ctx) + "\n\n## rules.md (always applies)\n\n" + (AGENT_DIR / "rules.md").read_text(encoding="utf-8") + (
         "\n\n## Tool names here\n`mcp__aib__get_cards`, `mcp__aib__read_cards`, `mcp__aib__similar_ads`, `mcp__aib__query_warehouse`, `mcp__aib__run_python`; read files with `Read` "
         "(use offset and limit for long files), and search with `Glob` and `Grep`.")

@@ -137,7 +137,7 @@ def test_a_claude_call_outside_a_run_gets_its_own_trace_with_cost(tmp_path):
     root = brand(tmp_path)
     (root / "warehouse.duckdb").write_bytes(b"")
     env = {"result": json.dumps({"ok": True, "tool": "ads_get_ad_entities", "response": {"data": []}}), "total_cost_usd": 0.012}
-    fake = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=json.dumps(env), stderr="")  # noqa: E731
+    fake = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=json.dumps(env), stderr="")
     r = mcp_runner.run_call("ads_get_ad_entities", {"ad_account_id": "123", "level": "campaign", "object_ids": ["9"]},
                             cwd=root, claude_bin=__file__, run=fake)
     assert r["ok"]

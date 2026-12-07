@@ -72,7 +72,7 @@ def _provider_key(model: str | BaseChatModel) -> str | None:
     try:  # pre-built model instance (tests, custom clients)
         from deepagents._models import get_model_provider
         return get_model_provider(model)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -98,9 +98,9 @@ def memory_note(ctx) -> str:
     memory that cannot be read never stops the job."""
     if ctx.remembered is None:
         try:
-            from core.orchestrator.job_memory import job_memory  # noqa: PLC0415
+            from core.orchestrator.job_memory import job_memory
             ctx.remembered, stats = job_memory(ctx.ws.root, ctx.job_name, ctx.job.get("purpose", ""), ctx.run_id)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             ctx.remembered, stats = "", {"errors": [f"{type(e).__name__}: {str(e)[:160]}"], "chars": {"total": 0}}
         ctx.manifest["memory"] = stats
     return "\n\n" + ctx.remembered if ctx.remembered else ""
@@ -110,9 +110,9 @@ def losses_note(ctx) -> str:
     """The brand's losses after the sale, on and off (core/engine/post_purchase.py), so the agent never counts or
     mentions one the owner switched off (no RTO talk for a US prepaid store, no chargebacks for a COD one)."""
     try:
-        from core.engine import post_purchase as pp  # noqa: PLC0415
+        from core.engine import post_purchase as pp
         return "\n\n## Losses after the sale (this brand)\n\n" + pp.words(pp.for_brand(ctx.ws.root)) + "\n"
-    except Exception:  # noqa: BLE001
+    except Exception:
         return ""
 
 

@@ -25,11 +25,11 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[4]))
-from core.engine.workspace import Workspace  # noqa: E402
-from core.knowledge.creative_search import index_texts  # noqa: E402
-from core.knowledge.embed import Embedder  # noqa: E402
-from creative_deep import ad_index, ad_month_rows, script_features  # noqa: E402
-from creative_regression import role  # noqa: E402
+from core.engine.workspace import Workspace
+from core.knowledge.creative_search import index_texts
+from core.knowledge.embed import Embedder
+from creative_deep import ad_index, ad_month_rows, script_features
+from creative_regression import role
 
 TEXT_TAGS = {"tag_hook_note", "tag_hook_text_on_screen", "tag_offer_note", "tag_summary", "tag_transcript"}
 SCORE_TAGS = {"tag_cuts_per_10s", "tag_thumb_stop_score", "tag_product_clarity_score", "tag_brand_fit_score"}

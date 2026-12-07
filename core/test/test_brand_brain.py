@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from core.console import brand_brain_routes, desk_routes
+from core.console import desk_routes
 from core.engine import brand_brain
 
 
