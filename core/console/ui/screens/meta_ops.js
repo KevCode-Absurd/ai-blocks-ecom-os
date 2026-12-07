@@ -258,7 +258,7 @@
             ...(b.gaps || []).map((g) => h("div", { class: "mo-find" },
               h("div", { class: "mo-find-title" }, g.gap),
               h("div", { class: "mo-find-meta" }, `${g.evidence} (${g.basis})`))),
-            ...(!(b.too_new || []).length && !(b.gaps || []).length ? [h("p", { class: "muted" }, "No protected new tests or creative gaps flagged.")] : []))));
+            ...(!(b.too_new || []).length && !(b.gaps || []).length ? [h("p", { class: "muted" }, "No protected new tests or creative gaps flagged.")] : [])))));
 
       if ((d.table || []).length) {
         parts.push(h("details", { class: "mo-details" },

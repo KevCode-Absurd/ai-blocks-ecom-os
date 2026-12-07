@@ -348,3 +348,19 @@ def test_zero_dead_hash_routes_in_console_ui():
             if dead_pat.search(line):
                 hits.append(f"{js_file.name}:{idx}: {line.strip()}")
     assert hits == [], f"Dead UI hash routes found: {hits}"
+
+
+def test_all_console_ui_js_files_have_valid_syntax():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        return
+    ui_root = Path(__file__).resolve().parents[1] / "console" / "ui"
+    bad: list[str] = []
+    for js_file in sorted(list(ui_root.glob("*.js")) + list((ui_root / "screens").glob("*.js"))):
+        res = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            bad.append(f"{js_file.name}: {(res.stderr or res.stdout).strip()}")
+    assert bad == [], f"JS syntax errors found: {bad}"

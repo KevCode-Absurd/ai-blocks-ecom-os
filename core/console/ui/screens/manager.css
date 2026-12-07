@@ -7,9 +7,10 @@
 .am-v-text { margin:0; flex:1; min-width:200px; font:500 13.5px/1.4 var(--sans); color:var(--text); }
 .am-v-btn { color:var(--violet); flex:none; }
 .am-v-btn:hover { color:var(--text); }
-.am-head { display:grid; gap:var(--sp-3); }
-.am-toolbar, .am-tools { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2); }
+.am-head { display:grid; gap:var(--sp-2); }
+.am-toolbar, .am-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .am-toolbar { justify-content:space-between; }
+.am-tbr { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto; }
 .am-tabs { display:flex; gap:2px; padding:3px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--raise); }
 .am-tab { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:0 12px; border:0; border-radius:var(--r-md);
   background:transparent; color:var(--muted); font:500 13px var(--sans); white-space:nowrap; cursor:pointer; }
@@ -18,7 +19,7 @@
 .am-tab[aria-pressed="true"] .am-glyph { color:var(--violet); }
 .am-glyph { display:inline-flex; flex:none; width:16px; height:16px; }
 .am-glyph svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
-.am-search { display:block; position:relative; width:220px; min-width:0; }
+.am-search { display:block; position:relative; width:175px; min-width:0; }
 .am-search > .am-glyph { position:absolute; left:10px; top:50%; transform:translateY(-50%); color:var(--muted); pointer-events:none; }
 .am-search .am-q { width:100%; padding-left:33px; }
 .am-tools .field, .am-mode .field { min-height:32px; }
