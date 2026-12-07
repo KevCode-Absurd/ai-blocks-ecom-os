@@ -162,16 +162,20 @@ def _read_channel_spend(
     google_any = False
 
     if con is not None and _has_table(con, "main", "channel_spend"):
-        total_rows = int(con.execute("SELECT count(*) FROM main.channel_spend").fetchone()[0] or 0)
+        meta_row = con.execute(
+            """
+            SELECT count(*)::BIGINT,
+                   coalesce(sum(CASE WHEN lower(coalesce(channel, '')) = 'google_ads' THEN 1 ELSE 0 END), 0)::BIGINT
+            FROM main.channel_spend
+            """
+        ).fetchone()
+        total_rows = int((meta_row[0] if meta_row else 0) or 0)
         if total_rows > 0:
-            google_any = bool(
-                con.execute(
-                    "SELECT count(*) FROM main.channel_spend WHERE lower(coalesce(channel, '')) = 'google_ads'"
-                ).fetchone()[0]
-            )
-            agg_rows = con.execute(
+            google_any = bool((meta_row[1] if meta_row else 0) or 0)
+            day_rows = con.execute(
                 """
-                SELECT lower(coalesce(channel, '')) AS ch,
+                SELECT strftime(CAST(date AS DATE), '%Y-%m-%d') AS dt,
+                       lower(coalesce(channel, '')) AS ch,
                        coalesce(sum(spend), 0.0)::DOUBLE AS spend,
                        coalesce(sum(clicks), 0.0)::DOUBLE AS clicks,
                        coalesce(sum(conversions), 0.0)::DOUBLE AS conversions,
@@ -179,11 +183,12 @@ def _read_channel_spend(
                        count(*)::BIGINT AS cnt
                 FROM main.channel_spend
                 WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-                GROUP BY 1
+                GROUP BY 1, 2
+                ORDER BY 1, 2
                 """,
                 [frm_used, to_used],
             ).fetchall()
-            for ch, sp, cl, cv, cv_val, cnt in agg_rows:
+            for dt, ch, sp, cl, cv, cv_val, cnt in day_rows:
                 cid = ad_channels.channel_id(ch) if ch else ""
                 if not cid or cid == "meta":
                     continue
@@ -193,27 +198,10 @@ def _read_channel_spend(
                 cur["conversions"] += float(cv or 0.0)
                 cur["conversion_value"] += float(cv_val or 0.0)
                 cur["rows"] += int(cnt or 0)
-
-            day_rows = con.execute(
-                """
-                SELECT strftime(CAST(date AS DATE), '%Y-%m-%d') AS dt,
-                       lower(coalesce(channel, '')) AS ch,
-                       coalesce(sum(spend), 0.0)::DOUBLE AS spend,
-                       coalesce(sum(conversion_value), 0.0)::DOUBLE AS conversion_value
-                FROM main.channel_spend
-                WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-                GROUP BY 1, 2
-                ORDER BY 1, 2
-                """,
-                [frm_used, to_used],
-            ).fetchall()
-            for dt, ch, sp, cv_val in day_rows:
-                cid = ad_channels.channel_id(ch) if ch else ""
-                if not dt or not cid or cid == "meta":
-                    continue
-                cur = daily.setdefault((str(dt), cid), {"spend": 0.0, "conversion_value": 0.0})
-                cur["spend"] += float(sp or 0.0)
-                cur["conversion_value"] += float(cv_val or 0.0)
+                if dt:
+                    dcur = daily.setdefault((str(dt), cid), {"spend": 0.0, "conversion_value": 0.0})
+                    dcur["spend"] += float(sp or 0.0)
+                    dcur["conversion_value"] += float(cv_val or 0.0)
             return by_ch, daily, google_any
 
     # Fallback: landing CSVs exist on disk before sync populates main.channel_spend
@@ -288,91 +276,75 @@ def _read_ga4(
         eng_expr = "coalesce(sum(engaged_sessions), 0.0)::DOUBLE" if "engaged_sessions" in tcols else "0.0"
         pur_expr = "coalesce(sum(purchases), 0.0)::DOUBLE" if "purchases" in tcols else "0.0"
         rev_expr = "coalesce(sum(revenue), 0.0)::DOUBLE" if "revenue" in tcols else "0.0"
+        ch_expr = "coalesce(nullif(trim(CAST(channel AS VARCHAR)), ''), 'unknown')" if "channel" in tcols else "'unknown'"
+        preds: list[str] = []
+        if "channel" in tcols:
+            preds.append("lower(coalesce(CAST(channel AS VARCHAR), '')) IN ('search', 'paid_search', 'organic_search', 'google', 'google_ads')")
+        if "source" in tcols:
+            preds.append("lower(coalesce(CAST(source AS VARCHAR), '')) IN ('google', 'bing', 'yahoo', 'duckduckgo', 'ecosia')")
+        if "source_medium" in tcols:
+            preds.append("lower(coalesce(CAST(source_medium AS VARCHAR), '')) LIKE 'google%'")
+        sb_expr = f"CASE WHEN ({' OR '.join(preds)}) THEN 1 ELSE 0 END" if preds else "0"
 
-        tot_row = con.execute(
+        t_rows = con.execute(
             f"""
-            SELECT count(*)::BIGINT, {sess_expr}, {eng_expr}, {pur_expr}, {rev_expr}
+            SELECT strftime(CAST(date AS DATE), '%Y-%m-%d') AS dt,
+                   {ch_expr} AS ch,
+                   {sb_expr} AS is_sb,
+                   count(*)::BIGINT AS cnt,
+                   {sess_expr}, {eng_expr}, {pur_expr}, {rev_expr}
             FROM ga4.traffic_daily
             WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+            GROUP BY 1, 2, 3
+            ORDER BY 1
             """,
             [frm_used, to_used],
-        ).fetchone()
+        ).fetchall()
 
-        if tot_row and int(tot_row[0] or 0) > 0:
-            ga4["sessions"] = int(round(float(tot_row[1] or 0.0)))
-            ga4["engaged_sessions"] = int(round(float(tot_row[2] or 0.0))) if "engaged_sessions" in tcols else None
-            ga4["purchases"] = int(round(float(tot_row[3] or 0.0))) if "purchases" in tcols else None
-            ga4["revenue"] = _num(tot_row[4], 2) if "revenue" in tcols else None
-
+        if t_rows:
+            tot_s = tot_e = tot_p = tot_r = 0.0
+            sb_cnt = 0
+            sb_s = sb_e = sb_p = sb_r = 0.0
+            channels_map: dict[str, dict[str, float]] = {}
+            for dt, ch, is_sb, cnt, s_v, e_v, p_v, r_v in t_rows:
+                sf, ef, pf, rf = float(s_v or 0.0), float(e_v or 0.0), float(p_v or 0.0), float(r_v or 0.0)
+                tot_s += sf
+                tot_e += ef
+                tot_p += pf
+                tot_r += rf
+                if "sessions" in tcols and dt:
+                    daily_sessions[str(dt)] = daily_sessions.get(str(dt), 0.0) + sf
+                if "channel" in tcols:
+                    cm = channels_map.setdefault(str(ch), {"s": 0.0, "p": 0.0, "r": 0.0})
+                    cm["s"] += sf
+                    cm["p"] += pf
+                    cm["r"] += rf
+                if is_sb:
+                    sb_cnt += int(cnt or 0)
+                    sb_s += sf
+                    sb_e += ef
+                    sb_p += pf
+                    sb_r += rf
+            ga4["sessions"] = int(round(tot_s))
+            ga4["engaged_sessions"] = int(round(tot_e)) if "engaged_sessions" in tcols else None
+            ga4["purchases"] = int(round(tot_p)) if "purchases" in tcols else None
+            ga4["revenue"] = _num(tot_r, 2) if "revenue" in tcols else None
             if "channel" in tcols:
-                ch_rows = con.execute(
-                    f"""
-                    SELECT coalesce(nullif(trim(CAST(channel AS VARCHAR)), ''), 'unknown') AS ch,
-                           {sess_expr}, {pur_expr}, {rev_expr}
-                    FROM ga4.traffic_daily
-                    WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-                    GROUP BY 1
-                    """,
-                    [frm_used, to_used],
-                ).fetchall()
-                channels_map: dict[str, dict[str, Any]] = {}
-                for ch, s_v, p_v, r_v in ch_rows:
-                    channels_map[str(ch)] = {
-                        "sessions": int(round(float(s_v or 0.0))),
-                        "purchases": int(round(float(p_v or 0.0))) if "purchases" in tcols else None,
-                        "revenue": _num(r_v, 2) if "revenue" in tcols else None,
+                ga4["channels"] = {
+                    ch: {
+                        "sessions": int(round(v["s"])),
+                        "purchases": int(round(v["p"])) if "purchases" in tcols else None,
+                        "revenue": _num(v["r"], 2) if "revenue" in tcols else None,
                     }
-                ga4["channels"] = channels_map
-
-            # Search bridge (organic + paid Google/Search traffic visible in GA4)
-            preds: list[str] = []
-            if "channel" in tcols:
-                preds.append("lower(coalesce(CAST(channel AS VARCHAR), '')) IN ('search', 'paid_search', 'organic_search', 'google', 'google_ads')")
-            if "source" in tcols:
-                preds.append("lower(coalesce(CAST(source AS VARCHAR), '')) IN ('google', 'bing', 'yahoo', 'duckduckgo', 'ecosia')")
-            if "source_medium" in tcols:
-                preds.append("lower(coalesce(CAST(source_medium AS VARCHAR), '')) LIKE 'google%'")
-
+                    for ch, v in channels_map.items()
+                }
             if preds:
-                sb_row = con.execute(
-                    f"""
-                    SELECT count(*)::BIGINT, {sess_expr}, {eng_expr}, {pur_expr}, {rev_expr}
-                    FROM ga4.traffic_daily
-                    WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-                      AND ({' OR '.join(preds)})
-                    """,
-                    [frm_used, to_used],
-                ).fetchone()
-                if sb_row and int(sb_row[0] or 0) > 0:
-                    ga4["search_bridge"] = {
-                        "sessions": int(round(float(sb_row[1] or 0.0))),
-                        "engaged_sessions": int(round(float(sb_row[2] or 0.0))) if "engaged_sessions" in tcols else None,
-                        "purchases": int(round(float(sb_row[3] or 0.0))) if "purchases" in tcols else None,
-                        "revenue": _num(sb_row[4], 2) if "revenue" in tcols else None,
-                    }
-                else:
-                    ga4["search_bridge"] = {
-                        "sessions": 0,
-                        "engaged_sessions": 0 if "engaged_sessions" in tcols else None,
-                        "purchases": 0 if "purchases" in tcols else None,
-                        "revenue": 0.0 if "revenue" in tcols else None,
-                    }
-
-            if "sessions" in tcols:
-                d_rows = con.execute(
-                    """
-                    SELECT strftime(CAST(date AS DATE), '%Y-%m-%d') AS dt,
-                           coalesce(sum(sessions), 0.0)::DOUBLE
-                    FROM ga4.traffic_daily
-                    WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-                    GROUP BY 1
-                    ORDER BY 1
-                    """,
-                    [frm_used, to_used],
-                ).fetchall()
-                for dt, sv in d_rows:
-                    if dt:
-                        daily_sessions[str(dt)] = float(sv or 0.0)
+                ga4["search_bridge"] = {
+                    "sessions": int(round(sb_s)) if sb_cnt > 0 else 0,
+                    "engaged_sessions": (int(round(sb_e)) if sb_cnt > 0 else 0) if "engaged_sessions" in tcols else None,
+                    "purchases": (int(round(sb_p)) if sb_cnt > 0 else 0) if "purchases" in tcols else None,
+                    "revenue": (_num(sb_r, 2) if sb_cnt > 0 else 0.0) if "revenue" in tcols else None,
+                }
 
     if has_funnel:
         fcols = _table_cols(con, "ga4", "funnel_daily")
@@ -384,44 +356,43 @@ def _read_ga4(
         fpur = f"coalesce(sum({fpur_col}), 0.0)::DOUBLE" if fpur_col else "0.0"
         frev = "coalesce(sum(revenue), 0.0)::DOUBLE" if "revenue" in fcols else "0.0"
 
-        f_row = con.execute(
+        f_rows = con.execute(
             f"""
-            SELECT count(*)::BIGINT, {fsess}, {feng}, {fatc}, {fchk}, {fpur}, {frev}
+            SELECT strftime(CAST(date AS DATE), '%Y-%m-%d') AS dt,
+                   count(*)::BIGINT, {fsess}, {feng}, {fatc}, {fchk}, {fpur}, {frev}
             FROM ga4.funnel_daily
             WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+            GROUP BY 1
+            ORDER BY 1
             """,
             [frm_used, to_used],
-        ).fetchone()
+        ).fetchall()
 
-        if f_row and int(f_row[0] or 0) > 0:
+        if f_rows:
+            fs = fe = fa = fc = fp = fr = 0.0
+            fill_daily = not daily_sessions and "sessions" in fcols
+            for dt, _cnt, s_v, e_v, a_v, c_v, p_v, r_v in f_rows:
+                fs += float(s_v or 0.0)
+                fe += float(e_v or 0.0)
+                fa += float(a_v or 0.0)
+                fc += float(c_v or 0.0)
+                fp += float(p_v or 0.0)
+                fr += float(r_v or 0.0)
+                if fill_daily and dt:
+                    daily_sessions[str(dt)] = float(s_v or 0.0)
             ga4["funnel"] = {
-                "sessions": int(round(float(f_row[1] or 0.0))) if "sessions" in fcols else None,
-                "engaged_sessions": int(round(float(f_row[2] or 0.0))) if "engaged_sessions" in fcols else None,
-                "add_to_cart": int(round(float(f_row[3] or 0.0))) if "add_to_cart" in fcols else None,
-                "begin_checkout": int(round(float(f_row[4] or 0.0))) if "begin_checkout" in fcols else None,
-                "purchases": int(round(float(f_row[5] or 0.0))) if fpur_col else None,
-                "revenue": _num(f_row[6], 2) if "revenue" in fcols else None,
+                "sessions": int(round(fs)) if "sessions" in fcols else None,
+                "engaged_sessions": int(round(fe)) if "engaged_sessions" in fcols else None,
+                "add_to_cart": int(round(fa)) if "add_to_cart" in fcols else None,
+                "begin_checkout": int(round(fc)) if "begin_checkout" in fcols else None,
+                "purchases": int(round(fp)) if fpur_col else None,
+                "revenue": _num(fr, 2) if "revenue" in fcols else None,
             }
             if ga4["sessions"] is None and "sessions" in fcols:
-                ga4["sessions"] = int(round(float(f_row[1] or 0.0)))
-                ga4["engaged_sessions"] = int(round(float(f_row[2] or 0.0))) if "engaged_sessions" in fcols else None
-                ga4["purchases"] = int(round(float(f_row[5] or 0.0))) if fpur_col else None
-                ga4["revenue"] = _num(f_row[6], 2) if "revenue" in fcols else None
-            if not daily_sessions and "sessions" in fcols:
-                fd_rows = con.execute(
-                    """
-                    SELECT strftime(CAST(date AS DATE), '%Y-%m-%d') AS dt,
-                           coalesce(sum(sessions), 0.0)::DOUBLE
-                    FROM ga4.funnel_daily
-                    WHERE CAST(date AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-                    GROUP BY 1
-                    ORDER BY 1
-                    """,
-                    [frm_used, to_used],
-                ).fetchall()
-                for dt, sv in fd_rows:
-                    if dt:
-                        daily_sessions[str(dt)] = float(sv or 0.0)
+                ga4["sessions"] = int(round(fs))
+                ga4["engaged_sessions"] = int(round(fe)) if "engaged_sessions" in fcols else None
+                ga4["purchases"] = int(round(fp)) if fpur_col else None
+                ga4["revenue"] = _num(fr, 2) if "revenue" in fcols else None
 
     return ga4, daily_sessions
 
@@ -478,7 +449,7 @@ def _os_pulse(root: Path, desk_sum: dict, pending: bool = False) -> dict:
         {
             "id": "seo",
             "label": "SEO / AEO / GEO",
-            "href": "#seo-geo",
+            "href": "#brandbrain",
             "ready": bool(seo_sum.get("prompts_count") or seo_sum.get("audit_score") is not None or seo_sum.get("content_assets")),
             "status": "ready" if (seo_sum.get("mention_rate") is not None or seo_sum.get("audit_score") is not None) else "idle",
             "metric": f"{seo_sum.get('mention_rate')}% AEO" if seo_sum.get("mention_rate") is not None else (f"{seo_sum.get('audit_score')}/100 SEO" if seo_sum.get("audit_score") is not None else "Ready"),
@@ -487,7 +458,7 @@ def _os_pulse(root: Path, desk_sum: dict, pending: bool = False) -> dict:
         {
             "id": "landing",
             "label": "Landing / CRO / Speed",
-            "href": "#lp-builder",
+            "href": "#meta-ops/sweep",
             "ready": bool(lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None or lp_sum.get("speed_score") is not None),
             "status": "ready" if (lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None) else "idle",
             "metric": f"{lp_sum.get('pages_built', 0)} LPs",

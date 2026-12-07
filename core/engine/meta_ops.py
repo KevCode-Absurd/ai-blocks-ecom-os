@@ -12,9 +12,11 @@ Implements the deterministic analyst workflows:
 from __future__ import annotations
 
 import csv
+import ipaddress
 import json
 import math
 import re
+import socket
 import statistics
 import urllib.error
 import urllib.parse
@@ -420,11 +422,35 @@ def _detect_size_curve_breaks(stock_rows: list[dict[str, Any]], min_missing: int
     return breaks
 
 
+def _is_public_host(host: str) -> bool:
+    """Reject loopback, link-local, RFC1918 private, and multicast destinations (SSRF guard)."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h or h in ("localhost", "localhost.localdomain") or h.endswith(".local") or h.endswith(".internal"):
+        return False
+    try:
+        infos = socket.getaddrinfo(h, None)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False
+    return True
+
+
 def _probe_landing_url(url: str, timeout_s: float = 5.0) -> dict[str, Any]:
     """Optional live HTTP check for Job 1 destination + stock + size curve signals."""
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
         return {"url": url, "ok": False, "status": 0, "error": "invalid_url"}
+    if not _is_public_host(parsed.hostname):
+        return {"url": url, "ok": False, "status": 0, "error": "blocked_private_host"}
     req = urllib.request.Request(
         url,
         headers={"User-Agent": "Mozilla/5.0 (compatible; AIBlocksSetupSweep/1.0)"},
@@ -432,6 +458,9 @@ def _probe_landing_url(url: str, timeout_s: float = 5.0) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             final_url = resp.geturl()
+            final_parsed = urllib.parse.urlparse(final_url)
+            if final_parsed.hostname and not _is_public_host(final_parsed.hostname):
+                return {"url": url, "ok": False, "status": 0, "error": "blocked_redirect_host"}
             status = int(getattr(resp, "status", 200) or 200)
             body = resp.read(200_000).decode("utf-8", errors="ignore")
             low = body.lower()
@@ -504,6 +533,7 @@ def run_setup_sweep(
         issue: str,
         evidence: str,
         fix: str,
+        meta_default: bool = False,
     ) -> None:
         item = {
             "section": section,
@@ -513,6 +543,7 @@ def run_setup_sweep(
             "issue": strip_em_dashes(issue),
             "evidence": strip_em_dashes(evidence),
             "fix": strip_em_dashes(fix),
+            "meta_default": bool(meta_default),
         }
         if bucket == "red":
             red_flags.append(item)
@@ -696,7 +727,7 @@ def run_setup_sweep(
                 )
 
         bgt = _safe_float(c.get("daily_budget"))
-        if med_budget > 0 and bgt >= med_budget * 3.5:
+        if med_budget > 0 and bgt > med_budget * 3.0:
             add_finding(
                 "flag",
                 "Settings",
@@ -902,6 +933,7 @@ def run_setup_sweep(
                 "Advantage+ creative enhancements are ON (House Rules require OFF)",
                 f"advantage_plus_creative_on={adv_on}",
                 "Turn off Advantage+ creative enhancements manually in Ads Manager for this ad.",
+                meta_default=True,
             )
 
         # A. Destination URL & UTMs
@@ -922,6 +954,17 @@ def run_setup_sweep(
             parsed = urllib.parse.urlparse(dest)
             host = (parsed.netloc or "").lower().lstrip("www.")
             path_clean = (parsed.path or "/").rstrip("/")
+            if parsed.scheme.lower() == "http":
+                add_finding(
+                    "flag",
+                    "Destination & Stock",
+                    "ad",
+                    adid,
+                    adname,
+                    "Insecure HTTP landing URL (should be HTTPS)",
+                    f"destination_url={dest[:100]}",
+                    "Update the destination URL to https:// to avoid redirect latency and browser security warnings.",
+                )
             if allowed_domains and host and not any(host == d or host.endswith("." + d) for d in allowed_domains):
                 add_finding(
                     "red",
@@ -1168,7 +1211,7 @@ def run_setup_sweep(
         could_not_check.append({
             "area": "Live HTTP 404, pixel & PDP stock probe",
             "entity_id": f"{len(unique_urls)} unique URLs",
-            "reason": "Offline warehouse mode: click 'Run with Live URL Check' to fetch PDPs for 404s, OOS, and size curves.",
+            "reason": "Offline warehouse mode: click 'Run Live URL & Stock Check' to fetch PDPs for 404s, OOS, and size curves.",
         })
 
     if not stock_rows and not cached_map:
@@ -1662,11 +1705,13 @@ def stress_test_creative_read(
         flip_reason = ""
         if item.get("still_below_target"):
             new_verdict = "keep_and_brief_variants"
-            if orig != "refresh_and_keep":
-                flip_reason = "CPA is still below target; keep live while launching fresh variants."
+            flip_reason = "CPA is still below target; keep live while launching fresh variants under this concept."
         elif item["recent_48h_spend_pct"] >= 60.0:
             new_verdict = "watch"
             flip_reason = f"{item['recent_48h_spend_pct']:.0f}% of 7d spend is within 48h; wait for delayed conversions before cutting."
+        elif item["conversions_7d"] < 3:
+            new_verdict = "watch"
+            flip_reason = f"Only {item['conversions_7d']} conversions in 7d; sample size is too thin to confirm real fatigue."
         flipped = new_verdict not in (orig, "keep_and_brief_variants")
         if flipped:
             flipped_count += 1
@@ -1950,9 +1995,19 @@ def run_concept_sort(root: Path, *, days: int = 28) -> dict[str, Any]:
 
     top_share = concepts_list[0]["spend_share_pct"] if concepts_list else 0.0
     present_angles = {c["angle"] for c in concepts_list}
+    present_offers = {c["offer"] for c in concepts_list}
+    present_formats = {f for c in concepts_list for f in (c.get("format_mix") or [])}
     missing_angles = [
         a for a in ("Founder / Brand Story", "Social Proof / Review", "Problem / Solution", "Comparison / Us vs Them", "Gift / Occasion")
         if a not in present_angles
+    ]
+    missing_offers = [
+        o for o in ("Bundle / Value Pack", "First-Order Offer", "Risk-Free Guarantee / Free Returns")
+        if not any(o.split()[0].lower() in po.lower() for po in present_offers)
+    ]
+    missing_formats = [
+        f for f in ("video", "static", "carousel")
+        if f not in {pf.lower() for pf in present_formats}
     ]
 
     return {
@@ -1965,6 +2020,11 @@ def run_concept_sort(root: Path, *, days: int = 28) -> dict[str, Any]:
         "concepts": concepts_list[:20],
         "unsure_ads": unsure_ads[:15],
         "missing_angles": missing_angles,
+        "missing_dimensions": {
+            "angles": missing_angles,
+            "offers": missing_offers,
+            "formats": missing_formats,
+        },
         "saved_map_exists": (root / CONCEPT_MAP_REL).exists(),
         "could_not_check": could_not_check,
         "receipt": _make_receipt(
@@ -2006,6 +2066,7 @@ def save_concept_map(root: Path, *, days: int = 28) -> dict[str, Any]:
         "json_path": str(CONCEPT_MAP_REL).replace("\\", "/"),
         "md_path": str(CONCEPT_MAP_MD_REL).replace("\\", "/"),
         "true_concept_count": data["true_concept_count"],
+        "receipt": data["receipt"],
     }
 
 
@@ -2266,8 +2327,20 @@ def run_drop_diagnosis(
 
         # Path 2: Strategist Hypothesis Killer
         hyp_results: list[dict[str, Any]] = []
+        unlisted_signals: list[str] = []
         if mode == "hypotheses" or hypotheses:
             user_hyps = [strip_em_dashes(str(h).strip()) for h in (hypotheses or []) if str(h).strip()][:5]
+            all_hyps_low = " ".join(h.lower() for h in user_hyps)
+            if has_stock_issue and not any(k in all_hyps_low for k in ("size", "stock", "oos", "inventory")):
+                unlisted_signals.append(f"Inventory alert not in your hypotheses: {len(oos_skus)} OOS SKU(s) and {len(size_breaks)} broken size curve(s) found in stock.csv.")
+            if promo_shift and not any(k in all_hyps_low for k in ("season", "yoy", "promo", "sale")):
+                unlisted_signals.append(f"Promo calendar shift not in your hypotheses: {len(promo_diff)} sales event(s) differed between windows.")
+            if spend_down and not any(k in all_hyps_low for k in ("budget", "spend", "market", "geo")):
+                unlisted_signals.append(f"Spend pullback not in your hypotheses: Meta spend moved {deltas['spend_pct'] or 0:+.1f}%.")
+            if cpc_up and not any(k in all_hyps_low for k in ("cpc", "cpm", "fatigue", "creative", "traffic", "meta")):
+                unlisted_signals.append(f"Traffic cost spike not in your hypotheses: Meta CPC jumped {deltas['cpc_pct'] or 0:+.1f}%.")
+            if cvr_drop and not any(k in all_hyps_low for k in ("checkout", "cart", "cvr", "conversion", "landing", "site")):
+                unlisted_signals.append(f"Storefront conversion drop not in your hypotheses: CVR fell {deltas['cvr_pct'] or 0:+.1f}%.")
             for idx, h_text in enumerate(user_hyps, start=1):
                 hl = h_text.lower()
                 if any(k in hl for k in ("size", "stock", "oos", "inventory")):
@@ -2345,6 +2418,7 @@ def run_drop_diagnosis(
         "competing_explanations": competing,
         "primary_cause": primary_cause,
         "hypothesis_results": hyp_results,
+        "unlisted_signals": unlisted_signals,
         "questions_for_operator": questions,
         "could_not_check": could_not_check,
         "receipt": _make_receipt(
@@ -2463,19 +2537,42 @@ def get_account_build_rules(root: Path) -> dict[str, Any]:
     root = Path(root)
     saved = _read_json(root / ACCOUNT_BUILD_RULES_REL)
     if saved:
-        return {"rules": saved, "learned": True}
+        con = _ro(root) if (root / "warehouse.duckdb").exists() else None
+        try:
+            acct = _account_context(root, con)
+        finally:
+            if con is not None:
+                con.close()
+        return {
+            "rules": saved,
+            "learned": True,
+            "receipt": _make_receipt(
+                acct,
+                source=str(ACCOUNT_BUILD_RULES_REL).replace("\\", "/"),
+                date_range="Saved account build SOP",
+                rows_read=len(saved.get("sample_campaigns") or []),
+                rows_total=len(saved.get("sample_campaigns") or []),
+                read_only=True,
+            ),
+        }
     return {**learn_account_sop(root, save=False), "learned": False}
 
 
 def plan_draft_campaign(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
     """Job 5 Step 2a: Generate Pre-Build Plan Table (strictly PAUSED) and flag any Meta defaults."""
     root = Path(root)
-    sop = get_account_build_rules(root)["rules"]
+    sop_wrap = get_account_build_rules(root)
+    sop = sop_wrap["rules"]
     hr = get_house_rules(root)["rules"]
     delim = str(sop.get("naming_delimiter") or "_")
     today_tag = date.today().strftime("%Y%m%d")
 
-    market = str(payload.get("market") or "IN").strip().upper()
+    default_market = (
+        str(hr["markets_destinations"][0].get("market") or "IN").strip().upper()
+        if hr.get("markets_destinations")
+        else "IN"
+    )
+    market = str(payload.get("market") or default_market).strip().upper()
     objective = str(payload.get("objective") or "OUTCOME_SALES").strip().upper()
     offer = strip_em_dashes(str(payload.get("offer") or "HeroOffer").strip())
     audience = strip_em_dashes(str(payload.get("audience") or "Broad").strip())
@@ -2557,7 +2654,7 @@ def plan_draft_campaign(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
         "warnings": warnings,
         "always_paused": True,
     }
-    return {"plan": plan, "warnings": warnings}
+    return {"plan": plan, "warnings": warnings, "receipt": sop_wrap.get("receipt")}
 
 
 def build_draft_campaign(root: Path, payload: dict[str, Any], *, by: str = "operator") -> dict[str, Any]:
@@ -2611,6 +2708,7 @@ def build_draft_campaign(root: Path, payload: dict[str, Any], *, by: str = "oper
         "manual_qa_checklist": plan["manual_qa_checklist"],
         "meta_defaults_flagged": plan["meta_defaults_flagged"],
         "plan": rb_plan,
+        "receipt": planned.get("receipt"),
     }
 
 
@@ -2666,7 +2764,21 @@ def build_adaptation_brief(root: Path, payload: dict[str, Any]) -> dict[str, Any
             "execution_cue": cue,
         })
 
+    con = _ro(root) if (Path(root) / "warehouse.duckdb").exists() else None
+    try:
+        acct = _account_context(Path(root), con)
+    finally:
+        if con is not None:
+            con.close()
     return {
         "guardrail_note": "Adaptation only: AI translates existing external formats into your category. Net-new breakout formats still come from your creative strategist.",
         "slots": slots,
+        "receipt": _make_receipt(
+            acct,
+            source="Cross-Category Adaptation Brief (read-only)",
+            date_range=date.today().isoformat(),
+            rows_read=len(slots),
+            rows_total=len(slots),
+            read_only=True,
+        ),
     }

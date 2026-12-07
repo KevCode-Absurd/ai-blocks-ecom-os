@@ -81,16 +81,6 @@
     return K.chip("Not connected", "neutral");
   }
 
-  function rangeBar(ctx, d) {
-    const rd = reqDates(ctx.range || {});
-    const metaText = rd.from && rd.to
-      ? (rd.from === rd.to
-        ? fmt.date(rd.from, { year: true })
-        : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`)
-      : null;
-    return K.quickRangeBar(ctx, { metaText, showRefresh: false });
-  }
-
   function openConnectModal(d, onDone) {
     const conn = d.connection || {};
     const cidIn = h("input", {

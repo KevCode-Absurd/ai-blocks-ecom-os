@@ -208,8 +208,8 @@
                   type: "button",
                   class: "btn primary sm",
                   onclick: (e) => {
-                    if (it.fix_tab === "env") { S.tab = "env"; S.highlightKey = it.fix_target; draw(); }
-                    else if (it.fix_tab === "mcp") { S.tab = "mcp"; draw(); }
+                    if (it.fix_tab === "env") { S.tab = "env"; S.highlightKey = it.fix_target; ensureTab("env").then(draw); }
+                    else if (it.fix_tab === "mcp") { S.tab = "mcp"; ensureTab("mcp").then(draw); }
                     else if (it.fix_target === "vectors") { runSync("vectors", e.currentTarget); }
                     else { runSync("live", e.currentTarget); }
                   },
@@ -270,7 +270,7 @@
               type: "button",
               class: "btn line sm",
               onclick: (e) => {
-                if (selNode.sync_action === "mcp") { S.tab = "mcp"; draw(); }
+                if (selNode.sync_action === "mcp") { S.tab = "mcp"; ensureTab("mcp").then(draw); }
                 else if (selNode.sync_action === "agents") { location.hash = "#agent-os"; }
                 else runSync(selNode.sync_action || "live", e.currentTarget);
               },
@@ -279,7 +279,7 @@
               ? h("button", {
                   type: "button",
                   class: "btn text sm",
-                  onclick: () => { S.tab = "env"; S.highlightKey = cfg.env_keys[0]; draw(); },
+                  onclick: () => { S.tab = "env"; S.highlightKey = cfg.env_keys[0]; ensureTab("env").then(draw); },
                 }, `Edit ${cfg.env_keys[0]} →`)
               : null));
       }
@@ -893,8 +893,8 @@
 
     function draw() {
       const H = S.health || { overall: "ok", summary: "Checking…", broken_count: 0, warn_count: 0, ok_count: 0 };
-      const E = S.env || { set_count: 0, total: 0 };
-      const M = S.mcp || { enabled_count: 0, servers: [] };
+      const E = S.env;
+      const M = S.mcp;
       const C = S.cloud;
       const cloudMode = (C && C.config && C.config.mode) || "local";
 
@@ -903,8 +903,8 @@
         status: H.summary,
         numbers: [
           { id: "cc-health", label: "Broken items", value: String(H.broken_count), sub: `${H.warn_count} warnings · ${H.ok_count} ok` },
-          { id: "cc-env", label: ".env Keys", value: `${E.set_count}/${E.total}`, sub: "stored locally" },
-          { id: "cc-mcp", label: "MCP Servers", value: String(M.enabled_count), sub: `${(M.servers || []).length} registered` },
+          { id: "cc-env", label: ".env Keys", value: E ? `${E.set_count}/${E.total}` : "Open tab", sub: "stored locally" },
+          { id: "cc-mcp", label: "MCP Servers", value: M ? String(M.enabled_count) : "Open tab", sub: M ? `${(M.servers || []).length} registered` : "loads on demand" },
           { id: "cc-cloud", label: "Runtime Mode", value: cloudMode === "cloud" ? "24/7 Cloud" : "Local", sub: cloudMode === "cloud" ? ((C && C.config && C.config.provider) || "cloudflare") : "$0 on this PC" },
         ],
         action: { label: "Sync Live Now", onClick: (e) => runSync("live", e && e.currentTarget) },
@@ -913,8 +913,8 @@
       const auditCnt = ((S.audit && S.audit.entries) || []).length;
       const tabDefs = [
         ["flow", "Signal Flow & Health", H.issues && H.issues.length ? String(H.issues.length) : "OK", H.broken_count ? "bad" : "good"],
-        ["env", "API Keys & OAuth", `${E.set_count}/${E.total}`, null],
-        ["mcp", "MCP Servers", String(M.enabled_count), null],
+        ["env", "API Keys & OAuth", E ? `${E.set_count}/${E.total}` : null, null],
+        ["mcp", "MCP Servers", M ? String(M.enabled_count) : null, null],
         ["cloud", "24/7 Cloud & Local", cloudMode === "cloud" ? "Cloud" : "Local", cloudMode === "cloud" ? "good" : null],
         ["guardrails", "Guardrails & Configs", null, null],
         ["sync", "Sync & Pipelines", null, null],

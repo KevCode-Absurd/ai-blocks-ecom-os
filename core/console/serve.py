@@ -641,7 +641,12 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             finally:
                 is_preview = p == "sources/add" and not body.get("save")
-                if not is_preview and p not in ("prefs", "/login", "today/live", "desk/explain", "desk/launch/check", "desk/founder/cogs/price", "desk/ret/message/lint", "desk/ret/push/preview"):   # a write may change any cached read: start afresh (these change none)
+                if not is_preview and p not in (
+                    "prefs", "/login", "today/live", "desk/explain", "desk/launch/check",
+                    "desk/founder/cogs/price", "desk/ret/message/lint", "desk/ret/push/preview",
+                    "desk/meta-ops/sweep", "desk/meta-ops/creative-read/stress-test",
+                    "desk/meta-ops/diagnose", "desk/meta-ops/draft/plan", "desk/meta-ops/adapt",
+                ):   # a write may change any cached read: start afresh (these change none)
                     cache.clear()
                     coh = sys.modules.get("core.engine.coherence")
                     if coh is not None:

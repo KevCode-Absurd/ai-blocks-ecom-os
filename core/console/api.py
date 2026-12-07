@@ -228,6 +228,20 @@ def _window(con, frm: str | None, to: str | None) -> tuple[str, str]:
     return frm, to
 
 
+def _gp_ratio_from_rows(rows: list[tuple[str, float, float]]) -> tuple[pd.Series, float | None]:
+    if not rows:
+        return pd.Series(dtype=float), None
+    d = pd.DataFrame(rows, columns=["date", "revenue", "gross_profit"])
+    for c in ("revenue", "gross_profit"):
+        d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0.0).astype(float)
+    if d.empty or not d.revenue.sum():
+        return pd.Series(dtype=float), None
+    win = float(d.gross_profit.sum() / d.revenue.sum())
+    r = (d.gross_profit / d.revenue).where(d.revenue > 0)
+    w = (d.revenue / (d.revenue + d.revenue.mean())).fillna(0)
+    return pd.Series((w * r.fillna(win) + (1 - w) * win).values, index=d.date), win
+
+
 def _gp_ratio(con, frm: str, to: str) -> tuple[pd.Series, float | None]:
     """Store gross profit per rupee of sales, by day, and over the window. Meta-credited revenue is turned into gross
     profit with the margin of what the store actually sold that day (costs as they stood that day)."""
@@ -283,25 +297,27 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         for df in (cur, prev):
             for c in num_cols:
                 df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0) if c in df.columns else 0.0
-        r1, w1 = _gp_ratio(con, frm, to)
-        w_fallback = w1
-        if w_fallback is None and last_wh_str:
-            _, w_fallback = _gp_ratio(con, str(pd.Timestamp(last_wh_str) - pd.Timedelta(days=29))[:10], last_wh_str)
-        r0, w0 = _gp_ratio(con, pfrm, pto)
-        ord_rows = con.execute(
-            "SELECT date, sum(revenue), sum(gross_profit), sum(orders) "
-            "FROM safe.orders_daily WHERE date BETWEEN ? AND ? GROUP BY date",
-            [pfrm, to],
-        ).fetchall()
+        import duckdb
+        try:
+            ord_rows = con.execute(
+                "SELECT date, sum(revenue), sum(gross_profit), sum(orders) "
+                "FROM safe.orders_daily WHERE date BETWEEN ? AND ? GROUP BY date",
+                [pfrm, to],
+            ).fetchall()
+        except duckdb.CatalogException:
+            ord_rows = []
         c_rev = c_gp = c_ord = 0.0
         p_rev = p_gp = p_ord = 0.0
         c_any = p_any = False
         sday: dict[str, tuple[object, object]] = {}
+        cur_gp_rows: list[tuple[str, float, float]] = []
+        prev_gp_rows: list[tuple[str, float, float]] = []
         for row in ord_rows:
             ds = str(row[0])[:10]
             rv, gp, od = row[1], row[2], row[3]
             if frm <= ds <= to:
                 sday[ds] = (rv, od)
+                cur_gp_rows.append((ds, float(rv or 0.0), float(gp or 0.0)))
                 if rv is not None:
                     c_rev += float(rv)
                     c_any = True
@@ -310,6 +326,7 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
                 if od is not None:
                     c_ord += float(od)
             elif pfrm <= ds <= pto:
+                prev_gp_rows.append((ds, float(rv or 0.0), float(gp or 0.0)))
                 if rv is not None:
                     p_rev += float(rv)
                     p_any = True
@@ -317,6 +334,11 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
                     p_gp += float(gp)
                 if od is not None:
                     p_ord += float(od)
+        r1, w1 = _gp_ratio_from_rows(cur_gp_rows)
+        w_fallback = w1
+        if w_fallback is None and last_wh_str:
+            _, w_fallback = _gp_ratio(con, str(pd.Timestamp(last_wh_str) - pd.Timedelta(days=29))[:10], last_wh_str)
+        r0, w0 = _gp_ratio_from_rows(prev_gp_rows)
         store = (c_rev, c_gp, c_ord) if c_any else (None, None, None)
         store0 = (p_rev, p_gp, p_ord) if p_any else (None, None, None)
     finally:

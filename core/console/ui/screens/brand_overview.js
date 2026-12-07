@@ -17,17 +17,6 @@
   const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
   const qs = (r) => (r && r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "");
 
-  function rangeBar(ctx, d) {
-    const rd = reqDates(ctx.range || {});
-    const metaText = rd.from && rd.to
-      ? (rd.from === rd.to
-        ? (d && d.today_only ? `Live · ${fmt.date(rd.from, { year: true })}` : fmt.date(rd.from, { year: true }))
-        : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`)
-      : null;
-    const refreshedAt = (d && d.today_live_as_of) || null;
-    return K.quickRangeBar(ctx, { metaText, refreshedAt });
-  }
-
   function buildTakeaway(d) {
     const o = d.overall || {};
     const st = d.store || {};
@@ -668,9 +657,8 @@
           h("button", {
             type: "button", class: "btn xs primary",
             onclick: () => {
-              const btn = document.querySelector('#range button[data-preset="30d"]') || document.querySelector('#range button[data-preset="max"]');
-              if (btn) btn.click();
-              else location.hash = "#brand-structure";
+              if (UI && typeof UI.setRange === "function") UI.setRange("30d");
+              else location.hash = "#brand-overview";
             },
           }, "Jump to 30d Window"),
           h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now →"))));
@@ -693,11 +681,9 @@
     const cards = [
       channelsCard(d),
       chartCard(d),
-      founderPulseCard(d, ctx),
     ].filter(Boolean);
 
     K.layout(el, "brand-overview", cards);
-    if (d.os_pulse && d.os_pulse.pending) fillPulse(ctx, d, tk, null);
   }
 
   // Brand Brain, coherence and desk readiness: about 0.7 s of a cold overview, so the screen draws its numbers first

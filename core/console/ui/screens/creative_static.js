@@ -220,7 +220,7 @@
     const p = (b && b.generate_params) || {};
     if (p.target === "video") {
       try { sessionStorage.setItem("aib-cvd-format", p.format_preset || "realistic_ugc"); } catch (e) { /* noop */ }
-      CTX.go("#creative-static");
+      CTX.go("#meta-ops/creative-read");
       return;
     }
     S.mode = p.mode || "static_sprint";
@@ -573,7 +573,7 @@
           b.status === "drafted" ? h("span", { class: "cst-sent" }, "Drafted, not run") : null,
           h("span", { class: "grow" }),
           h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => useBrief(b) },
-            (b.generate_params && b.generate_params.target === "video") ? "Open Video Ads" : "Make these")),
+            (b.generate_params && b.generate_params.target === "video") ? "Review in Creative Read" : "Make these")),
         h("div", { class: "cst-copy-body" }, noEmDash(b.brief || "")),
         b.example ? h("div", { class: "cst-brief-ex" }, noEmDash(b.example)) : null,
         receiptLine(b.grounding_receipt)))) : null;

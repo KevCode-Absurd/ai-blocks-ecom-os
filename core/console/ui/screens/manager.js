@@ -175,9 +175,17 @@
       h("option", { value: "all", selected: S.cols === "all" || null }, "Columns: All 14 Metrics"));
     colSel.addEventListener("change", () => { S.cols = colSel.value; draw(d); });
     const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => { location.hash = "#meta-ops/draft"; } }, "+ Build Draft Campaign");
-    return h("div", { class: "am-head" }, h("div", { class: "am-toolbar" }, tabs, h("div", { class: "am-tbr" }, createBtn, modeSwitch(d))),
-      h("div", { class: "am-tools" }, h("label", { class: "am-search" }, glyph("search"), q), show, colSel, by,
-        h("button", { class: "btn line am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow"))));
+    return h("div", { class: "am-head" },
+      h("div", { class: "am-toolbar" },
+        tabs,
+        h("label", { class: "am-search" }, glyph("search"), q),
+        show,
+        colSel,
+        by,
+        h("div", { class: "am-tbr" },
+          h("button", { class: "btn line sm am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow")),
+          modeSwitch(d),
+          createBtn)));
   }
 
   function openBuyingDesk(d, entity) {

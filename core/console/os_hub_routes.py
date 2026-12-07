@@ -518,8 +518,10 @@ def control_configs_rollback(root: Path, body: dict, ctx: dict) -> dict:
 @route_get("desk/os/agency-matrix")
 def os_agency_matrix(root: Path, q: dict, ctx: dict) -> dict:
     # Brand wall: non-owner roles only see the active brand, never sibling client workspaces
-    who = (ctx or {}).get("who") or {}
-    owner_scope = not who or who.get("role") == "owner"
+    c = ctx or {}
+    who = c.get("who") if isinstance(c.get("who"), dict) else {}
+    role = c.get("role") or who.get("role")
+    owner_scope = role is None or role == "owner"
     clients_dir = root.parent if root.parent.name == "clients" else (root / "clients")
     brands: list[dict] = []
     candidates = [child for child in sorted(clients_dir.iterdir())] if (owner_scope and clients_dir.is_dir()) else [root]

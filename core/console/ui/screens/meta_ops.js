@@ -36,7 +36,7 @@
 
   function intVal(v) {
     if (v === null || v === undefined || Number.isNaN(Number(v))) return "0";
-    return Math.round(Number(v)).toLocaleString("en-IN");
+    return fmt.num ? fmt.num(Math.round(Number(v))) : Math.round(Number(v)).toLocaleString();
   }
 
   function receiptBar(r) {
@@ -102,7 +102,9 @@
               h("div", { class: `mo-find ${sevCls}` },
                 h("div", { class: "mo-find-top" },
                   h("span", { class: "mo-find-title" }, f.issue),
-                  h("span", { class: "mo-chip" }, `${f.section} · ${f.entity_type}`)),
+                  h("div", { class: "mo-hero-acts" },
+                    f.meta_default ? h("span", { class: "mo-chip amber" }, "Meta recommends") : null,
+                    h("span", { class: "mo-chip" }, `${f.section} · ${f.entity_type}`))),
                 h("div", { class: "mo-find-meta" }, h("strong", null, f.entity_name), f.entity_id ? ` (ID: ${f.entity_id})` : "", " · ", f.evidence),
                 h("div", { class: "mo-find-fix" }, "Fix: ", f.fix))))
             : h("p", { class: "muted" }, emptyMsg));
@@ -127,20 +129,33 @@
   }
 
   /* -------------------------------------------------------------- Tab 2: Weekly Creative Read */
-  function renderCreativeRead(box, ctx, scope = "all", stressData = null) {
+  function renderCreativeRead(box, ctx, scope = "all", stressData = null, targetCpa = null) {
     box.replaceChildren(h("div", { class: "mo-card" }, h("span", { class: "muted" }, "Calculating 7d / 14d / prior-28d creative buckets with 72-hour protection...")));
-    ctx.api(`/api/desk/meta-ops/creative-read?scope=${encodeURIComponent(scope)}`).then((d) => {
+    const qs = `scope=${encodeURIComponent(scope)}${targetCpa ? `&target_cpa=${encodeURIComponent(targetCpa)}` : ""}`;
+    ctx.api(`/api/desk/meta-ops/creative-read?${qs}`).then((d) => {
       if (!box.isConnected) return;
       const b = d.buckets || {};
       const tot = d.totals || {};
       const scopeSel = h("select", {
         "aria-label": "Creative scope",
         style: "padding:7px 10px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--panel-2);",
-        onchange: (e) => renderCreativeRead(box, ctx, e.target.value, null),
+        onchange: (e) => renderCreativeRead(box, ctx, e.target.value, null, targetCpa),
       },
       h("option", { value: "all" }, "All active ads"),
       h("option", { value: "prospecting" }, "Prospecting only"));
       scopeSel.value = scope;
+
+      const cpaIn = h("input", {
+        type: "number",
+        class: "mo-cpa-in",
+        "aria-label": "Override Target CPA",
+        placeholder: d.target_cpa ? `Target CPA (${Math.round(d.target_cpa)})` : "Target CPA",
+        value: targetCpa ? String(targetCpa) : "",
+        onchange: () => {
+          const v = Number(cpaIn.value);
+          renderCreativeRead(box, ctx, scope, null, Number.isFinite(v) && v > 0 ? v : null);
+        },
+      });
 
       const parts = [
         h("section", { class: "mo-hero" },
@@ -154,14 +169,18 @@
               type: "button",
               onclick: () => {
                 toast("Stress-testing verdicts for attribution lag...");
-                ctx.api("/api/desk/meta-ops/creative-read/stress-test", { method: "POST", body: { scope } })
-                  .then((st) => renderCreativeRead(box, ctx, scope, st))
+                ctx.api("/api/desk/meta-ops/creative-read/stress-test", { method: "POST", body: { scope, target_cpa: targetCpa } })
+                  .then((st) => renderCreativeRead(box, ctx, scope, st, targetCpa))
                   .catch((e) => toast(e.message, "err"));
               },
             }, "Stress-Test Verdicts"),
+            cpaIn,
             scopeSel)),
         receiptBar(d.receipt),
       ];
+
+      const blind = blindSpotsCard(d.could_not_check);
+      if (blind) parts.push(blind);
 
       if (stressData) {
         parts.push(h("section", { class: "mo-card" },
@@ -227,14 +246,19 @@
               h("span", { class: "mo-chip red" }, `${String(a.verdict || "kill").replace("_", " ")} · ${a.verdict_conversions} conv`)),
             h("div", { class: "mo-find-meta" }, `Live ${a.hours_live}h · 14d Spend ${moneyVal(a.spend_14d)} · ${a.reason}`)),
         "Zero ads qualified as Not Working after 72h protection."),
-        bucketCard("4. Creative Gaps & Protected New Tests", "slate", b.gaps || [], (g) =>
-          h("div", { class: "mo-find" },
-            h("div", { class: "mo-find-title" }, g.gap),
-            h("div", { class: "mo-find-meta" }, `${g.evidence} (${g.basis})`)),
-        "No major creative gaps flagged.")));
-
-      const blind = blindSpotsCard(d.could_not_check);
-      if (blind) parts.push(blind);
+        h("section", { class: "mo-card" },
+          h("div", { class: "mo-card-h" },
+            h("span", { class: "mo-card-t" }, h("span", { class: "mo-dot slate" }), `4. Protected New Tests (${(b.too_new || []).length}) & Gaps (${(b.gaps || []).length})`)),
+          h("div", { class: "mo-findings" },
+            ...(b.too_new || []).map((a) => h("div", { class: "mo-find" },
+              h("div", { class: "mo-find-top" },
+                h("span", { class: "mo-find-title" }, a.ad_name),
+                h("span", { class: "mo-chip green" }, `72h Shield · ${a.hours_live}h live`)),
+              h("div", { class: "mo-find-meta" }, `First spend ${a.first_spend_date || "-"} · 7d Spend ${moneyVal(a.spend_7d)} · Locked out of Not Working`))),
+            ...(b.gaps || []).map((g) => h("div", { class: "mo-find" },
+              h("div", { class: "mo-find-title" }, g.gap),
+              h("div", { class: "mo-find-meta" }, `${g.evidence} (${g.basis})`))),
+            ...(!(b.too_new || []).length && !(b.gaps || []).length ? [h("p", { class: "muted" }, "No protected new tests or creative gaps flagged.")] : []))));
 
       if ((d.table || []).length) {
         parts.push(h("details", { class: "mo-details" },
@@ -276,6 +300,47 @@
       }, ...[28, 90, 180, 365].map((n) => h("option", { value: String(n) }, `Last ${n} days`)));
       daySel.value = String(days);
 
+      function openAdaptationModal() {
+        const adaptOut = h("div", { class: "mo-findings" });
+        const prodInp = h("input", { type: "text", placeholder: "Your product / offer (e.g. Daily wear solitaire studs)" });
+        const custInp = h("input", { type: "text", placeholder: "Target buyer (e.g. Working women 25-40)" });
+        const refInp = h("input", { type: "text", placeholder: "1-3 outside-category ad library brands (comma-separated)" });
+        window.UI.modal({
+          title: "Cross-Category Adaptation Brief",
+          body(el) {
+            el.append(
+              h("div", { class: "mo-form" },
+                h("p", { class: "mo-card-sub" }, "Adaptation only: AI translates external formats into your category. Net-new breakout formats still come from your creative strategist."),
+                h("div", { class: "mo-fields" },
+                  h("div", { class: "mo-field" }, h("label", null, "Product & Offer"), prodInp),
+                  h("div", { class: "mo-field" }, h("label", null, "Target Customer"), custInp)),
+                h("div", { class: "mo-field" }, h("label", null, "Outside-Category Reference Brands"), refInp),
+                h("div", null,
+                  h("button", {
+                    class: "btn primary",
+                    type: "button",
+                    onclick: () => {
+                      ctx.api("/api/desk/meta-ops/adapt", {
+                        method: "POST",
+                        body: {
+                          product: prodInp.value,
+                          customer: custInp.value,
+                          references: refInp.value.split(",").map((s) => s.trim()).filter(Boolean),
+                        },
+                      }).then((res) => {
+                        adaptOut.replaceChildren(
+                          receiptBar(res.receipt),
+                          ...(res.slots || []).map((s) => h("div", { class: "mo-find" },
+                            h("div", { class: "mo-find-top" }, h("span", { class: "mo-find-title" }, `${s.slot}. ${s.one_line_concept}`), h("span", { class: "mo-chip" }, `From: ${s.source_reference}`)),
+                            h("div", { class: "mo-find-meta" }, s.execution_cue))));
+                      }).catch((e) => toast(e.message, "err"));
+                    },
+                  }, "Generate 5 Adaptation Slots")),
+                adaptOut));
+          },
+        });
+      }
+
       const parts = [
         h("section", { class: "mo-hero" },
           h("div", { class: "mo-hero-copy" },
@@ -290,14 +355,15 @@
               type: "button",
               onclick: () => {
                 ctx.api("/api/desk/meta-ops/concepts/save", { method: "POST", body: { days } })
-                  .then((r) => toast(`Saved concept map (${r.true_concept_count} concepts) to Brand Context`, "ok"))
+                  .then((r) => { toast(`Saved concept map (${r.true_concept_count} concepts) to Brand Context`, "ok"); renderConcepts(box, ctx, days); })
                   .catch((e) => toast(e.message, "err"));
               },
-            }, "Save Concept Map"),
+            }, d.saved_map_exists ? "Update Saved Concept Map" : "Save Concept Map"),
+            h("button", { class: "btn", type: "button", onclick: openAdaptationModal }, "Adaptation Brief"),
             daySel)),
         receiptBar(d.receipt),
         h("div", { class: "mo-kpis" },
-          h("div", { class: "mo-kpi" }, h("span", { class: "mo-kpi-l" }, "True Concepts"), h("span", { class: "mo-kpi-v" }, String(d.true_concept_count || 0)), h("span", { class: "mo-kpi-s" }, "Distinct Persona · Angle · Offer")),
+          h("div", { class: "mo-kpi" }, h("span", { class: "mo-kpi-l" }, "True Concepts"), h("span", { class: "mo-kpi-v" }, String(d.true_concept_count || 0)), h("span", { class: "mo-kpi-s" }, d.saved_map_exists ? "Saved to Brand Context" : "Not saved to context yet")),
           h("div", { class: "mo-kpi" }, h("span", { class: "mo-kpi-l" }, "Top Concept Share"), h("span", { class: "mo-kpi-v" }, `${d.top_concept_share_pct || 0}%`), h("span", { class: "mo-kpi-s" }, d.concentration_warning ? "High dependency risk" : "Balanced spread")),
           h("div", { class: "mo-kpi" }, h("span", { class: "mo-kpi-l" }, "Unsure Ads"), h("span", { class: "mo-kpi-v" }, String((d.unsure_ads || []).length)), h("span", { class: "mo-kpi-s" }, "Watch creative before tagging")),
           h("div", { class: "mo-kpi" }, h("span", { class: "mo-kpi-l" }, "Missing Angles"), h("span", { class: "mo-kpi-v" }, String((d.missing_angles || []).length)), h("span", { class: "mo-kpi-s" }, (d.missing_angles || []).slice(0, 2).join(", ") || "All covered"))),
@@ -317,12 +383,19 @@
                 h("th", null, "Concept (Persona · Angle · Offer)"),
                 h("th", { class: "n" }, "Ads"),
                 h("th", null, "Spend Share"),
+                h("th", null, "Monthly Trend"),
                 h("th", { class: "n" }, "ROAS"),
-                h("th", null, "Trend"),
+                h("th", null, "Status"),
                 h("th", null, "Evidence"))),
               h("tbody", null, ...d.concepts.map((c) => {
                 const stCls = c.status === "rising" ? "green" : (c.status === "fatigued" || c.status === "declining" ? "amber" : "");
                 const evLabel = c.evidence_mode === "visual_tags" ? "Visual Tags" : (c.evidence_mode === "unsure" ? "Unsure (Watch)" : "Copy & Name Only");
+                const ser = Array.isArray(c.series) ? c.series : [];
+                const maxShare = Math.max(10, ...ser.map((pt) => Number(pt.share_pct) || 0));
+                const spark = ser.length
+                  ? h("div", { class: "mo-spark", title: ser.map((pt) => `${pt.period}: ${pt.share_pct}%`).join(" · ") },
+                    ...ser.map((pt) => h("i", { style: `height:${Math.max(15, Math.round(((Number(pt.share_pct) || 0) / maxShare) * 100))}%` })))
+                  : h("span", { class: "muted" }, "-");
                 return h("tr", null,
                   h("td", null,
                     h("strong", null, `${c.concept_id} · ${c.one_line}`),
@@ -332,45 +405,20 @@
                     h("strong", null, `${c.spend_share_pct}%`),
                     h("span", { class: "muted" }, ` (${moneyVal(c.spend)})`),
                     h("div", { class: "mo-bar-bg" }, h("div", { class: "mo-bar-fill", style: `width:${Math.min(100, c.spend_share_pct)}%` }))),
+                  h("td", null, spark),
                   h("td", { class: "n" }, `${c.roas}x`),
                   h("td", null, h("span", { class: `mo-chip ${stCls}` }, c.status)),
                   h("td", null, h("span", { class: `mo-chip ${c.evidence_mode === "unsure" ? "amber" : ""}` }, evLabel)));
               }))))
           : h("p", { class: "muted" }, "No spending ads found in this window.")));
 
-      const adaptOut = h("div", { class: "mo-findings" });
-      const prodInp = h("input", { type: "text", placeholder: "Your product / offer (e.g. Daily wear solitaire studs)" });
-      const custInp = h("input", { type: "text", placeholder: "Target buyer (e.g. Working women 25-40)" });
-      const refInp = h("input", { type: "text", placeholder: "1-3 outside-category ad library brands (comma-separated)" });
-      parts.push(h("details", { class: "mo-details" },
-        h("summary", null, "Cross-Category Adaptation Brief (AI adapts external formats; humans invent net-new ones)"),
-        h("div", { class: "mo-form" },
-          h("div", { class: "mo-fields" },
-            h("div", { class: "mo-field" }, h("label", null, "Product & Offer"), prodInp),
-            h("div", { class: "mo-field" }, h("label", null, "Target Customer"), custInp)),
-          h("div", { class: "mo-field" }, h("label", null, "Outside-Category Reference Brands"), refInp),
-          h("div", null,
-            h("button", {
-              class: "btn",
-              type: "button",
-              onclick: () => {
-                ctx.api("/api/desk/meta-ops/adapt", {
-                  method: "POST",
-                  body: {
-                    product: prodInp.value,
-                    customer: custInp.value,
-                    references: refInp.value.split(",").map((s) => s.trim()).filter(Boolean),
-                  },
-                }).then((res) => {
-                  adaptOut.replaceChildren(
-                    h("p", { class: "mo-card-sub" }, res.guardrail_note),
-                    ...(res.slots || []).map((s) => h("div", { class: "mo-find" },
-                      h("div", { class: "mo-find-top" }, h("span", { class: "mo-find-title" }, `${s.slot}. ${s.one_line_concept}`), h("span", { class: "mo-chip" }, `From: ${s.source_reference}`)),
-                      h("div", { class: "mo-find-meta" }, s.execution_cue))));
-                }).catch((e) => toast(e.message, "err"));
-              },
-            }, "Generate 5 Adaptation Slots")),
-          adaptOut)));
+      if ((d.unsure_ads || []).length) {
+        parts.push(h("details", { class: "mo-details" },
+          h("summary", null, `Unsure Ads Requiring Creative Watch (${d.unsure_ads.length})`),
+          h("div", { class: "mo-findings" }, ...d.unsure_ads.map((u) => h("div", { class: "mo-find" },
+            h("div", { class: "mo-find-top" }, h("span", { class: "mo-find-title" }, u.ad_name), h("span", { class: "mo-chip amber" }, moneyVal(u.spend))),
+            h("div", { class: "mo-find-meta" }, u.reason || "No clear concept signal in copy or tags; watch creative manually."))))));
+      }
 
       box.replaceChildren(...parts);
     }).catch((err) => {
@@ -411,7 +459,12 @@
             h("p", { class: "mo-hero-sub" }, `Current ${d.windows?.current || ""} vs Prior ${d.windows?.prior || ""}${d.windows?.yoy ? ` · YoY ${fmtDelta(dl.yoy_revenue_pct)}` : ""}. Sessions source: ${d.sessions_label}.`)),
           h("div", { class: "mo-hero-acts" }, winSel)),
         receiptBar(d.receipt),
+      ];
 
+      const blind = blindSpotsCard(d.could_not_check);
+      if (blind) parts.push(blind);
+
+      parts.push(
         h("section", { class: "mo-eq" },
           h("div", { class: "mo-eq-box" },
             h("span", { class: "mo-kpi-l" }, "Revenue"),
@@ -432,7 +485,19 @@
             h("span", { class: "mo-kpi-l" }, "Average Order Value"),
             h("span", { class: "mo-kpi-v" }, moneyVal(cur.aov)),
             h("span", { class: `mo-eq-delta ${dCls(dl.aov_pct)}` }, `${fmtDelta(dl.aov_pct)}${d.dominant_lever === "aov" ? " · Dominant" : ""}`))),
+      );
 
+      if ((d.drilldown || []).length) {
+        parts.push(h("section", { class: "mo-card" },
+          h("div", { class: "mo-card-h" },
+            h("span", { class: "mo-card-t" }, `1-Level Drilldown (${String(d.dominant_lever || "").toUpperCase()})`),
+            h("span", { class: "mo-card-sub" }, "First diagnostic layer under the dominant mathematical mover.")),
+          h("div", { class: "mo-findings" }, ...d.drilldown.map((dr) => h("div", { class: "mo-find" },
+            h("div", { class: "mo-find-top" }, h("span", { class: "mo-find-title" }, dr.metric || dr.label || "Signal"), h("span", { class: "mo-chip" }, dr.delta != null ? fmtDelta(dr.delta) : String(dr.value ?? "-"))),
+            dr.detail ? h("div", { class: "mo-find-meta" }, dr.detail) : null)))));
+      }
+
+      parts.push(
         h("section", { class: "mo-card" },
           h("div", { class: "mo-card-h" },
             h("span", { class: "mo-card-t" }, "Path 2 · Strategist Hypothesis Killer"),
@@ -460,6 +525,11 @@
                 renderDiagnose(box, ctx, { mode: "hypotheses", days: opts.days || 7, hypotheses: hyps });
               },
             }, "Test & Kill Hypotheses")),
+          (d.unlisted_signals || []).length
+            ? h("div", { class: "mo-findings" }, ...d.unlisted_signals.map((sig) => h("div", { class: "mo-find sev-red" },
+              h("div", { class: "mo-find-top" }, h("span", { class: "mo-find-title" }, "Unlisted Signal Found in Data"), h("span", { class: "mo-chip amber" }, "Check this too")),
+              h("div", { class: "mo-find-meta" }, sig))))
+            : null,
           (d.hypothesis_results || []).length
             ? h("div", { class: "mo-tbl-wrap" },
               h("table", { class: "mo-tbl" },
@@ -488,10 +558,7 @@
             h("div", { class: "mo-card-h" }, h("span", { class: "mo-card-t" }, "Questions Only You Can Answer")),
             h("div", { class: "mo-findings" }, ...(d.questions_for_operator || []).map((q, i) =>
               h("div", { class: "mo-find" }, h("div", { class: "mo-find-title" }, `${i + 1}. ${q}`)))))),
-      ];
-
-      const blind = blindSpotsCard(d.could_not_check);
-      if (blind) parts.push(blind);
+      );
       box.replaceChildren(...parts);
     }).catch((err) => {
       if (!box.isConnected) return;
@@ -502,36 +569,63 @@
   /* -------------------------------------------------------------- Tab 5: Draft Builder */
   function renderDraft(box, ctx) {
     box.replaceChildren(h("div", { class: "mo-card" }, h("span", { class: "muted" }, "Loading account SOP build rules...")));
-    ctx.api("/api/desk/meta-ops/draft/rules").then((d) => {
+    Promise.all([
+      ctx.api("/api/desk/meta-ops/draft/rules"),
+      ctx.api("/api/desk/meta-ops/rules").catch(() => null),
+    ]).then(([d, hrData]) => {
       if (!box.isConnected) return;
       const sop = d.rules || {};
+      const hr = (hrData && hrData.rules) || {};
+      const defaultMkt = (hr.markets_destinations && hr.markets_destinations[0] && hr.markets_destinations[0].market) || "IN";
       const planHolder = h("div", { class: "mo-wrap" });
+      const draftsHolder = h("div");
 
-      const marketInp = h("input", { type: "text", value: "IN" });
+      function renderDraftsList(list) {
+        if (!list || !list.length) { draftsHolder.replaceChildren(); return; }
+        draftsHolder.replaceChildren(
+          h("section", { class: "mo-card" },
+            h("div", { class: "mo-card-h" }, h("span", { class: "mo-card-t" }, `Recent PAUSED Drafts (${list.length})`)),
+            h("div", { class: "mo-tbl-wrap" },
+              h("table", { class: "mo-tbl" },
+                h("thead", null, h("tr", null, h("th", null, "Draft ID"), h("th", null, "Campaign Name"), h("th", { class: "n" }, "Ads"), h("th", { class: "n" }, "Budget"), h("th", null, "Status"))),
+                h("tbody", null, ...list.map((sd) => h("tr", null,
+                  h("td", null, h("strong", null, sd.draft_id)),
+                  h("td", null, sd.campaign_name),
+                  h("td", { class: "n" }, String(sd.ad_count || 1)),
+                  h("td", { class: "n" }, moneyVal(sd.daily_budget)),
+                  h("td", null, h("span", { class: "mo-chip green" }, sd.status || "PAUSED")))))))));
+      }
+      renderDraftsList(d.saved_drafts || []);
+
+      const marketInp = h("input", { type: "text", value: defaultMkt });
       const objSel = h("select", null,
         h("option", { value: "OUTCOME_SALES" }, "Sales (OUTCOME_SALES)"),
         h("option", { value: "OUTCOME_TRAFFIC" }, "Traffic (OUTCOME_TRAFFIC)"),
         h("option", { value: "OUTCOME_LEADS" }, "Leads (OUTCOME_LEADS)"));
       const offerInp = h("input", { type: "text", value: "HeroCollection", placeholder: "Product or offer name" });
+      const audInp = h("input", { type: "text", value: "Broad", placeholder: "Broad, Lookalike, or Retargeting" });
       const budgetInp = h("input", { type: "number", value: "3000", min: "100" });
       const endInp = h("input", { type: "date" });
       const urlInp = h("input", { type: "text", placeholder: "https://yourstore.com/products/hero" });
+      const labelsInp = h("input", { type: "text", value: "Concept01_HookA", placeholder: "Comma-separated ad labels (e.g. HookA, HookB, HookC)" });
       const headInp = h("input", { type: "text", placeholder: "Clear benefit headline" });
       const copyInp = h("textarea", { placeholder: "Primary ad copy matching the landing page..." });
 
       function getFormPayload() {
+        const labels = labelsInp.value.split(",").map((s) => s.trim()).filter(Boolean);
         return {
-          market: marketInp.value.trim() || "IN",
+          market: marketInp.value.trim() || defaultMkt,
           objective: objSel.value,
           offer: offerInp.value.trim() || "HeroOffer",
+          audience: audInp.value.trim() || "Broad",
           daily_budget: Number(budgetInp.value) || 3000,
           end_date: endInp.value || null,
-          ads: [{
-            label: "Concept01_HookA",
+          ads: (labels.length ? labels : ["Concept01_HookA"]).map((label) => ({
+            label,
             landing_url: urlInp.value.trim(),
             headline: headInp.value.trim(),
             primary_text: copyInp.value.trim(),
-          }],
+          })),
         };
       }
 
@@ -554,6 +648,16 @@
                   ["Placements", pl.placements],
                   ["End Date", pl.end_date || "None (required if promo)"],
                 ].map(([k, v]) => h("tr", null, h("td", null, h("strong", null, k)), h("td", null, String(v || "-"))))))),
+            (pl.ads || []).length
+              ? h("div", { class: "mo-tbl-wrap" },
+                h("table", { class: "mo-tbl" },
+                  h("thead", null, h("tr", null, h("th", null, "Planned Ad Name"), h("th", null, "Landing URL"), h("th", null, "Headline"), h("th", null, "UTMs & Status"))),
+                  h("tbody", null, ...pl.ads.map((a) => h("tr", null,
+                    h("td", null, h("strong", null, a.ad_name)),
+                    h("td", null, a.landing_url || "-"),
+                    h("td", null, a.headline || "-"),
+                    h("td", null, h("span", { class: "mo-chip green" }, a.status || "PAUSED"), h("div", { class: "mo-find-meta" }, a.url_tags || "")))))))
+              : null,
             h("div", { class: "mo-findings" }, ...(pl.meta_defaults_flagged || []).map((md) =>
               h("div", { class: "mo-find" },
                 h("div", { class: "mo-find-top" }, h("span", { class: "mo-find-title" }, md.setting), h("span", { class: "mo-chip amber" }, md.meta_default)),
@@ -566,6 +670,7 @@
                   ctx.api("/api/desk/meta-ops/draft/build", { method: "POST", body: { ...getFormPayload(), confirm_build: true } })
                     .then((built) => {
                       toast(`Saved PAUSED draft ${built.draft_id}`, "ok");
+                      if (built.saved_drafts) renderDraftsList(built.saved_drafts);
                       planHolder.replaceChildren(
                         h("section", { class: "mo-card" },
                           h("div", { class: "mo-card-h" },
@@ -605,6 +710,7 @@
                   .catch((e) => toast(e.message, "err"));
               },
             }, "Learn SOP from Live Campaigns"))),
+        receiptBar(d.receipt),
         h("section", { class: "mo-card" },
           h("div", { class: "mo-card-h" }, h("span", { class: "mo-card-t" }, "Step 1 · Define Draft Campaign")),
           h("div", { class: "mo-form" },
@@ -612,9 +718,11 @@
               h("div", { class: "mo-field" }, h("label", null, "Market"), marketInp),
               h("div", { class: "mo-field" }, h("label", null, "Objective"), objSel),
               h("div", { class: "mo-field" }, h("label", null, "Product / Offer"), offerInp),
+              h("div", { class: "mo-field" }, h("label", null, "Audience"), audInp),
               h("div", { class: "mo-field" }, h("label", null, "Daily Budget"), budgetInp),
               h("div", { class: "mo-field" }, h("label", null, "Promo End Date (mandatory for promos)"), endInp),
-              h("div", { class: "mo-field" }, h("label", null, "Landing Page URL"), urlInp)),
+              h("div", { class: "mo-field" }, h("label", null, "Landing Page URL"), urlInp),
+              h("div", { class: "mo-field" }, h("label", null, "Ad Creative Labels (comma-separated)"), labelsInp)),
             h("div", { class: "mo-fields" },
               h("div", { class: "mo-field" }, h("label", null, "Ad Headline"), headInp),
               h("div", { class: "mo-field" }, h("label", null, "Primary Copy"), copyInp)),
@@ -629,18 +737,7 @@
                 },
               }, "Generate Plan Table")))),
         planHolder,
-        (d.saved_drafts || []).length
-          ? h("section", { class: "mo-card" },
-            h("div", { class: "mo-card-h" }, h("span", { class: "mo-card-t" }, `Recent PAUSED Drafts (${d.saved_drafts.length})`)),
-            h("div", { class: "mo-tbl-wrap" },
-              h("table", { class: "mo-tbl" },
-                h("thead", null, h("tr", null, h("th", null, "Draft ID"), h("th", null, "Campaign Name"), h("th", { class: "n" }, "Budget"), h("th", null, "Status"))),
-                h("tbody", null, ...d.saved_drafts.map((sd) => h("tr", null,
-                  h("td", null, h("strong", null, sd.draft_id)),
-                  h("td", null, sd.campaign_name),
-                  h("td", { class: "n" }, moneyVal(sd.daily_budget)),
-                  h("td", null, h("span", { class: "mo-chip green" }, sd.status || "PAUSED"))))))))
-          : h("div"));
+        draftsHolder);
     }).catch((err) => {
       if (!box.isConnected) return;
       box.replaceChildren(h("div", { class: "mo-card" }, h("p", { class: "muted" }, `Draft builder load failed: ${err.message}`)));

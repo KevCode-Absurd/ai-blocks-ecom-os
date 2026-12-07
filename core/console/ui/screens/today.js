@@ -199,17 +199,6 @@
 
   const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
 
-  function rangeBar(ctx, t, live) {
-    const rd = reqDates(ctx.range || {});
-    const metaText = rd.from && rd.to
-      ? (rd.from === rd.to
-          ? (t && t.today_only ? `Live · ${fmt.date(rd.from, { year: true })}` : fmt.date(rd.from, { year: true }))
-          : `${fmt.range(rd.from, rd.to)} (${dates.days(rd.from, rd.to)}d)`)
-      : null;
-    const refreshedAt = (t && t.today_live_as_of) || (live && live.snapshot && live.snapshot.as_of) || null;
-    return K.quickRangeBar(ctx, { metaText, refreshedAt });
-  }
-
   function overviewHeadline(t, ov, liveMode, revMode) {
     const waiting = +(ov && ov.waiting) || 0;
     const overall = revMode === "overall";
@@ -641,7 +630,7 @@
     if (!x.isConnected || x.hidden) return;
     const list = h("ul", { class: "ov-lines" }, (b.lines || []).map((l) => h("li", null, l)));
     const tools = h("div", { class: "ov-x-tools" },
-      h("a", { class: "btn line sm", href: `#analysis/${encodeURIComponent(c.id)}` }, "Full analysis", html(ARROW)));
+      h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose performance", html(ARROW)));
     if (ov.has && ov.has.explain) {
       const ai = btn("Explain with AI", async () => {
         ai.disabled = true; ai.textContent = "Writing…";

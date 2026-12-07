@@ -205,6 +205,7 @@ def test_job1_setup_sweep_catches_red_flags_and_surfaces_blindspots(tmp_path: Pa
     assert any("expired promo copy" in s.lower() for s in red_issues)
     assert any("domain does not match" in s.lower() for s in red_issues)
     assert any("advantage+ creative enhancements" in s.lower() for s in flag_issues)
+    assert any(f.get("meta_default") is True for f in sweep["flags"])
     assert any("broken size curve" in s.lower() for s in flag_issues)
     assert any("interest targeting" in s.lower() for s in flag_issues)
     assert any("missing purchaser" in s.lower() for s in flag_issues)
@@ -243,6 +244,8 @@ def test_job3_concept_sort_and_save(tmp_path: Path):
 
     saved = meta_ops.save_concept_map(root, days=28)
     assert saved["saved"] is True
+    assert "receipt" in saved
+    assert "missing_dimensions" in res
     assert (root / "brand_brain" / "concept-map.md").exists()
 
 
@@ -265,6 +268,7 @@ def test_job4_drop_diagnosis_guided_and_hypothesis_killer(tmp_path: Path):
     assert len(killer["hypothesis_results"]) == 2
     assert all(h["status"] in ("survived", "killed", "inconclusive") for h in killer["hypothesis_results"])
     assert killer["hypothesis_results"][0]["status"] == "survived"
+    assert isinstance(killer.get("unlisted_signals"), list)
 
 
 def test_job5_draft_builder_enforces_paused_only_and_readback_diff(tmp_path: Path):
@@ -291,6 +295,36 @@ def test_job5_draft_builder_enforces_paused_only_and_readback_diff(tmp_path: Pat
     assert built["status"] == "PAUSED"
     assert built["live_published"] is False
     assert all(r["matches"] is True for r in built["readback_diff"])
+    assert "receipt" in plan_res and "receipt" in built
+    cached_rules = meta_ops.get_account_build_rules(root)
+    assert cached_rules["learned"] is True and "receipt" in cached_rules
+    adapt = meta_ops.build_adaptation_brief(root, {"product": "Daily Kurta", "customer": "Office Wear", "references": ["RefA"]})
+    assert len(adapt["slots"]) == 5 and "receipt" in adapt
+
+
+def test_ssrf_probe_blocks_loopback_and_private_hosts():
+    r1 = meta_ops._probe_landing_url("http://127.0.0.1:8767/healthz")
+    assert r1["ok"] is False and r1["error"] == "blocked_private_host"
+    r2 = meta_ops._probe_landing_url("http://169.254.169.254/latest/meta-data/")
+    assert r2["ok"] is False and r2["error"] == "blocked_private_host"
+    r3 = meta_ops._probe_landing_url("http://localhost/admin")
+    assert r3["ok"] is False and r3["error"] == "blocked_private_host"
+
+
+def test_agency_matrix_brand_wall_blocks_sibling_workspaces_for_non_owners(tmp_path: Path):
+    clients = tmp_path / "clients"
+    b1 = clients / "brand-alpha"
+    b2 = clients / "brand-beta"
+    for b, nm in ((b1, "Brand Alpha"), (b2, "Brand Beta")):
+        b.mkdir(parents=True)
+        (b / "workspace.yaml").write_text(f"brand_name: {nm}\ncurrency: INR\n", encoding="utf-8")
+    desk_routes.load()
+    owner_res = desk_routes.handle_get(b1, "desk/os/agency-matrix", {}, {"by": "boss", "role": "owner", "nomoney": False})
+    viewer_res = desk_routes.handle_get(b1, "desk/os/agency-matrix", {}, {"by": "guest", "role": "viewer", "nomoney": False})
+    editor_res = desk_routes.handle_get(b1, "desk/os/agency-matrix", {}, {"by": "ed", "role": "editor", "nomoney": False})
+    assert len(owner_res["brands"]) == 2
+    assert [x["id"] for x in viewer_res["brands"]] == ["brand-alpha"]
+    assert [x["id"] for x in editor_res["brands"]] == ["brand-alpha"]
 
 
 def test_desk_routes_registered_with_rbac_and_nomoney(tmp_path: Path):
@@ -305,7 +339,7 @@ def test_desk_routes_registered_with_rbac_and_nomoney(tmp_path: Path):
 def test_zero_dead_hash_routes_in_console_ui():
     ui_root = Path(__file__).resolve().parents[1] / "console" / "ui"
     dead_pat = re.compile(
-        r'"#(launch|log|sources|coherence|founder|valuerules|analysis|capi|google-keywords|google-audit|creative-google|creative-video|ret-flows|experiment-log|seo-geo|lp-builder|agent)(/|")'
+        r'["`]#(launch|log|sources|coherence|founder|valuerules|analysis|capi|pacing|lift|google-keywords|google-audit|creative-google|creative-video|ret-flows|experiment-log|seo-geo|lp-builder|agent)(/|["`])'
     )
     hits: list[str] = []
     for js_file in list(ui_root.glob("*.js")) + list((ui_root / "screens").glob("*.js")):

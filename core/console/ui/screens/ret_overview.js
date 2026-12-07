@@ -336,8 +336,8 @@
     const body = flows.length ? h("div", { class: "rov-flows" }, flows.map((f) => h("div", { class: ["rov-flow", f.fit === "later" && "is-later"] },
       h("div", { class: "rov-flow-h" }, h("span", { class: "rov-n num" }, String(f.order)), h("strong", null, noDash(f.name))),
       h("div", { class: "rov-flow-s" }, flowStatus(f.status), f.min ? h("small", { class: "ret-muted" }, `${humanize(f.min)}+`) : null),
-      h("button", { type: "button", class: "btn line sm", onclick: () => CTX.go(`#ret-flows/${encodeURIComponent(f.key)}`) },
-        String(f.status).startsWith("live") ? "Open" : "Build"))))
+      h("button", { type: "button", class: "btn line sm", onclick: () => CTX.go("#control-center/env") },
+        String(f.status).startsWith("live") ? "Inspect" : "Configure"))))
       : K.emptyState(null, { art: "inbox", title: "No flow plan yet", action: { label: "Configure Connectors", onClick: () => CTX.go("#control-center/env") } });
     const live = flows.filter((f) => String(f.status).startsWith("live")).length;
     return K.card({ id: "rov-flows", title: "Core flows", span: 8, sub: flows.length ? `${live}/${flows.length} live` : "",

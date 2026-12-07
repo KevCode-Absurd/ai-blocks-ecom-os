@@ -259,7 +259,10 @@
     if (!isGet) {
       const readOnlyPost = (url === "/api/sources/add" && body && !body.save) || url === "/api/desk/founder/cogs/price"
         || url === "/api/desk/ret/message/lint" || url === "/api/desk/ret/push/preview"
-        || url === "/api/desk/sim2/blended" || url === "/api/desk/sim2/live/forecast";
+        || url === "/api/desk/sim2/blended" || url === "/api/desk/sim2/live/forecast"
+        || url === "/api/desk/meta-ops/sweep" || url === "/api/desk/meta-ops/creative-read/stress-test"
+        || url === "/api/desk/meta-ops/diagnose" || url === "/api/desk/meta-ops/draft/plan"
+        || url === "/api/desk/meta-ops/adapt";
       if (!readOnlyPost) {
         READ_CACHE.clear();
         PREFETCHED.clear();
@@ -1129,7 +1132,7 @@
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set(["brand-overview", "meta-ops", "today", "manager", "actions"]);
+  const MOBILE_PRIMARY = new Set(["brand-overview", "meta-ops", "actions", "chat"]);
   const SHORT_LABELS = {
     "brand-overview": "Overall", "meta-ops": "Ops", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
@@ -1314,41 +1317,19 @@
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
         "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`, "/api/desk/agents/overview", "/api/desk/os/structure?days=30"],
+        "meta-ops": ["/api/desk/meta-ops/sweep"],
         "agent-os": ["/api/desk/agents/overview"],
-        "control-center": ["/api/desk/control/health", "/api/desk/control/env", "/api/desk/control/mcp", "/api/desk/control/flow"],
+        "control-center": ["/api/desk/control/health", "/api/desk/control/flow"],
         simulator: ["/api/desk/sim2/space?space=joint&level=ad"],
         "brand-structure": ["/api/desk/os/structure?days=30"],
         "agency-matrix": ["/api/desk/os/agency-matrix"],
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
         "google-overview": qs ? [`/api/desk/google/overview?${qs}`] : ["/api/desk/google/overview"],
-        "google-keywords": qs ? [`/api/desk/google/keywords?${qs}`] : ["/api/desk/google/keywords"],
-        "google-audit": ["/api/desk/google/audit"],
-        "creative-google": ["/api/desk/creative/google/state"],
-        coherence: ["/api/desk/coherence/state"],
         manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
         actions: ["/api/actions"],
-        profit: whQs ? [`/api/profit?${whQs}&days=all`, "/api/ads"] : [],
-        analysis: ["/api/desk/campaigns", "/api/desk/analysis?scope=account"],
-        plan: ["/api/desk/plan"],
-        playbooks: ["/api/desk/playbooks"],
-        history: ["/api/desk/history"],
-        valuerules: ["/api/desk/value-rules"],
-        signals: ["/api/signals"],
-        sources: ["/api/sources"],
-        setup: ["/api/setup", "/api/brands", "/api/setup/intake"],
-        data: ["/api/data"],
-        shipping: ["/api/shipping"],
-        inputs: ["/api/inputs"],
+        profit: whQs ? [`/api/profit?${whQs}&days=all`] : [],
         costs: ["/api/costs"],
-        capi: ["/api/capi"],
         mix: ["/api/mix"],
-        founder: r.preset === "max" ? ["/api/desk/founder"] : (qs ? [`/api/desk/founder?start=${encodeURIComponent(rq.from)}&end=${encodeURIComponent(rq.to)}`] : ["/api/desk/founder"]),
-        stock: ["/api/stock"],
-        pacing: ["/api/pacing"],
-        lift: ["/api/lift"],
-        goals: ["/api/goals"],
-        memory: ["/api/memory"],
-        rules: ["/api/rules"],
         settings: ["/api/settings", "/api/models"],
       }[id] || [];
       for (const u of urls) {

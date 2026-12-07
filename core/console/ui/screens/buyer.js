@@ -120,7 +120,7 @@
   function plan(d) {
     const p = d.pacing;
     const monthly = section("Account pacing", stats([["Month to date", money(p.to_date)], ["Projected spend", money(p.projected)], ["Spend target", money(p.target)]]),
-      link("Open pacing", "#pacing"));
+      link("Open Ads Manager", "#manager"));
     if (d.items.length < 2) return [monthly, section("Preview a budget transfer", note("Connect two active campaigns with their own daily budgets to model a transfer."))];
     const pick = (label, i) => h("select", { class: "field", "aria-label": label }, d.items.map((r, index) =>
       h("option", { value: r.id, selected: i === index }, r.name || r.id)));
@@ -244,7 +244,7 @@
         r.other_changes ? note("Other recorded Meta edits overlap the review.") : null,
         good(r.profit_rollback_roas) ? note(`Review a reversal if settled ROAS stays below ${ratio(r.profit_rollback_roas)}.`) : null)))) :
         note("No completed Publish-mode changes with a timestamp yet."),
-      link("Open lift and experiments", "#lift"));
+      link("Open Weekly Creative Read", "#meta-ops/creative-read"));
   }
 
   function open(options) {

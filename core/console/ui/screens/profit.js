@@ -456,7 +456,7 @@
     if (linkedPeriod) st.days = "all";
     const rd = reqDates(ctx.range);
     const q = `from=${encodeURIComponent(rd.from)}&to=${encodeURIComponent(rd.to)}&days=${st.days}`;
-    const [d, ads] = await Promise.all([ctx.api(`/api/profit?${q}`), ctx.api("/api/ads").catch(() => null)]);
+    const d = await ctx.api(`/api/profit?${q}`);
     UI.campaignColor.seed((d.campaigns || []).map((c) => c.campaign_id)); // spend order: biggest campaigns get the first colours
     el.replaceChildren();
     el.classList.add("pfx");
@@ -486,7 +486,23 @@
       tools: [viewSeg.el, daysSeg.el, sortSeg.el] });
     rows(listEl, d, pick, sync);
 
-    K.layout(el, "profit", [camps, bubbleCard(d, ads, pick), splitCard(d), waterfallCard(d), mvsCard(d), funnelCard(d), heatCard(d), distCard(d, ads), spreadCard(d)]);
+    K.layout(el, "profit", [camps]);
+
+    const deepBody = h("div", { class: "pfx-deep-body" });
+    let deepLoaded = false;
+    const deep = h("details", { class: "mo-details pfx-deep", style: { marginTop: "16px" } },
+      h("summary", null, "Deep Dive Charts (8) - bubble map, waterfall, margin vs spend, funnel, heatmap & distributions"),
+      deepBody);
+    deep.addEventListener("toggle", async () => {
+      if (!deep.open || deepLoaded) return;
+      deepLoaded = true;
+      deepBody.replaceChildren(h("p", { class: "muted", style: { padding: "12px 0" } }, "Loading deep-dive charts..."));
+      const ads = await ctx.api("/api/ads").catch(() => null);
+      if (!deepBody.isConnected) return;
+      deepBody.replaceChildren();
+      K.layout(deepBody, "profit-deep", [bubbleCard(d, ads, pick), splitCard(d), waterfallCard(d), mvsCard(d), funnelCard(d), heatCard(d), distCard(d, ads), spreadCard(d)]);
+    });
+    el.append(deep);
 
     // A campaign link opens its details. Preserve report dates for later changes to the Profit view.
     if (el.isConnected && target && location.hash.split("/")[1] === target) {
