@@ -13,6 +13,10 @@ table.bov-tbl td.bov-note-cell { color:var(--muted); font:400 12px/1.4 var(--san
 .bov-note-inner { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; width:100%; }
 .bov-ch-acts { display:inline-flex; align-items:center; gap:6px; flex:none; margin-left:auto; }
 .bov-muted-dash { color:var(--faint); }
+@media (max-width:860px) {
+  table.bov-tbl.stk td.bov-note-cell { grid-column:1 / -1; }
+  .bov-ch-acts { margin-left:0; flex-wrap:wrap; }
+}
 
 /* GA4 & Search Bridge strip inside Channels card */
 .bov-ga4-bar { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
