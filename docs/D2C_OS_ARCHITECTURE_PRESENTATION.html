@@ -1,0 +1,1182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Blocks D2C OS — Architecture, 24/7 Cloud &amp; Agent Engineering</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --surface-2: #f1f5f9;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --green: #059669;
+    --green-soft: #ecfdf5;
+    --green-border: #a7f3d0;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --amber-border: #fde68a;
+    --red: #dc2626;
+    --red-soft: #fef2f2;
+    --violet: #7c3aed;
+    --violet-soft: #f5f3ff;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  /* Top hairline progress bar */
+  .progress-track {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: var(--surface-2);
+    z-index: 100;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    width: 10%;
+    transition: width 260ms cubic-bezier(.4, 0, .2, 1);
+  }
+
+  /* Top bar */
+  .topbar {
+    position: fixed;
+    top: 3px; left: 0; right: 0;
+    height: 54px;
+    padding: 0 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    z-index: 90;
+  }
+  .brand-mark {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .brand-dot {
+    width: 10px; height: 10px;
+    border-radius: 3px;
+    background: var(--accent);
+  }
+  .brand-sub {
+    color: var(--muted);
+    font-weight: 400;
+    margin-left: 4px;
+  }
+  .top-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .slide-pill {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+  .nav-btn {
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: var(--ink);
+    font: 500 12.5px var(--sans);
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 140ms, border-color 140ms;
+  }
+  .nav-btn:hover:not([disabled]) {
+    background: var(--surface);
+    border-color: var(--border-strong);
+  }
+  .nav-btn[disabled] { opacity: 0.38; cursor: default; }
+  .nav-btn.primary {
+    background: var(--ink);
+    color: #ffffff;
+    border-color: var(--ink);
+  }
+  .nav-btn.primary:hover { background: #1e293b; }
+
+  /* Deck container */
+  .deck {
+    position: fixed;
+    top: 57px;
+    bottom: 48px;
+    left: 0; right: 0;
+    overflow: hidden;
+  }
+  .slide {
+    position: absolute;
+    inset: 0;
+    padding: 28px 48px 24px;
+    overflow-y: auto;
+    display: none;
+    flex-direction: column;
+    max-width: 1320px;
+    margin: 0 auto;
+    background: #ffffff;
+  }
+  .slide.active { display: flex; }
+
+  /* Bottom TOC bar */
+  .footbar {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    height: 48px;
+    padding: 0 28px;
+    border-top: 1px solid var(--border);
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    z-index: 90;
+  }
+  .toc-dots {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+  }
+  .toc-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font: 500 11.5px var(--sans);
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 140ms;
+  }
+  .toc-btn:hover { background: var(--surface); color: var(--ink); }
+  .toc-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-border);
+    font-weight: 600;
+  }
+  .kbd-hint {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  kbd {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--ink-2);
+  }
+
+  /* Typography & layout helpers */
+  .eyebrow {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  h1 {
+    font-size: 40px;
+    line-height: 1.12;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+    margin-bottom: 14px;
+  }
+  h2 {
+    font-size: 27px;
+    line-height: 1.18;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .lead {
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    max-width: 82ch;
+    margin-bottom: 20px;
+  }
+  h3 {
+    font-size: 14.5px;
+    font-weight: 650;
+    color: var(--ink);
+    margin-bottom: 6px;
+  }
+  p, li {
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-2);
+    color: #0f172a;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 14px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .card.white { background: #ffffff; }
+  .card.accent { background: var(--accent-soft); border-color: var(--accent-border); }
+  .card.green { background: var(--green-soft); border-color: var(--green-border); }
+  .card.amber { background: var(--amber-soft); border-color: var(--amber-border); }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: var(--ink-2);
+    margin-bottom: 10px;
+  }
+  .badge.blue { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .badge.green { background: var(--green-soft); color: var(--green); border-color: var(--green-border); }
+  .badge.amber { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-border); }
+  .badge.violet { background: var(--violet-soft); color: var(--violet); border-color: #ddd6fe; }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 16px 0;
+  }
+  .kpi {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .kpi-val {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-lbl {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+
+  ul.clean { list-style: none; display: grid; gap: 7px; }
+  ul.clean li {
+    position: relative;
+    padding-left: 16px;
+  }
+  ul.clean li::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 8px;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  ul.clean.green li::before { background: var(--green); }
+  ul.clean.amber li::before { background: var(--amber); }
+
+  table.spec {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  table.spec th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    background: var(--surface);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  table.spec td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    color: var(--ink-2);
+    vertical-align: top;
+  }
+  table.spec tr:last-child td { border-bottom: 0; }
+  table.spec td strong { color: var(--ink); }
+
+  .diagram-box {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    width: 100%;
+  }
+  .diagram-box svg { width: 100%; height: auto; display: block; }
+
+  /* Live demo of the sliding hairline bar inside Slide 6 */
+  .demo-card {
+    position: relative;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    overflow: hidden;
+  }
+  .demo-line {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2.5px;
+    background: #dbeafe;
+    overflow: hidden;
+  }
+  .demo-line::after {
+    content: "";
+    position: absolute;
+    top: 0; bottom: 0;
+    left: -40%; width: 40%;
+    background: linear-gradient(90deg, transparent, #2563eb 50%, #60a5fa 70%, transparent);
+    animation: slideDemo 1.3s cubic-bezier(.4, 0, .2, 1) infinite;
+  }
+  .demo-slot {
+    position: relative;
+    height: 3px;
+    width: 84px;
+    border-radius: 3px;
+    background: #e2e8f0;
+    overflow: hidden;
+    margin: 10px 0 8px;
+  }
+  .demo-slot::after {
+    content: "";
+    position: absolute;
+    inset: 0; left: -55%; width: 55%;
+    background: linear-gradient(90deg, transparent, #2563eb, transparent);
+    animation: slideDemo 1.15s cubic-bezier(.4, 0, .2, 1) infinite;
+  }
+  @keyframes slideDemo { 0% { left: -45%; } 100% { left: 105%; } }
+
+  /* Cover layout */
+  .cover-wrap {
+    margin: auto 0;
+    padding: 20px 0;
+  }
+  .cover-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 22px;
+  }
+
+  @media (max-width: 960px) {
+    .slide { padding: 20px 20px 18px; }
+    .grid-2, .grid-3, .grid-4, .kpi-row { grid-template-columns: 1fr; }
+    h1 { font-size: 30px; }
+    h2 { font-size: 22px; }
+    .kbd-hint { display: none; }
+  }
+
+  @media print {
+    html, body { overflow: visible; height: auto; }
+    .topbar, .footbar, .progress-track { display: none !important; }
+    .deck { position: static; overflow: visible; }
+    .slide {
+      position: static;
+      display: flex !important;
+      page-break-after: always;
+      break-after: page;
+      padding: 24px 28px;
+      max-width: none;
+    }
+    .slide:last-child { page-break-after: auto; break-after: auto; }
+  }
+</style>
+</head>
+<body>
+
+<div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+
+<header class="topbar">
+  <div class="brand-mark">
+    <span class="brand-dot"></span>
+    <span>AI Blocks D2C OS</span>
+    <span class="brand-sub">/ System Architecture &amp; 24/7 Engineering Guide</span>
+  </div>
+  <div class="top-right">
+    <span class="slide-pill" id="slideCounter">01 / 10</span>
+    <button class="nav-btn" id="prevBtn" type="button">Prev</button>
+    <button class="nav-btn" id="nextBtn" type="button">Next</button>
+    <button class="nav-btn primary" type="button" onclick="window.print()">Export PDF</button>
+  </div>
+</header>
+
+<main class="deck" id="deck">
+
+  <!-- SLIDE 1: COVER -->
+  <section class="slide active" data-title="Overview">
+    <div class="cover-wrap">
+      <div class="eyebrow">Engineering &amp; Operations Deck · White Mode</div>
+      <h1>AI Blocks D2C OS<br>Architecture, 24/7 Cloud &amp; Agent Runtime</h1>
+      <p class="lead">
+        A complete technical blueprint of where the platform runs, how data moves from Meta Ads and store systems into DuckDB and Cloudflare R2, how dynamic page-priority refreshes eliminate waiting, and how Always-On agents execute safely 24/7 without manual Claude clicks.
+      </p>
+
+      <div class="kpi-row">
+        <div class="kpi">
+          <div class="kpi-val">&lt; 20 ms</div>
+          <div class="kpi-lbl">Homepage render (Yesterday default from DuckDB)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">2–5 sec</div>
+          <div class="kpi-lbl">Tier-1 delta refresh (direct API, [yesterday, today])</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">$0 / mo</div>
+          <div class="kpi-lbl">Cloudflare R2 storage &amp; egress (10 GB Free Tier)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">0 clicks</div>
+          <div class="kpi-lbl">Manual Claude prompts required for daily operation</div>
+        </div>
+      </div>
+
+      <div class="cover-meta">
+        <span class="badge blue">4 Synchronized Surfaces</span>
+        <span class="badge green">Cloudflare Containers + R2 + Cron Live</span>
+        <span class="badge violet">8 Golden Paths Formal-Spec Locked</span>
+        <span class="badge">Local-First or 24/7 Cloud Toggle</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 2: WHERE EVERYTHING LIVES -->
+  <section class="slide" data-title="Where It Lives">
+    <div class="eyebrow">01 · Deployment Topology</div>
+    <h2>Where Everything Lives Right Now</h2>
+    <p class="lead">
+      One unified Python + DuckDB engine powers four surfaces. Every surface reads the same warehouse schema and stays synchronized through compressed, SHA-256 verified Cloudflare R2 snapshots.
+    </p>
+
+    <div class="grid-2">
+      <div class="card white">
+        <span class="badge blue">Surface 1 · Desktop App</span>
+        <h3>Native Windows App (<code>AI Blocks D2C OS.exe</code>)</h3>
+        <ul class="clean">
+          <li>Built in <code>dist/AIBlocks-D2C-OS/</code> via PyInstaller + PyWebView.</li>
+          <li>Runs locally against your NVMe DuckDB warehouse, OR points to your 24/7 Cloudflare URL via <code>--cloud-url</code> (RemoteServer mode).</li>
+          <li>Zero browser clutter, native window, instant launch.</li>
+        </ul>
+      </div>
+
+      <div class="card white">
+        <span class="badge green">Surface 2 · Local Web Console</span>
+        <h3>Local Server + Cloudflare Tunnel (<code>127.0.0.1:8767</code>)</h3>
+        <ul class="clean green">
+          <li>Auto-starts on Windows login via Scheduled Task.</li>
+          <li>Exposed securely over HTTPS via Cloudflare Tunnel when your laptop is on.</li>
+          <li>Local Always-On background tasks run on schedule from the exact same <code>ai-blocks-ecom-os</code> repo.</li>
+        </ul>
+      </div>
+
+      <div class="card accent">
+        <span class="badge blue">Surface 3 · 24/7 Cloud Console (Live)</span>
+        <h3>Cloudflare Workers + Containers + R2 (<code>aib-d2c-os-cloud</code>)</h3>
+        <ul class="clean">
+          <li>Runs on your existing $5/mo Cloudflare Workers Paid plan (<code>standard-1</code>: 0.5 vCPU, 4 GiB RAM, 8 GB disk).</li>
+          <li>Scales cleanly to zero after 10 min idle; wakes in seconds on browser visit or Cron Trigger.</li>
+          <li>Restores brand warehouses from R2 on cold boot and flushes updates back on Cron &amp; SIGTERM.</li>
+        </ul>
+      </div>
+
+      <div class="card white">
+        <span class="badge violet">Surface 4 · Source of Truth &amp; CI</span>
+        <h3>GitHub Repository + Unbypassable Guards</h3>
+        <ul class="clean">
+          <li>Single canonical codebase (<code>ai-blocks-ecom-os</code> on <code>main</code>).</li>
+          <li>Every push is verified by <code>ruff</code>, <code>pyright</code>, <code>oxlint</code>, <code>ast-grep</code>, TLA+ formal specs, drift lock, and 222+ tests.</li>
+          <li>Strict Brand Wall: zero client data, emails, or secrets ever enter git.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 3: DO YOU TOUCH CLAUDE AGAIN? -->
+  <section class="slide" data-title="Day-to-Day Usage">
+    <div class="eyebrow">02 · Operator Workflow</div>
+    <h2>Should You Ever Touch Claude Again?</h2>
+    <p class="lead">
+      <strong>No.</strong> You never need to open Claude Scheduled Tasks or click through 30 permission prompts again. Just open the D2C OS Desktop App or Web Console.
+    </p>
+
+    <div class="grid-2" style="margin-bottom:16px;">
+      <div class="card" style="background:var(--red-soft); border-color:#fecaca;">
+        <span class="badge" style="color:var(--red); border-color:#fecaca;">Before (Broken)</span>
+        <h3>Manual Claude Scheduled Tasks &amp; Slow Full Pulls</h3>
+        <ul class="clean">
+          <li>Required ~30 manual approval clicks inside Claude UI for read-only Meta/Shopify MCP tools.</li>
+          <li>Pulled large multi-week histories and rebuilt entire tables on every click.</li>
+          <li>Homepage defaulted to Today and waited for full ad-tree status before showing numbers.</li>
+          <li>Stopped completely whenever your laptop went to sleep.</li>
+        </ul>
+      </div>
+
+      <div class="card green">
+        <span class="badge green">Now (Automated)</span>
+        <h3>Open One App · Instant Yesterday · Fast Live Today</h3>
+        <ul class="clean green">
+          <li><strong>On Open:</strong> Defaults to <strong>Yesterday</strong> (already settled in DuckDB) and paints in <code>&lt; 20 ms</code>.</li>
+          <li><strong>Click Today / Refresh:</strong> Runs a targeted Tier-1 <code>[yesterday, today]</code> delta pull for the active screen first while a sleek hairline progress bar glides across the header.</li>
+          <li><strong>Local MCP (if used):</strong> Pre-approved read-only tool allowlist (<code>--allowedTools</code>) with zero click prompts.</li>
+          <li><strong>24/7 Cloud:</strong> Cloudflare Cron Triggers pull, tick agents, and back up to R2 every 3 hours and at 06:00 IST.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card white">
+      <h3>Your Simple 3-Step Daily Routine</h3>
+      <div class="grid-3" style="margin-top:10px;">
+        <div><strong>1. Open App or Web Console</strong><br>Yesterday's finalized Store Revenue, Ad Spend, MER, Gross Profit, and Profit After Ads appear instantly.</div>
+        <div><strong>2. Click "Today" Only When Needed</strong><br>Triggers a fast Tier-1 live pull for today so far; secondary breakdowns &amp; Brand Brain hydrate quietly after.</div>
+        <div><strong>3. Review Agent Proposals</strong><br>Approve or reject queued budget/pause tickets in 1 click. Nothing mutates live Meta campaigns without approval.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 4: END-TO-END ARCHITECTURE DIAGRAM -->
+  <section class="slide" data-title="System Diagram">
+    <div class="eyebrow">03 · Engineering Architecture</div>
+    <h2>End-to-End System Architecture &amp; Data Flow</h2>
+    <p class="lead">
+      Every request and background job flows through four clean layers: Ingestion Connectors, Local NVMe DuckDB Warehouse, Python Engine &amp; Always-On Agents, and Cloudflare 24/7 Runtime + R2 Persistence.
+    </p>
+
+    <div class="diagram-box">
+      <svg viewBox="0 0 1160 440" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, sans-serif">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+          </marker>
+          <marker id="arrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+          </marker>
+        </defs>
+
+        <!-- Layer 1: External Sources -->
+        <rect x="16" y="20" width="215" height="395" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+        <text x="32" y="46" font-size="11" font-weight="700" fill="#2563eb" letter-spacing="0.06em">1. EXTERNAL SOURCES</text>
+
+        <rect x="32" y="64" width="183" height="62" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="44" y="86" font-size="13" font-weight="600" fill="#0f172a">Meta Ads</text>
+        <text x="44" y="104" font-size="11" fill="#64748b">Direct Graph API (24/7 Cloud)</text>
+        <text x="44" y="118" font-size="11" fill="#64748b">or Read-only MCP (Local CLI)</text>
+
+        <rect x="32" y="140" width="183" height="62" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="44" y="162" font-size="13" font-weight="600" fill="#0f172a">Store Truth</text>
+        <text x="44" y="180" font-size="11" fill="#64748b">Shopify API · Metabase SQL</text>
+        <text x="44" y="194" font-size="11" fill="#64748b">WooCommerce · CSV Drops</text>
+
+        <rect x="32" y="216" width="183" height="58" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="44" y="238" font-size="13" font-weight="600" fill="#0f172a">Costs &amp; Logistics</text>
+        <text x="44" y="256" font-size="11" fill="#64748b">SKU COGS · Shiprocket · Stock</text>
+
+        <rect x="32" y="288" width="183" height="58" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="44" y="310" font-size="13" font-weight="600" fill="#0f172a">Other Channels</text>
+        <text x="44" y="328" font-size="11" fill="#64748b">Google Ads · GA4 · Email/Slack</text>
+
+        <rect x="32" y="360" width="183" height="42" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+        <text x="44" y="385" font-size="11.5" font-weight="600" fill="#1d4ed8">Read-only by default</text>
+
+        <!-- Layer 2: Ingestion + DuckDB -->
+        <rect x="275" y="20" width="265" height="395" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+        <text x="291" y="46" font-size="11" font-weight="700" fill="#2563eb" letter-spacing="0.06em">2. DELTA SYNC &amp; WAREHOUSE</text>
+
+        <rect x="291" y="64" width="233" height="82" rx="8" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.4"/>
+        <text x="304" y="86" font-size="13" font-weight="600" fill="#0f172a">Priority Delta Sync Engine</text>
+        <text x="304" y="104" font-size="11" fill="#334155">Tier 1: [yesterday, today] numeric KPIs</text>
+        <text x="304" y="120" font-size="11" fill="#334155">Windowed upsert (no full rebuilds)</text>
+        <text x="304" y="136" font-size="11" fill="#64748b">Tier 2: creatives &amp; breakdowns async</text>
+
+        <rect x="291" y="164" width="233" height="106" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.5"/>
+        <text x="304" y="186" font-size="13" font-weight="700" fill="#065f46">Local NVMe DuckDB Warehouse</text>
+        <text x="304" y="205" font-size="11" fill="#334155">meta_daily_insights · orders_enriched</text>
+        <text x="304" y="221" font-size="11" fill="#334155">live_today · sku_cogs_master</text>
+        <text x="304" y="237" font-size="11" fill="#334155">Shared read-only pool (1–5 ms SQL)</text>
+        <text x="304" y="255" font-size="11" font-weight="600" fill="#059669">Strict 1-DB-per-brand isolation</text>
+
+        <rect x="291" y="288" width="233" height="114" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="304" y="310" font-size="13" font-weight="600" fill="#0f172a">Always-On Memory &amp; State</text>
+        <text x="304" y="328" font-size="11" fill="#334155">alwayson.db (SQLite timers + runs)</text>
+        <text x="304" y="344" font-size="11" fill="#334155">memory/ (3-tier markdown facts)</text>
+        <text x="304" y="360" font-size="11" fill="#334155">Episodic hash-chained ledger</text>
+        <text x="304" y="376" font-size="11" fill="#64748b">Brand Brain (9 canonical docs)</text>
+        <text x="304" y="392" font-size="11" fill="#64748b">Pending approval tickets</text>
+
+        <!-- Layer 3: Console & Agents -->
+        <rect x="584" y="20" width="260" height="395" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+        <text x="600" y="46" font-size="11" font-weight="700" fill="#2563eb" letter-spacing="0.06em">3. RUNTIME &amp; INTERFACE</text>
+
+        <rect x="600" y="64" width="228" height="96" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="613" y="86" font-size="13" font-weight="600" fill="#0f172a">Console HTTP Server (:8767)</text>
+        <text x="613" y="104" font-size="11" fill="#334155">Gzip-9 minified JS/CSS bundles</text>
+        <text x="613" y="120" font-size="11" fill="#334155">Mtime-keyed freshness + API cache</text>
+        <text x="613" y="136" font-size="11" fill="#334155">RBAC auth + profit scrubbing</text>
+        <text x="613" y="152" font-size="11" fill="#64748b">/api/desk/* · /api/cloud/*</text>
+
+        <rect x="600" y="176" width="228" height="104" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+        <text x="613" y="198" font-size="13" font-weight="600" fill="#0f172a">Always-On Agent Supervisor</text>
+        <text x="613" y="216" font-size="11" fill="#334155">60s tick loop across active brands</text>
+        <text x="613" y="232" font-size="11" fill="#334155">Observer -> Worker -> Proposals</text>
+        <text x="613" y="248" font-size="11" fill="#334155">Growth Desks (Draft-only safety)</text>
+        <text x="613" y="264" font-size="11" fill="#64748b">Nightly brief + memory reflection</text>
+
+        <rect x="600" y="296" width="228" height="106" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+        <text x="613" y="318" font-size="13" font-weight="700" fill="#1e40af">UI Clients (Web + Desktop)</text>
+        <text x="613" y="336" font-size="11" fill="#1e3a8a">Yesterday default (&lt;20ms instant)</text>
+        <text x="613" y="352" font-size="11" fill="#1e3a8a">Page-priority Tier-1 live refresh</text>
+        <text x="613" y="368" font-size="11" fill="#1e3a8a">Sliding hairline loading bar</text>
+        <text x="613" y="384" font-size="11" fill="#1e3a8a">Desktop .exe + Browser Console</text>
+
+        <!-- Layer 4: Cloudflare 24/7 Cloud -->
+        <rect x="888" y="20" width="256" height="395" rx="12" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.4"/>
+        <text x="904" y="46" font-size="11" font-weight="700" fill="#059669" letter-spacing="0.06em">4. CLOUDFLARE 24/7 CLOUD</text>
+
+        <rect x="904" y="64" width="224" height="86" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+        <text x="916" y="86" font-size="13" font-weight="600" fill="#0f172a">Edge Worker + Cron Triggers</text>
+        <text x="916" y="104" font-size="11" fill="#334155">0 */3 * * *  -> Intraday Delta Sync</text>
+        <text x="916" y="120" font-size="11" fill="#334155">30 0 * * *  -> Nightly Close (06:00)</text>
+        <text x="916" y="136" font-size="11" fill="#64748b">HMAC X-Cloud-Cron-Secret gate</text>
+
+        <rect x="904" y="166" width="224" height="104" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+        <text x="916" y="188" font-size="13" font-weight="600" fill="#0f172a">Cloudflare Container</text>
+        <text x="916" y="206" font-size="11" fill="#334155">standard-1 (0.5 vCPU, 4 GiB RAM)</text>
+        <text x="916" y="222" font-size="11" fill="#334155">Sleeps after 10m idle (low cost)</text>
+        <text x="916" y="238" font-size="11" fill="#334155">Hydrates Wrangler secrets in RAM</text>
+        <text x="916" y="254" font-size="11" fill="#64748b">Flushes R2 snapshot on SIGTERM</text>
+
+        <rect x="904" y="286" width="224" height="116" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.4"/>
+        <text x="916" y="308" font-size="13" font-weight="700" fill="#065f46">Cloudflare R2 Storage</text>
+        <text x="916" y="326" font-size="11" fill="#334155">Bucket: d2c-os-warehouse</text>
+        <text x="916" y="342" font-size="11" fill="#334155">S3 Multipart Upload (32 MB parts)</text>
+        <text x="916" y="358" font-size="11" fill="#334155">SHA-256 manifest verification</text>
+        <text x="916" y="374" font-size="11" fill="#334155">Excludes .env &amp; sessions strictly</text>
+        <text x="916" y="390" font-size="11" font-weight="600" fill="#059669">10 GB Free · $0 Egress Forever</text>
+
+        <!-- Arrows -->
+        <line x1="231" y1="105" x2="273" y2="105" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="231" y1="215" x2="273" y2="215" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="540" y1="112" x2="582" y2="112" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="540" y1="220" x2="582" y2="220" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="540" y1="345" x2="582" y2="345" stroke="#2563eb" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="844" y1="108" x2="886" y2="108" stroke="#059669" stroke-width="2" marker-end="url(#arrG)"/>
+        <line x1="886" y1="218" x2="844" y2="218" stroke="#059669" stroke-width="2" marker-end="url(#arrG)"/>
+        <line x1="844" y1="344" x2="886" y2="344" stroke="#059669" stroke-width="2" marker-end="url(#arrG)" marker-start="url(#arrG)"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- SLIDE 5: DATA INGESTION, AGGREGATION & WAREHOUSE -->
+  <section class="slide" data-title="Data &amp; DuckDB">
+    <div class="eyebrow">04 · Data Engineering</div>
+    <h2>How Data Is Pulled, Aggregated &amp; Stored</h2>
+    <p class="lead">
+      Historical data stays frozen on fast NVMe disk inside DuckDB. Only the rolling 2-day window (<code>[yesterday, today]</code>) is refreshed and upserted, while Cloudflare R2 stores compressed checkpoints for 24/7 durability.
+    </p>
+
+    <div class="grid-3" style="margin-bottom:16px;">
+      <div class="card white">
+        <span class="badge blue">Tier 1 · Instant KPIs (2–5s)</span>
+        <h3>Numeric Core Only</h3>
+        <ul class="clean">
+          <li>Pulls <strong>yesterday + today</strong> account spend, impressions, purchases, and store orders/revenue.</li>
+          <li>Writes today's live metrics to <code>main.live_today</code> (kept separate from closed daily rows so ML rules never train on half-days).</li>
+          <li>Runs windowed DuckDB upsert: <code>DELETE WHERE date BETWEEN yesterday AND today</code> + insert fresh rows.</li>
+        </ul>
+      </div>
+
+      <div class="card white">
+        <span class="badge violet">Tier 2 · Background Enrichments</span>
+        <h3>Heavy Assets Never Block UI</h3>
+        <ul class="clean">
+          <li>Ad-level creative copy, thumbnails, breakdowns, catalog stock, and weekly T-7 attribution re-checks run asynchronously after Tier 1 completes.</li>
+          <li>Brand Brain &amp; Coherence scores hydrate via a dedicated non-blocking <code>/api/desk/brand/overview/pulse</code> call.</li>
+          <li>Weekly attribution checks run only on the scheduled nightly pass.</li>
+        </ul>
+      </div>
+
+      <div class="card green">
+        <span class="badge green">Why DuckDB + R2 Beats Remote SQL</span>
+        <h3>1–5 ms Analytical Queries</h3>
+        <ul class="clean green">
+          <li>Remote Postgres/Snowflake adds 150–600 ms network round-trips per chart and costs $15–$50/mo.</li>
+          <li>Local NVMe DuckDB computes blended MER, POAS, COGS, and 30d time-series in <strong>1–5 ms</strong> via shared read-only connections (<code>read_scope.ro()</code>).</li>
+          <li>R2 stores gzipped snapshots via 32 MB S3 Multipart Upload with <strong>$0 egress</strong>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <table class="spec">
+      <thead>
+        <tr>
+          <th>Metric on Homepage</th>
+          <th>Source Table / Engine</th>
+          <th>Aggregation Formula</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Store Revenue &amp; Orders</strong></td>
+          <td><code>main.orders_enriched</code> + <code>main.live_today</code></td>
+          <td>Canonical non-cancelled store sales (Shopify / Metabase / CSV truth)</td>
+        </tr>
+        <tr>
+          <td><strong>Total Ad Spend &amp; MER</strong></td>
+          <td><code>main.meta_daily_insights</code> + Google/Other CSVs</td>
+          <td><code>Blended MER = Store Revenue / (Meta + Google + Other Spend)</code></td>
+        </tr>
+        <tr>
+          <td><strong>Store Gross Profit &amp; Profit After Ads</strong></td>
+          <td><code>sku_cogs_master</code> + <code>post_purchase</code> losses</td>
+          <td><code>Gross Profit = Store Rev − COGS − Shipping − Fees − RTO</code>; <code>Profit After Ads = GP − Total Ad Spend</code></td>
+        </tr>
+        <tr>
+          <td><strong>Coherence &amp; Brand Brain</strong></td>
+          <td><code>brand_brain.py</code> + <code>coherence.py</code> (async)</td>
+          <td>9 canonical Brand Brain doc grounding score + 5-dimension Ad ↔ Targeting ↔ LP alignment</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- SLIDE 6: DYNAMIC PAGE-PRIORITY REFRESH & HAIRLINE LOADING UX -->
+  <section class="slide" data-title="Dynamic Refresh UX">
+    <div class="eyebrow">05 · Interface Speed Engineering</div>
+    <h2>Dynamic Page-Priority Refresh &amp; Hairline Loading UX</h2>
+    <p class="lead">
+      Every screen paints immediately from DuckDB using <strong>Yesterday</strong> by default. Clicking <strong>Today</strong> or <strong>Refresh</strong> prioritizes ONLY the numbers visible on your current screen first, accompanied by a sleek sliding hairline indicator.
+    </p>
+
+    <div class="grid-2" style="margin-bottom:16px;">
+      <div class="card white">
+        <span class="badge blue">Live Preview · Sliding Hairline Indicator</span>
+        <h3>Non-Blocking Progress Line (Zero Full-Page Spinners)</h3>
+        <p style="margin-bottom:12px;">
+          Whenever live numbers are fetching or on first-time empty open, a 2px accent beam glides smoothly across the card edge while individual pending cells show compact sliding hairlines:
+        </p>
+        <div class="demo-card">
+          <div class="demo-line"></div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong style="font-size:13px;">Executive Brand Summary</strong>
+            <span style="font-size:11.5px; color:var(--accent); font-weight:600;">Refreshing homepage KPIs…</span>
+          </div>
+          <div class="grid-3" style="gap:10px;">
+            <div style="border-right:1px solid var(--border); padding-right:8px;">
+              <div style="font-size:11px; color:var(--muted);">Store Revenue</div>
+              <div style="font-size:18px; font-weight:700; margin-top:2px;">₹1.9L</div>
+            </div>
+            <div style="border-right:1px solid var(--border); padding-right:8px;">
+              <div style="font-size:11px; color:var(--muted);">Total Ad Spend</div>
+              <div style="font-size:18px; font-weight:700; margin-top:2px;">₹16,314</div>
+            </div>
+            <div>
+              <div style="font-size:11px; color:var(--muted);">Brand Brain</div>
+              <div class="demo-slot"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card white">
+        <span class="badge green">Page-Scoped Refresh Matrix</span>
+        <h3>What Refreshes First When You Open or Click Refresh</h3>
+        <table class="spec" style="margin-top:8px;">
+          <thead>
+            <tr>
+              <th>Active Page</th>
+              <th>Scope</th>
+              <th>Tier-1 First (Fast)</th>
+              <th>Background After</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Homepage</strong> (<code>#brand-overview</code>)</td>
+              <td><code>overview</code></td>
+              <td>Account spend, store rev, MER, GP, POAS</td>
+              <td>Brand Brain, Coherence, ad-tree status</td>
+            </tr>
+            <tr>
+              <td><strong>Meta Ads</strong> (<code>#today</code>, <code>#manager</code>)</td>
+              <td><code>meta</code></td>
+              <td>Today spend + active campaign/adset status</td>
+              <td>Creatives, breakdowns, playbooks</td>
+            </tr>
+            <tr>
+              <td><strong>Founder / Stock</strong> (<code>#founder</code>)</td>
+              <td><code>stock</code></td>
+              <td>Store orders + read-only stock levels</td>
+              <td>P&amp;L export &amp; pacing proposals</td>
+            </tr>
+            <tr>
+              <td><strong>Dropdown: Full Sync</strong></td>
+              <td><code>full</code></td>
+              <td>All sources + COGS + warehouse rebuild</td>
+              <td>Weekly playbook refresh</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card accent">
+      <h3>Why Defaulting to Yesterday Makes the App Feel Instant</h3>
+      <p>
+        Yesterday's data is already closed by the <code>00:30</code> nightly reconcile and lives on NVMe inside <code>warehouse.duckdb</code> — zero external API calls needed on boot. When you explicitly click <strong>Today</strong>, the UI triggers <code>POST /api/desk/sync/live</code> with <code>scope: pageScope(activeScreen)</code> (skipped automatically if refreshed within 5 min), slides the hairline bar across the card, and seamlessly swaps in fresh live numbers.
+      </p>
+    </div>
+  </section>
+
+  <!-- SLIDE 7: HOW AGENTS, TOOLS & MCP WORK -->
+  <section class="slide" data-title="Agents &amp; MCP">
+    <div class="eyebrow">06 · Autonomous Agent Architecture</div>
+    <h2>How Agents, Tools &amp; MCP Work Under the Hood</h2>
+    <p class="lead">
+      Agents run as a deterministic, lock-guarded state machine (<code>core.alwayson</code>) backed by SQLite timers, 3-tier markdown memory, and a strict RBAC + approval gate.
+    </p>
+
+    <div class="diagram-box" style="margin-bottom:16px;">
+      <svg viewBox="0 0 1160 190" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, sans-serif">
+        <defs>
+          <marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+          </marker>
+        </defs>
+        <rect x="14" y="26" width="190" height="136" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="28" y="50" font-size="11" font-weight="700" fill="#2563eb">STEP 1 · TRIGGER</text>
+        <text x="28" y="72" font-size="13" font-weight="600" fill="#0f172a">Scheduler / Cron</text>
+        <text x="28" y="92" font-size="11" fill="#475569">• 60s Supervisor loop</text>
+        <text x="28" y="109" font-size="11" fill="#475569">• CF Cron (3h &amp; 06:00)</text>
+        <text x="28" y="126" font-size="11" fill="#475569">• Acquires brand lock</text>
+        <text x="28" y="143" font-size="11" fill="#475569">• Checks due timers</text>
+
+        <line x1="204" y1="94" x2="244" y2="94" stroke="#2563eb" stroke-width="2" marker-end="url(#a2)"/>
+
+        <rect x="246" y="26" width="205" height="136" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="260" y="50" font-size="11" font-weight="700" fill="#2563eb">STEP 2 · OBSERVE</text>
+        <text x="260" y="72" font-size="13" font-weight="600" fill="#0f172a">Data &amp; Anomaly Scan</text>
+        <text x="260" y="92" font-size="11" fill="#475569">• Queries DuckDB KPIs</text>
+        <text x="260" y="109" font-size="11" fill="#475569">• Reads 3-tier memory</text>
+        <text x="260" y="126" font-size="11" fill="#475569">• Checks stock &amp; pacing</text>
+        <text x="260" y="143" font-size="11" fill="#475569">• Detects fatigue / MER dip</text>
+
+        <line x1="451" y1="94" x2="491" y2="94" stroke="#2563eb" stroke-width="2" marker-end="url(#a2)"/>
+
+        <rect x="493" y="26" width="210" height="136" rx="10" fill="#eff6ff" stroke="#bfdbfe"/>
+        <text x="507" y="50" font-size="11" font-weight="700" fill="#1d4ed8">STEP 3 · REASON &amp; TOOLS</text>
+        <text x="507" y="72" font-size="13" font-weight="600" fill="#0f172a">LLM + Tool Allowlist</text>
+        <text x="507" y="92" font-size="11" fill="#1e3a8a">• Direct APIs (httpx GET)</text>
+        <text x="507" y="109" font-size="11" fill="#1e3a8a">• Or Read-only MCP CLI</text>
+        <text x="507" y="126" font-size="11" fill="#1e3a8a">• Grounded in Brand Brain</text>
+        <text x="507" y="143" font-size="11" fill="#1e3a8a">• Never calls mutating tools</text>
+
+        <line x1="703" y1="94" x2="743" y2="94" stroke="#2563eb" stroke-width="2" marker-end="url(#a2)"/>
+
+        <rect x="745" y="26" width="190" height="136" rx="10" fill="#fffbeb" stroke="#fde68a"/>
+        <text x="759" y="50" font-size="11" font-weight="700" fill="#d97706">STEP 4 · SAFETY GATE</text>
+        <text x="759" y="72" font-size="13" font-weight="600" fill="#0f172a">Approval &amp; Dry-Run</text>
+        <text x="759" y="92" font-size="11" fill="#78350f">• Creates action ticket</text>
+        <text x="759" y="109" font-size="11" fill="#78350f">• Dry-run by default</text>
+        <text x="759" y="126" font-size="11" fill="#78350f">• Growth desks: draft-only</text>
+        <text x="759" y="143" font-size="11" fill="#78350f">• Owner approves in UI</text>
+
+        <line x1="935" y1="94" x2="975" y2="94" stroke="#2563eb" stroke-width="2" marker-end="url(#a2)"/>
+
+        <rect x="977" y="26" width="169" height="136" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+        <text x="991" y="50" font-size="11" font-weight="700" fill="#059669">STEP 5 · AUDIT</text>
+        <text x="991" y="72" font-size="13" font-weight="600" fill="#0f172a">Ledger &amp; Sync</text>
+        <text x="991" y="92" font-size="11" fill="#065f46">• Hash-chained ledger</text>
+        <text x="991" y="109" font-size="11" fill="#065f46">• Saves memory facts</text>
+        <text x="991" y="126" font-size="11" fill="#065f46">• Sends digest (if on)</text>
+        <text x="991" y="143" font-size="11" fill="#065f46">• Pushes R2 snapshot</text>
+      </svg>
+    </div>
+
+    <div class="grid-2">
+      <div class="card white">
+        <h3>How MCP Is Called (Local Mode · Zero Clicks)</h3>
+        <ul class="clean">
+          <li><code>core/act/mcp_runner.py</code> invokes headless Claude CLI with an explicit read-only <code>--allowedTools</code> list (<code>mcp__meta-ads__get_*</code>, <code>mcp__shopify__get_*</code>).</li>
+          <li>Because read-only tools are pre-approved in <code>~/.claude/settings.json</code> and via CLI flags, <strong>0 interactive confirmation popups</strong> occur.</li>
+          <li>Requests only <code>[yesterday, today]</code> fields; refuses any write/mutate tool name in the pull path.</li>
+        </ul>
+      </div>
+
+      <div class="card white">
+        <h3>How Direct APIs Are Called (24/7 Cloud &amp; Local Fast Mode)</h3>
+        <ul class="clean green">
+          <li><strong>Meta Graph API:</strong> <code>core/connect/meta_pull.py</code> calls read-only <code>GET</code> endpoints directly via <code>httpx</code> (2–5s, zero LLM cost, actively rejects tokens with write scopes).</li>
+          <li><strong>Store &amp; Logistics:</strong> Direct REST/SQL calls to Shopify Admin API, Metabase, Shiprocket, and Google Ads using brand-isolated <code>.env</code> secrets.</li>
+          <li><strong>AI Reasoning:</strong> Calls Gemini / configured LLM provider only for briefs, Brand Brain copy, and strategic reflections — never for raw number fetching.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 8: IS THIS ENOUGH FOR 24/7? + COST -->
+  <section class="slide" data-title="24/7 Readiness &amp; Cost">
+    <div class="eyebrow">07 · 24/7 Production Readiness &amp; Economics</div>
+    <h2>Is This Setup Enough to Run 24/7?</h2>
+    <p class="lead">
+      <strong>Yes — with one important distinction for Meta Ads.</strong> Your Cloudflare Container, R2 warehouse, Always-On agent ticks, store/shipping APIs, and web UI already run 24/7 with your laptop powered off.
+    </p>
+
+    <div class="grid-2" style="margin-bottom:16px;">
+      <div class="card green">
+        <span class="badge green">Already Running 24/7 (Laptop Off)</span>
+        <h3>Live in Cloudflare Right Now</h3>
+        <ul class="clean green">
+          <li>Web Console &amp; APIs reachable 24/7 on Cloudflare edge.</li>
+          <li>Automated Cron Triggers every 3h + nightly 06:00 IST close.</li>
+          <li>Always-On agent timer loop (verified firing live timers in Cloudflare).</li>
+          <li>Direct API pulls for Shopify, Metabase, Shiprocket, Gemini, Slack, Email.</li>
+          <li>Zero-egress R2 snapshots (32 MB multipart) restoring &amp; backing up DuckDB automatically.</li>
+        </ul>
+      </div>
+
+      <div class="card amber">
+        <span class="badge amber">One Switch Needed for Laptop-Off Meta Pulls</span>
+        <h3>Switch <code>meta.route</code> from <code>mcp</code> to <code>api</code></h3>
+        <ul class="clean amber">
+          <li><strong>Why:</strong> Claude Desktop / CLI MCP lives only on your laptop; a headless Cloudflare container cannot invoke your local Claude subscription.</li>
+          <li><strong>How (2 min once):</strong> Generate a read-only Meta System User token (<code>ads_read</code> only) in Meta Business Manager, paste it in <em>Control Plane &gt; Sources</em>, set <code>meta.route: api</code>, and update Cloudflare secrets.</li>
+          <li><strong>Result:</strong> 100% unattended 2–5s Meta pulls in the cloud 24/7, with zero dependency on your laptop.</li>
+        </ul>
+      </div>
+    </div>
+
+    <table class="spec">
+      <thead>
+        <tr>
+          <th>Cloudflare Service</th>
+          <th>Tier / Sizing</th>
+          <th>Current Usage</th>
+          <th>Monthly Cost</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Cloudflare Workers Paid</strong></td>
+          <td>Base platform + Cron Triggers + Durable Objects</td>
+          <td>Already active on your account</td>
+          <td><strong>$5.00 / mo</strong> (already paid)</td>
+        </tr>
+        <tr>
+          <td><strong>Cloudflare R2 Storage</strong></td>
+          <td>10 GB Free Tier · $0 egress forever</td>
+          <td>~316 MB compressed snapshots (3.1% of free tier)</td>
+          <td><strong>$0.00 / mo</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Cloudflare Containers</strong></td>
+          <td><code>standard-1</code> (0.5 vCPU, 4 GiB RAM, 8 GB disk, sleeps after 10m idle)</td>
+          <td>Wakes only on browser visits + 3-hour cron (~1–2h active/day)</td>
+          <td><strong>~$1.00 – $3.00 / mo</strong> extra</td>
+        </tr>
+        <tr>
+          <td><strong>Total Incremental Cost</strong></td>
+          <td>Full 24/7 Always-On Cloud + Warehouse Backup</td>
+          <td>No separate RDS, Snowflake, or VPS needed</td>
+          <td><strong>~$1 – $3 / mo</strong> on top of existing plan</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- SLIDE 9: INTERFACE & DESK MAP -->
+  <section class="slide" data-title="Interface Map">
+    <div class="eyebrow">08 · Product Surface Map</div>
+    <h2>How Every Part of the Interface Works</h2>
+    <p class="lead">
+      Every screen reads from the same DuckDB warehouse and respects the shared date bar, currency formatter, RBAC role, and profit-visibility rules.
+    </p>
+
+    <div class="grid-3">
+      <div class="card white">
+        <span class="badge blue">Home · #brand-overview</span>
+        <h3>Executive Brand Overview</h3>
+        <p>Morning Coffee strip, customizable 8-metric Executive Brand Summary (Revenue, Spend, MER, GP, Profit After Ads, Orders, Coherence, Brand Brain), and Channel Comparison Matrix. Defaults to Yesterday; loads Brand Brain pulse asynchronously.</p>
+      </div>
+
+      <div class="card white">
+        <span class="badge blue">Paid Media · #today / #manager</span>
+        <h3>Meta Ads, Actions &amp; Simulator</h3>
+        <p>Live campaign/adset/ad performance, budget pacing, fatigue detection, what-if rule simulator, Profit-to-Meta CAPI dry-run/status, and 1-click Approval Queue for any proposed pause or scale action.</p>
+      </div>
+
+      <div class="card white">
+        <span class="badge violet">Growth Desks</span>
+        <h3>Creative · Retention · SEO · Landing</h3>
+        <p>Unified on <code>desk_common.py</code> + Brand Brain grounding. Generates static/video creative briefs, retention flows, SEO content, and landing-page rewrites — strictly <strong>draft-only</strong> so nothing sends unapproved.</p>
+      </div>
+
+      <div class="card white">
+        <span class="badge green">Operations · #founder / #stock</span>
+        <h3>Founder P&amp;L, COGS &amp; Inventory</h3>
+        <p>SKU-level landed COGS, post-purchase RTO/return/shipping loss accounting, break-even ROAS calculation, stock-out ad pause proposals, and 1-click formatted Excel P&amp;L export.</p>
+      </div>
+
+      <div class="card white">
+        <span class="badge violet">Intelligence · #brandbrain</span>
+        <h3>Brand Brain &amp; Coherence</h3>
+        <p>9 canonical brand truth files (positioning, ICP, proof, tone, offers, guardrails) plus automated 5-dimension Coherence audits checking Ad Copy ↔ Audience Targeting ↔ Landing Page alignment.</p>
+      </div>
+
+      <div class="card accent">
+        <span class="badge blue">System · #control-center/cloud</span>
+        <h3>Control Plane &amp; 24/7 Cloud Toggle</h3>
+        <p>Switch cleanly between <strong>Local Only</strong> and <strong>24/7 Cloud</strong> per brand, inspect the live Readiness Checklist, follow the 5-step guided setup, save write-only secrets to <code>.env</code>, and push/pull R2 snapshots in 1 click.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 10: SECURITY & VERIFICATION -->
+  <section class="slide" data-title="Security &amp; Guards">
+    <div class="eyebrow">09 · Hardening, Isolation &amp; Formal Verification</div>
+    <h2>Security, Isolation &amp; Unbypassable Quality Locks</h2>
+    <p class="lead">
+      Multi-brand agencies and founders can safely run on one engine because tenant isolation, secret hygiene, and all 8 Golden User Paths are mechanically enforced in CI.
+    </p>
+
+    <div class="grid-2">
+      <div class="card white">
+        <span class="badge green">Tenant &amp; Secret Isolation</span>
+        <h3>Strict Brand Wall</h3>
+        <ul class="clean green">
+          <li><strong>Zero Cross-Brand Reads:</strong> Every brand has its own <code>clients/&lt;brand&gt;/warehouse.duckdb</code>, <code>alwayson.db</code>, <code>memory/</code>, and <code>.env</code>.</li>
+          <li><strong>Zero Secrets in R2 or Git:</strong> <code>r2_sync.py</code> explicitly excludes <code>.env</code>, <code>.people_salt</code>, <code>.console_password.json</code>, and session files from snapshots.</li>
+          <li><strong>Ephemeral Cloud Hydration:</strong> On Cloudflare cold boot, Wrangler encrypted secrets hydrate container-local <code>.env</code> and PBKDF2 password hashes (mode <code>0600</code>) in ephemeral container storage only.</li>
+          <li><strong>RBAC &amp; Profit Scrubbing:</strong> 4 roles (<code>viewer &lt; editor &lt; guide &lt; owner</code>) plus server-side stripping of COGS, margin, and profit keys when hidden from team members.</li>
+        </ul>
+      </div>
+
+      <div class="card white">
+        <span class="badge violet">Correctness Guarantees</span>
+        <h3>8 Locked Golden Paths + CI Gates</h3>
+        <ul class="clean">
+          <li><strong>Formal TLA+ Specs (GP-1 to GP-8):</strong> Auth/Brand Wall, Onboarding/Sync, Decision Ledger, Always-On Memory, Launch/CAPI/Sim, Brand Brain, Growth Draft Safety, and Founder/Desktop all have TLC-verified specs + broken-invariant counterexamples.</li>
+          <li><strong>Drift Lock (<code>specs/drift_lock.json</code>):</strong> CI blocks any unreviewed drift between core code and formal specs.</li>
+          <li><strong>Zero-Bypass Linters:</strong> <code>ruff</code>, <code>pyright</code> (0 errors), <code>oxlint</code>, <code>ast-grep</code>, and custom ADR guards forbid <code># noqa</code>, <code># type: ignore</code>, or skipped tests.</li>
+          <li><strong>Integrity Checks:</strong> Every R2 snapshot is SHA-256 verified on restore; path traversal entries are rejected; episodic ledger entries are hash-chained.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footbar">
+  <div class="toc-dots" id="tocDots"></div>
+  <div class="kbd-hint">Navigate: <kbd>←</kbd> <kbd>→</kbd> or <kbd>Space</kbd> · <kbd>Ctrl+P</kbd> for PDF</div>
+</footer>
+
+<script>
+(() => {
+  const slides = Array.from(document.querySelectorAll(".slide"));
+  const counter = document.getElementById("slideCounter");
+  const fill = document.getElementById("progressFill");
+  const prevBtn = document.getElementById("prevBtn");
+  const nextBtn = document.getElementById("nextBtn");
+  const toc = document.getElementById("tocDots");
+  let idx = 0;
+
+  slides.forEach((s, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toc-btn";
+    btn.textContent = `${String(i + 1).padStart(2, "0")} ${s.dataset.title || ""}`;
+    btn.onclick = () => show(i);
+    toc.appendChild(btn);
+  });
+
+  const tocBtns = Array.from(toc.querySelectorAll(".toc-btn"));
+
+  function show(n) {
+    idx = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, i) => s.classList.toggle("active", i === idx));
+    tocBtns.forEach((b, i) => b.classList.toggle("active", i === idx));
+    counter.textContent = `${String(idx + 1).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`;
+    fill.style.width = `${((idx + 1) / slides.length) * 100}%`;
+    prevBtn.disabled = idx === 0;
+    nextBtn.disabled = idx === slides.length - 1;
+    slides[idx].scrollTop = 0;
+    if (tocBtns[idx]) tocBtns[idx].scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    try { history.replaceState(null, "", `#slide-${idx + 1}`); } catch (e) { /* noop */ }
+  }
+
+  prevBtn.onclick = () => show(idx - 1);
+  nextBtn.onclick = () => show(idx + 1);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { e.preventDefault(); show(idx + 1); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); show(idx - 1); }
+    else if (e.key === "Home") { e.preventDefault(); show(0); }
+    else if (e.key === "End") { e.preventDefault(); show(slides.length - 1); }
+  });
+
+  const m = location.hash.match(/^#slide-(\d+)$/);
+  show(m ? parseInt(m[1], 10) - 1 : 0);
+})();
+</script>
+</body>
+</html>

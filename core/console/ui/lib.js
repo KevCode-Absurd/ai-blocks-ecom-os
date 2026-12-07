@@ -1080,8 +1080,13 @@
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
-    refreshLive: ({ full = false } = {}) => (full ? startGlobalSync() : (syncMeta.stale ? startReconcileSync() : startLiveTodaySync({ quiet: false, force: true }))),
+    refreshLive: ({ full = false, scope = null } = {}) => {
+      const targetScope = scope || pageScope(state.screen);
+      if (full) return startGlobalSync();
+      return syncMeta.stale ? startReconcileSync() : startLiveTodaySync({ quiet: false, force: true, scope: targetScope });
+    },
     reconcileYesterday: (opts) => startReconcileSync(opts),
+    pageScope: (screenId) => pageScope(screenId || state.screen),
     getSyncState: () => getSyncStateSnapshot(),
     reportSyncTime: (iso) => reportSyncTime(iso),
     openAddBrand: () => openAddBrandModal(),
@@ -1455,6 +1460,7 @@
       if (moneyOff(id)) empty(page, { title: "Hidden by the owner", hint: "Costs and profit are private on this console.", icon: "empty" });
       else {
         await sc.render(page, ctx());
+        if (changed && my === state.token && usesDates) maybeRefreshPage(id);
         const CONSOLIDATED = {
           approvals: ["#actions", "Actions Queue"],
           sources: ["#control-center/env", "Control Plane"],
@@ -1680,17 +1686,20 @@
     state.rangeText && state.rangeText();
     try { dispatchEvent(new CustomEvent("aib:range-changed", { detail: state.range })); } catch (e) { /* noop */ }
     show({ keep: true });
+    if (state.range && state.range.live && !(state.brand && state.brand.demo)) {
+      startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300, scope: pageScope(state.screen) });
+    }
   }
 
-  /** The date picker in the page header, laid out like Ads Manager's: a button naming the range ("Today: 29 Nov 2026")
+  /** The date picker in the page header, laid out like Ads Manager's: a button naming the range ("Yesterday: 6 Dec 2026")
       opens a panel with recently used and all presets on the left, a two-month calendar on the right (click a start
       day, then an end day), a preset menu with two date fields, and Cancel / Update. Update applies it to every screen
-      that reads dates. It opens on Settings > Appearance > "Opens on" (Today unless changed); a pick lasts for this tab. */
+      that reads dates. Defaults to Yesterday (instant from DuckDB); clicking Today pulls fresh live metrics on demand. */
   function buildRange() {
     const el = document.getElementById("range");
     let custom = null;
     try { custom = JSON.parse(sess.get("aib-range-custom") || "null"); } catch (e) { custom = null; }
-    let opens = (window.K && window.K.prefs && window.K.prefs.get("opens")) || "today";
+    let opens = (window.K && window.K.prefs && window.K.prefs.get("opens")) || "yesterday";
     const lagDays = state.brand && state.brand.data_to ? Math.max(0, dates.days(state.brand.data_to, todayIso()) - 1) : 0;
     if ((opens === "today" || opens === "yesterday") && ((state.brand && state.brand.demo) || lagDays > 1)) opens = "7d";
     state.range = computeRange(sess.get("aib-range-pick") || opens, custom);
@@ -1925,30 +1934,59 @@
       ].filter(Boolean).join("\n"),
     };
   }
-  async function startLiveTodaySync({ quiet = false, force = true, maxAgeSec = 300 } = {}) {
+  const SCOPE_LABELS = {
+    overview: "homepage KPIs",
+    meta: "Meta Ads",
+    stock: "store & stock",
+    google: "Google & web",
+    full: "all sources",
+  };
+  const SCOPE_LAST_TRY = {};
+  function pageScope(screenId) {
+    const sid = String(screenId || state.screen || "brand-overview");
+    if (sid === "brand-overview") return "overview";
+    if (sid === "today" || sid === "manager" || sid === "profit" || sid === "pacing" || sid === "mix") return "meta";
+    if (sid === "founder" || sid === "stock" || sid === "inventory") return "stock";
+    if (sid === "google-overview") return "google";
+    return "overview";
+  }
+  function maybeRefreshPage(screenId) {
+    if (syncRunning || (state.brand && state.brand.demo)) return;
+    if (!state.range || !state.range.live) return;
+    const scope = pageScope(screenId);
+    const last = SCOPE_LAST_TRY[scope] || 0;
+    if (Date.now() - last < 120e3) return;
+    SCOPE_LAST_TRY[scope] = Date.now();
+    startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300, scope });
+  }
+  async function startLiveTodaySync({ quiet = false, force = true, maxAgeSec = 300, scope = null } = {}) {
     if (syncRunning) return;
+    const effScope = scope || pageScope(state.screen);
     syncRunning = true;
-    syncMeta.stage = "live";
+    syncMeta.stage = SCOPE_LABELS[effScope] || "live";
+    syncMeta.scope = effScope;
     syncQuiet = !!quiet;
     emitSyncState();
     repaintTape();   // only the running state changed: no new reads
     try {
-      const res = await api("/api/desk/sync/live", { method: "POST", body: { force, max_age_sec: maxAgeSec } });
+      const res = await api("/api/desk/sync/live", { method: "POST", body: { force, max_age_sec: maxAgeSec, scope: effScope } });
       if (res && res.skipped) {
         syncRunning = false;
         syncMeta.stage = "";
+        syncMeta.scope = "";
         syncQuiet = false;
         emitSyncState();
         buildTape();
         return;
       }
-      if (!quiet) toast("Refreshing live data…", "ok");
+      if (!quiet) toast(`Refreshing ${SCOPE_LABELS[effScope] || "live data"}…`, "ok");
       pollLiveTodaySync();
     } catch (e) {
       syncRunning = false;
       syncMeta.stage = "";
+      syncMeta.scope = "";
       syncQuiet = false;
-      if (!quiet) toast(e.message || "Could not refresh live Meta data", "err");
+      if (!quiet) toast(e.message || "Could not refresh live data", "err");
       emitSyncState();
       buildTape();
     }
@@ -2019,7 +2057,7 @@
       const needsLive = sy.on_open_due != null ? !!sy.on_open_due : (!sy.today_live_fresh || !sy.today_live_has_campaigns);
       if (needsLive) {
         sess.set(key, String(Date.now()));
-        startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300 });
+        startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300, scope: pageScope(state.screen) });
       }
     } catch (e) { /* keep boot quiet */ }
   }

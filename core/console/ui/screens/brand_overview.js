@@ -39,6 +39,8 @@
     const coh = pulse.coherence || {};
     const hidden = !!(d.money_hidden || UI.moneyHidden);
 
+    const syncSt = UI.getSyncState ? UI.getSyncState() : null;
+    const isBootLoading = Boolean(!d.has_data && syncSt && syncSt.running);
     const catalog = [
       {
         id: "store_revenue",
@@ -48,10 +50,11 @@
         make: () => ({
           label: K.label("Store Revenue", "Total store sales in the selected window across paid and organic channels. [[store-sales]]"),
           num: ok(o.store_revenue) ? o.store_revenue : null,
-          value: ok(o.store_revenue) ? undefined : DASH,
+          value: ok(o.store_revenue) ? undefined : (isBootLoading ? undefined : DASH),
+          loading: !ok(o.store_revenue) && isBootLoading,
           fmt: (v) => fmt.inr(v),
           delta: sc.revenue,
-          sub: ok(o.store_orders) ? `${fmt.num(o.store_orders)} orders` : "Store truth",
+          sub: ok(o.store_orders) ? `${fmt.num(o.store_orders)} orders` : (isBootLoading ? "Pulling store truth" : "Store truth"),
           spark: S.map((r) => r.store_revenue),
         }),
       },
@@ -63,10 +66,11 @@
         make: () => ({
           label: K.label("Total Ad Spend", "Combined spend across Meta, Google Ads, and imported paid channels. [[ad-spend]]"),
           num: ok(o.total_ad_spend) ? o.total_ad_spend : null,
-          value: ok(o.total_ad_spend) ? undefined : DASH,
+          value: ok(o.total_ad_spend) ? undefined : (isBootLoading ? undefined : DASH),
+          loading: !ok(o.total_ad_spend) && isBootLoading,
           fmt: (v) => fmt.inr(v),
           good: "none",
-          sub: ok(o.meta_spend_share) ? `Meta ${fmt.pct(o.meta_spend_share)}` : (d.google_connected ? "Meta + Google" : "Meta only"),
+          sub: ok(o.meta_spend_share) ? `Meta ${fmt.pct(o.meta_spend_share)}` : (isBootLoading ? "Pulling ad spend" : (d.google_connected ? "Meta + Google" : "Meta only")),
           spark: S.map((r) => r.total_spend),
         }),
       },
@@ -131,8 +135,8 @@
         group: "OS Pulse",
         make: () => ({
           label: K.label("Coherence Score", "5-dimension alignment across Ad Copy, Targeting, and Landing Pages."),
-          value: pulse.pending ? DASH : (coh.audited && coh.score != null ? `${coh.score}%` : "Not audited"),
-          sub: pulse.pending ? "Loading" : (coh.audited ? (coh.open_mismatches ? `${coh.open_mismatches} open` : "Aligned") : "Run audit"),
+          value: pulse.pending ? h("span", { class: "k-kpi-line", "aria-label": "Loading coherence score" }) : (coh.audited && coh.score != null ? `${coh.score}%` : "Not audited"),
+          sub: pulse.pending ? "Checking alignment" : (coh.audited ? (coh.open_mismatches ? `${coh.open_mismatches} open` : "Aligned") : "Run audit"),
         }),
       },
       {
@@ -142,8 +146,8 @@
         group: "OS Pulse",
         make: () => ({
           label: K.label("Brand Brain", "Grounding score across the 9 canonical Brand Brain documents."),
-          value: !pulse.pending && bb.score != null ? `${bb.score}/100` : DASH,
-          sub: `${bb.files_ok || 0}/${bb.files_total || 9} files`,
+          value: pulse.pending ? h("span", { class: "k-kpi-line", "aria-label": "Loading Brand Brain score" }) : (bb.score != null ? `${bb.score}/100` : DASH),
+          sub: pulse.pending ? "Checking docs" : `${bb.files_ok || 0}/${bb.files_total || 9} files`,
         }),
       },
       {
@@ -232,6 +236,7 @@
         verdict,
         action: { label: "Meta Overview ->", href: "#today" },
       },
+      loading: Boolean(pulse.pending),
       verdict,
       status,
       say: sayParts.join(" · ") || "Overall Brand executive view across store, paid media, GA4, and OS desks.",

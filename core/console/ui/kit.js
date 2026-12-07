@@ -777,7 +777,10 @@
   function metric(n) {
     const v = h("b", { class: "num" });
     if (hid(v, n.label, n.num, n.value)) { /* shown as hidden */ }
-    else if (ok(n.num) && n.fmt) countUp(v, +n.num, n.fmt, { key: n.id ? "tk-" + n.id : null }); else v.textContent = n.value ?? "—";
+    else if (ok(n.num) && n.fmt) countUp(v, +n.num, n.fmt, { key: n.id ? "tk-" + n.id : null });
+    else if (n.value instanceof Node) v.replaceChildren(n.value);
+    else if (n.loading) v.replaceChildren(h("span", { class: "k-kpi-line", "aria-label": "Loading metric" }));
+    else v.textContent = n.value ?? "—";
     const sp = n.spark && n.spark.filter(ok).length > 1
       ? html(UI.charts.spark(n.spark, { labels: n.labels, fmt: n.sparkFmt || n.fmt || fmt.num, w: 132, h: 26, color: "var(--accent)" })) : null;
     return h("div", { class: "k-tn", dataset: n.id ? { metric: n.id } : null },
@@ -788,7 +791,7 @@
   /** K.takeaway: the screen's metric header. Optional plain-English `headline` strip sits above 3-6+ headline metrics +
       one short status label with an (i). Supports direct drag-and-drop reordering and Edit metrics drawer on every screen.
       Backward compatible: `say` stays inside the status (i) tooltip. */
-  function takeaway({ headline, say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5, metricsKey, catalog, defaults, editable = true, editLabel } = {}) {
+  function takeaway({ headline, say, verdict = "neutral", chip: word0, status, numbers = [], action, more, notes = [], id, tools = [], max = 5, metricsKey, catalog, defaults, editable = true, editLabel, loading = false } = {}) {
     const hashScreen = String(location.hash || "#today").replace(/^#/, "").split(/[/?]/)[0] || "screen";
     const mKey = normMetricKey(metricsKey || id || ("tk-" + hashScreen));
     const hasCatalog = Array.isArray(catalog) && catalog.length > 0;
@@ -858,7 +861,9 @@
       }, html(SLIDERS_ICO), h("span", null, editLabel || "Edit metrics"))
       : null;
 
+    const loadLine = h("div", { class: ["k-load-line", (loading || (UI.getSyncState && UI.getSyncState().running)) && "is-on"], "aria-hidden": "true" });
     const sec = h("section", { class: ["k-take", "k-" + verdict, hdNode && "has-hd", "k-in"], "aria-label": "Headline metrics", dataset: id ? { card: id } : null },
+      loadLine,
       hdNode,
       numsWrap,
       h("div", { class: "k-tside" }, st,
@@ -866,6 +871,13 @@
         act || more || toolList.length || editBtn
           ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null, ...toolList, editBtn)
           : null));
+
+    const onSyncLine = () => {
+      if (!sec.isConnected) { removeEventListener("aib:sync-state", onSyncLine); return; }
+      const s = UI.getSyncState ? UI.getSyncState() : null;
+      loadLine.classList.toggle("is-on", Boolean(loading || (s && s.running)));
+    };
+    addEventListener("aib:sync-state", onSyncLine);
 
     function renderNums() {
       const chosenIds = getIds();
@@ -2113,6 +2125,7 @@
       }, h("span", { html: QCARET_ICO }));
       refWrap.append(refBtn, moreBtn);
 
+      const barLine = h("div", { class: "k-load-line k-load-line--bot", "aria-hidden": "true" });
       const syncUi = () => {
         const s = UI.getSyncState ? UI.getSyncState() : null;
         if (!s) return;
@@ -2121,7 +2134,8 @@
         refBtn.disabled = !!s.running;
         moreBtn.disabled = !!s.running;
         refBtn.classList.toggle("is-spinning", !!s.running);
-        refLbl.textContent = s.running ? "Refreshing…" : "Refresh";
+        refLbl.textContent = s.running ? (s.stage ? `Refreshing ${s.stage}…` : "Refreshing…") : "Refresh";
+        barLine.classList.toggle("is-on", !!s.running);
       };
       syncUi();
       const onSync = () => {
@@ -2135,6 +2149,8 @@
       }, 30000);
 
       right.append(timeEl, refWrap);
+      bar = h("div", { class: "k-qbar", style: { position: "relative", overflow: "hidden" } }, pills, right, barLine);
+      return bar;
     }
 
     bar = h("div", { class: "k-qbar" }, pills, right);

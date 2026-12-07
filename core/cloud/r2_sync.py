@@ -10,6 +10,7 @@ Why local NVMe DuckDB + R2 snapshots instead of a remote SQL warehouse:
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import io
@@ -473,14 +474,16 @@ def pack_brand_snapshot(brand_root: Path) -> tuple[bytes, int]:
                         files.append(rp)
 
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=5) as tf:
-        for rp in sorted(set(files)):
-            full = root / rp
-            info = tf.gettarinfo(str(full), arcname=rp.as_posix())
-            if not info.isfile():
-                continue
-            with full.open("rb") as fh:
-                tf.addfile(info, fh)
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=5, mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w") as tf:
+            for rp in sorted(set(files)):
+                full = root / rp
+                info = tf.gettarinfo(str(full), arcname=rp.as_posix())
+                if not info.isfile():
+                    continue
+                info.mtime = 0
+                with full.open("rb") as fh:
+                    tf.addfile(info, fh)
     return buf.getvalue(), len(set(files))
 
 

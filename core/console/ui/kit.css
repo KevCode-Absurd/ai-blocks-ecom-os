@@ -42,7 +42,16 @@
 .k-chip svg[viewBox="0 0 12 12"] { fill:currentColor; stroke:none; }
 
 /* ------------------------------------------------------------------ the metric header (K.takeaway) */
-.k-take { min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:stretch; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; }
+.k-take { position:relative; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:stretch; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; }
+/* Indeterminate sliding hairline loader ("line with a beam gliding along it") */
+.k-load-line { position:absolute; left:0; right:0; top:0; height:2px; overflow:hidden; pointer-events:none; z-index:4; background:color-mix(in srgb, var(--accent) 14%, transparent); opacity:0; transition:opacity 180ms var(--ease); }
+.k-load-line.is-on { opacity:1; }
+.k-load-line::after { content:""; position:absolute; top:0; bottom:0; left:-40%; width:40%; border-radius:2px; background:linear-gradient(90deg, transparent 0%, var(--accent) 45%, color-mix(in srgb, var(--accent) 75%, #fff) 60%, transparent 100%); animation:k-line-slide 1.25s cubic-bezier(.4, 0, .2, 1) infinite; }
+.k-load-line--bot { top:auto; bottom:0; }
+.k-kpi-line { display:block; position:relative; height:3px; width:min(96px, 78%); margin:11px 0 10px; border-radius:3px; overflow:hidden; background:color-mix(in srgb, var(--line-2) 70%, transparent); }
+.k-kpi-line::after { content:""; position:absolute; inset:0; left:-55%; width:55%; border-radius:3px; background:linear-gradient(90deg, transparent, var(--accent), transparent); animation:k-line-slide 1.15s cubic-bezier(.4, 0, .2, 1) infinite; }
+@keyframes k-line-slide { 0% { left:-45%; } 100% { left:105%; } }
+@media (prefers-reduced-motion: reduce) { .k-load-line::after, .k-kpi-line::after { animation:none; left:0; width:100%; opacity:.55; } }
 .k-headline { grid-column:1 / -1; display:flex; align-items:center; gap:10px; padding:11px 16px; border-bottom:1px solid var(--line); background:var(--panel-2); }
 .k-hd-dot { width:7px; height:7px; border-radius:50%; flex:none; background:var(--neutral); }
 .k-headline.k-good .k-hd-dot { background:var(--up); }

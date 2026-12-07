@@ -515,28 +515,62 @@ def status(root: Path) -> dict:
     }
 
 
+PAGE_SCOPES = ("overview", "meta", "stock", "google", "full")
+
+
 def trigger_live(root: Path, body: dict | None = None) -> dict:
-    """Fast live Meta sync: active campaigns/adsets/ads + today's account & campaign metrics + store orders.
+    """Fast page-priority live sync: refreshes the active screen's Tier-1 metrics first.
+
+    Scopes:
+      - ``overview`` (Homepage): Tier-1 numeric KPIs only (account spend/revenue + store orders) for fastest paint;
+        skips heavy live campaign/adset tree until the user opens an Ads screen.
+      - ``meta`` (Meta Ads / Manager): Tier-1 numbers + live campaign/adset/ad active status.
+      - ``stock`` (Founder / Inventory): Tier-1 numbers + background read-only stock pull when configured.
+      - ``google`` (Google Ads / GA4): Tier-1 numbers.
     Skips if already fresh within max_age_sec unless force=True."""
     from core.console import live_today
     root = Path(root)
     body = body or {}
+    scope = str(body.get("scope") or "meta").strip().lower()
+    if scope not in PAGE_SCOPES:
+        scope = "meta"
+    if scope == "full":
+        return trigger_all(root, body)
+
+    include_status = scope != "overview"
     force = bool(body.get("force", True))
     max_age = int(body.get("max_age_sec") or 300)
     fresh = _source_freshness(root)
+    status_fresh = (
+        True
+        if not include_status
+        else (fresh.get("live_status_age_sec") is not None and fresh["live_status_age_sec"] <= max_age)
+    )
     already_fresh = (
         not force
         and fresh.get("today_live_fresh")
-        and fresh.get("today_live_has_campaigns")
+        and (scope == "overview" or fresh.get("today_live_has_campaigns"))
         and fresh.get("today_live_age_sec") is not None
         and fresh["today_live_age_sec"] <= max_age
-        and fresh.get("live_status_age_sec") is not None
-        and fresh["live_status_age_sec"] <= max_age
+        and status_fresh
     )
     if already_fresh:
-        return {**status(root), "started": False, "skipped": True, "reason": "already_fresh"}
-    snap = live_today.refresh(root, include_live_status=True)
-    return {**status(root), "started": snap.get("state") == "running", "skipped": False, "live": snap}
+        return {**status(root), "started": False, "skipped": True, "reason": "already_fresh", "scope": scope}
+    snap = live_today.refresh(root, include_live_status=include_status)
+    if scope == "stock":
+        try:
+            from core.engine import stock as stock_mod
+            threading.Thread(target=lambda: stock_mod.pull(root), name=f"stock-refresh-{root.name}", daemon=True).start()
+        except Exception:
+            pass
+    return {
+        **status(root),
+        "started": snap.get("state") == "running",
+        "skipped": False,
+        "scope": scope,
+        "priority": "tier1_kpis" if scope == "overview" else "page_live",
+        "live": snap,
+    }
 
 
 def trigger_all(root: Path, body: dict | None = None) -> dict:
