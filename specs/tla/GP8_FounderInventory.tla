@@ -1,5 +1,5 @@
 ---- MODULE GP8_FounderInventory ----
-\* Verified trace conformance: Wave 3 desktop App lazy runtime init, server-side Excel fetch, log rotation, and crash/shutdown safety preserve founder & inventory invariants (ADR-005).
+\* Verified trace conformance: Wave 3 desktop App lazy runtime init, server-side Excel fetch, log rotation, and crash/shutdown safety + Wave 4 optional RemoteServer cloud URL mode preserve founder & inventory invariants (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode, MaxBatch

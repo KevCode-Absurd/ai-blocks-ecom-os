@@ -358,6 +358,7 @@ GET_ROUTES: dict[str, GetHandler] = {
     "knowledge": _get_signal("knowledge"),
     "compliance": _get_signal("compliance"),
     "log": _get_signal("log"),
+    "cloud/status": lambda c, _q: __import__("core.cloud.runtime", fromlist=["status_snapshot"]).status_snapshot(c.root.parent),
 }
 
 
@@ -706,6 +707,12 @@ POST_ROUTES: dict[str, PostHandler] = {
     "goals/test": _post_locked(lambda c, b: api.goals_test(c.root, c.sim_fn(), b)),
     "goals/set": _post_locked(lambda c, b: api.goals_set(c.root, c.sim_fn(), b, c.by)),
     "curves/plan": _post_curves_plan,
+    "cloud/backup": lambda c, b: {
+        "ok": True,
+        "backups": __import__("core.cloud.runtime", fromlist=["backup_all_brands"]).backup_all_brands(
+            c.root.parent, force=bool(b.get("force"))
+        ),
+    },
 }
 
 

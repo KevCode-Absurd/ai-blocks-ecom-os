@@ -1,0 +1,26 @@
+# Cloudflare Containers + Docker image for AI Blocks D2C OS (24/7 Cloud Mode)
+# Builds from repository root:
+#   docker build -f deploy/cloudflare/Dockerfile -t aiblocks-d2c-os-cloud .
+FROM python:3.11-slim
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8767 \
+    AIB_HOST=0.0.0.0 \
+    AIB_CLIENTS_DIR=/app/clients \
+    AIB_TICK_SEC=60
+
+COPY pyproject.toml README.md ./
+COPY core ./core
+COPY agents ./agents
+COPY knowledge ./knowledge
+COPY clients/example-brand ./clients/example-brand
+
+RUN pip install --no-cache-dir -e .
+
+EXPOSE 8767
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8767') + '/healthz', timeout=3)"
+
+ENTRYPOINT ["python", "-m", "core.cloud", "run"]

@@ -591,6 +591,24 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 origin = self.headers.get("Origin")
                 if origin and (origin == "null" or urlparse(origin).netloc != (self.headers.get("Host") or "")):   # another site posting here
                     return self._send(403, {"error": "A page from another site may not change this console.", "needs": need})
+                if u.path == "/api/cloud/cron":   # scheduled cloud trigger (Cloudflare Cron / external scheduler); fails closed
+                    from dataclasses import asdict
+                    from core.cloud import r2_sync, runtime as cloud_runtime
+
+                    provided = self.headers.get("X-Cloud-Cron-Secret") or ""
+                    if not cloud_runtime.verify_cron_secret(provided):
+                        return self._send(403, {"error": "Invalid or unconfigured cloud cron secret."})
+                    mode_raw = str(body.get("mode") or q.get("mode") or "refresh").strip().lower()
+                    if mode_raw not in ("refresh", "nightly", "tick"):
+                        return self._send(400, {"error": "mode must be refresh, nightly, or tick"})
+                    brand_ids = body.get("brands") if isinstance(body.get("brands"), list) else None
+                    res = cloud_runtime.run_cron_pass(
+                        R().parent,
+                        mode=mode_raw,
+                        cfg=r2_sync.SnapshotConfig.from_env(),
+                        brand_ids=[str(x) for x in brand_ids] if brand_ids else None,
+                    )
+                    return self._send(200 if res.ok else 500, asdict(res))
                 if u.path == "/login":   # the web link's sign-in: the console password, a few tries per address
                     if not access.password_info(R())["set"]:
                         return self._send(403, {"error": "No console password is set. On the computer that runs the console: "

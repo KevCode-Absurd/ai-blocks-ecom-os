@@ -204,6 +204,55 @@ class _Running:
     """ProcServer.httpd while its process answers: App only asks whether a server is up."""
 
 
+class RemoteServer(Server):
+    """Connects the Desktop App directly to a 24/7 Cloud Console URL instead of spawning local Python/DuckDB."""
+
+    def __init__(self, cloud_url: str, timing: Timing):
+        super().__init__(0, timing)
+        clean = cloud_url.strip().rstrip("/")
+        if not clean.startswith(("http://", "https://")):
+            raise ValueError(f"cloud URL must start with http:// or https://, got {cloud_url!r}")
+        self._base_url = clean
+
+    @property
+    def url(self) -> str:
+        return self._base_url
+
+    def brand_root(self) -> Path | None:
+        return None
+
+    def start(self, brand: Path | None) -> None:
+        self.ready.clear()
+        self.error = None
+        self.thread = threading.Thread(target=self._probe, name="cloud-server-probe", daemon=True)
+        self.thread.start()
+
+    def _probe(self) -> None:
+        import urllib.request
+
+        health = f"{self._base_url}/healthz"
+        last_err = "The cloud console did not answer."
+        for attempt in range(6):
+            if attempt:
+                time.sleep(min(2.0, 0.4 * attempt))
+            try:
+                req = urllib.request.Request(health, headers={"User-Agent": "AIBlocks-D2C-OS-Desktop/1.0"})
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    if 200 <= resp.status < 400:
+                        self.httpd = _Running()
+                        self.timing.mark("server_ready")
+                        self.ready.set()
+                        return
+                    last_err = f"Cloud console returned HTTP {resp.status} at {health}"
+            except Exception as exc:
+                last_err = f"Could not reach cloud console at {self._base_url}: {exc}"
+        self.error = last_err
+        self.ready.set()
+
+    def stop(self) -> None:
+        self.httpd = None
+
+
 def _open_rotating_log(path: Path, max_bytes: int = 1_000_000):
     """Open a log file in append mode, rotating to .1 if it exceeds max_bytes so desktop/server logs stay bounded."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -642,6 +691,15 @@ class App:
         self.settings = state.load_settings(self.home)
         self.bg = "#0B0B0C" if dark_mode() else "#FFFFFF"
         self.icon = window_icon(self.home)
+        cloud_url = (
+            getattr(self.args, "cloud_url", None)
+            or os.environ.get("AIB_CLOUD_URL")
+            or self.settings.get("cloud_url")
+            or ""
+        ).strip()
+        if cloud_url:
+            self.server = RemoteServer(cloud_url, self.timing)
+            return
         port = state.choose_port(self.args.port or self.settings.get("port"))
         self.server = (Server(port, self.timing) if os.environ.get("AIB_DESKTOP_INPROCESS")
                        else ProcServer(port, self.timing, log_dir=self.home))
@@ -779,27 +837,34 @@ class App:
                     self.window.load_html(error_page(msg))
 
             self.server.on_crash = _on_server_crash
-        brand, why = state.choose_brand(self.args.brand_folder, self.settings, state.repo_root())
-        self.brand = brand.resolve() if brand is not None else None
+        if isinstance(self.server, RemoteServer):
+            self.brand = None
+            why = "cloud"
+        else:
+            brand, why = state.choose_brand(self.args.brand_folder, self.settings, state.repo_root())
+            self.brand = brand.resolve() if brand is not None else None
         place = state.window_place(self.settings.get("window"), splash.screens())
         self.place = dict(place)
         # 0. the server's own process first: its slow imports run on another core while both windows open
+        is_remote = isinstance(self.server, RemoteServer)
         own_process = isinstance(self.server, ProcServer)
         if own_process and self.brand is not None:
             self.server.start(self.brand)
+        elif is_remote:
+            self.server.start(None)
         # 1. a plain window at once (the real one needs .NET and WebView2: about half a second)
-        label = state.brand_label(self.brand)
-        sp = splash.Splash(state.title(self.brand), f"Opening {label}" if self.brand else "Opening",
+        label = "Cloud Console" if is_remote else state.brand_label(self.brand)
+        sp = splash.Splash(state.title(self.brand), f"Opening {label}" if (self.brand or is_remote) else "Opening",
                            place, bg=self.bg, fg="#A1A1AA" if self.bg != "#FFFFFF" else "#6B6B70",
                            icon=self.icon).open()
         self.timing.mark("splash_shown")
         # 2. the in-thread server (AIB_DESKTOP_INPROCESS): its slow imports overlap with the real window loading
-        if not own_process and self.brand is not None:
+        if not own_process and not is_remote and self.brand is not None:
             self.server.start(self.brand)
         import webview
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
-        html = loading_page(label) if self.brand else first_run_page()
+        html = loading_page(label) if (self.brand or is_remote) else first_run_page()
         self.window = w = webview.create_window(
             state.title(self.brand), html=html, js_api=Api(self), width=place["width"], height=place["height"],
             x=place["x"], y=place["y"], min_size=state.MIN_SIZE, maximized=place["maximized"], background_color=self.bg,
@@ -843,7 +908,7 @@ class App:
         inst.listen(self.focus, self.quit, console_port=self.server.port, brand=str(self.brand or ""), why=why)
 
         def started():
-            if self.brand is not None:
+            if self.brand is not None or is_remote:
                 threading.Thread(target=self._go, name="desktop-go", daemon=True).start()
             inst.update(console_port=self.server.port)
 
@@ -933,6 +998,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m core.desktop", description=f"{APP_NAME}: the console in its own window")
     ap.add_argument("brand_folder", nargs="?", help="a brand folder or brand id; leave out for the last one used")
     ap.add_argument("--port", type=int, help="the local port (default: the last one, else any free one)")
+    ap.add_argument("--cloud-url", help="optional 24/7 cloud console URL (e.g. https://os.example.com); skips local server")
     ap.add_argument("--debug", action="store_true", help="the window engine's developer tools")
     ap.add_argument("--timing", help="write timings (ms after start) to this JSON file")
     ap.add_argument("--add-shortcut", action="store_true", help="add the app to the Start menu (Windows) and exit")

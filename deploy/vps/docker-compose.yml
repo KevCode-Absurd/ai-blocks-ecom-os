@@ -1,0 +1,41 @@
+# Portable 24/7 Never-Sleep VPS deployment (Oracle Cloud Always Free $0/mo, Hetzner CX23 ~$6.49/mo, or any Linux host).
+# Pairs with Cloudflare Tunnel (free HTTPS via your Cloudflare domain, zero open inbound ports) and Cloudflare R2 ($0/mo backup).
+#
+# Usage:
+#   cp deploy/vps/.env.example deploy/vps/.env
+#   docker compose -f deploy/vps/docker-compose.yml up -d --build
+services:
+  d2c-os:
+    build:
+      context: ../..
+      dockerfile: deploy/cloudflare/Dockerfile
+    container_name: aib-d2c-os
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8767:8767"
+    volumes:
+      - ../../clients:/app/clients
+    env_file:
+      - .env
+    environment:
+      PORT: "8767"
+      AIB_HOST: "0.0.0.0"
+      AIB_CLIENTS_DIR: "/app/clients"
+      AIB_TICK_SEC: "60"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8767/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: aib-d2c-os-tunnel
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    depends_on:
+      d2c-os:
+        condition: service_healthy

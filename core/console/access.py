@@ -70,6 +70,7 @@ POST_ROLES: dict[str, tuple[str, str]] = {
     "agent/state": ("owner", "Turn the always-on agent on or off"),
     "agent/send": ("owner", "Turn the agent's sending on or off"),
     "agent/setup": ("owner", "Set up the always-on agent"),
+    "cloud/backup": ("owner", "Push an immediate warehouse snapshot to Cloudflare R2 / S3 cloud backup"),
     "capi/switch": ("owner", "Turn Profit to Meta on or off (on only after every safety check passes; logged with who)"),
     "capi/test_send": ("owner", "Send one test profit event to Meta's Test events tab"),
     "capi/route": ("owner", "Choose how profit events reach Meta: this computer (batch) or the Cloudflare worker"),

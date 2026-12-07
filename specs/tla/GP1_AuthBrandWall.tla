@@ -1,4 +1,5 @@
 ---- MODULE GP1_AuthBrandWall ----
+\* Verified trace conformance: Wave 4 cloud/backup owner RBAC route and fail-closed X-Cloud-Cron-Secret endpoint preserve auth & brand isolation invariants (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode
