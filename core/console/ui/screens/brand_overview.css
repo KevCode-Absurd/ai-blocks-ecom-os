@@ -7,9 +7,11 @@
 table.bov-tbl { width:100%; border-collapse:collapse; }
 table.bov-tbl th:first-child, table.bov-tbl td:first-child { padding-left:var(--sp-4); }
 table.bov-tbl th:last-child, table.bov-tbl td:last-child { padding-right:var(--sp-4); }
+table.bov-tbl td { vertical-align:middle; }
 table.bov-tbl td.bov-ch-cell { font-weight:500; color:var(--text); white-space:nowrap; }
-table.bov-tbl td.bov-note-cell { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; color:var(--muted); font:400 12px/1.4 var(--sans); }
-.bov-ch-acts { display:inline-flex; align-items:center; gap:6px; flex:none; }
+table.bov-tbl td.bov-note-cell { color:var(--muted); font:400 12px/1.4 var(--sans); }
+.bov-note-inner { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; width:100%; }
+.bov-ch-acts { display:inline-flex; align-items:center; gap:6px; flex:none; margin-left:auto; }
 .bov-muted-dash { color:var(--faint); }
 
 /* GA4 & Search Bridge strip inside Channels card */

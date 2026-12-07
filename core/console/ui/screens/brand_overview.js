@@ -295,10 +295,10 @@
 
         const acts = isGoogleOff
           ? h("span", { class: "bov-ch-acts" },
-            h("a", { class: "btn line sm", href: "#google-overview" }, "Connect / Set up ->"),
-            h("a", { class: "btn text sm", href: "#sources" }, "Upload CSV"))
+            h("a", { class: "btn line sm", href: "#google-overview" }, "Connect"),
+            h("a", { class: "btn line sm", href: "#sources" }, "Upload CSV"))
           : (ch.id === "ga4" && !d.ga4?.connected
-            ? h("span", { class: "bov-ch-acts" }, h("a", { class: "btn text sm", href: "#sources" }, "Set up GA4"))
+            ? h("span", { class: "bov-ch-acts" }, h("a", { class: "btn line sm", href: "#sources" }, "Set up GA4"))
             : null);
 
         return h("tr", null,
@@ -308,7 +308,7 @@
           h("td", { class: "n num" }, revCell),
           h("td", { class: "n num" }, roasCell),
           h("td", { class: "n num" }, ordCell),
-          h("td", { class: "bov-note-cell" }, h("span", null, ch.note || ""), acts));
+          h("td", { class: "bov-note-cell" }, h("div", { class: "bov-note-inner" }, h("span", null, ch.note || ""), acts)));
       })));
 
     const ga4 = d.ga4 || {};
