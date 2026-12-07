@@ -76,14 +76,15 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = r2_sync.SnapshotConfig.from_env()
     if args.cmd in ("push", "pull"):
-        if cfg is None:
-            print(json.dumps({"ok": False, "error": "Set AIB_R2_BUCKET and AIB_R2_ENDPOINT (or CLOUDFLARE_ACCOUNT_ID)"}))
-            return 2
         target = _resolve_brand(args.brand, clients_dir)
+        brand_cfg = r2_sync.SnapshotConfig.from_brand(target) or cfg
+        if brand_cfg is None:
+            print(json.dumps({"ok": False, "error": "Configure R2 in Control Plane > 24/7 Cloud or set AIB_R2_BUCKET + CLOUDFLARE_ACCOUNT_ID"}))
+            return 2
         res = (
-            r2_sync.checkpoint_and_push(target, cfg, force=args.force)
+            r2_sync.checkpoint_and_push(target, brand_cfg, force=args.force)
             if args.cmd == "push"
-            else r2_sync.pull(target, cfg, force=args.force)
+            else r2_sync.pull(target, brand_cfg, force=args.force)
         )
         print(json.dumps(asdict(res), indent=2))
         return 0 if res.ok else 1

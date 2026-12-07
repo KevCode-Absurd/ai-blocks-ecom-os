@@ -1,5 +1,5 @@
 ---- MODULE GP4_AlwaysOnMemory ----
-\* Verified trace conformance: Wave 3 control_plane_routes trigger_sync wired to canonical sync_desk.trigger_live/trigger_all (ADR-005).
+\* Verified trace conformance: Wave 3 control_plane_routes trigger_sync wired to canonical sync_desk.trigger_live/trigger_all + Wave 4 local-vs-24x7 cloud connection config & R2 snapshot routes preserve always-on memory invariants (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode, MaxAiRuns

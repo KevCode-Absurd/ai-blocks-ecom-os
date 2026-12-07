@@ -99,6 +99,31 @@ class SnapshotConfig:
             prefix=(src.get("AIB_R2_PREFIX") or "d2c-os").strip().strip("/") or "d2c-os",
         )
 
+    @classmethod
+    def from_brand(cls, brand_root: Path, env: dict[str, str] | None = None) -> SnapshotConfig | None:
+        """Build R2/S3 config from ``connections.yaml`` (cloud section) + ``<brand>/.env``, falling back to process env."""
+        from core.connect import connections
+
+        root = Path(brand_root).resolve()
+        merged: dict[str, str] = dict(os.environ)
+        if env is not None:
+            merged.update(env)
+        brand_env = connections.env(root)
+        merged.update(brand_env)
+        try:
+            cloud = connections.cloud_config(root)
+        except Exception:
+            cloud = {}
+        if cloud.get("r2_bucket") and not merged.get("AIB_R2_BUCKET"):
+            merged["AIB_R2_BUCKET"] = str(cloud["r2_bucket"])
+        if cloud.get("r2_prefix") and not merged.get("AIB_R2_PREFIX"):
+            merged["AIB_R2_PREFIX"] = str(cloud["r2_prefix"])
+        if cloud.get("r2_endpoint") and not merged.get("AIB_R2_ENDPOINT"):
+            merged["AIB_R2_ENDPOINT"] = str(cloud["r2_endpoint"])
+        if cloud.get("account_id") and not merged.get("CLOUDFLARE_ACCOUNT_ID"):
+            merged["CLOUDFLARE_ACCOUNT_ID"] = str(cloud["account_id"])
+        return cls.from_env(merged)
+
 
 @dataclass(frozen=True)
 class SnapshotResult:

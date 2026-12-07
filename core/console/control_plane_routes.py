@@ -60,6 +60,10 @@ ENV_CATALOG: list[dict] = [
     {"name": "SMTP_PASSWORD", "group": "Comms & Alerts", "label": "SMTP Password / App Key", "secret": True, "hint": "App password for SMTP or Resend API key."},
     {"name": "SLACK_WEBHOOK_URL", "group": "Comms & Alerts", "label": "Slack Webhook URL", "secret": True, "hint": "Incoming webhook for daily Orchestrator/Comms alerts."},
     {"name": "WHATSAPP_API_TOKEN", "group": "Comms & Alerts", "label": "WhatsApp Business API Token", "secret": True, "hint": "Token for WhatsApp Cloud API briefs."},
+    {"name": "AIB_R2_ACCESS_KEY_ID", "group": "24/7 Cloud", "label": "Cloudflare R2 Access Key ID", "secret": True, "hint": "R2 API token Access Key ID (Object Read & Write) for $0/mo warehouse snapshots."},
+    {"name": "AIB_R2_SECRET_ACCESS_KEY", "group": "24/7 Cloud", "label": "Cloudflare R2 Secret Access Key", "secret": True, "hint": "R2 API token Secret Access Key (never leaves this computer/server)."},
+    {"name": "AIB_CRON_SECRET", "group": "24/7 Cloud", "label": "Cloud Cron Trigger Secret", "secret": True, "hint": "Shared secret header (X-Cloud-Cron-Secret) authenticating Cloudflare Cron Triggers."},
+    {"name": "CLOUDFLARE_TUNNEL_TOKEN", "group": "24/7 Cloud", "label": "Cloudflare Tunnel Token", "secret": True, "hint": "Optional: zero-port HTTPS tunnel token for Oracle Free / Hetzner 24/7 VPS mode."},
 ]
 
 DEFAULT_MCP_TEMPLATES: list[dict] = [
@@ -1256,3 +1260,342 @@ def save_guardrails(root: Path, body: dict, ctx: dict) -> dict:
     except (OSError, ValueError):
         pass
     return {"ok": True, "guardrails": updated}
+
+
+# ---------- Stage 19: Local vs. 24/7 Cloud Mode & Guided Connections Setup ----------
+
+CLOUD_PROVIDER_META: list[dict] = [
+    {
+        "id": "cloudflare",
+        "name": "Cloudflare Containers + R2 + Cron",
+        "cost": "~$0.33 - $2.00 / mo extra (on $5/mo Workers Paid)",
+        "warehouse": "Local NVMe DuckDB + Cloudflare R2 Free (10 GB, $0 egress)",
+        "summary": "Recommended if you already use Cloudflare Workers Paid. Wakes automatically on Cron Triggers every 3h + nightly close, and whenever you open the app.",
+    },
+    {
+        "id": "vps",
+        "name": "24/7 Never-Sleep VPS + Cloudflare Tunnel",
+        "cost": "$0/mo (Oracle Always Free) or ~$6.49/mo (Hetzner CX23)",
+        "warehouse": "Persistent NVMe DuckDB + Cloudflare R2 Free backup",
+        "summary": "Always hot 24/7 with zero cold starts. Runs Docker Compose + free Cloudflare Tunnel HTTPS with zero open inbound ports.",
+    },
+    {
+        "id": "azure",
+        "name": "Azure App Service Linux (B1)",
+        "cost": "~$13.14 / mo",
+        "warehouse": "Azure App Service storage + Cloudflare R2 backup",
+        "summary": "Managed container hosting with GitHub Actions deploy already wired in .github/workflows/deploy-azure-webapp.yml.",
+    },
+]
+
+
+def _cloud_setup_steps(root: Path, cfg: dict[str, object], env_map: dict[str, str], checks: list[dict]) -> list[dict]:
+    brand_id = root.name
+    provider = str(cfg.get("provider") or "cloudflare")
+    bucket = str(cfg.get("r2_bucket") or "d2c-os-warehouse")
+    acct = str(cfg.get("account_id") or "<YOUR_CLOUDFLARE_ACCOUNT_ID>")
+    url = str(cfg.get("url") or "https://os.yourdomain.com")
+    r2_ready = bool(env_map.get("AIB_R2_ACCESS_KEY_ID") and env_map.get("AIB_R2_SECRET_ACCESS_KEY"))
+    cron_ready = bool(env_map.get("AIB_CRON_SECRET"))
+    owner_ok = any(c["id"] == "owner_link" and c["ok"] for c in checks)
+    meta_ok = any(c["id"] == "meta_direct" and c["ok"] for c in checks)
+
+    steps: list[dict] = [
+        {
+            "step": 1,
+            "title": "Create an Owner login link for HTTPS access",
+            "done": owner_ok,
+            "why": "Required whenever D2C OS serves outside localhost so only invited people can view or approve changes.",
+            "command": f"python -m core.console.access add clients/{brand_id} owner@yourdomain.com owner",
+            "action_href": "#people",
+            "action_label": "Open People & Links",
+        },
+        {
+            "step": 2,
+            "title": "Switch Meta & Store to read-only Direct APIs (2-5s headless cloud sync)",
+            "done": meta_ok,
+            "why": "Direct read-only tokens pull [yesterday, today] in 2-5 seconds with zero Claude permission clicks.",
+            "command": "Add META_ACCESS_TOKEN (ads_read only) in API Keys & OAuth, then set meta.route: api in connections.yaml",
+            "action_href": "#control-center/env",
+            "action_label": "Open API Keys",
+        },
+        {
+            "step": 3,
+            "title": "Connect Cloudflare R2 Free Tier (10 GB storage, $0 egress)",
+            "done": r2_ready and bool(cfg.get("account_id") or cfg.get("r2_endpoint")),
+            "why": "Stores compressed DuckDB warehouse and always-on memory snapshots across container restarts and devices.",
+            "command": f"python -m core.cloud push clients/{brand_id}",
+        },
+    ]
+
+    if provider == "cloudflare":
+        steps.append(
+            {
+                "step": 4,
+                "title": "Deploy the Cloudflare Worker + Container + Cron Triggers",
+                "done": bool(cfg.get("url")) and cron_ready,
+                "why": "Runs intraday [yesterday, today] sync every 3 hours, nightly close at 00:30 UTC, and wakes on demand.",
+                "command": (
+                    "cd deploy/cloudflare && npm install && npx wrangler login && "
+                    "npx wrangler secret put AIB_CRON_SECRET && "
+                    f"# Set AIB_CLOUD_BRANDS=\"{brand_id}\", AIB_R2_BUCKET=\"{bucket}\", CLOUDFLARE_ACCOUNT_ID=\"{acct}\" -> npm run deploy"
+                ),
+            }
+        )
+    elif provider == "vps":
+        steps.append(
+            {
+                "step": 4,
+                "title": "Start 24/7 Docker Compose + Cloudflare Tunnel on Oracle Free or Hetzner",
+                "done": bool(cfg.get("url")),
+                "why": "Keeps DuckDB hot on NVMe 24/7 with zero cold starts and free HTTPS via Cloudflare Tunnel.",
+                "command": "cp deploy/vps/.env.example deploy/vps/.env && docker compose -f deploy/vps/docker-compose.yml --profile tunnel up -d --build",
+            }
+        )
+    else:
+        steps.append(
+            {
+                "step": 4,
+                "title": "Configure Azure App Service repository variables and deploy",
+                "done": bool(cfg.get("url")),
+                "why": "Set AZURE_WEBAPP_NAME (variable), AZURE_WEBAPP_PUBLISH_PROFILE (secret), and AIB_CLOUD_MODE=1 in App Settings.",
+                "command": "gh variable set AZURE_WEBAPP_NAME --body <your-webapp-name>",
+            }
+        )
+
+    steps.append(
+        {
+            "step": 5,
+            "title": "Open from Browser, Phone (PWA), or Windows Desktop App",
+            "done": str(cfg.get("mode")) == "cloud" and bool(cfg.get("url")),
+            "why": "Point your desktop app at the cloud URL to open instantly with zero local DuckDB locks, or switch back to Local anytime.",
+            "command": f"python -m core.desktop --cloud-url {url}",
+        }
+    )
+    return steps
+
+
+def _build_cloud_view(root: Path) -> dict:
+    from core.cloud import r2_sync, runtime as cloud_runtime
+    from core.connect import connections
+    from core.console import access
+
+    cfg = connections.cloud_config(root)
+    env_map = _parse_env_file(root / ".env")
+    try:
+        conn = connections.load(root)
+    except Exception:
+        conn = {}
+    meta_route = str((conn.get("meta") or {}).get("route") or "mcp")
+    store_route = str((conn.get("store") or {}).get("route") or "csv_drop")
+    ppl = access.load(root)
+    has_owner = any(p.get("role") == "owner" and p.get("key_hash") for p in ppl.get("people") or [])
+    db = root / "warehouse.duckdb"
+    db_mb = round(db.stat().st_size / (1024 * 1024), 2) if db.exists() else 0.0
+    r2_keys_set = bool(env_map.get("AIB_R2_ACCESS_KEY_ID") and env_map.get("AIB_R2_SECRET_ACCESS_KEY"))
+    r2_cfg = r2_sync.SnapshotConfig.from_brand(root)
+    marker = root / r2_sync.MARKER_FILE
+    last_sha = marker.read_text(encoding="utf-8").strip()[:12] if marker.exists() else None
+    last_snap_at = (
+        datetime.fromtimestamp(marker.stat().st_mtime).isoformat(timespec="seconds")
+        if marker.exists()
+        else None
+    )
+
+    checks = [
+        {
+            "id": "owner_link",
+            "label": "Owner login link (people.yaml)",
+            "ok": has_owner,
+            "detail": "Ready for HTTPS sign-in" if has_owner else "Add an owner personal link before exposing on the web",
+            "fix_href": "#people",
+        },
+        {
+            "id": "meta_direct",
+            "label": "Meta Ads direct read-only API",
+            "ok": meta_route == "api" and bool(env_map.get("META_ACCESS_TOKEN")),
+            "detail": "Direct Graph API (2-5s headless pulls)" if (meta_route == "api" and env_map.get("META_ACCESS_TOKEN")) else f"Currently '{meta_route}'; set route: api + META_ACCESS_TOKEN for fastest headless cloud pulls",
+            "fix_href": "#control-center/env",
+        },
+        {
+            "id": "store_direct",
+            "label": "Store orders & revenue connector",
+            "ok": store_route in ("metabase", "shopify_api", "woocommerce_api", "custom_api"),
+            "detail": f"Route: {store_route}",
+            "fix_href": "#control-center/env",
+        },
+        {
+            "id": "r2_storage",
+            "label": "Cloudflare R2 Free warehouse storage",
+            "ok": r2_cfg is not None and (r2_cfg.is_local or r2_keys_set),
+            "detail": f"Bucket '{r2_cfg.bucket}' configured ({db_mb} MB fits 10 GB free tier)" if r2_cfg else f"Enter Account ID, bucket, and R2 keys below ({db_mb} MB fits 10 GB free tier)",
+            "fix_href": None,
+        },
+        {
+            "id": "cron_secret",
+            "label": "Cloud Cron Trigger secret",
+            "ok": bool(env_map.get("AIB_CRON_SECRET") or os.environ.get("AIB_CRON_SECRET")),
+            "detail": "Configured (fail-closed X-Cloud-Cron-Secret)" if (env_map.get("AIB_CRON_SECRET") or os.environ.get("AIB_CRON_SECRET")) else "Optional until deploying Cloudflare Worker Cron Triggers",
+            "fix_href": None,
+        },
+    ]
+
+    status = cloud_runtime.status_snapshot(root.parent)
+    return {
+        "brand": root.name,
+        "config": cfg,
+        "runtime_mode": status.get("mode", "local"),
+        "warehouse_mb": db_mb,
+        "fits_r2_free_tier_10gb": db_mb < 9500.0,
+        "secrets_set": {
+            "AIB_R2_ACCESS_KEY_ID": bool(env_map.get("AIB_R2_ACCESS_KEY_ID")),
+            "AIB_R2_SECRET_ACCESS_KEY": bool(env_map.get("AIB_R2_SECRET_ACCESS_KEY")),
+            "AIB_CRON_SECRET": bool(env_map.get("AIB_CRON_SECRET")),
+            "CLOUDFLARE_TUNNEL_TOKEN": bool(env_map.get("CLOUDFLARE_TUNNEL_TOKEN")),
+        },
+        "last_snapshot": {"sha256_prefix": last_sha, "updated_at": last_snap_at},
+        "r2_ready": r2_cfg is not None and (r2_cfg.is_local or r2_keys_set),
+        "checks": checks,
+        "providers": CLOUD_PROVIDER_META,
+        "steps": _cloud_setup_steps(root, cfg, env_map, checks),
+        "live_status": status,
+    }
+
+
+@route_get("desk/control/cloud")
+def get_cloud_connection(root: Path, q: dict, ctx: dict) -> dict:
+    return _build_cloud_view(root)
+
+
+@route_post("desk/control/cloud/save", role="owner", write=True)
+def save_cloud_connection(root: Path, body: dict, ctx: dict) -> dict:
+    from core.common import read_yaml_object, write_yaml_atomic
+    from core.connect import connections
+
+    before = connections.cloud_config(root)
+    mode = str(body.get("mode") or before["mode"]).strip().lower()
+    provider = str(body.get("provider") or before["provider"]).strip().lower()
+    schedule = str(body.get("schedule") or before["schedule"]).strip().lower()
+    if mode not in connections.CLOUD_MODES:
+        raise ValueError(f"mode must be one of {sorted(connections.CLOUD_MODES)}")
+    if provider not in connections.CLOUD_PROVIDERS:
+        raise ValueError(f"provider must be one of {sorted(connections.CLOUD_PROVIDERS)}")
+    if schedule not in connections.CLOUD_SCHEDULES:
+        raise ValueError(f"schedule must be one of {sorted(connections.CLOUD_SCHEDULES)}")
+
+    url = str(body.get("url", before["url"]) or "").strip().rstrip("/")
+    if url and not url.startswith(("http://", "https://")):
+        raise ValueError("Cloud URL must start with http:// or https://")
+
+    updated: dict[str, object] = {
+        "mode": mode,
+        "provider": provider,
+        "url": url,
+        "r2_bucket": str(body.get("r2_bucket", before["r2_bucket"]) or "d2c-os-warehouse").strip(),
+        "r2_prefix": str(body.get("r2_prefix", before["r2_prefix"]) or "d2c-os").strip().strip("/") or "d2c-os",
+        "r2_endpoint": str(body.get("r2_endpoint", before["r2_endpoint"]) or "").strip().rstrip("/"),
+        "account_id": str(body.get("account_id", before["account_id"]) or "").strip(),
+        "auto_backup": bool(body.get("auto_backup", before["auto_backup"])),
+        "schedule": schedule,
+    }
+
+    p = root / "connections.yaml"
+    before_raw = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+    existing = read_yaml_object(p)
+    existing["cloud"] = updated
+    write_yaml_atomic(p, existing, backup=p.exists())
+
+    # Optional write-only secrets saved strictly to clients/<brand>/.env (never connections.yaml)
+    saved_secrets: list[str] = []
+    secrets_in = body.get("secrets")
+    if isinstance(secrets_in, dict):
+        allowed_cloud_keys = {
+            "AIB_R2_ACCESS_KEY_ID",
+            "AIB_R2_SECRET_ACCESS_KEY",
+            "AIB_CRON_SECRET",
+            "CLOUDFLARE_TUNNEL_TOKEN",
+        }
+        to_write = {
+            k: str(v).strip()
+            for k, v in secrets_in.items()
+            if k in allowed_cloud_keys and isinstance(v, str) and v.strip()
+        }
+        if to_write:
+            _write_env_updates(root / ".env", dict(to_write))
+            saved_secrets = sorted(to_write)
+
+    # Optionally keep Windows Desktop App settings.json aligned when toggling local <-> cloud
+    if body.get("sync_desktop"):
+        try:
+            from core.desktop import state as desk_state
+
+            home = desk_state.app_home()
+            dset = desk_state.load_settings(home)
+            if mode == "cloud" and url:
+                dset["cloud_url"] = url
+            else:
+                dset.pop("cloud_url", None)
+            desk_state.save_settings(home, dset)
+        except Exception:
+            pass
+
+    try:
+        from core.console import os_hub_routes
+
+        os_hub_routes.record_audit(
+            root,
+            actor=ctx.get("by", "owner"),
+            kind="cloud_config_save",
+            target="connections.yaml",
+            summary=f"Set runtime mode to {mode} (provider={provider}, bucket={updated['r2_bucket']})",
+            before=before,
+            after=updated,
+            rollback={"type": "file_restore", "path": "connections.yaml", "content": before_raw},
+        )
+    except (OSError, ValueError):
+        pass
+
+    return {
+        "ok": True,
+        "saved_secrets": saved_secrets,
+        "cloud": _build_cloud_view(root),
+        "message": (
+            f"Switched to 24/7 Cloud mode ({provider})."
+            if mode == "cloud"
+            else "Switched back to Local Computer mode."
+        ),
+    }
+
+
+@route_post("desk/control/cloud/sync", role="owner", write=True)
+def sync_cloud_warehouse(root: Path, body: dict, ctx: dict) -> dict:
+    from dataclasses import asdict
+    from core.cloud import r2_sync
+
+    direction = str(body.get("direction") or "push").strip().lower()
+    if direction not in ("push", "pull"):
+        raise ValueError("direction must be 'push' or 'pull'")
+    force = bool(body.get("force", False))
+    cfg = r2_sync.SnapshotConfig.from_brand(root)
+    if cfg is None:
+        raise ValueError("Cloudflare R2 is not configured yet. Save Account ID, R2 Bucket, and R2 API keys first.")
+    res = (
+        r2_sync.checkpoint_and_push(root, cfg, force=force)
+        if direction == "push"
+        else r2_sync.pull(root, cfg, force=force)
+    )
+    return {
+        "ok": res.ok,
+        "direction": direction,
+        "result": asdict(res),
+        "cloud": _build_cloud_view(root),
+        "message": (
+            f"Warehouse snapshot {res.status} ({res.files_packed} files)."
+            if direction == "push" and res.ok
+            else (
+                f"Warehouse snapshot {res.status}."
+                if res.ok
+                else (res.error or "Cloud snapshot sync failed.")
+            )
+        ),
+    }

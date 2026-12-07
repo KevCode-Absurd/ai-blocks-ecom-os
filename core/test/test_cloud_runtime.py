@@ -259,3 +259,65 @@ def test_desktop_remote_server_mode_and_rbac() -> None:
         srv.shutdown()
         srv.server_close()
         th.join(timeout=2)
+
+
+def test_connections_cloud_toggle_save_and_r2_sync(tmp_path: Path) -> None:
+    from core.connect import connections
+    from core.console import control_plane_routes as cpr
+
+    clients = tmp_path / "clients"
+    brand = _seed_brand(clients, "brand-cloud-ui")
+    r2_dir = (tmp_path / "r2_connections_store").resolve()
+    r2_dir.mkdir(parents=True, exist_ok=True)
+
+    # Default mode is strictly local
+    initial = cpr.get_cloud_connection(brand, {}, {"by": "owner"})
+    assert initial["config"]["mode"] == "local"
+    assert initial["config"]["provider"] == "cloudflare"
+    assert len(initial["providers"]) == 3
+    assert len(initial["steps"]) == 5
+
+    # Turn on 24/7 Cloud via Connections API, saving non-secret config to connections.yaml and secrets to .env
+    saved = cpr.save_cloud_connection(
+        brand,
+        {
+            "mode": "cloud",
+            "provider": "cloudflare",
+            "url": "https://os.example.com/",
+            "account_id": "acct-demo-123",
+            "r2_bucket": "brand-r2-bucket",
+            "r2_prefix": "d2c-os",
+            "r2_endpoint": r2_dir.as_uri(),
+            "schedule": "every_3h",
+            "auto_backup": True,
+            "secrets": {
+                "AIB_R2_ACCESS_KEY_ID": "test-r2-key",
+                "AIB_R2_SECRET_ACCESS_KEY": "test-r2-secret",
+                "AIB_CRON_SECRET": "test-cron-secret",
+            },
+        },
+        {"by": "owner"},
+    )
+    assert saved["ok"] is True
+    assert set(saved["saved_secrets"]) == {"AIB_CRON_SECRET", "AIB_R2_ACCESS_KEY_ID", "AIB_R2_SECRET_ACCESS_KEY"}
+    assert connections.cloud_config(brand)["mode"] == "cloud"
+    assert connections.cloud_config(brand)["url"] == "https://os.example.com"
+    # Verify secrets NEVER landed in connections.yaml
+    conn_raw = (brand / "connections.yaml").read_text(encoding="utf-8")
+    assert "test-r2-secret" not in conn_raw
+    assert "test-cron-secret" not in conn_raw
+
+    # Brand-aware SnapshotConfig picks up connections.yaml + .env automatically
+    bcfg = r2_sync.SnapshotConfig.from_brand(brand)
+    assert bcfg is not None and bcfg.bucket == "brand-r2-bucket"
+
+    # Trigger 1-click warehouse push from Connections UI endpoint
+    pushed = cpr.sync_cloud_warehouse(brand, {"direction": "push", "force": True}, {"by": "owner"})
+    assert pushed["ok"] is True
+    assert pushed["result"]["status"] == "uploaded"
+
+    # Switching back to local persists cleanly
+    back = cpr.save_cloud_connection(brand, {"mode": "local"}, {"by": "owner"})
+    assert back["ok"] is True
+    assert connections.cloud_config(brand)["mode"] == "local"
+

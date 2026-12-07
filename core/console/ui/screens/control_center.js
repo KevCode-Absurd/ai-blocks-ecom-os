@@ -7,7 +7,6 @@
   const { h, toast } = UI;
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="11" cy="18" r="2.2"/></svg>';
-  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   const S = {
     tab: "flow",
@@ -21,19 +20,20 @@
     guardrails: null,
     configs: null,
     audit: null,
+    cloud: null,
   };
 
   async function render(el, ctx) {
     const api = ctx.api || UI.api;
     const paramTab = (ctx.params && ctx.params[0]) || null;
-    if (paramTab && ["flow", "env", "mcp", "guardrails", "sync", "audit"].includes(paramTab)) S.tab = paramTab;
+    if (paramTab && ["flow", "env", "mcp", "cloud", "guardrails", "sync", "audit"].includes(paramTab)) S.tab = paramTab;
     if (ctx.params && ctx.params[1] && S.tab === "env") S.highlightKey = ctx.params[1];
 
     el.classList.add("cc-shell");
     K.skeleton(el, "dashboard");
 
     async function loadAll() {
-      const [health, env, mcp, flow, oauth, guardrails, configs, audit] = await Promise.all([
+      const [health, env, mcp, flow, oauth, guardrails, configs, audit, cloud] = await Promise.all([
         api("/api/desk/control/health"),
         api("/api/desk/control/env"),
         api("/api/desk/control/mcp"),
@@ -42,6 +42,7 @@
         api("/api/desk/control/guardrails").catch(() => ({ guardrails: {} })),
         api("/api/desk/control/configs").catch(() => ({ configs: [] })),
         api("/api/desk/control/audit?limit=40").catch(() => ({ entries: [] })),
+        api("/api/desk/control/cloud").catch(() => null),
       ]);
       S.health = health;
       S.env = env;
@@ -51,6 +52,7 @@
       S.guardrails = guardrails;
       S.configs = configs;
       S.audit = audit;
+      S.cloud = cloud;
       if (window.AIB_HEALTH_REFRESH) window.AIB_HEALTH_REFRESH(health);
       draw();
     }
@@ -371,7 +373,7 @@
             kind: "primary",
             onClick: async () => {
               let parsed = {};
-              try { parsed = JSON.parse(argsIn.value || "{}"); } catch (e) { toast("Invalid JSON arguments.", "warn"); return false; }
+              try { parsed = JSON.parse(argsIn.value || "{}"); } catch { toast("Invalid JSON arguments.", "warn"); return false; }
               try {
                 const res = await api("/api/desk/control/mcp/call", { method: "POST", body: { id: srv.id, tool: toolSel.value, args: parsed } });
                 outPre.textContent = JSON.stringify(res, null, 2);
@@ -669,6 +671,211 @@
           : h("p", { style: { margin: 0, fontSize: "12.5px", color: "var(--muted)" } }, "Every .env edit, guardrail update, YAML config change, and queued action is logged here with 1-click Undo."));
     }
 
+    function renderCloudTab() {
+      const C = S.cloud;
+      if (!C) {
+        return h("section", { class: "cc-card" }, h("p", { style: { margin: 0, color: "var(--muted)" } }, "Cloud settings are loading..."));
+      }
+      const cfg = Object.assign({
+        mode: "local",
+        provider: "cloudflare",
+        url: "",
+        r2_bucket: "d2c-os-warehouse",
+        r2_prefix: "d2c-os",
+        account_id: "",
+        auto_backup: true,
+        schedule: "every_3h",
+      }, C.config || {});
+      const isCloud = cfg.mode === "cloud";
+      const providers = C.providers || [];
+      const checks = C.checks || [];
+      const steps = C.steps || [];
+      const secretsSet = C.secrets_set || {};
+      const snap = C.last_snapshot || {};
+
+      async function saveCloudPayload(payload, btn, msg) {
+        if (btn) btn.disabled = true;
+        try {
+          const r = await api("/api/desk/control/cloud/save", { method: "POST", body: payload });
+          S.cloud = r.cloud || S.cloud;
+          toast(msg || r.message || "Cloud connection saved to connections.yaml.", "ok");
+          await loadAll();
+        } catch (e) {
+          toast(e.message || "Could not save cloud settings.", "err");
+        } finally {
+          if (btn && btn.isConnected) btn.disabled = false;
+        }
+      }
+
+      async function triggerR2Sync(direction, btn) {
+        if (btn) { btn.disabled = true; btn.dataset.old = btn.textContent; btn.textContent = direction === "push" ? "Syncing..." : "Pulling..."; }
+        try {
+          const r = await api("/api/desk/control/cloud/sync", { method: "POST", body: { direction, force: true } });
+          S.cloud = r.cloud || S.cloud;
+          toast(r.message || "Cloud snapshot synced.", r.ok ? "ok" : "err", { ms: 5000 });
+          await loadAll();
+        } catch (e) {
+          toast(e.message || "Cloud snapshot sync failed.", "err");
+        } finally {
+          if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = btn.dataset.old || "Sync"; }
+        }
+      }
+
+      const modeCard = h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Where D2C OS Runs: Local Computer vs. 24/7 Cloud"),
+          h("span", { class: ["cc-tag", isCloud ? "ok" : ""] }, isCloud ? `24/7 Cloud (${cfg.provider})` : "Local Only ($0/mo)")),
+        h("p", { style: { margin: "0 0 12px", fontSize: "12.5px", color: "var(--muted)" } },
+          "Keep everything on this computer for free, or turn on 24/7 Cloud so yesterday + today syncs, nightly close, and your Always-On agent run automatically even while your laptop is shut off."),
+        h("div", { class: "cc-cloud-modes" },
+          h("div", { class: ["cc-cloud-mode", !isCloud && "on"] },
+            h("div", { class: "cc-cloud-mode-hd" },
+              h("h4", null, "Run Locally (Default)"),
+              h("span", { class: "cc-tag" }, "$0 / mo")),
+            h("p", null, "DuckDB warehouse, syncs, and AI runs stay on this computer. Data refreshes when you open the app or press Refresh."),
+            h("button", {
+              type: "button",
+              class: !isCloud ? "btn line sm" : "btn primary sm",
+              disabled: !isCloud,
+              onclick: (e) => saveCloudPayload({ mode: "local", sync_desktop: true }, e.currentTarget, "Switched back to Local Computer mode."),
+            }, !isCloud ? "Active Mode" : "Switch to Local Only")),
+          h("div", { class: ["cc-cloud-mode", isCloud && "on"] },
+            h("div", { class: "cc-cloud-mode-hd" },
+              h("h4", null, "Turn On 24/7 Cloud"),
+              h("span", { class: "cc-tag" }, "~$0.35 - $2/mo extra on Cloudflare")),
+            h("p", null, "Runs 24/7 in the cloud with NVMe DuckDB + free Cloudflare R2 warehouse storage (10 GB, $0 egress) and automated Cron syncs."),
+            h("button", {
+              type: "button",
+              class: isCloud ? "btn line sm" : "btn primary sm",
+              disabled: isCloud,
+              onclick: (e) => saveCloudPayload({ mode: "cloud", provider: cfg.provider }, e.currentTarget, "24/7 Cloud mode enabled. Complete the connection fields below."),
+            }, isCloud ? "Active Mode" : "Turn On 24/7 Cloud"))));
+
+      const provSel = h("select", { class: "field" }, providers.map((p) =>
+        h("option", { value: p.id, selected: cfg.provider === p.id ? true : null }, `${p.name} (${p.cost})`)));
+      const schedSel = h("select", { class: "field" }, [
+        ["every_3h", "Every 3 hours + 00:30 UTC nightly close (recommended)"],
+        ["hourly", "Every hour + 00:30 UTC nightly close"],
+        ["nightly_only", "Nightly close only (00:30 UTC)"],
+      ].map(([v, l]) => h("option", { value: v, selected: cfg.schedule === v ? true : null }, l)));
+      const urlIn = h("input", { class: "field", type: "url", value: cfg.url || "", placeholder: "https://os.yourdomain.com" });
+      const acctIn = h("input", { class: "field", type: "text", value: cfg.account_id || "", placeholder: "Cloudflare Account ID (32-char hex)" });
+      const bucketIn = h("input", { class: "field", type: "text", value: cfg.r2_bucket || "d2c-os-warehouse", placeholder: "d2c-os-warehouse" });
+      const prefixIn = h("input", { class: "field", type: "text", value: cfg.r2_prefix || "d2c-os", placeholder: "d2c-os" });
+      const r2KeyIn = h("input", { class: "field", type: "password", autocomplete: "new-password", placeholder: secretsSet.AIB_R2_ACCESS_KEY_ID ? "Saved in .env (leave blank to keep)" : "Paste R2 Access Key ID" });
+      const r2SecIn = h("input", { class: "field", type: "password", autocomplete: "new-password", placeholder: secretsSet.AIB_R2_SECRET_ACCESS_KEY ? "Saved in .env (leave blank to keep)" : "Paste R2 Secret Access Key" });
+      const cronIn = h("input", { class: "field", type: "password", autocomplete: "new-password", placeholder: secretsSet.AIB_CRON_SECRET ? "Saved in .env (leave blank to keep)" : "Random secret for Cloudflare Cron Triggers" });
+      const autoBakChk = h("input", { type: "checkbox", checked: cfg.auto_backup !== false ? true : null });
+      const syncDeskChk = h("input", { type: "checkbox", checked: isCloud && Boolean(cfg.url) ? true : null });
+
+      const activeProv = providers.find((p) => p.id === cfg.provider) || providers[0];
+      const connCard = h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Cloud Connection & R2 Warehouse Sync (connections.yaml)"),
+          h("span", { class: "cc-tag num" }, `Warehouse: ${C.warehouse_mb || 0} MB ${C.fits_r2_free_tier_10gb ? "(fits 10 GB R2 free tier)" : ""}`)),
+        activeProv
+          ? h("p", { style: { margin: "0 0 12px", fontSize: "12.5px", color: "var(--muted)" } }, `${activeProv.name}: ${activeProv.summary} Warehouse: ${activeProv.warehouse}.`)
+          : null,
+        h("div", { class: "cc-cloud-grid" },
+          h("div", { class: "cc-field" }, h("label", null, "Cloud Provider"), provSel),
+          h("div", { class: "cc-field" }, h("label", null, "Automated Sync Schedule"), schedSel),
+          h("div", { class: "cc-field" }, h("label", null, "Cloud Console URL (HTTPS)"), urlIn),
+          h("div", { class: "cc-field" }, h("label", null, "Cloudflare Account ID (non-secret)"), acctIn),
+          h("div", { class: "cc-field" }, h("label", null, "Cloudflare R2 Bucket"), bucketIn),
+          h("div", { class: "cc-field" }, h("label", null, "R2 Key Prefix"), prefixIn),
+          h("div", { class: "cc-field" }, h("label", null, "R2 Access Key ID (write-only -> .env)"), r2KeyIn),
+          h("div", { class: "cc-field" }, h("label", null, "R2 Secret Access Key (write-only -> .env)"), r2SecIn),
+          h("div", { class: "cc-field" }, h("label", null, "Cron Trigger Secret (write-only -> .env)"), cronIn)),
+        h("div", { class: "cc-cloud-checks" },
+          h("label", null, autoBakChk, " Automatically push DuckDB & Always-On snapshots to R2 after cloud syncs"),
+          h("label", null, syncDeskChk, " Point the Windows Desktop App at this Cloud URL when Cloud mode is active")),
+        h("div", { class: "cc-actions", style: { marginTop: "12px", flexWrap: "wrap" } },
+          h("button", {
+            type: "button",
+            class: "btn primary sm",
+            onclick: (e) => saveCloudPayload({
+              mode: isCloud ? "cloud" : "local",
+              provider: provSel.value,
+              schedule: schedSel.value,
+              url: urlIn.value.trim(),
+              account_id: acctIn.value.trim(),
+              r2_bucket: bucketIn.value.trim(),
+              r2_prefix: prefixIn.value.trim(),
+              auto_backup: Boolean(autoBakChk.checked),
+              sync_desktop: Boolean(syncDeskChk.checked),
+              secrets: {
+                AIB_R2_ACCESS_KEY_ID: r2KeyIn.value.trim(),
+                AIB_R2_SECRET_ACCESS_KEY: r2SecIn.value.trim(),
+                AIB_CRON_SECRET: cronIn.value.trim(),
+              },
+            }, e.currentTarget),
+          }, "Save Cloud Connection"),
+          h("button", {
+            type: "button",
+            class: "btn line sm",
+            disabled: !C.r2_ready,
+            title: C.r2_ready ? "Checkpoint DuckDB + alwayson.db and upload snapshot to R2" : "Save Account ID, R2 Bucket, and R2 keys first",
+            onclick: (e) => triggerR2Sync("push", e.currentTarget),
+          }, "Push Warehouse to Cloud Now"),
+          h("button", {
+            type: "button",
+            class: "btn line sm",
+            disabled: !C.r2_ready,
+            onclick: (e) => triggerR2Sync("pull", e.currentTarget),
+          }, "Pull Snapshot from Cloud"),
+          snap.sha256_prefix
+            ? h("span", { class: "cc-tag num", style: { marginLeft: "auto" } }, `Last R2 snapshot: ${snap.sha256_prefix} · ${snap.updated_at || ""}`)
+            : null));
+
+      const readyCard = h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Cloud Readiness Checklist"),
+          h("span", { class: "cc-tag num" }, `${checks.filter((c) => c.ok).length}/${checks.length} ready`)),
+        h("div", { class: "cc-issue-list" }, checks.map((c) =>
+          h("div", { class: "cc-issue-row" },
+            h("div", { class: "cc-issue-main" },
+              h("div", { class: "cc-issue-title" },
+                h("i", { class: ["cc-dot", c.ok ? "ok" : "warn"] }),
+                c.label),
+              h("div", { class: "cc-issue-detail" }, c.detail)),
+            !c.ok && c.fix_href
+              ? h("a", { class: "btn line sm", href: c.fix_href }, "Fix")
+              : h("span", { class: "cc-tag" }, c.ok ? "Ready" : "Pending")))));
+
+      const guideCard = h("section", { class: "cc-card" },
+        h("div", { class: "cc-card-hd" },
+          h("h3", null, "Step-by-Step Setup Instructions"),
+          h("span", { class: "cc-tag" }, `${steps.filter((s) => s.done).length}/${steps.length} complete`)),
+        h("div", { class: "cc-issue-list" }, steps.map((st) =>
+          h("div", { class: "cc-cloud-step" },
+            h("div", { class: "cc-cloud-step-hd" },
+              h("span", { class: ["cc-cloud-num", st.done && "done"] }, st.done ? "✓" : String(st.step)),
+              h("div", { style: { flex: "1" } },
+                h("div", { class: "cc-issue-title" }, st.title),
+                h("div", { class: "cc-issue-detail" }, st.why)),
+              st.action_href
+                ? h("a", { class: "btn line sm", href: st.action_href }, st.action_label || "Open")
+                : null),
+            st.command
+              ? h("div", { class: "cc-cloud-cmd" },
+                  h("code", null, st.command),
+                  h("button", {
+                    type: "button",
+                    class: "btn text sm",
+                    onclick: async () => {
+                      try {
+                        await navigator.clipboard.writeText(st.command);
+                        toast("Command copied.", "ok");
+                      } catch {
+                        toast("Select and copy the command manually.", "warn");
+                      }
+                    },
+                  }, "Copy"))
+              : null))));
+
+      return h("div", { class: "cc-shell" }, modeCard, connCard, readyCard, guideCard);
+    }
+
     function renderSyncTab() {
       const tiles = [
         { mode: "live", title: "Sync Today Live", desc: "Pulls read-only intraday spend & store orders so Today, Brand Overview, and Ads Manager stay current.", btn: "Sync Live" },
@@ -679,7 +886,9 @@
       return h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
           h("h3", null, "Manual Sync & Pipeline Triggers"),
-          h("a", { class: "btn text sm", href: "#sources" }, "Legacy Sources & CSV Upload →")),
+          h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } },
+            h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "cloud"; draw(); } }, "Configure 24/7 Cloud →"),
+            h("a", { class: "btn text sm", href: "#sources" }, "Legacy Sources & CSV Upload →"))),
         h("div", { class: "cc-sync-grid" }, tiles.map((t) =>
           h("div", { class: "cc-sync-tile" },
             h("h4", null, t.title),
@@ -692,6 +901,8 @@
       const H = S.health || { overall: "ok", summary: "Checking…", broken_count: 0, warn_count: 0, ok_count: 0 };
       const E = S.env || { set_count: 0, total: 0 };
       const M = S.mcp || { enabled_count: 0, servers: [] };
+      const C = S.cloud;
+      const cloudMode = (C && C.config && C.config.mode) || "local";
 
       const header = K.takeaway({
         verdict: H.overall === "broken" ? "bad" : H.overall === "warn" ? "attention" : "good",
@@ -700,7 +911,7 @@
           { id: "cc-health", label: "Broken items", value: String(H.broken_count), sub: `${H.warn_count} warnings · ${H.ok_count} ok` },
           { id: "cc-env", label: ".env Keys", value: `${E.set_count}/${E.total}`, sub: "stored locally" },
           { id: "cc-mcp", label: "MCP Servers", value: String(M.enabled_count), sub: `${(M.servers || []).length} registered` },
-          { id: "cc-cli", label: "CLI Required", value: "Zero", sub: "100% UI editable" },
+          { id: "cc-cloud", label: "Runtime Mode", value: cloudMode === "cloud" ? "24/7 Cloud" : "Local", sub: cloudMode === "cloud" ? ((C && C.config && C.config.provider) || "cloudflare") : "$0 on this PC" },
         ],
         action: { label: "Sync Live Now", onClick: (e) => runSync("live", e && e.currentTarget) },
       });
@@ -710,6 +921,7 @@
         ["flow", "Signal Flow & Health", H.issues && H.issues.length ? String(H.issues.length) : "OK", H.broken_count ? "bad" : "good"],
         ["env", "API Keys & OAuth", `${E.set_count}/${E.total}`, null],
         ["mcp", "MCP Servers", String(M.enabled_count), null],
+        ["cloud", "24/7 Cloud & Local", cloudMode === "cloud" ? "Cloud" : "Local", cloudMode === "cloud" ? "good" : null],
         ["guardrails", "Guardrails & Configs", null, null],
         ["sync", "Sync & Pipelines", null, null],
         ["audit", "Audit & Undo", auditCnt ? String(auditCnt) : null, null],
@@ -725,6 +937,7 @@
 
       const body = S.tab === "env" ? renderEnvTab()
         : S.tab === "mcp" ? renderMcpTab()
+        : S.tab === "cloud" ? renderCloudTab()
         : S.tab === "guardrails" ? renderGuardrailsTab()
         : S.tab === "sync" ? renderSyncTab()
         : S.tab === "audit" ? renderAuditTab()

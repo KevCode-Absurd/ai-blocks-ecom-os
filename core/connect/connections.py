@@ -59,9 +59,49 @@ ROUTES = {"meta": {"mcp", "api"}, "store": {"csv_drop", "shopify_api", "woocomme
 # Optional sections: checked only when the brand has them (never added to a new connections.yaml by default).
 OPTIONAL_ROUTES = {"shipping": {"csv", "aggregator", "store"},
                    "stock": {"csv", "csv_url", "shopify_api", "woocommerce_api", "none"}}   # stock: core/engine/stock.py
+CLOUD_DEFAULTS: dict[str, object] = {
+    "mode": "local",
+    "provider": "cloudflare",
+    "url": "",
+    "r2_bucket": "d2c-os-warehouse",
+    "r2_prefix": "d2c-os",
+    "r2_endpoint": "",
+    "account_id": "",
+    "auto_backup": True,
+    "schedule": "every_3h",
+}
+CLOUD_MODES = {"local", "cloud"}
+CLOUD_PROVIDERS = {"cloudflare", "vps", "azure"}
+CLOUD_SCHEDULES = {"every_3h", "hourly", "nightly_only"}
 SHIPPING_PROVIDERS = {"shiprocket": ("SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"), "delhivery": ("DELHIVERY_API_TOKEN",),
                       "shipstation": ("SHIPSTATION_API_KEY", "SHIPSTATION_API_SECRET"), "aftership": ("AFTERSHIP_API_KEY",),
                       "shopify": ("SHOPIFY_ACCESS_TOKEN",)}
+
+
+def cloud_config(brand_root: Path) -> dict[str, object]:
+    """Return normalized local-vs-24/7 cloud configuration from ``connections.yaml`` (defaults to local mode)."""
+    data = _yaml(Path(brand_root) / "connections.yaml") or {}
+    raw = data.get("cloud") if isinstance(data.get("cloud"), dict) else {}
+    out: dict[str, object] = {**CLOUD_DEFAULTS, **raw}
+    mode = str(out.get("mode") or "local").strip().lower()
+    provider = str(out.get("provider") or "cloudflare").strip().lower()
+    schedule = str(out.get("schedule") or "every_3h").strip().lower()
+    if mode not in CLOUD_MODES:
+        raise ValueError(f"connections.yaml cloud.mode must be one of {sorted(CLOUD_MODES)}")
+    if provider not in CLOUD_PROVIDERS:
+        raise ValueError(f"connections.yaml cloud.provider must be one of {sorted(CLOUD_PROVIDERS)}")
+    if schedule not in CLOUD_SCHEDULES:
+        raise ValueError(f"connections.yaml cloud.schedule must be one of {sorted(CLOUD_SCHEDULES)}")
+    out["mode"] = mode
+    out["provider"] = provider
+    out["schedule"] = schedule
+    out["url"] = str(out.get("url") or "").strip().rstrip("/")
+    out["r2_bucket"] = str(out.get("r2_bucket") or "d2c-os-warehouse").strip()
+    out["r2_prefix"] = str(out.get("r2_prefix") or "d2c-os").strip().strip("/") or "d2c-os"
+    out["r2_endpoint"] = str(out.get("r2_endpoint") or "").strip().rstrip("/")
+    out["account_id"] = str(out.get("account_id") or "").strip()
+    out["auto_backup"] = bool(out.get("auto_backup", True))
+    return out
 
 
 def load(brand_root: Path) -> dict:
@@ -78,6 +118,8 @@ def load(brand_root: Path) -> dict:
                 raise ValueError(f"connections.yaml {k}.route must be one of {sorted(allowed)}")
     if isinstance(data.get("ad_channels"), dict):   # optional: ad spend outside Meta (core/connect/ad_channels.py)
         out["ad_channels"] = dict(data["ad_channels"])
+    if isinstance(data.get("cloud"), dict):
+        out["cloud"] = cloud_config(brand_root)
     return out
 
 
