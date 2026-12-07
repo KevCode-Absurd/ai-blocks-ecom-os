@@ -17,7 +17,7 @@
   const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
   const qs = (r) => (r && r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "");
 
-  function buildTakeaway(d) {
+  function buildTakeaway(d, ctx) {
     const o = d.overall || {};
     const st = d.store || {};
     const sc = st.change || {};
@@ -223,7 +223,7 @@
       headline: {
         text: "Executive Brand Summary",
         verdict,
-        action: { label: "Daily Setup Sweep", href: "#meta-ops/sweep" },
+        action: { label: "Diagnose Drop", onClick: () => window.MetaGuard && window.MetaGuard.openDiagnose(ctx) },
       },
       loading: Boolean(pulse.pending),
       verdict,
@@ -436,7 +436,7 @@
     const links = h("div", { class: "bov-fp-links" },
       h("a", { class: "btn line sm", href: "#profit" }, "Profit & P&L"),
       h("a", { class: "btn line sm", href: "#costs" }, "Unit economics"),
-      h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose drop"));
+      h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose(ctx) }, "Diagnose drop"));
 
     const scope = fd.range && fd.range.start && fd.range.end
       ? (fd.range.start === fd.range.end ? fmt.date(fd.range.start, { year: true }) : fmt.range(fd.range.start, fd.range.end))
@@ -491,12 +491,12 @@
         cta: "Open Creative Desk ->",
       },
       {
-        title: "Meta Ops (5 Jobs)",
-        href: "#meta-ops",
-        pill: K.chip("Ready", "good"),
-        metric: "5 Workflows",
-        sub: "Setup Sweep, Creative Read, Concepts, Drop Diagnosis & Drafts",
-        cta: "Open Meta Ops ->",
+        title: "Ads Manager",
+        href: "#manager",
+        pill: K.chip("Live", "good"),
+        metric: "Campaigns & Ads",
+        sub: "Live toggles, setup leak guard & PAUSED draft builder",
+        cta: "Open Ads Manager ->",
       },
       {
         title: "Profit & Unit Economics",
@@ -664,7 +664,7 @@
           h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now →"))));
     }
 
-    const tk = buildTakeaway(d);
+    const tk = buildTakeaway(d, ctx);
     el.append(tk);
 
     // Executive "Morning Coffee" 60-Second Mode slot (hydrated asynchronously for <50ms paint)
@@ -703,7 +703,7 @@
         ? { ...p, desks: [p.desks[0], ...ads, ...p.desks.slice(1)] }
         : { ...(d.os_pulse || {}), pending: false },
     };
-    tk.replaceWith(buildTakeaway(full));
+    tk.replaceWith(buildTakeaway(full, ctx));
     if (desks && desks.isConnected) desks.replaceChildren(...desksCard(full).childNodes);
   }
 

@@ -174,7 +174,8 @@
       h("option", { value: "funnel", selected: S.cols === "funnel" || null }, "Columns: Funnel & Traffic"),
       h("option", { value: "all", selected: S.cols === "all" || null }, "Columns: All 14 Metrics"));
     colSel.addEventListener("change", () => { S.cols = colSel.value; draw(d); });
-    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => { location.hash = "#meta-ops/draft"; } }, "+ Build Draft Campaign");
+    const sweepBtn = window.MetaGuard ? window.MetaGuard.sweepButton(S.ctx) : null;
+    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => window.MetaGuard && window.MetaGuard.openDraftBuilder(S.ctx) }, "+ New Draft");
     return h("div", { class: "am-head" },
       h("div", { class: "am-toolbar" },
         tabs,
@@ -183,6 +184,7 @@
         colSel,
         by,
         h("div", { class: "am-tbr" },
+          sweepBtn,
           h("button", { class: "btn line sm am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow")),
           modeSwitch(d),
           createBtn)));

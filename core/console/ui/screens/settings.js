@@ -329,11 +329,13 @@
     let L = launch();
     const models = () => (window.ModelsPanel ? window.ModelsPanel(api) : h("p", { class: "settings-none" }, "The models panel did not load. Reload the page."));
     const notify = () => (window.NotificationsPanel ? window.NotificationsPanel(api) : h("p", { class: "settings-none" }, "The notifications panel did not load. Reload the page."));
-    const parts = { control: dial, todo: checklist, autonomy, notify, channel: channels, models, extras: () => (L = launch()).extras, placements: () => L.placements, utms: () => L.utms };
+    const guardrails = () => (window.MetaGuard ? window.MetaGuard.guardrailsPanel(api) : h("p", { class: "settings-none" }, "Meta guardrails unavailable."));
+    const parts = { control: dial, todo: checklist, guardrails, autonomy, notify, channel: channels, models, extras: () => (L = launch()).extras, placements: () => L.placements, utms: () => L.utms };
     const bodies = {}, cards = {};
     const DEF = {
       control: { title: "Control mode", span: 8, hero: true, help: "How far the agent goes overall: it only watches, it builds drafts you switch on, or it acts after your yes. Nothing reaches Meta while dry run is on." },
       todo: { title: "Set up", span: 4, help: "Four things to check once. Ticks come from the real settings." },
+      guardrails: { title: "Meta guardrails", span: 12, help: "Target CPA, 72-hour new-ad protection, and setup leak checks." },
       autonomy: { title: "What it may do alone", span: 12, help: "Never: it does not do this. Ask: it proposes and waits for your yes. Auto: it acts on its own, within the limits shown. A lock means the action always needs your yes. Money it moves: the agent's own estimate of what each action saves or adds a month." },
       notify: { title: "Notifications", span: 12, help: "What reaches you, and when: one morning brief with everything in priority order, a few alerts that cannot wait, and how often the data refreshes on its own. Saved in the brand's notifications.yaml." },
       channel: { title: "Channels", span: 12, help: "Where the agent writes to you, and where approvals go. Keys go in the brand's .env file; only whether each one is set shows here, never its value." },

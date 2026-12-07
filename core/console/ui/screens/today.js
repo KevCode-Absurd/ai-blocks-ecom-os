@@ -630,7 +630,7 @@
     if (!x.isConnected || x.hidden) return;
     const list = h("ul", { class: "ov-lines" }, (b.lines || []).map((l) => h("li", null, l)));
     const tools = h("div", { class: "ov-x-tools" },
-      h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose performance", html(ARROW)));
+      h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose(ctx) }, "Diagnose drop", html(ARROW)));
     if (ov.has && ov.has.explain) {
       const ai = btn("Explain with AI", async () => {
         ai.disabled = true; ai.textContent = "Writing…";
@@ -676,7 +676,7 @@
       rows.length ? h("ul", { class: "ov-lines" }, rows.slice(0, 5).map((r) => h("li", null, r.text,
         ok(r.eff) && +r.eff ? h("span", { class: "muted num" }, ` · ${fmt.inr(r.eff, { sign: true })} a week`) : null)))
         : h("p", { class: "muted" }, "No levers for this campaign yet."),
-      h("div", { class: "ov-x-tools" }, h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose Drop", html(ARROW))));
+      h("div", { class: "ov-x-tools" }, h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose(ctx) }, "Diagnose drop", html(ARROW))));
   }
 
   function spendMixStrip(live) {
@@ -772,7 +772,7 @@
     return h("nav", { class: "ov-more", "aria-label": "Waiting elsewhere" },
       n ? h("a", { href: "#actions" }, h("b", { class: "num" }, String(n)), ` approval${n === 1 ? "" : "s"} waiting`, html(ARROW)) : null,
       table ? h("a", { href: "#actions" }, h("b", { class: "num" }, fmt.inr(table)), " a month on the table", html(ARROW)) : null,
-      vr ? h("a", { href: "#meta-ops/rules" }, h("b", { class: "num" }, String(vr)), ` rule set${vr === 1 ? "" : "s"} active`, html(ARROW)) : null);
+      vr ? h("a", { href: "#settings" }, h("b", { class: "num" }, String(vr)), ` rule set${vr === 1 ? "" : "s"} active`, html(ARROW)) : null);
   }
 
   /* ------------------------------------------------------------------ render */
@@ -809,7 +809,8 @@
     }
 
     // Unified top headline & customizable KPI tiles - ALWAYS reflecting the selected date range
-    const opsPill = h("a", { class: "btn line sm", href: "#meta-ops/creative-read", title: "Run Weekly Creative Read (72h Shield & Stress Test)" }, "Creative Read ->");
+    const sweepBtn = window.MetaGuard ? window.MetaGuard.sweepButton(ctx) : null;
+    const creativeReadBtn = h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openCreativeRead(ctx), title: "Weekly Creative Read with 72h new-ad protection" }, "Creative Read");
     let revMode = getRevMode();
     const brandHubLink = h("a", {
       class: "btn line sm",
@@ -835,7 +836,7 @@
       },
       { small: true, label: "Revenue attribution mode" }
     );
-    const liveTools = [revSeg.el, opsPill, brandHubLink];
+    const liveTools = [revSeg.el, sweepBtn, creativeReadBtn, brandHubLink].filter(Boolean);
 
     if (t && t.series && t.series.length) {
       headerNode = header(t, liveTools, ov, liveMode, revMode);

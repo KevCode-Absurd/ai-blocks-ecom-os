@@ -288,7 +288,7 @@
       if (!vals.length) K.emptyState(box, UI.moneyHidden ? { art: "calm", title: "Hidden by the owner", hint: "Profit at stake is private." }
         : { art: "chart", title: "No priced levers yet",
           hint: "Tests are priced after they run. Pause and budget levers price automatically.",
-          action: { label: "Diagnose account", href: "#meta-ops/diagnose" } });
+          action: { label: "Diagnose drop", onClick: () => window.MetaGuard && window.MetaGuard.openDiagnose(ctx) } });
       else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: fmt.cur("₹ a month"), split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
       return card;
     }

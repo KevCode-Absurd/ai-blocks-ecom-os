@@ -163,15 +163,15 @@
     },
     {
       id: "coherence",
-      hash: "#meta-ops/sweep",
-      label: "Coherence",
-      prompt: "Review our Cross-Domain Coherence score and top open Ad-to-LP mismatches in #coherence.",
+      hash: "#today",
+      label: "Meta Setup Check",
+      prompt: "Run a technical setup sweep for broken links, stock issues, and missing promo end dates.",
     },
     {
       id: "experiment-log",
-      hash: "#meta-ops/creative-read",
-      label: "Experiment Log",
-      prompt: "Which tests are running, what did the latest results teach us, and what is the best next test to run? See #experiment-log.",
+      hash: "#creative-static",
+      label: "Creative Concepts",
+      prompt: "Show our weekly creative read with 72h protection and concept spend share.",
     },
   ];
 
@@ -823,7 +823,8 @@
           sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp));
         } catch (e) { /* private mode */ }
         if (S.dockOpen) closeDock();
-        location.hash = "#meta-ops/draft";
+        if (window.MetaGuard) window.MetaGuard.openDraftBuilder({ api: window.UI.api }, { offer: (bp && bp.title) || "AtlasDraft" });
+        else location.hash = "#manager";
         if (!silentToast) toast("Opened launch draft in Launch Builder", "ok");
       } else if (res.mode === "navigate") {
         act.state = "executed";

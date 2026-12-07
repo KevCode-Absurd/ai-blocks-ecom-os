@@ -220,7 +220,7 @@
     const p = (b && b.generate_params) || {};
     if (p.target === "video") {
       try { sessionStorage.setItem("aib-cvd-format", p.format_preset || "realistic_ugc"); } catch (e) { /* noop */ }
-      CTX.go("#meta-ops/creative-read");
+      if (window.MetaGuard) window.MetaGuard.openCreativeRead(CTX);
       return;
     }
     S.mode = p.mode || "static_sprint";
@@ -297,7 +297,8 @@
               if (res.draft_id) localStorage.setItem("aib-launch-draft", res.draft_id);
               if (res.draft) sessionStorage.setItem("aib-studio-proposal", JSON.stringify({ draft: res.draft }));
             } catch (err) { /* noop */ }
-            CTX.go("#meta-ops/draft");
+            if (window.MetaGuard) window.MetaGuard.openDraftBuilder(CTX, { offer: S.product || "StaticBatch" });
+            else CTX.go("#manager");
           },
         },
       });
@@ -746,7 +747,7 @@
       }, lbl)));
 
     const bodyNodes = studioTab === "audit"
-      ? [auditCard(d)]
+      ? [window.MetaGuard ? window.MetaGuard.conceptStrip(CTX) : null, auditCard(d)].filter(Boolean)
       : studioTab === "gallery"
         ? [filterBar, gallery]
         : [generatorCard(d), headlinesCard(d)];

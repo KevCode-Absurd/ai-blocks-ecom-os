@@ -417,7 +417,7 @@
       max: 6,
       numbers,
       tools: [
-        h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose Drop ->"),
+        h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose({ api: window.UI.api }) }, "Diagnose Drop"),
         h("a", { class: "btn line sm", href: "#mix" }, "Channels Mix ->"),
       ],
     });
@@ -606,7 +606,7 @@
           sideBox("Non-Brand Acquisition", nb, "good")),
         h("div", { class: "gad-warn-note" },
           h("span", null, noEmDash(bnb.warning || "")),
-          h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose Drop ->"))),
+          h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose({ api: window.UI.api }) }, "Diagnose Drop"))),
     });
   }
 

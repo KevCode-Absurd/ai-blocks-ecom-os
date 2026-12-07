@@ -216,7 +216,9 @@
         inv.ads?.length ? table("Mapped stock risk by ad", ["Matched ad", "Match source", "Low stock share", "Sold-out share"],
           inv.ads.map((r) => [r.ad_name, r.how, percent(r.share_low), percent(r.share_sold_out)])) : null,
         d.sales.length ? table("Sale calendar", ["Sale", "Dates"], d.sales.map((s) => [s.name, dateRange(s.start, s.end)])) : note("No confirmed sale in the selected window."),
-        link(inv.configured ? "Run Stock Sweep" : "Connect stock data", inv.configured ? "#meta-ops/sweep" : "#control-center/sync")),
+        inv.configured
+          ? button("Run Setup & Stock Check", () => window.MetaGuard && window.MetaGuard.openSweep({ api }))
+          : link("Connect stock data", "#control-center/sync")),
       section("Store product economics",
         d.products.length ? table("Store product groups", ["Product group", "Store revenue", "Orders", "Returned orders", "Contribution"],
           d.products.map((r) => [r.name, money(r.revenue), count(r.orders), count(r.returned_orders), money(r.gross_profit)])) : note("No product-level order data in this window."),
@@ -244,7 +246,7 @@
         r.other_changes ? note("Other recorded Meta edits overlap the review.") : null,
         good(r.profit_rollback_roas) ? note(`Review a reversal if settled ROAS stays below ${ratio(r.profit_rollback_roas)}.`) : null)))) :
         note("No completed Publish-mode changes with a timestamp yet."),
-      link("Open Weekly Creative Read", "#meta-ops/creative-read"));
+      button("Open Weekly Creative Read", () => window.MetaGuard && window.MetaGuard.openCreativeRead({ api })));
   }
 
   function open(options) {

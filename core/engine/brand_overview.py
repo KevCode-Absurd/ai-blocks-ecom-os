@@ -458,7 +458,7 @@ def _os_pulse(root: Path, desk_sum: dict, pending: bool = False) -> dict:
         {
             "id": "landing",
             "label": "Landing / CRO / Speed",
-            "href": "#meta-ops/sweep",
+            "href": "#brand-overview",
             "ready": bool(lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None or lp_sum.get("speed_score") is not None),
             "status": "ready" if (lp_sum.get("pages_built") or lp_sum.get("cro_score") is not None) else "idle",
             "metric": f"{lp_sum.get('pages_built', 0)} LPs",

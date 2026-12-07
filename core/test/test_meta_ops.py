@@ -339,7 +339,7 @@ def test_desk_routes_registered_with_rbac_and_nomoney(tmp_path: Path):
 def test_zero_dead_hash_routes_in_console_ui():
     ui_root = Path(__file__).resolve().parents[1] / "console" / "ui"
     dead_pat = re.compile(
-        r'["`]#(launch|log|sources|coherence|founder|valuerules|analysis|capi|pacing|lift|google-keywords|google-audit|creative-google|creative-video|ret-flows|experiment-log|seo-geo|lp-builder|agent)(/|["`])'
+        r'["`]#(meta-ops|launch|log|sources|coherence|founder|valuerules|analysis|capi|pacing|lift|google-keywords|google-audit|creative-google|creative-video|ret-flows|experiment-log|seo-geo|lp-builder|agent)(/|["`])'
     )
     hits: list[str] = []
     for js_file in list(ui_root.glob("*.js")) + list((ui_root / "screens").glob("*.js")):

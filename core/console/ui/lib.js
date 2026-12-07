@@ -1108,7 +1108,7 @@
   /* 5 Focused Primary Hubs (100% #hash compatible). Command stays razor-sharp with 4 daily essentials. */
   const ORDER = [
     // 1. Command (ungrouped top hub — instant daily clarity)
-    "brand-overview", "meta-ops", "actions", "chat",
+    "brand-overview", "actions", "chat",
     // 2. Growth Channels
     "today", "manager", "google-overview", "ret-overview", "creative-static", "mix",
     // 3. Intelligence
@@ -1132,9 +1132,9 @@
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set(["brand-overview", "meta-ops", "actions", "chat"]);
+  const MOBILE_PRIMARY = new Set(["brand-overview", "manager", "actions", "chat"]);
   const SHORT_LABELS = {
-    "brand-overview": "Overall", "meta-ops": "Ops", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
+    "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
@@ -1317,7 +1317,6 @@
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
         "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`, "/api/desk/agents/overview", "/api/desk/os/structure?days=30"],
-        "meta-ops": ["/api/desk/meta-ops/sweep"],
         "agent-os": ["/api/desk/agents/overview"],
         "control-center": ["/api/desk/control/health", "/api/desk/control/flow"],
         simulator: ["/api/desk/sim2/space?space=joint&level=ad"],
@@ -1810,6 +1809,7 @@
     el.addEventListener("focusout", (e) => {
       if (pop && e.relatedTarget && !el.contains(e.relatedTarget)) close();
     });
+    addEventListener("hashchange", () => close(false));
   }
 
   function theme() {

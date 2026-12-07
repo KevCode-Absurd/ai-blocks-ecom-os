@@ -276,7 +276,8 @@
   function openInLaunch(blueprint, toastMsg) {
     try { sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(blueprint)); } catch (e) { /* ignore */ }
     if (window.UI && UI.toast) UI.toast(toastMsg || "Campaign blueprint loaded in Launch. Review before staging as Meta draft.");
-    location.hash = "#meta-ops/draft";
+    if (window.MetaGuard) window.MetaGuard.openDraftBuilder({ api: window.UI.api }, { offer: (blueprint && blueprint.title) || "SimDraft" });
+    else location.hash = "#manager";
   }
 
   function openInCreativeStudio(brief) {
