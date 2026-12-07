@@ -106,7 +106,7 @@
           const fBox = h("div", { class: "osh-funnel" },
             h("div", {
               class: "osh-node",
-              onclick: () => { fOpen ? ST.openFunnels.delete(fn.stage) : ST.openFunnels.add(fn.stage); draw(); },
+              onclick: () => { if (fOpen) ST.openFunnels.delete(fn.stage); else ST.openFunnels.add(fn.stage); draw(); },
             },
               h("div", { class: "osh-node-left" },
                 h("span", { class: "osh-chev" }, fOpen ? "▾" : "▸"),
@@ -125,7 +125,7 @@
               const cOpen = ST.openCamps.has(c.id);
               fBox.append(h("div", {
                 class: "osh-node camp",
-                onclick: () => { cOpen ? ST.openCamps.delete(c.id) : ST.openCamps.add(c.id); draw(); },
+                onclick: () => { if (cOpen) ST.openCamps.delete(c.id); else ST.openCamps.add(c.id); draw(); },
               },
                 h("div", { class: "osh-node-left" },
                   h("span", { class: "osh-chev" }, c.adsets && c.adsets.length ? (cOpen ? "▾" : "▸") : "·"),
@@ -147,7 +147,7 @@
                   const aOpen = ST.openAdsets.has(as.id);
                   fBox.append(h("div", {
                     class: "osh-node adset",
-                    onclick: () => { aOpen ? ST.openAdsets.delete(as.id) : ST.openAdsets.add(as.id); draw(); },
+                    onclick: () => { if (aOpen) ST.openAdsets.delete(as.id); else ST.openAdsets.add(as.id); draw(); },
                   },
                     h("div", { class: "osh-node-left" },
                       h("span", { class: "osh-chev" }, as.ads && as.ads.length ? (aOpen ? "▾" : "▸") : "·"),

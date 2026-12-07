@@ -106,7 +106,7 @@ CACHED_GET = {
     "lessons", "lift", "curves",
     "capi", "data", "inputs", "shipping", "costs", "sources", "models", "setup", "setup/intake", "goals", "bench", "learn",
 }
-SHORT_CACHED_GET = {"approvals", "memory", "traces/overview"}   # short TTL so background worker updates stay fresh while rapid nav is instant
+SHORT_CACHED_GET = {"approvals", "brands", "memory", "traces/overview"}   # short TTL so background worker updates stay fresh while rapid nav is instant
 CACHE_TTL = {"core": 600.0, "desk": 120.0, "short": 12.0}   # a backstop only: the key already carries the data version
 
 
@@ -695,6 +695,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             desk_routes.load()
             from core.engine import coherence
             with api.read_scope():   # built now, while the window opens: the first screen (Overall Brand) waits on it
+                api.brand(R())
                 coherence.cross_desk_summary(R())
             time.sleep(3.5)
             try:

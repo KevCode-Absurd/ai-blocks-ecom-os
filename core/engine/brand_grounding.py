@@ -326,8 +326,8 @@ def _read_duckdb_ad_copy(root: Path, limit: int = 24) -> list[dict]:
     if not db_path.is_file():
         return []
     try:
-        import duckdb
-        con = duckdb.connect(str(db_path), read_only=True)
+        from core.memory.read_scope import ro
+        con = ro(db_path)
         try:
             tbls = {
                 r[0] for r in con.execute(

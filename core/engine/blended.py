@@ -237,14 +237,14 @@ def flag(w7: dict, w30: dict, move_pct: float = MOVE_PCT) -> dict:
 
 def blended(root: Path, con=None, today: date | None = None) -> dict:
     """The read-out for one brand (opens its warehouse read-only unless given a connection)."""
-    import duckdb
+    from core.memory.read_scope import ro
     root = Path(root)
     own = con is None
     if own:
         db = root / "warehouse.duckdb"
         if not db.exists():
             raise FileNotFoundError("no warehouse yet: run the first sync")
-        con = duckdb.connect(str(db), read_only=True)
+        con = ro(db)
     try:
         meta, orders, spend = _meta_daily(con), _orders(con, root), _channel_spend(con, root)
     finally:

@@ -121,6 +121,12 @@ def _wrap_js(name: str, src: str) -> str:
             f" catch (x) {{ /* old browser */ }}\n}}\n")
 
 
+_CSS_COMMENT = re.compile(r"/\*[\s\S]*?\*/")
+_CSS_SPACE = re.compile(r"[ \t]+")
+_CSS_PUNCT = re.compile(r"\s*([{};])\s*")
+_CSS_NL = re.compile(r"\n+")
+
+
 def _css(name: str, src: str) -> str:
     base = name.rsplit("/", 1)[0] + "/" if "/" in name else ""
 
@@ -130,7 +136,12 @@ def _css(name: str, src: str) -> str:
             return m.group(0)
         return f'url("/{base}{u}")'
     src = re.sub(r"^﻿?@charset\s+[^;]+;", "", src)
-    return f"/* ---- {name} ---- */\n{CSS_URL.sub(fix, src)}\n"
+    src = CSS_URL.sub(fix, src)
+    src = _CSS_COMMENT.sub("", src)
+    src = _CSS_SPACE.sub(" ", src)
+    src = _CSS_PUNCT.sub(r"\1", src)
+    src = _CSS_NL.sub("\n", src).strip()
+    return f"/* {name} */\n{src}\n"
 
 
 GUARD = """<script>
@@ -204,7 +215,7 @@ class Bundles:
         try:
             meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
             stamp = {n: tuple(v) if v is not None else None for n, v in meta["stamp"].items()}
-            if meta.get("v") != 1 or self._stamp([n for n in stamp if n != "index.html"]) != stamp:
+            if meta.get("v") != 2 or self._stamp([n for n in stamp if n != "index.html"]) != stamp:
                 return False
             assets = OrderedDict()
             for name, ctype in meta["assets"].items():
@@ -235,7 +246,7 @@ class Bundles:
             for old in d.iterdir():   # earlier builds' files
                 if old.name.split(".gz")[0] not in live and not old.name.startswith(("index.html", "meta.json")):
                     old.unlink(missing_ok=True)
-            meta = {"v": 1, "stamp": self.stamp, "assets": {n: v[2] for n, v in live.items()},
+            meta = {"v": 2, "stamp": self.stamp, "assets": {n: v[2] for n, v in live.items()},
                     "info": {k: v for k, v in self.info.items() if k != "ms"}}
             (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         except OSError:
@@ -295,7 +306,7 @@ class Bundles:
                 name = f"{h}.{kind}"
                 ctype = "text/css" if kind == "css" else "text/javascript"
                 if name not in self.assets:
-                    self.assets[name] = (data, gz(data), ctype)
+                    self.assets[name] = (data, gz(data, level=9), ctype)
                 self.assets.move_to_end(name)
                 built.append(name)
                 tag = (f'<link rel="stylesheet" href="/b/{name}">' if kind == "css"
@@ -333,7 +344,7 @@ class Bundles:
         if first_js >= 0:
             html = html[:first_js] + GUARD + html[first_js:]
         self.html = html.encode("utf-8")
-        self.html_gz = gz(self.html)
+        self.html_gz = gz(self.html, level=9)
         self.stamp = {"index.html": self._stamp([])["index.html"], **{n: keys.get(n) for n in names}}
         self.info = {"files": len(names), "bundles": built, "alone": alone, "bundled": len(names) - len(alone),
                      "bytes": sum(len(self.assets[b][0]) for b in built),

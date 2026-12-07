@@ -17,7 +17,7 @@
     el.classList.add("ppl");
     K.skeleton(el, "dashboard");
     let me = null, P = null;
-    try { me = await api("/api/me"); } catch (e) { me = null; }
+    try { me = await api("/api/me"); } catch { me = null; }
     if (!me || me.role !== "owner") {
       const roles = (me && me.roles) || [];
       el.replaceChildren(K.takeaway({
@@ -143,7 +143,7 @@
         body: (b) => b.append(h("p", {}, "Shown once. Copy it now and send it to them privately; anyone with it gets their role."), box),
         actions: [{ label: "Done", kind: "line" }, { label: "Copy link", kind: "primary", onClick: async () => {
           try { await navigator.clipboard.writeText(link); UI.toast("Copied the link.", "ok"); }
-          catch (e) { const r = document.createRange(); r.selectNodeContents(box); const s = getSelection(); s.removeAllRanges(); s.addRange(r); UI.toast("Selected: press Ctrl+C to copy.", "warn"); }
+          catch { const r = document.createRange(); r.selectNodeContents(box); const s = getSelection(); s.removeAllRanges(); s.addRange(r); UI.toast("Selected: press Ctrl+C to copy.", "warn"); }
           return false;
         } }],
       });

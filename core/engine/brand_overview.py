@@ -103,7 +103,8 @@ def _fallback_window(root: Path, db_path: Path, frm: str | None, to: str | None)
     if db_path.is_file():
         con = None
         try:
-            con = duckdb.connect(str(db_path), read_only=True)
+            from core.memory.read_scope import ro
+            con = ro(db_path)
             candidates: list[str] = []
             for schema, table, col in (
                 ("main", "meta_daily_insights", "date"),
@@ -575,7 +576,8 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
     try:
         if db_path.is_file():
             try:
-                con = duckdb.connect(str(db_path), read_only=True)
+                from core.memory.read_scope import ro
+                con = ro(db_path)
             except Exception:
                 con = None
         by_ch, cs_daily, google_any_in_db = _read_channel_spend(con, root, frm_used, to_used)

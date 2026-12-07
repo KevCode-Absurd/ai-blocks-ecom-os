@@ -23,7 +23,7 @@ async function prune(cache, html) {
   }
   for (const p of keep) {
     if (have.has(p)) continue;
-    try { const res = await fetch(p, { credentials: "same-origin" }); if (cacheable(res)) await cache.put(p, res); } catch (e) { /* next visit */ }
+    try { const res = await fetch(p, { credentials: "same-origin" }); if (cacheable(res)) await cache.put(p, res); } catch { /* next visit */ }
   }
 }
 
@@ -38,7 +38,7 @@ self.addEventListener("install", (event) => {
     try {
       const res = await fetch("/", { credentials: "same-origin", cache: "no-store" });
       if (cacheable(res)) await savePage(res);
-    } catch (e) { /* offline or signed out: the first online visit fills the cache */ }
+    } catch { /* offline or signed out: the first online visit fills the cache */ }
     await self.skipWaiting();
   })());
 });

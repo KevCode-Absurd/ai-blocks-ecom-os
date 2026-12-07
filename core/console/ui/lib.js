@@ -2650,9 +2650,11 @@
   }
 
   /* Brand dropdown in the top-left corner: ALWAYS clickable (even with 1 brand) so you can switch brands or add a new brand right inside the app. */
-  async function brandSwitcher() {
-    let br;
-    try { br = await api("/api/brands"); } catch (e) { return; }
+  async function brandSwitcher(prefetched) {
+    let br = prefetched;
+    if (!br) {
+      try { br = await api("/api/brands"); } catch { return; }
+    }
     if (!br) return;
     const mark = document.querySelector(".top .mark");
     const nm = document.getElementById("brand-name");
@@ -2729,7 +2731,11 @@
   async function boot() {
     const hideBoot = () => { const b = document.getElementById("aib-boot"); if (b) { b.classList.add("done"); setTimeout(() => b.remove(), 320); } };
     theme(); keys(); buildCopilotTrigger(); clock(); setInterval(clock, 30000); watchTables();
-    try { state.brand = await api("/api/brand"); fmt.setMoney({ currency: state.brand && state.brand.currency }); }
+    // Fire brand, access, and brand-list reads in parallel to eliminate the sequential boot waterfall.
+    const brandReq = api("/api/brand");
+    const meReq = ((window.ACCESS && window.ACCESS.ready) || api("/api/me")).catch(() => null);
+    const brandsReq = api("/api/brands").catch(() => null);
+    try { state.brand = await brandReq; fmt.setMoney({ currency: state.brand && state.brand.currency }); }
     catch (e) {
       hideBoot();
       state.brand = null;
@@ -2750,8 +2756,9 @@
     }
     loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     loadBrandAvatar(document.getElementById("head-brand-avatar"), state.brand);
-    brandSwitcher();
-    try { const me = await ((window.ACCESS && window.ACCESS.ready) || api("/api/me")); state.money = !(me && me.see_money === false); } catch (e) { state.money = true; }   // the server enforces it either way
+    brandsReq.then((br) => { if (br) brandSwitcher(br); });
+    const me = await meReq;
+    state.money = !(me && me.see_money === false);   // the server enforces it either way
     if (state.brand && state.brand.no_data) {   // a new brand: an agency opens on Setup; a founder install on the Checklist (what the app can reach)
       if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = state.brand.install === "agency" ? "#setup" : "#access";
     }

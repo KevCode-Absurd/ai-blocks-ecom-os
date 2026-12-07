@@ -120,7 +120,7 @@ def get_ret_state(root: Path, q: dict, ctx: dict) -> dict:
     return _eng().get_state(root)
 
 
-get_ret_state.nocache = True
+get_ret_state.short = True
 
 
 @route_get("desk/ret/brand_kit")

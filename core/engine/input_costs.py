@@ -268,9 +268,9 @@ class Book:
 
     @classmethod
     def load(cls, root: Path) -> "Book":
-        import duckdb
+        from core.memory.read_scope import ro
         root = Path(root)
-        con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+        con = ro(root / "warehouse.duckdb")
         try:
             lines = con.execute("""SELECT order_id, order_date, sku, product_group, product_type, quantity, price, net_revenue,
                     product_gp, gross_profit, returned FROM main.orders_enriched""").df()

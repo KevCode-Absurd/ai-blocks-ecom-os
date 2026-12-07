@@ -34,14 +34,14 @@
 
   function NotificationsPanel(api) {
     const wrap = h("div", { class: "ntf-wrap" }, h("p", { class: "ntf-small" }, "Loading…"));
-    let D = null, S = null, dirty = false;
+    let D = null, S = null;
     const saveBtn = h("button", { type: "button", class: "btn primary sm", "data-role": "owner", disabled: true }, "Save");
-    const touch = () => { dirty = true; saveBtn.disabled = false; };
+    const touch = () => { saveBtn.disabled = false; };
     const set = (path, v) => { let o = S; const k = path.split("."); for (const p of k.slice(0, -1)) o = o[p]; o[k[k.length - 1]] = v; touch(); };
     const previewBox = h("div", { class: "ntf-prev", hidden: true });
 
     const load = async () => {
-      try { D = await api("/api/desk/notifications"); S = JSON.parse(JSON.stringify(D.settings)); dirty = false; saveBtn.disabled = true; draw(); }
+      try { D = await api("/api/desk/notifications"); S = JSON.parse(JSON.stringify(D.settings)); saveBtn.disabled = true; draw(); }
       catch (e) { wrap.replaceChildren(h("p", { class: "ntf-small" }, "Could not load the notification settings: " + e.message)); }
     };
 
@@ -66,7 +66,7 @@
           h("div", { class: "ntf-prev-h" }, h("b", null, r.subject), h("span", { class: "ntf-small" },
             `${r.items} items, ${r.asks} need a yes. A preview only: nothing was sent and nothing was registered for approval.`)),
           fr);
-        fr.addEventListener("load", () => { try { fr.style.height = Math.min(1400, fr.contentDocument.body.scrollHeight + 32) + "px"; } catch (e) { /* sandboxed */ } });
+        fr.addEventListener("load", () => { try { fr.style.height = Math.min(1400, fr.contentDocument.body.scrollHeight + 32) + "px"; } catch { /* sandboxed */ } });
         previewBox.scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (e) { toast(e.message, "err", { ms: 7000 }); }
       finally { btn.disabled = false; btn.textContent = label; }

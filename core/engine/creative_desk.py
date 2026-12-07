@@ -372,8 +372,8 @@ def _historical_video_signals(root: Path) -> dict:
     db_path = Path(root) / "warehouse.duckdb"
     if db_path.is_file():
         try:
-            import duckdb
-            con = duckdb.connect(str(db_path), read_only=True)
+            from core.memory.read_scope import ro
+            con = ro(db_path)
             try:
                 tbls = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='main'").fetchall()}
                 if "meta_creatives" in tbls and "meta_daily_insights" in tbls:

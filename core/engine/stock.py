@@ -504,8 +504,8 @@ def _ro(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return None
-    import duckdb
-    return duckdb.connect(str(p), read_only=True)
+    from core.memory.read_scope import ro
+    return ro(p)
 
 
 def _q(con, sql: str, args=None) -> pd.DataFrame | None:

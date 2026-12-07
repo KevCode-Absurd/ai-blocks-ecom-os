@@ -53,6 +53,10 @@ _INTRADAY_LAST_TRY: dict[str, datetime] = {}
 _INTRADAY_LOCK = threading.Lock()
 
 
+_FRESHNESS_LOCK = threading.Lock()
+_FRESHNESS_CACHE: dict[str, tuple[tuple[int, int], tuple[str | None, str | None, int]]] = {}
+
+
 def _source_freshness(root: Path, *, live_data: dict | None = None) -> dict:
     """Latest available dates across Meta, Store (Metabase/orders), COGS, and live-today snapshot."""
     root = Path(root)
@@ -60,22 +64,42 @@ def _source_freshness(root: Path, *, live_data: dict | None = None) -> dict:
     meta_max = None
     orders_max = None
     cogs_skus = 0
-    try:
-        con = api._ro(root)
+    db_path = root / "warehouse.duckdb"
+    db_key: tuple[int, int] | None = None
+    if db_path.is_file():
         try:
-            r = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()
-            if r and r[0]:
-                meta_max = str(r[0])[:10]
-            r2 = con.execute("SELECT max(order_date) FROM main.orders_enriched").fetchone()
-            if r2 and r2[0]:
-                orders_max = str(r2[0])[:10]
-            r3 = con.execute("SELECT count(*) FROM main.sku_cogs_master").fetchone()
-            if r3 and r3[0]:
-                cogs_skus = int(r3[0])
-        finally:
-            con.close()
-    except Exception:
-        pass
+            st = db_path.stat()
+            db_key = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            db_key = None
+    rkey = str(root.resolve())
+    cached_vals = None
+    if db_key is not None:
+        with _FRESHNESS_LOCK:
+            hit = _FRESHNESS_CACHE.get(rkey)
+            if hit is not None and hit[0] == db_key:
+                cached_vals = hit[1]
+    if cached_vals is not None:
+        meta_max, orders_max, cogs_skus = cached_vals
+    elif db_key is not None:
+        try:
+            con = api._ro(root)
+            try:
+                r = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account'").fetchone()
+                if r and r[0]:
+                    meta_max = str(r[0])[:10]
+                r2 = con.execute("SELECT max(order_date) FROM main.orders_enriched").fetchone()
+                if r2 and r2[0]:
+                    orders_max = str(r2[0])[:10]
+                r3 = con.execute("SELECT count(*) FROM main.sku_cogs_master").fetchone()
+                if r3 and r3[0]:
+                    cogs_skus = int(r3[0])
+            finally:
+                con.close()
+            with _FRESHNESS_LOCK:
+                _FRESHNESS_CACHE[rkey] = (db_key, (meta_max, orders_max, cogs_skus))
+        except Exception:
+            pass
 
     # Today so far: the warehouse's live_today table (outputs/live/today.json only for a brand not moved yet)
     live_at = None
