@@ -18,11 +18,12 @@ import os
 import shutil
 import tarfile
 import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qsl, quote, urlparse
 
 import duckdb
 import httpx
@@ -71,7 +72,7 @@ class SnapshotConfig:
     secret_access_key: str = ""
     region: str = "auto"
     prefix: str = "d2c-os"
-    timeout_sec: float = 120.0
+    timeout_sec: float = 600.0
 
     @property
     def is_local(self) -> bool:
@@ -176,7 +177,14 @@ def sign_s3_headers(
     parsed = urlparse(url)
     host = parsed.netloc
     canonical_uri = quote(parsed.path or "/", safe="/-_.~")
-    canonical_query = parsed.query
+    if parsed.query:
+        q_pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        q_pairs.sort(key=lambda kv: (kv[0], kv[1]))
+        canonical_query = "&".join(
+            f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in q_pairs
+        )
+    else:
+        canonical_query = ""
 
     hdrs: dict[str, str] = {
         "host": host,
@@ -244,6 +252,111 @@ def _object_url(cfg: SnapshotConfig, key: str) -> str:
     return f"{cfg.endpoint_url}/{cfg.bucket}/{clean_key}"
 
 
+MULTIPART_THRESHOLD_BYTES = 50 * 1024 * 1024
+MULTIPART_PART_BYTES = 32 * 1024 * 1024
+
+
+def _put_bytes_multipart(
+    cfg: SnapshotConfig,
+    url: str,
+    data: bytes,
+    *,
+    content_type: str,
+    part_size: int = MULTIPART_PART_BYTES,
+) -> None:
+    """Upload large payloads to R2 / S3 using standard S3 Multipart Upload with per-part retries."""
+    empty_sha = hashlib.sha256(b"").hexdigest()
+    init_url = f"{url}?uploads="
+    init_hdrs = sign_s3_headers(
+        "POST",
+        init_url,
+        payload_sha256=empty_sha,
+        access_key_id=cfg.access_key_id,
+        secret_access_key=cfg.secret_access_key,
+        region=cfg.region,
+        content_type=content_type,
+    )
+    with httpx.Client(timeout=cfg.timeout_sec) as client:
+        init_resp = client.post(init_url, content=b"", headers=init_hdrs)
+        init_resp.raise_for_status()
+        root = ET.fromstring(init_resp.text)
+        upload_id = ""
+        for elem in root.iter():
+            if elem.tag.endswith("UploadId") and elem.text:
+                upload_id = elem.text.strip()
+                break
+        if not upload_id:
+            raise RuntimeError("S3 multipart init response missing UploadId")
+
+        enc_uid = quote(upload_id, safe="-_.~")
+        etags: list[tuple[int, str]] = []
+        try:
+            total = len(data)
+            part_num = 1
+            offset = 0
+            while offset < total:
+                chunk = data[offset : offset + part_size]
+                chunk_sha = hashlib.sha256(chunk).hexdigest()
+                part_url = f"{url}?partNumber={part_num}&uploadId={enc_uid}"
+                last_exc: Exception | None = None
+                for _attempt in range(3):
+                    try:
+                        p_hdrs = sign_s3_headers(
+                            "PUT",
+                            part_url,
+                            payload_sha256=chunk_sha,
+                            access_key_id=cfg.access_key_id,
+                            secret_access_key=cfg.secret_access_key,
+                            region=cfg.region,
+                        )
+                        p_resp = client.put(part_url, content=chunk, headers=p_hdrs)
+                        p_resp.raise_for_status()
+                        etag = (p_resp.headers.get("etag") or p_resp.headers.get("ETag") or "").strip()
+                        if not etag:
+                            raise RuntimeError(f"missing ETag for part {part_num}")
+                        etags.append((part_num, etag))
+                        last_exc = None
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                if last_exc is not None:
+                    raise last_exc
+                offset += part_size
+                part_num += 1
+
+            parts_xml = "".join(
+                f"<Part><PartNumber>{n}</PartNumber><ETag>{et}</ETag></Part>" for n, et in etags
+            )
+            complete_body = f"<CompleteMultipartUpload>{parts_xml}</CompleteMultipartUpload>".encode("utf-8")
+            complete_url = f"{url}?uploadId={enc_uid}"
+            c_hdrs = sign_s3_headers(
+                "POST",
+                complete_url,
+                payload_sha256=hashlib.sha256(complete_body).hexdigest(),
+                access_key_id=cfg.access_key_id,
+                secret_access_key=cfg.secret_access_key,
+                region=cfg.region,
+                content_type="application/xml",
+            )
+            c_resp = client.post(complete_url, content=complete_body, headers=c_hdrs)
+            c_resp.raise_for_status()
+        except Exception:
+            try:
+                abort_url = f"{url}?uploadId={enc_uid}"
+                a_hdrs = sign_s3_headers(
+                    "DELETE",
+                    abort_url,
+                    payload_sha256=empty_sha,
+                    access_key_id=cfg.access_key_id,
+                    secret_access_key=cfg.secret_access_key,
+                    region=cfg.region,
+                )
+                client.delete(abort_url, headers=a_hdrs)
+            except Exception:
+                pass
+            raise
+
+
 def put_bytes(cfg: SnapshotConfig, key: str, data: bytes, *, content_type: str = "application/octet-stream") -> None:
     if cfg.is_local:
         dest = _local_object_path(cfg, key)
@@ -256,6 +369,9 @@ def put_bytes(cfg: SnapshotConfig, key: str, data: bytes, *, content_type: str =
     if not cfg.access_key_id or not cfg.secret_access_key:
         raise ValueError("R2 credentials (AIB_R2_ACCESS_KEY_ID and AIB_R2_SECRET_ACCESS_KEY) are required")
     url = _object_url(cfg, key)
+    if len(data) >= MULTIPART_THRESHOLD_BYTES:
+        _put_bytes_multipart(cfg, url, data, content_type=content_type)
+        return
     digest = hashlib.sha256(data).hexdigest()
     headers = sign_s3_headers(
         "PUT",

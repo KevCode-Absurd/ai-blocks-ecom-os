@@ -2,9 +2,12 @@
   "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
   "name": "aib-d2c-os-cloud",
   "main": "src/index.ts",
-  "compatibility_date": "2026-11-01",
+  "compatibility_date": "2026-12-07",
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
   // Runs on your existing Cloudflare Workers Paid ($5/mo) plan.
   // Instance choices:
@@ -49,13 +52,15 @@
   "vars": {
     "AIB_R2_BUCKET": "d2c-os-warehouse",
     "AIB_R2_PREFIX": "d2c-os",
-    "AIB_CLOUD_BRANDS": "",
-    "AIB_DEFAULT_BRAND": "",
     "AIB_TICK_SEC": "60"
   }
-  // Set secrets once via wrangler (NEVER put secrets in this file):
+  // Set secrets once via wrangler (NEVER put secrets or brand IDs in this file):
   //   npx wrangler secret put AIB_CRON_SECRET
   //   npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
   //   npx wrangler secret put AIB_R2_ACCESS_KEY_ID
   //   npx wrangler secret put AIB_R2_SECRET_ACCESS_KEY
+  //   npx wrangler secret put AIB_CLOUD_BRANDS
+  //   npx wrangler secret put AIB_DEFAULT_BRAND
+  //   npx wrangler secret put AIB_CONSOLE_PASSWORD
+  //   npx wrangler secret put AIB_BRAND_SECRETS_JSON
 }

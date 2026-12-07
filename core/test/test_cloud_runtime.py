@@ -321,3 +321,34 @@ def test_connections_cloud_toggle_save_and_r2_sync(tmp_path: Path) -> None:
     assert back["ok"] is True
     assert connections.cloud_config(brand)["mode"] == "local"
 
+
+def test_hydrate_ephemeral_secrets_and_password_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.connect import connections
+
+    clients = tmp_path / "clients"
+    brand = _seed_brand(clients, "hydra-brand")
+
+    # Seed a password hash in a temp brand, copy the hash JSON, and hydrate it on cold boot
+    src = _seed_brand(tmp_path / "src_clients", "hydra-brand")
+    access.set_password(src, "super-secret-passphrase", role="owner")
+    pw_payload = json.loads((src / access.PW_FILE).read_text(encoding="utf-8"))
+
+    monkeypatch.setenv("AIB_BRAND_SECRETS_JSON", json.dumps({"hydra-brand": {"SHOPIFY_ACCESS_TOKEN": "shpat_demo_123"}}))
+    monkeypatch.setenv("AIB_CONSOLE_PASSWORD_JSON", json.dumps({"hydra-brand": pw_payload}))
+
+    hydrated = runtime.hydrate_ephemeral_secrets(clients)
+    assert hydrated == ["hydra-brand"]
+    assert connections.env(brand).get("SHOPIFY_ACCESS_TOKEN") == "shpat_demo_123"
+    assert access.check_password(brand, "super-secret-passphrase") == "owner"
+
+    # Verify hydrated secrets are STILL excluded from R2 snapshots
+    cfg = _file_cfg(tmp_path)
+    snap = r2_sync.checkpoint_and_push(brand, cfg, force=True)
+    assert snap.ok and snap.status == "uploaded"
+    restored = tmp_path / "restored_clients" / "hydra-brand"
+    res = r2_sync.pull(restored, cfg)
+    assert res.ok and res.status == "restored"
+    assert not (restored / ".env").exists()
+    assert not (restored / access.PW_FILE).exists()
+
+

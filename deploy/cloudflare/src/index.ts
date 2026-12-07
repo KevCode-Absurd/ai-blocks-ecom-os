@@ -11,6 +11,9 @@ export interface Env {
   AIB_CLOUD_BRANDS?: string;
   AIB_DEFAULT_BRAND?: string;
   AIB_TICK_SEC?: string;
+  AIB_CONSOLE_PASSWORD?: string;
+  AIB_CONSOLE_PASSWORD_JSON?: string;
+  AIB_BRAND_SECRETS_JSON?: string;
 }
 
 /**
@@ -23,26 +26,108 @@ export class D2COSContainer extends Container<Env> {
   sleepAfter = "10m";
   enableInternet = true;
 
-  override get envVars(): Record<string, string> {
+  constructor(ctx: DurableObjectState<Record<string, unknown>>, env: Env) {
+    super(ctx, env, {
+      defaultPort: 8767,
+      sleepAfter: "10m",
+      enableInternet: true,
+      envVars: {
+        PORT: "8767",
+        AIB_HOST: "0.0.0.0",
+        AIB_CRON_SECRET: env.AIB_CRON_SECRET ?? "",
+        CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID ?? "",
+        AIB_R2_BUCKET: env.AIB_R2_BUCKET ?? "",
+        AIB_R2_PREFIX: env.AIB_R2_PREFIX ?? "d2c-os",
+        AIB_R2_ACCESS_KEY_ID: env.AIB_R2_ACCESS_KEY_ID ?? "",
+        AIB_R2_SECRET_ACCESS_KEY: env.AIB_R2_SECRET_ACCESS_KEY ?? "",
+        AIB_CLOUD_BRANDS: env.AIB_CLOUD_BRANDS ?? "",
+        AIB_DEFAULT_BRAND: env.AIB_DEFAULT_BRAND ?? "",
+        AIB_TICK_SEC: env.AIB_TICK_SEC ?? "60",
+        AIB_CONSOLE_PASSWORD: env.AIB_CONSOLE_PASSWORD ?? "",
+        AIB_CONSOLE_PASSWORD_JSON: env.AIB_CONSOLE_PASSWORD_JSON ?? "",
+        AIB_BRAND_SECRETS_JSON: env.AIB_BRAND_SECRETS_JSON ?? "",
+      },
+    });
+  }
+
+  async diag(): Promise<Record<string, unknown>> {
+    const lens: Record<string, number> = {};
+    for (const [k, v] of Object.entries(this.envVars ?? {})) {
+      lens[k] = typeof v === "string" ? v.length : 0;
+    }
     return {
-      PORT: "8767",
-      AIB_HOST: "0.0.0.0",
-      AIB_CRON_SECRET: this.env.AIB_CRON_SECRET ?? "",
-      CLOUDFLARE_ACCOUNT_ID: this.env.CLOUDFLARE_ACCOUNT_ID ?? "",
-      AIB_R2_BUCKET: this.env.AIB_R2_BUCKET ?? "",
-      AIB_R2_PREFIX: this.env.AIB_R2_PREFIX ?? "d2c-os",
-      AIB_R2_ACCESS_KEY_ID: this.env.AIB_R2_ACCESS_KEY_ID ?? "",
-      AIB_R2_SECRET_ACCESS_KEY: this.env.AIB_R2_SECRET_ACCESS_KEY ?? "",
-      AIB_CLOUD_BRANDS: this.env.AIB_CLOUD_BRANDS ?? "",
-      AIB_DEFAULT_BRAND: this.env.AIB_DEFAULT_BRAND ?? "",
-      AIB_TICK_SEC: this.env.AIB_TICK_SEC ?? "60",
+      running: Boolean(this.ctx.container?.running),
+      state: await this.getState(),
+      env_lengths: lens,
     };
   }
+
+  async hardRestart(): Promise<Record<string, unknown>> {
+    const before = Boolean(this.ctx.container?.running);
+    try {
+      await this.stop("SIGKILL");
+    } catch {
+      // ignore if already stopped
+    }
+    try {
+      await this.destroy();
+    } catch {
+      // ignore if already destroyed
+    }
+    return { before, after: Boolean(this.ctx.container?.running), state: await this.getState() };
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    await this.startAndWaitForPorts({
+      ports: [this.defaultPort],
+      cancellationOptions: { portReadyTimeoutMS: 90_000 },
+      startOptions: { envVars: this.envVars },
+    });
+    return super.fetch(request);
+  }
+}
+
+function secretMatches(provided: string | null, expected: string | undefined): boolean {
+  if (!provided || !expected) return false;
+  const a = provided.trim();
+  const b = expected.trim();
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
     const container = getContainer(env.D2C_OS_CONTAINER, "primary");
+    if (url.pathname === "/api/cloud/worker-diag" && request.method === "GET") {
+      if (!secretMatches(request.headers.get("X-Cloud-Cron-Secret"), env.AIB_CRON_SECRET)) {
+        return new Response(JSON.stringify({ error: "Invalid or unconfigured cloud cron secret." }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(await container.diag()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.pathname === "/api/cloud/restart" && request.method === "POST") {
+      if (!secretMatches(request.headers.get("X-Cloud-Cron-Secret"), env.AIB_CRON_SECRET)) {
+        return new Response(JSON.stringify({ error: "Invalid or unconfigured cloud cron secret." }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const res = await container.hardRestart();
+      return new Response(JSON.stringify({ ok: true, ...res }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     return container.fetch(request);
   },
 

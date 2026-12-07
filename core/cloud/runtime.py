@@ -15,6 +15,7 @@ Runs ONE lightweight process combining:
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import signal
 import threading
@@ -94,6 +95,75 @@ def discover_active_brands(clients_dir: Path, *, include_demo: bool = False) -> 
             continue
         found.append(child)
     return found
+
+
+def hydrate_ephemeral_secrets(clients_dir: Path) -> list[str]:
+    """Hydrate brand-scoped `.env` and console password from cloud secrets on cold boot.
+
+    Secrets stay strictly in container-local files that ``r2_sync.EXCLUDED_BASENAMES``
+    never uploads to R2.
+    """
+    from core.console import access
+
+    base = Path(clients_dir).resolve()
+    hydrated: list[str] = []
+
+    raw_map = (os.environ.get("AIB_BRAND_SECRETS_JSON") or "").strip()
+    if raw_map:
+        try:
+            parsed = json.loads(raw_map)
+        except ValueError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            for bid, kv in parsed.items():
+                if not isinstance(bid, str) or not bid or "/" in bid or "\\" in bid or ".." in bid:
+                    continue
+                if not isinstance(kv, dict):
+                    continue
+                bdir = base / bid
+                if not bdir.is_dir():
+                    continue
+                lines: list[str] = []
+                for k, v in kv.items():
+                    ks = str(k or "").strip()
+                    vs = str(v or "").replace("\r", "").replace("\n", "")
+                    if ks and vs:
+                        lines.append(f"{ks}={vs}")
+                if lines:
+                    env_path = bdir / ".env"
+                    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    try:
+                        os.chmod(env_path, 0o600)
+                    except OSError:
+                        pass
+                    hydrated.append(bid)
+
+    pw_json = (os.environ.get("AIB_CONSOLE_PASSWORD_JSON") or "").strip()
+    if pw_json:
+        try:
+            pw_parsed = json.loads(pw_json)
+        except ValueError:
+            pw_parsed = {}
+        if isinstance(pw_parsed, dict):
+            for bdir in discover_active_brands(base):
+                entry = pw_parsed.get(bdir.name) if isinstance(pw_parsed.get(bdir.name), dict) else (
+                    pw_parsed if pw_parsed.get("hash") and pw_parsed.get("salt") else None
+                )
+                if entry and entry.get("hash") and entry.get("salt") and not access.password_info(bdir).get("set"):
+                    pw_file = bdir / access.PW_FILE
+                    pw_file.write_text(json.dumps(entry), encoding="utf-8")
+                    try:
+                        os.chmod(pw_file, 0o600)
+                    except OSError:
+                        pass
+
+    console_pw = (os.environ.get("AIB_CONSOLE_PASSWORD") or "").strip()
+    if console_pw and len(console_pw) >= 10:
+        for bdir in discover_active_brands(base):
+            if not access.password_info(bdir).get("set"):
+                access.set_password(bdir, console_pw, role="owner")
+
+    return hydrated
 
 
 def bootstrap_brands(
@@ -433,6 +503,10 @@ class CloudSupervisor:
                     "  cloud bootstrap: "
                     + ", ".join(f"{k}={v.status}" for k, v in restored.items())
                 )
+
+        hydrated = hydrate_ephemeral_secrets(self.clients_dir)
+        if hydrated:
+            print("  cloud secrets hydrated: " + ", ".join(hydrated))
 
         initial = self._pick_initial_brand()
         self._httpd = make_server(initial, port=self.port, host=self.host)
