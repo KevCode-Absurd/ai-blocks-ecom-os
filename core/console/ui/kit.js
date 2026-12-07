@@ -108,7 +108,7 @@
   };
 
   /* ================================================================== preferences */
-  const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", opens: "today", motion: "full",
+  const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", opens: "yesterday", motion: "full",
     rail: { pinned: [], hidden: [], order: [] }, layout: {}, metrics: {} };
   const PKEY = "aib-prefs";
   let P = load();
