@@ -124,10 +124,10 @@
       say: F.C.length ? `${F.winners.length} of ${F.C.length} campaigns make money after ads. ${F.tier[2]}` : "No campaign spent in these days.",
       notes: F.tier[1] === "pos" ? [] : [F.tier[0]],
       metricsKey: "profit",
-      defaults: ["pa", "roas", "spend", "gp", "lost"],
-      max: 10,
+      defaults: ["pa", "roas", "spend", "gp"],
+      max: 8,
       catalog,
-      action: F.drag ? { label: "Biggest drag", onClick: () => pick(F.drag) } : F.star ? { label: "Best campaign", onClick: () => pick(F.star) } : null,
+      action: null,
       more: { title: "How profit is worked out", body: (b) => b.append(
         h("section", { class: "dr-sec" }, h("h3", null, "Gross profit"), h("p", null, d.how || "Gross profit minus ad spend.")),
         h("section", { class: "dr-sec" }, h("h3", null, "Costs"), h("p", null, F.tier[2])),
@@ -461,7 +461,7 @@
     el.replaceChildren();
     el.classList.add("pfx");
     const pick = (c) => openCampaign(c, d);
-    el.append(K.quickRangeBar(ctx), header(d, pick));
+    el.append(header(d, pick));
     if (!d.campaigns || !d.campaigns.length) {
       const e = K.card({ id: "none", title: "Campaigns" });
       K.emptyState(e.querySelector(".k-body"), { art: "search", title: "No campaign spent in these days",
@@ -486,7 +486,7 @@
       tools: [viewSeg.el, daysSeg.el, sortSeg.el] });
     rows(listEl, d, pick, sync);
 
-    K.layout(el, "profit", [bubbleCard(d, ads, pick), distCard(d, ads), heatCard(d), splitCard(d), waterfallCard(d), spreadCard(d), camps, mvsCard(d), funnelCard(d)]);
+    K.layout(el, "profit", [camps, bubbleCard(d, ads, pick), splitCard(d), waterfallCard(d), mvsCard(d), funnelCard(d), heatCard(d), distCard(d, ads), spreadCard(d)]);
 
     // A campaign link opens its details. Preserve report dates for later changes to the Profit view.
     if (el.isConnected && target && location.hash.split("/")[1] === target) {

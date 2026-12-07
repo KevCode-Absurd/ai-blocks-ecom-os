@@ -139,19 +139,19 @@
     },
     {
       id: "google-keywords",
-      hash: "#google-keywords",
+      hash: "#google-overview",
       label: "Keywords & Negatives",
       prompt: "Review our Google search terms, 4-tier keyword blueprint, and negative keywords in #google-keywords.",
     },
     {
       id: "google-audit",
-      hash: "#google-audit",
+      hash: "#google-overview",
       label: "Feed & Bidding",
       prompt: "Audit our Merchant feed titles, RSA headlines, 5-gate readiness, and margin-backed tROAS guardrails in #google-audit.",
     },
     {
       id: "creative-google",
-      hash: "#creative-google",
+      hash: "#creative-static",
       label: "Google Ad Copy",
       prompt: "Review our Google Ad Copy packs and RSA/PMax creative velocity in #creative-google.",
     },
@@ -163,13 +163,13 @@
     },
     {
       id: "coherence",
-      hash: "#coherence",
+      hash: "#meta-ops/sweep",
       label: "Coherence",
       prompt: "Review our Cross-Domain Coherence score and top open Ad-to-LP mismatches in #coherence.",
     },
     {
       id: "experiment-log",
-      hash: "#experiment-log",
+      hash: "#meta-ops/creative-read",
       label: "Experiment Log",
       prompt: "Which tests are running, what did the latest results teach us, and what is the best next test to run? See #experiment-log.",
     },
@@ -823,7 +823,7 @@
           sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp));
         } catch (e) { /* private mode */ }
         if (S.dockOpen) closeDock();
-        location.hash = "#launch";
+        location.hash = "#meta-ops/draft";
         if (!silentToast) toast("Opened launch draft in Launch Builder", "ok");
       } else if (res.mode === "navigate") {
         act.state = "executed";

@@ -45,7 +45,7 @@
   /* Every tile the Overview can show. The person picks up to MAX and reorders them via K.takeaway's direct
      drag-and-drop or "Edit metrics" drawer; saved in prefs.metrics.overview. Missing numbers are skipped. */
   const MAX = 12;
-  const DEFAULT = ["ad_revenue", "spend", "gp_ads", "pa", "orders", "roas", "poas"];
+  const DEFAULT = ["ad_revenue", "spend", "roas", "poas", "pa"];
   const REV_MODE_KEY = "aib-meta-rev-mode";
   const getRevMode = () => {
     try {
@@ -332,10 +332,10 @@
       h("b", { class: ["td-fp-v", "num", x.tone && ("is-" + x.tone)] }, x.value),
       h("small", { class: "td-fp-s num" }, x.sub))));
     const links = h("div", { class: "td-fp-links" },
-      h("a", { class: "btn line sm", href: "#founder/pl" }, "P&L"),
-      h("a", { class: "btn line sm", href: "#founder/unit" }, "Unit economics"),
-      h("a", { class: "btn line sm", href: "#founder/orders" }, "Orders"),
-      h("a", { class: "btn line sm", href: "#founder/cogs" }, "COGS"));
+      h("a", { class: "btn line sm", href: "#profit" }, "P&L"),
+      h("a", { class: "btn line sm", href: "#costs" }, "Unit economics"),
+      h("a", { class: "btn line sm", href: "#mix" }, "Channels"),
+      h("a", { class: "btn line sm", href: "#costs" }, "COGS"));
     return K.card({
       id: "ov-founder",
       title: "Business pulse",
@@ -687,7 +687,7 @@
       rows.length ? h("ul", { class: "ov-lines" }, rows.slice(0, 5).map((r) => h("li", null, r.text,
         ok(r.eff) && +r.eff ? h("span", { class: "muted num" }, ` · ${fmt.inr(r.eff, { sign: true })} a week`) : null)))
         : h("p", { class: "muted" }, "No levers for this campaign yet."),
-      h("div", { class: "ov-x-tools" }, h("a", { class: "btn line sm", href: `#analysis/${encodeURIComponent(c.id)}` }, "Open in Analysis", html(ARROW))));
+      h("div", { class: "ov-x-tools" }, h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose Drop", html(ARROW))));
   }
 
   function spendMixStrip(live) {
@@ -783,7 +783,7 @@
     return h("nav", { class: "ov-more", "aria-label": "Waiting elsewhere" },
       n ? h("a", { href: "#actions" }, h("b", { class: "num" }, String(n)), ` approval${n === 1 ? "" : "s"} waiting`, html(ARROW)) : null,
       table ? h("a", { href: "#actions" }, h("b", { class: "num" }, fmt.inr(table)), " a month on the table", html(ARROW)) : null,
-      vr ? h("a", { href: "#valuerules" }, h("b", { class: "num" }, String(vr)), ` value rule set${vr === 1 ? "" : "s"} ready`, html(ARROW)) : null);
+      vr ? h("a", { href: "#meta-ops/rules" }, h("b", { class: "num" }, String(vr)), ` rule set${vr === 1 ? "" : "s"} active`, html(ARROW)) : null);
   }
 
   /* ------------------------------------------------------------------ render */
@@ -796,11 +796,10 @@
     const isFounder = !!(ctx.brand && ctx.brand.founder_mode && !window.UI.moneyHidden);
     const tok = (el._ovTok = (el._ovTok || 0) + 1);
     const founderQs = isFounder && !isMax && r.from && r.to ? `?start=${encodeURIComponent(r.from)}&end=${encodeURIComponent(r.to)}` : "";
-    const [t, ov, live, fd] = await Promise.all([
+    const [t, ov, live] = await Promise.all([
       ctx.api(`/api/today?${qs(r)}`).catch(() => null),
       ctx.api(`/api/desk/overview?${qs(r)}`).catch((e) => ({ error: e.message })),
       liveMode ? ctx.api("/api/today/live").catch(() => null) : null,
-      isFounder ? ctx.api(`/api/desk/founder${founderQs}`).catch(() => null) : null,
     ]);
     // Secondary non-blocking reads (simulator impact & value rules count)
     const impP = (ctx.impact ? ctx.impact() : ctx.api("/api/impact")).catch(() => null);
@@ -809,9 +808,6 @@
     el.classList.add("td2");
     K.pageInfo({ body: "Am I making money, and what do I do to each live campaign? Every metric follows the date range.", more: "overview" });
     const redraw = () => render(el, ctx);
-
-    // Quick 1-click timeframe selector + Facebook-style Last Refreshed & Refresh button
-    el.append(rangeBar(ctx, t, live));
 
     // If user selected a historical day (e.g. Yesterday) not yet in the warehouse, never show another day's numbers
     const missingDay = !liveMode && ctx.range && ctx.range.missing_data && (!t || !t.kpis || !ok(t.kpis.spend));
@@ -824,16 +820,14 @@
     }
 
     // Unified top headline & customizable KPI tiles - ALWAYS reflecting the selected date range
-    const cohPill = h("a", { class: "btn line sm coh-pill", href: "#coherence", hidden: true },
-      h("i", { class: "coh-pill-dot", "aria-hidden": "true" }),
-      h("span", null, "Coherence"));
+    const opsPill = h("a", { class: "btn line sm", href: "#meta-ops/creative-read", title: "Run Weekly Creative Read (72h Shield & Stress Test)" }, "Creative Read ->");
     let revMode = getRevMode();
     const brandHubLink = h("a", {
       class: "btn line sm",
       href: "#brand-overview",
       hidden: revMode !== "overall",
       title: "Open Overall Brand Executive Hub",
-    }, "Open Overall Brand Hub ->");
+    }, "Overall Brand ->");
     let headerNode = null;
     const revSeg = K.seg(
       [
@@ -852,7 +846,7 @@
       },
       { small: true, label: "Revenue attribution mode" }
     );
-    const liveTools = [revSeg.el, brandHubLink, cohPill];
+    const liveTools = [revSeg.el, opsPill, brandHubLink];
 
     if (t && t.series && t.series.length) {
       headerNode = header(t, liveTools, ov, liveMode, revMode);
@@ -879,35 +873,13 @@
         action: { label: "Show last 30 days", onClick: () => (window.UI.setRange ? window.UI.setRange("30d") : location.reload()) } }) }));
     }
 
-    // Non-blocking Coherence Pill hydration
-    ctx.api("/api/desk/coherence/summary").then((sum) => {
-      if (!el.isConnected || el._ovTok !== tok) return;
-      const c = sum && sum.coherence;
-      if (!c) return;
-      const open = Number(c.open_mismatches || 0);
-      const crit = Number(c.critical_flags || 0);
-      const sc = c.overall_score;
-      const lbl = c.audited && sc != null
-        ? `Coherence ${sc}% · ${open ? `${open} mismatch${open === 1 ? "" : "es"}` : "Aligned"} →`
-        : "Coherence · Audit funnel →";
-      const tone = !c.audited ? "" : (crit > 0 || sc < 60 ? "is-bad" : (open > 0 || sc < 80 ? "is-warn" : "is-good"));
-      cohPill.className = ["btn", "line", "sm", "coh-pill", tone].filter(Boolean).join(" ");
-      cohPill.lastChild.textContent = lbl;
-      cohPill.title = "Inspect Ad <-> Targeting <-> Landing Page coherence";
-      cohPill.hidden = false;
-    }).catch(() => {});
-
     if (ov && !ov.error) el.append(goalLine(ov, ctx, redraw));
     if (!ov || ov.error) {
       el.append(K.card({ id: "ov-live", title: "Live campaigns", span: 12, body: (b) => K.emptyState(b, { art: "plug", title: "Couldn't load the campaigns", hint: ov && ov.error }) }));
       return;
     }
     const lc = liveCard(ov, ctx, redraw);
-    const founderLabel = founderQs
-      ? (r.from === r.to ? fmt.date(r.from, { year: true }) : fmt.range(r.from, r.to))
-      : (fd && fd.range && fd.range.start ? `since ${fmt.date(fd.range.start, { year: true })}` : "all time");
-    const fpCard = isFounder ? founderPulseCard(fd, founderLabel) : null;
-    K.layout(el, "overview", [fpCard, lc, ndCard(ov, ctx, redraw), nsCard(ov, ctx, redraw)].filter(Boolean));
+    K.layout(el, "overview", [lc, ndCard(ov, ctx, redraw), nsCard(ov, ctx, redraw)].filter(Boolean));
 
     let curImp = null, curVr = 0;
     let more = moreLine(ov, null, 0);

@@ -32,28 +32,22 @@
     el.classList.add("cc-shell");
     K.skeleton(el, "dashboard");
 
+    async function ensureTab(tabId, force = false) {
+      const jobs = [];
+      if (force || !S.health) jobs.push(api("/api/desk/control/health").then((v) => { S.health = v; if (window.AIB_HEALTH_REFRESH) window.AIB_HEALTH_REFRESH(v); }));
+      if (tabId === "flow" && (force || !S.flow)) jobs.push(api("/api/desk/control/flow").then((v) => { S.flow = v; }));
+      if (tabId === "env" && (force || !S.env)) jobs.push(api("/api/desk/control/env").then((v) => { S.env = v; }));
+      if (tabId === "env" && (force || !S.oauth)) jobs.push(api("/api/desk/control/oauth/status").catch(() => ({ providers: [] })).then((v) => { S.oauth = v; }));
+      if (tabId === "mcp" && (force || !S.mcp)) jobs.push(api("/api/desk/control/mcp").then((v) => { S.mcp = v; }));
+      if (tabId === "cloud" && (force || !S.cloud)) jobs.push(api("/api/desk/control/cloud").catch(() => null).then((v) => { S.cloud = v; }));
+      if (tabId === "guardrails" && (force || !S.guardrails)) jobs.push(api("/api/desk/control/guardrails").catch(() => ({ guardrails: {} })).then((v) => { S.guardrails = v; }));
+      if (tabId === "guardrails" && (force || !S.configs)) jobs.push(api("/api/desk/control/configs").catch(() => ({ configs: [] })).then((v) => { S.configs = v; }));
+      if (tabId === "audit" && (force || !S.audit)) jobs.push(api("/api/desk/control/audit?limit=40").catch(() => ({ entries: [] })).then((v) => { S.audit = v; }));
+      if (jobs.length) await Promise.all(jobs);
+    }
+
     async function loadAll() {
-      const [health, env, mcp, flow, oauth, guardrails, configs, audit, cloud] = await Promise.all([
-        api("/api/desk/control/health"),
-        api("/api/desk/control/env"),
-        api("/api/desk/control/mcp"),
-        api("/api/desk/control/flow"),
-        api("/api/desk/control/oauth/status").catch(() => ({ providers: [] })),
-        api("/api/desk/control/guardrails").catch(() => ({ guardrails: {} })),
-        api("/api/desk/control/configs").catch(() => ({ configs: [] })),
-        api("/api/desk/control/audit?limit=40").catch(() => ({ entries: [] })),
-        api("/api/desk/control/cloud").catch(() => null),
-      ]);
-      S.health = health;
-      S.env = env;
-      S.mcp = mcp;
-      S.flow = flow;
-      S.oauth = oauth;
-      S.guardrails = guardrails;
-      S.configs = configs;
-      S.audit = audit;
-      S.cloud = cloud;
-      if (window.AIB_HEALTH_REFRESH) window.AIB_HEALTH_REFRESH(health);
+      await ensureTab(S.tab, true);
       draw();
     }
 
@@ -887,8 +881,8 @@
         h("div", { class: "cc-card-hd" },
           h("h3", null, "Manual Sync & Pipeline Triggers"),
           h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } },
-            h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "cloud"; draw(); } }, "Configure 24/7 Cloud →"),
-            h("a", { class: "btn text sm", href: "#sources" }, "Legacy Sources & CSV Upload →"))),
+            h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "cloud"; ensureTab("cloud").then(draw); } }, "Configure 24/7 Cloud →"),
+            h("button", { type: "button", class: "btn text sm", onclick: () => { S.tab = "env"; ensureTab("env").then(draw); } }, "API Keys & Connectors →"))),
         h("div", { class: "cc-sync-grid" }, tiles.map((t) =>
           h("div", { class: "cc-sync-tile" },
             h("h4", null, t.title),
@@ -932,7 +926,7 @@
           role: "tab",
           class: ["cc-tab", S.tab === id && "on"],
           "aria-selected": String(S.tab === id),
-          onclick: () => { S.tab = id; draw(); },
+          onclick: () => { S.tab = id; ensureTab(id).then(draw); },
         }, label, badge ? h("span", { class: ["cc-badge", tone] }, badge) : null)));
 
       const body = S.tab === "env" ? renderEnvTab()

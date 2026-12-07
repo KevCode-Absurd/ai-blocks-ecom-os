@@ -494,7 +494,7 @@
           "A switch applies to every day, past and future; a number applies from today unless you restate it." +
           (odd.length ? ` Different from the ${MARKET_LABEL[mk] || mk} defaults: ${odd.join(", ")}.` : ""),
         tools: [h("label", { class: "costs-loss-m" }, h("span", {}, "Market"), sel), useBtn,
-          h("a", { class: "btn line sm", href: "#capi", title: "What profit each order would send to Meta, and the switch" }, "Profit to Meta")],
+          h("a", { class: "btn line sm", href: "#settings", title: "Tracking and Meta conversion settings" }, "Tracking Settings")],
         body: h("div", { class: "costs-loss-list", role: "list" }, pp.losses.map(lossRow)) });
       return card;
     }

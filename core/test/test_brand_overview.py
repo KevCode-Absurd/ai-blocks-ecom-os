@@ -435,7 +435,7 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
         assert html.index('src="kit.js"') < html.index(f'src="{scr}"')
 
     lib_js = (UI_DIR / "lib.js").read_text(encoding="utf-8")
-    assert '"brand-overview", "agent-os", "actions", "brand-structure", "agency-matrix", "chat"' in lib_js
+    assert '"brand-overview", "meta-ops", "actions", "chat"' in lib_js
     assert '"Growth Channels", "Intelligence", "Control Plane", "Workspace"' in lib_js
     assert 'today: "Growth Channels"' in lib_js
     assert '"google-overview": "Growth Channels"' in lib_js
@@ -449,7 +449,7 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
     assert 'aib-meta-rev-mode' in today_js
     assert 'Meta attributed' in today_js
     assert 'Overall store' in today_js
-    assert 'Open Overall Brand Hub ->' in today_js
+    assert 'Overall Brand ->' in today_js
     assert 'href: "#brand-overview"' in today_js
     assert 'label: "Meta Overview"' in today_js
 

@@ -31,7 +31,7 @@ import yaml
 
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
-from core.memory.warehouse import connect as wh_connect
+from core.memory import read_scope
 
 SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,36}$")
 
@@ -159,7 +159,7 @@ def _build_structure(root: Path, days: int = 30) -> dict:
             "date_to": None,
         }
 
-    con = wh_connect(wh, read_only=True)
+    con = read_scope.ro(wh)
     try:
         mx = con.execute("SELECT MAX(date) FROM meta_daily_insights").fetchone()
         max_day = mx[0] if mx and mx[0] else None
@@ -545,7 +545,7 @@ def os_agency_matrix(root: Path, q: dict, ctx: dict) -> dict:
         wh = child / "warehouse.duckdb"
         if wh.exists():
             try:
-                con = wh_connect(wh, read_only=True)
+                con = read_scope.ro(wh)
                 try:
                     mx = con.execute("SELECT MAX(date) FROM meta_daily_insights").fetchone()
                     if mx and mx[0]:

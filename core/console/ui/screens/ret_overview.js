@@ -338,7 +338,7 @@
       h("div", { class: "rov-flow-s" }, flowStatus(f.status), f.min ? h("small", { class: "ret-muted" }, `${humanize(f.min)}+`) : null),
       h("button", { type: "button", class: "btn line sm", onclick: () => CTX.go(`#ret-flows/${encodeURIComponent(f.key)}`) },
         String(f.status).startsWith("live") ? "Open" : "Build"))))
-      : K.emptyState(null, { art: "inbox", title: "No flow plan yet", action: { label: "Open Flows", onClick: () => CTX.go("#ret-flows") } });
+      : K.emptyState(null, { art: "inbox", title: "No flow plan yet", action: { label: "Configure Connectors", onClick: () => CTX.go("#control-center/env") } });
     const live = flows.filter((f) => String(f.status).startsWith("live")).length;
     return K.card({ id: "rov-flows", title: "Core flows", span: 8, sub: flows.length ? `${live}/${flows.length} live` : "",
       help: "The automated emails and messages every store needs, in the order to build them. Live means it runs on the platform now. Draft here means it is built on this desk but not pushed. Build opens it on the Flows screen.",

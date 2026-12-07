@@ -427,8 +427,8 @@
       max: 6,
       numbers,
       tools: [
-        h("a", { class: "btn line sm", href: "#google-keywords" }, "Keywords ->"),
-        h("a", { class: "btn line sm", href: "#google-audit" }, "Feed & Bidding ->"),
+        h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose Drop ->"),
+        h("a", { class: "btn line sm", href: "#mix" }, "Channels Mix ->"),
       ],
     });
   }
@@ -616,7 +616,7 @@
           sideBox("Non-Brand Acquisition", nb, "good")),
         h("div", { class: "gad-warn-note" },
           h("span", null, noEmDash(bnb.warning || "")),
-          h("a", { class: "btn line sm", href: "#google-keywords" }, "Manage Brand Negatives ->"))),
+          h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose Drop ->"))),
     });
   }
 
@@ -826,7 +826,7 @@
 
     el.replaceChildren();
     el.classList.add("gad");
-    el.append(rangeBar(ctx, d), topBar, buildTakeaway(d, ctx));
+    el.append(topBar, buildTakeaway(d, ctx));
 
     const cards = [
       onboardingCard(d, ctx, reload),

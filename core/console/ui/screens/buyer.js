@@ -56,7 +56,7 @@
       stats([["Meta through", date(d.meta_to)], ["Store through", date(d.store_to)], ["Attribution", basis]]),
       c.setting === "default" ? note("The export does not include the named click or view window.") : null,
       flags.length ? h("ul", { class: "bd-flags" }, flags.map((f) => h("li", null, f))) : null,
-      link("View sources", "#sources"));
+      link("View connectors", "#control-center/env"));
   }
 
   function review(d, options, close) {
@@ -108,7 +108,7 @@
       events.sales.length ? table("Sale calendar", ["Sale", "Dates"], events.sales.map((s) => [s.name, dateRange(s.start, s.end)])) : note("No confirmed sale on the calendar in these windows."),
       events.activity.length ? table("Meta change history", ["Changed", "Item", "Date"], events.activity.map((e) =>
         [e.type.replaceAll("_", " "), e.name, date(e.day)])) : note("No delivery edits in the available Meta activity log."),
-      link("Open activity log", "#log"),
+      link("Open audit log", "#control-center/audit"),
     ];
   }
 
@@ -216,7 +216,7 @@
         inv.ads?.length ? table("Mapped stock risk by ad", ["Matched ad", "Match source", "Low stock share", "Sold-out share"],
           inv.ads.map((r) => [r.ad_name, r.how, percent(r.share_low), percent(r.share_sold_out)])) : null,
         d.sales.length ? table("Sale calendar", ["Sale", "Dates"], d.sales.map((s) => [s.name, dateRange(s.start, s.end)])) : note("No confirmed sale in the selected window."),
-        link(inv.configured ? "Open stock" : "Connect stock data", inv.configured ? "#stock" : "#sources")),
+        link(inv.configured ? "Run Stock Sweep" : "Connect stock data", inv.configured ? "#meta-ops/sweep" : "#control-center/sync")),
       section("Store product economics",
         d.products.length ? table("Store product groups", ["Product group", "Store revenue", "Orders", "Returned orders", "Contribution"],
           d.products.map((r) => [r.name, money(r.revenue), count(r.orders), count(r.returned_orders), money(r.gross_profit)])) : note("No product-level order data in this window."),

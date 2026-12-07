@@ -1102,16 +1102,16 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  /* 5 Focused Primary Hubs (100% #hash compatible). */
+  /* 5 Focused Primary Hubs (100% #hash compatible). Command stays razor-sharp with 4 daily essentials. */
   const ORDER = [
     // 1. Command (ungrouped top hub — instant daily clarity)
-    "brand-overview", "agent-os", "actions", "brand-structure", "agency-matrix", "chat",
+    "brand-overview", "meta-ops", "actions", "chat",
     // 2. Growth Channels
     "today", "manager", "google-overview", "ret-overview", "creative-static", "mix",
     // 3. Intelligence
-    "simulator", "profit", "costs", "brandbrain",
+    "profit", "costs", "brandbrain", "simulator",
     // 4. Control Plane
-    "control-center",
+    "control-center", "agent-os", "brand-structure", "agency-matrix",
     // 5. Workspace
     "settings", "people", "onboarding",
   ];
@@ -1123,15 +1123,15 @@
     // 3. Intelligence
     simulator: "Intelligence", profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence",
     // 4. Control Plane
-    "control-center": "Control Plane",
+    "control-center": "Control Plane", "agent-os": "Control Plane", "brand-structure": "Control Plane", "agency-matrix": "Control Plane",
     // 5. Workspace
     settings: "Workspace", people: "Workspace", onboarding: "Workspace",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set(["brand-overview", "today", "brandbrain", "manager", "actions"]);
+  const MOBILE_PRIMARY = new Set(["brand-overview", "meta-ops", "today", "manager", "actions"]);
   const SHORT_LABELS = {
-    "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
+    "brand-overview": "Overall", "meta-ops": "Ops", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
@@ -1388,7 +1388,8 @@
   }
 
   async function refreshBadges() {
-    loadImpact({ fresh: true });
+    // Defer /api/impact slightly so it never contends with the active screen's DuckDB reads on boot.
+    setTimeout(() => { if (!document.hidden) loadImpact({ fresh: false }); }, 900);
     const c = ctx();
     await Promise.all(sorted().filter((sc) => typeof sc.badge === "function").map(async (sc) => {
       const a = document.querySelector(`#rail a[data-id="${sc.id}"]`);
@@ -2037,7 +2038,7 @@
     const last = Number(sess.get(key) || 0);
     if (Date.now() - last < 5 * 60e3) return;
     try {
-      const sy = await api("/api/desk/sync/status");
+      const sy = await sharedSyncStatus();
       if (!sy) return;
       if ((sy.live_refresh && sy.live_refresh.state === "running") || sy.state === "running") {
         syncRunning = true;
@@ -2181,16 +2182,16 @@
       tickerItems.push({ at: it.at, title: it.title, live: false });
     }
     if (!tickerItems.length) {
-      tickerItems.push({ at: null, title: "Ready — all sources connected", live: false });
+      tickerItems.push({ at: null, title: "Ready · all sources connected", live: false });
     }
 
-    const mkSeg = (it) => h("a", { href: "#log", class: ["tape-item", it.live && "is-live"] },
+    const latestItem = tickerItems[0] || { at: null, title: "All sources connected", live: false };
+    const mkSeg = (it) => h("a", { href: "#control-center/audit", class: ["tape-item", it.live && "is-live"] },
       it.at ? h("time", { class: "num" }, shortTime(it.at)) : null,
       h("span", null, it.title));
 
-    const dup = tickerItems.length > 1 ? [...tickerItems, ...tickerItems] : tickerItems;
-    const marquee = h("div", { class: ["tape-marquee", tickerItems.length > 1 && "scrolls"], "aria-label": "Recent activity" },
-      h("div", { class: "tape-rail" }, dup.map((it) => [mkSeg(it), h("span", { class: "tape-sep", "aria-hidden": "true" }, "·")]).flat()));
+    const marquee = h("div", { class: "tape-marquee", "aria-label": "Latest activity" },
+      h("div", { class: "tape-rail" }, mkSeg(latestItem)));
 
     const metaD = src.meta && src.meta.latest ? fmt.date(src.meta.latest) : "—";
     const storeD = src.store && src.store.latest ? fmt.date(src.store.latest) : "—";
@@ -2271,8 +2272,23 @@
       marquee,
       h("span", { class: ["tape-fresh", (stale || todayOld) && "stale"], title: freshTip }, freshText),
       refWrap,
-      h("a", { href: "#log", class: "tape-log" }, "Log", h("span", { html: icons.arrow }))
+      h("a", { href: "#control-center/audit", class: "tape-log" }, "Audit", h("span", { html: icons.arrow }))
     );
+  }
+
+  let _sharedLogP = null, _sharedLogAt = 0;
+  function sharedLog() {
+    if (_sharedLogP && Date.now() - _sharedLogAt < 4000) return _sharedLogP;
+    _sharedLogAt = Date.now();
+    _sharedLogP = api("/api/log?limit=60").catch(() => null);
+    return _sharedLogP;
+  }
+  let _sharedSyncP = null, _sharedSyncAt = 0;
+  function sharedSyncStatus() {
+    if (_sharedSyncP && Date.now() - _sharedSyncAt < 4000) return _sharedSyncP;
+    _sharedSyncAt = Date.now();
+    _sharedSyncP = api("/api/desk/sync/status").catch(() => null);
+    return _sharedSyncP;
   }
 
   async function buildTape() {
@@ -2280,11 +2296,9 @@
     if (!track) return;
     let items = [], syncInfo = null;
     try {
-      const [log, sy] = await Promise.all([
-        api("/api/log?limit=10&kind=sync,daily_run,proposal,approval,rejection,meta_change,executed,outcome").catch(() => null),
-        api("/api/desk/sync/status").catch(() => null),
-      ]);
-      items = (log && log.items) || [];
+      const [log, sy] = await Promise.all([sharedLog(), sharedSyncStatus()]);
+      const kinds = new Set(["sync", "daily_run", "proposal", "approval", "rejection", "meta_change", "executed", "outcome"]);
+      items = ((log && log.items) || []).filter((x) => !x.kind || kinds.has(x.kind)).slice(0, 10);
       syncInfo = sy;
       if (sy && sy.state === "running" && !syncRunning) {
         syncRunning = true;
@@ -2315,7 +2329,7 @@
   async function buildStatus() {
     const st = document.getElementById("status"), pillEl = document.getElementById("agent-pill");
     let ag = null, act = null, log = null, hlth = null;
-    try { [ag, act, log, hlth] = await Promise.all([api("/api/agent").catch(() => null), api("/api/actions").catch(() => null), api("/api/log?limit=60").catch(() => null), api("/api/desk/control/health").catch(() => null)]); }
+    try { [ag, act, log, hlth] = await Promise.all([api("/api/agent").catch(() => null), api("/api/actions").catch(() => null), sharedLog(), api("/api/desk/control/health").catch(() => null)]); }
     catch (e) { /* status stays quiet */ }
     if (hlth) paintHealthPill(hlth);
     agentInfo = ag;
@@ -2333,7 +2347,7 @@
     const b = state.brand || {};
     st.replaceChildren(...[   // replaceChildren would print a null as the word "null": drop the parts a new brand lacks
       h("span", { class: online ? "on" : null }, h("i", { class: "st-dot" }), online ? (ag.running ? "Agent working" : "Agent online") : "Agent off"),
-      pull ? h("a", { href: "#log" }, "last pull " + shortTime(pull.at)) : null,
+      pull ? h("a", { href: "#control-center/audit" }, "last pull " + shortTime(pull.at)) : null,
       h("span", null, act && act.mode === "draft" ? "drafts only" : dry ? "dry run" : "live"),
       b.meta_api ? h("span", null, "Meta API " + b.meta_api) : null,
       b.data_to ? h("span", null, "data to " + fmt.date(b.data_to)) : null,
@@ -2385,7 +2399,7 @@
     const draw = () => {
       const q = input.value.trim().toLowerCase();
       items = all().filter((x) => !q || (x.g + " " + x.t + " " + (x.k || "")).toLowerCase().includes(q));
-      if (q && !items.length) items = [{ g: "Ask", t: `Ask the agent: “${input.value.trim()}”`, run: () => { store.set("aib-ask", input.value.trim()); location.hash = "#agent"; } }];
+      if (q && !items.length) items = [{ g: "Ask", t: `Ask Atlas AI: “${input.value.trim()}”`, run: () => { store.set("aib-ask", input.value.trim()); location.hash = "#chat"; } }];
       sel = Math.min(sel, Math.max(0, items.length - 1));
       list.replaceChildren(...items.slice(0, 60).map((x, i) => h("li", { role: "option", "aria-selected": String(i === sel), onclick: () => { close(); x.run(); },
         onpointermove: () => { if (sel !== i) { sel = i; draw(); } } },
@@ -2679,7 +2693,7 @@
             };
             const res = await api("/api/brands/create", { method: "POST", body: payload });
             toast(`Created ${res.name || bName}! Switching workspace…`, "ok");
-            location.hash = "#sources";
+            location.hash = "#control-center/sync";
             location.reload();
           },
         },
@@ -2735,7 +2749,7 @@
       add.addEventListener("click", () => { close(); openAddBrandModal(); });
       const srcLink = h("button", { type: "button", role: "menuitem" },
         h("span", null, "Connect & manage sources"), h("small", null, "→"));
-      srcLink.addEventListener("click", () => { close(); location.hash = "#sources"; });
+      srcLink.addEventListener("click", () => { close(); location.hash = "#control-center/sync"; });
       menu = h("div", { class: "bsw-menu", role: "menu", style: { left: `${Math.max(8, r.left)}px`, top: `${r.bottom + 8}px` } },
         h("div", { class: "h" }, br.agency || "Brands"), ...items, h("hr"), add, srcLink);
       document.body.append(menu);
@@ -2797,8 +2811,8 @@
     brandsReq.then((br) => { if (br) brandSwitcher(br); });
     const me = await meReq;
     state.money = !(me && me.see_money === false);   // the server enforces it either way
-    if (state.brand && state.brand.no_data) {   // a new brand: an agency opens on Setup; a founder install on the Checklist (what the app can reach)
-      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = state.brand.install === "agency" ? "#setup" : "#access";
+    if (state.brand && state.brand.no_data) {
+      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = "#onboarding";
     }
     buildRail(); buildRange(); buildExport();
     addEventListener("hashchange", () => show());

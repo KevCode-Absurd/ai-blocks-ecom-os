@@ -250,7 +250,7 @@
           { id: "ax-done", label: "Decided", value: String(decided.length), sub: `${decided.filter((x) => x.status === "approved").length} approved · ${data.dry_run ? "dry run" : "live"}`,
             help: data.dry_run ? "Dry run is on: an approval is logged and checked, but no change is sent to Meta." : "Approved changes are sent to Meta." },
         ],
-        action: top ? { label: "Review first", onClick: () => jump(top.ticket_id) } : null,
+        action: null,
         more: { title: "How the money is worked out", body: (b) => b.append(
           h("section", { class: "dr-sec" }, h("h3", null, "Priced by the agent"), h("p", null, "When the agent knows the gross profit a change moves, that number is shown as is.")),
           h("section", { class: "dr-sec" }, h("h3", null, "Estimated (≈)"), h("p", null, EST_NOTE)),
@@ -288,7 +288,7 @@
       if (!vals.length) K.emptyState(box, UI.moneyHidden ? { art: "calm", title: "Hidden by the owner", hint: "Profit at stake is private." }
         : { art: "chart", title: "No priced levers yet",
           hint: "Tests are priced after they run. Pause and budget levers price automatically.",
-          action: { label: "Check levers", href: "#analysis" } });
+          action: { label: "Diagnose account", href: "#meta-ops/diagnose" } });
       else K.charts.hist(box, vals, { fmt: (v) => fmt.inr(v, { sign: true }), unit: "proposals", xLabel: fmt.cur("₹ a month"), split: 0, splitLabel: "Costs money", height: 200, label: "Proposals by money a month" });
       return card;
     }
@@ -358,11 +358,15 @@
       const queue = K.card({ id: "queue", title: "Proposals", span: 12, hero: true, cls: "ax-queue", body: list, tools: [tabs(items)],
         sub: data.day ? "run " + fmt.date(data.day) : null,
         help: "Waiting first, biggest money first. The bar is ₹ a month (grey: costs money; dashed: not priced yet). Hover a name for the agent's reason; click a row for the detail. Keys: J K move, A approve, R reject, Enter opens." });
-      const cards = [queue, mixCard(waiting), moneyCard(), checksCard(waiting.length ? waiting : items)];
       const take = header(waiting);
-      if (drawn) [take, ...cards].forEach((c) => c && c.classList.add("k-still"));   // only the first paint animates
+      if (drawn) [take, queue].forEach((c) => c && c.classList.add("k-still"));
       el.replaceChildren(take);
-      K.layout(el, "actions", cards);
+      K.layout(el, "actions", [queue]);
+      const diagWrap = h("details", { class: "mo-details", style: { marginTop: "18px" } },
+        h("summary", null, "Queue breakdown & safety checks"),
+        h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px", marginTop: "12px" } },
+          mixCard(waiting), moneyCard(), checksCard(waiting.length ? waiting : items)));
+      el.append(diagWrap);
       drawn = true;
     }
 

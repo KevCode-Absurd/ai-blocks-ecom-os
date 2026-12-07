@@ -55,7 +55,12 @@
     { k: "cost_lpv", label: "Cost / view", f: money },
     { k: "add_to_cart", label: "Adds to cart", f: num, tip: "People who added a product to cart. [[add-to-cart]]" },
   ];
-  const S = { level: "campaign", show: "delivery", q: "", by: "", sort: "spend", desc: true, sel: new Map(), open: new Set(),
+  const COL_PRESETS = {
+    core: new Set(["spend", "purchases", "cpa", "purchase_value", "roas", "poas"]),
+    funnel: new Set(["spend", "impressions", "cpm", "link_clicks", "ctr", "cpc", "landing_page_views", "add_to_cart"]),
+    all: null,
+  };
+  const S = { level: "campaign", show: "delivery", q: "", by: "", cols: "core", sort: "spend", desc: true, sel: new Map(), open: new Set(),
     data: {}, kids: {}, bd: null, el: null, ctx: null, prio: null, limit: 300, renderId: 0, drawId: 0 };
   const key = (r) => r.level + ":" + r.id;
   const apiShow = () => (S.show === "all" ? "all" : "delivery");
@@ -99,7 +104,7 @@
     el.dataset.amBuilt = "1";
     el.classList.add("am");
     const activeLevel = el.querySelector(".am-tab:focus")?.dataset.level;
-    el.replaceChildren(K.quickRangeBar(ctx, { refreshedAt: d && (d.today_live_as_of || d.live_status_as_of) }), summaryStrip(d), head(d), priorities(), bulkBar(), tableBox());
+    el.replaceChildren(summaryStrip(d), head(d), priorities(), bulkBar(), tableBox());
     if (activeLevel) el.querySelector(`.am-tab[data-level="${activeLevel}"]`)?.focus({ preventScroll: true });
     draw(d);
     if (ctx.params?.[0] === "buying") {
@@ -164,9 +169,14 @@
       h("option", { value: "" }, "No breakdown"),
       Object.entries(d.breakdowns || {}).map(([k, l]) => h("option", { value: k, selected: S.by === k || null }, l)));
     by.addEventListener("change", () => { S.by = by.value; S.bd = null; draw(d); });
-    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => { location.hash = "#launch"; } }, "+ Create campaign");
+    const colSel = h("select", { class: "field sm", "aria-label": "Columns preset" },
+      h("option", { value: "core", selected: S.cols === "core" || null }, "Columns: Core Profit"),
+      h("option", { value: "funnel", selected: S.cols === "funnel" || null }, "Columns: Funnel & Traffic"),
+      h("option", { value: "all", selected: S.cols === "all" || null }, "Columns: All 14 Metrics"));
+    colSel.addEventListener("change", () => { S.cols = colSel.value; draw(d); });
+    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => { location.hash = "#meta-ops/draft"; } }, "+ Build Draft Campaign");
     return h("div", { class: "am-head" }, h("div", { class: "am-toolbar" }, tabs, h("div", { class: "am-tbr" }, createBtn, modeSwitch(d))),
-      h("div", { class: "am-tools" }, h("label", { class: "am-search" }, glyph("search"), q), show, by,
+      h("div", { class: "am-tools" }, h("label", { class: "am-search" }, glyph("search"), q), show, colSel, by,
         h("button", { class: "btn line am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow"))));
   }
 
@@ -254,7 +264,8 @@
 
   async function draw(d) {
     const drawId = ++S.drawId, renderId = S.renderId;
-    const cols = COLS.filter((c) => !c.poas || d.poas);
+    const allowed = COL_PRESETS[S.cols] || null;
+    const cols = COLS.filter((c) => (!c.poas || d.poas) && (!allowed || allowed.has(c.k)));
     const th = (c, cls) => {
       const active = S.sort === c.k;
       const b = h("button", { type: "button", class: ["am-sort", active && "on"], dataset: { sort: c.k },

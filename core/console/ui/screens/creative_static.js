@@ -220,7 +220,7 @@
     const p = (b && b.generate_params) || {};
     if (p.target === "video") {
       try { sessionStorage.setItem("aib-cvd-format", p.format_preset || "realistic_ugc"); } catch (e) { /* noop */ }
-      CTX.go("#creative-video");
+      CTX.go("#creative-static");
       return;
     }
     S.mode = p.mode || "static_sprint";
@@ -297,7 +297,7 @@
               if (res.draft_id) localStorage.setItem("aib-launch-draft", res.draft_id);
               if (res.draft) sessionStorage.setItem("aib-studio-proposal", JSON.stringify({ draft: res.draft }));
             } catch (err) { /* noop */ }
-            CTX.go("#launch");
+            CTX.go("#meta-ops/draft");
           },
         },
       });
@@ -733,13 +733,28 @@
         action: !items.length ? { label: "Generate 10 Concepts", onClick: () => runGenerate() } : null,
       });
 
+    const studioTab = S.studioTab || "generate";
+    const tabBar = h("div", { class: "mo-tabs", role: "tablist", "aria-label": "Static Ads views" },
+      [
+        ["generate", "Generate & Headlines"],
+        ["audit", "Creative Gap Audit"],
+        ["gallery", `Gallery (${items.length})`],
+      ].map(([id, lbl]) => h("button", {
+        type: "button",
+        class: `mo-tab${studioTab === id ? " on" : ""}`,
+        onclick: () => { S.studioTab = id; draw(); },
+      }, lbl)));
+
+    const bodyNodes = studioTab === "audit"
+      ? [auditCard(d)]
+      : studioTab === "gallery"
+        ? [filterBar, gallery]
+        : [generatorCard(d), headlinesCard(d)];
+
     ROOT.replaceChildren(h("div", { class: "cst-wrap" },
       headerTakeaway(d),
-      generatorCard(d),
-      headlinesCard(d),
-      auditCard(d),
-      filterBar,
-      gallery));
+      tabBar,
+      ...bodyNodes));
   }
 
   async function render(el, ctx) {

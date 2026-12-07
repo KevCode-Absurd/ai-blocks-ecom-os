@@ -1,6 +1,9 @@
 /* Simulator v2 (PRDs 13-16): Dual-Space 3D Vector Map, Live Composite Forecaster, Upload & Test, Proposed vs Baseline.
    Follows DESIGN.md: monochrome Linear surfaces, Inter tabular figures, --violet accent, --pos/--neg for money only. */
 
+.simulator-root { display: grid; gap: var(--sp-4); min-width: 0; }
+.simulator-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.simulator-head .simulator-meta { margin-left: auto; font: var(--t-mono); color: var(--faint); }
 .sim2-shell { display: flex; flex-direction: column; gap: 14px; }
 .sim2-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .sim2-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

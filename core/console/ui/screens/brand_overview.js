@@ -234,28 +234,24 @@
       headline: {
         text: "Executive Brand Summary",
         verdict,
-        action: { label: "Meta Overview ->", href: "#today" },
+        action: { label: "Daily Setup Sweep", href: "#meta-ops/sweep" },
       },
       loading: Boolean(pulse.pending),
       verdict,
       status,
-      say: sayParts.join(" · ") || "Overall Brand executive view across store, paid media, GA4, and OS desks.",
+      say: sayParts.join(" · ") || "Overall Brand executive view across store revenue, paid media, and net profit.",
       metricsKey: "brand-overview",
       catalog: resolvedCatalog,
       defaults: [
         "store_revenue",
         "total_ad_spend",
         "blended_mer",
-        "store_gross_profit",
         "profit_after_all_ads",
-        "store_orders",
-        "coherence_score",
-        "brand_brain",
       ],
-      max: 10,
+      max: 8,
       editLabel: "Edit metrics",
       tools: [
-        h("a", { class: "btn line sm", href: "#google-overview" }, d.google_connected ? "Google Ads" : "Connect Google ->"),
+        h("a", { class: "btn line sm", href: "#today" }, "Meta Overview ->"),
       ],
     });
   }
@@ -296,9 +292,9 @@
         const acts = isGoogleOff
           ? h("span", { class: "bov-ch-acts" },
             h("a", { class: "btn line sm", href: "#google-overview" }, "Connect"),
-            h("a", { class: "btn line sm", href: "#sources" }, "Upload CSV"))
+            h("a", { class: "btn line sm", href: "#control-center/sync" }, "Upload CSV"))
           : (ch.id === "ga4" && !d.ga4?.connected
-            ? h("span", { class: "bov-ch-acts" }, h("a", { class: "btn line sm", href: "#sources" }, "Set up GA4"))
+            ? h("span", { class: "bov-ch-acts" }, h("a", { class: "btn line sm", href: "#control-center/sync" }, "Set up GA4"))
             : null);
 
         return h("tr", null,
@@ -449,9 +445,9 @@
       h("small", { class: "bov-fp-s num" }, x.sub))));
 
     const links = h("div", { class: "bov-fp-links" },
-      h("a", { class: "btn line sm", href: "#founder/pl" }, "P&L"),
-      h("a", { class: "btn line sm", href: "#founder/unit" }, "Unit economics"),
-      h("a", { class: "btn line sm", href: "#founder/orders" }, "Orders"));
+      h("a", { class: "btn line sm", href: "#profit" }, "Profit & P&L"),
+      h("a", { class: "btn line sm", href: "#costs" }, "Unit economics"),
+      h("a", { class: "btn line sm", href: "#meta-ops/diagnose" }, "Diagnose drop"));
 
     const scope = fd.range && fd.range.start && fd.range.end
       ? (fd.range.start === fd.range.end ? fmt.date(fd.range.start, { year: true }) : fmt.range(fd.range.start, fd.range.end))
@@ -506,29 +502,28 @@
         cta: "Open Creative Desk ->",
       },
       {
-        title: "SEO / AEO / GEO",
-        href: "#seo-geo",
-        pill: K.chip(byId.seo?.ready ? "Active" : "Ready", byId.seo?.ready ? "good" : "neutral"),
-        metric: byId.seo?.metric || "Ready",
-        sub: byId.seo?.detail || "AI Answer Visibility, Site Audit & Content",
-        cta: "Open SEO / AEO ->",
+        title: "Meta Ops (5 Jobs)",
+        href: "#meta-ops",
+        pill: K.chip("Ready", "good"),
+        metric: "5 Workflows",
+        sub: "Setup Sweep, Creative Read, Concepts, Drop Diagnosis & Drafts",
+        cta: "Open Meta Ops ->",
       },
       {
-        title: "Landing & CRO",
-        href: "#lp-builder",
-        pill: K.chip(byId.landing?.ready ? "Active" : "Ready", byId.landing?.ready ? "good" : "neutral"),
-        metric: byId.landing?.metric || "0 LPs",
-        sub: byId.landing?.detail || "Funnel Builder, CRO Audits & Core Web Vitals",
-        cta: "Open Landing & CRO ->",
+        title: "Profit & Unit Economics",
+        href: "#profit",
+        pill: K.chip("Live", "good"),
+        metric: "Campaign P&L",
+        sub: "Break-even ROAS, profit waterfall & SKU costs",
+        cta: "Open Profit ->",
       },
       {
-        title: "Brand Brain & Coherence",
+        title: "Brand Brain",
         href: "#brandbrain",
-        pill: pulse.pending ? K.chip("Loading", "neutral") : K.chip(coh.audited && coh.open_mismatches > 0 ? `${coh.open_mismatches} open` : "Synced", coh.audited && coh.critical_flags > 0 ? "bad" : (coh.open_mismatches > 0 ? "attention" : "good")),
-        metric: `Brain ${!pulse.pending && bb.score != null ? bb.score + "/100" : DASH} · Coh ${coh.audited && coh.score != null ? coh.score + "%" : DASH}`,
-        sub: `${bb.files_ok || 0}/${bb.files_total || 9} files · ${coh.open_mismatches || 0} open mismatches`,
+        pill: pulse.pending ? K.chip("Loading", "neutral") : K.chip("Synced", "good"),
+        metric: `Brain ${!pulse.pending && bb.score != null ? bb.score + "/100" : DASH}`,
+        sub: `${bb.files_ok || 0}/${bb.files_total || 9} files grounded`,
         cta: "Open Brand Brain ->",
-        secondary: { label: "Coherence ->", href: "#coherence" },
       },
     ];
 
@@ -662,8 +657,6 @@
       more: "mer",
     });
 
-    el.append(rangeBar(ctx, d));
-
     // Smart Date Fallback Banner when warehouse lags selected dates (Stage 7)
     const revNow = d?.overall?.store_revenue || 0;
     const spendNow = d?.overall?.total_ad_spend || 0;
@@ -683,6 +676,9 @@
           h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now →"))));
     }
 
+    const tk = buildTakeaway(d);
+    el.append(tk);
+
     // Executive "Morning Coffee" 60-Second Mode slot (hydrated asynchronously for <50ms paint)
     const coffeeSlot = h("div");
     el.append(coffeeSlot);
@@ -694,19 +690,14 @@
       coffeeSlot.replaceWith(buildMorningCoffee(ctx, d, ag, st));
     });
 
-    const tk = buildTakeaway(d);
-    el.append(tk);
-    const desks = desksCard(d);
-
     const cards = [
       channelsCard(d),
       chartCard(d),
       founderPulseCard(d, ctx),
-      desks,
     ].filter(Boolean);
 
     K.layout(el, "brand-overview", cards);
-    if (d.os_pulse && d.os_pulse.pending) fillPulse(ctx, d, tk, desks);
+    if (d.os_pulse && d.os_pulse.pending) fillPulse(ctx, d, tk, null);
   }
 
   // Brand Brain, coherence and desk readiness: about 0.7 s of a cold overview, so the screen draws its numbers first
@@ -727,7 +718,7 @@
         : { ...(d.os_pulse || {}), pending: false },
     };
     tk.replaceWith(buildTakeaway(full));
-    desks.replaceChildren(...desksCard(full).childNodes);
+    if (desks && desks.isConnected) desks.replaceChildren(...desksCard(full).childNodes);
   }
 
   window.SCREENS = window.SCREENS || [];

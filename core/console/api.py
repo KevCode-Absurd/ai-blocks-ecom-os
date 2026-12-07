@@ -288,12 +288,37 @@ def today(root: Path, frm: str | None = None, to: str | None = None) -> dict:
         if w_fallback is None and last_wh_str:
             _, w_fallback = _gp_ratio(con, str(pd.Timestamp(last_wh_str) - pd.Timedelta(days=29))[:10], last_wh_str)
         r0, w0 = _gp_ratio(con, pfrm, pto)
-        store = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
-                            [frm, to]).fetchone()
-        store0 = con.execute("SELECT sum(revenue), sum(gross_profit), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ?",
-                             [pfrm, pto]).fetchone()
-        sday = {str(r[0])[:10]: (r[1], r[2]) for r in con.execute(
-            "SELECT date, sum(revenue), sum(orders) FROM safe.orders_daily WHERE date BETWEEN ? AND ? GROUP BY date", [frm, to]).fetchall()}
+        ord_rows = con.execute(
+            "SELECT date, sum(revenue), sum(gross_profit), sum(orders) "
+            "FROM safe.orders_daily WHERE date BETWEEN ? AND ? GROUP BY date",
+            [pfrm, to],
+        ).fetchall()
+        c_rev = c_gp = c_ord = 0.0
+        p_rev = p_gp = p_ord = 0.0
+        c_any = p_any = False
+        sday: dict[str, tuple[object, object]] = {}
+        for row in ord_rows:
+            ds = str(row[0])[:10]
+            rv, gp, od = row[1], row[2], row[3]
+            if frm <= ds <= to:
+                sday[ds] = (rv, od)
+                if rv is not None:
+                    c_rev += float(rv)
+                    c_any = True
+                if gp is not None:
+                    c_gp += float(gp)
+                if od is not None:
+                    c_ord += float(od)
+            elif pfrm <= ds <= pto:
+                if rv is not None:
+                    p_rev += float(rv)
+                    p_any = True
+                if gp is not None:
+                    p_gp += float(gp)
+                if od is not None:
+                    p_ord += float(od)
+        store = (c_rev, c_gp, c_ord) if c_any else (None, None, None)
+        store0 = (p_rev, p_gp, p_ord) if p_any else (None, None, None)
     finally:
         con.close()
 
@@ -804,18 +829,29 @@ def _tickets(root: Path) -> dict:
 
 
 def actions(root: Path) -> dict:
-    from core.act import approvals, notify
+    from core.act import notify
     root = Path(root)
     run_p = root / "outputs" / "act" / "daily_run.json"
     run = json.loads(run_p.read_text(encoding="utf-8")) if run_p.exists() else {}
     tk = _tickets(root)
     con = _ro(root)
     try:
+        run_tickets = run.get("tickets", [])
+        dec_map: dict[str, str] = {}
+        tids = [r["ticket_id"] for r in run_tickets if r.get("ticket_id")]
+        if tids:
+            ph = ",".join(["?"] * len(tids))
+            for tid, ev_t in con.execute(
+                f"SELECT ticket_id, event_type FROM decision_ledger WHERE ticket_id IN ({ph}) "
+                "AND event_type IN ('approved','rejected') ORDER BY seq ASC",
+                tids,
+            ).fetchall():
+                dec_map[str(tid)] = str(ev_t)
         items = []
-        for r in run.get("tickets", []):
+        for r in run_tickets:
             t = tk.get(r["ticket_id"], {"ticket_id": r["ticket_id"], "action": r.get("action")})
             c = notify.card(t, r.get("why", ""))
-            dec = approvals.decided(con, r["ticket_id"])
+            dec = dec_map.get(str(r["ticket_id"]))
             ev = t.get("evidence") or {}
             items.append({"ticket_id": r["ticket_id"], "action": t.get("action"), "level": t.get("level"),
                           "entity": t.get("entity_name") or r.get("entity"), "title": c.get("title"),
