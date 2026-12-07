@@ -212,6 +212,7 @@ def test_run_without_media_or_key_says_what_it_needs(tmp_path, monkeypatch):
     monkeypatch.setattr(explain, "gemini_key", lambda r: None)
     with pytest.raises(ValueError, match="Gemini key"):
         explain.run(root, 5)
+    monkeypatch.setattr(explain, "gemini_key", lambda r: "k")
     with pytest.raises(ValueError, match="saved on this computer"):
         explain.run(root, 5, key="k", label_v1=lambda p: ({}, {}), label_v2=lambda p: {})
 

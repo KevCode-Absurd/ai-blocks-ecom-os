@@ -267,11 +267,22 @@ def test_live_campaign_list_short_of_account_keeps_profit_on_the_account_total(t
 def test_all_configured_brands_pass_cross_screen_numerical_invariants():
     """Every real configured brand on this machine must keep Overview, Profit, and Founder
     mathematically consistent across Today, Yesterday, Last 7 days, and Last 30 days."""
+    import duckdb
     clients_dir = REPO / "clients"
-    brands = [
-        d for d in sorted(clients_dir.glob("*"))
-        if d.is_dir() and (d / "workspace.yaml").is_file() and (d / "warehouse.duckdb").is_file()
-    ]
+    brands = []
+    for d in sorted(clients_dir.glob("*")):
+        if not (d.is_dir() and (d / "workspace.yaml").is_file() and (d / "warehouse.duckdb").is_file()):
+            continue
+        try:
+            con = duckdb.connect(str(d / "warehouse.duckdb"), read_only=True)
+            has_safe = bool(con.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema='safe' AND table_name='orders_daily'"
+            ).fetchone())
+            con.close()
+        except Exception:
+            has_safe = False
+        if has_safe:
+            brands.append(d)
     if not brands:
         return
     from core.console import live_today

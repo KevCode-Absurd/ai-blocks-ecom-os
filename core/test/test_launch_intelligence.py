@@ -422,11 +422,13 @@ def test_local_image_upload_flow_and_stream_json_extraction(tmp_path):
         json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu_1", "is_error": False, "content": [{"type": "text", "text": json.dumps({"upload_url": "https://rupload.facebook.com/ads_mcp_local_image/sess1", "upload_authorization": "OAuth secret_tok_val"})}]}]}}),
         json.dumps({"type": "result", "is_error": False, "result": '{"ok": true, "tool": "ads_creative_upload_local_image", "response": {"upload_authorization": "[REDACTED]"}}'}),
     ])
+    fake_bin = tmp_path / "fake-claude"
+    fake_bin.write_text("", encoding="utf-8")
     fake_run = lambda argv, **kw: SimpleNamespace(returncode=0, stdout=stream_lines, stderr="")
     res = mcp_runner._once(
         "ads_creative_upload_local_image",
         {"ad_account_id": "555000", "image_name": fn, "mime_type": "image/png", "file_size": len(raw), "image_sha256": sha, "media_kind": "image"},
-        cwd=root, claude_bin="fake-claude", timeout=10, run=fake_run,
+        cwd=root, claude_bin=str(fake_bin), timeout=10, run=fake_run,
     )
     assert res["ok"] is True
     assert res["response"]["upload_authorization"] == "OAuth secret_tok_val"

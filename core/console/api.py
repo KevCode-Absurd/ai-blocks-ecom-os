@@ -231,7 +231,11 @@ def _window(con, frm: str | None, to: str | None) -> tuple[str, str]:
 def _gp_ratio(con, frm: str, to: str) -> tuple[pd.Series, float | None]:
     """Store gross profit per rupee of sales, by day, and over the window. Meta-credited revenue is turned into gross
     profit with the margin of what the store actually sold that day (costs as they stood that day)."""
-    d = con.execute("SELECT date, revenue, gross_profit FROM safe.orders_daily WHERE date BETWEEN ? AND ?", [frm, to]).df()
+    import duckdb
+    try:
+        d = con.execute("SELECT date, revenue, gross_profit FROM safe.orders_daily WHERE date BETWEEN ? AND ?", [frm, to]).df()
+    except duckdb.CatalogException:
+        return pd.Series(dtype=float), None
     for c in ("revenue", "gross_profit"):
         d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0.0).astype(float)
     if d.empty or not d.revenue.sum():

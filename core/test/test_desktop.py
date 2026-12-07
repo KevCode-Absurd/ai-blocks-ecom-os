@@ -223,14 +223,16 @@ def test_entry_finds_the_pack_and_a_matching_venv(tmp_path):
     assert entry._pack_root(tmp_path / "nowhere") is None
     assert entry._venv_python(pack) == (None, None)
     v = pack / ".venv"
-    (v / "Scripts").mkdir(parents=True)
+    scripts_dir = v / ("Scripts" if os.name == "nt" else "bin")
+    py_name = "python.exe" if os.name == "nt" else "python"
+    scripts_dir.mkdir(parents=True)
     (v / "Lib" / "site-packages").mkdir(parents=True)
-    (v / "Scripts" / "python.exe").write_bytes(b"")
+    (scripts_dir / py_name).write_bytes(b"")
     (v / "pyvenv.cfg").write_text("home = x\nversion = 2.7.18\n", encoding="utf-8")
     assert entry._venv_python(pack) == (None, None)            # another Python: its packages would not load
     (v / "pyvenv.cfg").write_text(f"home = x\nversion = {sys.version_info[0]}.{sys.version_info[1]}.0\n", encoding="utf-8")
     py, site = entry._venv_python(pack)
-    assert site == v / "Lib" / "site-packages" and py is not None and py.parent == v / "Scripts"
+    assert site == v / "Lib" / "site-packages" and py is not None and py.parent == scripts_dir
 
 
 def test_entry_acts_as_python_for_child_jobs(tmp_path, monkeypatch, capsys):
