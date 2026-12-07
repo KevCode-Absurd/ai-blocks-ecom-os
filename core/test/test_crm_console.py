@@ -18,7 +18,7 @@ import pytest
 from core.console import access, desk_routes
 from core.crm import docs, onboard, public
 from core.crm.store import CRM
-from core.test.test_console_access import _call, _server
+from core.test.test_console_access import _call, _server, brand as brand
 
 CF = {"Host": "console.example.com", "Cf-Connecting-Ip": "203.0.113.7", "Cf-Ray": "abc", "X-Forwarded-Proto": "https"}
 PW = "correct horse battery"

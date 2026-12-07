@@ -14,6 +14,7 @@ from core.engine.drivers import Driver, analyse
 from core.memory.warehouse import connect
 from core.sim import bench, goals
 from core.sim.run import Sim
+from core.test.test_sim import ws as ws
 
 
 # ---------------------------------------------------------------- goals: the rubric

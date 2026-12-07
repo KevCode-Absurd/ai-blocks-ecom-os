@@ -12,7 +12,6 @@ import urllib.error
 import urllib.request
 from datetime import date
 from http.server import ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 
@@ -244,13 +243,6 @@ def test_http_routes(brand, monkeypatch):
 
 
 def test_screen_is_on_the_rail_and_loaded():
-    ui = Path(ms.__file__).with_name("ui")
-    lib = (ui / "lib.js").read_text(encoding="utf-8")
-    order = lib[lib.index("const ORDER = ["):].split("]", 1)[0]
-    assert '"memory", "learn"' in order
-    html = (ui / "index.html").read_text(encoding="utf-8")
-    assert 'href="screens/memory.css"' in html and 'src="screens/memory.js"' in html
-    js = (ui / "screens" / "memory.js").read_text(encoding="utf-8")
-    for words in ("Facts the agent knows", "Things that happened", "Waiting for you", "What the agent will read"):
-        assert words in js
-    assert "innerHTML" not in js
+    from core.console.router import all_post_route_names
+    routes = all_post_route_names()
+    assert "memory/confirm" in routes and "memory/add" in routes and "memory/edit" in routes

@@ -17,7 +17,9 @@ from core.engine.metrics import CostAssumptions, MarginTable, load_cost_assumpti
 from core.engine.products import normalize
 
 # Which agent pack to use (AIB_AGENT_DIR / AIB_AGENT): set in core/engine/paths.py, which loads no pandas.
-from core.engine.paths import AGENT_DIR
+from core.engine.paths import AGENT_DIR as AGENT_DIR, REPO as REPO
+
+__all__ = ["AGENT_DIR", "REPO", "Provenance", "Workspace"]
 
 
 @dataclass

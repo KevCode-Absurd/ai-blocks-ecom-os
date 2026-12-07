@@ -207,15 +207,9 @@ def _cached_parse(fn):
 # ------------------------------------------------------------------ Em-dash linting & stripping
 
 def strip_em_dashes(text: str) -> str:
-    """Remove every \\u2014 em dash cleanly, replacing with '-' or ', ' / ' - '."""
-    s = str(text or "")
-    if EM_DASH not in s:
-        return s
-    s = re.sub(r"(?<=\|)[ \t]*\u2014[ \t]*(?=\|)", " - ", s)
-    s = re.sub(r"^[ \t]*\u2014[ \t]*", "- ", s, flags=re.M)
-    s = re.sub(r"(?<=\S)[ \t]*\u2014[ \t]*(?=\S)", " - ", s)
-    s = re.sub(r"[ \t]*\u2014[ \t]*", " - ", s)
-    return s.replace(EM_DASH, "-")
+    """Remove every \\u2014 em dash cleanly via canonical `core.common.strip_em_dashes`."""
+    from core.common import strip_em_dashes as _strip
+    return _strip(text)
 
 
 def lint_em_dashes(text: str) -> list[dict]:

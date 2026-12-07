@@ -221,8 +221,8 @@ def test_empty_state_without_shipping_data(tmp_path):
 
 
 def test_shipping_api_routes_and_sources_entry(built):
-    src = SERVE.read_text(encoding="utf-8")
-    assert 'p == "shipping"' in src and 'p == "shipping/cod_off.csv"' in src
+    from core.console.router import GET_ROUTES
+    assert "shipping" in GET_ROUTES and "shipping/cod_off.csv" in GET_ROUTES
     r = api.shipping(built)
     assert r["connected"] and "csv" not in r["proposals"]["store"] and r["proposals"]["store"]["has_csv"]
     body, ctype, fname = api.shipping_cod_csv(built)

@@ -1,0 +1,80 @@
+{{ '__SEC_NAME__.css' | asset_url | stylesheet_tag }}
+{%- style -%}
+  #shopify-section-{{ section.id }} .ecomos-lp-root {
+    --ec-primary: {{ section.settings.accent_color | default: '__PRIMARY__' }};
+  }
+{%- endstyle -%}
+
+<div class="ecomos-lp-root" id="shopify-section-{{ section.id }}">
+  <div class="ecomos-lp-wrap">
+    <div class="ecomos-hero">
+      <div>
+        {%- if section.settings.badge_text != blank -%}
+          <span class="ecomos-pill">{{ section.settings.badge_text | escape }}</span>
+        {%- endif -%}
+        <h1>{{ section.settings.heading | escape }}</h1>
+        <p>{{ section.settings.subheading | escape }}</p>
+
+        {%- assign target_product = section.settings.featured_product -%}
+        {%- if target_product != blank -%}
+          {%- form 'product', target_product -%}
+            <input type="hidden" name="id" value="{{ target_product.selected_or_first_available_variant.id }}">
+            <button type="submit" name="add" class="ecomos-btn">
+              {{ section.settings.cta_label | default: 'Add to Cart' | escape }}
+            </button>
+          {%- endform -%}
+        {%- else -%}
+          <form action="/cart/add" method="post">
+            <a class="ecomos-btn" href="{{ section.settings.cta_url | default: '/collections/all' }}">
+              {{ section.settings.cta_label | default: 'Shop Now' | escape }}
+            </a>
+          </form>
+        {%- endif -%}
+        {%- if section.settings.risk_reversal != blank -%}
+          <p><small>{{ section.settings.risk_reversal | escape }}</small></p>
+        {%- endif -%}
+      </div>
+      <div>
+        {%- if section.settings.hero_image != blank -%}
+          {{ section.settings.hero_image | image_url: width: 1200 | image_tag: class: 'ecomos-img', loading: 'eager', fetchpriority: 'high', alt: section.settings.heading }}
+        {%- else -%}
+          __FALLBACK_IMG_LIQUID__
+        {%- endif -%}
+      </div>
+    </div>
+
+    __QUIZ_BLOCK_LIQUID__
+
+    <div class="ecomos-blocks">
+      {%- for block in section.blocks -%}
+        {%- if block.type == 'reason_card' -%}
+          <div class="ecomos-block" {{ block.shopify_attributes }}>
+            <strong>Reason {{ block.settings.number | escape }}</strong>
+            <h3>{{ block.settings.heading | escape }}</h3>
+            <p>{{ block.settings.body | escape }}</p>
+          </div>
+        {%- elsif block.type == 'feature_block' -%}
+          <div class="ecomos-block" {{ block.shopify_attributes }}>
+            <h3>{{ block.settings.heading | escape }}</h3>
+            <p>{{ block.settings.body | escape }}</p>
+          </div>
+        {%- endif -%}
+      {%- endfor -%}
+    </div>
+
+    <div class="ecomos-faq">
+      {%- for block in section.blocks -%}
+        {%- if block.type == 'faq_item' -%}
+          <details {{ block.shopify_attributes }}>
+            <summary>{{ block.settings.question | escape }}</summary>
+            <p>{{ block.settings.answer | escape }}</p>
+          </details>
+        {%- endif -%}
+      {%- endfor -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+__SCHEMA_JSON__
+{% endschema %}

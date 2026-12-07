@@ -1,0 +1,78 @@
+{
+  "stage_labels": {
+    "tof_problem": "TOF Problem Discovery",
+    "tof_exploration": "TOF Category Exploration",
+    "mof_comparison": "MOF Comparison & Alternatives",
+    "bof_consideration": "BOF Trusted Consideration",
+    "bof_purchase": "BOF Ready-to-Buy"
+  },
+  "stage_weights": {
+    "bof_purchase": 25,
+    "bof_consideration": 20,
+    "mof_comparison": 18,
+    "tof_exploration": 10,
+    "tof_problem": 8
+  },
+  "engine_aliases": {
+    "openai": "openai",
+    "chatgpt": "openai",
+    "gpt": "openai",
+    "gemini": "gemini",
+    "google": "gemini",
+    "claude": "claude",
+    "anthropic": "claude",
+    "perplexity": "perplexity",
+    "grok": "grok"
+  },
+  "engine_cost_usd": {
+    "openai": 0.02,
+    "gemini": 0.01,
+    "claude": 0.0,
+    "perplexity": 0.02,
+    "grok": 0.02
+  },
+  "content_type_aliases": {
+    "blog": "blog_post",
+    "article": "blog_post",
+    "compare": "comparison",
+    "vs": "comparison",
+    "alt": "alternatives",
+    "guide": "buying_guide",
+    "styling_guide": "buying_guide",
+    "tool": "free_tool",
+    "calculator": "free_tool",
+    "quiz": "free_tool",
+    "programmatic": "programmatic_batch",
+    "batch": "programmatic_batch",
+    "collection": "collection_copy_faq",
+    "faq": "collection_copy_faq",
+    "refresh": "page_refresh"
+  },
+  "tracking_query_params": [
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+    "fbclid", "gclid", "gbraid", "wbraid", "mc_cid", "mc_eid", "igshid",
+    "ref", "ref_src", "yclid", "msclkid", "_hsenc", "_hsmi"
+  ],
+  "directory_url_hints": [
+    "g2.com", "capterra.com", "trustpilot.com", "producthunt.com", "reddit.com", "quora.com",
+    "wikipedia.org", "trustradius.com", "getapp.com", "alternativeto.net", "clutch.co",
+    "/directory", "/directories", "/catalog", "/marketplace", "/stores", "/brands"
+  ],
+  "ai_slop_phrases": [
+    "delve into", "in today's fast-paced world", "in today's digital age", "tapestry of",
+    "unlock the power", "game-changer", "game changer", "revolutionize your",
+    "seamlessly integrates", "elevate your everyday", "it is important to note",
+    "in conclusion, ", "look no further", "testament to"
+  ],
+  "entity_stopwords": [
+    "The", "This", "That", "These", "Those", "Here", "There", "What", "When", "Where",
+    "Which", "While", "With", "From", "Your", "Their", "Some", "Many", "Most", "Best",
+    "Good", "Better", "Great", "Top", "Overall", "However", "Although", "Because",
+    "First", "Second", "Third", "Finally", "Summary", "Pros", "Cons", "Price", "Note",
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December", "Monday", "Tuesday", "Wednesday",
+    "Thursday", "Friday", "Saturday", "Sunday", "India", "Indian", "United", "States",
+    "Online", "Shop", "Store", "Brand", "Products", "Product", "Reviews", "Review",
+    "Guide", "Alternatives", "Comparison", "Option", "Options", "Choice", "Pick", "Picks"
+  ]
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+__LD_SCRIPT__
+<style>
+*{box-sizing:border-box}body{margin:0;padding:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;background:#f7f8fb;color:#111318}
+.ft-card{max-width:720px;margin:0 auto;background:#fff;border:1px solid #e2e5ed;border-radius:14px;padding:22px;box-shadow:0 6px 24px rgba(15,23,42,.06)}
+.ft-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;background:__ACCENT__1a;color:__ACCENT__;margin-bottom:8px}
+h1{margin:0 0 6px;font-size:21px;line-height:1.3}p.sub{margin:0 0 18px;font-size:13.5px;color:#555b66}
+.ft-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+label.ft-f{display:grid;gap:5px;font-size:12px;font-weight:600;color:#373b44}
+select,input{height:36px;padding:0 10px;border:1px solid #d4d8e2;border-radius:8px;font:inherit;font-size:13.5px;background:#fff;color:#111318}
+button.ft-btn{height:38px;padding:0 18px;border:0;border-radius:8px;background:__ACCENT__;color:#fff;font-weight:600;font-size:13.5px;cursor:pointer}
+.ft-res{margin-top:18px;padding:16px;border-radius:10px;background:#f4f6fb;border:1px solid #dde3f0;display:grid;gap:8px}
+.ft-res h2{margin:0;font-size:17px}.ft-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:6px}
+.ft-kpi{background:#fff;padding:10px;border-radius:8px;border:1px solid #e3e7f0}.ft-kpi small{display:block;font-size:11px;color:#666d7a}.ft-kpi b{font-size:15px}
+.ft-cta{display:inline-block;margin-top:6px;padding:8px 14px;border-radius:8px;background:__ACCENT__;color:#fff;text-decoration:none;font-weight:600;font-size:13px;width:fit-content}
+</style>
+</head>
+<body>
+<div class="ft-card" id="aib-free-tool">
+  <span class="ft-badge">__BRAND__ Interactive Finder</span>
+  <h1>__TITLE__</h1>
+  <p class="sub">Compare __CATEGORY__ options using verified __BRAND__ specs (__KEYWORD__).</p>
+  <div class="ft-grid">
+    <label class="ft-f"><span>Primary Priority</span>
+      <select id="ft-prio">
+__OPTIONS_HTML__      </select>
+    </label>
+    <label class="ft-f"><span>Days Used Per Week</span>
+      <input id="ft-days" type="number" min="1" max="7" value="5">
+    </label>
+    <label class="ft-f"><span>Planned Months of Use</span>
+      <input id="ft-months" type="number" min="3" max="60" value="12">
+    </label>
+  </div>
+  <button type="button" class="ft-btn" id="ft-calc">Calculate Best Match</button>
+  <div class="ft-res" id="ft-out" aria-live="polite"></div>
+</div>
+<script>
+(function(){
+  var SKUS = __SKUS_JSON__;
+  var CUR = __CUR_JSON__;
+  function runTool(){
+    var pIdx = parseInt(document.getElementById('ft-prio').value || '0', 10) || 0;
+    var days = Math.max(1, Math.min(7, parseInt(document.getElementById('ft-days').value || '5', 10) || 5));
+    var months = Math.max(1, Math.min(60, parseInt(document.getElementById('ft-months').value || '12', 10) || 12));
+    var sku = SKUS[pIdx % SKUS.length] || SKUS[0];
+    var uses = Math.round(days * 4.33 * months);
+    var perUse = uses > 0 ? (sku.price_num / uses) : sku.price_num;
+    var out = document.getElementById('ft-out');
+    function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+    out.innerHTML = '<h2>Recommended Match: ' + esc(sku.name) + '</h2>' +
+      '<div style="font-size:13px;color:#373b44">' + esc(sku.benefit) + ' (' + esc(sku.features) + ')</div>' +
+      '<div class="ft-kpis">' +
+        '<div class="ft-kpi"><small>Catalog Price</small><b>' + esc(sku.price) + '</b></div>' +
+        '<div class="ft-kpi"><small>Total Uses</small><b>' + uses + 'x</b></div>' +
+        '<div class="ft-kpi"><small>Cost Per Use</small><b>' + esc(CUR) + perUse.toFixed(2) + '</b></div>' +
+      '</div>' +
+      '<a class="ft-cta" href="' + esc(sku.url) + '" target="_blank" rel="noopener">View ' + esc(sku.name) + '</a>';
+  }
+  document.getElementById('ft-calc').addEventListener('click', runTool);
+  document.getElementById('ft-prio').addEventListener('change', runTool);
+  document.getElementById('ft-days').addEventListener('input', runTool);
+  document.getElementById('ft-months').addEventListener('input', runTool);
+  runTool();
+})();
+</script>
+</body>
+</html>

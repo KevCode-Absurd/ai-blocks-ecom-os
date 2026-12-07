@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from core import env_util
-from core.engine import brand_brain
+from core.engine import brand_brain, desk_common
 
 EM_DASH = "\u2014"
 
@@ -101,30 +101,15 @@ _AI_SLOP_RE = re.compile(
 _SKIP_LIVE_HOSTS = (".example", ".test", ".localhost", ".invalid", "localhost", "127.0.0.1")
 
 
-# ------------------------------------------------------------------ Text & Atomic Persistence
+# ------------------------------------------------------------------ Shared Desk Primitives (core/engine/desk_common.py)
 
-def _clean_text(val: Any) -> str:
-    return brand_brain.strip_em_dashes(str(val or "")).strip()
-
-
-def _clean_obj(obj: Any) -> Any:
-    if isinstance(obj, str):
-        return brand_brain.strip_em_dashes(obj)
-    if isinstance(obj, list):
-        return [_clean_obj(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _clean_obj(v) for k, v in obj.items()}
-    return obj
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+_clean_text = desk_common.clean_text
+_clean_obj = desk_common.clean_obj
+_now_iso = desk_common.now_iso
 
 
 def _desk_dir(root: Path) -> Path:
-    p = Path(root) / "outputs" / "coherence"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return desk_common.desk_dir(root, "coherence")
 
 
 def _state_path(root: Path) -> Path:
@@ -135,21 +120,8 @@ def _events_path(root: Path) -> Path:
     return _desk_dir(root) / "loop_events.jsonl"
 
 
-def _read_json(path: Path, default: Any) -> Any:
-    if path.is_file():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-    return default
-
-
-def _write_json_atomic(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cleaned = _clean_obj(data)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(3)}.tmp")
-    tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    tmp.replace(path)
+_read_json = desk_common.read_json
+_write_json_atomic = desk_common.write_json
 
 
 def _clamp_score(val: float | int) -> int:

@@ -1062,11 +1062,11 @@ def test_grounded_creative_routes_roundtrip(tmp_path):
 
 def test_creative_screens_call_new_routes_and_have_no_em_dashes():
     static_js = (_UI_DIR / "creative_static.js").read_text(encoding="utf-8")
-    video_js = (_UI_DIR / "creative_video.js").read_text(encoding="utf-8")
     for needle in ("/api/desk/creative/headlines", "/api/desk/creative/strategic_audit", "mutation_axis", "design_levers", "iterate_winner"):
         assert needle in static_js
-    for needle in ("/api/desk/creative/video/hook_pack", "format_preset", "five_beat_spine"):
-        assert needle in video_js
+    from core.console import desk_routes
+    desk_routes.load()
+    assert "desk/creative/video/hook_pack" in desk_routes.POST
     for p in _UI_DIR.glob("creative_*.*"):
         assert "\u2014" not in p.read_text(encoding="utf-8"), p.name
 

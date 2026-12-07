@@ -36,15 +36,14 @@ import inspect
 import json
 import math
 import re
-import secrets
 import statistics
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from core import env_util
-from core.engine import brand_brain, brand_grounding
+from core.engine import brand_brain, brand_grounding, desk_common
 
 EM_DASH = "\u2014"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -122,15 +121,9 @@ def _clean(val) -> str:
 
 
 def _clean_obj(obj):
-    if isinstance(obj, str):
-        return brand_brain.strip_em_dashes(obj)
-    if isinstance(obj, list):
-        return [_clean_obj(x) for x in obj]
     if isinstance(obj, tuple):
         return [_clean_obj(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _clean_obj(v) for k, v in obj.items()}
-    return obj
+    return desk_common.clean_obj(obj)
 
 
 def _desk(root: Path) -> Path:
@@ -138,28 +131,16 @@ def _desk(root: Path) -> Path:
 
 
 def _read_json(path: Path, default):
-    try:
-        if Path(path).is_file():
-            return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    return default
+    return desk_common.read_json(Path(path), default)
 
 
 def _write_json(path: Path, data) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(3)}.tmp")
-    tmp.write_text(json.dumps(_clean_obj(data), ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    tmp.replace(path)
+    desk_common.write_json(Path(path), _clean_obj(data))
 
 
 def _write_text(path: Path, text: str) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(3)}.tmp")
-    tmp.write_text(brand_brain.strip_em_dashes(text), encoding="utf-8")
-    tmp.replace(path)
+    from core.common import atomic_write_text
+    atomic_write_text(Path(path), brand_brain.strip_em_dashes(text))
 
 
 def _read_text(path: Path) -> str:
@@ -169,12 +150,8 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
-def _new_id(prefix: str) -> str:
-    return f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}"
+_now_iso = desk_common.now_iso
+_new_id = desk_common.new_id
 
 
 def _safe_id(item_id: str) -> str:
@@ -185,8 +162,7 @@ def _safe_id(item_id: str) -> str:
 
 
 def _slug(text: str, fallback: str = "item") -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")[:64]
-    return s or fallback
+    return desk_common.safe_slug(text, fallback, max_len=64)
 
 
 def _toks(text: str) -> set[str]:
@@ -1405,32 +1381,7 @@ def _module_html(m: dict, d: dict, email: dict) -> str:
     return ""
 
 
-_HEAD_STYLE = """
-body{margin:0!important;padding:0!important;width:100%!important;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}
-table,td{border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;}
-img{-ms-interpolation-mode:bicubic;border:0;outline:none;text-decoration:none;}
-a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important;}
-@media only screen and (max-width:620px){
- .wrap{width:100%!important;max-width:100%!important;}
- .px{padding-left:22px!important;padding-right:22px!important;}
- .col{display:block!important;width:100%!important;max-width:100%!important;padding:0 0 18px 0!important;}
- .gap{display:none!important;}
- .h1{font-size:28px!important;line-height:34px!important;}
- .img-full{width:100%!important;max-width:100%!important;height:auto!important;}
-}
-@media (prefers-color-scheme:dark){
- .dm-bg{background-color:#121212!important;}
- .dm-card{background-color:#1C1C1E!important;}
- .dm-text{color:#F2F2F2!important;}
- .dm-muted{color:#B8B8BC!important;}
- .logo-plate{background-color:#FFFFFF!important;padding:8px 14px!important;}
-}
-[data-ogsc] .logo-plate{background-color:#FFFFFF!important;padding:8px 14px!important;}
-[data-ogsc] .dm-bg{background-color:#121212!important;}
-[data-ogsc] .dm-card{background-color:#1C1C1E!important;}
-[data-ogsc] .dm-text{color:#F2F2F2!important;}
-[data-ogsc] .dm-muted{color:#B8B8BC!important;}
-"""
+_HEAD_STYLE = desk_common.load_template("retention", "email_head.css")
 
 
 def _render_html(email: dict, kit_design: dict | None = None) -> str:

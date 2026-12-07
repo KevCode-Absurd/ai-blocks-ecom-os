@@ -13,7 +13,7 @@ from core.console import controls
 from core.memory.episodic_ledger import append_event
 from core.memory.warehouse import connect
 from core.test.test_console_actions import Meta, _done
-from core.test.test_console_controls import _brand, _live, money_ready
+from core.test.test_console_controls import _brand, _live, money_ready, no_real_claude as no_real_claude
 
 BRAIN = {"guardrails": {"max_daily_spend": 100000, "max_scale_pct_48h": 20}}
 

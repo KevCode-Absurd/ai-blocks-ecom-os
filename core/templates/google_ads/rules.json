@@ -1,0 +1,379 @@
+{
+  "waste_terms": [
+    "free",
+    "diy",
+    "job",
+    "jobs",
+    "salary",
+    "career",
+    "careers",
+    "wholesale",
+    "cheap",
+    "repair",
+    "meaning",
+    "pdf",
+    "login",
+    "used",
+    "second hand",
+    "secondhand",
+    "tutorial",
+    "course",
+    "torrent",
+    "template",
+    "vacancy",
+    "internship",
+    "hiring"
+  ],
+  "brand_stopwords": [
+    "and",
+    "brand",
+    "co",
+    "com",
+    "for",
+    "home",
+    "house",
+    "inc",
+    "india",
+    "llc",
+    "ltd",
+    "official",
+    "online",
+    "pvt",
+    "shop",
+    "store",
+    "studio",
+    "the",
+    "with",
+    "www"
+  ],
+  "retail_stack_meta": [
+    {
+      "id": "standard_shopping",
+      "label": "Standard Shopping",
+      "role": "Precision SKU bid & margin-tier control"
+    },
+    {
+      "id": "pmax",
+      "label": "Performance Max",
+      "role": "Multi-surface discovery with strict brand exclusions"
+    },
+    {
+      "id": "demand_gen",
+      "label": "Demand Gen",
+      "role": "Feed-powered YouTube, Discover & Shorts mid-funnel"
+    },
+    {
+      "id": "search_brand",
+      "label": "Brand Search",
+      "role": "High-intent brand defense kept isolated from PMax"
+    },
+    {
+      "id": "search_nonbrand",
+      "label": "Non-Brand Search",
+      "role": "4-tier incremental search acquisition"
+    }
+  ],
+  "csv_aliases": {
+    "campaigns": {
+      "date": [
+        "date",
+        "day",
+        "segments_date",
+        "reporting_starts",
+        "month"
+      ],
+      "campaign_id": [
+        "campaign_id",
+        "id"
+      ],
+      "campaign": [
+        "campaign",
+        "campaign_name"
+      ],
+      "campaign_type": [
+        "campaign_type",
+        "type",
+        "advertising_channel_type",
+        "channel_type",
+        "campaign_subtype"
+      ],
+      "spend": [
+        "spend",
+        "cost",
+        "amount_spent",
+        "cost_inr",
+        "cost_usd",
+        "cost_micros"
+      ],
+      "impressions": [
+        "impressions",
+        "impr",
+        "imprs"
+      ],
+      "clicks": [
+        "clicks",
+        "link_clicks"
+      ],
+      "conversions": [
+        "conversions",
+        "conv",
+        "all_conv",
+        "purchases"
+      ],
+      "conversion_value": [
+        "conversion_value",
+        "conv_value",
+        "all_conv_value",
+        "conversions_value",
+        "total_conv_value",
+        "revenue",
+        "purchase_value",
+        "value"
+      ]
+    },
+    "search_terms": {
+      "search_term": [
+        "search_term",
+        "search_query",
+        "query",
+        "term"
+      ],
+      "match_type": [
+        "match_type",
+        "query_match_type",
+        "match"
+      ],
+      "campaign": [
+        "campaign",
+        "campaign_name"
+      ],
+      "ad_group": [
+        "ad_group",
+        "ad_group_name",
+        "adgroup"
+      ],
+      "impressions": [
+        "impressions",
+        "impr",
+        "imprs"
+      ],
+      "clicks": [
+        "clicks"
+      ],
+      "ctr": [
+        "ctr",
+        "click_through_rate"
+      ],
+      "spend": [
+        "spend",
+        "cost",
+        "amount_spent",
+        "cost_inr",
+        "cost_usd"
+      ],
+      "conversions": [
+        "conversions",
+        "conv",
+        "all_conv",
+        "purchases"
+      ],
+      "conversion_value": [
+        "conversion_value",
+        "conv_value",
+        "all_conv_value",
+        "conversions_value",
+        "total_conv_value",
+        "revenue",
+        "value"
+      ]
+    },
+    "keywords": {
+      "keyword": [
+        "keyword",
+        "search_keyword",
+        "criterion",
+        "keyword_text",
+        "text"
+      ],
+      "match_type": [
+        "match_type",
+        "keyword_match_type",
+        "match"
+      ],
+      "campaign": [
+        "campaign",
+        "campaign_name"
+      ],
+      "ad_group": [
+        "ad_group",
+        "ad_group_name",
+        "adgroup"
+      ],
+      "status": [
+        "status",
+        "keyword_status",
+        "state"
+      ],
+      "quality_score": [
+        "quality_score",
+        "qual_score",
+        "qs"
+      ],
+      "max_cpc": [
+        "max_cpc",
+        "cpc",
+        "avg_cpc",
+        "average_cpc",
+        "cpc_bid"
+      ],
+      "impressions": [
+        "impressions",
+        "impr",
+        "imprs"
+      ],
+      "clicks": [
+        "clicks"
+      ],
+      "spend": [
+        "spend",
+        "cost",
+        "amount_spent",
+        "cost_inr",
+        "cost_usd"
+      ],
+      "conversions": [
+        "conversions",
+        "conv",
+        "all_conv",
+        "purchases"
+      ],
+      "conversion_value": [
+        "conversion_value",
+        "conv_value",
+        "all_conv_value",
+        "conversions_value",
+        "total_conv_value",
+        "revenue",
+        "value"
+      ]
+    },
+    "ads_assets": {
+      "campaign": [
+        "campaign",
+        "campaign_name"
+      ],
+      "ad_group": [
+        "ad_group",
+        "ad_group_name",
+        "adgroup"
+      ],
+      "ad_type": [
+        "ad_type",
+        "type",
+        "asset_type"
+      ],
+      "headlines": [
+        "headlines",
+        "headline",
+        "long_headlines"
+      ],
+      "descriptions": [
+        "descriptions",
+        "description"
+      ],
+      "final_url": [
+        "final_url",
+        "final_urls",
+        "landing_page",
+        "url"
+      ],
+      "ad_strength": [
+        "ad_strength",
+        "strength"
+      ],
+      "impressions": [
+        "impressions",
+        "impr",
+        "imprs"
+      ],
+      "clicks": [
+        "clicks"
+      ],
+      "spend": [
+        "spend",
+        "cost",
+        "amount_spent",
+        "cost_inr",
+        "cost_usd"
+      ],
+      "conversions": [
+        "conversions",
+        "conv",
+        "all_conv",
+        "purchases"
+      ],
+      "conversion_value": [
+        "conversion_value",
+        "conv_value",
+        "all_conv_value",
+        "conversions_value",
+        "total_conv_value",
+        "revenue",
+        "value"
+      ]
+    },
+    "feed": {
+      "id": [
+        "id",
+        "sku",
+        "item_id",
+        "offer_id",
+        "product_id",
+        "retailer_id"
+      ],
+      "title": [
+        "title",
+        "product_title",
+        "name",
+        "item_title"
+      ],
+      "price": [
+        "price",
+        "sale_price",
+        "mrp"
+      ],
+      "availability": [
+        "availability",
+        "stock_status",
+        "in_stock"
+      ],
+      "condition": [
+        "condition"
+      ],
+      "gtin": [
+        "gtin",
+        "mpn",
+        "barcode",
+        "ean",
+        "upc"
+      ],
+      "brand": [
+        "brand",
+        "vendor"
+      ],
+      "product_type": [
+        "product_type",
+        "google_product_category",
+        "category",
+        "product_category"
+      ],
+      "status": [
+        "status",
+        "issues",
+        "item_issues",
+        "approval_status",
+        "feed_status"
+      ]
+    }
+  }
+}

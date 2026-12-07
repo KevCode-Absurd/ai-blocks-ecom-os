@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -37,7 +38,7 @@ jobs:
           node-version: "22"
 
       - name: Install package and dev guard toolchain
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[agent,dev]"
 
       - name: Compute affected Golden Paths
         id: plan
@@ -113,7 +114,7 @@ jobs:
           java-version: "21"
 
       - name: Install package and dev dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[agent,dev]"
 
       - name: Download TLA+ TLC (tla2tools.jar)
         run: |

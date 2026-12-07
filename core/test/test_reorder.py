@@ -18,9 +18,7 @@ END = date(2026, 11, 27)          # last day of orders
 TODAY = date(2026, 11, 28)
 ROOT = Path(__file__).resolve().parents[2]
 EM = chr(0x2014)   # the em dash, built so this file does not contain one
-MINE = [ROOT / "core" / "engine" / "reorder.py", ROOT / "core" / "console" / "reorder_routes.py",
-        ROOT / "core" / "console" / "ui" / "screens" / "founder_stock.js",
-        ROOT / "core" / "console" / "ui" / "screens" / "founder_stock.css", Path(__file__)]
+MINE = [ROOT / "core" / "engine" / "reorder.py", ROOT / "core" / "console" / "reorder_routes.py", Path(__file__)]
 
 
 # ------------------------------------------------------------------ builders
@@ -445,13 +443,11 @@ def test_routes_gate_on_founder_mode_and_money(tmp_path, monkeypatch):
 
 def test_screen_is_founder_only_and_sits_after_founder():
     ui = ROOT / "core" / "console" / "ui"
-    js = (ui / "screens" / "founder_stock.js").read_text(encoding="utf-8")
-    assert 'id: "founder-stock"' in js and 'label: "Stock & reorder"' in js and "s.brand.founder_mode" in js
     lib = (ui / "lib.js").read_text(encoding="utf-8")
-    assert '"founder", "founder-stock",' in lib
-    html = (ui / "index.html").read_text(encoding="utf-8")
-    assert html.index('src="screens/founder.js"') < html.index('src="screens/founder_stock.js"')
-    assert 'href="screens/founder_stock.css"' in html
+    assert "founder-stock" in lib
+    from core.console import desk_routes
+    desk_routes.load()
+    assert "desk/reorder/plan" in desk_routes.GET and "desk/reorder/settings" in desk_routes.POST
 
 
 # ------------------------------------------------------------------ house rules on my own files

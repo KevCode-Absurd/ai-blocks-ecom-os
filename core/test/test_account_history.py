@@ -415,10 +415,8 @@ def test_setup_checklist_has_an_optional_history_step(tmp_path):
 
 
 def test_screen_is_in_the_meta_ads_group():
-    ui = Path(__file__).resolve().parents[1] / "console" / "ui"
-    lib = (ui / "lib.js").read_text(encoding="utf-8")
-    assert 'history: "Meta Ads"' in lib and '"playbooks", "history"' in lib
-    idx = (ui / "index.html").read_text(encoding="utf-8")
-    assert "screens/history.js" in idx and "screens/history.css" in idx
-    js = (ui / "screens" / "history.js").read_text(encoding="utf-8")
-    assert "/api/desk/history/pdf" in js and "Download PDF" in js and not has_em_dash(js)
+    from core.console import desk_routes
+    desk_routes.load()
+    assert "desk/history/pdf" in desk_routes.GET and "desk/history/html" in desk_routes.GET
+    routes = (Path(__file__).resolve().parents[1] / "console" / "account_history_routes.py").read_text(encoding="utf-8")
+    assert not has_em_dash(routes)

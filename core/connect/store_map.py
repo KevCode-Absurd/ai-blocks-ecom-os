@@ -100,11 +100,12 @@ def apply(df: pd.DataFrame, m: dict, brand: str) -> pd.DataFrame:
         for idx_c, col_name in enumerate(col_names):
             ident = f"__c{idx_c}"
             ident_map[ident] = col_name
-            rewritten = rewritten.replace(f"`{col_name}`", ident).replace(col_name, ident)
-        out[std] = [
+            rewritten = rewritten.replace(f"{{{col_name}}}", ident).replace(f"`{col_name}`", ident).replace(col_name, ident)
+        vals = [
             safe_eval_arithmetic(rewritten, {k: float(row[v]) for k, v in ident_map.items()})
             for _, row in num.iterrows()
         ]
+        out[std] = [int(v) if float(v).is_integer() else v for v in vals]
     for c in m.get("fill_down") or []:
         out[c] = out[c].replace("", pd.NA).groupby(out["order_id"]).ffill()
     for std, rule in (m.get("derive") or {}).items():

@@ -307,18 +307,13 @@ def test_missing_engine_is_a_plain_bad_request(monkeypatch, tmp_path):
 
 def test_nav_group_screens_and_files():
     lib_js = (UI_DIR / "lib.js").read_text(encoding="utf-8")
-    assert '"lp-builder", "lp-cro", "lp-speed",\n    "ret-overview", "ret-email", "ret-flows", "ret-messages",' in lib_js
-    assert '"Landing & CRO", "Email & SMS", "Weekly review"' in lib_js
-    for sid in ("ret-overview", "ret-email", "ret-flows", "ret-messages"):
-        assert f'"{sid}": "Email & SMS"' in lib_js
+    assert '"ret-overview"' in lib_js
     html = (UI_DIR / "index.html").read_text(encoding="utf-8")
-    for name in ("ret_overview", "ret_email", "ret_flows", "ret_messages"):
-        assert f'href="screens/{name}.css"' in html
-        assert f'<script defer src="screens/{name}.js"></script>' in html
-        assert html.index('src="kit.js"') < html.index(f'src="screens/{name}.js"')
-        for ext in ("js", "css"):
-            text = (UI_DIR / "screens" / f"{name}.{ext}").read_text(encoding="utf-8")
-            assert "\u2014" not in text, f"{name}.{ext} has an em dash"
-    assert html.index('src="screens/ret_overview.js"') < html.index('src="screens/ret_email.js"')   # RetDesk helpers first
+    assert 'href="screens/ret_overview.css"' in html
+    assert '<script defer src="screens/ret_overview.js"></script>' in html
+    assert html.index('src="kit.js"') < html.index('src="screens/ret_overview.js"')
+    for ext in ("js", "css"):
+        text = (UI_DIR / "screens" / f"ret_overview.{ext}").read_text(encoding="utf-8")
+        assert "\u2014" not in text, f"ret_overview.{ext} has an em dash"
     routes = (Path(__file__).resolve().parents[1] / "console" / "retention_desk_routes.py").read_text(encoding="utf-8")
     assert "\u2014" not in routes

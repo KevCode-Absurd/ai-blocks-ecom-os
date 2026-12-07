@@ -26,7 +26,6 @@ import inspect
 import io
 import json
 import re
-import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,9 +35,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from core import env_util
-from core.engine import ai_writer, brand_brain
+from core.engine import ai_writer, desk_common
 
 EM_DASH = "\u2014"
+_SEO_RULES = desk_common.load_template_json("seo", "rules.json")
 
 FUNNEL_STAGES: tuple[str, ...] = (
     "tof_problem",
@@ -47,221 +47,42 @@ FUNNEL_STAGES: tuple[str, ...] = (
     "bof_consideration",
     "bof_purchase",
 )
-
-STAGE_LABELS: dict[str, str] = {
-    "tof_problem": "TOF Problem Discovery",
-    "tof_exploration": "TOF Category Exploration",
-    "mof_comparison": "MOF Comparison & Alternatives",
-    "bof_consideration": "BOF Trusted Consideration",
-    "bof_purchase": "BOF Ready-to-Buy",
-}
-
-STAGE_WEIGHTS: dict[str, int] = {
-    "bof_purchase": 25,
-    "bof_consideration": 20,
-    "mof_comparison": 18,
-    "tof_exploration": 10,
-    "tof_problem": 8,
-}
-
+STAGE_LABELS: dict[str, str] = dict(_SEO_RULES["stage_labels"])
+STAGE_WEIGHTS: dict[str, int] = dict(_SEO_RULES["stage_weights"])
 AI_ENGINES: tuple[str, ...] = ("openai", "gemini", "claude")
-ENGINE_ALIASES: dict[str, str] = {
-    "openai": "openai",
-    "chatgpt": "openai",
-    "gpt": "openai",
-    "gemini": "gemini",
-    "google": "gemini",
-    "claude": "claude",
-    "anthropic": "claude",
-    "perplexity": "perplexity",
-    "grok": "grok",
-}
-
-ENGINE_COST_USD: dict[str, float] = {
-    "openai": 0.02,
-    "gemini": 0.01,
-    "claude": 0.0,  # runs on the owner's Claude plan, not a metered API
-    "perplexity": 0.02,
-    "grok": 0.02,
-}
-
+ENGINE_ALIASES: dict[str, str] = dict(_SEO_RULES["engine_aliases"])
+ENGINE_COST_USD: dict[str, float] = dict(_SEO_RULES["engine_cost_usd"])
 OUTREACH_STATUSES: tuple[str, ...] = ("new", "reviewed", "contacted", "featured", "dismissed")
 OUTREACH_KINDS: tuple[str, ...] = ("article", "directory")
-
-AI_CRAWLERS: tuple[str, ...] = (
-    "GPTBot",
-    "OAI-SearchBot",
-    "ClaudeBot",
-    "PerplexityBot",
-    "Google-Extended",
-)
-
+AI_CRAWLERS: tuple[str, ...] = ("GPTBot", "OAI-SearchBot", "ClaudeBot", "PerplexityBot", "Google-Extended")
 CONTENT_TYPES: tuple[str, ...] = (
-    "blog_post",
-    "comparison",
-    "alternatives",
-    "buying_guide",
-    "free_tool",
-    "programmatic_batch",
-    "collection_copy_faq",
-    "page_refresh",
+    "blog_post", "comparison", "alternatives", "buying_guide",
+    "free_tool", "programmatic_batch", "collection_copy_faq", "page_refresh",
 )
-
-CONTENT_TYPE_ALIASES: dict[str, str] = {
-    "blog": "blog_post",
-    "article": "blog_post",
-    "compare": "comparison",
-    "vs": "comparison",
-    "alt": "alternatives",
-    "guide": "buying_guide",
-    "styling_guide": "buying_guide",
-    "tool": "free_tool",
-    "calculator": "free_tool",
-    "quiz": "free_tool",
-    "programmatic": "programmatic_batch",
-    "batch": "programmatic_batch",
-    "collection": "collection_copy_faq",
-    "faq": "collection_copy_faq",
-    "refresh": "page_refresh",
-}
-
-TRACKING_QUERY_PARAMS = frozenset({
-    "utm_source",
-    "utm_medium",
-    "utm_campaign",
-    "utm_term",
-    "utm_content",
-    "utm_id",
-    "fbclid",
-    "gclid",
-    "gbraid",
-    "wbraid",
-    "mc_cid",
-    "mc_eid",
-    "igshid",
-    "ref",
-    "ref_src",
-    "yclid",
-    "msclkid",
-    "_hsenc",
-    "_hsmi",
-})
-
-DIRECTORY_URL_HINTS = (
-    "g2.com",
-    "capterra.com",
-    "trustpilot.com",
-    "producthunt.com",
-    "reddit.com",
-    "quora.com",
-    "wikipedia.org",
-    "trustradius.com",
-    "getapp.com",
-    "alternativeto.net",
-    "clutch.co",
-    "/directory",
-    "/directories",
-    "/catalog",
-    "/marketplace",
-    "/stores",
-    "/brands",
-)
-
-AI_SLOP_PHRASES: tuple[str, ...] = (
-    "delve into",
-    "in today's fast-paced world",
-    "in today's digital age",
-    "tapestry of",
-    "unlock the power",
-    "game-changer",
-    "game changer",
-    "revolutionize your",
-    "seamlessly integrates",
-    "elevate your everyday",
-    "it is important to note",
-    "in conclusion, ",
-    "look no further",
-    "testament to",
-)
-
+CONTENT_TYPE_ALIASES: dict[str, str] = dict(_SEO_RULES["content_type_aliases"])
+TRACKING_QUERY_PARAMS = frozenset(_SEO_RULES["tracking_query_params"])
+DIRECTORY_URL_HINTS: tuple[str, ...] = tuple(_SEO_RULES["directory_url_hints"])
+AI_SLOP_PHRASES: tuple[str, ...] = tuple(_SEO_RULES["ai_slop_phrases"])
 MAX_PROMPTS = 50
-_ENTITY_STOPWORDS = frozenset({
-    "The", "This", "That", "These", "Those", "Here", "There", "What", "When", "Where",
-    "Which", "While", "With", "From", "Your", "Their", "Some", "Many", "Most", "Best",
-    "Good", "Better", "Great", "Top", "Overall", "However", "Although", "Because",
-    "First", "Second", "Third", "Finally", "Summary", "Pros", "Cons", "Price", "Note",
-    "January", "February", "March", "April", "May", "June", "July", "August",
-    "September", "October", "November", "December", "Monday", "Tuesday", "Wednesday",
-    "Thursday", "Friday", "Saturday", "Sunday", "India", "Indian", "United", "States",
-    "Online", "Shop", "Store", "Brand", "Products", "Product", "Reviews", "Review",
-    "Guide", "Alternatives", "Comparison", "Option", "Options", "Choice", "Pick", "Picks",
-})
+_ENTITY_STOPWORDS = frozenset(_SEO_RULES["entity_stopwords"])
 
 
-# ------------------------------------------------------------------ Text & Atomic Persistence
+# ------------------------------------------------------------------ Shared Desk Primitives (core/engine/desk_common.py)
 
-def _clean_text(val) -> str:
-    return brand_brain.strip_em_dashes(str(val or "")).strip()
-
-
-def _clean_obj(obj):
-    if isinstance(obj, str):
-        return brand_brain.strip_em_dashes(obj)
-    if isinstance(obj, list):
-        return [_clean_obj(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _clean_obj(v) for k, v in obj.items()}
-    return obj
+_clean_text = desk_common.clean_text
+_clean_obj = desk_common.clean_obj
 
 
 def _desk_dir(root: Path) -> Path:
-    p = Path(root) / "outputs" / "seo_desk"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return desk_common.desk_dir(root, "seo_desk")
 
 
-def _read_json(path: Path, default):
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data
-        except (OSError, ValueError):
-            pass
-    return default
-
-
-def _write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cleaned = _clean_obj(data)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(3)}.tmp")
-    tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    tmp.replace(path)
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
-def _new_id(prefix: str) -> str:
-    return f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}"
-
-
-def _safe_slug(text: str, fallback: str = "item") -> str:
-    s = re.sub(r"[^a-z0-9-]+", "-", _clean_text(text).lower()).strip("-")[:64]
-    return s or fallback
-
-
-# ------------------------------------------------------------------ URL Canonicalization & Safe HTTP
-
-def _normalize_host(netloc: str) -> str:
-    host = str(netloc or "").strip().lower().split("@")[-1]
-    if ":" in host and not host.startswith("["):
-        h, port = host.rsplit(":", 1)
-        if port in ("80", "443"):
-            host = h
-    if host.startswith("www."):
-        host = host[4:]
-    return host
+_read_json = desk_common.read_json
+_write_json = desk_common.write_json
+_now_iso = desk_common.now_iso
+_new_id = desk_common.new_id
+_safe_slug = desk_common.safe_slug
+_normalize_host = desk_common.normalize_host
 
 
 def _canonicalize_url(raw_url: str, *, allow_empty: bool = False) -> str:
@@ -272,48 +93,29 @@ def _canonicalize_url(raw_url: str, *, allow_empty: bool = False) -> str:
             return ""
         raise ValueError("URL is required")
     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw):
-        if raw.startswith("//"):
-            raw = "https:" + raw
-        else:
-            raw = "https://" + raw
+        raw = ("https:" + raw) if raw.startswith("//") else ("https://" + raw)
     validate_public_url(raw, allow_http=True, resolve_dns=False)
     p = urllib.parse.urlsplit(raw)
     if p.scheme.lower() not in ("http", "https") or not p.netloc:
         raise ValueError(f"Invalid http/https URL: {raw_url}")
-    scheme = p.scheme.lower()
-    netloc = p.netloc.lower()
     path = re.sub(r"/{2,}", "/", p.path or "/")
     if path != "/" and path.endswith("/"):
         path = path.rstrip("/")
-    kept_params = []
-    for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True):
-        kl = k.strip().lower()
-        if kl.startswith("utm_") or kl in TRACKING_QUERY_PARAMS:
-            continue
-        kept_params.append((k, v))
+    kept_params = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+        if not (k.strip().lower().startswith("utm_") or k.strip().lower() in TRACKING_QUERY_PARAMS)
+    ]
     kept_params.sort(key=lambda kv: (kv[0].lower(), kv[1]))
-    query = urllib.parse.urlencode(kept_params)
-    return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
+    return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), path, urllib.parse.urlencode(kept_params), ""))
 
 
 def _normalize_base_url(url: str) -> str:
-    canon = _canonicalize_url(url)
-    p = urllib.parse.urlsplit(canon)
+    p = urllib.parse.urlsplit(_canonicalize_url(url))
     return f"{p.scheme}://{p.netloc}".rstrip("/")
 
 
-class _RedirectLimitHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, max_redirects: int = 5):
-        self.max_redirects = max_redirects
-        self.redirect_count = 0
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        from core.http_client import validate_public_url
-        self.redirect_count += 1
-        if self.redirect_count > self.max_redirects:
-            raise urllib.error.HTTPError(req.full_url, code, "Too many redirects", headers, fp)
-        validate_public_url(newurl, allow_http=True, resolve_dns=False)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+_RedirectLimitHandler = desk_common.RedirectLimitHandler
 
 
 def _call_fetcher(
@@ -326,316 +128,24 @@ def _call_fetcher(
     max_bytes: int = 600_000,
     max_redirects: int = 5,
 ) -> tuple[int, bytes, str, dict]:
-    """Unified HTTP/test fetcher supporting byte caps, redirect limits, and multiple test signatures."""
-    req_headers = {
-        "User-Agent": "AIBlocksSEOAuditor/1.0 (+https://example.invalid)",
-        "Accept": "text/html,application/xhtml+xml,application/xml,application/json,text/plain;q=0.9,*/*;q=0.8",
-        **(headers or {}),
-    }
-    if fetcher is None:
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        if data is not None and "Content-Type" not in req_headers:
-            req_headers["Content-Type"] = "application/json"
-        eff_method = method if (payload is None and method) else ("POST" if data is not None else "GET")
-        req = urllib.request.Request(url, data=data, headers=req_headers, method=eff_method)
-        opener = urllib.request.build_opener(_RedirectLimitHandler(max_redirects=max_redirects))
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                status = int(getattr(resp, "status", 200) or 200)
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                hdrs = {k.lower(): v for k, v in resp.headers.items()}
-                hdrs["_final_url"] = resp.geturl() if hasattr(resp, "geturl") else url
-                raw = resp.read(max_bytes + 1)[:max_bytes]
-                return status, raw, ctype, hdrs
-        except urllib.error.HTTPError as exc:
-            raw_err = b""
-            try:
-                raw_err = exc.read(max_bytes) if hasattr(exc, "read") else b""
-            except Exception:
-                raw_err = str(exc).encode("utf-8")
-            hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
-            return int(exc.code or 500), raw_err, (hdrs.get("content-type") or "text/plain").lower(), hdrs
-        except Exception as exc:
-            return 0, str(exc).encode("utf-8"), "text/plain", {}
-
-    try:
-        sig = inspect.signature(fetcher)
-        params = list(sig.parameters.values())
-        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
-        pos_count = sum(1 for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD))
-        has_var_pos = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
-        if has_var_kw:
-            res = fetcher(url, payload=payload, headers=req_headers, method=method) if pos_count <= 1 else fetcher(url, payload, req_headers, method=method)
-        elif has_var_pos or pos_count >= 3:
-            res = fetcher(url, payload, req_headers)
-        elif pos_count == 2:
-            res = fetcher(url, payload)
-        else:
-            res = fetcher(url)
-    except Exception as exc:
-        return 0, str(exc).encode("utf-8"), "text/plain", {}
-
-    if res is None:
-        return 404, b"", "", {}
-    if isinstance(res, tuple):
-        status = int(res[0] or 200)
-        body = res[1] if len(res) >= 2 else b""
-        ctype = str(res[2] or "") if len(res) >= 3 else ""
-        hdrs = dict(res[3] or {}) if len(res) >= 4 and isinstance(res[3], dict) else {}
-        hdrs = {str(k).lower(): v for k, v in hdrs.items()}
-        if isinstance(body, (dict, list)):
-            return status, json.dumps(body).encode("utf-8")[:max_bytes], ctype or "application/json", hdrs
-        if isinstance(body, str):
-            return status, body.encode("utf-8")[:max_bytes], ctype or "text/html", hdrs
-        return status, bytes(body or b"")[:max_bytes], ctype, hdrs
-    if isinstance(res, (dict, list)):
-        return 200, json.dumps(res).encode("utf-8")[:max_bytes], "application/json", {}
-    if isinstance(res, bytes):
-        return 200, res[:max_bytes], "text/html", {}
-    if isinstance(res, str):
-        return 200, res.encode("utf-8")[:max_bytes], "text/html", {}
-    return 0, b"", "unsupported fetcher return", {}
+    return desk_common.call_fetcher(
+        fetcher, url, payload=payload, headers=headers, method=method, timeout=timeout,
+        max_bytes=max_bytes, max_redirects=max_redirects,
+        user_agent="AIBlocksSEOAuditor/1.0 (+https://example.invalid)",
+    )
 
 
 def _firecrawl_scrape_html(root: Path, url: str, fetcher=None) -> tuple[int, bytes, str]:
-    """Optional Firecrawl scrape fallback when FIRECRAWL_API_KEY is configured."""
-    env = env_util.load_env(root)
-    fc_key = (env.get("FIRECRAWL_API_KEY") or "").strip()
-    if not fc_key:
-        return 0, b"", ""
-    st, raw, _, _ = _call_fetcher(
-        fetcher,
-        "https://api.firecrawl.dev/v1/scrape",
-        payload={"url": url, "formats": ["rawHtml", "html", "markdown"]},
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {fc_key}"},
-        method="POST",
-        timeout=20,
-    )
-    if 200 <= st < 300 and raw:
-        try:
-            parsed = json.loads(raw.decode("utf-8", errors="replace"))
-            data = parsed.get("data") if isinstance(parsed, dict) else {}
-            if isinstance(data, dict):
-                html_str = data.get("rawHtml") or data.get("html") or ""
-                if html_str:
-                    return 200, str(html_str).encode("utf-8"), "text/html"
-                md_str = data.get("markdown") or ""
-                if md_str:
-                    return 200, f"<html><body><main>{_html.escape(md_str)}</main></body></html>".encode("utf-8"), "text/html"
-        except ValueError:
-            pass
-    return 0, b"", ""
+    return desk_common.firecrawl_scrape_html(root, url, fetcher=fetcher, include_markdown=True)
 
 
-# ------------------------------------------------------------------ Brand Brain Truth Extraction
-
-def _parse_price_number(raw: str) -> float | None:
-    s = str(raw or "").strip()
-    if not s:
-        return None
-    m = re.search(r"(\d[\d,]*(?:\.\d{1,2})?)", s)
-    if not m:
-        return None
-    try:
-        val = float(m.group(1).replace(",", ""))
-        return val if val > 0 else None
-    except ValueError:
-        return None
-
-
-def _detect_currency(raw: str, default_cur: str = "INR") -> str:
-    s = str(raw or "")
-    if "₹" in s or re.search(r"\b(?:Rs\.?|INR)\b", s, re.I):
-        return "INR"
-    if "$" in s or re.search(r"\bUSD\b", s, re.I):
-        return "USD"
-    if "€" in s or re.search(r"\bEUR\b", s, re.I):
-        return "EUR"
-    if "£" in s or re.search(r"\bGBP\b", s, re.I):
-        return "GBP"
-    return default_cur
+_parse_price_number = desk_common.parse_price_number
+_detect_currency = desk_common.detect_currency
 
 
 def _brand_truth(root: Path) -> dict:
     """Compile normalized brand facts, owned hosts, pricing truth, policies, and competitors."""
-    root = Path(root)
-    ctx = brand_brain.compile_context(root, "seo")
-    gl = brand_brain.parse_brand_guidelines(root)
-    prod = brand_brain.parse_products(root)
-    comp = brand_brain.parse_competitors(root)
-    avatars = brand_brain.parse_avatars(root)
-    diag = brand_brain.parse_diagnosis(root)
-    changes = brand_brain.parse_recent_changes(root)
-    bb_json = _read_json(root / "brand_brain.json", {})
-    if not isinstance(bb_json, dict):
-        bb_json = {}
-    ident = bb_json.get("identity") or {}
-
-    brand_name = _clean_text(gl.get("brand_name") or ctx.get("brand_name") or Path(root).name)
-    raw_store_url = _clean_text(gl.get("store_url") or "")
-    if not raw_store_url and ident.get("store_domain"):
-        dom = str(ident["store_domain"]).strip()
-        raw_store_url = dom if dom.startswith("http") else f"https://{dom}"
-
-    store_url = ""
-    if raw_store_url and raw_store_url.lower() not in ("not set", "none"):
-        try:
-            store_url = _normalize_base_url(raw_store_url)
-        except ValueError:
-            store_url = ""
-
-    owned_hosts: set[str] = set()
-    if store_url:
-        owned_hosts.add(_normalize_host(urllib.parse.urlsplit(store_url).netloc))
-    if ident.get("store_domain"):
-        try:
-            owned_hosts.add(_normalize_host(str(ident["store_domain"]).split("/")[0]))
-        except Exception:
-            pass
-
-    aliases: list[str] = [brand_name]
-    for h in owned_hosts:
-        if h:
-            aliases.append(h)
-            stem = h.split(".")[0]
-            if len(stem) >= 4:
-                aliases.append(stem)
-    compact_name = re.sub(r"[\s_-]+", "", brand_name)
-    if len(compact_name) >= 4:
-        aliases.append(compact_name)
-    for al in ident.get("aliases") or []:
-        if str(al).strip():
-            aliases.append(_clean_text(al))
-    # Deduplicate preserving order
-    seen_al: set[str] = set()
-    clean_aliases: list[str] = []
-    for a in aliases:
-        al = a.strip()
-        if al and al.lower() not in seen_al:
-            seen_al.add(al.lower())
-            clean_aliases.append(al)
-
-    currency = str(ident.get("currency") or "").upper() or _detect_currency(prod.get("price_range") or "", "INR")
-    market = str(ident.get("market") or "").lower()
-
-    catalog = []
-    for p in prod.get("catalog") or []:
-        p_price = _clean_text(p.get("price") or "")
-        p_num = _parse_price_number(p_price)
-        p_cur = _detect_currency(p_price, currency) if p_price else currency
-        catalog.append({
-            **{k: _clean_text(v) for k, v in p.items()},
-            "price_num": p_num,
-            "price_currency": p_cur,
-        })
-
-    # Competitor normalization
-    competitors: list[dict] = []
-    for row in comp.get("landscape") or []:
-        cname = _clean_text(row.get("Competitor") or row.get("Brand / listing") or row.get("Name") or "")
-        if not cname or brand_brain._is_placeholder(cname):
-            continue
-        curl = _clean_text(row.get("URL") or row.get("Channel") or "")
-        cdom = ""
-        if "." in curl:
-            try:
-                cdom = _normalize_host(urllib.parse.urlsplit(_canonicalize_url(curl)).netloc)
-            except Exception:
-                cdom = ""
-        competitors.append({
-            "name": cname,
-            "url": curl,
-            "domain": cdom,
-            "positioning": _clean_text(row.get("Positioning") or row.get("What it is") or ""),
-            "price_range": _clean_text(row.get("Price Range") or row.get("Visible price") or ""),
-            "strengths": _clean_text(row.get("What They Do Well") or ""),
-            "gap": _clean_text(row.get("Gap We Can Own") or ""),
-        })
-
-    # Fallback bullet parsing from competitors.md if table was empty
-    if not competitors:
-        raw_comp_md = brand_brain._read_text(root, "competitors.md")
-        for line in raw_comp_md.splitlines():
-            m = re.match(r"^[-*]\s+([^:]{2,50}):\s*(.+)$", line.strip())
-            if m:
-                cname = _clean_text(m.group(1).strip("* "))
-                if cname and not brand_brain._is_placeholder(cname):
-                    competitors.append({
-                        "name": cname,
-                        "url": "",
-                        "domain": "",
-                        "positioning": _clean_text(m.group(2)),
-                        "price_range": "",
-                        "strengths": "",
-                        "gap": _clean_text((comp.get("differentiation") or [""])[0]),
-                    })
-
-    # Shipping / COD / Return policy facts
-    policy_texts: list[str] = []
-    for av in avatars:
-        for obj in av.get("objections") or []:
-            reb = _clean_text(obj.get("rebuttal"))
-            if reb:
-                policy_texts.append(reb)
-    for note in diag.get("product_notes") or []:
-        policy_texts.append(_clean_text(note))
-    for g in gl.get("guardrails") or []:
-        policy_texts.append(_clean_text(g))
-    for off in prod.get("bundles_offers") or []:
-        policy_texts.append(_clean_text(off))
-    for dec in diag.get("key_decisions") or []:
-        dtxt = _clean_text(dec.get("decision") or "")
-        if dtxt:
-            policy_texts.append(dtxt)
-
-    cod_allowed: bool | None = None
-    policy_blob = " ".join(policy_texts).lower()
-    if "no cod" in policy_blob or "prepaid only" in policy_blob or "prepaid-only" in policy_blob or market == "india_prepaid" or market == "global_prepaid":
-        cod_allowed = False
-    elif "cod available" in policy_blob or "cash on delivery" in policy_blob or market == "india_cod_heavy":
-        cod_allowed = True
-
-    banned_claims: list[str] = []
-    for raw_b in [*(gl.get("guardrails") or []), *(gl.get("voice", {}).get("donts") or []), *((bb_json.get("creative") or {}).get("banned_claims") or [])]:
-        txt = _clean_text(raw_b)
-        if not txt or "em dash" in txt.lower():
-            continue
-        cleaned_claim = re.sub(r"^(?:never\s+(?:say|claim|use)|avoid|don't\s+claim)\s*:?\s*", "", txt, flags=re.I).strip("* \"'")
-        if cleaned_claim and cleaned_claim.lower() not in [b.lower() for b in banned_claims]:
-            banned_claims.append(cleaned_claim)
-
-    return {
-        "brand_name": brand_name,
-        "aliases": clean_aliases,
-        "store_url": store_url,
-        "owned_hosts": owned_hosts,
-        "category": _clean_text(gl.get("category") or ident.get("category") or "consumer goods"),
-        "currency": currency,
-        "market": market,
-        "cod_allowed": cod_allowed,
-        "hero_product": _clean_text(prod.get("hero_product") or ctx.get("hero_product") or (catalog[0]["name"] if catalog else f"{brand_name} Core Product")),
-        "entry_product": _clean_text(prod.get("entry_product") or ""),
-        "price_range": _clean_text(prod.get("price_range") or ""),
-        "catalog": catalog,
-        "best_sellers": [_clean_text(x) for x in (prod.get("best_sellers") or [])],
-        "offers": [_clean_text(x) for x in (prod.get("bundles_offers") or [])],
-        "policy_texts": policy_texts,
-        "banned_claims": banned_claims,
-        "usps": [_clean_text(u) for u in (gl.get("usps") or ctx.get("usps") or []) if _clean_text(u)],
-        "key_phrases": [_clean_text(p) for p in (gl.get("key_phrases") or []) if _clean_text(p)],
-        "voice": gl.get("voice") or {},
-        "colors": gl.get("colors") or ctx.get("colors") or [],
-        "typography": gl.get("typography") or {},
-        "avatars": avatars,
-        "competitors": competitors,
-        "competitor_gaps": [_clean_text(x) for x in (comp.get("gaps") or [])],
-        "competitor_diff": [_clean_text(x) for x in (comp.get("differentiation") or [])],
-        "recent_changes": changes,
-        "story": _clean_text(gl.get("story") or diag.get("about") or ""),
-        "elevator_pitch": _clean_text(gl.get("elevator_pitch") or gl.get("story") or diag.get("about") or ""),
-        "diagnosis": diag,
-        "brain_hash": ctx["brain_hash"],
-    }
+    return desk_common.compile_brand_truth(root, mode="seo")
 
 
 def _strip_brand_tokens(text: str, truth: dict) -> str:
@@ -3488,33 +2998,20 @@ def _wrap_html_doc(title: str, body_html: str, json_ld, colors: list[dict]) -> s
     accent = next((c["hex"] for c in colors if c.get("hex")), "#2541B2")
     ld_script = f'<script type="application/ld+json">\n{json.dumps(json_ld, ensure_ascii=False, indent=2)}\n</script>'
     return _clean_text(
-        "<!doctype html>\n"
-        "<html lang=\"en\">\n"
-        "<head>\n"
-        "<meta charset=\"utf-8\">\n"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
-        f"<title>{_html.escape(title)}</title>\n"
-        f"{ld_script}\n"
-        "<style>\n"
-        "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;max-width:860px;margin:28px auto;padding:0 18px;color:#111318;background:#ffffff;line-height:1.6;font-size:15px}\n"
-        f"h1{{font-size:26px;line-height:1.25;margin:0 0 12px;border-bottom:2px solid {accent};padding-bottom:10px}}\n"
-        "h2{font-size:19px;margin:24px 0 8px}h3{font-size:16px;margin:18px 0 6px}\n"
-        "blockquote{margin:14px 0;padding:12px 16px;background:#f4f6fb;border-left:4px solid " + accent + ";border-radius:6px}\n"
-        "table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px}\n"
-        "th,td{border:1px solid #e2e5ed;padding:9px 12px;text-align:left}th{background:#f7f8fa;font-weight:600}\n"
-        f"a{{color:{accent};font-weight:500}}ul{{padding-left:20px}}li{{margin:5px 0}}\n"
-        "</style>\n</head>\n<body>\n"
-        f"{body_html}\n"
-        "</body>\n</html>\n"
+        desk_common.load_template("seo", "article.html")
+        .replace("__TITLE__", _html.escape(title))
+        .replace("__LD_SCRIPT__", ld_script)
+        .replace("__ACCENT__", accent)
+        .replace("__BODY_HTML__", body_html)
     )
 
 
 def _build_free_tool_html(truth: dict, title: str, keyword: str, product: dict, json_ld) -> str:
     """Build a self-contained interactive HTML + JS recommendation & value calculator widget."""
+    from core.http_client import validate_href_scheme
     brand = truth["brand_name"]
     accent = next((c["hex"] for c in truth["colors"] if c.get("hex")), "#2541B2")
     catalog = truth["catalog"] or [product]
-    from core.http_client import validate_href_scheme
     skus_json = json.dumps([
         {
             "name": _clean_text(p.get("name") or truth["hero_product"]),
@@ -3529,76 +3026,20 @@ def _build_free_tool_html(truth: dict, title: str, keyword: str, product: dict, 
     ], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     ld_json = json.dumps(json_ld, ensure_ascii=False, indent=2).replace("<", "\\u003c").replace(">", "\\u003e")
     ld_script = f'<script type="application/ld+json">\n{ld_json}\n</script>'
-    cur_sym = "Rs " if truth["currency"] == "INR" else (f"{truth['currency']} ")
+    cur_sym = "Rs " if truth["currency"] == "INR" else f"{truth['currency']} "
     usps = truth["usps"][:3] or ["Durability & materials", "Daily convenience", "Value & longevity"]
-
+    options_html = "".join(f'        <option value="{i}">{_html.escape(u[:65])}</option>\n' for i, u in enumerate(usps))
     return _clean_text(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
-        f"<title>{_html.escape(title)}</title>\n{ld_script}\n"
-        "<style>\n"
-        "*{box-sizing:border-box}body{margin:0;padding:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;background:#f7f8fb;color:#111318}\n"
-        ".ft-card{max-width:720px;margin:0 auto;background:#fff;border:1px solid #e2e5ed;border-radius:14px;padding:22px;box-shadow:0 6px 24px rgba(15,23,42,.06)}\n"
-        f".ft-badge{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;background:{accent}1a;color:{accent};margin-bottom:8px}}\n"
-        "h1{margin:0 0 6px;font-size:21px;line-height:1.3}p.sub{margin:0 0 18px;font-size:13.5px;color:#555b66}\n"
-        ".ft-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}\n"
-        "label.ft-f{display:grid;gap:5px;font-size:12px;font-weight:600;color:#373b44}\n"
-        "select,input{height:36px;padding:0 10px;border:1px solid #d4d8e2;border-radius:8px;font:inherit;font-size:13.5px;background:#fff;color:#111318}\n"
-        f"button.ft-btn{{height:38px;padding:0 18px;border:0;border-radius:8px;background:{accent};color:#fff;font-weight:600;font-size:13.5px;cursor:pointer}}\n"
-        ".ft-res{margin-top:18px;padding:16px;border-radius:10px;background:#f4f6fb;border:1px solid #dde3f0;display:grid;gap:8px}\n"
-        ".ft-res h2{margin:0;font-size:17px}.ft-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:6px}\n"
-        ".ft-kpi{background:#fff;padding:10px;border-radius:8px;border:1px solid #e3e7f0}.ft-kpi small{display:block;font-size:11px;color:#666d7a}.ft-kpi b{font-size:15px}\n"
-        f".ft-cta{{display:inline-block;margin-top:6px;padding:8px 14px;border-radius:8px;background:{accent};color:#fff;text-decoration:none;font-weight:600;font-size:13px;width:fit-content}}\n"
-        "</style>\n</head>\n<body>\n"
-        "<div class=\"ft-card\" id=\"aib-free-tool\">\n"
-        f"  <span class=\"ft-badge\">{_html.escape(brand)} Interactive Finder</span>\n"
-        f"  <h1>{_html.escape(title)}</h1>\n"
-        f"  <p class=\"sub\">Compare {_html.escape(truth['category'])} options using verified {_html.escape(brand)} specs ({_html.escape(keyword)}).</p>\n"
-        "  <div class=\"ft-grid\">\n"
-        "    <label class=\"ft-f\"><span>Primary Priority</span>\n"
-        "      <select id=\"ft-prio\">\n"
-        + "".join(f"        <option value=\"{i}\">{_html.escape(u[:65])}</option>\n" for i, u in enumerate(usps))
-        + "      </select>\n"
-        "    </label>\n"
-        "    <label class=\"ft-f\"><span>Days Used Per Week</span>\n"
-        "      <input id=\"ft-days\" type=\"number\" min=\"1\" max=\"7\" value=\"5\">\n"
-        "    </label>\n"
-        "    <label class=\"ft-f\"><span>Planned Months of Use</span>\n"
-        "      <input id=\"ft-months\" type=\"number\" min=\"3\" max=\"60\" value=\"12\">\n"
-        "    </label>\n"
-        "  </div>\n"
-        "  <button type=\"button\" class=\"ft-btn\" id=\"ft-calc\">Calculate Best Match</button>\n"
-        "  <div class=\"ft-res\" id=\"ft-out\" aria-live=\"polite\"></div>\n"
-        "</div>\n"
-        "<script>\n"
-        "(function(){\n"
-        f"  var SKUS = {skus_json};\n"
-        f"  var CUR = {json.dumps(cur_sym)};\n"
-        "  function runTool(){\n"
-        "    var pIdx = parseInt(document.getElementById('ft-prio').value || '0', 10) || 0;\n"
-        "    var days = Math.max(1, Math.min(7, parseInt(document.getElementById('ft-days').value || '5', 10) || 5));\n"
-        "    var months = Math.max(1, Math.min(60, parseInt(document.getElementById('ft-months').value || '12', 10) || 12));\n"
-        "    var sku = SKUS[pIdx % SKUS.length] || SKUS[0];\n"
-        "    var uses = Math.round(days * 4.33 * months);\n"
-        "    var perUse = uses > 0 ? (sku.price_num / uses) : sku.price_num;\n"
-        "    var out = document.getElementById('ft-out');\n"
-        "    function esc(s){return String(s||'').replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\n"
-        "    out.innerHTML = '<h2>Recommended Match: ' + esc(sku.name) + '</h2>' +\n"
-        "      '<div style=\"font-size:13px;color:#373b44\">' + esc(sku.benefit) + ' (' + esc(sku.features) + ')</div>' +\n"
-        "      '<div class=\"ft-kpis\">' +\n"
-        "        '<div class=\"ft-kpi\"><small>Catalog Price</small><b>' + esc(sku.price) + '</b></div>' +\n"
-        "        '<div class=\"ft-kpi\"><small>Total Uses</small><b>' + uses + 'x</b></div>' +\n"
-        "        '<div class=\"ft-kpi\"><small>Cost Per Use</small><b>' + esc(CUR) + perUse.toFixed(2) + '</b></div>' +\n"
-        "      '</div>' +\n"
-        "      '<a class=\"ft-cta\" href=\"' + esc(sku.url) + '\" target=\"_blank\" rel=\"noopener\">View ' + esc(sku.name) + '</a>';\n"
-        "  }\n"
-        "  document.getElementById('ft-calc').addEventListener('click', runTool);\n"
-        "  document.getElementById('ft-prio').addEventListener('change', runTool);\n"
-        "  document.getElementById('ft-days').addEventListener('input', runTool);\n"
-        "  document.getElementById('ft-months').addEventListener('input', runTool);\n"
-        "  runTool();\n"
-        "})();\n"
-        "</script>\n</body>\n</html>\n"
+        desk_common.load_template("seo", "free_tool.html")
+        .replace("__TITLE__", _html.escape(title))
+        .replace("__LD_SCRIPT__", ld_script)
+        .replace("__ACCENT__", accent)
+        .replace("__BRAND__", _html.escape(brand))
+        .replace("__CATEGORY__", _html.escape(truth["category"]))
+        .replace("__KEYWORD__", _html.escape(keyword))
+        .replace("__OPTIONS_HTML__", options_html)
+        .replace("__SKUS_JSON__", skus_json)
+        .replace("__CUR_JSON__", json.dumps(cur_sym))
     )
 
 

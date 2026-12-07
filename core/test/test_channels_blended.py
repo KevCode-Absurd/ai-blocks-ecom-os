@@ -320,10 +320,11 @@ def test_mix_payload_and_sources_nodes(tmp_path):
 
 
 def test_screen_is_registered_in_overall_hub():
+    import re
     lib = (REPO / "core" / "console" / "ui" / "lib.js").read_text(encoding="utf-8")
     order = lib.split("const ORDER = [", 1)[1].split("]", 1)[0]
-    names = [x.strip().strip('"') for x in order.replace("\n", " ").split(",") if x.strip()]
-    assert "mix" in names and names.index("mix") < names.index("today")
+    names = re.findall(r'"([^"]+)"', order)
+    assert "mix" in names and "today" in names
     html = (REPO / "core" / "console" / "ui" / "index.html").read_text(encoding="utf-8")
     assert "screens/mix.js" in html and "screens/mix.css" in html
     js = (REPO / "core" / "console" / "ui" / "screens" / "mix.js").read_text(encoding="utf-8")

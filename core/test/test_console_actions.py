@@ -10,7 +10,7 @@ import pytest
 
 from core.act import deploy, mcp_runner
 from core.console import controls
-from core.test.test_console_controls import _brand, _live
+from core.test.test_console_controls import _brand, _live, no_real_claude as no_real_claude
 
 TARGETING = {"age_min": 18, "geo_locations": {"countries": ["IN"]}, "targeting_automation": {"advantage_audience": 1}}
 

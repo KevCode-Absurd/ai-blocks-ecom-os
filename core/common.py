@@ -256,5 +256,12 @@ def safe_eval_arithmetic(expr: str, variables: Mapping[str, float]) -> float:
 
 
 def strip_em_dashes(text: str) -> str:
-    """Canonical em-dash / en-dash scrubber (replaces 6 duplicate copies)."""
-    return (text or "").replace("\u2014", " - ").replace("\u2013", "-")
+    """Canonical em-dash scrubber (replaces 6 duplicate copies)."""
+    s = str(text or "")
+    if "\u2014" not in s:
+        return s
+    s = re.sub(r"(?<=\|)[ \t]*\u2014[ \t]*(?=\|)", " - ", s)
+    s = re.sub(r"^[ \t]*\u2014[ \t]*", "- ", s, flags=re.M)
+    s = re.sub(r"(?<=\S)[ \t]*\u2014[ \t]*(?=\S)", " - ", s)
+    s = re.sub(r"[ \t]*\u2014[ \t]*", " - ", s)
+    return s.replace("\u2014", "-")

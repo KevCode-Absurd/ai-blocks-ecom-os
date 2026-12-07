@@ -46,7 +46,9 @@ import yaml
 
 from core import env_util
 from core.connect import ad_channels
-from core.engine import blended, brand_brain, coherence
+from core.engine import blended, brand_brain, coherence, desk_common
+
+_GOOGLE_RULES = desk_common.load_template_json("google_ads", "rules.json")
 
 CSV_KINDS: tuple[str, ...] = ("campaigns", "search_terms", "keywords", "ads_assets", "feed")
 REVENUE_MODES: tuple[str, ...] = ("platform", "overall")
@@ -55,31 +57,7 @@ NEGATIVE_MATCH_TYPES: tuple[str, ...] = ("exact", "phrase", "broad")
 
 GOOGLE_ENV_SLOTS: tuple[str, ...] = ad_channels.GOOGLE_ENV + ad_channels.GOOGLE_ENV_OPTIONAL
 
-_WASTE_TERMS: tuple[str, ...] = (
-    "free",
-    "diy",
-    "job",
-    "jobs",
-    "salary",
-    "career",
-    "careers",
-    "wholesale",
-    "cheap",
-    "repair",
-    "meaning",
-    "pdf",
-    "login",
-    "used",
-    "second hand",
-    "secondhand",
-    "tutorial",
-    "course",
-    "torrent",
-    "template",
-    "vacancy",
-    "internship",
-    "hiring",
-)
+_WASTE_TERMS: tuple[str, ...] = tuple(_GOOGLE_RULES["waste_terms"])
 
 _COMPARISON_RE = re.compile(
     r"\b(?:vs\.?|versus|reviews?|alternatives?|best|compar(?:e|ison)|top\s+\d*|worth\s+it)\b",
@@ -97,24 +75,12 @@ _OBJECTION_RE = re.compile(
     r"\b(?:vs\.?|versus|reviews?|problem|does\s+it|safe|worth\s+it|fake|real|original|return|tarnish|care|warranty|alternatives?)\b",
     re.I,
 )
-
 _GENERIC_WEAK_RE = re.compile(
     r"^(?:best\s+quality|shop\s+now|buy\s+now|order\s+now|great\s+products?|high\s+quality|click\s+here|learn\s+more|top\s+quality|best\s+price)$",
     re.I,
 )
-
-_BRAND_STOPWORDS: frozenset[str] = frozenset({
-    "the", "and", "for", "with", "shop", "store", "official", "india", "online",
-    "brand", "co", "inc", "llc", "ltd", "pvt", "home", "studio", "house", "com", "www",
-})
-
-_RETAIL_STACK_META: tuple[dict[str, str], ...] = (
-    {"id": "standard_shopping", "label": "Standard Shopping", "role": "Precision SKU bid & margin-tier control"},
-    {"id": "pmax", "label": "Performance Max", "role": "Multi-surface discovery with strict brand exclusions"},
-    {"id": "demand_gen", "label": "Demand Gen", "role": "Feed-powered YouTube, Discover & Shorts mid-funnel"},
-    {"id": "search_brand", "label": "Brand Search", "role": "High-intent brand defense kept isolated from PMax"},
-    {"id": "search_nonbrand", "label": "Non-Brand Search", "role": "4-tier incremental search acquisition"},
-)
+_BRAND_STOPWORDS: frozenset[str] = frozenset(_GOOGLE_RULES["brand_stopwords"])
+_RETAIL_STACK_META: tuple[dict[str, str], ...] = tuple(_GOOGLE_RULES["retail_stack_meta"])
 
 _CAMPAIGN_COLUMNS = [
     "date", "campaign_id", "campaign", "campaign_type", "spend", "impressions",
@@ -140,24 +106,16 @@ _FEED_COLUMNS = [
 
 # ------------------------------------------------------------------ Text & atomic I/O helpers
 
-def _clean_text(val: Any) -> str:
-    return brand_brain.strip_em_dashes(str(val or "")).strip()
+_clean_text = desk_common.clean_text
 
 
 def _clean_obj(obj: Any) -> Any:
-    if isinstance(obj, str):
-        return brand_brain.strip_em_dashes(obj)
-    if isinstance(obj, list):
-        return [_clean_obj(x) for x in obj]
     if isinstance(obj, tuple):
         return tuple(_clean_obj(x) for x in obj)
-    if isinstance(obj, dict):
-        return {k: _clean_obj(v) for k, v in obj.items()}
-    return obj
+    return desk_common.clean_obj(obj)
 
 
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+_now_iso = desk_common.now_iso
 
 
 def _inputs_dir(root: Path) -> Path:
@@ -1024,68 +982,8 @@ def _sync_channel_spend_duckdb(root: Path) -> dict[str, Any]:
 
 
 _CSV_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
-    "campaigns": {
-        "date": ("date", "day", "segments_date", "reporting_starts", "month"),
-        "campaign_id": ("campaign_id", "id"),
-        "campaign": ("campaign", "campaign_name"),
-        "campaign_type": ("campaign_type", "type", "advertising_channel_type", "channel_type", "campaign_subtype"),
-        "spend": ("spend", "cost", "amount_spent", "cost_inr", "cost_usd", "cost_micros"),
-        "impressions": ("impressions", "impr", "imprs"),
-        "clicks": ("clicks", "link_clicks"),
-        "conversions": ("conversions", "conv", "all_conv", "purchases"),
-        "conversion_value": ("conversion_value", "conv_value", "all_conv_value", "conversions_value", "total_conv_value", "revenue", "purchase_value", "value"),
-    },
-    "search_terms": {
-        "search_term": ("search_term", "search_query", "query", "term"),
-        "match_type": ("match_type", "query_match_type", "match"),
-        "campaign": ("campaign", "campaign_name"),
-        "ad_group": ("ad_group", "ad_group_name", "adgroup"),
-        "impressions": ("impressions", "impr", "imprs"),
-        "clicks": ("clicks",),
-        "ctr": ("ctr", "click_through_rate"),
-        "spend": ("spend", "cost", "amount_spent", "cost_inr", "cost_usd"),
-        "conversions": ("conversions", "conv", "all_conv", "purchases"),
-        "conversion_value": ("conversion_value", "conv_value", "all_conv_value", "conversions_value", "total_conv_value", "revenue", "value"),
-    },
-    "keywords": {
-        "keyword": ("keyword", "search_keyword", "criterion", "keyword_text", "text"),
-        "match_type": ("match_type", "keyword_match_type", "match"),
-        "campaign": ("campaign", "campaign_name"),
-        "ad_group": ("ad_group", "ad_group_name", "adgroup"),
-        "status": ("status", "keyword_status", "state"),
-        "quality_score": ("quality_score", "qual_score", "qs"),
-        "max_cpc": ("max_cpc", "cpc", "avg_cpc", "average_cpc", "cpc_bid"),
-        "impressions": ("impressions", "impr", "imprs"),
-        "clicks": ("clicks",),
-        "spend": ("spend", "cost", "amount_spent", "cost_inr", "cost_usd"),
-        "conversions": ("conversions", "conv", "all_conv", "purchases"),
-        "conversion_value": ("conversion_value", "conv_value", "all_conv_value", "conversions_value", "total_conv_value", "revenue", "value"),
-    },
-    "ads_assets": {
-        "campaign": ("campaign", "campaign_name"),
-        "ad_group": ("ad_group", "ad_group_name", "adgroup"),
-        "ad_type": ("ad_type", "type", "asset_type"),
-        "headlines": ("headlines", "headline", "long_headlines"),
-        "descriptions": ("descriptions", "description"),
-        "final_url": ("final_url", "final_urls", "landing_page", "url"),
-        "ad_strength": ("ad_strength", "strength"),
-        "impressions": ("impressions", "impr", "imprs"),
-        "clicks": ("clicks",),
-        "spend": ("spend", "cost", "amount_spent", "cost_inr", "cost_usd"),
-        "conversions": ("conversions", "conv", "all_conv", "purchases"),
-        "conversion_value": ("conversion_value", "conv_value", "all_conv_value", "conversions_value", "total_conv_value", "revenue", "value"),
-    },
-    "feed": {
-        "id": ("id", "sku", "item_id", "offer_id", "product_id", "retailer_id"),
-        "title": ("title", "product_title", "name", "item_title"),
-        "price": ("price", "sale_price", "mrp"),
-        "availability": ("availability", "stock_status", "in_stock"),
-        "condition": ("condition",),
-        "gtin": ("gtin", "mpn", "barcode", "ean", "upc"),
-        "brand": ("brand", "vendor"),
-        "product_type": ("product_type", "google_product_category", "category", "product_category"),
-        "status": ("status", "issues", "item_issues", "approval_status", "feed_status"),
-    },
+    kind: {k: tuple(v) for k, v in cols.items()}
+    for kind, cols in _GOOGLE_RULES["csv_aliases"].items()
 }
 
 

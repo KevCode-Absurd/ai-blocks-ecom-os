@@ -1,0 +1,45 @@
+{
+  "template_labels": {
+    "pdp": "High-Converting PDP",
+    "advertorial": "Editorial Story Advertorial",
+    "five_reasons": "5 Reasons Why Listicle",
+    "quiz": "Interactive Product Finder Quiz",
+    "offer_lp": "Campaign / Bundle Offer LP"
+  },
+  "app_signatures": [
+    {"id": "judgeme", "name": "Judge.me Reviews", "pattern": "judgeme|judge\\.me", "category": "reviews", "est_kb": "48"},
+    {"id": "loox", "name": "Loox Photo Reviews", "pattern": "loox\\.io|loox-widget", "category": "reviews", "est_kb": "62"},
+    {"id": "yotpo", "name": "Yotpo Reviews", "pattern": "yotpo\\.com|staticw2\\.yotpo", "category": "reviews", "est_kb": "74"},
+    {"id": "okendo", "name": "Okendo Reviews", "pattern": "okendo\\.io|oke-reviews", "category": "reviews", "est_kb": "54"},
+    {"id": "stamped", "name": "Stamped.io", "pattern": "stamped\\.io", "category": "reviews", "est_kb": "52"},
+    {"id": "klaviyo", "name": "Klaviyo Onsite", "pattern": "klaviyo\\.com|klaviyo_onsite", "category": "email_popup", "est_kb": "68"},
+    {"id": "privy", "name": "Privy Popup", "pattern": "privy\\.com|widget\\.privy", "category": "email_popup", "est_kb": "58"},
+    {"id": "justuno", "name": "Justuno Popup", "pattern": "justuno\\.com", "category": "email_popup", "est_kb": "64"},
+    {"id": "wheelio", "name": "Wheelio Spin Popup", "pattern": "wheelio", "category": "leftover_popup", "est_kb": "55"},
+    {"id": "poptin", "name": "Poptin Popup", "pattern": "popt\\.in|poptin", "category": "leftover_popup", "est_kb": "46"},
+    {"id": "hotjar", "name": "Hotjar Tracking", "pattern": "hotjar\\.com|static\\.hotjar", "category": "analytics", "est_kb": "42"},
+    {"id": "clarity", "name": "Microsoft Clarity", "pattern": "clarity\\.ms", "category": "analytics", "est_kb": "28"},
+    {"id": "gorgias", "name": "Gorgias Chat Widget", "pattern": "gorgias\\.chat|gorgias\\.io", "category": "support_chat", "est_kb": "84"},
+    {"id": "smile", "name": "Smile.io Loyalty", "pattern": "smile\\.io|sweettooth", "category": "loyalty", "est_kb": "60"},
+    {"id": "recharge", "name": "ReCharge Subscriptions", "pattern": "rechargepayments|rechargeapps", "category": "subscriptions", "est_kb": "50"},
+    {"id": "bold", "name": "Bold Upsell / Options", "pattern": "boldapps\\.net|boldcommerce", "category": "leftover_upsell", "est_kb": "72"},
+    {"id": "vitals", "name": "Vitals All-in-One", "pattern": "vitals\\.co|getvitals", "category": "leftover_upsell", "est_kb": "95"},
+    {"id": "beeketing", "name": "Beeketing Legacy Upsell", "pattern": "beeketing", "category": "leftover_upsell", "est_kb": "66"},
+    {"id": "hurrify", "name": "Hurrify Countdown Timer", "pattern": "hurrify", "category": "leftover_popup", "est_kb": "44"},
+    {"id": "pushowl", "name": "PushOwl Web Push", "pattern": "pushowl", "category": "push", "est_kb": "36"},
+    {"id": "pagefly", "name": "PageFly Builder Assets", "pattern": "pagefly\\.io", "category": "page_builder", "est_kb": "88"},
+    {"id": "gempages", "name": "GemPages Builder Assets", "pattern": "gempages\\.net", "category": "page_builder", "est_kb": "82"}
+  ],
+  "cro_criteria": [
+    {"id": "above_fold_clarity", "title": "Above-the-Fold Clarity", "principle": "3-Second Test: headline states what you sell + benefit under 10 words with one primary CTA above fold."},
+    {"id": "differentiation_value_prop", "title": "Differentiation & Value Prop", "principle": "Benefits over features plus direct comparison chart so shoppers do not leave to Google."},
+    {"id": "visual_gallery_proof", "title": "Visual & Gallery Proof", "principle": "Product Image Hack: large bright product imagery, multi-angle gallery, and in-use visuals."},
+    {"id": "offer_pricing_transparency", "title": "Offer & Pricing Transparency", "principle": "Lead with your best offer, visible savings/bundles, and clear price or cost-per-use framing."},
+    {"id": "social_proof_reviews", "title": "Social Proof & Grounded Reviews", "principle": "Social proof never more than one thumb-scroll away: rating, volume, and verified buyer quotes."},
+    {"id": "shipping_cod_returns", "title": "Shipping / COD / Returns Risk Reversal", "principle": "Display money-back guarantee, shipping speed, and payment/COD policy directly under ATC."},
+    {"id": "mobile_sticky_thumb_cta", "title": "Mobile Sticky & Thumb CTA", "principle": "Mobile-first always: responsive viewport, >=44px tap targets, and persistent sticky ATC bar."},
+    {"id": "objection_handling_faq", "title": "Objection Handling & FAQ", "principle": "Answer shipping, fit/sizing, ingredients/materials, and guarantee objections directly on-page."},
+    {"id": "navigation_distraction_hygiene", "title": "Navigation & Distraction Hygiene", "principle": "Declutter the funnel: focused navigation (<8 header links), zero intrusive popups or autoplay sound."},
+    {"id": "cart_checkout_friction", "title": "Cart & Checkout Friction", "principle": "Slide-out cart drawer with free-shipping progress, guest checkout, and <=3 clicks to payment."}
+  ]
+}

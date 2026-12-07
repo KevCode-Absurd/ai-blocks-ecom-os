@@ -1,4 +1,5 @@
 ---- MODULE GP2_OnboardingSync ----
+\* Verified trace conformance: Wave 2 store_map.py {col} safe arithmetic parity (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode

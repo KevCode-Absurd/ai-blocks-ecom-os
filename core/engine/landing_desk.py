@@ -35,23 +35,20 @@ import difflib
 import html as _html
 import inspect
 import io
-import ipaddress
 import json
 import mimetypes
 import os
 import re
-import secrets
 import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
 from core import env_util
-from core.engine import ai_design, ai_writer, brand_brain, brand_grounding
+from core.engine import ai_design, ai_writer, brand_brain, brand_grounding, desk_common
 
 EM_DASH = "\u2014"
 
@@ -63,130 +60,32 @@ TEMPLATE_TYPES: tuple[str, ...] = (
     "offer_lp",
 )
 
-TEMPLATE_LABELS: dict[str, str] = {
-    "pdp": "High-Converting PDP",
-    "advertorial": "Editorial Story Advertorial",
-    "five_reasons": "5 Reasons Why Listicle",
-    "quiz": "Interactive Product Finder Quiz",
-    "offer_lp": "Campaign / Bundle Offer LP",
-}
-
+_LANDING_CATALOGS = desk_common.load_template_json("landing", "catalogs.json")
+TEMPLATE_LABELS: dict[str, str] = dict(_LANDING_CATALOGS["template_labels"])
 EXPERIMENT_STATUSES: tuple[str, ...] = ("draft", "running", "won", "lost", "inconclusive")
-
-APP_SIGNATURES: tuple[dict[str, str], ...] = (
-    {"id": "judgeme", "name": "Judge.me Reviews", "pattern": r"judgeme|judge\.me", "category": "reviews", "est_kb": "48"},
-    {"id": "loox", "name": "Loox Photo Reviews", "pattern": r"loox\.io|loox-widget", "category": "reviews", "est_kb": "62"},
-    {"id": "yotpo", "name": "Yotpo Reviews", "pattern": r"yotpo\.com|staticw2\.yotpo", "category": "reviews", "est_kb": "74"},
-    {"id": "okendo", "name": "Okendo Reviews", "pattern": r"okendo\.io|oke-reviews", "category": "reviews", "est_kb": "54"},
-    {"id": "stamped", "name": "Stamped.io", "pattern": r"stamped\.io", "category": "reviews", "est_kb": "52"},
-    {"id": "klaviyo", "name": "Klaviyo Onsite", "pattern": r"klaviyo\.com|klaviyo_onsite", "category": "email_popup", "est_kb": "68"},
-    {"id": "privy", "name": "Privy Popup", "pattern": r"privy\.com|widget\.privy", "category": "email_popup", "est_kb": "58"},
-    {"id": "justuno", "name": "Justuno Popup", "pattern": r"justuno\.com", "category": "email_popup", "est_kb": "64"},
-    {"id": "wheelio", "name": "Wheelio Spin Popup", "pattern": r"wheelio", "category": "leftover_popup", "est_kb": "55"},
-    {"id": "poptin", "name": "Poptin Popup", "pattern": r"popt\.in|poptin", "category": "leftover_popup", "est_kb": "46"},
-    {"id": "hotjar", "name": "Hotjar Tracking", "pattern": r"hotjar\.com|static\.hotjar", "category": "analytics", "est_kb": "42"},
-    {"id": "clarity", "name": "Microsoft Clarity", "pattern": r"clarity\.ms", "category": "analytics", "est_kb": "28"},
-    {"id": "gorgias", "name": "Gorgias Chat Widget", "pattern": r"gorgias\.chat|gorgias\.io", "category": "support_chat", "est_kb": "84"},
-    {"id": "smile", "name": "Smile.io Loyalty", "pattern": r"smile\.io|sweettooth", "category": "loyalty", "est_kb": "60"},
-    {"id": "recharge", "name": "ReCharge Subscriptions", "pattern": r"rechargepayments|rechargeapps", "category": "subscriptions", "est_kb": "50"},
-    {"id": "bold", "name": "Bold Upsell / Options", "pattern": r"boldapps\.net|boldcommerce", "category": "leftover_upsell", "est_kb": "72"},
-    {"id": "vitals", "name": "Vitals All-in-One", "pattern": r"vitals\.co|getvitals", "category": "leftover_upsell", "est_kb": "95"},
-    {"id": "beeketing", "name": "Beeketing Legacy Upsell", "pattern": r"beeketing", "category": "leftover_upsell", "est_kb": "66"},
-    {"id": "hurrify", "name": "Hurrify Countdown Timer", "pattern": r"hurrify", "category": "leftover_popup", "est_kb": "44"},
-    {"id": "pushowl", "name": "PushOwl Web Push", "pattern": r"pushowl", "category": "push", "est_kb": "36"},
-    {"id": "pagefly", "name": "PageFly Builder Assets", "pattern": r"pagefly\.io", "category": "page_builder", "est_kb": "88"},
-    {"id": "gempages", "name": "GemPages Builder Assets", "pattern": r"gempages\.net", "category": "page_builder", "est_kb": "82"},
-)
-
+APP_SIGNATURES: tuple[dict[str, str], ...] = tuple(_LANDING_CATALOGS["app_signatures"])
 DEAD_APP_CODE_PATTERN = re.compile(
     r"(?:beeketing|hurrify|wheelio|old[-_]?upsell|legacy[-_]?popup|judgeme_core|loox-widget|privy-widget|bold-upsell|vitals-app)",
     re.I,
 )
-
-CRO_CRITERIA: tuple[dict[str, str], ...] = (
-    {
-        "id": "above_fold_clarity",
-        "title": "Above-the-Fold Clarity",
-        "principle": "3-Second Test: headline states what you sell + benefit under 10 words with one primary CTA above fold.",
-    },
-    {
-        "id": "differentiation_value_prop",
-        "title": "Differentiation & Value Prop",
-        "principle": "Benefits over features plus direct comparison chart so shoppers do not leave to Google.",
-    },
-    {
-        "id": "visual_gallery_proof",
-        "title": "Visual & Gallery Proof",
-        "principle": "Product Image Hack: large bright product imagery, multi-angle gallery, and in-use visuals.",
-    },
-    {
-        "id": "offer_pricing_transparency",
-        "title": "Offer & Pricing Transparency",
-        "principle": "Lead with your best offer, visible savings/bundles, and clear price or cost-per-use framing.",
-    },
-    {
-        "id": "social_proof_reviews",
-        "title": "Social Proof & Grounded Reviews",
-        "principle": "Social proof never more than one thumb-scroll away: rating, volume, and verified buyer quotes.",
-    },
-    {
-        "id": "shipping_cod_returns",
-        "title": "Shipping / COD / Returns Risk Reversal",
-        "principle": "Display money-back guarantee, shipping speed, and payment/COD policy directly under ATC.",
-    },
-    {
-        "id": "mobile_sticky_thumb_cta",
-        "title": "Mobile Sticky & Thumb CTA",
-        "principle": "Mobile-first always: responsive viewport, >=44px tap targets, and persistent sticky ATC bar.",
-    },
-    {
-        "id": "objection_handling_faq",
-        "title": "Objection Handling & FAQ",
-        "principle": "Answer shipping, fit/sizing, ingredients/materials, and guarantee objections directly on-page.",
-    },
-    {
-        "id": "navigation_distraction_hygiene",
-        "title": "Navigation & Distraction Hygiene",
-        "principle": "Declutter the funnel: focused navigation (<8 header links), zero intrusive popups or autoplay sound.",
-    },
-    {
-        "id": "cart_checkout_friction",
-        "title": "Cart & Checkout Friction",
-        "principle": "Slide-out cart drawer with free-shipping progress, guest checkout, and <=3 clicks to payment.",
-    },
-)
-
+CRO_CRITERIA: tuple[dict[str, str], ...] = tuple(_LANDING_CATALOGS["cro_criteria"])
 CODE_SCAN_EXTS = {".liquid", ".html", ".htm", ".css", ".js"}
 IMG_SCAN_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".avif"}
 SKIP_DIR_NAMES = {".git", ".ecomos_bak", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache"}
 
 
-# ------------------------------------------------------------------ Text & Atomic Persistence
-
-_OWNER_NOTE_RE = re.compile(r"\s*\[(?:owner|source|verify|cited)\s*:[^\]]*\]", re.I)
-
+# ------------------------------------------------------------------ Shared Desk Primitives (core/engine/desk_common.py)
 
 def _clean_text(val) -> str:
-    s = brand_brain.strip_em_dashes(str(val or ""))
-    s = _OWNER_NOTE_RE.sub("", s)
-    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
-    return re.sub(r"[ \t]{2,}", " ", s).strip()
+    return desk_common.clean_text(val, strip_notes=True)
 
 
 def _clean_obj(obj):
-    if isinstance(obj, str):
-        return _clean_text(obj)
-    if isinstance(obj, list):
-        return [_clean_obj(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _clean_obj(v) for k, v in obj.items()}
-    return obj
+    return desk_common.clean_obj(obj, strip_notes=True)
 
 
 def _desk_dir(root: Path) -> Path:
-    p = Path(root) / "outputs" / "landing_desk"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return desk_common.desk_dir(root, "landing_desk")
 
 
 def _pages_dir(root: Path) -> Path:
@@ -196,276 +95,33 @@ def _pages_dir(root: Path) -> Path:
 
 
 def _read_json(path: Path, default):
-    if path.is_file():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-    return default
+    return desk_common.read_json(path, default)
 
 
 def _write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cleaned = _clean_obj(data)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(3)}.tmp")
-    tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    tmp.replace(path)
+    desk_common.write_json(path, data, strip_notes=True)
 
 
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
-def _new_id(prefix: str) -> str:
-    return f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}"
+_now_iso = desk_common.now_iso
+_new_id = desk_common.new_id
 
 
 def _safe_slug(text: str, fallback: str = "landing-page") -> str:
-    s = re.sub(r"[^a-z0-9-]+", "-", _clean_text(text).lower()).strip("-")[:56]
-    return s or fallback
+    return desk_common.safe_slug(text, fallback, max_len=56)
 
 
-# ------------------------------------------------------------------ URL & Safe HTTP Fetcher
-
-_BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".arpa", ".lan", ".home", ".corp")
-_BLOCKED_EXACT_HOSTS = {
-    "localhost",
-    "localhost.localdomain",
-    "metadata",
-    "metadata.google.internal",
-    "169.254.169.254",
-    "0.0.0.0",
-}
-
-
-def _validate_public_host(hostname: str) -> None:
-    """Enforce SSRF/public-URL safety by rejecting loopback, link-local, metadata, and private hosts."""
-    host = str(hostname or "").strip().lower().rstrip(".")
-    if not host:
-        raise ValueError("URL host is empty")
-    if host in _BLOCKED_EXACT_HOSTS or any(host.endswith(suf) for suf in _BLOCKED_HOST_SUFFIXES):
-        raise ValueError(f"Blocked non-public URL host: {host}")
-    if re.fullmatch(r"\d+|0x[0-9a-f]+", host):
-        raise ValueError(f"Blocked non-public numeric host: {host}")
-    try:
-        ip = ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        ip = None
-    if ip is not None:
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-            or not ip.is_global
-        ):
-            raise ValueError(f"Blocked non-public IP address: {host}")
-    if "." not in host and ip is None:
-        raise ValueError(f"Blocked non-public hostname: {host}")
-
-
-class _RedirectLimitHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, max_redirects: int = 5):
-        self.max_redirects = max_redirects
-        self.redirect_count = 0
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self.redirect_count += 1
-        if self.redirect_count > self.max_redirects:
-            raise urllib.error.HTTPError(req.full_url, code, "Too many redirects", headers, fp)
-        parsed = urllib.parse.urlsplit(newurl)
-        if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
-            raise urllib.error.URLError(f"Blocked non-http redirect scheme: {parsed.scheme}")
-        try:
-            _normalize_url(urllib.parse.urljoin(req.full_url, newurl))
-        except ValueError as exc:
-            raise urllib.error.URLError(str(exc)) from exc
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def _normalize_url(raw_url: str, *, allow_empty: bool = False) -> str:
-    raw = str(raw_url or "").strip()
-    if not raw:
-        if allow_empty:
-            return ""
-        raise ValueError("URL is required")
-    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw):
-        raw = "https://" + raw.lstrip("/")
-    p = urllib.parse.urlsplit(raw)
-    if p.scheme.lower() not in ("http", "https") or not p.netloc:
-        raise ValueError(f"Invalid http/https URL: {raw_url}")
-    if "@" in p.netloc:
-        raise ValueError("Credentials in URL are not allowed")
-    _validate_public_host(p.hostname or "")
-    path = re.sub(r"/{2,}", "/", p.path or "/")
-    return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
-
-
-def _call_fetcher(
-    fetcher,
-    url: str,
-    payload: dict | None = None,
-    headers: dict | None = None,
-    method: str = "GET",
-    timeout: int = 15,
-    max_bytes: int = 1_500_000,
-    max_redirects: int = 5,
-) -> tuple[int, bytes, str, dict]:
-    """Unified HTTP/test fetcher supporting byte caps, redirect limits, and test callbacks."""
-    req_headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.8",
-        **(headers or {}),
-    }
-    if fetcher is None:
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        if data is not None and "Content-Type" not in req_headers:
-            req_headers["Content-Type"] = "application/json"
-        eff_method = method if (payload is None and method) else ("POST" if data is not None else "GET")
-        req = urllib.request.Request(url, data=data, headers=req_headers, method=eff_method)
-        opener = urllib.request.build_opener(_RedirectLimitHandler(max_redirects=max_redirects))
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                status = int(getattr(resp, "status", 200) or 200)
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                hdrs = {k.lower(): v for k, v in resp.headers.items()}
-                raw = resp.read(max_bytes + 1)[:max_bytes]
-                return status, raw, ctype, hdrs
-        except urllib.error.HTTPError as exc:
-            raw_err = b""
-            try:
-                raw_err = exc.read(max_bytes) if hasattr(exc, "read") else b""
-            except Exception:
-                raw_err = str(exc).encode("utf-8")
-            hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
-            return int(exc.code or 500), raw_err, (hdrs.get("content-type") or "text/plain").lower(), hdrs
-        except Exception as exc:
-            return 0, str(exc).encode("utf-8"), "text/plain", {}
-
-    try:
-        sig = inspect.signature(fetcher)
-        params = list(sig.parameters.values())
-        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
-        pos_count = sum(
-            1 for p in params
-            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        )
-        has_var_pos = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
-        if has_var_kw:
-            res = (
-                fetcher(url, payload=payload, headers=req_headers, method=method)
-                if pos_count <= 1
-                else fetcher(url, payload, req_headers, method=method)
-            )
-        elif has_var_pos or pos_count >= 3:
-            res = fetcher(url, payload, req_headers)
-        elif pos_count == 2:
-            res = fetcher(url, payload)
-        else:
-            res = fetcher(url)
-    except Exception as exc:
-        return 0, str(exc).encode("utf-8"), "text/plain", {}
-
-    if res is None:
-        return 404, b"", "", {}
-    if isinstance(res, tuple):
-        status = int(res[0] or 200)
-        body = res[1] if len(res) >= 2 else b""
-        ctype = str(res[2] or "") if len(res) >= 3 else ""
-        hdrs = dict(res[3] or {}) if len(res) >= 4 and isinstance(res[3], dict) else {}
-        hdrs = {str(k).lower(): v for k, v in hdrs.items()}
-        if isinstance(body, (dict, list)):
-            return status, json.dumps(body).encode("utf-8")[:max_bytes], ctype or "application/json", hdrs
-        if isinstance(body, str):
-            return status, body.encode("utf-8")[:max_bytes], ctype or "text/html", hdrs
-        return status, bytes(body or b"")[:max_bytes], ctype, hdrs
-    if isinstance(res, (dict, list)):
-        return 200, json.dumps(res).encode("utf-8")[:max_bytes], "application/json", {}
-    if isinstance(res, bytes):
-        return 200, res[:max_bytes], "text/html", {}
-    if isinstance(res, str):
-        return 200, res.encode("utf-8")[:max_bytes], "text/html", {}
-    return 0, b"", "unsupported fetcher return", {}
+_validate_public_host = desk_common.validate_public_host
+_RedirectLimitHandler = desk_common.RedirectLimitHandler
+_normalize_url = desk_common.normalize_public_url
+_call_fetcher = desk_common.call_fetcher
+_parse_price_number = desk_common.parse_price_number
+_detect_currency = desk_common.detect_currency
+_dark_hex = desk_common.dark_hex
+_tint_hex = desk_common.tint_hex
 
 
 def _firecrawl_scrape_html(root: Path, url: str) -> tuple[int, bytes, str]:
-    env = env_util.load_env(root)
-    fc_key = (env.get("FIRECRAWL_API_KEY") or "").strip()
-    if not fc_key:
-        return 0, b"", ""
-    st, raw, _, _ = _call_fetcher(
-        None,
-        "https://api.firecrawl.dev/v1/scrape",
-        payload={"url": url, "formats": ["rawHtml", "html"]},
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {fc_key}"},
-        method="POST",
-        timeout=20,
-    )
-    if 200 <= st < 300 and raw:
-        try:
-            parsed = json.loads(raw.decode("utf-8", errors="replace"))
-            data = parsed.get("data") if isinstance(parsed, dict) else {}
-            html_str = (data or {}).get("rawHtml") or (data or {}).get("html") or ""
-            if html_str:
-                return 200, str(html_str).encode("utf-8"), "text/html"
-        except ValueError:
-            pass
-    return 0, b"", ""
-
-
-# ------------------------------------------------------------------ Brand Truth Extraction
-
-def _parse_price_number(raw: str) -> float | None:
-    s = str(raw or "").strip()
-    if not s:
-        return None
-    m = re.search(r"(\d[\d,]*(?:\.\d{1,2})?)", s)
-    if not m:
-        return None
-    try:
-        val = float(m.group(1).replace(",", ""))
-        return val if val > 0 else None
-    except ValueError:
-        return None
-
-
-def _detect_currency(raw: str, default_cur: str = "INR") -> str:
-    s = str(raw or "")
-    if "₹" in s or re.search(r"\b(?:Rs\.?|INR)\b", s, re.I):
-        return "INR"
-    if "$" in s or re.search(r"\bUSD\b", s, re.I):
-        return "USD"
-    if "€" in s or re.search(r"\bEUR\b", s, re.I):
-        return "EUR"
-    if "£" in s or re.search(r"\bGBP\b", s, re.I):
-        return "GBP"
-    return default_cur
-
-
-def _dark_hex(hex_color: str, factor: float = 0.82) -> str:
-    hx = str(hex_color or "").strip().lstrip("#")
-    if len(hx) == 3:
-        hx = "".join(c * 2 for c in hx)
-    if not re.fullmatch(r"[0-9a-fA-F]{6}", hx):
-        return "#1A2E7A"
-    r = max(0, min(255, int(int(hx[0:2], 16) * factor)))
-    g = max(0, min(255, int(int(hx[2:4], 16) * factor)))
-    b = max(0, min(255, int(int(hx[4:6], 16) * factor)))
-    return f"#{r:02X}{g:02X}{b:02X}"
-
-
-def _tint_hex(hex_color: str) -> str:
-    hx = str(hex_color or "").strip().lstrip("#")
-    if len(hx) == 3:
-        hx = "".join(c * 2 for c in hx)
-    if not re.fullmatch(r"[0-9a-fA-F]{6}", hx):
-        return "#F2F4FB"
-    r = int(int(hx[0:2], 16) * 0.1 + 255 * 0.9)
-    g = int(int(hx[2:4], 16) * 0.1 + 255 * 0.9)
-    b = int(int(hx[4:6], 16) * 0.1 + 255 * 0.9)
-    return f"#{r:02X}{g:02X}{b:02X}"
+    return desk_common.firecrawl_scrape_html(root, url, include_markdown=False)
 
 
 def _brand_store_url(gl: dict, ident: dict) -> str:
@@ -492,208 +148,7 @@ def _brand_basics(root: Path) -> dict:
 
 def _brand_truth(root: Path) -> dict:
     """Compile active Brand Brain context, palette, typography, catalog, assets, and guardrails."""
-    root = Path(root)
-    # compile_context only adds values already read below, so take just its hash.
-    brain_hash = brand_brain.compute_brain_hash(root)
-    gl = brand_brain.parse_brand_guidelines(root)
-    prod = brand_brain.parse_products(root)
-    comp = brand_brain.parse_competitors(root)
-    avatars = brand_brain.parse_avatars(root)
-    diag = brand_brain.parse_diagnosis(root)
-    assets_idx = brand_brain.sync_assets_index(root)
-    bb_json = _read_json(root / "brand_brain.json", {})
-    if not isinstance(bb_json, dict):
-        bb_json = {}
-    theme_json = _read_json(root / "brand_theme.json", {})
-    if not isinstance(theme_json, dict):
-        theme_json = {}
-    ident = bb_json.get("identity") or {}
-
-    brand_name = _clean_text(gl.get("brand_name") or Path(root).name)
-    store_url = _brand_store_url(gl, ident)
-
-    shopify_domain = str(ident.get("shopify_domain") or ident.get("store_domain") or "").strip()
-    currency = str(ident.get("currency") or "").upper() or _detect_currency(prod.get("price_range") or "", "INR")
-    market = str(ident.get("market") or "").lower()
-
-    # Palette resolution
-    colors = gl.get("colors") or []
-    primary = next((c["hex"] for c in colors if "accent" in (c.get("role") or "").lower() or "primary" in (c.get("role") or "").lower()), "")
-    if not primary and colors:
-        primary = colors[0].get("hex") or ""
-    if not primary and theme_json.get("accent"):
-        primary = str(theme_json["accent"])
-    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(primary or "").strip()):
-        primary = "#2541B2"
-    primary = primary.upper()
-    primary_deep = _dark_hex(primary, 0.82)
-    primary_tint = _tint_hex(primary)
-
-    bg_col = next((c["hex"] for c in colors if "background" in (c.get("role") or "").lower() or "canvas" in (c.get("name") or "").lower()), "")
-    if not bg_col and theme_json.get("page"):
-        bg_col = str(theme_json["page"])
-    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(bg_col or "").strip()):
-        bg_col = "#FFFFFF"
-
-    ink_col = next((c["hex"] for c in colors if "text" in (c.get("role") or "").lower() or "ink" in (c.get("name") or "").lower()), "")
-    if not ink_col and theme_json.get("ink"):
-        ink_col = str(theme_json["ink"])
-    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(ink_col or "").strip()):
-        ink_col = "#111318"
-
-    secondary_col = next((c["hex"] for c in colors if "secondary" in (c.get("role") or "").lower()), "")
-    if not secondary_col and len(colors) >= 2:
-        secondary_col = colors[1].get("hex") or ""
-    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(secondary_col or "").strip()):
-        secondary_col = primary_deep
-
-    typo = gl.get("typography") or {}
-    heading_font = _clean_text(typo.get("Headings") or typo.get("Display") or typo.get("Primary") or "Georgia, 'Times New Roman', serif")
-    body_font = _clean_text(typo.get("Body") or typo.get("UI") or "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif")
-
-    # Assets mapping (local paths under brand_brain/assets/)
-    asset_list: list[dict] = []
-    for prod_grp in assets_idx.get("products") or []:
-        for im in prod_grp.get("images") or []:
-            rel = str(im.get("path") or "").strip()
-            if not rel:
-                continue
-            ext = "." + str(im.get("ext") or "").lower().lstrip(".")
-            if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".avif"}:
-                continue
-            asset_list.append({
-                "product_group": prod_grp.get("name") or "Brand & General",
-                "rel_path": rel,
-                "name": im.get("name") or Path(rel).name,
-                "preview_url": f"/api/desk/brandbrain/asset?path={urllib.parse.quote(rel)}",
-            })
-
-    catalog: list[dict] = []
-    for idx, p in enumerate(prod.get("catalog") or []):
-        p_price = _clean_text(p.get("price") or "")
-        p_num = _parse_price_number(p_price)
-        matched_imgs = [
-            a for a in asset_list
-            if a["product_group"].lower() in p.get("name", "").lower()
-            or p.get("name", "").lower() in a["product_group"].lower()
-        ]
-        if not matched_imgs:
-            matched_imgs = asset_list[:3]
-        catalog.append({
-            **{k: _clean_text(v) for k, v in p.items()},
-            "id": _safe_slug(p.get("name") or f"sku-{idx + 1}", f"sku-{idx + 1}"),
-            "price_num": p_num,
-            "images": matched_imgs[:5],
-        })
-
-    # Policy / shipping / COD truth
-    policy_texts: list[str] = []
-    for av in avatars:
-        for obj in av.get("objections") or []:
-            if obj.get("rebuttal"):
-                policy_texts.append(_clean_text(obj["rebuttal"]))
-    for note in diag.get("product_notes") or []:
-        policy_texts.append(_clean_text(note))
-    for g in gl.get("guardrails") or []:
-        policy_texts.append(_clean_text(g))
-    for off in prod.get("bundles_offers") or []:
-        policy_texts.append(_clean_text(off))
-    policy_blob = " ".join(policy_texts).lower()
-
-    cod_allowed: bool | None = None
-    if "no cod" in policy_blob or "prepaid only" in policy_blob or "prepaid-only" in policy_blob or market in ("india_prepaid", "global_prepaid"):
-        cod_allowed = False
-    elif "cod available" in policy_blob or "cash on delivery" in policy_blob or market == "india_cod_heavy":
-        cod_allowed = True
-
-    if cod_allowed is True:
-        payment_badge = "Cash on delivery and prepaid accepted"
-    elif cod_allowed is False:
-        payment_badge = "Prepaid orders only"
-    else:
-        # Nothing on file about payment or returns: say only what every store checkout does, never a policy.
-        payment_badge = "Secure checkout"
-
-    # Grounded quotes strictly from verified customer-avatars.md (never fabricated!)
-    verified_quotes: list[dict] = []
-    for av in avatars:
-        if av.get("grounded") and av.get("quotes"):
-            for q in av["quotes"]:
-                cleaned_q = _clean_text(q)
-                m = re.match(r'^["\u201c](.+?)["\u201d]\s*\(([^)]+)\)\s*$', cleaned_q)
-                if m:
-                    verified_quotes.append({"quote": m.group(1).strip(), "author": m.group(2).strip(), "grounded": True})
-                else:
-                    verified_quotes.append({"quote": cleaned_q.strip('" '), "author": av.get("name") or "Customer", "grounded": True})
-
-    # Banned claims
-    banned_claims: list[str] = []
-    for raw_b in [
-        *(gl.get("guardrails") or []),
-        *((gl.get("voice") or {}).get("donts") or []),
-        *((bb_json.get("creative") or {}).get("banned_claims") or []),
-    ]:
-        txt = _clean_text(raw_b)
-        if not txt or "em dash" in txt.lower():
-            continue
-        c_claim = re.sub(r"^(?:never\s+(?:say|claim|use)|avoid|don't\s+claim)\s*:?\s*", "", txt, flags=re.I).strip("* \"'")
-        if c_claim and c_claim.lower() not in [b.lower() for b in banned_claims]:
-            banned_claims.append(c_claim)
-
-    competitors: list[dict] = []
-    for row in comp.get("landscape") or []:
-        cname = _clean_text(row.get("Competitor") or row.get("Brand / listing") or row.get("Name") or "")
-        if cname and not brand_brain._is_placeholder(cname):
-            competitors.append({
-                "name": cname,
-                "positioning": _clean_text(row.get("Positioning") or row.get("What it is") or ""),
-                "price_range": _clean_text(row.get("Price Range") or row.get("Visible price") or ""),
-                "strengths": _clean_text(row.get("What They Do Well") or ""),
-                "gap": _clean_text(row.get("Gap We Can Own") or ""),
-            })
-
-    return {
-        "brand_name": brand_name,
-        "store_url": store_url,
-        "shopify_domain": shopify_domain,
-        "category": _clean_text(gl.get("category") or ident.get("category") or "consumer goods"),
-        "currency": currency,
-        "market": market,
-        "cod_allowed": cod_allowed,
-        "payment_badge": payment_badge,
-        "hero_product": _clean_text(prod.get("hero_product") or (catalog[0]["name"] if catalog else f"{brand_name} Core Product")),
-        "entry_product": _clean_text(prod.get("entry_product") or ""),
-        "price_range": _clean_text(prod.get("price_range") or ""),
-        "catalog": catalog,
-        "best_sellers": [_clean_text(x) for x in (prod.get("best_sellers") or [])],
-        "offers": [_clean_text(x) for x in (prod.get("bundles_offers") or [])],
-        "usps": [_clean_text(u) for u in (gl.get("usps") or []) if _clean_text(u)],
-        "key_phrases": [_clean_text(p) for p in (gl.get("key_phrases") or []) if _clean_text(p)],
-        "voice": gl.get("voice") or {},
-        "avatars": avatars,
-        "verified_quotes": verified_quotes,
-        "competitors": competitors,
-        "competitor_diff": [_clean_text(x) for x in (comp.get("differentiation") or [])],
-        "competitor_gaps": [_clean_text(x) for x in (comp.get("gaps") or [])],
-        "banned_claims": banned_claims,
-        "story": _clean_text(gl.get("story") or diag.get("about") or ""),
-        "elevator_pitch": _clean_text(gl.get("elevator_pitch") or gl.get("story") or diag.get("about") or ""),
-        "palette": {
-            "primary": primary,
-            "primary_deep": primary_deep,
-            "primary_tint": primary_tint,
-            "secondary": secondary_col,
-            "bg": bg_col,
-            "ink": ink_col,
-        },
-        "typography": {
-            "heading": heading_font,
-            "body": body_font,
-        },
-        "assets": asset_list,
-        "logo": assets_idx.get("logo"),
-        "brain_hash": brain_hash,
-    }
+    return desk_common.compile_brand_truth(root, mode="landing")
 
 
 def _as_caller(fn):
@@ -2694,225 +2149,9 @@ def _build_quiz_config(truth: dict, primary_prod: dict, avatar: dict) -> dict:
 def _quiz_engine_js_source(quiz_config: dict) -> str:
     """Return deterministic quiz JS (browser + Node-compatible via UMD export)."""
     cfg_json = json.dumps(quiz_config, ensure_ascii=False)
-    return brand_brain.strip_em_dashes(f"""
-(function() {{
-  var QUIZ_DATA = {cfg_json};
-
-  function evaluateQuiz(answers, customCfg) {{
-    var cfg = customCfg || QUIZ_DATA;
-    var ans = answers || {{}};
-    var skus = cfg.skus || [];
-    var stepsById = {{}};
-    for (var i = 0; i < (cfg.steps || []).length; i++) {{
-      stepsById[cfg.steps[i].id] = cfg.steps[i];
-    }}
-
-    var scores = {{}};
-    var excluded = {{}};
-    var maxPriceCap = null;
-    for (var s = 0; s < skus.length; s++) {{
-      scores[skus[s].id] = 0;
-    }}
-
-    var path = [];
-    var curId = (cfg.steps && cfg.steps[0]) ? cfg.steps[0].id : null;
-    var guard = 0;
-    while (curId && stepsById[curId] && guard < 20) {{
-      guard++;
-      var step = stepsById[curId];
-      path.push(curId);
-      var pickedOptId = ans[curId];
-      if (!pickedOptId) break;
-      var opt = null;
-      for (var o = 0; o < step.options.length; o++) {{
-        if (step.options[o].id === pickedOptId) {{ opt = step.options[o]; break; }}
-      }}
-      if (!opt) break;
-
-      var w = opt.weights || {{}};
-      for (var skuId in w) {{
-        if (Object.prototype.hasOwnProperty.call(w, skuId)) {{
-          scores[skuId] = (scores[skuId] || 0) + Number(w[skuId] || 0);
-        }}
-      }}
-      var exList = opt.exclude_skus || [];
-      for (var e = 0; e < exList.length; e++) excluded[exList[e]] = true;
-      var exTags = opt.exclude_tags || [];
-      for (var s2 = 0; s2 < skus.length; s2++) {{
-        var stags = skus[s2].tags || [];
-        for (var t = 0; t < exTags.length; t++) {{
-          if (stags.indexOf(exTags[t]) >= 0) excluded[skus[s2].id] = true;
-        }}
-      }}
-      if (opt.max_price !== undefined && opt.max_price !== null) {{
-        var cap = Number(opt.max_price);
-        if (maxPriceCap === null || cap < maxPriceCap) maxPriceCap = cap;
-      }}
-      curId = opt.next_step || null;
-    }}
-
-    var eligible = [];
-    for (var k = 0; k < skus.length; k++) {{
-      var item = skus[k];
-      if (excluded[item.id]) continue;
-      if (maxPriceCap !== null && Number(item.price_num || 0) > maxPriceCap) continue;
-      eligible.push({{
-        sku: item,
-        score: scores[item.id] || 0
-      }});
-    }}
-
-    // Deterministic tie-breaking: score DESC -> hero flag -> catalog_index ASC -> name ASC
-    eligible.sort(function(a, b) {{
-      if (b.score !== a.score) return b.score - a.score;
-      if (!!b.sku.is_hero !== !!a.sku.is_hero) return b.sku.is_hero ? 1 : -1;
-      if ((a.sku.catalog_index || 0) !== (b.sku.catalog_index || 0)) {{
-        return (a.sku.catalog_index || 0) - (b.sku.catalog_index || 0);
-      }}
-      return String(a.sku.name).localeCompare(String(b.sku.name));
-    }});
-
-    if (!eligible.length) {{
-      return {{
-        matched: false,
-        winner: null,
-        runnerUp: null,
-        fallbackBestSeller: cfg.best_seller || skus[0] || null,
-        reason: "No catalog SKU satisfies every selected filter constraint.",
-        scores: scores,
-        path: path
-      }};
-    }}
-    return {{
-      matched: true,
-      winner: eligible[0].sku,
-      winnerScore: eligible[0].score,
-      runnerUp: eligible.length > 1 ? eligible[1].sku : null,
-      fallbackBestSeller: cfg.best_seller || skus[0] || null,
-      scores: scores,
-      path: path
-    }};
-  }}
-
-  if (typeof module !== "undefined" && module.exports) {{
-    module.exports = {{ config: QUIZ_DATA, evaluate: evaluateQuiz }};
-  }}
-  if (typeof window !== "undefined") {{
-    window.__ECOMOS_QUIZ__ = {{ config: QUIZ_DATA, evaluate: evaluateQuiz }};
-  }}
-  if (typeof document === "undefined") return;
-
-  function mountQuiz() {{
-    var root = document.getElementById("ecomos-quiz-root");
-    if (!root || !QUIZ_DATA.steps || !QUIZ_DATA.steps.length) return;
-    var stepsById = {{}};
-    for (var i = 0; i < QUIZ_DATA.steps.length; i++) stepsById[QUIZ_DATA.steps[i].id] = QUIZ_DATA.steps[i];
-    var history = [QUIZ_DATA.steps[0].id];
-    var answers = {{}};
-    var done = false;
-
-    function esc(s) {{
-      return String(s || "").replace(/[&<>"]/g, function(c) {{
-        return {{"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}}[c];
-      }});
-    }}
-
-    function draw() {{
-      var curId = history[history.length - 1];
-      var step = stepsById[curId];
-      if (!done && step) {{
-        var pct = Math.round((history.length / QUIZ_DATA.steps.length) * 100);
-        var optsHtml = step.options.map(function(o) {{
-          var sel = answers[step.id] === o.id ? " is-selected" : "";
-          return '<button type="button" class="qz-opt' + sel + '" data-opt="' + esc(o.id) + '">' +
-            '<strong>' + esc(o.label) + '</strong></button>';
-        }}).join("");
-        root.innerHTML =
-          '<div class="qz-prog"><i style="width:' + pct + '%"></i></div>' +
-          '<div class="qz-step-meta">Step ' + history.length + '</div>' +
-          '<h3 class="qz-q">' + esc(step.title) + '</h3>' +
-          (step.subtitle ? '<p class="qz-sub">' + esc(step.subtitle) + '</p>' : '') +
-          '<div class="qz-opts">' + optsHtml + '</div>' +
-          '<div class="qz-nav">' +
-            (history.length > 1 ? '<button type="button" id="quiz-back" class="qz-btn-sec">Back</button>' : '<span></span>') +
-            '<button type="button" id="quiz-restart" class="qz-btn-sec">Restart</button>' +
-          '</div>';
-
-        var btns = root.querySelectorAll(".qz-opt");
-        for (var b = 0; b < btns.length; b++) {{
-          btns[b].addEventListener("click", function() {{
-            var oid = this.getAttribute("data-opt");
-            answers[step.id] = oid;
-            var picked = null;
-            for (var j = 0; j < step.options.length; j++) {{
-              if (step.options[j].id === oid) {{ picked = step.options[j]; break; }}
-            }}
-            if (picked && picked.next_step && stepsById[picked.next_step]) {{
-              history.push(picked.next_step);
-            }} else {{
-              done = true;
-            }}
-            draw();
-          }});
-        }}
-      }} else {{
-        var res = evaluateQuiz(answers, QUIZ_DATA);
-        var cardHtml = "";
-        if (res.matched && res.winner) {{
-          cardHtml =
-            '<div class="qz-res-badge">Recommended Match (Score: ' + res.winnerScore + ')</div>' +
-            '<h3>' + esc(res.winner.name) + '</h3>' +
-            '<p class="qz-sub">' + esc(res.winner.benefit) + '</p>' +
-            (res.winner.features ? '<p class="qz-feats">' + esc(res.winner.features) + '</p>' : '') +
-            '<div class="qz-price">' + esc(res.winner.price) + '</div>' +
-            '<a class="lp-btn" href="' + esc(res.winner.url) + '" target="_blank" rel="noopener">View ' + esc(res.winner.name) + '</a>';
-        }} else {{
-          var fb = res.fallbackBestSeller;
-          cardHtml =
-            '<div class="qz-res-badge is-nomatch">No Exact Match Found</div>' +
-            '<h3>No single item matched every selected filter</h3>' +
-            '<p class="qz-sub">' + esc(res.reason) + ' You can look at our main product below or change an answer.</p>' +
-            (fb ? '<div class="qz-fb"><strong>Main product: ' + esc(fb.name) + ' (' + esc(fb.price) + ')</strong>' +
-              '<p>' + esc(fb.benefit) + '</p>' +
-              '<a class="lp-btn" href="' + esc(fb.url) + '" target="_blank" rel="noopener">Explore ' + esc(fb.name) + '</a></div>' : '');
-        }}
-        root.innerHTML =
-          '<div class="qz-result">' + cardHtml + '</div>' +
-          '<div class="qz-nav">' +
-            '<button type="button" id="quiz-back" class="qz-btn-sec">Back</button>' +
-            '<button type="button" id="quiz-restart" class="qz-btn-sec">Restart Quiz</button>' +
-          '</div>';
-      }}
-
-      var backEl = document.getElementById("quiz-back");
-      if (backEl) backEl.addEventListener("click", function() {{
-        if (done) {{
-          done = false;
-        }} else if (history.length > 1) {{
-          var popped = history.pop();
-          delete answers[popped];
-        }}
-        draw();
-      }});
-      var rstEl = document.getElementById("quiz-restart");
-      if (rstEl) rstEl.addEventListener("click", function() {{
-        history = [QUIZ_DATA.steps[0].id];
-        answers = {{}};
-        done = false;
-        draw();
-      }});
-    }}
-
-    draw();
-  }}
-
-  if (document.readyState === "loading") {{
-    document.addEventListener("DOMContentLoaded", mountQuiz);
-  }} else {{
-    mountQuiz();
-  }}
-}})();
-""")
+    return brand_brain.strip_em_dashes(
+        desk_common.load_template("landing", "quiz_engine.js").replace("__QUIZ_DATA__", cfg_json, 1)
+    )
 
 
 def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool = False, root: Path | None = None) -> str:
@@ -3206,25 +2445,8 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
   <a class="lp-btn lp-btn-sm" href="{_html.escape(sec.get('cta_url') or '#sec-offer_stack')}">{_html.escape(sec.get('cta_label') or 'Shop Now')}</a>
 </div>"""
 
-    interactive_js = """
-(function(){
-  var opts = document.querySelectorAll(".lp-bundle-opt");
-  for (var i = 0; i < opts.length; i++) {
-    opts[i].addEventListener("click", function() {
-      for (var j = 0; j < opts.length; j++) opts[j].classList.remove("is-selected");
-      this.classList.add("is-selected");
-    });
-  }
-  var thumbs = document.querySelectorAll(".lp-th");
-  for (var k = 0; k < thumbs.length; k++) {
-    thumbs[k].addEventListener("click", function() {
-      var main = document.querySelector(".lp-hero-media .lp-img-wrap img");
-      if (main && this.dataset.src) main.src = this.dataset.src;
-    });
-  }
-})();
-"""
-
+    interactive_js = desk_common.load_template("landing", "page_interactive.js")
+    page_css = desk_common.load_template("landing", "page_styles.css")
     doc = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -3243,77 +2465,7 @@ def _render_sections_html(page: dict, truth: dict, *, inline_local_assets: bool 
   --bfont: {typo['body']};
   --btn-radius: {btn_radius};
 }}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--bfont);padding-bottom:76px}}
-h1,h2,h3{{font-family:var(--hfont);line-height:1.18;margin:0 0 12px}}
-h1{{font-size:clamp(28px,4.5vw,44px)}}h2{{font-size:clamp(22px,3vw,32px)}}
-.lp-header{{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid rgba(0,0,0,.08);position:sticky;top:0;background:rgba(255,255,255,.95);backdrop-filter:blur(6px);z-index:20}}
-.lp-logo{{font-weight:700;font-size:17px;letter-spacing:-.02em;text-decoration:none;color:var(--ink)}}
-.lp-wrap{{max-width:1040px;margin:0 auto;padding:0 18px}}
-.lp-narrow{{max-width:740px}}
-.lp-sec{{padding:48px 0}}
-.lp-tint{{background:var(--tint)}}
-.lp-center{{text-align:center}}
-.lp-hero-grid,.lp-split{{display:grid;grid-template-columns:1.1fr 1fr;gap:28px;align-items:center}}
-.lp-pill{{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:var(--tint);color:var(--primary-d);font-size:13px;font-weight:600;margin-bottom:14px}}
-.lp-stars{{color:#F4C01E}}
-.lp-sub{{color:#4A4F5A;margin:0 0 16px;font-size:17px}}
-.lp-bullets,.lp-xlist{{list-style:none;padding:0;margin:0 0 18px;display:grid;gap:8px}}
-.lp-bullets li{{display:flex;align-items:flex-start;gap:8px}}
-.lp-bullets svg{{color:var(--primary);flex:none;margin-top:3px}}
-.lp-xlist li::before{{content:"x ";color:#C53D44;font-weight:700;margin-right:4px}}
-.lp-price{{font-size:24px;font-weight:700;margin-bottom:14px}}
-.lp-btn{{display:inline-flex;align-items:center;justify-content:center;padding:13px 26px;border-radius:var(--btn-radius, 999px);background:var(--primary);color:#fff;font-weight:700;text-decoration:none;border:0;cursor:pointer}}
-.lp-btn:hover{{background:var(--primary-d)}}
-.lp-btn-sm{{padding:9px 18px;font-size:14px}}
-.lp-risk{{font-size:12.5px;color:#555B66;margin-top:8px}}
-.lp-img-wrap img{{width:100%;border-radius:14px;display:block;object-fit:cover}}
-.lp-img-placeholder{{aspect-ratio:4/3;border-radius:14px;border:2px dashed rgba(0,0,0,.15);display:grid;place-content:center;gap:8px;text-align:center;padding:20px;color:#666}}
-.lp-thumbs{{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}}
-.lp-th{{border:1px solid rgba(0,0,0,.12);border-radius:8px;padding:2px;background:#fff;cursor:pointer;width:58px;height:58px;overflow:hidden}}
-.lp-th img{{width:100%;height:100%;object-fit:cover;border-radius:6px}}
-.lp-band{{background:var(--primary);color:#fff;padding:12px 0}}
-.lp-band-row{{display:flex;justify-content:space-around;gap:14px;flex-wrap:wrap;font-size:13.5px;font-weight:600}}
-.lp-bento-grid,.lp-rev-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}}
-.lp-bento{{padding:22px;border-radius:24px;border:2px dashed var(--primary);background:#fff}}
-.lp-rev-card,.lp-card-box,.lp-love-box{{padding:20px;border-radius:14px;border:1px solid rgba(0,0,0,.1);background:#fff}}
-.lp-love-box{{border:2px solid var(--primary);background:var(--tint)}}
-.lp-av{{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--primary);color:#fff;font-size:12px;font-weight:700;margin-right:8px}}
-.lp-rev-meta{{display:flex;align-items:center;margin-top:10px;font-size:13.5px}}
-.lp-reasons{{display:grid;gap:28px;margin-top:24px}}
-.lp-reason{{display:grid;grid-template-columns:1fr 1.15fr;gap:24px;align-items:center;padding:22px;border:1px solid rgba(0,0,0,.09);border-radius:16px}}
-.lp-reason.lp-rev .lp-reason-media{{order:2}}
-.lp-rnum{{font-weight:800;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--primary);margin-bottom:6px}}
-.lp-cmp{{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}}
-.lp-cmp th,.lp-cmp td{{padding:12px 14px;border-bottom:1px solid rgba(0,0,0,.08);text-align:left}}
-.lp-cmp .lp-us{{font-weight:600;color:var(--primary-d)}}
-.lp-bundle-opts{{display:grid;gap:10px;margin-top:16px}}
-.lp-bundle-opt{{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border:2px solid rgba(0,0,0,.12);border-radius:12px;background:#fff;cursor:pointer;text-align:left;width:100%}}
-.lp-bundle-opt.is-selected{{border-color:var(--primary);background:#fff;box-shadow:0 0 0 2px var(--tint)}}
-.lp-bundle-opt small{{display:block;color:#555B66;font-size:12.5px}}
-.lp-bprice{{font-size:18px;font-weight:700}}
-.lp-faq-list{{display:grid;gap:10px;margin-top:16px}}
-.lp-faq-item{{border:1px solid rgba(0,0,0,.12);border-radius:10px;padding:12px 16px;background:#fff}}
-.lp-faq-item summary{{font-weight:600;cursor:pointer}}
-.lp-faq-item p{{margin:8px 0 0;color:#4A4F5A}}
-.lp-sticky{{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid rgba(0,0,0,.12);padding:10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;z-index:30}}
-.lp-sticky span{{margin-left:10px;color:#555B66;font-size:14px}}
-.qz-box{{border:1px solid rgba(0,0,0,.12);border-radius:16px;padding:24px;background:#fff;box-shadow:0 12px 30px rgba(0,0,0,.05)}}
-.qz-prog{{height:6px;background:#ECEFF4;border-radius:999px;overflow:hidden;margin-bottom:16px}}
-.qz-prog i{{display:block;height:100%;background:var(--primary);transition:width .2s}}
-.qz-step-meta{{font-size:12px;font-weight:700;text-transform:uppercase;color:var(--primary);margin-bottom:6px}}
-.qz-opts{{display:grid;gap:10px;margin:16px 0}}
-.qz-opt{{padding:14px 16px;border:1.5px solid rgba(0,0,0,.14);border-radius:10px;background:#fff;text-align:left;cursor:pointer;font-size:15px}}
-.qz-opt:hover,.qz-opt.is-selected{{border-color:var(--primary);background:var(--tint)}}
-.qz-nav{{display:flex;justify-content:space-between;gap:10px;margin-top:16px}}
-.qz-btn-sec{{padding:8px 16px;border:1px solid rgba(0,0,0,.18);border-radius:8px;background:#fff;cursor:pointer;font-weight:600}}
-.qz-res-badge{{display:inline-block;padding:4px 10px;border-radius:999px;background:var(--tint);color:var(--primary-d);font-size:12px;font-weight:700;margin-bottom:10px}}
-.qz-res-badge.is-nomatch{{background:#FFF0F0;color:#B4353C}}
-.qz-price{{font-size:22px;font-weight:700;margin:10px 0 14px}}
-.lp-flip > :first-child{{order:2}}
-.lp-bento-grid.lp-cols-2,.lp-rev-grid.lp-cols-2{{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.lp-bento-grid.lp-cols-4,.lp-rev-grid.lp-cols-4{{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media(max-width:780px){{.lp-hero-grid,.lp-split,.lp-bento-grid,.lp-rev-grid,.lp-reason,.lp-bento-grid.lp-cols-2,.lp-rev-grid.lp-cols-2,.lp-bento-grid.lp-cols-4,.lp-rev-grid.lp-cols-4{{grid-template-columns:1fr}}.lp-reason.lp-rev .lp-reason-media{{order:0}}.lp-flip > :first-child{{order:0}}}}
+{page_css}
 </style>
 </head>
 <body>
@@ -4757,30 +3909,16 @@ def _build_shopify_os2_pack(root: Path, page: dict, truth: dict) -> tuple[bytes,
             if not hero_asset_name:
                 hero_asset_name = safe_fn
 
-    # Build CSS file
-    css_content = _clean_text(f"""/* Scoped Shopify OS 2.0 Section Styles for {brand} ({sec_name}) */
-.ecomos-lp-root {{
-  --ec-primary: {pal['primary']};
-  --ec-primary-d: {pal['primary_deep']};
-  --ec-tint: {pal['primary_tint']};
-  --ec-bg: {pal['bg']};
-  --ec-ink: {pal['ink']};
-  background: var(--ec-bg);
-  color: var(--ec-ink);
-  padding: 40px 18px;
-}}
-.ecomos-lp-wrap {{ max-width: 1040px; margin: 0 auto; }}
-.ecomos-hero {{ display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; align-items: center; }}
-.ecomos-pill {{ display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--ec-tint); color: var(--ec-primary-d); font-size: 13px; font-weight: 600; margin-bottom: 12px; }}
-.ecomos-btn {{ display: inline-block; padding: 13px 26px; border-radius: 999px; background: var(--ec-primary); color: #fff; font-weight: 700; text-decoration: none; border: 0; cursor: pointer; }}
-.ecomos-btn:hover {{ background: var(--ec-primary-d); }}
-.ecomos-img {{ width: 100%; height: auto; border-radius: 14px; display: block; }}
-.ecomos-blocks {{ display: grid; gap: 18px; margin-top: 32px; }}
-.ecomos-block {{ padding: 20px; border: 1px solid rgba(0,0,0,.1); border-radius: 12px; background: #fff; }}
-.ecomos-faq {{ margin-top: 28px; display: grid; gap: 10px; }}
-.ecomos-faq details {{ padding: 12px 16px; border: 1px solid rgba(0,0,0,.12); border-radius: 10px; }}
-@media (max-width: 780px) {{ .ecomos-hero {{ grid-template-columns: 1fr; }} }}
-""")
+    css_content = _clean_text(
+        desk_common.load_template("landing", "shopify_section.css")
+        .replace("__BRAND__", brand)
+        .replace("__SEC_NAME__", sec_name)
+        .replace("__PRIMARY__", pal["primary"])
+        .replace("__PRIMARY_DEEP__", pal["primary_deep"])
+        .replace("__PRIMARY_TINT__", pal["primary_tint"])
+        .replace("__BG__", pal["bg"])
+        .replace("__INK__", pal["ink"])
+    )
 
     # Build strict Shopify OS 2.0 Liquid Section:
     # - Zero parentheses inside {% if %} / {% elsif %}
@@ -4888,87 +4026,14 @@ def _build_shopify_os2_pack(root: Path, page: dict, truth: dict) -> tuple[bytes,
         else "<div class=\"ecomos-block\">{{ section.settings.heading | escape }}</div>"
     )
 
-    liquid_content = _clean_text(f"""{{{{ '{sec_name}.css' | asset_url | stylesheet_tag }}}}
-{{%- style -%}}
-  #shopify-section-{{{{ section.id }}}} .ecomos-lp-root {{
-    --ec-primary: {{{{ section.settings.accent_color | default: '{pal['primary']}' }}}};
-  }}
-{{%- endstyle -%}}
-
-<div class="ecomos-lp-root" id="shopify-section-{{{{ section.id }}}}">
-  <div class="ecomos-lp-wrap">
-    <div class="ecomos-hero">
-      <div>
-        {{%- if section.settings.badge_text != blank -%}}
-          <span class="ecomos-pill">{{{{ section.settings.badge_text | escape }}}}</span>
-        {{%- endif -%}}
-        <h1>{{{{ section.settings.heading | escape }}}}</h1>
-        <p>{{{{ section.settings.subheading | escape }}}}</p>
-
-        {{%- assign target_product = section.settings.featured_product -%}}
-        {{%- if target_product != blank -%}}
-          {{%- form 'product', target_product -%}}
-            <input type="hidden" name="id" value="{{{{ target_product.selected_or_first_available_variant.id }}}}">
-            <button type="submit" name="add" class="ecomos-btn">
-              {{{{ section.settings.cta_label | default: 'Add to Cart' | escape }}}}
-            </button>
-          {{%- endform -%}}
-        {{%- else -%}}
-          <form action="/cart/add" method="post">
-            <a class="ecomos-btn" href="{{{{ section.settings.cta_url | default: '/collections/all' }}}}">
-              {{{{ section.settings.cta_label | default: 'Shop Now' | escape }}}}
-            </a>
-          </form>
-        {{%- endif -%}}
-        {{%- if section.settings.risk_reversal != blank -%}}
-          <p><small>{{{{ section.settings.risk_reversal | escape }}}}</small></p>
-        {{%- endif -%}}
-      </div>
-      <div>
-        {{%- if section.settings.hero_image != blank -%}}
-          {{{{ section.settings.hero_image | image_url: width: 1200 | image_tag: class: 'ecomos-img', loading: 'eager', fetchpriority: 'high', alt: section.settings.heading }}}}
-        {{%- else -%}}
-          {fallback_img_liquid}
-        {{%- endif -%}}
-      </div>
-    </div>
-
-    {quiz_block_liquid}
-
-    <div class="ecomos-blocks">
-      {{%- for block in section.blocks -%}}
-        {{%- if block.type == 'reason_card' -%}}
-          <div class="ecomos-block" {{{{ block.shopify_attributes }}}}>
-            <strong>Reason {{{{ block.settings.number | escape }}}}</strong>
-            <h3>{{{{ block.settings.heading | escape }}}}</h3>
-            <p>{{{{ block.settings.body | escape }}}}</p>
-          </div>
-        {{%- elsif block.type == 'feature_block' -%}}
-          <div class="ecomos-block" {{{{ block.shopify_attributes }}}}>
-            <h3>{{{{ block.settings.heading | escape }}}}</h3>
-            <p>{{{{ block.settings.body | escape }}}}</p>
-          </div>
-        {{%- endif -%}}
-      {{%- endfor -%}}
-    </div>
-
-    <div class="ecomos-faq">
-      {{%- for block in section.blocks -%}}
-        {{%- if block.type == 'faq_item' -%}}
-          <details {{{{ block.shopify_attributes }}}}>
-            <summary>{{{{ block.settings.question | escape }}}}</summary>
-            <p>{{{{ block.settings.answer | escape }}}}</p>
-          </details>
-        {{%- endif -%}}
-      {{%- endfor -%}}
-    </div>
-  </div>
-</div>
-
-{{% schema %}}
-{json.dumps(schema_obj, ensure_ascii=False, indent=2)}
-{{% endschema %}}
-""")
+    liquid_content = _clean_text(
+        desk_common.load_template("landing", "shopify_section.liquid")
+        .replace("__SEC_NAME__", sec_name)
+        .replace("__PRIMARY__", pal["primary"])
+        .replace("__FALLBACK_IMG_LIQUID__", fallback_img_liquid)
+        .replace("__QUIZ_BLOCK_LIQUID__", quiz_block_liquid)
+        .replace("__SCHEMA_JSON__", json.dumps(schema_obj, ensure_ascii=False, indent=2))
+    )
 
     template_json_obj = {
         "sections": {

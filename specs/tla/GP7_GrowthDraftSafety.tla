@@ -1,4 +1,5 @@
 ---- MODULE GP7_GrowthDraftSafety ----
+\* Verified trace conformance: Wave 2 landing/seo/retention desk_common + core/templates/ extraction (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode

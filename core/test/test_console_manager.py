@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from core.console import controls, manager
-from core.test.test_console_controls import DAYS, _brand
+from core.test.test_console_controls import DAYS, _brand, no_real_claude as no_real_claude
 
 FRM, TO = DAYS[0], DAYS[-1]
 

@@ -71,17 +71,13 @@ def _dir(root: Path) -> Path:
 
 
 def _read_json(p: Path, default):
-    if p.exists():
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-    return default
+    from core.engine.desk_common import read_json
+    return read_json(p, default)
 
 
 def _write_json(p: Path, data) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    from core.common import write_json_atomic
+    write_json_atomic(p, data)
 
 
 # ------------------------------------------------------------------ config

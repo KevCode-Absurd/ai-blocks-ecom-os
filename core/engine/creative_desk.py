@@ -24,7 +24,6 @@ from __future__ import annotations
 import base64
 import csv
 import html as _html
-import inspect
 import io
 import json
 import math
@@ -38,183 +37,30 @@ from datetime import date, datetime
 from pathlib import Path
 
 from core import env_util
-from core.engine import ai_design, ai_writer, brand_brain, brand_grounding
+from core.engine import ai_design, ai_writer, brand_brain, brand_grounding, desk_common
 
 EM_DASH = "\u2014"
+_CREATIVE_PRESETS = desk_common.load_template_json("creative", "presets.json")
 
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 ALLOWED_MEDIA_EXTS = ALLOWED_IMAGE_EXTS | {".svg", ".mp4", ".mov", ".webm"}
 
 PLATFORMS: tuple[str, ...] = ("meta", "google", "both")
-STATIC_PLATFORM_SPECS: dict[str, list[str]] = {
-    "meta": ["4:5 feed", "9:16 stories/reels"],
-    "google": ["1.91:1 landscape (1200x628)", "1:1 square (1200x1200)", "4:5 portrait (960x1200)"],
-    "both": [
-        "4:5 feed",
-        "9:16 stories/reels",
-        "1.91:1 landscape (1200x628)",
-        "1:1 square (1200x1200)",
-        "4:5 portrait (960x1200)",
-    ],
-}
-VIDEO_PLATFORM_META: dict[str, dict[str, object]] = {
-    "meta": {
-        "hook_pacing_cue": "Meta 3s visual thumbstop",
-        "orientation_hint": "9:16 vertical (Reels / Stories / Feed)",
-        "platform_specs": ["9:16 vertical (1080x1920)"],
-    },
-    "google": {
-        "hook_pacing_cue": "YouTube / Demand Gen 5s skip-proof hook",
-        "orientation_hint": "16:9 landscape (YouTube In-Stream / PMax) + 9:16 Shorts",
-        "platform_specs": ["16:9 landscape (1920x1080)", "9:16 vertical Shorts (1080x1920)", "1:1 square (1080x1080)"],
-    },
-    "both": {
-        "hook_pacing_cue": "Meta 3s visual thumbstop + YouTube / Demand Gen 5s skip-proof hook",
-        "orientation_hint": "Dual 9:16 Reels/Shorts + 16:9 YouTube landscape safe framing",
-        "platform_specs": ["9:16 vertical (Reels / Shorts)", "16:9 landscape (YouTube / PMax)", "1:1 square (Feed / Demand Gen)"],
-    },
-}
-
-GOOGLE_CAMPAIGN_TYPES: tuple[str, ...] = (
-    "rsa_search",
-    "pmax_asset_group",
-    "brand_defense",
-    "competitor_comparison",
-)
-
+STATIC_PLATFORM_SPECS: dict[str, list[str]] = dict(_CREATIVE_PRESETS["static_platform_specs"])
+VIDEO_PLATFORM_META: dict[str, dict[str, object]] = dict(_CREATIVE_PRESETS["video_platform_meta"])
+GOOGLE_CAMPAIGN_TYPES: tuple[str, ...] = ("rsa_search", "pmax_asset_group", "brand_defense", "competitor_comparison")
 STATIC_MODES = ("static_sprint", "recreate_winner", "iterate_winner", "pdp_factory", "photoshoot")
 AWARENESS_STAGES = ("Unaware", "Problem Aware", "Solution Aware", "Product Aware", "Most Aware")
 MUTATION_AXES: tuple[str, ...] = ("hook", "visual_lever", "avatar", "angle", "offer")
-
 DESIGN_LEVER_KEYS: tuple[str, ...] = (
-    "mood",
-    "lighting",
-    "composition",
-    "angle",
-    "palette",
-    "photography_style",
-    "visual_density",
-    "typography_style",
+    "mood", "lighting", "composition", "angle", "palette",
+    "photography_style", "visual_density", "typography_style",
 )
-
-DESIGN_LEVER_OPTIONS: dict[str, list[str]] = {
-    "mood": [
-        "Warm Editorial",
-        "Crisp Studio Minimal",
-        "Candid Documentary",
-        "Bold High-Contrast",
-        "Calm Ritual",
-    ],
-    "lighting": [
-        "Soft Morning Window",
-        "Diffused Studio Softbox",
-        "Golden Hour Rim",
-        "Overhead Daylight",
-        "Crisp Flash Editorial",
-    ],
-    "composition": [
-        "Center Hero Anchor",
-        "50/50 Split Contrast",
-        "Bento Modular Grid",
-        "Rule of Thirds In-Use",
-        "Overhead Flatlay",
-    ],
-    "angle": [
-        "Eye-Level Straight",
-        "45-Degree Tabletop",
-        "Macro Detail Crop",
-        "Overhead 90-Degree",
-        "Low Hero Tilt",
-    ],
-    "palette": [
-        "Brand Primary Dominant",
-        "Warm Neutral Canvas",
-        "High-Contrast Accent Pop",
-        "Monochrome Tonal",
-        "Natural Daylight Neutral",
-    ],
-    "photography_style": [
-        "Clean Packshot",
-        "In-Hand Lifestyle",
-        "Raw iPhone Native",
-        "35mm Editorial Film",
-        "Macro Texture Focus",
-    ],
-    "visual_density": [
-        "Minimal Negative Space",
-        "Balanced Callout Badges",
-        "Structured Bento Density",
-        "Headline-Heavy Banner",
-    ],
-    "typography_style": [
-        "Two-Tone Bold Sans",
-        "Editorial Serif + Sans",
-        "Handwritten Sticky Note",
-        "Clean Spec Pill Overlays",
-    ],
-}
-
-HEADLINE_ANGLE_TYPES: tuple[dict[str, str], ...] = (
-    {"id": "problem_first", "label": "Problem-First", "role": "Lead with the specific daily friction the buyer immediately recognizes."},
-    {"id": "specific_proof", "label": "Specific Proof", "role": "Anchor on a measurable product spec, customer number, or verified review outcome."},
-    {"id": "objection_flip", "label": "Objection Flip", "role": "Turn the #1 pre-purchase hesitation directly into the reason to switch."},
-    {"id": "identity_callout", "label": "Identity Callout", "role": "Call out who this buyer is and the standard they hold for their routine."},
-    {"id": "direct_benefit", "label": "Direct Benefit", "role": "State the tangible outcome and offer plainly with zero fluff."},
-)
-
-VIDEO_FORMAT_PRESETS: dict[str, dict[str, str]] = {
-    "realistic_ugc": {
-        "id": "realistic_ugc",
-        "label": "Realistic AI UGC",
-        "style_id": "ugc",
-        "summary": "iPhone handheld creator clip with 5-beat natural spine, honest underclaim turn, and soft CTA.",
-    },
-    "podcast_ad": {
-        "id": "podcast_ad",
-        "label": "Podcast Ad",
-        "style_id": "podcast",
-        "summary": "Two-host candid studio dialogue where product proof emerges organically mid-conversation.",
-    },
-    "talking_object": {
-        "id": "talking_object",
-        "label": "Talking Object",
-        "style_id": "animation_pixar",
-        "summary": "First-person 3D animated product POV delivering a tactile story without saying 'you'.",
-    },
-    "mini_doc_explainer": {
-        "id": "mini_doc_explainer",
-        "label": "Mini-Doc Explainer",
-        "style_id": "cgi_doc",
-        "summary": "Mechanism-first 3D/visual explainer teaching why standard options fail before product reveal.",
-    },
-    "brand_film": {
-        "id": "brand_film",
-        "label": "Brand Film",
-        "style_id": "photorealistic",
-        "summary": "35mm tactile craft spot anchored to brand hex palette and sensory close-ups.",
-    },
-    "ai_satisfying_hook": {
-        "id": "ai_satisfying_hook",
-        "label": "AI Satisfying Hook",
-        "style_id": "ai_satisfying_hook",
-        "summary": "Real-time 5s ASMR/visual dopamine pattern-interrupt b-roll (no avatars, no slow-mo).",
-    },
-}
-
-_STYLE_TO_FORMAT_PRESET: dict[str, str] = {
-    "ugc": "realistic_ugc",
-    "podcast": "podcast_ad",
-    "animation_pixar": "talking_object",
-    "cgi_doc": "mini_doc_explainer",
-    "photorealistic": "brand_film",
-    "claymation": "brand_film",
-    "comic_book": "brand_film",
-    "ai_satisfying_hook": "ai_satisfying_hook",
-}
-
+DESIGN_LEVER_OPTIONS: dict[str, list[str]] = dict(_CREATIVE_PRESETS["design_lever_options"])
+HEADLINE_ANGLE_TYPES: tuple[dict[str, str], ...] = tuple(_CREATIVE_PRESETS["headline_angle_types"])
+VIDEO_FORMAT_PRESETS: dict[str, dict[str, str]] = dict(_CREATIVE_PRESETS["video_format_presets"])
+_STYLE_TO_FORMAT_PRESET: dict[str, str] = dict(_CREATIVE_PRESETS["style_to_format_preset"])
 HOOK_PACK_TACTICS: tuple[str, ...] = ("visual", "voiceover", "ugc", "pattern_interrupt")
-
-# 5-beat natural UGC spine: (plain label, beat_outline key)
 UGC_SPINE_BEATS: tuple[tuple[str, str], ...] = (
     ("Hook", "Hook"),
     ("Setup", "Setup"),
@@ -222,233 +68,22 @@ UGC_SPINE_BEATS: tuple[tuple[str, str], ...] = (
     ("Turn (honest underclaim)", "Turn"),
     ("Soft CTA", "CTA"),
 )
-
-# Strategic creative audit dimensions (plain labels shown to the owner)
 AUDIT_HOOK_TYPES: tuple[str, ...] = (
-    "Question",
-    "Problem callout",
-    "Proof or number",
-    "Customer voice",
-    "Curiosity",
-    "Offer",
-    "Comparison",
-    "Bold statement",
+    "Question", "Problem callout", "Proof or number", "Customer voice",
+    "Curiosity", "Offer", "Comparison", "Bold statement",
 )
 AUDIT_FORMATS: tuple[str, ...] = ("Static image", "Video", "Carousel", "Catalog ad")
 AUDIT_GAP_FORMATS: tuple[str, ...] = ("Static image", "Video", "Carousel")
-
-STATIC_LAYOUTS: tuple[dict[str, str], ...] = (
-    {
-        "id": "us_vs_them",
-        "name": "US vs Them",
-        "aspect_ratio": "4:5",
-        "lever": "Credibility / Binary Contrast",
-        "composition": "Vertical 50/50 split comparison card with muted grey competitor side and warm brand-colored hero side, clean check/cross icon rows, and product corner callout.",
-    },
-    {
-        "id": "sticky_note",
-        "name": "Sticky Note",
-        "aspect_ratio": "4:5",
-        "lever": "Credibility / Native Anti-Ad",
-        "composition": "Overhead tactile desk surface with a crisp handwritten-style sticky note or founder memo taped beside the real product, raw natural lighting, zero glossy ad polish.",
-    },
-    {
-        "id": "bento_benefits",
-        "name": "Bento Benefits",
-        "aspect_ratio": "4:5",
-        "lever": "Embodied Recognition / Proof",
-        "composition": "Modular 2x3 editorial bento grid framing the product at center-left with 4 high-contrast benefit tiles drawn from the product facts, and two-tone headline band at top.",
-    },
-    {
-        "id": "before_after",
-        "name": "Before/After",
-        "aspect_ratio": "4:5",
-        "lever": "Embodied Recognition",
-        "composition": "Macro edge-bleeding split frame contrasting the everyday frustration state on the left with the calm resolved outcome on the right, minimal directional labels, product badge bottom-right.",
-    },
-    {
-        "id": "social_proof",
-        "name": "Social Proof",
-        "aspect_ratio": "4:5",
-        "lever": "Credibility / Proof",
-        "composition": "In-use lifestyle crop bleeding to edges with a high-contrast quote card overlay carrying the headline, and subtle corner product lockup.",
-    },
-    {
-        "id": "bold_offer",
-        "name": "Bold Offer",
-        "aspect_ratio": "4:5",
-        "lever": "Impossible / Pattern Interrupt",
-        "composition": "Oversized typographic top band with two-tone problem headline, close-up product hero angled bottom-center, and crisp CTA offer pill container anchored at base.",
-    },
-)
-
-PDP_12_SLOTS: tuple[dict[str, str], ...] = (
-    {"slot": 1, "type": "Hero Studio Anchor", "aspect_ratio": "4:5", "goal": "Immediate product clarity, exact colorway, clean shadow depth, zero clutter."},
-    {"slot": 2, "type": "Primary Mechanism Callouts", "aspect_ratio": "4:5", "goal": "Answer the main buyer objection with 3 crisp pointer lines and spec callouts."},
-    {"slot": 3, "type": "Materials & Build Breakdown", "aspect_ratio": "4:5", "goal": "Macro close-up highlighting material grade, texture, and finish accuracy."},
-    {"slot": 4, "type": "Us vs Generic Alternatives", "aspect_ratio": "4:5", "goal": "Side-by-side comparison table vs unbranded generic stand-in."},
-    {"slot": 5, "type": "How It Works (3-Step)", "aspect_ratio": "1:1", "goal": "Numbered 1-2-3 visual routine showing effortless daily usage."},
-    {"slot": 6, "type": "Dimensions & In-Hand Scale", "aspect_ratio": "4:5", "goal": "Exact size/weight callouts with real-hand reference so size never surprises."},
-    {"slot": 7, "type": "Lifestyle In-Use Scene", "aspect_ratio": "4:5", "goal": "Natural home/daily environment showing the product actively used."},
-    {"slot": 8, "type": "Customer Words", "aspect_ratio": "4:5", "goal": "Real review quote card paired with authentic product context (no fake portraits)."},
-    {"slot": 9, "type": "Care & Materials", "aspect_ratio": "1:1", "goal": "Clean grid of care and material details taken from the product facts."},
-    {"slot": 10, "type": "Unboxing & What's Included", "aspect_ratio": "4:5", "goal": "Flatlay of outer packaging, protective inserts, and every included item."},
-    {"slot": 11, "type": "Objection & Care FAQ Card", "aspect_ratio": "1:1", "goal": "Top 3 pre-purchase questions answered concisely with clean iconography."},
-    {"slot": 12, "type": "Bundle & Gift Value Frame", "aspect_ratio": "4:5", "goal": "Full set/gift presentation showing what comes in the box."},
-)
-
-PHOTOSHOOT_CONCEPTS: tuple[dict[str, str], ...] = (
-    {"name": "Morning Window Hero", "shot_type": "lifestyle", "setting": "Sunlit kitchen or wooden table with soft morning window shadows"},
-    {"name": "Macro Material Detail", "shot_type": "studio", "setting": "Extreme macro close-up showing texture, surface finish, and edges"},
-    {"name": "In-Hand Scale Portrait", "shot_type": "in_use", "setting": "Natural hand holding the exact product in real-world scale"},
-    {"name": "Minimal Pedestal Editorial", "shot_type": "studio", "setting": "Architectural matte stone plinth lit with soft directional studio light"},
-    {"name": "Active Ritual Motion", "shot_type": "in_use", "setting": "Mid-action everyday routine shot with natural depth and realistic lighting"},
-    {"name": "Flatlay Ecosystem Pair", "shot_type": "lifestyle", "setting": "Overhead flatlay alongside complementary daily ritual objects"},
-    {"name": "Warm Golden Rim Mood", "shot_type": "lifestyle", "setting": "Late-afternoon golden side light casting long soft shadows across textured linen"},
-    {"name": "Monochrome Brand Palette", "shot_type": "studio", "setting": "Tonal backdrop matched directly to primary brand hex swatch"},
-    {"name": "Gift Unboxing Reveal", "shot_type": "lifestyle", "setting": "Open transit/gift box revealing nestled product and clean tissue wrap"},
-    {"name": "Countertop Corner Anchor", "shot_type": "no_people", "setting": "Real home surface with organic props softly blurred in background"},
-    {"name": "Avatar Environment Match", "shot_type": "modeled_product", "setting": "Core buyer persona environment with casual authentic wardrobe"},
-    {"name": "Crisp White Packshot Plus", "shot_type": "studio", "setting": "Clean e-commerce packshot with natural contact shadow and subtle reflection"},
-    {"name": "Evening Wind-Down Scene", "shot_type": "lifestyle", "setting": "Warm ambient lamp light in a calm lived-in room"},
-    {"name": "Craft Workshop Origin", "shot_type": "lifestyle", "setting": "Tactile studio bench with raw material cues and tools out of focus"},
-    {"name": "Dual-Angle Hero Set", "shot_type": "studio", "setting": "Two complementary angles composed together showing front and side profile"},
-)
-
-VIDEO_STYLE_PRESETS: dict[str, dict] = {
-    "ugc": {
-        "id": "ugc",
-        "label": "Realistic AI UGC",
-        "tagline": "iPhone handheld creator clip with native lipsync dialogue and natural room acoustics.",
-        "visual_bible": (
-            "iPhone handheld 9:16 vertical footage, real human skin with natural texture and visible pores, "
-            "window or natural indoor light, authentic lived-in home background, casual everyday wardrobe, slight natural camera shake."
-        ),
-        "camera_rules": "Eye-level selfie or handheld prop-cam framing, phone camera depth of field, zero studio crane/dolly moves.",
-        "lighting_rules": "Soft directional window light or warm household practical light, zero artificial studio rim glow.",
-        "audio_rules": "Native conversational speech with contractions and natural pauses, matched room tone, plus one diegetic product ASMR beat.",
-        "negative_prompt": "3D render, cartoon, animation, airbrushed plastic skin, waxy face, studio polish, watermarks, text overlays",
-        "banned_words": ["cinematic", "ARRI", "RED", "anamorphic", "bokeh", "epic", "game-changer", "revolutionary"],
-        "aspect_ratio": "9:16",
-    },
-    "photorealistic": {
-        "id": "photorealistic",
-        "label": "Brand Film",
-        "tagline": "Editorial 35mm live-action brand spot highlighting tactile product craft.",
-        "visual_bible": (
-            "Full-frame 35mm documentary photography aesthetic, true-to-life material textures, "
-            "natural color rendition anchored to brand hex palette, deliberate framing."
-        ),
-        "camera_rules": "Slow controlled push-in and macro detail cutaways, crisp subject isolation, clean rule-of-thirds composition.",
-        "lighting_rules": "Soft diffused natural key light with gentle bounce fill and rich surface highlights.",
-        "audio_rules": "Warm grounded narrator voiceover paired with clean foley sound design and understated acoustic bed.",
-        "negative_prompt": "cartoon, plastic texture, distorted labels, low-resolution compression, harsh neon artifacts",
-        "banned_words": ["revolutionary", "miracle"],
-        "aspect_ratio": "9:16",
-    },
-    "animation_pixar": {
-        "id": "animation_pixar",
-        "label": "Talking Object (3D)",
-        "tagline": "Pixar-style anthropomorphized product character delivering an emotional first-person arc.",
-        "visual_bible": (
-            "Pixar 3D animated film aesthetic, soft global illumination, tactile material shaders, "
-            "expressive anthropomorphized product with animated eyes, arched eyebrows, expressive mouth, and tiny gesture limbs."
-        ),
-        "camera_rules": "Low character-level framing, dynamic facial reaction close-ups, cinematic depth of field focused on character eyes.",
-        "lighting_rules": "Warm golden side-light or moody emotional contrast rim light tailored to the scene beat.",
-        "audio_rules": "Distinctive character voice performance with tight comedic or earnest timing and expressive foley pops.",
-        "negative_prompt": "lifeless static object, uncanny human teeth, flat 2D clip art, blurry textures",
-        "banned_words": ["revolutionary"],
-        "aspect_ratio": "9:16",
-    },
-    "podcast": {
-        "id": "podcast",
-        "label": "Fake Podcast Ad",
-        "tagline": "Two-person candid podcast clip where product insight lands naturally mid-conversation.",
-        "visual_bible": (
-            "Candid documentary podcast studio photography, natural skin texture with visible pores, "
-            "two visually distinct hosts/guests locked to camera-left and camera-right with desktop boom mics and acoustic wall panels."
-        ),
-        "camera_rules": "Locked two-shot alternating with tight single reaction close-ups, 35mm full-frame look, max ~4 lines per 15s segment.",
-        "lighting_rules": "Warm tungsten studio key with subtle colored practical lamp in background.",
-        "audio_rules": "Natural overlapping conversational cadence, candid studio mic proximity, soft room tone, B-roll cutaways for product proof.",
-        "negative_prompt": "sameface twins, plastic AI skin, swapped seating sides, garbled mic logos",
-        "banned_words": ["game-changer", "unlock"],
-        "aspect_ratio": "9:16",
-    },
-    "claymation": {
-        "id": "claymation",
-        "label": "Claymation",
-        "tagline": "Tactile matte plasticine stop-motion diorama with bold visual metaphors.",
-        "visual_bible": (
-            "Matte plasticine clay throughout, studio-quality craftsmanship with subtle sculpting tool marks, "
-            "soft rounded geometry, small tabletop diorama feel, slight subsurface warmth in every clay surface."
-        ),
-        "camera_rules": "Macro lens feel with shallow depth of field, vertical 9:16 framing, stop-motion 12fps tactile cadence, Problem muted palette shifting to warm pastel Solution.",
-        "lighting_rules": "Soft diffused tabletop studio lighting with a gentle rim light outlining clay silhouettes.",
-        "audio_rules": "Tactile clay squishes, wooden tabletop taps, warm playful or earnest narration.",
-        "negative_prompt": "amateur clay, messy fingerprints, crude sculpting, real-world materials, photorealism, glass realism, flat lighting, CGI look, overly glossy plastic",
-        "banned_words": ["photorealistic"],
-        "aspect_ratio": "9:16",
-    },
-    "comic_book": {
-        "id": "comic_book",
-        "label": "Comic Book Page",
-        "tagline": "Photoreal desk & turning page framing animated 2D ink panels that resolve to real product.",
-        "visual_bible": (
-            "Photoreal artist workstation (copic markers, graphite pencils, steel ruler) and photoreal human hand turning pages, "
-            "paired with stylized indie 2D comic ink panels inside the printed page with bold black outlines, flat cel-shading, halftone dots, and aged cream newsprint."
-        ),
-        "camera_rules": "Fast fluid macro drone flyover across workstation decelerating into panel push-ins, gutter-break payoff, final push-through into photoreal product.",
-        "lighting_rules": "Warm overhead desk lamp casting soft paper shadow across photoreal desk.",
-        "audio_rules": "Room tone and crisp paper-turn whip as score until payoff beat, where minimal beat opens into real room ambience.",
-        "negative_prompt": "blended 3D/ink confusion, smeared lettering, extra fingers on page-turning hand",
-        "banned_words": ["breathtaking", "seamlessly"],
-        "aspect_ratio": "9:16",
-    },
-    "cgi_doc": {
-        "id": "cgi_doc",
-        "label": "Mechanism Mini-Doc",
-        "tagline": "Educational 3D mini-documentary teaching a surprising mechanism before revealing the product.",
-        "visual_bible": (
-            "Semi-realistic 3D CGI educational documentary renders, clean anatomical or material cross-sections, "
-            "bold Hormozi-style centered captions, high-contrast scientific demonstration visuals."
-        ),
-        "camera_rules": "Fast-paced 2.5-3.5s visual cuts matching 7-beat narrative (Hook, Negation Pivot, Mechanism, Villain, Proof, Product Reveal at 75%, Visual Bookend).",
-        "lighting_rules": "Clean high-contrast studio/scientific render lighting isolating the core mechanism.",
-        "audio_rules": "Crisp documentary narrator voice at ~150 WPM, subtle whooshes on cross-section cuts, clean impact thump on product reveal.",
-        "negative_prompt": "messy text clutter, low-contrast muddy shadows, slow static talking head",
-        "banned_words": ["might", "could potentially"],
-        "aspect_ratio": "9:16",
-    },
-    "ai_satisfying_hook": {
-        "id": "ai_satisfying_hook",
-        "label": "AI Satisfying Hook",
-        "tagline": "Hyper-realistic real-time brand-world b-roll dopamine pattern interrupt (no avatars, no slow-mo).",
-        "visual_bible": (
-            "Hyper-realistic real-time tactile photography in the brand's physical world, natural speed motion, "
-            "visible material textures, crisp specular highlights, zero avatars, zero talking heads."
-        ),
-        "camera_rules": "Macro orbit, steady lateral track, or tactile drop/pour reveal in continuous real-time motion, 9:16 vertical.",
-        "lighting_rules": "Natural directional window light or warm golden-hour rim light with realistic lens reflections.",
-        "audio_rules": "Pure diegetic ASMR product sounds (pour, click, surface tap, crisp wrap peel), zero voiceover, zero music bed.",
-        "negative_prompt": "avatars, talking heads, slow motion, slo-mo, time-lapse, subtitles, logos, plastic CGI",
-        "banned_words": ["slow motion", "slo-mo", "slowed", "time-lapse", "frozen in time", "cinematic"],
-        "aspect_ratio": "9:16",
-    },
-}
+STATIC_LAYOUTS: tuple[dict[str, str], ...] = tuple(_CREATIVE_PRESETS["static_layouts"])
+PDP_12_SLOTS: tuple[dict[str, str], ...] = tuple(_CREATIVE_PRESETS["pdp_12_slots"])
+PHOTOSHOOT_CONCEPTS: tuple[dict[str, str], ...] = tuple(_CREATIVE_PRESETS["photoshoot_concepts"])
+VIDEO_STYLE_PRESETS: dict[str, dict] = dict(_CREATIVE_PRESETS["video_style_presets"])
 
 DEAL_STATUSES = ("discovered", "shortlisted", "outreach_sent", "contracted", "filmed", "live")
 
 
-_OWNER_NOTE_RE = re.compile(r"\s*\[(?:owner|source|verify|cited)\s*:[^\]]*\]", re.I)
-
-
 def _clean_text(val) -> str:
-    s = brand_brain.strip_em_dashes(str(val or ""))
-    s = _OWNER_NOTE_RE.sub("", s)
-    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
-    return re.sub(r"[ \t]{2,}", " ", s).strip()
+    return desk_common.clean_text(val, strip_notes=True)
 
 
 def _cut(val: str, max_chars: int) -> str:
@@ -465,25 +100,15 @@ def _cut(val: str, max_chars: int) -> str:
 def _short_phrase(val: str, max_words: int = 16) -> str:
     s = _clean_text(val)
     words = s.split()
-    if len(words) <= max_words:
-        return s
-    return " ".join(words[:max_words]).rstrip(",.;:")
+    return s if len(words) <= max_words else " ".join(words[:max_words]).rstrip(",.;:")
 
 
 def _clean_obj(obj):
-    if isinstance(obj, str):
-        return _clean_text(obj)
-    if isinstance(obj, list):
-        return [_clean_obj(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _clean_obj(v) for k, v in obj.items()}
-    return obj
+    return desk_common.clean_obj(obj, strip_notes=True)
 
 
 def _desk_dir(root: Path) -> Path:
-    p = Path(root) / "outputs" / "creative_desk"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return desk_common.desk_dir(root, "creative_desk")
 
 
 def _media_dir(root: Path) -> Path:
@@ -504,35 +129,19 @@ def _avatars_dir(root: Path) -> Path:
     return p
 
 
-def _read_json(path: Path, default):
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data
-        except (OSError, ValueError):
-            pass
-    return default
+_read_json = desk_common.read_json
 
 
 def _write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cleaned = _clean_obj(data)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(3)}.tmp")
-    tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    tmp.replace(path)
+    desk_common.write_json(path, data, strip_notes=True)
 
 
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
-def _new_id(prefix: str) -> str:
-    return f"{prefix}_{datetime.now().strftime('%Y%m%d%H%M%S')}_{secrets.token_hex(3)}"
+_now_iso = desk_common.now_iso
+_new_id = desk_common.new_id
 
 
 def _safe_slug(text: str, fallback: str = "item") -> str:
-    s = re.sub(r"[^A-Za-z0-9_-]+", "_", str(text or "")).strip("_")[:48]
-    return s or fallback
+    return desk_common.safe_slug(text, fallback, max_len=48, allow_upper=True)
 
 
 def resolve_safe_media_path(root: Path, rel_path: str) -> Path:
@@ -576,57 +185,10 @@ def _media_mime(path: Path) -> str:
 # ------------------------------------------------------------------ HTTP / Adapter Helpers
 
 def _call_fetcher(fetcher, url: str, payload: dict | None = None, headers: dict | None = None, method: str = "POST") -> tuple[int, bytes, str]:
-    headers = dict(headers or {})
-    if fetcher is None:
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        if data is not None and "Content-Type" not in headers:
-            headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, headers=headers, method=method if data is not None else "GET")
-        try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                status = int(getattr(resp, "status", 200) or 200)
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                return status, resp.read(), ctype
-        except urllib.error.HTTPError as exc:
-            return int(exc.code or 500), exc.read() if hasattr(exc, "read") else str(exc).encode("utf-8"), "application/json"
-        except Exception as exc:
-            return 0, str(exc).encode("utf-8"), "text/plain"
-
-    try:
-        sig = inspect.signature(fetcher)
-        params = list(sig.parameters.values())
-        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
-        pos_count = sum(1 for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD))
-        has_var_pos = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
-        if has_var_kw:
-            res = fetcher(url, payload=payload, headers=headers, method=method) if pos_count <= 1 else fetcher(url, payload, headers, method=method)
-        elif has_var_pos or pos_count >= 3:
-            res = fetcher(url, payload, headers)
-        elif pos_count == 2:
-            res = fetcher(url, payload)
-        else:
-            res = fetcher(url)
-    except Exception as exc:
-        return 0, str(exc).encode("utf-8"), "text/plain"
-
-    if res is None:
-        return 404, b"", ""
-    if isinstance(res, tuple):
-        status = int(res[0] or 200)
-        body = res[1] if len(res) >= 2 else b""
-        ctype = str(res[2] or "") if len(res) >= 3 else ""
-        if isinstance(body, (dict, list)):
-            return status, json.dumps(body).encode("utf-8"), ctype or "application/json"
-        if isinstance(body, str):
-            return status, body.encode("utf-8"), ctype or "text/plain"
-        return status, bytes(body or b""), ctype
-    if isinstance(res, (dict, list)):
-        return 200, json.dumps(res).encode("utf-8"), "application/json"
-    if isinstance(res, bytes):
-        return 200, res, "application/octet-stream"
-    if isinstance(res, str):
-        return 200, res.encode("utf-8"), "text/plain"
-    return 0, b"", "unsupported fetcher return"
+    status, raw, ctype, _ = desk_common.call_fetcher(
+        fetcher, url, payload=payload, headers=headers, method=method, timeout=45, max_bytes=20_000_000
+    )
+    return status, raw, ctype
 
 
 # ------------------------------------------------------------------ Brand Brain Context Extraction

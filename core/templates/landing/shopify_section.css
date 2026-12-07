@@ -1,0 +1,22 @@
+/* Scoped Shopify OS 2.0 Section Styles for __BRAND__ (__SEC_NAME__) */
+.ecomos-lp-root {
+  --ec-primary: __PRIMARY__;
+  --ec-primary-d: __PRIMARY_DEEP__;
+  --ec-tint: __PRIMARY_TINT__;
+  --ec-bg: __BG__;
+  --ec-ink: __INK__;
+  background: var(--ec-bg);
+  color: var(--ec-ink);
+  padding: 40px 18px;
+}
+.ecomos-lp-wrap { max-width: 1040px; margin: 0 auto; }
+.ecomos-hero { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; align-items: center; }
+.ecomos-pill { display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--ec-tint); color: var(--ec-primary-d); font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+.ecomos-btn { display: inline-block; padding: 13px 26px; border-radius: 999px; background: var(--ec-primary); color: #fff; font-weight: 700; text-decoration: none; border: 0; cursor: pointer; }
+.ecomos-btn:hover { background: var(--ec-primary-d); }
+.ecomos-img { width: 100%; height: auto; border-radius: 14px; display: block; }
+.ecomos-blocks { display: grid; gap: 18px; margin-top: 32px; }
+.ecomos-block { padding: 20px; border: 1px solid rgba(0,0,0,.1); border-radius: 12px; background: #fff; }
+.ecomos-faq { margin-top: 28px; display: grid; gap: 10px; }
+.ecomos-faq details { padding: 12px 16px; border: 1px solid rgba(0,0,0,.12); border-radius: 10px; }
+@media (max-width: 780px) { .ecomos-hero { grid-template-columns: 1fr; } }

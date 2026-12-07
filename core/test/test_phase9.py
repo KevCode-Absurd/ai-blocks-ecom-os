@@ -14,6 +14,7 @@ from core.eval import golden
 from core.memory.episodic_ledger import append_event
 from core.memory.warehouse import connect
 from core.pack import versions as V
+from core.test.test_sim import ws as ws
 
 AGENT = "d2c-meta-media-buyer"
 
