@@ -1,0 +1,46 @@
+/* The console tour (tour.js). Uses the console's own tokens from app.css, so it follows light and dark themes. */
+
+.tour-root { position:fixed; inset:0; z-index:10000; pointer-events:auto; }
+.tour-root.is-center { background:rgba(10,12,18,.55); }
+
+.tour-spot { position:fixed; border-radius:var(--r-lg); pointer-events:none;
+  box-shadow:0 0 0 9999px rgba(10,12,18,.55), 0 0 0 2px var(--violet), 0 0 0 6px color-mix(in srgb, var(--violet) 30%, transparent);
+  transition:left .28s ease, top .28s ease, width .28s ease, height .28s ease; }
+
+.tour-card { position:fixed; width:min(360px, calc(100vw - 24px)); padding:16px 16px 14px; border-radius:12px;
+  background:var(--panel); color:var(--text); border:1px solid var(--line-2); box-shadow:var(--sh-float);
+  font:var(--t-body); transition:left .28s ease, top .28s ease; }
+.tour-root.is-center .tour-card { left:50%; top:50%; transform:translate(-50%,-50%); }
+
+.tour-title { margin:0 28px 6px 0; font:600 15px/1.3 var(--sans); letter-spacing:var(--track-tight); color:var(--text); }
+.tour-text { margin:0 0 14px; font:400 13.5px/1.55 var(--sans); color:var(--text-2); }
+
+.tour-x { position:absolute; top:8px; right:8px; width:28px; height:28px; border:0; border-radius:var(--r-sm);
+  background:transparent; color:var(--muted); font:400 20px/1 var(--sans); cursor:pointer; }
+.tour-x:hover { background:var(--raise); color:var(--text); }
+
+.tour-bar { height:3px; border-radius:2px; background:var(--raise); overflow:hidden; margin-bottom:12px; }
+.tour-bar span { display:block; height:100%; background:var(--violet); transition:width .28s ease; }
+
+.tour-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.tour-count { font:var(--t-small); color:var(--muted); white-space:nowrap; }
+.tour-btns { display:flex; gap:8px; }
+.tour-btn { min-height:32px; padding:0 14px; border-radius:var(--r-md); border:1px solid var(--line-2); background:var(--panel);
+  color:var(--text); font:500 13px/1 var(--sans); cursor:pointer; white-space:nowrap; }
+.tour-btn:hover { background:var(--raise); }
+.tour-btn--go { background:var(--btn); color:var(--btn-text); border-color:var(--btn); }
+.tour-btn--go:hover { background:var(--btn); opacity:.88; }
+.tour-btn:focus-visible, .tour-x:focus-visible, .tour-launch:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+
+.tour-launch { position:fixed; left:calc(var(--side) + 14px); bottom:calc(var(--foot) + 12px); z-index:9000;
+  display:inline-flex; align-items:center; gap:7px; height:30px; padding:0 12px; border-radius:999px;
+  border:1px solid var(--line-2); background:var(--panel); color:var(--text); box-shadow:var(--sh-hover);
+  font:500 12px/1 var(--sans); cursor:pointer; }
+.tour-launch:hover { background:var(--raise); }
+.tour-launch-dot { width:7px; height:7px; border-radius:50%; background:var(--violet); }
+
+/* phones: the tip docks to the bottom, the button sits above the bottom bar */
+.tour-root.is-dock .tour-card { left:12px; right:12px; top:auto; bottom:calc(12px + env(safe-area-inset-bottom)); width:auto; transform:none; }
+@media (max-width:767px) { .tour-launch { left:12px; bottom:calc(84px + env(safe-area-inset-bottom)); } }
+
+@media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card, .tour-bar span { transition:none; } }
