@@ -35,8 +35,14 @@ LABELS = {
 def breakeven(root: Path) -> float:
     from core.act.refresh import _breakeven
     from core.engine.workspace import Workspace
-    be = _breakeven(root, Workspace(str(root)).brain())
+    ws = Workspace(str(root))
+    be = _breakeven(root, ws.brain())
     if not be:
+        wfile = Path(root) / "workspace.yaml"
+        meta = (yaml.safe_load(wfile.read_text(encoding="utf-8")) or {}) if wfile.is_file() else {}
+        gm = meta.get("gross_margin") if isinstance(meta, dict) else None
+        if isinstance(gm, (int, float)) and not isinstance(gm, bool) and 0.05 <= float(gm) <= 0.99:
+            return round(1.0 / float(gm), 4)
         raise SystemExit("No break-even ROAS for this brand yet (run the data-analyst retro first).")
     return float(be)
 

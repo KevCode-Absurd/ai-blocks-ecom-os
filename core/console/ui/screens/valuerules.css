@@ -1,0 +1,34 @@
+/* Value rules (screens/valuerules.js) on top of app.css and kit.css. Prefix vr-. Black and white; the only colour is
+   the trading green / red on a bid change (up / down). */
+.vr { display:grid; gap:var(--sp-3); }
+.vr-body { display:grid; gap:12px; }
+.vr-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.vr-rs { font:500 12px var(--sans); color:var(--muted); }
+.vr-lim { font:400 12px var(--sans); color:var(--muted); padding:0 6px; border-radius:4px; background:var(--raise); }
+.vr-tv { overflow-x:auto; }
+.vr-tv td small.vr-dim { display:block; font:400 11.5px var(--sans); color:var(--faint); }
+.vr-adj { font-weight:600; }
+.vr-adj.up { color:var(--pos-ink, var(--pos)); }
+.vr-adj.down { color:var(--neg-ink, var(--neg)); }
+.vr-note { margin:0; font:400 12.5px/1.5 var(--sans); color:var(--muted); }
+.vr-note.err { color:var(--neg-ink, var(--neg)); }
+.vr-imp .k-stats, .vr-read .k-stats { margin:0; }
+.vr-read { display:grid; gap:8px; padding:10px 12px; border-radius:var(--r-md); background:var(--panel-2); }
+.vr-read-h { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.vr-btns { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+.vr-list { display:grid; gap:0; margin:0; padding:0; list-style:none; }
+.vr-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:8px 0; border-top:1px solid var(--line); }
+.vr-list li:first-child { border-top:0; }
+.vr-list li b { font:500 13px var(--sans); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vr-list li span { font:400 12px var(--sans); color:var(--muted); }
+.vr-list li small { grid-column:1 / -1; font:400 12px/1.45 var(--sans); color:var(--muted); }
+.vr-list li small.vr-watch { color:var(--faint); }
+.vr-steps { margin:0 0 4px; padding-left:18px; font:400 12.5px/1.55 var(--sans); color:var(--text); }
+.vr-sheet { display:grid; gap:6px; padding:10px 12px; border-radius:var(--r-md); background:var(--panel-2); }
+.vr-sheet-h { display:flex; gap:8px; align-items:baseline; font:400 12px var(--sans); color:var(--muted); }
+.vr-sheet-h b { font:600 13px var(--sans); color:var(--text); }
+.vr-links { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:0; }
+@media (max-width: 860px) {
+  .vr-btns { justify-content:stretch; }
+  .vr-btns .btn { flex:1 1 auto; }
+}

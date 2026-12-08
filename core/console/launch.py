@@ -217,6 +217,8 @@ def _budget(con, frm: str, to: str) -> dict:
     life = d.groupby("campaign_id").date.agg(first="min", last="max").reset_index()
     life["first"], life["last"] = pd.to_datetime(life["first"]), pd.to_datetime(life["last"])
     camp = _q(con, "SELECT campaign_id, objective, daily_budget FROM raw.meta_campaigns")
+    if camp.empty or "campaign_id" not in camp.columns:
+        return {"value": None, "n": 0}
     life = life.merge(camp, on="campaign_id", how="left")
     life = life[(life["first"] >= pd.Timestamp(frm)) & (life["first"] <= pd.Timestamp(to) - pd.Timedelta(days=14))
                 & life.objective.astype(str).str.contains("SALES|CONVERSION|PRODUCT", case=False)]

@@ -1105,42 +1105,46 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  /* 5 Focused Primary Hubs (100% #hash compatible). Command stays razor-sharp with 4 daily essentials. */
+  /* 5 Focused Primary Hubs with Consolidated Zero-Overlap Subsections (PRD-18, 100% #hash compatible). */
   const ORDER = [
-    // 1. Command (ungrouped top hub — instant daily clarity)
+    // 1. Command (ungrouped top hub - instant daily clarity)
     "brand-overview", "actions", "chat",
-    // 2. Growth Channels
-    "today", "manager", "google-overview", "ret-overview", "creative-static", "mix",
-    // 3. Intelligence
-    "profit", "costs", "brandbrain", "simulator",
-    // 4. Control Plane
+    // 2. Growth Channels (Full D2C Funnel: Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
+    "today", "google-overview", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
+    // 3. Intelligence (Profit/P&L, Costs/Stock, Brand Brain, Simulator, Experiments/Lift)
+    "profit", "costs", "brandbrain", "simulator", "experiment-log",
+    // 4. Control Plane (System, Agents, Campaign Structure, Agency & CRM)
     "control-center", "agent-os", "brand-structure", "agency-matrix",
-    // 5. Workspace
-    "settings", "people", "onboarding",
+    // 5. Workspace (Interactive Guide & Glossary, Settings, People, New Brand Wizard)
+    "guide", "settings", "people", "onboarding",
   ];
   const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Control Plane", "Workspace"];
   const GROUP_OF = {
     // 2. Growth Channels
-    today: "Growth Channels", manager: "Growth Channels", "google-overview": "Growth Channels",
-    "ret-overview": "Growth Channels", "creative-static": "Growth Channels", mix: "Growth Channels",
+    today: "Growth Channels", "google-overview": "Growth Channels", "creative-static": "Growth Channels",
+    "seo-geo": "Growth Channels", "lp-builder": "Growth Channels", "ret-overview": "Growth Channels", mix: "Growth Channels",
     // 3. Intelligence
-    simulator: "Intelligence", profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence",
+    profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence", simulator: "Intelligence", "experiment-log": "Intelligence",
     // 4. Control Plane
     "control-center": "Control Plane", "agent-os": "Control Plane", "brand-structure": "Control Plane", "agency-matrix": "Control Plane",
     // 5. Workspace
-    settings: "Workspace", people: "Workspace", onboarding: "Workspace",
+    guide: "Workspace", settings: "Workspace", people: "Workspace", onboarding: "Workspace",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set(["brand-overview", "manager", "actions", "chat"]);
+  const MOBILE_PRIMARY = new Set(["brand-overview", "today", "actions", "chat"]);
   const SHORT_LABELS = {
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
+    "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
+    guide: "Guide",
   };
   function groupOf(id) {
-    return Object.prototype.hasOwnProperty.call(GROUP_OF, id) ? GROUP_OF[id] : null;
+    const hub = window.AIB_HUBS && window.AIB_HUBS.resolve(id);
+    const key = hub ? hub.hub.id : id;
+    return Object.prototype.hasOwnProperty.call(GROUP_OF, key) ? GROUP_OF[key] : null;
   }
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
@@ -1151,7 +1155,8 @@
   const shown = (x) => { if (typeof x.when !== "function") return true; try { return !!x.when(state); } catch (e) { return false; } };
   function sorted({ all = false } = {}) {
     const seen = new Set();
-    return window.SCREENS.filter((x) => x && x.id && !seen.has(x.id) && seen.add(x.id) && shown(x) && (all || !moneyOff(x.id)))
+    const isChild = (id) => !!(window.AIB_HUBS && window.AIB_HUBS.isChildOnly(id));
+    return window.SCREENS.filter((x) => x && x.id && !isChild(x.id) && !seen.has(x.id) && seen.add(x.id) && shown(x) && (all || !moneyOff(x.id)))
       .sort((a, b) => (ORDER.indexOf(a.id) < 0 ? 8.5 : ORDER.indexOf(a.id)) - (ORDER.indexOf(b.id) < 0 ? 8.5 : ORDER.indexOf(b.id)));
   }
 
@@ -1291,15 +1296,16 @@
       if (gi > 0) rail.append(h("hr", { "aria-hidden": "true" }));
       for (const sc of grp.items) {
         const mob = MOBILE_PRIMARY.has(sc.id);
+        const navLabel = (window.AIB_HUBS && window.AIB_HUBS.labelOf(sc.id)) || sc.label;
         rail.append(h("a", {
           href: "#" + sc.id,
           class: [sc.id === "settings" && "end", mob && "mob-main"],
-          dataset: { id: sc.id, grp: String(gi), nat: String(nat++), short: SHORT_LABELS[sc.id] || sc.label },
-          title: sc.label,
+          dataset: { id: sc.id, grp: String(gi), nat: String(nat++), short: SHORT_LABELS[sc.id] || navLabel },
+          title: navLabel,
         },
           h("span", { class: "ico", html: sc.icon || "", "aria-hidden": "true", style: { display: "contents" } }),
-          h("span", { class: "lbl" }, sc.label),
-          h("span", { class: "lbl-mob", "aria-hidden": "true" }, SHORT_LABELS[sc.id] || sc.label),
+          h("span", { class: "lbl" }, navLabel),
+          h("span", { class: "lbl-mob", "aria-hidden": "true" }, SHORT_LABELS[sc.id] || navLabel),
           h("b", { class: "badge", hidden: true, "aria-hidden": "true" })));
       }
     });
@@ -1342,7 +1348,10 @@
       const a = e.target.closest?.("a[data-id]");
       if (!a || a.dataset.id === state.screen) return;
       clearTimeout(pfTimer);
-      pfTimer = setTimeout(() => prefetchFor(a.dataset.id), 50);
+      pfTimer = setTimeout(() => {
+        if (window.AIB_HUBS) window.AIB_HUBS.prefetch(a.dataset.id);
+        prefetchFor(a.dataset.id);
+      }, 50);
     });
     rail.addEventListener("pointerout", () => clearTimeout(pfTimer));
   }
@@ -1385,39 +1394,46 @@
 
   function routeId() {
     const id = location.hash.slice(1).split("/")[0];
+    if (id && window.AIB_HUBS && window.AIB_HUBS.resolve(id)) return id;
     const list = sorted();
     if (moneyOff(id) && sorted({ all: true }).some((x) => x.id === id)) return id;   // a link to a hidden screen says so
     return list.some((x) => x.id === id) ? id : (list[0] && list[0].id);
   }
 
   async function show({ keep = false } = {}) {
-    const id = routeId(), sc = sorted({ all: true }).find((x) => x.id === id);
+    const id = routeId();
+    const hubHit = window.AIB_HUBS && window.AIB_HUBS.resolve(id);
+    const navId = hubHit ? hubHit.hub.id : id;
+    const sc = sorted({ all: true }).find((x) => x.id === navId) || sorted({ all: true }).find((x) => x.id === id);
     const main = document.getElementById("view") || document.getElementById("main");
-    if (!sc) { empty(main, { title: "No screens loaded", hint: "The screen files did not load. Reload the page.", icon: "error" }); return; }
+    if (!sc && !hubHit) { empty(main, { title: "No screens loaded", hint: "The screen files did not load. Reload the page.", icon: "error" }); return; }
     if (location.hash.slice(1).split("/")[0] !== id) history.replaceState(null, "", "#" + id);
     const my = ++state.token, changed = state.screen !== id;
     state.screen = id;
     const brandHero = id === "brand-overview";
     const today = id === "today";
+    const dispLabel = hubHit ? hubHit.hub.label : sc.label;
     const title = document.getElementById("screen-title");
-    title.textContent = brandHero ? state.brand.name : sc.label;
+    title.textContent = brandHero ? state.brand.name : dispLabel;
     title.closest(".head").classList.toggle("head--today", brandHero || today);
     document.getElementById("head-brand-avatar").hidden = !brandHero;
-    document.getElementById("today-ads-link").hidden = !today || !sorted().some((screen) => screen.id === "manager");
+    document.getElementById("today-ads-link").hidden = !today;
     // Other screens keep the brand and section as breadcrumbs beside their title.
-    const crumbs = document.getElementById("crumbs"), grp = groupOf(id);
+    const crumbs = document.getElementById("crumbs"), grp = groupOf(navId);
     if (crumbs) {
       crumbs.hidden = brandHero;
       crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
     }
     const sinfo = document.getElementById("screen-info");
-    if (sinfo) sinfo.replaceChildren(...(sc.about ? [info(fmt.cur(sc.about), { label: "About this screen" })] : []));
-    const usesDates = !!sc.dates;   // only screens that read ctx.range show the range bar
+    const aboutVal = (sc && sc.about) || (hubHit && hubHit.hub.about) || null;
+    if (sinfo) sinfo.replaceChildren(...(aboutVal ? [info(fmt.cur(aboutVal), { label: "About this screen" })] : []));
+    const usesDates = hubHit ? window.AIB_HUBS.usesDates(hubHit) : !!(sc && sc.dates);   // only screens that read ctx.range show the range bar
     if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
-    document.title = state.brand ? `${sc.label} · ${state.brand.name} · D2C OS` : `${sc.label} · AI Blocks D2C OS`;
+    const docLabel = hubHit && hubHit.leafTab.id !== hubHit.hub.id ? `${hubHit.leafTab.label} · ${hubHit.hub.label}` : dispLabel;
+    document.title = state.brand ? `${docLabel} · ${state.brand.name} · D2C OS` : `${docLabel} · AI Blocks D2C OS`;
     for (const a of document.querySelectorAll("#rail a")) {
-      const cur = a.dataset.id === id;
+      const cur = a.dataset.id === navId;
       cur ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
       if (cur) {
         const sec = a.closest(".rail-sec");
@@ -1429,7 +1445,7 @@
       }
     }
     const moreBtn = document.getElementById("rail-more");
-    if (moreBtn) moreBtn.classList.toggle("on", !MOBILE_PRIMARY.has(id));
+    if (moreBtn) moreBtn.classList.toggle("on", !MOBILE_PRIMARY.has(navId));
     tip.hide();
     progress(true);
     const page = h("div", { class: "page", "data-screen": id });
@@ -1438,32 +1454,14 @@
     if (soft) { old.classList.add("stale"); page.classList.add("next"); main.append(page); }
     else { main.replaceChildren(page); if (changed) scrollTop(); }
     try {
-      if (moneyOff(id)) empty(page, { title: "Hidden by the owner", hint: "Costs and profit are private on this console.", icon: "empty" });
+      if (moneyOff(id) && !hubHit) empty(page, { title: "Hidden by the owner", hint: "Costs and profit are private on this console.", icon: "empty" });
       else {
-        await sc.render(page, ctx());
-        if (changed && my === state.token && usesDates) maybeRefreshPage(id);
-        const CONSOLIDATED = {
-          approvals: ["#actions", "Actions Queue"],
-          sources: ["#control-center/env", "Control Plane"],
-          setup: ["#control-center", "Control Plane"],
-          data: ["#control-center/sync", "Control Plane"],
-          learn: ["#brandbrain", "Brand Brain"],
-          lessons: ["#brandbrain", "Brand Brain"],
-          memory: ["#brandbrain", "Brand Brain"],
-          agent: ["#agent-os", "Agent Command"],
-        };
-        if (CONSOLIDATED[id] && my === state.token) {
-          const [href, label] = CONSOLIDATED[id];
-          page.prepend(h("div", {
-            style: {
-              display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap",
-              padding: "9px 13px", marginBottom: "12px", borderRadius: "8px", background: "var(--panel)",
-              border: "1px solid var(--line)", fontSize: "12.5px", color: "var(--muted)",
-            },
-          },
-            h("span", null, `Consolidated into ${label} — this legacy view remains available in Lab & Archive.`),
-            h("a", { class: "btn xs primary", href }, `Open ${label} →`)));
+        if (hubHit) {
+          await window.AIB_HUBS.renderHub(page, ctx(), hubHit, { moneyOff });
+        } else {
+          await sc.render(page, ctx());
         }
+        if (changed && my === state.token && usesDates) maybeRefreshPage(id);
       }
     }
     catch (e) {
@@ -2367,7 +2365,11 @@
     let sel = 0, items = [];
     const close = () => { scrim.remove(); if (prev && prev.focus) prev.focus(); };
     const all = () => [
-      ...sorted().map((sc) => ({ g: groupOf(sc.id) || "Daily", t: sc.label, k: (sc.keywords || "") + " " + (groupOf(sc.id) || "daily"), run: () => (location.hash = "#" + sc.id) })),
+      ...sorted().map((sc) => {
+        const lbl = (window.AIB_HUBS && window.AIB_HUBS.labelOf(sc.id)) || sc.label;
+        return { g: groupOf(sc.id) || "Daily", t: lbl, k: (sc.keywords || "") + " " + (groupOf(sc.id) || "daily"), run: () => (location.hash = "#" + sc.id) };
+      }),
+      ...(window.AIB_HUBS ? window.AIB_HUBS.paletteItems({ moneyOff }) : []),
       ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#actions") })),
       ...(palCampaigns || []).map((c) => ({ g: "Campaign", t: c.campaign, v: fmt.inr(c.profit_after_ads, { sign: true }), vc: c.profit_after_ads < 0 ? "neg-t" : "pos-t",
         run: () => (location.hash = "#profit/" + encodeURIComponent(c.campaign_id)) })),

@@ -4,7 +4,7 @@
    redirect or an error, so numbers, sign-in and actions always come from the server.
    Navigation to "/" is network first (the cached page is the offline fallback). Bundles are cache first: their name
    is their content hash. Change VERSION to drop every cached file on the next visit. */
-const VERSION = "d2c-os-shell-6";
+const VERSION = "d2c-os-shell-7";
 const STATIC = new Set(["/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
   "/apple-touch-icon.png", "/static/favicon.svg"]);
 const BUNDLE = /^\/b\/[0-9a-f]+\.(?:css|js)$/;

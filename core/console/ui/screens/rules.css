@@ -1,0 +1,60 @@
+/* Rules (screens/rules.js) on top of app.css and kit.css (metric header, cards, charts). Prefix rl-.
+   Dense Linear rows: a status dot (accent = checked in code, hollow = guide, grey = off), a hit-count bar. */
+.rl { display:grid; gap:var(--sp-3); }
+.rl-big { min-height:220px; }
+.rl .k-sub.num { font:500 12px var(--sans); color:var(--muted); }
+.rl-q { width:min(220px, 100%); }
+
+/* ------------------------------------------------------------------ the list */
+.rl-list { display:grid; margin:0 calc(-1 * var(--sp-4)); }
+.rl-list > .k-empty { margin:0 var(--sp-4); }
+.rl-head, .rl-r { display:grid; grid-template-columns:8px 40px minmax(0,1fr) minmax(0,.8fr) 96px 56px; align-items:center; gap:12px; padding:0 var(--sp-4); }
+.rl-head { height:28px; margin:0 calc(-1 * var(--sp-4)); border-bottom:1px solid var(--line); font:500 12px var(--sans); color:var(--muted); }
+.rl-head span:nth-child(5), .rl-head span:nth-child(6) { text-align:right; }
+.rl-sec { display:flex; align-items:center; gap:8px; padding:12px var(--sp-4) 4px; font:600 12px var(--sans); color:var(--text); }
+.rl-sec span { font:400 12px var(--sans); color:var(--faint); }
+.rl-r { width:100%; min-height:34px; border:0; border-top:1px solid var(--line); background:transparent; color:var(--text); font:400 13px var(--sans); text-align:left; cursor:pointer; }
+.rl-sec + .rl-r { border-top:0; }
+.rl-r:hover { background:var(--panel-2); }
+.rl-r:focus-visible { outline:none; box-shadow:inset 2px 0 0 var(--accent); background:var(--panel-2); }
+.rl-dot { width:7px; height:7px; border-radius:50%; box-shadow:inset 0 0 0 1.5px var(--muted); }
+.rl-dot.hard { background:var(--accent); box-shadow:none; }
+.rl-dot.off { background:var(--line-2); box-shadow:none; }
+.rl-id { font:500 12px var(--sans); color:var(--muted); }
+.rl-rule { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-decoration:none !important; }
+.rl-nums { display:flex; gap:6px; min-width:0; overflow:hidden; }
+.rl-num { display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 6px; border-radius:4px; background:var(--raise); font:400 11.5px var(--sans); color:var(--muted); white-space:nowrap; min-width:0; overflow:hidden; text-decoration:none !important; }
+.rl-num span { overflow:hidden; text-overflow:ellipsis; }
+.rl-num b { font:500 11.5px var(--sans); color:var(--text); }
+.rl-more { font:400 11.5px var(--sans); color:var(--faint); align-self:center; }
+.rl-hit { display:grid; grid-template-columns:minmax(0,1fr) 28px; align-items:center; gap:6px; }
+.rl-hit i { display:block; height:4px; border-radius:2px; background:linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / var(--w, 0%) 100%, var(--raise); }
+.rl-hit b { font:500 12px var(--sans); color:var(--text-2); text-align:right; }
+.rl-last { text-align:right; font:400 12px var(--sans); color:var(--muted); }
+.rl-last.stop::before { content:"▼ "; font-size:8px; color:var(--down); }
+
+/* ------------------------------------------------------------------ what it has learned */
+.rl-acct { display:grid; gap:var(--sp-3); }
+.rl-ul { list-style:none; margin:0 calc(-1 * var(--sp-4)); padding:0; display:grid; }
+.rl-ul li { display:flex; gap:10px; padding:7px var(--sp-4); border-top:1px solid var(--line); font:400 13px var(--sans); min-width:0; }
+.rl-ul li:first-child { border-top:0; }
+.rl-ul li:hover { background:var(--panel-2); }
+.rl-ul li span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rl-ul li time { flex:none; width:52px; font:400 12px var(--sans); color:var(--muted); }
+.rl-ul .k-tipped, .rl-ul li { text-decoration:none !important; }
+
+/* ------------------------------------------------------------------ the drawer */
+.drawer .rl-dfull { margin:0 0 var(--sp-4); font:400 13px/1.55 var(--sans); color:var(--text); }
+.drawer .rl-dnums { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:var(--sp-3); margin:0 0 var(--sp-4); }
+.drawer .rl-dnums div { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); }
+.drawer .rl-dnums dt { font:500 12px var(--sans); color:var(--muted); }
+.drawer .rl-dnums dd { margin:2px 0; font:500 16px var(--sans); }
+.drawer .rl-dnums small { font:400 11.5px var(--sans); color:var(--faint); }
+.drawer .rl-dnote { margin:var(--sp-4) 0 0; font:400 12px var(--sans); color:var(--muted); }
+
+@media (max-width:860px) {
+  .rl-head { display:none; }
+  .rl-r { grid-template-columns:8px 36px minmax(0,1fr) 52px; grid-template-areas:"d i r l" ". . n n" ". . h h"; row-gap:4px; padding-top:8px; padding-bottom:8px; }
+  .rl-dot { grid-area:d; } .rl-id { grid-area:i; } .rl-rule { grid-area:r; white-space:normal; } .rl-last { grid-area:l; } .rl-nums { grid-area:n; flex-wrap:wrap; } .rl-hit { grid-area:h; max-width:200px; }
+  .rl-q { width:100%; }
+}

@@ -37,6 +37,8 @@ _OL = re.compile(r"^\s*\d+\.\s+(.*)$")
 _SEP = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _CODE = re.compile(r"`([^`]+)`")
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_IMG = re.compile(r"^!\[([^\]]*)\]\(([^)\s]+)\)\s*$")
+_SAFE_IMG = re.compile(r"^(https?://|/static/)")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _EM = re.compile(r"(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])")
 _SAFE_URL = re.compile(r"^(https?://|/|#|mailto:)")
@@ -158,6 +160,13 @@ def render(md: str) -> dict:
             continue
         if not line.strip():
             flush()
+            continue
+        mi = _IMG.match(line.strip())
+        if mi:
+            flush()
+            alt, src = html.escape(mi.group(1), quote=True), html.escape(mi.group(2), quote=True)
+            if _SAFE_IMG.match(mi.group(2)):
+                emit(f'<figure class="g-fig"><img class="g-img" src="{src}" alt="{alt}" loading="lazy"><figcaption>{alt}</figcaption></figure>')
             continue
         if line.lstrip().startswith("|"):
             if para or lst:
@@ -300,6 +309,18 @@ code { padding:1px 5px; border-radius:var(--r-xs); background:var(--raise); font
 mark { background:color-mix(in oklab, var(--violet) 22%, transparent); color:inherit; border-radius:2px; }
 .g-toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); padding:8px 12px; border-radius:var(--r-lg); background:var(--panel);
   color:var(--text); font:500 13px var(--sans); box-shadow:var(--sh-float); }
+.g-fig { margin:12px 0 16px; border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; background:var(--panel); }
+.g-img { width:100%; height:auto; display:block; cursor:zoom-in; }
+.g-fig figcaption { padding:6px 10px; font-size:12px; color:var(--muted); border-top:1px solid var(--line); }
+.g-calc { margin:16px 0 22px; padding:14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); }
+.g-calc h3 { margin:0 0 6px; font:600 14px var(--sans); }
+.g-calc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; margin-top:8px; }
+.g-calc label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+.g-calc input { height:30px; padding:0 8px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--bg); color:var(--text); font:500 13px var(--sans); }
+.g-calc-res { display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; padding-top:8px; border-top:1px solid var(--line); font-size:13px; }
+.g-calc-res b { color:var(--text); }
+.g-zoom { position:fixed; inset:0; background:rgba(0,0,0,.78); display:flex; align-items:center; justify-content:center; padding:24px; z-index:999; cursor:zoom-out; }
+.g-zoom img { max-width:96vw; max-height:92vh; border-radius:8px; box-shadow:0 16px 48px rgba(0,0,0,.5); }
 @media (max-width:820px) {
   .g-wrap { display:block; }
   .g-side { position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); padding:14px 16px; }
@@ -398,6 +419,33 @@ JS = r"""
     }, { rootMargin: "0px 0px -75% 0px" });
     $$(".g-sec > .g-h", main).forEach(function (hd) { io.observe(hd); });
   }
+  // click-to-zoom screenshots + live ROAS/POAS calculator
+  main.addEventListener("click", function (e) {
+    var img = e.target && e.target.classList && e.target.classList.contains("g-img") ? e.target : null;
+    if (!img) return;
+    var ov = document.createElement("div");
+    ov.className = "g-zoom";
+    var big = document.createElement("img");
+    big.src = img.src; big.alt = img.alt || "";
+    ov.appendChild(big);
+    ov.addEventListener("click", function () { ov.remove(); });
+    document.body.appendChild(ov);
+  });
+  var cAov = $("#gc-aov"), cCost = $("#gc-cost"), cSp = $("#gc-spend"), cOrd = $("#gc-ord"), cOut = $("#gc-out");
+  function runCalc() {
+    if (!cOut) return;
+    var aov = Math.max(1, Number(cAov.value) || 0), cost = Math.min(99, Math.max(1, Number(cCost.value) || 0));
+    var sp = Math.max(1, Number(cSp.value) || 0), ord = Math.max(0, Number(cOrd.value) || 0);
+    var m = (100 - cost) / 100, rev = aov * ord, gp = rev * m, roas = rev / sp, poas = gp / sp, be = 1 / m, pa = gp - sp;
+    cOut.textContent = "";
+    [["Break-even ROAS", be.toFixed(2) + "x"], ["ROAS", roas.toFixed(2) + "x"], ["POAS", poas.toFixed(2) + "x"], ["Profit after ads", Math.round(pa).toLocaleString()]].forEach(function (pair) {
+      var spn = document.createElement("span");
+      spn.appendChild(document.createTextNode(pair[0] + ": "));
+      var b = document.createElement("b"); b.textContent = pair[1]; spn.appendChild(b); cOut.appendChild(spn);
+    });
+  }
+  [cAov, cCost, cSp, cOrd].forEach(function (inp) { if (inp) inp.addEventListener("input", runCalc); });
+  runCalc();
   // narrow screens: contents start closed
   if (matchMedia("(max-width:820px)").matches) { var d = $("details", toc); if (d) d.open = false; }
   if (location.hash) {   // a reload keeps the anchor, not the old scroll position
@@ -455,12 +503,23 @@ def html_page() -> str:
 <div class="g-wrap">
   <aside class="g-side" aria-label="Guide contents">
     <a class="g-back" href="/">Back to the console</a>
+    <a class="g-back" href="/#guide">Open Interactive Guide Hub</a>
     <input id="g-q" class="g-search" type="search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off">
     <nav class="g-toc">{_toc(g["toc"])}</nav>
   </aside>
   <main class="g-main">
     <h1>{inline(g["title"])}</h1>
     <div class="g-intro">{g["intro"]}</div>
+    <section class="g-calc" aria-label="Interactive ROAS and POAS calculator">
+      <h3>Interactive ROAS, POAS &amp; Break-Even Calculator</h3>
+      <div class="g-calc-grid">
+        <label>Avg Order Value<input id="gc-aov" type="number" value="1800" min="1"></label>
+        <label>Product + Ship + Fees %<input id="gc-cost" type="number" value="45" min="1" max="99"></label>
+        <label>Ad Spend<input id="gc-spend" type="number" value="10000" min="1"></label>
+        <label>Orders<input id="gc-ord" type="number" value="18" min="0"></label>
+      </div>
+      <div class="g-calc-res" id="gc-out"></div>
+    </section>
     <p class="g-none">Nothing in the guide matches. Try a shorter word.</p>
     {g["body"]}
   </main>
