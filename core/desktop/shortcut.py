@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from core.desktop import APP_NAME
+from core.desktop import APP_NAME, TOWN
 
 
 def start_menu_dir() -> Path:
@@ -24,7 +24,7 @@ def target(repo: Path, home: Path) -> dict:
     pyw = py.with_name("pythonw.exe")
     from core.desktop.icon import cached_ico
     ico = cached_ico(Path(home) / "app.ico")
-    return {"target": str(pyw if pyw.exists() else py), "args": "-m core.desktop", "cwd": str(repo), "icon": str(ico)}
+    return {"target": str(pyw if pyw.exists() else py), "args": "-m core.desktop" + ("" if TOWN else " --os"), "cwd": str(repo), "icon": str(ico)}
 
 
 PS = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:AIB_LNK);$s.TargetPath=$env:AIB_TARGET;"

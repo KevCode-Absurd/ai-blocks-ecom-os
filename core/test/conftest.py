@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("ECOMOS_AI_OFF", "1")
-os.environ.setdefault("ECOMOS_PDF_OFF", "1")   # no test starts a browser to print a PDF (core/engine/account_history.py)
+os.environ.setdefault("ECOMOS_PDF_OFF", "1")
+os.environ.setdefault("AIB_DESKTOP_VARIANT", "os")   # desktop tests pin one app; test_desktop_town.py checks the choice itself   # no test starts a browser to print a PDF (core/engine/account_history.py)
 
 REPO = Path(__file__).resolve().parents[2]
 

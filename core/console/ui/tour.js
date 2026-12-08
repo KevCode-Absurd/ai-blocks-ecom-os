@@ -279,6 +279,7 @@
     wait(currentScreen, 8000).then(function (scr) {
       if (!scr) return;
       if (!forced && (scr === "onboarding" || scr === "setup")) return;   // let a new brand finish setup first
+      if (!forced && scr === "town") return;   // D2C Town opens on its town: the morning round is the intro (Tour button still works)
       start(0);
     });
   }

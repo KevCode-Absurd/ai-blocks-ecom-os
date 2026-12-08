@@ -205,7 +205,7 @@ def test_start_menu_shortcut_only_when_asked_and_values_through_env(tmp_path, mo
     monkeypatch.setattr(shortcut.sys, "platform", "win32")
     r = shortcut.add(tmp_path, tmp_path / "home", runner=runner)
     assert r["ok"] and r["path"].endswith("AI Blocks D2C OS.lnk")
-    assert "Start Menu" in seen["env"]["AIB_LNK"] and seen["env"]["AIB_ARGS"] == "-m core.desktop"
+    assert "Start Menu" in seen["env"]["AIB_LNK"] and seen["env"]["AIB_ARGS"] == "-m core.desktop --os"   # Town is the default app; the OS shortcut asks for --os
     assert seen["env"]["AIB_CWD"] == str(tmp_path) and Path(seen["env"]["AIB_ICON"]).is_file()
     assert str(tmp_path) not in " ".join(seen["cmd"])          # nothing from outside goes into the command text
     monkeypatch.setattr(shortcut.sys, "platform", "linux")

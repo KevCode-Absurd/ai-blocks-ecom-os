@@ -1107,6 +1107,8 @@
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   /* 5 Focused Primary Hubs with Consolidated Zero-Overlap Subsections (PRD-18, 100% #hash compatible). */
   const ORDER = [
+    // 0. A look's own first screens (the Town look sets window.AIB_NAV_FIRST = ["town"]; core/console/ui_town/)
+    ...(window.AIB_NAV_FIRST || []),
     // 1. Command (ungrouped top hub - instant daily clarity)
     "brand-overview", "actions", "chat",
     // 2. Growth Channels (Full D2C Funnel: Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
@@ -1132,7 +1134,7 @@
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set(["brand-overview", "today", "actions", "chat"]);
+  const MOBILE_PRIMARY = new Set([...(window.AIB_NAV_FIRST || []), "brand-overview", "today", "actions", "chat"]);   // the town look adds "town"
   const SHORT_LABELS = {
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
@@ -1431,7 +1433,8 @@
     if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
     const docLabel = hubHit && hubHit.leafTab.id !== hubHit.hub.id ? `${hubHit.leafTab.label} · ${hubHit.hub.label}` : dispLabel;
-    document.title = state.brand ? `${docLabel} · ${state.brand.name} · D2C OS` : `${docLabel} · AI Blocks D2C OS`;
+    const appN = window.AIB_APP_NAME || "D2C OS";   // the town look sets "D2C Town"
+    document.title = state.brand ? `${docLabel} · ${state.brand.name} · ${appN}` : `${docLabel} · AI Blocks ${appN}`;
     for (const a of document.querySelectorAll("#rail a")) {
       const cur = a.dataset.id === navId;
       cur ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");

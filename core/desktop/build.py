@@ -1,6 +1,6 @@
 """Build the Windows app: a PyInstaller one-folder build, zipped.
 
-    python -m core.desktop build [--version X.Y.Z] [--keep]
+    python -m core.desktop build [--version X.Y.Z] [--keep] [--variant os]
 
 Output: dist/AIBlocks-D2C-OS-<version>-win64.zip holding AIBlocks-D2C-OS/AI Blocks D2C OS.exe and its
 app/ folder (Python, the window engine's .NET parts, pandas, duckdb, and a clean copy of core/ as source files). The
@@ -25,13 +25,13 @@ import time
 import zipfile
 from pathlib import Path
 
-from core.desktop import APP_NAME, state
+from core.desktop import APP_NAME, TOWN, state
 from core.desktop.icon import write_ico
 
 REPO = state.repo_root()
 DIST = REPO / "dist"
 WORK = DIST / ".desktop-build"
-FOLDER = "AIBlocks-D2C-OS"
+FOLDER = "AIBlocks-D2C-Town" if TOWN else "AIBlocks-D2C-OS"   # the default is AI Blocks D2C Town; --variant os: D2C OS
 CONTENTS = "app"
 
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "test", "tests"}
@@ -126,7 +126,7 @@ def check(folder: Path) -> dict:
     core = f"{CONTENTS}/core"
     agents = f"{CONTENTS}/agents"
     need = [f"{APP_NAME}.exe", f"{core}/console/serve.py", f"{core}/console/ui/index.html", f"{core}/console/guide.md",
-            f"{core}/desktop/app.py", f"{core}/sim/static"]
+            f"{core}/desktop/app.py", f"{core}/sim/static"] + ([f"{core}/console/ui_town/index.html"] if TOWN else [])
     missing = [n for n in need if not any(f == n or f.startswith(n + "/") for f in files)]
     bad = [f for f in files if FORBIDDEN.search(f) and not f.startswith(f"{core}/") and not f.startswith(f"{agents}/")]
     bad += [f for f in files if (f.startswith(f"{core}/") or f.startswith(f"{agents}/")) and SKIP_FILE.search(f) and not f.endswith(".pyc")]
@@ -179,6 +179,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m core.desktop build", description=__doc__.split("\n")[0])
     ap.add_argument("--version", help="X.Y.Z (default: the pack version)")
     ap.add_argument("--keep", action="store_true", help="keep PyInstaller's work folder")
+    ap.add_argument("--variant", choices=["os", "town"], default="town",
+                    help="town (default): AI Blocks D2C Town; os: AI Blocks D2C OS (read when core.desktop loads, from this flag)")
     a = ap.parse_args(argv)
     if a.version and not state.SEMVER.match(a.version):
         ap.error("--version must look like 1.5.0")

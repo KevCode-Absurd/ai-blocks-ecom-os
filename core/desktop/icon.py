@@ -14,6 +14,12 @@ from pathlib import Path
 
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 PURPLE = (124, 58, 237)          # #7C3AED
+GREEN = (36, 138, 84)            # #248A54, AI Blocks D2C Town (the town's grass)
+try:
+    from core.desktop import TOWN as _TOWN
+except Exception:   # icon.py run on its own
+    _TOWN = False
+BG = GREEN if _TOWN else PURPLE
 WHITE = (255, 255, 255)
 DIM = 0.35                       # the half-lit dots: white at 35% over the purple
 
@@ -31,7 +37,7 @@ UNIT, PITCH, DOT, START, RADIUS = 32.0, 3.6, 3.1, 3.6, 7.0
 def _colour(kind: str) -> tuple[int, int, int]:
     if kind == "F":
         return WHITE
-    return tuple(round(w * DIM + p * (1 - DIM)) for w, p in zip(WHITE, PURPLE))
+    return tuple(round(w * DIM + p * (1 - DIM)) for w, p in zip(WHITE, BG))
 
 
 def _sample(u: float, v: float, scale: float, rounded: bool) -> tuple[tuple[int, int, int], float]:
@@ -39,13 +45,13 @@ def _sample(u: float, v: float, scale: float, rounded: bool) -> tuple[tuple[int,
     if rounded:
         cx, cy = min(max(u, RADIUS), UNIT - RADIUS), min(max(v, RADIUS), UNIT - RADIUS)
         if (u - cx) ** 2 + (v - cy) ** 2 > RADIUS * RADIUS:
-            return PURPLE, 0.0
+            return BG, 0.0
     mu, mv = (u - UNIT / 2) / scale + UNIT / 2, (v - UNIT / 2) / scale + UNIT / 2   # back onto the scale-1 mark
     col, row = int((mu - START) // PITCH), int((mv - START) // PITCH)
     if 0 <= col < 7 and 0 <= row < 7 and mu >= START and mv >= START:
         if (mu - START) - col * PITCH < DOT and (mv - START) - row * PITCH < DOT and MARK[row][col] != ".":
             return _colour(MARK[row][col]), 1.0
-    return PURPLE, 1.0
+    return BG, 1.0
 
 
 def _pixels(n: int, scale: float = 1.0, rounded: bool = True, ss: int = 3) -> list[bytearray]:
@@ -101,15 +107,18 @@ def cached_ico(folder: Path) -> Path:
     import hashlib
     folder = Path(folder)
     tag = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
-    path = folder / f"app-{tag}.ico"
+    kind = "app-town" if _TOWN else "app"
+    path = folder / f"{kind}-{tag}.ico"
     if path.is_file() and path.stat().st_size > 0:
         return path
-    for old in folder.glob("app-*.ico"):   # an older design
+    for old in folder.glob(f"{kind}-*.ico"):   # an older design of this app's icon
+        if kind == "app" and old.name.startswith("app-town-"):
+            continue
         try:
             old.unlink()
         except OSError:
             pass
-    tmp = folder / f"app-{tag}.ico.tmp"
+    tmp = folder / f"{kind}-{tag}.ico.tmp"
     write_ico(tmp)
     tmp.replace(path)
     return path

@@ -23,7 +23,7 @@ import traceback
 import webbrowser
 from pathlib import Path
 
-from core.desktop import APP_NAME, state
+from core.desktop import APP_NAME, START_PATH, TOWN, state
 
 
 def process_start() -> float:
@@ -733,7 +733,7 @@ class App:
         if self.server.error or self.server.httpd is None:
             self.window.load_html(error_page(self.server.error or "The console did not answer."))
             return
-        self.window.load_url(self.server.url + "/")
+        self.window.load_url(self.server.url + START_PATH)
 
     # ---- window events
     def on_loaded(self) -> None:
@@ -958,7 +958,7 @@ def window_icon(home: Path) -> str | None:
     try:
         if not getattr(sys, "frozen", False):
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIBlocks.D2COS.Dev")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIBlocks.D2CTown.Dev" if TOWN else "AIBlocks.D2COS.Dev")
         from core.desktop.icon import cached_ico
         shared = Path(os.environ.get("LOCALAPPDATA") or home) / "AIBlocks" / "icon-cache"   # one per user, any app folder
         try:
@@ -1002,6 +1002,8 @@ def main(argv=None) -> int:
     ap.add_argument("--debug", action="store_true", help="the window engine's developer tools")
     ap.add_argument("--timing", help="write timings (ms after start) to this JSON file")
     ap.add_argument("--add-shortcut", action="store_true", help="add the app to the Start menu (Windows) and exit")
+    ap.add_argument("--town", action="store_true", help="AI Blocks D2C Town, the default: the town look (read when core.desktop loads)")
+    ap.add_argument("--os", action="store_true", help="AI Blocks D2C OS: the black and white look (read when core.desktop loads)")
     a = ap.parse_args(argv)
     home = state.app_home()
     _log_to_file(home)

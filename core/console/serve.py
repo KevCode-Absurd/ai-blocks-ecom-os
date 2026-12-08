@@ -90,10 +90,14 @@ from core.console import bundle as speed
 from core.pack import setup
 
 UI = Path(__file__).with_name("ui")
+# AI Blocks D2C Town (core/desktop, --town): the same console under /town/, in the town look. ui_town/ holds the town
+# shell (index.html, town.css, town.js, its art); every other file it asks for (lib.js, kit.js, screens/*) is the
+# console's own from ui/, so both looks run the same screens on the same data.
+TOWN_UI = Path(__file__).with_name("ui_town")
 FONTS = Path(__file__).resolve().parents[1] / "sim" / "static"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml",
          ".woff2": "font/woff2", ".txt": "text/plain", ".json": "application/json", ".png": "image/png",
-         ".webmanifest": "application/manifest+json"}
+         ".webmanifest": "application/manifest+json", ".webp": "image/webp", ".jpg": "image/jpeg"}
 # The installable app (PWA): the phone's browser reads the manifest and its icons before anyone signs in, so they are
 # served without a sign-in (no brand data in them). sw.js, the service worker, is scoped to the whole site.
 PWA_PUBLIC = {"/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png"}
@@ -439,6 +443,26 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
 
         def _static(self, path: str, q: dict | None = None):
             rel = path.lstrip("/") or "index.html"
+            if rel == "town":   # the town's files are relative to /town/
+                return self._redirect("/town/")
+            if rel.startswith("town/"):   # the town look: its own file when ui_town/ has it, else the console's
+                sub = rel[5:] or "index.html"
+                f = (TOWN_UI / sub).resolve()
+                if TOWN_UI.resolve() in f.parents and f.is_file() and f.suffix in TYPES:
+                    if sub == "index.html":
+                        return self._send(200, f.read_bytes(), "text/html", "no-store", headers=[("Pragma", "no-cache")])
+                    tag = speed.etag(f.stat())
+                    if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+                        self._code = 304
+                        self.send_response(304)
+                        self.send_header("ETag", tag)
+                        self.send_header("Cache-Control", "no-cache")
+                        self.end_headers()
+                        return None
+                    return self._send(200, f.read_bytes(), TYPES[f.suffix], "no-cache", headers=[("ETag", tag)])
+                if sub in ("index.html", "sw.js") or sub.startswith("b/"):
+                    return self._send(404, {"error": "not found"})
+                rel = sub
             if rel == "favicon.ico":   # browsers ask for /favicon.ico even with <link rel="icon">; answer fast from memory
                 fav = FONTS / "favicon.svg"
                 if fav.is_file():

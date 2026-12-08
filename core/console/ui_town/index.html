@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Blocks D2C Town</title>
+<meta name="application-name" content="AI Blocks D2C Town">
+<meta name="apple-mobile-web-app-title" content="D2C Town">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000" id="theme-color">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<!-- AI Blocks D2C Town: the same console (every screen, the same data) in the town look. The console's own files
+     (lib.js, kit.js, hubs.js, screens/*) load from /town/<file>, which the server answers from core/console/ui/.
+     Town-only files live in core/console/ui_town/: town.css (the look), roads.js (where people may walk), town.js. -->
+<script>
+  // The Town look puts its own screen first and opens on it.
+  window.AIB_NAV_FIRST = ["town"]; window.AIB_APP_NAME = "D2C Town";
+  document.documentElement.setAttribute("data-look", "town");
+  if (!location.hash || location.hash === "#") history.replaceState(null, "", "#town");
+</script>
+<script>
+  // Theme before first paint: saved choice, else the computer's setting. No light flash in dark mode.
+  // The phone's status bar takes the page colour, and follows the theme switch.
+  (function () {
+    var t = null, root = document.documentElement, m = document.getElementById("theme-color");
+    try { t = localStorage.getItem("aib-theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    root.setAttribute("data-theme", t);
+    function bar() { if (m) m.setAttribute("content", root.getAttribute("data-theme") === "dark" ? "#0c1426" : "#f6f3e8"); }
+    bar();
+    if (window.MutationObserver) new MutationObserver(bar).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  })();
+</script>
+<script>
+  // kit.js preferences before first paint: density and motion (no jump when the page draws)
+  (function () {
+    try { var p = JSON.parse(localStorage.getItem("aib-prefs") || "{}") || {};
+      if (p.density === "compact") document.documentElement.setAttribute("data-density", "compact");
+      if (p.motion === "less") document.documentElement.setAttribute("data-motion", "less"); } catch (e) {}
+  })();
+</script>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="hubs.css">
+<link rel="stylesheet" href="screens/guide_hub.css">
+<link rel="stylesheet" href="screens/brand_overview.css">
+<link rel="stylesheet" href="screens/meta_ops.css">
+<link rel="stylesheet" href="screens/brandbrain.css">
+<link rel="stylesheet" href="screens/google_overview.css">
+<link rel="stylesheet" href="screens/creative_static.css">
+<link rel="stylesheet" href="screens/ret_overview.css">
+<link rel="stylesheet" href="screens/levers.css">
+<link rel="stylesheet" href="screens/today.css">
+<link rel="stylesheet" href="screens/profit.css">
+<link rel="stylesheet" href="screens/mix.css">
+<link rel="stylesheet" href="screens/costs.css">
+<link rel="stylesheet" href="screens/actions.css">
+<link rel="stylesheet" href="screens/manager.css">
+<link rel="stylesheet" href="screens/buyer.css">
+<link rel="stylesheet" href="screens/settings.css">
+<link rel="stylesheet" href="screens/simulator_v2.css">
+<link rel="stylesheet" href="screens/agent_os.css">
+<link rel="stylesheet" href="screens/control_center.css">
+<link rel="stylesheet" href="screens/os_hubs.css">
+<link rel="stylesheet" href="screens/channels.css">
+<link rel="stylesheet" href="screens/models.css">
+<link rel="stylesheet" href="screens/notifications.css">
+<link rel="stylesheet" href="screens/people.css">
+<link rel="stylesheet" href="screens/chat.css">
+<link rel="stylesheet" href="tour.css">
+<link rel="stylesheet" href="town.css">
+<script defer src="lib.js"></script>
+<script defer src="kit.js"></script>
+<script defer src="hubs.js"></script>
+<script defer src="screens/guide_hub.js"></script>
+<script defer src="screens/brand_overview.js"></script>
+<script defer src="screens/meta_ops.js"></script>
+<script defer src="screens/brandbrain.js"></script>
+<script defer src="screens/google_overview.js"></script>
+<script defer src="screens/creative_static.js"></script>
+<script defer src="screens/ret_overview.js"></script>
+<script defer src="screens/levers.js"></script>
+<script defer src="screens/today.js"></script>
+<script defer src="screens/profit.js"></script>
+<script defer src="screens/mix.js"></script>
+<script defer src="screens/actions.js"></script>
+<script defer src="screens/buyer.js"></script>
+<script defer src="screens/manager.js"></script>
+<script defer src="screens/simulator_v2.js"></script>
+<script defer src="screens/simulator.js"></script>
+<script defer src="screens/costs.js"></script>
+<script defer src="screens/agent_os.js"></script>
+<script defer src="screens/control_center.js"></script>
+<script defer src="screens/channels.js"></script>
+<script defer src="screens/models.js"></script>
+<script defer src="screens/notifications.js"></script>
+<script defer src="screens/settings.js"></script>
+<script defer src="screens/people.js"></script>
+<script defer src="screens/chat.js"></script>
+<script defer src="screens/os_hubs.js"></script>
+<script defer src="roads.js"></script>
+<script defer src="town.js"></script>
+<script defer src="tour_steps.js"></script>
+<script defer src="tour.js"></script>
+<script defer src="access.js"></script>
+</head>
+<body>
+<div class="aib-boot" id="aib-boot" aria-hidden="true">
+  <div class="aib-boot-in">
+    <div class="aib-blocks"><i></i><i></i><i></i><i></i></div>
+    <span class="aib-boot-t">AI Blocks D2C Town</span>
+    <span class="aib-boot-s">Waking up the town…</span>
+  </div>
+</div>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+  <aside class="side" aria-label="Navigation">
+    <header class="top">
+      <a class="mark" href="#brand-overview" aria-label="Home"><span class="mk-av" id="brand-av" aria-hidden="true">D</span><span class="brand-name" id="brand-name">D2C OS</span></a>
+      <button class="cmd" id="cmd" type="button" aria-label="Jump to a screen, campaign or action (Ctrl K)" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+        <span class="cmd-t">Search or jump</span>
+        <span class="cmd-k" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+      </button>
+      <i class="progress" id="progress" aria-hidden="true"></i>
+    </header>
+    <nav class="rail" id="rail" aria-label="Screens"></nav>
+    <footer class="side-f hdr-right" id="hdr-right">
+      <a class="agent-pill" id="agent-pill" href="#agent-os" hidden><i></i><span>Agents</span></a>
+      <a class="health-pill" id="health-pill" href="#control-center" title="System health, API keys, MCP servers & sync"><i></i><span>System</span></a>
+      <span class="grow"></span>
+      <a class="icon-btn" id="guide-shortcut" href="#guide" aria-label="Interactive Guide & Glossary" title="Interactive Guide & Glossary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.7 2.4c-.8.4-1.2.9-1.2 1.8v.3"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
+      </a>
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch theme">
+        <svg class="theme-to-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+        <svg class="theme-to-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 15a8.7 8.7 0 0 1-11.4-11.4A8.8 8.8 0 1 0 20.4 15Z"/></svg>
+      </button>
+      <a class="table-pill" id="on-table" href="#actions" hidden></a>
+      <span class="clock" id="clock" aria-hidden="true"></span>
+    </footer>
+  </aside>
+  <div class="tape" id="tape" role="region" aria-label="The agent's latest moves"><div class="tape-track" id="tape-track"></div></div>
+  <main class="screen" id="main" tabindex="-1">
+    <div class="head">
+      <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+      <div class="head-identity">
+        <span class="mk-av" id="head-brand-avatar" aria-hidden="true" hidden></span>
+        <div class="head-copy">
+          <h1 id="screen-title"></h1>
+          <span id="screen-info"></span>
+        </div>
+      </div>
+      <span class="span num" id="range-text" aria-live="polite"></span>
+      <div class="range" id="range" role="group" aria-label="Date range"></div>
+      <div class="exp-wrap" id="export-wrap"></div>
+      <a class="btn primary" id="today-ads-link" href="#manager" hidden>Ads Manager
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+      </a>
+    </div>
+    <div class="view" id="view"></div>
+  </main>
+  <footer class="status" id="status" aria-label="Agent status"></footer>
+</div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

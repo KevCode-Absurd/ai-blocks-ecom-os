@@ -34,12 +34,13 @@ def app_home() -> Path:
     env = os.environ.get("AIB_DESKTOP_HOME")
     if env:
         return Path(env)
+    from core.desktop import TOWN   # the Town app keeps its own settings, lock and window place
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        return base / "AIBlocks" / "D2C-OS"
+        return base / "AIBlocks" / ("D2C-Town" if TOWN else "D2C-OS")
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "AIBlocks D2C OS"
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "aiblocks-d2c-os"
+        return Path.home() / "Library" / "Application Support" / ("AIBlocks D2C Town" if TOWN else "AIBlocks D2C OS")
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / ("aiblocks-d2c-town" if TOWN else "aiblocks-d2c-os")
 
 
 def repo_root() -> Path:
