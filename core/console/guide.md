@@ -1050,3 +1050,85 @@ Who can open this console, with which role, and what each role may change.
 **How we work it out.** Roles, each with everything below it: viewer, editor, guide, owner. Each person gets their own link. The owner can hide costs and profit from some people.
 
 **How to use it.** Give the least role that does the job. Remove a person to end their link.
+
+## Full-Funnel Growth Desks {#growth-desks}
+
+Every D2C growth channel and studio lives inside one consolidated workspace with sub-tabs, so there is zero overlap between sections.
+
+### Meta Guardrails {#meta-guardrails}
+
+Built-in safety checks integrated directly into Meta Ads Overview, Ads Manager, and Creative Studio.
+
+- **Setup Leak Check:** Flags broken landing URLs, out-of-stock SKUs still receiving spend, expired promo copy, and default Meta settings that waste budget.
+- **72h New-Ad Shield:** Protects freshly launched ads during their first 72 hours so normal early variance never triggers a premature pause.
+- **Drop Diagnosis & Hypothesis Killer:** Separates media fatigue from non-media issues (broken size curve, site downtime, checkout drop) before you touch bids.
+
+![Meta Ads workspace with integrated MetaGuard checks](/static/guide-shots/meta-ads.png)
+
+### Google Ads {#google-ads}
+
+Search, Performance Max, Standard Shopping, Demand Gen, and GA4 Search Bridge in one workspace.
+
+- **Overview:** Compare Google-attributed vs overall store impact across all 5 Google campaign buckets.
+- **Keywords & Negatives:** Mine search terms, cut wasted clicks with negative keyword lists, and build 4-tier search blueprints.
+- **Feed & Bidding Audit:** Rewrite Merchant Center titles, audit RSA headlines, and check bidding targets.
+
+### Creative Studio {#creative-studio}
+
+One workspace for all ad production grounded in your Brand Brain: **Static Ads**, **Video Ads**, **Influencers & UGC**, and **Google Ad Copy**.
+
+- **Static Ads:** Run Static Sprints, Recreate Winner, Tweak a Winner, PDP 12-Slot sets, and Photoshoot briefs.
+- **Influencers & UGC:** Discover creators, score past UGC performance, track outreach deals, and manage contracts.
+- **Google Ad Copy:** Generate compliant RSA headlines and PMax copy ready for export.
+
+### Video Ads {#video-ads}
+
+The 6-stage Video Ad pipeline inside **Creative Studio > Video Ads**.
+
+1. Pick product, buyer avatar, and winning angle from Brand Brain.
+2. Generate hook packs and full UGC/founder scripts.
+3. Review scene-by-scene storyboards.
+4. Select or upload AI avatars and render video clips.
+5. Hand off directly into Meta Ads > Launch Studio as a paused draft.
+
+![Creative Studio Video Ads 6-stage pipeline](/static/guide-shots/creative-video.png)
+
+### SEO and AEO/GEO {#seo-aeo-geo}
+
+Win both Google organic search and AI-answer engines (ChatGPT, Perplexity, Google AI Overviews).
+
+- **AEO / GEO (AI Search):** Plan high-intent buyer queries, inspect where AI cites you vs competitors, and track citation outreach.
+- **Technical Audit:** Run live crawl, metadata, schema, and indexability checks, and generate your store's `llms.txt` index.
+- **Content Studio:** Generate brand-voice, fact-checked SEO articles and collection copy ready to export.
+
+![SEO and AEO/GEO workspace](/static/guide-shots/seo-geo.png)
+
+### Landing Pages and CRO {#landing-pages-cro}
+
+Turn paid and organic clicks into profitable orders.
+
+- **Page Builder & Cloner:** Build 5 proven D2C funnel page types, clone reference URLs, and export Shopify OS 2.0 sections grounded in Brand Brain.
+- **CRO & Heatmaps:** Audit above-the-fold clarity, import heatmap signals, and prioritize conversion experiments.
+- **Site Speed:** Benchmark Core Web Vitals (LCP, INP, CLS), generate safe speed fixes, and roll back with one click.
+
+![Landing Pages and CRO workspace](/static/guide-shots/lp-builder.png)
+
+### Retention Desk {#retention-desk}
+
+Grow repeat customer revenue across Email, Automated Flows, SMS, WhatsApp, and Push.
+
+- **Overview & Calendar:** Verify Klaviyo, WhatsApp Business, and OneSignal connections, spot missing core flows, and plan your monthly calendar.
+- **Email Studio:** Generate brand-kit HTML emails with live preview, fact-checking, and one-click revision.
+- **Automated Flows:** Plan and generate Welcome, Abandoned Cart, Browse, Post-Purchase, and Winback sequences.
+- **SMS, WhatsApp & Push:** Write short, compliant messages with character/segment counts and lint checks.
+
+![Retention workspace](/static/guide-shots/retention.png)
+
+### Coherence Loop {#coherence-loop}
+
+Located inside **Brand Brain > Coherence Loop**. Compares live Ads, Landing Pages, Emails, and SEO pages against your Brand Brain so offers, prices, shipping promises, and claims stay aligned across the entire funnel.
+
+### Agency and CRM {#agency-crm}
+
+Located inside **Agency & CRM**. Combines the Multi-Brand Portfolio Matrix (1-click workspace switching across clients) with full Agency Sales CRM: Sales Today, Pipeline, Sales Calls & Scorecards, Rep Coaching, Sales Learning, Contracts, Client Onboarding, and Access Checklists.
+

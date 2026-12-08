@@ -456,8 +456,12 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
                 landing_page_views, add_to_cart, initiate_checkout, purchases, purchase_value, is_promo_day
             FROM main.meta_daily_insights
             WHERE level='account' AND date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
-        store = con.execute(f"""SELECT date, revenue, gross_profit, orders FROM safe.orders_daily
-            WHERE date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
+        import duckdb
+        try:
+            store = con.execute(f"""SELECT date, revenue, gross_profit, orders FROM safe.orders_daily
+                WHERE date BETWEEN ? AND ?{f} ORDER BY date""", [frm, to]).df()
+        except duckdb.CatalogException:
+            store = pd.DataFrame(columns=["date", "revenue", "gross_profit", "orders"])
         for c in ("revenue", "gross_profit", "orders"):
             store[c] = pd.to_numeric(store[c], errors="coerce").fillna(0.0).astype(float)
         acct_num_cols = ("spend", "impressions", "reach", "link_clicks", "landing_page_views",
@@ -468,7 +472,11 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
         w_fallback = win
         if w_fallback is None and last_wh_str:
             _, w_fallback = _gp_ratio(con, str(pd.Timestamp(last_wh_str) - pd.Timedelta(days=29))[:10], last_wh_str)
-        tier = con.execute("SELECT any_value(margin_mode) FROM main.orders_enriched").fetchone()[0]
+        try:
+            row_tier = con.execute("SELECT any_value(margin_mode) FROM main.orders_enriched").fetchone()
+            tier = row_tier[0] if row_tier else None
+        except duckdb.CatalogException:
+            tier = None
     finally:
         con.close()
     num = ["spend", "impressions", "reach", "link_clicks", "landing_page_views", "add_to_cart", "initiate_checkout", "purchases",

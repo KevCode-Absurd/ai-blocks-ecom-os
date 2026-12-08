@@ -1,3 +1,4 @@
+\* Conformance 2026-12-08: launch._budget handles empty raw.meta_campaigns without changing adsMode or publish invariants.
 ---- MODULE GP5_LaunchCapiSim ----
 EXTENDS Naturals
 

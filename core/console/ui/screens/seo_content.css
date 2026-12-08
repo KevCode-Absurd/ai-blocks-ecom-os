@@ -1,0 +1,25 @@
+/* Content, Comparison & Interactive Free-Tool Studio (screens/seo_content.js). Prefix sc-. */
+.sc-wrap { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); }
+.sc-form { display:grid; gap:10px; }
+.sc-form-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; align-items:end; }
+.sc-fl { display:grid; gap:4px; font:500 11.5px var(--sans); color:var(--muted); min-width:0; }
+.sc-fl .field { width:100%; }
+
+.sc-wb-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); }
+.sc-wb-grid { display:grid; grid-template-columns:1fr 1fr; gap:var(--sp-3); align-items:start; }
+.sc-pane { display:grid; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); min-width:0; }
+
+.sc-ta { width:100%; min-height:320px; padding:10px 12px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--bg); color:var(--text); font:400 12.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; resize:vertical; }
+.sc-ta:focus { outline:none; border-color:var(--violet); box-shadow:0 0 0 3px color-mix(in srgb, var(--violet) 18%, transparent); }
+
+.sc-iframe { width:100%; min-height:460px; border:1px solid var(--line); border-radius:var(--r-md); background:#ffffff; }
+.sc-pre { margin:0; padding:12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 11.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color:var(--text-2); white-space:pre-wrap; word-break:break-word; max-height:460px; overflow:auto; }
+
+.sc-checks { display:grid; gap:8px; }
+.sc-chk-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); font:400 12.5px var(--sans); }
+.sc-tw { overflow:auto; border:1px solid var(--line); border-radius:var(--r-md); max-height:440px; }
+.sc-tw table.t td { white-space:normal; max-width:260px; }
+
+@media (max-width:980px) {
+  .sc-wb-grid { grid-template-columns:minmax(0, 1fr); }
+}
