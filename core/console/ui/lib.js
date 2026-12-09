@@ -1112,7 +1112,7 @@
     // 2. Growth Channels (Full D2C Funnel: Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
     "today", "google-overview", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
     // 3. Intelligence (Profit/P&L, Costs/Stock, Brand Brain, Simulator, Experiments/Lift)
-    "profit", "costs", "brandbrain", "simulator", "experiment-log",
+    "profit", "costs", "brandbrain", "simulator", "oracle", "experiment-log",
     // 4. Control Plane (System, Agents, Campaign Structure, Agency & CRM)
     "control-center", "agent-os", "brand-structure", "agency-matrix",
     // 5. Workspace (Interactive Guide & Glossary, Settings, People, New Brand Wizard)
@@ -1126,7 +1126,7 @@
     today: "Growth Channels", "google-overview": "Growth Channels", "creative-static": "Growth Channels",
     "seo-geo": "Growth Channels", "lp-builder": "Growth Channels", "ret-overview": "Growth Channels", mix: "Growth Channels",
     // 3. Intelligence
-    profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence", simulator: "Intelligence", "experiment-log": "Intelligence",
+    profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence", simulator: "Intelligence", oracle: "Intelligence", "experiment-log": "Intelligence",
     // 4. Control Plane
     "control-center": "Control Plane", "agent-os": "Control Plane", "brand-structure": "Control Plane", "agency-matrix": "Control Plane",
     // 5. Workspace
@@ -1150,7 +1150,7 @@
   }
   const state = { brand: null, range: null, screen: null, token: 0, impact: undefined, money: true };
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
-  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder", "founder-stock", "history"]);
+  const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder", "founder-stock", "history", "oracle"]);
   const moneyOff = (id) => state.money === false && MONEY_SCREENS.has(id);
 
   /** a screen may set when(state) -> false to stay out of the nav for this brand (Founder: state.brand.founder_mode) */

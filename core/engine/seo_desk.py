@@ -34,7 +34,6 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path

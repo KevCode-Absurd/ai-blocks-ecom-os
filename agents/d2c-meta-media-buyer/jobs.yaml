@@ -72,5 +72,5 @@ jobs:
     cadence: daily
     steps:
       - {skill: signal-qa, scripts: [signal_check.py]}
-      - {skill: decision-planner, scripts: [build_tickets.py]}
+      - {skill: decision-planner, scripts: [build_tickets.py, oracle_daily.py]}
       - {skill: record-keeper, scripts: [card_outcomes.py, learnings_seed.py, build_report.py, export_dashboard.py, build_owner_report.py]}

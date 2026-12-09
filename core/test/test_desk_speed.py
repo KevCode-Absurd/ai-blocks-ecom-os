@@ -164,6 +164,11 @@ def test_api_cache_lru_and_generation():
 # ------------------------------------------------------------------ the server
 @pytest.fixture
 def brand(tmp_path, monkeypatch):
+    return make_brand(tmp_path, monkeypatch)
+
+
+def make_brand(tmp_path, monkeypatch):
+    """A tiny brand folder with the console's data calls stubbed (shared with other server tests)."""
     monkeypatch.setattr("core.knowledge.embed.api_key", lambda *a, **k: None)
     root = tmp_path / "clients" / "brand-x"
     (root / "memory").mkdir(parents=True)

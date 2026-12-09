@@ -7,7 +7,9 @@ import http.client
 import sys
 from pathlib import Path
 
-from core.test.test_desk_speed import _get, _server, brand  # noqa: F401  (brand is a fixture)
+import pytest
+
+from core.test.test_desk_speed import _get, _server, make_brand
 
 UI = Path(__file__).resolve().parents[1] / "console" / "ui_town"
 
@@ -39,8 +41,13 @@ def test_town_ui_ships_its_shell_roads_and_art():
     assert (UI / "art" / "day-1536.webp").is_file() and (UI / "art" / "night-1536.webp").is_file()
 
 
-def test_town_look_is_served_under_town(brand, monkeypatch):  # noqa: F811
-    srv = _server(brand, monkeypatch)
+@pytest.fixture
+def town_brand(tmp_path, monkeypatch):
+    return make_brand(tmp_path, monkeypatch)
+
+
+def test_town_look_is_served_under_town(town_brand, monkeypatch):
+    srv = _server(town_brand, monkeypatch)
     try:
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=20)
         r, body = _get(c, "/town")
