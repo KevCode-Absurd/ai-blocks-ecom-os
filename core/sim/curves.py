@@ -271,8 +271,16 @@ def _optimal(f: dict, be: float, base: float) -> float:
         return lo
     if f["b"] >= 1.0 - 1e-9:
         return hi if f["a"] > be else lo
-    s = (f["a"] * f["b"] / be) ** (1.0 / (1.0 - f["b"]))
-    return float(np.clip(s, lo, hi))
+    if hi <= 0 or be <= 0:
+        return hi
+    # s = (a * b / be) ** (1 / (1 - b)), worked in logs and clipped before exp: with b near 1 the power is huge
+    # and the plain form overflows (OverflowError), which took down the whole Budget Curves screen.
+    log_s = (np.log(f["a"]) + np.log(f["b"]) - np.log(be)) / (1.0 - f["b"])
+    if log_s >= np.log(hi):
+        return float(hi)
+    if lo > 0 and log_s <= np.log(lo):
+        return float(lo)
+    return float(np.clip(np.exp(log_s), lo, hi))
 
 
 def _verdict(f: dict, be: float, alt: float) -> tuple[str, str, float]:

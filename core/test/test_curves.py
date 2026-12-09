@@ -115,3 +115,17 @@ def test_no_spend_spread_falls_back_to_pooled():
     assert f["elasticity_b"] == out["pooled_elasticity"]
     assert out["pooled_elasticity"] == pytest.approx(0.5, abs=0.05)
     assert f["roas_expected_now"] == pytest.approx(400 / np.sqrt(3000), rel=0.1)    # level still its own
+
+
+def test_optimal_spend_does_not_overflow_when_b_is_near_one():
+    # b just under 1 makes the power 1 / (1 - b) huge; the plain closed form raised OverflowError and broke the screen.
+    f = {"a": 3.6, "b": 0.9995, "hi": 9000.0}
+    assert C._optimal(f, 1.79, 3000.0) == 6000.0                  # profitable: capped at 2x today's spend
+    assert C._optimal({**f, "a": 1.2}, 1.79, 3000.0) == 750.0    # under break-even: floored at 0.25x
+
+
+@pytest.mark.parametrize("a,b", [(379.5, 0.5), (40.0, 0.7), (8.0, 0.85), (2.0, 0.3)])
+def test_optimal_spend_matches_the_closed_form(a, b):
+    f, be, base = {"a": a, "b": b, "hi": 20000.0}, BE, 4000.0
+    want = float(np.clip((a * b / be) ** (1 / (1 - b)), 0.25 * base, min(2 * base, 20000.0)))
+    assert C._optimal(f, be, base) == pytest.approx(want, rel=1e-9)
