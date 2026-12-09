@@ -1107,8 +1107,6 @@
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
   /* 5 Focused Primary Hubs with Consolidated Zero-Overlap Subsections (PRD-18, 100% #hash compatible). */
   const ORDER = [
-    // 0. A look's own first screens (the Town look sets window.AIB_NAV_FIRST = ["town"]; core/console/ui_town/)
-    ...(window.AIB_NAV_FIRST || []),
     // 1. Command (ungrouped top hub - instant daily clarity)
     "brand-overview", "actions", "chat",
     // 2. Growth Channels (Full D2C Funnel: Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
@@ -1120,6 +1118,8 @@
     // 5. Workspace (Interactive Guide & Glossary, Settings, People, New Brand Wizard)
     "guide", "settings", "people", "onboarding",
   ];
+  // A look's own first screens go first (the Town look sets window.AIB_NAV_FIRST = ["town"]; core/console/ui_town/)
+  ORDER.unshift(...(window.AIB_NAV_FIRST || []));
   const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Control Plane", "Workspace"];
   const GROUP_OF = {
     // 2. Growth Channels
