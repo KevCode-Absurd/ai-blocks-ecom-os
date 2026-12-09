@@ -47,6 +47,7 @@ import yaml
 from core import env_util
 from core.connect import ad_channels
 from core.engine import blended, brand_brain, coherence, desk_common
+from core.memory.warehouse import open_db
 
 _GOOGLE_RULES = desk_common.load_template_json("google_ads", "rules.json")
 
@@ -968,7 +969,7 @@ def _sync_channel_spend_duckdb(root: Path) -> dict[str, Any]:
     db_path = Path(root) / "warehouse.duckdb"
     if not db_path.is_file():
         return {"rebuilt": False, "reason": "warehouse.duckdb not present"}
-    con = duckdb.connect(str(db_path))
+    con = open_db(str(db_path))
     try:
         con.execute("BEGIN")
         res = blended.build_tables(con, root)

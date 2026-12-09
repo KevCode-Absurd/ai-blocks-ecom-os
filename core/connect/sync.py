@@ -22,11 +22,11 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-import duckdb
 import pandas as pd
 
 from core.connect import calendar_draft, connections, meta_mcp
 from core.connect.landing import merge_rows, read
+from core.memory.warehouse import open_db
 
 
 def metered(name: str, root: Path, fn, *a, **k):
@@ -244,7 +244,7 @@ def gold_check(root: Path, sheet: pd.DataFrame, tolerance_pct: float = 3.0) -> d
 # ------------------------------------------------------------------ checks
 
 def checks(root: Path, conn: dict, today: date) -> dict:
-    con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+    con = open_db(str(root / "warehouse.duckdb"), read_only=True)
     try:
         out: dict = {}
         # 1. Meta: every day's campaigns add up to the account (a short page from Meta would show here)
@@ -566,7 +566,7 @@ def _fast_upsert_raw_window(
     with matching schema. Returns upserted row count, or None to fall back to dlt (new table or new columns)."""
     if not db.exists():
         return None
-    con = duckdb.connect(str(db))
+    con = open_db(str(db))
     try:
         cols_info = con.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_schema='raw' AND table_name=? ORDER BY ordinal_position",
@@ -723,7 +723,7 @@ def load_window(root: Path, touched: dict, structure: bool = False) -> dict:
         counts |= {t: n for t, n in (pipe.last_trace.last_normalize_info.row_counts or {}).items() if not t.startswith("_dlt")}
     removed = {}
     if cleanup and db.exists():
-        con = duckdb.connect(str(db))
+        con = open_db(str(db))
         try:
             have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='raw'").fetchall()}
             for table, lo, hi, keep in cleanup:

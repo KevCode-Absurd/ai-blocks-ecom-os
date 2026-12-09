@@ -150,9 +150,9 @@ def detect(root: Path, today: date | None = None, w=None) -> list[dict]:
         p = Path(root) / "warehouse.duckdb"
         if not p.exists():
             return []
-        import duckdb
+        from core.memory.warehouse import open_db
         try:
-            w = duckdb.connect(str(p), read_only=True)
+            w = open_db(str(p), read_only=True)
         except Exception:
             return []
     k = knobs(root)

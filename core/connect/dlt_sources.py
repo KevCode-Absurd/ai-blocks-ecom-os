@@ -19,10 +19,10 @@ import os
 from pathlib import Path
 
 import dlt
-import duckdb
 import pandas as pd
 
 from core.connect.landing import join_cols, read, row_hash
+from core.memory.warehouse import open_db
 
 os.environ.setdefault("RUNTIME__DLTHUB_TELEMETRY", "false")
 
@@ -73,7 +73,7 @@ def breakdown_key(cols: list[str]) -> list[str]:
 def _existing_hashes(db: Path, table: str) -> dict[str, str]:
     if not db.exists():
         return {}
-    con = duckdb.connect(str(db), read_only=True)
+    con = open_db(str(db), read_only=True)
     try:
         ok = con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema='raw' AND table_name=?", [table]).fetchone()
         return dict(con.execute(f'SELECT _row_key, _row_hash FROM raw."{table}"').fetchall()) if ok else {}
@@ -219,7 +219,7 @@ def prune(brand_root: Path, db: Path) -> dict[str, int]:
     out = {}
     if not db.exists():
         return out
-    con = duckdb.connect(str(db))
+    con = open_db(str(db))
     try:
         for rel, (table, key) in STORE_FILES.items():
             path = brand_root / "inputs" / rel

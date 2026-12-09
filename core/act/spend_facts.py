@@ -115,8 +115,8 @@ def recompute(root, t: dict, con=None, current: float | None = None, now: dateti
             out["errors"].append("no warehouse")
             return out
         try:
-            import duckdb
-            con = duckdb.connect(str(db), read_only=True)
+            from core.memory.warehouse import open_db
+            con = open_db(str(db), read_only=True)
         except Exception as e:
             out["errors"].append(f"warehouse: {type(e).__name__}")
             return out

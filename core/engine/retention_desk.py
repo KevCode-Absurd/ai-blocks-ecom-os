@@ -3301,8 +3301,8 @@ def _duck(root: Path):
     if not db.is_file():
         return None
     try:
-        import duckdb
-        return duckdb.connect(str(db), read_only=True)
+        from core.memory.warehouse import open_db
+        return open_db(str(db), read_only=True)
     except Exception:
         return None
 

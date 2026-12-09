@@ -14,6 +14,8 @@ from typing import Any
 
 import duckdb
 
+from core.memory.warehouse import open_db
+
 SCHEMA = [
     """create table if not exists oracle_versions (
         version varchar primary key, made_at timestamp, champion boolean, params_json varchar, report_json varchar)""",
@@ -39,7 +41,7 @@ def connect(root: Path, tries: int = 10) -> duckdb.DuckDBPyConnection:
     last: Exception | None = None
     for _ in range(tries):
         try:
-            con = duckdb.connect(str(path(root)))
+            con = open_db(str(path(root)))
             for s in SCHEMA:
                 con.execute(s)
             return con

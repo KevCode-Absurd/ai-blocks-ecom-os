@@ -6,7 +6,8 @@ Two layers in one file:
   main.*  the core tables below. The money tables are rebuilt from raw.* on every sync by core/memory/models.py;
           the app tables (decision_ledger, experiments, eval_runs, ...) are only ever appended to.
 
-All math on these tables runs in Python/SQL, never in a model. Every connection is capped at 2 GB of memory.
+All math on these tables runs in Python/SQL, never in a model. Every connection is capped at 2 GB of memory (1 GB when
+read-only) and 4 threads.
 
 Usage:
     python -m core.memory.warehouse init clients/brand-01/warehouse.duckdb
@@ -15,7 +16,10 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -23,6 +27,8 @@ import duckdb
 
 SCHEMA_VERSION = "0.2"
 MEMORY_LIMIT = "2GB"
+READ_ONLY_MEMORY_LIMIT = "1GB"   # reads only; a bigger job spills to the temp folder instead of failing
+THREADS = 4                      # DuckDB's default is every core, each with its own working memory
 MARGIN_MODES = "('POAS_EXACT','POAS_ESTIMATED','ROAS_MER_FALLBACK')"
 
 _METRICS = """
@@ -329,6 +335,32 @@ DERIVED_TABLES = ("meta_daily_insights", "meta_monthly_insights", "meta_creative
                   "sku_cogs_master", "category_margins", "sales_calendar", "store_monthly_report", "shipments")
 
 
+def tune(con: duckdb.DuckDBPyConnection, read_only: bool = False, path: str | Path = ":memory:") -> duckdb.DuckDBPyConnection:
+    """Cap memory and threads. DuckDB keeps these per open file, so every connection to one file in this process
+    shares them; a read-only file spills to a folder of its own under the OS temp folder (always writable)."""
+    sets = [f"SET memory_limit = '{READ_ONLY_MEMORY_LIMIT if read_only else MEMORY_LIMIT}'", f"SET threads = {THREADS}"]
+    if read_only and str(path) != ":memory:":
+        tag = hashlib.sha1(str(Path(path).resolve()).lower().encode()).hexdigest()[:12]
+        tmp = Path(tempfile.gettempdir()) / "aib-duckdb" / f"{os.getpid()}-{tag}"
+        try:
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        sets.append("SET temp_directory = '" + str(tmp).replace("'", "''") + "'")
+    for sql in sets:
+        try:
+            con.execute(sql)
+        except duckdb.Error:   # e.g. a lower limit while another reader of the same file holds more: keep the current one
+            pass
+    return con
+
+
+def open_db(path: str | Path = ":memory:", read_only: bool = False, config: dict | None = None) -> duckdb.DuckDBPyConnection:
+    """duckdb.connect with the caps above and nothing else: no retry, the same errors as duckdb.connect."""
+    con = duckdb.connect(str(path), read_only=read_only, config=config or {})
+    return tune(con, read_only, path)
+
+
 def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.DuckDBPyConnection:
     if path != ":memory:" and not read_only:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -338,8 +370,7 @@ def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.Du
             time.sleep(delay)
         try:
             con = duckdb.connect(str(path), read_only=read_only)
-            con.execute(f"SET memory_limit = '{MEMORY_LIMIT}'")
-            return con
+            return tune(con, read_only, path)
         except duckdb.ConnectionException as exc:
             last_err = exc
             msg = str(exc).lower()
@@ -348,8 +379,7 @@ def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.Du
                 # reuse compatible mode rather than crashing read endpoints with HTTP 500.
                 try:
                     con = duckdb.connect(str(path), read_only=False)
-                    con.execute(f"SET memory_limit = '{MEMORY_LIMIT}'")
-                    return con
+                    return tune(con, False, path)
                 except Exception:
                     continue
             if "conflicting lock" in msg or "being used by another process" in msg or "could not set lock" in msg:
@@ -364,8 +394,7 @@ def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.Du
     if last_err is not None:
         raise last_err
     con = duckdb.connect(str(path), read_only=read_only)
-    con.execute(f"SET memory_limit = '{MEMORY_LIMIT}'")
-    return con
+    return tune(con, read_only, path)
 
 
 def _cols(con, table: str) -> list[str]:
