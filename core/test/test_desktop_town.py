@@ -59,3 +59,18 @@ def test_town_look_is_served_under_town(brand, monkeypatch):  # noqa: F811
         c.close()
     finally:
         srv.shutdown()
+
+
+def test_town_chat_plays_once_and_streams_to_the_tape():
+    """The chat remembers today's lines (a return visit plays only new ones), every line streams to the top tape,
+    the Town frame hides the status bar and the who-pill, and the tour button can be hidden for good."""
+    ui = Path(__file__).resolve().parents[1] / "console"
+    town = (ui / "ui_town" / "town.js").read_text(encoding="utf-8")
+    assert 'HEARD_KEY = "aib-town-heard"' in town and "playRound(fresh)" in town and "if (!isHeard(beat)) logLine(beat)" in town
+    assert 'new CustomEvent("aib:tape"' in town and "bram:sync@" in town
+    lib = (ui / "ui" / "lib.js").read_text(encoding="utf-8")
+    assert 'addEventListener("aib:tape"' in lib and 'id: "tape-marquee"' in lib and "paintTapeFeed();" in lib
+    css = (ui / "ui_town" / "town.css").read_text(encoding="utf-8")
+    assert ':root[data-look="town"] .status, :root[data-look="town"] #who { display:none !important; }' in css
+    tour = (ui / "ui" / "tour.js").read_text(encoding="utf-8")
+    assert "tour-launch-x" in tour and tour.index("if (!forced && seen()) return;") < tour.index("addLauncher();\n", tour.index("function init"))

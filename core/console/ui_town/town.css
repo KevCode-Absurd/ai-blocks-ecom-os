@@ -56,6 +56,9 @@
 
 /* ------------------------------------------------------------------ type */
 :root[data-look="town"] body { font-family:var(--sans); transition:background .5s, color .5s; }
+/* the Town app keeps its frame quiet: no status bar at the bottom, no "signed in as" pill */
+:root[data-look="town"] { --foot:0px; }
+:root[data-look="town"] .status, :root[data-look="town"] #who { display:none !important; }
 :root[data-look="town"] h1, :root[data-look="town"] h2, :root[data-look="town"] h3, :root[data-look="town"] h4,
 :root[data-look="town"] .num, :root[data-look="town"] td.n, :root[data-look="town"] .btn, :root[data-look="town"] .k-tn { font-family:var(--disp); }
 :root[data-look="town"] h1, :root[data-look="town"] h2, :root[data-look="town"] h3 { letter-spacing:-.01em; }

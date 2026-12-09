@@ -117,24 +117,24 @@ def test_hubs_manifest_assets_exist_and_zero_duplicate_tab_ids():
 
 def test_interactive_guide_screenshots_and_calculator_present():
     expected_shots = [
-        "brand-overview.png",
-        "meta-ads.png",
-        "creative-video.png",
-        "seo-geo.png",
-        "lp-builder.png",
-        "retention.png",
-        "profit.png",
-        "simulator.png",
-        "control-center.png",
+        "brand-overview.webp",
+        "meta-ads.webp",
+        "creative-video.webp",
+        "seo-geo.webp",
+        "lp-builder.webp",
+        "retention.webp",
+        "profit.webp",
+        "simulator.webp",
+        "control-center.webp",
     ]
     missing = [s for s in expected_shots if not (SHOTS_DIR / s).is_file() or (SHOTS_DIR / s).stat().st_size < 5000]
     assert missing == [], f"Missing or empty guide screenshots: {missing}"
 
     html = guide.html_page()
     assert 'id="gc-aov"' in html
-    assert "/static/guide-shots/creative-video.png" in html
-    assert "/static/guide-shots/seo-geo.png" in html
-    assert "/static/guide-shots/lp-builder.png" in html
+    assert "/static/guide-shots/creative-video.webp" in html
+    assert "/static/guide-shots/seo-geo.webp" in html
+    assert "/static/guide-shots/lp-builder.webp" in html
 
     # Zero Unicode em dashes in all new PRD-18 files
     for rel in (

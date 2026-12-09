@@ -2118,6 +2118,43 @@
     }
   }
 
+  /* The tape streams what is happening now: lines the Town's agents say ("aib:tape" events), a running sync, then the
+     latest audit entries. One item shows at a time and the next slides in every few seconds; a new event shows at once.
+     Hovering holds the current item. */
+  const LIVE_FEED = [];
+  let _tapeBase = [], _feedIdx = 0, _feedTimer = null;
+  addEventListener("aib:tape", (e) => {
+    const d = (e && e.detail) || {};
+    if (!d.title || LIVE_FEED.some((x) => x.title === d.title && x.at === d.at)) return;
+    LIVE_FEED.unshift({ at: d.at || new Date().toISOString(), title: d.title, href: d.href, live: true });
+    LIVE_FEED.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    LIVE_FEED.length = Math.min(LIVE_FEED.length, 24);
+    _feedIdx = 0;
+    paintTapeFeed();
+  });
+  function paintTapeFeed() {
+    const box = document.getElementById("tape-marquee");
+    clearTimeout(_feedTimer);
+    if (!box) return;
+    const all = [..._tapeBase.filter((x) => x.live), ...LIVE_FEED, ..._tapeBase.filter((x) => !x.live)].slice(0, 30);
+    if (!all.length) all.push({ at: null, title: "Ready · all sources connected", live: false });
+    if (_feedIdx >= all.length) _feedIdx = 0;
+    const it = all[_feedIdx];
+    const seg = h("a", { href: it.href || "#control-center/audit", class: ["tape-item", "tape-in", it.live && "is-live"], title: it.title },
+      it.at ? h("time", { class: "num" }, shortTime(it.at)) : null,
+      h("span", null, it.title));
+    let rail = box.querySelector(".tape-rail");
+    if (!rail) { rail = h("div", { class: "tape-rail" }); box.append(rail); }
+    rail.replaceChildren(seg);
+    if (all.length > 1) {
+      _feedTimer = setTimeout(() => {
+        const cur = document.getElementById("tape-marquee");
+        if (!(cur && cur.matches(":hover"))) _feedIdx = (_feedIdx + 1) % all.length;
+        paintTapeFeed();
+      }, 4500);
+    }
+  }
+
   let _lastTapeItems = [], _lastSyncInfo = null;
   /** redraw the tape from the last reads (a sync just started): the spinner shows without asking the server again */
   function repaintTape() { renderTapeFromData(null, _lastSyncInfo && { ..._lastSyncInfo, stage: null, message: null }); }
@@ -2167,13 +2204,8 @@
       tickerItems.push({ at: null, title: "Ready · all sources connected", live: false });
     }
 
-    const latestItem = tickerItems[0] || { at: null, title: "All sources connected", live: false };
-    const mkSeg = (it) => h("a", { href: "#control-center/audit", class: ["tape-item", it.live && "is-live"] },
-      it.at ? h("time", { class: "num" }, shortTime(it.at)) : null,
-      h("span", null, it.title));
-
-    const marquee = h("div", { class: "tape-marquee", "aria-label": "Latest activity" },
-      h("div", { class: "tape-rail" }, mkSeg(latestItem)));
+    _tapeBase = tickerItems.filter((x) => x.title !== "Ready · all sources connected");
+    const marquee = h("div", { class: "tape-marquee", id: "tape-marquee", "aria-label": "Latest activity", "aria-live": "off" });
 
     const metaD = src.meta && src.meta.latest ? fmt.date(src.meta.latest) : "—";
     const storeD = src.store && src.store.latest ? fmt.date(src.store.latest) : "—";
@@ -2256,6 +2288,7 @@
       refWrap,
       h("a", { href: "#control-center/audit", class: "tape-log" }, "Audit", h("span", { html: icons.arrow }))
     );
+    paintTapeFeed();
   }
 
   let _sharedLogP = null, _sharedLogAt = 0;
@@ -2381,6 +2414,7 @@
         ? [{ g: "Export", t: "Export Financial Statements & Balance Sheet (.xlsx)", k: "excel pnl balance sheet cash flow gst", run: () => downloadExcel("financials") }]
         : []),
       { g: "View", t: "Switch light or dark", run: () => document.getElementById("theme").click() },
+      ...(window.ConsoleTour ? [{ g: "Help", t: "Take the console tour", k: "tour guide walkthrough help", run: () => window.ConsoleTour.start(0) }] : []),
     ];
     const draw = () => {
       const q = input.value.trim().toLowerCase();

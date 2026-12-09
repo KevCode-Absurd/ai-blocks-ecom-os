@@ -251,7 +251,7 @@
     if (!isOpen) return;
     isOpen = false;
     token++;
-    if (done) markSeen();
+    if (done) { markSeen(); hideLauncher(); }
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("resize", schedule);
     window.removeEventListener("scroll", schedule, true);
@@ -268,14 +268,24 @@
     launcher.setAttribute("aria-label", "Take the console tour");
     launcher.appendChild(el("span", "tour-launch-dot"));
     launcher.appendChild(el("span", null, "Tour"));
-    launcher.addEventListener("click", function () { start(0); });
+    // the small x hides the button for good (the tour stays one search away: Ctrl K, "tour")
+    var x = el("span", "tour-launch-x", "\u2715");
+    x.setAttribute("role", "button");
+    x.setAttribute("aria-label", "Hide the tour button");
+    x.title = "Hide the tour button";
+    launcher.appendChild(x);
+    launcher.addEventListener("click", function (e) {
+      if (e.target === x) { e.stopPropagation(); markSeen(); hideLauncher(); return; }
+      start(0);
+    });
     document.body.appendChild(launcher);
   }
+  function hideLauncher() { if (launcher) { launcher.remove(); launcher = null; } }
 
   function init() {
-    addLauncher();
     var forced = /[?&]tour=1\b/.test(location.search);
-    if (!forced && seen()) return;
+    if (!forced && seen()) return;   // taken or hidden once: no button any more
+    addLauncher();
     wait(currentScreen, 8000).then(function (scr) {
       if (!scr) return;
       if (!forced && (scr === "onboarding" || scr === "setup")) return;   // let a new brand finish setup first

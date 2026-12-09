@@ -41,7 +41,7 @@ SKIP_FILE = re.compile(r"(\.pyc$|\.pyo$|\.log$|\.duckdb|\.wal$|\.sqlite|\.db$|(^
 EXCLUDES = ["tkinter", "_tkinter", "matplotlib", "IPython", "jupyter", "notebook", "pytest", "_pytest", "scipy", "torch",
             "sklearn", "langchain", "langchain_core", "langchain_anthropic", "langchain_openai", "langchain_deepseek",
             "langchain_google_genai", "langgraph", "langsmith", "deepagents", "claude_agent_sdk", "anthropic", "openai",
-            "tiktoken", "google.genai", "google.generativeai", "dlt", "PyInstaller", "setuptools", "pip"]
+            "tiktoken", "google.genai", "google.generativeai", "dlt", "PyInstaller", "setuptools", "pip", "hypothesis"]
 FORBIDDEN = re.compile(r"(^|/)(clients|agency|pack_versions)/|(^|/)\.env($|\.)|\.duckdb|warehouse|(^|/)brand_brain", re.I)
 
 

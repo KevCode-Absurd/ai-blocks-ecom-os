@@ -169,6 +169,10 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
 .tape-item:hover { color:var(--text); text-decoration:none; }
 .tape-item time { color:var(--faint); font-variant-numeric:tabular-nums; }
 .tape-item.is-live { color:var(--text); font-weight:500; }
+.tape-item span { overflow:hidden; text-overflow:ellipsis; }
+.tape-in { animation:tape-in .35s ease-out both; }
+@keyframes tape-in { from { opacity:0; transform:translateY(60%); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce) { .tape-in { animation:none; } }
 .tape-sep { color:var(--faint); opacity:.5; user-select:none; }
 .tape-fresh { flex:none; font:500 11.5px var(--sans); color:var(--muted); padding:2px 8px; border:1px solid var(--line); border-radius:999px; background:var(--bg); white-space:nowrap; }
 .tape-fresh.stale { color:var(--text); border-color:var(--line-2); }

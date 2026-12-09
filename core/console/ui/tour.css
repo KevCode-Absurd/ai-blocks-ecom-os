@@ -37,6 +37,8 @@
   border:1px solid var(--line-2); background:var(--panel); color:var(--text); box-shadow:var(--sh-hover);
   font:500 12px/1 var(--sans); cursor:pointer; }
 .tour-launch:hover { background:var(--raise); }
+.tour-launch-x { margin-left:2px; padding:0 2px; color:var(--faint); font-size:13px; line-height:1; border-radius:4px; }
+.tour-launch-x:hover { color:var(--text); background:var(--raise); }
 .tour-launch-dot { width:7px; height:7px; border-radius:50%; background:var(--violet); }
 
 /* phones: the tip docks to the bottom, the button sits above the bottom bar */

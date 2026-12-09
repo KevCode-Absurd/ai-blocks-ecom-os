@@ -53,6 +53,25 @@
   ];
   const CR = Object.fromEntries(CREW.map((c) => [c.id, c]));
 
+  /* What the town already said today, per brand. A return visit (or a restart) shows those lines at once and plays
+     only what is new, so the round never starts over; a new day starts a new morning round. */
+  const HEARD_KEY = "aib-town-heard";
+  const dayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  const beatKey = (b) => b.key || `${b.who}>${b.to || ""}:${b.say}`;
+  function heardLoad(brand) {
+    try {
+      const h = JSON.parse(localStorage.getItem(HEARD_KEY) || "null");
+      if (h && h.day === dayKey() && h.brand === brand && Array.isArray(h.lines)) return h;
+    } catch (e) { /* a bad entry starts the day afresh */ }
+    return { day: dayKey(), brand, lines: [] };
+  }
+  function heardSave(h) { try { h.lines = h.lines.slice(-60); localStorage.setItem(HEARD_KEY, JSON.stringify(h)); } catch (e) { /* private window */ } }
+  /** every line the town says also streams through the activity tape at the top of the app */
+  const toTape = (beat, at) => {
+    const c = CR[beat.who], to = beat.to && CR[beat.to];
+    try { dispatchEvent(new CustomEvent("aib:tape", { detail: { at, href: beat.link || "#town", title: `${c.n}${to ? " → " + to.n : ""}: ${beat.say}` } })); } catch (e) { /* old webview */ }
+  };
+
   /* Buildings: the art box (for the sign and the click area) and the screen it opens. */
   const BLD = [
     { id: "store", n: "Online store", box: [205, 180, 480, 340], go: "#brand-overview" },
@@ -312,7 +331,7 @@
       S.push({ who: "bram", say: `Tracking check: ${sig.score}/100${sig.status === "BLOCK_SCALE" ? ". No scaling until it's fixed" : ""}.`, link: "#signals", linkN: "Signals" });
       if (prob) S.push({ who: "bram", say: `${prob.title}.`, to: "atlas", link: "#signals", linkN: "Signals" });
     }
-    if (D.sync && D.sync.last_refreshed) S.push({ who: "bram", say: `Data pulled ${D.sync.minutes_since_last != null ? Math.round(D.sync.minutes_since_last) + " min ago" : "today"}. ${D.sync.stale ? "It's stale." : "All fresh."}`, link: "#control-center", linkN: "Sync" });
+    if (D.sync && D.sync.last_refreshed) S.push({ who: "bram", key: `bram:sync@${D.sync.last_refreshed}`, say: `Data pulled ${D.sync.minutes_since_last != null ? Math.round(D.sync.minutes_since_last) + " min ago" : "today"}. ${D.sync.stale ? "It's stale." : "All fresh."}`, link: "#control-center", linkN: "Sync" });
     // 2. the profit keeper closes the numbers
     if (Number.isFinite(+ov.store_revenue)) {
       S.push({ who: "penny", walk: "hq", say: `Last 30 days: ${money(ov.store_revenue)} in store sales, ${money(ov.profit_after_all_ads)} kept after all ads.`, to: "atlas", link: "#profit", linkN: "Profit" });
@@ -468,11 +487,16 @@
     }
 
     // the chat log beside the map
-    function logLine(beat) {
+    function logLine(beat, old) {
       const c = CR[beat.who], to = beat.to && CR[beat.to];
       const li = document.createElement("li");
       li.dataset.who = beat.who;
-      const t = new Date();
+      const t = old && beat.t ? new Date(beat.t) : new Date();
+      if (!old && heard) {
+        heard.lines.push({ who: beat.who, to: beat.to, say: beat.say, link: beat.link, linkN: beat.linkN, key: beatKey(beat), t: t.toISOString() });
+        heardSave(heard);
+      }
+      toTape(beat, t.toISOString());
       li.innerHTML = `<img class="px" src="${ART}hd/${c.s}.png" alt="" width="26" height="34">
         <div><span class="tw-who"><b>${esc(c.n)}</b>${to ? ` <i>→ ${esc(to.n)}</i>` : ""}<time>${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}</time></span>
         <span class="tw-say">${esc(beat.say)}</span>${beat.link ? ` <a href="${beat.link}">${esc(beat.linkN || "Open")} →</a>` : ""}</div>`;
@@ -480,17 +504,19 @@
       const atEnd = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
       lines.appendChild(li);
       while (lines.children.length > 60) lines.firstChild.remove();
-      if (atEnd) lines.scrollTo({ top: lines.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+      if (atEnd) lines.scrollTo({ top: lines.scrollHeight, behavior: reduce || old ? "auto" : "smooth" });
       said[beat.who] = beat.say;
       const last = page.querySelector(`[data-last="${beat.who}"]`); if (last) last.textContent = beat.say;
     }
 
-    let D = null, running = false, stop = false;
-    async function playRound() {
+    let D = null, running = false, stop = false, heard = null;
+    const isHeard = (b) => !!heard && heard.lines.some((l) => l.key === beatKey(b));
+    /** play the given beats (default: the whole round, as a replay). Lines already in the chat are acted, not repeated. */
+    async function playRound(beats) {
       if (running || !D) return;
       running = true; stop = false;
       $("#tw-play").disabled = true; $("#tw-play").textContent = "The round is on…";
-      const beats = script(D);
+      if (!Array.isArray(beats)) beats = script(D);
       for (const beat of beats) {
         if (stop || !page.isConnected) break;
         const a = A[beat.who];
@@ -504,7 +530,7 @@
         }
         if (beat.to && A[beat.to] && beat.to !== "bram") { const b = A[beat.to]; a.face(b.x < a.x ? -1 : 1); b.face(a.x < b.x ? -1 : 1); }
         cap.textContent = "";
-        logLine(beat);
+        if (!isHeard(beat)) logLine(beat);
         await a.say(beat.say);
       }
       // everyone heads home along the roads
@@ -512,7 +538,7 @@
       running = false;
       if (page.isConnected) { $("#tw-play").disabled = false; $("#tw-play").textContent = "▶ Play the round again"; }
     }
-    $("#tw-play").addEventListener("click", playRound);
+    $("#tw-play").addEventListener("click", () => playRound());
     $("#tw-speed").addEventListener("click", (e) => {
       town.speed = town.speed === 1 ? 2 : town.speed === 2 ? 4 : 1;
       e.currentTarget.textContent = town.speed + "×";
@@ -544,13 +570,39 @@
     new MutationObserver(syncArt).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
     // the data, then the round starts on its own
-    D = await load(ctx.api);
+    const show = (data) => {
+      D = data;
+      $("#tw-hud").innerHTML = hud(D);
+      roster(D);
+      const nb = waiting(D).length;
+      $("#tw-log-n").textContent = `${(D.brand && D.brand.name) || "Your brand"} · ${nb} call${nb === 1 ? "" : "s"} waiting`;
+    };
+    const playNew = (wait) => {
+      const fresh = script(D).filter((b) => !isHeard(b));
+      if (fresh.length) setTimeout(() => playRound(fresh), wait);
+      return fresh.length;
+    };
+    show(await load(ctx.api));
     if (!page.isConnected) return;
-    $("#tw-hud").innerHTML = hud(D);
+    heard = heardLoad(String((D.brand && (D.brand.id || D.brand.name)) || ""));
+    for (const l of heard.lines) logLine(l, true);   // what was already said today, at once
+    for (const l of heard.lines) if (l.say) said[l.who] = l.say;
     roster(D);
-    const nb = waiting(D).length;
-    $("#tw-log-n").textContent = `${(D.brand && D.brand.name) || "Your brand"} · ${nb} call${nb === 1 ? "" : "s"} waiting`;
-    setTimeout(playRound, reduce ? 0 : 1400);
+    if (!playNew(reduce ? 0 : 1400)) $("#tw-play").textContent = "▶ Play the round again";
+    // while the town is open, new events join the chat as they happen (a sync, a new call, a changed number)
+    const recheck = async () => {
+      if (!page.isConnected || running || document.hidden) return;
+      const data = await load(ctx.api);
+      if (!page.isConnected) return;
+      show(data);
+      playNew(0);
+    };
+    const onSynced = () => recheck();
+    addEventListener("aib:live-synced", onSynced);
+    (async function watch() {
+      while (page.isConnected) { await sleep(120000); await recheck(); }
+      removeEventListener("aib:live-synced", onSynced);
+    })();
   }
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 20V10l4-3 4 3v10M13 20v-7l3-2 3 2v7M8 13h2M8 16h2"/></svg>';

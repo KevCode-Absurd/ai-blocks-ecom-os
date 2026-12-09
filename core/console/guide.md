@@ -1063,7 +1063,7 @@ Built-in safety checks integrated directly into Meta Ads Overview, Ads Manager, 
 - **72h New-Ad Shield:** Protects freshly launched ads during their first 72 hours so normal early variance never triggers a premature pause.
 - **Drop Diagnosis & Hypothesis Killer:** Separates media fatigue from non-media issues (broken size curve, site downtime, checkout drop) before you touch bids.
 
-![Meta Ads workspace with integrated MetaGuard checks](/static/guide-shots/meta-ads.png)
+![Meta Ads workspace with integrated MetaGuard checks](/static/guide-shots/meta-ads.webp)
 
 ### Google Ads {#google-ads}
 
@@ -1091,7 +1091,7 @@ The 6-stage Video Ad pipeline inside **Creative Studio > Video Ads**.
 4. Select or upload AI avatars and render video clips.
 5. Hand off directly into Meta Ads > Launch Studio as a paused draft.
 
-![Creative Studio Video Ads 6-stage pipeline](/static/guide-shots/creative-video.png)
+![Creative Studio Video Ads 6-stage pipeline](/static/guide-shots/creative-video.webp)
 
 ### SEO and AEO/GEO {#seo-aeo-geo}
 
@@ -1101,7 +1101,7 @@ Win both Google organic search and AI-answer engines (ChatGPT, Perplexity, Googl
 - **Technical Audit:** Run live crawl, metadata, schema, and indexability checks, and generate your store's `llms.txt` index.
 - **Content Studio:** Generate brand-voice, fact-checked SEO articles and collection copy ready to export.
 
-![SEO and AEO/GEO workspace](/static/guide-shots/seo-geo.png)
+![SEO and AEO/GEO workspace](/static/guide-shots/seo-geo.webp)
 
 ### Landing Pages and CRO {#landing-pages-cro}
 
@@ -1111,7 +1111,7 @@ Turn paid and organic clicks into profitable orders.
 - **CRO & Heatmaps:** Audit above-the-fold clarity, import heatmap signals, and prioritize conversion experiments.
 - **Site Speed:** Benchmark Core Web Vitals (LCP, INP, CLS), generate safe speed fixes, and roll back with one click.
 
-![Landing Pages and CRO workspace](/static/guide-shots/lp-builder.png)
+![Landing Pages and CRO workspace](/static/guide-shots/lp-builder.webp)
 
 ### Retention Desk {#retention-desk}
 
@@ -1122,7 +1122,7 @@ Grow repeat customer revenue across Email, Automated Flows, SMS, WhatsApp, and P
 - **Automated Flows:** Plan and generate Welcome, Abandoned Cart, Browse, Post-Purchase, and Winback sequences.
 - **SMS, WhatsApp & Push:** Write short, compliant messages with character/segment counts and lint checks.
 
-![Retention workspace](/static/guide-shots/retention.png)
+![Retention workspace](/static/guide-shots/retention.webp)
 
 ### Coherence Loop {#coherence-loop}
 
