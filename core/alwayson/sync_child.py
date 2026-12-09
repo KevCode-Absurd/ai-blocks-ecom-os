@@ -82,6 +82,9 @@ def _merge_trace(got: dict | None) -> None:
 
 def call(job: str, args: dict, *, on_event=None, timeout: float | None = None):
     """Run one job in a child process and return its result. on_event(ev) gets every event but result and error."""
+    fe = sys.modules.get("core.engine.founder")
+    if fe is not None:   # a sync rewrites the founder report's inputs: let go of its shared per-order base (~2 GB on a
+        fe.clear_base()  # large store) now, so it never sits beside the child's own peak. Built reports stay cached.
     env = {**os.environ, "AIB_SYNC_INPROCESS": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     p = subprocess.Popen(
         [sys.executable, "-m", "core.alwayson.sync_child"], cwd=str(REPO), env=env,

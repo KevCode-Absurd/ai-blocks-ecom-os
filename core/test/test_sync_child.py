@@ -122,3 +122,14 @@ def test_merge_rows_empty_pull_into_a_file_with_rows_still_stops(tmp_path):
     with pytest.raises(TypeError):
         landing.merge_rows(p, pd.DataFrame(columns=["date", "v"]), ["date"], ("2026-10-01", "2026-10-01"), "date")
     assert p.read_bytes() == before
+
+
+def test_a_sync_lets_go_of_the_founder_base(monkeypatch):
+    from core.engine import founder as fe
+    fe._BASE[("x",)] = {"rows": []}
+    monkeypatch.setattr(sync_child.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(OSError("no child here")))
+    try:
+        sync_child.call("sync", {})
+    except Exception:
+        pass
+    assert not fe._BASE
