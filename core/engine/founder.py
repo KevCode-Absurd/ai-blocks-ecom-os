@@ -2365,9 +2365,29 @@ def clear_base() -> None:
         _BASE.clear()
 
 
+_DATA_END: dict = {}   # (root, inputs stamp, today) -> the day; one brand's latest only
+
+
+def data_end(root: Path, stamp: tuple | None = None) -> date:
+    """The day a report with no end date ends on: the newest order or Meta day (today when there is no data). Worked
+    out once per version of the data: it reads every order."""
+    stamp = stamp or _inputs_stamp(root)
+    key = (str(Path(root).resolve()), stamp, date.today().isoformat())
+    hit = _DATA_END.get(key)
+    if hit is None:
+        raw_orders = _load_orders(root)[0]
+        newest = [d for d in (_d(o.get("created_at")) for o in raw_orders) if d] + [d for d, _ in _load_meta(root)]
+        hit = max(newest) if newest else date.today()
+        _DATA_END.clear()
+        _DATA_END[key] = hit
+    return hit
+
+
 def _base_for(root: Path, s: dict, end, light: bool) -> dict:
-    key = (str(Path(root).resolve()), json.dumps(s, sort_keys=True, default=str), str(_d(end) or ""), bool(light),
-           _inputs_stamp(root), date.today().isoformat())
+    stamp = _inputs_stamp(root)
+    # keyed by the day the report really ends, so "no end given" and "ends on the newest data day" share one base
+    key = (str(Path(root).resolve()), json.dumps(s, sort_keys=True, default=str), str(_d(end) or data_end(root, stamp)),
+           bool(light), stamp, date.today().isoformat())
     with _BASE_LOCK:
         _BASE_LAST[0] = time.monotonic()
         hit = _BASE.get(key)

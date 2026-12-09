@@ -807,7 +807,11 @@ def _purchases(fs: dict | None, costing) -> tuple[list[tuple[date | None, str, f
 def _founder_cash(root: Path) -> dict:
     try:
         from core.console import founder_routes
-        rep = founder_routes.build_report(Path(root))
+        from core.engine import founder as engine
+        # cash is a balance as of the report's end day, the same whatever day it starts: ask for that one day, not
+        # every day since the first order (that report carries every order: ~1 GB held on a 428k-order store)
+        end = engine.data_end(Path(root)).isoformat()
+        rep = founder_routes.build_report(Path(root), end, end)
     except Exception as e:
         return {"balance": None, "why": f"The founder report could not be read ({type(e).__name__})."}
     h = rep.get("headline") if isinstance(rep, dict) else None

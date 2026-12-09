@@ -817,3 +817,14 @@ def test_the_base_is_rebuilt_when_the_data_changes_and_let_go_when_idle(brand, m
     fe._BASE_LAST[0] = _t.monotonic() - 1
     fe._drop_idle_base()
     assert not fe._BASE
+
+
+def test_cash_is_the_same_whatever_day_the_report_starts(brand):
+    """The reorder screen reads cash from a one-day report on the data's last day: the same balance as the all-time
+    report, without carrying every order."""
+    full = fe.report(brand)
+    end = fe.data_end(brand).isoformat()
+    assert full["as_of"] == end
+    one = fe.report(brand, start=end, end=end)
+    assert one["headline"]["cash"] == full["headline"]["cash"]
+    assert one["balance_sheet"] == full["balance_sheet"]
