@@ -340,20 +340,37 @@ def build_events(order: dict, cfg: dict, now: float | None = None) -> dict:
 # ---- dry run on a brand's order export ----------------------------------------------------------------------------
 def orders_from_lines(root: str | Path, days: int = 7) -> list[dict]:
     """Normalised orders from inputs/order_lines.csv (hashed customer ids only: no email or phone here)."""
+    import numpy as np
     import pandas as pd
-    d = pd.read_csv(Path(root) / "inputs/order_lines.csv", parse_dates=["order_ts"], dtype={"sku": str, "order_id": str})
-    d = d[d.order_ts > d.order_ts.max() - pd.Timedelta(days=days)]
+    p = Path(root) / "inputs/order_lines.csv"
+    # one read of the columns used (a large store's file is hundreds of MB); a missing key column still raises
+    head = list(pd.read_csv(p, nrows=0).columns)
+    used = ["order_id", "order_ts", "status", "payment_mode", "sku", "product_name", "quantity", "price", "customer_id"]
+    cols = [c for c in head if c in used] + [c for c in ("order_id", "customer_id", "order_ts") if c not in head]
+    every = pd.read_csv(p, usecols=cols, parse_dates=["order_ts"], dtype={"sku": str, "order_id": str})
+    d = every[every.order_ts > every.order_ts.max() - pd.Timedelta(days=days)]
     d = d[~d.status.astype(str).str.lower().isin(UNCONFIRMED)]
-    first = pd.read_csv(Path(root) / "inputs/order_lines.csv", usecols=["order_id", "customer_id", "order_ts"],
-                        parse_dates=["order_ts"], dtype={"order_id": str}).sort_values("order_ts")
+    first = every[["order_id", "customer_id", "order_ts"]].sort_values("order_ts")
+    del every
     idx = first.drop_duplicates("order_id").assign(n=lambda x: x.groupby("customer_id").cumcount() + 1).set_index("order_id").n
+    del first
+    # one pass over the lines, order by order in order_id order (as groupby gives them), lines in file order
+    codes, keys = pd.factorize(d.order_id, sort=True)
+    pos = np.argsort(codes, kind="stable")
+    pos = pos[codes[pos] >= 0]
+    starts = np.flatnonzero(np.r_[True, codes[pos][1:] != codes[pos][:-1]]) if len(pos) else np.array([], dtype=int)
+    sku, title, qty, price = (d[c].tolist() for c in ("sku", "product_name", "quantity", "price"))
     out = []
-    for oid, g in d.groupby("order_id"):
-        pm = str(g.payment_mode.iloc[0] or "")
-        out.append({"order_id": oid, "created_at": g.order_ts.iloc[0].strftime("%Y-%m-%dT%H:%M:%S+05:30"),
+    for s, e in zip(starts, [*starts[1:], len(pos)]):
+        rows = pos[s:e]
+        i = rows[0]
+        oid = keys[codes[i]]
+        pm = str(d.payment_mode.iloc[i] or "")
+        cid = d.customer_id.iloc[i]
+        out.append({"order_id": oid, "created_at": d.order_ts.iloc[i].strftime("%Y-%m-%dT%H:%M:%S+05:30"),
                     "payment": "cod" if COD.search(pm) else "prepaid",
-                    "lines": [{"sku": r.sku, "title": r.product_name, "quantity": r.quantity, "price": r.price} for r in g.itertuples()],
-                    "customer": {"id": g.customer_id.iloc[0]} if pd.notna(g.customer_id.iloc[0]) else {},
+                    "lines": [{"sku": sku[r], "title": title[r], "quantity": qty[r], "price": price[r]} for r in rows],
+                    "customer": {"id": cid} if pd.notna(cid) else {},
                     # a row with no customer id has no order index (NaN): not known to be a first order
                     "customer_order_index": int(idx.get(oid)) if pd.notna(idx.get(oid)) and idx.get(oid) else None})
     return out

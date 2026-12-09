@@ -36,7 +36,7 @@ import io
 import json
 import math
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -143,13 +143,72 @@ def source(root: Path) -> dict:
     f = root / "inputs" / "shipments.csv"
     out = {"connected": False, "route": blk.get("route") or ("csv" if f.exists() else None), "provider": blk.get("provider"),
            "file": "inputs/shipments.csv", "file_exists": f.exists(), "rows": 0, "newest": None, "configured": bool(blk)}
+    st = _warehouse_stats(root)
+    if st is not None:   # counted in the warehouse, nothing loaded
+        n, last = st
+        out.update(connected=True, rows=n, newest=str(last)[:10] if last is not None else None)
+        return out
     d = frame(root)
     if d is not None and len(d):
         out.update(connected=True, rows=int(len(d)), newest=str(d.when.max())[:10] if d.when.notna().any() else None)
     return out
 
 
-def _orders_from_warehouse(root: Path):
+_PG_SQL = ("arg_max(product_group, (price, product_group)) "
+           "FILTER (WHERE price IS NOT NULL AND product_group IS NOT NULL)")
+# the day frame() dates a shipment by: its status date, else its ship date, else its order's first order date
+_WHEN_SQL = """SELECT count(*), max(coalesce(s.status_date, s.ship_date, o.d)), count(*) FILTER (WHERE s.order_id IS NULL)
+               FROM main.shipments s LEFT JOIN (
+                   SELECT order_id, min(order_date) AS d FROM main.orders_enriched
+                   WHERE order_id IN (SELECT order_id FROM main.shipments WHERE status_date IS NULL AND ship_date IS NULL)
+                   GROUP BY order_id) o USING (order_id)"""
+
+
+def _when_sql_ok(con) -> bool:
+    """The warehouse's shipments and orders have the date columns the SQL shortcuts need, typed as dates."""
+    ty = {(t, c): str(d).upper() for t, c, d in con.execute(
+        "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'main' "
+        "AND table_name IN ('shipments', 'orders_enriched')").fetchall()}
+    return all(ty.get(k) == "DATE" for k in (("shipments", "status_date"), ("shipments", "ship_date"),
+                                              ("orders_enriched", "order_date")))
+
+
+def _stats(con) -> tuple[int, date | None] | None:
+    """(rows, newest day) of main.shipments, worked out in SQL; None when frame() has to load it to know."""
+    if not _when_sql_ok(con):
+        return None
+    n, last, no_id = con.execute(_WHEN_SQL).fetchone()
+    return (int(n), last) if n and not no_id else None
+
+
+def _warehouse_stats(root: Path) -> tuple[int, date | None] | None:
+    db = Path(root) / "warehouse.duckdb"
+    if not db.exists():
+        return None
+    from core.memory.warehouse import connect
+    try:
+        con = connect(db, read_only=True)
+    except Exception:
+        return None
+    try:
+        return _stats(con)
+    except Exception:
+        return None
+    finally:
+        con.close()
+
+
+def _shared(df: pd.DataFrame) -> pd.DataFrame:
+    """The same frame with one string object per distinct value in each text column but order_id (a state, a
+    courier or a status repeats over hundreds of thousands of rows)."""
+    for c in df.columns:
+        if c != "order_id" and pd.api.types.is_string_dtype(df[c].dtype):
+            codes, uniq = pd.factorize(df[c])
+            df[c] = pd.Series(pd.api.extensions.take(uniq, codes, allow_fill=True), index=df.index, dtype=df[c].dtype)
+    return df
+
+
+def _orders_from_warehouse(root: Path, days: int | None = None):
     db = Path(root) / "warehouse.duckdb"
     if not db.exists():
         return None, None
@@ -160,14 +219,30 @@ def _orders_from_warehouse(root: Path):
         return None, None
     try:
         have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='main'").fetchall()}
-        sh = con.execute("SELECT * FROM main.shipments").df() if "shipments" in have else None
+        if "shipments" not in have:
+            return None, None
+        # a days window: leave out in SQL the shipments frame() would drop (dated before the newest day - days), and
+        # the orders of those; frame() still makes the same cut itself
+        where, args = "", []
+        if days:
+            try:
+                st = _stats(con)
+            except Exception:
+                st = None
+            if st is not None and st[1] is not None:
+                where = (" WHERE coalesce(status_date, ship_date) IS NULL OR coalesce(status_date, ship_date) >= ?")
+                args = [st[1] - timedelta(days=days)]
+        sh = con.execute("SELECT * FROM main.shipments" + where, args).df()
         if sh is None or sh.empty:
             return None, None
-        o = con.execute("""SELECT order_id, min(order_date) AS order_date, sum(price) AS revenue, sum(net_revenue) AS net,
+        # product_group: the dearest line's (ties go to the last name, so the answer is the same on every run)
+        o = con.execute(f"""SELECT order_id, min(order_date) AS order_date, sum(price) AS revenue, sum(net_revenue) AS net,
                                   sum(product_gp) AS product_gp, any_value(payment_mode) AS order_payment,
-                                  arg_max(product_group, price) AS product_group, any_value(utm_campaign) AS utm_campaign
-                           FROM main.orders_enriched GROUP BY order_id""").df()
-        return sh, o
+                                  {_PG_SQL} AS product_group, any_value(utm_campaign) AS utm_campaign
+                           FROM main.orders_enriched
+                           {"WHERE order_id IN (SELECT order_id FROM main.shipments" + where + ")" if where else ""}
+                           GROUP BY order_id""", args).df()
+        return _shared(sh), _shared(o)
     finally:
         con.close()
 
@@ -212,7 +287,7 @@ def typed(sh: pd.DataFrame) -> pd.DataFrame:
 def frame(root: Path, days: int | None = None) -> pd.DataFrame | None:
     """One row per shipped order: the shipment joined to its order (revenue, product profit, product group,
     utm_campaign). From the warehouse when it holds shipments, else straight from inputs/shipments.csv."""
-    sh, o = _orders_from_warehouse(root)
+    sh, o = _orders_from_warehouse(root, days)
     if sh is None:
         try:
             sh, o = _orders_from_files(root)

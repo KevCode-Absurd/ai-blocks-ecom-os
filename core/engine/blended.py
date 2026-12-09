@@ -120,7 +120,13 @@ def _orders(con, root: Path) -> pd.DataFrame:
         f = _order_channel_file(root)
         oc = f[["order_id", "ad_channel"]] if f is not None else None
     tagged = dict(zip(oc.order_id, oc.ad_channel)) if oc is not None and not oc.empty else {}
-    o["ad_channel"] = [tagged.get(i) or classify(s, m) for i, s, m in zip(o.order_id, o.utm_source.fillna(""), o.utm_medium.fillna(""))]
+    memo: dict[tuple, str] = {}   # classify once per (source, medium) pair, not once per order
+
+    def chan(s: str, m: str) -> str:
+        if (s, m) not in memo:
+            memo[(s, m)] = classify(s, m)
+        return memo[(s, m)]
+    o["ad_channel"] = [tagged.get(i) or chan(s, m) for i, s, m in zip(o.order_id, o.utm_source.fillna(""), o.utm_medium.fillna(""))]
     o["date"] = pd.to_datetime(o.date).dt.date
     return o[cols]
 
