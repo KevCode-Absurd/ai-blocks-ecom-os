@@ -34,10 +34,10 @@ def _utc_now() -> datetime:
 
 
 def _ledger_rows(db: Path, sql: str, args: list) -> list[tuple]:
-    import duckdb
+    from core.memory.warehouse import open_db
     if not Path(db).exists():
         return []
-    con = duckdb.connect(str(db), read_only=True)
+    con = open_db(str(db), read_only=True)
     try:
         return con.execute(sql, args).fetchall()
     finally:

@@ -431,8 +431,8 @@ def _days_since(entry: dict | None, today: date) -> float:
 def _first_install(root: Path) -> bool:
     """No Meta days in the warehouse yet: the first nightly runs the full load and build."""
     try:
-        import duckdb
-        con = duckdb.connect(str(Path(root) / "warehouse.duckdb"), read_only=True)
+        from core.memory.warehouse import open_db
+        con = open_db(str(Path(root) / "warehouse.duckdb"), read_only=True)
         try:
             return not con.execute("SELECT count(*) FROM main.meta_daily_insights").fetchone()[0]
         finally:
@@ -765,8 +765,8 @@ def settle(root: Path, day: date | None = None) -> dict:
     reasons = []
     meta_to = store_to = None
     try:
-        import duckdb
-        con = duckdb.connect(str(root / "warehouse.duckdb"), read_only=True)
+        from core.memory.warehouse import open_db
+        con = open_db(str(root / "warehouse.duckdb"), read_only=True)
         try:
             meta_to = con.execute("SELECT max(date) FROM meta_daily_insights WHERE level='account'").fetchone()[0]
             store_to = con.execute("SELECT max(order_date) FROM orders_enriched").fetchone()[0]

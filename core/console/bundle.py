@@ -388,11 +388,23 @@ def invalidate_all_caches() -> None:
             pass
 
 
-class ApiCache:
-    """Pure read GET answers in memory, keyed by the request and a version of the brand's data (see serve.py)."""
+def _nbytes(body) -> int:
+    if isinstance(body, (bytes, bytearray, str)):
+        return len(body)
+    if isinstance(body, (tuple, list)):
+        return sum(_nbytes(b) for b in body)
+    return 0 if body is None else 64
 
-    def __init__(self, size: int = 200, sig_every: float = 1.0):
+
+class ApiCache:
+    """Pure read GET answers in memory, keyed by the request and a version of the brand's data (see serve.py).
+    At most `size` answers and `max_bytes` bytes; an answer for a data version that has moved on is not kept."""
+
+    def __init__(self, size: int = 200, sig_every: float = 1.0, max_bytes: int = 64 * 1024 * 1024):
         self.size = size
+        self.max_bytes = max_bytes
+        self.nbytes = 0
+        self._bytes: dict[tuple, int] = {}
         self.sig_every = sig_every
         self.lock = threading.Lock()
         self.data: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
@@ -447,17 +459,34 @@ class ApiCache:
             self.hits += 1
             return v[1]
 
+    def _drop(self, key: tuple) -> None:
+        self.data.pop(key, None)
+        self.nbytes -= self._bytes.pop(key, 0)
+
     def put(self, key: tuple, body, gen: int) -> None:
+        n = _nbytes(body)
         with self.lock:
             if gen != self.gen:   # a write happened while this answer was being worked out
                 return
+            if n > self.max_bytes:
+                return
+            cur = self._sig.get(key[0]) if isinstance(key, tuple) and len(key) > 1 else None
+            if cur is not None:   # serve.py keys are (brand, ..., data signature)
+                if key[-1] != cur[2]:   # the brand's data changed while this was worked out: no request asks for it now
+                    return
+                for k in [k for k in self.data if len(k) > 1 and k[0] == key[0] and k[-1] != key[-1]]:
+                    self._drop(k)
+            self._drop(key)
             self.data[key] = (time.monotonic(), body)
-            self.data.move_to_end(key)
-            while len(self.data) > self.size:
-                self.data.popitem(last=False)
+            self._bytes[key] = n
+            self.nbytes += n
+            while self.data and (len(self.data) > self.size or self.nbytes > self.max_bytes):
+                self._drop(next(iter(self.data)))
 
     def clear(self) -> None:
         with self.lock:
             self.gen += 1
             self.data.clear()
+            self._bytes.clear()
+            self.nbytes = 0
             self._sig.clear()

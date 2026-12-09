@@ -290,8 +290,8 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
         return out
 
     try:
-        import duckdb
-        con = duckdb.connect(str(wh), read_only=True)
+        from core.memory.warehouse import open_db
+        con = open_db(str(wh), read_only=True)
     except Exception:
         return out
 

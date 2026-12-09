@@ -27,6 +27,8 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from core.memory.warehouse import open_db
+
 GAP_DAYS = 7
 # Event families: name -> pattern in campaign names (first match wins). Global ones apply to every brand; each market
 # adds its own festivals; a brand adds its own names in inputs/calendar_rules.yaml, e.g.
@@ -247,7 +249,7 @@ def budgets(con, names: list[str]) -> str:
 
 def draft(brand_root: Path) -> pd.DataFrame:
     brand_root = Path(brand_root)
-    con = duckdb.connect(str(brand_root / "warehouse.duckdb"), read_only=True)
+    con = open_db(str(brand_root / "warehouse.duckdb"), read_only=True)
     try:
         fams = families_for(brand_root)
         rules = rules_for(brand_root)

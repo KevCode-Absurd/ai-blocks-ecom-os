@@ -440,7 +440,8 @@ def build(brand: str | None, agent: str | None, out: Path, with_practitioner: bo
         wh = stage / "clients" / brand / "warehouse.duckdb"
         if wh.exists():  # a readable copy of the decision ledger next to the database that holds it
             import duckdb
-            con = duckdb.connect(str(wh), read_only=True)
+            from core.memory.warehouse import open_db
+            con = open_db(str(wh), read_only=True)
             try:
                 cols = [c[0] for c in con.execute("SELECT * FROM decision_ledger LIMIT 0").description]
                 rows = con.execute("SELECT * FROM decision_ledger ORDER BY seq").fetchall()

@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import duckdb
 from langchain_core.tools import BaseTool, tool
 
 from core.engine.paths import AGENT_DIR
 from core.memory import safe_query
 from core.orchestrator.run import RunContext, run_step
 from core.runtime.data_block import data_block
+from core.memory.warehouse import open_db
 
 ACTOR = "deep-agent"
 READ_ONLY_SQL = re.compile(r"^\s*(select|with|describe|show|summarize|pragma\s+table_info)\b", re.I)
@@ -73,7 +73,7 @@ def agent_dir(ctx: RunContext) -> Path:
 
 
 def ledger_events(ctx: RunContext, ticket_id: str) -> set[str]:
-    con = duckdb.connect(str(ctx.db), read_only=True)
+    con = open_db(str(ctx.db), read_only=True)
     try:
         rows = con.execute("SELECT event_type FROM decision_ledger WHERE ticket_id = ?", [ticket_id]).fetchall()
     finally:
@@ -130,7 +130,7 @@ def make_tools(ctx: RunContext, audit: dict | None = None) -> dict[str, BaseTool
         if wall:
             return wall
         # No file access from SQL: read_csv('.env') would otherwise get round the read guard.
-        con = duckdb.connect(str(ctx.db), read_only=True, config={"enable_external_access": False})
+        con = open_db(str(ctx.db), read_only=True, config={"enable_external_access": False})
         try:
             cur = con.execute(body)
             cols = [d[0] for d in cur.description] if cur.description else []

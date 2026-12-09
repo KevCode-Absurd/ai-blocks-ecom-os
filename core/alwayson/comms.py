@@ -136,8 +136,8 @@ def decided_ids(root: Path, ids: list) -> set:
     if not ids:
         return set()
     try:
-        import duckdb
-        w = duckdb.connect(str(Path(root) / "warehouse.duckdb"), read_only=True)
+        from core.memory.warehouse import open_db
+        w = open_db(str(Path(root) / "warehouse.duckdb"), read_only=True)
     except Exception:
         return set()
     try:

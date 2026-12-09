@@ -1230,8 +1230,8 @@ def _load_meta_ad_pairs(root: Path, max_pairs: int) -> list[dict]:
     db_path = root / "warehouse.duckdb"
     if db_path.is_file():
         try:
-            import duckdb
-            con = duckdb.connect(str(db_path), read_only=True)
+            from core.memory.warehouse import open_db
+            con = open_db(str(db_path), read_only=True)
             try:
                 tbls = {
                     r[0] for r in con.execute(
@@ -1312,8 +1312,8 @@ def _load_meta_ad_pairs(root: Path, max_pairs: int) -> list[dict]:
     # Fallback: read from duckdb meta_creatives if CSV missing
     if not candidates and db_path.is_file():
         try:
-            import duckdb
-            con = duckdb.connect(str(db_path), read_only=True)
+            from core.memory.warehouse import open_db
+            con = open_db(str(db_path), read_only=True)
             try:
                 tbls = {
                     r[0] for r in con.execute(

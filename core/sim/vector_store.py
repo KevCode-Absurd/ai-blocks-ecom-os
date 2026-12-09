@@ -29,6 +29,7 @@ import os
 import re
 import threading
 import time
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,7 @@ import numpy as np
 import pandas as pd
 
 from core.knowledge.embed import Embedder
-from core.memory.warehouse import connect as wh_connect
+from core.memory.warehouse import connect as wh_connect, open_db
 
 SEM_WEIGHT_EMBED = 0.75
 SEM_WEIGHT_STRUCT = 0.25
@@ -72,8 +73,82 @@ BUCKETS = {
     },
 }
 
-_MEM_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
+_TRAJ_KEYS = ("age", "date", "spend", "revenue", "roas", "freq", "promo")
+
+
+def _pack_points(pts: Any) -> np.ndarray | None:
+    """One ad's points as a (n, 7) float array, or None when any point would not come back exactly the same."""
+    if not isinstance(pts, list):
+        return None
+    rows = []
+    for p in pts:
+        if not isinstance(p, dict) or tuple(p) != _TRAJ_KEYS:
+            return None
+        age, d, promo = p["age"], p["date"], p["promo"]
+        nums = (p["spend"], p["revenue"], p["roas"], p["freq"])
+        if type(age) is not int or type(promo) is not bool or any(type(v) is not float for v in nums):
+            return None
+        try:
+            o = date.fromisoformat(d).toordinal() if type(d) is str else None
+        except ValueError:
+            o = None
+        if o is None or date.fromordinal(o).isoformat() != d or abs(age) >= 2 ** 52:
+            return None
+        rows.append((float(age), float(o), *nums, 1.0 if promo else 0.0))
+    return np.array(rows, dtype=np.float64).reshape(len(rows), 7)
+
+
+class _Trajectories(Mapping):
+    """ad id -> its daily points, kept as one small float array per ad instead of up to 60 dicts. Every read gives
+    a new list of the same dicts (same keys, order, types and values) the JSON store holds."""
+
+    def __init__(self, raw: dict[str, Any]):
+        self._d: dict[str, Any] = {}
+        for aid, pts in raw.items():
+            arr = _pack_points(pts)
+            self._d[aid] = pts if arr is None else arr
+
+    def __getitem__(self, aid: str) -> list[dict[str, Any]]:
+        v = self._d[aid]
+        if not isinstance(v, np.ndarray):
+            return v
+        return [{"age": int(r[0]), "date": date.fromordinal(int(r[1])).isoformat(), "spend": float(r[2]),
+                 "revenue": float(r[3]), "roas": float(r[4]), "freq": float(r[5]), "promo": bool(r[6])}
+                for r in v.tolist()]
+
+    def __iter__(self):
+        return iter(self._d)
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+
+# (brand folder, cutoff) -> (warehouse sig, AI modes it answers, store). Only the newest warehouse sig is kept, and a
+# few cutoffs per brand. A store answers "off" always; it answers "on" too when it was built with the API allowed or
+# holds Gemini vectors (the same rule the disk cache below follows), so the two never keep two copies of one store.
+_MEM_CACHE: dict[tuple[str, str], tuple[str, frozenset, dict[str, Any]]] = {}
 _MEM_LOCK = threading.Lock()
+_MEM_PER_BRAND = 4
+
+
+def _mem_get(root_s: str, cutoff: str, sig: str, ai_flag: str) -> dict[str, Any] | None:
+    with _MEM_LOCK:
+        hit = _MEM_CACHE.get((root_s, cutoff))
+    if hit is not None and hit[0] == sig and ai_flag in hit[1]:
+        return hit[2]
+    return None
+
+
+def _mem_put(root_s: str, cutoff: str, sig: str, ai_flag: str, store: dict[str, Any]) -> None:
+    gemini = (store.get("meta") or {}).get("embedding_mode") == "gemini"
+    modes = frozenset(("off", "on")) if (ai_flag == "on" or gemini) else frozenset(("off",))
+    with _MEM_LOCK:
+        for k in [k for k, v in _MEM_CACHE.items() if k[0] == root_s and (v[0] != sig or k[1] == cutoff)]:
+            _MEM_CACHE.pop(k, None)
+        _MEM_CACHE[(root_s, cutoff)] = (sig, modes, store)
+        mine = [k for k in _MEM_CACHE if k[0] == root_s]
+        for k in mine[:max(0, len(mine) - _MEM_PER_BRAND)]:
+            _MEM_CACHE.pop(k, None)
 
 
 # ---------------------------------------------------------------- helpers
@@ -176,6 +251,27 @@ def _table_cols(con: duckdb.DuckDBPyConnection, name: str) -> set[str]:
         return {str(r[0]).lower() for r in con.execute(f'DESCRIBE "{name}"').fetchall()}
     except Exception:
         return set()
+
+
+# The columns the build reads from each metadata table (the rest of a wide table is never looked at).
+_CREATIVE_COLS = ("ad_id", "ad_name", "campaign_id", "campaign_name", "cta", "format", "headline", "image_url",
+                  "primary_text", "thumbnail_url", "video_lengths_s")
+_ELEMENT_COLS = ("ad_id", "cta_button", "el_angle", "el_aspect_ratio", "el_brand_fit_score", "el_hook_type", "el_offer_type",
+                 "el_product_clarity_score", "el_thumb_stop_score", "el_v2_product_scale", "el_v2_setting",
+                 "el_v2_shoot_style", "el_v2_shot_type", "el_v2_styling", "el_v2_talent_gender", "el_v2_text_overlay_type",
+                 "format", "video_lengths_s")
+_AUDIENCE_COLS = ("adset_id", "adset_name", "age_range", "audience_type", "campaign_id", "campaign_name", "funnel_stage",
+                  "gender_target", "placements")
+
+
+def _used_rows(con: duckdb.DuckDBPyConnection, table: str, want: tuple[str, ...]) -> list[dict[str, Any]]:
+    """SELECT * FROM table as records, holding only the columns in `want` (a missing one reads as None either way)."""
+    have = [str(r[0]) for r in con.execute(f'DESCRIBE "{table}"').fetchall()]
+    cols = [c for c in have if c in want]
+    if not cols:
+        return []
+    sel = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
+    return con.execute(f"SELECT {sel} FROM {table}").fetchdf().to_dict("records")
 
 
 def _max_warehouse_date(con: duckdb.DuckDBPyConnection) -> str:
@@ -486,7 +582,7 @@ def _persist_duckdb(
 ) -> None:
     """Persist queryable vector tables into companion `outputs/sim_v2/vectors.duckdb`."""
     try:
-        con = duckdb.connect(str(db_path))
+        con = open_db(str(db_path))
         con.execute("""
             CREATE TABLE IF NOT EXISTS sim_vector_meta (
                 cutoff_date VARCHAR PRIMARY KEY,
@@ -638,13 +734,12 @@ def build_vector_store(
 
         sig = f"{_warehouse_sig(root)}:{STORE_SCHEMA_VERSION}"
         ai_flag = "off" if (not allow_api or os.environ.get("ECOMOS_AI_OFF") == "1") else "on"
-        cache_key = (str(root.resolve()), cutoff, f"{sig}:{ai_flag}")
+        root_s = str(root.resolve())
 
         if not refresh:
-            with _MEM_LOCK:
-                hit = _MEM_CACHE.get(cache_key)
-                if hit is not None:
-                    return hit
+            hit = _mem_get(root_s, cutoff, sig, ai_flag)
+            if hit is not None:
+                return hit
 
             json_p, npz_p, _ = _store_paths(root, cutoff)
             if json_p.exists() and npz_p.exists():
@@ -657,15 +752,14 @@ def build_vector_store(
                                 "meta": meta_doc["meta"],
                                 "basis": meta_doc["basis"],
                                 "entities": meta_doc["entities"],
-                                "ad_trajectories": meta_doc.get("ad_trajectories") or {},
+                                "ad_trajectories": _Trajectories(meta_doc.get("ad_trajectories") or {}),
                                 "vectors": {k: arrs[k] for k in arrs.files},
                                 "index": {
                                     (e["level"], e["entity_id"]): idx
                                     for idx, e in enumerate(meta_doc["entities"])
                                 },
                             }
-                            with _MEM_LOCK:
-                                _MEM_CACHE[cache_key] = store
+                            _mem_put(root_s, cutoff, sig, ai_flag, store)
                             return store
                 except Exception:
                     pass
@@ -770,8 +864,7 @@ def build_vector_store(
         # Creative metadata (`meta_creatives`)
         creatives_map: dict[str, dict[str, Any]] = {}
         if _table_exists(con, "meta_creatives"):
-            cdf = con.execute("SELECT * FROM meta_creatives").fetchdf()
-            for rec in cdf.to_dict("records"):
+            for rec in _used_rows(con, "meta_creatives", _CREATIVE_COLS):
                 aid = _clean_str(rec.get("ad_id"))
                 if aid:
                     creatives_map[aid] = rec
@@ -781,8 +874,7 @@ def build_vector_store(
         # Creative visual tags (`ad_elements`)
         elements_map: dict[str, dict[str, Any]] = {}
         if _table_exists(con, "ad_elements"):
-            edf = con.execute("SELECT * FROM ad_elements").fetchdf()
-            for rec in edf.to_dict("records"):
+            for rec in _used_rows(con, "ad_elements", _ELEMENT_COLS):
                 aid = _clean_str(rec.get("ad_id"))
                 if aid:
                     elements_map[aid] = rec
@@ -790,8 +882,7 @@ def build_vector_store(
         # Audience metadata (`adset_audiences`)
         aud_map: dict[str, dict[str, Any]] = {}
         if _table_exists(con, "adset_audiences"):
-            adf = con.execute("SELECT * FROM adset_audiences").fetchdf()
-            for rec in adf.to_dict("records"):
+            for rec in _used_rows(con, "adset_audiences", _AUDIENCE_COLS):
                 asid = _clean_str(rec.get("adset_id"))
                 if asid:
                     aud_map[asid] = rec
@@ -1263,12 +1354,11 @@ def build_vector_store(
         "meta": meta,
         "basis": basis,
         "entities": entities,
-        "ad_trajectories": ad_trajectories,
+        "ad_trajectories": _Trajectories(ad_trajectories),
         "vectors": {"v_sem": v_sem_all, "v_perf": v_perf_all, "v_joint": v_joint_all},
         "index": {(e["level"], e["entity_id"]): i for i, e in enumerate(entities)},
     }
-    with _MEM_LOCK:
-        _MEM_CACHE[cache_key] = store
+    _mem_put(root_s, cutoff, sig, ai_flag, store)
     return store
 
 

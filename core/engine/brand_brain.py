@@ -1625,8 +1625,8 @@ def _extract_ad_metrics_from_duckdb(root: Path) -> tuple[list[dict], str] | None
     if not db.is_file():
         return None
     try:
-        import duckdb
-        con = duckdb.connect(str(db), read_only=True)
+        from core.memory.warehouse import open_db
+        con = open_db(str(db), read_only=True)
         try:
             tbls = {r[0] for r in con.execute(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"

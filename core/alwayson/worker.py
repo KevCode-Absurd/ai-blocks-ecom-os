@@ -160,10 +160,10 @@ def h_job(root: Path, events: list, k: dict, con=None) -> str:
 def watch_approvals(con, root: Path) -> list[int]:
     """New human approvals in the ledger become `approval` events (the standing-approval route deploys its own; an
     owner control `OC-...` from the console's Ads screen is executed by core/console/controls.py at the press)."""
-    import duckdb
+    from core.memory.warehouse import open_db
     last = int(store.get(con, "ledger_seq", "0"))
     try:
-        w = duckdb.connect(str(Path(root) / "warehouse.duckdb"), read_only=True)
+        w = open_db(str(Path(root) / "warehouse.duckdb"), read_only=True)
     except Exception:
         return []
     try:

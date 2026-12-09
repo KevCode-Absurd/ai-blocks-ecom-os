@@ -697,9 +697,9 @@ def _warehouse(root: Path):
     p = Path(root) / "warehouse.duckdb"
     if not p.exists():
         return None
-    import duckdb
+    from core.memory.warehouse import open_db
     try:
-        return duckdb.connect(str(p), read_only=True)
+        return open_db(str(p), read_only=True)
     except Exception:
         return None
 

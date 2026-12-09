@@ -1045,6 +1045,7 @@ def _claude_synthesize_ad_copy_playbook(root: Path, doc_excerpt: str, winners: l
 
 
 _LP_STATS_CACHE: dict[tuple, tuple[float, dict]] = {}
+_LP_STATS_MAX = 16   # one entry per brand (older file versions are dropped), a few brands at most
 _LP_CACHE_TTL_S = 60.0
 
 
@@ -1437,7 +1438,11 @@ def _warehouse_landing_page_stats(root: Path, *, bypass_cache: bool = False) -> 
         "lp_url_index": lp_url_index,
         "lp_catalog_counts": cat_counts,
     }
+    for k in [k for k in list(_LP_STATS_CACHE) if k[0] == cache_key[0]]:
+        _LP_STATS_CACHE.pop(k, None)
     _LP_STATS_CACHE[cache_key] = (now_t, result)
+    while len(_LP_STATS_CACHE) > _LP_STATS_MAX:
+        _LP_STATS_CACHE.pop(next(iter(_LP_STATS_CACHE)), None)
     return result
 
 

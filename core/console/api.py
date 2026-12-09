@@ -1290,6 +1290,7 @@ def learn_info(root: Path) -> dict:
 
 
 _BENCH_CACHE: dict = {}    # (run, judge files, newest mtime) -> that run's summary; judge files hold whole transcripts
+_BENCH_MAX = 256           # one entry per run folder (an older version of a run is dropped)
 
 
 def _bench_summary(root: Path) -> dict | None:
@@ -1306,6 +1307,10 @@ def _bench_summary(root: Path) -> dict | None:
             if _BENCH_CACHE[key]:
                 out.append(_BENCH_CACHE[key])
             continue
+        for k in [k for k in list(_BENCH_CACHE) if k[0] == key[0]]:
+            _BENCH_CACHE.pop(k, None)
+        while len(_BENCH_CACHE) >= _BENCH_MAX:
+            _BENCH_CACHE.pop(next(iter(_BENCH_CACHE)), None)
         _BENCH_CACHE[key] = None
         wins = {"agent": 0, "plain": 0, "tie": 0}
         sc = {"agent": [], "plain": []}

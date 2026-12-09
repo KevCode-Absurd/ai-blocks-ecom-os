@@ -33,8 +33,8 @@ def _newest_meta_day(ws: Path) -> str | None:
     if not wh.exists():
         return None
     try:
-        import duckdb
-        con = duckdb.connect(str(wh), read_only=True)
+        from core.memory.warehouse import open_db
+        con = open_db(str(wh), read_only=True)
         try:
             v = con.execute("SELECT max(date) FROM main.meta_daily_insights").fetchone()[0]
         finally:

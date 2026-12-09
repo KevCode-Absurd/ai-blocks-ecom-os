@@ -291,8 +291,8 @@ class _Warehouse:
             p = self.root / "warehouse.duckdb"
             if p.exists() and p.stat().st_size > 0:
                 try:
-                    import duckdb
-                    self.con = duckdb.connect(str(p), read_only=True)
+                    from core.memory.warehouse import open_db
+                    self.con = open_db(str(p), read_only=True)
                 except Exception:
                     self.con = None
         return self.con

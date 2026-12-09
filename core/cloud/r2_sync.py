@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, quote, urlparse
 
-import duckdb
 import httpx
+
+from core.memory.warehouse import open_db
 
 # Relative paths inside a brand workspace included in snapshots.
 SNAPSHOT_INCLUDE: tuple[str, ...] = (
@@ -431,7 +432,7 @@ def _checkpoint_warehouse(brand_root: Path) -> None:
     db = brand_root / "warehouse.duckdb"
     if db.exists():
         try:
-            con = duckdb.connect(str(db), read_only=False)
+            con = open_db(str(db), read_only=False)
             try:
                 con.execute("CHECKPOINT")
             finally:

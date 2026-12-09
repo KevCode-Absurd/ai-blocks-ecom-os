@@ -44,6 +44,7 @@ _STORE_LOCK = threading.RLock()
 _DIGEST_CACHE_LOCK = threading.Lock()
 _DIGEST_CACHE: dict[tuple[str, float], tuple[float, dict]] = {}
 _DIGEST_CACHE_TTL_S = 60.0
+_CACHE_MAX = 16   # brands kept in each of the small caches here
 
 _ACTIONS_FENCE_RE = re.compile(r"```actions\s*\n(.*?)\n```", re.IGNORECASE | re.DOTALL)
 
@@ -400,6 +401,8 @@ def _experiment_hub_cached(root: Path) -> dict:
         for k in [k for k in _EXPERIMENT_HUB_CACHE if k[0] == key[0]]:
             _EXPERIMENT_HUB_CACHE.pop(k, None)
         _EXPERIMENT_HUB_CACHE[key] = (now_t, hub)
+        while len(_EXPERIMENT_HUB_CACHE) > _CACHE_MAX:
+            _EXPERIMENT_HUB_CACHE.pop(next(iter(_EXPERIMENT_HUB_CACHE)))
     return hub
 
 
@@ -963,7 +966,11 @@ def _playbooks_digest(root: Path) -> dict:
             base["existing_vs_new_pb11"] = None
 
         with _DIGEST_CACHE_LOCK:
+            for k in [k for k in _DIGEST_CACHE if k[0] == ckey[0]]:   # older warehouse versions of this brand
+                _DIGEST_CACHE.pop(k, None)
             _DIGEST_CACHE[ckey] = (now_t, dict(base))
+            while len(_DIGEST_CACHE) > _CACHE_MAX:
+                _DIGEST_CACHE.pop(next(iter(_DIGEST_CACHE)))
 
     # Fast file reads (always fresh, <2ms)
     site = _read_json_safe(root / "playbooks" / "website_context.json", {}) or {}
