@@ -515,18 +515,73 @@ def _q(con, sql: str, args=None) -> pd.DataFrame | None:
         return None
 
 
+LINE_COLS = ["order_date", "sku", "product_name", "product_group", "product_type", "quantity", "price", "returned",
+             "status", "utm_campaign", "utm_content"]
+LINE_CHUNK = 200_000   # order lines read at a time, so a large store never holds its raw text all at once
+TEXT_COLS = ("order_date", "sku", "product_name", "product_group", "product_type", "status", "utm_campaign",
+             "utm_content", "metal", "material")
+
+
+def _shared(s: pd.Series) -> pd.Series:
+    """The same text column with one string object per distinct value (a big store repeats a few hundred names over
+    a million lines)."""
+    codes, uniq = pd.factorize(s)
+    return pd.Series(pd.api.extensions.take(uniq, codes, allow_fill=True), index=s.index, dtype=s.dtype)
+
+
+def _slim(df: pd.DataFrame) -> pd.DataFrame:
+    """One chunk of raw lines: text shared, cancelled lines dropped (the same test load_lines makes)."""
+    for c in TEXT_COLS:
+        if c in df and pd.api.types.is_string_dtype(df[c].dtype):
+            df[c] = _shared(df[c])
+    if "status" in df:
+        df = df[~df.status.fillna("").astype(str).str.lower().str.contains("cancel|refund|fail", regex=True, na=False)]
+    return df
+
+
+def _line_chunks(root: Path, con):
+    """(chunks, raw row count) of the order line columns load_lines uses, from the warehouse, else the CSV."""
+    from core.engine.products import LEGACY
+    want = {*LINE_COLS, *LEGACY}
+
+    def pick(have: list[str]) -> list[str]:
+        return [c for c in have if c in want or (c == "order_ts" and "order_date" not in have)]
+    if con is not None:
+        try:
+            have = [r[0] for r in con.execute("DESCRIBE main.orders_enriched").fetchall()]
+            cols = pick(have)
+            res = con.execute("SELECT " + ", ".join(f'"{c}"' for c in cols) + " FROM main.orders_enriched")
+            out, n = [], 0
+            while True:
+                ch = res.fetch_df_chunk(LINE_CHUNK // 2048)
+                if ch.empty:
+                    break
+                n += len(ch)
+                out.append(_slim(ch))
+            return out, n
+        except Exception:
+            pass
+    p = Path(root) / "inputs" / "order_lines.csv"
+    if not p.exists():
+        return [], 0
+    head = list(pd.read_csv(p, dtype=str, nrows=0).columns)
+    out, n = [], 0
+    for ch in pd.read_csv(p, dtype=str, usecols=pick(head), chunksize=LINE_CHUNK):
+        n += len(ch)
+        out.append(_slim(ch))
+    return out, n
+
+
 def load_lines(root: Path, con) -> pd.DataFrame:
     """Order lines: order_date, sku (keyed), product_name, product_group, product_type, quantity, price, returned,
-    status, utm_campaign, utm_content."""
+    status, utm_campaign, utm_content. Only these columns are read, in chunks, with repeated text shared."""
     from core.connect.sku_costs import key
     from core.engine.products import normalize
-    df = _q(con, "SELECT * FROM main.orders_enriched") if con is not None else None
-    if df is None:
-        p = Path(root) / "inputs" / "order_lines.csv"
-        df = normalize(pd.read_csv(p, dtype=str)) if p.exists() else pd.DataFrame()
-    if df.empty:
-        return pd.DataFrame(columns=["order_date", "sku", "product_name", "product_group", "product_type", "quantity",
-                                     "price", "returned", "status", "utm_campaign", "utm_content"])
+    chunks, n = _line_chunks(root, con)
+    if not n:
+        return pd.DataFrame(columns=LINE_COLS)
+    df = pd.concat(chunks, ignore_index=True) if len(chunks) > 1 else chunks[0]
+    del chunks
     df = normalize(df)
     if "order_date" not in df:
         df["order_date"] = pd.to_datetime(df.order_ts, errors="coerce", utc=True).dt.tz_localize(None)
@@ -535,13 +590,14 @@ def load_lines(root: Path, con) -> pd.DataFrame:
         if c not in df:
             df[c] = ""
         df[c] = df[c].fillna("").astype(str)
-    df["sku"] = key(df.sku.fillna(""))
+    codes, uniq = pd.factorize(df.sku.fillna(""))   # key each distinct SKU once
+    df["sku"] = pd.Series(key(pd.Series(uniq)).array.take(codes, allow_fill=True), index=df.index)
     df["quantity"] = pd.to_numeric(df.quantity, errors="coerce").fillna(1)
     df["price"] = pd.to_numeric(df.price, errors="coerce").fillna(0)
     df["returned"] = df.get("returned", False)
-    df["returned"] = df.returned.astype(str).str.lower().isin(["true", "1", "yes"])
-    keep = ~df.status.str.lower().str.contains("cancel|refund|fail", regex=True, na=False)
-    return df[keep & df.sku.ne("")]
+    if df.returned.dtype != bool:   # plain True/False already passes the text test unchanged
+        df["returned"] = df.returned.astype(str).str.lower().isin(["true", "1", "yes"])
+    return df.loc[df.sku.ne(""), [c for c in LINE_COLS if c in df]]
 
 
 def unit_costs(root: Path, today: date) -> dict[str, float]:

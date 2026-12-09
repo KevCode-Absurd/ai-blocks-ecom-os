@@ -754,10 +754,15 @@ def _daily_units(lines: pd.DataFrame) -> dict[str, dict[date, float]]:
     if lines.empty:
         return out
     x = lines[~lines.returned]
-    g = x.groupby([x.sku.map(_key), x.order_date.dt.date]).quantity.sum()
+    g = x.groupby([_keys(x.sku), x.order_date]).quantity.sum()
     for (k, d), q in g.items():
-        out.setdefault(k, {})[d] = float(q)
+        out.setdefault(k, {})[d.date()] = float(q)
     return out
+
+
+def _keys(s: pd.Series) -> pd.Series:
+    """s.map(_key), worked out once per distinct value (a large store has a million lines and a few hundred SKUs)."""
+    return s.map({v: _key(v) for v in s.unique()})
 
 
 def _series(by_day: dict[date, float], start: date, end: date, missing: set) -> list[float | None]:
@@ -1169,7 +1174,7 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
     part_daily: dict[str, dict[date, float]] = {}
     recipe_of: dict[str, list] = {}
     if costing is not None:
-        names = lines.assign(k=lines.sku.map(_key)).groupby("k").product_name.last().to_dict() if len(lines) else {}
+        names = lines.assign(k=_keys(lines.sku)).groupby("k").product_name.last().to_dict() if len(lines) else {}
         for k, name in names.items():
             m = costing.match(name)
             if m and costing.products[m]["components"]:
@@ -1184,8 +1189,9 @@ def plan(root: Path, today: date | None = None, cash=AUTO, detail: bool = True) 
         used_by_day: dict[str, dict[date, float]] = {}
         x = lines if not recovered else lines[~lines.returned]
         if len(x):
-            g = x.groupby([x.sku.map(_key), x.order_date.dt.date]).quantity.sum()
-            for (k, d), q in g.items():
+            g = x.groupby([_keys(x.sku), x.order_date]).quantity.sum()
+            for (k, ts), q in g.items():
+                d = ts.date()
                 for c, n in recipe_of.get(k, []):
                     used_by_day.setdefault(_key(c), {})
                     used_by_day[_key(c)][d] = used_by_day[_key(c)].get(d, 0.0) + q * n
