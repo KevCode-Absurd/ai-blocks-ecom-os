@@ -775,3 +775,45 @@ def test_sources_counts_match_a_full_read(tmp_path):
     assert last == max((str(r.get("date") or "")[:10] for r in rows), default=None) == "2026-11-09"
     assert fe._count_and_last(p, "missing") == (3, None) and fe._count_and_last(tmp_path / "absent.csv") == (0, None)
     assert list(fe._iter_csv(p)) == rows and list(fe._iter_csv(tmp_path / "absent.csv")) == []
+
+
+def test_ranges_that_end_on_the_same_day_share_one_base(brand, monkeypatch):
+    """The per-order work runs once per end date; each range's report is the same as one built from scratch."""
+    calls = []
+    real = fe._order_rows
+    monkeypatch.setattr(fe, "_order_rows", lambda *a, **k: calls.append(1) or real(*a, **k))
+    end = max(o["date"] for o in fe.report(brand)["orders"])
+    n0 = len(calls)
+    a = fe.report(brand, start=end, end=end)
+    b = fe.report(brand, start="2000-01-01", end=end)
+    assert len(calls) - n0 <= 2   # one base for the books, one for the other GST reading
+    fe.clear_base()
+    assert json.dumps(fe.report(brand, start=end, end=end), sort_keys=True, default=str) == json.dumps(a, sort_keys=True, default=str)
+    fe.clear_base()
+    assert json.dumps(fe.report(brand, start="2000-01-01", end=end), sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+    a["warnings"].append("x")
+    a["unit_economics"]["breakeven_cac"] = -1
+    c = fe.report(brand, start=end, end=end)
+    assert "x" not in c["warnings"] and c["unit_economics"]["breakeven_cac"] != -1   # reports never share parts
+
+
+def test_the_base_is_rebuilt_when_the_data_changes_and_let_go_when_idle(brand, monkeypatch):
+    import os
+    import time as _t
+    calls = []
+    real = fe._order_rows
+    monkeypatch.setattr(fe, "_order_rows", lambda *a, **k: calls.append(1) or real(*a, **k))
+    fe.report(brand)
+    n = len(calls)
+    fe.report(brand)
+    assert len(calls) == n
+    f = brand / "inputs" / "orders.csv"
+    st = f.stat()
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+    fe.report(brand)
+    assert len(calls) > n
+    assert fe._BASE
+    monkeypatch.setattr(fe, "_BASE_IDLE", 0.2)
+    fe._BASE_LAST[0] = _t.monotonic() - 1
+    fe._drop_idle_base()
+    assert not fe._BASE

@@ -464,3 +464,18 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
     ):
         text = p.read_text(encoding="utf-8")
         assert "\u2014" not in text, f"Em dash found in {p}"
+
+
+def test_overview_without_dates_asks_the_founder_report_for_its_own_window(tmp_path, monkeypatch):
+    """The Town screen reads the overview with no dates. Its founder headline covers the overview's own window (the
+    last 30 days of data), never every day since the first order: that report holds every order of a large store."""
+    from core.console import founder_routes
+    root = _seed_brand(tmp_path, days=10)
+    asked = []
+    monkeypatch.setattr(founder_routes, "founder_on", lambda r: True)
+    monkeypatch.setattr(founder_routes, "build_report", lambda r, start=None, end=None: asked.append((start, end)) or {"enabled": False, "why": "x"})
+    ov = brand_overview.get_brand_overview(root, pulse=False)
+    assert asked == [(ov["from"], ov["to"])] and asked[0][0] and asked[0][1]
+    asked.clear()
+    brand_overview.get_brand_overview(root, frm="2026-10-02", to="2026-10-05", pulse=False)
+    assert asked == [("2026-10-02", "2026-10-05")]

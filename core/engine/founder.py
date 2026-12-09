@@ -36,6 +36,7 @@ import csv
 import json
 import re
 import sys
+import threading
 import time
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
@@ -2321,7 +2322,95 @@ def report(root: Path, start=None, end=None) -> dict:
     return out
 
 
+# The per-order work (order records, their economics, the full-history statements, break-even, unit economics,
+# shipping views, warnings) depends on the end date and the settings, never on the start date. A large store's base
+# takes about a minute and the console asks for several ranges that end on the same day (yesterday, the last 7, 30
+# and 90 days), so it is built once per end date and reused. It holds every order (about 2 GB on a 428k-order store,
+# with the other GST reading's), so it is let go after 90 idle seconds: long enough for the burst of ranges the
+# console asks for on open, short enough that the server is back near its resting size soon after.
+_BASE: dict = {}
+_BASE_LOCK = threading.Lock()
+_BASE_IDLE = 90.0   # seconds without a report before the base is let go
+_BASE_LAST = [0.0]
+_BASE_TIMER: list = [None]
+
+
+def _inputs_stamp(root: Path) -> tuple:
+    """Every file the base reads: inputs/ and meta/ (any depth), the settings files, today's live numbers and this
+    engine. A change to any of them builds a new base."""
+    root = Path(root)
+    files: list[Path] = []
+    for d in ("inputs", "meta"):
+        if (root / d).is_dir():
+            files += sorted(x for x in (root / d).rglob("*") if x.is_file())
+    files += [root / "founder.yaml", root / "workspace.yaml", root / "outputs" / "live" / "today.json", Path(__file__)]
+    return tuple((str(f), _stamp(f)) for f in files)
+
+
+def _drop_idle_base() -> None:
+    with _BASE_LOCK:
+        if time.monotonic() - _BASE_LAST[0] >= _BASE_IDLE - 1:
+            _BASE.clear()
+            _BASE_TIMER[0] = None
+            return
+        wait = _BASE_IDLE - (time.monotonic() - _BASE_LAST[0])
+        t = _BASE_TIMER[0] = threading.Timer(wait, _drop_idle_base)
+        t.daemon = True
+        t.start()
+
+
+def clear_base() -> None:
+    """Let go of the shared base now (tests, or a caller that knows the data changed)."""
+    with _BASE_LOCK:
+        _BASE.clear()
+
+
+def _base_for(root: Path, s: dict, end, light: bool) -> dict:
+    key = (str(Path(root).resolve()), json.dumps(s, sort_keys=True, default=str), str(_d(end) or ""), bool(light),
+           _inputs_stamp(root), date.today().isoformat())
+    with _BASE_LOCK:
+        _BASE_LAST[0] = time.monotonic()
+        hit = _BASE.get(key)
+        if hit is None:
+            for k in [k for k in _BASE if k[2] != key[2] or k[4] != key[4] or k[5] != key[5] or k[0] != key[0]]:
+                _BASE.pop(k)   # another end date or older data: let go before building, so two never sit side by side
+    if hit is not None:
+        return hit
+    b = _base(root, s, end, light)
+    with _BASE_LOCK:
+        _BASE[key] = b
+        _BASE_LAST[0] = time.monotonic()
+        if _BASE_TIMER[0] is None:
+            t = _BASE_TIMER[0] = threading.Timer(_BASE_IDLE, _drop_idle_base)
+            t.daemon = True
+            t.start()
+    return b
+
+
 def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> dict:
+    b = _base_for(root, s, end, light)
+    tax, costing, meta, rows, costs = b["tax"], b["costing"], b["meta"], b["rows"], b["costs"]
+    end_d, first, months_all, prov, lines_def = b["end_d"], b["first"], b["months_all"], b["prov"], b["lines_def"]
+    is_full, gst_full, events, cf_full, cod_basis = b["is_full"], b["gst_full"], b["events"], b["cf_full"], b["cod_basis"]
+    start_d = _d(start) or first
+    months = [m for m in months_all if m >= _month(start_d)]
+
+    inc = _income_statement(rows, costs, months, start_d, end_d, prov, lines_def) if start_d > first else is_full
+    gst = _gst_ledger(rows, costs, months, start_d, end_d, end_d) if start_d > first else gst_full
+    cf = _cash_flow(events, s, months, start_d, end_d, first, cod_basis) if start_d > first else cf_full
+    be = copy.deepcopy(b["be"])
+    tot = {ln["key"]: ln["total"] for ln in inc["lines"]}
+    head = {"net_income": tot["net_income"]}
+    if light:
+        return {"headline": head, "income_statement": copy.deepcopy(_clean(inc)), "break_even": be}
+    bs, rates = b["bs"], b["rates"]
+    ue, ship, warnings = copy.deepcopy(b["ue"]), copy.deepcopy(b["ship"]), list(b["warnings"])
+    return _finish_report(root, s, tax, costing, meta, rows, rates, start_d, end_d, months, inc, gst, cf, cf_full, bs,
+                          be, ue, ship, warnings, tot, b)
+
+
+def _base(root: Path, s: dict, end, light: bool) -> dict:
+    """Everything in a report that depends only on the end date and the settings (see _BASE)."""
     tax = Tax(s)
     warnings: list[str] = []
     costing = Costing.load(root, s)
@@ -2337,9 +2426,7 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
              ((s.get("inventory") or {}).get("purchases") or []) + ((s.get("capital") or {}).get("loans") or [])]
     dated += [r["service_span"][0] for r in platform_all if r.get("service_span") and r["date"] <= end_d]
     first = min([d for d in dated + [start_cfg, first_data] if d] or [end_d])
-    start_d = _d(start) or first
     months_all = _months(first, end_d)
-    months = [m for m in months_all if m >= _month(start_d)]
 
     ledger = _load_ledger(root)
     remits = [r for r in _load_remits(root) if r["date"] <= end_d]
@@ -2366,21 +2453,25 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
     cod_basis = "fact" if remits else "estimate"
     cf_full = _cash_flow(events, s, months_all, first, end_d, first, cod_basis)
     bs = _balance_sheet(rows, s, tax, costs, is_full, gst_full, cf_full, events, end_d, remits)
-
-    inc = _income_statement(rows, costs, months, start_d, end_d, prov, lines_def) if start_d > first else is_full
-    gst = _gst_ledger(rows, costs, months, start_d, end_d, end_d) if start_d > first else gst_full
-    cf = _cash_flow(events, s, months, start_d, end_d, first, cod_basis) if start_d > first else cf_full
     be = _break_even(rows, s, tax, costing, rates, stats, meta, meta_val, remits, end_d, first)
-    tot = {ln["key"]: ln["total"] for ln in inc["lines"]}
-    head = {"net_income": tot["net_income"]}
+    b = {"tax": tax, "costing": costing, "meta": meta, "rows": rows, "costs": costs, "end_d": end_d, "first": first,
+         "months_all": months_all, "prov": prov, "lines_def": lines_def, "is_full": is_full, "gst_full": gst_full,
+         "events": events, "cf_full": cf_full, "cod_basis": cod_basis, "be": be}
     if light:
-        return {"headline": head, "income_statement": _clean(inc), "break_even": be}
+        return b
     ue = _unit(rows, meta, end_d, first, tax)
     ue["breakeven_cac"], ue["breakeven_roas"] = be["current"]["cac"], be["current"]["roas"]
     ship = _shipping_views(rows, rates, tax, end_d, stats.win, ledger, other_ship, remits, stats)
     _warnings(rows, s, tax, costing, bs, rates, meta, end_d, warnings)
     _ledger_warnings(rows, ship, bs, remits, stats, warnings)
+    b.update(bs=bs, rates=rates, ue=ue, ship=ship, warnings=warnings,
+             sources=_sources(root, rows, meta, costing), assumptions=_assumptions(root, s, rates, end_d),
+             cogs=costing.table())
+    return b
 
+
+def _finish_report(root, s, tax, costing, meta, rows, rates, start_d, end_d, months, inc, gst, cf, cf_full, bs, be, ue,
+                   ship, warnings, tot, b) -> dict:
     in_range = [o for o in rows if start_d <= o["date"] <= end_d]
     counted = [o for o in in_range if o["outcome"] in COUNTED]
     spend = sum(x for d, x in meta if start_d <= d <= end_d)
@@ -2433,8 +2524,8 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
         "brand": brand, "currency": s.get("currency") or "INR", "as_of": end_d.isoformat(),
         "range": {"start": start_d.isoformat(), "end": end_d.isoformat()},
         "enabled": bool(s.get("founder_mode")),
-        "sources": _sources(root, rows, meta, costing),
-        "assumptions": _assumptions(root, s, rates, end_d),
+        "sources": copy.deepcopy(b["sources"]),
+        "assumptions": copy.deepcopy(b["assumptions"]),
         "headline": {
             "net_revenue": tot["net_revenue"], "gross_profit": tot["gross_profit"],
             "contribution_after_marketing": tot["contribution_after_marketing"],
@@ -2461,15 +2552,15 @@ def _build(root: Path, s: dict, start=None, end=None, light: bool = False) -> di
             "estimate_share": _r(est_rev / tot["net_revenue"], 4) if tot["net_revenue"] else 0.0,
             "contribution": tot["contribution"],
         },
-        "income_statement": _clean(inc),
-        "gst": _clean(gst),
-        "cash_flow": _clean(cf),
-        "balance_sheet": _clean(bs),
+        "income_statement": copy.deepcopy(_clean(inc)),
+        "gst": copy.deepcopy(_clean(gst)),
+        "cash_flow": copy.deepcopy(_clean(cf)),
+        "balance_sheet": copy.deepcopy(_clean(bs)),
         "unit_economics": ue,
         "break_even": be,
         "orders": [order_out(o) for o in sorted(in_range, key=lambda x: (x["date"], x["name"]), reverse=True)],
         "shipping": ship,
-        "cogs": costing.table(),
+        "cogs": copy.deepcopy(b["cogs"]),
         "warnings": warnings,
     }
     return out

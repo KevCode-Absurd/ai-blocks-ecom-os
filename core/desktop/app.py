@@ -300,7 +300,9 @@ class ProcServer(Server):
                 log = _open_rotating_log(self.log_dir / "server.log")
             except OSError:
                 log = subprocess.DEVNULL
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+        # the server warms what this app's first screen asks for (founder_routes.prewarm), so it is told which app
+        # it serves: --os on this command line does not reach it
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "AIB_DESKTOP_VARIANT": "town" if TOWN else "os"}
         try:
             self.proc = subprocess.Popen(
                 [sys.executable, "-m", "core.desktop.server_proc", str(self._root), "--port", str(self.port)],

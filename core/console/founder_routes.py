@@ -288,12 +288,34 @@ def _opening_range(root: Path, today: date | None = None) -> tuple[str, str]:
     return ((today - timedelta(days=7)).isoformat(), y) if demo else (y, y)
 
 
+def _town_range(root: Path) -> tuple[str, str] | None:
+    """The dates the D2C Town app's first read asks the founder report for: its overview has no dates, so it takes the
+    overview's own window (core/console/api.py _window: the last 30 days of Meta data). None when there is no
+    warehouse to read it from."""
+    db = Path(root) / "warehouse.duckdb"
+    if not db.is_file():
+        return None
+    try:
+        from core.console import api
+        from core.memory.read_scope import ro
+        con = ro(db)
+        try:
+            frm, to = api._window(con, None, None)
+        finally:
+            con.close()
+        return str(frm)[:10], str(to)[:10]
+    except Exception:
+        return None
+
+
 def prewarm(root: Path, wait: bool = False) -> None:
-    """Build the report for the dates the console opens on, so the first screen finds it ready (a large store's report
-    takes a minute or more): in a background thread, or in the caller's thread with wait=True. Never raises."""
+    """Build the report the app's first screen asks for, so it finds it ready (a large store's report takes a minute or
+    more): the Town's overview window in the D2C Town app, else the dates the console opens on. In a background
+    thread, or in the caller's thread with wait=True. Never raises."""
     try:
         if founder_on(Path(root)):
-            frm, to = _opening_range(Path(root))
+            town = os.environ.get("AIB_DESKTOP_VARIANT", "").strip().lower() == "town"
+            frm, to = (town and _town_range(Path(root))) or _opening_range(Path(root))
             if wait:
                 build_report(Path(root), frm, to)
             else:

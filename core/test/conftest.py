@@ -72,3 +72,14 @@ def _no_shared_coherence_summary():
     coh = sys.modules.get("core.engine.coherence")
     if coh is not None:
         coh.clear_summary_memo()
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_founder_base():
+    """The founder engine keeps one shared per-order base for a few minutes (core/engine/founder.py _BASE). Each test
+    ends with it empty, so no test reads another's."""
+    yield
+    import sys
+    fe = sys.modules.get("core.engine.founder")
+    if fe is not None:
+        fe.clear_base()

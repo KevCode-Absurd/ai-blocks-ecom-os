@@ -366,6 +366,18 @@ def test_prewarm_builds_the_range_the_console_opens_on(brand):
     assert founder_routes._opening_range(brand, today) == ("2026-12-02", "2026-12-08")
 
 
+def test_the_town_app_warms_its_overview_window(brand, monkeypatch):
+    seen = []
+    monkeypatch.setattr(founder_routes, "founder_on", lambda root: True, raising=False)
+    monkeypatch.setattr(founder_routes, "build_report", lambda root, frm, to: seen.append((frm, to)))
+    monkeypatch.setattr(founder_routes, "_town_range", lambda root: ("2026-11-03", "2026-12-02"))
+    monkeypatch.setenv("AIB_DESKTOP_VARIANT", "town")
+    founder_routes.prewarm(brand, wait=True)
+    monkeypatch.setenv("AIB_DESKTOP_VARIANT", "os")
+    founder_routes.prewarm(brand, wait=True)
+    assert seen[0] == ("2026-11-03", "2026-12-02") and seen[1] == founder_routes._opening_range(brand)
+
+
 def test_builds_take_turns(brand, monkeypatch):
     import threading, time
     live, most = [0], [0]

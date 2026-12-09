@@ -785,7 +785,11 @@ def get_brand_overview(root: Path, frm: str | None = None, to: str | None = None
     founder_block: dict[str, Any] = {"enabled": False}
     try:
         if founder_routes.founder_on(root):
-            rep = founder_routes.build_report(root, start=frm, end=to)
+            # no dates asked (the Town screen): the same window as the rest of this overview, not every day since the
+            # first order. An all-time report holds every order (~3 GB and over a minute on a 428k-order store) for
+            # a headline the window's numbers sit beside.
+            f_start, f_end = (frm, to) if (frm or to) else (frm_used, to_used)
+            rep = founder_routes.build_report(root, start=f_start, end=f_end)
             if isinstance(rep, dict) and rep.get("enabled") is not False and rep.get("headline"):
                 founder_block = {
                     "enabled": True,
