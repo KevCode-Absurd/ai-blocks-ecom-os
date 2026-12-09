@@ -193,6 +193,7 @@ def clear_cache() -> None:
 
 
 _static: dict = {}
+STATIC_MAX = 32
 
 
 def _once(root: Path, name: str, fn):
@@ -203,10 +204,12 @@ def _once(root: Path, name: str, fn):
         if key in _static:
             return _static[key]
     val = fn()
-    with _lock:
-        for k in [k for k in _static if k[:2] == key[:2]]:
+    with _lock:   # one copy per name, nothing from an older warehouse, and a few dozen at most
+        for k in [k for k in _static if k[:2] == key[:2] or (k[0] == key[0] and k[2:] != key[2:])]:
             _static.pop(k, None)
         _static[key] = val
+        while len(_static) > STATIC_MAX:
+            _static.pop(next(iter(_static)))
     return val
 
 

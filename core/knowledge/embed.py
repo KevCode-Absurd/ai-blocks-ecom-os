@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import threading
+from collections.abc import MutableMapping
 from pathlib import Path
 
 import httpx
@@ -38,16 +39,40 @@ def api_key(start: Path | None = None) -> str | None:
     return None
 
 
-# The parsed cache file (several MB), kept while the file is unchanged: path -> ((change time, size), dict).
+class _Vectors:
+    """A parsed cache file: one float64 matrix (the same numbers as the file's lists, a fraction of the memory as
+    Python floats) and key -> row. Entries that are not a list of numbers of the common length stay as they were."""
+
+    def __init__(self, d: dict):
+        dims: dict[int, int] = {}
+        for v in d.values():
+            if isinstance(v, list):
+                dims[len(v)] = dims.get(len(v), 0) + 1
+        dim = max(dims, key=lambda n: dims[n]) if dims else 0
+        keys, rows, self.odd = [], [], {}
+        for k, v in d.items():
+            if (isinstance(v, list) and len(v) == dim and dim
+                    and all(type(x) is float for x in v)):
+                keys.append(k)
+                rows.append(v)
+            else:
+                self.odd[k] = v
+        self.index = {k: i for i, k in enumerate(keys)}
+        self.mat = np.array(rows, dtype=np.float64).reshape(len(rows), dim)
+        self.mat.flags.writeable = False
+
+
+_EMPTY = _Vectors({})
+# The parsed cache file (several MB), kept while the file is unchanged: path -> ((change time, size), _Vectors).
 _DISK: dict = {}
 _DISK_LOCK = threading.Lock()
 
 
-def _read_cache(cache: Path) -> dict:
+def _read_cache(cache: Path) -> _Vectors:
     try:
         st = cache.stat()
     except OSError:
-        return {}
+        return _EMPTY
     sig = (st.st_mtime_ns, st.st_size)
     with _DISK_LOCK:
         hit = _DISK.get(str(cache))
@@ -57,18 +82,62 @@ def _read_cache(cache: Path) -> dict:
         d = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         d = {}
-    d = d if isinstance(d, dict) else {}
+    v = _Vectors(d if isinstance(d, dict) else {})
     with _DISK_LOCK:
-        _DISK[str(cache)] = (sig, d)
-    return d
+        _DISK[str(cache)] = (sig, v)
+    return v
+
+
+class _Cache(MutableMapping):
+    """key -> vector: the shared parsed file (read only) plus this embedder's own new entries."""
+
+    def __init__(self, base: _Vectors):
+        self.base = base
+        self.new: dict = {}
+
+    def __getitem__(self, k):
+        if k in self.new:
+            return self.new[k]
+        i = self.base.index.get(k)
+        if i is not None:
+            return self.base.mat[i].tolist()
+        return self.base.odd[k]
+
+    def row(self, k):
+        """The vector as stored (a row of the shared matrix needs no copy)."""
+        if k in self.new:
+            return self.new[k]
+        i = self.base.index.get(k)
+        return self.base.mat[i] if i is not None else self.base.odd[k]
+
+    def __contains__(self, k) -> bool:
+        return k in self.new or k in self.base.index or k in self.base.odd
+
+    def __setitem__(self, k, v) -> None:
+        self.new[k] = v
+
+    def __delitem__(self, k) -> None:
+        if k not in self:
+            raise KeyError(k)
+        if k in self.base.index or k in self.base.odd:
+            self.base = _Vectors({kk: vv for kk, vv in self.items() if kk != k})
+        self.new.pop(k, None)
+
+    def __iter__(self):
+        yield from self.base.index
+        yield from (k for k in self.base.odd if k not in self.new)
+        yield from (k for k in self.new if k not in self.base.index)
+
+    def __len__(self) -> int:
+        return len(self.base.index) + len(self.base.odd) + sum(1 for k in self.new if k not in self.base.index and k not in self.base.odd)
 
 
 class Embedder:
     def __init__(self, cache: Path | None = None, key: str | None = None):
         self.key = key or api_key()
         self.cache_path = cache
-        # a copy of the shared parsed file, so new entries stay with this embedder until it writes them
-        self.cache: dict[str, list[float]] = dict(_read_cache(cache)) if cache else {}
+        # the shared parsed file, read only; new entries stay with this embedder until it writes them
+        self.cache = _Cache(_read_cache(cache) if cache else _EMPTY)
         self.failed = False
 
     @staticmethod
@@ -96,7 +165,7 @@ class Embedder:
                 return None
             if self.cache_path:
                 self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-                self.cache_path.write_text(json.dumps(self.cache), encoding="utf-8")
-        m = np.array([self.cache[k] for k in keys], dtype=float)
+                self.cache_path.write_text(json.dumps(dict(self.cache.items())), encoding="utf-8")
+        m = np.array([self.cache.row(k) for k in keys], dtype=float)
         n = np.linalg.norm(m, axis=1, keepdims=True)
         return m / np.where(n == 0, 1, n)

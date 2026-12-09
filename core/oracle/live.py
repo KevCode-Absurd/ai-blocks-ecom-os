@@ -17,7 +17,7 @@ import pandas as pd
 from core.oracle import backtest as B
 from core.oracle import model as M
 from core.oracle import store
-from core.oracle.panel import POOL_LABEL, Panel, load, open_warehouse
+from core.oracle.panel import POOL_LABEL, Panel, load, load_cached, open_warehouse
 from core.oracle.train import current_params
 
 INCREMENTAL = {"prospecting": 1.0, "retargeting": 0.5, "past_buyers": 0.3}   # PRD 19 section 5; replace with lift tests
@@ -47,7 +47,7 @@ def _grade_why(w: float) -> str:
 
 
 def _ctx(root: Path, p: Panel | None = None) -> dict[str, Any]:
-    p = p or load(root)
+    p = p or load_cached(root)
     params, raw = current_params(root)
     rep = store.load_report(root) or {}
     b = float(((raw.get("budget_b") or {}).get("b")) or DEFAULT_B)

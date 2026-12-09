@@ -11,6 +11,7 @@ format, creative tags) describe the creative or the audience, not results, so th
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -61,6 +62,7 @@ class Panel:
     attribution: str = "1d_view_7d_click"
     aov_cv: float = 0.8              # spread of order values (sd / mean), sets the noise floor
     aov: float = 0.0                 # typical value of one Meta purchase
+    version: tuple | None = field(default=None, compare=False, repr=False)   # set by load_cached
 
     @property
     def n_days(self) -> int:
@@ -293,6 +295,39 @@ def load(root: Path, channel: str = "meta") -> Panel:
         return load_panel(con, channel)
     finally:
         con.close()
+
+
+def warehouse_version(root: Path) -> tuple:
+    """Changes whenever the warehouse does: its file and its write-ahead log (a sync writes the log first)."""
+    out = []
+    for name in ("warehouse.duckdb", "warehouse.duckdb.wal"):
+        try:
+            st = (Path(root) / name).stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+# (brand folder, channel) -> (warehouse version, panel): one panel per brand, rebuilt when the warehouse changes.
+_PANELS: dict[tuple[str, str], tuple[tuple, Panel]] = {}
+_PANELS_LOCK = threading.Lock()
+
+
+def load_cached(root: Path, channel: str = "meta") -> Panel:
+    """load(), shared between requests while the warehouse is unchanged. Readers must not change the panel."""
+    key = (str(Path(root).resolve()), channel)
+    ver = warehouse_version(root)
+    with _PANELS_LOCK:
+        hit = _PANELS.get(key)
+    if hit is not None and hit[0] == ver:
+        return hit[1]
+    p = load(root, channel)
+    if warehouse_version(root) == ver:   # nothing was written while it was read
+        p.version = (key, ver)
+        with _PANELS_LOCK:
+            _PANELS[key] = (ver, p)
+    return p
 
 
 def last_complete_day(p: Panel) -> date:

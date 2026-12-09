@@ -44,7 +44,8 @@ from core.oracle import backtest as B
 from core.oracle import model as M
 from core.oracle import store
 from core.oracle.model import Params
-from core.oracle.panel import POOL_LABEL, Panel, load, open_warehouse
+from core.oracle.panel import POOL_LABEL, Panel, open_warehouse
+from core.oracle.panel import load_cached as load   # one panel per brand and warehouse version, shared
 
 WINDOW = 14              # first days of an ad that we predict
 SOLO_SHARE = 0.95        # an ad with 95%+ of its campaign's spend says nothing about itself vs its siblings
@@ -291,7 +292,24 @@ def _library_embeddings(library: Path | None, ids: list[str]) -> tuple[dict[str,
     return emb, thumbs, note
 
 
+# Keyed on the panel's brand and warehouse version when it came from load_cached (so a new panel for the same data
+# hits), else on the panel object itself. Kept small: an entry holds its panel.
 _FS_CACHE: dict[tuple, tuple[Panel, FeatureSet]] = {}
+_FS_MAX = 3
+
+
+def _library_sig(library: Path | str | None) -> tuple:
+    """The library files creative_features reads, so a new embeddings file or thumbnail list is picked up."""
+    if not library:
+        return ()
+    out = []
+    for rel in (INDEX_FILE, EMBED_FILE, "creative_library/manifest.csv", "creative_library/media/ad_media.csv"):
+        try:
+            st = (Path(library) / rel).stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
 
 
 def creative_features(panel: Panel, library: Path | str | None = None) -> FeatureSet:
@@ -299,9 +317,10 @@ def creative_features(panel: Panel, library: Path | str | None = None) -> Featur
     and outputs/creative-intel/ (embeddings and thumbnails); without it the embedding block is left out."""
     g = panel.grids.get("ad")
     ids = list(g.ids) if g is not None else []
-    key = (id(panel), str(library or ""), len(ids))
+    ver = getattr(panel, "version", None)
+    key = (ver or id(panel), str(library or ""), len(ids), _library_sig(library) if ver is not None else ())
     hit = _FS_CACHE.get(key)
-    if hit is not None and hit[0] is panel:     # the panel itself is kept, so its id cannot be reused meanwhile
+    if hit is not None and (ver is not None or hit[0] is panel):   # an id-keyed entry keeps its panel alive, so the id is not reused
         return hit[1]
     facts = panel.ad_facts
     by: dict[str, dict[str, Any]] = {}
@@ -343,9 +362,13 @@ def creative_features(panel: Panel, library: Path | str | None = None) -> Featur
         blocks["embed"] = _unit(e)
         has["embed"] = e.any(axis=1)
     fs = FeatureSet(ids=ids, blocks=blocks, has=has, vocab=vocab, idf=idf, raw=raw, embed_note=note, thumbs=thumbs)
-    if len(_FS_CACHE) > 8:
-        _FS_CACHE.clear()
+    if ver is not None:   # the same brand on older data is not asked for again
+        for k in [k for k in _FS_CACHE if isinstance(k[0], tuple) and k[0][0] == ver[0] and k[1] == key[1] and k != key]:
+            _FS_CACHE.pop(k, None)
+    _FS_CACHE.pop(key, None)
     _FS_CACHE[key] = (panel, fs)
+    while len(_FS_CACHE) > _FS_MAX:
+        _FS_CACHE.pop(next(iter(_FS_CACHE)))
     return fs
 
 
