@@ -303,9 +303,11 @@ def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None
         payload = {"pulled_at": datetime.now().isoformat(timespec="seconds"), "orders": merged}
         src_p.parent.mkdir(parents=True, exist_ok=True)
         tmp = src_p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as f:   # written as it is encoded: the same text, no second copy of it
+            json.dump(payload, f, indent=2, ensure_ascii=False)
         tmp.replace(src_p)
-        landed = founder_ingest.land(root)
+        # the orders just written, handed over as they are (they read back equal), so the file is not parsed again
+        landed = founder_ingest.land(root, shopify_payload=payload)
     return {
         "ok": True,
         "fetched": len(fetched_orders),

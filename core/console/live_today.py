@@ -24,6 +24,7 @@ import json
 import os
 import threading
 import time
+import traceback
 from datetime import date, datetime
 from pathlib import Path
 
@@ -568,7 +569,27 @@ def store_today(root: Path, day: date, *, allow_mcp: bool = False) -> tuple[dict
 
 
 def _sync_downstream_after_live(root: Path, *, rebuild_warehouse: bool = False) -> None:
-    """Propagate newly pulled store + live Meta data into warehouse.duckdb, founder report.json, and all caches."""
+    """Propagate newly pulled store + live Meta data into warehouse.duckdb, founder report.json, and all caches.
+    The sync, the report file and the verify file are written by a short-lived child process (core/alwayson/
+    sync_child.py), so their memory goes back to Windows; this process then drops its caches."""
+    root = Path(root)
+    from core.alwayson import sync_child
+    if sync_child.use_child():
+        try:
+            sync_child.call("downstream_after_live", {"root": str(root), "rebuild_warehouse": rebuild_warehouse})
+        except Exception:
+            traceback.print_exc()   # each step was best-effort in-process too
+        for mod, fn in (("core.console.founder_routes", "clear_cache"), ("core.console.bundle", "invalidate_all_caches")):
+            try:
+                getattr(__import__(mod, fromlist=[fn]), fn)()
+            except Exception:
+                pass
+        return
+    _downstream_work(root, rebuild_warehouse=rebuild_warehouse, clear=True)
+
+
+def _downstream_work(root: Path, *, rebuild_warehouse: bool, clear: bool) -> None:
+    """The steps of _sync_downstream_after_live in order; clear=False leaves this process's caches alone (the child)."""
     root = Path(root)
     if rebuild_warehouse and (root / "warehouse.duckdb").exists():
         try:
@@ -578,7 +599,8 @@ def _sync_downstream_after_live(root: Path, *, rebuild_warehouse: bool = False) 
             pass
     try:
         from core.console import founder_routes
-        founder_routes.clear_cache()
+        if clear:
+            founder_routes.clear_cache()
         if founder_routes.founder_on(root):
             from core.engine import founder as _founder
             rep = _founder.report(root)
@@ -589,11 +611,12 @@ def _sync_downstream_after_live(root: Path, *, rebuild_warehouse: bool = False) 
             tmp.replace(out_p)
     except Exception:
         pass
-    try:
-        from core.console import bundle as _bundle
-        _bundle.invalidate_all_caches()
-    except Exception:
-        pass
+    if clear:
+        try:
+            from core.console import bundle as _bundle
+            _bundle.invalidate_all_caches()
+        except Exception:
+            pass
     try:
         from core.console import numbers_engine as _ne
         _ne.write_last_verify(root)
