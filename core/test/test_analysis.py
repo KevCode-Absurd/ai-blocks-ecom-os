@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from core.engine.stats import bh, ols, wcorr, weighted_ratio_ci
 
@@ -124,3 +125,15 @@ def test_script_template_schema_is_closed():
     gs = load("creative-intel/scripts/gemini_script.py", "gemini_script")
     assert gs.SCHEMA["properties"]["beats"]["items"]["properties"]["beat"]["enum"] == gs.BEATS
     assert set(gs.SCHEMA["required"]) >= {"beats", "archetype", "time_to_product_s", "time_to_cta_s"}
+
+
+def test_profit_optimal_spend_does_not_overflow_when_elasticity_is_near_one():
+    sc = load("decision-planner/scripts/scenarios.py", "scenarios_opt")
+    for k, b in [(0.9, 0.5), (1.4, 0.6), (3.2, 0.8), (12.0, 0.3)]:
+        assert sc.profit_optimal_spend(k, b) == pytest.approx(k ** (1 / (1 - b)), rel=1e-9)
+    # b = 0.999 with k = 3 is 3 ** 1000: the plain form raises OverflowError; there is no finite optimum
+    with pytest.raises(OverflowError):
+        _ = 3.0 ** (1 / (1 - 0.999))
+    assert sc.profit_optimal_spend(3.0, 0.999) is None
+    assert sc.profit_optimal_spend(0.5, 0.999) == pytest.approx(0.5 ** 1000, rel=1e-6)
+    assert sc.profit_optimal_spend(3.0, 1.0) is None and sc.profit_optimal_spend(0.0, 0.6) is None

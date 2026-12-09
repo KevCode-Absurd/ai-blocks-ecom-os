@@ -92,6 +92,21 @@ def gp_ratio_last12(ws: Workspace) -> tuple[float, float, float, str]:
     raise SystemExit("run data-analyst/retro_attribution.py first")
 
 
+def profit_optimal_spend(k: float, b: float) -> float | None:
+    """Weekly spend where an extra rupee returns exactly one rupee of gross profit: k ** (1 / (1 - b)).
+
+    k is gp_ratio x incrementality x b x A. Worked in logs because with b near 1 the power is huge and the plain form
+    overflows (OverflowError) and takes the whole run down. None when there is no finite optimum: b outside (0, 1),
+    or an optimum too large to be a number (returns barely fall, so the curve never says "stop").
+    """
+    if not 0 < b < 1 or not k > 0:
+        return None
+    log_s = float(np.log(k)) / (1.0 - b)
+    if log_s > 700:  # exp(709) is the float ceiling
+        return None
+    return float(np.exp(log_s))
+
+
 def run(path: str) -> dict:
     ws = Workspace(path)
     out = ws.outputs / "decision-planner"
@@ -129,7 +144,7 @@ def run(path: str) -> dict:
 
     def curve_at(b: float):
         A = cur_roas * cur_spend / cur_spend ** b
-        opt = (gp_ratio * b * A) ** (1 / (1 - b)) if 0 < b < 1 else None
+        opt = profit_optimal_spend(gp_ratio * b * A, b)
         return A, opt
 
     by_b = []
@@ -139,7 +154,7 @@ def run(path: str) -> dict:
             m = gp_ratio * incr * b * cur_roas
             by_b.append({"elasticity": b, "incrementality": incr, "marginal_roas": round(b * cur_roas, 2),
                          "gp_per_extra_rupee": round(m, 2), "verdict": "spend less" if m < 1 else "spend more",
-                         "profit_optimal_weekly_spend": round((gp_ratio * incr * b * A) ** (1 / (1 - b))) if 0 < b < 1 else None})
+                         "profit_optimal_weekly_spend": (None if (o := profit_optimal_spend(gp_ratio * incr * b * A, b)) is None else round(o))})
     robust = {r["verdict"] for r in by_b}
     clean = lambda m: {k: v for k, v in m.items() if not k.startswith("_")} if m else None
     curve = {
