@@ -37,6 +37,7 @@ import json
 import re
 import sys
 import time
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -363,18 +364,73 @@ def _load_orders(root: Path) -> tuple[list[dict], dict[str, list[dict]], dict[st
     hit = _ORDERS_CACHE.get(key)
     if hit and hit[0] == sig:
         return hit[1]
+    hit = None
+    _ORDERS_CACHE.clear()   # one brand at a time, and let go of the old copy before reading the new one
     res = _load_orders_files(inp)
-    _ORDERS_CACHE.clear()   # one brand at a time: keep memory flat in an agency console
     _ORDERS_CACHE[key] = (sig, res)
     return res
 
 
-def _load_orders_files(inp: Path) -> tuple[list[dict], dict[str, list[dict]], dict[str, dict]]:
-    orders = _read_csv(inp / "orders.csv")
-    lines: dict[str, list[dict]] = {}
-    for ln in _read_csv(inp / "order_lines.csv"):
+class _Row(Mapping):
+    """One CSV row, read-only. It answers like csv.DictReader's dict (get, [], in, keys, items) but keeps its values in
+    a tuple and shares the column names with every other row of its file: about a fifth of a dict's memory. A large
+    store's order files are close to two million rows, so this is the difference between ~0.6 GB and ~3 GB held."""
+    __slots__ = ("_ix", "_v")
+
+    def __init__(self, ix: dict[str, int], values: tuple):
+        self._ix = ix
+        self._v = values
+
+    def __getitem__(self, k):
+        i = self._ix[k]
+        return self._v[i] if i < len(self._v) else None   # a short row: csv.DictReader fills the rest with None
+
+    def get(self, k, default=None):
+        i = self._ix.get(k)
+        if i is None:
+            return default
+        return self._v[i] if i < len(self._v) else None
+
+    def __iter__(self):
+        return iter(self._ix)
+
+    def __len__(self):
+        return len(self._ix)
+
+    def __repr__(self):
+        return f"_Row({dict(self)!r})"
+
+
+def _read_rows(path: Path) -> list[_Row]:
+    """_read_csv for the big order files: compact read-only rows, and one copy of each repeated value (payment
+    modes, statuses, dates, SKUs, prices) instead of one per row."""
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        rd = csv.reader(fh)
+        head = next(rd, None)
+        if not head:
+            return []
+        ix: dict[str, int] = {}
+        for i, name in enumerate(head):
+            ix.setdefault(name, i)   # a repeated column name: csv.DictReader keeps the last; rare enough to ignore
+        n = len(head)
+        pool: dict[str, str] = {}
+        keep = pool.setdefault
+        out = []
+        for row in rd:
+            if not row:
+                continue   # csv.DictReader skips blank lines too
+            out.append(_Row(ix, tuple(keep(v, v) for v in row[:n])))
+    return out
+
+
+def _load_orders_files(inp: Path) -> tuple[list[_Row], dict[str, list[_Row]], dict[str, _Row]]:
+    orders = _read_rows(inp / "orders.csv")
+    lines: dict[str, list[_Row]] = {}
+    for ln in _read_rows(inp / "order_lines.csv"):
         lines.setdefault(str(ln.get("order_id")), []).append(ln)
-    ships = {str(r.get("order_id")): r for r in _read_csv(inp / "shipments.csv")}
+    ships = {str(r.get("order_id")): r for r in _read_rows(inp / "shipments.csv")}
     return orders, lines, ships
 
 
@@ -1942,7 +1998,7 @@ def _sources(root: Path, rows: list[dict], meta: list[tuple[date, float]], costi
                 "status": "ok" if rows else "missing", "file": "inputs/orders.csv",
                 "note": f"pulled {pulled(sp)}; prices include GST; owner test orders excluded" if sp.exists() else
                         "inputs/orders.csv"})
-    ships = _read_csv(inp / "shipments.csv")
+    ships = _read_rows(inp / "shipments.csv")   # only counted: the compact rows, not a dict per shipment
     sr = inp / "source" / "shiprocket_pull.json"
     out.append({"name": "Shiprocket shipments and charges", "rows": len(ships),
                 "last": pulled(sr) or None, "status": "ok" if ships else "missing", "file": "inputs/shipments.csv",

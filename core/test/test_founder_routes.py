@@ -312,3 +312,39 @@ def test_screens_asking_together_share_one_build(brand, monkeypatch):
     for t in ts:
         t.join()
     assert len(calls) == 1 and len(out) == 3 and all(o is out[0] for o in out)
+
+
+def test_report_cache_stops_at_an_order_budget_and_keeps_the_newest(brand, monkeypatch):
+    """A big store's report holds every order in its range; many date ranges of it must not pile up in memory."""
+    monkeypatch.setattr(founder_routes, "_CACHE_ORDERS", 100)
+    monkeypatch.setattr(founder_routes, "_engine_report",
+                        lambda root, start, end: {"orders": [{"order": i} for i in range(60)], "start": start})
+    founder_routes.build_report(brand, "2026-10-01", "2026-10-31")
+    founder_routes.build_report(brand, "2026-11-01", "2026-11-30")   # 120 orders in all: the October one goes
+    assert [k[1] for k in founder_routes._CACHE] == ["2026-11-01"]
+    monkeypatch.setattr(founder_routes, "_engine_report",
+                        lambda root, start, end: {"orders": [{"order": i} for i in range(500)], "start": start})
+    founder_routes.build_report(brand, "2026-01-01", "2026-12-31")   # over the budget alone: still kept, as the newest
+    assert [k[1] for k in founder_routes._CACHE] == ["2026-01-01"]
+
+
+def test_report_cache_evicts_the_least_recently_used(brand, monkeypatch):
+    monkeypatch.setattr(founder_routes, "_CACHE_MAX", 2)
+    monkeypatch.setattr(founder_routes, "_engine_report", lambda root, start, end: {"orders": [], "start": start})
+    founder_routes.build_report(brand, "2026-09-01", "2026-09-30")
+    founder_routes.build_report(brand, "2026-10-01", "2026-10-31")
+    founder_routes.build_report(brand, "2026-09-01", "2026-09-30")   # a hit: September is now the most recent
+    founder_routes.build_report(brand, "2026-11-01", "2026-11-30")
+    assert sorted(k[1] for k in founder_routes._CACHE) == ["2026-09-01", "2026-11-01"]
+
+
+def test_report_cache_drops_reports_on_old_data(brand, monkeypatch):
+    import os
+    import time
+    monkeypatch.setattr(founder_routes, "_engine_report", lambda root, start, end: {"orders": [], "start": start})
+    founder_routes.build_report(brand, "2026-09-01", "2026-09-30")
+    founder_routes.build_report(brand, "2026-10-01", "2026-10-31")
+    p = brand / "inputs" / "bom.csv"
+    os.utime(p, (time.time() + 5, time.time() + 5))
+    founder_routes.build_report(brand, "2026-10-01", "2026-10-31")
+    assert [k[1] for k in founder_routes._CACHE] == ["2026-10-01"]

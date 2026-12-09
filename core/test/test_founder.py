@@ -729,3 +729,21 @@ def test_rto_order_saves_gst_recovers_cogs_and_only_loses_freight(lbrand):
     assert abs(cur_rto["freight_loss"] - (cur_rto["forward_freight"] + cur_rto["rto_freight"])) <= 0.02
     re_sum = rep["headline"]["rto_economics"]
     assert re_sum["rto_orders"] == 2 and re_sum["gst_saved"] > 0 and re_sum["cogs_recovered"] > 0
+
+
+def test_order_rows_read_like_csv_dictreader_but_compact(tmp_path):
+    """The big order files load as compact read-only rows that answer exactly like csv.DictReader's dicts."""
+    p = tmp_path / "orders.csv"
+    p.write_bytes("\ufefforder_id,status,amount\r\n1001,delivered,499\r\n\r\n1002,rto\r\n1003,delivered,499,extra\r\n".encode("utf-8"))
+    with p.open(encoding="utf-8-sig", newline="") as fh:
+        want = [{k: v for k, v in r.items() if k is not None} for r in csv.DictReader(fh)]
+    got = fe._read_rows(p)
+    assert [dict(r) for r in got] == want
+    assert got[1]["amount"] is None and got[1].get("amount", "x") is None   # a short row, as DictReader fills it
+    assert got[0].get("missing") is None and got[0].get("missing", 7) == 7 and "missing" not in got[0]
+    with pytest.raises(KeyError):
+        got[0]["missing"]
+    assert "status" in got[0] and list(got[0]) == ["order_id", "status", "amount"]
+    assert got[0]["status"] is got[2]["status"]   # one copy of a repeated value
+    assert got[0]._ix is got[2]._ix                # the column names are shared too
+    assert fe._read_rows(tmp_path / "absent.csv") == []

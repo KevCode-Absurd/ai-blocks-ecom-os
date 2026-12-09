@@ -36,6 +36,10 @@ FOUNDER_YAML = "founder.yaml"
 _LOCK = threading.Lock()
 _CACHE: dict[tuple, tuple] = {}   # (root, start, end) -> (signature, report)
 _CACHE_MAX = 24
+# Each report carries every order in its date range (about 3 KB each in memory). A store with 400,000 orders made
+# one all-time report ~1.5 GB, and 24 date ranges of it could pass 10 GB. So the cache also stops at this many
+# orders in all; the newest report is always kept, however big.
+_CACHE_ORDERS = 250_000
 _BUSY: dict[tuple, threading.Event] = {}   # (root, start, end, signature) being built: a second asker waits for it
 CRLF, LF = chr(13) + chr(10), chr(10)
 
@@ -204,6 +208,19 @@ def _engine_report(root: Path, start: str | None, end: str | None) -> dict:
     return engine.report(root, start=start, end=end)
 
 
+def _report_orders(rep) -> int:
+    o = rep.get("orders") if isinstance(rep, dict) else None
+    return len(o) if isinstance(o, list) else 0
+
+
+def _trim_cache() -> None:
+    """Under _LOCK: drop the least recently used reports until the cache is within _CACHE_MAX reports and
+    _CACHE_ORDERS orders. The newest (last) report always stays."""
+    total = sum(_report_orders(v[1]) for v in _CACHE.values())
+    while len(_CACHE) > 1 and (len(_CACHE) > _CACHE_MAX or total > _CACHE_ORDERS):
+        total -= _report_orders(_CACHE.pop(next(iter(_CACHE)))[1])
+
+
 def build_report(root: Path, start: str | None = None, end: str | None = None) -> dict:
     root = Path(root)
     off = _off(root)
@@ -215,7 +232,11 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
         with _LOCK:
             hit = _CACHE.get(key)
             if hit and hit[0] == sig:
+                _CACHE[key] = _CACHE.pop(key)   # most recently used goes last, so it is evicted last
                 return hit[1]
+            if hit:
+                _CACHE.pop(key, None)   # the data changed: let go of the old report before building the new one
+            hit = None
             busy = _BUSY.get(key + (sig,))
             if busy is None:
                 done = _BUSY[key + (sig,)] = threading.Event()
@@ -236,9 +257,11 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
             return {"enabled": False, "why": "The founder engine returned no report."}
         rep.setdefault("enabled", True)
         with _LOCK:
+            for k in [k for k, v in _CACHE.items() if k[0] == key[0] and v[0] != sig]:
+                _CACHE.pop(k)   # this brand's reports on older data: never served again
+            _CACHE.pop(key, None)
             _CACHE[key] = (sig, rep)
-            while len(_CACHE) > _CACHE_MAX:
-                _CACHE.pop(next(iter(_CACHE)))
+            _trim_cache()
         return rep
     finally:
         with _LOCK:
