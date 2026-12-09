@@ -34,6 +34,11 @@ from core.console.desk_routes import get, post
 
 FOUNDER_YAML = "founder.yaml"
 _LOCK = threading.Lock()
+# One engine build at a time. Each build of a large store holds several hundred MB of working memory for about a
+# minute; two date ranges built side by side (the warm-up and the first screen, say) took the server past 6 GB and
+# left it near 4 GB. Taking turns costs no time on the whole (the builds share one Python), and the second build
+# reuses the orders the first one read.
+_BUILD = threading.Lock()
 _CACHE: dict[tuple, tuple] = {}   # (root, start, end) -> (signature, report)
 _CACHE_MAX = 24
 # Each report carries every order in its date range (about 3 KB each in memory). A store with 400,000 orders made
@@ -250,7 +255,8 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
             continue   # the other build failed: try once ourselves
     try:
         try:
-            rep = _engine_report(root, start, end)
+            with _BUILD:
+                rep = _engine_report(root, start, end)
         except Exception as e:
             return {"enabled": False, "why": f"The founder report could not be built: {type(e).__name__}: {e}"}
         if not isinstance(rep, dict):
@@ -269,17 +275,25 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
         done.set()
 
 
+def _opening_range(root: Path, today: date | None = None) -> tuple[str, str]:
+    """The dates the console opens on (core/console/ui/lib.js buildRange): yesterday, or the last 7 days for a demo
+    brand. A warm-up for any other range is a second full build when the first screen asks."""
+    today = today or date.today()
+    y = (today - timedelta(days=1)).isoformat()
+    ws = Path(root) / "workspace.yaml"
+    try:
+        demo = ws.is_file() and bool((yaml.safe_load(ws.read_text(encoding="utf-8")) or {}).get("demo"))
+    except Exception:
+        demo = False
+    return ((today - timedelta(days=7)).isoformat(), y) if demo else (y, y)
+
+
 def prewarm(root: Path, wait: bool = False) -> None:
-    """Build today's report when the console opens, so the first screen finds it ready (a large store's report takes
-    a minute or more): in a background thread, or in the caller's thread with wait=True. Never raises."""
+    """Build the report for the dates the console opens on, so the first screen finds it ready (a large store's report
+    takes a minute or more): in a background thread, or in the caller's thread with wait=True. Never raises."""
     try:
         if founder_on(Path(root)):
-            today = date.today()
-            frm = to = today.isoformat()
-            ws = Path(root) / "workspace.yaml"
-            if ws.is_file() and (yaml.safe_load(ws.read_text(encoding="utf-8")) or {}).get("demo"):
-                # a demo brand opens on the last 30 days (core/console/ui/lib.js presetDays "30d")
-                frm, to = (today - timedelta(days=30)).isoformat(), (today - timedelta(days=1)).isoformat()
+            frm, to = _opening_range(Path(root))
             if wait:
                 build_report(Path(root), frm, to)
             else:

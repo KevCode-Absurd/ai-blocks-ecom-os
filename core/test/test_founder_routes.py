@@ -356,3 +356,32 @@ def test_prewarm_can_run_in_the_callers_thread(brand, monkeypatch):
     monkeypatch.setattr(founder_routes, "build_report", lambda root, frm, to: seen.append((frm, to)))
     founder_routes.prewarm(brand, wait=True)
     assert len(seen) == 1   # done before prewarm returned: no thread
+
+
+def test_prewarm_builds_the_range_the_console_opens_on(brand):
+    from datetime import date
+    today = date(2026, 12, 9)
+    assert founder_routes._opening_range(brand, today) == ("2026-12-08", "2026-12-08")
+    (brand / "workspace.yaml").write_text("demo: true", encoding="utf-8")
+    assert founder_routes._opening_range(brand, today) == ("2026-12-02", "2026-12-08")
+
+
+def test_builds_take_turns(brand, monkeypatch):
+    import threading, time
+    live, most = [0], [0]
+
+    def slow(root, start, end):
+        live[0] += 1
+        most[0] = max(most[0], live[0])
+        time.sleep(0.2)
+        live[0] -= 1
+        return {"enabled": True, "orders": []}
+
+    monkeypatch.setattr(founder_routes, "_engine_report", slow)
+    founder_routes.clear_cache()
+    ts = [threading.Thread(target=founder_routes.build_report, args=(brand, f"2026-10-0{i}", f"2026-10-0{i}")) for i in (1, 2, 3)]
+    for x in ts:
+        x.start()
+    for x in ts:
+        x.join()
+    assert most[0] == 1
