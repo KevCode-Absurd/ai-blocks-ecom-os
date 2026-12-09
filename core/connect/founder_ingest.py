@@ -708,10 +708,12 @@ def default_passbook(root: Path) -> Path | None:
 
 
 def land(root: Path, shopify_json: Path | None = None, shiprocket_json: Path | None = None,
-         bom_csv: Path | None = None, passbook: Path | None = None, platform_billing: Path | None = None) -> dict:
+         bom_csv: Path | None = None, passbook: Path | None = None, platform_billing: Path | None = None,
+         shopify_payload: dict | list | None = None) -> dict:
     """Land the raw pulls into inputs/. Paths default to inputs/source/shopify_orders.json and
     inputs/source/shiprocket_pull.json. The passbook comes from `passbook`, else the pull's own passbook, else
-    default_passbook(root). Returns counts."""
+    default_passbook(root). `shopify_payload`: the Shopify file's content when the caller has just written it (not
+    read again). Returns counts."""
     root = Path(root)
     inp = root / "inputs"
     shopify_json = Path(shopify_json) if shopify_json else inp / "source" / "shopify_orders.json"
@@ -721,7 +723,10 @@ def land(root: Path, shopify_json: Path | None = None, shiprocket_json: Path | N
     if bom_csv:
         out["bom_rows"] = land_bom(Path(bom_csv), inp / "bom.csv")
     costing = _costing(root, settings)
-    sp = json.loads(shopify_json.read_text(encoding="utf-8")) if shopify_json.exists() else None
+    if shopify_payload is not None:
+        sp = shopify_payload
+    else:
+        sp = json.loads(shopify_json.read_text(encoding="utf-8")) if shopify_json.exists() else None
     sr = json.loads(shiprocket_json.read_text(encoding="utf-8")) if shiprocket_json.exists() else None
     orders: list[dict] = []
     if sp is not None:

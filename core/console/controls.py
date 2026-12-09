@@ -846,7 +846,8 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
                     elif not r.get("ok"):
                         note = f"Meta pull partly worked ({saved} of {len(items)}): {r.get('error')}."
                 step("Loading store orders, COGS & rebuilding warehouse…", "loading")
-                s = sync(root, no_fetch=local_only or fell_back)
+                from core.alwayson import sync_child   # the rebuild in a short-lived child: its memory goes back after
+                s = sync_child.sync(root, no_fetch=local_only or fell_back)
                 after = _max_dates(root)
                 rows = sum((s.get("loaded") or {}).values()) if isinstance(s.get("loaded"), dict) else None
                 REFRESH["result"] = {"rows_loaded": rows, "max_dates_before": before, "max_dates_after": after}

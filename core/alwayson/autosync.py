@@ -317,31 +317,18 @@ def schedule_tier2(
 
     def _bg() -> None:
         try:
-            # 1. Cross-screen verification cache (was blocking every quick pull synchronously)
-            _set("verify")
-            try:
-                from core.console import numbers_engine
-                numbers_engine.write_last_verify(root)
-            except Exception:
-                pass
-
-            # 2. New-ad creatives & thumbnails (ONLY when genuinely new ad/adset/campaign IDs appeared)
-            if include_creatives and acct:
-                try:
-                    from core.act import mcp_runner
-                    from core.connect import meta_mcp, meta_structure, sync as S
-                    new_ids = meta_structure.new_structure_ids(root, day)
-                    if any(new_ids.values()) and mcp_runner.find_claude():
-                        _set("creatives")
-                        _media_rounds(mcp_runner, root, acct, 1, backfill=False)
-                        if (root / "meta" / "incoming").exists():
-                            stats = meta_mcp.ingest(root, today=day)
-                            touched = (stats or {}).pop("touched", {}) if stats else {}
-                            if touched:
-                                S.fold_window(root, touched, store_landed=False, structure=True)
-                                _clear_caches(root)
-                except Exception:
-                    pass
+            # 1-2. the verification cache and new-ad creatives: in a child process (its memory goes back when it ends)
+            from core.alwayson import sync_child
+            if sync_child.use_child():
+                def on_event(ev: dict) -> None:
+                    if ev.get("event") == "stage":
+                        _set(ev.get("stage"))
+                    elif ev.get("event") == "clear_caches":
+                        _clear_caches(root)
+                sync_child.call("tier2_heavy", {"root": str(root), "acct": acct, "today": day.isoformat(),
+                                                "include_creatives": include_creatives}, on_event=on_event)
+            else:
+                _tier2_heavy(root, acct, day, include_creatives, _set)
 
             # 3. Nightly secondary tables (metal prices, COGS diff, stock, playbooks, value rules)
             if include_nightly:
@@ -368,6 +355,36 @@ def schedule_tier2(
 
     threading.Thread(target=_bg, name=f"tier2-enrich-{root.name}", daemon=True).start()
     return tier2_status(root)
+
+
+def _tier2_heavy(root: Path, acct: str, day: date, include_creatives: bool, set_stage) -> None:
+    """Tier-2 steps 1 and 2: the cross-screen verification cache, then new-ad creatives folded in (only when genuinely
+    new ad/adset/campaign IDs appeared). Each step is best-effort."""
+    # 1. Cross-screen verification cache (was blocking every quick pull synchronously)
+    set_stage("verify")
+    try:
+        from core.console import numbers_engine
+        numbers_engine.write_last_verify(root)
+    except Exception:
+        pass
+
+    # 2. New-ad creatives & thumbnails (ONLY when genuinely new ad/adset/campaign IDs appeared)
+    if include_creatives and acct:
+        try:
+            from core.act import mcp_runner
+            from core.connect import meta_mcp, meta_structure, sync as S
+            new_ids = meta_structure.new_structure_ids(root, day)
+            if any(new_ids.values()) and mcp_runner.find_claude():
+                set_stage("creatives")
+                _media_rounds(mcp_runner, root, acct, 1, backfill=False)
+                if (root / "meta" / "incoming").exists():
+                    stats = meta_mcp.ingest(root, today=day)
+                    touched = (stats or {}).pop("touched", {}) if stats else {}
+                    if touched:
+                        S.fold_window(root, touched, store_landed=False, structure=True)
+                        _clear_caches(root)
+        except Exception:
+            pass
 
 
 def _value_rules(root: Path) -> dict:
@@ -524,13 +541,49 @@ def run(root: Path, mode: str = "quick", *, progress=None, today: date | None = 
             box["result"] = r
             return r
         try:
-            r = _run(root, mode, progress=progress, today=today, runner=runner, force_yesterday=force_yesterday)
+            from core.alwayson import sync_child
+            if runner is None and sync_child.use_child():
+                r = _run_in_child(root, mode, progress=progress, today=today, force_yesterday=force_yesterday)
+            else:
+                r = _run(root, mode, progress=progress, today=today, runner=runner, force_yesterday=force_yesterday)
         finally:
             _drop_lock(root)
         box["result"] = r
         return r
     finally:
         box["done"].set()
+
+
+def _run_in_child(root: Path, mode: str, *, progress, today: date | None, force_yesterday: bool) -> dict:
+    """_run in a short-lived child process (core/alwayson/sync_child.py): the same steps, files and answer, and its
+    memory goes back to Windows when it ends. This process keeps the lock, the progress messages, the cache clears
+    and the Tier-2 thread."""
+    from core.alwayson import sync_child
+    box: dict = {}
+
+    def on_event(ev: dict) -> None:
+        kind = ev.get("event")
+        if kind == "progress" and progress:
+            try:
+                progress(ev.get("msg"), ev.get("stage"))
+            except Exception:
+                pass
+        elif kind == "clear_caches":
+            _clear_caches(root)
+        elif kind == "live_saved":
+            from core.console import live_today
+            live_today._SNAP_CACHE.pop(str(Path(root).resolve()), None)
+        elif kind == "tier2":
+            kw = dict(ev.get("kw") or {})
+            if kw.get("today"):
+                kw["today"] = date.fromisoformat(kw["today"])
+            box["tier2"] = schedule_tier2(root, **kw)
+
+    r = sync_child.call("autosync_run", {"root": str(root), "mode": mode, "today": today.isoformat() if today else None,
+                                         "force_yesterday": force_yesterday}, on_event=on_event)
+    if "tier2" in box:
+        r["tier2"] = box["tier2"]
+    return r
 
 
 def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_yesterday: bool) -> dict:
