@@ -1,9 +1,13 @@
 """SEO, AEO/GEO & Content Desk engine (PRD-03, Frontshelf-aligned).
 
 Persists brand-scoped state atomically under `<root>/outputs/seo_desk/`:
-  - geo.json      5-stage buyer prompts, multi-engine AI visibility runs, competitor map,
-                  wrong-facts detector, cited publisher/directory outreach, AI referrals & GSC telemetry
-  - audit.json    Technical SEO, AI-crawler robots.txt, /llms.txt, JSON-LD & stale-page audits
+  - geo.json      buyer questions (neutral ones that never name the brand, plus 5 branded ones for the facts check),
+                  answers collected by API, by Claude on the owner's plan or pasted by hand, scored by aeo_score.py
+                  (named vs recommended vs own site cited), competitor map, wrong-facts detector, cited publisher and
+                  directory outreach, the fix list (action cards), the rerun log, AI referrals & GSC telemetry.
+                  Every headline rate is on neutral questions only.
+  - audit.json    Technical SEO and AI site readiness (aeo_site.py): 16 bots by kind and store path, CDN test,
+                  raw-HTML text and price, noindex, sitemap dates, /llms.txt, JSON-LD & stale-page audits
   - content.json  On-brand organic articles, comparisons, interactive free tools & programmatic packs
 
 Hard rules:
@@ -25,6 +29,7 @@ import html as _html
 import inspect
 import io
 import json
+import math
 import re
 import urllib.error
 import urllib.parse
@@ -35,26 +40,31 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from core import env_util
-from core.engine import ai_writer, desk_common
+from core.engine import aeo_actions, aeo_score, aeo_site, ai_writer, desk_common
 
 EM_DASH = "\u2014"
 _SEO_RULES = desk_common.load_template_json("seo", "rules.json")
 
-FUNNEL_STAGES: tuple[str, ...] = (
-    "tof_problem",
-    "tof_exploration",
-    "mof_comparison",
-    "bof_consideration",
-    "bof_purchase",
-)
-STAGE_LABELS: dict[str, str] = dict(_SEO_RULES["stage_labels"])
-STAGE_WEIGHTS: dict[str, int] = dict(_SEO_RULES["stage_weights"])
+QUESTION_TYPES: tuple[str, ...] = aeo_score.QUESTION_TYPES
+QUESTION_TYPE_LABELS: dict[str, str] = dict(_SEO_RULES["question_type_labels"])
+QUESTION_TYPE_WEIGHTS: dict[str, int] = dict(_SEO_RULES["question_type_weights"])
+QUESTION_MIX: dict[str, int] = dict(_SEO_RULES["question_mix"])
+OCCASION_WORDS: tuple[str, ...] = tuple(_SEO_RULES["occasion_words"])
+MARKET_COUNTRIES: dict[str, str] = dict(_SEO_RULES["market_countries"])
 AI_ENGINES: tuple[str, ...] = ("openai", "gemini", "claude")
 ENGINE_ALIASES: dict[str, str] = dict(_SEO_RULES["engine_aliases"])
 ENGINE_COST_USD: dict[str, float] = dict(_SEO_RULES["engine_cost_usd"])
+ENGINE_LABELS: dict[str, str] = dict(_SEO_RULES["engine_labels"])
+PASTE_ENGINES: tuple[str, ...] = tuple(_SEO_RULES["paste_engines"])
+REFERRAL_SOURCES: dict[str, list[str]] = {k: list(v) for k, v in _SEO_RULES["referral_sources"].items()}
 OUTREACH_STATUSES: tuple[str, ...] = ("new", "reviewed", "contacted", "featured", "dismissed")
 OUTREACH_KINDS: tuple[str, ...] = ("article", "directory")
-AI_CRAWLERS: tuple[str, ...] = ("GPTBot", "OAI-SearchBot", "ClaudeBot", "PerplexityBot", "Google-Extended")
+GEO_SCHEMA = 2
+# Old 5-stage prompts map onto the new question types when a saved state is loaded.
+_LEGACY_STAGE_TYPE: dict[str, str] = {
+    "tof_problem": "howto", "tof_exploration": "best", "mof_comparison": "alternatives",
+    "bof_consideration": "persona", "bof_purchase": "price",
+}
 CONTENT_TYPES: tuple[str, ...] = (
     "blog_post", "comparison", "alternatives", "buying_guide",
     "free_tool", "programmatic_batch", "collection_copy_faq", "page_refresh",
@@ -180,75 +190,211 @@ def _generic_product_noun(truth: dict) -> str:
 
 def _default_geo_state() -> dict:
     return {
+        "schema": GEO_SCHEMA,
         "prompts": [],
         "runs": [],
         "wrong_facts": [],
         "outreach": [],
+        "action_cards": [],
+        "shipped": [],
+        "settings": {"not_confused_with": []},
         "telemetry": {
             "periods": [],
             "gsc_queries": [],
-            "manual_engines": [],
         },
         "updated_at": None,
     }
 
 
-def _load_geo_state(root: Path) -> dict:
+def _load_geo_state(root: Path, *, migrate: bool = True) -> dict:
     p = _desk_dir(root) / "geo.json"
     data = _read_json(p, _default_geo_state())
     if not isinstance(data, dict):
         data = _default_geo_state()
+    fresh = not p.exists()
     data.setdefault("prompts", [])
     data.setdefault("runs", [])
     data.setdefault("wrong_facts", [])
     data.setdefault("outreach", [])
+    data.setdefault("action_cards", [])
+    data.setdefault("shipped", [])
+    st = data.setdefault("settings", {})
+    if not isinstance(st, dict):
+        st = {}
+        data["settings"] = st
+    st.setdefault("not_confused_with", [])
     tel = data.setdefault("telemetry", {})
     if not isinstance(tel, dict):
         tel = {}
         data["telemetry"] = tel
     tel.setdefault("periods", [])
     tel.setdefault("gsc_queries", [])
-    tel.setdefault("manual_engines", [])
+    if fresh:
+        data["schema"] = GEO_SCHEMA
+    elif migrate and data.get("schema") != GEO_SCHEMA:
+        backup = p.with_name("geo.before-schema2.json")
+        if not backup.exists():  # keep the old file once, untouched, before the first rewrite
+            backup.write_bytes(p.read_bytes())
+        _migrate_geo_state(root, data)
+        _write_json(p, data)
     return data
 
 
 def _save_geo_state(root: Path, data: dict) -> dict:
+    data["schema"] = GEO_SCHEMA
     data["updated_at"] = _now_iso()
     _write_json(_desk_dir(root) / "geo.json", data)
     return data
 
 
+def _alias_patterns(truth: dict) -> list[re.Pattern]:
+    return [aeo_score.name_pattern(a) for a in (truth.get("aliases") or []) if len(a) >= 3]
+
+
+def _classify_prompt(query: str, truth: dict, legacy_stage: str = "") -> dict:
+    """kind / type / words for a question. A question that names the brand is branded and stays out of the rates."""
+    q = str(query or "")
+    low = q.lower()
+    if any(p.search(q) for p in _alias_patterns(truth)):
+        return {"kind": "branded", "type": "branded", "words": ""}
+    if " vs " in f" {low} " or " versus " in low:
+        qtype = "vs"
+    elif "alternative" in low or "brands like" in low or "instead of" in low:
+        qtype = "alternatives"
+    elif re.search(r"\b(?:price|under|cheap|cheapest|cost|budget|worth)\b", low):
+        qtype = "price"
+    elif low.startswith("how ") or "how do i" in low or "how to" in low:
+        qtype = "howto"
+    elif legacy_stage in _LEGACY_STAGE_TYPE and _LEGACY_STAGE_TYPE[legacy_stage] != "persona":
+        qtype = _LEGACY_STAGE_TYPE[legacy_stage]
+    elif re.search(r"\bfor (?:a |an |my )?\w+", low):
+        qtype = "persona"
+    else:
+        qtype = "best"
+    words = "buyer" if qtype in ("howto", "alternatives", "vs") else "category"
+    return {"kind": "neutral", "type": qtype, "words": words}
+
+
+def _prompt_record(query: str, kind: str, qtype: str, words: str, *, custom: bool, enabled: bool = True,
+                   pid: str | None = None, created_at: str | None = None) -> dict:
+    key = query.lower()
+    if not pid:
+        prefix = "b" if kind == "branded" else f"q_{qtype}"
+        pid = f"{prefix}_{hashlib.sha1(key.encode('utf-8')).hexdigest()[:6]}"
+    return {
+        "id": pid,
+        "query": query,
+        "kind": kind,
+        "type": qtype,
+        "type_label": QUESTION_TYPE_LABELS.get(qtype, qtype),
+        "words": words,
+        "enabled": bool(enabled),
+        "custom": bool(custom),
+        "created_at": created_at or _now_iso(),
+    }
+
+
+def _migrate_geo_state(root: Path, data: dict) -> None:
+    """Saved state from the old 5-stage planner: tag every question neutral or branded, rescore stored answers, and
+    recompute each run's rates on neutral questions only. Nothing is thrown away."""
+    truth = _brand_truth(root)
+    sctx = _score_context(truth, data)
+    by_id: dict[str, dict] = {}
+    for p in data.get("prompts") or []:
+        if "kind" not in p:
+            p.update(_classify_prompt(p.get("query") or "", truth, legacy_stage=str(p.get("stage") or "")))
+            p["type_label"] = QUESTION_TYPE_LABELS.get(p["type"], p["type"])
+            p.pop("stage", None)
+            p.pop("stage_label", None)
+        by_id[str(p.get("id"))] = p
+    runs = data.get("runs") or []
+    for run in runs:
+        for r in run.get("results") or []:
+            if "kind" not in r:
+                src = by_id.get(str(r.get("query_id"))) or _classify_prompt(r.get("query") or "", truth, str(r.get("stage") or ""))
+                r["kind"], r["type"], r["words"] = src["kind"], src["type"], src["words"]
+                r["type_label"] = QUESTION_TYPE_LABELS.get(r["type"], r["type"])
+                r.setdefault("source", "auto")
+                r.setdefault("sample", 1)
+            r.pop("sentiment", None)
+            r.pop("stage", None)
+            r.pop("stage_label", None)
+            if r.get("status") == "measured" and r.get("answer"):
+                _rescore_result(r, truth, sctx)
+        run.setdefault("source", "auto")
+        run.pop("by_stage", None)
+        run["migrated_from_stages"] = True
+    for i, run in enumerate(runs):
+        _aggregate_run(run, truth, runs[i + 1:], data)
+    legacy = (data.get("telemetry") or {}).pop("manual_engines", None)
+    if legacy:
+        data["telemetry"]["legacy_manual_counts"] = legacy
+    for o in data.get("outreach") or []:
+        if "stages" in o:
+            o["types"] = sorted({_LEGACY_STAGE_TYPE.get(s, s) for s in o.pop("stages") or []})
+    data["schema"] = GEO_SCHEMA
+
+
+def _score_context(truth: dict, geo: dict | None) -> dict:
+    """Who we track (the brand, its own product names, its rivals) and other companies that share the brand's name."""
+    brand = truth["brand_name"]
+    first = brand.split()[0].lower() if brand else ""
+    product_aliases = [
+        p["name"] for p in truth.get("catalog") or []
+        if p.get("name") and len(p["name"].split()) >= 2 and first and p["name"].lower().startswith(first)
+    ]
+    tracked = aeo_score.tracked_brands(brand, list(truth.get("aliases") or []) + product_aliases, truth.get("competitors") or [])
+    settings = (geo or {}).get("settings") or {}
+    return {
+        "tracked": tracked,
+        "not_me": aeo_score.confusable_terms(settings.get("not_confused_with")),
+        "products": [str(p.get("name") or "").lower() for p in truth.get("catalog") or [] if p.get("name")],
+    }
+
+
 def _compute_geo_summary(geo: dict) -> dict:
     runs = geo.get("runs") or []
     latest = runs[0] if runs else None
-    mention_rate = latest.get("mention_rate") if latest else None
-    mentioned_count = latest.get("mentioned_count", 0) if latest else 0
-    total_measured = latest.get("total_measured", 0) if latest else 0
-    unmeasured_count = latest.get("unmeasured_count", 0) if latest else 0
-    run_delta = None
-    if latest and latest.get("run_delta"):
-        run_delta = latest["run_delta"].get("mention_rate_delta_pts")
+    score = (latest or {}).get("score") or {}
+    run_delta = (latest or {}).get("run_delta") or {}
     open_wrong_facts = [w for w in (geo.get("wrong_facts") or []) if w.get("status", "open") == "open"]
     outreach_queued = [o for o in (geo.get("outreach") or []) if o.get("status") not in ("dismissed", "featured")]
+    cards = geo.get("action_cards") or []
 
     periods = (geo.get("telemetry") or {}).get("periods") or []
     latest_per = periods[0] if periods else {}
     ai_ref_total = int(latest_per.get("ai_referrals_total") or 0)
     gsc_clicks = int(latest_per.get("gsc_clicks") or 0)
+    prompts = geo.get("prompts") or []
 
     return {
-        "prompt_count": len(geo.get("prompts") or []),
+        "prompt_count": len(prompts),
+        "neutral_prompt_count": sum(1 for p in prompts if p.get("kind") != "branded"),
+        "branded_prompt_count": sum(1 for p in prompts if p.get("kind") == "branded"),
         "run_count": len(runs),
         "latest_run_id": latest.get("id") if latest else None,
-        "mention_rate": mention_rate,
-        "mentioned_count": mentioned_count,
-        "total_measured": total_measured,
-        "unmeasured_count": unmeasured_count,
-        "run_delta_pts": run_delta,
+        "latest_run_source": latest.get("source") if latest else None,
+        "rates_basis": "neutral",
+        "mention_rate": latest.get("mention_rate") if latest else None,
+        "mentioned_count": latest.get("mentioned_count", 0) if latest else 0,
+        "neutral_measured": latest.get("neutral_measured", 0) if latest else 0,
+        "recommended_rate": score.get("recommended_rate"),
+        "recommended_count": score.get("recommended", 0),
+        "cited_rate": score.get("cited_rate"),
+        "cited_count": score.get("cited", 0),
+        "first_place": score.get("first_place", 0),
+        "brand_share_pct": score.get("brand_share_pct"),
+        "up_for_grabs": len(score.get("up_for_grabs") or []),
+        "total_measured": latest.get("total_measured", 0) if latest else 0,
+        "unmeasured_count": latest.get("unmeasured_count", 0) if latest else 0,
+        "run_delta_pts": run_delta.get("mention_rate_delta_pts"),
+        "run_delta_within_noise": run_delta.get("within_noise"),
         "wrong_facts_open": len(open_wrong_facts),
         "wrong_facts_total": len(geo.get("wrong_facts") or []),
         "outreach_queued": len(outreach_queued),
         "outreach_total": len(geo.get("outreach") or []),
+        "actions_open": sum(1 for c in cards if c.get("status", "open") == "open"),
+        "actions_shipped": sum(1 for c in cards if c.get("status") == "shipped"),
         "ai_referrals_total": ai_ref_total,
         "gsc_clicks_total": gsc_clicks,
         "ai_referrals_delta_pct": latest_per.get("ai_referrals_delta_pct"),
@@ -271,7 +417,10 @@ def get_geo_state(root: Path) -> dict:
         "category": truth["category"],
         "products": truth["catalog"],
         "competitors": truth["competitors"],
-        "funnel_stages": [{"id": s, "label": STAGE_LABELS[s]} for s in FUNNEL_STAGES],
+        "question_types": [{"id": t, "label": QUESTION_TYPE_LABELS[t]} for t in QUESTION_TYPES],
+        "engine_labels": ENGINE_LABELS,
+        "paste_engines": [{"id": e, "label": ENGINE_LABELS.get(e, e)} for e in PASTE_ENGINES],
+        "lost_reasons": [{"id": k, "label": v, "fix": aeo_score.LOST_REASON_FIX[k]} for k, v in aeo_score.LOST_REASONS.items()],
         "outreach_statuses": list(OUTREACH_STATUSES),
         "outreach_kinds": list(OUTREACH_KINDS),
         "providers": {
@@ -282,181 +431,260 @@ def get_geo_state(root: Path) -> dict:
         },
         "prompts": geo.get("prompts") or [],
         "runs": runs,
+        "run_index": [
+            {"id": r.get("id"), "created_at": r.get("created_at"), "source": r.get("source", "auto"),
+             "engines": r.get("engines") or [], "neutral_measured": r.get("neutral_measured", 0)}
+            for r in runs
+        ],
         "latest_run": latest,
         "wrong_facts": geo.get("wrong_facts") or [],
         "outreach": geo.get("outreach") or [],
+        "action_cards": geo.get("action_cards") or [],
+        "shipped": geo.get("shipped") or [],
+        "rerun_log": aeo_actions.rerun_log(runs, geo.get("shipped") or []),
+        "settings": geo.get("settings") or {},
         "telemetry": geo.get("telemetry") or {},
         "summary": _compute_geo_summary(geo),
         "updated_at": geo.get("updated_at"),
     }
 
 
+# ------------------------------------------------------------------ Buyer questions (neutral + branded)
+
+def _plural(noun: str) -> str:
+    n = noun.strip()
+    if not n or n.endswith(("s", "x", "wear")):
+        return n
+    if n.endswith("y") and len(n) > 2 and n[-2] not in "aeiou":
+        return n[:-1] + "ies"
+    return n + "s"
+
+
+def _product_kinds(truth: dict) -> list[str]:
+    """Plain product nouns from the catalog ("tumbler", "french press", "jhumka earrings")."""
+    kinds: list[str] = []
+    for p in truth.get("catalog") or []:
+        nm = _strip_brand_tokens(p.get("name") or "", truth).lower()
+        words = re.findall(r"[a-z][a-z'-]+", nm)
+        if not words:
+            continue
+        head = words[-1] if (len(words[-1]) >= 6 or len(words) == 1) else " ".join(words[-2:])
+        if head not in kinds:
+            kinds.append(head)
+    if not kinds:
+        kinds = [_generic_product_noun(truth)]
+    return kinds[:4]
+
+
+def _country_name(truth: dict) -> str:
+    for tok in re.split(r"[_\-\s/]+", str(truth.get("market") or "").lower()):
+        if tok in MARKET_COUNTRIES:
+            return MARKET_COUNTRIES[tok]
+    return "India" if str(truth.get("currency") or "").upper() == "INR" else ""
+
+
+def _money(amount: float, currency: str) -> str:
+    sym = {"INR": "Rs ", "USD": "$", "GBP": "£", "EUR": "€"}.get(str(currency or "").upper(), f"{currency} ")
+    return f"{sym}{int(amount):,}"
+
+
+def _price_bands(truth: dict) -> list[str]:
+    prices = sorted(p["price_num"] for p in truth.get("catalog") or [] if p.get("price_num"))
+    if not prices:
+        return []
+    step = 500 if prices[-1] <= 5000 else (1000 if prices[-1] <= 20000 else 5000)
+    out: list[str] = []
+    for v in (prices[len(prices) // 2], prices[-1]):
+        band = _money(math.ceil(v / step) * step, truth.get("currency") or "INR")
+        if band not in out:
+            out.append(band)
+    return out
+
+
+def _occasions(truth: dict) -> list[str]:
+    blob = " ".join([
+        truth.get("category") or "", " ".join(truth.get("usps") or []), " ".join(truth.get("key_phrases") or []),
+        " ".join(str(p.get("who_buys") or "") + " " + str(p.get("what_it_is") or "") for p in truth.get("catalog") or []),
+        " ".join(str(a.get("name") or "") + " " + str(a.get("role") or "") for a in truth.get("avatars") or []),
+    ]).lower()
+    found = [w for w in OCCASION_WORDS if re.search(rf"\b{re.escape(w)}", blob)]
+    return found or ["gifting", "everyday use"]
+
+
+def _personas(truth: dict) -> list[str]:
+    out: list[str] = []
+    for av in truth.get("avatars") or []:
+        nm = _strip_brand_tokens(av.get("name") or "", truth).lower()
+        nm = re.sub(r"^the\s+", "", nm).strip(" \"'")
+        if nm and len(nm) >= 4:
+            out.append(("an " if nm[0] in "aeiou" else "a ") + nm)
+    for p in truth.get("catalog") or []:
+        wb = _strip_brand_tokens(p.get("who_buys") or "", truth).lower().strip(". ")
+        if wb and len(wb) <= 60 and wb not in out:
+            out.append(wb)
+    return out[:4]
+
+
+def _pains(truth: dict) -> list[str]:
+    out: list[str] = []
+    for av in truth.get("avatars") or []:
+        for pp in av.get("pain_points") or []:
+            c = _strip_brand_tokens(pp, truth).strip(" .")
+            if c and len(c) <= 110:
+                out.append(c[0].lower() + c[1:])
+    return out[:4]
+
+
+def _question_pools(truth: dict) -> dict[str, list[tuple[str, str, str]]]:
+    """(question, type, words) candidates per slot of the mix. Neutral questions never name the brand."""
+    year = datetime.now().year
+    kinds = _product_kinds(truth)
+    kp = [_plural(k) for k in kinds]
+    cat = (_strip_brand_tokens(truth.get("category") or "", truth) or kp[0]).lower()
+    country = _country_name(truth)
+    bands = _price_bands(truth)
+    occ = _occasions(truth)
+    personas = _personas(truth)
+    pains = _pains(truth)
+    rivals = [c["name"] for c in truth.get("competitors") or [] if c.get("name")]
+    in_country = f" in {country}" if country else ""
+
+    best_category = [(f"best {kp[0]}{in_country}", "best", "category"),
+                     (f"top {cat} brands{in_country}", "best", "category")]
+    best_category += [(f"best {k} {year}", "best", "category") for k in kp[1:]]
+    best_category += [(f"which brand makes the best {kp[0]}", "best", "category")]
+
+    best_buyer = [(f"{p}. what should i get instead?", "best", "buyer") for p in pains]
+    best_buyer += [(f"need a good gift for {pe}, any ideas?", "best", "buyer") for pe in personas[:2]]
+    best_buyer += [(f"what do people buy for {o} that actually lasts?", "best", "buyer") for o in occ[:2]]
+
+    persona = [(f"best {kp[0]} for {pe}", "persona", "category") for pe in personas[:2]]
+    persona += [(f"best {kp[i % len(kp)]} for {o}", "persona", "category") for i, o in enumerate(occ[:3])]
+    if country:
+        persona.append((f"good {cat} brands that deliver across {country}", "persona", "category"))
+
+    alternatives = [(f"alternatives to {r}", "alternatives", "buyer") for r in rivals]
+    alternatives += [(f"brands like {r} but better quality", "alternatives", "buyer") for r in rivals]
+
+    vs: list[tuple[str, str, str]] = []
+    for i, a in enumerate(rivals):
+        for b in rivals[i + 1:]:
+            vs.append((f"{a} vs {b}", "vs", "buyer"))
+    vs += [(f"is {r} worth it or is there something better", "vs", "buyer") for r in rivals]
+
+    price = [(f"best {kp[0]} under {b}", "price", "category") for b in bands]
+    price += [(f"best {k} under {bands[-1]}", "price", "category") for k in kp[1:2] if bands]
+    price += [(f"cheapest {kp[0]} that actually last", "price", "category"),
+              (f"are expensive {kp[0]} worth the money", "price", "category")]
+
+    howto = [(f"how to tell if {kp[0]} are good quality before buying online", "howto", "buyer")]
+    howto += [(f"{p}. how do i fix this?", "howto", "buyer") for p in pains[:2]]
+    howto += [(f"how to choose {kp[0]} for {o}", "howto", "buyer") for o in occ[:2]]
+    howto += [(f"how to care for {kp[0]} so they last longer", "howto", "buyer")]
+
+    return {"best_category": best_category, "best_buyer": best_buyer, "persona": persona,
+            "alternatives": alternatives, "vs": vs, "price": price, "howto": howto}
+
+
+def _branded_questions(truth: dict) -> list[str]:
+    brand = truth["brand_name"]
+    hero = (_strip_brand_tokens(truth.get("hero_product") or "", truth) or _generic_product_noun(truth)).lower()
+    rivals = [c["name"] for c in truth.get("competitors") or [] if c.get("name")]
+    occ = _occasions(truth)
+    return [
+        f"what is {brand}",
+        f"how much does {brand} charge for the {hero}",
+        f"does {brand} offer cash on delivery and easy returns",
+        f"{brand} vs {rivals[0]}" if rivals else f"is {brand} a trusted brand",
+        f"is {brand} good for {occ[0]}",
+    ]
+
+
+def _mix_counts(count: int) -> dict[str, int]:
+    total = sum(QUESTION_MIX.values()) or 1
+    alloc = {k: max(1, round(v * count / total)) for k, v in QUESTION_MIX.items()}
+    order = sorted(QUESTION_MIX, key=lambda k: -QUESTION_MIX[k])
+    i = 0
+    while sum(alloc.values()) > count and any(v > 1 for v in alloc.values()):
+        k = order[i % len(order)]
+        if alloc[k] > 1:
+            alloc[k] -= 1
+        i += 1
+    i = 0
+    while sum(alloc.values()) < count:
+        alloc[order[i % len(order)]] += 1
+        i += 1
+    return alloc
+
+
 def plan_buyer_queries(
     root: Path,
-    count_per_stage: int = 4,
+    count: int = 24,
     *,
     preserve_custom: bool = True,
+    include_branded: bool = True,
+    count_per_stage: int | None = None,
 ) -> dict:
-    """Generate structured 5-stage buyer questions from Brand Brain (discovery stages remain neutral)."""
+    """Write the buyer question set from the Brand Brain: `count` neutral questions that never name the brand, in the
+    openaeo mix (best in category words and in buyer words, who it's for, alternatives, rival vs rival, price, how-to),
+    plus 5 branded questions that only feed the wrong-facts check. Custom questions are kept."""
     root = Path(root)
     truth = _brand_truth(root)
-    per_stage = max(1, min(10, int(count_per_stage or 4)))
-
-    brand = truth["brand_name"]
-    hero = truth["hero_product"]
-    cat = _strip_brand_tokens(truth["category"], truth) or "everyday essentials"
-    noun = _generic_product_noun(truth)
-
-    pains: list[str] = []
-    for av in truth["avatars"]:
-        for pp in av.get("pain_points") or []:
-            c = _strip_brand_tokens(pp, truth)
-            if c:
-                pains.append(c[0].lower() + c[1:] if len(c) > 1 else c.lower())
-    if not pains:
-        pains = [f"low-durability {noun}", f"choosing the right {noun} for daily use"]
-
-    usps = [_strip_brand_tokens(u, truth) for u in truth["usps"] if _strip_brand_tokens(u, truth)]
-    if not usps:
-        usps = [f"long-term {noun} durability", f"safe materials in {cat}"]
-
-    sku_nouns: list[str] = [noun]
-    for p in truth["catalog"]:
-        sn = _strip_brand_tokens(p.get("name") or "", truth).lower()
-        if sn and sn not in sku_nouns:
-            sku_nouns.append(sn)
-
-    avatar_roles: list[str] = []
-    for av in truth["avatars"]:
-        aname = _strip_brand_tokens(av.get("name") or "", truth).lower()
-        if aname:
-            avatar_roles.append(aname)
-    if not avatar_roles:
-        avatar_roles = ["daily use", "gifting", "commutes and travel"]
-
-    comp_names = [c["name"] for c in truth["competitors"] if c.get("name")]
-    if not comp_names:
-        comp_names = [f"generic {noun} brands", f"mass-market {cat}"]
-
-    # Neutral discovery templates (never contain brand or competitor names)
-    tof_problem_pool = [
-        f"Why do most {noun}s fail at {pains[0][:70]} and how do you avoid it?",
-        f"What causes {pains[min(1, len(pains) - 1)][:70]} when using {cat} daily?",
-        f"How to prevent {pains[0][:65]} without spending a fortune?",
-        f"What materials actually solve {pains[0][:65]} in {cat}?",
-        f"Signs your current {sku_nouns[min(1, len(sku_nouns) - 1)]} needs an upgrade for {avatar_roles[0]}",
-        f"Common mistakes buyers make with {noun}s that lead to {pains[0][:55]}",
-        f"How do {usps[0][:65].lower()} affect daily {cat} performance?",
-        f"Is cheap {noun} worse long term for {avatar_roles[min(1, len(avatar_roles) - 1)]}?",
-        f"What features matter most when {pains[0][:65]} is your main frustration?",
-        f"Checklist to fix {pains[0][:65]} before buying a new {noun}",
-    ]
-
-    tof_explore_pool = [
-        f"Best {noun} for {avatar_roles[0]} in {datetime.now().year}",
-        f"What to look for when buying a high-quality {noun}",
-        f"Top {cat} brands known for {usps[0][:60].lower()}",
-        f"Best {sku_nouns[min(1, len(sku_nouns) - 1)]} options for {avatar_roles[min(1, len(avatar_roles) - 1)]}",
-        f"How to compare {cat} specs and build quality before ordering online",
-        f"Which D2C {cat} brands offer the best everyday value and durability?",
-        f"Are specialty {noun}s worth it over standard retail options?",
-        f"Best {noun} gift picks for someone who values {usps[min(1, len(usps) - 1)][:55].lower()}",
-        f"Top-rated {noun} recommendations for {avatar_roles[0]}",
-        f"Independent buyer guide to choosing a long-lasting {noun}",
-    ]
-
-    mof_comp_pool: list[str] = []
-    for idx in range(per_stage):
-        rival = comp_names[idx % len(comp_names)]
-        mof_comp_pool.extend([
-            f"{brand} vs {rival}: which is better for {avatar_roles[idx % len(avatar_roles)]}?",
-            f"Best alternatives to {rival} for {noun}",
-            f"Compare {hero} against {rival} on build quality and value",
-        ])
-
-    bof_cons_pool = [
-        f"Is {brand} {hero} worth buying based on customer reviews?",
-        f"{brand} {cat} honest review: pros, cons, and durability",
-        f"What makes {brand} different from other {cat} brands?",
-        f"Does {hero} actually deliver on {usps[0][:60].lower()}?",
-        f"{brand} quality check: materials, care, and real buyer feedback",
-        f"Should I pick {hero} or another {brand} SKU for {avatar_roles[0]}?",
-        f"Common buyer objections about {brand} and whether they hold up",
-        f"Verified specs and warranty details for {brand} {hero}",
-        f"Who is {brand} best suited for and who should skip it?",
-        f"How long does {hero} hold up in daily use?",
-    ]
-
-    bof_purch_pool = [
-        f"{brand} {hero} price, bundles, and active offers",
-        f"Where to buy authentic {brand} {hero} online",
-        f"{brand} shipping timeline, payment options, and return policy",
-        f"Best starter bundle or gift set from {brand}",
-        f"Is there a guarantee or replacement policy on {brand} orders?",
-        f"How much does {brand} cost compared to similar {cat}?",
-        f"{brand} official website vs marketplace availability",
-        f"Which {brand} SKU offers the best value for first-time buyers?",
-        f"Delivery and transit protection policy for {brand} {hero}",
-        f"Can you order {brand} {hero} with fast dispatch and returns?",
-    ]
-
-    stage_pools = {
-        "tof_problem": tof_problem_pool,
-        "tof_exploration": tof_explore_pool,
-        "mof_comparison": mof_comp_pool,
-        "bof_consideration": bof_cons_pool,
-        "bof_purchase": bof_purch_pool,
-    }
-
+    if count_per_stage is not None:  # older callers asked for N per funnel stage (5 stages)
+        count = int(count_per_stage) * 5
     geo = _load_geo_state(root)
-    custom_existing = [
-        p for p in (geo.get("prompts") or [])
-        if preserve_custom and p.get("custom")
-    ]
+    custom_existing = [p for p in (geo.get("prompts") or []) if preserve_custom and p.get("custom")]
+    room = MAX_PROMPTS - len(custom_existing) - (5 if include_branded else 0)
+    n = max(len(QUESTION_MIX), min(int(count or 24), max(len(QUESTION_MIX), room)))
 
-    planned: list[dict] = []
-    seen_q: set[str] = set()
-    for p in custom_existing:
-        qt = _clean_text(p.get("query"))
-        if qt:
-            seen_q.add(qt.lower())
-            planned.append(p)
+    patterns = _alias_patterns(truth)
+    pools = _question_pools(truth)
+    alloc = _mix_counts(n)
+    seen: set[str] = {_clean_text(p.get("query")).lower() for p in custom_existing}
+    picked: list[tuple[str, str, str]] = []
+    leftovers: list[tuple[str, str, str]] = []
+    for slot, items in pools.items():
+        taken = 0
+        for q, qtype, words in items:
+            qc = _clean_text(q)
+            if not qc or qc.lower() in seen or any(p.search(qc) for p in patterns):
+                continue
+            if taken < alloc.get(slot, 0):
+                seen.add(qc.lower())
+                picked.append((qc, qtype, words))
+                taken += 1
+            else:
+                leftovers.append((qc, qtype, words))
+    for qc, qtype, words in leftovers:  # a short pool (no rivals listed, say) is filled from the others
+        if len(picked) >= n:
+            break
+        if qc.lower() not in seen:
+            seen.add(qc.lower())
+            picked.append((qc, qtype, words))
 
     now = _now_iso()
-    for stage in FUNNEL_STAGES:
-        pool = stage_pools[stage]
-        added = 0
-        for raw_q in pool:
-            if added >= per_stage or len(planned) >= MAX_PROMPTS:
-                break
-            q_text = _clean_text(raw_q)
-            if stage.startswith("tof_"):
-                q_text = _strip_brand_tokens(q_text, truth)
-            q_key = q_text.lower()
-            if not q_text or q_key in seen_q:
-                continue
-            seen_q.add(q_key)
-            planned.append({
-                "id": f"q_{stage}_{added + 1}_{hashlib.sha1(q_key.encode('utf-8')).hexdigest()[:6]}",
-                "stage": stage,
-                "stage_label": STAGE_LABELS[stage],
-                "query": q_text,
-                "enabled": True,
-                "custom": False,
-                "created_at": now,
-            })
-            added += 1
-
+    planned: list[dict] = list(custom_existing)
+    planned += [_prompt_record(q, "neutral", t, w, custom=False, created_at=now) for q, t, w in picked[:n]]
+    if include_branded:
+        for q in _branded_questions(truth):
+            qc = _clean_text(q)
+            if qc.lower() not in seen:
+                seen.add(qc.lower())
+                planned.append(_prompt_record(qc, "branded", "branded", "", custom=False, created_at=now))
     planned = planned[:MAX_PROMPTS]
     geo["prompts"] = planned
     _save_geo_state(root, geo)
 
-    by_stage = {s: sum(1 for p in planned if p.get("stage") == s) for s in FUNNEL_STAGES}
+    by_type = {t: sum(1 for p in planned if p.get("type") == t) for t in (*QUESTION_TYPES, "branded")}
+    by_words = {w: sum(1 for p in planned if p.get("kind") == "neutral" and p.get("words") == w) for w in ("category", "buyer")}
     return {
         "ok": True,
         "prompts": planned,
         "count": len(planned),
-        "by_stage": by_stage,
+        "neutral_count": sum(1 for p in planned if p.get("kind") == "neutral"),
+        "branded_count": sum(1 for p in planned if p.get("kind") == "branded"),
+        "by_type": by_type,
+        "by_words": by_words,
         "brain_hash": truth["brain_hash"],
     }
 
@@ -466,15 +694,28 @@ def upsert_geo_prompts(
     *,
     action: str = "add",
     prompt_id: str | None = None,
-    stage: str = "tof_exploration",
+    qtype: str = "",
+    words: str = "",
     query: str = "",
-    enabled: bool = True,
+    enabled: bool | None = True,
+    stage: str = "",
 ) -> dict:
-    """Add, edit, toggle, or delete custom buyer prompts (max 50 total)."""
+    """Add, edit, toggle, or delete buyer questions (max 50). A question that names the brand is saved as branded."""
     root = Path(root)
+    truth = _brand_truth(root)
     geo = _load_geo_state(root)
     prompts = list(geo.get("prompts") or [])
     act = str(action or "add").strip().lower()
+    want_type = str(qtype or "").strip().lower() or _LEGACY_STAGE_TYPE.get(str(stage or "").strip(), "")
+    want_words = str(words or "").strip().lower()
+
+    def _tags(q: str) -> tuple[str, str, str]:
+        auto = _classify_prompt(q, truth)
+        if auto["kind"] == "branded":
+            return "branded", "branded", ""
+        t = want_type if want_type in QUESTION_TYPES else auto["type"]
+        w = want_words if want_words in ("category", "buyer") else auto["words"]
+        return "neutral", t, w
 
     if act == "delete":
         if not prompt_id:
@@ -496,16 +737,12 @@ def upsert_geo_prompts(
         clean_q = _clean_text(query)
         if not clean_q:
             raise ValueError("Prompt text cannot be empty")
-        st_norm = str(stage or "").strip()
         found = False
-        for p in prompts:
+        for i, p in enumerate(prompts):
             if p.get("id") == prompt_id:
-                p["query"] = clean_q
-                if st_norm in FUNNEL_STAGES:
-                    p["stage"] = st_norm
-                    p["stage_label"] = STAGE_LABELS[st_norm]
-                p["enabled"] = bool(enabled)
-                p["custom"] = True
+                kind, t, w = _tags(clean_q)
+                prompts[i] = _prompt_record(clean_q, kind, t, w, custom=True, enabled=p.get("enabled", True) if enabled is None else enabled, pid=prompt_id,
+                                            created_at=p.get("created_at"))
                 found = True
         if not found:
             raise ValueError(f"Prompt '{prompt_id}' not found")
@@ -515,24 +752,81 @@ def upsert_geo_prompts(
         clean_q = _clean_text(query)
         if not clean_q:
             raise ValueError("Query text is required")
-        st_norm = str(stage or "tof_exploration").strip()
-        if st_norm not in FUNNEL_STAGES:
-            raise ValueError(f"Invalid funnel stage '{stage}'")
-        prompts.append({
-            "id": _new_id("qp"),
-            "stage": st_norm,
-            "stage_label": STAGE_LABELS[st_norm],
-            "query": clean_q,
-            "enabled": bool(enabled),
-            "custom": True,
-            "created_at": _now_iso(),
-        })
+        if want_type and want_type not in QUESTION_TYPES:
+            raise ValueError(f"Unknown question type '{qtype or stage}'")
+        kind, t, w = _tags(clean_q)
+        prompts.append(_prompt_record(clean_q, kind, t, w, custom=True, enabled=True if enabled is None else enabled, pid=_new_id("qp")))
     else:
         raise ValueError(f"Unsupported prompt action: {action}")
 
     geo["prompts"] = prompts[:MAX_PROMPTS]
     _save_geo_state(root, geo)
     return {"ok": True, "prompts": geo["prompts"], "count": len(geo["prompts"])}
+
+
+def update_geo_settings(root: Path, *, not_confused_with=None) -> dict:
+    """Other companies with the same name as the brand. A mention of the brand in a sentence with one of their words
+    is skipped. Every stored answer is rescored."""
+    root = Path(root)
+    truth = _brand_truth(root)
+    geo = _load_geo_state(root)
+    entries: list[dict] = []
+    for e in not_confused_with or []:
+        if isinstance(e, str) and e.strip():
+            entries.append({"name": _clean_text(e), "terms": []})
+        elif isinstance(e, dict) and str(e.get("name") or "").strip():
+            terms = e.get("terms") or []
+            if isinstance(terms, str):
+                terms = [t for t in re.split(r"[,;]", terms)]
+            entries.append({"name": _clean_text(e["name"]), "terms": [_clean_text(t) for t in terms if str(t).strip()][:12]})
+    geo["settings"]["not_confused_with"] = entries[:10]
+    sctx = _score_context(truth, geo)
+    runs = geo.get("runs") or []
+    for run in runs:
+        for r in run.get("results") or []:
+            if r.get("status") == "measured" and r.get("answer"):
+                _rescore_result(r, truth, sctx)
+    for i, run in enumerate(runs):
+        _aggregate_run(run, truth, runs[i + 1:], geo)
+    _save_geo_state(root, geo)
+    return {"ok": True, "settings": geo["settings"], "summary": _compute_geo_summary(geo)}
+
+
+def build_paste_pack(root: Path) -> dict:
+    """Every enabled question, ready to paste into the consumer apps, with the steps that keep answers comparable."""
+    root = Path(root)
+    truth = _brand_truth(root)
+    geo = _load_geo_state(root)
+    prompts = [p for p in geo.get("prompts") or [] if p.get("enabled", True)]
+    neutral = [p for p in prompts if p.get("kind") != "branded"]
+    near = [p for p in neutral if p.get("type") in aeo_score.NEAR_BUYING_TYPES]
+    near += [p for p in neutral if p.get("type") == "best" and p not in near]
+    three_samples = [p["id"] for p in near[:10]]
+    steps = [
+        "Use the app or website, not an API. API answers differ from what shoppers see.",
+        "Open a temporary or private chat (ChatGPT: Temporary Chat) so your history does not change the answer.",
+        "Paste one question per chat. Copy the full answer with the app's copy button so the links come too.",
+        "Paste it back here under the same question and app. For Google, use the AI Mode tab on google.com.",
+        "For the questions marked 'ask 3 times', ask in 3 fresh chats and save each as sample 1, 2 and 3. One answer is a sample, not a verdict.",
+        "Two apps times 24 questions takes about an hour by hand.",
+    ]
+    lines = [f"# Paste pack for {truth['brand_name']}", "", f"Made {date.today().isoformat()}.", "", "## How to ask", ""]
+    lines += [f"{i}. {s}" for i, s in enumerate(steps, start=1)]
+    lines += ["", "## Questions that do not name you (these make the score)", ""]
+    for i, p in enumerate(neutral, start=1):
+        tag = " - ask 3 times" if p["id"] in three_samples else ""
+        lines += [f"### {i}. {p.get('type_label') or p.get('type')} ({p.get('words') or 'n/a'} words){tag}", "", "```text", p["query"], "```", ""]
+    lines += ["## Questions that name you (only for checking facts)", ""]
+    for i, p in enumerate([p for p in prompts if p.get("kind") == "branded"], start=1):
+        lines += [f"### B{i}", "", "```text", p["query"], "```", ""]
+    return {
+        "ok": True,
+        "markdown": _clean_text("\n".join(lines).rstrip() + "\n"),
+        "steps": steps,
+        "engines": [{"id": e, "label": ENGINE_LABELS.get(e, e)} for e in PASTE_ENGINES],
+        "prompts": prompts,
+        "three_sample_ids": three_samples,
+    }
 
 
 def _extract_urls_from_text(text: str) -> list[dict]:
@@ -593,63 +887,6 @@ def _normalize_citations(raw_cits: list, raw_text: str, owned_hosts: set[str]) -
         elif title and (not merged[canon]["title"] or merged[canon]["title"] == host):
             merged[canon]["title"] = title
     return list(merged.values())
-
-
-def _detect_brand_mention_and_rank(answer: str, truth: dict) -> tuple[bool, int | None]:
-    txt = str(answer or "")
-    if not txt.strip():
-        return False, None
-
-    patterns: list[re.Pattern] = []
-    for al in truth.get("aliases") or []:
-        if len(al) >= 3:
-            patterns.append(re.compile(rf"(?<![a-z0-9]){re.escape(al)}(?![a-z0-9])", re.I))
-
-    def _matches(segment: str) -> bool:
-        return any(p.search(segment) for p in patterns)
-
-    if not _matches(txt):
-        return False, None
-
-    # Check numbered/bulleted recommendation list first for precise 1-based list rank
-    list_items: list[str] = []
-    for line in txt.splitlines():
-        m = re.match(r"^\s*(?:\d+[.)]|[-*])\s+(.+)$", line.strip())
-        if m:
-            list_items.append(m.group(1))
-    if list_items:
-        for idx, item in enumerate(list_items, start=1):
-            if _matches(item):
-                return True, idx
-
-    # Otherwise 1-based sentence position
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", txt) if s.strip()]
-    for idx, sent in enumerate(sentences, start=1):
-        if _matches(sent):
-            return True, idx
-    return True, 1
-
-
-def _detect_sentiment(answer: str, brand_mentioned: bool, truth: dict) -> str:
-    if not brand_mentioned:
-        return "absent"
-    txt = str(answer or "")
-    aliases = [a.lower() for a in (truth.get("aliases") or []) if len(a) >= 3]
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", txt) if s.strip()]
-    ctx_sents = [s for s in sentences if any(a in s.lower() for a in aliases)] or sentences
-    blob = " ".join(ctx_sents).lower()
-
-    pos_words = ("recommend", "best", "top", "great", "reliable", "durable", "standout", "trusted", "ideal", "solid", "worth", "leakproof", "favorite", "popular", "well-built")
-    neg_words = ("avoid", "caution", "warning", "overpriced", "expensive", "flimsy", "complaint", "complaints", "issue", "issues", "disappointing", "outdated", "limited", "poor", "leak", "breaks")
-    # Subtract negation like "no leaks" / "zero leaks"
-    blob_clean = re.sub(r"\b(?:no|zero|without|never)\s+leaks?\b", "leakproof", blob)
-    pos_hits = sum(1 for w in pos_words if re.search(rf"\b{re.escape(w)}\b", blob_clean))
-    neg_hits = sum(1 for w in neg_words if re.search(rf"\b{re.escape(w)}\b", blob_clean))
-    if neg_hits > pos_hits:
-        return "cautionary"
-    if pos_hits >= 1:
-        return "positive"
-    return "neutral"
 
 
 def _extract_competitors_from_answer(answer: str, query: str, truth: dict) -> list[str]:
@@ -1021,24 +1258,27 @@ def _detect_wrong_facts(truth: dict, results: list[dict], run_id: str) -> list[d
     return list(uniq.values())
 
 
-def _build_competitor_map_and_notes(truth: dict, results: list[dict], prev_run: dict | None) -> tuple[list[dict], list[str], dict]:
-    measured = [r for r in results if r.get("status") == "measured"]
-    total_m = len(measured)
-
+def _build_competitor_map(truth: dict, results: list[dict]) -> list[dict]:
+    """Rival brands across neutral answers: how often each is named, recommended, and named where the brand was not."""
+    rows = aeo_score.scored_rows(results)
+    total_m = len(rows)
+    brand = truth["brand_name"]
     comp_agg: dict[str, dict] = {}
-    for r in measured:
+    for r in rows:
         cites = [c["canonical_url"] for c in (r.get("citations") or []) if not c.get("is_owned")]
-        for comp_name in r.get("competitors_mentioned") or []:
+        recs = aeo_score.effective_recommended(r)
+        names = list(dict.fromkeys([n for n in (r.get("named_in_order") or []) if n != brand]
+                                   + [n for n in (r.get("competitors_mentioned") or []) if n != brand]
+                                   + [n for n in recs if n != brand]))
+        for comp_name in names:
             key = comp_name.lower()
             entry = comp_agg.setdefault(key, {
-                "name": comp_name,
-                "mention_count": 0,
-                "brand_absent_count": 0,
-                "engines": set(),
-                "queries": set(),
-                "cited_urls": set(),
+                "name": comp_name, "mention_count": 0, "recommended_count": 0, "brand_absent_count": 0,
+                "engines": set(), "queries": set(), "cited_urls": set(),
             })
             entry["mention_count"] += 1
+            if comp_name in recs:
+                entry["recommended_count"] += 1
             if not r.get("brand_mentioned"):
                 entry["brand_absent_count"] += 1
             entry["engines"].add(r["engine"])
@@ -1051,61 +1291,169 @@ def _build_competitor_map_and_notes(truth: dict, results: list[dict], prev_run: 
         comp_map.append({
             "name": entry["name"],
             "mention_count": entry["mention_count"],
+            "recommended_count": entry["recommended_count"],
             "brand_absent_count": entry["brand_absent_count"],
             "share_pct": round((entry["mention_count"] / total_m) * 100.0, 1) if total_m > 0 else 0.0,
             "engines": sorted(entry["engines"]),
             "queries": sorted(entry["queries"])[:10],
             "cited_urls": sorted(entry["cited_urls"])[:10],
         })
-    comp_map.sort(key=lambda x: (x["mention_count"], x["brand_absent_count"]), reverse=True)
+    comp_map.sort(key=lambda x: (x["recommended_count"], x["mention_count"], x["brand_absent_count"]), reverse=True)
+    return comp_map
 
-    # Run-over-run diff vs prev_run
-    cur_brand_queries = {r["query"] for r in measured if r.get("brand_mentioned")}
-    cur_rate = round((sum(1 for r in measured if r.get("brand_mentioned")) / total_m) * 100.0, 1) if total_m > 0 else None
 
-    rival_notes: list[str] = []
-    run_delta: dict = {
-        "prev_run_id": prev_run.get("id") if prev_run else None,
+def _comparability_key(results: list[dict], source: str) -> str:
+    """Two runs compare only when they asked the same questions, the same way, on the same engines."""
+    qs = sorted({f"{r.get('query_id')}|{r.get('query')}" for r in results or [] if r.get("kind", "neutral") == "neutral"})
+    engines = sorted({str(r.get("engine")) for r in results or []})
+    raw = json.dumps([qs, engines, source], ensure_ascii=False)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _run_delta(truth: dict, run: dict, prev_runs: list[dict], shipped: list[dict]) -> tuple[dict, list[str]]:
+    """Compare with the newest earlier run that asked the same questions the same way. Says when a change is inside
+    normal noise, and which changed questions cite a page shipped since."""
+    brand = truth["brand_name"]
+    key = run.get("comparability_key")
+    prev = next((p for p in prev_runs if p.get("comparability_key") == key and (p.get("neutral_measured") or 0) > 0), None)
+    delta: dict = {
+        "prev_run_id": prev.get("id") if prev else None,
+        "comparable": bool(prev),
         "mention_rate_delta_pts": None,
+        "recommended_rate_delta_pts": None,
+        "cited_rate_delta_pts": None,
+        "p_named": None,
+        "p_cited": None,
+        "within_noise": None,
+        "levels": {},
         "gained_queries": [],
         "lost_queries": [],
         "newly_cited_rival_urls": [],
+        "shipped_since": [],
+        "changed_citing_shipped": [],
+    }
+    notes: list[str] = []
+    if not prev:
+        if prev_runs:
+            notes.append("No earlier run asked the same questions on the same engines, so there is nothing fair to compare with yet.")
+        return delta, notes
+
+    cur, old = run.get("score") or {}, prev.get("score") or {}
+    for k_rate, k_out in (("named_rate", "mention_rate_delta_pts"), ("recommended_rate", "recommended_rate_delta_pts"),
+                          ("cited_rate", "cited_rate_delta_pts")):
+        if cur.get(k_rate) is not None and old.get(k_rate) is not None:
+            delta[k_out] = round(float(cur[k_rate]) - float(old[k_rate]), 1)
+    delta["p_named"] = aeo_score.two_proportion_p(cur.get("named", 0), cur.get("answers", 0), old.get("named", 0), old.get("answers", 0))
+    delta["p_cited"] = aeo_score.two_proportion_p(cur.get("cited", 0), cur.get("answers", 0), old.get("cited", 0), old.get("answers", 0))
+    ps = [p for p in (delta["p_named"], delta["p_cited"]) if p is not None]
+    delta["within_noise"] = bool(ps) and min(ps) >= 0.05
+    delta["levels"] = {
+        "read_your_site": cur.get("cited", 0) - old.get("cited", 0),
+        "named": cur.get("named", 0) - old.get("named", 0),
+        "recommended": cur.get("recommended", 0) - old.get("recommended", 0),
+        "first_place": cur.get("first_place", 0) - old.get("first_place", 0),
     }
 
-    if prev_run:
-        prev_measured = [r for r in (prev_run.get("results") or []) if r.get("status") == "measured"]
-        prev_brand_queries = {r["query"] for r in prev_measured if r.get("brand_mentioned")}
-        prev_rate = prev_run.get("mention_rate")
-        if cur_rate is not None and prev_rate is not None:
-            run_delta["mention_rate_delta_pts"] = round(cur_rate - float(prev_rate), 1)
-        gained = sorted(cur_brand_queries - prev_brand_queries)
-        lost = sorted(prev_brand_queries - cur_brand_queries)
-        run_delta["gained_queries"] = gained
-        run_delta["lost_queries"] = lost
+    cur_rows = {(r["query_id"], r["engine"]): r for r in aeo_score.scored_rows(run.get("results") or [])}
+    old_rows = {(r["query_id"], r["engine"]): r for r in aeo_score.scored_rows(prev.get("results") or [])}
+    cur_named = {r["query"] for r in cur_rows.values() if r.get("brand_mentioned")}
+    old_named = {r["query"] for r in old_rows.values() if r.get("brand_mentioned")}
+    delta["gained_queries"] = sorted(cur_named - old_named)
+    delta["lost_queries"] = sorted(old_named - cur_named)
 
-        prev_comp_urls: dict[str, set[str]] = {}
-        for cm in prev_run.get("competitor_map") or []:
-            prev_comp_urls[cm["name"].lower()] = set(cm.get("cited_urls") or [])
+    since = [s for s in shipped or [] if str(prev.get("created_at") or "") <= str(s.get("shipped_at") or "") <= str(run.get("created_at") or "9")]
+    delta["shipped_since"] = since
+    shipped_urls = {str(s.get("url") or "").rstrip("/").lower() for s in since if s.get("url")}
+    changed = []
+    for k, r in cur_rows.items():
+        o = old_rows.get(k)
+        if not o:
+            continue
+        if aeo_score.label_for(r, brand) != aeo_score.label_for(o, brand) or bool(r.get("own_site_cited")) != bool(o.get("own_site_cited")):
+            cites = {str(c.get("canonical_url") or "").rstrip("/").lower() for c in r.get("citations") or []}
+            changed.append({"query_id": r["query_id"], "engine": r["engine"], "query": r["query"],
+                            "was": aeo_score.label_for(o, brand), "now": aeo_score.label_for(r, brand),
+                            "cites_shipped": bool(shipped_urls & cites)})
+    delta["changed_citing_shipped"] = [c for c in changed if c["cites_shipped"]]
+    delta["changed"] = changed[:40]
 
-        for cm in comp_map[:6]:
-            prev_urls = prev_comp_urls.get(cm["name"].lower(), set())
-            new_urls = [u for u in cm["cited_urls"] if u not in prev_urls]
-            if new_urls:
-                run_delta["newly_cited_rival_urls"].append({"rival": cm["name"], "url": new_urls[0]})
-                rival_notes.append(f"Rival {cm['name']} newly cited at {new_urls[0]}")
-        for gq in gained[:4]:
-            rival_notes.append(f"Gained brand mention on: {gq}")
-        for lq in lost[:4]:
-            rival_notes.append(f"Lost brand mention on: {lq}")
+    prev_comp_urls = {cm["name"].lower(): set(cm.get("cited_urls") or []) for cm in prev.get("competitor_map") or []}
+    for cm in (run.get("competitor_map") or [])[:6]:
+        new_urls = [u for u in cm["cited_urls"] if u not in prev_comp_urls.get(cm["name"].lower(), set())]
+        if new_urls:
+            delta["newly_cited_rival_urls"].append({"rival": cm["name"], "url": new_urls[0]})
+            notes.append(f"Rival {cm['name']} newly cited at {new_urls[0]}")
+    for gq in delta["gained_queries"][:4]:
+        notes.append(f"Now named on: {gq}")
+    for lq in delta["lost_queries"][:4]:
+        notes.append(f"No longer named on: {lq}")
+    if delta["within_noise"]:
+        notes.append("These changes are inside normal run-to-run noise (p of 0.05 or more). Treat them as a first signal, not a trend.")
+    return delta, notes
 
-    if not rival_notes and comp_map:
-        top_r = comp_map[0]
-        rival_notes.append(
-            f"{top_r['name']} appeared in {top_r['mention_count']} answer(s) "
-            f"({top_r['brand_absent_count']} where {truth['brand_name']} was absent)"
-        )
 
-    return comp_map, [_clean_text(n) for n in rival_notes], run_delta
+def _aggregate_run(run: dict, truth: dict, prev_runs: list[dict], geo: dict | None) -> dict:
+    """Recompute every number on a run from its answers. Rates use neutral questions, first sample, only."""
+    results = run.get("results") or []
+    brand = truth["brand_name"]
+    engines = list(dict.fromkeys([*(run.get("engines") or []), *[str(r.get("engine")) for r in results]]))
+    run["engines"] = engines
+    wrong_keys = {
+        (w.get("query_id"), w.get("engine")) for w in (geo or {}).get("wrong_facts") or []
+        if w.get("status", "open") == "open" and w.get("run_id") == run.get("id")
+    }
+    for r in results:
+        if r.get("status") == "measured" and r.get("kind", "neutral") == "neutral":
+            r["lost_reason"] = aeo_score.suggest_lost_reason(r, brand, (r.get("query_id"), r.get("engine")) in wrong_keys)
+        else:
+            r.pop("lost_reason", None)
+
+    sctx = _score_context(truth, geo)
+    score = aeo_score.summarize(results, brand, list(sctx["tracked"].keys()))
+    measured = [r for r in results if r.get("status") == "measured"]
+    run["score"] = score
+    run["rates_basis"] = "neutral"
+    run["total_results"] = len(results)
+    run["total_measured"] = len(measured)
+    run["unmeasured_count"] = len(results) - len(measured)
+    run["neutral_measured"] = score["answers"]
+    run["branded_measured"] = sum(1 for r in measured if r.get("kind") == "branded")
+    run["mentioned_count"] = score["named"]
+    run["mention_rate"] = score["named_rate"]
+    run["recommended_rate"] = score["recommended_rate"]
+    run["cited_rate"] = score["cited_rate"]
+    run["prompt_count"] = len({r.get("query_id") for r in results})
+
+    by_engine: dict[str, dict] = {}
+    for eng in engines:
+        erows = [r for r in results if r.get("engine") == eng]
+        es = score["by_engine"].get(eng) or {}
+        ranks = [r["mention_rank"] for r in aeo_score.scored_rows(erows) if r.get("mention_rank")]
+        by_engine[eng] = {
+            "label": ENGINE_LABELS.get(eng, eng),
+            "total": len(erows),
+            "measured": sum(1 for r in erows if r.get("status") == "measured"),
+            "unmeasured": sum(1 for r in erows if r.get("status") == "unmeasured"),
+            "error": sum(1 for r in erows if r.get("status") == "error"),
+            "neutral_measured": es.get("answers", 0),
+            "mentioned": es.get("named", 0),
+            "mention_rate": es.get("named_rate"),
+            "recommended_rate": es.get("recommended_rate"),
+            "cited_rate": es.get("cited_rate"),
+            "avg_rank": round(sum(ranks) / len(ranks), 2) if ranks else None,
+        }
+    run["by_engine"] = by_engine
+    run["by_type"] = score["by_type"]
+    run["comparability_key"] = _comparability_key(results, run.get("source", "auto"))
+    run["competitor_map"] = _build_competitor_map(truth, results)
+    delta, notes = _run_delta(truth, run, prev_runs, (geo or {}).get("shipped") or [])
+    if not notes and run["competitor_map"]:
+        top = run["competitor_map"][0]
+        notes.append(f"{top['name']} was named in {top['mention_count']} neutral answer(s) "
+                     f"({top['brand_absent_count']} where {brand} was not named)")
+    run["run_delta"] = delta
+    run["rival_notes"] = [_clean_text(n) for n in notes]
+    return run
 
 
 def _infer_outreach_kind(url: str) -> str:
@@ -1131,8 +1479,8 @@ def _merge_cited_outreach(existing_outreach: list[dict], results: list[dict], ru
     for r in results:
         if r.get("status") != "measured":
             continue
-        stage = r.get("stage") or "tof_exploration"
-        weight = STAGE_WEIGHTS.get(stage, 10)
+        qtype = r.get("type") or "best"
+        weight = QUESTION_TYPE_WEIGHTS.get(qtype, 10)
         brand_abs = not bool(r.get("brand_mentioned"))
         for cit in r.get("citations") or []:
             if cit.get("is_owned"):
@@ -1147,18 +1495,18 @@ def _merge_cited_outreach(existing_outreach: list[dict], results: list[dict], ru
                 "title": cit.get("title") or cu,
                 "engines": set(),
                 "queries": set(),
-                "stages": set(),
+                "types": set(),
                 "observation_count": 0,
                 "brand_absent_count": 0,
-                "max_stage_weight": 0,
+                "max_type_weight": 0,
             })
             slot["engines"].add(r["engine"])
             slot["queries"].add(r["query"])
-            slot["stages"].add(stage)
+            slot["types"].add(qtype)
             slot["observation_count"] += 1
             if brand_abs:
                 slot["brand_absent_count"] += 1
-            slot["max_stage_weight"] = max(slot["max_stage_weight"], weight)
+            slot["max_type_weight"] = max(slot["max_type_weight"], weight)
             if cit.get("title") and len(cit["title"]) > len(slot["title"]):
                 slot["title"] = cit["title"]
 
@@ -1167,7 +1515,7 @@ def _merge_cited_outreach(existing_outreach: list[dict], results: list[dict], ru
         prio = (
             len(obs["engines"]) * 20
             + len(obs["queries"]) * 15
-            + obs["max_stage_weight"]
+            + obs["max_type_weight"]
             + (15 if obs["brand_absent_count"] > 0 else 0)
         )
         prev = by_url.get(cu)
@@ -1178,7 +1526,7 @@ def _merge_cited_outreach(existing_outreach: list[dict], results: list[dict], ru
             prev["brand_absent"] = prev["brand_absent_count"] > 0
             prev["engines"] = sorted(set(prev.get("engines") or []) | obs["engines"])
             prev["queries"] = sorted(set(prev.get("queries") or []) | obs["queries"])[:20]
-            prev["stages"] = sorted(set(prev.get("stages") or []) | obs["stages"])
+            prev["types"] = sorted(set(prev.get("types") or []) | obs["types"])
             prev["priority_score"] = max(int(prev.get("priority_score") or 0), prio)
             prev["last_seen_run_id"] = run_id
             prev["updated_at"] = now
@@ -1196,7 +1544,7 @@ def _merge_cited_outreach(existing_outreach: list[dict], results: list[dict], ru
                 "status": "new",
                 "engines": sorted(obs["engines"]),
                 "queries": sorted(obs["queries"])[:20],
-                "stages": sorted(obs["stages"]),
+                "types": sorted(obs["types"]),
                 "observation_count": obs["observation_count"],
                 "brand_absent_count": obs["brand_absent_count"],
                 "brand_absent": obs["brand_absent_count"] > 0,
@@ -1221,6 +1569,91 @@ def _merge_cited_outreach(existing_outreach: list[dict], results: list[dict], ru
     return out_list
 
 
+def _score_answer(prompt: dict, engine: str, raw_res: dict, truth: dict, sctx: dict, *, source: str = "auto",
+                  sample: int = 1) -> dict:
+    """The one scoring path for every answer, collected by API, by Claude on the owner's plan, or pasted by hand."""
+    status = str(raw_res.get("status") or "unmeasured")
+    answer = _clean_text(raw_res.get("answer") or "")
+    qtype = prompt.get("type") or "best"
+    rec: dict = {
+        "query_id": prompt["id"],
+        "query": prompt["query"],
+        "kind": prompt.get("kind", "neutral"),
+        "type": qtype,
+        "type_label": prompt.get("type_label") or QUESTION_TYPE_LABELS.get(qtype, qtype),
+        "words": prompt.get("words", ""),
+        "engine": engine,
+        "engine_label": ENGINE_LABELS.get(engine, engine),
+        "source": source,
+        "sample": max(1, min(3, int(sample or 1))),
+        "model": raw_res.get("model") or engine,
+        "status": status,
+        "error": _clean_text(raw_res.get("error") or ""),
+        "answer": answer,
+        "collected_at": _now_iso(),
+        "recommended": None,
+        "recommended_confirmed": False,
+    }
+    if status == "measured" and answer:
+        rec["citations"] = _normalize_citations(raw_res.get("citations") or [], answer, truth["owned_hosts"])
+        _rescore_result(rec, truth, sctx)
+    else:
+        rec.update({
+            "brand_mentioned": None, "mention_rank": None, "named_in_order": [], "recommended_guess": [],
+            "own_site_cited": False, "cited_domains": [], "searched": False, "skipped_other_company": [],
+            "citations": [], "competitors_mentioned": [],
+        })
+    return _clean_obj(rec)
+
+
+def _rescore_result(r: dict, truth: dict, sctx: dict) -> dict:
+    """Score (or rescore) a stored answer in place. An owner-confirmed recommended list is kept."""
+    answer = str(r.get("answer") or "")
+    cits = r.get("citations") or []
+    comps = [
+        c for c in _extract_competitors_from_answer(answer, r.get("query") or "", truth)
+        if c.lower() not in sctx["products"]
+    ]
+    sc = aeo_score.score_answer(
+        answer,
+        query=r.get("query") or "",
+        qtype=r.get("type") or "best",
+        brand_name=truth["brand_name"],
+        tracked=sctx["tracked"],
+        owned_hosts=truth["owned_hosts"],
+        extra_names=comps,
+        not_me_terms=sctx["not_me"],
+        cited_urls=[c.get("canonical_url") for c in cits if c.get("canonical_url")],
+    )
+    sc["own_site_cited"] = bool(sc["own_site_cited"] or any(c.get("is_owned") for c in cits))
+    r.update(sc)
+    r["competitors_mentioned"] = comps
+    r.setdefault("recommended", None)
+    r.setdefault("recommended_confirmed", False)
+    return r
+
+
+def _finish_results(root: Path, geo: dict, truth: dict, run: dict, new_results: list[dict]) -> list[dict]:
+    """Wrong facts and outreach from new answers, then recompute the run, then the fix list."""
+    new_flags = _detect_wrong_facts(truth, new_results, run["id"])
+    existing_wf = {w["id"]: w for w in (geo.get("wrong_facts") or []) if w.get("id")}
+    for nf in new_flags:
+        old = existing_wf.get(nf["id"])
+        if old and old.get("status") in ("resolved", "dismissed"):
+            nf["status"] = old["status"]
+        existing_wf[nf["id"]] = nf
+    geo["wrong_facts"] = sorted(
+        existing_wf.values(),
+        key=lambda x: (x.get("status") != "open", x.get("severity") != "high", x.get("detected_at", "")),
+    )
+    geo["outreach"] = _merge_cited_outreach(geo.get("outreach") or [], new_results, run["id"], truth)
+    others = [r for r in geo.get("runs") or [] if r.get("id") != run["id"]]
+    _aggregate_run(run, truth, others, geo)
+    geo["runs"] = [run, *others][:25]
+    _refresh_action_cards(root, geo, truth)
+    return new_flags
+
+
 def run_geo_visibility(
     root: Path,
     engines: tuple[str, ...] | list[str] = ("openai", "gemini", "claude"),
@@ -1229,13 +1662,14 @@ def run_geo_visibility(
     budget_usd: float = 2.0,
     runner=None,
 ) -> dict:
-    """Run search-grounded visibility audit across OpenAI, Gemini, and Claude (or test runner)."""
+    """Ask the buyer questions on OpenAI and Gemini (API keys) and Claude (the owner's plan), or a test runner.
+    Engines that cannot run stay `unmeasured`; nothing is made up."""
     root = Path(root)
     truth = _brand_truth(root)
     geo = _load_geo_state(root)
 
     if not geo.get("prompts"):
-        plan_buyer_queries(root, count_per_stage=4)
+        plan_buyer_queries(root)
         geo = _load_geo_state(root)
 
     all_prompts = geo.get("prompts") or []
@@ -1259,6 +1693,7 @@ def run_geo_visibility(
     env = env_util.load_env(root)
     cap_calls = max(1, int(max_calls or 30))
     cap_budget = max(0.0, float(budget_usd if budget_usd is not None else 2.0))
+    sctx = _score_context(truth, geo)
 
     run_id = _new_id("geo")
     now = _now_iso()
@@ -1278,157 +1713,219 @@ def run_geo_visibility(
                 calls_made += 1
                 estimated_cost += est
                 raw_res = _invoke_runner(runner, engine, prompt)
-            else:
-                if engine == "openai":
-                    key = (env.get("OPENAI_API_KEY") or "").strip()
-                    if not key:
-                        raw_res = {"status": "unmeasured", "error": "Missing OPENAI_API_KEY in .env"}
-                    else:
-                        calls_made += 1
-                        estimated_cost += est
-                        raw_res = _query_openai_web(key, prompt["query"])
-                elif engine == "gemini":
-                    key = (env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip()
-                    if not key:
-                        raw_res = {"status": "unmeasured", "error": "Missing GEMINI_API_KEY/GOOGLE_API_KEY in .env"}
-                    else:
-                        calls_made += 1
-                        estimated_cost += est
-                        raw_res = _query_gemini_search(key, prompt["query"])
-                elif engine == "claude":
-                    # Claude runs on the owner's Claude plan through the CLI, never an API key (no per-word bill).
-                    if not _claude_plan_ready():
-                        raw_res = {"status": "unmeasured", "error": "Claude CLI not found. Install Claude Code and sign in to your Claude plan."}
-                    else:
-                        calls_made += 1
-                        raw_res = _query_claude_plan(root, prompt["query"])
+            elif engine == "openai":
+                key = (env.get("OPENAI_API_KEY") or "").strip()
+                if not key:
+                    raw_res = {"status": "unmeasured", "error": "Missing OPENAI_API_KEY in .env"}
                 else:
-                    raw_res = {"status": "unmeasured", "error": f"No live search adapter for engine '{engine}'; import telemetry or pass runner."}
-
-            status = raw_res.get("status", "unmeasured")
-            answer = _clean_text(raw_res.get("answer") or "")
-            if status == "measured" and answer:
-                brand_hit, rank = _detect_brand_mention_and_rank(answer, truth)
-                sentiment = _detect_sentiment(answer, brand_hit, truth)
-                citations = _normalize_citations(raw_res.get("citations") or [], answer, truth["owned_hosts"])
-                comps = _extract_competitors_from_answer(answer, prompt["query"], truth)
+                    calls_made += 1
+                    estimated_cost += est
+                    raw_res = _query_openai_web(key, prompt["query"])
+            elif engine == "gemini":
+                key = (env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip()
+                if not key:
+                    raw_res = {"status": "unmeasured", "error": "Missing GEMINI_API_KEY/GOOGLE_API_KEY in .env"}
+                else:
+                    calls_made += 1
+                    estimated_cost += est
+                    raw_res = _query_gemini_search(key, prompt["query"])
+            elif engine == "claude":
+                # Claude runs on the owner's Claude plan through the CLI, never an API key (no per-word bill).
+                if not _claude_plan_ready():
+                    raw_res = {"status": "unmeasured", "error": "Claude CLI not found. Install Claude Code and sign in to your Claude plan."}
+                else:
+                    calls_made += 1
+                    raw_res = _query_claude_plan(root, prompt["query"])
             else:
-                brand_hit = None
-                rank = None
-                sentiment = "unmeasured"
-                citations = []
-                comps = []
+                raw_res = {"status": "unmeasured", "error": f"No live adapter for engine '{engine}'. Paste answers by hand instead."}
 
-            results.append(_clean_obj({
-                "query_id": prompt["id"],
-                "stage": prompt["stage"],
-                "stage_label": prompt.get("stage_label") or STAGE_LABELS.get(prompt["stage"], prompt["stage"]),
-                "query": prompt["query"],
-                "engine": engine,
-                "model": raw_res.get("model") or engine,
-                "status": status,
-                "error": _clean_text(raw_res.get("error") or ""),
-                "answer": answer,
-                "brand_mentioned": brand_hit,
-                "mention_rank": rank,
-                "sentiment": sentiment,
-                "citations": citations,
-                "competitors_mentioned": comps,
-            }))
+            results.append(_score_answer(prompt, engine, raw_res, truth, sctx, source="auto"))
         if capped:
             break
 
-    measured = [r for r in results if r["status"] == "measured"]
-    unmeasured = [r for r in results if r["status"] != "measured"]
-    mentioned = [r for r in measured if r.get("brand_mentioned")]
-
-    total_measured = len(measured)
-    mentioned_count = len(mentioned)
-    mention_rate = round((mentioned_count / total_measured) * 100.0, 1) if total_measured > 0 else None
-
-    by_engine: dict[str, dict] = {}
-    for eng in norm_engines:
-        erows = [r for r in results if r["engine"] == eng]
-        em = [r for r in erows if r["status"] == "measured"]
-        eh = [r for r in em if r.get("brand_mentioned")]
-        ranks = [r["mention_rank"] for r in eh if r.get("mention_rank") is not None]
-        by_engine[eng] = {
-            "total": len(erows),
-            "measured": len(em),
-            "unmeasured": sum(1 for r in erows if r["status"] == "unmeasured"),
-            "error": sum(1 for r in erows if r["status"] == "error"),
-            "mentioned": len(eh),
-            "mention_rate": round((len(eh) / len(em)) * 100.0, 1) if em else None,
-            "avg_rank": round(sum(ranks) / len(ranks), 2) if ranks else None,
-        }
-
-    by_stage: dict[str, dict] = {}
-    for stg in FUNNEL_STAGES:
-        srows = [r for r in results if r["stage"] == stg]
-        sm = [r for r in srows if r["status"] == "measured"]
-        sh = [r for r in sm if r.get("brand_mentioned")]
-        by_stage[stg] = {
-            "label": STAGE_LABELS[stg],
-            "measured": len(sm),
-            "unmeasured": sum(1 for r in srows if r["status"] != "measured"),
-            "mentioned": len(sh),
-            "mention_rate": round((len(sh) / len(sm)) * 100.0, 1) if sm else None,
-        }
-
-    prev_runs = geo.get("runs") or []
-    prev_measured_run = next((r for r in prev_runs if (r.get("total_measured") or 0) > 0), prev_runs[0] if prev_runs else None)
-
-    comp_map, rival_notes, run_delta = _build_competitor_map_and_notes(truth, results, prev_measured_run)
-    new_flags = _detect_wrong_facts(truth, results, run_id)
-
-    # Merge wrong_facts preserving resolved/dismissed statuses
-    existing_wf = {w["id"]: w for w in (geo.get("wrong_facts") or []) if w.get("id")}
-    for nf in new_flags:
-        old = existing_wf.get(nf["id"])
-        if old and old.get("status") in ("resolved", "dismissed"):
-            nf["status"] = old["status"]
-        existing_wf[nf["id"]] = nf
-    merged_wf = sorted(existing_wf.values(), key=lambda x: (x.get("status") != "open", x.get("severity") != "high", x.get("detected_at", "")), reverse=False)
-
-    # Merge cited outreach preserving user edits
-    geo["outreach"] = _merge_cited_outreach(geo.get("outreach") or [], results, run_id, truth)
-
-    run_record = _clean_obj({
+    run_record: dict = {
         "id": run_id,
         "created_at": now,
+        "source": "auto",
         "brain_hash": truth["brain_hash"],
         "engines": norm_engines,
-        "prompt_count": len(target_prompts),
         "calls_made": calls_made,
         "estimated_cost_usd": round(estimated_cost, 4),
         "capped": capped,
-        "total_results": len(results),
-        "total_measured": total_measured,
-        "unmeasured_count": len(unmeasured),
-        "mentioned_count": mentioned_count,
-        "mention_rate": mention_rate,
-        "by_engine": by_engine,
-        "by_stage": by_stage,
-        "competitor_map": comp_map,
-        "rival_notes": rival_notes,
-        "run_delta": run_delta,
-        "wrong_facts_detected": len(new_flags),
         "results": results,
-    })
-
-    geo["runs"] = [run_record, *prev_runs][:25]
-    geo["wrong_facts"] = merged_wf
+    }
+    new_flags = _finish_results(root, geo, truth, run_record, results)
+    run_record = _clean_obj(run_record)
+    geo["runs"][0] = run_record
     _save_geo_state(root, geo)
 
     return {
         "ok": True,
         "run": run_record,
         "wrong_facts": new_flags,
-        "competitor_map": comp_map,
-        "rival_notes": rival_notes,
+        "competitor_map": run_record.get("competitor_map") or [],
+        "rival_notes": run_record.get("rival_notes") or [],
         "outreach": geo["outreach"],
+        "action_cards": geo.get("action_cards") or [],
         "summary": _compute_geo_summary(geo),
     }
+
+
+def record_pasted_answer(
+    root: Path,
+    prompt_id: str,
+    engine: str,
+    text: str,
+    *,
+    sample: int = 1,
+    links: str = "",
+    delete: bool = False,
+) -> dict:
+    """Save one answer copied from a consumer app (ChatGPT, Gemini, Perplexity, Google AI Mode, Copilot). Answers
+    pasted on the same day go into one round; a new day starts a new round, so rounds stay comparable."""
+    root = Path(root)
+    eng = str(engine or "").strip().lower()
+    if eng not in PASTE_ENGINES:
+        raise ValueError(f"Unknown app '{engine}'. Pick one of: {', '.join(PASTE_ENGINES)}")
+    truth = _brand_truth(root)
+    geo = _load_geo_state(root)
+    prompt = next((p for p in geo.get("prompts") or [] if p.get("id") == prompt_id), None)
+    if not prompt:
+        raise ValueError(f"Question '{prompt_id}' not found")
+    samp = max(1, min(3, int(sample or 1)))
+    body = _clean_text(text)
+    if not delete and len(body) < 20:
+        raise ValueError("Paste the full answer (at least a sentence).")
+
+    today = date.today().isoformat()
+    runs = geo.get("runs") or []
+    run = next((r for r in runs if r.get("source") == "pasted" and r.get("round_date") == today), None)
+    if run is None:
+        if delete:
+            raise ValueError("No answers pasted today to remove")
+        run = {"id": _new_id("hand"), "created_at": _now_iso(), "source": "pasted", "round_date": today,
+               "brain_hash": truth["brain_hash"], "engines": [], "calls_made": 0, "estimated_cost_usd": 0.0,
+               "capped": False, "results": []}
+    run["results"] = [
+        r for r in run.get("results") or []
+        if not (r.get("query_id") == prompt_id and r.get("engine") == eng and int(r.get("sample") or 1) == samp)
+    ]
+    new_results: list[dict] = []
+    if not delete:
+        extra = [{"url": u} for u in re.findall(r"https?://\S+", str(links or ""))]
+        rec = _score_answer(prompt, eng, {"status": "measured", "answer": body, "citations": extra,
+                                          "model": ENGINE_LABELS.get(eng, eng)}, truth, _score_context(truth, geo),
+                            source="pasted", sample=samp)
+        run["results"].append(rec)
+        new_results = [rec]
+    run["updated_at"] = _now_iso()
+    _finish_results(root, geo, truth, run, new_results)
+    if not run["results"]:
+        geo["runs"] = [r for r in geo["runs"] if r.get("id") != run["id"]]
+        _refresh_action_cards(root, geo, truth)
+    _save_geo_state(root, geo)
+    saved = next((r for r in run["results"] if r.get("query_id") == prompt_id and r.get("engine") == eng
+                  and int(r.get("sample") or 1) == samp), None)
+    return {"ok": True, "result": saved, "run": run, "summary": _compute_geo_summary(geo)}
+
+
+def confirm_recommended(
+    root: Path,
+    run_id: str,
+    query_id: str,
+    engine: str,
+    recommended: list[str] | None,
+    *,
+    sample: int = 1,
+) -> dict:
+    """The owner's word on which brands an answer recommends, in order. None goes back to the guess."""
+    root = Path(root)
+    truth = _brand_truth(root)
+    geo = _load_geo_state(root)
+    runs = geo.get("runs") or []
+    run = next((r for r in runs if r.get("id") == run_id), None)
+    if not run:
+        raise ValueError(f"Run '{run_id}' not found")
+    hit = None
+    for r in run.get("results") or []:
+        if r.get("query_id") == query_id and r.get("engine") == engine and int(r.get("sample") or 1) == int(sample or 1):
+            hit = r
+    if not hit or hit.get("status") != "measured":
+        raise ValueError("That answer was not found or was not measured")
+    if recommended is None:
+        hit["recommended"] = None
+        hit["recommended_confirmed"] = False
+    else:
+        clean: list[str] = []
+        canonical = {t.lower(): name for name, terms in _score_context(truth, geo)["tracked"].items() for t in terms}
+        for b in recommended:
+            nm = _clean_text(b)
+            if nm:
+                nm = canonical.get(nm.lower(), nm)
+                if nm not in clean:
+                    clean.append(nm)
+        hit["recommended"] = clean[:12]
+        hit["recommended_confirmed"] = True
+    idx = runs.index(run)
+    _aggregate_run(run, truth, runs[idx + 1:], geo)
+    _refresh_action_cards(root, geo, truth)
+    _save_geo_state(root, geo)
+    return {"ok": True, "result": hit, "run": run, "summary": _compute_geo_summary(geo)}
+
+
+def _refresh_action_cards(root: Path, geo: dict, truth: dict) -> list[dict]:
+    """The fix list reads the newest run of each kind (asked here, and pasted by hand), so a small pasted round does
+    not hide what the last full run found."""
+    runs = geo.get("runs") or []
+    newest: dict[str, dict] = {}
+    for r in runs:
+        newest.setdefault(str(r.get("source") or "auto"), r)
+    merged = {"id": "+".join(r.get("id") or "" for r in newest.values()),
+              "results": [x for r in newest.values() for x in r.get("results") or []]} if newest else None
+    audit = _load_audit_state(root).get("latest") or {}
+    geo["action_cards"] = aeo_actions.build_action_cards(
+        run=merged,
+        brand_name=truth["brand_name"],
+        competitor_domains=[c.get("domain") for c in truth.get("competitors") or [] if c.get("domain")],
+        audit=audit,
+        wrong_facts=geo.get("wrong_facts") or [],
+        existing=geo.get("action_cards") or [],
+        type_weights=QUESTION_TYPE_WEIGHTS,
+    )
+    return geo["action_cards"]
+
+
+def update_action_card(root: Path, card_id: str = "", *, status: str = "", shipped_url: str = "", notes: str = "",
+                       rebuild: bool = False) -> dict:
+    """Rebuild the fix list, or mark one card shipped / dismissed / open. Shipping logs the page for the rerun log."""
+    root = Path(root)
+    truth = _brand_truth(root)
+    geo = _load_geo_state(root)
+    if rebuild or not card_id:
+        _refresh_action_cards(root, geo, truth)
+        _save_geo_state(root, geo)
+        return {"ok": True, "action_cards": geo["action_cards"], "summary": _compute_geo_summary(geo)}
+    card = next((c for c in geo.get("action_cards") or [] if c.get("id") == card_id), None)
+    if not card:
+        raise ValueError(f"Action '{card_id}' not found")
+    st = str(status or "").strip().lower()
+    if st and st not in ("open", "shipped", "dismissed"):
+        raise ValueError("Status must be open, shipped or dismissed")
+    if st:
+        card["status"] = st
+    if notes:
+        card["notes"] = _clean_text(notes)[:500]
+    if st == "shipped":
+        url = str(shipped_url or "").strip()
+        if url:
+            url = _canonicalize_url(url)
+        card["shipped_url"] = url
+        card["shipped_at"] = _now_iso()
+        geo["shipped"] = [s for s in geo.get("shipped") or [] if s.get("card_id") != card_id]
+        geo["shipped"].insert(0, {"card_id": card_id, "title": card.get("title"), "url": url, "shipped_at": card["shipped_at"]})
+        geo["shipped"] = geo["shipped"][:100]
+    _save_geo_state(root, geo)
+    return {"ok": True, "card": card, "action_cards": geo["action_cards"], "summary": _compute_geo_summary(geo)}
 
 
 class _CitationHTMLParser(HTMLParser):
@@ -1734,7 +2231,7 @@ def upsert_outreach_draft(
             "status": "new",
             "engines": [],
             "queries": [],
-            "stages": [],
+            "types": [],
             "observation_count": 0,
             "brand_absent_count": 0,
             "brand_absent": True,
@@ -1826,6 +2323,7 @@ def export_geo_pack(root: Path, fmt: str = "json") -> tuple[bytes, str, str]:
         raise ValueError("Unsupported export format; expected 'json', 'csv', or 'md'")
     slug = _safe_slug(st["brand_name"], "brand")
     latest = st.get("latest_run") or {}
+    sc = latest.get("score") or {}
 
     if f == "json":
         payload = _clean_obj({
@@ -1834,6 +2332,8 @@ def export_geo_pack(root: Path, fmt: str = "json") -> tuple[bytes, str, str]:
             "brain_hash": st["brain_hash"],
             "summary": st["summary"],
             "latest_run": latest,
+            "action_cards": st.get("action_cards") or [],
+            "rerun_log": st.get("rerun_log") or [],
             "wrong_facts": st["wrong_facts"],
             "outreach": st["outreach"],
             "telemetry": st["telemetry"],
@@ -1844,7 +2344,7 @@ def export_geo_pack(root: Path, fmt: str = "json") -> tuple[bytes, str, str]:
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow([
-            "record_type", "id", "title_or_query", "url_or_engine", "kind_or_stage",
+            "record_type", "id", "title_or_query", "url_or_engine", "kind_or_type",
             "status", "priority_or_rank", "notes_or_claim", "pitch_subject", "evidence_urls",
         ])
         for o in st["outreach"]:
@@ -1866,10 +2366,11 @@ def export_geo_pack(root: Path, fmt: str = "json") -> tuple[bytes, str, str]:
                 r.get("query_id", ""),
                 _clean_text(r.get("query", "")),
                 r.get("engine", ""),
-                r.get("stage", ""),
+                f"{r.get('kind', 'neutral')}:{r.get('type', '')}",
                 r.get("status", ""),
                 r.get("mention_rank") or "",
-                f"mentioned={r.get('brand_mentioned')} sentiment={r.get('sentiment')}",
+                f"named={r.get('brand_mentioned')} recommended={'; '.join(aeo_score.effective_recommended(r))} "
+                f"own_site_cited={r.get('own_site_cited')} lost_reason={r.get('lost_reason') or ''} sample={r.get('sample', 1)}",
                 "",
                 " | ".join(c.get("canonical_url", "") for c in (r.get("citations") or [])),
             ])
@@ -1894,8 +2395,22 @@ def export_geo_pack(root: Path, fmt: str = "json") -> tuple[bytes, str, str]:
         "",
         f"- **Generated**: {_now_iso()}",
         f"- **Brand Brain Hash**: `{st['brain_hash'][:12]}`",
-        f"- **Mention Rate**: {latest.get('mention_rate') if latest.get('mention_rate') is not None else 'Unmeasured'}% "
-        f"({latest.get('mentioned_count', 0)}/{latest.get('total_measured', 0)} measured)",
+        f"- **Named** (questions that do not name you): {latest.get('mention_rate') if latest.get('mention_rate') is not None else 'Unmeasured'}% "
+        f"({latest.get('mentioned_count', 0)}/{latest.get('neutral_measured', 0)} answers)",
+        f"- **Recommended**: {sc.get('recommended', 0)}/{sc.get('answers', 0)} answers | **Own site cited**: {sc.get('cited', 0)}/{sc.get('answers', 0)} "
+        f"| **First place**: {sc.get('first_place', 0)}",
+        f"- **Up for grabs** (no brand recommended): {len(sc.get('up_for_grabs') or [])}",
+        "- One sample per question unless marked. Answers change from run to run.",
+        "",
+        "## Why you lost each question",
+        "",
+        *[f"- {aeo_score.LOST_REASONS[k]}: {v}" + (f" (for example: {_clean_text(sc.get('lost_examples', {}).get(k, ''))})" if v else "")
+          for k, v in (sc.get("lost_reasons") or {}).items()],
+        "",
+        "## Fix list",
+        "",
+        *[f"- [{c.get('impact')}] {_clean_text(c.get('title'))} ({c.get('type')}, {c.get('status')}): {_clean_text(c.get('why'))}"
+          for c in st.get("action_cards") or []],
         "",
         "## Rival Notes & Competitor Map",
         "",
@@ -1937,16 +2452,27 @@ def _safe_int(v, default: int = 0) -> int:
     return int(round(_safe_float(v, float(default))))
 
 
+def _referral_engine(source: str) -> str | None:
+    """Which AI assistant a referrer or utm_source belongs to (chatgpt.com, utm_source=openai, claude.ai, ...)."""
+    src = str(source or "").strip().lower()
+    if not src:
+        return None
+    for eng, needles in REFERRAL_SOURCES.items():
+        if src == eng or any(n in src for n in needles):
+            return eng
+    return None
+
+
 def record_telemetry_snapshot(root: Path, payload_or_csv) -> dict:
-    """Import CSV or structured JSON of AI referral sessions, GSC metrics, and manual engine checks."""
+    """Import CSV or structured JSON of AI referral sessions and Search Console metrics. Answers checked by hand go
+    through record_pasted_answer(), where they are scored like every other answer."""
     root = Path(root)
     geo = _load_geo_state(root)
-    tel = geo.setdefault("telemetry", {"periods": [], "gsc_queries": [], "manual_engines": []})
+    tel = geo.setdefault("telemetry", {"periods": [], "gsc_queries": []})
     periods: list[dict] = list(tel.get("periods") or [])
     gsc_queries: list[dict] = list(tel.get("gsc_queries") or [])
-    manual_engines: list[dict] = list(tel.get("manual_engines") or [])
 
-    ai_engines_map = {"chatgpt": 0, "perplexity": 0, "gemini": 0, "claude": 0, "copilot": 0}
+    ai_engines_map = {k: 0 for k in REFERRAL_SOURCES}
     period_label = date.today().strftime("%Y-%m")
     gsc_clicks = 0
     gsc_impr = 0
@@ -1968,9 +2494,10 @@ def record_telemetry_snapshot(root: Path, payload_or_csv) -> dict:
             rl = {str(k or "").strip().lower(): str(v or "").strip() for k, v in r.items()}
             if rl.get("period") or rl.get("month") or rl.get("date"):
                 period_label = rl.get("period") or rl.get("month") or rl.get("date")[:7] or period_label
-            src = (rl.get("source") or rl.get("channel") or rl.get("referrer") or rl.get("engine") or "").lower()
+            src = " ".join(x for x in (rl.get("source"), rl.get("utm_source"), rl.get("session_source"), rl.get("channel"),
+                                           rl.get("referrer"), rl.get("referring_domain"), rl.get("engine")) if x)
             if src:
-                matched_src = next((k for k in ai_engines_map if k in src), None)
+                matched_src = _referral_engine(src)
                 if matched_src:
                     sess = _safe_int(rl.get("sessions") or rl.get("visits") or rl.get("clicks") or 0)
                     ai_engines_map[matched_src] += sess
@@ -1995,9 +2522,10 @@ def record_telemetry_snapshot(root: Path, payload_or_csv) -> dict:
         period_label = _clean_text(p.get("period") or period_label)
         ai_raw = p.get("ai_referrals") or {}
         if isinstance(ai_raw, dict):
-            for k in ai_engines_map:
-                if k in ai_raw:
-                    ai_engines_map[k] = _safe_int(ai_raw[k])
+            for k, v in ai_raw.items():
+                eng = _referral_engine(k)
+                if eng:
+                    ai_engines_map[eng] += _safe_int(v)
         gsc = p.get("gsc") or {}
         if isinstance(gsc, dict):
             gsc_clicks = _safe_int(gsc.get("clicks") or p.get("gsc_clicks") or 0)
@@ -2016,22 +2544,6 @@ def record_telemetry_snapshot(root: Path, payload_or_csv) -> dict:
                         "position": round(_safe_float(tq.get("position") or 0), 1) or None,
                         "period": period_label,
                     })
-        for me in p.get("manual_engines") or []:
-            if isinstance(me, dict) and me.get("engine"):
-                eng = str(me["engine"]).strip().lower()
-                tot = _safe_int(me.get("total") or 0)
-                ment = _safe_int(me.get("mentioned") or 0)
-                rec_m = {
-                    "engine": eng,
-                    "period": period_label,
-                    "mentioned": ment,
-                    "total": tot,
-                    "mention_rate": round((ment / tot) * 100.0, 1) if tot > 0 else None,
-                    "notes": _clean_text(me.get("notes") or ""),
-                    "recorded_at": _now_iso(),
-                }
-                manual_engines = [m for m in manual_engines if not (m.get("engine") == eng and m.get("period") == period_label)]
-                manual_engines.insert(0, rec_m)
     else:
         raise ValueError("Telemetry payload must be JSON dict or CSV string")
 
@@ -2076,7 +2588,6 @@ def record_telemetry_snapshot(root: Path, payload_or_csv) -> dict:
 
     tel["periods"] = periods[:24]
     tel["gsc_queries"] = gsc_queries
-    tel["manual_engines"] = manual_engines[:30]
     geo["telemetry"] = tel
     _save_geo_state(root, geo)
 
@@ -2150,84 +2661,6 @@ def generate_llms_txt(root: Path) -> str:
         "",
     ])
     return _clean_text("\n".join(lines)) + "\n"
-
-
-def _parse_robots_txt(robots_body: str) -> dict:
-    """Parse robots.txt groups and evaluate AI crawler directives."""
-    groups: list[dict] = []
-    current_agents: list[str] = []
-    current_rules: list[tuple[str, str]] = []
-    sitemaps: list[str] = []
-
-    for raw in str(robots_body or "").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line or ":" not in line:
-            continue
-        field, val = line.split(":", 1)
-        fl = field.strip().lower()
-        val = val.strip()
-        if fl == "sitemap":
-            if val and val not in sitemaps:
-                sitemaps.append(val)
-        elif fl == "user-agent":
-            if current_rules and current_agents:
-                groups.append({"agents": current_agents, "rules": current_rules})
-                current_agents = []
-                current_rules = []
-            current_agents.append(val.lower())
-        elif fl in ("allow", "disallow"):
-            if not current_agents:
-                current_agents = ["*"]
-            current_rules.append((fl, val))
-    if current_agents:
-        groups.append({"agents": current_agents, "rules": current_rules})
-
-    def _eval_bot(bot: str) -> dict:
-        bl = bot.lower()
-        matched_groups = [g for g in groups if bl in g["agents"]]
-        if not matched_groups:
-            matched_groups = [g for g in groups if "*" in g["agents"]]
-        rules = [r for g in matched_groups for r in g["rules"]]
-        if not rules:
-            return {"bot": bot, "status": "allowed", "rule": "No disallow rule (default allow)"}
-        # Longest path match wins (Allow wins ties)
-        root_rules = [(op, path) for op, path in rules if path in ("/", "")]
-        disallows = [path for op, path in rules if op == "disallow" and path]
-        allows = [path for op, path in rules if op == "allow" and path]
-        if "/" in [p for op, p in rules if op == "disallow"] and "/" not in allows:
-            return {"bot": bot, "status": "blocked", "rule": "Disallow: /"}
-        if disallows and "/" not in allows:
-            return {"bot": bot, "status": "partial", "rule": f"Disallow: {', '.join(disallows[:3])}"}
-        if root_rules and any(op == "allow" for op, _ in root_rules):
-            return {"bot": bot, "status": "allowed", "rule": "Allow: /"}
-        return {"bot": bot, "status": "allowed", "rule": "Allowed"}
-
-    bots = [_eval_bot(bot) for bot in AI_CRAWLERS]
-    return {"bots": bots, "sitemaps": sitemaps, "raw_excerpt": _clean_text(str(robots_body or "")[:600])}
-
-
-def _parse_sitemap_xml(xml_text: str) -> tuple[list[str], list[str]]:
-    """Return (page_urls, sub_sitemap_urls) from XML sitemap."""
-    urls: list[str] = []
-    subs: list[str] = []
-    try:
-        root_el = ET.fromstring(str(xml_text or "").strip())
-    except ET.ParseError:
-        return urls, subs
-    for parent in root_el.iter():
-        ptag = parent.tag.split("}")[-1].lower()
-        if ptag not in ("url", "sitemap"):
-            continue
-        for child in parent:
-            if child.tag.split("}")[-1].lower() == "loc" and child.text:
-                loc = child.text.strip()
-                if not loc:
-                    continue
-                if ptag == "sitemap":
-                    subs.append(loc)
-                else:
-                    urls.append(loc)
-    return urls, subs
 
 
 def _extract_json_ld_objects(raw_blocks: list[str]) -> tuple[list[dict], list[str]]:
@@ -2365,6 +2798,25 @@ def get_audit_state(root: Path) -> dict:
     }
 
 
+def _cdn_check(base: str, fetcher=None) -> dict:
+    """Fetch the home page as a browser and as each AI crawler. A refusal or challenge only for the crawlers points at
+    the CDN or firewall, not robots.txt. See aeo_site.CDN_CAVEAT for why this can be wrong both ways."""
+    home = f"{base}/"
+    b_st, b_raw, _, b_h = _call_fetcher(fetcher, home, headers={"User-Agent": aeo_site.BROWSER_UA}, timeout=12, max_bytes=200_000)
+    browser_ok = b_st == 200 and not aeo_site.looks_challenged(b_st, b_h, b_raw)
+    rows: list[dict] = []
+    for bot, ua in aeo_site.CRAWLER_UAS.items():
+        st, raw, _, hd = _call_fetcher(fetcher, home, headers={"User-Agent": ua}, timeout=12, max_bytes=200_000)
+        rows.append({
+            "bot": bot,
+            "kind": aeo_site.ROBOTS_TOKENS.get(bot, "search"),
+            "status_code": st,
+            "challenged": bool(st) and aeo_site.looks_challenged(st, hd, raw),
+        })
+    blocked = [r["bot"] for r in rows if browser_ok and r["challenged"]]
+    return {"browser_status": b_st, "browser_ok": browser_ok, "bots": rows, "blocked": blocked, "caveat": aeo_site.CDN_CAVEAT}
+
+
 def run_seo_audit(
     root: Path,
     base_url: str = "",
@@ -2385,9 +2837,19 @@ def run_seo_audit(
     # 1. robots.txt
     rob_st, rob_raw, _, _ = _call_fetcher(fetcher, f"{base}/robots.txt", method="GET", timeout=10, max_bytes=200_000)
     rob_text = rob_raw.decode("utf-8", errors="replace") if rob_st == 200 and rob_raw else ""
-    robots_info = _parse_robots_txt(rob_text)
-    robots_info["present"] = rob_st == 200
-    robots_info["status_code"] = rob_st
+    robots_info = {
+        "bots": aeo_site.robots_matrix(rob_text),
+        "paths": list(aeo_site.STORE_PATHS),
+        "bot_purpose": dict(aeo_site.BOT_PURPOSE),
+        "sitemaps": aeo_site.sitemaps_in_robots(rob_text),
+        "raw_excerpt": _clean_text(rob_text[:600]),
+        "present": rob_st == 200,
+        "status_code": rob_st,
+    }
+    robots_info["training_blocked"] = [b["bot"] for b in robots_info["bots"] if b["kind"] == "training" and b["status"] != "allowed"]
+
+    # 1b. CDN or firewall: does the home page answer AI crawlers the way it answers a browser?
+    cdn = _cdn_check(base, fetcher)
 
     # 2. /llms.txt
     llms_st, llms_raw, _, _ = _call_fetcher(fetcher, f"{base}/llms.txt", method="GET", timeout=10, max_bytes=200_000)
@@ -2404,6 +2866,7 @@ def run_seo_audit(
 
     # 3. sitemap.xml (plus robots Sitemaps)
     sitemap_urls: list[str] = []
+    sitemap_lastmods: list[str] = []
     sitemap_candidates = [f"{base}/sitemap.xml", *robots_info.get("sitemaps", [])]
     sitemap_present = False
     seen_sm: set[str] = set()
@@ -2418,15 +2881,17 @@ def run_seo_audit(
         sm_st, sm_raw, _, _ = _call_fetcher(fetcher, sm_c, method="GET", timeout=10, max_bytes=500_000)
         if sm_st == 200 and sm_raw:
             sitemap_present = True
-            urls_found, sub_sms = _parse_sitemap_xml(sm_raw.decode("utf-8", errors="replace"))
+            urls_found, sub_sms, mods = aeo_site.sitemap_entries(sm_raw.decode("utf-8", errors="replace"))
             sitemap_urls.extend(urls_found)
+            sitemap_lastmods.extend(mods)
             for sub in sub_sms[:2]:
                 if sub not in seen_sm:
                     seen_sm.add(sub)
                     sst, sraw, _, _ = _call_fetcher(fetcher, sub, method="GET", timeout=10, max_bytes=500_000)
                     if sst == 200 and sraw:
-                        u2, _ = _parse_sitemap_xml(sraw.decode("utf-8", errors="replace"))
+                        u2, _, mods2 = aeo_site.sitemap_entries(sraw.decode("utf-8", errors="replace"))
                         sitemap_urls.extend(u2)
+                        sitemap_lastmods.extend(mods2)
 
     # 4. Seed crawl queue
     queue: list[str] = [f"{base}/"]
@@ -2466,11 +2931,16 @@ def run_seo_audit(
     while idx < len(dedup_queue) and len(crawled_pages) < limit_pages:
         page_url = dedup_queue[idx]
         idx += 1
-        st, raw, ctype, _ = _call_fetcher(fetcher, page_url, method="GET", timeout=12, max_bytes=600_000, max_redirects=5)
-        if (st == 0 or st in (403, 429)) and fetcher is None:
+        st, raw, ctype, hdrs = _call_fetcher(fetcher, page_url, method="GET", timeout=12, max_bytes=600_000, max_redirects=5)
+        hdrs = {str(k).lower(): v for k, v in (hdrs or {}).items()}
+        # A refusal is recorded first: an AI crawler that fetches like a plain client gets the same answer.
+        refused_status = st if (st in (403, 429, 503) or "cf-mitigated" in hdrs) else None
+        fetched_via = "direct"
+        if (st == 0 or refused_status) and fetcher is None:
             st2, raw2, ctype2 = _firecrawl_scrape_html(root, page_url)
             if st2 == 200 and raw2:
                 st, raw, ctype = st2, raw2, ctype2
+                fetched_via = "firecrawl"
 
         html_text = raw.decode("utf-8", errors="replace") if raw else ""
         is_html = ("html" in ctype or "<html" in html_text.lower() or "<head" in html_text.lower() or st == 200)
@@ -2532,6 +3002,11 @@ def run_seo_audit(
                 queued_set.add(cu)
                 dedup_queue.append(cu)
 
+        x_robots = _clean_text(str(hdrs.get("x-robots-tag") or ""))
+        noindex = "noindex" in str(parser.meta.get("robots") or "").lower() or "noindex" in x_robots.lower()
+        is_product = "/products/" in page_url.lower() or "Product" in schema_info["types"]
+        price_in_text = (aeo_site.has_price_text(parser.visible_text)
+                         if (is_product and st == 200 and fetched_via == "direct") else None)
         og_present = bool(parser.meta.get("og:title") and (parser.meta.get("og:description") or parser.meta.get("og:image")))
         h_skip = False
         for a, b in zip(parser.headings_seq, parser.headings_seq[1:]):
@@ -2565,6 +3040,13 @@ def run_seo_audit(
             "needs_refresh": needs_refresh,
             "refresh_reasons": refresh_reasons,
             "robots_meta": _clean_text(parser.meta.get("robots") or ""),
+            "x_robots_tag": x_robots,
+            "noindex": noindex,
+            "refused_status": refused_status,
+            "fetched_via": fetched_via,
+            "is_utility": is_utility,
+            "is_product": is_product,
+            "price_in_text": price_in_text,
             "snippet_title_head": _clean_text(html_text[:400]),
         })
         crawled_pages.append(page_rec)
@@ -2581,38 +3063,153 @@ def run_seo_audit(
     # Build prioritized issues list with Before/After HTML or Shopify Liquid fixes
     issues: list[dict] = []
 
-    blocked_bots = [b for b in robots_info["bots"] if b["status"] in ("blocked", "partial")]
-    if blocked_bots or not robots_info["present"]:
-        bot_names = ", ".join(b["bot"] for b in blocked_bots) if blocked_bots else "robots.txt missing"
+    answer_bots = [b for b in robots_info["bots"] if b["kind"] in ("search", "grounding")]
+    search_blocked = [b for b in answer_bots if b["status"] != "allowed"]
+    if search_blocked:
+        names = ", ".join(b["bot"] for b in search_blocked)
+        root_blocked = any("/" in b["blocked_paths"] for b in search_blocked)
         issues.append({
             "id": "iss_ai_robots",
-            "severity": "critical" if any(b["status"] == "blocked" for b in blocked_bots) else "medium",
+            "severity": "critical" if root_blocked else "high",
             "category": "ai_crawlers",
-            "title": f"AI Crawlers Restricted or Missing robots.txt ({bot_names})",
+            "title": f"robots.txt blocks {len(search_blocked)} answer bot(s): {names}",
             "affected_urls": [f"{base}/robots.txt"],
-            "captured_excerpt": robots_info["raw_excerpt"] or f"GET {base}/robots.txt returned HTTP {robots_info['status_code']}",
-            "explanation": "Search-grounded AI engines (ChatGPT Search, Perplexity, Claude, Gemini) rely on GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, and Google-Extended to index live product specs and pricing.",
-            "remediation_before": robots_info["raw_excerpt"] or "User-agent: GPTBot\nDisallow: /",
-            "remediation_after": (
-                "User-agent: GPTBot\nAllow: /\n\n"
-                "User-agent: OAI-SearchBot\nAllow: /\n\n"
-                "User-agent: ClaudeBot\nAllow: /\n\n"
-                "User-agent: PerplexityBot\nAllow: /\n\n"
-                "User-agent: Google-Extended\nAllow: /\n\n"
-                f"Sitemap: {base}/sitemap.xml"
+            "captured_excerpt": "; ".join(f"{b['bot']} blocked from {', '.join(b['blocked_paths'])} ({b['rule']})" for b in search_blocked[:6]),
+            "explanation": (
+                "These bots fetch your pages when ChatGPT, Perplexity, Claude, Copilot or Google answer a shopper. "
+                "Paths they cannot read cannot be quoted or cited. Google-Extended also decides whether Gemini may use your pages. "
+                "Blocking training bots (GPTBot, ClaudeBot and others) is your choice and is not listed as a problem."
             ),
-            "acceptance_criteria": f"GET {base}/robots.txt returns HTTP 200 and explicitly allows GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, and Google-Extended.",
+            "remediation_before": robots_info["raw_excerpt"] or f"HTTP {robots_info['status_code']} on {base}/robots.txt",
+            "remediation_after": (
+                "# Shopify: Online Store > Themes > Edit code > robots.txt.liquid.\n"
+                "# Remove the Disallow lines that name these bots, or add:\n"
+                + "\n".join(f"User-agent: {b['bot']}\nAllow: /\n" for b in search_blocked)
+                + f"\nSitemap: {base}/sitemap.xml"
+            ),
+            "acceptance_criteria": f"GET {base}/robots.txt lets {names} read {', '.join(aeo_site.STORE_PATHS)}.",
+        })
+    if not robots_info["present"]:
+        issues.append({
+            "id": "iss_robots_missing",
+            "severity": "low",
+            "category": "ai_crawlers",
+            "title": "No robots.txt found",
+            "affected_urls": [f"{base}/robots.txt"],
+            "captured_excerpt": f"GET {base}/robots.txt returned HTTP {robots_info['status_code']}",
+            "explanation": "With no robots.txt every bot may read every page, so nothing is blocked. Add one mainly to point bots at your sitemap.",
+            "remediation_before": f"HTTP {robots_info['status_code']} on {base}/robots.txt",
+            "remediation_after": f"User-agent: *\nAllow: /\n\nSitemap: {base}/sitemap.xml",
+            "acceptance_criteria": f"GET {base}/robots.txt returns HTTP 200 and lists the sitemap.",
+        })
+
+    if cdn["blocked"]:
+        shown = "; ".join(f"{r['bot']} got HTTP {r['status_code']}" for r in cdn["bots"] if r["bot"] in cdn["blocked"])
+        issues.append({
+            "id": "iss_cdn_block",
+            "severity": "high",
+            "category": "cdn",
+            "title": f"Your CDN or firewall turns away AI crawlers ({', '.join(cdn['blocked'])})",
+            "affected_urls": [f"{base}/"],
+            "captured_excerpt": f"Browser got HTTP {cdn['browser_status']}; {shown}",
+            "explanation": "robots.txt can allow a bot while the CDN's bot settings still block it. " + aeo_site.CDN_CAVEAT,
+            "remediation_before": shown,
+            "remediation_after": "Allow these verified bots in your CDN or firewall bot settings (on Cloudflare, the bot and AI crawler settings). Do not change robots.txt for this.",
+            "acceptance_criteria": "The home page returns HTTP 200 with real content for each crawler, the same as for a browser.",
+        })
+
+    refused = [p for p in crawled_pages if p.get("refused_status")]
+    if refused:
+        issues.append({
+            "id": "iss_blocked_fetch",
+            "severity": "high",
+            "category": "blocked_fetch",
+            "title": f"{len(refused)} page(s) refused a plain fetch (HTTP {refused[0]['refused_status']})",
+            "affected_urls": [p["url"] for p in refused],
+            "captured_excerpt": "; ".join(f"{p['url']} (HTTP {p['refused_status']}, read via {p['fetched_via']})" for p in refused[:3]),
+            "explanation": "The store refused our checker before any fallback reader was used. AI crawlers that fetch the same way are likely refused too.",
+            "remediation_before": f"HTTP {refused[0]['refused_status']} on {refused[0]['url']}",
+            "remediation_after": "Check the bot protection or rate limits on your store or CDN, and allow verified search and AI crawlers.",
+            "acceptance_criteria": "Every crawled page returns HTTP 200 to a plain fetch.",
+        })
+
+    noindex_pages = [p for p in crawled_pages if p["status_code"] == 200 and p.get("noindex")]
+    if noindex_pages:
+        ex = noindex_pages[0]
+        issues.append({
+            "id": "iss_noindex",
+            "severity": "critical",
+            "category": "noindex",
+            "title": f"{len(noindex_pages)} page(s) tell search engines not to index them",
+            "affected_urls": [p["url"] for p in noindex_pages],
+            "captured_excerpt": f"{ex['url']}: meta robots='{ex.get('robots_meta') or ''}' X-Robots-Tag='{ex.get('x_robots_tag') or ''}'",
+            "explanation": "A noindex tag or header keeps the page out of Google, Bing and the AI answers built on them.",
+            "remediation_before": f"<meta name=\"robots\" content=\"{ex.get('robots_meta') or 'noindex'}\">",
+            "remediation_after": "Remove noindex from pages shoppers should find (check theme.liquid, SEO apps and the X-Robots-Tag header).",
+            "acceptance_criteria": "No product, collection, blog or page URL carries noindex in its meta robots tag or X-Robots-Tag header.",
+        })
+
+    js_only = [p for p in crawled_pages if p["status_code"] == 200 and p.get("fetched_via") == "direct"
+               and not p.get("is_utility") and p["word_count"] < 40]
+    if js_only:
+        ex = js_only[0]
+        issues.append({
+            "id": "iss_raw_html",
+            "severity": "high",
+            "category": "raw_html",
+            "title": f"{len(js_only)} page(s) show almost no text without JavaScript",
+            "affected_urls": [p["url"] for p in js_only],
+            "captured_excerpt": f"{ex['url']}: {ex['word_count']} words in the raw HTML",
+            "explanation": "Most AI crawlers do not run JavaScript, so these pages look empty to them.",
+            "remediation_before": f"{ex['word_count']} words in the raw HTML of {ex['url']}",
+            "remediation_after": "Render the product name, description, price and key facts in the theme's Liquid HTML, not only in a JavaScript app block.",
+            "acceptance_criteria": "Each page shows its main text in the raw HTML (view-source).",
+        })
+
+    no_price = [p for p in crawled_pages if p.get("price_in_text") is False]
+    if no_price:
+        issues.append({
+            "id": "iss_price_text",
+            "severity": "high",
+            "category": "price_text",
+            "title": f"{len(no_price)} product page(s) have no price in plain text",
+            "affected_urls": [p["url"] for p in no_price],
+            "captured_excerpt": f"No price found in the raw HTML text of {no_price[0]['url']}",
+            "explanation": "When the price is only in an image, a script or JSON-LD, AI answers quote old prices from other sites instead.",
+            "remediation_before": "Price shown only after JavaScript runs, or only in structured data",
+            "remediation_after": '<span class="price">{{ product.price | money }}</span>',
+            "acceptance_criteria": "Every product page shows its price as text in the raw HTML.",
+        })
+
+    lastmod = aeo_site.lastmod_summary(len(sitemap_urls), sitemap_lastmods)
+    if sitemap_present and sitemap_urls and ((lastmod["lastmod_coverage_pct"] or 0) < 50 or lastmod["all_same_date"]):
+        issues.append({
+            "id": "iss_sitemap_dates",
+            "severity": "medium",
+            "category": "sitemap",
+            "title": ("Sitemap dates look fake (every page has the same date)" if lastmod["all_same_date"]
+                      else f"Only {lastmod['urls_with_lastmod']} of {len(sitemap_urls)} sitemap pages have a last-updated date"),
+            "affected_urls": sorted(seen_sm),
+            "captured_excerpt": f"{lastmod['urls_with_lastmod']} dated URLs, {lastmod['distinct_lastmod_dates']} distinct dates, newest {lastmod['newest_lastmod'] or 'none'}",
+            "explanation": "Real last-updated dates tell crawlers which pages changed. Missing or identical dates make freshness useless.",
+            "remediation_before": "<url><loc>...</loc></url>",
+            "remediation_after": "<url><loc>...</loc><lastmod>YYYY-MM-DD of the last real edit</lastmod></url>",
+            "acceptance_criteria": "Most sitemap URLs carry a <lastmod> that matches the page's last real change.",
         })
 
     if not llms_info["present"]:
         issues.append({
             "id": "iss_llms_txt",
-            "severity": "high",
+            "severity": "low",
             "category": "llms_txt",
-            "title": "Missing /llms.txt Storefront Specification File",
+            "title": "No /llms.txt file",
             "affected_urls": [f"{base}/llms.txt"],
             "captured_excerpt": f"GET {base}/llms.txt -> HTTP {llms_info['status_code']}",
-            "explanation": "A standard /llms.txt file gives AI answer engines an authoritative index of canonical SKUs, verified pricing, shipping/payment policies, and storefront links.",
+            "explanation": (
+                "An /llms.txt file is a short index of your products, prices and policies for AI tools. It is cheap to add "
+                "and helps coding agents more than shopping answers. Do not expect it to move answers by itself. "
+                "On Shopify, upload the file under Content > Files, then add a URL redirect from /llms.txt to it."
+            ),
             "remediation_before": f"HTTP {llms_info['status_code']} on {base}/llms.txt",
             "remediation_after": generate_llms_txt(root)[:600],
             "acceptance_criteria": f"GET {base}/llms.txt returns HTTP 200 text/plain with brand overview, hero products, and canonical links.",
@@ -2767,11 +3364,19 @@ def run_seo_audit(
     schema_ok_cnt = sum(1 for p in ok_pages if p["json_ld_types"] and not p["json_ld_issues"])
     schema_cov_pct = round((schema_ok_cnt / n_ok) * 100.0, 1) if ok_pages else 0.0
     pts_schema = round(20 * (schema_ok_cnt / n_ok)) if ok_pages else 0
-    ai_bot_allow_cnt = sum(1 for b in robots_info["bots"] if b["status"] == "allowed")
-    pts_ai = round(10 * (ai_bot_allow_cnt / len(AI_CRAWLERS))) + (5 if llms_info["present"] else 0)
+    answer_share = sum(1 for b in answer_bots if b["status"] == "allowed") / max(1, len(answer_bots))
+    pts_ai = round(15 * answer_share)
+    product_checked = [p for p in crawled_pages if p.get("price_in_text") is not None]
+    price_share = (sum(1 for p in product_checked if p["price_in_text"]) / len(product_checked)) if product_checked else 1.0
+    readable_share = (sum(1 for p in ok_pages if not p.get("noindex") and p["word_count"] >= 40) / n_ok) if ok_pages else 0.0
 
     health_score = max(0, min(100, pts_http + pts_meta + pts_depth + pts_schema + pts_ai))
-    ai_readiness_score = max(0, min(100, round(45 * (ai_bot_allow_cnt / len(AI_CRAWLERS)) + (30 if llms_info["present"] else 0) + 25 * (schema_ok_cnt / n_ok))))
+    # AI readiness: can answer bots reach the store, read its text and prices, and parse its schema? llms.txt is a
+    # small extra, because on its own it rarely changes answers.
+    ai_readiness_score = max(0, min(100, round(
+        40 * answer_share + (0 if cdn["blocked"] else 15) + 15 * readable_share + 10 * price_share
+        + 15 * (schema_ok_cnt / n_ok) + (5 if llms_info["present"] else 0)
+    )))
 
     sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     issues.sort(key=lambda x: sev_rank.get(x["severity"], 9))
@@ -2788,8 +3393,9 @@ def run_seo_audit(
         "pages_ok": len(ok_pages),
         "priority_issues_count": sum(1 for i in issues if i["severity"] in ("critical", "high")),
         "robots": robots_info,
+        "cdn": cdn,
         "llms_txt_check": llms_info,
-        "sitemap": {"present": sitemap_present, "url_count": len(sitemap_urls), "sitemaps": sorted(seen_sm)},
+        "sitemap": {"present": sitemap_present, "url_count": len(sitemap_urls), "sitemaps": sorted(seen_sm), **lastmod},
         "broken_internal_links": broken_internal_links,
         "issues": issues,
         "pages": crawled_pages,

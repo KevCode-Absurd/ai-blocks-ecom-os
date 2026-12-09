@@ -171,62 +171,77 @@ def _seed_example_brand(root: Path) -> Path:
     return root
 
 
-def test_5_stage_neutral_query_planner_and_custom_prompts(tmp_path):
+def test_neutral_and_branded_question_planner_and_custom_prompts(tmp_path):
     root = _seed_example_brand(tmp_path / "example-brand")
 
-    res = seo_desk.plan_buyer_queries(root, count_per_stage=4)
+    res = seo_desk.plan_buyer_queries(root)  # 24 neutral + 5 branded
     assert res["ok"] is True
-    assert res["count"] == 20
-    assert set(res["by_stage"].keys()) == set(seo_desk.FUNNEL_STAGES)
-    assert all(v == 4 for v in res["by_stage"].values())
+    assert res["neutral_count"] == 24 and res["branded_count"] == 5 and res["count"] == 29
+    for t in seo_desk.QUESTION_TYPES:
+        assert res["by_type"][t] >= 1, t
+    assert res["by_words"]["category"] >= 6 and res["by_words"]["buyer"] >= 6
 
-    # Discovery stages (tof_problem, tof_exploration) must remain strictly neutral & unbranded
-    tof_prompts = [p for p in res["prompts"] if p["stage"].startswith("tof_")]
-    assert len(tof_prompts) == 8
-    for p in tof_prompts:
+    # Neutral questions never name the brand or its site; rival names are fine (alternatives, rival vs rival).
+    for p in res["prompts"]:
+        assert set(p) >= {"id", "query", "kind", "type", "type_label", "words", "enabled", "custom"}
         low = p["query"].lower()
-        assert "example craft" not in low
-        assert "example-brand" not in low
-        assert "steelpeak" not in low
-        assert "urbansip" not in low
+        if p["kind"] == "neutral":
+            assert "example craft" not in low and "example-brand" not in low
+            assert p["words"] in ("category", "buyer")
+        else:
+            assert p["type"] == "branded" and "example craft" in low
+    assert any("SteelPeak Ware" in p["query"] for p in res["prompts"] if p["type"] in ("alternatives", "vs"))
+    assert any("Rs 2,500" in p["query"] for p in res["prompts"] if p["type"] == "price")
+    assert any("in India" in p["query"] for p in res["prompts"])
 
-    # Custom prompt add/edit/toggle/delete + 50 cap
-    added = seo_desk.upsert_geo_prompts(
-        root,
-        action="add",
-        stage="bof_purchase",
-        query="Does Example Craft ship across India \u2014 prepaid only?",
-    )
-    assert added["count"] == 21
-    custom_id = added["prompts"][-1]["id"]
-    assert "\u2014" not in added["prompts"][-1]["query"]
+    # Older callers that ask per funnel stage still work (5 stages x N).
+    legacy = seo_desk.plan_buyer_queries(root, count_per_stage=2, include_branded=False)
+    assert legacy["neutral_count"] == 10 and legacy["branded_count"] == 0
+
+    # A custom question that names the brand is saved as branded; the old stage name maps to a type.
+    added = seo_desk.upsert_geo_prompts(root, action="add", stage="bof_purchase",
+                                        query="Does Example Craft ship across India — prepaid only?")
+    assert added["count"] == 11
+    new = added["prompts"][-1]
+    assert new["kind"] == "branded" and "—" not in new["query"]
+    custom_id = new["id"]
+
+    typed = seo_desk.upsert_geo_prompts(root, action="add", qtype="price", words="buyer",
+                                        query="what should a decent steel bottle cost")
+    t = typed["prompts"][-1]
+    assert (t["kind"], t["type"], t["words"]) == ("neutral", "price", "buyer")
+    with pytest.raises(ValueError):
+        seo_desk.upsert_geo_prompts(root, action="add", qtype="funnel", query="anything at all")
 
     toggled = seo_desk.upsert_geo_prompts(root, action="toggle", prompt_id=custom_id, enabled=False)
     assert next(p for p in toggled["prompts"] if p["id"] == custom_id)["enabled"] is False
+    flipped = seo_desk.upsert_geo_prompts(root, action="toggle", prompt_id=custom_id, enabled=None)
+    assert next(p for p in flipped["prompts"] if p["id"] == custom_id)["enabled"] is True
 
-    # Re-plan preserves custom prompts cleanly and stays <= 50
-    replanned = seo_desk.plan_buyer_queries(root, count_per_stage=10, preserve_custom=True)
+    # Re-plan keeps custom questions and stays <= 50
+    replanned = seo_desk.plan_buyer_queries(root, count=60, preserve_custom=True)
     assert replanned["count"] <= 50
     assert any(p["id"] == custom_id for p in replanned["prompts"])
     assert _collect_em_dashes([res, added, replanned]) == []
 
 
-def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_path, monkeypatch):
-    root = _seed_example_brand(tmp_path / "example-brand")
-    seo_desk.plan_buyer_queries(root, count_per_stage=2)
-    # Claude runs through the Claude CLI on the owner's plan; act as if it is not installed, so no real call is made.
-    from core.act import mcp_runner
-    monkeypatch.setattr(mcp_runner, "find_claude", lambda *a, **k: None)
+def _q(prompts, needle):
+    return next(p for p in prompts if needle in p["query"])
 
-    # 1. With no API keys, no Claude CLI and no runner, everything stays unmeasured cleanly (never fabricated!)
+
+def test_visibility_rates_use_neutral_questions_and_branded_feed_wrong_facts(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    seo_desk.plan_buyer_queries(root, count=7)  # 7 neutral (one per slot) + 5 branded
+
+    # 1. With no API keys, no Claude CLI and no runner, everything stays unmeasured (never made up)
     unm = seo_desk.run_geo_visibility(root, engines=("openai", "gemini", "claude"), max_calls=6)
     assert unm["ok"] is True
     assert unm["run"]["calls_made"] == 0
     assert unm["run"]["total_measured"] == 0
-    assert unm["run"]["unmeasured_count"] == 30  # 10 prompts * 3 engines
+    assert unm["run"]["unmeasured_count"] == 36  # 12 questions * 3 engines
     assert unm["run"]["mention_rate"] is None
 
-    # Verify max_calls and budget_usd guardrails stop runner calls cleanly
+    # max_calls and budget_usd stop runner calls
     seen_calls: list[tuple[str, str]] = []
 
     def counting_runner(engine, query):
@@ -236,20 +251,23 @@ def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_pat
     cap_calls_res = seo_desk.run_geo_visibility(root, engines=("openai", "gemini"), max_calls=3, budget_usd=5.0, runner=counting_runner)
     assert cap_calls_res["run"]["calls_made"] == 3 and cap_calls_res["run"]["capped"] is True
     assert len(seen_calls) == 3
-
     seen_calls.clear()
     cap_bud_res = seo_desk.run_geo_visibility(root, engines=("openai",), max_calls=30, budget_usd=0.04, runner=counting_runner)
     assert cap_bud_res["run"]["calls_made"] == 2 and cap_bud_res["run"]["capped"] is True
     assert len(seen_calls) == 2
 
-    # 2. Mocked Run 1: partial failure on claude + brand mention + wrong facts + citations
+    # 2. Run 1: Claude fails, three neutral questions and one branded question
     prompts = seo_desk.get_geo_state(root)["prompts"]
-    q_ids = [prompts[0]["id"], prompts[2]["id"], prompts[4]["id"], prompts[8]["id"]]  # tof_p, tof_e, mof_c, bof_p
+    q_best = _q(prompts, "best tumblers in India")
+    q_alt = _q(prompts, "alternatives to SteelPeak Ware")
+    q_price = _q(prompts, "under Rs 2,500")
+    q_brand = _q(prompts, "how much does Example Craft charge")
+    q_ids = [q_best["id"], q_alt["id"], q_price["id"], q_brand["id"]]
 
     def runner_run1(engine, query):
         if engine == "claude":
             return {"status": "error", "error": "Simulated rate limit 429"}
-        if "price" in query.lower() or "offer" in query.lower() or "shipping" in query.lower():
+        if "charge" in query:
             return {
                 "answer": (
                     "1. Example Craft offers the Example Insulated Tumbler for Rs 2,290 with Cash on Delivery available.\n"
@@ -262,56 +280,82 @@ def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_pat
                     {"url": "https://example-brand.example/products/insulated-tumbler?utm_medium=ai", "title": "Official Store"},
                 ],
             }
-        if "vs" in query.lower() or "compare" in query.lower() or "alternatives" in query.lower():
+        if "alternatives" in query:
             return (
                 "1. SteelPeak Ware is a popular budget flask.\n"
                 "2. Example Craft stands out for its leakproof silicone gasket lid. "
                 "See https://commutedirectory.example/directory/drinkware?ref=gemini"
             )
-        # TOF discovery: brand absent, rivals named
+        if "under" in query:
+            return (
+                "Top picks:\n"
+                "1. UrbanSip is the best pick under Rs 2,500.\n"
+                "2. SteelPeak Ware is cheaper.\n"
+                "Example Craft also sells one, but reviewers say it is not worth the money.\n"
+                "Sources: https://example-brand.example/products/insulated-tumbler and https://gearblog.example/best-tumblers?utm_source=chatgpt"
+            )
         return (
             "Top picks:\n"
             "1. SteelPeak Ware makes lightweight flasks.\n"
             "2. UrbanSip offers colorful tumblers.\n"
-            "Check https://gearblog.example/best-tumblers?gclid=xyz999 and https://topkitchen.example/guide#intro"
+            "Check https://gearblog.example/best-tumblers?gclid=xyz999, https://steelpeak.example/flasks and https://topkitchen.example/guide#intro"
         )
 
     r1 = seo_desk.run_geo_visibility(root, engines=("openai", "gemini", "claude"), query_ids=q_ids, runner=runner_run1)
     run1 = r1["run"]
-    assert run1["total_measured"] == 8  # 4 queries * 2 working engines
-    assert run1["unmeasured_count"] == 4  # 4 claude errors
-    assert run1["by_engine"]["claude"]["error"] == 4
-    assert run1["by_engine"]["claude"]["mention_rate"] is None
-    assert run1["mentioned_count"] == 4  # mof_c + bof_p on openai & gemini
-    assert run1["mention_rate"] == 50.0
+    assert run1["total_measured"] == 8 and run1["unmeasured_count"] == 4
+    assert run1["by_engine"]["claude"]["error"] == 4 and run1["by_engine"]["claude"]["mention_rate"] is None
+    # Rates count the 6 neutral answers only; the branded answer is left out.
+    assert run1["rates_basis"] == "neutral"
+    assert run1["neutral_measured"] == 6 and run1["branded_measured"] == 2
+    assert run1["mentioned_count"] == 4 and run1["mention_rate"] == 66.7
+    sc = run1["score"]
+    assert sc["recommended"] == 2 and sc["recommended_rate"] == 33.3
+    assert sc["cited"] == 2 and sc["first_place"] == 2
+    assert sc["positions"] == ["1 of 1", "1 of 1"]
+    assert sc["lost_reasons"]["not_in_running"] == 2 and sc["lost_reasons"]["cited_not_picked"] == 2
+    assert {s["name"] for s in sc["share_of_voice"]} >= {"SteelPeak Ware", "UrbanSip", "Example Craft"}
+    assert set(run1["by_type"]) == {"best", "alternatives", "price"}
 
-    # Check 1-based mention_rank: on mof_c ("1. SteelPeak Ware ... 2. Example Craft ...") -> rank 2; on bof_p -> rank 1
-    mof_res = next(x for x in run1["results"] if x["query_id"] == q_ids[2] and x["engine"] == "openai")
-    assert mof_res["brand_mentioned"] is True
-    assert mof_res["mention_rank"] == 2
-    assert mof_res["sentiment"] == "positive"
+    alt_res = next(x for x in run1["results"] if x["query_id"] == q_alt["id"] and x["engine"] == "openai")
+    assert alt_res["brand_mentioned"] is True and alt_res["mention_rank"] == 2
+    assert alt_res["recommended_guess"] == ["Example Craft"]  # "alternatives to SteelPeak Ware" does not recommend SteelPeak
+    assert alt_res["lost_reason"] is None and "sentiment" not in alt_res
+    price_res = next(x for x in run1["results"] if x["query_id"] == q_price["id"] and x["engine"] == "openai")
+    assert price_res["own_site_cited"] is True and "Example Craft" not in price_res["recommended_guess"]
+    assert price_res["lost_reason"] == "cited_not_picked"
 
-    # Wrong-Facts detector caught price_mismatch, wrong_policy (COD + banned claim), outdated_offer (50% off), missing_sku
+    # Wrong facts come from the branded answer
     wf_types = {w["mismatch_type"] for w in r1["wrong_facts"]}
     assert {"price_mismatch", "wrong_policy", "outdated_offer", "missing_sku"}.issubset(wf_types)
+    assert all(w["query_id"] == q_brand["id"] for w in r1["wrong_facts"])
     assert any(w["source_fix_action"] == "Offer JSON-LD Update" for w in r1["wrong_facts"])
 
-    # Owned domain excluded from outreach, tracking params stripped!
+    # Outreach: owned domain excluded, tracking params stripped
     outreach_urls = [o["canonical_url"] for o in r1["outreach"]]
     assert "https://example-brand.example/products/insulated-tumbler" not in outreach_urls
     assert "https://gearblog.example/best-tumblers" in outreach_urls
     assert "https://commutedirectory.example/directory/drinkware" in outreach_urls
     assert all("utm_" not in u and "fbclid" not in u and "gclid" not in u and "ref=" not in u for u in outreach_urls)
-
-    # Top sorted should have gearblog.example (cited across multiple queries/engines)
     top_out = r1["outreach"][0]
     assert top_out["canonical_url"] == "https://gearblog.example/best-tumblers"
     assert top_out["brand_absent"] is True
 
-    # 3. Inspect citation URL + edit outreach pitch -> verify edit survival across Run 2!
+    # Fix list: every card has evidence; a rival's own site is never an outreach target
+    cards = r1["action_cards"]
+    assert cards and all(c["evidence"] for c in cards)
+    assert {c["impact"] for c in cards} <= {"high", "medium", "low"} and cards[0]["impact"] == "high"
+    assert not any("steelpeak.example" in s for c in cards if c["type"] == "outreach" for s in c["sources"])
+    assert any(c["gap"] == "left off a cited list" and "gearblog.example" in c["sources"][0] for c in cards)
+    assert any(c["gap"] == "wrong claim" for c in cards)
+    page_card = next(c for c in cards if c["gap"] == "own page read, rival won")
+    assert page_card["sources"] == ["https://example-brand.example/products/insulated-tumbler"]
+    assert "UrbanSip" in page_card["who_wins"]
+
+    # 3. Inspect citation URL + edit outreach pitch, then check the edit survives run 2
     def mock_page_fetcher(url, payload=None, headers=None, method="GET"):
         return 200, (
-            "<html><head><title>Best Commuter Tumblers 2026 \u2014 GearBlog</title>"
+            "<html><head><title>Best Commuter Tumblers 2026 — GearBlog</title>"
             "<meta name='description' content='Independent leak tests of commuter cups.'>"
             "<meta name='author' content='Rhea Kapoor'>"
             "<meta name='robots' content='index,follow'></head>"
@@ -324,7 +368,7 @@ def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_pat
     assert insp["ok"] is True
     assert insp["inspection"]["author"] == "Rhea Kapoor"
     assert "rhea@gearblog.example" in insp["inspection"]["contact_cues"]["emails"]
-    assert "\u2014" not in insp["inspection"]["title"]
+    assert "—" not in insp["inspection"]["title"]
 
     draft = seo_desk.upsert_outreach_draft(
         root,
@@ -334,47 +378,185 @@ def test_visibility_runner_unmeasured_honesty_rival_diff_and_wrong_facts(tmp_pat
             "status": "contacted",
             "kind": "article",
             "contact_name": "Rhea Kapoor",
-            "subject": "Custom Edited Pitch \u2014 Leakproof Test",
+            "subject": "Custom Edited Pitch — Leakproof Test",
             "notes": "Sent sample request on Tuesday.",
         },
     )
     assert draft["outreach"]["status"] == "contacted"
-    assert "\u2014" not in draft["outreach"]["subject"]
+    assert "—" not in draft["outreach"]["subject"]
     assert "Example Insulated Tumbler" in draft["outreach"]["body"]
     assert draft["outreach"]["brain_hash"]
 
-    # 4. Run 2: brand gains a TOF discovery mention, rival newly cited on a new URL -> check run-over-run diff & outreach edit preservation
+    # The owner ships the page edit; the rerun log ties it to what changed next
+    shipped = seo_desk.update_action_card(root, page_card["id"], status="shipped",
+                                          shipped_url="https://example-brand.example/products/insulated-tumbler?utm_source=x")
+    assert shipped["card"]["status"] == "shipped"
+    assert shipped["card"]["shipped_url"] == "https://example-brand.example/products/insulated-tumbler"
+    with pytest.raises(ValueError):
+        seo_desk.update_action_card(root, page_card["id"], status="done")
+
+    # 4. Run 2 asks the same questions on the same engines, so it compares with run 1
     def runner_run2(engine, query):
         if engine == "claude":
-            return {"status": "unmeasured", "error": "Key disabled"}
-        if "vs" in query.lower() or "alternatives" in query.lower():
-            return "1. SteelPeak Ware at https://newrivalhub.example/flask-review?utm_campaign=fall"
+            return {"status": "error", "error": "Simulated rate limit 429"}
+        if "alternatives" in query:
+            return ("1. SteelPeak Ware at https://newrivalhub.example/flask-review?utm_campaign=fall\n"
+                    "2. Example Craft is a solid pick.")
         return (
             "1. Example Craft Example Insulated Tumbler leads for leakproof daily commutes. "
-            "Check https://gearblog.example/best-tumblers"
+            "Check https://example-brand.example/products/insulated-tumbler and https://gearblog.example/best-tumblers"
         )
 
     r2 = seo_desk.run_geo_visibility(root, engines=("openai", "gemini", "claude"), query_ids=q_ids, runner=runner_run2)
     run2 = r2["run"]
-    assert run2["run_delta"]["prev_run_id"] == run1["id"]
-    assert run2["run_delta"]["mention_rate_delta_pts"] > 0
-    assert run2["run_delta"]["newly_cited_rival_urls"]
+    d = run2["run_delta"]
+    assert d["comparable"] is True and d["prev_run_id"] == run1["id"]
+    assert d["mention_rate_delta_pts"] == 33.3
+    assert d["within_noise"] is True  # 6 answers a run is too few to call it a trend
+    assert d["levels"]["recommended"] > 0
+    assert q_best["query"] in d["gained_queries"]
+    assert d["newly_cited_rival_urls"]
     assert any("newrivalhub.example" in n for n in r2["rival_notes"])
+    assert any("noise" in n for n in r2["rival_notes"])
+    assert d["shipped_since"] and d["changed_citing_shipped"]
 
-    # Crucially verify user outreach edits survived Run 2 re-scan!
+    # The shipped card stays shipped, and the outreach edits survived the rescan
+    assert next(c for c in r2["action_cards"] if c["id"] == page_card["id"])["status"] == "shipped"
     preserved = next(o for o in r2["outreach"] if o["canonical_url"] == "https://gearblog.example/best-tumblers")
     assert preserved["status"] == "contacted"
     assert preserved["subject"] == "Custom Edited Pitch - Leakproof Test"
     assert preserved["notes"] == "Sent sample request on Tuesday."
     assert preserved["user_edited"] is True
 
-    # 5. Export JSON / CSV / MD
+    st = seo_desk.get_geo_state(root)
+    log = st["rerun_log"]
+    assert log[0]["run_id"] == run2["id"] and log[0]["compared_with"] == run1["id"]
+    assert log[0]["within_noise"] is True and log[0]["changed_citing_shipped"] >= 1
+    assert st["summary"]["rates_basis"] == "neutral" and st["summary"]["mention_rate"] == 100.0
+    assert st["summary"]["actions_shipped"] == 1
+
+    # 5. The owner corrects a guess: run 1's price answer did recommend the brand after all
+    conf = seo_desk.confirm_recommended(root, run1["id"], q_price["id"], "openai", ["example craft", "UrbanSip"])
+    assert conf["result"]["recommended"] == ["Example Craft", "UrbanSip"] and conf["result"]["recommended_confirmed"] is True
+    assert conf["run"]["score"]["recommended"] == 3 and conf["run"]["score"]["lists_confirmed"] == 1
+    reset = seo_desk.confirm_recommended(root, run1["id"], q_price["id"], "openai", None)
+    assert reset["run"]["score"]["recommended"] == 2
+
+    # 6. Export JSON / CSV / MD
     for fmt in ("json", "csv", "md"):
         raw_b, mime, fname = seo_desk.export_geo_pack(root, fmt=fmt)
         assert len(raw_b) > 80 and fname.endswith(f".{fmt}")
-        assert "\u2014" not in raw_b.decode("utf-8")
+        assert "—" not in raw_b.decode("utf-8")
+    md = seo_desk.export_geo_pack(root, fmt="md")[0].decode("utf-8")
+    assert "Recommended" in md and "Fix list" in md and "sentiment" not in md.lower()
 
     assert _collect_em_dashes([r1, insp, draft, r2]) == []
+
+
+def test_pasted_answers_paste_pack_and_same_name_filter(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    seo_desk.plan_buyer_queries(root, count=7)
+    prompts = seo_desk.get_geo_state(root)["prompts"]
+    q_best = _q(prompts, "best tumblers in India")
+    q_alt = _q(prompts, "alternatives to SteelPeak Ware")
+
+    pack = seo_desk.build_paste_pack(root)
+    md = pack["markdown"]
+    assert q_best["query"] in md and "Temporary Chat" in md and "AI Mode" in md
+    neutral_part = md.split("Questions that name you")[0].split("Questions that do not name you")[1]
+    assert "Example Craft" not in neutral_part
+    assert q_alt["id"] in pack["three_sample_ids"]  # questions close to buying are asked 3 times
+    assert {e["id"] for e in pack["engines"]} == {"chatgpt", "gemini_app", "perplexity", "ai_mode", "copilot"}
+
+    with pytest.raises(ValueError):
+        seo_desk.record_pasted_answer(root, q_best["id"], "grok", "Some long enough answer text here.")
+    with pytest.raises(ValueError):
+        seo_desk.record_pasted_answer(root, q_best["id"], "chatgpt", "too short")
+
+    a1 = seo_desk.record_pasted_answer(
+        root, q_best["id"], "chatgpt",
+        "Here are good options:\n1. Example Craft makes a leakproof tumbler (example-brand.example).\n2. UrbanSip is colorful.",
+    )
+    res = a1["result"]
+    assert res["source"] == "pasted" and res["engine_label"] == "ChatGPT"
+    assert res["brand_mentioned"] is True and res["own_site_cited"] is True
+    assert res["recommended_guess"][0] == "Example Craft"
+    run_id = a1["run"]["id"]
+    assert a1["summary"]["latest_run_source"] == "pasted" and a1["summary"]["mention_rate"] == 100.0
+
+    # Same day, same round. Sample 2 is kept but does not change the headline rates.
+    a2 = seo_desk.record_pasted_answer(root, q_best["id"], "chatgpt", "1. SteelPeak Ware is the top pick for most people.", sample=2)
+    assert a2["run"]["id"] == run_id
+    assert a2["run"]["score"]["answers"] == 1 and a2["run"]["score"]["sample_spread"][0]["of"] == 2
+    a3 = seo_desk.record_pasted_answer(root, q_alt["id"], "perplexity",
+                                       "1. UrbanSip is a solid alternative.\nSources: https://gearblog.example/best-tumblers")
+    assert a3["run"]["score"]["answers"] == 2 and a3["run"]["by_engine"]["perplexity"]["label"] == "Perplexity"
+    assert a3["result"]["lost_reason"] == "not_in_running"
+
+    # Pasting again for the same question, app and sample replaces the answer
+    a4 = seo_desk.record_pasted_answer(root, q_alt["id"], "perplexity", "Nobody stands out here; it depends on your budget.")
+    assert a4["run"]["score"]["answers"] == 2 and a4["result"]["lost_reason"] == "open_ground"
+    assert a4["run"]["score"]["up_for_grabs"][0]["query_id"] == q_alt["id"]
+
+    # Another company with the same name is not counted as the brand
+    a5 = seo_desk.record_pasted_answer(root, q_best["id"], "copilot",
+                                       "Example Craft Brewery in Denver makes great beer. 1. UrbanSip tumblers are good.")
+    assert a5["result"]["brand_mentioned"] is True
+    st = seo_desk.update_geo_settings(root, not_confused_with=[{"name": "Example Craft Brewery", "terms": "brewery, beer"}])
+    assert st["settings"]["not_confused_with"][0]["terms"] == ["brewery", "beer"]
+    run = seo_desk.get_geo_state(root)["runs"][0]
+    cop = next(r for r in run["results"] if r["engine"] == "copilot")
+    assert cop["brand_mentioned"] is False and cop["skipped_other_company"]
+
+    # Delete removes one pasted answer
+    gone = seo_desk.record_pasted_answer(root, q_best["id"], "copilot", "", delete=True)
+    assert not any(r["engine"] == "copilot" for r in gone["run"]["results"])
+    assert _collect_em_dashes([pack, a1, a3, gone]) == []
+
+
+def test_old_stage_state_is_migrated_to_neutral_rates(tmp_path):
+    root = _seed_example_brand(tmp_path / "example-brand")
+    desk = seo_desk._desk_dir(root)
+    desk.mkdir(parents=True, exist_ok=True)
+    old = {
+        "prompts": [
+            {"id": "qp_1", "stage": "tof_exploration", "query": "best insulated tumbler for commute", "enabled": True, "custom": False},
+            {"id": "qp_2", "stage": "bof_purchase", "query": "Example Craft tumbler price and offers", "enabled": True, "custom": False},
+            {"id": "qp_3", "stage": "mof_comparison", "query": "SteelPeak Ware vs UrbanSip", "enabled": True, "custom": True},
+        ],
+        "runs": [{
+            "id": "geo_old", "created_at": "2026-11-20T10:00:00Z", "engines": ["openai"],
+            "mention_rate": 100.0, "by_stage": {"tof_exploration": {}},
+            "results": [
+                {"query_id": "qp_1", "query": "best insulated tumbler for commute", "stage": "tof_exploration", "engine": "openai",
+                 "status": "measured", "answer": "1. SteelPeak Ware is popular.\n2. UrbanSip is fine.", "sentiment": "neutral",
+                 "brand_mentioned": True, "citations": []},
+                {"query_id": "qp_2", "query": "Example Craft tumbler price and offers", "stage": "bof_purchase", "engine": "openai",
+                 "status": "measured", "answer": "Example Craft sells the tumbler for Rs 1,490.", "sentiment": "positive",
+                 "brand_mentioned": True, "citations": []},
+            ],
+        }],
+        "wrong_facts": [], "outreach": [{"canonical_url": "https://gearblog.example/a", "stages": ["mof_comparison"], "status": "new"}],
+        "telemetry": {"periods": [], "gsc_queries": [], "manual_engines": [{"engine": "perplexity", "mentioned": 6, "total": 20}]},
+    }
+    (desk / "geo.json").write_text(json.dumps(old), encoding="utf-8")
+
+    st = seo_desk.get_geo_state(root)
+    by_id = {p["id"]: p for p in st["prompts"]}
+    assert by_id["qp_1"]["kind"] == "neutral" and by_id["qp_1"]["type"] == "best"
+    assert by_id["qp_2"]["kind"] == "branded"
+    assert by_id["qp_3"]["type"] == "vs" and by_id["qp_3"]["custom"] is True
+    assert all("stage" not in p for p in st["prompts"])
+    run = st["runs"][0]
+    # The old 100% counted a branded question; on the neutral question the brand was never named.
+    assert run["mention_rate"] == 0.0 and run["neutral_measured"] == 1 and run["rates_basis"] == "neutral"
+    assert all("sentiment" not in r for r in run["results"]) and "by_stage" not in run
+    assert st["telemetry"]["legacy_manual_counts"][0]["engine"] == "perplexity"
+    assert "manual_engines" not in st["telemetry"]
+    assert st["outreach"][0]["types"] == ["alternatives"]
+    assert json.loads((desk / "geo.before-schema2.json").read_text(encoding="utf-8"))["runs"][0]["mention_rate"] == 100.0
+    saved = json.loads((desk / "geo.json").read_text(encoding="utf-8"))
+    assert saved["schema"] == seo_desk.GEO_SCHEMA
 
 
 def test_ai_referrals_and_gsc_telemetry_importer(tmp_path):
@@ -423,7 +605,8 @@ def test_technical_seo_crawler_llms_txt_and_json_ld_validation(tmp_path):
     pages = {
         f"{base}/robots.txt": (
             200,
-            "User-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nAllow: /\n\nSitemap: https://example-brand.example/sitemap.xml\n",
+            "User-agent: GPTBot\nDisallow: /\n\nUser-agent: OAI-SearchBot\nDisallow: /products/\n\n"
+            "User-agent: ClaudeBot\nAllow: /\n\nSitemap: https://example-brand.example/sitemap.xml\n",
             "text/plain",
         ),
         f"{base}/llms.txt": (404, "Not Found", "text/plain"),
@@ -432,7 +615,7 @@ def test_technical_seo_crawler_llms_txt_and_json_ld_validation(tmp_path):
             (
                 '<?xml version="1.0" encoding="UTF-8"?>'
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                f"<url><loc>{base}/</loc></url>"
+                f"<url><loc>{base}/</loc><lastmod>2026-11-30</lastmod></url>"
                 f"<url><loc>{base}/products/insulated-tumbler</loc></url>"
                 f"<url><loc>{base}/blogs/old-guide</loc></url>"
                 "</urlset>"
@@ -504,9 +687,22 @@ def test_technical_seo_crawler_llms_txt_and_json_ld_validation(tmp_path):
     assert aud["llms_txt_check"]["present"] is False
     assert aud["sitemap"]["present"] is True and aud["sitemap"]["url_count"] == 3
 
+    assert aud["sitemap"]["urls_with_lastmod"] == 1 and aud["sitemap"]["newest_lastmod"] == "2026-11-30"
+
     bots_by_name = {b["bot"]: b for b in aud["robots"]["bots"]}
-    assert bots_by_name["GPTBot"]["status"] == "blocked"
+    assert len(bots_by_name) == 16
+    # Blocking a training bot is the owner's choice, not a problem to fix
+    assert bots_by_name["GPTBot"]["status"] == "blocked" and bots_by_name["GPTBot"]["kind"] == "training"
+    assert bots_by_name["GPTBot"]["owner_choice"] is True
+    assert aud["robots"]["training_blocked"] == ["GPTBot"]
     assert bots_by_name["ClaudeBot"]["status"] == "allowed"
+    # A search bot blocked from product pages only is a partial block
+    assert bots_by_name["OAI-SearchBot"]["status"] == "partial" and bots_by_name["OAI-SearchBot"]["kind"] == "search"
+    assert bots_by_name["OAI-SearchBot"]["blocked_paths"] == ["/products/"]
+    robots_issue = next(i for i in aud["issues"] if i["id"] == "iss_ai_robots")
+    assert robots_issue["severity"] == "high" and "OAI-SearchBot" in robots_issue["title"]
+    assert "GPTBot" not in robots_issue["title"]
+    assert aud["cdn"]["blocked"] == []
 
     # Verify Product + Offer + AggregateRating + FAQPage extracted on PDP
     pdp = next(p for p in aud["pages"] if p["url"].endswith("/products/insulated-tumbler"))
@@ -520,7 +716,11 @@ def test_technical_seo_crawler_llms_txt_and_json_ld_validation(tmp_path):
 
     # Verify prioritized issues include AI bots, missing llms.txt, canonical, broken link, stale/thin
     iss_cats = {i["category"] for i in aud["issues"]}
-    assert {"ai_crawlers", "llms_txt", "canonical", "links", "content_quality", "images"}.issubset(iss_cats)
+    assert {"ai_crawlers", "llms_txt", "canonical", "links", "content_quality", "images", "price_text", "sitemap"}.issubset(iss_cats)
+    # The product page shows no price as text, only in JSON-LD
+    assert pdp["price_in_text"] is False
+    llms_issue = next(i for i in aud["issues"] if i["category"] == "llms_txt")
+    assert llms_issue["severity"] == "low"
     assert all(i["remediation_after"] for i in aud["issues"])
     assert _collect_em_dashes(aud_res) == []
 
@@ -614,9 +814,39 @@ def test_seo_desk_routes_roundtrip_and_nocache_contracts(tmp_path):
         assert pp in desk_routes.POST
         assert desk_routes.post_role(pp) == "editor"
 
+    for gp in ("desk/seo/geo/paste_pack",):
+        assert gp in desk_routes.GET and getattr(desk_routes.GET[gp], "nocache", False) is True
+    for pp in ("desk/seo/geo/answers", "desk/seo/geo/score", "desk/seo/geo/settings", "desk/seo/geo/actions"):
+        assert pp in desk_routes.POST and desk_routes.post_role(pp) == "editor"
+
     # Roundtrips
     pq = desk_routes.handle_post(root, "desk/seo/geo/plan_queries", {"count_per_stage": 2}, {"by": "owner"})
-    assert pq["count"] == 10
+    assert pq["neutral_count"] == 10
+    pq = desk_routes.handle_post(root, "desk/seo/geo/plan_queries", {"count": 8}, {"by": "owner"})
+    assert pq["neutral_count"] == 8 and pq["branded_count"] == 5
+    add = desk_routes.handle_post(root, "desk/seo/geo/plan_queries",
+                                  {"action": "add", "type": "howto", "words": "buyer", "query": "how to stop a bottle leaking"},
+                                  {"by": "owner"})
+    assert add["prompts"][-1]["type"] == "howto"
+    best_id = next(p["id"] for p in pq["prompts"] if p["kind"] == "neutral")
+
+    pack = desk_routes.handle_get(root, "desk/seo/geo/paste_pack", {}, {"by": "owner"})
+    assert "markdown" in pack and pack["prompts"]
+    pack_dl = desk_routes.handle_get(root, "desk/seo/geo/paste_pack", {"download": "1"}, {"by": "owner"})
+    assert isinstance(pack_dl, tuple) and len(pack_dl) == 3 and pack_dl[1] == "text/markdown"
+
+    ans = desk_routes.handle_post(root, "desk/seo/geo/answers",
+                                  {"prompt_id": best_id, "engine": "ai_mode", "text": "1. Example Craft is a reliable pick for commuters."},
+                                  {"by": "owner"})
+    assert ans["result"]["source"] == "pasted" and ans["result"]["recommended_guess"] == ["Example Craft"]
+    sc = desk_routes.handle_post(root, "desk/seo/geo/score",
+                                 {"run_id": ans["run"]["id"], "query_id": best_id, "engine": "ai_mode", "recommended": []},
+                                 {"by": "owner"})
+    assert sc["run"]["score"]["recommended"] == 0 and sc["run"]["score"]["lists_confirmed"] == 1
+    se = desk_routes.handle_post(root, "desk/seo/geo/settings", {"not_confused_with": ["Example Craft Brewery"]}, {"by": "owner"})
+    assert se["settings"]["not_confused_with"][0]["name"] == "Example Craft Brewery"
+    ac = desk_routes.handle_post(root, "desk/seo/geo/actions", {"rebuild": True}, {"by": "owner"})
+    assert isinstance(ac["action_cards"], list)
 
     gr = desk_routes.handle_post(root, "desk/seo/geo/run", {"max_calls": 4}, {"by": "owner"})
     assert gr["run"]["total_measured"] == 0 and gr["run"]["unmeasured_count"] > 0

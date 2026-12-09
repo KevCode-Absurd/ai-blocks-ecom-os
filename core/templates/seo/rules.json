@@ -1,17 +1,46 @@
 {
-  "stage_labels": {
-    "tof_problem": "TOF Problem Discovery",
-    "tof_exploration": "TOF Category Exploration",
-    "mof_comparison": "MOF Comparison & Alternatives",
-    "bof_consideration": "BOF Trusted Consideration",
-    "bof_purchase": "BOF Ready-to-Buy"
+  "question_type_labels": {
+    "best": "Best picks",
+    "persona": "Who it's for",
+    "alternatives": "Alternatives",
+    "vs": "Rival vs rival",
+    "price": "Price",
+    "howto": "How-to",
+    "branded": "Names your brand"
   },
-  "stage_weights": {
-    "bof_purchase": 25,
-    "bof_consideration": 20,
-    "mof_comparison": 18,
-    "tof_exploration": 10,
-    "tof_problem": 8
+  "question_type_weights": {
+    "alternatives": 25,
+    "vs": 22,
+    "price": 22,
+    "persona": 14,
+    "best": 12,
+    "howto": 8,
+    "branded": 6
+  },
+  "question_mix": {
+    "best_category": 3,
+    "best_buyer": 3,
+    "persona": 4,
+    "alternatives": 4,
+    "vs": 3,
+    "price": 3,
+    "howto": 4
+  },
+  "occasion_words": [
+    "wedding", "bridal", "festive", "festival", "diwali", "party", "office", "daily wear", "everyday",
+    "gift", "gifting", "anniversary", "birthday", "travel", "commute", "gym", "college", "date night"
+  ],
+  "market_countries": {
+    "india": "India",
+    "in": "India",
+    "us": "the US",
+    "usa": "the US",
+    "uk": "the UK",
+    "uae": "the UAE",
+    "ae": "the UAE",
+    "au": "Australia",
+    "ca": "Canada",
+    "sg": "Singapore"
   },
   "engine_aliases": {
     "openai": "openai",
@@ -20,16 +49,30 @@
     "gemini": "gemini",
     "google": "gemini",
     "claude": "claude",
-    "anthropic": "claude",
-    "perplexity": "perplexity",
-    "grok": "grok"
+    "anthropic": "claude"
   },
   "engine_cost_usd": {
     "openai": 0.02,
     "gemini": 0.01,
-    "claude": 0.0,
-    "perplexity": 0.02,
-    "grok": 0.02
+    "claude": 0.0
+  },
+  "engine_labels": {
+    "openai": "OpenAI (API)",
+    "gemini": "Gemini (API)",
+    "claude": "Claude (your plan)",
+    "chatgpt": "ChatGPT",
+    "gemini_app": "Gemini app",
+    "perplexity": "Perplexity",
+    "ai_mode": "Google AI Mode",
+    "copilot": "Copilot"
+  },
+  "paste_engines": ["chatgpt", "gemini_app", "perplexity", "ai_mode", "copilot"],
+  "referral_sources": {
+    "chatgpt": ["chatgpt.com", "chat.openai.com", "chatgpt", "openai"],
+    "perplexity": ["perplexity.ai", "perplexity"],
+    "gemini": ["gemini.google.com", "gemini", "bard"],
+    "claude": ["claude.ai", "claude"],
+    "copilot": ["copilot.microsoft.com", "copilot", "bing.com/chat"]
   },
   "content_type_aliases": {
     "blog": "blog_post",

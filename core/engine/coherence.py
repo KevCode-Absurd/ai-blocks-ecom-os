@@ -2059,14 +2059,15 @@ def list_loop_events(root: Path, limit: int = 40) -> list[dict]:
     if isinstance(geo, dict):
         for run in (geo.get("runs") or [])[:5]:
             if isinstance(run, dict):
-                mr = run.get("mention_rate")
+                # Only runs scored on questions that do not name the brand carry a headline rate.
+                mr = run.get("mention_rate") if run.get("rates_basis") == "neutral" else None
                 _add({
                     "id": f"syn_geo_{run.get('id', '')}",
                     "at": str(run.get("created_at") or ""),
                     "event_type": "seo_aeo_run",
                     "source_desk": "seo_geo",
                     "target_desk": "brand_brain",
-                    "summary": f"AEO visibility audit finished ({mr}% mention rate across {run.get('total_measured', 0)} prompts)" if mr is not None else "AEO visibility audit recorded",
+                    "summary": f"AEO check finished (named in {mr}% of {run.get('neutral_measured', 0)} answers to questions that do not name the brand)" if mr is not None else "AEO check recorded",
                     "details": {"run_id": run.get("id"), "mention_rate": mr},
                     "origin": "seo_desk",
                 })
@@ -2779,7 +2780,7 @@ def _cross_desk_summary(root: Path) -> dict:
         wrong_open = sum(1 for w in ((geo.get("wrong_facts") or []) if isinstance(geo, dict) else []) if w.get("status", "open") == "open")
 
         seo_audit = _read_json(root / "outputs" / "seo_desk" / "audit.json", {})
-        latest_seo_aud = (seo_audit.get("latest_audit") or {}) if isinstance(seo_audit, dict) else {}
+        latest_seo_aud = (seo_audit.get("latest") or seo_audit.get("latest_audit") or {}) if isinstance(seo_audit, dict) else {}
 
         seo_content = _read_json(root / "outputs" / "seo_desk" / "content.json", {})
         content_cnt = len(seo_content.get("assets") or []) if isinstance(seo_content, dict) else 0
@@ -2854,9 +2855,12 @@ def _cross_desk_summary(root: Path) -> dict:
         },
         "seo_aeo": {
             "prompts_count": len(geo.get("prompts") or []) if isinstance(geo, dict) else 0,
-            "mention_rate": latest_geo.get("mention_rate") if isinstance(latest_geo, dict) else None,
+            # Rates count answers to neutral questions only (questions that do not name the brand).
+            "mention_rate": latest_geo.get("mention_rate") if isinstance(latest_geo, dict) and latest_geo.get("rates_basis") == "neutral" else None,
+            "recommended_rate": latest_geo.get("recommended_rate") if isinstance(latest_geo, dict) and latest_geo.get("rates_basis") == "neutral" else None,
+            "rates_basis": "neutral",
             "wrong_facts_open": wrong_open,
-            "audit_score": latest_seo_aud.get("score"),
+            "audit_score": latest_seo_aud.get("score", latest_seo_aud.get("health_score")),
             "content_assets": content_cnt,
         },
         "landing_cro": {

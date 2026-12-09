@@ -9,7 +9,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12.5 11 14.5 15 10.5"/><path d="M12 3.5 5 6.5v5.5c0 4.5 3 7.7 7 9 4-1.3 7-4.5 7-9V6.5l-7-3z"/></svg>';
   const ABOUT = {
     title: "Technical SEO & AI-Crawler Audit",
-    body: "Crawl storefront robots.txt AI-bot access, /llms.txt readiness, sitemap.xml, canonicals, meta tags, H1s, Product/Offer/FAQPage JSON-LD, and stale or thin pages with copyable code fixes.",
+    body: "Check that AI search bots can reach your products, collections, blogs and pages (robots.txt and your CDN), that prices and text show without JavaScript, plus noindex tags, sitemap dates, canonicals, meta tags, H1s, Product/Offer/FAQPage JSON-LD and stale pages, with copyable fixes.",
   };
 
   const S = {
@@ -101,7 +101,7 @@
       say: aud ? `Last audit ${aud.created_at} for ${aud.base_url}` : "Run technical crawl to score AI-crawler and schema health.",
       numbers: [
         { id: "sa-health", label: "Overall Health", value: aud ? `${aud.health_score}/100` : "-", sub: "Technical + Schema" },
-        { id: "sa-ai", label: "AI Readiness", value: aud ? `${aud.ai_readiness_score}/100` : "-", sub: "Bots + llms.txt + JSON-LD" },
+        { id: "sa-ai", label: "AI Readiness", value: aud ? `${aud.ai_readiness_score}/100` : "-", sub: "Bots + CDN + readable text + prices + JSON-LD" },
         { id: "sa-sch", label: "Schema Coverage", value: aud ? `${aud.schema_coverage_pct}%` : "-", sub: "Valid JSON-LD pages" },
         { id: "sa-pgs", label: "Pages Crawled", num: Number(aud ? aud.pages_crawled : 0), fmt: fmt.num, sub: aud ? `${aud.pages_ok} HTTP 200` : "Up to 30 URLs" },
         { id: "sa-iss", label: "Priority Issues", num: Number(aud ? aud.priority_issues_count : 0), fmt: fmt.num, sub: aud ? `${(aud.issues || []).length} total flags` : "-" },
@@ -148,28 +148,41 @@
     const bots = (aud.robots && aud.robots.bots) || [];
     const llmsChk = aud.llms_txt_check || {};
     const smChk = aud.sitemap || {};
+    const cdn = aud.cdn || null;
+    const KIND_LABEL = { search: "Answers and search", grounding: "Gemini grounding", training: "Model training" };
+    const botChip = (b) => (b.owner_choice
+      ? K.chip(`${b.status} (your choice)`, "neutral")
+      : K.chip(b.status, b.status === "allowed" ? "good" : (b.status === "blocked" ? "bad" : "attention")));
 
     const matrixCard = K.card({
       id: "sa-bots",
-      title: "AI Crawler, /llms.txt & Sitemap Matrix",
+      title: "Can AI bots read your store?",
       span: 12,
-      sub: `robots.txt HTTP ${aud.robots?.status_code || 0} · /llms.txt ${llmsChk.status || "missing"} · sitemap ${smChk.url_count || 0} URLs`,
+      sub: `robots.txt HTTP ${aud.robots?.status_code || 0}, checked on ${(aud.robots?.paths || ["/"]).join(" ")} · sitemap ${smChk.url_count || 0} URLs · Blocking training bots is your choice and is not counted as a problem.`,
       body: h("div", { class: "sa-tw" },
         h("table", { class: "t" },
-          h("thead", null, h("tr", null, h("th", null, "Crawler / Standard"), h("th", null, "Status"), h("th", null, "Rule / Check"))),
+          h("thead", null, h("tr", null, h("th", null, "Bot or check"), h("th", null, "What it does"), h("th", null, "Status"), h("th", null, "Rule or result"))),
           h("tbody", null,
             ...bots.map((b) => h("tr", null,
               h("td", { style: { fontWeight: "600" } }, b.bot),
-              h("td", null, K.chip(b.status, b.status === "allowed" ? "good" : (b.status === "blocked" ? "bad" : "attention"))),
-              h("td", null, noEmDash(b.rule)))),
-            h("tr", null,
-              h("td", { style: { fontWeight: "600" } }, "/llms.txt"),
-              h("td", null, K.chip(llmsChk.status || "missing", llmsChk.present ? "good" : "bad")),
-              h("td", null, llmsChk.present ? `${llmsChk.line_count} lines (${llmsChk.bytes} bytes)` : "Missing - click Preview / Copy llms.txt above")),
+              h("td", null, KIND_LABEL[b.kind] || b.kind || "-"),
+              h("td", null, botChip(b)),
+              h("td", null, noEmDash(b.status === "partial" ? `Blocked on ${(b.blocked_paths || []).join(", ")} (${b.rule})` : b.rule)))),
+            cdn ? h("tr", null,
+              h("td", { style: { fontWeight: "600" } }, "CDN / firewall"),
+              h("td", null, "Same page for bots as for browsers?"),
+              h("td", null, K.chip((cdn.blocked || []).length ? `${cdn.blocked.length} turned away` : "ok", (cdn.blocked || []).length ? "bad" : "good")),
+              h("td", null, (cdn.blocked || []).length ? `${cdn.blocked.join(", ")} got a block or challenge. ${noEmDash(cdn.caveat || "")}` : `Browser got HTTP ${cdn.browser_status}; crawlers matched it.`)) : null,
             h("tr", null,
               h("td", { style: { fontWeight: "600" } }, "sitemap.xml"),
+              h("td", null, "Lists your pages and when they changed"),
               h("td", null, K.chip(smChk.present ? "present" : "missing", smChk.present ? "good" : "attention")),
-              h("td", null, `${smChk.url_count || 0} URL(s) discovered`))))),
+              h("td", null, `${smChk.url_count || 0} URLs; ${smChk.urls_with_lastmod || 0} with a last-updated date${smChk.newest_lastmod ? `, newest ${smChk.newest_lastmod}` : ""}${smChk.all_same_date ? " (all the same date)" : ""}`)),
+            h("tr", null,
+              h("td", { style: { fontWeight: "600" } }, "/llms.txt"),
+              h("td", null, "Short index for AI tools (low priority)"),
+              h("td", null, K.chip(llmsChk.status || "missing", llmsChk.present ? "good" : "neutral")),
+              h("td", null, llmsChk.present ? `${llmsChk.line_count} lines (${llmsChk.bytes} bytes)` : "Missing. Cheap to add, but it rarely changes answers on its own."))))),
     });
 
     const sevSel = h("select", { class: "field sm" },
@@ -276,6 +289,6 @@
     icon: ICON,
     render,
     about: ABOUT.body,
-    keywords: "technical seo audit robots llms.txt gptbot claudebot perplexitybot canonical schema json-ld",
+    keywords: "technical seo audit robots cdn noindex price sitemap lastmod llms.txt oai-searchbot gptbot claudebot perplexitybot canonical schema json-ld",
   });
 })();

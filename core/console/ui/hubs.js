@@ -165,8 +165,8 @@
       about: "Grow organic Google and AI-answer visibility: track AEO/GEO citations, run technical audits and llms.txt checks, and publish brand-grounded SEO content.",
       guide: "seo-aeo-geo",
       tabs: [
-        { id: "seo-geo", label: "AEO / GEO (AI Search)", hint: "Track how ChatGPT, Perplexity, and Google AI cite your brand, plan target queries, and close citation gaps.", keywords: "seo aeo geo ai search citations frontshelf outreach" },
-        { id: "seo-audit", label: "Technical Audit", hint: "Crawl pages for metadata, schema, indexability issues, and generate your store's llms.txt file.", keywords: "seo technical audit crawl schema meta tags llms.txt" },
+        { id: "seo-geo", label: "AEO / GEO (AI Search)", hint: "Ask buyer questions that don't name you on Claude (your plan), OpenAI and Gemini (with keys), or paste answers from ChatGPT, Gemini, Perplexity, Google AI Mode and Copilot. See if you're named, recommended or cited, and what to fix.", keywords: "seo aeo geo ai search citations frontshelf outreach" },
+        { id: "seo-audit", label: "Technical Audit", hint: "Check AI search bots can reach your pages and prices, then fix metadata, schema and indexing issues.", keywords: "seo technical audit crawl schema meta tags llms.txt" },
         { id: "seo-content", label: "Content Studio", hint: "Generate fact-checked, brand-voice SEO blogs, buying guides, and collection copy ready to export.", keywords: "seo content studio blog articles collection copy" },
       ],
     },

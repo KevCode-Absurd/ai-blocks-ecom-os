@@ -41,3 +41,22 @@
 @media (max-width:960px) {
   .sg-grid-2, .sg-wf-cmp { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* Scoreboard, Collect by hand, Fix list (9 Dec 2026) */
+.sg-sub { font:400 11.5px/1.45 var(--sans); color:var(--muted); }
+.sg-dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--up); }
+.sg-lost { display:grid; gap:8px; }
+.sg-lost-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:10px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
+.sg-lost-row:last-child { border-bottom:0; }
+.sg-levels { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; }
+.sg-level { display:grid; gap:2px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--bg); }
+.sg-level small { font:600 10.5px var(--sans); text-transform:uppercase; color:var(--faint); }
+.sg-level b { font:600 15px var(--sans); color:var(--text); }
+.sg-paste-list { display:grid; gap:10px; }
+.sg-paste-row { display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--panel); }
+.sg-paste-q { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.sg-q { font:500 13px/1.4 var(--sans); color:var(--text); flex:1; min-width:200px; }
+
+@media (max-width:960px) {
+  .sg-lost-row, .sg-levels { grid-template-columns:minmax(0, 1fr); }
+}

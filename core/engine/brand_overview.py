@@ -452,8 +452,10 @@ def _os_pulse(root: Path, desk_sum: dict, pending: bool = False) -> dict:
             "href": "#brandbrain",
             "ready": bool(seo_sum.get("prompts_count") or seo_sum.get("audit_score") is not None or seo_sum.get("content_assets")),
             "status": "ready" if (seo_sum.get("mention_rate") is not None or seo_sum.get("audit_score") is not None) else "idle",
-            "metric": f"{seo_sum.get('mention_rate')}% AEO" if seo_sum.get("mention_rate") is not None else (f"{seo_sum.get('audit_score')}/100 SEO" if seo_sum.get("audit_score") is not None else "Ready"),
-            "detail": f"{seo_sum.get('prompts_count', 0)} prompts · {seo_sum.get('content_assets', 0)} assets",
+            "metric": f"{seo_sum.get('mention_rate')}% named by AI" if seo_sum.get("mention_rate") is not None else (f"{seo_sum.get('audit_score')}/100 SEO" if seo_sum.get("audit_score") is not None else "Ready"),
+            "detail": (f"On questions that do not name you · {seo_sum.get('recommended_rate')}% recommended · {seo_sum.get('prompts_count', 0)} questions"
+                       if seo_sum.get("mention_rate") is not None and seo_sum.get("recommended_rate") is not None
+                       else f"{seo_sum.get('prompts_count', 0)} questions · {seo_sum.get('content_assets', 0)} assets"),
         },
         {
             "id": "landing",

@@ -101,6 +101,8 @@
         const pf = JSON.parse(prefRaw);
         if (pf.content_type) S.contentType = pf.content_type;
         if (pf.competitor) S.competitor = pf.competitor;
+        if (pf.topic) S.topic = pf.topic;
+        if (pf.target_url) S.targetUrl = pf.target_url;
       }
     } catch (e) { /* noop */ }
 

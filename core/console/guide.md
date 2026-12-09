@@ -1097,8 +1097,8 @@ The 6-stage Video Ad pipeline inside **Creative Studio > Video Ads**.
 
 Win both Google organic search and AI-answer engines (ChatGPT, Perplexity, Google AI Overviews).
 
-- **AEO / GEO (AI Search):** Plan high-intent buyer queries, inspect where AI cites you vs competitors, and track citation outreach.
-- **Technical Audit:** Run live crawl, metadata, schema, and indexability checks, and generate your store's `llms.txt` index.
+- **AEO / GEO (AI Search):** Ask the questions shoppers ask before they know your name. Run them on Claude (your plan), OpenAI or Gemini (with keys), or paste answers from ChatGPT, Gemini, Perplexity, Google AI Mode and Copilot. The score counts only questions that don't name you: are you named, recommended (and in what place), and is your own site cited? Each lost answer gets a reason, and the Fix list turns those into one job each. Questions that name you are used to catch wrong prices and policies.
+- **Technical Audit:** Check that AI search bots can reach your products, collections, blogs and pages (robots.txt and your CDN), that prices and text show without JavaScript, plus noindex, sitemap dates, metadata and schema. Blocking training bots is your choice and is not counted as a problem. An `llms.txt` file is a cheap extra, not a fix on its own.
 - **Content Studio:** Generate brand-voice, fact-checked SEO articles and collection copy ready to export.
 
 ![SEO and AEO/GEO workspace](/static/guide-shots/seo-geo.webp)

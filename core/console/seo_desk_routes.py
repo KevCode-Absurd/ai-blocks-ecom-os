@@ -10,6 +10,11 @@ Routes:
     POST /api/desk/seo/geo/wrong_fact
     POST /api/desk/seo/geo/referrals
     GET  /api/desk/seo/geo/export?format=json|csv|md
+    GET  /api/desk/seo/geo/paste_pack[?download=1]
+    POST /api/desk/seo/geo/answers      (an answer pasted from ChatGPT, Gemini, Perplexity, Google AI Mode or Copilot)
+    POST /api/desk/seo/geo/score        (the owner confirms which brands an answer recommends)
+    POST /api/desk/seo/geo/settings     (other companies with the same name)
+    POST /api/desk/seo/geo/actions      (rebuild the fix list, or mark a card shipped / dismissed)
 
   Technical SEO, AI-Crawler & llms.txt Audit:
     GET  /api/desk/seo/audit/state
@@ -63,13 +68,19 @@ def post_geo_plan_queries(root: Path, body: dict, ctx: dict) -> dict:
             root,
             action=action,
             prompt_id=str(body.get("prompt_id") or body.get("id") or "").strip() or None,
-            stage=str(body.get("stage") or "tof_exploration").strip(),
+            qtype=str(body.get("type") or "").strip(),
+            words=str(body.get("words") or "").strip(),
+            stage=str(body.get("stage") or "").strip(),
             query=str(body.get("query") or ""),
-            enabled=body.get("enabled") if "enabled" in body else True,
+            enabled=body.get("enabled") if "enabled" in body else (None if action == "toggle" else True),
         )
-    count_per_stage = _opt_int(body.get("count_per_stage"), 4) or 4
     preserve_custom = bool(body.get("preserve_custom", True))
-    return seo_desk.plan_buyer_queries(root, count_per_stage=count_per_stage, preserve_custom=preserve_custom)
+    if body.get("count_per_stage") not in (None, "") and body.get("count") in (None, ""):
+        return seo_desk.plan_buyer_queries(root, count_per_stage=_opt_int(body.get("count_per_stage"), 4) or 4,
+                                           preserve_custom=preserve_custom)
+    count = _opt_int(body.get("count"), 24) or 24
+    return seo_desk.plan_buyer_queries(root, count=count, preserve_custom=preserve_custom,
+                                       include_branded=bool(body.get("include_branded", True)))
 
 
 @route_post("desk/seo/geo/run", role="editor", write=True)
@@ -145,6 +156,76 @@ def get_geo_export(root: Path, q: dict, ctx: dict) -> tuple[bytes, str, str]:
 
 
 get_geo_export.nocache = True
+
+
+@route_get("desk/seo/geo/paste_pack")
+def get_geo_paste_pack(root: Path, q: dict, ctx: dict):
+    q = q or {}
+    pack = seo_desk.build_paste_pack(root)
+    if str(q.get("download") or "").strip().lower() in ("1", "true", "yes"):
+        return pack["markdown"].encode("utf-8"), "text/markdown", "aeo-paste-pack.md"
+    return pack
+
+
+get_geo_paste_pack.nocache = True
+
+
+@route_post("desk/seo/geo/answers", role="editor", write=True)
+def post_geo_answers(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    prompt_id = str(body.get("prompt_id") or body.get("query_id") or "").strip()
+    if not prompt_id:
+        raise ValueError("Missing field: prompt_id")
+    return seo_desk.record_pasted_answer(
+        root,
+        prompt_id,
+        str(body.get("engine") or "").strip(),
+        str(body.get("text") or body.get("answer") or ""),
+        sample=_opt_int(body.get("sample"), 1) or 1,
+        links=str(body.get("links") or ""),
+        delete=bool(body.get("delete", False)),
+    )
+
+
+@route_post("desk/seo/geo/score", role="editor", write=True)
+def post_geo_score(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    for k in ("run_id", "query_id", "engine"):
+        if not str(body.get(k) or "").strip():
+            raise ValueError(f"Missing field: {k}")
+    rec = body.get("recommended")
+    if isinstance(rec, str):
+        rec = [x.strip() for x in rec.split(",") if x.strip()]
+    if body.get("reset"):
+        rec = None
+    elif not isinstance(rec, list):
+        raise ValueError("Missing field: recommended (a list of brand names, in order; empty if none)")
+    return seo_desk.confirm_recommended(
+        root, str(body["run_id"]).strip(), str(body["query_id"]).strip(), str(body["engine"]).strip(), rec,
+        sample=_opt_int(body.get("sample"), 1) or 1,
+    )
+
+
+@route_post("desk/seo/geo/settings", role="editor", write=True)
+def post_geo_settings(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    entries = body.get("not_confused_with")
+    if not isinstance(entries, list):
+        raise ValueError("Missing field: not_confused_with (a list)")
+    return seo_desk.update_geo_settings(root, not_confused_with=entries)
+
+
+@route_post("desk/seo/geo/actions", role="editor", write=True)
+def post_geo_actions(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return seo_desk.update_action_card(
+        root,
+        str(body.get("card_id") or body.get("id") or "").strip(),
+        status=str(body.get("status") or "").strip(),
+        shipped_url=str(body.get("shipped_url") or body.get("url") or "").strip(),
+        notes=str(body.get("notes") or ""),
+        rebuild=bool(body.get("rebuild", False)),
+    )
 
 
 # ------------------------------------------------------------------ Module 2: Technical SEO & llms.txt Audit
