@@ -1,6 +1,13 @@
 """The engine. Before anything else loads, a command that names a brand pinned to a pack version runs that version
 (core/pack/versions.py sets AIB_AGENT_DIR)."""
 
+import os as _os
+
+# numpy's maths library (OpenBLAS) reserves a buffer per CPU core when numpy is first imported: ~590 MB of memory on
+# a 16-core laptop, in every Python process. Two threads reserve ~120 MB and the app's sums are small enough not to
+# notice. Set before anything imports numpy; child processes inherit it. An explicit setting still wins.
+_os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+
 try:
     from core.pack.versions import pick_from_argv as _pick
 

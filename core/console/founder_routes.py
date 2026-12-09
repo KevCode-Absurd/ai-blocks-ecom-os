@@ -269,9 +269,9 @@ def build_report(root: Path, start: str | None = None, end: str | None = None) -
         done.set()
 
 
-def prewarm(root: Path) -> None:
-    """Build today's report in the background when the console opens, so the first screen finds it ready
-    (a large store's report takes a minute or more). Never raises."""
+def prewarm(root: Path, wait: bool = False) -> None:
+    """Build today's report when the console opens, so the first screen finds it ready (a large store's report takes
+    a minute or more): in a background thread, or in the caller's thread with wait=True. Never raises."""
     try:
         if founder_on(Path(root)):
             today = date.today()
@@ -280,7 +280,10 @@ def prewarm(root: Path) -> None:
             if ws.is_file() and (yaml.safe_load(ws.read_text(encoding="utf-8")) or {}).get("demo"):
                 # a demo brand opens on the last 30 days (core/console/ui/lib.js presetDays "30d")
                 frm, to = (today - timedelta(days=30)).isoformat(), (today - timedelta(days=1)).isoformat()
-            threading.Thread(target=build_report, args=(Path(root), frm, to), name="founder-prewarm", daemon=True).start()
+            if wait:
+                build_report(Path(root), frm, to)
+            else:
+                threading.Thread(target=build_report, args=(Path(root), frm, to), name="founder-prewarm", daemon=True).start()
     except Exception:
         pass
 

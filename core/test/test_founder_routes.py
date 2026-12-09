@@ -348,3 +348,11 @@ def test_report_cache_drops_reports_on_old_data(brand, monkeypatch):
     os.utime(p, (time.time() + 5, time.time() + 5))
     founder_routes.build_report(brand, "2026-10-01", "2026-10-31")
     assert [k[1] for k in founder_routes._CACHE] == ["2026-10-01"]
+
+
+def test_prewarm_can_run_in_the_callers_thread(brand, monkeypatch):
+    seen = []
+    monkeypatch.setattr(founder_routes, "founder_on", lambda root: True, raising=False)
+    monkeypatch.setattr(founder_routes, "build_report", lambda root, frm, to: seen.append((frm, to)))
+    founder_routes.prewarm(brand, wait=True)
+    assert len(seen) == 1   # done before prewarm returned: no thread

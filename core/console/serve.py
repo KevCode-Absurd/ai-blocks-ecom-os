@@ -110,6 +110,10 @@ CACHED_GET = {
     "lessons", "lift", "curves",
     "capi", "data", "inputs", "shipping", "costs", "sources", "models", "setup", "setup/intake", "goals", "bench", "learn",
 }
+# Reads that load large tables into pandas. At most two work at once (the app's warm-up asks for many screens together),
+# so their memory peaks don't stack; one that has waited 20 s goes ahead anyway, so a slow read never blocks the rest.
+HEAVY_GET = {"stock", "shipping", "lift", "mix", "capi", "data"}
+_HEAVY = threading.BoundedSemaphore(2)
 SHORT_CACHED_GET = {"approvals", "brands", "memory", "traces/overview"}   # short TTL so background worker updates stay fresh while rapid nav is instant
 CACHE_TTL = {"core": 600.0, "desk": 120.0, "short": 12.0}   # a backstop only: the key already carries the data version
 
@@ -568,7 +572,12 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     role=getattr(self, "_role", None),
                     nomoney=self._nomoney,
                 )
-                res = router.dispatch_get(rctx, p, q)
+                held = p in HEAVY_GET and _HEAVY.acquire(timeout=20)
+                try:
+                    res = router.dispatch_get(rctx, p, q)
+                finally:
+                    if held:
+                        _HEAVY.release()
                 if isinstance(res, router.DownloadReply):
                     return self._download(res.body, res.ctype, res.filename)
                 if isinstance(res, router.RawReply):
@@ -727,9 +736,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 api.brand(R())
                 coherence.cross_desk_summary(R())
             time.sleep(3.5)
-            try:
+            try:   # here, not in a thread of its own: the vector store below waits for it, so the two peaks never add up
                 from core.console import founder_routes
-                founder_routes.prewarm(R())
+                founder_routes.prewarm(R(), wait=True)
             except Exception:
                 pass
             if (R() / "outputs" / "sim_v2").is_dir():   # warm cached vector store in background so #simulator opens fast

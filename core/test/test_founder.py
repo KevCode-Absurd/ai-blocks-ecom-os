@@ -747,3 +747,31 @@ def test_order_rows_read_like_csv_dictreader_but_compact(tmp_path):
     assert got[0]["status"] is got[2]["status"]   # one copy of a repeated value
     assert got[0]._ix is got[2]._ix                # the column names are shared too
     assert fe._read_rows(tmp_path / "absent.csv") == []
+
+
+def test_order_records_answer_like_dicts():
+    """The report's per-order working records are compact, but every dict use the engine makes still works."""
+    o = fe._Order({"order_id": "1", "gross": 10.0, "sf": {"fwd": 1.0}})
+    assert o["order_id"] == "1" and o.get("gross") == 10.0 and o.get("cogs") is None and o.get("cogs", 0) == 0
+    assert "gross" in o and "cogs" not in o
+    with pytest.raises(KeyError):
+        o["cogs"]
+    o["cogs"] = 3.0
+    o.update({"p_rto": 0.1}, zone="A")
+    o["not_a_listed_field"] = 1          # still works, kept aside
+    assert o["cogs"] == 3.0 and o["p_rto"] == 0.1 and o["zone"] == "A" and o["not_a_listed_field"] == 1
+    assert o.setdefault("w_rev", 2.0) == 2.0 and o.setdefault("w_rev", 5.0) == 2.0
+    assert dict(o.items())["sf"] == {"fwd": 1.0} and set(o.keys()) >= {"order_id", "gross", "not_a_listed_field"}
+    assert not hasattr(o, "__dict__") or o.__dict__ == {"not_a_listed_field": 1}
+
+
+def test_sources_counts_match_a_full_read(tmp_path):
+    p = tmp_path / "ledger.csv"
+    p.write_text("date,amount" + chr(10) + "2026-11-02T10:00,5" + chr(10) + chr(10) + ",7" + chr(10) + "2026-11-09,1" + chr(10),
+                 encoding="utf-8")
+    rows = fe._read_csv(p)
+    n, last = fe._count_and_last(p, "date")
+    assert n == len(rows) == 3
+    assert last == max((str(r.get("date") or "")[:10] for r in rows), default=None) == "2026-11-09"
+    assert fe._count_and_last(p, "missing") == (3, None) and fe._count_and_last(tmp_path / "absent.csv") == (0, None)
+    assert list(fe._iter_csv(p)) == rows and list(fe._iter_csv(tmp_path / "absent.csv")) == []

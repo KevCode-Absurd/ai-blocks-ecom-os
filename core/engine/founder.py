@@ -169,6 +169,36 @@ def _read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
+def _iter_csv(path: Path):
+    """_read_csv one row at a time, for loops that only pass over a file: a big file is never held whole."""
+    if not path.exists():
+        return
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        yield from csv.DictReader(fh)
+
+
+def _count_and_last(path: Path, field: str | None = None) -> tuple[int, str | None]:
+    """(rows, the largest first-10-characters of field) without keeping the rows: what the sources list shows."""
+    n, last = 0, None
+    if not path.exists():
+        return n, last
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        rd = csv.reader(fh)
+        head = next(rd, None)
+        if not head:
+            return n, last
+        i = head.index(field) if field and field in head else None
+        for row in rd:
+            if row == []:
+                continue   # csv.DictReader skips blank lines; count the same rows it would
+            n += 1
+            if field:
+                v = (row[i] if i is not None and i < len(row) else "")[:10]
+                if v and (last is None or v > last):
+                    last = v
+    return n, last
+
+
 def _true(v) -> bool:
     return str(v).strip().lower() in {"true", "1", "yes", "y"}
 
@@ -401,6 +431,78 @@ class _Row(Mapping):
         return f"_Row({dict(self)!r})"
 
 
+_ORDER_FIELDS = (
+    "applied_weight", "awb", "awb_count", "charged_weight", "cod_charged", "cod_quote", "cod_remit", "cod_remit_ex",
+    "cod_reversed", "cogs", "cogs_ex", "cogs_full", "cogs_recovered", "collected", "contribution", "courier", "date",
+    "delivered_date", "discount_counted", "est_revenue", "excluded", "excluded_reason", "financial_status",
+    "fulfillment_status", "gateway", "gateway_basis", "gateway_ex", "gateway_gst", "gross", "gross_counted", "gst",
+    "gst_saved", "gw", "has_ledger", "has_ship_fact", "inv_out", "is_kit_order", "itc_cogs", "itc_gateway",
+    "itc_platform", "itc_ship", "kits", "ledger_rows", "mode", "month", "name", "net_revenue", "order_id", "outcome",
+    "owner_discount", "p_rto", "packaging_lost", "platform", "platform_alloc", "platform_ex", "platform_gst", "products",
+    "refunded", "reserve", "reshipments", "returns", "rto_date", "rto_quote", "rto_shipments", "sf", "ship_basis",
+    "ship_date", "ship_est", "ship_est_ex", "ship_ex", "ship_fact", "ship_fwd_fact", "ship_fwd_shown", "ship_k",
+    "ship_note", "ship_notes", "ship_part_ex", "ship_part_shown", "ship_rto_fact", "ship_rto_shown", "ship_shown",
+    "ship_source", "shop_tax", "sr_status", "state", "status", "tags", "units", "w_acc", "w_rej", "w_rev", "w_rto",
+    "weight_extra", "zone",
+)
+
+
+class _Order:
+    """One order's working record while the report is built. It behaves like the dict it replaced (o["k"], o["k"] = v,
+    get, in, update, items) but keeps its fields in fixed slots: ~0.8 KB instead of ~4.5 KB a dict of ~95 keys takes.
+    A large store builds 400,000+ of these, twice per report. A field not listed above still works (it goes in the
+    rarely used __dict__), so the list only decides how compact a record is, never whether the report runs."""
+    __slots__ = _ORDER_FIELDS + ("__dict__",)
+
+    def __init__(self, fields: dict):
+        for k, v in fields.items():
+            setattr(self, k, v)
+
+    def __getitem__(self, k):
+        try:
+            return getattr(self, k)
+        except AttributeError:
+            raise KeyError(k) from None
+
+    def __setitem__(self, k, v):
+        setattr(self, k, v)
+
+    def __contains__(self, k):
+        return hasattr(self, k)
+
+    def get(self, k, default=None):
+        return getattr(self, k, default)
+
+    def update(self, other=(), **kw):
+        for k, v in (other.items() if hasattr(other, "items") else other):
+            setattr(self, k, v)
+        for k, v in kw.items():
+            setattr(self, k, v)
+
+    def setdefault(self, k, default=None):
+        if not hasattr(self, k):
+            setattr(self, k, default)
+        return getattr(self, k)
+
+    def keys(self):
+        return [k for k in _ORDER_FIELDS if hasattr(self, k)] + list(self.__dict__)
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __len__(self):
+        return len(self.keys())
+
+    def items(self):
+        return [(k, getattr(self, k)) for k in self.keys()]
+
+    def values(self):
+        return [getattr(self, k) for k in self.keys()]
+
+    def __repr__(self):
+        return f"_Order({dict(self.items())!r})"
+
+
 def _read_rows(path: Path) -> list[_Row]:
     """_read_csv for the big order files: compact read-only rows, and one copy of each repeated value (payment
     modes, statuses, dates, SKUs, prices) instead of one per row."""
@@ -445,7 +547,7 @@ def _live_today(root: Path) -> dict | None:
 
 def _load_meta(root: Path) -> list[tuple[date, float]]:
     by_day: dict[date, float] = {}
-    for r in _read_csv(Path(root) / "meta" / "insights_account_daily.csv"):
+    for r in _iter_csv(Path(root) / "meta" / "insights_account_daily.csv"):
         d = _d(r.get("date_start") or r.get("date"))
         if d:
             by_day[d] = by_day.get(d, 0.0) + _f(r.get("spend"))
@@ -469,7 +571,7 @@ def _load_meta_value(root: Path) -> list[tuple[date, float, float]]:
     """[(date, purchases, purchase_value)] Meta's own pixel counts (never used as revenue; only to read what value Meta
     records per purchase, the base of its ROAS)."""
     by_day: dict[date, list[float]] = {}
-    for r in _read_csv(Path(root) / "meta" / "insights_account_daily.csv"):
+    for r in _iter_csv(Path(root) / "meta" / "insights_account_daily.csv"):
         d = _d(r.get("date_start") or r.get("date"))
         if d:
             cur = by_day.setdefault(d, [0.0, 0.0])
@@ -501,7 +603,7 @@ def _load_ledger(root: Path) -> list[dict] | None:
     if not p.exists():
         return None
     out = []
-    for r in _read_csv(p):
+    for r in _iter_csv(p):
         if r.get("category") not in LEDGER_CATS:
             continue
         d = _d(r.get("date"))
@@ -513,7 +615,7 @@ def _load_ledger(root: Path) -> list[dict] | None:
 
 def _load_remits(root: Path) -> list[dict]:
     out = []
-    for r in _read_csv(Path(root) / "inputs" / "cod_remittances.csv"):
+    for r in _iter_csv(Path(root) / "inputs" / "cod_remittances.csv"):
         d = _d(r.get("date"))
         if d:
             out.append({"date": d, "cod_payable": _f(r.get("cod_payable")), "deduction": _f(r.get("deduction")),
@@ -529,7 +631,7 @@ def _load_gateway(root: Path, known: set[str]) -> dict[str, dict]:
     status says failed are skipped; amounts in rupees."""
     p = Path(root) / "inputs" / "gateway_ledger.csv"
     out: dict[str, dict] = {}
-    for r in _read_csv(p):
+    for r in _iter_csv(p):
         low = {str(k).strip().lower(): v for k, v in r.items() if k}
         if "fail" in str(low.get("status") or "").lower():
             continue
@@ -565,7 +667,7 @@ def _load_platform(root: Path) -> list[dict]:
     description}]. A plan_credit with no service_period inherits the service_span of the matching plan on the same
     invoice (or date) so credited subscriptions net cleanly across the billing cycle."""
     out = []
-    for r in _read_csv(Path(root) / "inputs" / "platform_billing.csv"):
+    for r in _iter_csv(Path(root) / "inputs" / "platform_billing.csv"):
         d = _d(r.get("date"))
         if d and r.get("category") in ("plan", "plan_credit", "transaction_fee", "app"):
             out.append({"date": d, "category": r["category"], "amount": _f(r.get("amount")), "paid_on": _d(r.get("paid_on")),
@@ -683,7 +785,7 @@ def _order_rows(root: Path, s: dict, tax: Tax, costing: Costing, end: date, warn
             for u in pc["unmatched"]:
                 unmatched[u] = unmatched.get(u, 0) + 1
         kits = sum(ln["qty"] for ln in pc["lines"] if ln["is_kit"])
-        out.append({
+        out.append(_Order({
             "order_id": oid, "name": o.get("order_name") or f"#{oid}", "date": d, "month": _month(d), "mode": mode,
             "gross": gross, "owner_discount": owner_disc, "shop_tax": _f(o.get("tax")),
             "collected": max(0.0, gross - owner_disc - (_f(o.get("refunded")) if outcome in COUNTED else 0.0)),
@@ -704,7 +806,7 @@ def _order_rows(root: Path, s: dict, tax: Tax, costing: Costing, end: date, warn
             "ship_date": _d(sh.get("ship_date")) or (lg or {}).get("first"), "financial_status": o.get("financial_status") or "",
             "fulfillment_status": o.get("fulfillment_status") or "", "tags": o.get("tags") or "",
             "refunded": _f(o.get("refunded")),
-        })
+        }))
     for u, n in sorted(unmatched.items()):
         warnings.append(f"No recipe matches the product '{u}' ({n} order(s)); its COGS is counted as 0. Add it to "
                         "inputs/sku_recipe.csv.")
@@ -1998,24 +2100,26 @@ def _sources(root: Path, rows: list[dict], meta: list[tuple[date, float]], costi
                 "status": "ok" if rows else "missing", "file": "inputs/orders.csv",
                 "note": f"pulled {pulled(sp)}; prices include GST; owner test orders excluded" if sp.exists() else
                         "inputs/orders.csv"})
-    ships = _read_rows(inp / "shipments.csv")   # only counted: the compact rows, not a dict per shipment
+    n_ships, _ = _count_and_last(inp / "shipments.csv")   # only counted: never held
     sr = inp / "source" / "shiprocket_pull.json"
-    out.append({"name": "Shiprocket shipments and charges", "rows": len(ships),
-                "last": pulled(sr) or None, "status": "ok" if ships else "missing", "file": "inputs/shipments.csv",
+    out.append({"name": "Shiprocket shipments and charges", "rows": n_ships,
+                "last": pulled(sr) or None, "status": "ok" if n_ships else "missing", "file": "inputs/shipments.csv",
                 "note": "shipment records: status, courier, zone; freight quotes only where the passbook has no rows"})
-    led = _read_csv(inp / "shipping_ledger.csv")
-    out.append({"name": "Courier wallet passbook", "rows": len(led),
-                "last": max((str(r.get("date") or "")[:10] for r in led), default=None) or None,
+    n_led, last_led = _count_and_last(inp / "shipping_ledger.csv", "date")
+    led = n_led
+    out.append({"name": "Courier wallet passbook", "rows": n_led,
+                "last": last_led or None,
                 "status": "ok" if led else "missing", "file": "inputs/shipping_ledger.csv",
                 "note": "what the courier really billed per order: freight, COD fees and reversals, weight charges, RTO"
                         if led else "not landed: shipping uses shipment quotes and estimates"})
-    rem = _read_csv(inp / "cod_remittances.csv")
-    out.append({"name": "COD payouts", "rows": len(rem), "last": max((str(r.get("date") or "")[:10] for r in rem), default=None) or None,
+    n_rem, last_rem = _count_and_last(inp / "cod_remittances.csv", "date")
+    rem = n_rem
+    out.append({"name": "COD payouts", "rows": n_rem, "last": last_rem or None,
                 "status": "ok" if rem else "missing", "file": "inputs/cod_remittances.csv",
                 "note": "COD cash on the payout dates; the courier's fee on each payout" if rem else
                         "not landed: COD counted as cash on delivery"})
-    gwl = _read_csv(inp / "gateway_ledger.csv")
-    out.append({"name": "Payment gateway export", "rows": len(gwl), "last": None, "status": "ok" if gwl else "missing",
+    gwl, _ = _count_and_last(inp / "gateway_ledger.csv")
+    out.append({"name": "Payment gateway export", "rows": gwl, "last": None, "status": "ok" if gwl else "missing",
                 "file": "inputs/gateway_ledger.csv",
                 "note": "actual fees per payment" if gwl else "not landed: gateway fee = founder.yaml fee_pct (estimate)"})
     out.append({"name": "Bill of materials", "rows": len(costing.bom), "last": None,
