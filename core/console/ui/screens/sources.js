@@ -38,6 +38,18 @@
 
   const dot = (t, label) => h("i", { class: ["src-dot", t], role: "img", "aria-label": label });
 
+  /* ------------------------------------------------------------ Meta: connector or API, the owner's pick */
+  function metaRouteSec(e) {
+    const api = e.route === "api_key";
+    const opt = (on, title, what) => h("li", { class: on ? "on" : null }, dot(on ? "ok" : "off", on ? "in use" : "available"),
+      h("span", null, h("b", null, title), " ", what));
+    return h("section", { class: "dr-sec" }, h("h3", null, "How Meta comes in"),
+      h("ul", { class: "src-ul" },
+        opt(!api, "Meta connector in Claude.", "No token to manage. Each pull runs a short Claude session on your plan."),
+        opt(api, "Meta API, read-only token.", "No AI model in the pull: free to run and faster. Needs an ads_read token.")),
+      h("a", { class: "btn sm", href: "#sources/add/meta" }, api ? "Switch to the Claude connector" : "Switch to the Meta API"));
+  }
+
   /* ------------------------------------------------------------ the detail drawer */
   function detail(e) {
     const t = tone(e.status);
@@ -63,6 +75,7 @@
             h("ul", { class: "src-ul" }, e.env.map((k) => h("li", null, h("code", null, k.name), h("span", { class: ["src-set", k.set && "on"] }, k.set ? "set" : "not set"))))) : null,
           e.connector ? h("section", { class: "dr-sec" }, h("h3", null, "Linked in Claude"), h("p", { class: "src-p" }, e.connector, " (claude.ai, Settings > Connectors)")) : null,
           e.notes.length ? h("section", { class: "dr-sec" }, h("h3", null, "Good to know"), h("ul", { class: "src-notes" }, e.notes.map((n) => h("li", null, n)))) : null,
+          e.id === "meta_ads" ? metaRouteSec(e) : null,
           h("section", { class: "dr-sec" }, h("h3", null, "Used on"), h("div", { class: "src-scr" }, e.screens.map((s) => h("a", { class: "pill line", href: "#" + s.id }, s.label))))].filter(Boolean));
       },
     });

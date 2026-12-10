@@ -372,11 +372,12 @@ def _tier2_heavy(root: Path, acct: str, day: date, include_creatives: bool, set_
     if include_creatives and acct:
         try:
             from core.act import mcp_runner
-            from core.connect import meta_mcp, meta_structure, sync as S
+            from core.connect import meta_api_runner, meta_mcp, meta_structure, sync as S
             new_ids = meta_structure.new_structure_ids(root, day)
-            if any(new_ids.values()) and mcp_runner.find_claude():
+            run_ = meta_api_runner.for_brand(root) or mcp_runner
+            if any(new_ids.values()) and run_.find_claude():
                 set_stage("creatives")
-                _media_rounds(mcp_runner, root, acct, 1, backfill=False)
+                _media_rounds(run_, root, acct, 1, backfill=False)
                 if (root / "meta" / "incoming").exists():
                     stats = meta_mcp.ingest(root, today=day)
                     touched = (stats or {}).pop("touched", {}) if stats else {}
@@ -592,7 +593,9 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     from core.console import live_today
     today = today or date.today()
     y = today - timedelta(days=1)
-    run_ = runner or mcp_runner
+    from core.connect import meta_api_runner
+    api_run = None if runner is not None else meta_api_runner.for_brand(root)
+    run_ = runner or api_run or mcp_runner
     T: dict = {}
     t_all = time.perf_counter()
 
@@ -649,29 +652,10 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     meta_ok = False
     is_tier1_quick = (mode == "quick")
     claude = bool(run_.find_claude()) if hasattr(run_, "find_claude") else True
-    if route in ("api", "token"):
-        t0 = time.perf_counter()
-        say("Reading today's Meta numbers (read-only token)…", "meta")
-        token = connections.env(root).get("META_ACCESS_TOKEN")
-        try:
-            m = live_today.meta_today_api(acct, token, today)
-            try:
-                camps = live_today.meta_campaigns_today_api(acct, token, today)
-            except Exception:
-                camps = []
-            live_today.save(root, today, meta=live_today.reconcile_snapshot_meta(m, camps), campaigns=camps,
-                            meta_source="Meta API, read-only token")
-            wplan = meta_mcp.window_plan(
-                root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
-                extras=tuple(x for x in extras if x == "activity"), ad_rows=ad_rows,
-                max_days=2 if is_tier1_quick else None, include_structure=not is_tier1_quick,
-            )
-            pull = {"route": "api", "landed": S.fetch_meta_api(root, conn, today, plan=wplan)}
-            meta_ok = True
-        except Exception as e:
-            pull = {"route": "api", "error": f"{type(e).__name__}: {str(e)[:200]}"}
-        tick("meta_pull", t0)
-    elif acct and claude:
+    by_api = route in ("api", "token")
+    if by_api and runner is None and api_run is None:
+        pull = {"route": "api", "skipped": "no META_ACCESS_TOKEN in this brand's .env (Settings > Sources > Meta ads)"}
+    elif acct and (claude or by_api):
         t0 = time.perf_counter()
         wplan = meta_mcp.window_plan(
             root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
@@ -683,11 +667,11 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         plan_p.write_text(json.dumps(wplan, indent=1), encoding="utf-8")
         items = wplan["items"]
         tick("plan", t0)
-        say(f"Reading {len(items)} Meta KPI feeds (read only)…", "meta")
+        say(f"Reading {len(items)} Meta KPI feeds (read only{', Meta API' if by_api else ''})…", "meta")
         t0 = time.perf_counter()
         res = _pull(run_, items, root, fast=is_tier1_quick)
         tick("meta_pull", t0)
-        pull = {"ok": res.get("ok"), "calls": len(items), "saved": 0, "seconds": res.get("seconds"),
+        pull = {"route": "api" if by_api else "mcp", "ok": res.get("ok"), "calls": len(items), "saved": 0, "seconds": res.get("seconds"),
                 "cost_usd": res.get("cost_usd"), "error": res.get("error"), "unmatched": len(res.get("unmatched") or []),
                 "refused_tools": res.get("refused_tools"), "items": sorted({i["item"] for i in items})}
         t0 = time.perf_counter()
@@ -695,7 +679,8 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         pull["saved"] = got["saved"]
         if got["meta"] is not None:
             live_today.save(root, today, meta=live_today.reconcile_snapshot_meta(got["meta"], got["campaigns"]),
-                            campaigns=got["campaigns"], ads=got.get("ads"), meta_source="Meta connector in Claude",
+                            campaigns=got["campaigns"], ads=got.get("ads"),
+                            meta_source=meta_api_runner.ROUTE_LABEL if by_api else "Meta connector in Claude",
                             cost_usd=res.get("cost_usd"),
                             seconds=res.get("seconds"), live_status=got.get("live_status"))
             say("Today's Meta numbers are in.", "today")

@@ -2515,8 +2515,8 @@
     // Optional Source 1: Meta Ads
     const metaAcct = h("input", { class: "field", type: "text", placeholder: "act_1234567890 (from Meta Ads Manager URL)" });
     const metaRoute = h("select", { class: "field" },
-      h("option", { value: "mcp" }, "Meta connector in Claude (recommended — no token needed)"),
-      h("option", { value: "api" }, "Read-only Meta API token (ads_read)"));
+      h("option", { value: "mcp" }, "Meta connector in Claude (no token; each pull uses your Claude plan)"),
+      h("option", { value: "api" }, "Meta API with a read-only token (ads_read; no AI, free to run)"));
     const metaTok = h("input", { class: "field", type: "password", placeholder: "META_ACCESS_TOKEN (only if using API token)", autocomplete: "new-password" });
     const metaTokWrap = h("label", { class: "ab-fl full", hidden: true }, h("span", null, "Read-only Meta token"), metaTok,
       h("small", null, "Saved only to this brand's local .env file — never leaves this computer."));

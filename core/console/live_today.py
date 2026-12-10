@@ -520,15 +520,20 @@ def meta_campaigns_today_api(account_id: str, token: str, day: date, transport=N
 
 
 def meta_route(root: Path, has_claude) -> dict:
-    """How today's Meta numbers can be read here: {"route": "api" | "claude" | None, ...}. The token wins: no AI needed."""
+    """How today's Meta numbers can be read here: {"route": "api" | "claude" | None, ...}. The owner's pick in
+    connections.yaml (meta.route) comes first; when it cannot run here, the other route is used if it can."""
     from core.connect import connections
     conn = connections.load(Path(root))
     acct = (conn.get("meta") or {}).get("account_id") or ""
     token = os.environ.get("META_ACCESS_TOKEN") or connections.env(Path(root)).get("META_ACCESS_TOKEN")
-    if token and acct:
-        return {"route": "api", "account": acct, "token": token, "label": "Meta API, read-only token"}
+    wants_api = str((conn.get("meta") or {}).get("route") or "mcp").lower() in ("api", "token")
+    api = {"route": "api", "account": acct, "token": token, "label": "Meta API, read-only token"} if token and acct else None
+    if api and wants_api:
+        return api
     if acct and has_claude():
         return {"route": "claude", "account": acct, "label": "Meta connector in Claude"}
+    if api:
+        return api
     if not acct:
         return {"route": None, "why": "Add the ad account id (act_...) to connections.yaml to read today's numbers."}
     return {"route": None, "why": "Add a read-only Meta token (META_ACCESS_TOKEN) to this brand's .env to read today's numbers. "

@@ -18,7 +18,6 @@ owner's own report, freshness, and what is still waiting on the owner.
 from __future__ import annotations
 
 import json
-import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -59,12 +58,11 @@ def guarded(name: str, root: Path, fn, *a, **k):
 
 def fetch_meta(root: Path, conn: dict, today: date) -> dict:
     out: dict = {"route": conn["meta"]["route"]}
-    if conn["meta"]["route"] == "mcp":
-        out["ingested"] = meta_mcp.ingest(root)
-        from core.connect import meta_monthly
-        out["monthly_from_daily"] = meta_monthly.rollup(root / "meta")
-    else:
+    if conn["meta"]["route"] != "mcp":
         out["pulled"] = fetch_meta_api(root, conn, today)
+    out["ingested"] = meta_mcp.ingest(root, today=today)
+    from core.connect import meta_monthly
+    out["monthly_from_daily"] = meta_monthly.rollup(root / "meta")
     acct = conn["meta"].get("account_id")
     if acct:
         plan = meta_mcp.plan(root, acct, today=today)
@@ -74,38 +72,48 @@ def fetch_meta(root: Path, conn: dict, today: date) -> dict:
     return out
 
 
-def fetch_meta_api(root: Path, conn: dict, today: date, plan: dict | None = None) -> dict:
-    """The token route: the plan's windows (the full plan, or a hands-free window plan) through the read-only puller,
-    whole days only (a window ending today stops at yesterday)."""
-    from core.connect.meta_pull import MetaPuller
-    token = connections.env(root).get("META_ACCESS_TOKEN")
+MEDIA_HOPS = 3     # creatives, then their images and videos, then anything those make known
+
+
+def fetch_meta_api(root: Path, conn: dict, today: date, plan: dict | None = None, *, transport=None) -> dict:
+    """The token route: every call of the plan (the same plan the connector route hands to Claude, month backfills
+    included) answered from the Graph API with the read-only token, saved to meta/incoming/ exactly as the connector
+    route saves it, then the creative and media hops. meta_mcp.ingest folds it in (fetch_meta). No AI model runs."""
+    from core.connect import meta_api_runner
+    token = meta_api_runner.token(root)
+    acct = str(conn["meta"].get("account_id") or "")
     if not token:
         return {"skipped": "no META_ACCESS_TOKEN in this brand's .env"}
-    plan = plan or meta_mcp.plan(root, conn["meta"]["account_id"], today=today)
-    stats = {}
-    with tempfile.TemporaryDirectory() as tmp:
-        for item in plan["items"]:
-            step = {"account_daily": "insights_account_daily", "campaign_daily": "insights_campaign_daily",
-                    "activity_log": "activity_log"}.get(item["item"])
-            if not step:
-                continue
-            since, until = (date.fromisoformat(x) for x in item["window"])
-            if since > today - timedelta(days=1):
-                continue
-            MetaPuller(Path(tmp), conn["meta"]["account_id"], since, min(until, today - timedelta(days=1)), token=token,
-                       only=[step], today=today, log=lambda *_: None).run()
-            spec = meta_mcp.ITEMS[item["item"]]
-            new = read(Path(tmp) / "meta" / spec["file"])
-            if new is None:
-                continue
-            if item["item"] == "activity_log":
-                old = read(root / "meta" / spec["file"])
-                both = pd.concat([old, new]) if old is not None else new
-                both.drop_duplicates().sort_values("datetime_ist", ascending=False).to_csv(root / "meta" / spec["file"], index=False)
-                stats[item["item"]] = {"rows": len(new)}
-            else:
-                stats[item["item"]] = merge_rows(root / "meta" / spec["file"], new, spec["key"], window=(str(since), str(until)),
-                                                 window_col="date_start")
+    if not acct:
+        return {"skipped": "no Meta ad account id in connections.yaml"}
+    run = meta_api_runner.GraphRunner(token, acct, transport=transport)
+    plan = plan or meta_mcp.plan(root, acct, today=today)
+    stats: dict = {"calls": 0, "saved": 0, "errors": [], "graph_calls": 0}
+
+    def go(items: list[dict]) -> dict:
+        r = run.run_pull(items, cwd=root)
+        stats["calls"] += len(items)
+        stats["graph_calls"] = run.client.calls
+        if r.get("error"):
+            stats["errors"].append(r["error"])
+        for x in r.get("results") or []:
+            it = items[x["index"]]
+            f = root / "meta" / "incoming" / f"{it['item']}_p{it.get('part') or 1}.json"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps({"plan_item": it["item"], "input": it["args"], "result_raw": x["text"]}, ensure_ascii=False),
+                         encoding="utf-8")
+            stats["saved"] += 1
+        return r
+
+    r = go(plan["items"])
+    if (r.get("error") or "").startswith("token"):
+        return {**stats, "error": r["error"]}
+    for _ in range(MEDIA_HOPS):
+        items = meta_mcp.media_plan(root, acct, today=today).get("items") or []
+        if not items:
+            break
+        if not go(items).get("results"):
+            break
     return stats
 
 

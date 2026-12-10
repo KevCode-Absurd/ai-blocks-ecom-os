@@ -499,7 +499,7 @@ def sources(root: Path, today=None, conns: dict | None = None) -> dict:
         m_route = str(meta.get("route") or "mcp")
         st = _connector_state(conns, "meta")
         if m_route == "api":
-            route, detail = "api_key", "Read-only Meta token (ads_read) in .env"
+            route, detail = "api_key", "Read straight from Meta's API with a read-only token (ads_read) in .env: no AI, free to run"
             signin = "META_ACCESS_TOKEN" not in env
             senv = [{"name": "META_ACCESS_TOKEN", "set": not signin}]
             conn_name = None
@@ -1032,8 +1032,10 @@ def _f(name, label, required=True, hint="", placeholder="", choices=None):
 
 ADD_SPEC = {"kinds": [
     {"id": "meta", "label": "Meta ads", "routes": [
-        {"id": "mcp", "label": "Meta connector in Claude", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]},
-        {"id": "api", "label": "Read-only token", "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]}]},
+        {"id": "mcp", "label": "Meta connector in Claude (no token, uses your Claude plan)",
+         "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]},
+        {"id": "api", "label": "Meta API with a read-only token (no AI, free to run)",
+         "fields": [_f("account_id", "Ad account id", placeholder="act_1234567890")]}]},
     {"id": "store", "label": "Store orders", "routes": [
         {"id": "shopify", "label": "Shopify", "fields": [_f("domain", "Shop address", placeholder="yourshop.myshopify.com")]},
         {"id": "woocommerce", "label": "WooCommerce", "fields": [_f("domain", "Shop address", placeholder="shop.example.com")]},
@@ -1303,9 +1305,13 @@ def _plan(root: Path, kind: str, route: str, fields: dict, env: set[str]) -> dic
         if route == "mcp":
             connector = "Meta Ads (Meta MCP)"
             steps.append("Turn on the Meta Ads connector in claude.ai, Settings > Connectors, and sign in with read access.")
+            steps.append("Each pull runs a short Claude session on your plan: no key to manage, but it uses your Claude "
+                         "limits (about $1 to $3 a day of API-equivalent use per brand).")
         else:
             slots.append("META_ACCESS_TOKEN")
             steps.append("Make a read-only token (ads_read only) in Meta Business settings, System users (CONNECT_DATA.md).")
+            steps.append("Pulls go straight to Meta's API with no AI model: free to run and faster. A token that can change "
+                         "the account is refused. Changing ads (pause, turn on) keeps its own setting.")
         write = {"meta": {"route": route, "account_id": acct}} if acct else {}
     return {"connector": connector, "env": [{"name": s, "set": s in env} for s in dict.fromkeys(slots)],
             "files": [{"path": f, "exists": (Path(root) / f).exists()} for f in dict.fromkeys(files)],
