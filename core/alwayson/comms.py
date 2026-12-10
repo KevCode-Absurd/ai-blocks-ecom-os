@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 WEIGHTS = {"impact": 0.35, "brand": 0.15, "urgency": 0.25, "confidence": 0.25}
@@ -173,6 +173,19 @@ def collect(root: Path, con=None) -> list[dict]:
         items.append({"id": t["ticket_id"], "agent": "Media buyer", "kind": "change", "needs_yes": e["route"] == "ask_owner",
                       "you_do_it": e["route"] == "view_only", "title": c["title"], "card": c, "rubric": r,
                       "facts": facts, "raised_on": run.get("day")})
+    # the performance analyst: 7-day changes worth making today (core/alwayson/brief_insights.py), never one the
+    # media buyer already has a ticket for. Each goes on the Board too (brief.queue), where the owner approves it.
+    try:
+        from core.alwayson import brief_insights
+        from core.engine import ad_analytics
+        open_ids = {str(by_id[e["ticket_id"]].get("entity_id")) for e in run.get("tickets") or [] if by_id.get(e.get("ticket_id"))}
+        acts = brief_insights.actions(root, date.today() - timedelta(days=1), ad_analytics.breakeven(root),
+                                      open_entities=open_ids)
+        for it, x in zip(brief_insights.as_items(acts, brand), acts):
+            it["act"] = x
+            items.append(it)
+    except Exception:
+        pass
     # other desks' queues (contract in the docstring)
     for q in sorted((root / "outputs").glob("*/owner_queue.json")):
         d = _read(q, {}) or {}
