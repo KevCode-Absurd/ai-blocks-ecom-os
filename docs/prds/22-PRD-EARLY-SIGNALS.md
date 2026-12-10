@@ -191,3 +191,27 @@ Loading: one request per control change; a skeleton while loading; errors in the
 - The run on the pilot brands reads sensibly (signs match funnel logic: lower cost per add to cart better, and so on), and the
   headline numbers match a hand check of one segment.
 - No AI calls, no pulls, no made-up numbers. Full test suite passes. App rebuilt.
+
+## Addendum (10 Dec): Basic and Advanced views, and ads, ad sets or campaigns
+
+The owner asked for plain correlations rather than "share explained": which early numbers (CPM, CPC, CTR, hook and
+watch rates, cost per add to cart and so on) go with a better or worse result later, so an ad, ad set or campaign
+can be judged before it burns money. The tab now opens on **Basic**; the fitted view above moved to **Advanced**.
+
+- **Judge**: ads, ad sets or campaigns (`level=ad|adset|campaign`), each from its own first day with spend. An ad set
+  or campaign takes the format of its ad with the most spend, so the format segments still work.
+- **Links**: Spearman rank correlation of every early number with the later result on its own scale (ROAS, POAS,
+  profit, revenue, purchases, or beat break-even), its p-value, and a word: strong 0.4+, moderate 0.25+, weak 0.1+,
+  only if p < 0.05. Costs that rise with a better result (CPM, CPC) carry a short "why?" note.
+- **Quarters**: four equal groups on the number; each shows the share that ended above the typical (median) unit.
+- **Red flags**: up to 4 numbers known before any sale (not early ROAS), strongest first, skipping any whose rank
+  correlation with a stronger one is above 0.7. A flag is landing in the worst quarter. Buckets of 0, 1, 2, 3+ flags
+  show the share above typical. The whole recipe is re-built on the oldest 70% of units and checked on the newest
+  30%; "held" means units with 2+ flags did at least 10 points worse there too.
+- **New units to check**: units that started in the last window + 7 days and still spent on the last day or the day
+  before, with their flags so far and the past odds for that many flags. Read only: nothing is paused.
+- **Compare formats**: the rank correlation of every number for every format with enough units.
+- Payload: `basic` = {enough, units, target, headline, correlations, flags {rule, buckets, line, check}, new, dots,
+  compare, how}. Cache key carries a schema number so answers from an older build are never served.
+- Not in the data yet: 25%/50% video watch rates (Meta's video_p25/p50 fields are not pulled). Hook rate uses
+  3-second views where Meta gives them, else video plays.

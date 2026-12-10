@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--window", type=int, default=3, choices=[3, 5, 7])
     e.add_argument("--horizon", type=int, default=28, choices=[14, 28])
     e.add_argument("--campaigns", default="", help="comma-separated campaign ids")
+    e.add_argument("--level", default="ad", choices=["ad", "adset", "campaign"])
     e.add_argument("--fresh", action="store_true", help="recompute instead of reading the cache")
     e.add_argument("--json", action="store_true", help="print the full API payload")
     args = ap.parse_args(argv)
@@ -51,7 +52,8 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "early":
         from core.oracle.early_signals import early_signals, summary
         res = early_signals(root, segment=args.segment, target=args.target, window=args.window, horizon=args.horizon,
-                            campaign_ids=[c for c in args.campaigns.split(",") if c.strip()], fresh=args.fresh)
+                            campaign_ids=[c for c in args.campaigns.split(",") if c.strip()], fresh=args.fresh,
+                            level=args.level)
         print(json.dumps(res, indent=1, ensure_ascii=False, default=str) if args.json else summary(res))
     else:
         from core.oracle.store import load_report

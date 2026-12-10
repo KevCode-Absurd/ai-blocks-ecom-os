@@ -181,7 +181,8 @@ def test_route_contract_and_cache(brand: Path, monkeypatch) -> None:
     r = R.get_early_signals(brand, {"segment": "video", "target": "roas", "window": "3", "horizon": "28",
                                     "campaign_ids": "", "fresh": "1"}, {})
     assert set(E.payload_keys()) <= set(r)
-    assert r["params"] == {"segment": "video", "target": "roas", "window": 3, "horizon": 28, "campaign_ids": []}
+    assert r["params"] == {"segment": "video", "target": "roas", "window": 3, "horizon": 28, "campaign_ids": [],
+                           "level": "ad"}
     assert {"segments", "targets", "windows", "horizons"} <= set(r["options"])
     assert {"first_day", "last_day", "ads_seen", "ads_used", "breakeven_roas", "min_early_spend", "min_outcome_spend",
             "excluded"} <= set(r["data"])
@@ -206,3 +207,54 @@ def test_route_contract_and_cache(brand: Path, monkeypatch) -> None:
     assert list((brand / "outputs" / "oracle" / "early_signals").glob("*.json"))
     sub = R.get_early_signals(brand, {"campaign_ids": "c0,c1", "fresh": "1"}, {})
     assert sub["data"]["excluded"]["other_campaign"] == N_ADS // 2
+
+
+# ------------------------------------------------------------------------------------------- the Basic view
+
+def test_basic_ranks_the_planted_signal_first_and_noise_low(res_all: dict) -> None:
+    b = res_all["basic"]
+    assert b["enough"] and b["units"] == res_all["data"]["ads_used"]
+    rows = {r["feature"]: r for r in b["correlations"]}
+    top = b["correlations"][0]
+    assert top["feature"] == "atc_rate" and top["rho"] > 0.5 and top["link"] == "strong" and top["better"] == "higher"
+    for f in ("ctr", "cpm", "lpv_rate", "ic_rate", "frequency"):
+        assert abs(rows[f]["rho"]) < 0.2, (f, rows[f]["rho"])
+    # the quarters climb with the planted rate: the top quarter beats the typical ad far more often than the bottom
+    q = top["quartiles"]
+    assert q[3]["good_share"] > 0.8 and q[0]["good_share"] < 0.2
+    assert "Those with more page views adding to cart tend to earn a higher ROAS later" in top["line"]
+    assert set(b["dots"]["x"]) == set(rows) and len(b["dots"]["units"]) == b["units"]
+
+
+def test_basic_red_flags_use_only_numbers_known_before_a_sale_and_hold_on_newer_ads(res_all: dict) -> None:
+    f = res_all["basic"]["flags"]
+    feats = [x["feature"] for x in f["rule"]]
+    assert feats[0] in ("atc_rate", "atc_per_1k", "cost_per_atc") and "early_roas" not in feats
+    assert all(E.STAGE[x] in E.FLAG_STAGES for x in feats) and len(feats) <= E.MAX_FLAGS
+    b0, b_last = f["buckets"][0], [x for x in f["buckets"] if x["ads"]][-1]
+    assert b0["good_share"] > b_last["good_share"]
+    assert sum(x["ads"] for x in f["buckets"]) == res_all["basic"]["units"]
+    c = f["check"]
+    assert c["held"] is True and c["train"] + c["test"] == res_all["basic"]["units"]
+    assert c["line"].startswith(f"Checked on the newest {c['test']} ads, with the rule built only on the older")
+
+
+def test_basic_flag_counting_and_link_words() -> None:
+    Q = pd.DataFrame({"ctr": [0.01, 0.02, np.nan, 0.005], "cpm": [100.0, 300.0, 300.0, 50.0]})
+    rule = [{"feature": "ctr", "side": "below", "cut": 0.01}, {"feature": "cpm", "side": "above", "cut": 200.0}]
+    flags, seen = E.count_flags(Q, rule)
+    assert flags.tolist() == [1, 1, 1, 1] and seen.tolist() == [2, 2, 1, 2]
+    assert E.link_word(0.45, 0.001) == "strong" and E.link_word(0.3, 0.01) == "moderate"
+    assert E.link_word(-0.12, 0.01) == "weak" and E.link_word(0.6, 0.2) == "none"
+
+
+def test_basic_too_few_and_levels(brand: Path) -> None:
+    r = E.early_signals(brand, "catalog", "roas", 3, 28, breakeven=BE)
+    assert r["basic"]["enough"] is False and r["basic"]["correlations"] == [] and r["basic"]["flags"] is None
+    assert r["basic"]["headline"]["text"] == "Only 15 catalog ads qualify; at least 25 are needed."
+    assert {x["segment"] for x in r["basic"]["compare"]["rows"]} == {"all", "video", "static", "carousel"}
+    assert [x["id"] for x in r["options"]["levels"]] == ["ad", "adset", "campaign"]
+    with pytest.raises(FileNotFoundError):      # this warehouse has ad rows only
+        E.early_signals(brand, "all", "roas", 3, 28, breakeven=BE, level="campaign", fresh=True)
+    with pytest.raises(ValueError):
+        E.early_signals(brand, "all", "roas", 3, 28, breakeven=BE, level="account")

@@ -125,7 +125,7 @@ const UI = { h, s: (t, a, ...k) => h("svg:" + t, a, ...k), fmt,
 const K = { pageInfo() {}, help: () => h("i", { class: "k-help" }), tip: (el) => el, toast() {},
   skeleton: (el) => el.replaceChildren(h("div", { class: "sk" })),
   emptyState(el, o) { const n = h("div", { class: "k-empty" }, h("h3", null, o.title || ""), o.hint ? h("p", null, o.hint) : null); if (el) el.replaceChildren(n); return n; },
-  takeaway(o) { takeaways.push({ status: o.status, say: o.say, numbers: o.numbers.map((n) => [n.label, n.value]) });
+  takeaway(o) { takeaways.push({ status: o.status, say: o.say, headline: o.headline ? o.headline.text : null, numbers: o.numbers.map((n) => [n.label, n.value]) });
     return h("div", { class: "k-take" }, o.numbers.map((n) => h("div", null, n.label, " ", n.value)), o.status); },
   card(o) { cards.push(o.id); const b = h("div", { class: "k-body" });
     const el = h("section", { class: "card", dataset: { card: o.id || "", span: String(o.span || 12) } }, o.title ? h("h2", null, o.title) : null, b);
@@ -257,3 +257,117 @@ def test_renders_the_contract_fixture():
     assert "or-es-none" in out["fewCards"] and "or-es-cmp" in out["fewCards"]
     for id_ in ("or-es-head", "or-es-watch", "or-es-combos", "or-es-singles", "or-es-scatter"):
         assert id_ not in out["fewCards"], id_
+
+
+# ------------------------------------------------------------------------------------------- the Basic view
+
+BASIC_HEAD = ("In their first 3 days, video ads with a higher click-through rate (+0.31) and a lower cost per add to cart "
+              "(-0.28) tend to earn a higher ROAS over the next 28 days. Video ads with 2 or more red flags: 22% ended "
+              "above the typical ad later, against 63% with none.")
+_Q = [{"q": 1, "lo": 0.002, "hi": 0.008, "ads": 50, "good_share": 0.24, "median_outcome": 3.1, "median_roas": 3.1, "beat_be_share": 0.2},
+      {"q": 2, "lo": 0.008, "hi": 0.012, "ads": 50, "good_share": 0.45, "median_outcome": 4.2, "median_roas": 4.2, "beat_be_share": 0.3},
+      {"q": 3, "lo": 0.012, "hi": 0.016, "ads": 50, "good_share": 0.6, "median_outcome": 5.0, "median_roas": 5.0, "beat_be_share": 0.4},
+      {"q": 4, "lo": 0.016, "hi": 0.041, "ads": 50, "good_share": 0.71, "median_outcome": 6.2, "median_roas": 6.2, "beat_be_share": 0.5}]
+BASIC = {
+    "enough": True, "units": 200,
+    "target": {"label": "ROAS", "unit": "x", "typical": 4.6, "good": "ended above the typical one"},
+    "headline": {"text": BASIC_HEAD, "strength": "moderate", "features": ["ctr", "cost_per_atc"]},
+    "correlations": [
+        {"feature": "ctr", "label": "Click-through rate", "stage": "ad", "stage_label": "Before the click", "unit": "pct",
+         "rho": 0.31, "p": 0.0001, "n": 200, "better": "higher", "link": "moderate", "surprise": None,
+         "line": "Those with a higher click-through rate tend to earn a higher ROAS later (moderate link, +0.31).",
+         "bad_edge": 0.008, "bad_side": "below", "quartiles": _Q},
+        {"feature": "cpm", "label": "Cost per 1,000 views", "stage": "ad", "stage_label": "Before the click", "unit": "inr",
+         "rho": 0.22, "p": 0.002, "n": 200, "better": "higher", "link": "weak",
+         "surprise": "Pricier views often mean a warmer audience.", "line": "Those with a higher CPM ...",
+         "bad_edge": 90, "bad_side": "below", "quartiles": _Q},
+        {"feature": "frequency", "label": "Times each person saw it", "stage": "ad", "stage_label": "Before the click", "unit": "x",
+         "rho": 0.03, "p": 0.6, "n": 200, "better": "higher", "link": "none", "surprise": None, "line": "No clear link.",
+         "bad_edge": 1.1, "bad_side": "below", "quartiles": _Q}],
+    "flags": {"rule": [{"feature": "ctr", "label": "Click-through rate", "unit": "pct", "better": "higher", "side": "below",
+                        "cut": 0.008, "rho": 0.31, "text": "Click-through rate 0.80% or less"},
+                       {"feature": "cost_per_atc", "label": "Cost per add to cart", "unit": "inr", "better": "lower", "side": "above",
+                        "cut": 1100, "rho": -0.28, "text": "Cost per add to cart above ₹1,100"}],
+              "buckets": [{"flags": 0, "plus": False, "ads": 110, "good_share": 0.63, "median_roas": 5.2, "beat_be_share": 0.4},
+                          {"flags": 1, "plus": False, "ads": 60, "good_share": 0.41, "median_roas": 3.9, "beat_be_share": 0.2},
+                          {"flags": 2, "plus": False, "ads": 30, "good_share": 0.22, "median_roas": 2.1, "beat_be_share": 0.1}],
+              "line": "Video ads with 2 or more red flags: 22% ended above the typical ad later, against 63% with none.",
+              "check": {"train": 140, "test": 60, "gap": 0.35, "held": True, "from": "2026-06-01", "to": "2026-11-01",
+                        "rule": ["ctr", "cost_per_atc"], "buckets": [],
+                        "line": "Checked on the newest 60 ads, with the rule built only on the older 140: 2 or more red flags: 25% ended above the typical ad later, against 60% with none."}},
+    "new": {"rows": [{"id": "9", "name": "Fresh hook test", "campaign": "TOF prospecting", "format": "video", "first_day": "2026-12-08",
+                      "day": 2, "of": 3, "spend": 4100, "values": [{"feature": "ctr", "value": 0.006, "flag": True},
+                                                                    {"feature": "cost_per_atc", "value": 1400, "flag": True}],
+                      "flags": 2, "checked": 2, "status": "likely_below", "past_good_share": 0.22, "past_units": 30}],
+            "total": 1, "since": "2026-11-30", "last_day": "2026-12-09"},
+    "dots": {"units": [{"id": "1", "name": "A", "roas": 5.0, "spend": 9000, "good": True, "beat_be": False},
+                       {"id": "2", "name": "B", "roas": 1.0, "spend": 3000, "good": False, "beat_be": False}],
+             "x": {"ctr": [0.02, 0.005], "cpm": [120, 60], "frequency": [1.1, 1.3]}},
+    "compare": {"features": ["ctr", "cpm"], "labels": {"ctr": "Click-through rate", "cpm": "Cost per 1,000 views"},
+                "rows": [{"segment": "all", "label": "All ads", "units": 400, "rho": {"ctr": 0.2, "cpm": 0.1}, "link": {"ctr": "weak", "cpm": "none"}},
+                         {"segment": "video", "label": "Video ads", "units": 200, "rho": {"ctr": 0.31, "cpm": 0.22}, "link": {"ctr": "moderate", "cpm": "weak"}}]},
+    "how": "Plain explanation of the Basic view.",
+}
+FULL_BASIC = {**FIXTURE, "basic": BASIC, "params": {**FIXTURE["params"], "level": "ad"},
+              "options": {**FIXTURE["options"], "levels": [{"id": "ad", "label": "Ads"}, {"id": "adset", "label": "Ad sets"},
+                                                           {"id": "campaign", "label": "Campaigns"}]}}
+
+BASIC_BODY = r"""
+(async () => {
+  const out = {};
+  const answer = fixtures.full;
+  const api = (path, o) => { calls.push({ path, o: o || null }); return Promise.resolve(JSON.parse(JSON.stringify(answer))); };
+  const root = new N("div");
+  await scr.render(root, { api });
+  await tick(); await tick();
+  out.text = root.textContent;
+  out.calls = calls.slice();
+  out.cards = cards.slice();
+  out.takeaways = takeaways.slice();
+  // clicking a format column header opens that segment (one request)
+  let before = calls.length;
+  const gh = root.find((n) => n.tag === "button" && /or-es-gh/.test(n.attrs.class || "") && n.attrs["aria-current"] !== "true")[0];
+  gh.fire("click"); await tick(); await tick();
+  out.afterGrid = calls.slice(before);
+  // Basic -> Advanced uses the answer already here: no request
+  before = calls.length; cards.length = 0;
+  const adv = root.find((n) => n.tag === "button" && n.textContent.trim() === "Advanced")[0];
+  adv.fire("click"); await tick(); await tick();
+  out.afterMode = calls.slice(before);
+  out.advCards = cards.slice();
+  out.stored = storeMap["aib-oracle-early"];
+  // changing who is judged asks again with the level
+  before = calls.length;
+  const lv = root.find((n) => n.tag === "select" && n.attrs["aria-label"] === "Judge")[0];
+  lv.value = "campaign"; lv.fire("change"); await tick(); await tick();
+  out.afterLevel = calls.slice(before);
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_renders_the_basic_view():
+    harness = HARNESS[:HARNESS.index("(async () => {")] + BASIC_BODY
+    r = subprocess.run([NODE, "-e", harness, str(ORACLE), json.dumps({"full": FULL_BASIC})],
+                       capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert len(out["calls"]) == 1 and "level=ad" in out["calls"][0]["path"]
+    for id_ in ("or-es-links", "or-es-flags", "or-es-quarters", "or-es-dots", "or-es-new", "or-es-grid"):
+        assert id_ in out["cards"], id_
+    for id_ in ("or-es-combos", "or-es-singles"):          # the fitted view stays under Advanced
+        assert id_ not in out["cards"], id_
+    t = out["text"]
+    assert out["takeaways"][-1]["headline"] == BASIC_HEAD
+    assert "Higher is better" in t and "No clear link" in t and "+0.31" in t and "why?" in t
+    assert "Click-through rate 0.80% or less" in t and "Cost per add to cart above ₹1,100" in t
+    assert "63%" in t and "2 red flags" in t and "Held on newer ads." in t
+    assert "Fresh hook test" in t and "2 of 3" in t and "Likely below typical" in t and "TOF prospecting" in t
+    tk = out["takeaways"][-1]
+    assert ["Ads used", "200"] in tk["numbers"] or ["Ads used", "412"] in tk["numbers"]
+    assert ["Red flags on newer ads", "Held"] in tk["numbers"] and ["Typical ROAS later", "4.60×"] in tk["numbers"]
+    assert len(out["afterGrid"]) == 1 and "segment=all" in out["afterGrid"][0]["path"]
+    assert out["afterMode"] == [] and "or-es-combos" in out["advCards"]
+    assert json.loads(out["stored"])["mode"] == "advanced"
+    assert len(out["afterLevel"]) == 1 and "level=campaign" in out["afterLevel"][0]["path"]

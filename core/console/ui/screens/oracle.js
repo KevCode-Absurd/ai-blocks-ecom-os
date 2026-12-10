@@ -1342,20 +1342,24 @@
       target: typeof p.target === "string" && p.target ? p.target : "roas",
       window: [3, 5, 7].includes(+p.window) ? +p.window : 3,
       horizon: [14, 28].includes(+p.horizon) ? +p.horizon : 28,
+      level: ["ad", "adset", "campaign"].includes(p.level) ? p.level : "ad",
+      mode: p.mode === "advanced" ? "advanced" : "basic",
     };
   }
-  function esState() { return S.es || (S.es = { ...esPrefs(), data: null, sort: { key: "cv_r2", desc: true } }); }
-  function esSave() { const E = esState(); store.set(ES_KEY, JSON.stringify({ segment: E.segment, target: E.target, window: E.window, horizon: E.horizon })); }
+  function esState() { return S.es || (S.es = { ...esPrefs(), data: null, feat: null, sort: { key: "cv_r2", desc: true } }); }
+  function esSave() { const E = esState(); store.set(ES_KEY, JSON.stringify({ segment: E.segment, target: E.target, window: E.window, horizon: E.horizon, level: E.level, mode: E.mode })); }
   function esQuery() {
     const E = esState();
     return `/api/desk/oracle/early-signals?segment=${encodeURIComponent(E.segment)}&target=${encodeURIComponent(E.target)}`
-      + `&window=${encodeURIComponent(E.window)}&horizon=${encodeURIComponent(E.horizon)}`;
+      + `&window=${encodeURIComponent(E.window)}&horizon=${encodeURIComponent(E.horizon)}&level=${encodeURIComponent(E.level)}`;
   }
   function esSet(key, v) {
     const E = esState();
     if (E[key] === v) return;
     E[key] = v;
+    if (key !== "mode") E.feat = null;
     esSave();
+    if (key === "mode" && E.data) { UI.tip.hide(); drawEarly(STAGE); return; }   // the answer holds both views: no request
     mount();
   }
 
@@ -1402,6 +1406,7 @@
     if (typeof p.target === "string" && p.target) E.target = p.target;
     if (ok(p.window)) E.window = +p.window;
     if (ok(p.horizon)) E.horizon = +p.horizon;
+    if (typeof p.level === "string" && p.level) E.level = p.level;
     esSave();
     E.data = d;
     drawEarly(stage);
@@ -1416,7 +1421,7 @@
     if (!segs.some((x) => x.id === E.segment)) segs = [{ id: E.segment, label: ES_SEG[E.segment] || pretty(E.segment) }, ...segs];
     const segSel = h("select", { class: "field", "aria-label": "Segment" }, segs.map((x) => h("option", {
       value: x.id, selected: x.id === E.segment || null, disabled: x.enough === false && x.id !== E.segment ? true : null,
-    }, `${x.label || ES_SEG[x.id] || pretty(x.id)}${ok(x.ads) ? ` (${fmt.num(x.ads)} ads)` : ""}`)));
+    }, `${x.label || ES_SEG[x.id] || pretty(x.id)}${ok(x.ads) ? ` (${fmt.num(x.ads)} ${(ES_LVL[E.level] || ES_LVL.ad)[1]})` : ""}`)));
     segSel.addEventListener("change", () => esSet("segment", segSel.value));
     let tgts = (o.targets || []).filter((x) => x && x.id);
     if (!tgts.length) tgts = Object.keys(ES_TARGET).map((id) => ({ id, label: ES_TARGET[id] }));
@@ -1430,8 +1435,15 @@
     const winBox = h("div"), horBox = h("div");
     UI.charts.segmented(winBox, wins.map((w) => ({ value: w, label: `${w} days` })), E.window, (v) => esSet("window", v), { label: "First days", small: true });
     UI.charts.segmented(horBox, hors.map((x) => ({ value: x, label: `Next ${x}` })), E.horizon, (v) => esSet("horizon", v), { label: "Judged over", small: true });
+    const modeBox = h("div");
+    UI.charts.segmented(modeBox, [{ value: "basic", label: "Basic" }, { value: "advanced", label: "Advanced" }], E.mode, (v) => esSet("mode", v), { label: "View", small: true });
+    const lvls = (o.levels && o.levels.length ? o.levels : [{ id: "ad", label: "Ads" }, { id: "adset", label: "Ad sets" }, { id: "campaign", label: "Campaigns" }]);
+    const lvlSel = h("select", { class: "field", "aria-label": "Judge" }, lvls.map((x) => h("option", { value: x.id, selected: x.id === E.level || null }, x.label || pretty(x.id))));
+    lvlSel.addEventListener("change", () => esSet("level", lvlSel.value));
     return h("div", { class: "or-es-ctl" },
-      fld("Segment", segSel, K.help("Ads of one format. A segment needs at least 25 ads that qualify; smaller ones can't be picked.")),
+      fld("View", modeBox, K.help("Basic: plain links between each early number and the result later, red flags, and new ads to check. Advanced: which one, two or three numbers together explain the most, fitted and cross-checked.")),
+      fld("Judge", lvlSel, K.help("Judge single ads, ad sets or campaigns, each from its own first day with spend. An ad set or campaign takes the format of its ad with the most spend.")),
+      fld("Segment", segSel, K.help("One format. A segment needs at least 25 that qualify; smaller ones can't be picked.")),
       fld("Target", tgtSel, tgtHelp),
       fld("First days", winBox, K.help("The early window: the ad's first days with spend, counted from its first day with spend.")),
       fld("Judged over", horBox, K.help("The days right after the first days. The first days are never part of it, so an early number can't predict itself.")));
@@ -1439,6 +1451,7 @@
 
   function drawEarly(stage) {
     const E = esState(), d = E.data;
+    if (E.mode !== "advanced" && d.basic) { drawBasic(stage); return; }
     const meta = esMeta(d);
     const hd = d.headline || {};
     const none = hd.strength === "none" || !(hd.features || []).length;
@@ -1644,7 +1657,8 @@
       help: `Each dot is one ad: its ${(sc.label || m.label).toLowerCase()} in the first ${p.window || ""} days, against its ROAS in the ${p.horizon || ""} days after (log scale). Bigger dot, more spend. Hover a dot for the ad.`,
       body: (el) => esScatterChart(el, sc, (d.data || {}).breakeven_roas, p, sc.unit || m.unit, sc.label || m.label) });
   }
-  function esScatterChart(el, sc, be, p, unit, xName) {
+  function esScatterChart(el, sc, be, p, unit, xName, lab) {
+    lab = lab || { good: "Beat break-even later", bad: "Did not", tip: "beat break-even" };
     const P = (sc.points || []).filter((q) => q && ok(q.x) && ok(q.y) && +q.y >= 0).map((q) => ({ ...q, x: +q.x, y: +q.y, sp: ok(q.spend) ? Math.max(0, +q.spend) : 0 }));
     const box = h("div", { class: "or-chart" });
     el.append(box);
@@ -1713,7 +1727,7 @@
           { value: rx(dd.q.y), name: yLabel, color: dd.col },
           { value: esFmt(dd.q.x, unit), name: xLabel },
           { value: money(dd.q.spend), name: "spend" },
-          { value: dd.q.beat_be ? "yes" : "no", name: "beat break-even" }]), e.clientX, e.clientY);
+          { value: dd.q.beat_be ? "yes" : "no", name: lab.tip }]), e.clientX, e.clientY);
       };
       hit.addEventListener("pointermove", (e) => {
         const r = svg.getBoundingClientRect(), k = W / (r.width || W), px = (e.clientX - r.left) * k, py = (e.clientY - r.top) * k;
@@ -1727,8 +1741,8 @@
     draw();
     if (window.ResizeObserver) { let w0 = box.clientWidth; new ResizeObserver(() => { if (Math.abs(box.clientWidth - w0) > 4) { w0 = box.clientWidth; draw(); } }).observe(box); }
     el.append(h("div", { class: "or-legend" },
-      h("span", null, h("i", { class: "or-es-k or-es-k-pos" }), "Beat break-even later"),
-      h("span", null, h("i", { class: "or-es-k or-es-k-neg" }), "Did not"),
+      h("span", null, h("i", { class: "or-es-k or-es-k-pos" }), lab.good),
+      h("span", null, h("i", { class: "or-es-k or-es-k-neg" }), lab.bad),
       h("span", null, h("i", { class: "or-es-k or-es-k-size" }), "Bigger dot, more spend"),
       ok(be) ? h("span", null, h("i", { class: "or-k-be" }), "Break-even") : null));
   }
@@ -1761,6 +1775,245 @@
         })))) });
   }
 
+  /* ---------------------------------------------------------------- the Basic view: plain links, red flags, new ads
+     Reads d.basic from the same answer: correlations, flags {rule, buckets, check}, new {rows}, dots, compare. */
+  const ES_LINK = { strong: "Strong", moderate: "Moderate", weak: "Weak", none: "No clear link" };
+  const ES_LVL = { ad: ["ad", "ads"], adset: ["ad set", "ad sets"], campaign: ["campaign", "campaigns"] };
+  const ES_STATUS = {
+    likely_below: ["Likely below typical", "or-es-st-bad"], watch: ["Watch", "or-es-st-watch"],
+    on_track: ["On track", "or-es-st-ok"], too_early: ["Too little spend yet", "or-es-st-early"],
+  };
+  function esOutFmt(v, unit) {
+    if (!ok(v)) return "n/a";
+    if (unit === "x") return rx(v);
+    if (unit === "inr") return money(v);
+    if (unit === "pct") return pct(v);
+    return fmt.num(v);
+  }
+  const esCap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+
+  function drawBasic(stage) {
+    const E = esState(), d = E.data, b = d.basic || {};
+    const lv = ES_LVL[(d.params || {}).level || E.level] || ES_LVL.ad;
+    const rows = (b.correlations || []).filter((r) => r && r.feature);
+    if (!E.feat || !rows.some((r) => r.feature === E.feat)) E.feat = rows.length ? rows[0].feature : null;
+    const head = esBasicHeader(d, b, lv);
+    if (!b.enough) {
+      const none = K.card({ id: "or-es-none", span: 12, body: K.emptyState(null, { art: "calm", title: fmt.cur((b.headline || {}).text || "Not enough to judge yet.") }) });
+      stage.replaceChildren(esControls(d.options), head, h("div", { class: "k-grid" }, [none, esGrid(d, b)].filter(Boolean)));
+      return;
+    }
+    const detail = h("div", { class: "or-es-detail k-grid", style: "grid-column:1 / -1" });
+    const drawDetail = () => { UI.tip.hide(); detail.replaceChildren(...[esQuarters(d, b, lv), esDots(d, b, lv)].filter(Boolean)); };
+    const links = esLinks(d, b, lv, (f) => { E.feat = f; links.querySelectorAll && links.querySelectorAll(".or-es-lr").forEach((el) => el.classList.toggle("on", el.dataset.f === f)); drawDetail(); });
+    drawDetail();
+    stage.replaceChildren(esControls(d.options), head, h("div", { class: "k-grid" },
+      [links, esFlags(d, b, lv), detail, esNew(d, b, lv), esGrid(d, b)].filter(Boolean)));
+  }
+
+  function esBasicHeader(d, b, lv) {
+    const dt = d.data || {}, p = d.params || {}, hd = b.headline || {}, tg = b.target || {};
+    const ex = dt.excluded || {};
+    const left = [["too_little_early_spend", "too little spend in the first days"], ["too_little_outcome_spend", "too little spend afterwards"],
+      ["outcome_window_not_complete", "too new to judge"], ["other_segment", "in another segment"], ["other_campaign", "in other campaigns"]]
+      .filter(([k]) => ok(ex[k]) && +ex[k] > 0).map(([k, t]) => `${fmt.num(ex[k])} ${t}`);
+    const chk = b.flags && b.flags.check;
+    const typical = p.target === "beat_be"
+      ? { id: "or-es-be", label: "Break-even ROAS", value: rx(dt.breakeven_roas), sub: "from your margin", help: "ROAS where gross profit equals ad spend." }
+      : { id: "or-es-typ", label: `Typical ${tg.label || "result"} later`, value: esOutFmt(tg.typical, tg.unit), sub: `the middle ${lv[0]}, next ${p.horizon || ""} days`,
+          help: `Half the ${lv[1]} did better than this over the ${p.horizon || ""} days after their first days, half did worse. "Above typical" means better than this.` };
+    return K.takeaway({
+      id: "oracle-early-basic", editable: false,
+      headline: hd.text ? { text: fmt.cur(hd.text) } : null,
+      numbers: [
+        { id: "or-es-ads", label: `${esCap(lv[1])} used`, value: ok(dt.ads_used) ? fmt.num(dt.ads_used) : "n/a", sub: ok(dt.ads_seen) ? `of ${fmt.num(dt.ads_seen)} seen` : null,
+          help: `${esCap(lv[1])} with at least ${money(dt.min_early_spend)} spent in their first ${p.window || "few"} days and ${money(dt.min_outcome_spend)} in the ${p.horizon || ""} days after.` },
+        typical,
+        { id: "or-es-held", label: "Red flags on newer " + lv[1], value: chk ? (chk.held ? "Held" : "Did not hold") : "n/a",
+          sub: chk ? `${fmt.num(chk.test)} newest ${lv[1]}` : "not enough to check",
+          help: `The red-flag rule was built again on the older ${lv[1]} only, then tried on the newest ones it never saw. Held means ${lv[1]} with red flags did at least 10 points worse there too.` },
+      ],
+      verdict: ES_VERDICT[hd.strength] || "neutral",
+      status: ES_STRENGTH[hd.strength] || pretty(hd.strength || "none"),
+      say: fmt.cur(hd.text || ""),
+      notes: [dt.first_day ? `Data ${span(dt.first_day, dt.last_day)}${d.computed_at ? `, worked out ${dayY(d.computed_at)}${d.cached ? " (saved answer)" : ""}` : ""}.` : null,
+        left.length ? `Left out: ${left.join(", ")}.` : null, b.how ? fmt.cur(b.how) : null].filter(Boolean),
+    });
+  }
+
+  /* one row per early number: which way it goes with the later result, and how strongly (rank correlation) */
+  function esLinks(d, b, lv, pick) {
+    const E = esState(), p = d.params || {}, tg = b.target || {};
+    const rows = (b.correlations || []).filter((r) => r && r.feature);
+    const big = Math.max(0.3, ...rows.map((r) => Math.abs(+r.rho || 0)));
+    const list = h("div", { class: "or-es-links", role: "list" }, rows.map((r) => {
+      const rho = ok(r.rho) ? +r.rho : 0, none = r.link === "none";
+      const w = (Math.abs(rho) / big) * 50;
+      const dir = none ? "No clear link" : `${r.better === "higher" ? "Higher" : "Lower"} is better`;
+      const tag = h("span", { class: "or-tag" }, r.stage_label || "");
+      const odd = r.surprise ? h("span", { class: "or-es-odd" }, "why?") : null;
+      if (odd) K.tip(odd, r.surprise);
+      const row = h("div", { class: ["or-es-lr", none && "or-es-lr-none", r.feature === E.feat && "on"], role: "listitem", tabindex: "0", dataset: { f: r.feature },
+        "aria-label": `${r.label}: ${dir}, rank correlation ${esRho(r.rho)}` },
+        h("span", { class: "or-es-ll" }, h("b", null, r.label), tag, odd),
+        h("span", { class: "or-es-ld" }, none ? dir : h("span", null, h("i", { "aria-hidden": "true" }, esDir(r.better)), dir)),
+        h("span", { class: "or-es-tb", "aria-hidden": "true" }, h("i", { class: "or-es-tb-mid" }),
+          h("i", { class: "or-es-tb-b", style: `${rho >= 0 ? "left:50%" : `left:${50 - w}%`};width:${Math.max(w, 0.6)}%` })),
+        h("span", { class: "or-es-lv num" }, esRho(r.rho)),
+        h("span", { class: `or-es-lw or-es-lw-${r.link}` }, ES_LINK[r.link] || r.link),
+        h("span", { class: "or-es-ln num" }, fmt.num(r.n)));
+      K.tip(row, () => UI.tip.rows(r.label, [
+        { value: esRho(r.rho), name: "rank correlation, −1 to +1", color: "var(--c1)", rule: true },
+        { value: ES_LINK[r.link] || r.link, name: "link" },
+        { value: fmt.num(r.n), name: lv[1] },
+        { value: fmt.cur(r.line || ""), name: "" }]));
+      const go = () => pick(r.feature);
+      row.addEventListener("click", go);
+      row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+      return row;
+    }));
+    const head = h("div", { class: "or-es-lr or-es-lh", "aria-hidden": "true" },
+      h("span", null, "Early number"), h("span", null, "Which way"), h("span", { class: "or-es-lhb" }, h("span", null, "worse"), h("span", null, "better")),
+      h("span", { class: "num" }, "Link"), h("span", null, ""), h("span", { class: "num" }, esCap(lv[1])));
+    return K.card({ id: "or-es-links", title: `How each early number moves with later ${tg.label || "ROAS"}`, span: 12,
+      help: `Rank correlation from −1 to +1 between each number in the first ${p.window || ""} days and the ${(tg.label || "result").toLowerCase()} over the next ${p.horizon || ""} days. Bars right of the middle: more of it goes with a better result. Left: less of it does. Strong is 0.4 or more, moderate 0.25, weak 0.1, and only if it is unlikely to be chance. Click a row to see its quarters and dots below.`,
+      body: h("div", { class: "or-es-lwrap" }, head, list) });
+  }
+
+  function esFlags(d, b, lv) {
+    const f = b.flags, p = d.params || {};
+    if (!f || !(f.rule || []).length) {
+      return K.card({ id: "or-es-flags", title: "Red flags", span: 12, body: K.emptyState(null, { art: "calm", title: "No number known before a sale has a clear enough link to flag here." }) });
+    }
+    const good = (b.target || {}).good || "ended above the typical one";
+    const bk = (f.buckets || []).filter((x) => x);
+    const names = (x) => (x.flags === 0 ? "No red flags" : x.plus ? `${x.flags} or more` : x.flags === 1 ? "1 red flag" : `${x.flags} red flags`);
+    const bars = h("div", { class: "or-es-fb", role: "list" }, bk.map((x) => {
+      const v = ok(x.good_share) ? Math.max(0, Math.min(1, +x.good_share)) : null;
+      const row = h("div", { class: "or-es-fbr", role: "listitem", tabindex: "0", "aria-label": `${names(x)}: ${pct(v)} ${good}, ${fmt.num(x.ads)} ${lv[1]}` },
+        h("span", { class: "or-es-fbl" }, names(x)),
+        h("span", { class: "or-es-fbt" }, h("i", { class: x.flags >= 2 ? "bad" : x.flags === 1 ? "mid" : "ok", style: `width:${v === null ? 0 : Math.max(1, v * 100)}%` })),
+        h("b", { class: "num" }, pct(v)),
+        h("small", { class: "num" }, `${fmt.num(x.ads)} ${lv[1]}`));
+      K.tip(row, () => UI.tip.rows(names(x), [
+        { value: pct(v), name: good, color: "var(--c1)" },
+        { value: rx(x.median_roas), name: `middle ROAS, next ${p.horizon || ""} days` },
+        ok(x.beat_be_share) ? { value: pct(x.beat_be_share), name: "beat break-even" } : null,
+        { value: fmt.num(x.ads), name: lv[1] }].filter(Boolean)));
+      return row;
+    }));
+    const chk = f.check;
+    return K.card({ id: "or-es-flags", title: `Red flags in the first ${p.window || ""} days`, span: 12,
+      help: `A ${lv[0]} gets a red flag for each number below where it lands in the worst quarter of past ${lv[1]}. Up to ${f.rule.length} numbers known before any sale, strongest link first, skipping any that repeat a stronger one. The bars show the share of past ${lv[1]} with that many flags that ${good}.`,
+      body: h("div", { class: "or-es-fl2" },
+        h("div", { class: "or-es-rules" }, h("h3", null, "A red flag is"), h("ul", null, f.rule.map((x) => h("li", null, fmt.cur(x.text))))),
+        h("div", { class: "or-es-fbw" }, h("h3", null, `Share that ${good}`), bars,
+          f.line ? h("p", { class: "or-es-fline" }, fmt.cur(f.line)) : null,
+          chk ? h("p", { class: ["or-es-chk", chk.held ? "held" : "nothold"] }, h("b", null, chk.held ? "Held on newer " + lv[1] + ". " : "Did not hold on newer " + lv[1] + ". "),
+            fmt.cur(chk.line || "")) : null)) });
+  }
+
+  function esQuarters(d, b, lv) {
+    const E = esState(), p = d.params || {};
+    const r = (b.correlations || []).find((x) => x.feature === E.feat);
+    if (!r) return null;
+    const good = (b.target || {}).good || "ended above the typical one";
+    const QN = ["Lowest quarter", "Second quarter", "Third quarter", "Highest quarter"];
+    const qs = (r.quartiles || []).slice().sort((a, c) => (+a.q || 0) - (+c.q || 0));
+    const bars = h("div", { class: "or-es-q", role: "list", "aria-label": `Share that ${good}, by quarter of ${r.label}` }, qs.map((q, i) => {
+      const v = ok(q.good_share) ? Math.max(0, Math.min(1, +q.good_share)) : null;
+      const rr = esRange(q.lo, q.hi, r.unit);
+      const col = h("div", { class: "or-es-qc", role: "listitem", tabindex: "0", "aria-label": `${rr.replace("\u200b", "")}: ${pct(v)}` },
+        h("b", { class: "num" }, pct(v)),
+        h("span", { class: "or-es-qt" }, h("i", { style: `height:${v === null ? 0 : Math.max(2, v * 100)}%` })),
+        h("small", { class: "num" }, rr));
+      K.tip(col, () => UI.tip.rows(`${QN[(+q.q || i + 1) - 1] || "Quarter"}: ${rr.replace("\u200b", "")}`, [
+        { value: pct(v), name: good, color: "var(--c1)" },
+        { value: rx(q.median_roas), name: `middle ROAS, next ${p.horizon || ""} days` },
+        ok(q.beat_be_share) ? { value: pct(q.beat_be_share), name: "beat break-even" } : null,
+        { value: fmt.num(q.ads), name: lv[1] }].filter(Boolean)));
+      return col;
+    }));
+    return K.card({ id: "or-es-quarters", title: `${r.label}: four equal groups`, span: 4,
+      help: `Past ${lv[1]} split into four equal groups by ${r.label.toLowerCase()} in their first ${p.window || ""} days, lowest on the left. Each bar is the share that ${good}. With no link, every bar sits near the overall share.`,
+      body: h("div", { class: "or-es-qwrap" }, bars, r.line ? h("p", { class: "or-es-qline" }, fmt.cur(r.line)) : null,
+        r.surprise ? h("p", { class: "or-es-qline or-es-muted" }, fmt.cur(r.surprise)) : null) });
+  }
+
+  function esDots(d, b, lv) {
+    const E = esState(), p = d.params || {}, dt = d.dots || b.dots;
+    const r = (b.correlations || []).find((x) => x.feature === E.feat);
+    if (!r || !dt || !dt.units || !dt.x || !dt.x[r.feature]) return null;
+    const xs = dt.x[r.feature];
+    const sc = { feature: r.feature, label: r.label, unit: r.unit,
+      points: dt.units.map((u, i) => ({ ad_id: u.id, ad_name: u.name, x: xs[i], y: u.roas, spend: u.spend, beat_be: u.good })).filter((q) => ok(q.x)) };
+    const good = (b.target || {}).good || "ended above the typical one";
+    return K.card({ id: "or-es-dots", title: `${r.label} against later ROAS`, span: 8,
+      help: `Each dot is one ${lv[0]}: its ${r.label.toLowerCase()} in the first ${p.window || ""} days, against its ROAS in the ${p.horizon || ""} days after (log scale). Bigger dot, more spend. Hover a dot for its name.`,
+      body: (el) => esScatterChart(el, sc, (d.data || {}).breakeven_roas, p, r.unit, r.label,
+        { good: esCap(good), bad: "Did not", tip: good }) });
+  }
+
+  function esNew(d, b, lv) {
+    const nw = b.new, f = b.flags, p = d.params || {};
+    if (!nw || !f) return null;
+    const rows = (nw.rows || []).filter(Boolean);
+    const title = `New ${lv[1]} to check now`;
+    const help = `${esCap(lv[1])} that started spending since ${nw.since ? dayY(nw.since) : "the last few days"} and still spent on the last day or the day before, checked against the red flags on their first ${p.window || ""} days so far. Two or more flags: likely below typical. These are odds from past ${lv[1]}, not a verdict.`;
+    if (!rows.length) return K.card({ id: "or-es-new", title, span: 12, help, body: K.emptyState(null, { art: "calm", title: `No new ${lv[1]} in this segment started in the last ${(p.window || 3) + 7} days.` }) });
+    const rule = f.rule || [];
+    const good = (b.target || {}).good || "ended above the typical one";
+    const tbl = h("table", { class: "t or-t or-es-new" },
+      h("thead", null, h("tr", null, h("th", null, esCap(lv[0])), th("Day", "Days with spend so far, out of the first days."), th("Spend", "Spent so far in the first days."),
+        rule.map((x) => th(x.label, `Red flag: ${x.text}.`)), th("Flags", "Red flags so far, out of the numbers that could be checked."), h("th", null, "Read"))),
+      h("tbody", null, rows.map((r) => {
+        const st = ES_STATUS[r.status] || [pretty(r.status), ""];
+        const chip = h("span", { class: ["or-es-st", st[1]] }, st[0]);
+        if (ok(r.past_good_share)) K.tip(chip, `Past ${lv[1]} with ${r.flags} red flag${r.flags === 1 ? "" : "s"}: ${pct(r.past_good_share)} ${good}${ok(r.past_units) ? ` (${fmt.num(r.past_units)} ${lv[1]})` : ""}.`);
+        return h("tr", null,
+          h("td", { class: "or-es-nm" }, h("b", null, r.name), r.campaign && lv[0] !== "campaign" ? h("small", null, r.campaign) : null),
+          h("td", { class: "n" }, `${r.day} of ${r.of}`),
+          h("td", { class: "n" }, money(r.spend)),
+          rule.map((x) => {
+            const v = (r.values || []).find((y) => y.feature === x.feature) || {};
+            return h("td", { class: ["n", v.flag && "or-es-bad"] }, ok(v.value) ? esFmt(v.value, x.unit) : "n/a");
+          }),
+          h("td", { class: "n" }, `${r.flags} of ${r.checked}`),
+          h("td", null, chip));
+      })));
+    return K.card({ id: "or-es-new", title, span: 12, help, body: h("div", { class: "tw" }, tbl) });
+  }
+
+  /* the same links for every segment at once: rows are early numbers, columns are segments */
+  function esGrid(d, b) {
+    const c = b.compare || {};
+    const segs = (c.rows || []).filter((x) => x && x.segment);
+    const feats = (c.features || []).filter(Boolean);
+    if (!segs.length || !feats.length) return null;
+    const cur = (d.params || {}).segment || esState().segment;
+    const cell = (sg, f) => {
+      const v = sg.rho ? sg.rho[f] : null, w = sg.link ? sg.link[f] : null;
+      if (!ok(v)) return h("td", { class: "n or-es-gc" }, "n/a");
+      const a = Math.min(1, Math.abs(+v) / 0.5);
+      const td = h("td", { class: ["n", "or-es-gc", w === "none" && "or-es-gc-none"],
+        style: w === "none" ? null : `background:color-mix(in srgb, var(--c1) ${Math.round(a * 38)}%, transparent)` }, esRho(v));
+      K.tip(td, `${(c.labels || {})[f] || f}, ${sg.label}: ${esRho(v)} (${(ES_LINK[w] || w || "").toLowerCase()})`);
+      return td;
+    };
+    const headCells = segs.map((sg) => {
+      const on = sg.segment === cur;
+      const go = () => { if (!on) esSet("segment", sg.segment); };
+      const bt = h("button", { type: "button", class: ["or-es-gh", on && "on"], "aria-current": on ? "true" : null, "aria-label": on ? `${sg.label}, open now` : `Open ${sg.label}` }, sg.label, h("small", null, `${fmt.num(sg.units)}`));
+      bt.addEventListener("click", go);
+      return h("th", { scope: "col", class: "n" }, bt);
+    });
+    return K.card({ id: "or-es-grid", title: "Compare formats", span: 12,
+      help: "The rank correlation of each early number with the later result, for every format with enough to judge. Darker means a stronger link; grey means no clear link. Click a format to open it.",
+      body: h("div", { class: "tw" }, h("table", { class: "t or-t or-es-gt" },
+        h("thead", null, h("tr", null, h("th", null, "Early number"), headCells)),
+        h("tbody", null, feats.map((f) => h("tr", null, h("td", null, (c.labels || {})[f] || f), segs.map((sg) => cell(sg, f))))))) });
+  }
+
   /* ================================================================ TAB 6: HOW IT WORKS */
   const LOOP = [
     ["Stand on an earlier day", "The Oracle picks a past Monday and hides everything after it. It may only use what was known that day: spend, sales, budgets, margins and the sale calendar."],
@@ -1781,7 +2034,9 @@
   ];
   const EARLY = [
     ["Split each ad's life in two", "Its first 3, 5 or 7 days with spend, then the next 14 or 28 days. Only the later days are judged, so an early number can never predict itself."],
-    ["Test every early number", "Each one alone, then every pair and trio, is fitted across ads. The score is how much of the later result it explains on ads it was not fitted on."],
+    ["Basic: read the links", "Each early number gets a rank correlation with the later result: higher or lower is better, and how strongly. Past ads are split into four equal groups on it to show the odds plainly."],
+    ["Basic: count red flags", "Up to four of the clearest numbers known before any sale become red flags at the worst quarter's edge. The rule is re-built on older ads and checked on the newest ones it never saw, then used on ads that started in the last few days."],
+    ["Advanced: test every set", "Each one alone, then every pair and trio, is fitted across ads. The score is how much of the later result it explains on ads it was not fitted on."],
     ["Prefer the simpler set", "A bigger set wins only if it explains at least 2 points more than a smaller one."],
     ["Read it as odds", "A link is not proof of cause. When the best set explains under 5%, the tab says no early number predicts the result."],
   ];

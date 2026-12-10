@@ -144,7 +144,8 @@ def get_early_signals(root: Path, q: dict, ctx: dict) -> dict:
     fresh = str(q.get("fresh") or "").lower() in ("1", "true", "yes")
     try:
         return E.early_signals(root, segment=str(q.get("segment") or "all"), target=str(q.get("target") or "roas"),
-                               window=num("window", 3), horizon=num("horizon", 28), campaign_ids=cids, fresh=fresh)
+                               window=num("window", 3), horizon=num("horizon", 28), campaign_ids=cids, fresh=fresh,
+                               level=str(q.get("level") or "ad"))
     except FileNotFoundError as e:
         return {"ok": False, "error": str(e)}
     except (RuntimeError, duckdb.Error) as e:   # the warehouse is busy (a sync is writing it)
