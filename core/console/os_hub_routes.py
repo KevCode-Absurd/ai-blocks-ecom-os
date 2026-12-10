@@ -9,9 +9,12 @@ Provides:
     POST desk/control/configs/save   Validate & save structured config (with .bak + audit entry)
     POST desk/control/configs/rollback Restore most recent .bak snapshot
   Stage 27: Agency Multi-Brand Command Matrix
-    GET  desk/os/agency-matrix       Portfolio profit health, broken connectors & P0 actions across clients/
-  Stage 28: Interactive Guided Onboarding Wizard
-    POST desk/os/onboard             Zero-CLI brand setup (folder, .env, workspace.yaml, Brand Brain, first cycle)
+    GET  desk/os/agency-matrix       Portfolio health per brand from files already on disk (no pulls). Totals are per
+                                     currency; the pending count is the Board's waiting cards. Cached until a brand's
+                                     warehouse, run or health files change.
+  Stage 28: Brand Setup Wizard (PRD 21 T13: the one add-brand flow)
+    POST desk/os/onboard             Create the brand (core.pack.setup.create_brand_from_ui), save the real cost answers
+                                     (COGS sheet, gold rate, prepaid discount, break-even ROAS). Never starts the agent loop.
   Stage 29: Immutable Audit Trail & 1-Click Undo Time-Machine
     GET  desk/control/audit          Recent config, .env, MCP, guardrail & agent mutations with diffs
     POST desk/control/audit/undo     Revert a reversible mutation to its recorded `before` state
@@ -515,109 +518,296 @@ def control_configs_rollback(root: Path, body: dict, ctx: dict) -> dict:
 
 # ---------- Stage 27: Agency Multi-Brand Command Matrix ----------
 
+_MATRIX_FILES = ("warehouse.duckdb", "workspace.yaml", ".env", "config/mcp_servers.json",
+                 "outputs/act/daily_run.json", "outputs/board/board.json")
+
+
+def _matrix_sig(brands: list[Path]) -> str:
+    """What the matrix depends on: each brand's files and their modified times. Same signature = same answer."""
+    parts: list[str] = []
+    for b in brands:
+        for rel in _MATRIX_FILES:
+            f = b / rel
+            try:
+                parts.append(f"{b.name}/{rel}:{int(f.stat().st_mtime)}")
+            except OSError:
+                parts.append(f"{b.name}/{rel}:-")
+    return "|".join(parts)
+
+
+def _waiting_cards(brand: Path) -> int:
+    """Cards waiting for a yes: the Board when it is there, else the Action Queue's ask-owner tickets. Never the old
+    Agent OS daily loop (its list went stale and over-counted)."""
+    try:
+        from core.orchestrator import board as board_mod   # PRD 21 T1 (Builder A); optional until it lands
+        fn = getattr(board_mod, "waiting_count", None) or getattr(board_mod, "pending_count", None)
+        if callable(fn):
+            return int(fn(brand) or 0)
+    except Exception:
+        pass
+    run_p = brand / "outputs" / "act" / "daily_run.json"
+    if not run_p.exists():
+        return 0
+    try:
+        run = json.loads(run_p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return 0
+    return sum(1 for r in (run.get("tickets") or []) if isinstance(r, dict) and r.get("route") == "ask_owner")
+
+
+def _brand_row(child: Path, root: Path) -> dict:
+    b_name = child.name.replace("-", " ").replace("_", " ").title()
+    currency = "INR"
+    ws = child / "workspace.yaml"
+    if ws.exists():
+        try:
+            w = yaml.safe_load(ws.read_text(encoding="utf-8")) or {}
+            b_name = str(w.get("name") or w.get("brand_name") or b_name)
+            currency = str(w.get("currency") or currency).upper()
+        except (OSError, yaml.YAMLError):
+            pass
+
+    spend_30d = 0.0
+    rev_30d = 0.0
+    last_day = None
+    wh = child / "warehouse.duckdb"
+    if wh.exists():
+        try:
+            con = read_scope.ro(wh)
+            try:
+                mx = con.execute("SELECT MAX(date) FROM meta_daily_insights WHERE level='account'").fetchone()
+                if mx and mx[0]:
+                    last_day = str(mx[0])
+                    s_day = mx[0] - timedelta(days=29)
+                    row = con.execute(
+                        "SELECT COALESCE(SUM(spend),0), COALESCE(SUM(purchase_value),0) FROM meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?",
+                        [s_day, mx[0]],
+                    ).fetchone()
+                    if row:
+                        spend_30d = float(row[0] or 0)
+                        rev_30d = float(row[1] or 0)
+            finally:
+                con.close()
+        except Exception:
+            pass
+
+    broken = 0
+    try:
+        from core.console import control_plane_routes as cpr
+        broken = int(cpr.scan_health(child).get("broken_count") or 0)
+    except Exception:
+        pass
+
+    meta_roas = round(rev_30d / spend_30d, 2) if spend_30d > 0 else 0.0
+    status = "broken" if broken > 0 else ("ok" if spend_30d > 0 else "warn")
+    return {
+        "id": child.name,
+        "name": b_name,
+        "currency": currency,
+        "active": child.resolve() == root.resolve(),
+        "spend_30d": round(spend_30d, 2),
+        "revenue_30d": round(rev_30d, 2),
+        "roas_30d": meta_roas,          # Meta-reported purchase value / Meta spend over the brand's last 30 synced days
+        "roas_basis": "meta_reported",
+        "last_synced": last_day,
+        "broken_count": broken,
+        "pending_actions": _waiting_cards(child),
+        "status": status,
+    }
+
+
 @route_get("desk/os/agency-matrix")
 def os_agency_matrix(root: Path, q: dict, ctx: dict) -> dict:
+    """Reads only what each brand already has on disk: opening the screen never pulls from Meta or the store. The
+    answer is cached in outputs/console/agency_matrix.json and rebuilt only when a brand's files changed."""
     # Brand wall: non-owner roles only see the active brand, never sibling client workspaces
     c = ctx or {}
     who = c.get("who") if isinstance(c.get("who"), dict) else {}
     role = c.get("role") or who.get("role")
     owner_scope = role is None or role == "owner"
     clients_dir = root.parent if root.parent.name == "clients" else (root / "clients")
-    brands: list[dict] = []
     candidates = [child for child in sorted(clients_dir.iterdir())] if (owner_scope and clients_dir.is_dir()) else [root]
-    for child in candidates:
-        if not child.is_dir() or child.name.startswith(".") or child.name.startswith("_"):
-            continue
-        if not ((child / "workspace.yaml").exists() or (child / "warehouse.duckdb").exists()):
-            continue
-        b_name = child.name.replace("-", " ").replace("_", " ").title()
-        currency = "INR"
-        ws = child / "workspace.yaml"
-        if ws.exists():
-            try:
-                w = yaml.safe_load(ws.read_text(encoding="utf-8")) or {}
-                b_name = str(w.get("name") or w.get("brand_name") or b_name)
-                currency = str(w.get("currency") or currency)
-            except (OSError, yaml.YAMLError):
-                pass
+    brand_dirs = [
+        child for child in candidates
+        if child.is_dir() and not child.name.startswith((".", "_"))
+        and ((child / "workspace.yaml").exists() or (child / "warehouse.duckdb").exists())
+    ]
 
-        spend_30d = 0.0
-        rev_30d = 0.0
-        last_day = None
-        wh = child / "warehouse.duckdb"
-        if wh.exists():
-            try:
-                con = read_scope.ro(wh)
-                try:
-                    mx = con.execute("SELECT MAX(date) FROM meta_daily_insights").fetchone()
-                    if mx and mx[0]:
-                        last_day = str(mx[0])
-                        s_day = mx[0] - timedelta(days=29)
-                        row = con.execute(
-                            "SELECT COALESCE(SUM(spend),0), COALESCE(SUM(purchase_value),0) FROM meta_daily_insights WHERE level='account' AND date BETWEEN ? AND ?",
-                            [s_day, mx[0]],
-                        ).fetchone()
-                        if row:
-                            spend_30d = float(row[0] or 0)
-                            rev_30d = float(row[1] or 0)
-                finally:
-                    con.close()
-            except Exception:
-                pass
-
-        broken = 0
-        pending_p0 = 0
+    sig = f"{root.resolve()}|{owner_scope}|{_matrix_sig(brand_dirs)}"
+    cache_p = root / "outputs" / "console" / "agency_matrix.json"
+    fresh = str((q or {}).get("fresh") or "").lower() in ("1", "true", "yes")
+    if not fresh and cache_p.exists():
         try:
-            from core.console import control_plane_routes as cpr
-            h = cpr.scan_health(child)
-            broken = int(h.get("broken_count") or 0)
-        except Exception:
+            hit = json.loads(cache_p.read_text(encoding="utf-8"))
+            if hit.get("sig") == sig and isinstance(hit.get("data"), dict):
+                return {**hit["data"], "cached": True}
+        except (OSError, ValueError):
             pass
-        loop_file = child / "outputs" / "agents_os" / "daily_loop.json"
-        if loop_file.exists():
-            try:
-                ld = json.loads(loop_file.read_text(encoding="utf-8"))
-                actions_list = ld.get("prioritized_actions") or ld.get("today_actions") or []
-                pending_p0 = sum(1 for a in actions_list if a.get("status") in (None, "pending", "proposed"))
-            except (OSError, ValueError):
-                pass
 
-        mer = round(rev_30d / spend_30d, 2) if spend_30d > 0 else 0.0
-        status = "broken" if broken > 0 else ("ok" if spend_30d > 0 else "warn")
-        brands.append({
-            "id": child.name,
-            "name": b_name,
-            "currency": currency,
-            "active": child.resolve() == root.resolve(),
-            "spend_30d": round(spend_30d, 2),
-            "revenue_30d": round(rev_30d, 2),
-            "roas_30d": mer,
-            "last_synced": last_day,
-            "broken_count": broken,
-            "pending_actions": pending_p0,
-            "status": status,
-        })
-
-    return {
+    brands = [_brand_row(child, root) for child in brand_dirs]
+    by_cur: dict[str, dict] = {}
+    for b in brands:
+        t = by_cur.setdefault(b["currency"], {"currency": b["currency"], "brands": 0, "spend_30d": 0.0, "revenue_30d": 0.0})
+        t["brands"] += 1
+        t["spend_30d"] = round(t["spend_30d"] + b["spend_30d"], 2)
+        t["revenue_30d"] = round(t["revenue_30d"] + b["revenue_30d"], 2)
+    totals = sorted(by_cur.values(), key=lambda t: -t["brands"])
+    one_cur = totals[0]["currency"] if len(totals) == 1 else None
+    data = {
         "active_brand": root.name,
         "brand_count": len(brands),
-        "total_spend_30d": round(sum(b["spend_30d"] for b in brands), 2),
-        "total_revenue_30d": round(sum(b["revenue_30d"] for b in brands), 2),
+        # Money is never added across currencies: one figure only when every brand uses the same currency.
+        "currency": one_cur,
+        "totals_by_currency": totals,
+        "total_spend_30d": totals[0]["spend_30d"] if one_cur else None,
+        "total_revenue_30d": totals[0]["revenue_30d"] if one_cur else None,
         "total_broken": sum(b["broken_count"] for b in brands),
+        "total_waiting": sum(b["pending_actions"] for b in brands),
+        "built_at": _now_iso(),
         "brands": brands,
     }
+    try:
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        cache_p.write_text(json.dumps({"sig": sig, "data": data}, default=str), encoding="utf-8")
+    except OSError:
+        pass
+    return data
 
 
-# ---------- Stage 28: Interactive Guided Onboarding Wizard ----------
+# ---------- Stage 28: Brand Setup Wizard (the one add-brand flow) ----------
+
+def _opt_float(v: Any) -> float | None:
+    if v in (None, "", False):
+        return None
+    try:
+        f = float(str(v).replace(",", "").strip())
+    except (TypeError, ValueError):
+        raise ValueError(f"Expected a number, got {v!r}.") from None
+    return f
+
+
+def _cost_answers(body: dict) -> dict:
+    """The real cost questions, validated. Every one is optional; a wrong value is refused, never guessed."""
+    out: dict[str, Any] = {}
+    sheet = str(body.get("cogs_sheet") or "").strip()
+    if sheet:
+        if not (sheet.startswith("https://docs.google.com/spreadsheets/") or re.fullmatch(r"[A-Za-z0-9_-]{20,}", sheet)):
+            raise ValueError("The COGS sheet should be a Google Sheets link (https://docs.google.com/spreadsheets/...).")
+        out["cogs_sheet"] = sheet
+    out["jewellery"] = bool(body.get("jewellery"))
+    gold = _opt_float(body.get("gold_rate_10g"))
+    if gold is not None:
+        if not (100 <= gold <= 10_000_000):
+            raise ValueError("Gold rate should be the price of 10 g of gold in your currency.")
+        out["gold_rate_10g"] = round(gold, 2)
+        gd = str(body.get("gold_rate_date") or "").strip() or datetime.now().date().isoformat()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", gd):
+            raise ValueError("Gold rate date should look like 2026-12-10.")
+        out["gold_rate_date"] = gd
+    disc = _opt_float(body.get("prepaid_discount"))
+    if disc is not None:
+        if disc < 0:
+            raise ValueError("Prepaid discount cannot be below zero.")
+        out["prepaid_discount"] = round(disc, 2)
+        scope = str(body.get("prepaid_discount_scope") or "all_prepaid_orders").strip()
+        out["prepaid_discount_scope"] = scope if scope in ("all_prepaid_orders", "kit_orders") else "all_prepaid_orders"
+    be = _opt_float(body.get("breakeven_roas"))
+    if be is not None:
+        if not (1.0 <= be <= 50):
+            raise ValueError("Break-even ROAS should be between 1 and 50 (for example 2.5).")
+        out["breakeven_roas"] = round(be, 2)
+    gm = _opt_float(body.get("gross_margin"))
+    if gm is None and body.get("avg_margin_pct") not in (None, ""):
+        gm = _opt_float(body.get("avg_margin_pct")) / 100.0
+    if gm is not None:
+        if gm > 1:
+            gm = gm / 100.0
+        if not (0.05 <= gm <= 0.95):
+            raise ValueError("Gross margin should be between 5% and 95%.")
+        out["gross_margin"] = round(gm, 4)
+    return out
+
+
+def _save_cost_answers(ws: Path, brand_name: str, costs: dict, by: str) -> list[str]:
+    """Write the cost answers where the rest of the app reads them. Returns the files written."""
+    wrote: list[str] = []
+    wsy = ws / "workspace.yaml"
+    w = (yaml.safe_load(wsy.read_text(encoding="utf-8")) or {}) if wsy.exists() else {}
+    econ = dict(w.get("economics") or {}) if isinstance(w.get("economics"), dict) else {}
+    for k in ("cogs_sheet", "jewellery", "gold_rate_10g", "gold_rate_date", "prepaid_discount", "prepaid_discount_scope", "breakeven_roas"):
+        if k in costs:
+            econ[k] = costs[k]
+    econ["set_in"] = "brand setup wizard"
+    w["economics"] = econ
+    # workspace.yaml gross_margin is the day-1 fallback every break-even reader uses until real SKU costs arrive
+    if costs.get("gross_margin"):
+        w["gross_margin"] = costs["gross_margin"]
+    elif costs.get("breakeven_roas"):
+        w["gross_margin"] = round(1.0 / costs["breakeven_roas"], 4)
+    wsy.write_text(yaml.safe_dump(w, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    wrote.append("workspace.yaml")
+
+    # The setup interview's own answers, so Brand setup > Brand details shows them as answered
+    answers: dict[str, Any] = {}
+    if costs.get("cogs_sheet"):
+        answers.update(cogs_source="google_sheet", cogs_sheet=costs["cogs_sheet"])
+    elif costs.get("gross_margin"):
+        answers.update(cogs_source="margin_estimate", avg_margin_pct=round(costs["gross_margin"] * 100, 1))
+    if "prepaid_discount" in costs:
+        answers["prepaid_discount"] = costs["prepaid_discount"]
+        if costs["prepaid_discount"]:
+            answers["prepaid_discount_scope"] = costs.get("prepaid_discount_scope") or "all_prepaid_orders"
+    if answers:
+        try:
+            from core.pack import intake
+            intake.record(ws, answers, by=by)
+            wrote.append("setup/answers")
+        except Exception:
+            pass
+
+    # Gold: the rate the COGS sheet was costed at, so profit can re-cost when gold moves (cost index, weekly)
+    if costs.get("gold_rate_10g"):
+        weekly = ws / "inputs" / "cost_index_weekly.csv"
+        if not weekly.exists():
+            d = datetime.strptime(costs["gold_rate_date"], "%Y-%m-%d").date()
+            monday = d - timedelta(days=d.weekday())
+            weekly.parent.mkdir(parents=True, exist_ok=True)
+            weekly.write_text(f"week,gold_inr_10g\n{monday.isoformat()},{costs['gold_rate_10g']:g}\n", encoding="utf-8")
+            wrote.append("inputs/cost_index_weekly.csv")
+
+    lines = [f"# Economics: {brand_name}", ""]
+    if costs.get("cogs_sheet"):
+        lines.append(f"- [owner] Product costs (COGS) live in this sheet: {costs['cogs_sheet']}")
+    if costs.get("gold_rate_10g"):
+        lines.append(f"- [owner] The COGS sheet is costed at gold {costs['gold_rate_10g']:g} per 10 g (rate of {costs['gold_rate_date']}).")
+    if "prepaid_discount" in costs:
+        scope = "every prepaid order" if costs.get("prepaid_discount_scope") != "kit_orders" else "orders of the main product"
+        lines.append(f"- [owner] Prepaid discount outside the store: {costs['prepaid_discount']:g} per order, on {scope}.")
+    if costs.get("breakeven_roas"):
+        lines.append(f"- [owner] Break-even ROAS the owner works to: {costs['breakeven_roas']:g}x (until SKU costs give the real one).")
+    if costs.get("gross_margin"):
+        lines.append(f"- [owner] Rough gross margin: {costs['gross_margin'] * 100:g}%.")
+    if len(lines) > 2:
+        econ_md = ws / "brand_brain" / "09_economics.md"
+        econ_md.parent.mkdir(parents=True, exist_ok=True)
+        if not econ_md.exists() or "[owner]" not in econ_md.read_text(encoding="utf-8", errors="replace"):
+            econ_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            wrote.append("brand_brain/09_economics.md")
+    return wrote
+
 
 @route_post("desk/os/onboard", role="owner", write=True)
 def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
+    """The one add-brand flow (PRD 21 T13). Creates the brand folder the same way `core.pack init` does, connects what
+    the owner gave, and saves the real cost answers. It does not switch brands (the wizard asks first) and it never
+    starts the agent loop: the first sync and the agents start when the owner turns them on."""
+    body = body or {}
     raw_slug = str(body.get("slug") or body.get("brand_id") or "").strip().lower()
-    brand_name = str(body.get("name") or "").strip()
+    brand_name = str(body.get("name") or body.get("brand_name") or "").strip()
     if not raw_slug and brand_name:
         raw_slug = re.sub(r"[^a-z0-9]+", "-", brand_name.lower()).strip("-")[:32]
     if not SAFE_SLUG_RE.match(raw_slug):
-        raise ValueError("Brand slug must be lowercase letters/digits/hyphens (2–36 chars).")
+        raise ValueError("Brand id must be lowercase letters, digits or hyphens (2 to 36 characters).")
     if not brand_name:
         brand_name = raw_slug.replace("-", " ").title()
 
@@ -625,63 +815,76 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
     target = (clients_dir / raw_slug).resolve()
     if clients_dir.resolve() not in target.parents:
         raise ValueError("Invalid brand directory path.")
+    if target.exists():
+        raise ValueError(f"A brand with id {raw_slug!r} already exists. Pick another name or id.")
+    costs = _cost_answers(body)
 
-    (target / "config").mkdir(parents=True, exist_ok=True)
-    (target / "brand_brain").mkdir(parents=True, exist_ok=True)
-    (target / "outputs" / "console").mkdir(parents=True, exist_ok=True)
-
-    currency = str(body.get("currency") or "INR").strip().upper()[:3]
-    store_url = str(body.get("store_url") or "").strip()
-    gross_margin = float(body.get("gross_margin") or 0.55)
-    ws_data = {
-        "name": brand_name,
-        "slug": raw_slug,
-        "currency": currency,
-        "store_url": store_url,
-        "gross_margin": round(max(0.1, min(0.95, gross_margin)), 3),
-        "created_at": _now_iso(),
+    env_in = body.get("env") if isinstance(body.get("env"), dict) else {}
+    secrets = {str(k).strip().upper(): str(v).strip() for k, v in {**env_in, **(body.get("secrets") or {})}.items() if str(v or "").strip()}
+    store_url = str(body.get("store_url") or body.get("website") or "").strip()
+    create_body = {
+        "brand_name": brand_name,
+        "brand_id": raw_slug,
+        "website": store_url,
+        "currency": str(body.get("currency") or "INR").strip().upper()[:3],
+        "market": body.get("market"),
+        "meta_account_id": str(body.get("meta_account_id") or secrets.get("META_AD_ACCOUNT_ID") or "").strip(),
+        "meta_route": body.get("meta_route") or ("api" if secrets.get("META_ACCESS_TOKEN") else "mcp"),
+        # core.pack.setup.STORES has no "other": a store we do not know yet is "unknown"
+        "store_platform": (body.get("store_platform") if body.get("store_platform") not in (None, "", "other") else None)
+        or ("shopify" if secrets.get("SHOPIFY_ACCESS_TOKEN") or body.get("store_domain") else "unknown"),
+        "store_route": body.get("store_route") or "csv_drop",
+        "store_domain": body.get("store_domain") or secrets.get("SHOPIFY_STORE_DOMAIN") or "",
+        "store_api_url": body.get("store_api_url") or "",
+        "costs_route": "google_sheet" if costs.get("cogs_sheet") else (body.get("costs_route") or "csv"),
+        "cogs_sheet": costs.get("cogs_sheet") or "",
+        "shipping_provider": body.get("shipping_provider") or "none",
+        "shipping_via": body.get("shipping_via") or "export",
+        "secrets": {k: v for k, v in secrets.items() if k != "META_AD_ACCOUNT_ID"},
+        "logo_b64": body.get("logo_b64"),
+        "logo_ext": body.get("logo_ext"),
     }
-    (target / "workspace.yaml").write_text(yaml.safe_dump(ws_data, sort_keys=False), encoding="utf-8")
-
-    # Save optional provided API keys into new brand's .env
-    env_keys = body.get("env") if isinstance(body.get("env"), dict) else {}
-    saved_keys: list[str] = []
-    if env_keys:
-        from core.console import control_plane_routes as cpr
-        clean_updates = {str(k).strip().upper(): str(v).strip() for k, v in env_keys.items() if str(v).strip()}
-        if clean_updates:
-            saved_keys = cpr._write_env_updates(target / ".env", clean_updates)
-
-    # Seed Brand Brain starter
-    bb_file = target / "brand_brain" / "01_brand_identity.md"
-    if not bb_file.exists():
-        bb_file.write_text(
-            f"# {brand_name} — Brand Identity\n\n- Store URL: {store_url or 'TBD'}\n- Currency: {currency}\n- Target Gross Margin: {int(gross_margin * 100)}%\n",
-            encoding="utf-8",
-        )
-
-    # Seed default Agent OS config & initial cycle
-    from core.orchestrator import agent_os
-    agent_os.run_orchestrator_cycle(target)
+    from core.pack import setup as pack_setup
+    from core.pack.agency import Agency
+    ag = Agency(clients_dir.parent)
+    try:
+        was_active = ag.active()
+    except Exception:
+        was_active = None
+    created = pack_setup.create_brand_from_ui(clients_dir.parent, create_body)
+    # create_brand_from_ui makes the new brand the active one on disk; the wizard asks before switching, so put the
+    # brand the console is showing back until the owner chooses "Open the new brand" (POST /api/brands/switch).
+    if was_active and was_active != created.get("brand"):
+        try:
+            ag.switch(was_active)
+        except Exception:
+            pass
+    ws = clients_dir / str(created["brand"])
+    wrote = _save_cost_answers(ws, brand_name, costs, str((ctx or {}).get("by") or "owner"))
 
     record_audit(
         root,
-        actor=ctx.get("by", "owner"),
+        actor=(ctx or {}).get("by", "owner"),
         kind="brand_onboard",
         target=raw_slug,
-        summary=f"Onboarded new brand '{brand_name}' ({raw_slug}) via UI wizard",
-        after={"slug": raw_slug, "currency": currency, "keys_saved": len(saved_keys)},
+        summary=f"Added brand '{brand_name}' ({raw_slug}) with the Brand Setup Wizard",
+        after={"slug": raw_slug, "currency": create_body["currency"], "keys_saved": len(created.get("saved_keys") or []),
+               "costs": sorted(k for k in costs if k != "jewellery")},
     )
+    asked = [k for k in ("cogs_sheet", "gold_rate_10g", "prepaid_discount", "breakeven_roas", "gross_margin") if k in costs]
     return {
         "ok": True,
         "brand_id": raw_slug,
         "name": brand_name,
-        "saved_keys": saved_keys,
+        "saved_keys": created.get("saved_keys") or [],
+        "costs": costs,
+        "wrote": wrote,
+        "agent_loop_started": False,
         "steps_completed": [
-            "Workspace & economics initialized",
-            f"Saved {len(saved_keys)} API credentials privately to .env",
-            "Seeded canonical Brand Brain identity doc",
-            "Bootstrapped Specialist -> Orchestrator -> Comms daily loop",
+            "Brand folder, Brand Brain starter files and connections created",
+            f"Saved {len(created.get('saved_keys') or [])} keys privately to the brand's .env",
+            f"Saved {len(asked)} cost answer{'s' if len(asked) != 1 else ''}" + (f" ({', '.join(a.replace('_', ' ') for a in asked)})" if asked else " (add them later in Brand setup)"),
+            "The agents stay off until you run the first sync and turn them on",
         ],
     }
 

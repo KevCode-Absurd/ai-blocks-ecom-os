@@ -1,19 +1,27 @@
-"""Console desk routes for Cross-Domain Coherence & Closed-Loop Intelligence Bus (PRD-05).
+"""Console desk routes for Coherence v2 (PRD 21, T8) and the shared scraper layer (T7).
 
-Routes:
-  GET  /api/desk/coherence/state      Latest account coherence scorecard, mismatches & loop events
+Coherence:
+  GET  /api/desk/coherence/state      Baseline status, last check, flags with quotes, legacy flags. Read only: opening
+                                      the screen never runs a check or fetches a page.
   GET  /api/desk/coherence/summary    Fast cross-desk summary for Copilot & desk header badges
-  POST /api/desk/coherence/run        Run account-wide Ad <-> Targeting <-> LP coherence audit
-  POST /api/desk/coherence/pair       Score an ad/targeting/LP pair on demand
-  POST /api/desk/coherence/resolve    Mark a mismatch resolved & log learning to Brand Brain
+  POST /api/desk/coherence/check      Check now: {scope: auto|baseline|new, creative_ids?, max_units?, wait?}.
+                                      Runs in the background unless wait is true.
+  POST /api/desk/coherence/run        Older name for check (scope auto)
+  POST /api/desk/coherence/resolve    {flag_id, note}
+  POST /api/desk/coherence/dismiss    {flag_id, reason}  (a reason is required)
+  POST /api/desk/coherence/settings   {engine: auto|claude|gemini, claude_model?, gemini_model?}
   POST /api/desk/coherence/event      Record a cross-desk event to loop_events.jsonl
+
+Scraper layer (used by Influencers and by Coherence to read landing pages):
+  GET  /api/desk/scrapers/state       Provider, readiness, keys present (never values), recent runs and credits
+  POST /api/desk/scrapers/save        {provider: firecrawl|apify|mcp, max_pages_per_run?, mcp_tool_prefix?}
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
+from core.connect import scrapers
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
 from core.engine import coherence
@@ -38,85 +46,59 @@ def get_coherence_summary(root: Path, q: dict, ctx: dict) -> dict:
 get_coherence_summary.short = True
 
 
+def _start_check(root: Path, body: dict) -> dict:
+    body = body or {}
+    scope = str(body.get("scope") or "auto").strip().lower()
+    if scope not in ("auto", "baseline", "new"):
+        raise ValueError("scope must be auto, baseline or new")
+    ids = [str(x) for x in (body.get("creative_ids") or []) if str(x).strip()] if isinstance(body.get("creative_ids"), list) else []
+    if scope == "new" and not ids:
+        raise ValueError("Give creative_ids to check new creatives")
+    max_units = body.get("max_units")
+    kw: dict = {"scope": scope, "creative_ids": ids or None,
+                "max_units": int(max_units) if str(max_units or "").isdigit() and int(max_units) > 0 else None}
+    if body.get("wait"):
+        res = coherence.run_check(root, **kw)
+        return {"ok": True, "started": False, "result": res, "state": coherence.get_coherence_state(root)}
+    return coherence.start_job(root, **kw)
+
+
+@route_post("desk/coherence/check", role="editor", write=True)
+def post_coherence_check(root: Path, body: dict, ctx: dict) -> dict:
+    return _start_check(root, body)
+
+
 @route_post("desk/coherence/run", role="editor", write=True)
 def post_coherence_run(root: Path, body: dict, ctx: dict) -> dict:
-    body = body or {}
-    max_pairs = int(body.get("max_pairs") or 8)
-    use_gemini = bool(body.get("use_gemini") or body.get("deep_gemini"))
-    fetch_live = bool(body.get("fetch_live", False))
-    state = coherence.run_account_coherence(
-        root,
-        max_pairs=max_pairs,
-        use_gemini=use_gemini,
-        fetch_live=fetch_live,
-    )
-    return {
-        "ok": True,
-        "state": state,
-        "loop_events": coherence.list_loop_events(root, limit=40),
-        "summary": coherence.cross_desk_summary(root),
-    }
-
-
-@route_post("desk/coherence/pair", role="editor", write=True)
-def post_coherence_pair(root: Path, body: dict, ctx: dict) -> dict:
-    body = body or {}
-    ad_copy = str(body.get("ad_copy") or "").strip()
-    targeting = str(body.get("targeting") or "").strip()
-    if not ad_copy and not targeting:
-        raise ValueError("Provide ad_copy or targeting to score coherence")
-
-    lp_text = str(body.get("lp_text") or "").strip()
-    lp_title = str(body.get("lp_title") or "").strip()
-    lp_url = str(body.get("lp_url") or "").strip()
-    page_id = str(body.get("page_id") or "").strip()
-
-    if page_id and (".." in page_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}", page_id)):
-        raise ValueError("page_id is not a valid id")
-    if page_id and not lp_text:
-        html_path = Path(root) / "outputs" / "landing_desk" / "pages" / f"{page_id}.html"
-        if html_path.is_file():
-            ext_title, ext_text = coherence._extract_from_html(
-                html_path.read_text(encoding="utf-8", errors="replace")
-            )
-            lp_title = lp_title or ext_title
-            lp_text = ext_text
-
-    if lp_url and not lp_text:
-        res_url, ext_title, ext_text = coherence.resolve_lp_for_pair(
-            root,
-            lp_url,
-            ad_copy,
-            fetch_live=bool(body.get("fetch_live", False)),
-        )
-        lp_url = res_url or lp_url
-        lp_title = lp_title or ext_title
-        lp_text = ext_text
-
-    use_gemini = bool(body.get("use_gemini") or body.get("deep_gemini"))
-    pair = coherence.score_pair(
-        root,
-        ad_copy=ad_copy,
-        targeting=targeting,
-        lp_text=lp_text,
-        lp_title=lp_title,
-        lp_url=lp_url,
-        ad_name=str(body.get("ad_name") or "On-Demand Check").strip(),
-        campaign_name=str(body.get("campaign_name") or "Pair Checker").strip(),
-        use_gemini=use_gemini,
-    )
-    return {"ok": True, "pair": pair}
+    return _start_check(root, {**(body or {}), "scope": "auto"})
 
 
 @route_post("desk/coherence/resolve", role="editor", write=True)
 def post_coherence_resolve(root: Path, body: dict, ctx: dict) -> dict:
     body = body or {}
-    mismatch_id = str(body.get("mismatch_id") or body.get("id") or "").strip()
-    if not mismatch_id:
-        raise ValueError("Missing field: mismatch_id")
-    note = str(body.get("note") or "").strip()
-    resolved_by = str(body.get("resolved_by") or (ctx or {}).get("by") or "owner").strip()
-    return coherence.resolve_mismatch(root, mismatch_id, note=note, resolved_by=resolved_by)
+    fid = str(body.get("flag_id") or body.get("mismatch_id") or body.get("id") or "").strip()
+    if not fid:
+        raise ValueError("Missing field: flag_id")
+    by = str((ctx or {}).get("by") or body.get("resolved_by") or "owner").strip()
+    return coherence.resolve_flag(root, fid, note=str(body.get("note") or "").strip(), by=by)
+
+
+@route_post("desk/coherence/dismiss", role="editor", write=True)
+def post_coherence_dismiss(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    fid = str(body.get("flag_id") or body.get("id") or "").strip()
+    if not fid:
+        raise ValueError("Missing field: flag_id")
+    by = str((ctx or {}).get("by") or "owner").strip()
+    return coherence.dismiss_flag(root, fid, reason=str(body.get("reason") or "").strip(), by=by)
+
+
+@route_post("desk/coherence/settings", role="owner", write=True)
+def post_coherence_settings(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    coherence.save_coherence_settings(root, engine=body.get("engine"), claude_model=body.get("claude_model"),
+                                      gemini_model=body.get("gemini_model"))
+    return {"ok": True, "engine": coherence.engine_status(root)}
 
 
 @route_post("desk/coherence/event", role="editor", write=True)
@@ -138,3 +120,26 @@ def post_coherence_event(root: Path, body: dict, ctx: dict) -> dict:
         details=details,
     )
     return {"ok": True, "event": ev, "loop_events": coherence.list_loop_events(root, limit=40)}
+
+
+# ------------------------------------------------------------------ scraper layer (shared by Influencers and Coherence)
+
+@route_get("desk/scrapers/state")
+def get_scrapers_state(root: Path, q: dict, ctx: dict) -> dict:
+    return scrapers.status(root)
+
+
+get_scrapers_state.nocache = True
+
+
+@route_post("desk/scrapers/save", role="owner", write=True)
+def post_scrapers_save(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    mp = body.get("max_pages_per_run")
+    return scrapers.save_settings(
+        root,
+        provider=body.get("provider"),
+        max_pages_per_run=int(mp) if mp not in (None, "") else None,
+        mcp_tool_prefix=body.get("mcp_tool_prefix") or None,
+        by=str((ctx or {}).get("by") or "owner"),
+    )

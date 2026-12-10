@@ -76,6 +76,12 @@
 .k-status.k-good > i { background:var(--up); } .k-status.k-bad > i { background:var(--down); } .k-status.k-attention > i { background:var(--warn); }
 .k-tnote { display:inline-flex; align-items:center; gap:6px; font:400 12px var(--sans); color:var(--muted); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .k-tnote svg { width:13px; height:13px; flex:none; fill:none; stroke:var(--warn); stroke-width:2; }
+/* the side column is narrow: a long status or note wraps instead of being cut off at the card's edge */
+.k-tside .k-status { white-space:normal; align-items:flex-start; line-height:1.35; max-width:100%; }
+.k-tside .k-status > i { margin-top:5px; }
+.k-tside .k-status > .k-help { margin-top:1px; }
+.k-tside .k-tnote { white-space:normal; align-items:flex-start; line-height:1.4; }
+.k-tside .k-tnote svg { margin-top:2px; }
 .k-tact { display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
 .k-ta svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .k-say { display:none; }   /* old sentence: never printed (it lives in the status (i)) */

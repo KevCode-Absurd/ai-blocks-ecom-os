@@ -1,17 +1,25 @@
-/* Agent Command (#agent-os): Specialist Agents -> Orchestrator -> Comms Agent + Closed Daily Loop. */
+/* Agents (#agent-os), a tab of the Board place (PRD 21): the agent roster. Who does what, which model each uses, when it
+   runs, who receives its briefs, and what the board says about it (cards waiting, done, rejected; rules the owner taught
+   it). No approve buttons here: every proposal is a card on the Agent Board (#board), where it is approved or rejected.
+   Reads GET /api/desk/agents/overview (reads only: the cycle runs on the board's "Ask agents for ideas" or nightly).
+   Writes POST /api/desk/agents/save and /api/desk/agents/recipient. Styles: agent_os.css (aos-). */
 (() => {
   "use strict";
   const UI = window.UI;
   const K = window.K;
   if (!UI || !K) return;
-  const { h, fmt, toast } = UI;
+  const { h, toast } = UI;
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.3 15.8M13.2 7.2l4.5 8.6M7.5 18h9"/></svg>';
+  const AUTONOMY = { ask: "Asks before acting", observe: "Observes and reports", auto: "Auto within limits" };
+  const CHANNEL = { in_app: "In the app", email: "Email", slack: "Slack", whatsapp: "WhatsApp" };
+  const S = { data: null };
 
-  const S = {
-    role: "founder",
-    data: null,
-  };
+  function when(iso) {
+    if (!iso) return null;
+    const d = new Date(iso);
+    return Number.isNaN(+d) ? String(iso) : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
 
   async function render(el, ctx) {
     const api = ctx.api || UI.api;
@@ -19,22 +27,8 @@
     K.skeleton(el, "dashboard");
 
     async function load() {
-      S.data = await api("/api/desk/agents/overview");
+      S.data = await api("/api/desk/agents/overview", { fresh: true });
       draw();
-    }
-
-    async function runCycle(btn) {
-      if (btn) { btn.disabled = true; btn.textContent = "Running cycle…"; }
-      try {
-        const r = await api("/api/desk/agents/run-cycle", { method: "POST", body: {} });
-        if (S.data) S.data.loop = r.loop;
-        toast("Orchestrator & Comms cycle refreshed with live Simulator replies.", "ok");
-        draw();
-      } catch (e) {
-        toast(e.message, "err");
-      } finally {
-        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = "Run Orchestrator Cycle"; }
-      }
     }
 
     function openEditAgent(ag) {
@@ -172,273 +166,68 @@
       });
     }
 
-    async function decideAction(actionId, decision) {
-      let reason = "";
-      if (decision === "rejected") {
-        reason = prompt("Why dismiss this? (Saved to Orchestrator memory so agents learn):") || "";
-      }
-      try {
-        const r = await api("/api/desk/agents/feedback", {
-          method: "POST",
-          body: { kind: "decision", action_id: actionId, decision, reason },
-        });
-        S.data.loop = r.loop;
-        toast(decision === "approved" ? "Approved & logged to Orchestrator ledger." : "Dismissed — feedback saved to agent memory.", "ok");
-        draw();
-      } catch (e) { toast(e.message, "err"); }
+    function stat(label, n, href) {
+      const st = { display: "inline-flex", gap: "4px", alignItems: "baseline", fontSize: "11.5px", color: "var(--muted)", textDecoration: "none" };
+      const kids = [h("b", { style: { color: "var(--text)", fontWeight: "600" } }, String(n || 0)), h("span", null, label)];
+      return href && n ? h("a", { class: "aos-stat", href, style: st }, ...kids) : h("span", { class: "aos-stat", style: st }, ...kids);
+    }
+
+    function agentCard(ag) {
+      const b = (S.data.board || {})[ag.id] || {};
+      const link = "#board?agent=" + encodeURIComponent(ag.id);
+      const card = h("div", { class: ["aos-agent", ag.tier === "orchestrator" && "orch", ag.enabled === false && "off"] },
+        h("div", { class: "aos-ag-top" }, h("span", { class: "aos-ag-name" }, ag.name),
+          h("button", { type: "button", class: "btn text sm", onclick: () => openEditAgent(ag) }, "Edit")),
+        h("div", { class: "aos-ag-meta" },
+          h("span", null, ag.domain || ""), h("span", null, "· " + (ag.model || "no model")), h("span", null, "· " + (ag.schedule || "no schedule")),
+          h("span", null, "· " + (AUTONOMY[ag.autonomy] || ag.autonomy || "")), ag.enabled === false ? h("span", null, "· off") : null),
+        ag.mandate ? h("p", { class: "aos-ag-mandate" }, ag.mandate) : null,
+        h("div", { class: "aos-stats", style: { display: "flex", flexWrap: "wrap", gap: "4px 12px", marginTop: "4px" } },
+          stat("waiting", b.proposed, link), stat("working", (b.approved || 0) + (b.executing || 0), link), stat("done", b.done, link),
+          stat("rejected", b.rejected, link), stat(b.rules === 1 ? "rule taught" : "rules taught", b.rules)),
+        h("a", { class: "aos-link", href: link, style: { fontSize: "12px", color: "var(--text-2)" } }, "See its cards on the board →"));
+      return card;
     }
 
     function draw() {
-      const cfg = (S.data && S.data.config) || { agents: [], recipients: [] };
-      const loop = (S.data && S.data.loop) || { prioritized_actions: [], role_briefs: {}, yesterday: {}, eod_feedback: [] };
-      const agents = cfg.agents || [];
-      const specialists = agents.filter((a) => a.tier === "specialist");
-      const orch = agents.find((a) => a.tier === "orchestrator");
-      const comms = agents.find((a) => a.tier === "comms");
-      const briefs = loop.role_briefs || {};
-      const activeBrief = briefs[S.role] || briefs.founder || { yesterday_points: [], executed_yesterday: [], proposed_today: [], concise_headline: "" };
-      const waitingActions = (loop.prioritized_actions || []).filter((a) => a.status === "waiting");
-      const totalStake = waitingActions.reduce((s, a) => s + (+a.monthly_impact || 0), 0);
-
-      const header = K.takeaway({
-        verdict: waitingActions.length ? "attention" : "good",
-        status: `${specialists.filter((a) => a.enabled).length} specialists → Orchestrator → Comms`,
-        numbers: [
-          { id: "aos-spec", label: "Specialists", value: `${specialists.filter((a) => a.enabled).length}/${specialists.length}`, sub: "1 per channel" },
-          { id: "aos-prop", label: "Prioritized today", value: String(waitingActions.length), sub: `${(loop.prioritized_actions || []).length} total ranked` },
-          { id: "aos-stake", label: "Profit at stake", num: totalStake, fmt: (v) => fmt.inr(v) + "/mo", sub: "Simulator scored" },
-          { id: "aos-rec", label: "Comms routes", value: String((cfg.recipients || []).filter((r) => r.enabled).length), sub: "role-scoped briefs" },
-        ],
-        action: { label: "Run Orchestrator Cycle", onClick: (e) => runCycle(e && e.currentTarget) },
-      });
-
-      // 1. Visual 3-Tier Editable Architecture Card
-      const agentTile = (ag, extraCls = "") => h("button", {
-        type: "button",
-        class: ["aos-agent", extraCls, !ag.enabled && "off"],
-        onclick: () => openEditAgent(ag),
-      },
-      h("div", { class: "aos-ag-top" },
-        h("span", { class: "aos-ag-name" }, ag.name),
-        h("span", { class: ["aos-pill", ag.enabled ? "ok" : null] }, ag.enabled ? ag.autonomy : "off")),
-      h("div", { class: "aos-ag-meta" }, h("span", null, ag.domain), h("span", null, "·"), h("span", null, ag.schedule)),
-      h("div", { class: "aos-ag-mandate" }, ag.mandate));
-
-      const topoCard = h("section", { class: "aos-card" },
+      const cfg = S.data.config || { agents: [], recipients: [] };
+      const loop = S.data.loop || {};
+      const others = Object.keys(S.data.board || {}).filter((id) => !cfg.agents.some((a) => a.id === id));
+      const roster = h("section", { class: "aos-card" },
         h("div", { class: "aos-hd" },
-          h("div", null,
-            h("h3", null, "Multi-Agent Architecture (Click any agent to edit)"),
-            h("p", { class: "aos-sub" }, "Each domain has one dedicated Specialist. Only the Orchestrator ranks priorities; only the Comms Agent talks to people.")),
-          h("a", { class: "btn line sm", href: "#control-center" }, "Edit APIs, .env & MCPs →")),
-        h("div", { class: "aos-topo" },
-          h("div", { class: "aos-tier" },
-            h("div", { class: "aos-tier-h" }, h("span", null, "1 · Specialist Agents"), h("span", null, `${specialists.length} domains`)),
-            h("div", { class: "aos-spec-grid" }, specialists.map((a) => agentTile(a)))),
-          h("div", { class: "aos-tier" },
-            h("div", { class: "aos-tier-h" }, h("span", null, "2 · Coordinator"), h("span", null, "Ranks by ₹ + Sim")),
-            orch ? agentTile(orch, "orch") : null,
-            h("div", { style: { fontSize: "11.5px", color: "var(--muted)", marginTop: "auto", padding: "8px", borderRadius: "6px", background: "var(--panel)", border: "1px solid var(--line)" } },
-              "Merges every specialist's findings, attaches 30d Simulator forecasts, resolves cross-channel conflicts, and hands one ranked packet to Comms.")),
-          h("div", { class: "aos-tier" },
-            h("div", { class: "aos-tier-h" }, h("span", null, "3 · Comms Agent"), h("span", null, "Pure routing")),
-            comms ? agentTile(comms) : null,
-            h("div", { style: { fontSize: "11.5px", color: "var(--muted)", marginTop: "auto", padding: "8px", borderRadius: "6px", background: "var(--panel)", border: "1px solid var(--line)" } },
-              "Routes Meta items to the Meta Media Buyer, Google items to the Google Media Buyer, and blended P&L + top moves to the Founder."))));
-
-      // 2. Closed Daily Loop & Role-Routed Comms Preview
-      const roleTabs = h("div", { class: "aos-roles", role: "tablist" }, [
-        ["founder", "Founder Brief"],
-        ["meta_buyer", "Meta Media Buyer"],
-        ["google_buyer", "Google Media Buyer"],
-        ["creative_ops", "Creative & Ops"],
-      ].map(([rk, lbl]) => h("button", {
-        type: "button",
-        role: "tab",
-        class: ["aos-role", S.role === rk && "on"],
-        onclick: () => { S.role = rk; draw(); },
-      }, lbl)));
-
-      const ydayBox = h("div", { class: "aos-box" },
-        h("div", { class: "aos-box-h" },
-          h("h4", null, `1 · What Happened Yesterday (${activeBrief.day || "latest"})`),
-          h("span", { class: "aos-pill" }, activeBrief.recipient || S.role)),
-        (activeBrief.yesterday_points && activeBrief.yesterday_points.length)
-          ? h("ul", { class: "aos-bullets" }, activeBrief.yesterday_points.map((pt) => h("li", null, pt)))
-          : h("p", { class: "aos-sub" }, "No synced performance points yet for this role."));
-
-      const execBox = h("div", { class: "aos-box" },
-        h("div", { class: "aos-box-h" },
-          h("h4", null, "2 · What Agents Did Yesterday"),
-          h("span", { class: "aos-pill" }, `${(activeBrief.executed_yesterday || []).length} logged`)),
-        (activeBrief.executed_yesterday && activeBrief.executed_yesterday.length)
-          ? h("ul", { class: "aos-bullets" }, activeBrief.executed_yesterday.map((ex) =>
-              h("li", null, h("b", null, ex.status.toUpperCase()), " ", ex.id, ex.note ? ` — ${ex.note}` : "", h("span", { style: { color: "var(--muted)" } }, ` (${ex.at})`))))
-          : h("p", { class: "aos-sub" }, "No live changes executed yesterday (dry run or waiting on owner approval). Every approved decision is logged here automatically."));
-
-      const propList = (activeBrief.proposed_today || []).length
-        ? h("div", { class: "aos-actions" }, (activeBrief.proposed_today || []).map((a, idx) => {
-            const prCls = String(a.priority || "P2").toLowerCase();
-            const sim = a.simulator_reply || {};
-            const decided = a.status === "approved" || a.status === "rejected" || a.status === "held";
-            return h("div", { class: ["aos-act-card", prCls] },
-              h("div", { class: "aos-act-top" },
-                h("div", null,
-                  h("div", { class: "aos-act-title" }, `${idx + 1}. ${a.title}`),
-                  h("div", { class: "aos-act-why" }, a.why)),
-                h("div", { class: "aos-pills" },
-                  h("span", { class: ["aos-pill", prCls] }, a.priority || "P2"),
-                  h("span", { class: "aos-pill" }, a.specialist_name || a.specialist_id),
-                  a.monthly_impact > 0 ? h("span", { class: "aos-pill ok num" }, `${fmt.inr(a.monthly_impact)}/mo`) : null,
-                  sim.fatigue_half_life_days ? h("span", { class: "aos-pill num" }, `~${sim.fatigue_half_life_days}d half-life`) : null,
-                  decided ? h("span", { class: ["aos-pill", a.status === "approved" ? "ok" : null] }, a.status) : null)),
-              sim.summary ? h("div", { class: "aos-sim-reply" },
-                h("span", null, sim.summary),
-                h("span", { class: "aos-pill" }, `Confidence: ${sim.confidence || "Medium"}`)) : null,
-              h("div", { class: "aos-btns" },
-                !decided ? h("button", { type: "button", class: "btn primary sm", onclick: () => decideAction(a.id, "approved") }, "Approve") : null,
-                !decided ? h("button", { type: "button", class: "btn line sm", onclick: () => decideAction(a.id, "rejected") }, "Dismiss + Teach") : null,
-                h("a", { class: "btn text sm", href: a.next_route || "#simulator" }, "Inspect in Simulator →")));
-          }))
-        : h("p", { class: "aos-sub" }, "Nothing pending for this role right now.");
-
-      // Stage 14: Natural-Language Reply Bar + Live Comms Delivery
-      const nlReplyIn = h("input", { class: "field", type: "text", placeholder: 'Reply to Comms Agent (e.g. "YES 1 2, hold 3, reject 4")' });
-      const nlReplyBar = h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "10px" } },
-        h("div", { style: { flex: "1", minWidth: "240px" } }, nlReplyIn),
-        h("button", {
-          type: "button", class: "btn primary sm",
-          onclick: async () => {
-            if (!nlReplyIn.value.trim()) { toast("Type a reply like 'YES 1, hold 2'.", "warn"); return; }
-            try {
-              const r = await api("/api/desk/agents/comms/reply", { method: "POST", body: { text: nlReplyIn.value.trim(), role: S.role } });
-              S.data.loop = r.loop;
-              toast(r.message, "ok");
-              draw();
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }, "Execute Reply"),
-        h("button", {
-          type: "button", class: "btn line sm",
-          onclick: async (ev) => {
-            const btn = ev.currentTarget;
-            if (btn) btn.disabled = true;
-            try {
-              const r = await api("/api/desk/agents/comms/deliver", { method: "POST", body: { role: S.role } });
-              toast(r.receipt?.note || "Brief delivered.", "ok", { ms: 5000 });
-            } catch (e) { toast(e.message, "err"); }
-            finally { if (btn && btn.isConnected) btn.disabled = false; }
-          },
-        }, `Send ${activeBrief.recipient || "Role"} Brief`));
-
-      // Stage 15: EOD Calibration Strip
-      const cal = loop.calibration || null;
-      const calRow = h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", paddingTop: "6px", borderTop: "1px solid var(--line)" } },
-        h("span", { class: "aos-sub num" },
-          cal
-            ? `Calibration (${cal.day || "latest"}): ${cal.accuracy_pct}% forecast accuracy · MAE ${cal.mae_roas}× ROAS · Specialist weight ${cal.confidence_weight}`
-            : "Run EOD Calibration to compare yesterday's Simulator forecasts against actual warehouse ROAS and tune agent weights."),
-        h("button", {
-          type: "button", class: "btn line sm",
-          onclick: async (ev) => {
-            const btn = ev.currentTarget;
-            if (btn) btn.disabled = true;
-            try {
-              const r = await api("/api/desk/agents/calibrate", { method: "POST", body: {} });
-              S.data.loop = r.loop;
-              S.data.config = r.config;
-              toast(`Calibrated: ${r.calibration.accuracy_pct}% accuracy (MAE ${r.calibration.mae_roas}×).`, "ok");
-              draw();
-            } catch (e) { toast(e.message, "err"); }
-            finally { if (btn && btn.isConnected) btn.disabled = false; }
-          },
-        }, "Calibrate EOD Model"));
-
-      // 4. EOD Recap & Feedback Capture
-      const workedIn = h("input", { class: "field", type: "text", placeholder: "What worked today? (e.g. UGC video scaled cleanly at 7.2×)" });
-      const didntIn = h("input", { class: "field", type: "text", placeholder: "What didn't work? (e.g. Broad carousel fatigued early)" });
-      const eodBox = h("div", { class: "aos-box" },
-        h("div", { class: "aos-box-h" },
-          h("h4", null, "4 · End-of-Day Recap, Calibration & Feedback Loop"),
-          h("span", { class: "aos-pill" }, `${(loop.eod_feedback || []).length} entries`)),
-        h("div", { class: "aos-eod-form" },
-          h("div", { class: "cc-field" }, h("label", null, "What worked today"), workedIn),
-          h("div", { class: "cc-field" }, h("label", null, "What didn't work / feedback for tomorrow"), didntIn),
-          h("button", {
-            type: "button",
-            class: "btn primary sm",
-            onclick: async () => {
-              if (!workedIn.value.trim() && !didntIn.value.trim()) { toast("Enter an EOD note first.", "warn"); return; }
-              try {
-                const r = await api("/api/desk/agents/feedback", {
-                  method: "POST",
-                  body: { kind: "eod", what_worked: workedIn.value.trim(), what_didnt: didntIn.value.trim() },
-                });
-                S.data.loop = r.loop;
-                toast("EOD feedback saved — Orchestrator will weigh this tomorrow.", "ok");
-                draw();
-              } catch (e) { toast(e.message, "err"); }
-            },
-          }, "Log EOD Recap")),
-        calRow,
-        (loop.eod_feedback && loop.eod_feedback.length)
-          ? h("ul", { class: "aos-bullets" }, loop.eod_feedback.slice().reverse().slice(0, 4).map((e) =>
-              h("li", null,
-                h("b", null, e.day), ": ",
-                e.what_worked ? `Worked: ${e.what_worked}. ` : "",
-                e.what_didnt ? `Didn't work: ${e.what_didnt}.` : "")))
-          : null);
-
-      const dailyCard = h("section", { class: "aos-card" },
+          h("div", null, h("h3", null, "Agents"), h("p", { class: "aos-sub" },
+            loop.never_run ? "The specialists have not been asked for ideas yet. Ask them from the board."
+              : "Last asked for ideas " + (when(loop.generated_at) || "—") + ". Their proposals are cards on the board.")),
+          h("a", { class: "btn line sm", href: "#board" }, "Open the board")),
+        h("div", { class: "aos-spec-grid" }, cfg.agents.map(agentCard)),
+        others.length ? h("p", { class: "aos-sub" }, "Also posting to the board: ",
+          ...others.map((id, i) => [i ? ", " : "", h("a", { href: "#board?agent=" + encodeURIComponent(id) }, id.replace(/_/g, " "))]).flat()) : null);
+      const recips = h("section", { class: "aos-card" },
         h("div", { class: "aos-hd" },
-          h("div", null,
-            h("h3", null, "Comms Agent · Daily Closed-Loop Brief"),
-            h("p", { class: "aos-sub" }, activeBrief.concise_headline || "Crisp daily brief scoped strictly to each role.")),
-          roleTabs),
-        h("div", { class: "aos-loop-grid" }, ydayBox, execBox),
-        h("div", { class: "aos-box" },
-          h("div", { class: "aos-box-h" },
-            h("h4", null, "3 · Today's Prioritized Actions + Simulator Reply"),
-            h("span", { class: "aos-pill" }, `${(activeBrief.proposed_today || []).length} moves`)),
-          propList,
-          nlReplyBar),
-        eodBox);
-
-      // 3. Editable Comms Routing Table
-      const recCard = h("section", { class: "aos-card" },
-        h("div", { class: "aos-hd" },
-          h("div", null,
-            h("h3", null, "Comms Agent Routing (Who Gets What)"),
-            h("p", { class: "aos-sub" }, "Meta reports go to the Meta Media Buyer, Google reports to the Google Media Buyer, and blended P&L to the Founder.")),
-          h("button", { type: "button", class: "btn line sm", onclick: () => openEditRecipient(null) }, "+ Add Recipient")),
-        h("table", { class: "aos-rec-table" },
-          h("thead", null, h("tr", null, ["Recipient", "Role Scope", "Channel", "Destination", "Status", ""].map((t) => h("th", null, t)))),
-          h("tbody", null, (cfg.recipients || []).map((r) =>
-            h("tr", null,
-              h("td", null, h("b", null, r.name)),
-              h("td", null, r.scope_label || r.role),
-              h("td", null, h("span", { class: "aos-pill" }, r.channel || "in_app")),
-              h("td", null, r.address || h("span", { style: { color: "var(--muted)" } }, "In-app brief")),
-              h("td", null, h("span", { class: ["aos-pill", r.enabled ? "ok" : null] }, r.enabled ? "Active" : "Paused")),
-              h("td", { style: { textAlign: "right" } }, h("button", { type: "button", class: "btn text sm", onclick: () => openEditRecipient(r) }, "Edit")))))));
-
-      el.replaceChildren(header, topoCard, dailyCard, recCard);
+          h("div", null, h("h3", null, "Who gets the briefs"), h("p", { class: "aos-sub" }, "Each person gets the brief for their role. Nothing is sent from this screen.")),
+          h("button", { type: "button", class: "btn line sm", onclick: () => openEditRecipient(null) }, "Add a person")),
+        h("table", { class: "t aos-rec-table" },
+          h("thead", null, h("tr", null, ["Name", "Role", "Receives", "Channel", ""].map((x) => h("th", null, x)))),
+          h("tbody", null, (cfg.recipients || []).map((r) => h("tr", { class: r.enabled === false ? "off" : null },
+            h("td", null, r.name), h("td", null, String(r.role || "").replace(/_/g, " ")), h("td", null, r.scope_label || ""),
+            h("td", null, (CHANNEL[r.channel] || r.channel || "") + (r.address ? " · " + r.address : "")),
+            h("td", null, h("button", { type: "button", class: "btn text sm", onclick: () => openEditRecipient(r) }, "Edit")))))));
+      el.replaceChildren(roster, recips);
     }
 
-    try {
-      await load();
-    } catch (e) {
-      el.replaceChildren();
-      K.emptyState(el, { art: "calm", title: "Could not load Agent Command: " + e.message, action: { label: "Retry", onClick: () => render(el, ctx) } });
+    try { await load(); }
+    catch (e) {
+      K.emptyState(el, { art: "calm", title: "Could not load the agents: " + e.message, action: { label: "Retry", onClick: () => render(el, ctx) } });
     }
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "agent-os",
-    label: "Agent Command",
+    label: "Agents",
     icon: ICON,
     render,
-    keywords: "orchestrator comms specialist agents meta google daily brief yesterday simulator feedback",
-    about: "Manage dedicated Specialist Agents (Meta, Google, Store, Retention, Creative, Simulator), the Orchestrator Coordinator, and the role-routed Comms Agent Daily Loop.",
+    keywords: "agents roster models schedules specialists orchestrator comms recipients",
+    about: "The agent roster: who does what, which model each uses, when it runs and who gets its briefs. Their proposals are cards on the Board.",
   });
 })();

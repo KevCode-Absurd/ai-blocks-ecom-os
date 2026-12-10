@@ -48,12 +48,12 @@
 }
 
 .hub-tab:hover {
-  color: var(--ink);
+  color: var(--text);
   background: var(--raise);
 }
 
 .hub-tab[aria-selected="true"] {
-  color: var(--ink);
+  color: var(--text);
   background: var(--panel);
   border-color: var(--line);
   font-weight: 600;
@@ -103,55 +103,55 @@
 }
 
 .hub-subpill:hover {
-  color: var(--ink);
+  color: var(--text);
   border-color: var(--line-strong, var(--line));
   background: var(--raise);
 }
 
 .hub-subpill[aria-pressed="true"] {
-  color: var(--ink);
+  color: var(--text);
   background: var(--raise);
   border-color: var(--violet);
   font-weight: 600;
 }
 
+/* The tab's header: a small heading, one muted subtitle line, the guide links on the heading's right. No box, no chip. */
 .hub-hint-row {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding-top: 6px;
+}
+
+.hub-hint-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
   flex-wrap: wrap;
-  padding: 7px 11px;
-  border-radius: 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  font-size: 12.5px;
-  color: var(--muted);
+  gap: 4px 16px;
+  min-width: 0;
+}
+
+.hub-hint-title {
+  margin: 0;
+  min-width: 0;
+  font: 600 15px/1.3 var(--sans);
+  letter-spacing: -0.005em;
+  color: var(--text);
 }
 
 .hub-hint-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  line-height: 1.4;
-}
-
-.hub-hint-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--raise);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  margin: 0;
+  max-width: 96ch;
+  font: 400 13px/1.45 var(--sans);
+  color: var(--muted);
+  text-wrap: pretty;
 }
 
 .hub-hint-links {
   display: inline-flex;
-  align-items: center;
-  gap: 10px;
+  align-items: baseline;
+  gap: 14px;
   flex-shrink: 0;
 }
 
@@ -159,18 +159,31 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--violet);
+  color: var(--muted);
   font: 500 12px/1.2 var(--sans);
   text-decoration: none;
   white-space: nowrap;
+  transition: color 0.14s ease;
 }
 
-.hub-guide-link:hover {
+.hub-guide-link:hover,
+.hub-guide-link:focus-visible {
+  color: var(--violet);
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
+/* The tab's screen gets the same rhythm as a page outside a hub (app.css .view > .page): its blocks never touch. */
 .hub-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4, 18px);
   min-height: 220px;
+  align-content: start;
+}
+
+.hub-stage > * {
+  min-width: 0;
 }
 
 .hub-loading {
@@ -208,4 +221,11 @@
   .hub-tab[aria-selected="true"]::after {
     bottom: -5px;
   }
+}
+
+/* A tab that opens a card on another screen (Settings > Modules) outlines that card once. */
+.hub-focus {
+  outline: 1px solid var(--violet);
+  outline-offset: 2px;
+  scroll-margin-top: 72px;
 }

@@ -9,8 +9,8 @@
      title    a short title for the tip
      text     one or two plain sentences (grade 8 to 9, no em dashes, no made-up numbers)
 
-   The order follows the data: what the brand made, where the money went, what the AI knows and suggests, the owner's
-   yes, then the many-brands view. */
+   The order follows the data: what the brand made, where the money went, what the AI knows, the Board where every
+   suggestion waits for the owner's yes, then the many-brands view. Screen ids follow hubs.js (old ids redirect). */
 window.TOUR_STEPS = [
   {
     screen: "brand-overview",
@@ -54,16 +54,16 @@ window.TOUR_STEPS = [
     text: "The Brand Brain holds the brand's facts: products, prices, voice and offers. The AI writes only from these facts. When one is missing, it asks instead of guessing.",
   },
   {
-    screen: "agent-os",
-    find: "Multi-Agent Architecture (Click any agent to edit)",
-    title: "The team of agents",
-    text: "Each specialist watches one area. The orchestrator ranks every move by the money at stake. The comms step sends each person only what they need.",
+    screen: "board",
+    find: ["Proposed", "Board"],
+    title: "Nothing changes without your yes",
+    text: "Every desk posts its ideas here as cards. Open a card for its evidence, its risk and how to undo it, then approve or reject. Nothing reaches your ad account on its own.",
   },
   {
-    screen: "actions",
-    find: "Proposals",
-    title: "Nothing changes without your yes",
-    text: "Every suggestion waits here with its evidence, its risk and how to undo it. You approve or reject. Nothing is sent to your ad account on its own.",
+    screen: "agent-os",
+    find: ["Agents", "Roster"],
+    title: "The team of agents",
+    text: "Each agent watches one area and posts cards to the Board. Here you see who does what, which AI model it uses and when it runs.",
   },
   {
     screen: "chat",
@@ -73,7 +73,7 @@ window.TOUR_STEPS = [
   },
   {
     screen: "agency-matrix",
-    find: "Multi-Brand Command Matrix",
+    find: "Brand Portfolio",
     title: "Many brands, one view",
     text: "For agencies: every brand's spend, return and urgent moves side by side. Switch brands with one click. Each brand's data stays in its own folder.",
   },

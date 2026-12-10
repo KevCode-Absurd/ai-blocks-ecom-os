@@ -4,6 +4,8 @@
 // per action, columns Never / Ask / Auto, a share bar of the three on top; Auto asks first and shows the limits; a lock
 // means the action always asks), channels (screens/channels.js), Meta's creative extras, placements, tracking tags, and
 // Appearance (K.appearance: this person's theme, density, numbers, words, range, motion and sidebar).
+// Modules (PRD 21): which modules this brand uses, one switch each, grouped by place (GET /api/desk/modules,
+// POST /api/desk/modules/brand {id, on}; owner only; Settings itself is always on). Who may open which module is on People.
 // Writes: /api/settings/control_mode, /autonomy, /channel, /enhancement. Sending stays off (dry run) whatever is chosen here.
 // Styles: screens/settings.css (prefix settings-).
 (function () {
@@ -324,13 +326,52 @@
       };
     }
 
+    // ------------------------------------------------------------ 5. modules this brand uses (mothership scoping)
+
+    function modulesPanel() {
+      const box = h("div", { class: "settings-mods" }, h("p", { class: "settings-none" }, "Reading the modules…"));
+      api("/api/desk/modules").then((M) => paintModules(box, M), (e) => box.replaceChildren(h("p", { class: "settings-none" }, "Could not read the modules: " + e.message)));
+      return box;
+    }
+    function paintModules(box, M) {
+      const owner = !!M.people;                  // only an owner gets the people map, and only an owner may switch modules
+      const locked = new Set(M.locked || []);
+      const on = M.brand_enabled || {};
+      const all = M.catalog || [];
+      const count = h("span", { class: "settings-cnt num" });
+      const recount = () => { count.textContent = `${all.filter((m) => on[m.id] !== false).length} of ${all.length} on`; };
+      recount();
+      const hubs = [];
+      for (const m of all) { let g = hubs.find((x) => x.id === m.hub); if (!g) hubs.push(g = { id: m.hub, label: m.hub_label || m.hub, mods: [] }); g.mods.push(m); }
+      const group = (g) => h("div", { class: "settings-modg", style: { display: "grid", gap: "6px", marginTop: "12px" } }, h("b", { class: "settings-modh", style: { font: "500 12.5px var(--sans)", color: "var(--muted)" } }, g.label),
+        h("div", { class: "settings-enh" }, g.mods.map((m) => {
+          const isOn = on[m.id] !== false, lock = locked.has(m.id);
+          const input = h("input", { type: "checkbox", role: "switch", checked: isOn || null, disabled: (lock || !owner) || null, "aria-label": `${m.label} (${g.label})` });
+          const lab = h("label", { class: "sw settings-sw" + (isOn ? " on" : ""), title: lock ? "Always on: the way back to switching modules on" : owner ? "" : "Only the owner switches modules" },
+            input, h("i", { "aria-hidden": "true" }), h("span", {}, m.label));
+          input.addEventListener("change", async () => {
+            const v = input.checked;
+            input.disabled = true; lab.classList.toggle("on", v);
+            try { const r = await api("/api/desk/modules/brand", { method: "POST", body: { id: m.id, on: v } }); Object.assign(on, r.brand_enabled || {}); }
+            catch (e) { input.checked = !v; lab.classList.toggle("on", !v); UI.toast(e.message, "err"); input.disabled = false; return; }
+            input.disabled = false;
+            recount();
+            UI.toast(`${m.label} is ${v ? "on" : "off"} for this brand.${v ? "" : " Its screens and data routes are closed to everyone."}`, "ok");
+          });
+          return lab;
+        })));
+      box.replaceChildren(h("div", { class: "settings-share" }, count, owner ? null : h("span", { class: "settings-none" }, " · only the owner changes these")),
+        ...hubs.map(group),
+        h("div", { class: "settings-chrow" }, h("a", { class: "btn text sm", href: "#people" }, "Choose who may open which module")));
+    }
+
     // ------------------------------------------------------------ assemble: the header, then cards whose bodies redraw in place
 
     let L = launch();
     const models = () => (window.ModelsPanel ? window.ModelsPanel(api) : h("p", { class: "settings-none" }, "The models panel did not load. Reload the page."));
     const notify = () => (window.NotificationsPanel ? window.NotificationsPanel(api) : h("p", { class: "settings-none" }, "The notifications panel did not load. Reload the page."));
     const guardrails = () => (window.MetaGuard ? window.MetaGuard.guardrailsPanel(api) : h("p", { class: "settings-none" }, "Meta guardrails unavailable."));
-    const parts = { control: dial, todo: checklist, guardrails, autonomy, notify, channel: channels, models, extras: () => (L = launch()).extras, placements: () => L.placements, utms: () => L.utms };
+    const parts = { control: dial, todo: checklist, guardrails, autonomy, notify, channel: channels, models, modules: modulesPanel, extras: () => (L = launch()).extras, placements: () => L.placements, utms: () => L.utms };
     const bodies = {}, cards = {};
     const DEF = {
       control: { title: "Control mode", span: 8, hero: true, help: "How far the agent goes overall: it only watches, it builds drafts you switch on, or it acts after your yes. Nothing reaches Meta while dry run is on." },
@@ -339,6 +380,7 @@
       autonomy: { title: "What it may do alone", span: 12, help: "Never: it does not do this. Ask: it proposes and waits for your yes. Auto: it acts on its own, within the limits shown. A lock means the action always needs your yes. Money it moves: the agent's own estimate of what each action saves or adds a month." },
       notify: { title: "Notifications", span: 12, help: "What reaches you, and when: one morning brief with everything in priority order, a few alerts that cannot wait, and how often the data refreshes on its own. Saved in the brand's notifications.yaml." },
       channel: { title: "Channels", span: 12, help: "Where the agent writes to you, and where approvals go. Keys go in the brand's .env file; only whether each one is set shows here, never its value." },
+      modules: { title: "Modules", span: 12, help: "The modules this brand uses. A module that is off leaves the menu and its data routes answer no for everyone. Every module is on unless you switch it off here (saved in the brand's modules.yaml). Workspace, Modules and People are always on. Who may open which module is set per person on People." },
       models: { title: "Models", span: 12, help: "Which AI model does each of the agent's jobs: Claude on your plan, Claude by API key, OpenAI, Gemini, DeepSeek or any OpenAI-compatible service. Keys go in the brand's .env; only whether each is set shows here." },
       extras: { title: "Meta's creative extras", span: 12, help: "Meta can change your ads on its own (music, crops, text). Off keeps each ad exactly as made. Applies to new launches." },
       placements: { title: "Placements", span: 6, help: "Where new ads may show. Set in the brand's launch_defaults.yaml." },

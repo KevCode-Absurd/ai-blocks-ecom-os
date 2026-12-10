@@ -17,6 +17,14 @@
   const reqDates = (r) => (r && r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to });
   const qs = (r) => (r && r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "");
 
+  /* PRD-21 T12: opening Overall Brand reads only its numbers. The Brand Brain and coherence pulse (a cross-desk read)
+     loads when the owner clicks Check; nothing here pulls from Meta or runs the agents. */
+  const CUR = { tk: null, d: null };
+  function checkBtn(ctx, label) {
+    return h("button", { type: "button", class: "btn text sm", title: "Read Brand Brain and coherence now (files on this computer only)",
+      onclick: (ev) => { ev.stopPropagation(); ev.currentTarget.disabled = true; if (CUR.tk && CUR.tk.isConnected) fillPulse(ctx, CUR.d, CUR.tk, null); } }, label);
+  }
+
   function buildTakeaway(d, ctx) {
     const o = d.overall || {};
     const st = d.store || {};
@@ -124,8 +132,8 @@
         group: "OS Pulse",
         make: () => ({
           label: K.label("Coherence Score", "5-dimension alignment across Ad Copy, Targeting, and Landing Pages."),
-          value: pulse.pending ? h("span", { class: "k-kpi-line", "aria-label": "Loading coherence score" }) : (coh.audited && coh.score != null ? `${coh.score}%` : "Not audited"),
-          sub: pulse.pending ? "Checking alignment" : (coh.audited ? (coh.open_mismatches ? `${coh.open_mismatches} open` : "Aligned") : "Run audit"),
+          value: pulse.pending ? checkBtn(ctx, "Check coherence") : (coh.audited && coh.score != null ? `${coh.score}%` : "Not audited"),
+          sub: pulse.pending ? "Not read on open" : (coh.audited ? (coh.open_mismatches ? `${coh.open_mismatches} open` : "Aligned") : "Run audit"),
         }),
       },
       {
@@ -135,8 +143,8 @@
         group: "OS Pulse",
         make: () => ({
           label: K.label("Brand Brain", "Grounding score across the 9 canonical Brand Brain documents."),
-          value: pulse.pending ? h("span", { class: "k-kpi-line", "aria-label": "Loading Brand Brain score" }) : (bb.score != null ? `${bb.score}/100` : DASH),
-          sub: pulse.pending ? "Checking docs" : `${bb.files_ok || 0}/${bb.files_total || 9} files`,
+          value: pulse.pending ? checkBtn(ctx, "Check Brand Brain") : (bb.score != null ? `${bb.score}/100` : DASH),
+          sub: pulse.pending ? "Not read on open" : `${bb.files_ok || 0}/${bb.files_total || 9} files`,
         }),
       },
       {
@@ -225,7 +233,7 @@
         verdict,
         action: { label: "Diagnose Drop", onClick: () => window.MetaGuard && window.MetaGuard.openDiagnose(ctx) },
       },
-      loading: Boolean(pulse.pending),
+      loading: false,   // the pulse is read on demand (checkBtn), so the numbers never wait on it
       verdict,
       status,
       say: sayParts.join(" · ") || "Overall Brand executive view across store revenue, paid media, and net profit.",
@@ -548,7 +556,7 @@
     });
   }
 
-  function buildMorningCoffee(ctx, d, agentData, structData) {
+  function buildMorningCoffee(ctx, d, boardData, structData) {
     const funnels = (structData && structData.funnels) || [];
     const camps = funnels.flatMap((f) => f.campaigns || []);
     const be = (structData && structData.breakeven_roas) || d.breakeven_roas || 2.2;
@@ -556,18 +564,9 @@
     const leaks = camps.filter((c) => c.roas < be && c.spend > 0).sort((a, b) => a.profit - b.profit);
     const topWin = winners[0] || camps[0] || null;
     const topLeak = leaks[0] || null;
-    const moves = ((agentData && agentData.loop && agentData.loop.today_actions) || []).slice(0, 3);
-
-    async function quickApprove(act, btn) {
-      if (btn) { btn.disabled = true; btn.textContent = "Approved"; }
-      try {
-        await ctx.api("/api/desk/agents/feedback", { method: "POST", body: { action_id: act.id, decision: "approved" } });
-        UI.toast(`Approved: ${act.title}`, "ok");
-      } catch (e) {
-        UI.toast(e.message, "err");
-        if (btn) { btn.disabled = false; btn.textContent = "Approve"; }
-      }
-    }
+    // Proposals live only on the Board (PRD-21 section 7): the top waiting cards, each opening the Board.
+    const moves = ((boardData && boardData.cards) || []).filter((c) => c.stage === "proposed")
+      .sort((a, b) => (+b.money_at_stake || 0) - (+a.money_at_stake || 0)).slice(0, 3);
 
     return h("section", { class: "bov-coffee", "aria-label": "Morning Coffee 60-Second Executive Brief" },
       // 1. What Worked
@@ -604,21 +603,19 @@
                 },
               }, "Queue Pause")
             : null,
-          h("a", { class: "btn xs line", href: "#actions" }, "Review Queue →"))),
+          h("a", { class: "btn xs line", href: "#board" }, "Open Board →"))),
       // 3. Top 3 Moves Today
       h("div", { class: "bov-coffee-card" },
         h("div", { class: "bov-coffee-hd" },
-          h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Top Moves Today"),
-          h("span", null, "Orchestrator + Sim")),
+          h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Waiting for your yes"),
+          h("span", null, boardData && boardData.counts ? `${boardData.counts.proposed || 0} on the Board` : "Board")),
         moves.length
           ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
               h("span", { title: m.title }, m.title),
-              m.status === "pending"
-                ? h("button", { type: "button", class: "btn xs primary", onclick: (e) => quickApprove(m, e.currentTarget) }, "Approve")
-                : h("span", { class: "up", style: { fontSize: "11px" } }, m.status))))
-          : h("div", { class: "bov-coffee-sub" }, "No pending proposals  -  run an Orchestrator cycle in Agent Command."),
+              h("a", { class: "btn xs line", href: "#board" }, "Open"))))
+          : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing is waiting. Desks post new cards to the Board." : "Open the Board to see what is waiting."),
         h("div", { class: "bov-coffee-acts" },
-          h("a", { class: "btn xs line", href: "#agent-os" }, "Open Agent Command →"))));
+          h("a", { class: "btn xs line", href: "#board" }, "Open Board →"))));
   }
 
   async function render(el, ctx) {
@@ -665,17 +662,18 @@
     }
 
     const tk = buildTakeaway(d, ctx);
+    CUR.tk = tk; CUR.d = d;
     el.append(tk);
 
     // Executive "Morning Coffee" 60-Second Mode slot (hydrated asynchronously for <50ms paint)
     const coffeeSlot = h("div");
     el.append(coffeeSlot);
     Promise.all([
-      ctx.api("/api/desk/agents/overview").catch(() => null),
+      ctx.api("/api/desk/board").catch(() => null),   // read only: no pull, no agent run (the old agents overview could run the loop)
       ctx.api("/api/desk/os/structure?days=30").catch(() => null),
-    ]).then(([ag, st]) => {
+    ]).then(([bd, st]) => {
       if (!coffeeSlot.isConnected) return;
-      coffeeSlot.replaceWith(buildMorningCoffee(ctx, d, ag, st));
+      coffeeSlot.replaceWith(buildMorningCoffee(ctx, d, bd, st));
     });
 
     const cards = [
@@ -703,7 +701,9 @@
         ? { ...p, desks: [p.desks[0], ...ads, ...p.desks.slice(1)] }
         : { ...(d.os_pulse || {}), pending: false },
     };
-    tk.replaceWith(buildTakeaway(full, ctx));
+    const nextTk = buildTakeaway(full, ctx);
+    tk.replaceWith(nextTk);
+    if (CUR.tk === tk) { CUR.tk = nextTk; CUR.d = full; }
     if (desks && desks.isConnected) desks.replaceChildren(...desksCard(full).childNodes);
   }
 

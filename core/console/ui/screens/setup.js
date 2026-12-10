@@ -5,7 +5,9 @@
    3. The next step with its command to copy. 4. The full checklist (the command behind each row).
    5. For an agency, every brand's progress, one click to switch.
    Reads GET /api/setup and /api/brands. Nothing here writes, except switching brand (POST /api/brands/switch), which
-   only changes which brand the console shows. Styles: screens/setup.css (prefix su-). */
+   only changes which brand the console shows, and the setup interview (POST /api/setup/intake). Adding a brand is the
+   Brand Setup Wizard's job (#onboarding, PRD-21 T13): every "+ Add a new brand" here opens it.
+   Styles: screens/setup.css (prefix su-). */
 (() => {
   "use strict";
   const { h, toast } = window.UI;
@@ -215,7 +217,7 @@
       id: "intake",
       title: "Guided setup interview",
       span: 12,
-      tools: [sub],
+      tools: [sub, h("a", { class: "btn text sm", href: "#onboarding", title: "A new brand is added with the Brand Setup Wizard" }, "Adding another brand?")],
       help: "Answer once up front — questions automatically branch on country, store platform, payments, shipping and Founder mode. Never asks for passwords or keys.",
       body: box,
     });
@@ -253,10 +255,10 @@
         h("p", null, "You can also answer the Guided Setup Interview below, open ", h("a", { href: "#chat" }, "Atlas AI"), ", or run ", h("code", null, "/setup"), " in Claude Code.")) },
     }));
     const cards = [track(c, nextId)];
-    if (br) {
+    if (br) {   // shown with one brand too: "+ Add a new brand" opens the Brand Setup Wizard, the one add-brand flow
       cards.push(K.card({ id: "brands", title: br.agency ? `${br.agency}: brands` : "Your brands", span: 12,
-        help: "Each brand runs in its own isolated workspace. Switch anytime or add a new brand right here.",
-        tools: [h("button", { type: "button", class: "btn primary sm", onclick: () => window.UI.openAddBrand && window.UI.openAddBrand() }, "+ Add a new brand")],
+        help: "Each brand runs in its own isolated workspace. Switch any time. A new brand is added with the Brand Setup Wizard: name, connections and real costs.",
+        tools: [h("a", { class: "btn primary sm", href: "#onboarding" }, "+ Add a new brand")],
         body: h("div", { class: "su-grid" }, ...(br.brands || []).map((b) => {
           const [d, t] = String(b.setup || "0/0").split("/").map(Number);
           const card = h("button", { class: ["su-b", b.id === br.current && "cur", b.ready && "rdy"], type: "button", disabled: b.id === br.current },

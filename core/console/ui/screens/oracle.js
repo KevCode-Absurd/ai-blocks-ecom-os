@@ -520,7 +520,7 @@
         { name: `What the next ${fmt.unit()} earns`, points: cv.points.map((p) => ({ x: p.mult, y: p.marginal_roas })), color: "var(--s4)" },
       ], { yFmt: (y) => rx(y), xFmt: (x) => `${x}× budget`, marks: ok(d.breakeven_roas) ? [{ y: d.breakeven_roas, label: "Break-even" }] : [],
         notes: [ok(cv.best_mult_for_profit) ? { x: cv.best_mult_for_profit, label: "Most profit" } : null].filter(Boolean),
-        height: 180, label: "ROAS and next-unit ROAS by budget", legend: true });
+        height: 180, label: "ROAS and next-unit ROAS by budget", legend: true, dualAxis: false });
       curveCard.append(h("div", { class: "tw" }, h("table", { class: "t or-t or-t-sm" },
         h("thead", null, h("tr", null, h("th", null, "Budget"), h("th", { class: "n" }, "Spend"), h("th", { class: "n" }, "Revenue"), h("th", { class: "n" }, "ROAS"), h("th", { class: "n" }, "Gross profit"))),
         h("tbody", null, cv.points.map((p) => h("tr", { class: p.mult === cv.best_mult_for_profit ? "or-best" : null },

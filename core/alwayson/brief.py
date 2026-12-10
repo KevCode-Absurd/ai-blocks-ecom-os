@@ -236,7 +236,7 @@ def build(root: Path, con=None, today: date | None = None, batch: dict | None = 
               f"  Spend {inr(m.get('spend'))}, Meta sales {inr(m.get('revenue'))}, {_f0(m.get('purchases'))} purchases", ""]
     if asks:
         T += ["HOW TO REPLY", "  Reply to this email in your own words, for example: YES 1 3 · NO 2 because it is our best "
-              "seller this week · YES to all." if batch else "  Approve or reject them in the app: Actions.", ""]
+              "seller this week · YES to all." if batch else "  Approve or reject them in the app: Board.", ""]
     for pr in ("P0", "P1", "P2", "P3", "P4"):
         group = [i for i in shown if i["priority"] == pr]
         if not group:
@@ -248,15 +248,12 @@ def build(root: Path, con=None, today: date | None = None, batch: dict | None = 
             T.append(f"  {label(it)} {tx.get('headline') or it['title']}")
             T.append(f"     {it['agent']} · score {it['score']}/10 (" + ", ".join(f"{lab} {r[k]:.0f}" for k, lab in RUBRIC_LABELS)
                      + ")" + (" · needs your yes" if it.get("needs_yes") else " · you do it in Ads Manager" if it.get("you_do_it") else ""))
-            for f, lab in (("now", "Now"), ("suggest", "We suggest"), ("affects", "What it touches"), ("expect", "What we expect"),
-                           ("at_stake", "Money at stake"), ("upside", "Upside"), ("risks", "Risks"),
-                           ("if_nothing", "If you do nothing"), ("undo", "Undo")):
-                if tx.get(f):
-                    T.append(f"     {lab}: {tx[f]}")
+            from core.orchestrator import explain
+            T += [f"     {x}" if x else "" for x in explain.text_lines(tx, headline=False)]
             T.append("")
     T.append("DATA")
     T += [f"  - {s}" for s in sources]
-    T += ["", "One email a day from your AI team. To change what you get and when: the app, Settings > Notifications."]
+    T += ["", "One message a day from your AI team. To change what you get and when: the app, Settings > Notifications."]
     text = "\n".join(T)
     return {"subject": subject, "text": text,
             "html": _html(brand, day_name, head, settled, rows, roas, live if live_ok else None, shown, w, nums,
@@ -289,7 +286,9 @@ CSS = ("body{margin:0;background:#f6f6f6;font:15px/1.55 -apple-system,Segoe UI,R
        ".row{margin:5px 0}.lab{font-weight:600}.k{color:#666;font-size:13px}.n{display:inline-block;min-width:24px}"
        ".reply{background:#111;color:#fff;border-radius:8px;padding:10px 14px;font-size:14px;margin-top:8px}"
        ".bar{display:inline-block;height:6px;border-radius:3px;background:#111;vertical-align:middle;margin-left:4px}"
-       "ul{margin:4px 0;padding-left:18px}li{margin:3px 0}.foot{color:#888;font-size:12px;margin-top:22px}")
+       "ul{margin:4px 0;padding-left:18px}li{margin:3px 0}.foot{color:#888;font-size:12px;margin-top:22px}"
+       ".sum{margin:6px 0 10px;font-size:15px}table.pc{margin:6px 0}table.pc td{width:50%;padding:4px 10px 4px 0;"
+       "border:0}")
 
 
 def _html(brand, day_name, head, settled, rows, roas, live, shown, w, nums, sources, has_batch, val) -> str:
@@ -315,7 +314,7 @@ def _html(brand, day_name, head, settled, rows, roas, live, shown, w, nums, sour
     if any(i.get("needs_yes") for i in shown):
         H.append("<div class='reply'>" + ("Reply to this email in your own words, for example: <b>YES 1 3</b> · "
                                          "<b>NO 2 because it is our best seller this week</b> · <b>YES to all</b>."
-                                         if has_batch else "Approve or reject the numbered changes in the app: Actions.")
+                                         if has_batch else "Approve or reject the numbered changes in the app: Board.")
                  + "</div>")
     for pr in ("P0", "P1", "P2", "P3", "P4"):
         group = [i for i in shown if i["priority"] == pr]
@@ -334,17 +333,13 @@ def _html(brand, day_name, head, settled, rows, roas, live, shown, w, nums, sour
                      f"<div class='t'><span class='n'>{f'{n}.' if n else ''}</span>{e(tx.get('headline') or it['title'])}</div>"
                      f"<div class='meta'>Score {it['score']}/10 <span class='bar' style='width:{int(it['score'] * 8)}px'></span>"
                      f" &nbsp; {e(scores)}</div>")
-            for f, lab in (("now", "Now"), ("suggest", "We suggest"), ("affects", "What it touches"),
-                           ("expect", "What we expect"), ("at_stake", "Money at stake"), ("upside", "Upside"),
-                           ("risks", "Risks"), ("if_nothing", "If you do nothing"), ("undo", "Undo")):
-                if tx.get(f):
-                    H.append(f"<div class='row'><span class='lab'>{lab}:</span> " + e(str(tx[f])).replace("\n", "<br>")
-                             + "</div>")
+            from core.orchestrator import explain
+            H.append(explain.html_block(tx))
             H.append("</div>")
     if not shown:
         H.append("<h2>Decisions</h2><div>Nothing needs you today.</div>")
     H.append("<h2>Data</h2><ul>" + "".join(f"<li>{e(s)}</li>" for s in sources) + "</ul>")
-    H.append("<div class='foot'>One email a day from your AI team. Scores: revenue, cost, brand, confidence and urgency, "
+    H.append("<div class='foot'>One message a day from your AI team. Scores: revenue, cost, brand, confidence and urgency, "
              "each out of 10. To change what you get and when: the app, Settings &gt; Notifications.</div></div></body></html>")
     return "".join(H)
 

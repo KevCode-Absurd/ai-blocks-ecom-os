@@ -913,6 +913,14 @@
       try { sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp.launch_payload || {})); } catch (e) { /* private */ }
       location.hash = "#launch";
     };
+    const postBp = async (bp, btn) => {
+      btn.disabled = true;
+      try {
+        const r = await S.ctx.api("/api/desk/plan/post", { method: "POST", body: { blueprint_id: bp.id } });
+        btn.textContent = `On the board · ${r.stage}`;
+        UI.toast(r.deduped ? "Already on the board." : "Posted to the board.");
+      } catch (e) { btn.disabled = false; UI.toast(e.message, "err"); }
+    };
     const grid = h("div", { class: "pn-bp-grid" }, bps.map((bp) => h("article", { class: "pn-bp" },
       h("div", { class: "pn-bp-h" },
         h("span", { class: "pn-bp-tag" }, bp.tag || "Blueprint"),
@@ -924,7 +932,12 @@
         h("div", null, h("dt", null, "Placements"), h("dd", null, bp.placements)),
         h("div", null, h("dt", null, "Creatives"), h("dd", null, bp.creative_spec)),
         h("div", null, h("dt", null, "Budget"), h("dd", { class: "num" }, `${fmt.inr(bp.daily_budget)}/day CBO`))),
-      h("button", { type: "button", class: "btn primary sm pn-bp-go", onclick: () => loadBp(bp) }, "Load in Launch →"))));
+      h("div", { class: "pn-bp-actions" },
+        bp.grounded === false
+          ? h("span", { class: "muted", title: "Missing: " + (bp.missing || []).join(", ") }, "Needs account numbers")
+          : h("button", { type: "button", class: "btn primary sm pn-bp-go", disabled: !!bp.board, onclick: (e) => postBp(bp, e.currentTarget) },
+              bp.board ? `On the board · ${bp.board.stage}` : "Post to board"),
+        h("button", { type: "button", class: "btn ghost sm", onclick: () => loadBp(bp) }, "Open in Launch")))));
     return K.card({ id: "pn-blueprints", title: "Ready-to-launch blueprints", sub: "Data-backed campaigns you can pre-fill into Launch Studio in one click", span: 12, body: grid });
   }
 
@@ -1116,7 +1129,7 @@
         const pts = (k) => fz.curve.filter((c) => ok(c[k])).map((c) => ({ x: c.week, y: c[k] }));
         UI.charts.line(box, [{ name: "ROAS", points: pts("roas"), color: "var(--violet)" }, { name: "Click-through rate", points: pts("ctr"), color: "var(--s4)" }],
           { yFmt: (v) => (+v).toFixed(2) + "×", xFmt: (x) => `Week ${x}`, marks: [{ y: 1, label: "Launch" }, { y: fz.decay || 0.7, label: "Faded" }],
-            height: 200, label: "ROAS and click-through rate by week since launch", legend: true });
+            height: 200, label: "ROAS and click-through rate by week since launch", legend: true, dualAxis: false });
       } });
   }
 

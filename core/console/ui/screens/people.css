@@ -5,7 +5,7 @@
 .ppl-list { display:grid; gap:0; }
 .ppl-list .k-empty { padding:var(--sp-4) 0; }
 .ppl-list .k-art svg { width:52px; height:52px; }
-.ppl-row { display:grid; grid-template-columns:32px minmax(0,1fr) 150px 170px auto; align-items:center; gap:var(--sp-3); padding:10px 0; border-top:1px solid var(--line); }
+.ppl-row { display:grid; grid-template-columns:32px minmax(0,1fr) 150px 170px 130px auto; align-items:center; gap:var(--sp-3); padding:10px 0; border-top:1px solid var(--line); }
 .ppl-row:first-child { border-top:0; }
 .ppl-av { width:32px; height:32px; display:grid; place-items:center; border-radius:50%; background:var(--raise); font:600 13px var(--sans); }
 .ppl-email { display:grid; gap:1px; font:500 13px var(--mono); overflow-wrap:anywhere; min-width:0; }
@@ -20,6 +20,20 @@
 .ppl-money small { font:400 11.5px/1.4 var(--sans); }
 .ppl-msel { white-space:nowrap; }
 span.ppl-msel { padding:0 4px; }
+.ppl-add.mods { grid-template-columns:minmax(0,1fr) 150px auto auto; }
+.ppl-mods { white-space:nowrap; }
+span.ppl-mods { padding:0 4px; }
+
+/* the module picker (a modal): every module, or ticks grouped by place */
+.ppl-modpick { display:grid; gap:var(--sp-3); max-height:min(62vh, 560px); overflow:auto; }
+.ppl-mod { display:flex; align-items:center; gap:8px; font:400 13px var(--sans); cursor:pointer; }
+.ppl-mod small { font-size:11px; }
+.ppl-modall { padding-bottom:var(--sp-3); border-bottom:1px solid var(--line); }
+.ppl-modall .num { margin-left:auto; }
+.ppl-modgs { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap:var(--sp-3) var(--sp-4); }
+.ppl-modg { display:grid; gap:4px; margin:0; padding:0; border:0; min-width:0; }
+.ppl-modg legend { padding:0 0 4px; }
+.ppl-mod input:disabled + span { color:var(--muted); }
 
 /* the role ladder */
 .ppl-ladder { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:var(--sp-3); }
@@ -47,6 +61,20 @@ span.ppl-msel { padding:0 4px; }
 @media (max-width:1100px) { .ppl-ladder, .ppl-mx { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @media (max-width:767px) {
   .ppl-row { grid-template-columns:32px minmax(0,1fr); }
-  .ppl-row .ppl-sel, .ppl-row .ppl-msel, .ppl-row .ppl-acts { grid-column:2; justify-content:flex-start; }
-  .ppl-add, .ppl-ladder, .ppl-mx { grid-template-columns:minmax(0,1fr); }
+  .ppl-row .ppl-sel, .ppl-row .ppl-msel, .ppl-row .ppl-mods, .ppl-row .ppl-acts { grid-column:2; justify-content:flex-start; }
+  .ppl-add, .ppl-add.mods, .ppl-ladder, .ppl-mx { grid-template-columns:minmax(0,1fr); }
+}
+
+/* The list sits in a card that can be much narrower than the window (two cards side by side): when the card is too
+   narrow for the six columns, the email keeps the full width and the role, costs, modules and buttons go under it. */
+.ppl-list { container-type:inline-size; }
+@container (max-width: 900px) {
+  .ppl-row { grid-template-columns:32px max-content minmax(0,1fr); row-gap:8px; column-gap:var(--sp-4); }
+  .ppl-row > :nth-child(2) { grid-column:2 / -1; }
+  .ppl-row > :nth-child(3), .ppl-row > :nth-child(5) { grid-column:2; }
+  .ppl-row > :nth-child(n+3) { justify-self:start; justify-content:flex-start; }
+}
+@container (max-width: 360px) {
+  .ppl-row { grid-template-columns:32px minmax(0,1fr); }
+  .ppl-row > :nth-child(n+2) { grid-column:2; }
 }

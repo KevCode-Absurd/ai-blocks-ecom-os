@@ -9,10 +9,20 @@ Approve and Reject (and Why where the channel allows a third button).
                                                        APPROVAL_LINK_SECRET, AGENT_EMAIL + AGENT_EMAIL_APP_PASSWORD (or SMTP_URL, IMAP_URL)
 
 Email can go as one batch (`send_batch`): every change waiting on the owner in one email, numbered; the owner replies
-YES to approve all, YES 1 3 for some, NO 2 to reject. `approvals.handle_email_reply` reads the reply.
+YES to approve all, YES 1 3 for some, NO 2 because ... to reject. A single card by email is a batch of one. Every
+approval email carries a reference token (`[AIB <batch>.<sig>]` in the subject, and `<aib.<batch>.<sig>@...>` as its
+Message-ID), so a reply finds its batch even when the subject was edited. `core.act.inbox.poll` reads the replies from
+the agent mailbox (IMAP) and moves the board cards; no public address is needed.
+
+Links: only when the brand has a public address (APPROVAL_PUBLIC_URL in .env, e.g. a Cloudflare tunnel, or
+link_base_url in approvals.yaml) does an email carry Approve / Reject links; otherwise it says "reply to approve".
+Slack cards carry buttons only when Slack interactivity is set up (SLACK_SIGNING_SECRET plus a public address, or
+slack_interactivity: true in approvals.yaml); otherwise the card says to reply to the approval email or use the app.
 
 Until the owner connects a channel (and `send` is called with dry_run False) cards only go to
-outputs/act/outbox/<ticket>.<channel>.json, so nothing is ever sent by accident.
+outputs/act/outbox/<ticket>.<channel>.json, so nothing is ever sent by accident. Every card or email made is logged
+to outputs/act/outbox/sent_log.jsonl (ticket, channel, batch, sent or only written), for the per-card chips on the
+Approval channels screen.
 """
 
 from __future__ import annotations
@@ -157,7 +167,7 @@ def card(t: dict, route_reason: str = "") -> dict:
     if t.get("sim_note"):
         facts.append(t["sim_note"])
     pl = plain(t)
-    return {
+    c = {
         "ticket_id": t.get("ticket_id"),
         "title": pl["title"] or change,
         "why": pl["why"] or t.get("why", ""),
@@ -171,10 +181,21 @@ def card(t: dict, route_reason: str = "") -> dict:
         "override": "You can override this rule; your reason is kept." if t.get("override_allowed") else "",
         "route": route_reason,
     }
+    try:   # PRD 21: the full explanation (context, numbers, pros and cons, how sure, outcomes) on every channel
+        from core.orchestrator import explain
+        c["explain"] = explain.from_ticket(t, c, route_reason)
+    except Exception:
+        pass
+    return c
 
 
 def _text(c: dict) -> str:
-    """The card a person reads: the change, why in one or two sentences, what happens if they approve, how sure."""
+    """The card a person reads: what is happening, why, the numbers behind it, pros and cons, how sure we are, what it
+    should do for revenue, profit and time, what happens if nothing is done, and the undo (core/orchestrator/explain)."""
+    if c.get("explain"):
+        from core.orchestrator import explain
+        body = "\n".join(explain.text_lines(c["explain"], md=True))
+        return body + (f"\n{c['override']}" if c.get("override") else "")
     lines = [f"*{c['title']}*", c["why"]]
     if c.get("money"):
         lines.append(c["money"])
@@ -210,9 +231,18 @@ def read_link(secret: str, token: str, now: float | None = None) -> tuple[str, s
 
 # ------------------------------------------------------------------ renderers
 
-def slack(c: dict, channel_id: str) -> dict:
+def slack(c: dict, channel_id: str, buttons: bool = True) -> dict:
     """chat.postMessage body: the card as Block Kit. Section (the card), actions (Approve with a confirm step, Reject,
-    Why), context (ticket id and the undo). A tap posts to https://<endpoint>/slack (approvals.handle_slack)."""
+    Why), context (ticket id and the undo). A tap posts to https://<endpoint>/slack (approvals.handle_slack).
+    buttons=False (Slack interactivity not set up): no buttons, since a tap would go nowhere; the card says how to
+    answer instead (reply to the approval email, or the app's Board)."""
+    if not buttons:
+        return {"channel": channel_id, "text": f"Approve? {c['title']}"[:150], "unfurl_links": False, "blocks": [
+            {"type": "section", "text": {"type": "mrkdwn", "text": _text(c)[:2900]}},
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": (
+                "To answer: reply to the approval email (YES, NO because ...) or open the Board in the app. "
+                f"Undo any time: {c['undo']} · ref {c['ticket_id']}")[:300]}]},
+        ]}
     btn = lambda label, aid, style=None: {**{"type": "button", "text": {"type": "plain_text", "text": label},
                                             "action_id": aid, "value": c["ticket_id"]}, **({"style": style} if style else {})}
     approve = {**btn("Approve", "aib_approve", "primary"), "confirm": {
@@ -323,10 +353,40 @@ def whatsapp_pick(c: dict, to_number: str, window_open: bool, cfg: dict | None =
 
 
 def email(c: dict, link_base: str, secret: str, now: float | None = None) -> dict:
-    url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"
-    return {"subject": f"Approve? {c['title']}",
-            "body": _text(c).replace("*", "") + f"\n\nApprove: {url('approved')}\nReject: {url('rejected')}\n"
-                    "Links work once and expire in 72 hours."}
+    """One card as an email. With a public address: Approve and Reject links. Without one (a link to this laptop
+    would never open from a phone): the email says to reply YES or NO instead."""
+    body = _text(c).replace("*", "")
+    if _absolute(link_base):
+        url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"
+        body += f"\n\nApprove: {url('approved')}\nReject: {url('rejected')}\nLinks work once and expire in 72 hours."
+    else:
+        body += "\n\nTo approve, reply YES. To say no, reply NO and why (for example: NO because a sale starts Friday)."
+    return {"subject": f"Approve? {c['title']}", "body": body}
+
+
+def _absolute(url: str) -> bool:
+    return str(url or "").strip().lower().startswith(("https://", "http://"))
+
+
+def public_url(cfg: dict, env: dict) -> str:
+    """The brand's public approvals address, or "" when there is none. APPROVAL_PUBLIC_URL in .env (a Cloudflare tunnel,
+    for example) wins; link_base_url in approvals.yaml is the same thing written there. Only an absolute http(s)
+    address counts: a relative /approve link (the 25 Nov emails) opens nothing."""
+    for v in (env.get("APPROVAL_PUBLIC_URL"), (cfg or {}).get("approval_public_url"), (cfg or {}).get("link_base_url")):
+        if _absolute(v):
+            return str(v).strip().rstrip("/")
+    return ""
+
+
+def slack_interactive(cfg: dict, env: dict) -> bool:
+    """Slack buttons work only when Slack can reach the approvals endpoint: the signing secret is set and either a
+    public address exists or approvals.yaml says slack_interactivity: true (the owner set the Request URL)."""
+    if not env.get("SLACK_SIGNING_SECRET"):
+        return False
+    flag = (cfg or {}).get("slack_interactivity")
+    if flag is not None:
+        return bool(flag)
+    return bool(public_url(cfg, env))
 
 
 # ------------------------------------------------------------------ send
@@ -342,9 +402,9 @@ def load_config(root: Path) -> dict:
 def render(c: dict, cfg: dict, env: dict, now: float | None = None, wa_window: bool = True) -> tuple[str, dict]:
     ch = cfg.get("channel") or "email"
     secret = env.get("APPROVAL_LINK_SECRET", "")
-    base = cfg.get("link_base_url", "")
+    base = public_url(cfg, env)
     if ch == "slack":
-        return ch, slack(c, cfg.get("slack_channel_id", ""))
+        return ch, slack(c, cfg.get("slack_channel_id", ""), buttons=slack_interactive(cfg, env))
     if ch == "teams":
         return ch, teams(c, base, secret, now)
     if ch == "whatsapp":
@@ -353,14 +413,25 @@ def render(c: dict, cfg: dict, env: dict, now: float | None = None, wa_window: b
 
 
 def send(root: Path, t: dict, route_reason: str, env: dict, *, dry_run: bool = True, post=None) -> dict:
-    """Render the ticket's card for the brand's channel. Dry run (default) writes it to the outbox only."""
+    """Render the ticket's card for the brand's channel. Dry run (default) writes it to the outbox only. By email the
+    card goes as a numbered batch of one (reference token in the subject and Message-ID), so a plain reply works."""
     cfg = load_config(root)
     c = card(t, route_reason)
+    if not dry_run and cfg.get("channel"):     # going out for real: the communications agent's human version
+        from core.orchestrator import explain
+        explain.humanize(root, [c])
     ch, msg = render(c, cfg, env, wa_window=whatsapp_window_open(root))
     out = Path(root) / "outputs" / "act" / "outbox"
     out.mkdir(parents=True, exist_ok=True)
+    batch_id = None
+    if ch == "email":
+        secret = env.get("APPROVAL_LINK_SECRET") or ("dry-run" if dry_run or not cfg.get("channel") else "")
+        if not secret:
+            raise ValueError("APPROVAL_LINK_SECRET is missing from .env")
+        batch_id, msg = _register_batch(root, [c], cfg, env, secret, now=None, single=True)
     (out / f"{c['ticket_id']}.{ch}.json").write_text(json.dumps(msg, indent=2, ensure_ascii=False), encoding="utf-8")
     if dry_run or not cfg.get("channel"):
+        log_sent(root, [c["ticket_id"]], ch, batch_id, sent=False)
         return {"channel": ch, "sent": False, "outbox": True}
     post = post or _post
     if ch == "slack":
@@ -373,7 +444,43 @@ def send(root: Path, t: dict, route_reason: str, env: dict, *, dry_run: bool = T
                  {"Authorization": f"Bearer {env['WHATSAPP_TOKEN']}"})
     else:
         r = _smtp(env, cfg, msg)
+    log_sent(root, [c["ticket_id"]], ch, batch_id, sent=True)
+    if batch_id:
+        _mark_batch_sent(root, batch_id)
     return {"channel": ch, "sent": True, "response": r}
+
+
+# ------------------------------------------------------------------ the sent log (per-card chips on the screen)
+
+def sent_log_path(root: Path) -> Path:
+    return Path(root) / "outputs" / "act" / "outbox" / "sent_log.jsonl"
+
+
+def log_sent(root: Path, ticket_ids: list[str], channel: str, batch_id: str | None, *, sent: bool) -> None:
+    """One line per card made: which ticket, which channel, which batch, and whether it really left (sent) or was only
+    written to the outbox. Never stops a send."""
+    try:
+        p = sent_log_path(root)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            for tid in ticket_ids:
+                f.write(json.dumps({"at_unix": int(time.time()), "ticket_id": tid, "channel": channel,
+                                    "batch": batch_id, "sent": bool(sent)}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def read_sent_log(root: Path) -> list[dict]:
+    p = sent_log_path(root)
+    if not p.is_file():
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
 
 
 def _post(url: str, body: dict, headers: dict) -> dict:
@@ -480,6 +587,9 @@ def _smtp(env: dict, cfg: dict, msg: dict) -> dict:
     host, port, user, pw = ms["smtp"]
     m = EmailMessage()
     m["Subject"], m["From"], m["To"] = msg["subject"], cfg.get("email_from") or user or "agent@localhost", cfg["email_to"]
+    mid = msg.get("message_id") or message_id_for_subject(msg.get("subject", ""), user or cfg.get("email_from") or "")
+    if mid:                  # the reference token rides in the Message-ID too: a reply's In-Reply-To carries it back
+        m["Message-ID"] = mid
     m.set_content(msg["body"])
     if msg.get("html"):              # the morning brief: the same words, laid out (core/alwayson/brief.py)
         m.add_alternative(msg["html"], subtype="html")
@@ -506,58 +616,107 @@ def _smtp(env: dict, cfg: dict, msg: dict) -> dict:
 # ------------------------------------------------------------------ email batches: one email, reply YES to approve all
 
 BATCH_SUBJECT = re.compile(r"\[AIB ([0-9a-f]{8})\.([0-9a-f]{10})\]")
+# the same token as a Message-ID (<aib.<batch>.<sig>@domain>) and as the "Ref AIB <batch>.<sig>" line in the body
+BATCH_MSGID = re.compile(r"<aib\.([0-9a-f]{8})\.([0-9a-f]{10})@[^>\s]+>", re.I)
+BATCH_REF = re.compile(r"\bAIB ([0-9a-f]{8})\.([0-9a-f]{10})\b")
 
 
 def batch_token(secret: str, batch_id: str) -> str:
     return hmac.new(secret.encode(), f"batch|{batch_id}".encode(), hashlib.sha256).hexdigest()[:10]
 
 
+def message_id_for(batch_id: str, token: str, sender: str = "") -> str:
+    dom = (str(sender).rsplit("@", 1)[-1] if "@" in str(sender) else "") or "aiblocks.local"
+    return f"<aib.{batch_id}.{token}@{re.sub(r'[^A-Za-z0-9.-]', '', dom) or 'aiblocks.local'}>"
+
+
+def message_id_for_subject(subject: str, sender: str = "") -> str | None:
+    """The Message-ID an approval email (or the morning brief that carries the batch tag) goes out with."""
+    m = BATCH_SUBJECT.search(str(subject or ""))
+    return message_id_for(m.group(1), m.group(2), sender) if m else None
+
+
 def email_batch(cards: list[dict], brand: str, batch_id: str, secret: str, link_base: str = "",
                 now: float | None = None) -> dict:
-    """One email for every change waiting on the owner. The subject carries the batch id and a signature only the
-    agent can make, so a reply proves the person saw this email. Replies: YES (all), YES 1 3, NO 2, NO (none)."""
+    """One email for every change waiting on the owner, numbered. The subject carries the batch id and a signature
+    only the agent can make, so a reply proves the person saw this email. Replies, in plain words: YES (all),
+    YES 1 3, NO 2 because ..., NO (none). Links only when link_base is a public address."""
     n = len(cards)
-    subject = f"[AIB {batch_id}.{batch_token(secret, batch_id)}] {n} change{'s' if n != 1 else ''} to approve for {brand}"
+    tok = batch_token(secret, batch_id)
+    subject = f"[AIB {batch_id}.{tok}] {n} change{'s' if n != 1 else ''} to approve for {brand}"
     head = [f"{n} change{'s' if n != 1 else ''} for {brand} need your yes.", "",
-            "Reply to this email with one line:",
+            "Reply to this email in your own words, for example:",
             f"  YES          approve all {n}" if n > 1 else "  YES          approve it",
             "  YES 1 3      approve only those numbers",
-            "  NO 2         reject those numbers (NO on its own rejects all)",
+            "  NO 2 because a sale starts Friday    reject those numbers, and why (NO on its own rejects all)",
             "Anything you do not name stays waiting. Replies work for 72 hours.", ""]
+    links = _absolute(link_base)
     body = []
     for i, c in enumerate(cards, 1):
         body.append(f"{i}. {c['title']}")
-        body += [f"   {x}" for x in [c["why"], *[f"• {f}" for f in c["facts"]], c["money"], f"Undo: {c['undo']}"] if x]
-        if link_base:
+        if c.get("explain"):
+            from core.orchestrator import explain
+            body += [f"   {x}" if x else "" for x in explain.text_lines(c["explain"], headline=False)]
+        else:
+            body += [f"   {x}" for x in [c["why"], *[f"• {f}" for f in c["facts"]], c["money"], f"Undo: {c['undo']}"] if x]
+        if links:
             url = lambda d: f"{link_base.rstrip('/')}/approve?t={sign_link(secret, c['ticket_id'], d, now)}"
             body.append(f"   Approve: {url('approved')}   Reject: {url('rejected')}")
         body.append(f"   Ticket {c['ticket_id']}")
         body.append("")
+    body.append(f"Ref AIB {batch_id}.{tok}")
     return {"subject": subject, "body": "\n".join(head + body)}
+
+
+def _register_batch(root: Path, cards: list[dict], cfg: dict, env: dict, secret: str, now: float | None = None,
+                    single: bool = False) -> tuple[str, dict]:
+    """Number the cards, write the batch record (numbers -> tickets) and the email to the outbox. (batch id, email)."""
+    import secrets as _s
+    batch_id = _s.token_hex(4)
+    msg = email_batch(cards, cfg.get("brand_name") or Path(root).name, batch_id, secret, public_url(cfg, env), now)
+    sender = env.get("AGENT_EMAIL") or cfg.get("email_from") or ""
+    msg["message_id"] = message_id_for(batch_id, batch_token(secret, batch_id), sender)
+    rec = {"batch_id": batch_id, "created_unix": int(now or time.time()), "to": cfg.get("email_to"),
+           "tickets": {str(i): c["ticket_id"] for i, c in enumerate(cards, 1)}, "subject": msg["subject"],
+           "message_id": msg["message_id"], "sent": False, **({"single": True} if single else {})}
+    out = Path(root) / "outputs" / "act" / "outbox"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"batch_{batch_id}.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not single:
+        (out / f"batch_{batch_id}.email.json").write_text(json.dumps(msg, indent=2, ensure_ascii=False), encoding="utf-8")
+    return batch_id, msg
+
+
+def _mark_batch_sent(root: Path, batch_id: str) -> None:
+    p = Path(root) / "outputs" / "act" / "outbox" / f"batch_{batch_id}.json"
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        rec["sent"], rec["sent_unix"] = True, int(time.time())
+        p.write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
 
 
 def send_batch(root: Path, items: list[tuple[dict, str]], env: dict, *, dry_run: bool = True, now: float | None = None,
                smtp=None) -> dict:
     """items: (ticket, route reason) for every ticket waiting on the owner. Writes the batch (numbers -> tickets) and
     the email to the outbox; sends it only when dry_run is False and the brand's channel is email."""
-    import secrets as _s
     if not items:
         return {"sent": False, "batch": None, "why": "nothing waiting"}
     cfg = load_config(root)
     secret = env.get("APPROVAL_LINK_SECRET") or ("dry-run" if dry_run else "")
     if not secret:
         raise ValueError("APPROVAL_LINK_SECRET is missing from .env")
-    batch_id = _s.token_hex(4)
     cards = [card(t, why) for t, why in items]
-    msg = email_batch(cards, Path(root).name if not cfg.get("brand_name") else cfg["brand_name"], batch_id, secret,
-                      cfg.get("link_base_url", ""), now)
-    rec = {"batch_id": batch_id, "created_unix": int(now or time.time()), "to": cfg.get("email_to"),
-           "tickets": {str(i): c["ticket_id"] for i, c in enumerate(cards, 1)}, "subject": msg["subject"]}
-    out = Path(root) / "outputs" / "act" / "outbox"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"batch_{batch_id}.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out / f"batch_{batch_id}.email.json").write_text(json.dumps(msg, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not dry_run and cfg.get("channel") == "email":   # going out for real: the communications agent's human version
+        from core.orchestrator import explain
+        explain.humanize(root, cards)
+    batch_id, msg = _register_batch(root, cards, cfg, env, secret, now)
+    tickets = {str(i): c["ticket_id"] for i, c in enumerate(cards, 1)}
     if dry_run or cfg.get("channel") != "email":
-        return {"sent": False, "batch": batch_id, "outbox": True, "tickets": rec["tickets"]}
+        log_sent(root, list(tickets.values()), "email", batch_id, sent=False)
+        return {"sent": False, "batch": batch_id, "outbox": True, "tickets": tickets}
     r = (smtp or _smtp)(env, cfg, msg)
-    return {"sent": True, "batch": batch_id, "tickets": rec["tickets"], "response": r}
+    log_sent(root, list(tickets.values()), "email", batch_id, sent=True)
+    _mark_batch_sent(root, batch_id)
+    return {"sent": True, "batch": batch_id, "tickets": tickets, "response": r}

@@ -49,10 +49,11 @@
   function render(el, ctx) {
     K.pageInfo(ABOUT);
     K.skeleton(el, "dashboard");
-    return load(ctx).then((d) => { draw(el, d, ctx); autoRead(d, ctx); }, (e) => K.emptyState(el, { art: "box", title: "Could not read the stock plan",
+    return load(ctx).then((d) => { draw(el, d, ctx); }, (e) => K.emptyState(el, { art: "box", title: "Could not read the stock plan",
       hint: e.message, action: { label: "Try again", onClick: () => render(el, ctx) } }));
   }
-  /** read today's stock from the store (read only), then redraw; once per visit when the counts are old */
+  /** read today's stock from the store (read only), then redraw. Only when the owner clicks "Read stock" (PRD-21 T12):
+      opening the screen never starts a read; the nightly job keeps the counts current. */
   let reading = false;
   function readStock(ctx, quiet) {
     if (reading) return Promise.resolve();
@@ -63,10 +64,6 @@
       .then((r) => { toast(`Read ${fmt.num(r.skus || 0)} items from ${name}.`, "ok"); refresh(ctx); },
         (e) => toast(`Could not read stock from ${name}: ${e.message}`, "err"))
       .finally(() => { reading = false; });
-  }
-  function autoRead(d, ctx) {
-    const s = (d || {}).stock_source || {};
-    if (s.can_refresh && s.stale && !st.autoRead) { st.autoRead = true; readStock(ctx, false); }
   }
   const load = (ctx, fresh = false) => ctx.api("/api/desk/reorder/plan", { fresh }).then((d) => (st.data = d));
 
@@ -167,7 +164,9 @@
     const src = d.stock_source || {};
     const read = src.can_refresh ? tipped(h("button", { type: "button", class: "btn line sm", "data-role": "editor",
       onclick: () => readStock(ctx, false) }, `Read stock from ${src.store}`),
-      `Reads today's counts per location from ${src.store} (read only; nothing in the store changes). It also runs each night.`) : null;
+      src.stale ? `The counts are old. Click to read today's counts per location from ${src.store} now (read only; nothing in the store changes). It also runs each night.`
+        : `Reads today's counts per location from ${src.store} (read only; nothing in the store changes). It also runs each night.`) : null;
+    if (read && src.stale) read.classList.replace("line", "primary");
     return K.takeaway({
       id: "fs-head", headline: d.takeaway,
       verdict: cash.short ? "bad" : (c.order_now_total ? "attention" : "good"),

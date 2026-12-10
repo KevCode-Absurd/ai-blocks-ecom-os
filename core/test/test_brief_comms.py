@@ -134,12 +134,12 @@ def test_writer_numbers_must_be_in_the_facts(ws):
 
     def writer(system, prompt):
         if "THE CHECK FLAGGED" in prompt:   # the rewrite still invents a number: the template stays
-            return json.dumps({"opening": "", "items": [{"id": "T-2", "headline": "Test it", "now": "It will save ₹12,345",
-                                                         "suggest": "Yes"}]})
+            return json.dumps({"opening": "", "items": [{"id": "T-2", "headline": "Test it", "summary": "It will save ₹12,345",
+                                                         "steps": ["Yes"]}]})
         return json.dumps({"opening": "Yesterday was quiet.", "items": [
-            {"id": "T-1", "headline": "Pause Prospecting", "now": "It returns 1.56 per rupee; break-even is 5.82.",
-             "suggest": "Pause it.", "at_stake": "About ₹78,981 of gross profit a month."},
-            {"id": "T-2", "headline": "Test it", "now": "It will save ₹12,345 a month.", "suggest": "Run a test."}]})
+            {"id": "T-1", "headline": "Pause Prospecting", "summary": "It returns 1.56 per rupee; break-even is 5.82.",
+             "steps": ["Pause it."], "profit": "About ₹78,981 of gross profit a month."},
+            {"id": "T-2", "headline": "Test it", "summary": "It will save ₹12,345 a month.", "steps": ["Run a test."]}]})
 
     w = comms.write(root, items, {"spend": 23060}, caller=writer, checker=lambda s, p: json.dumps({"flags": []}))
     assert w["texts"]["T-1"]["headline"] == "Pause Prospecting" and w["texts"]["T-1"]["written_by"] == "injected"

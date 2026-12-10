@@ -7,6 +7,12 @@
     POST /api/approvals/test_email {}          while sending is off: render the approval email to the outbox and
                                                return it (nothing leaves this computer). With sending on: one test
                                                email to the owner (notify.send_test).
+    POST /api/desk/approvals/imap_check {}     a read-only login to the agent mailbox (core.act.inbox.check): counts
+                                               unseen mail and replies waiting; marks nothing read, sends nothing.
+
+The reply loop (core/act/inbox.py) reads the owner's replies from the agent mailbox; no public address is needed.
+Each pending card carries chips: how often it went out per channel (sent, or only written to the outbox) and whether
+it was answered.
 
 Previews are signed with a preview key, so a link copied from this screen never approves anything.
 """
@@ -30,7 +36,8 @@ ENV = {
               ("AGENT_EMAIL_APP_PASSWORD", "An app password for that mailbox", "send"),
               ("SMTP_URL", "Instead of the two above: smtps://user%40host:password@smtp.host:465", "send (other)"),
               ("IMAP_URL", "For reading replies when SMTP_URL is used: imaps://user%40host:password@imap.host:993", "replies (other)"),
-              ("APPROVAL_LINK_SECRET", "Any long random text; signs the batch subject and the links", "approve")],
+              ("APPROVAL_LINK_SECRET", "Any long random text; signs the batch subject and the links", "approve"),
+              ("APPROVAL_PUBLIC_URL", "Optional: a public https address (e.g. a Cloudflare tunnel) for Approve links", "links (optional)")],
     "slack": [("SLACK_BOT_TOKEN", "Bot User OAuth Token (starts xoxb-)", "send"),
               ("SLACK_SIGNING_SECRET", "The app's Signing Secret, so a button tap can be trusted", "approve"),
               ("SLACK_WEBHOOK_URL", "Optional: an incoming webhook for plain messages", "plain messages")],
@@ -115,24 +122,26 @@ def pending(root: Path, decided: set[str] | None = None) -> list[tuple[dict, str
             if r.get("route") == "ask_owner" and r.get("ticket_id") in tk and r["ticket_id"] not in decided]
 
 
-def previews(c: dict, cfg: dict) -> dict:
-    """Exactly what each channel would carry for one card (signed with the preview key)."""
+def previews(c: dict, cfg: dict, env: dict | None = None) -> dict:
+    """Exactly what each channel would carry for one card (signed with the preview key). Email links only appear when
+    the brand has a public address, as in the real email; Slack buttons only when interactivity is set up."""
     from core.act import notify
-    base = cfg.get("link_base_url") or PREVIEW_BASE
-    return {"email": notify.email(c, base, PREVIEW_SECRET),
-            "slack": notify.slack(c, cfg.get("slack_channel_id") or "<slack_channel_id>"),
+    env = env or {}
+    pub = notify.public_url(cfg, env)
+    return {"email": notify.email(c, pub, PREVIEW_SECRET),
+            "slack": notify.slack(c, cfg.get("slack_channel_id") or "<slack_channel_id>", buttons=notify.slack_interactive(cfg, env)),
             "whatsapp": notify.whatsapp(c, "<WHATSAPP_OWNER_NUMBER>"),
             "whatsapp_template": notify.whatsapp_template(c, "<WHATSAPP_OWNER_NUMBER>", cfg.get("whatsapp_template", notify.WA_TEMPLATE),
                                                           cfg.get("whatsapp_template_lang", "en")),
-            "teams": notify.teams(c, base, PREVIEW_SECRET)}
+            "teams": notify.teams(c, pub or PREVIEW_BASE, PREVIEW_SECRET)}
 
 
-def batch_preview(root: Path, items: list[tuple[dict, str]], cfg: dict) -> dict | None:
+def batch_preview(root: Path, items: list[tuple[dict, str]], cfg: dict, env: dict | None = None) -> dict | None:
     from core.act import notify
     if not items:
         return None
     cards = [notify.card(t, why) for t, why in items]
-    msg = notify.email_batch(cards, cfg.get("brand_name") or root.name, "00000000", PREVIEW_SECRET, cfg.get("link_base_url", ""))
+    msg = notify.email_batch(cards, cfg.get("brand_name") or root.name, "00000000", PREVIEW_SECRET, notify.public_url(cfg, env or {}))
     return {**msg, "to": _mask(cfg.get("email_to") or "") or None, "numbers": {str(i): c["ticket_id"] for i, c in enumerate(cards, 1)}}
 
 
@@ -146,7 +155,8 @@ def outbox(root: Path, limit: int = 80) -> list[dict]:
         parts = f.name[:-5].split(".")
         ch = parts[-1] if len(parts) > 1 and parts[-1] in LABEL else None
         kind = ("test email" if f.name.startswith("test_") else "batch record" if f.name.startswith("batch_") and not ch
-                else "batch email" if f.name.startswith("batch_") else "card")
+                else "batch email" if f.name.startswith("batch_") else "reply confirmation" if f.name.startswith("reply_")
+                else "card")
         out.append({"name": f.name, "kind": kind, "channel": ch, "ticket_id": parts[0] if kind == "card" else None,
                     "at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds"), "bytes": f.stat().st_size})
     return out
@@ -195,7 +205,9 @@ def _step(text: str, done=None, code: str | None = None, link: str | None = None
     return {"text": text, "done": done, **({"code": code} if code else {}), **({"link": link} if link else {})}
 
 
-def checklists(root: Path, cfg: dict, env: dict, sw: dict) -> dict:
+def checklists(root: Path, cfg: dict, env: dict, sw: dict, inbox_status: dict | None = None) -> dict:
+    from core.act import notify
+    inbox_status = inbox_status or {}
     s = lambda k: bool(env.get(k))
     brand = root.name
     mail = s("AGENT_EMAIL") and s("AGENT_EMAIL_APP_PASSWORD") or s("SMTP_URL")
@@ -210,9 +222,11 @@ def checklists(root: Path, cfg: dict, env: dict, sw: dict) -> dict:
                   code='python -c "import secrets; print(secrets.token_urlsafe(32))"'),
             _step("In approvals.yaml set channel: email, email_to (your address) and email_approvers (who may reply YES).",
                   cfg.get("channel") == "email" and bool(cfg.get("email_to")) and bool(cfg.get("email_approvers"))),
-            _step("Check the mailbox logs in. This sends nothing.", None, code=f"python -m core.act mail-check {brand}"),
+            _step("Press Check the mailbox on this screen: it logs in read-only and counts replies waiting. It sends nothing "
+                  "and marks nothing read.", (inbox_status.get("check") or {}).get("ok")),
             _step("Press Send a test email on this screen and read what it would say.", None),
-            _step("When you are ready, turn sending on from the Agent screen. Then reply YES, YES 1 3 or NO 2 to the daily email.", sw["send"]),
+            _step("When you are ready, turn sending on from the Agent screen. Then reply to the daily email in your own words: "
+                  "YES 1 3, NO 2 because ... The agent reads replies every 5 minutes and moves the cards on the Board.", sw["send"]),
         ],
         "slack": [
             _step("Make a Slack app for your workspace: Create New App, From scratch.", None, link="https://api.slack.com/apps"),
@@ -256,21 +270,76 @@ def checklists(root: Path, cfg: dict, env: dict, sw: dict) -> dict:
             _step("Set channel: teams in approvals.yaml.", cfg.get("channel") == "teams"),
         ],
         "expose": [
-            _step("Email replies need nothing here: the agent reads its own mailbox. Buttons and links need an https address "
-                  "that reaches this computer.", None),
-            _step("Start the approvals endpoint. It listens on this computer only.", None, code=f"python -m core.act serve {brand} --port 8787"),
-            _step("Put https in front with a Cloudflare tunnel. The quick one prints a https://….trycloudflare.com address; "
-                  "for an address that never changes, make a named tunnel on your own domain.", None,
+            _step("You do not need this for email: replies to the approval email work with no address at all. The agent "
+                  "reads its own mailbox every 5 minutes.", True),
+            _step("Optional, for Approve links in emails and buttons in Slack, WhatsApp and Teams: a public https address "
+                  "that reaches the approvals endpoint (port 8787 on the computer that runs the agent), for example a "
+                  "Cloudflare tunnel. A named tunnel on your own domain keeps the same address.", None,
                   code="cloudflared tunnel --url http://127.0.0.1:8787", link="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"),
-            _step("Put that address in approvals.yaml as link_base_url, in Slack's Request URL (+ /slack) and in WhatsApp's "
-                  "callback URL (+ /whatsapp).", bool(cfg.get("link_base_url"))),
-            _step("Keep both running (for example a task that starts at sign-in). While they are off, taps wait and fail.", None),
+            _step("Put that address in .env as APPROVAL_PUBLIC_URL (or approvals.yaml link_base_url), in Slack's Request URL "
+                  "(+ /slack) and in WhatsApp's callback URL (+ /whatsapp). Without it, emails say \"reply to approve\" and "
+                  "Slack cards carry no buttons.", bool(notify.public_url(cfg, env))),
         ],
     }
 
 
+def chips(root: Path, ids: list[str], decided: dict[str, str]) -> dict:
+    """Per card: how often it went out by each channel, how many of those really left (sent) rather than only being
+    written to the outbox, and whether it was answered (and how). {ticket_id: {channels: {email: {n, sent}}, answer}}.
+    From outputs/act/outbox: batch records (every numbered email, including the morning brief's), the per-ticket card
+    files and sent_log.jsonl; answers from the decision ledger and the reply loop (core/act/inbox.py)."""
+    from core.act import inbox, notify
+    want = set(ids)
+    seen: dict[tuple, dict] = {}            # (ticket, channel) -> {message key: really sent}
+
+    def bump(t, ch, sent, key):
+        k = seen.setdefault((t, ch), {})
+        k[key] = k.get(key, False) or bool(sent)
+
+    d = root / "outputs" / "act" / "outbox"
+    singles, files = set(), set()
+    for f in d.glob("*.json") if d.exists() else []:
+        if f.name.startswith("batch_") and not f.name.endswith(".email.json"):
+            try:
+                rec = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for t in (rec.get("tickets") or {}).values():
+                if t in want:
+                    bump(t, "email", rec.get("sent"), "batch:" + str(rec.get("batch_id")))
+                    if rec.get("single"):
+                        singles.add(t)
+            continue
+        parts = f.name[:-5].split(".")
+        if len(parts) == 2 and parts[0] in want and parts[1] in LABEL:
+            files.add((parts[0], parts[1]))
+    logged = set()
+    for i, r in enumerate(notify.read_sent_log(root)):
+        t, ch = r.get("ticket_id"), r.get("channel")
+        if t in want and ch in LABEL:
+            if r.get("batch"):
+                bump(t, ch, r.get("sent"), "batch:" + str(r["batch"]))
+            else:
+                bump(t, ch, r.get("sent"), f"log:{i}")
+                logged.add((t, ch))
+    for t, ch in files:                    # a card file from before the log, or an email that was not a batch
+        if (t, ch) not in logged and not (ch == "email" and t in singles):
+            bump(t, ch, False, "file")
+    replied = inbox.answered(root)
+    out = {}
+    for t in ids:
+        chans = {ch: {"n": len(k), "sent": sum(1 for v in k.values() if v)} for (tt, ch), k in seen.items() if tt == t}
+        ans = None
+        if t in replied:
+            ans = {"decision": replied[t]["decision"], "via": "email reply", "at": replied[t].get("at")}
+        elif t in decided:
+            ans = {"decision": decided[t], "via": "decided"}
+        out[t] = {"channels": chans, "answer": ans}
+    return out
+
+
 def overview(root) -> dict:
-    from core.act import notify
+    from core.act import inbox, notify
     from core.eval import decision_cases
     root = Path(root)
     cfg = notify.load_config(root)
@@ -279,6 +348,7 @@ def overview(root) -> dict:
     rows = _ledger(root)
     tk = _tickets(root)
     items = pending(root, {r[1] for r in rows})
+    ist = inbox.status(root)
     ch = cfg.get("channel") if cfg.get("channel") in LABEL else None
     env_rows = [{"channel": c, "name": n, "what": w, "for": f, "set": bool(env.get(n))} for c, keys in ENV.items() for n, w, f in keys]
     ready = {c: all(r["set"] for r in env_rows if r["channel"] == c and r["for"] in ("send", "approve"))
@@ -287,7 +357,18 @@ def overview(root) -> dict:
     for t, why in items:
         c = notify.card(t, why)
         cards.append({"ticket_id": c["ticket_id"], "title": c["title"], "why": c["why"], "route_why": why, "money": c["money"],
-                      "previews": previews(c, cfg)})
+                      "previews": previews(c, cfg, env)})
+    decided = {}
+    for r in reversed(rows):            # newest last, so the latest call wins
+        decided[r[1]] = r[2]
+    hist = history(root, rows, tk)
+    chip_ids = list(dict.fromkeys([c["ticket_id"] for c in cards] + [h["ticket_id"] for h in hist[:20]]))
+    chip = chips(root, chip_ids, decided)
+    for c in cards:
+        c["chips"] = chip.get(c["ticket_id"])
+    for h in hist:
+        h["chips"] = chip.get(h["ticket_id"])
+    done = inbox.processed(root)
     return {
         "brand": root.name, "config_file": (root / "approvals.yaml").exists(), "channel": ch,
         "channel_label": LABEL.get(ch, "None"), "send": sw["send"], "dry_run": sw["dry_run"],
@@ -299,12 +380,16 @@ def overview(root) -> dict:
                       "email_to": _mask(cfg.get("email_to") or "") or None,
                       "unverified_sender_ok": bool(cfg.get("email_allow_unverified_sender"))},
         "link_base_url": bool(cfg.get("link_base_url")), "batch": bool(cfg.get("email_batch", True)),
-        "pending": cards, "batch_preview": batch_preview(root, items, cfg),
+        "public_url": bool(notify.public_url(cfg, env)), "slack_buttons": notify.slack_interactive(cfg, env),
+        "replies": {"mailbox_set": bool(notify.mail_settings(env).get("imap")), "approvers": len(cfg.get("email_approvers") or cfg.get("link_approvers") or []),
+                    "secret_set": bool(env.get("APPROVAL_LINK_SECRET")), "last_poll": ist.get("poll"), "last_check": ist.get("check"),
+                    "used": sum(1 for r in done.values() if r.get("outcome") == "recorded"),
+                    "refused": sum(1 for r in done.values() if r.get("outcome") in ("refused", "expired", "unreadable"))},
+        "pending": cards, "batch_preview": batch_preview(root, items, cfg, env),
         "whatsapp_window_open": notify.whatsapp_window_open(root),
-        "outbox": outbox(root), "history": history(root, rows, tk), "eval": decision_cases.counts(root),
-        "checklists": checklists(root, cfg, env, sw),
-        "endpoint": {"command": f"python -m core.act serve {root.name} --port 8787",
-                     "paths": {"slack": "/slack", "whatsapp": "/whatsapp", "links": "/approve"}},
+        "outbox": outbox(root), "history": hist, "eval": decision_cases.counts(root),
+        "checklists": checklists(root, cfg, env, sw, ist),
+        "endpoint": {"paths": {"slack": "/slack", "whatsapp": "/whatsapp", "links": "/approve"}},
         "preview_note": "Previews are signed with a preview key: links copied from here never approve anything.",
     }
 
@@ -338,6 +423,22 @@ def test_email(root, by: str = "owner", smtp=None) -> dict:
     return {"sent": False, "rendered": True, "outbox": name, "pending": len(items),
             "email": {**msg, "to": _mask(cfg.get("email_to") or "") or None},
             "why": "Sending is off for this brand (alwayson.send), so the email was written to the outbox only. Nothing was sent."}
+
+
+def imap_check(root) -> dict:
+    """The Check the mailbox button: a read-only login (EXAMINE, BODY.PEEK). Sends nothing, marks nothing read."""
+    from core.act import inbox
+    return inbox.check(Path(root))
+
+
+try:   # registered as a desk route (core/console/desk_routes.py); modules_routes imports this module so it loads
+    from core.console.desk_routes import post as _desk_post
+
+    @_desk_post("desk/approvals/imap_check", role="editor")
+    def _imap_check_route(root, body, ctx):
+        return imap_check(root)
+except ImportError:      # pragma: no cover
+    pass
 
 
 def get(root, p: str, q: dict):

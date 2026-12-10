@@ -98,6 +98,20 @@ def _before(hhmm: str, minutes: int) -> str:
     return f"{t // 60:02d}:{t % 60:02d}"
 
 
+def _ensure_brief_timer(con, root: Path) -> None:
+    """A brand set up before the morning brief existed has no morning_brief timer, so its daily notes wait for a brief
+    that never comes (a pilot brand, 8-10 Dec). While the brief is on, add the timer once. Never stops the tick."""
+    try:
+        from core.alwayson import notifications
+        pol = notifications.load(root)["brief"]
+        if not pol["on"] or con.execute("SELECT 1 FROM timers WHERE name='morning_brief'").fetchone():
+            return
+        timers.add(con, "job:brief", name="morning_brief", repeat="daily", at_time=pol["at"], tz=_tz(root),
+                   note="The one morning message: notes, asks and what changed. Time from notifications.yaml.")
+    except Exception:
+        pass
+
+
 def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_runs: int = 50) -> dict:
     con = con or store.connect(root)
     d = Path(root) / "outputs" / "alwayson"
@@ -108,6 +122,7 @@ def tick(root: Path, con=None, k: dict | None = None, wait: bool = False, max_ru
         return out
     k = k or worker.knobs(root)
     away = heartbeat(con, root)
+    _ensure_brief_timer(con, root)
     fired = timers.fire_due(con)
     runs = []
     while len(runs) < max_runs and (r := worker.run_one(con, root, k, wait=wait)):

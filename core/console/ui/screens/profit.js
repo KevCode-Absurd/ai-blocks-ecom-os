@@ -283,7 +283,7 @@
     charts.line(box, [
       { name: "Store sales", color: "var(--c1)", area: true, points: ms.map((x) => ({ x: x.date, y: x.store_revenue })) },
       { name: "Meta says", color: "var(--c2)", points: ms.map((x) => ({ x: x.date, y: x.meta_revenue })) },
-    ], { yFmt: (v) => fmt.inr(v), height: 220, label: "Store sales and Meta-credited sales by day" });
+    ], { yFmt: (v) => fmt.inr(v), height: 220, label: "Store sales and Meta-credited sales by day", dualAxis: false });
     return card;
   }
   function funnelCard(d) {

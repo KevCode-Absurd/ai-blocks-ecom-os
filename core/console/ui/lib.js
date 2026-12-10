@@ -20,7 +20,7 @@
    (opt out with class "wide", as the warehouse browser and heat tables do). The top bar's
    "₹X/mo on the table" pill comes from GET /api/impact (hidden while that endpoint is missing); ctx.impact() reads it.
 
-   Chart rules (DESIGN.md section 4): one axis, 2px lines, bars <= 24px with 4px rounded data ends, recessive grid,
+   Chart rules (DESIGN.md section 4): one axis (a second, right axis only when two series sit on very different scales), 2px lines, bars <= 24px with 4px rounded data ends, recessive grid,
    hover on everything, a Table view in each chart's corner, text in ink (never in the series colour).
    Colours are CSS variables, so a theme switch repaints marks by itself; charts also redraw on theme and resize. */
 (() => {
@@ -670,19 +670,40 @@
 
   /* ------------------------------------------------------------------ line chart */
   /** line(el, [{name, color?, points:[{x,y}], area?, kind?: "target"}], {yFmt, xFmt, marks:[{y,label}], bands:[{from,to}], notes:[{x,label}], height, label, yMin})
-      x may be an ISO date or a number. One axis only. Crosshair snaps to the nearest x and lists every series. */
+      x may be an ISO date or a number. Crosshair snaps to the nearest x and lists every series.
+      Two y-axes: a series can say axis: "right" (and its own fmt). Without that, when the series sit on very different
+      scales (largest peak 4x+ the smallest, e.g. revenue and ad spend, or ₹ and ROAS) the smaller ones move to a right
+      axis on their own scale, so both shapes stay readable. opts.y2Fmt formats the right axis; opts.dualAxis=false turns it off. */
   function line(el, series, opts = {}) {
     const S = series.map((sr, i) => ({ ...sr, color: sr.kind === "target" ? "var(--text)" : sr.color || colors.vars.series[i % 6],
       pts: (sr.points || []).filter((p) => ok(p.y)).map((p) => ({ x: p.x, t: xNum(p.x), y: +p.y })).sort((a, b) => a.t - b.t) }));
     const yFmt = opts.yFmt || fmt.num;
+    // which series go on the right axis
+    const peak = (sr) => Math.max(0, ...sr.pts.map((p) => Math.abs(p.y)));
+    const real = S.filter((sr) => sr.kind !== "target" && sr.pts.length);
+    if (opts.dualAxis !== false && real.length > 1 && !S.some((sr) => sr.axis)) {
+      const top = Math.max(...real.map(peak));
+      const ownFmt = real.some((sr) => sr.fmt && sr.fmt !== real[0].fmt);
+      if (top > 0) for (const sr of real) {
+        const pk = peak(sr);
+        if (pk > 0 && top / pk >= 4) sr.axis = "right";
+        else if (ownFmt && sr.fmt && sr.fmt !== (real.find((q) => peak(q) === top) || {}).fmt) sr.axis = "right";
+      }
+      if (real.every((sr) => sr.axis === "right")) real.forEach((sr) => delete sr.axis);
+    }
+    const dual = opts.dualAxis !== false && S.some((sr) => sr.axis === "right") && S.some((sr) => sr.axis !== "right");
+    if (!dual) S.forEach((sr) => delete sr.axis);
+    const rightS = S.filter((sr) => sr.axis === "right");
+    const y2Fmt = opts.y2Fmt || (rightS[0] && rightS[0].fmt) || yFmt;
+    const sFmt = (sr) => sr.fmt || (sr.axis === "right" ? y2Fmt : yFmt);
     const anyDate = S.some((sr) => sr.pts.some((p) => isDate(p.x)));
     const xFmt = opts.xFmt || (anyDate ? (x) => fmt.date(x) : (x) => String(x));
     const xs = [...new Map(S.flatMap((sr) => sr.pts.map((p) => [p.t, p.x]))).entries()].sort((a, b) => a[0] - b[0]);
-    const legend = S.length > 1 || opts.legend ? S.map((sr) => ({ name: sr.name, color: sr.color, kind: sr.kind === "target" ? "rule" : "" })) : null;
+    const legend = S.length > 1 || opts.legend ? S.map((sr) => ({ name: dual ? `${sr.name} (${sr.axis === "right" ? "right" : "left"} axis)` : sr.name, color: sr.color, kind: sr.kind === "target" ? "rule" : "" })) : null;
     if (legend && opts.bands && opts.bands.length && opts.bandLabel) legend.push({ name: opts.bandLabel, kind: "band" });
     const table = opts.table === false ? false : () => ({
       cols: [{ label: anyDate ? "Day" : "x" }, ...S.map((sr) => ({ label: sr.name, n: true }))],
-      rows: xs.map(([t, x]) => [xFmt(x), ...S.map((sr) => { const p = sr.pts.find((q) => q.t === t); return p ? yFmt(p.y) : "—"; })]),
+      rows: xs.map(([t, x]) => [xFmt(x), ...S.map((sr) => { const p = sr.pts.find((q) => q.t === t); return p ? sFmt(sr)(p.y) : "—"; })]),
     });
     const { body } = frame(el, { legend, table, label: opts.label });
     const height = opts.height || 240;
@@ -691,15 +712,29 @@
       body.replaceChildren();
       if (!xs.length) { body.append(h("p", { class: "muted", style: { font: "var(--t-small)" } }, "No days in this range.")); return; }
       const W = Math.max(260, body.clientWidth || el.clientWidth || 600), H = height;
-      const all = S.flatMap((sr) => sr.pts.map((p) => p.y)).concat((opts.marks || []).map((m) => +m.y));
+      const all = S.filter((sr) => sr.axis !== "right").flatMap((sr) => sr.pts.map((p) => p.y)).concat((opts.marks || []).filter((m) => m.axis !== "right").map((m) => +m.y));
       let lo = Math.min(...all), hi = Math.max(...all);
       if (opts.yMin !== undefined) lo = Math.min(lo, opts.yMin); else lo = Math.min(lo, 0);
       const tk = ticks(lo, hi, 4); lo = tk[0]; hi = tk[tk.length - 1];
-      const ml = Math.max(...tk.map((v) => yFmt(v).length)) * 6.9 + 10, mr = 14, mt = 12, mb = 26;
+      // right axis: its own range, drawn with the same number of gridlines so the two scales line up
+      let tk2 = null, lo2 = 0, hi2 = 1;
+      if (dual) {
+        const all2 = rightS.flatMap((sr) => sr.pts.map((p) => p.y)).concat((opts.marks || []).filter((m) => m.axis === "right").map((m) => +m.y));
+        lo2 = Math.min(0, ...all2); hi2 = Math.max(...all2);
+        if (!(hi2 > lo2)) hi2 = lo2 + 1;
+        const n = tk.length - 1, st = nice((hi2 - lo2) / n);
+        lo2 = Math.floor(lo2 / st + 1e-9) * st;
+        tk2 = Array.from({ length: n + 1 }, (_, i) => +(lo2 + i * st).toFixed(10));
+        hi2 = tk2[tk2.length - 1];
+      }
+      const ml = Math.max(...tk.map((v) => yFmt(v).length)) * 6.9 + 10, mt = 12, mb = 26;
+      const mr = dual ? Math.max(...tk2.map((v) => y2Fmt(v).length)) * 6.9 + 12 : 14;
       const t0 = xs[0][0], t1 = xs[xs.length - 1][0], span = t1 - t0 || 1;
       const step = xs.length > 1 ? (W - ml - mr) / (xs.length - 1) : 0;
       const X = (t) => ml + (xs.length > 1 ? ((t - t0) / span) * (W - ml - mr) : (W - ml - mr) / 2);
-      const Y = (y) => mt + (1 - (y - lo) / (hi - lo)) * (H - mt - mb);
+      const Y1 = (y) => mt + (1 - (y - lo) / (hi - lo)) * (H - mt - mb);
+      const Y2 = (y) => mt + (1 - (y - lo2) / (hi2 - lo2)) * (H - mt - mb);
+      const Y = Y1, YS = (sr) => (sr.axis === "right" ? Y2 : Y1);
       const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", tabindex: "0",
         "aria-label": opts.label || S.map((sr) => sr.name).join(" and ") + " by day" });
       // sale-day bands
@@ -713,6 +748,7 @@
         svg.append(s("line", { class: "gridline", x1: ml, x2: W - mr, y1: Y(v), y2: Y(v), style: v === 0 && lo < 0 ? "stroke:var(--line-2)" : null }));
         ax.append(s("text", { x: ml - 8, y: Y(v) + 4, "text-anchor": "end" }, yFmt(v)));
       }
+      if (dual) tk2.forEach((v) => ax.append(s("text", { x: W - mr + 8, y: Y2(v) + 4, "text-anchor": "start" }, y2Fmt(v))));
       // x ticks: about one per 90px, always the last day
       const every = Math.max(1, Math.ceil(xs.length / Math.max(2, Math.floor((W - ml - mr) / 90))));
       xs.forEach(([t, x], i) => {
@@ -724,21 +760,23 @@
       // series
       for (const sr of S) {
         if (!sr.pts.length) continue;
-        const d = sr.pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.y).toFixed(1)).join("");
+        const Yr = YS(sr);
+        const d = sr.pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Yr(p.y).toFixed(1)).join("");
         if (sr.area) { // soft gradient wash under the line, fading to the baseline
-          const b = Y(Math.max(lo, Math.min(0, hi))), gid = "g" + Math.random().toString(36).slice(2, 9);
+          const b = sr.axis === "right" ? Y2(Math.max(lo2, Math.min(0, hi2))) : Y(Math.max(lo, Math.min(0, hi))), gid = "g" + Math.random().toString(36).slice(2, 9);
           svg.append(s("defs", null, s("linearGradient", { id: gid, x1: 0, x2: 0, y1: 0, y2: 1 },
             s("stop", { offset: "0%", style: `stop-color:${sr.color};stop-opacity:.24` }), s("stop", { offset: "100%", style: `stop-color:${sr.color};stop-opacity:0` }))));
           svg.append(s("path", { d: d + `L${X(sr.pts[sr.pts.length - 1].t).toFixed(1)} ${b}L${X(sr.pts[0].t).toFixed(1)} ${b}Z`, fill: `url(#${gid})` }));
         }
-        svg.append(s("path", { class: "ln", d, style: `stroke:${sr.color};stroke-width:${sr.kind === "target" ? 1.25 : 2}` }));
+        svg.append(s("path", { class: "ln", d, style: `stroke:${sr.color};stroke-width:${sr.kind === "target" ? 1.25 : 2}${sr.axis === "right" ? ";stroke-dasharray:5 3" : ""}` }));
         const e = sr.pts[sr.pts.length - 1];
-        if (sr.kind !== "target") svg.append(s("circle", { class: "end", cx: X(e.t), cy: Y(e.y), r: 4, style: `fill:${sr.color}` }));
+        if (sr.kind !== "target") svg.append(s("circle", { class: "end", cx: X(e.t), cy: Yr(e.y), r: 4, style: `fill:${sr.color}` }));
       }
       // marks (break-even): ink 1px line with its label
       for (const m of opts.marks || []) {
-        svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Y(+m.y), y2: Y(+m.y) }));
-        if (m.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Y(+m.y) - 6, "text-anchor": "end" }, m.label));
+        const Ym = m.axis === "right" && dual ? Y2 : Y;
+        svg.append(s("line", { class: "mk", x1: ml, x2: W - mr, y1: Ym(+m.y), y2: Ym(+m.y) }));
+        if (m.label) svg.append(s("text", { class: "mk-l", x: W - mr, y: Ym(+m.y) - 6, "text-anchor": "end" }, m.label));
       }
       // notes: [{x, label}] a dashed day line with a short label at the top (a launch, a price change)
       for (const n of opts.notes || []) {
@@ -760,8 +798,8 @@
         const rows = [];
         S.forEach((sr, k) => {
           const p = sr.pts.find((q) => q.t === t);
-          if (p && sr.kind !== "target") { dots[k].setAttribute("cx", px); dots[k].setAttribute("cy", Y(p.y)); dots[k].style.display = ""; } else dots[k].style.display = "none";
-          rows.push({ color: sr.color, value: p ? yFmt(p.y) : "—", name: sr.name, rule: sr.kind === "target" });
+          if (p && sr.kind !== "target") { dots[k].setAttribute("cx", px); dots[k].setAttribute("cy", YS(sr)(p.y)); dots[k].style.display = ""; } else dots[k].style.display = "none";
+          rows.push({ color: sr.color, value: p ? sFmt(sr)(p.y) : "—", name: sr.name, rule: sr.kind === "target" });
         });
         const band = (opts.bands || []).some((b) => t >= xNum(b.from) && t <= xNum(b.to));
         const r = svg.getBoundingClientRect(), sc = r.width / W;
@@ -1083,16 +1121,15 @@
   window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
-    refreshLive: ({ full = false, scope = null } = {}) => {
-      const targetScope = scope || pageScope(state.screen);
+    refreshLive: ({ full = false, scope = null, force = false } = {}) => {
       if (full) return startGlobalSync();
-      return syncMeta.stale ? startReconcileSync() : startLiveTodaySync({ quiet: false, force: true, scope: targetScope });
+      return manualPull({ scope: scope || pageScope(state.screen), force });   // once per 15 min unless forced (T12)
     },
     reconcileYesterday: (opts) => startReconcileSync(opts),
     pageScope: (screenId) => pageScope(screenId || state.screen),
     getSyncState: () => getSyncStateSnapshot(),
     reportSyncTime: (iso) => reportSyncTime(iso),
-    openAddBrand: () => openAddBrandModal(),
+    openAddBrand: () => openAddBrand(),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     setRange: (preset, custom = null) => applyRange(preset, custom),
     exportExcel: (scope = "all", opts = {}) => downloadExcel(scope, opts),
@@ -1105,39 +1142,40 @@
      1. Daily desk (always visible): Overview, Ads Manager, Actions, Analysis, Plan next, Launch, Playbooks, Copilot
      2. Weekly review (collapsible): Profit, Budget, Pacing, Channels mix, Stock, Experiments, Signals, Lift, Simulator, Lessons, Ads, Agent, Approvals, Goals
      3. Setup & data (collapsible): Data, Sources, Input costs, Shipping, Costs, Profit to Meta, Memory, Learning, Rules, Log, Traces, People, Setup, Settings */
-  /* 5 Focused Primary Hubs with Consolidated Zero-Overlap Subsections (PRD-18, 100% #hash compatible). */
+  /* The places (PRD-21 section 7): one way to do each job. The tabs inside each place live in hubs.js (HUBS); old
+     #hashes redirect there (AIB_HUBS.canonical). */
   const ORDER = [
-    // 1. Command (ungrouped top hub - instant daily clarity)
-    "brand-overview", "actions", "chat",
-    // 2. Growth Channels (Full D2C Funnel: Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
+    // 1. Command (ungrouped top: the brand, the Board where every proposal waits, Atlas)
+    "brand-overview", "board", "chat",
+    // 2. Growth Channels (Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
     "today", "google-overview", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
-    // 3. Intelligence (Profit/P&L, Costs/Stock, Brand Brain, Simulator, Experiments/Lift)
-    "profit", "costs", "brandbrain", "simulator", "oracle", "experiment-log",
-    // 4. Control Plane (System, Agents, Campaign Structure, Agency & CRM)
-    "control-center", "agent-os", "brand-structure", "agency-matrix",
-    // 5. Workspace (Interactive Guide & Glossary, Settings, People, New Brand Wizard)
-    "guide", "settings", "people", "onboarding",
+    // 3. Intelligence (Profit & Costs, Brand Brain, Simulator, Forecast, Experiments)
+    "profit", "brandbrain", "simulator", "oracle", "experiment-log",
+    // 4. Agency (Brand Portfolio & CRM)
+    "agency-matrix",
+    // 5. Workspace (Guide, Settings: workspace, brand setup, people, modules, connections, sources, data)
+    "guide", "settings",
   ];
   // A look's own first screens go first (the Town look sets window.AIB_NAV_FIRST = ["town"]; core/console/ui_town/)
   ORDER.unshift(...(window.AIB_NAV_FIRST || []));
-  const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Control Plane", "Workspace"];
+  const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Agency", "Workspace"];
   const GROUP_OF = {
     // 2. Growth Channels
     today: "Growth Channels", "google-overview": "Growth Channels", "creative-static": "Growth Channels",
     "seo-geo": "Growth Channels", "lp-builder": "Growth Channels", "ret-overview": "Growth Channels", mix: "Growth Channels",
     // 3. Intelligence
-    profit: "Intelligence", costs: "Intelligence", brandbrain: "Intelligence", simulator: "Intelligence", oracle: "Intelligence", "experiment-log": "Intelligence",
-    // 4. Control Plane
-    "control-center": "Control Plane", "agent-os": "Control Plane", "brand-structure": "Control Plane", "agency-matrix": "Control Plane",
+    profit: "Intelligence", brandbrain: "Intelligence", simulator: "Intelligence", oracle: "Intelligence", "experiment-log": "Intelligence",
+    // 4. Agency
+    "agency-matrix": "Agency",
     // 5. Workspace
-    guide: "Workspace", settings: "Workspace", people: "Workspace", onboarding: "Workspace",
+    guide: "Workspace", settings: "Workspace",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
-  const MOBILE_PRIMARY = new Set([...(window.AIB_NAV_FIRST || []), "brand-overview", "today", "actions", "chat"]);   // the town look adds "town"
+  const MOBILE_PRIMARY = new Set([...(window.AIB_NAV_FIRST || []), "brand-overview", "today", "board", "chat"]);   // the town look adds "town"
   const SHORT_LABELS = {
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
-    founder: "Founder", "founder-stock": "Stock", manager: "Ads", actions: "Actions", analysis: "Analysis",
+    founder: "Founder", "founder-stock": "Stock", manager: "Ads", board: "Board", analysis: "Analysis", "agency-matrix": "Agency",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
     "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
@@ -1152,13 +1190,20 @@
   /** screens that are mostly costs and profit: left out of the nav when the owner hides money from this person */
   const MONEY_SCREENS = new Set(["profit", "goals", "costs", "inputs", "capi", "founder", "founder-stock", "history", "oracle"]);
   const moneyOff = (id) => state.money === false && MONEY_SCREENS.has(id);
+  /** a hub tab is off when its own screen's when(state) says so (founder-only screens) */
+  const tabOff = (id) => {
+    const sc = (window.SCREENS || []).find((x) => x && x.id === id && !x._hubPlaceholder);
+    return !!(sc && typeof sc.when === "function" && !shown(sc));
+  };
 
   /** a screen may set when(state) -> false to stay out of the nav for this brand (Founder: state.brand.founder_mode) */
   const shown = (x) => { if (typeof x.when !== "function") return true; try { return !!x.when(state); } catch (e) { return false; } };
   function sorted({ all = false } = {}) {
     const seen = new Set();
     const isChild = (id) => !!(window.AIB_HUBS && window.AIB_HUBS.isChildOnly(id));
-    return window.SCREENS.filter((x) => x && x.id && !isChild(x.id) && !seen.has(x.id) && seen.add(x.id) && shown(x) && (all || !moneyOff(x.id)))
+    const H = window.AIB_HUBS;   // module switches: a place goes when all its tabs are off; a lone screen when it is off
+    const blocked = (id) => !!(H && H.isBlocked && (H.labelOf(id) ? H.hubBlocked(id) : H.isBlocked(id)));
+    return window.SCREENS.filter((x) => x && x.id && !isChild(x.id) && !blocked(x.id) && !seen.has(x.id) && seen.add(x.id) && shown(x) && (all || !moneyOff(x.id)))
       .sort((a, b) => (ORDER.indexOf(a.id) < 0 ? 8.5 : ORDER.indexOf(a.id)) - (ORDER.indexOf(b.id) < 0 ? 8.5 : ORDER.indexOf(b.id)));
   }
 
@@ -1324,16 +1369,14 @@
       const qs = rq.from && rq.to ? `from=${encodeURIComponent(rq.from)}&to=${encodeURIComponent(rq.to)}` : "";
       const whQs = r.from && r.to ? `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}` : "";
       const urls = {
-        "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`, "/api/desk/agents/overview", "/api/desk/os/structure?days=30"],
-        "agent-os": ["/api/desk/agents/overview"],
+        // Hover warms only light reads. Never the Simulator's vector map (~860 KB, opens on click), the agents
+        // overview (its GET can run the agent loop) or the agency matrix (reads every brand's warehouse).
+        "brand-overview": [`/api/desk/brand/overview?${qs ? qs + "&" : ""}pulse=later`],
         "control-center": ["/api/desk/control/health", "/api/desk/control/flow"],
-        simulator: ["/api/desk/sim2/space?space=joint&level=ad"],
-        "brand-structure": ["/api/desk/os/structure?days=30"],
-        "agency-matrix": ["/api/desk/os/agency-matrix"],
         today: qs ? [`/api/today?${qs}`, `/api/desk/overview?${qs}`] : ["/api/desk/overview"],
         "google-overview": qs ? [`/api/desk/google/overview?${qs}`] : ["/api/desk/google/overview"],
         manager: qs ? [`/api/manager?${qs}&level=campaign&show=delivery`] : [],
-        actions: ["/api/actions"],
+        board: ["/api/desk/board"],
         profit: whQs ? [`/api/profit?${whQs}&days=all`] : [],
         costs: ["/api/costs"],
         mix: ["/api/mix"],
@@ -1395,8 +1438,14 @@
   }
 
   function routeId() {
-    const id = location.hash.slice(1).split("/")[0];
-    if (id && window.AIB_HUBS && window.AIB_HUBS.resolve(id)) return id;
+    const raw = location.hash.slice(1).split("/")[0];
+    const H = window.AIB_HUBS;
+    const id = raw && H && H.canonical ? H.canonical(raw) : raw;   // old #hashes (#actions -> #board) still open
+    if (id && H && H.resolve(id)) {
+      if (!(H.isBlocked && H.isBlocked(id))) return id;
+      const next = H.firstOpen && H.firstOpen(id, tabOff);   // a module that is off: the next open tab of its place
+      if (next) return next;
+    }
     const list = sorted();
     if (moneyOff(id) && sorted({ all: true }).some((x) => x.id === id)) return id;   // a link to a hidden screen says so
     return list.some((x) => x.id === id) ? id : (list[0] && list[0].id);
@@ -1409,7 +1458,8 @@
     const sc = sorted({ all: true }).find((x) => x.id === navId) || sorted({ all: true }).find((x) => x.id === id);
     const main = document.getElementById("view") || document.getElementById("main");
     if (!sc && !hubHit) { empty(main, { title: "No screens loaded", hint: "The screen files did not load. Reload the page.", icon: "error" }); return; }
-    if (location.hash.slice(1).split("/")[0] !== id) history.replaceState(null, "", "#" + id);
+    const hashParts = location.hash.slice(1).split("/");
+    if (hashParts[0] !== id) history.replaceState(null, "", "#" + [id, ...(hashParts[0] && window.AIB_HUBS && window.AIB_HUBS.canonical && window.AIB_HUBS.canonical(hashParts[0]) === id ? hashParts.slice(1) : [])].join("/"));
     const my = ++state.token, changed = state.screen !== id;
     state.screen = id;
     const brandHero = id === "brand-overview";
@@ -1460,11 +1510,12 @@
       if (moneyOff(id) && !hubHit) empty(page, { title: "Hidden by the owner", hint: "Costs and profit are private on this console.", icon: "empty" });
       else {
         if (hubHit) {
-          await window.AIB_HUBS.renderHub(page, ctx(), hubHit, { moneyOff });
+          await window.AIB_HUBS.renderHub(page, ctx(), hubHit, { moneyOff, off: tabOff });
         } else {
           await sc.render(page, ctx());
         }
-        if (changed && my === state.token && usesDates) maybeRefreshPage(id);
+        // PRD-21 T12: opening a screen never starts a pull. Numbers refresh on the nightly job, the always-on
+        // schedule, or the Refresh button (at most once per 15 min unless forced).
       }
     }
     catch (e) {
@@ -1667,10 +1718,7 @@
     }
     state.rangeText && state.rangeText();
     try { dispatchEvent(new CustomEvent("aib:range-changed", { detail: state.range })); } catch (e) { /* noop */ }
-    show({ keep: true });
-    if (state.range && state.range.live && !(state.brand && state.brand.demo)) {
-      startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300, scope: pageScope(state.screen) });
-    }
+    show({ keep: true });   // picking dates (even Today) only re-reads the warehouse; Refresh pulls (PRD-21 T12)
   }
 
   /** The date picker in the page header, laid out like Ads Manager's: a button naming the range ("Yesterday: 6 Dec 2026")
@@ -1924,7 +1972,6 @@
     google: "Google & web",
     full: "all sources",
   };
-  const SCOPE_LAST_TRY = {};
   function pageScope(screenId) {
     const sid = String(screenId || state.screen || "brand-overview");
     if (sid === "brand-overview") return "overview";
@@ -1933,14 +1980,27 @@
     if (sid === "google-overview") return "google";
     return "overview";
   }
-  function maybeRefreshPage(screenId) {
-    if (syncRunning || (state.brand && state.brand.demo)) return;
-    if (!state.range || !state.range.live) return;
-    const scope = pageScope(screenId);
-    const last = SCOPE_LAST_TRY[scope] || 0;
-    if (Date.now() - last < 120e3) return;
-    SCOPE_LAST_TRY[scope] = Date.now();
-    startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300, scope });
+  /* The Refresh button's rule (PRD-21 T12): a pull costs AI or API time, so a plain click pulls at most once per
+     15 minutes (the server also skips when its snapshot is younger than that). Shift-click, the right-click menu and
+     Full Sync force a pull. */
+  const MANUAL_PULL_GAP_MS = 15 * 60e3;
+  const MANUAL_PULL_KEY = "aib-manual-pull-at";
+  let lastClickShift = false;
+  addEventListener("pointerdown", (e) => { lastClickShift = !!e.shiftKey; }, true);
+  addEventListener("keydown", (e) => { lastClickShift = !!e.shiftKey; }, true);
+  function manualPull({ scope = null, force = false } = {}) {
+    if (syncRunning) return;
+    const forced = force || lastClickShift;
+    const last = Number(sess.get(MANUAL_PULL_KEY) || 0);
+    const ago = Date.now() - last;
+    if (!forced && last && ago < MANUAL_PULL_GAP_MS) {
+      const mins = Math.max(1, Math.round(ago / 60e3)), wait = Math.max(1, Math.ceil((MANUAL_PULL_GAP_MS - ago) / 60e3));
+      toast(`Pulled ${mins} min ago. Pull again in ${wait} min, or Shift-click Refresh to pull now.`, "warn");
+      return;
+    }
+    sess.set(MANUAL_PULL_KEY, String(Date.now()));
+    if (syncMeta.stale) return startReconcileSync();
+    return startLiveTodaySync({ quiet: false, force: forced, maxAgeSec: forced ? 0 : MANUAL_PULL_GAP_MS / 1000, scope: scope || pageScope(state.screen) });
   }
   async function startLiveTodaySync({ quiet = false, force = true, maxAgeSec = 300, scope = null } = {}) {
     if (syncRunning) return;
@@ -1958,6 +2018,7 @@
         syncMeta.stage = "";
         syncMeta.scope = "";
         syncQuiet = false;
+        if (!quiet) toast(res.reason || res.message || "Already up to date: the last pull is recent.", "ok");
         emitSyncState();
         buildTape();
         return;
@@ -2014,11 +2075,11 @@
       buildTape();
     }
   }
+  /** On boot and on returning to the window: if a pull is already running (nightly job, schedule, another
+      window), show it and repaint when it ends. It never starts a pull (PRD-21 T12): stale data says so on the tape
+      and the Refresh button pulls. */
   async function autoSyncOnOpen() {
     if (syncRunning) return;
-    const key = "aib-live-meta-sync-at";
-    const last = Number(sess.get(key) || 0);
-    if (Date.now() - last < 5 * 60e3) return;
     try {
       const sy = await sharedSyncStatus();
       if (!sy) return;
@@ -2027,20 +2088,6 @@
         syncQuiet = true;
         buildTape();
         pollLiveTodaySync();
-        return;
-      }
-      const needsReconcile = !!(sy.stale || (sy.reconcile && sy.reconcile.needs_reconcile));
-      if (needsReconcile) {
-        sess.set(key, String(Date.now()));
-        startReconcileSync({ quiet: false });
-        return;
-      }
-      // the server's policy (notifications.yaml refresh.on_open_if_older_min, default 60): pull only when the last
-      // pull is older than that. The screens already painted from the warehouse; this never blocks them.
-      const needsLive = sy.on_open_due != null ? !!sy.on_open_due : (!sy.today_live_fresh || !sy.today_live_has_campaigns);
-      if (needsLive) {
-        sess.set(key, String(Date.now()));
-        startLiveTodaySync({ quiet: true, force: false, maxAgeSec: 300, scope: pageScope(state.screen) });
       }
     } catch (e) { /* keep boot quiet */ }
   }
@@ -2261,15 +2308,15 @@
       type: "button",
       class: ["tape-ref", isRunning && "spinning"],
       disabled: isRunning,
-      title: isRunning ? "Updating live numbers from Meta MCP & Metabase…" : "Refresh today's live numbers from Meta MCP & Metabase (~10s). Right-click for Full Sync.",
+      title: isRunning ? "Updating live numbers from Meta MCP & Metabase…" : "Refresh today's live numbers from Meta MCP & Metabase (~10s). Once per 15 min; Shift-click to pull anyway. Right-click for Full Sync.",
       "aria-label": "Refresh today's live numbers",
-      onclick: () => { closeRefMenu(); stale ? startGlobalSync() : startLiveTodaySync(); },
+      onclick: () => { closeRefMenu(); stale ? startGlobalSync() : manualPull(); },
       oncontextmenu: (ev) => {
         ev.preventDefault();
         if (isRunning) return;
         if (refMenu) { closeRefMenu(); return; }
         refMenu = h("div", { class: "tape-ref-menu", role: "menu" },
-          h("button", { type: "button", onclick: () => { closeRefMenu(); startLiveTodaySync(); } },
+          h("button", { type: "button", onclick: () => { closeRefMenu(); manualPull({ force: true }); } },
             h("span", null, "Refresh today live (~10s)"), h("small", null, "Pulls today's Meta MCP + Metabase store numbers")),
           h("button", { type: "button", onclick: () => { closeRefMenu(); startGlobalSync(); } },
             h("span", null, "Full sync all days (~45s)"), h("small", null, "Pulls complete yesterday + 28d Meta, Metabase & COGS")));
@@ -2405,8 +2452,8 @@
         const lbl = (window.AIB_HUBS && window.AIB_HUBS.labelOf(sc.id)) || sc.label;
         return { g: groupOf(sc.id) || "Daily", t: lbl, k: (sc.keywords || "") + " " + (groupOf(sc.id) || "daily"), run: () => (location.hash = "#" + sc.id) };
       }),
-      ...(window.AIB_HUBS ? window.AIB_HUBS.paletteItems({ moneyOff }) : []),
-      ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#actions") })),
+      ...(window.AIB_HUBS ? window.AIB_HUBS.paletteItems({ moneyOff, off: tabOff }) : []),
+      ...(palActions || []).map((a) => ({ g: "Waiting", t: a.title || a.entity || a.action, run: () => (location.hash = "#board") })),
       ...(palCampaigns || []).map((c) => ({ g: "Campaign", t: c.campaign, v: fmt.inr(c.profit_after_ads, { sign: true }), vc: c.profit_after_ads < 0 ? "neg-t" : "pos-t",
         run: () => (location.hash = "#profit/" + encodeURIComponent(c.campaign_id)) })),
       { g: "Export", t: "Export all data to Excel (.xlsx)", k: "excel xlsx download report roas poas balance sheet pl", run: () => downloadExcel("all") },
@@ -2469,256 +2516,10 @@
     });
   }
 
-  /* Flexible in-app Add Brand modal: only Brand Name is required; every data source (Meta, Store, COGS, Shipping, Logo)
-     is optional and modular so you can connect whatever you have now and add or change sources anytime in #sources. */
-  function openAddBrandModal() {
-    const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-    let logoB64 = null, logoExt = null;
-
-    const nameIn = h("input", { class: "field", type: "text", placeholder: "e.g. Lumen Skin", autocomplete: "off" });
-    const idIn = h("input", { class: "field", type: "text", placeholder: "auto-generated (e.g. lumen-skin)", autocomplete: "off" });
-    let idTouched = false;
-    idIn.addEventListener("input", () => { idTouched = !!idIn.value.trim(); });
-    nameIn.addEventListener("input", () => { if (!idTouched) idIn.value = slugify(nameIn.value); });
-
-    const webIn = h("input", { class: "field", type: "text", placeholder: "https://yourbrand.com (optional)", autocomplete: "off" });
-    const curSel = h("select", { class: "field" },
-      ["INR", "USD", "GBP", "EUR", "AED", "AUD", "CAD"].map((c) => h("option", { value: c }, c)));
-    const mktSel = h("select", { class: "field" },
-      h("option", { value: "india_prepaid" }, "India — mostly prepaid (some COD)"),
-      h("option", { value: "india_cod_heavy" }, "India — COD heavy"),
-      h("option", { value: "global_prepaid" }, "Global / US — prepaid"));
-    curSel.addEventListener("change", () => {
-      if (curSel.value !== "INR") mktSel.value = "global_prepaid";
-      else if (mktSel.value === "global_prepaid") mktSel.value = "india_prepaid";
-    });
-
-    const logoPrev = h("div", { class: "ab-logo-prev" }, "B");
-    const logoFile = h("input", { type: "file", accept: ".svg,.png,.webp,.jpg,.jpeg", style: { display: "none" } });
-    const logoBtn = h("button", { type: "button", class: "btn line sm", onclick: () => logoFile.click() }, "Upload logo (optional)");
-    const logoLbl = h("small", { class: "muted" }, ".svg, .png, or .webp");
-    logoFile.addEventListener("change", () => {
-      const f = logoFile.files && logoFile.files[0];
-      if (!f) return;
-      const ext = (f.name.split(".").pop() || "").toLowerCase();
-      if (!["svg", "png", "webp", "jpg", "jpeg"].includes(ext)) { toast("Pick a .svg, .png, .webp, or .jpg logo.", "warn"); return; }
-      const fr = new FileReader();
-      fr.onload = () => {
-        logoB64 = String(fr.result || "");
-        logoExt = ext;
-        logoPrev.replaceChildren(h("img", { src: logoB64, alt: "" }));
-        logoLbl.textContent = f.name;
-      };
-      fr.readAsDataURL(f);
-    });
-
-    // Optional Source 1: Meta Ads
-    const metaAcct = h("input", { class: "field", type: "text", placeholder: "act_1234567890 (from Meta Ads Manager URL)" });
-    const metaRoute = h("select", { class: "field" },
-      h("option", { value: "mcp" }, "Meta connector in Claude (no token; each pull uses your Claude plan)"),
-      h("option", { value: "api" }, "Meta API with a read-only token (ads_read; no AI, free to run)"));
-    const metaTok = h("input", { class: "field", type: "password", placeholder: "META_ACCESS_TOKEN (only if using API token)", autocomplete: "new-password" });
-    const metaTokWrap = h("label", { class: "ab-fl full", hidden: true }, h("span", null, "Read-only Meta token"), metaTok,
-      h("small", null, "Saved only to this brand's local .env file — never leaves this computer."));
-    metaRoute.addEventListener("change", () => { metaTokWrap.hidden = metaRoute.value !== "api"; });
-
-    // Optional Source 2: Store Orders (flexible: Shopify, WooCommerce, Custom API, Metabase, CSV, or Skip)
-    const storeSel = h("select", { class: "field" },
-      h("option", { value: "skip" }, "Skip for now (connect anytime in Sources)"),
-      h("option", { value: "shopify_api" }, "Shopify (Admin API read-only token)"),
-      h("option", { value: "woocommerce_api" }, "WooCommerce (REST read-only key)"),
-      h("option", { value: "custom_api" }, "Own site / Custom orders API"),
-      h("option", { value: "metabase" }, "Metabase dashboard / API"),
-      h("option", { value: "csv_drop" }, "CSV export upload"));
-    const storeDyn = h("div", { class: "ab-grid" });
-    const storeDom = h("input", { class: "field", type: "text", placeholder: "yourshop.myshopify.com" });
-    const storeUrl = h("input", { class: "field", type: "text", placeholder: "https://..." });
-    const shopTok = h("input", { class: "field", type: "password", placeholder: "shpat_... (read_orders, read_products)", autocomplete: "new-password" });
-    const wooKey = h("input", { class: "field", type: "password", placeholder: "ck_...", autocomplete: "new-password" });
-    const wooSec = h("input", { class: "field", type: "password", placeholder: "cs_...", autocomplete: "new-password" });
-    const custKey = h("input", { class: "field", type: "password", placeholder: "Read-only API key (optional)", autocomplete: "new-password" });
-    const mbKey = h("input", { class: "field", type: "password", placeholder: "Metabase API key (optional)", autocomplete: "new-password" });
-    function drawStoreFields() {
-      const v = storeSel.value;
-      storeDyn.replaceChildren();
-      if (v === "shopify_api") {
-        storeDom.placeholder = "yourshop.myshopify.com";
-        storeDyn.append(
-          h("label", { class: "ab-fl" }, h("span", null, "Shopify domain"), storeDom),
-          h("label", { class: "ab-fl" }, h("span", null, "Admin API token (optional now)"), shopTok, h("small", null, "Needs read_orders & read_products only.")));
-      } else if (v === "woocommerce_api") {
-        storeDom.placeholder = "yourstore.com";
-        storeDyn.append(
-          h("label", { class: "ab-fl full" }, h("span", null, "WooCommerce domain"), storeDom),
-          h("label", { class: "ab-fl" }, h("span", null, "Consumer key"), wooKey),
-          h("label", { class: "ab-fl" }, h("span", null, "Consumer secret"), wooSec));
-      } else if (v === "custom_api") {
-        storeUrl.placeholder = "https://yourstore.com/api/orders";
-        storeDyn.append(
-          h("label", { class: "ab-fl" }, h("span", null, "Orders API URL"), storeUrl),
-          h("label", { class: "ab-fl" }, h("span", null, "Read-only API key"), custKey));
-      } else if (v === "metabase") {
-        storeUrl.placeholder = "https://metabase.yourstore.com";
-        storeDyn.append(
-          h("label", { class: "ab-fl" }, h("span", null, "Metabase URL"), storeUrl),
-          h("label", { class: "ab-fl" }, h("span", null, "API key (optional)"), mbKey));
-      } else if (v === "csv_drop") {
-        storeDyn.append(h("p", { class: "ab-note", style: { gridColumn: "1 / -1" } }, "After creating the brand, upload any store orders CSV directly on the Sources screen."));
-      }
-    }
-    storeSel.addEventListener("change", drawStoreFields);
-
-    // Optional Source 3: Product Costs / COGS
-    const cogsSel = h("select", { class: "field" },
-      h("option", { value: "skip" }, "Skip for now (add anytime in Sources)"),
-      h("option", { value: "google_sheet" }, "Google Sheet link (SKU + unit COGS)"),
-      h("option", { value: "estimate" }, "Quick gross margin % estimate (upgrade to SKU COGS later)"),
-      h("option", { value: "store" }, "Product cost field inside Shopify / Store"),
-      h("option", { value: "csv" }, "Upload a COGS CSV after creation"));
-    const cogsDyn = h("div", { class: "ab-grid" });
-    const cogsSheet = h("input", { class: "field", type: "text", placeholder: "https://docs.google.com/spreadsheets/d/..." });
-    const marginIn = h("input", { class: "field", type: "number", min: "5", max: "95", step: "1", placeholder: "e.g. 55" });
-    function drawCogsFields() {
-      const v = cogsSel.value;
-      cogsDyn.replaceChildren();
-      if (v === "google_sheet") {
-        cogsDyn.append(h("label", { class: "ab-fl full" }, h("span", null, "COGS Google Sheet URL or ID"), cogsSheet,
-          h("small", null, "Columns: sku, unit_cogs (optional: valid_from, product_group).")));
-      } else if (v === "estimate") {
-        cogsDyn.append(h("label", { class: "ab-fl full" }, h("span", null, "Approximate average gross margin (%)"), marginIn,
-          h("small", null, "Lets profit & break-even ROAS work on day 1 before uploading exact SKU costs.")));
-      } else if (v === "csv") {
-        cogsDyn.append(h("p", { class: "ab-note", style: { gridColumn: "1 / -1" } }, "After creating the brand, drop your COGS CSV on Sources → Quick Upload."));
-      }
-    }
-    cogsSel.addEventListener("change", drawCogsFields);
-
-    // Optional Source 4: Shipping & RTO (Shiprocket, Delhivery, etc.)
-    const shipSel = h("select", { class: "field" },
-      h("option", { value: "none" }, "Skip for now (add anytime in Sources)"),
-      h("option", { value: "shiprocket_api" }, "Shiprocket (API user — automatic daily RTO & courier sync)"),
-      h("option", { value: "shiprocket_csv" }, "Shiprocket (CSV export upload)"),
-      h("option", { value: "delhivery_api" }, "Delhivery (API token)"),
-      h("option", { value: "shopify_api" }, "Shopify fulfillments"),
-      h("option", { value: "csv" }, "Any courier CSV upload"));
-    const shipDyn = h("div", { class: "ab-grid" });
-    const srEmail = h("input", { class: "field", type: "email", placeholder: "api-user@yourbrand.com", autocomplete: "off" });
-    const srPass = h("input", { class: "field", type: "password", placeholder: "Shiprocket API user password", autocomplete: "new-password" });
-    const dlvTok = h("input", { class: "field", type: "password", placeholder: "DELHIVERY_API_TOKEN", autocomplete: "new-password" });
-    function drawShipFields() {
-      const v = shipSel.value;
-      shipDyn.replaceChildren();
-      if (v === "shiprocket_api") {
-        shipDyn.append(
-          h("label", { class: "ab-fl" }, h("span", null, "Shiprocket API user email"), srEmail),
-          h("label", { class: "ab-fl" }, h("span", null, "Shiprocket API password"), srPass),
-          h("small", { class: "muted", style: { gridColumn: "1 / -1" } }, "Create a read-only API user in Shiprocket → Settings → API → Configure. PII (names, phones, addresses) is stripped automatically."));
-      } else if (v === "delhivery_api") {
-        shipDyn.append(h("label", { class: "ab-fl full" }, h("span", null, "Delhivery API token"), dlvTok));
-      } else if (v === "shiprocket_csv" || v === "csv") {
-        shipDyn.append(h("p", { class: "ab-note", style: { gridColumn: "1 / -1" } }, "Upload any courier shipments CSV on the Sources screen—columns are auto-mapped and PII is stripped."));
-      }
-    }
-    shipSel.addEventListener("change", drawShipFields);
-
-    modal({
-      title: "Add a new brand",
-      body(el) {
-        el.append(h("div", { class: "ab-wiz" },
-          h("p", { class: "ab-intro" }, "Only the brand name is required. Plug in whatever sources you have ready now—or skip them and connect Shopify, WooCommerce, Shiprocket, COGS sheets, or any CSV anytime from Sources."),
-          h("div", { class: "ab-grid" },
-            h("label", { class: "ab-fl" }, h("span", null, "Brand name *"), nameIn),
-            h("label", { class: "ab-fl" }, h("span", null, "Brand folder ID"), idIn, h("small", null, "Stored privately in clients/<id>/")),
-            h("label", { class: "ab-fl" }, h("span", null, "Website (optional)"), webIn),
-            h("label", { class: "ab-fl" }, h("span", null, "Currency"), curSel),
-            h("label", { class: "ab-fl full" }, h("span", null, "Market & payment mix"), mktSel),
-            h("div", { class: "ab-fl full" }, h("span", null, "Brand logo (optional)"),
-              h("div", { class: "ab-logo-row" }, logoPrev, logoBtn, logoLbl, logoFile))),
-          h("details", { class: "ab-sec", open: true },
-            h("summary", null, h("span", null, "1. Meta Ads"), h("small", null, "optional")),
-            h("div", { class: "ab-sec-body" },
-              h("div", { class: "ab-grid" },
-                h("label", { class: "ab-fl" }, h("span", null, "Meta Ad Account ID"), metaAcct),
-                h("label", { class: "ab-fl" }, h("span", null, "How to connect"), metaRoute),
-                metaTokWrap))),
-          h("details", { class: "ab-sec" },
-            h("summary", null, h("span", null, "2. Store Orders (Shopify / WooCommerce / Custom / Metabase / CSV)"), h("small", null, "optional")),
-            h("div", { class: "ab-sec-body" },
-              h("label", { class: "ab-fl full" }, h("span", null, "Store source"), storeSel),
-              storeDyn)),
-          h("details", { class: "ab-sec" },
-            h("summary", null, h("span", null, "3. Product Costs / COGS (Google Sheet / CSV / Margin Estimate)"), h("small", null, "optional")),
-            h("div", { class: "ab-sec-body" },
-              h("label", { class: "ab-fl full" }, h("span", null, "COGS source"), cogsSel),
-              cogsDyn)),
-          h("details", { class: "ab-sec" },
-            h("summary", null, h("span", null, "4. Shipping & RTO (Shiprocket / Delhivery / Courier CSV)"), h("small", null, "optional")),
-            h("div", { class: "ab-sec-body" },
-              h("label", { class: "ab-fl full" }, h("span", null, "Shipping source"), shipSel),
-              shipDyn)),
-          h("p", { class: "ab-note" }, "Every brand has its own isolated warehouse, memory, playbooks, and .env file. Your existing brands are never touched.")));
-      },
-      actions: [
-        { label: "Cancel", kind: "text" },
-        {
-          label: "Create brand & open",
-          kind: "primary",
-          async onClick() {
-            const bName = nameIn.value.trim();
-            if (!bName) { toast("Enter a brand name first.", "warn"); nameIn.focus(); return false; }
-            const secrets = {};
-            if (metaRoute.value === "api" && metaTok.value.trim()) secrets.META_ACCESS_TOKEN = metaTok.value.trim();
-            if (storeSel.value === "shopify_api" && shopTok.value.trim()) secrets.SHOPIFY_ACCESS_TOKEN = shopTok.value.trim();
-            if (storeSel.value === "woocommerce_api") {
-              if (wooKey.value.trim()) secrets.WOO_CONSUMER_KEY = wooKey.value.trim();
-              if (wooSec.value.trim()) secrets.WOO_CONSUMER_SECRET = wooSec.value.trim();
-            }
-            if (storeSel.value === "custom_api" && custKey.value.trim()) secrets.STORE_API_KEY = custKey.value.trim();
-            if (storeSel.value === "metabase" && mbKey.value.trim()) secrets.METABASE_API_KEY = mbKey.value.trim();
-            if (shipSel.value === "shiprocket_api") {
-              if (srEmail.value.trim()) secrets.SHIPROCKET_EMAIL = srEmail.value.trim();
-              if (srPass.value.trim()) secrets.SHIPROCKET_PASSWORD = srPass.value.trim();
-            }
-            if (shipSel.value === "delhivery_api" && dlvTok.value.trim()) secrets.DELHIVERY_API_TOKEN = dlvTok.value.trim();
-
-            const storePlatform = { shopify_api: "shopify", woocommerce_api: "woocommerce", custom_api: "custom", metabase: "custom", csv_drop: "other", skip: "other" }[storeSel.value] || "other";
-            const storeRoute = storeSel.value === "skip" ? "csv_drop" : storeSel.value;
-            let shippingProvider = "none", shippingVia = "export";
-            if (shipSel.value === "shiprocket_api") { shippingProvider = "shiprocket"; shippingVia = "api_key"; }
-            else if (shipSel.value === "shiprocket_csv") { shippingProvider = "shiprocket"; shippingVia = "export"; }
-            else if (shipSel.value === "delhivery_api") { shippingProvider = "delhivery"; shippingVia = "api_key"; }
-            else if (shipSel.value === "shopify_api") { shippingProvider = "shopify"; shippingVia = "api_key"; }
-            else if (shipSel.value === "csv") { shippingProvider = "csv"; shippingVia = "export"; }
-
-            const payload = {
-              brand_name: bName,
-              brand_id: idIn.value.trim() || undefined,
-              website: webIn.value.trim(),
-              currency: curSel.value,
-              market: mktSel.value,
-              meta_account_id: metaAcct.value.trim(),
-              meta_route: metaRoute.value,
-              store_platform: storePlatform,
-              store_route: storeRoute,
-              store_domain: storeDom.value.trim(),
-              store_api_url: storeUrl.value.trim(),
-              costs_route: cogsSel.value === "skip" ? "csv" : cogsSel.value,
-              cogs_sheet: cogsSheet.value.trim(),
-              avg_margin_pct: cogsSel.value === "estimate" && marginIn.value ? Number(marginIn.value) : undefined,
-              shipping_provider: shippingProvider,
-              shipping_via: shippingVia,
-              secrets,
-              logo_b64: logoB64 || undefined,
-              logo_ext: logoExt || undefined,
-            };
-            const res = await api("/api/brands/create", { method: "POST", body: payload });
-            toast(`Created ${res.name || bName}! Switching workspace…`, "ok");
-            location.hash = "#control-center/sync";
-            location.reload();
-          },
-        },
-      ],
-    });
+  /* "+ Add a new brand" (brand menu, Brand setup, Agency) opens the Brand Setup Wizard: the one add-brand flow
+     (PRD-21 T13, screens/os_hubs.js #onboarding). It asks for the real costs and never starts the agents by itself. */
+  function openAddBrand() {
+    location.hash = "#onboarding";
   }
 
   /* Brand dropdown in the top-left corner: ALWAYS clickable (even with 1 brand) so you can switch brands or add a new brand right inside the app. */
@@ -2765,8 +2566,8 @@
         return it;
       });
       const add = h("button", { type: "button", role: "menuitem", class: "bsw-add" },
-        h("span", null, "+ Add a new brand"), h("small", null, "in-app"));
-      add.addEventListener("click", () => { close(); openAddBrandModal(); });
+        h("span", null, "+ Add a new brand"), h("small", null, "wizard"));
+      add.addEventListener("click", () => { close(); openAddBrand(); });
       const srcLink = h("button", { type: "button", role: "menuitem" },
         h("span", null, "Connect & manage sources"), h("small", null, "→"));
       srcLink.addEventListener("click", () => { close(); location.hash = "#control-center/sync"; });
@@ -2807,6 +2608,8 @@
     const brandReq = api("/api/brand");
     const meReq = ((window.ACCESS && window.ACCESS.ready) || api("/api/me")).catch(() => null);
     const brandsReq = api("/api/brands").catch(() => null);
+    // PRD-21 section 6: which modules this brand uses and this person may open. Missing or failing = show everything.
+    const modulesReq = api("/api/desk/modules").catch(() => null);
     try { state.brand = await brandReq; fmt.setMoney({ currency: state.brand && state.brand.currency }); }
     catch (e) {
       hideBoot();
@@ -2831,8 +2634,11 @@
     brandsReq.then((br) => { if (br) brandSwitcher(br); });
     const me = await meReq;
     state.money = !(me && me.see_money === false);   // the server enforces it either way
+    const mods = await modulesReq;
+    if (window.AIB_HUBS && window.AIB_HUBS.setModules) window.AIB_HUBS.setModules(mods);   // the server answers 403 either way
     if (state.brand && state.brand.no_data) {
-      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = "#onboarding";
+      // a brand with no data yet opens on its own setup (Brand setup > Brand details), not the add-another-brand wizard
+      if (!location.hash || location.hash === "#today" || location.hash === "#brand-overview") location.hash = "#setup";
     }
     buildRail(); buildRange(); buildExport();
     addEventListener("hashchange", () => show());

@@ -29,7 +29,7 @@
 
 .ret-prods { display:flex; flex-wrap:wrap; gap:6px; max-height:180px; overflow:auto; }
 .ret-prod { display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--panel); font:400 12.5px var(--sans); cursor:pointer; max-width:100%; }
-.ret-prod input { accent-color:var(--violet); }
+.ret-prod input { accent-color:var(--violet); width:auto; flex:none; margin:0; }   /* not stretched by .ret-fl input */
 .ret-prod img { width:28px; height:28px; object-fit:cover; border-radius:4px; flex:none; }
 .ret-prod span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ret-prod:has(input:checked) { border-color:var(--violet); }

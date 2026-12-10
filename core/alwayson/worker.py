@@ -8,7 +8,10 @@ and, on its own, when the observer takes a look (alwayson.observer, default on; 
                      route each ticket (cards to the owner,
                      standing approvals written under act.dry_run). One short message only when the owner must act.
     job:weekly_review | job:<name>   the job's scripts (core.pack run --job <name>, no AI)
-    watch:approvals  new human approvals in the decision ledger -> one `approval` event each
+    watch:approvals  new human approvals in the decision ledger -> one `approval` event each; then the Agent Board's
+                     orchestrator pass (core.orchestrator.board.tick: mirror the ledger, finish cards, assist/auto approvals)
+    job:board        the Agent Board's orchestrator pass on its own; job:board_propose: every agent posts its ideas
+                     (job:daily also asks every agent for ideas after the rules run: the nightly propose)
     approval         core.act deploy for that ticket: the validators, then act.dry_run (true = written, not sent)
     watch:email      core.act inbox (owner replies to the approval email)
     job:memory_reflect  core.memory.agent_memory.reflect (no AI): outcomes now due, duplicate facts merged, stale
@@ -108,7 +111,27 @@ def h_daily(root: Path, events: list, k: dict, con=None) -> str:
             e["why"] = why.get(e["ticket_id"]) or e.get("why", "")
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    _board(root, "propose")      # PRD 21: the nightly propose (every agent's ideas become cards on the Agent Board)
     return daily_message(r)
+
+
+def _board(root: Path, what: str) -> dict | None:
+    """The Agent Board's orchestrator (core/orchestrator/board_exec.py): `tick` (mirror the ledger, finish executing
+    cards, sort rejections, assist/auto approvals) or `propose` (every agent posts its ideas, then the tick). Never
+    stops the handler that calls it."""
+    try:
+        from core.orchestrator import board
+        r = board.propose(root, by="orchestrator:nightly") if what == "propose" else board.tick(root, by="orchestrator")
+        lv = (r.get("tick") or r).get("level") or {}
+        trace.current().tool(f"board {what}", {}, json.dumps({"posted": r.get("posted"), "approved": lv.get("approved")},
+                                                             default=str)[:300], ok=True)
+        return r
+    except Exception as e:
+        try:
+            trace.current().tool(f"board {what}", {}, repr(e)[:300], ok=False)
+        except Exception:
+            pass
+        return None
 
 
 def h_refresh(root: Path, events: list, k: dict, con=None) -> str:
@@ -189,6 +212,13 @@ def h_watch_approvals(root: Path, events: list, k: dict, con=None) -> str:
     new = watch_approvals(con, root)
     if new:
         trace.current().step("new approvals in the ledger", {"events": len(new)})
+    if (Path(root) / "outputs" / "board" / "board.json").exists():
+        _board(root, "tick")           # the board's own approvals (assist / auto) land in the ledger for the next watch
+    return "SILENT"
+
+
+def h_board(root: Path, events: list, k: dict, con=None) -> str:
+    _board(root, "propose" if events[0]["kind"] == "job:board_propose" else "tick")
     return "SILENT"
 
 
@@ -213,27 +243,11 @@ def h_approval(root: Path, events: list, k: dict, con=None) -> str:
 
 
 def h_email(root: Path, events: list, k: dict, con=None) -> str:
-    """The owner's replies to the brief: recorded in the decision ledger (core.act inbox, read by the communications
-    agent), then one short confirmation straight back (kind reply: it answers the owner, so it never waits). A question
-    in the reply becomes a question event, answered like one asked on the Agent screen."""
-    if not k.get("send"):
-        return "SILENT"   # sending is off (e.g. side-by-side run): leave the shared inbox untouched
-    import hashlib
-    p = _pack(["core.act", "inbox", str(root)], timeout=300)
-    out = p.stdout or ""
-    try:
-        res = json.loads(out[out.index("["):]) if "[" in out else []
-    except ValueError:
-        res = []
-    for r in res if isinstance(res, list) else []:
-        if not isinstance(r, dict) or not r.get("message"):
-            continue
-        text = ("Got your reply. " + r["message"]) if r.get("ok") else ("I could not use your reply: " + r["message"])
-        key = "reply:" + hashlib.sha1(json.dumps(r, sort_keys=True, default=str).encode()).hexdigest()[:16]
-        if con is not None:
-            outbox.queue(con, root, key, text, kind="reply", dedupe=False)
-            if r.get("question"):
-                store.add_event(con, "email", key, "question", {"text": r["question"]})
+    """The owner's replies to approval emails and the brief (PRD 21): core.act.inbox reads unread replies over IMAP
+    (peek only while sending is off), keeps only signed replies from listed approvers, moves the board cards, and
+    queues one short confirmation (the dispatcher sends it only while sending is on)."""
+    from core.act import inbox
+    inbox.poll(root, con=con, mark_seen=bool(k.get("send")))
     return "SILENT"
 
 
@@ -481,7 +495,8 @@ def _ask_other(root: Path, prompt: str, q: str, c: dict) -> str:
 HANDLERS = {"job:daily": h_daily, "job:memory_reflect": h_reflect, "watch:approvals": h_watch_approvals, "approval": h_approval,
             "watch:email": h_email, "note": h_note, "question": h_question, "job:watch": h_watch, "signal": h_signal,
             "investigate": h_investigate, "job:observe": h_investigate, "job:digest": h_digest,
-            "job:catchup": h_catchup, "job:refresh": h_refresh, "job:brief": h_brief}
+            "job:catchup": h_catchup, "job:refresh": h_refresh, "job:brief": h_brief, "job:board": h_board,
+            "job:board_propose": h_board}
 AI_KINDS = {"question", "investigate", "job:observe"}
 RETRY_AFTER = [timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2)]   # then the run is marked failed
 

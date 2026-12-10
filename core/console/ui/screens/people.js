@@ -6,7 +6,11 @@
 // settings {editor_can_pause?, require_key_on_localhost?, money_visible_to?} | money {email, see_money: true|false|null}.
 // Who can see costs and profit: one setting (everyone by default) and a per-person override; the server takes the
 // numbers out for everyone else. A new link is shown once, with a copy button; only its hash is kept. Non-owners see
-// their own role and what it can do (from /api/me). Styles: screens/people.css (ppl-).
+// their own role and what it can do (from /api/me).
+// Modules (PRD 21): each person may open every module (the default) or only the ones ticked; the owner always has all.
+// GET /api/desk/modules (catalog, brand on/off, each person's list); POST /api/desk/modules/person {person, modules|null};
+// a new person's modules go with people/add {email, role, modules}. The server refuses (403) a module's routes to anyone
+// without it. Which modules the brand uses at all is Settings > Modules. Styles: screens/people.css (ppl-).
 (function () {
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9.5" r="2.4"/><path d="M15.5 14.2c2.4-.3 4.4 1.2 5 4.3"/></svg>';
   const ROLES = ["viewer", "editor", "guide", "owner"];
@@ -16,7 +20,7 @@
     const h = UI.h, api = ctx.api || UI.api, K = window.K;
     el.classList.add("ppl");
     K.skeleton(el, "dashboard");
-    let me = null, P = null;
+    let me = null, P = null, M = null, addMods = null;
     try { me = await api("/api/me"); } catch { me = null; }
     if (!me || me.role !== "owner") {
       const roles = (me && me.roles) || [];
@@ -34,6 +38,7 @@
       return;
     }
     try { P = await api("/api/people"); } catch (e) { K.emptyState(el, { art: "inbox", title: "Could not load people", hint: e.message }); return; }
+    try { M = await api("/api/desk/modules"); } catch { M = null; }
     draw();
 
     function label(r) { const x = P.roles.find((y) => y.role === r); return x ? x.label : r; }
@@ -52,6 +57,7 @@
         h("span", { class: "ppl-email" }, p.email, p.added ? h("small", { class: "muted" }, `added ${String(p.added).slice(0, 10)}${p.added_by ? " by " + p.added_by : ""}`) : null),
         roleSel(p.role, (v, s) => act("role", { email: p.email, role: v }, `${p.email} is now ${label(v)}.`).catch(() => { s.value = p.role; })),
         moneySel(p),
+        modsBtn(p),
         h("span", { class: "ppl-acts" },
           h("button", { class: "btn line sm", type: "button", title: "Make a new link. The old one stops working.", onclick: () => act("new_link", { email: p.email }) }, "New link"),
           h("button", { class: "btn text sm", type: "button", onclick: () => remove(p) }, "Remove"))))
@@ -61,10 +67,14 @@
 
       const email = h("input", { class: "field", type: "email", placeholder: "name@brand.com", "aria-label": "Email", autocomplete: "off" });
       const role = roleSel("viewer");
+      const addModsBtn = M ? h("button", { class: "btn line sm ppl-mods", type: "button", title: "Which modules this person may open",
+        onclick: () => pickModules("Modules for the new person", addMods, (v) => { addMods = v; addModsBtn.textContent = modsWord(v); }) }, modsWord(addMods)) : null;
       const add = h("button", { class: "btn primary sm", type: "button", onclick: () => {
         const e = email.value.trim();
         if (!e) { email.focus(); return; }
-        act("add", { email: e, role: role.value }).then(() => { email.value = ""; }, () => {});
+        const body = { email: e, role: role.value };
+        if (addMods && role.value !== "owner") body.modules = addMods;
+        act("add", body).then(() => { email.value = ""; addMods = null; }, () => {});
       } }, "Add and make link");
       email.addEventListener("keydown", (e) => { if (e.key === "Enter") add.click(); });
 
@@ -96,7 +106,7 @@
       K.layout(el, "people", [
         K.card({ id: "people", title: "People and access", span: 8, sub: n ? `${n}` : null,
           help: "Each person opens the console with their own link. The key in the link is shown once; only its hash is kept in " + P.file + ". Every change they make is logged with their email.",
-          body: h("div", { class: "ppl-body" }, list, h("div", { class: "ppl-add" }, email, role, add)) }),
+          body: h("div", { class: "ppl-body" }, list, h("div", { class: ["ppl-add", M && "mods"] }, email, role, addModsBtn, add)) }),
         K.card({ id: "switches", title: "Switches", span: 4,
           help: "Turn on the second switch only after you have an Owner link for yourself; the console refuses otherwise.",
           body: h("div", { class: "ppl-sw" }, moneyBox, pause, reqKey) }),
@@ -119,6 +129,69 @@
           .catch(() => { s.value = cur; });
       });
       return s;
+    }
+
+    /* modules: every module (null) or a ticked list; the owner always has every module */
+    function modsWord(v) {
+      const n = M ? M.catalog.length : 0;
+      return v === null || v === undefined ? "All modules" : `${v.length} of ${n} modules`;
+    }
+    function modsBtn(p) {
+      if (!M) return null;
+      if (p.role === "owner") return h("span", { class: "ppl-mods muted ppl-small", title: "An Owner always has every module" }, "Every module");
+      const cur = p.modules === undefined ? (M.people || {})[p.email] : p.modules;
+      return h("button", { class: "btn line sm ppl-mods", type: "button", title: `Which modules ${p.email} may open`,
+        onclick: () => pickModules(`Modules for ${p.email}`, cur, (v) => saveModules(p.email, v)) }, modsWord(cur));
+    }
+    function pickModules(title, cur, onSave) {
+      const on = M.brand_enabled || {};
+      const hubs = [];
+      for (const m of M.catalog) { let g = hubs.find((x) => x.id === m.hub); if (!g) hubs.push(g = { id: m.hub, label: m.hub_label || m.hub, mods: [] }); g.mods.push(m); }
+      const picked = new Set(cur === null || cur === undefined ? M.catalog.map((m) => m.id) : cur);
+      const locked = new Set(M.locked || []);
+      const boxes = [];
+      const allBox = h("input", { type: "checkbox", checked: (cur === null || cur === undefined) || null });
+      const count = h("span", { class: "num muted ppl-small" });
+      const recount = () => { count.textContent = allBox.checked ? `every module, now and later` : `${boxes.filter((b) => b.input.checked).length} of ${boxes.length} ticked`; };
+      const sync = () => { for (const b of boxes) b.input.disabled = allBox.checked || b.locked; recount(); };
+      allBox.addEventListener("change", () => { if (allBox.checked) for (const b of boxes) b.input.checked = true; sync(); });
+      const groups = hubs.map((g) => {
+        const gBox = h("input", { type: "checkbox", "aria-label": `All of ${g.label}` });
+        const items = g.mods.map((m) => {
+          const lock = locked.has(m.id);
+          const input = h("input", { type: "checkbox", checked: (picked.has(m.id) || lock) || null });
+          boxes.push({ id: m.id, input, locked: lock });
+          input.addEventListener("change", () => { gBox.checked = g.mods.every((x) => boxes.find((b) => b.id === x.id).input.checked); recount(); });
+          return h("label", { class: "ppl-mod" }, input, h("span", null, m.label),
+            lock ? h("small", { class: "muted" }, "always") : on[m.id] === false ? h("small", { class: "muted" }, "off for this brand") : null);
+        });
+        gBox.checked = g.mods.every((m) => picked.has(m.id) || locked.has(m.id));
+        gBox.addEventListener("change", () => { for (const m of g.mods) { const b = boxes.find((x) => x.id === m.id); if (!b.locked) b.input.checked = gBox.checked; } recount(); });
+        return h("fieldset", { class: "ppl-modg" }, h("legend", null, h("label", { class: "ppl-mod" }, gBox, h("b", null, g.label))), items);
+      });
+      sync();
+      UI.modal({
+        title,
+        body(b) {
+          b.append(h("div", { class: "ppl-modpick" },
+            h("p", { class: "muted ppl-small" }, "They see only the ticked modules in the menu, and the console refuses the rest. Workspace, Modules and People always stay open. Roles still decide what they may change."),
+            h("label", { class: "ppl-mod ppl-modall" }, allBox, h("b", null, "Every module"), count),
+            h("div", { class: "ppl-modgs" }, groups)));
+        },
+        actions: [{ label: "Cancel", kind: "line" }, { label: "Save", kind: "primary", onClick: () => {
+          const v = allBox.checked ? null : boxes.filter((x) => x.input.checked && !x.locked).map((x) => x.id);
+          if (v && !v.length) { UI.toast("Tick at least one module, or Every module.", "warn"); return false; }
+          onSave(v);
+        } }],
+      });
+    }
+    async function saveModules(email, v) {
+      try {
+        await api("/api/desk/modules/person", { method: "POST", body: { person: email, modules: v } });
+        [P, M] = await Promise.all([api("/api/people"), api("/api/desk/modules")]);
+        draw();
+        UI.toast(v === null ? `${email} may open every module.` : `${email} may open ${v.length} module${v.length === 1 ? "" : "s"}.`, "ok");
+      } catch (e) { UI.toast(e.message, "err"); }
     }
 
     async function act(what, body, ok) {

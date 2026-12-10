@@ -80,7 +80,7 @@
     function draw() {
       const b = S.brief, r = S.refresh;
       const [qa, qb] = String(S.quiet_hours || "22:00-08:00").split("-");
-      const brief = group("Morning brief", "One email a day: yesterday's numbers (settled or not), today so far, the changes waiting for your yes in priority order, and how fresh each source is.",
+      const brief = group("Morning brief", "One message a day (email or Slack): yesterday's numbers (settled or not), today so far, the changes waiting for your yes in priority order, and how fresh each source is.",
         row("Send the brief", sw(b.on, ["On", "Off"], (v) => set("brief.on", v))),
         row("Time", time(b.at, "Brief time", (v) => set("brief.at", v))),
         row("Changes that need a yes", sw(b.include_changes, "Include them, numbered (reply YES 1 3 / NO 2 because…)", (v) => set("brief.include_changes", v))));

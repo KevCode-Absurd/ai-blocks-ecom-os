@@ -375,17 +375,49 @@ def _tier2_heavy(root: Path, acct: str, day: date, include_creatives: bool, set_
             from core.connect import meta_api_runner, meta_mcp, meta_structure, sync as S
             new_ids = meta_structure.new_structure_ids(root, day)
             run_ = meta_api_runner.for_brand(root) or mcp_runner
-            if any(new_ids.values()) and run_.find_claude():
+            # The token route costs nothing: new ads' creatives come in now. On the connector route a run is a model
+            # call, so they wait for the next pull's one call (window_plan) instead of a second run here.
+            if any(new_ids.values()) and not uses_model(run_) and run_.find_claude():
                 set_stage("creatives")
                 _media_rounds(run_, root, acct, 1, backfill=False)
                 if (root / "meta" / "incoming").exists():
                     stats = meta_mcp.ingest(root, today=day)
                     touched = (stats or {}).pop("touched", {}) if stats else {}
+                    fresh = list((stats or {}).pop("new_creative_ids", None) or [])
                     if touched:
                         S.fold_window(root, touched, store_landed=False, structure=True)
                         _clear_caches(root)
+                    if fresh:
+                        check_new_creatives(root, fresh)
         except Exception:
             pass
+
+
+def uses_model(run) -> bool:
+    """True when a pull through this runner is a model call (the Meta connector in Claude); False for the token route
+    (core/connect/meta_api_runner.GraphRunner: plain Graph API reads, no model, $0)."""
+    try:
+        from core.connect import meta_api_runner
+        return not isinstance(run, meta_api_runner.GraphRunner)
+    except Exception:
+        return True
+
+
+def check_new_creatives(root: Path, creative_ids: list[str]) -> dict:
+    """Hand the creative ids a sync stored for the first time to the coherence check (core.engine.coherence.check_new:
+    a meaning check of each new ad against its landing page). Best effort: a missing or failing check never fails the pull."""
+    ids = sorted({str(i) for i in creative_ids if str(i)})
+    if not ids:
+        return {"skipped": "no new creatives"}
+    try:
+        from core.engine import coherence
+        fn = getattr(coherence, "check_new", None)
+        if fn is None:
+            return {"skipped": "coherence.check_new is not available yet", "creative_ids": ids}
+        res = fn(Path(root), ids)
+        return {"ok": True, "creative_ids": ids, "result": res if isinstance(res, (dict, list, str, int, float, type(None))) else str(res)}
+    except Exception as e:
+        return {"ok": False, "creative_ids": ids, "error": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
 def _value_rules(root: Path) -> dict:
@@ -692,7 +724,11 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
             from core.connect import meta_structure
             rounds = {"nightly": 2, "resync": 3}.get(mode, 1)
             new_ids = {"x": [1]} if mode == "resync" else meta_structure.new_structure_ids(root, today)
-            if meta_ok and any(new_ids.values()):
+            if meta_ok and any(new_ids.values()) and mode != "resync" and uses_model(run_):
+                # One model call per pull on the connector route (PRD 21 T6): the creatives and media of the ads this
+                # pull made known ride in the next pull's one call (window_plan adds them); never a second run now.
+                r["media"] = {"deferred": "next pull", "new": {k: len(v) for k, v in new_ids.items()}}
+            elif meta_ok and any(new_ids.values()):
                 t0 = time.perf_counter()
                 say("New ads came in: reading their settings and creatives…", "creatives")
                 r["media"] = _media_rounds(run_, root, acct, rounds, backfill=None if mode == "resync" else False)
@@ -718,9 +754,11 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     # ---- fold into the warehouse, in place (sub-second windowed upsert for yesterday+today)
     say("Updating yesterday + today in the warehouse…" if include_y else "Updating today in the warehouse…", "loading")
     t0 = time.perf_counter()
+    new_creatives: list[str] = []
     try:
         stats = meta_mcp.ingest(root, today=today) if (root / "meta" / "incoming").exists() else {}
         touched = (stats or {}).pop("touched", {}) if stats else {}
+        new_creatives = list((stats or {}).pop("new_creative_ids", None) or [])
         structure = any(x in (touched.get("_other") or []) for x in ("structure", "creatives", "media_images", "media_videos"))
         r["structure_changed"] = structure
         ingested = {k: (v if isinstance(v, (int, str)) else type(v).__name__) for k, v in (stats or {}).items()}
@@ -755,6 +793,8 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     if include_y and meta_ok and fold_ok:
         _save(root, yesterday_pulled_at=_now())
     _clear_caches(root)
+    if fold_ok and new_creatives:
+        r["coherence_new"] = check_new_creatives(root, new_creatives)
 
     # ---- Tier-2 secondary steps (deferred to async background in live quick pulls so UI updates immediately)
     if mode != "quick":

@@ -19,8 +19,12 @@ Implements the explicit 3-tier architecture requested by the user:
   4. Closed Daily Loop:
        - Yesterday's crisp summary
        - What agents executed yesterday
-       - Today's prioritized actions with Simulator predicted outcome + 1-click Approve/Reject
+       - Today's prioritized actions with Simulator predicted outcome (only when the Simulator has a forecast)
        - EOD Recap & Feedback persisted for tomorrow's Orchestrator cycle
+
+PRD 21: the specialists' proposals are cards on the Agent Board (core/orchestrator/board.py; board_exec.post_agent_os
+posts them on "Ask agents for ideas" and nightly). Approve and reject happen on the board, so a Meta ticket reaches the
+decision ledger. get_overview only reads; the cycle runs on a button or the nightly run, never on a GET.
 
 Strictly brand-generic, read-only on warehouse.duckdb, offline-safe, fast (<30ms warm).
 """
@@ -415,6 +419,9 @@ def _simulator_enrich_actions(root: Path, actions: list[dict], be_roas: float) -
         match90 = sim_90_by_name.get(ent)
         if not match90 and ent:
             match90 = next((v for k, v in sim_90_by_name.items() if ent in k or k in ent), None)
+        if not match:      # no forecast for this entity: say so (PRD 21: no made-up numbers)
+            act["simulator_reply"] = {"available": False, "summary": "No simulator forecast for this entity yet."}
+            continue
         if match:
             pred_roas = float(match.get("predicted_roas") or match.get("recent_roas") or 0.0)
             pred_roas_90 = float((match90 or {}).get("predicted_roas") or round(pred_roas * 0.92, 2))
@@ -438,23 +445,6 @@ def _simulator_enrich_actions(root: Path, actions: list[dict], be_roas: float) -
                     f"p20–p80 {_fmt_money(root, p20, sign=True)} to {_fmt_money(root, p80, sign=True)} · "
                     f"~{half_life}d fatigue half-life."
                 ),
-            }
-        else:
-            impact = float(act.get("monthly_impact") or 0.0)
-            r30 = round(be_roas * (1.18 if act.get("action") in ("scale", "launch_test") else 1.05), 2)
-            r90 = round(r30 * 0.91, 2)
-            p20, p80 = round(impact * 0.65, 0), round(impact * 1.35, 0)
-            act["simulator_reply"] = {
-                "available": True,
-                "verdict": "positive_lift" if impact >= 0 else "risk_flagged",
-                "predicted_roas_30d": r30,
-                "predicted_roas_90d": r90,
-                "projected_profit_30d": round(impact, 0),
-                "profit_p20": p20,
-                "profit_p80": p80,
-                "fatigue_half_life_days": 21,
-                "confidence": "Medium",
-                "summary": f"Simulator: {r30:.2f}× (30d) / {r90:.2f}× (90d) · p20–p80 {_fmt_money(root, p20, sign=True)} to {_fmt_money(root, p80, sign=True)}.",
             }
     return actions
 
@@ -492,7 +482,8 @@ def _collect_specialist_proposals(root: Path, snap: dict) -> list[dict]:
             "monthly_impact": round(max(0.0, stake), 0),
             "urgency": 9.0 if act_type in ("pause", "kill", "reduce") else 6.5,
             "status": str(t.get("status") or "waiting"),
-            "next_route": "#actions",
+            "next_route": "#board",
+            "source": "ticket",      # mirrored onto the board from the daily run (board_exec.sync_meta), not re-posted
         })
 
     # 2. If Meta tickets are sparse, synthesize directly from live snapshot leaks & winners
@@ -516,7 +507,7 @@ def _collect_specialist_proposals(root: Path, snap: dict) -> list[dict]:
 
     if snap.get("top_winner") and snap["top_winner"].get("roas", 0) >= be:
         wn = snap["top_winner"]
-        est_lift = max(5000.0, wn["profit_proxy"] * 0.2 * 30.0)
+        est_lift = max(0.0, wn["profit_proxy"] * 0.2 * 30.0)   # +20% budget at the same efficiency, a month
         actions.append({
             "id": f"sim_scale_{wn['id'][:8]}",
             "specialist_id": "meta_ads",
@@ -594,7 +585,7 @@ def _collect_specialist_proposals(root: Path, snap: dict) -> list[dict]:
                 "monthly_impact": round(float(it.get("monthly_impact") or 0.0), 0),
                 "urgency": float((it.get("rubric") or {}).get("urgency") or 6.0),
                 "status": "waiting",
-                "next_route": "#actions",
+                "next_route": "#board",
             })
 
     return actions
@@ -681,9 +672,12 @@ def run_orchestrator_cycle(root: Path) -> dict:
     eod_log = prev_loop.get("eod_feedback") if isinstance(prev_loop.get("eod_feedback"), list) else []
     decisions = prev_loop.get("decisions") if isinstance(prev_loop.get("decisions"), dict) else {}
 
-    # Preserve decisions made in-session
+    # Decisions live on the Agent Board (PRD 21): each proposal shows its card's stage
     for a in prioritized:
-        if a["id"] in decisions:
+        st = _board_status(root, a)
+        if st:
+            a["status"] = st
+        elif a["id"] in decisions:
             a["status"] = decisions[a["id"]].get("decision") or a["status"]
 
     briefs = _build_role_briefs(root, snap, prioritized, cfg, eod_log)
@@ -700,41 +694,85 @@ def run_orchestrator_cycle(root: Path) -> dict:
     return result
 
 
+BOARD_STATUS = {"proposed": "waiting", "approved": "approved", "executing": "approved", "done": "done",
+                "rejected": "rejected"}
+
+
+def _board_card(root: Path, a: dict) -> dict | None:
+    try:
+        from core.orchestrator import board
+        key = f"ticket:{a['id']}" if a.get("source") == "ticket" else f"agent_os:{a['id']}"
+        return board.find_card(root, dedupe_key=key) or board.find_card(root, ticket_id=str(a["id"]))
+    except Exception:
+        return None
+
+
+def _board_status(root: Path, a: dict) -> str | None:
+    c = _board_card(root, a)
+    return BOARD_STATUS.get(c["stage"]) if c else None
+
+
+def _empty_loop() -> dict:
+    return {"generated_at": None, "day": None, "yesterday": {}, "prioritized_actions": [], "role_briefs": {},
+            "eod_feedback": [], "decisions": {}, "never_run": True}
+
+
 def get_overview(root: Path) -> dict:
+    """The Agents tab: roster, recipients and the last cycle. Reads only (PRD 21): the cycle runs on the board's
+    "Ask agents for ideas" button, POST desk/agents/run-cycle, or the nightly run, never on a GET."""
     root = Path(root)
     cfg = load_config(root)
-    loop_path = root / "outputs" / "agents_os" / "daily_loop.json"
-    loop = _read_json(loop_path, None)
-    needs_upgrade = (
-        isinstance(loop, dict)
-        and bool(loop.get("prioritized_actions"))
-        and any("fatigue_half_life_days" not in (a.get("simulator_reply") or {}) for a in (loop.get("prioritized_actions") or []))
-    )
-    if not isinstance(loop, dict) or not loop.get("role_briefs") or needs_upgrade:
-        loop = run_orchestrator_cycle(root)
-    return {
-        "config": cfg,
-        "loop": loop,
-    }
+    loop = _read_json(root / "outputs" / "agents_os" / "daily_loop.json", None)
+    if not isinstance(loop, dict):
+        loop = _empty_loop()
+    out = {"config": cfg, "loop": loop}
+    try:
+        from core.orchestrator import board_exec
+        out["board"] = board_exec.agent_stats(root)
+    except Exception:
+        out["board"] = {}
+    return out
 
 
 def record_feedback(root: Path, body: dict) -> dict:
-    """Logs either an action decision (approve/reject + reason) or an EOD recap feedback note."""
+    """An action decision (approve/reject + reason) goes through the Agent Board, so it reaches the real queue (the
+    decision ledger for Meta tickets) and rejections teach the agent; or an EOD recap feedback note."""
     root = Path(root)
     loop_path = root / "outputs" / "agents_os" / "daily_loop.json"
     loop = _read_json(loop_path, None)
     if not isinstance(loop, dict):
-        loop = run_orchestrator_cycle(root)
+        loop = _empty_loop()
 
     kind = str(body.get("kind") or "eod").strip().lower()
     if kind == "decision":
+        from core.orchestrator import board, board_exec
         aid = str(body.get("action_id") or "").strip()
         dec = str(body.get("decision") or "approved").strip().lower()
         reason = str(body.get("reason") or "").strip()
+        by = str(body.get("by") or "owner")
         if not aid:
             raise ValueError("action_id is required.")
+        if dec not in ("approved", "rejected", "held"):
+            raise ValueError("decision must be approved, rejected or held")
+        act = next((a for a in (loop.get("prioritized_actions") or []) if a.get("id") == aid), None)
+        card = board.find_card(root, dedupe_key=f"ticket:{aid}") or board.find_card(root, ticket_id=aid) \
+            or board.find_card(root, dedupe_key=f"agent_os:{aid}")
+        if card is None and act is not None and act.get("source") != "ticket":
+            card = board_exec.post_agent_os_action(root, act)
+        if card is None:      # a daily-run ticket not mirrored yet
+            try:
+                board_exec.sync_meta(root)
+            except Exception:
+                pass
+            card = board.find_card(root, ticket_id=aid)
+        if card is None:
+            raise ValueError(f"{aid} is not on the Agent Board yet: press Refresh on the board, then decide there.")
+        if dec == "held":
+            card = board.comment(root, card["id"], by=by, text=f"Hold: {reason or 'not now'}")
+        elif card["stage"] != dec:
+            card = board.move_card(root, card["id"], dec, by=by, note=reason)
         decisions = loop.setdefault("decisions", {})
-        decisions[aid] = {"decision": dec, "reason": reason, "at": _now_iso()}
+        decisions[aid] = {"decision": dec, "reason": reason, "at": _now_iso(), "card_id": card["id"]}
         for a in (loop.get("prioritized_actions") or []):
             if a.get("id") == aid:
                 a["status"] = dec
@@ -743,7 +781,7 @@ def record_feedback(root: Path, body: dict) -> dict:
                 if a.get("id") == aid:
                     a["status"] = dec
         _write_json(loop_path, loop)
-        return {"ok": True, "kind": "decision", "action_id": aid, "decision": dec, "loop": loop}
+        return {"ok": True, "kind": "decision", "action_id": aid, "decision": dec, "card": card, "loop": loop}
 
     # EOD recap / learning feedback
     what_worked = str(body.get("what_worked") or "").strip()
@@ -777,6 +815,8 @@ def deliver_comms(root: Path, role: str = "founder", channel: str | None = None,
     ov = get_overview(root)
     cfg = ov["config"]
     brief = (ov["loop"].get("role_briefs") or {}).get(role)
+    if not brief and ov["loop"].get("never_run"):
+        raise ValueError("No brief yet: press \"Ask agents for ideas\" on the Agent Board first.")
     if not brief:
         raise ValueError(f"Unknown brief role '{role}'.")
 

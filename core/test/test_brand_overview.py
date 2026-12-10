@@ -435,9 +435,9 @@ def test_ui_navigation_today_toggle_and_zero_em_dashes():
         assert html.index('src="kit.js"') < html.index(f'src="{scr}"')
 
     lib_js = (UI_DIR / "lib.js").read_text(encoding="utf-8")
-    assert '"brand-overview", "actions", "chat"' in lib_js
+    assert '"brand-overview", "board", "chat"' in lib_js   # PRD-21 section 7: the Board replaced Actions
     assert '"meta-ops"' not in lib_js
-    assert '"Growth Channels", "Intelligence", "Control Plane", "Workspace"' in lib_js
+    assert '"Growth Channels", "Intelligence", "Agency", "Workspace"' in lib_js
     assert 'today: "Growth Channels"' in lib_js
     assert '"google-overview": "Growth Channels"' in lib_js
     assert '"brand-overview": "Overall"' in lib_js

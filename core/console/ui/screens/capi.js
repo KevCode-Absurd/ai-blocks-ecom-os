@@ -207,7 +207,7 @@
     UI.charts.line(box, [
       { name: "Revenue", color: "var(--s4)", points: rows.map((r) => ({ x: r.day, y: r.revenue })) },
       { name: "Value sent", color: "var(--c1)", area: true, points: rows.map((r) => ({ x: r.day, y: Math.max(0, r.value) })) }],
-    { yFmt: (v) => M(v), height: 230, label: "Revenue and profit value sent per day", legend: true });
+    { yFmt: (v) => M(v), height: 230, label: "Revenue and profit value sent per day", legend: true, dualAxis: false });
     return card;
   }
 

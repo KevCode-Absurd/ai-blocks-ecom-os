@@ -91,6 +91,14 @@
 }
 .apv table.apv-kt { width:100%; }
 .apv table.apv-kt td { white-space:normal; }
-.apv table.apv-kt td:first-child code { overflow-wrap:anywhere; }
+/* a key name (SLACK_SIGNING_SECRET) stays whole on a wide screen; the "Used for" column wraps instead */
+.apv table.apv-kt td:first-child code { overflow-wrap:break-word; }
+@media (max-width:860px) { .apv table.apv-kt td:first-child code { overflow-wrap:anywhere; } }
 .apv table.apv-kt td:last-child { white-space:nowrap; }
 .apv table.led td.apv-what { white-space:normal; overflow-wrap:anywhere; }
+
+/* reply loop (10 Dec): the Email replies card and the per-card chips */
+.apv-chips { display:inline-flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.apv-rep { display:grid; gap:var(--sp-3); }
+.apv-rep .apv-kv { margin:0; }
+.apv-acts { display:flex; gap:var(--sp-2); flex-wrap:wrap; }

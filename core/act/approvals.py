@@ -55,7 +55,22 @@ def record(con, ticket_id: str, decision: str, actor: str, channel: str, why: st
             out["eval_case"] = case["id"]
     except Exception:
         pass
+    _board_hook(con, ticket_id, decision, actor, why, root)
     return out
+
+
+def _board_hook(con, ticket_id: str, decision: str, actor: str, why: str, root=None) -> None:
+    """PRD 21: the Agent Board follows the ledger. A card waiting on this ticket moves to the same decision (no
+    warehouse access there: this connection is still open). Never stops the decision."""
+    try:
+        from pathlib import Path as _P
+        from core.eval import decision_cases
+        from core.orchestrator import board_exec
+        r = _P(root) if root else decision_cases._root_of(con)
+        if r is not None:
+            board_exec.on_ledger_decision(r, ticket_id, decision, actor, why)
+    except Exception:
+        pass
 
 
 def note_whatsapp_inbound(root, body: bytes) -> bool:
@@ -300,10 +315,21 @@ def reply_text(msg) -> str:
     return "\n".join(keep)
 
 
+_NEXT_VERB = re.compile(r"(?:[,;/.]\s*|(?<=\d)\s+)(?=(?:yes|no|y|n|approve|approved|reject|rejected|ok)\b\s*(?:\d|all\b|$))",
+                        re.I | re.M)
+
+
+def split_clauses(text: str) -> str:
+    """'YES 1 3, NO 2 because ...' -> one command per line, so a NO on the same line as a YES is never read as part
+    of the YES (10 Dec: 'YES 1 3, NO 2' used to approve all three)."""
+    return _NEXT_VERB.sub("\n", text or "")
+
+
 def parse_reply(text: str, n: int) -> dict:
-    """{'decisions': {1: 'approved', ...}} or {'error': ...}. Lines like YES, YES ALL, YES 1 3, YES 1,3, NO 2, NO."""
+    """{'decisions': {1: 'approved', ...}} or {'error': ...}. Lines like YES, YES ALL, YES 1 3, YES 1,3, NO 2, NO;
+    several on one line ('YES 1 3, NO 2') are split first."""
     got: dict[int, str] = {}
-    for raw in text.splitlines():
+    for raw in split_clauses(text).splitlines():
         words = re.findall(r"[a-z]+|\d+", raw.lower())
         if not words:
             continue

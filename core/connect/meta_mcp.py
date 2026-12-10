@@ -53,11 +53,15 @@ FIRST_PULL_DAYS = 84       # a brand with no days yet starts this far back
 INSIGHT_FIELDS = ["amount_spent", "impressions", "reach", "frequency", "link_click", "omni_landing_page_view", "omni_add_to_cart",
                   "omni_initiated_checkout", "omni_purchase", "omni_purchase_values", "3_second_video_plays",
                   "video_thruplay_watched_actions"]
-# 3-second plays exist at account and campaign level only.
+# 3-second plays exist at account and campaign level only. At ad level the connector gives the cost per 3-second play
+# (cost_per_video_view), so an ad's 3-second plays are spend / that cost (as the breakdowns do, meta_breakdowns.py); the
+# token route reads the exact count (meta_api_runner). Ad Analytics' hook rate (3-second plays / impressions) and hold rate
+# (ThruPlays / 3-second plays) need them in every ad day (PRD 21 T6).
 FIELDS_BY_LEVEL = {
     "ad_account": INSIGHT_FIELDS,
     "campaign": INSIGHT_FIELDS + ["id", "name", "attribution_setting", "objective"],
     "ad": [f for f in INSIGHT_FIELDS if f != "3_second_video_plays"] + ["video_play_actions", "video_avg_time_watched_actions",
+                                                                         "cost_per_video_view",
                                                                          "id", "name", "campaign_id", "adset_id", "attribution_setting"],
 }
 PLACEMENT_FIELDS = ["amount_spent", "impressions", "link_click", "omni_landing_page_view", "omni_add_to_cart",
@@ -541,6 +545,9 @@ def window_plan(brand_root: Path, account_id: str, today: date | None = None, *,
     items.extend(live_status_items(account_id))
     if include_structure:
         items.extend(meta_structure.structure_items(brand_root, account_id, today))
+        # Creatives and media of ads already known but not held yet ride in this same call: one model call per pull on
+        # the connector route. Ads this call makes known get theirs in the next pull (the token route asks at once).
+        items.extend(drop_known_creatives(brand_root, meta_structure.followup_items(brand_root, account_id, today, backfill=False)))
     if "catalog" in extras:
         cat_items = meta_catalog.plan_items(brand_root, account_id, today)
         items.extend(cat_items)
@@ -604,6 +611,12 @@ def _entities(raw: dict) -> list[dict]:
     return json.loads(e) if isinstance(e, str) else (e or [])
 
 
+def video_3s_from_cost(spend, cost_per_3s) -> float | None:
+    """An ad's 3-second plays from its spend and Meta's cost per 3-second play (the connector has no ad-level count)."""
+    sp, c = _num(spend), _num(cost_per_3s)
+    return float(round(sp / c)) if sp and c and c > 0 else None
+
+
 def insight_rows(item: str, raw: dict) -> list[dict]:
     spec, out = ITEMS[item], []
     for e in _entities(raw):
@@ -611,6 +624,8 @@ def insight_rows(item: str, raw: dict) -> list[dict]:
                "month": str(e.get("date_start"))[:7]}
         for f in INSIGHT_FIELDS + (AD_EXTRA_METRICS if spec["level"] == "ad" else []):
             row[FIELD_MAP.get(f, f)] = _num(e.get(f))
+        if spec["level"] == "ad" and row.get("video_3s_plays") is None:
+            row["video_3s_plays"] = video_3s_from_cost(row.get("spend"), e.get("cost_per_video_view"))
         spend, purch, value = row.get("spend") or 0, row.get("purchases") or 0, row.get("purchase_value") or 0
         row["roas"] = value / spend if spend else None
         row["cost_per_purchase"] = spend / purch if purch else None
@@ -795,7 +810,11 @@ def ingest(brand_root: Path, download=None, today: date | None = None, archive: 
     if "structure" in groups:
         stats["structure"] = meta_structure.ingest_structure(brand_root, groups.pop("structure"), today)
     if "creatives" in groups:
-        stats["creatives"] = meta_structure.ingest_creatives(brand_root, groups.pop("creatives"), today)
+        held = held_creative_ids(brand_root)
+        cr = groups.pop("creatives")
+        stats["creatives"] = meta_structure.ingest_creatives(brand_root, cr, today)
+        # creative ids this ingest stored for the first time: the coherence check runs on these only (autosync)
+        stats["new_creative_ids"] = sorted(returned_creative_ids(cr) - held)
     if "media_images" in groups or "media_videos" in groups:
         stats["media"] = meta_structure.ingest_media(brand_root, groups.pop("media_images", []), groups.pop("media_videos", []),
                                                      download=download, today=today)
@@ -903,6 +922,63 @@ def _touched(groups: dict[str, list[dict]]) -> dict:
     return out
 
 
+# ------------------------------------------------------------------ creatives: only ids never seen
+
+def held_creative_ids(brand_root: Path) -> set[str]:
+    """Creative ids already held: the landing file (meta/creatives.csv) and the warehouse (main.meta_creatives, read-only;
+    skipped when the warehouse is busy or missing)."""
+    root = Path(brand_root)
+    ids: set[str] = set()
+    cre = read(root / "meta" / "creatives.csv")
+    if cre is not None and "creative_id" in cre.columns:
+        ids |= {str(x) for x in cre.creative_id if str(x) not in ("", "None", "nan")}
+    wh = root / "warehouse.duckdb"
+    if wh.exists():
+        try:
+            from core.memory.read_scope import ro
+            con = ro(wh)
+            try:
+                ids |= {str(r[0]) for r in con.execute("SELECT DISTINCT CAST(creative_id AS VARCHAR) FROM main.meta_creatives "
+                                                       "WHERE creative_id IS NOT NULL").fetchall()}
+            finally:
+                con.close()
+        except Exception:
+            pass
+    return ids - {"", "None", "nan"}
+
+
+def returned_creative_ids(raws: list[dict]) -> set[str]:
+    out: set[str] = set()
+    for raw in raws:
+        try:
+            r = raw.get("result_raw")
+            r = json.loads(r) if isinstance(r, str) else (r or {})
+            cs = r.get("ad_creatives") or []
+            cs = json.loads(cs) if isinstance(cs, str) else cs
+        except (ValueError, AttributeError):
+            continue
+        out |= {str(c.get("id")) for c in cs if isinstance(c, dict) and c.get("id")}
+    return out
+
+
+def drop_known_creatives(brand_root: Path, items: list[dict]) -> list[dict]:
+    """Creative calls ask only for creative ids the warehouse and landing files have never seen. Existing creatives just
+    get their numbers updated by the day rows; their copy, thumbnail and video ids are never fetched again."""
+    if not any(i.get("item") == "creatives" for i in items):
+        return items
+    held = held_creative_ids(brand_root)
+    out = []
+    for it in items:
+        if it.get("item") == "creatives":
+            ids = [c for c in (it.get("args") or {}).get("creative_ids") or [] if str(c) not in held]
+            if not ids:
+                continue
+            if len(ids) != len(it["args"]["creative_ids"]):
+                it = {**it, "args": {**it["args"], "creative_ids": ids}, "why": f"{len(ids)} new creative(s) not held yet"}
+        out.append(it)
+    return out
+
+
 # ------------------------------------------------------------------ the second hop
 
 def media_plan(brand_root: Path, account_id: str, today: date | None = None, backfill: bool | None = None) -> dict:
@@ -917,7 +993,7 @@ def media_plan(brand_root: Path, account_id: str, today: date | None = None, bac
     root = Path(brand_root)
     today = today or date.today()
     items = (meta_structure.structure_items(root, account_id, today)
-             + meta_structure.followup_items(root, account_id, today, backfill=backfill)
+             + drop_known_creatives(root, meta_structure.followup_items(root, account_id, today, backfill=backfill))
              + meta_catalog.followup_items(root, account_id, today))
     out = {"account_id": account_id, "made": str(today), "read_only": True, "items": items,
            "save_results_to": "meta/incoming/",

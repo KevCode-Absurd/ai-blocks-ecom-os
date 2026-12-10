@@ -1,7 +1,7 @@
 /* Unified 10x OS Hubs:
    - #brand-structure (Stage 10: Brand -> Funnel -> Campaign -> Ad Set -> Format -> Ad explorer)
    - #agency-matrix   (Stage 27: Multi-Brand Agency Command Matrix)
-   - #onboarding      (Stage 28: 3-Minute Zero-CLI Brand Onboarding Wizard) */
+   - #onboarding      (Stage 28: Brand Setup Wizard, the one add-brand flow; PRD 21 T13) */
 (() => {
   "use strict";
   const UI = window.UI;
@@ -198,185 +198,330 @@
   }
 
   // ---------- Stage 27: Agency Multi-Brand Command Matrix ----------
-  async function renderAgencyMatrix(el, ctx) {
+  // Reads GET /api/desk/os/agency-matrix: files already on disk, cached server-side until a brand's files change.
+  // Opening it never pulls; "Recheck" rebuilds the cache from disk (still no pull from Meta or the store).
+  async function renderAgencyMatrix(el, ctx, opts = {}) {
     const api = ctx.api || UI.api;
     el.classList.add("osh-shell");
     K.skeleton(el, "dashboard");
     let data;
-    try { data = await api("/api/desk/os/agency-matrix"); }
+    try { data = await api("/api/desk/os/agency-matrix" + (opts.fresh ? "?fresh=1" : ""), opts.fresh ? { fresh: true } : undefined); }
     catch (e) { el.replaceChildren(h("div", { class: "osh-card" }, h("p", null, e.message))); return; }
 
     async function switchBrand(brandId, btn) {
       if (btn) { btn.disabled = true; btn.textContent = "Switching…"; }
       try {
         await api("/api/brands/switch", { method: "POST", body: { brand: brandId } });
-        toast(`Switched active workspace to ${brandId}. Reloading…`, "ok");
+        toast(`Switched to ${brandId}. Reloading…`, "ok");
         setTimeout(() => location.reload(), 300);
       } catch (e) {
         toast(e.message, "err");
-        if (btn) { btn.disabled = false; btn.textContent = "Switch Brand"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Switch brand"; }
       }
     }
+    // Money is never added across currencies: one tile per currency.
+    const money = (v, cur) => (cur && cur !== "INR" ? `${cur} ${fmt.num(Math.round(+v || 0))}` : fmt.inr(v));
+    const totals = data.totals_by_currency || [];
+    const builtAt = data.built_at ? `Read from each brand's files ${fmt.date(data.built_at)}` : "";
 
     el.replaceChildren(
       h("div", { class: "osh-row" },
-        h("div", { class: "osh-sub" }, `Portfolio overview across ${data.brand_count} configured workspaces.`),
-        h("a", { class: "btn sm primary", href: "#onboarding" }, "+ Onboard New Brand")),
+        h("div", { class: "osh-sub" }, `${data.brand_count} brand workspace${data.brand_count === 1 ? "" : "s"}. ${builtAt}`),
+        h("div", { class: "osh-acts" },
+          h("button", { type: "button", class: "btn sm line", title: "Read every brand's files again. Nothing is pulled from Meta or the store.",
+            onclick: () => renderAgencyMatrix(el, ctx, { fresh: true }) }, "Recheck"),
+          h("a", { class: "btn sm primary", href: "#onboarding" }, "+ Add a brand"))),
       h("div", { class: "osh-kpis" },
-        h("div", { class: "osh-kpi" }, h("span", null, "Brands Managed"), h("b", { class: "num" }, String(data.brand_count))),
-        h("div", { class: "osh-kpi" }, h("span", null, "Portfolio 30d Spend"), h("b", { class: "num" }, fmt.inr(data.total_spend_30d))),
-        h("div", { class: "osh-kpi" }, h("span", null, "Portfolio 30d Revenue"), h("b", { class: "num" }, fmt.inr(data.total_revenue_30d))),
-        h("div", { class: "osh-kpi" }, h("span", null, "Broken Connectors"), h("b", { class: ["num", data.total_broken > 0 ? "neg" : "up"] }, String(data.total_broken)))),
+        h("div", { class: "osh-kpi" }, h("span", null, "Brands"), h("b", { class: "num" }, String(data.brand_count))),
+        ...totals.map((t) => h("div", { class: "osh-kpi" },
+          h("span", null, `30-day Meta spend${totals.length > 1 ? ` (${t.currency})` : ""}`),
+          h("b", { class: "num" }, money(t.spend_30d, t.currency)),
+          h("small", null, `${t.brands} brand${t.brands === 1 ? "" : "s"} · Meta-reported sales ${money(t.revenue_30d, t.currency)}`))),
+        h("div", { class: "osh-kpi" }, h("span", null, "Waiting for a yes"), h("b", { class: "num" }, String(data.total_waiting || 0)), h("small", null, "cards on the Board")),
+        h("div", { class: "osh-kpi" }, h("span", null, "Broken connections"), h("b", { class: ["num", data.total_broken > 0 ? "neg" : "up"] }, String(data.total_broken)))),
       h("div", { class: "osh-card" },
-        h("div", { class: "osh-card-h" }, h("h3", null, "Multi-Brand Command Matrix"), h("span", { class: "osh-sub" }, "1-click switch · Live health & pending P0 moves")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Brand Portfolio"), h("span", { class: "osh-sub" }, "One click to switch · health and cards waiting")),
         h("div", { class: "osh-grid" }, (data.brands || []).map((b) => h("div", { class: ["osh-brand-card", b.active && "active"] },
           h("div", { class: "osh-row" },
             h("strong", { style: { fontSize: "14px", display: "inline-flex", alignItems: "center", gap: "7px" } }, dot(b.status), b.name),
             b.active ? h("span", { class: "osh-tag" }, "Active") : h("span", { class: "osh-tag" }, b.currency)),
           h("div", { class: "osh-brand-metrics" },
-            h("div", null, h("span", null, "30d Spend"), h("b", { class: "num" }, fmt.inr(b.spend_30d))),
-            h("div", null, h("span", null, "30d ROAS"), h("b", { class: "num" }, fmt.roas(b.roas_30d))),
-            h("div", null, h("span", null, "P0 Moves"), h("b", { class: "num" }, String(b.pending_actions)))),
+            h("div", null, h("span", null, "30d Meta spend"), h("b", { class: "num" }, money(b.spend_30d, b.currency))),
+            h("div", { title: "Meta-reported purchase value divided by Meta spend, last 30 synced days" }, h("span", null, "30d Meta ROAS"), h("b", { class: "num" }, fmt.roas(b.roas_30d))),
+            h("div", null, h("span", null, "Waiting"), h("b", { class: "num" }, String(b.pending_actions)))),
           h("div", { class: "osh-row" },
-            h("span", { class: "osh-sub" }, b.broken_count > 0 ? `${b.broken_count} broken · Synced ${b.last_synced || "never"}` : `Healthy · Synced ${b.last_synced || "ready"}`),
+            h("span", { class: "osh-sub" }, b.broken_count > 0 ? `${b.broken_count} broken · Synced ${b.last_synced || "never"}` : `Healthy · Synced ${b.last_synced || "not yet"}`),
             b.active
-              ? h("a", { class: "btn xs line", href: "#agent-os" }, "Open Command →")
-              : h("button", { type: "button", class: "btn xs primary", onclick: (e) => switchBrand(b.id, e.currentTarget) }, "Switch Brand")))))));
+              ? h("a", { class: "btn xs line", href: "#board" }, "Open Board →")
+              : h("button", { type: "button", class: "btn xs primary", onclick: (e) => switchBrand(b.id, e.currentTarget) }, "Switch brand")))))));
   }
 
-  // ---------- Stage 28: Interactive 3-Minute Zero-CLI Brand Onboarding Wizard ----------
+  // ---------- Stage 28: Brand Setup Wizard: the one add-brand flow (PRD 21 T13) ----------
+  // "+ Add a new brand" (brand menu), Brand setup > Brand details and the Agency Portfolio all open #onboarding.
+  // It asks the real cost questions (COGS sheet, gold rate for jewellery, prepaid discount, break-even ROAS) instead of
+  // one margin number, posts POST /api/desk/os/onboard, and never starts the agent loop. Switching to the new brand is
+  // the owner's choice on the last step.
+  const MARKETS = [
+    ["india_prepaid", "India: mostly prepaid (some COD)"],
+    ["india_cod_heavy", "India: COD heavy"],
+    ["global_prepaid", "Outside India: prepaid"],
+  ];
+  const STORE_ROUTES = [
+    ["skip", "Skip for now (connect later in Sources)"],
+    ["shopify_api", "Shopify (read-only Admin API token)"],
+    ["woocommerce_api", "WooCommerce (read-only REST key)"],
+    ["custom_api", "Own site or custom orders API"],
+    ["metabase", "Metabase"],
+    ["csv_drop", "CSV export upload"],
+  ];
+  const SHIP_ROUTES = [
+    ["none", "Skip for now (add later in Sources)"],
+    ["shiprocket_api", "Shiprocket (API user, daily RTO and courier sync)"],
+    ["shiprocket_csv", "Shiprocket (CSV export)"],
+    ["delhivery_api", "Delhivery (API token)"],
+    ["shopify_api", "Shopify fulfillments"],
+    ["csv", "Any courier CSV"],
+  ];
+  const slugify = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36);
+
   async function renderOnboarding(el, ctx) {
     const api = ctx.api || UI.api;
     el.classList.add("osh-shell");
     let step = 1;
-    const form = { name: "", slug: "", store_url: "", currency: "INR", gross_margin: "0.55", META_ACCESS_TOKEN: "", META_AD_ACCOUNT_ID: "", GEMINI_API_KEY: "", SHOPIFY_STORE_DOMAIN: "", SHOPIFY_ACCESS_TOKEN: "" };
+    const f = {
+      name: "", slug: "", website: "", currency: "INR", market: "india_prepaid", jewellery: false, logo_b64: null, logo_ext: null, logo_name: "",
+      meta_account_id: "", meta_route: "mcp", META_ACCESS_TOKEN: "",
+      store_route: "skip", store_domain: "", store_api_url: "", SHOPIFY_ACCESS_TOKEN: "", WOO_CONSUMER_KEY: "", WOO_CONSUMER_SECRET: "", STORE_API_KEY: "", METABASE_API_KEY: "",
+      ship: "none", SHIPROCKET_EMAIL: "", SHIPROCKET_PASSWORD: "", DELHIVERY_API_TOKEN: "",
+      cogs: "google_sheet", cogs_sheet: "", gross_margin_pct: "", gold_rate_10g: "", gold_rate_date: "", prepaid_discount: "", prepaid_discount_scope: "all_prepaid_orders", breakeven_roas: "",
+    };
     let result = null;
+
+    const field = (label, ctrl, help) => h("div", { class: "cc-field" }, h("label", null, label), ctrl, help ? h("small", { class: "osh-sub" }, help) : null);
+    const input = (key, attrs = {}) => {
+      const i = h("input", { class: "field", value: f[key] == null ? "" : String(f[key]), autocomplete: "off", ...attrs });
+      i.addEventListener("input", () => { f[key] = i.value; });
+      return i;
+    };
+    const select = (key, opts, onChange) => {
+      const s = h("select", { class: "field" }, opts.map(([v, l]) => h("option", { value: v, selected: f[key] === v || null }, l)));
+      s.addEventListener("change", () => { f[key] = s.value; if (onChange) onChange(); });
+      return s;
+    };
+    const nav = (back, nextLabel, onNext) => h("div", { class: "osh-row" },
+      back ? h("button", { type: "button", class: "btn line", onclick: () => { step -= 1; draw(); } }, "← Back") : h("span"),
+      h("button", { type: "button", class: "btn primary", onclick: onNext }, nextLabel));
+
+    function stepBrand(card) {
+      const nameIn = input("name", { placeholder: "e.g. Lumen Skin" });
+      const slugIn = input("slug", { placeholder: "made from the name (e.g. lumen-skin)" });
+      let slugTouched = !!f.slug;
+      slugIn.addEventListener("input", () => { slugTouched = !!slugIn.value.trim(); });
+      nameIn.addEventListener("input", () => { if (!slugTouched) { f.slug = slugify(nameIn.value); slugIn.value = f.slug; } });
+      const mktSel = select("market", MARKETS);
+      const curSel = select("currency", ["INR", "USD", "GBP", "EUR", "AED", "AUD", "CAD", "SGD"].map((c) => [c, c]), () => {
+        if (f.currency !== "INR") { f.market = "global_prepaid"; mktSel.value = f.market; }
+        else if (f.market === "global_prepaid") { f.market = "india_prepaid"; mktSel.value = f.market; }
+      });
+      const jw = h("input", { type: "checkbox", checked: f.jewellery || null });
+      jw.addEventListener("change", () => { f.jewellery = jw.checked; });
+      const logoFile = h("input", { type: "file", accept: ".svg,.png,.webp,.jpg,.jpeg", style: { display: "none" } });
+      const logoLbl = h("small", { class: "osh-sub" }, f.logo_name || ".svg, .png, .webp or .jpg");
+      logoFile.addEventListener("change", () => {
+        const file = logoFile.files && logoFile.files[0];
+        if (!file) return;
+        const ext = (file.name.split(".").pop() || "").toLowerCase();
+        if (!["svg", "png", "webp", "jpg", "jpeg"].includes(ext)) { toast("Pick a .svg, .png, .webp or .jpg logo.", "warn"); return; }
+        const fr = new FileReader();
+        fr.onload = () => { f.logo_b64 = String(fr.result || ""); f.logo_ext = ext; f.logo_name = file.name; logoLbl.textContent = file.name; };
+        fr.readAsDataURL(file);
+      });
+      card.append(
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 1 · The brand"), h("span", { class: "osh-sub" }, "Only the name is needed. Each brand gets its own folder, data and keys.")),
+        h("div", { class: "osh-form-grid" },
+          field("Brand name *", nameIn),
+          field("Brand id", slugIn, "Its folder name: clients/<id>/"),
+          field("Website", input("website", { placeholder: "https://yourbrand.com" })),
+          field("Currency", curSel),
+          field("Market and payment mix", mktSel),
+          h("div", { class: "cc-field" }, h("label", null, "What you sell"),
+            h("label", { style: { display: "inline-flex", gap: "8px", alignItems: "center", fontSize: "12.5px" } }, jw, "Jewellery (product costs follow the gold price)")),
+          h("div", { class: "cc-field" }, h("label", null, "Logo (optional)"),
+            h("div", { class: "osh-acts" }, h("button", { type: "button", class: "btn line sm", onclick: () => logoFile.click() }, "Upload logo"), logoLbl, logoFile))),
+        nav(false, "Next: Connections →", () => {
+          if (!String(f.name).trim()) { toast("Enter the brand name first.", "warn"); nameIn.focus(); return; }
+          if (!f.slug) f.slug = slugify(f.name);
+          step = 2; draw();
+        }));
+    }
+
+    function stepConnect(card) {
+      const tokWrap = h("div");
+      const drawTok = () => tokWrap.replaceChildren(...(f.meta_route === "api"
+        ? [field("Read-only Meta token", input("META_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "ads_read token" }), "Saved only to this brand's .env on this computer.")] : []));
+      drawTok();
+      const storeDyn = h("div", { class: "osh-form-grid" });
+      const drawStore = () => {
+        const v = f.store_route, out = [];
+        if (v === "shopify_api") out.push(field("Shopify domain", input("store_domain", { placeholder: "yourshop.myshopify.com" })),
+          field("Admin API token (optional now)", input("SHOPIFY_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "shpat_..." }), "Needs read_orders and read_products only."));
+        else if (v === "woocommerce_api") out.push(field("WooCommerce domain", input("store_domain", { placeholder: "yourstore.com" })),
+          field("Consumer key", input("WOO_CONSUMER_KEY", { type: "password", autocomplete: "new-password" })),
+          field("Consumer secret", input("WOO_CONSUMER_SECRET", { type: "password", autocomplete: "new-password" })));
+        else if (v === "custom_api") out.push(field("Orders API URL", input("store_api_url", { placeholder: "https://yourstore.com/api/orders" })),
+          field("Read-only API key", input("STORE_API_KEY", { type: "password", autocomplete: "new-password" })));
+        else if (v === "metabase") out.push(field("Metabase URL", input("store_api_url", { placeholder: "https://metabase.yourstore.com" })),
+          field("API key (optional)", input("METABASE_API_KEY", { type: "password", autocomplete: "new-password" })));
+        else if (v === "csv_drop") out.push(h("p", { class: "osh-sub" }, "After the brand is made, drop a store orders CSV on Settings > Sources."));
+        storeDyn.replaceChildren(...out);
+      };
+      drawStore();
+      const shipDyn = h("div", { class: "osh-form-grid" });
+      const drawShip = () => {
+        const v = f.ship, out = [];
+        if (v === "shiprocket_api") out.push(field("Shiprocket API user email", input("SHIPROCKET_EMAIL", { type: "email" })),
+          field("Shiprocket API password", input("SHIPROCKET_PASSWORD", { type: "password", autocomplete: "new-password" }), "Make a read-only API user in Shiprocket > Settings > API."));
+        else if (v === "delhivery_api") out.push(field("Delhivery API token", input("DELHIVERY_API_TOKEN", { type: "password", autocomplete: "new-password" })));
+        else if (v === "shiprocket_csv" || v === "csv") out.push(h("p", { class: "osh-sub" }, "Upload a shipments CSV on Settings > Sources. Names, phones and addresses are stripped."));
+        shipDyn.replaceChildren(...out);
+      };
+      drawShip();
+      card.append(
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 2 · Connections"), h("span", { class: "osh-sub" }, "All optional. Connect or change any of them later in Settings > Sources.")),
+        h("h4", { class: "osh-sub", style: { margin: 0 } }, "Meta Ads"),
+        h("div", { class: "osh-form-grid" },
+          field("Meta ad account id", input("meta_account_id", { placeholder: "act_1234567890" })),
+          field("How to connect", select("meta_route", [["mcp", "Meta connector in Claude (no token)"], ["api", "Meta API with a read-only token"]], drawTok)),
+          tokWrap),
+        h("h4", { class: "osh-sub", style: { margin: 0 } }, "Store orders"),
+        h("div", { class: "osh-form-grid" }, field("Store source", select("store_route", STORE_ROUTES, drawStore))),
+        storeDyn,
+        h("h4", { class: "osh-sub", style: { margin: 0 } }, "Shipping and RTO"),
+        h("div", { class: "osh-form-grid" }, field("Shipping source", select("ship", SHIP_ROUTES, drawShip))),
+        shipDyn,
+        nav(true, "Next: Costs →", () => { step = 3; draw(); }));
+    }
+
+    function stepCosts(card) {
+      const costDyn = h("div", { class: "osh-form-grid" });
+      const drawCost = () => {
+        const out = [];
+        if (f.cogs === "google_sheet") out.push(field("COGS Google Sheet link", input("cogs_sheet", { placeholder: "https://docs.google.com/spreadsheets/d/..." }), "Columns: sku, unit_cogs. Optional: valid_from, product_group."));
+        else if (f.cogs === "csv") out.push(h("p", { class: "osh-sub" }, "After the brand is made, drop the costs CSV on Settings > Sources."));
+        else if (f.cogs === "margin") out.push(field("Rough gross margin (%)", input("gross_margin_pct", { type: "number", min: "5", max: "95", step: "1", placeholder: "e.g. 55" }), "Price minus product cost, before ads and shipping. Replace it with SKU costs when you can."));
+        costDyn.replaceChildren(...out);
+      };
+      drawCost();
+      const cod = f.market !== "global_prepaid";
+      card.append(
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 3 · Real costs"), h("span", { class: "osh-sub" }, "Profit after ads and the break-even ROAS come from these. Leave blank what you do not know yet.")),
+        h("div", { class: "osh-form-grid" }, field("Where do product costs live?", select("cogs", [
+          ["google_sheet", "A Google Sheet (SKU and unit cost)"], ["csv", "A CSV I will upload"], ["store", "The cost field in my store"], ["margin", "I only know a rough margin"]], drawCost))),
+        costDyn,
+        f.jewellery ? h("div", { class: "osh-form-grid" },
+          field("Gold rate the costs were set at (per 10 g)", input("gold_rate_10g", { type: "number", min: "0", step: "any", placeholder: "e.g. 76000" }), "So profit can re-cost when gold moves."),
+          field("Date of that gold rate", input("gold_rate_date", { type: "date" }))) : null,
+        cod ? h("div", { class: "osh-form-grid" },
+          field("Prepaid discount per order", input("prepaid_discount", { type: "number", min: "0", step: "any", placeholder: "0 if none" }), "A discount prepaid buyers get outside the store price. The store over-states revenue by this much."),
+          field("It applies to", select("prepaid_discount_scope", [["all_prepaid_orders", "Every prepaid order"], ["kit_orders", "Only orders of the main product"]]))) : null,
+        h("div", { class: "osh-form-grid" },
+          field("Break-even ROAS you work to (if you know it)", input("breakeven_roas", { type: "number", min: "1", max: "50", step: "0.01", placeholder: "e.g. 2.8" }), "Used until SKU costs give the real one.")),
+        nav(true, "Next: Review →", () => {
+          if (f.cogs === "google_sheet" && f.cogs_sheet && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(f.cogs_sheet.trim())) { toast("Paste the full Google Sheets link.", "warn"); return; }
+          if (f.jewellery && f.gold_rate_10g && !f.gold_rate_date) { toast("Add the date of that gold rate.", "warn"); return; }
+          step = 4; draw();
+        }));
+    }
+
+    function payload() {
+      const secrets = {};
+      const put = (k) => { if (String(f[k] || "").trim()) secrets[k] = String(f[k]).trim(); };
+      if (f.meta_route === "api") put("META_ACCESS_TOKEN");
+      ({ shopify_api: ["SHOPIFY_ACCESS_TOKEN"], woocommerce_api: ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"], custom_api: ["STORE_API_KEY"], metabase: ["METABASE_API_KEY"] }[f.store_route] || []).forEach(put);
+      ({ shiprocket_api: ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"], delhivery_api: ["DELHIVERY_API_TOKEN"] }[f.ship] || []).forEach(put);
+      const platform = { shopify_api: "shopify", woocommerce_api: "woocommerce", custom_api: "custom", metabase: "custom" }[f.store_route] || "unknown";
+      const ship = {
+        shiprocket_api: ["shiprocket", "api_key"], shiprocket_csv: ["shiprocket", "export"], delhivery_api: ["delhivery", "api_key"],
+        shopify_api: ["shopify", "api_key"], csv: ["csv", "export"] }[f.ship] || ["none", "export"];
+      const num = (v) => (String(v || "").trim() === "" ? undefined : Number(v));
+      return {
+        name: String(f.name).trim(), slug: f.slug || slugify(f.name), website: String(f.website).trim(), currency: f.currency, market: f.market,
+        meta_account_id: String(f.meta_account_id).trim(), meta_route: f.meta_route,
+        store_platform: platform, store_route: f.store_route === "skip" ? "csv_drop" : f.store_route,
+        store_domain: String(f.store_domain).trim(), store_api_url: String(f.store_api_url).trim(),
+        shipping_provider: ship[0], shipping_via: ship[1], secrets,
+        logo_b64: f.logo_b64 || undefined, logo_ext: f.logo_ext || undefined,
+        costs_route: f.cogs === "store" ? "store" : (f.cogs === "google_sheet" ? "google_sheet" : "csv"),
+        cogs_sheet: f.cogs === "google_sheet" ? String(f.cogs_sheet).trim() : "",
+        avg_margin_pct: f.cogs === "margin" ? num(f.gross_margin_pct) : undefined,
+        jewellery: !!f.jewellery,
+        gold_rate_10g: f.jewellery ? num(f.gold_rate_10g) : undefined,
+        gold_rate_date: f.jewellery && f.gold_rate_date ? f.gold_rate_date : undefined,
+        prepaid_discount: f.market !== "global_prepaid" ? num(f.prepaid_discount) : undefined,
+        prepaid_discount_scope: f.prepaid_discount_scope,
+        breakeven_roas: num(f.breakeven_roas),
+      };
+    }
+
+    function stepReview(card) {
+      const p = payload();
+      const keyN = Object.keys(p.secrets).length;
+      const row = (k, v) => h("div", { class: "osh-kpi" }, h("span", null, k), h("b", null, v));
+      const shown = (v, suffix = "") => (v === undefined || v === "" ? "Later" : `${v}${suffix}`);
+      card.append(
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 4 · Check and create"), h("span", { class: "osh-sub" }, "Nothing runs on its own: the agents stay off until you run the first sync and turn them on.")),
+        h("div", { class: "osh-kpis" },
+          row("Brand", `${p.name} (${p.slug})`), row("Currency", p.currency), row("Meta", p.meta_account_id || "Later"),
+          row("Keys to save", String(keyN)),
+          row("Product costs", p.cogs_sheet ? "Google Sheet" : p.costs_route === "store" ? "Store cost field" : p.avg_margin_pct ? `About ${p.avg_margin_pct}% margin` : "Later"),
+          f.jewellery ? row("Gold rate per 10 g", shown(p.gold_rate_10g)) : null,
+          p.prepaid_discount !== undefined ? row("Prepaid discount", shown(p.prepaid_discount)) : null,
+          row("Break-even ROAS", shown(p.breakeven_roas, "x"))),
+        h("div", { class: "osh-row" },
+          h("button", { type: "button", class: "btn line", onclick: () => { step = 3; draw(); } }, "← Back"),
+          h("button", {
+            type: "button", class: "btn primary",
+            onclick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true; btn.textContent = "Creating…";
+              try {
+                result = await api("/api/desk/os/onboard", { method: "POST", body: p });
+                toast(`Added ${result.name}.`, "ok");
+                step = 5; draw();
+              } catch (e) {
+                toast(e.message, "err");
+                btn.disabled = false; btn.textContent = "Create brand";
+              }
+            },
+          }, "Create brand")));
+    }
+
+    function stepDone(card) {
+      card.append(
+        h("div", { class: "osh-card-h" }, h("h3", null, `${(result && result.name) || f.name} is ready`), h("span", { class: "osh-tag" }, (result && result.brand_id) || "")),
+        h("ul", { style: { margin: 0, paddingLeft: "18px", fontSize: "13px", lineHeight: "1.7" } },
+          ((result && result.steps_completed) || []).map((s) => h("li", null, s))),
+        h("div", { class: "osh-acts" },
+          h("button", {
+            type: "button", class: "btn primary",
+            onclick: async (ev) => {
+              ev.currentTarget.disabled = true;
+              try {
+                await api("/api/brands/switch", { method: "POST", body: { brand: result.brand_id } });
+                location.hash = "#sources";
+                location.reload();
+              } catch (e) { toast(e.message, "err"); ev.currentTarget.disabled = false; }
+            },
+          }, "Open the new brand →"),
+          h("a", { class: "btn line", href: "#agency-matrix" }, "Stay here · Brand Portfolio")));
+    }
 
     function draw() {
       el.replaceChildren();
-      const stepsBar = h("div", { class: "osh-steps" }, [
-        [1, "1. Brand Identity"],
-        [2, "2. API Keys & Connectors"],
-        [3, "3. Bootstrap OS"],
-        [4, "4. Ready to Run"],
-      ].map(([n, lbl]) => h("div", { class: ["osh-step", step === n && "on", step > n && "done"] }, dot(step > n ? "ok" : (step === n ? "warn" : "off")), lbl)));
-
+      const stepsBar = h("div", { class: "osh-steps" }, [[1, "1. Brand"], [2, "2. Connections"], [3, "3. Real costs"], [4, "4. Create"]]
+        .map(([n, lbl]) => h("div", { class: ["osh-step", step === n && "on", step > n && "done"] }, dot(step > n ? "ok" : (step === n ? "warn" : "off")), lbl)));
       const card = h("div", { class: "osh-card" });
-      if (step === 1) {
-        const nameIn = h("input", { class: "field", value: form.name, placeholder: "e.g. Acme Skincare" });
-        const slugIn = h("input", { class: "field", value: form.slug, placeholder: "auto-generated slug (e.g. acme-skincare)" });
-        const urlIn = h("input", { class: "field", value: form.store_url, placeholder: "https://yourbrand.com" });
-        const curSel = h("select", { class: "field" }, ["INR", "USD", "GBP", "EUR", "AED", "AUD"].map((c) => h("option", { value: c, selected: form.currency === c || null }, c)));
-        const gmIn = h("input", { class: "field", type: "number", step: "0.05", min: "0.15", max: "0.95", value: form.gross_margin });
-        card.append(
-          h("div", { class: "osh-card-h" }, h("h3", null, "Step 1 · Brand & Unit Economics"), h("span", { class: "osh-sub" }, "No YAML files — saved automatically to workspace.yaml")),
-          h("div", { class: "osh-form-grid" },
-            h("div", { class: "cc-field" }, h("label", null, "Brand Name"), nameIn),
-            h("div", { class: "cc-field" }, h("label", null, "Workspace Slug"), slugIn),
-            h("div", { class: "cc-field" }, h("label", null, "Store URL"), urlIn),
-            h("div", { class: "cc-field" }, h("label", null, "Currency"), curSel),
-            h("div", { class: "cc-field" }, h("label", null, "Target Gross Margin (0.55 = 55%)"), gmIn)),
-          h("div", { class: "osh-row" }, h("span"), h("button", {
-            type: "button", class: "btn primary",
-            onclick: () => {
-              if (!nameIn.value.trim()) { toast("Enter a brand name first.", "warn"); return; }
-              form.name = nameIn.value.trim();
-              form.slug = slugIn.value.trim();
-              form.store_url = urlIn.value.trim();
-              form.currency = curSel.value;
-              form.gross_margin = gmIn.value || "0.55";
-              step = 2;
-              draw();
-            },
-          }, "Next: Connect Keys →")));
-      } else if (step === 2) {
-        const metaTok = h("input", { class: "field", type: "password", value: form.META_ACCESS_TOKEN, placeholder: "Optional — can add later in Control Plane" });
-        const metaAcc = h("input", { class: "field", value: form.META_AD_ACCOUNT_ID, placeholder: "act_1234567890" });
-        const gemKey = h("input", { class: "field", type: "password", value: form.GEMINI_API_KEY, placeholder: "Powers Vector Simulator & Creative DNA" });
-        const shopDom = h("input", { class: "field", value: form.SHOPIFY_STORE_DOMAIN, placeholder: "store.myshopify.com" });
-        const shopTok = h("input", { class: "field", type: "password", value: form.SHOPIFY_ACCESS_TOKEN, placeholder: "shpat_..." });
-        card.append(
-          h("div", { class: "osh-card-h" }, h("h3", null, "Step 2 · Credentials (Private Brand .env)"), h("span", { class: "osh-sub" }, "Stored locally per brand — never exposed in GET responses")),
-          h("div", { class: "osh-form-grid" },
-            h("div", { class: "cc-field" }, h("label", null, "Meta Access Token"), metaTok),
-            h("div", { class: "cc-field" }, h("label", null, "Meta Ad Account ID"), metaAcc),
-            h("div", { class: "cc-field" }, h("label", null, "Gemini API Key"), gemKey),
-            h("div", { class: "cc-field" }, h("label", null, "Shopify Domain"), shopDom),
-            h("div", { class: "cc-field" }, h("label", null, "Shopify Admin Token"), shopTok)),
-          h("div", { class: "osh-row" },
-            h("button", { type: "button", class: "btn line", onclick: () => { step = 1; draw(); } }, "← Back"),
-            h("button", {
-              type: "button", class: "btn primary",
-              onclick: () => {
-                form.META_ACCESS_TOKEN = metaTok.value.trim();
-                form.META_AD_ACCOUNT_ID = metaAcc.value.trim();
-                form.GEMINI_API_KEY = gemKey.value.trim();
-                form.SHOPIFY_STORE_DOMAIN = shopDom.value.trim();
-                form.SHOPIFY_ACCESS_TOKEN = shopTok.value.trim();
-                step = 3;
-                draw();
-              },
-            }, "Next: Review & Launch →")));
-      } else if (step === 3) {
-        const keyCount = ["META_ACCESS_TOKEN", "META_AD_ACCOUNT_ID", "GEMINI_API_KEY", "SHOPIFY_STORE_DOMAIN", "SHOPIFY_ACCESS_TOKEN"].filter((k) => form[k]).length;
-        card.append(
-          h("div", { class: "osh-card-h" }, h("h3", null, "Step 3 · Launch Brand Workspace"), h("span", { class: "osh-sub" }, "Auto-creates workspace, Brand Brain, and Specialist → Orchestrator → Comms agents")),
-          h("div", { class: "osh-kpis" },
-            h("div", { class: "osh-kpi" }, h("span", null, "Brand"), h("b", null, form.name)),
-            h("div", { class: "osh-kpi" }, h("span", null, "Currency"), h("b", null, form.currency)),
-            h("div", { class: "osh-kpi" }, h("span", null, "Gross Margin"), h("b", { class: "num" }, `${Math.round(parseFloat(form.gross_margin || 0.55) * 100)}%`)),
-            h("div", { class: "osh-kpi" }, h("span", null, "Keys Ready"), h("b", { class: "num" }, String(keyCount)))),
-          h("div", { class: "osh-row" },
-            h("button", { type: "button", class: "btn line", onclick: () => { step = 2; draw(); } }, "← Back"),
-            h("button", {
-              type: "button", class: "btn primary",
-              onclick: async (ev) => {
-                const btn = ev.currentTarget;
-                btn.disabled = true; btn.textContent = "Bootstrapping…";
-                try {
-                  result = await api("/api/desk/os/onboard", {
-                    method: "POST",
-                    body: {
-                      name: form.name,
-                      slug: form.slug,
-                      store_url: form.store_url,
-                      currency: form.currency,
-                      gross_margin: parseFloat(form.gross_margin) || 0.55,
-                      env: {
-                        META_ACCESS_TOKEN: form.META_ACCESS_TOKEN,
-                        META_AD_ACCOUNT_ID: form.META_AD_ACCOUNT_ID,
-                        GEMINI_API_KEY: form.GEMINI_API_KEY,
-                        SHOPIFY_STORE_DOMAIN: form.SHOPIFY_STORE_DOMAIN,
-                        SHOPIFY_ACCESS_TOKEN: form.SHOPIFY_ACCESS_TOKEN,
-                      },
-                    },
-                  });
-                  step = 4;
-                  toast(`Onboarded ${result.name}!`, "ok");
-                  draw();
-                } catch (e) {
-                  toast(e.message, "err");
-                  btn.disabled = false; btn.textContent = "Create Brand Workspace";
-                }
-              },
-            }, "Create Brand Workspace")));
-      } else {
-        card.append(
-          h("div", { class: "osh-card-h" }, h("h3", null, `Workspace Ready · ${result?.name || form.name}`), h("span", { class: "osh-tag" }, result?.brand_id || "")),
-          h("ul", { style: { margin: 0, paddingLeft: "18px", fontSize: "13px", lineHeight: "1.7" } },
-            (result?.steps_completed || []).map((s) => h("li", null, s))),
-          h("div", { class: "osh-acts" },
-            h("button", {
-              type: "button", class: "btn primary",
-              onclick: async () => {
-                await api("/api/brands/switch", { method: "POST", body: { brand: result.brand_id } });
-                location.hash = "#control-center";
-                location.reload();
-              },
-            }, "Switch to New Brand →"),
-            h("a", { class: "btn line", href: "#agency-matrix" }, "View Agency Matrix")));
-      }
-
+      ({ 1: stepBrand, 2: stepConnect, 3: stepCosts, 4: stepReview, 5: stepDone }[step] || stepDone)(card);
       el.append(stepsBar, card);
     }
 
@@ -395,19 +540,19 @@
     },
     {
       id: "agency-matrix",
-      label: "Agency Matrix",
+      label: "Brand Portfolio",
       icon: ICO_MATRIX,
       render: renderAgencyMatrix,
       keywords: "agency portfolio multi brand switch client health matrix",
-      about: "Single portfolio view across every client workspace with 30d ROAS, broken connectors, pending P0 actions, and 1-click brand switching.",
+      about: "Every brand workspace side by side: 30-day Meta spend per currency, Meta ROAS, broken connections and cards waiting on the Board. One click to switch.",
     },
     {
       id: "onboarding",
-      label: "Brand Setup Wizard",
+      label: "Add a brand",
       icon: ICO_WIZ,
       render: renderOnboarding,
-      keywords: "onboard setup wizard new brand zero cli create workspace",
-      about: "3-minute zero-CLI onboarding wizard to launch a new brand workspace, save credentials, seed Brand Brain, and start the Agent OS loop.",
+      keywords: "add new brand onboard setup wizard create workspace cogs gold prepaid break-even",
+      about: "The one way to add a brand: its name, connections and real costs (COGS sheet, gold rate, prepaid discount, break-even ROAS). It never starts the agents by itself.",
     }
   );
 })();

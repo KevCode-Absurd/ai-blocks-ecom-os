@@ -3017,12 +3017,12 @@ def render_static_asset(root: Path, item_id: str, provider: str = "auto", fetche
         }
 
     if chosen == "gemini":
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={urllib.parse.quote(gem_key)}"
+        url = "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict"
         payload = {
             "instances": [{"prompt": prompts["nano_banana"]}],
             "parameters": {"sampleCount": 1, "aspectRatio": item.get("aspect_ratio") or "4:5"},
         }
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "x-goog-api-key": gem_key}   # key in a header, never the URL
     else:
         url = "https://api.openai.com/v1/images/generations"
         ar = item.get("aspect_ratio") or "4:5"
@@ -4860,9 +4860,9 @@ def render_video_clip(
     elif prov == "veo3":
         key = (env.get("VEO_API_KEY") or env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip()
         key_name = "VEO_API_KEY"
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/veo-3.0-generate-preview:predictLongRunning?key={urllib.parse.quote(key)}"
+        url = "https://generativelanguage.googleapis.com/v1beta/models/veo-3.0-generate-preview:predictLongRunning"
         payload = {"instances": [{"prompt": prompt_text}], "parameters": {"aspectRatio": "9:16", "durationSeconds": 5}}
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "x-goog-api-key": key}   # key in a header, never the URL
     else:
         key = (env.get("KLING_API_KEY") or "").strip()
         key_name = "KLING_API_KEY"
@@ -5023,28 +5023,50 @@ def send_video_to_launch(root: Path, project_id: str) -> dict:
 
 
 # ================================================================== 3. INFLUENCERS & CREATOR MARKETING
+#
+# Real data only (PRD 21, 10 Dec 2026). Creators come from real pages read through the scraper layer
+# (core/connect/scrapers.py: Firecrawl by default, Apify, or a scraper MCP through Claude). Each creator keeps its
+# source URL, the time it was read and only the fields parsed from the page. With no scraper connected the screen says
+# so; nothing is ever filled in from a template. Deals and contracts (the CRM) are the owner's own entries.
+
+def _is_real_creator(c) -> bool:
+    return isinstance(c, dict) and bool(str(c.get("source_url") or "").startswith("http")) and bool(c.get("fetched_at"))
+
 
 def _load_influencers_state(root: Path) -> dict:
     p = _desk_dir(root) / "influencers.json"
     data = _read_json(p, {"creators": [], "analyses": [], "deals": [], "contracts": [], "updated_at": None})
     if not isinstance(data, dict):
         data = {"creators": [], "analyses": [], "deals": [], "contracts": [], "updated_at": None}
-    for k in ("creators", "analyses", "deals", "contracts"):
+    for k in ("creators", "analyses", "deals", "contracts", "runs"):
         data.setdefault(k, [])
+    # Creators without a page they were read from were made up by the old template path: never shown again.
+    data["creators"] = [c for c in data["creators"] if _is_real_creator(c)]
     return data
 
 
 def _save_influencers_state(root: Path, data: dict) -> dict:
     data["updated_at"] = _now_iso()
+    data["creators"] = [c for c in (data.get("creators") or []) if _is_real_creator(c)]
     _write_json(_desk_dir(root) / "influencers.json", data)
     return data
+
+
+def _scraper_status(root: Path) -> dict:
+    try:
+        from core.connect import scrapers
+        return scrapers.status(root)
+    except Exception as exc:   # the screen still opens; it says why the scraper layer is not there
+        return {"provider": None, "ready": False, "why_not_ready": f"Scraper layer unavailable: {exc}", "providers": [],
+                "last_runs": []}
 
 
 def get_influencers_state(root: Path) -> dict:
     root = Path(root)
     ctx = brand_brain.compile_context(root, "general")
     st = _load_influencers_state(root)
-    env = env_util.load_env(root)
+    scr = _scraper_status(root)
+    keys = scr.get("keys") or {}
     return {
         "brand_name": ctx["brand_name"],
         "brain_hash": ctx["brain_hash"],
@@ -5054,17 +5076,18 @@ def get_influencers_state(root: Path) -> dict:
         "analyses": st.get("analyses") or [],
         "deals": st.get("deals") or [],
         "contracts": st.get("contracts") or [],
+        "runs": (st.get("runs") or [])[:10],
         "deal_statuses": list(DEAL_STATUSES),
         "updated_at": st.get("updated_at"),
-        "providers": {
-            "apify": bool(env.get("APIFY_API_KEY")),
-            "firecrawl": bool(env.get("FIRECRAWL_API_KEY")),
-        },
+        "scraper": scr,
+        "providers": {"apify": bool(keys.get("apify")), "firecrawl": bool(keys.get("firecrawl")),
+                      "mcp": bool(scr.get("claude_cli"))},
     }
 
 
 def _estimate_fee_range(followers: int, currency: str = "INR") -> tuple[int, str]:
-    f = max(1000, int(followers or 10000))
+    """A rule-of-thumb starting point for a fee talk, from a real follower count. Labelled as an estimate."""
+    f = max(1000, int(followers or 0))
     if currency == "INR":
         mid = int(round(max(3000, min(150000, f * 0.25)) / 500) * 500)
         lo, hi = int(round(mid * 0.75 / 500) * 500), int(round(mid * 1.3 / 500) * 500)
@@ -5074,22 +5097,130 @@ def _estimate_fee_range(followers: int, currency: str = "INR") -> tuple[int, str
     return mid, f"${lo:,} to ${hi:,}"
 
 
-def _score_creator_fit(creator: dict, ctx: dict, niche: str, min_f: int, max_f: int) -> tuple[int, str]:
-    text = f"{creator.get('niche', '')} {creator.get('bio', '')} {creator.get('handle', '')}".lower()
-    brand_terms = set(re.findall(r"[a-z0-9]{4,}", f"{ctx.get('summary', '')} {niche} {ctx.get('hero_product', '')}".lower()))
-    overlap = [t for t in brand_terms if t in text]
-    fol = int(creator.get("followers") or 0)
-    in_band = min_f <= fol <= max_f
-    eng = float(creator.get("engagement_rate") or 3.2)
+def _creator_terms(ctx: dict, niche: str) -> list[str]:
+    stop = {"with", "from", "that", "this", "your", "brand", "brands", "online", "india", "shop", "store", "products",
+            "product", "more", "than", "best"}
+    words = re.findall(r"[a-z0-9]{4,}", f"{niche} {ctx.get('hero_product', '')} {ctx.get('summary', '')}".lower())
+    seen: list[str] = []
+    for w in words:
+        if w not in stop and w not in seen:
+            seen.append(w)
+    return seen[:30]
 
-    score = 52 + min(24, len(overlap) * 6) + (12 if in_band else 0) + min(12, int(eng * 2.2))
-    score = max(35, min(98, score))
-    av_name = (ctx.get("avatars") or [{}])[0].get("name") or "core buyers"
-    rationale = (
-        f"Matches {av_name} interests ({', '.join(overlap[:3]) or niche or 'category craft'}) "
-        f"with {eng:.1f}% engagement at {fol:,} followers."
-    )
-    return score, _clean_text(rationale)
+
+def _score_creator_fit(creator: dict, ctx: dict, niche: str, min_f: int, max_f: int) -> tuple[int | None, str]:
+    """Fit from what the page showed: topic words in the bio or title, and the follower band when the count was on
+    the page. Returns (None, reason) when the page gave nothing to judge."""
+    text = f"{creator.get('bio', '')} {creator.get('name', '')} {creator.get('handle', '')} {creator.get('page_title', '')}".lower()
+    terms = _creator_terms(ctx, niche)
+    overlap = [t for t in terms if t in text]
+    fol = creator.get("followers")
+    has_fol = isinstance(fol, (int, float))
+    if not overlap and not has_fol:
+        return None, "The page showed no follower count or topic words to judge fit."
+    score = 40 + min(36, len(overlap) * 12)
+    notes = []
+    if overlap:
+        notes.append(f"page mentions {', '.join(overlap[:4])}")
+    if has_fol:
+        in_band = min_f <= fol <= max_f
+        score += 20 if in_band else 0
+        notes.append(f"{int(fol):,} followers ({'inside' if in_band else 'outside'} your {min_f:,} to {max_f:,} band)")
+    else:
+        notes.append("follower count not on the page")
+    if isinstance(creator.get("engagement_rate"), (int, float)):
+        notes.append(f"{creator['engagement_rate']}% engagement ({creator.get('engagement_basis') or 'recent posts'})")
+    return max(0, min(100, score)), _clean_text("; ".join(notes).capitalize() + ".")
+
+
+_CREATOR_FIELDS = ("handle", "name", "platform", "bio", "followers", "following", "posts", "subscribers", "videos",
+                   "likes_total", "verified", "external_url", "recent_posts", "engagement_rate", "engagement_basis",
+                   "post_likes", "post_comments")
+
+
+def _creator_record(prof: dict, *, url: str, fetched_at: str, provider: str, parsed_from: list[str],
+                    page_title: str = "") -> dict:
+    handle = str(prof.get("handle") or "").strip().lstrip("@")
+    rec: dict = {"id": _new_id("cr"), "handle": f"@{handle}" if handle else "", "source_url": url,
+                 "profile_url": url, "fetched_at": fetched_at, "provider": provider, "source": provider,
+                 "parsed_from": parsed_from}
+    for k in _CREATOR_FIELDS:
+        if k == "handle":
+            continue
+        v = prof.get(k)
+        if v not in (None, "", []):
+            rec[k] = _clean_obj(v) if isinstance(v, (str, list, dict)) else v
+    if page_title:
+        rec["page_title"] = _clean_text(page_title)[:160]
+    rec["fields_found"] = sorted(k for k in rec if k in _CREATOR_FIELDS and k not in ("platform",))
+    return rec
+
+
+def _merge_creators(existing: list[dict], new: list[dict]) -> list[dict]:
+    def key(c):
+        return f"{c.get('platform', '')}:{str(c.get('handle') or c.get('source_url') or '').lower()}"
+    seen = {key(c): c for c in new}
+    out = list(new)
+    for c in existing:
+        if key(c) not in seen:
+            out.append(c)
+    return out[:200]
+
+
+def _post_outreach_cards(root: Path, creators: list[dict], hero: str) -> list[dict]:
+    """Outreach ideas go to the Agent Board (core.orchestrator.board). Absent board: nothing posted, say so."""
+    try:
+        from core.orchestrator import board
+    except Exception:
+        return []
+    posted = []
+    for cr in creators:
+        if not cr.get("handle"):
+            continue
+        facts = [f"{cr['followers']:,} followers" if isinstance(cr.get("followers"), (int, float)) else "",
+                 f"{cr['engagement_rate']}% engagement" if isinstance(cr.get("engagement_rate"), (int, float)) else ""]
+        why = _clean_text(f"Found on {cr['source_url']} ({cr['fetched_at'][:10]}). {cr.get('fit_rationale') or ''} "
+                          f"{'; '.join(f for f in facts if f)}").strip()
+        try:
+            card = board.post_card(
+                root, agent="influencer_scout", kind="outreach",
+                title=_clean_text(f"Reach out to {cr['handle']} about {hero}" if hero else f"Reach out to {cr['handle']}"),
+                why=why, module="creative-influencers",
+                payload={"creator_id": cr["id"], "handle": cr["handle"], "platform": cr.get("platform"),
+                         "source_url": cr["source_url"], "fetched_at": cr["fetched_at"],
+                         "fields": {k: cr.get(k) for k in cr.get("fields_found") or []}},
+                confidence="low" if cr.get("fit_score") is None else ("medium" if (cr.get("fit_score") or 0) < 75 else "high"),
+                dedupe_key=f"outreach:{cr.get('platform', '')}:{cr['handle'].lower()}",
+                links=[{"label": "Profile", "href": cr["source_url"]}, {"label": "Influencers", "href": "#creative-influencers"}],
+            )
+            posted.append(card if isinstance(card, dict) else {"ok": True})
+        except Exception:
+            continue
+    return posted
+
+
+_CURRENCY_COUNTRY = {"INR": "India", "GBP": "UK", "AUD": "Australia", "CAD": "Canada", "AED": "UAE", "SGD": "Singapore",
+                     "NZD": "New Zealand", "ZAR": "South Africa"}
+
+
+def _brand_location(root: Path) -> str:
+    """Where the brand sells, from its own settings only (country, market, then currency); blank when unknown."""
+    ident = ((_read_json(Path(root) / "brand_brain.json", {}) or {}).get("identity") or {})
+    country = _clean_text(str(ident.get("country") or ""))
+    if country:
+        return country[:40]
+    market = str(ident.get("market") or "").lower()
+    for code, name in _CURRENCY_COUNTRY.items():
+        if name.lower() in market:
+            return name
+    return _CURRENCY_COUNTRY.get(str(ident.get("currency") or "").upper(), "")
+
+
+def _discovery_query(platform: str, niche: str, location: str = "") -> str:
+    site = {"instagram": "site:instagram.com", "youtube": "site:youtube.com", "tiktok": "site:tiktok.com"}.get(platform, "")
+    loc = f" {location}" if location else ""
+    kind = "channel" if platform == "youtube" else "creator"
+    return f"{site} {niche}{loc} {kind}".strip()
 
 
 def discover_creators(
@@ -5100,146 +5231,137 @@ def discover_creators(
     max_followers: int = 250000,
     limit: int = 10,
     fetcher=None,
+    *,
+    http=None,
+    runner=None,
+    provider: str | None = None,
+    max_pages: int | None = None,
+    post_to_board: bool = True,
+    location: str | None = None,
 ) -> dict:
-    """Discover & rank creators aligned to Brand Brain ICP using Apify/Firecrawl (or structured offline discovery)."""
+    """Search, then read real profile pages. Each creator keeps its source URL, read time and parsed fields only.
+
+    No scraper connected, or nothing found: says so and stores nothing. Each run is capped (the brand's pages per run,
+    default 20) and its credits are shown and logged."""
+    from core.connect import scrapers
+
     root = Path(root)
     ctx = brand_brain.compile_context(root, "general")
     gl = brand_brain.parse_brand_guidelines(root)
-    category = _clean_text(gl.get("category") or "consumer lifestyle")
+    category = _clean_text(gl.get("category") or "")
     eff_niche = _clean_text(niche or category)
     plat = str(platform or "instagram").strip().lower()
-    min_f = max(500, int(min_followers or 5000))
-    max_f = max(min_f, int(max_followers or 250000))
-    lim = max(1, min(30, int(limit or 10)))
+    min_f = max(0, int(min_followers or 0))
+    max_f = max(min_f, int(max_followers or 10_000_000))
+    want = max(1, min(30, int(limit or 10)))
+    if http is None and fetcher is not None:   # legacy test hook: fetcher(url, payload, headers, method)
+        http = lambda m, u, h, b, t: fetcher(u, payload=b, headers=h, method=m)[:2]   # noqa: E731
 
-    bb_json = {}
-    if (root / "brand_brain.json").is_file():
-        bb_json = _read_json(root / "brand_brain.json", {})
-    currency = str((bb_json.get("identity") or {}).get("currency") or "INR")
+    base = {"ok": False, "niche": eff_niche, "platform": plat, "creators": [], "found": 0, "pages_used": 0,
+            "credits_used": None, "credits_left": None, "board_cards": 0}
+    if not eff_niche:
+        return {**base, "status": "no_niche", "message": "Type a niche or set the brand category first: there is nothing to search for."}
 
-    env = env_util.load_env(root)
-    apify_key = (env.get("APIFY_API_KEY") or "").strip()
-    fc_key = (env.get("FIRECRAWL_API_KEY") or "").strip()
+    sc = scrapers.get(root, provider, http=http, runner=runner)
+    ok, why = sc.ready()
+    if not ok:
+        return {**base, "status": "no_scraper", "provider": sc.name,
+                "message": f"No scraper is connected ({why}). Connect a scraper, or paste one link to analyse."}
 
-    raw_profiles: list[dict] = []
-    source = "brand_brain_discovery"
+    run = scrapers.Run(root, sc, purpose="influencer discovery", max_pages=max_pages)
+    loc = _clean_text(location)[:40] if location is not None else _brand_location(root)
+    query = _discovery_query(plat, eff_niche, loc)
+    search_n = max(1, min(want * 2, 20, run.cap * 2))
+    res = run.search(query, search_n, plat)
+    fetched_at = _now_iso()
+    creators: list[dict] = []
+    seen: set[str] = set()
+    if res.get("ok"):
+        for r in res.get("results") or []:
+            cls = scrapers.classify_url(r.get("url") or "")
+            if cls["platform"] != plat or cls["kind"] not in ("profile", "post"):
+                continue
+            prof = scrapers.parse_profile_text(r["url"], r.get("title") or "", r.get("description") or "",
+                                               structured=r.get("profile"))
+            h = str(prof.get("handle") or "").lower()
+            if not h or h in seen:
+                continue
+            seen.add(h)
+            url = r["url"] if cls["kind"] == "profile" else (
+                f"https://www.instagram.com/{prof['handle']}/" if plat == "instagram" else r["url"])
+            rec = _creator_record(prof, url=url, fetched_at=fetched_at, provider=sc.name,
+                                  parsed_from=["search result" + (" (provider profile data)" if r.get("profile") else "")],
+                                  page_title=r.get("title") or "")
+            rec["search_result_url"] = r["url"]
+            creators.append(rec)
+            if len(creators) >= want:
+                break
 
-    if apify_key:
-        url = f"https://api.apify.com/v2/acts/apify~instagram-profile-scraper/run-sync-get-dataset-items?token={urllib.parse.quote(apify_key)}"
-        st, raw, _ = _call_fetcher(
-            fetcher, url,
-            payload={"search": eff_niche, "resultsLimit": lim, "platform": plat},
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        if 200 <= st < 300:
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                items = parsed if isinstance(parsed, list) else (parsed.get("items") or parsed.get("data") or [])
-                for it in items:
-                    if isinstance(it, dict) and (it.get("handle") or it.get("username") or it.get("name")):
-                        raw_profiles.append(it)
-                if raw_profiles:
-                    source = "apify"
-            except ValueError:
-                pass
-    elif fc_key:
-        url = "https://api.firecrawl.dev/v1/search"
-        st, raw, _ = _call_fetcher(
-            fetcher, url,
-            payload={"query": f"{plat} creator {eff_niche} review", "limit": lim},
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {fc_key}"},
-            method="POST",
-        )
-        if 200 <= st < 300:
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                for it in (parsed.get("data") or []):
-                    if isinstance(it, dict):
-                        raw_profiles.append(it)
-                if raw_profiles:
-                    source = "firecrawl"
-            except ValueError:
-                pass
+    # Read each profile page while the cap allows, to fill in what the search snippet did not show.
+    for rec in creators:
+        if run.pages_left <= 0:
+            break
+        if rec.get("followers") is not None and (rec.get("bio") or sc.name == "apify"):
+            continue
+        try:
+            page = run.scrape(rec["source_url"])
+        except scrapers.BudgetExceeded:
+            break
+        if not page.get("ok"):
+            rec["page_read_error"] = _clean_text(page.get("error") or "could not read the page")[:200]
+            continue
+        prof = scrapers.parse_profile_text(page.get("final_url") or rec["source_url"], page.get("title") or "",
+                                           page.get("description") or "", page.get("markdown") or "",
+                                           structured=page.get("profile"))
+        fresh = _creator_record(prof, url=rec["source_url"], fetched_at=_now_iso(), provider=sc.name,
+                                parsed_from=[*rec["parsed_from"], "profile page"], page_title=page.get("title") or "")
+        for k in _CREATOR_FIELDS:
+            if fresh.get(k) not in (None, "", []) and k != "handle":
+                rec[k] = fresh[k]
+        rec["fetched_at"] = fresh["fetched_at"]
+        rec["parsed_from"] = fresh["parsed_from"]
+        rec["fields_found"] = sorted(set(rec.get("fields_found") or []) | set(fresh["fields_found"]))
 
-    if not raw_profiles:
-        # Structured ICP-grounded creator candidates within requested follower band
-        niche_slug = _safe_slug(eff_niche.split()[0] if eff_niche else "studio", "daily").lower()
-        templates = [
-            (f"@{niche_slug}.rituals", "Everyday Ritual Creator", 0.18, 4.6, "Morning routines, honest tactile gear reviews"),
-            (f"@homewith_{niche_slug}", "Home & Design Curator", 0.32, 3.9, "Apartment setups, functional home upgrades"),
-            (f"@{niche_slug}_tested", "Side-by-Side Reviewer", 0.24, 4.2, "Detail-focused comparison reels and durability tests"),
-            (f"@slowmorning_{niche_slug}", "Mindful Lifestyle Host", 0.45, 3.7, "Calm storytelling, gift guides, unboxing"),
-            (f"@crafted_{niche_slug}", "Craft & Material Nerd", 0.14, 5.1, "Deep dives on build quality, materials, longevity"),
-            (f"@realpick_{niche_slug}", "No-Hype Buyer Guide", 0.55, 3.5, "Practical everyday value checks and honest turns"),
-            (f"@daily_{niche_slug}_lab", "Routine Optimizer", 0.28, 4.4, "Habit experiments and 14-day product logs"),
-            (f"@gifting_{niche_slug}", "Occasion & Gifting Edit", 0.62, 3.8, "Housewarming picks, packaging & unboxing clips"),
-            (f"@clean_{niche_slug}_studio", "Minimalist Aesthetician", 0.20, 4.8, "Neutral visual compositions and calm voiceovers"),
-            (f"@ask_{niche_slug}", "Community Q&A Creator", 0.38, 4.1, "Answering buyer questions with real demos"),
-        ]
-        span = max(1000, max_f - min_f)
-        for idx in range(lim):
-            h_tpl, name_tpl, frac, eng, bio_tpl = templates[idx % len(templates)]
-            handle = h_tpl if idx < len(templates) else f"{h_tpl}{idx + 1}"
-            fol = int(min_f + span * ((frac + (idx * 0.07)) % 0.92))
-            raw_profiles.append({
-                "handle": handle,
-                "name": name_tpl,
-                "platform": plat,
-                "followers": fol,
-                "engagement_rate": eng,
-                "niche": eff_niche,
-                "bio": f"{bio_tpl} | {eff_niche}",
-                "profile_url": f"https://{plat}.com/{handle.lstrip('@')}",
-            })
+    currency = str(((_read_json(root / "brand_brain.json", {}) or {}).get("identity") or {}).get("currency") or "INR") \
+        if (root / "brand_brain.json").is_file() else "INR"
+    for rec in creators:
+        rec["niche_searched"] = eff_niche
+        score, why_fit = _score_creator_fit(rec, ctx, eff_niche, min_f, max_f)
+        rec["fit_score"] = score
+        rec["fit_rationale"] = why_fit
+        if isinstance(rec.get("followers"), (int, float)):
+            mid, lbl = _estimate_fee_range(int(rec["followers"]), currency=currency)
+            rec["estimated_fee_mid"], rec["estimated_fee_range"] = mid, lbl
+            rec["estimated_fee_basis"] = "rule of thumb from the follower count; ask the creator for their rate"
+        rec["in_follower_band"] = (min_f <= rec["followers"] <= max_f) if isinstance(rec.get("followers"), (int, float)) else None
+    creators.sort(key=lambda c: (c["fit_score"] is not None, c["fit_score"] or 0), reverse=True)
+    creators = [_clean_obj(c) for c in creators]
 
-    hero = ctx.get("hero_product") or "hero SKU"
-    av_first = (ctx.get("avatars") or [{}])[0].get("name") or "Core Buyer"
-    ranked: list[dict] = []
-    for prof in raw_profiles[:lim]:
-        handle = str(prof.get("handle") or prof.get("username") or "").strip()
-        if handle and not handle.startswith("@"):
-            handle = "@" + handle
-        if not handle:
-            handle = f"@creator_{len(ranked) + 1}"
-        fol = int(prof.get("followers") or prof.get("followersCount") or max(min_f, 15000))
-        eng = float(prof.get("engagement_rate") or prof.get("engagementRate") or 3.8)
-        fit_score, rationale = _score_creator_fit(
-            {"niche": prof.get("niche") or eff_niche, "bio": prof.get("bio") or prof.get("biography") or "", "handle": handle, "followers": fol, "engagement_rate": eng},
-            ctx, eff_niche, min_f, max_f,
-        )
-        mid_fee, fee_lbl = _estimate_fee_range(fol, currency=currency)
-        ranked.append(_clean_obj({
-            "id": _new_id("cr"),
-            "handle": handle,
-            "name": _clean_text(prof.get("name") or prof.get("fullName") or handle.lstrip("@").replace("_", " ").title()),
-            "platform": str(prof.get("platform") or plat),
-            "profile_url": str(prof.get("profile_url") or prof.get("url") or f"https://{plat}.com/{handle.lstrip('@')}"),
-            "followers": fol,
-            "engagement_rate": round(eng, 2),
-            "niche": _clean_text(prof.get("niche") or eff_niche),
-            "bio": _clean_text(prof.get("bio") or prof.get("biography") or eff_niche),
-            "fit_score": fit_score,
-            "audience_overlap_rationale": rationale,
-            "estimated_fee_mid": mid_fee,
-            "estimated_fee_range": fee_lbl,
-            "suggested_pitch_angle": _clean_text(f"Seed {hero} for an unscripted 14-day routine check targeting {av_first}."),
-            "source": source,
-            "discovered_at": _now_iso(),
-        }))
-
-    ranked.sort(key=lambda x: x["fit_score"], reverse=True)
+    summary = run.finish(query=query, found=len(creators))
     st = _load_influencers_state(root)
-    st["creators"] = ranked
+    st["creators"] = _merge_creators(st.get("creators") or [], creators)
+    run_rec = {"at": summary["at"], "provider": sc.name, "query": query, "found": len(creators),
+               "pages": summary["pages"], "cap": summary["cap"], "credits_used": summary["credits_used"],
+               "credits_basis": summary["credits_basis"], "credits_left": summary["credits_left"],
+               "errors": summary["errors"]}
+    st["runs"] = [run_rec, *(st.get("runs") or [])][:30]
     _save_influencers_state(root, st)
 
-    return {
-        "ok": True,
-        "source": source,
-        "niche": eff_niche,
-        "platform": plat,
-        "creators": ranked,
-    }
+    cards = []
+    if post_to_board and creators:
+        good = [c for c in creators if c.get("handle") and (c.get("fit_score") or 0) >= 60][:3]
+        cards = _post_outreach_cards(root, good, _clean_text(ctx.get("hero_product") or ""))
+
+    if not creators:
+        msg = ("Nothing found: the search returned no matching profiles." if res.get("ok")
+               else f"The search did not work: {res.get('error') or 'no answer'}.")
+    else:
+        msg = f"Found {len(creators)} creator{'s' if len(creators) != 1 else ''} on real pages."
+    return {**base, "ok": bool(res.get("ok")), "status": "found" if creators else ("nothing_found" if res.get("ok") else "error"),
+            "message": msg, "provider": sc.name, "source": sc.name, "query": query, "creators": creators,
+            "found": len(creators), "pages_used": summary["pages"], "cap": summary["cap"],
+            "credits_used": summary["credits_used"], "credits_basis": summary["credits_basis"],
+            "credits_left": summary["credits_left"], "errors": summary["errors"], "board_cards": len(cards)}
 
 
 def _normalize_handle_and_url(handle_or_url: str, platform: str = "instagram") -> tuple[str, str]:
@@ -5247,12 +5369,14 @@ def _normalize_handle_and_url(handle_or_url: str, platform: str = "instagram") -
     if not raw:
         raise ValueError("Creator handle or profile URL is required")
     if re.match(r"^https?://", raw, re.I):
-        parsed = urllib.parse.urlsplit(raw)
-        path_part = parsed.path.strip("/").split("/")[0] or "creator"
-        handle = "@" + path_part.lstrip("@")
-        return handle, raw
+        from core.connect import scrapers
+        cls = scrapers.classify_url(raw)
+        h = cls.get("handle") or ""
+        return (f"@{h}" if h else ""), raw
     handle = "@" + raw.lstrip("@")
-    return handle, f"https://{platform}.com/{handle.lstrip('@')}"
+    base = {"instagram": "https://www.instagram.com/{}/", "youtube": "https://www.youtube.com/@{}",
+            "tiktok": "https://www.tiktok.com/@{}"}.get(platform, "https://www.instagram.com/{}/")
+    return handle, base.format(handle.lstrip("@"))
 
 
 def analyze_creator_and_script(
@@ -5265,67 +5389,86 @@ def analyze_creator_and_script(
     use_ai: bool = True,
     ai_caller=None,
     checker=None,
+    *,
+    http=None,
+    runner=None,
+    provider: str | None = None,
+    brief_only: bool = False,
 ) -> dict:
-    """Analyze a creator's style, match the best SKU from products-and-positioning.md, and write a custom script.
+    """Analyse one link: read the creator's profile or post page through the scraper layer, store the creator with the
+    fields found, match a SKU and write a script in the creator's voice.
 
-    The script, hooks and talking points are written by AI in the creator's voice and checked against the Brand Brain
-    facts; the fact-only template is the labelled fallback."""
+    The script, hooks and talking points are written by AI and checked against the Brand Brain facts; the fact-only
+    template is the labelled fallback. Style notes come only from text that was read (the page, or the owner's notes);
+    with neither, they say there was nothing to judge. brief_only: a creator brief from an idea, no creator picked."""
+    from core.connect import scrapers
+
     root = Path(root)
     plat = str(platform or "instagram").strip().lower()
-    handle, profile_url = _normalize_handle_and_url(handle_or_url, plat)
+    if brief_only:
+        handle, profile_url = "", ""
+    else:
+        handle, profile_url = _normalize_handle_and_url(handle_or_url, plat)
+        cls = scrapers.classify_url(profile_url)
+        if cls.get("platform"):
+            plat = cls["platform"]
     ctx = brand_brain.compile_context(root, "general")
     prod_data = brand_brain.parse_products(root)
     catalog = prod_data.get("catalog") or []
     guardrails = _brand_guardrails_split(ctx)
+    if http is None and fetcher is not None:
+        http = lambda m, u, h, b, t: fetcher(u, payload=b, headers=h, method=m)[:2]   # noqa: E731
 
-    env = env_util.load_env(root)
-    fc_key = (env.get("FIRECRAWL_API_KEY") or "").strip()
-    apify_key = (env.get("APIFY_API_KEY") or "").strip()
+    pulled_text = ""
+    source = "owner_notes" if sample_notes.strip() else "none"
+    page_note = ""
+    creator_rec: dict | None = None
+    run_rec: dict | None = None
+    if brief_only:
+        source, page_note = "idea_brief", "A creator brief from an idea: no creator picked yet."
+    else:
+        sc = scrapers.get(root, provider, http=http, runner=runner)
+        ok, why = sc.ready()
+        if not ok:
+            page_note = f"Page not read: no scraper is connected ({why})."
+        else:
+            run = scrapers.Run(root, sc, purpose="analyse one link", max_pages=1)
+            page = run.scrape(profile_url)
+            run_rec = run.finish(url=profile_url)
+            if page.get("ok"):
+                prof = scrapers.parse_profile_text(page.get("final_url") or profile_url, page.get("title") or "",
+                                                   page.get("description") or "", page.get("markdown") or "",
+                                                   structured=page.get("profile"))
+                if prof.get("handle") and not handle:
+                    handle = f"@{prof['handle']}"
+                pulled_text = _clean_text(" ".join(x for x in (prof.get("bio") or "", page.get("description") or "",
+                                                               (page.get("markdown") or "")[:1200]) if x))[:1500]
+                source = sc.name
+                creator_url = profile_url
+                if prof.get("kind") == "post" and plat == "instagram" and prof.get("handle"):
+                    creator_url = f"https://www.instagram.com/{prof['handle']}/"
+                creator_rec = _creator_record(prof, url=creator_url, fetched_at=_now_iso(), provider=sc.name,
+                                              parsed_from=["profile page" if prof.get("kind") == "profile" else f"{prof.get('kind') or 'linked'} page"],
+                                              page_title=page.get("title") or "")
+                if creator_url != profile_url:
+                    creator_rec["analysed_link"] = profile_url
+                page_note = f"Read {profile_url} with {sc.name} at {creator_rec['fetched_at']}."
+            else:
+                page_note = _clean_text(f"Page not read: {page.get('error') or 'no answer'}.")
 
-    pulled_bio = ""
-    source = "sample_and_profile"
-    if fc_key:
-        st, raw, _ = _call_fetcher(
-            fetcher, "https://api.firecrawl.dev/v1/scrape",
-            payload={"url": profile_url, "formats": ["markdown"]},
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {fc_key}"},
-            method="POST",
-        )
-        if 200 <= st < 300:
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                pulled_bio = _clean_text(((parsed.get("data") or {}).get("markdown") or "")[:1000])
-                if pulled_bio:
-                    source = "firecrawl"
-            except ValueError:
-                pass
-    elif apify_key:
-        url = f"https://api.apify.com/v2/acts/apify~instagram-profile-scraper/run-sync-get-dataset-items?token={urllib.parse.quote(apify_key)}"
-        st, raw, _ = _call_fetcher(
-            fetcher, url,
-            payload={"usernames": [handle.lstrip("@")]},
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        if 200 <= st < 300:
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-                first = parsed[0] if isinstance(parsed, list) and parsed else (parsed if isinstance(parsed, dict) else {})
-                pulled_bio = _clean_text(first.get("biography") or first.get("bio") or "")
-                if pulled_bio:
-                    source = "apify"
-            except ValueError:
-                pass
-
-    combined_notes = _clean_text(f"{pulled_bio} {sample_notes} {handle}")
+    combined_notes = _clean_text(f"{pulled_text} {sample_notes}")
     low = combined_notes.lower()
 
-    # Extract creator review style
-    hook_speed = "Fast 2s pattern-interrupt" if any(w in low for w in ("quick", "fast", "stop", "scroll", "honest", "wait", "compare")) else "Calm 3-4s story opener"
-    humor_warmth = "Playful, dry-wit conversational" if any(w in low for w in ("funny", "joke", "laugh", "sarcas", "rant", "real talk")) else "Warm, grounded friend-to-friend"
-    production_feel = "Lo-fi handheld phone camera" if any(w in low for w in ("ugc", "phone", "raw", "morning", "kitchen", "unbox")) else "Clean daylight tabletop aesthetic"
+    if combined_notes:
+        hook_speed = "Fast 2s pattern-interrupt" if any(w in low for w in ("quick", "fast", "stop", "scroll", "honest", "wait", "compare")) else "Calm 3-4s story opener"
+        humor_warmth = "Playful, dry-wit conversational" if any(w in low for w in ("funny", "joke", "laugh", "sarcas", "rant", "real talk")) else "Warm, grounded friend-to-friend"
+        production_feel = "Lo-fi handheld phone camera" if any(w in low for w in ("ugc", "phone", "raw", "morning", "kitchen", "unbox")) else "Clean daylight tabletop aesthetic"
+        style_basis = " and ".join(x for x in ("page text" if pulled_text else "",
+                                               "your notes" if sample_notes.strip() else "") if x)
+    else:
+        hook_speed = humor_warmth = production_feel = "Not enough read to judge"
+        style_basis = "nothing read"
 
-    # Score every catalog SKU to pick best match unless overridden
     note_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", low)}
     sku_scores: list[dict] = []
     for p in catalog:
@@ -5334,12 +5477,7 @@ def analyze_creator_and_script(
         overlap = sorted(note_tokens & p_tokens)
         is_hero = p.get("name", "").lower() == str(prod_data.get("hero_product") or "").lower()
         score = 50 + min(38, len(overlap) * 9) + (8 if is_hero else 0)
-        sku_scores.append({
-            "name": p["name"],
-            "score": min(99, score),
-            "overlap_keywords": overlap[:5],
-            "price": p.get("price", ""),
-        })
+        sku_scores.append({"name": p["name"], "score": min(99, score), "overlap_keywords": overlap[:5], "price": p.get("price", "")})
     sku_scores.sort(key=lambda x: x["score"], reverse=True)
 
     if product_override:
@@ -5362,33 +5500,34 @@ def analyze_creator_and_script(
     benefit = _clean_text(matched_prod.get("core_benefit") or (ctx.get("usps") or [matched_prod.get("what_it_is") or pname])[0])
     features = _clean_text(matched_prod.get("key_features") or benefit)
     pain = _clean_text((av.get("pain_points") or ["settling for generic options"])[0])
+    hs = hook_speed if combined_notes else "Hook"
 
     custom_script = _clean_text(
-        f"[0-3s Hook ({hook_speed})] Okay, quick honesty check for anyone still dealing with {pain.lower()}.\n\n"
+        f"[0-3s Hook ({hs})] Okay, quick honesty check for anyone still dealing with {pain.lower()}.\n\n"
         f"[3-10s Setup] You know I keep my reviews straightforward, and I wanted to see if {pname} actually holds up past day one.\n\n"
         f"[10-22s Demo] Look closely at the {features.lower()}. In real use, {benefit.lower()}.\n\n"
         f"[22-27s Turn] It is not overnight magic, it is just the first version that stays consistent every morning.\n\n"
         f"[27-32s Soft CTA] Link is in my bio if you want to check {pname} yourself."
     )
-
     custom_hooks = [
         _clean_text(f"Okay, quick honesty check for anyone still dealing with {pain.lower()}."),
         _clean_text(f"I tested {pname} in my actual daily routine to see if {features.lower()} holds up."),
         _clean_text(f"Before buying another generic option, look at how {pname} handles {pain.lower()}."),
     ]
     talking_points = [
-        _clean_text(f"Open with a natural observation in your own words ({humor_warmth.lower()}, {hook_speed.lower()})."),
+        _clean_text(f"Open with a natural observation in your own words ({humor_warmth.lower()}, {hook_speed.lower()})." if combined_notes
+                    else "Open with a natural observation in your own words."),
         _clean_text(f"Show {pname} physically in hand within the first 5 seconds; highlight {features}."),
         _clean_text(f"Deliver the honest turn: underclaim rather than hype, focus on {benefit.lower()}."),
         _clean_text(f"Respect brand guardrails: {'; '.join(guardrails['banned'][:2])}."),
     ]
-    # The words: AI writes them in the creator's voice; the lines above are the fact-only fallback.
-    beat_times = (("Hook", f"0-3s Hook ({hook_speed})"), ("Setup", "3-10s Setup"), ("Demo", "10-22s Demo"),
+    who = handle or "a creator the brand has not picked yet"
+    beat_times = (("Hook", f"0-3s Hook ({hs})"), ("Setup", "3-10s Setup"), ("Demo", "10-22s Demo"),
                   ("Turn", "22-27s Turn"), ("CTA", "27-32s Soft CTA"))
     brief = "\n".join(p_ for p_ in [
-        f"Write a script for a paid creator video about {pname}, for the creator {handle} on {plat}.",
-        f"How this creator comes across: {hook_speed}; {humor_warmth}; {production_feel}.",
-        f"Notes about the creator: {combined_notes[:300]}." if combined_notes else "",
+        f"Write a script for a paid creator video about {pname}, for {who} on {plat}.",
+        f"How this creator comes across: {hook_speed}; {humor_warmth}; {production_feel}." if combined_notes else "",
+        f"Notes about the creator (read from their page or given by the owner): {combined_notes[:300]}." if combined_notes else "",
         "Write it the way this creator would say it, not the way a brand would. About 30 seconds in five beats: Hook "
         "(about 3 seconds), Setup (about 7), Demo (about 12), Turn (an honest underclaim, about 5), CTA (a soft next "
         "step, about 5).",
@@ -5437,10 +5576,15 @@ def analyze_creator_and_script(
         "platform": plat,
         "profile_url": profile_url,
         "source": source,
+        "page_note": page_note,
+        "creator_id": creator_rec["id"] if creator_rec else None,
+        "creator_fields": {k: creator_rec.get(k) for k in creator_rec.get("fields_found") or []} if creator_rec else {},
+        "credits_used": (run_rec or {}).get("credits_used"),
         "style_profile": {
             "hook_speed": hook_speed,
             "humor_warmth": humor_warmth,
             "production_feel": production_feel,
+            "basis": style_basis,
             "notes_analyzed": combined_notes[:300],
         },
         "matched_product": pname,
@@ -5458,8 +5602,16 @@ def analyze_creator_and_script(
 
     st = _load_influencers_state(root)
     st["analyses"] = [analysis, *(st.get("analyses") or [])][:50]
+    if creator_rec and creator_rec.get("handle"):
+        st["creators"] = _merge_creators(st.get("creators") or [], [_clean_obj(creator_rec)])
+    if run_rec:
+        st["runs"] = [{"at": run_rec["at"], "provider": run_rec["provider"], "query": f"link: {profile_url}",
+                       "found": 1 if creator_rec else 0, "pages": run_rec["pages"], "cap": run_rec["cap"],
+                       "credits_used": run_rec["credits_used"], "credits_basis": run_rec["credits_basis"],
+                       "credits_left": run_rec["credits_left"], "errors": run_rec["errors"]},
+                      *(st.get("runs") or [])][:30]
     _save_influencers_state(root, st)
-    return {"ok": True, "analysis": analysis}
+    return {"ok": True, "analysis": analysis, "creator": creator_rec}
 
 
 def _num_val(val, default: float) -> float:
@@ -5681,29 +5833,24 @@ def import_media_buyer_idea(root: Path, idea: dict, target: str = "auto", platfo
         }
 
     if tgt == "influencer":
-        handle = f"@{_safe_slug(idea.get('category_or_product') or 'creator', 'creator').lower()}_partner"
+        # A creator brief, not a creator: no handle is made up. The owner picks a real creator on the Influencers
+        # screen (Discover or Analyse one link) and the brief is waiting there.
         av = idea.get("avatar") if isinstance(idea.get("avatar"), dict) else {}
         notes = _clean_text(f"{idea.get('title', '')}. {idea.get('one_line_hook', '')}. {idea.get('angle', '')}. {av.get('psychographics', '')}")
         an = analyze_creator_and_script(
             root,
-            handle_or_url=handle,
+            handle_or_url="",
             platform="instagram",
             sample_notes=notes,
             product_override=_clean_text(idea.get("category_or_product") or ""),
+            brief_only=True,
         )
-        deal = upsert_deal(root, {
-            "handle": handle,
-            "creator_name": f"Creator Brief: {_clean_text(idea.get('title') or 'Idea')[:40]}",
-            "product": an["analysis"]["matched_product"],
-            "status": "discovered",
-            "notes": notes,
-        })
         return {
             "ok": True,
             "target": "influencer",
             "redirect_hash": "#creative-influencers",
-            "created_id": deal["deal"]["id"],
-            "project": {"analysis": an["analysis"], "deal": deal["deal"]},
+            "created_id": an["analysis"]["id"],
+            "project": {"analysis": an["analysis"]},
         }
 
     # static / carousel

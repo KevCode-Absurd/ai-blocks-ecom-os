@@ -545,6 +545,16 @@ def _blueprints(blocks: list[dict], numbers: dict, c) -> list[dict]:
             "adsets": [{"name": f"Broad Test - {first_gap_val}"[:48], "preset": "broad", "gender": "women", "age_min": 25, "age_max": 65}],
         },
     }
+    # PRD 21: only a blueprint built from the account's own numbers may go to the Agent Board
+    miss1 = [k for k, v in (("format", best_fmt), ("age group", best_age), ("cost per purchase", numbers.get("cpa")))
+             if not v]
+    bp1.update(grounded=not miss1, missing=miss1)
+    bp2.update(grounded=bool(ret_row and numbers.get("cpa")),
+               missing=[] if ret_row and numbers.get("cpa") else ["a retargeting audience with results"])
+    found_gap = (first_gap_cat, first_gap_val) != ("angle", "gifting / unboxing")
+    miss3 = [k for k, v in (("an untried creative idea", found_gap), ("age group", best_age),
+                            ("cost per purchase", numbers.get("cpa"))) if not v]
+    bp3.update(grounded=not miss3, missing=miss3)
     return [bp1, bp2, bp3]
 
 
@@ -1364,7 +1374,67 @@ def _money(ctx) -> bool:
 
 @route_get("desk/plan")
 def _route_plan(root, q, ctx):
-    return board(root, money=_money(ctx))
+    out = board(root, money=_money(ctx))
+    try:     # each blueprint's card on the Agent Board (a copy: the cached board is not changed)
+        from core.orchestrator import board as agent_board
+        bps = []
+        for bp in out.get("blueprints") or []:
+            c = agent_board.find_card(root, dedupe_key=_bp_key(bp))
+            bps.append({**bp, "board": {"card_id": c["id"], "stage": c["stage"]} if c else None})
+        out = {**out, "blueprints": bps}
+    except Exception:
+        pass
+    return out
+
+
+def _bp_key(bp: dict) -> str:
+    return f"plan:{bp.get('id')}:{bp.get('title')}"
+
+
+def post_blueprint(root: Path, bp: dict, by: str = "plan_next") -> dict:
+    """One blueprint as a card on the Agent Board (kind launch_blueprint: approving it hands it to Launch Studio, it
+    never launches anything; launches always wait for a person)."""
+    if not bp.get("grounded"):
+        raise ValueError("this blueprint is missing account numbers (" + ", ".join(bp.get("missing") or ["unknown"])
+                         + "), so it is not posted to the board")
+    from core.orchestrator import board as agent_board
+    up = bp.get("weekly_upside")
+    why = str(bp.get("why") or "")
+    detail = " · ".join(str(x) for x in (bp.get("audience"), bp.get("placements"), bp.get("creative_spec")) if x)
+    return agent_board.post_card(
+        root, agent="plan_next", kind="launch_blueprint", title=str(bp.get("title") or bp.get("id")),
+        why=(why + (" " + detail if detail else "")).strip(), module="plan",
+        payload={"blueprint_id": bp.get("id"), "tag": bp.get("tag"), "audience": bp.get("audience"),
+                 "placements": bp.get("placements"), "creative_spec": bp.get("creative_spec"),
+                 "daily_budget": bp.get("daily_budget"), "launch_payload": bp.get("launch_payload"),
+                 "money_unit": "a week", "posted_by": by},
+        money_at_stake=float(up) if isinstance(up, (int, float)) and up > 0 else None, confidence="medium",
+        dedupe_key=_bp_key(bp), links=[{"label": "Plan Next", "href": "#plan"}, {"label": "Launch Studio", "href": "#launch"}])
+
+
+def post_grounded(root: Path) -> dict:
+    """The board's "ask agents for ideas": every grounded blueprint becomes a card (de-duplicated)."""
+    try:
+        bps = board(root, money=True).get("blueprints") or []
+    except ValueError as e:      # no Meta days yet
+        return {"posted": 0, "why": str(e)}
+    n, skipped = 0, []
+    for bp in bps:
+        if not bp.get("grounded"):
+            skipped.append(bp.get("id"))
+            continue
+        n += 0 if post_blueprint(root, bp).get("deduped") else 1
+    return {"posted": n, "skipped_ungrounded": skipped}
+
+
+@route_post("desk/plan/post", role="editor", write=True)
+def _route_post(root, body, ctx):
+    bid = str((body or {}).get("blueprint_id") or "").strip()
+    bp = next((b for b in board(root, money=True).get("blueprints") or [] if b.get("id") == bid), None)
+    if bp is None:
+        raise ValueError(f"unknown blueprint {bid}")
+    card = post_blueprint(root, bp, by=str((ctx or {}).get("by") or "owner"))
+    return {"ok": True, "card_id": card["id"], "stage": card["stage"], "deduped": bool(card.get("deduped"))}
 
 
 @route_get("desk/plan/brief")

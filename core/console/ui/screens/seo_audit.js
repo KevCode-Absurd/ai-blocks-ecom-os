@@ -40,8 +40,10 @@
     }
   }
 
-  async function reloadState() {
-    S.data = await CTX.api("/api/desk/seo/audit/state", { fresh: true });
+  /* PRD-21 T12: opening the screen reads the last saved audit (the console's read cache may answer). It never crawls:
+     a crawl runs only on Run Audit, and only then is the state read fresh. */
+  async function reloadState(fresh = false) {
+    S.data = await CTX.api("/api/desk/seo/audit/state", fresh ? { fresh: true } : undefined);
     if (!S.baseUrl) {
       S.baseUrl = (S.data.latest && S.data.latest.base_url) || S.data.store_url || "";
     }
@@ -59,7 +61,7 @@
         method: "POST",
         body: { base_url: S.baseUrl.trim(), max_pages: Number(S.maxPages || 15) },
       });
-      await reloadState();
+      await reloadState(true);
       const aud = res.audit || {};
       K.toast(`Audit finished: Health ${aud.health_score || 0}/100 across ${aud.pages_crawled || 0} page(s).`, "ok");
     } catch (e) {

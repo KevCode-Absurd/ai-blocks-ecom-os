@@ -10,6 +10,7 @@
     people:
       - {email: a@brand.com, role: editor, key_hash: "hmac-sha256:salt:...", added: 2026-11-28T10:00, added_by: owner}
       - {email: b@agency.com, role: editor, see_money: false}   # optional: this person only, either way
+      - {email: c@agency.com, role: editor, modules: [today, manager, approvals]}   # optional: only these modules
 
 Personal links are http://127.0.0.1:<port>/?k=<key>. The key is random, shown once, and only its HMAC-SHA256 is kept
 (keyed with APPROVAL_LINK_SECRET from the brand's .env when it is set, else a random per-brand salt file,
@@ -24,6 +25,11 @@ Who is asking:
 
 Roles, each one including the ones above it: viewer < editor < guide < owner. POST_ROLES maps every POST route to the
 role it needs; a POST that is not in the table is owner-only.
+
+Modules (PRD 21 section 6): a person with a modules list may open only those modules (the owner always has all), and
+<brand>/modules.yaml switches modules off for the whole brand (core/console/modules_routes.py). ROUTE_MODULES maps API
+routes to modules; module_gate() is the check the server runs on every /api request: a route of a module the person
+may not open, or that is off for the brand, answers 403.
 
 Costs and profit: a person below money_visible_to (or with see_money: false) gets every /api JSON answer with the
 money fields taken out (scrub(): COGS, unit costs, gross profit, profit after ads, POAS, margins, break-even, GP at
@@ -175,6 +181,10 @@ def load(root: Path) -> dict:
             x["role"] = "viewer"   # an unknown role gets the least, never more
         if "see_money" in x and not isinstance(x["see_money"], bool):
             x.pop("see_money")     # only a real true/false is an override
+        if "modules" in x:
+            x["modules"] = [str(m) for m in x["modules"] if m] if isinstance(x["modules"], list) else None
+            if x["modules"] is None:
+                x.pop("modules")   # anything but a list means every module
     d["people"] = ppl
     mv = str(d.get("money_visible_to") or "viewer").strip().lower()
     d["money_visible_to"] = mv if mv in RANK else "owner"   # a typo hides money, never shows it
@@ -189,7 +199,7 @@ def save(root: Path, d: dict) -> None:
             out[k] = bool(d[k])
     if d.get("money_visible_to") in RANK:
         out["money_visible_to"] = d["money_visible_to"]
-    out["people"] = [{k: x.get(k) for k in ("email", "role", "key_hash", "added", "added_by", "see_money") if x.get(k) is not None}
+    out["people"] = [{k: x.get(k) for k in ("email", "role", "key_hash", "added", "added_by", "see_money", "modules") if x.get(k) is not None}
                      for x in d.get("people") or []]
     for k, v in d.items():          # keep anything else the owner wrote
         if k not in out:
@@ -475,7 +485,8 @@ def people(root: Path) -> dict:
             "money_visible_to": d["money_visible_to"], "money_label": MONEY_LABEL[d["money_visible_to"]],
             "people": [{"email": x["email"], "role": x["role"], "label": LABEL[x["role"]], "has_link": bool(x.get("key_hash")),
                         "added": x.get("added"), "added_by": x.get("added_by"), "see_money_override": x.get("see_money"),
-                        "sees_money": _person_sees_money(x, d)} for x in d["people"]],
+                        "sees_money": _person_sees_money(x, d),
+                        "modules": None if x["role"] == "owner" else x.get("modules")} for x in d["people"]],
             "roles": [{"role": r, "label": LABEL[r], "can": CAN[r]} for r in ROLES],
             "matrix": [{"route": k, "role": needed(k, {"save": True}, d), "what": v[1]} for k, v in POST_ROLES.items()],
             "file": f"clients/{Path(root).name}/people.yaml", "exists": path(root).exists()}
@@ -525,8 +536,12 @@ def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "12
             if hit:
                 raise ValueError(f"{mask(e)} is already here; change their role or make a new link")
             key = secrets.token_urlsafe(24)
-            d["people"].append({"email": e, "role": _role(b), "key_hash": hash_key(root, key),
-                                "added": datetime.now().isoformat(timespec="minutes"), "added_by": by})
+            entry = {"email": e, "role": _role(b), "key_hash": hash_key(root, key),
+                     "added": datetime.now().isoformat(timespec="minutes"), "added_by": by}
+            mods = _modules(b.get("modules")) if "modules" in b else None
+            if mods is not None and entry["role"] != "owner":
+                entry["modules"] = mods
+            d["people"].append(entry)
             if not d.get("owner") and by and "@" in str(by):
                 d["owner"] = by
             out = {"link": link(port, key, host), "shown_once": True}
@@ -553,6 +568,110 @@ def manage(root: Path, action: str, b: dict, by: str, port: int, host: str = "12
         _keep_owner(d, host)
         save(root, d)
     return {**people(root), **out, "email": e, "done": action}
+
+
+def _modules(v) -> list[str] | None:
+    """A modules list from a request: None (every module) or known module ids, in order, no repeats."""
+    if v is None:
+        return None
+    if not isinstance(v, list):
+        raise ValueError("modules is a list of module ids, or null for every module")
+    from core.console import modules_routes
+    known = set(modules_routes.ids())
+    bad = [str(m) for m in v if str(m) not in known]
+    if bad:
+        raise ValueError(f"no module called {', '.join(bad[:3])}")
+    return list(dict.fromkeys(str(m) for m in v))
+
+
+def set_modules(root: Path, email: str, modules: list[str] | None) -> dict:
+    """The modules one person may open (None: every module). The owner role always has everything."""
+    e = _email({"email": email})
+    mods = _modules(modules)
+    with _lock:
+        d = load(root)
+        hit = next((x for x in d["people"] if x["email"] == e), None)
+        if hit is None:
+            raise ValueError(f"no one with the email {mask(e)}")
+        if hit["role"] == "owner" and mods is not None:
+            raise ValueError("an Owner always has every module")
+        if mods is None:
+            hit.pop("modules", None)
+        else:
+            hit["modules"] = mods
+        save(root, d)
+    return {"person": e, "modules": mods}
+
+
+# ------------------------------------------------------------------ modules: which routes belong to which module
+# API path (after /api/) or path prefix -> the module ids (hubs.js tab ids) it serves. A route serving several modules
+# is open when any of them is open. Routes not listed here (me, people, prefs, settings, brands, status, overview,
+# brief, sync, verify, explain, desk/modules, ...) belong to no module and are never refused for this reason.
+# Ids that are not in the current catalog are ignored, so a renamed tab never locks anyone out.
+_CRM = ("crm-today", "crm-pipeline", "crm-calls", "crm-reps", "crm-learning", "crm-contracts", "crm-onboarding", "access")
+ROUTE_MODULES: dict[str, tuple[str, ...]] = {
+    "actions": ("board",), "approvals": ("approvals",), "desk/approvals": ("approvals",),
+    "desk/board": ("board",), "today": ("today",), "manager": ("manager",),
+    # shared by the whole shell (the live sync poll, the agent switch, the ask box): never refused for a module
+    "today/live": (), "agent/state": (), "agent/say": (),
+    "desk/launch": ("launch",), "desk/plan": ("plan",), "desk/playbooks": ("playbooks",),
+    "pacing": ("pacing",), "curves": ("budget",), "goals": ("goals",), "desk/goal": ("goals",),
+    "desk/analysis": ("analysis", "ads", "ad-analytics"), "desk/ad-analytics": ("ads", "ad-analytics", "analysis"),
+    "desk/value-rules": ("valuerules",), "capi": ("capi",), "signals": ("signals",), "compliance": ("signals",),
+    "desk/history": ("history",),
+    "desk/google": ("google-overview", "google-keywords", "google-audit", "creative-google"),
+    "desk/creative": ("creative-static", "creative-video", "creative-influencers", "creative-google"),
+    "desk/studio": ("creative-static", "creative-video", "creative-influencers", "creative-google"),
+    "desk/seo": ("seo-geo", "seo-audit", "seo-content"), "desk/lp": ("lp-builder", "lp-cro", "lp-speed"),
+    "desk/ret": ("ret-overview", "ret-email", "ret-flows", "ret-messages"),
+    "profit": ("profit",), "desk/founder": ("founder",), "costs": ("costs",), "inputs": ("inputs",),
+    "shipping": ("shipping",), "stock": ("stock",), "desk/catalog-stock": ("stock",), "desk/reorder": ("founder-stock",),
+    "desk/brand-brain": ("brandbrain",), "desk/brandbrain": ("brandbrain",), "desk/knowledge": ("brandbrain",),
+    "desk/coherence": ("coherence",), "memory": ("memory",), "lessons": ("lessons",),
+    "learn": ("learn",), "versions": ("learn",), "golden": ("learn",), "bench": ("learn",),
+    "desk/experiment-log": ("experiment-log",), "desk/experiments": ("experiments",), "lift": ("lift",),
+    "desk/control": ("control-center",), "sources": ("sources",), "data": ("data",), "rules": ("rules",),
+    "log": ("log",), "traces": ("traces",), "trace": ("traces",), "evals": ("traces",),
+    "desk/agents": ("agent-os", "agents"), "agent": ("agent", "agents"), "desk/crm": _CRM,
+}
+
+
+def route_modules(p: str) -> tuple[str, ...]:
+    """The modules an API path belongs to (longest prefix match), or () for a route of no module."""
+    p = str(p or "").strip("/")
+    if p.startswith("api/"):
+        p = p[4:]
+    while p:
+        if p in ROUTE_MODULES:
+            return ROUTE_MODULES[p]
+        if "/" not in p:
+            return ()
+        p = p.rsplit("/", 1)[0]
+    return ()
+
+
+def module_gate(root: Path, who: dict, p: str, d: dict | None = None) -> dict | None:
+    """None when the person may use this route; else the 403 answer. The server calls this for every /api/<p>
+    request after the role check: a module that is off for the brand, or not on the person's list, is refused."""
+    mods = route_modules(p)
+    if not mods:
+        return None
+    try:
+        from core.console import modules_routes as mr
+        known = set(mr.ids())
+        mods = tuple(m for m in mods if m in known)
+        if not mods:
+            return None
+        ok = set(mr.allowed_ids(root, who or {}, d))
+    except Exception:
+        return None               # a broken modules file never locks the console
+    if any(m in ok for m in mods):
+        return None
+    name = next((x["label"] for x in mr.catalog() if x["id"] == mods[0]), mods[0])
+    off = not mr.brand_enabled(root).get(mods[0], True)
+    msg = (f"{name} is switched off for this brand (Settings > Modules)." if off else
+           f"You do not have {name}. Ask the owner to add it to your modules.")
+    return {"error": msg, "needs": "module", "needs_label": name, "module": mods[0], "role": (who or {}).get("role")}
 
 
 # ------------------------------------------------------------------ an agent guide's words become memory facts

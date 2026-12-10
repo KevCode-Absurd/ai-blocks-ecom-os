@@ -52,3 +52,15 @@
   .cin-grid { grid-template-columns:minmax(0, 1fr); }
   .cin-kpis { grid-template-columns:1fr; }
 }
+
+/* Real-data notes: connect a scraper, run results, source of each creator (PRD 21) */
+.cin-note { margin:0; font:400 12px/1.5 var(--sans); color:var(--muted); }
+.cin-runs { display:grid; gap:4px; font:400 11.5px/1.45 var(--sans); color:var(--muted); }
+.cin-runs strong { font:600 11.5px var(--sans); color:var(--text-2); }
+.cin-run { overflow-wrap:anywhere; }
+.cin-runnote { padding:9px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2); font:400 12.5px/1.45 var(--sans); color:var(--text); }
+.cin-runnote.is-warn { border-color:color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.cin-bio { font:400 12px/1.45 var(--sans); color:var(--text-2); }
+.cin-why { font:400 12px/1.45 var(--sans); color:var(--text-2); }
+.cin-src { font:400 11.5px/1.45 var(--sans); color:var(--muted); overflow-wrap:anywhere; }
+.cin-src a { color:var(--text-2); }

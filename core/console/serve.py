@@ -401,6 +401,10 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if u.path == "/api/people" and not access.allowed(who["role"], "owner"):
                 return self._send(403, access.denied("owner", who))
             if u.path.startswith("/api/"):
+                gate = access.module_gate(R(), who, u.path)   # module off for the brand, or not on this person's list
+                if gate:
+                    return self._send(403, gate)
+            if u.path.startswith("/api/"):
                 self._nomoney = not access.sees_money(R(), who)
                 if self._nomoney and u.path[5:] in access.MONEY_GET:
                     return self._send(403, access.money_denied(access.MONEY_GET[u.path[5:]]))
@@ -657,6 +661,9 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                     return self._send(403, {"error": "This link is not valid any more. Ask the owner for a new one.", "needs": need})
                 if not access.allowed(who["role"], need):
                     return self._send(403, access.denied(need, who))
+                gate = access.module_gate(R(), who, p)
+                if gate:
+                    return self._send(403, gate)
                 if self._nomoney and p.startswith(access.MONEY_POST):   # costs, hedges, Profit to Meta
                     return self._send(403, access.money_denied("This change"))
                 if p.startswith("people/"):

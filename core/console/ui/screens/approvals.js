@@ -1,15 +1,21 @@
-/* Approvals: how one-tap approvals reach the owner, and what each pending change would look like there (Linear direction,
-   28 Nov). Metric header (waiting, channel, keys set, setup steps done, decisions; one status label; "Send a test email"),
-   then cards the person can move or hide:
+/* Approval channels: how the agent's changes reach the owner for a yes, and how the answer comes back (Linear direction,
+   28 Nov; reply loop 10 Dec, PRD 21 section 5). Metric header (waiting, channel, keys set, replies used, decisions; one
+   status label; "Send a test email"), then cards the person can move or hide:
+   0. Email replies: the agent reads replies to its approval emails from its own mailbox every 5 minutes (no public
+      address needed): which keys are there (names only), the last read, and "Check the mailbox" (a read-only login:
+      counts unread mail and replies waiting, marks nothing read). Links and Slack buttons: on only with a public address.
+   0b. Waiting on you: each pending card with chips like "Email 2×" (how often it went out; "written" when it only reached
+      the outbox) and "answered" or "waiting".
    1. What you would get: exactly the email, Slack card, WhatsApp message (reply buttons, or the template outside 24 hours)
       and Teams card each pending change would produce. Signed with a preview key, so a copied link approves nothing.
    2. Channel readiness: each channel's keys set and setup steps done as meters; a row opens its steps.
-   3. Set up a channel: the exact steps per channel, ticked when the brand's files already show them done, and how to make
-      the approvals address reachable (python -m core.act serve behind https).
+   3. Set up a channel: the exact steps per channel, ticked when the brand's files already show them done, and the optional
+      public address for links and buttons.
    4. Who may approve (addresses masked). 5. Filled in .env (names only: set or not set, never a value).
    6. Outbox by day (columns) and the outbox list (a row opens the file). 7. Your calls (donut) and the decision history.
    "Send a test email": while sending is off it writes the email to the outbox and shows it; nothing leaves this computer.
-   Reads GET /api/approvals and /api/approvals/outbox?name=. Writes only POST /api/approvals/test_email. Styles: approvals.css (apv-). */
+   Reads GET /api/approvals and /api/approvals/outbox?name=. Writes only POST /api/approvals/test_email and the read-only
+   POST /api/desk/approvals/imap_check. Styles: approvals.css (apv-). */
 (() => {
   "use strict";
   const { h, fmt, dates } = window.UI;
@@ -77,13 +83,91 @@
           help: "The one channel approvals reach you on. While dry run is on, an approved change is not made in Meta." },
         { id: "apv-keys", label: "Keys set", value: cur ? `${cur.keys}/${cur.keysN}` : "—", sub: cur ? (cur.ready ? "ready" : "missing") : "pick a channel",
           help: `Names filled in ${d.env_file} for the channel in use. Values never leave this computer and are never shown.` },
-        { id: "apv-steps", label: "Setup steps", value: cur ? `${cur.steps}/${cur.stepsN}` : "—", sub: "done",
-          help: "Setup steps the brand's files already show done, for the channel in use." },
+        { id: "apv-replies", label: "Email replies", value: String((d.replies || {}).used || 0), sub: replySub(d),
+          help: "Replies to the approval emails the agent has read and used. It reads its own mailbox every 5 minutes, only replies from your approvers, and moves the cards on the Board." },
         { id: "apv-dec", label: "Decisions", value: String(d.history.length), sub: `${calls("approved")} yes · ${calls("rejected")} no`,
           help: "Every approve, reject or edit from any channel or this console. Each one is also an eval case labelled with your call (Traces > Evals)." },
       ],
       action: { label: "Send a test email", onClick: (e) => testEmail(ctx, e && e.currentTarget, reload) },
     });
+  }
+
+  function replySub(d) {
+    const r = d.replies || {};
+    if (!r.mailbox_set) return "no mailbox";
+    const p = r.last_poll;
+    if (!p) return "not read yet";
+    return p.ok ? `read ${when(p.at)}` : "last read failed";
+  }
+
+  /* ------------------------------------------------------------ chips: how often a card went out, and whether it was answered */
+  const CHL = { email: "Email", slack: "Slack", whatsapp: "WhatsApp", teams: "Teams" };
+  function chipRow(c) {
+    if (!c) return null;
+    const out = Object.entries(c.channels || {}).map(([ch, x]) => {
+      const t = K.chip(`${CHL[ch] || ch} ${x.n}×${x.sent ? "" : " · written"}`, x.sent ? "neutral" : "line");
+      K.tip(t, x.sent === x.n ? `Went out by ${CHL[ch] || ch} ${x.n} time${x.n === 1 ? "" : "s"}.`
+        : `${CHL[ch] || ch}: made ${x.n} time${x.n === 1 ? "" : "s"}; ${x.sent} really left this computer, the rest only reached the outbox (sending was off).`);
+      return t;
+    });
+    const a = c.answer;
+    const ans = a ? K.chip(a.decision === "approved" ? "Answered · yes" : a.decision === "rejected" ? "Answered · no" : "Answered", a.decision === "approved" ? "good" : "bad")
+      : K.chip("Waiting", "attention");
+    if (a && a.via) K.tip(ans, a.via === "email reply" ? `Answered by email reply${a.at ? " " + when(a.at) : ""}.` : "Decided in the app or by a tap.");
+    return h("span", { class: "apv-chips" }, out.length ? out : K.chip("Not sent yet", "line"), ans);
+  }
+
+  /* ------------------------------------------------------------ email replies: the loop that brings the answer back */
+  function repliesCard(d, ctx, reload) {
+    const r = d.replies || {};
+    const box = h("div", { class: "apv-rep" });
+    const res = h("p", { class: "apv-note", role: "status" });
+    const env = (name) => ((d.env || []).find((x) => x.name === name) || {}).set;
+    const row = (label, ok, word, tipText) => {
+      const dt = h("dt", null, label);
+      if (tipText) K.tip(dt, tipText);
+      return [dt, h("dd", null, state(ok === true ? "ok" : ok === false ? "off" : "part", word))];
+    };
+    const p = r.last_poll, c = r.last_check;
+    const check = h("button", { type: "button", class: "btn line sm", onclick: async () => {
+      check.disabled = true; res.textContent = "Logging in, read only…";
+      try {
+        const x = await ctx.api("/api/desk/approvals/imap_check", { method: "POST", body: {} });
+        res.textContent = x.ok ? `Logged in to ${x.mailbox || "the mailbox"}. ${x.unseen} unread in the last ${x.lookback_days} days; ${x.replies_waiting} ${x.replies_waiting === 1 ? "reply" : "replies"} to approval emails waiting. Nothing was marked read.`
+          : `Could not check: ${x.why || "unknown error"}`;
+        K.toast(x.ok ? "Mailbox checked. Nothing was marked read." : "Mailbox check failed.", x.ok ? "ok" : "warn");
+      } catch (e) { res.textContent = e.message; K.toast(e.message, "err"); }
+      check.disabled = false;
+    } }, "Check the mailbox");
+    box.append(
+      h("p", { class: "apv-note" }, "Reply to the approval email in your own words: YES 1 3, NO 2 because a sale starts Friday. The agent reads its own mailbox every 5 minutes, takes replies only from your approvers, and moves the cards on the Board. No public address is needed."),
+      h("dl", { class: "kv apv-kv" },
+        ...row("Agent mailbox", !!r.mailbox_set, r.mailbox_set ? "Set" : "Not set", "AGENT_EMAIL and AGENT_EMAIL_APP_PASSWORD (or IMAP_URL) in .env. Names only; values are never shown."),
+        ...row("Reply signature", !!r.secret_set, r.secret_set ? "Set" : "Not set", "APPROVAL_LINK_SECRET signs each email's reference, so a reply proves the person saw it."),
+        ...row("Approvers", r.approvers ? true : false, r.approvers ? `${r.approvers}` : "None", "approvals.yaml email_approvers: only their replies count."),
+        ...row("Last read", p ? (p.ok ? true : false) : null, p ? (p.ok ? `${when(p.at)} · ${p.recorded || 0} used` : (p.why || "failed")) : "Not yet", "The always-on worker reads replies every 5 minutes."),
+        ...row("Last check", c ? (c.ok ? true : false) : null, c ? (c.ok ? `${when(c.at)} · ${c.replies_waiting || 0} waiting` : "failed") : "Not yet"),
+        ...row("Approve links", d.public_url ? true : null, d.public_url ? "On" : "Off · reply instead", "Links appear only when APPROVAL_PUBLIC_URL (or link_base_url) is a public https address. Without one, emails say: reply to approve."),
+        ...row("Slack buttons", d.slack_buttons ? true : null, d.slack_buttons ? "On" : "Off", "Buttons appear only when Slack interactivity is set up (signing secret and a public address)."),
+        ...row("Replies used", null, `${r.used || 0} used · ${r.refused || 0} refused`)),
+      h("div", { class: "apv-acts" }, check), res);
+    return K.card({ id: "replies", title: "Email replies", span: 4, sub: r.mailbox_set ? (p && p.ok ? "reading" : "set") : "not set", body: box,
+      help: "How answers come back. Check the mailbox logs in read-only (it marks nothing read and sends nothing) and counts replies waiting." });
+  }
+
+  function waitingCard(d) {
+    const box = h("div");
+    const card = K.card({ id: "waiting", title: "Waiting on you", span: 8, sub: `${d.pending.length}`, body: box,
+      help: "Every change that waits for your yes, with how often it went out on each channel (\"written\": it only reached the outbox because sending was off) and whether it was answered." });
+    if (!d.pending.length) { K.emptyState(box, { art: "calm", title: "Nothing is waiting on you" }); return card; }
+    box.append(h("div", { class: "tw apv-tw" }, h("table", { class: "led" },
+      h("thead", null, h("tr", null, th("#", null, true), th("Change"), th("Sent and answered"))),
+      h("tbody", null, d.pending.map((p, i) => {
+        const t = h("td", { class: "apv-chg" }, p.title);
+        if (p.why) K.tip(t, { title: p.ticket_id, body: p.why });
+        return h("tr", null, h("td", { class: "n" }, String(i + 1)), t, h("td", null, chipRow(p.chips)));
+      })))));
+    return card;
   }
 
   function showEmail(title, m, note) {
@@ -314,13 +398,15 @@
       help: "Every approve and reject from any channel or this console, newest first, from the decision ledger. Hover a change for your reason." });
     if (!d.history.length) { K.emptyState(box, { art: "inbox", title: "No decisions yet", action: { label: "Open Actions", href: "#actions" } }); return card; }
     box.append(h("div", { class: "tw apv-tw" }, h("table", { class: "led" },
-      h("thead", null, h("tr", null, th("When"), th("Change"), th("Decision"), th("By"), th("Channel"), th("Eval", "Saved as an eval case labelled with your call."))),
+      h("thead", null, h("tr", null, th("When"), th("Change"), th("Decision"), th("By"), th("Channel"), th("Sent", "How often this change went out, per channel."), th("Eval", "Saved as an eval case labelled with your call."))),
       h("tbody", null, d.history.map((x) => {
         const t = h("td", { class: "apv-chg" }, x.title);
         if (x.why) K.tip(t, { title: "Your reason", body: x.why });
         return h("tr", null, h("td", { class: "apv-when" }, x.at), t,
           h("td", null, state(x.decision === "approved" ? "ok" : "bad", word[x.call] || word[x.decision] || x.decision)),
-          h("td", { class: "apv-by" }, x.by), h("td", null, x.channel), h("td", null, x.eval_case ? "Saved" : "—"));
+          h("td", { class: "apv-by" }, x.by), h("td", null, x.channel),
+          h("td", null, x.chips ? h("span", { class: "apv-chips" }, Object.entries(x.chips.channels || {}).map(([ch, c]) => K.chip(`${CHL[ch] || ch} ${c.n}×`, c.sent ? "neutral" : "line"))) : "—"),
+          h("td", null, x.eval_case ? "Saved" : "—"));
       })))));
     return card;
   }
@@ -330,11 +416,11 @@
     const setup = setupCard(d);
     const openSetup = (id) => { setup._pick(id); setup.scrollIntoView({ block: "start", behavior: "smooth" }); };
     el.replaceChildren(header(d, ctx, reload));
-    K.layout(el, "approvals", [previewCard(d), readyCard(d, openSetup), setup, whoCard(d), keysCard(d), activityCard(d),
-      callsCard(d), historyCard(d), outboxCard(d, ctx)]);
+    K.layout(el, "approvals", [waitingCard(d), repliesCard(d, ctx, reload), previewCard(d), readyCard(d, openSetup), setup, whoCard(d),
+      keysCard(d), activityCard(d), callsCard(d), historyCard(d), outboxCard(d, ctx)]);
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "approvals", label: "Approvals", icon: ICON, render, keywords: "email slack whatsapp teams approve reject outbox channel",
-    about: "How the agent's changes reach you for a yes (email, Slack, WhatsApp or Teams), exactly what each message looks like, and what is still to set up. Nothing is sent while sending is off." });
+  window.SCREENS.push({ id: "approvals", label: "Approval channels", icon: ICON, render, keywords: "email slack whatsapp teams approve reject outbox channel reply imap mailbox",
+    about: "How the agent's changes reach you for a yes (email, Slack, WhatsApp or Teams), how your reply comes back (the agent reads its mailbox), what each message looks like, and what is still to set up. Nothing is sent while sending is off." });
 })();

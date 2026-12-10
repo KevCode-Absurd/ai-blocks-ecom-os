@@ -1,563 +1,490 @@
-/* Ads: every campaign, ad set and ad, with what it is doing now and what it made. One question: what should be on?
-   Built with the kit (kit.js): the takeaway (what is on, this week's spend, how much of it went to campaigns under
-   break-even), key numbers, where the spend went (a bar per campaign, green at or above break-even, red below), what
-   is on and off (a donut per level), then the tree (campaign > ad set > ad) with status chips, spend on the last day
-   and over 7 days with a share bar, purchases, ROAS and POAS (ROAS on gross profit, from the profit read-out). Search,
-   a status filter, and Pause / Turn on on every row. A press opens a confirm with what will change and the 7-day
-   numbers, then POST /api/controls makes an owner ticket. With dry run on (the default) the result is
-   "dry run: would pause <name>" and nothing reaches Meta. Cards can be moved or hidden with "Edit layout".
-   Reads GET /api/ads and GET /api/ads/refresh. Writes POST /api/controls, POST /api/controls/check (read-only check),
-   POST /api/refresh/meta, POST /api/ads/rebuild and POST /api/ads/resync. Styles: screens/ads.css (prefix ads-). */
+/* Ad Analytics (PRD 21 T5; screen id "ads", "#ad-library" still opens it): what each creative did, not the campaign tree
+   (that lives in Ads Manager). Two views here, and Breakdowns beside them in the place's tabs (screen "analysis"):
+     #ads           Creatives: one tile per creative that spent in the dates. Thumbnail, format, creative type, spend,
+                    ROAS against break-even, profit, hook rate (3-second plays / impressions), hold rate (ThruPlays /
+                    3-second plays), CTR, CPM, frequency and a fatigue flag. Sort, filter and search. Hover: the words,
+                    the headline, the transcript and the ads that use it. Click: a drawer with the daily trend, this
+                    creative's age x gender and placement split, the ads, a preview link, the brand's Meta Ad Library and
+                    "Make a brief from this" (a card for the creative strategist on the Agent Board).
+     #ads/combine   Combine: any two of age, gender, placement, region, audience type, format, creative type, hook,
+                    offer, product as a heat grid of spend, ROAS, profit or orders. Thin cells are dimmed; pairs Meta's
+                    data can't answer are greyed with the reason on hover.
+   Opening the screen never pulls from Meta: it reads the warehouse only. "Refresh data" (a click) runs the same pull as
+   before. Reads GET /api/desk/ad_analytics/creatives|creative|combine. Writes POST /api/desk/ad_analytics/brief (editor),
+   POST /api/refresh/meta (on click) and reads GET /api/ads/refresh only while that refresh runs.
+   Colour only for money: green at or above break-even (or profit above 0), red below. Styles: screens/ads.css (prefix aa-). */
 (() => {
   "use strict";
-  const { h, fmt, toast, hover, tip } = window.UI;
-  const K = window.K;
-  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 14h3M8 16.5h6"/></svg>';
+  const UI = window.UI, K = window.K;
+  if (!UI || !K) return;
+  const { h, fmt, toast } = UI;
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m3.5 15.5 4.5-4.5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1.5"/></svg>';
   const P = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const I = {
-    pause: P('<path d="M9 6.5v11M15 6.5v11"/>'),
-    play: P('<path d="M8 6v12l10-6z"/>'),
-    chev: P('<path d="m9 6 6 6-6 6"/>'),
     refresh: P('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>'),
-    plug: P('<path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21"/>'),
     search: P('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+    play: P('<path d="M9 7v10l8-5z"/>'),
+    out: P('<path d="M14 4.5h5.5V10M19.5 4.5 11 13M18 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1H10"/>'),
+    img: P('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 15 4.5-4.5 4 4 2.5-2.5L20 17"/>'),
   };
-  const html = (x) => h("span", { html: x, style: { display: "contents" } });
-  const LEVEL = { campaign: "Campaign", adset: "Ad set", ad: "Ad" };
-  const KIDS = { campaign: "adset", adset: "ad" };
-  const EFF = { ACTIVE: "On", PAUSED: "Paused", CAMPAIGN_PAUSED: "Off: campaign paused", ADSET_PAUSED: "Off: ad set paused",
-    ARCHIVED: "Archived", DELETED: "Deleted", WITH_ISSUES: "Has issues", IN_PROCESS: "In review", PENDING_REVIEW: "In review",
-    DISAPPROVED: "Rejected by Meta", UNKNOWN: "New: status after the next sync" };
-  const SHORT = { CAMPAIGN_PAUSED: "Off", ADSET_PAUSED: "Off", UNKNOWN: "New", IN_PROCESS: "In review", PENDING_REVIEW: "In review", DISAPPROVED: "Rejected" };
-  const FILTERS = [
-    { value: "live", label: "Live", title: "On now, or spent in the last 7 days" },
-    { value: "on", label: "On" }, { value: "paused", label: "Paused" }, { value: "archived", label: "Archived" }, { value: "all", label: "All" }];
-  const KEY = "aib-ads-filter";
-  const S = { filter: window.UI.store.get(KEY) || "live", q: "", open: new Set(), poll: null, live: null, level: window.UI.store.get("aib-ads-level") || "campaign", distLevel: window.UI.store.get("aib-ads-dist") || "adset" };
+  const svg = (x) => h("span", { class: "aa-i", html: x, "aria-hidden": "true" });
+  const ABOUT = "Every creative that spent in these dates, with its hook, hold and return, and any two traits side by side. Reads the data already here: nothing is pulled from Meta until you press Refresh.";
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
-  const n = (v) => (ok(v) ? +v : 0);
-  const sum = (a, f) => a.reduce((x, r) => x + n(f(r)), 0);
-  const plural = (k, one, many) => `${fmt.num(k)} ${k === 1 ? one : many}`;
-
-  const isOn = (r) => r.effective === "ACTIVE";
-  const canPause = (r) => r.status === "ACTIVE";
-  const canStart = (r) => r.status === "PAUSED";
-  function passes(r) {
-    const e = r.effective || "", st = r.status || "";
-    if (S.filter === "live") return isOn(r) || n(r.spend) > 0;
-    if (S.filter === "on") return isOn(r);
-    if (S.filter === "paused") return st === "PAUSED" || /_PAUSED$/.test(e);
-    if (S.filter === "archived") return st === "ARCHIVED" || e === "ARCHIVED" || e === "DELETED";
-    return true;
-  }
-  const when = (iso) => {
-    if (!iso) return "—";
-    const d = new Date(iso); if (isNaN(d)) return String(iso);
-    const same = d.toDateString() === new Date().toDateString();
-    return same ? d.toTimeString().slice(0, 5) : `${fmt.date(d.toISOString())} ${d.toTimeString().slice(0, 5)}`;
+  const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  const SORTS = [
+    { value: "spend", label: "Spend" }, { value: "roas", label: "ROAS" }, { value: "profit", label: "Profit" },
+    { value: "hook_rate", label: "Hook rate" }, { value: "hold_rate", label: "Hold rate" }, { value: "ctr", label: "CTR" },
+    { value: "cpm", label: "CPM", low: true }, { value: "frequency", label: "Frequency", low: true }];
+  const SHOW = [{ value: "all", label: "All" }, { value: "above", label: "At or above break-even" }, { value: "below", label: "Below" },
+    { value: "fatigue", label: "Tired" }];
+  const METRICS = [{ value: "spend", label: "Spend" }, { value: "roas", label: "ROAS" }, { value: "profit", label: "Profit" }, { value: "orders", label: "Orders" }];
+  const store = UI.store || { get: () => null, set: () => {} };
+  const S = {
+    el: null, ctx: null, token: 0, cache: new Map(), poll: 0,
+    sort: store.get("aib-aa-sort") || "spend", show: "all", q: "", format: "", tag: "",
+    x: store.get("aib-aa-x") || "format", y: store.get("aib-aa-y") || "audience", metric: store.get("aib-aa-metric") || "spend",
   };
-  /** "BL - TOF - Diwali Sale - Foundation campaign - 24/10" -> "Diwali Sale - Foundation campaign" */
-  function shortName(full) {
-    const parts = String(full || "").split(/\s+[-–—]\s+/);
-    if (parts.length >= 3 && /^(TOF|MOF|BOF)$/i.test(parts[1])) parts.splice(0, 2);
-    if (parts.length > 1 && /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(parts[parts.length - 1])) parts.pop();
-    return parts.join(" - ") || full;
-  }
-  /** status as a chip: an icon or a word, never colour alone */
-  function statusChip(r) {
-    const eff = r.effective || "UNKNOWN";
-    const word = EFF[eff] || eff.replace(/_/g, " ").toLowerCase();
-    const kind = isOn(r) ? "line" : eff === "DISAPPROVED" ? "bad" : /ISSUES|REVIEW|PROCESS/.test(eff) ? "attention" : "neutral";
-    const c = K.chip(SHORT[eff] || word, kind, { icon: false });
-    c.classList.add("ads-chip"); if (isOn(r)) c.classList.add("on");
-    if (SHORT[eff]) K.tip(c, word);
-    return c;
-  }
+  addEventListener("aib:live-synced", () => S.cache.clear());
 
-  /* ---------------------------------------------------------------- the tree */
-  function index(rows) {
-    const by = new Map(), kids = new Map();
-    for (const r of rows) by.set(r.level + ":" + r.id, r);
-    for (const r of rows) {
-      if (!r.parent || r.level === "campaign") continue;
-      const pl = r.level === "ad" ? "adset" : "campaign";
-      const k = pl + ":" + r.parent;
-      if (!kids.has(k)) kids.set(k, []);
-      kids.get(k).push(r);
-    }
-    const order = (a, b) => n(b.spend) - n(a.spend) || n(b.y_spend) - n(a.y_spend) || (isOn(b) - isOn(a)) || String(a.name).localeCompare(String(b.name));
-    for (const list of kids.values()) list.sort(order);
-    const tops = rows.filter((r) => r.level === "campaign" || !by.has((r.level === "ad" ? "adset:" : "campaign:") + r.parent)).sort(order);
-    return { by, kids, tops };
+  /* ---------------------------------------------------------------- data (warehouse reads only) */
+  /** The page's dates; "Today" (a live day with no closed rows yet) reads the last 7 days with data instead. */
+  function dates() {
+    const r = (S.ctx && S.ctx.range) || {};
+    const d = r.live && r.asked ? r.asked : r;
+    if (r.live && !r.asked) return {};
+    if (d.from && d.to && d.from === d.to && d.to >= new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)) return {};
+    return d.from && d.to ? { from: d.from, to: d.to } : {};
   }
-
-  /** which rows to draw: the filter and search pick rows, their parents always show so the tree stays readable */
-  function visible(T) {
-    const q = S.q.trim().toLowerCase();
-    const hit = (r) => passes(r) && (!q || String(r.name).toLowerCase().includes(q) || r.id === q);
-    const show = new Set(), auto = new Set();
-    const walk = (r) => {
-      const k = r.level + ":" + r.id;
-      let any = hit(r);
-      for (const c of T.kids.get(k) || []) if (walk(c)) { any = true; if (q) auto.add(k); }
-      if (any) show.add(k);
-      return any;
-    };
-    for (const t of T.tops) walk(t);
-    return { show, auto, hit };
+  function get(path, params) {
+    const url = `/api/desk/ad_analytics/${path}?${qs({ ...dates(), ...params })}`;
+    if (!S.cache.has(url)) S.cache.set(url, S.ctx.api(url).catch((e) => { S.cache.delete(url); throw e; }));
+    return S.cache.get(url);
   }
-
-  function numCell(v, f, cls, label) { return h("td", { class: ["n", "num", cls], dataset: { l: label } }, ok(v) && +v !== 0 ? f(v) : h("span", { class: "muted" }, "—")); }
-  function roasCls(v, be) { if (!ok(v) || !n(v)) return null; return be ? (+v >= be ? "up" : "dn") : null; }
-
-  function rowEl(r, depth, T, V, d, ctx, maxSpend) {
-    const k = r.level + ":" + r.id;
-    const kids = (T.kids.get(k) || []).filter((c) => V.show.has(c.level + ":" + c.id));
-    const open = S.open.has(k) || V.auto.has(k);
-    const dim = !V.hit(r);
-    const twist = kids.length || (T.kids.get(k) || []).length
-      ? h("button", { type: "button", class: ["ads-tw", open && "open"], "aria-expanded": String(open), "aria-label": (open ? "Hide " : "Show ") + (KIDS[r.level] === "ad" ? "ads" : "ad sets"),
-          onclick: (e) => { e.stopPropagation(); open ? S.open.delete(k) : S.open.add(k); drawTree(d, ctx); } }, html(I.chev))
-      : h("span", { class: "ads-tw none", "aria-hidden": "true" });
-    const lc = r.last_control;
-    const act = canPause(r) ? "pause" : canStart(r) ? "restart" : null;
-    const main = act ? h("button", { type: "button", class: ["btn", "line", "sm", "ads-act", act], onclick: (e) => { e.stopPropagation(); confirmChange(r, act, T, d, ctx); } },
-      html(act === "pause" ? I.pause : I.play), act === "pause" ? "Pause" : "Turn on") : h("span", { class: "muted ads-na" }, "—");
-    const more = moreButton(r, T, d, ctx);
-    const btn = more ? h("span", { class: "ads-acts" }, main, more) : main;
-    const share = maxSpend && n(r.spend) > 0 ? n(r.spend) / maxSpend : 0;
-    const spendCell = h("td", { class: "n num ads-sp", dataset: { l: "Spend 7d" } },
-      n(r.spend) > 0 ? h("span", { class: "ads-spw" }, h("span", { class: "ads-spb", "aria-hidden": "true" }, h("i", { style: { width: (share * 100).toFixed(1) + "%" } })), fmt.inr(r.spend))
-        : h("span", { class: "muted" }, "—"));
-    const tr = h("tr", { class: ["ads-r", "lv-" + r.level, dim && "dim"], dataset: { k } },
-      h("td", { class: "ads-name" },
-        h("span", { class: "ads-ind", style: { "--d": depth } }, twist,
-          h("span", { class: "ads-nm" },
-            h("b", { title: r.name }, r.name),
-            h("small", null, LEVEL[r.level], kids.length && !open ? ` · ${kids.length} ${KIDS[r.level] === "ad" ? (kids.length === 1 ? "ad" : "ads") : (kids.length === 1 ? "ad set" : "ad sets")}` : "",
-              lc ? h("span", { class: ["ads-lc", lc.status] }, ` · ${lc.result}`) : null)))),
-      h("td", { class: "ads-stc" }, statusChip(r)),
-      numCell(r.y_spend, fmt.inr, null, `Spend ${fmt.date(d.to)}`),
-      spendCell,
-      h("td", { class: "ads-sk", dataset: { l: "Spend by day" } }, r.d7 ? html(window.UI.charts.spark(r.d7, { w: 72, h: 18, labels: d.days7, fmt: (v) => fmt.inr(v), label: `${r.name}: spend by day` })) : null),
-      numCell(r.purchases, (v) => fmt.num(v), null, "Purchases 7d"),
-      numCell(r.roas, (v) => fmt.roas(v, { exact: true }), roasCls(r.roas, d.breakeven_roas), K.word("roas") + " 7d"),
-      d.poas ? numCell(r.poas, (v) => fmt.roas(v, { exact: true }), ok(r.poas) && n(r.poas) ? (+r.poas >= 1 ? "up" : "dn") : null, K.word("poas") + " 7d") : null,
-      h("td", { class: "ads-btn" }, btn));
-    const out = [tr];
-    if (open) for (const c of kids) out.push(...rowEl(c, depth + 1, T, V, d, ctx, maxSpend));
-    return out;
-  }
-
-  /* ---------------------------------------------------------------- the confirm */
-  function confirmChange(r, act, T, d, ctx) {
-    const verb = act === "pause" ? "Pause" : "Turn on";
-    const k = r.level + ":" + r.id;
-    const below = (T.kids.get(k) || []).length;
-    const after = act === "pause" ? "PAUSED" : "ACTIVE";
-    const fact = (label, v) => h("div", { class: "ads-f" }, h("span", null, label), h("b", { class: "num" }, v));
-    window.UI.modal({
-      title: `${verb} this ${LEVEL[r.level].toLowerCase()}?`,
-      body: (b) => b.append(...[   // append() would print a null as the word "null"
-        h("p", { class: "ads-m-name" }, r.name),
-        h("div", { class: "ads-chg" },
-          h("span", null, "Status"), h("b", { class: "num" }, r.status || "—"), html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'), h("b", { class: "num" }, after)),
-        act === "pause" && below ? h("p", { class: "ads-m-note" }, `Its ${below} ${r.level === "campaign" ? "ad sets and their ads" : "ads"} stop delivering too.`) : null,
-        act === "restart" && r.level !== "campaign" ? h("p", { class: "ads-m-note" }, "It only delivers if the campaign and ad set above it are on too.") : null,
-        h("div", { class: "ads-fs" },
-          fact("Spend, 7 days", fmt.inr(r.spend)), fact("Spend, last day", fmt.inr(r.y_spend)), fact("Purchases", fmt.num(r.purchases || 0)),
-          fact(K.word("roas"), fmt.roas(r.roas, { exact: true })), d.poas ? fact(K.word("poas"), fmt.roas(r.poas, { exact: true })) : null),
-        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, d.dry_run
-          ? "Dry run is on: this is recorded as what would change. Nothing reaches Meta."
-          : d.route === "mcp" ? "Dry run is off: Claude makes this change through your Meta connection in Claude now and checks it took (about a minute). This changes your live ads." : "Dry run is off, but the token route is not wired yet: nothing is sent.")].filter(Boolean)),
-      actions: [
-        { label: "Cancel", kind: "line" },
-        { label: d.dry_run ? `Record ${verb.toLowerCase()}` : verb, kind: "primary", onClick: async () => {
-          const t = await ctx.api("/api/controls", { method: "POST", body: { level: r.level, entity_id: r.id, action: act } });
-          toast(t.result ? t.result.charAt(0).toUpperCase() + t.result.slice(1) : "Recorded.", t.status === "failed" ? "err" : "ok");
-          window.UI.refreshTape && window.UI.refreshTape();
-          render(S.el, ctx);
-        } }],
-    });
-  }
-
-  /* ---------------------------------------------------------------- more changes: budget, placements, launch a copy */
-  const PLACES = [
-    ["audience_network:*", "Audience Network (other apps and sites)"], ["messenger:*", "Messenger"], ["threads:*", "Threads"],
-    ["facebook:right_hand_column", "Facebook right column"], ["facebook:marketplace", "Facebook Marketplace"],
-    ["facebook:search", "Facebook search results"], ["facebook:instream_video", "Facebook in-stream video"],
-    ["facebook:notification", "Facebook notifications"], ["instagram:explore", "Instagram Explore"],
-    ["instagram:explore_home", "Instagram Explore home"], ["instagram:ig_search", "Instagram search results"]];
-  const live = (d) => (d.dry_run ? "Dry run is on: this is recorded as what would change. Nothing reaches Meta."
-    : "This changes your live ads: Claude makes it through your Meta connection now and reads it back (about a minute each).");
-  function moreButton(r, T, d, ctx) {
-    const items = [];
-    if ((r.level === "campaign" || r.level === "adset") && n(r.budget) > 0 && r.status !== "ARCHIVED")
-      items.push(["Change daily budget", () => budgetChange(r, d, ctx)]);
-    if ((r.level === "adset" || r.level === "campaign") && r.status === "ACTIVE")
-      items.push([r.level === "campaign" ? "Remove placements (all its live ad sets)" : "Remove placements", () => placementChange(r, d, ctx)]);
-    if (r.level === "ad" && r.status !== "ARCHIVED" && r.status !== "DELETED") items.push(["Launch a copy", () => launchCopy(r, d, ctx)]);
-    if (!items.length) return null;
-    const b = h("button", { type: "button", class: "btn icon sm ads-more", "aria-label": `More changes to ${r.name}`, "aria-haspopup": "menu" }, "⋯");
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      document.querySelector(".ads-menu")?.remove();
-      const m = h("div", { class: "ads-menu", role: "menu" }, items.map(([label, fn]) =>
-        h("button", { type: "button", role: "menuitem", onclick: (ev) => { ev.stopPropagation(); m.remove(); fn(); } }, label)));
-      b.parentElement.append(m);
-      m.querySelector("button")?.focus();
-      const off = (ev) => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("pointerdown", off, true); } };
-      setTimeout(() => document.addEventListener("pointerdown", off, true));
-      m.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { m.remove(); b.focus(); } });
-    });
-    return b;
-  }
-  async function send(body, ctx) {
-    try {
-      const t = await ctx.api("/api/controls", { method: "POST", body });
-      const msg = t.status === "fanned_out" ? `${t.count} ad sets: ${t.tickets[0] && t.tickets[0].status === "dry_run" ? "recorded as dry runs" : "changing one after another"}.`
-        : (t.result ? t.result.charAt(0).toUpperCase() + t.result.slice(1) : "Recorded.");
-      toast(msg, t.status === "failed" ? "err" : "ok", { ms: 6000 });
-      window.UI.refreshTape && window.UI.refreshTape();
-      render(S.el, ctx);
-      return true;
-    } catch (e) { toast(e.message, "err", { ms: 7000 }); return false; }
-  }
-  function budgetChange(r, d, ctx) {
-    const cur = n(r.budget);
-    const inp = h("input", { class: "field num", type: "number", min: "1", step: "1", value: String(Math.round(cur)), "aria-label": "New daily budget" });
-    const say = h("p", { class: "ads-m-note" });
-    const upd = () => { const v = +inp.value; say.textContent = v > 0 ? `${v >= cur ? "Up" : "Down"} ${Math.abs(Math.round((v / cur - 1) * 100))}% from ${fmt.inr(cur)} a day.` : ""; };
-    inp.addEventListener("input", upd); upd();
-    window.UI.modal({
-      title: `Daily budget for this ${LEVEL[r.level].toLowerCase()}`,
-      body: (b) => b.append(h("p", { class: "ads-m-name" }, r.name),
-        h("label", { class: "ads-fl" }, h("span", null, "New daily budget"), inp), say,
-        h("p", { class: "ads-m-note" }, "Big jumps can restart Meta's learning; the agent's rules suggest steps of 20% or less."),
-        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, live(d))),
-      actions: [{ label: "Cancel", kind: "line" },
-        { label: d.dry_run ? "Record budget change" : "Change budget", kind: "primary",
-          onClick: () => send({ level: r.level, entity_id: r.id, action: "budget", value: inp.value }, ctx) }],
-    });
-    setTimeout(() => inp.focus(), 50);
-  }
-  function placementChange(r, d, ctx, account = false) {
-    const boxes = PLACES.map(([id, label]) => h("label", { class: "ads-pl" }, h("input", { type: "checkbox", value: id }), h("span", null, label)));
-    const where = account ? "every live ad set in the account" : r.level === "campaign" ? "every live ad set in this campaign" : "this ad set";
-    window.UI.modal({
-      title: "Remove placements",
-      body: (b) => b.append(account ? null : h("p", { class: "ads-m-name" }, r.name),
-        h("p", { class: "ads-m-note" }, `Pick where the ads should stop showing, for ${where}. Every other targeting setting stays as it is; ad sets on Advantage+ placements switch to all placements minus these.`),
-        h("div", { class: "ads-pls" }, boxes),
-        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, live(d))),
-      actions: [{ label: "Cancel", kind: "line" },
-        { label: d.dry_run ? "Record placement change" : "Remove placements", kind: "primary", onClick: () => {
-          const ex = boxes.map((x) => x.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
-          if (!ex.length) { toast("Pick at least one placement.", "warn"); return false; }
-          return send(account ? { level: "account", action: "placements", exclude: ex } : { level: r.level, entity_id: r.id, action: "placements", exclude: ex }, ctx);
-        } }],
-    });
-  }
-  function launchCopy(r, d, ctx) {
-    window.UI.modal({
-      title: "Launch a copy of this ad?",
-      body: (b) => b.append(h("p", { class: "ads-m-name" }, r.name),
-        h("p", { class: "ads-m-note" }, "Meta copies the ad into the same ad set (same creative, text and link) and switches the copy on. The original keeps running."),
-        h("p", { class: ["ads-m-safe", d.dry_run && "dry"] }, live(d))),
-      actions: [{ label: "Cancel", kind: "line" },
-        { label: d.dry_run ? "Record launch" : "Launch copy", kind: "primary", onClick: () => send({ level: "ad", entity_id: r.id, action: "launch" }, ctx) }],
-    });
-  }
-
-  /* ---------------------------------------------------------------- refresh and the connection check */
-  function refreshBox(d, ctx) {
-    const R = d.refresh || {};
-    const running = R.state === "running";
-    const go = (path, word) => async () => {
-      try { await ctx.api(path, { method: "POST", body: {} }); toast(word); watch(ctx); render(S.el, ctx); }
-      catch (e) { toast(e.message, "err"); }
-    };
-    const b = h("button", { type: "button", class: "btn line sm", disabled: running || null,
-      onclick: go("/api/refresh/meta", R.pulls_meta ? "Claude is reading the new days from Meta." : "Rebuilding the data.") },
-      html(I.refresh), running ? "Refreshing…" : "Refresh data");
-    const rebuild = h("button", { type: "button", class: "btn text sm ads-rb", disabled: running || null,
-      onclick: go("/api/ads/rebuild", "Rebuilding from the files here.") }, "Rebuild from files");
-    const resync = h("button", { type: "button", class: "btn text sm ads-rb", disabled: running || null,
-      onclick: go("/api/ads/resync", "Claude is reading the catalogue and any new creatives from Meta (read only).") },
-      "Resync catalog & creatives");
-    K.tip(resync, { title: "Resync catalog & creatives", body: "Reads the product catalogue, every creative and image or video not held yet, and the breakdowns from Meta (read only), then rebuilds. A refresh reads only today and yesterday; new ads' creatives come in on their own." });
-    const P0 = R.pull, cost = P0 && P0.cost_usd ? " · $" + (+P0.cost_usd).toFixed(2) : "";
-    const line = running ? (R.message || "Working…") : R.state === "failed" ? `Last refresh: ${R.message}` :
-      `Last refreshed ${when(R.last_refreshed)}` + (R.state === "done" && R.message ? ` · ${R.message}${cost}` : "");
-    K.tip(b, { title: running ? "Refreshing" : "Refresh data", body: [line, R.note].filter(Boolean).join(". ") });
-    return h("div", { class: ["ads-ref", running && "run", R.state === "failed" && "bad"] }, b, R.pulls_meta ? rebuild : null,
-      R.pulls_meta ? resync : null);
-  }
-  function agoMin(m) {
-    m = Math.round(+m);
-    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`;
-  }
-  function refreshLine(d) {
-    const R = d.refresh || {};
-    const running = R.state === "running";
-    return running ? K.chip(R.message || "Refreshing…", "attention") : R.state === "failed" ? K.chip("Last refresh failed", "bad")
-      : h("span", { class: "ads-ref-t num" }, R.minutes_since_last != null ? `Updated ${agoMin(R.minutes_since_last)}` : `Data ${when(R.last_refreshed)}`);
-  }
-  function watch(ctx) {
-    clearTimeout(S.poll);
-    S.poll = setTimeout(async () => {
-      if (!S.el || !S.el.isConnected) return;
-      try {
-        const r = await ctx.api("/api/ads/refresh");
-        if (r.state === "running") return watch(ctx);
-        toast(r.state === "failed" ? "Refresh failed: " + r.message : "Data refreshed.", r.state === "failed" ? "err" : "ok");
-        render(S.el, ctx);
-      } catch (e) { /* the next screen load shows it */ }
-    }, 1500);
-  }
-  function checkBox(d, ctx) {
-    const c = d.check;
-    const b = h("button", { type: "button", class: "btn line sm", onclick: async () => {
-      b.disabled = true; b.lastChild.textContent = "Checking…";
-      try {
-        const r = await ctx.api("/api/controls/check", { method: "POST", body: {} });
-        toast(r.connected ? `Meta connection works (${r.seconds}s).` : "Could not reach Meta: " + (r.error || "no answer"), r.connected ? "ok" : "err");
-      } catch (e) { toast(e.message, "err"); }
-      render(S.el, ctx);
-    } }, html(I.plug), h("span", null, "Check Meta"));
-    K.tip(b, { title: c ? (c.connected ? `Connected · ${c.seconds}s · ${when(c.at)}` : `Not connected · ${when(c.at)}`) : "Not checked yet",
-      body: (c && !c.connected && c.error ? String(c.error) + ". " : "") + "Read-only: starts Claude on this computer and reads one campaign through your Meta connection in Claude. Changes nothing, so it works with dry run on. Takes 15 to 60 seconds." });
-    const st = c ? K.chip(c.connected ? "Meta connected" : "Not connected", c.connected ? "line" : "bad") : null;
-    return h("div", { class: "ads-ref" }, st, b);
-  }
-
-  /* ---------------------------------------------------------------- facts for the takeaway and charts */
-  function facts(d) {
-    const rows = d.rows || [], be = d.breakeven_roas;
-    const camps = rows.filter((r) => r.level === "campaign");
-    const spent = camps.filter((r) => n(r.spend) > 0).sort((a, b) => n(b.spend) - n(a.spend));
-    const spend = sum(spent, (r) => r.spend), day = sum(camps, (r) => r.y_spend), buys = sum(spent, (r) => r.purchases);
-    const rev = sum(spent, (r) => n(r.roas) * n(r.spend));
-    const gp = d.poas ? sum(spent, (r) => n(r.poas) * n(r.spend)) : null;
-    const under = ok(be) ? spent.filter((r) => n(r.roas) < be) : [];
-    const underSpend = sum(under, (r) => r.spend);
-    const on = { campaign: 0, adset: 0, ad: 0 };
-    for (const r of rows) if (isOn(r)) on[r.level] = (on[r.level] || 0) + 1;
-    const issues = rows.filter((r) => /ISSUES|DISAPPROVED/.test(r.effective || ""));
-    return { be, camps, spent, spend, day, buys, rev, roas: spend ? rev / spend : null, poas: gp !== null && spend ? gp / spend : null,
-      under, underSpend, share: spend ? underSpend / spend : null, on, issues, drag: under.slice().sort((a, b) => n(b.spend) - n(a.spend))[0] };
-  }
-  function findInTree(r, ctx) {
-    S.q = r.name; S.filter = "all";
-    drawTree(S.d, ctx);
-    const card = S.el.querySelector('[data-card="tree"]');
-    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  function takeaway(d, F, ctx) {
-    const pct = F.share !== null ? Math.round(F.share * 100) : null;
-    const days = d.days7 || [];
-    const daySpend = days.map((_, i) => sum(F.camps, (r) => (r.d7 || [])[i]));
-    const notes = [];
-    if (d.dry_run) notes.push("Dry run: Pause and Turn on only record a ticket");
-    if (F.issues.length) notes.push(`${plural(F.issues.length, "item has", "items have")} issues`);
-    const noBe = !!d.money_hidden && !ok(F.be);   // the owner hides break-even from this person: no verdict against it
-    const rev = ok(F.rev) ? F.rev : (ok(F.roas) && F.spend > 0 ? F.roas * F.spend : null);
-    const catalog = [
-      { id: "spend", name: "Spend, 7d", group: "Spend", note: "Total campaign spend over the last 7 days",
-        make: () => ({ id: "ads-spend", label: `${K.word("spend")}, 7d`, num: F.spend, fmt: (v) => fmt.inr(v), sub: `${fmt.inr(F.day)} on ${fmt.date(d.to)}`, spark: daySpend, labels: days }) },
-      { id: "buys", name: "Purchases, 7d", group: "Sales", note: "Meta-attributed purchases over the last 7 days",
-        make: () => ({ id: "ads-buys", label: "Purchases, 7d", num: F.buys, fmt: fmt.num, sub: F.buys ? `${fmt.inr(F.spend / F.buys)} each` : null }) },
-      { id: "roas", name: "ROAS, 7d", group: "Return", note: "Meta sales ÷ ad spend over the last 7 days",
-        make: () => ({ id: "ads-roas", label: K.term("roas"), value: fmt.roas(F.roas, { exact: true }), sub: ok(F.be) ? `b/e ${fmt.roas(F.be, { exact: true })}` : "7 days" }) },
-      { id: "poas", name: "POAS, 7d", group: "Return", note: "Gross profit per ₹1 of ad spend over 7 days",
-        make: () => (d.poas ? { id: "ads-poas", label: K.term("poas"), value: fmt.roas(F.poas, { exact: true }), sub: "pays above 1×", help: "Gross profit per ₹1 of ad spend, 7 days. Above 1× the ads pay for themselves." } : null) },
-      { id: "on", name: "On now", group: "Delivery", note: "Campaigns, ad sets and ads delivering now",
-        make: () => ({ id: "ads-on", label: "On now", value: fmt.num(F.on.campaign), sub: `${fmt.num(F.on.adset)} ad sets · ${fmt.num(F.on.ad)} ads`, help: "Campaigns delivering now, as Meta reported at the last sync." }) },
-      { id: "rev", name: "Meta revenue, 7d", group: "Sales", note: "Estimated Meta-attributed sales over 7 days",
-        make: () => (rev !== null && F.spend > 0 ? { id: "ads-rev", label: "Meta revenue, 7d", num: rev, fmt: (v) => fmt.inr(v), sub: F.buys ? `${fmt.num(F.buys)} purchases` : "7 days",
-          help: "Estimated sales Meta credits across campaigns over the last 7 days." } : null) },
-      { id: "cpa", name: "Cost per order, 7d", group: "Efficiency", note: "7-day ad spend ÷ Meta purchases",
-        make: () => (F.buys > 0 && F.spend > 0 ? { id: "ads-cpa", label: K.term("cpa"), num: F.spend / F.buys, fmt: (v) => fmt.inr(v), sub: `${fmt.num(F.buys)} purchases`,
-          help: "Average ad spend per purchase over the last 7 days." } : null) },
-      { id: "aov", name: "Meta AOV, 7d", group: "Sales", note: "Average order value on 7-day Meta sales",
-        make: () => (F.buys > 0 && rev !== null && rev > 0 ? { id: "ads-aov", label: K.term("aov"), num: rev / F.buys, fmt: (v) => fmt.inr(v), sub: "7 days",
-          help: "Estimated Meta revenue ÷ purchases over the last 7 days." } : null) },
-      { id: "daily", name: "Latest day spend", group: "Spend", note: "Ad spend on the most recent day in data",
-        make: () => (ok(F.day) ? { id: "ads-day", label: "Latest day spend", num: F.day, fmt: (v) => fmt.inr(v), sub: d.to ? fmt.date(d.to) : "last day",
-          help: "Total campaign spend on the latest day in the warehouse." } : null) },
-      { id: "under_spend", name: "Spend below b/e", group: "Risk", note: "7-day spend in campaigns under break-even ROAS",
-        make: () => (ok(F.be) && !noBe ? { id: "ads-under-sp", label: "Spend below b/e", num: F.underSpend, fmt: (v) => fmt.inr(v), sub: pct !== null ? `${pct}% of spend` : null,
-          help: `7-day spend in campaigns below break-even (${fmt.roas(F.be, { exact: true })}).` } : null) },
-      { id: "under_count", name: "Campaigns below b/e", group: "Risk", note: "Campaigns under break-even out of all campaigns",
-        make: () => (ok(F.be) && !noBe ? { id: "ads-under-ct", label: "Below break-even", value: `${F.under.length}/${F.camps.length}`, sub: F.spent.length ? `${F.spent.length} spent 7d` : "campaigns",
-          help: "Campaigns whose 7-day ROAS sits below break-even out of all campaigns." } : null) },
-      { id: "issues", name: "Items with issues", group: "Delivery", note: "Campaigns, ad sets or ads with issues or disapproved",
-        make: () => ({ id: "ads-issues", label: "With issues", num: F.issues.length, fmt: fmt.num, sub: F.issues.length ? "needs attention" : "all clear",
-          help: "Campaigns, ad sets or ads reported by Meta as disapproved or having delivery issues." }) },
-    ];
-    return K.takeaway({
-      verdict: !F.spend || noBe ? "neutral" : pct >= 50 ? "bad" : pct > 0 ? "attention" : "good",
-      status: !F.spend ? "No spend" : noBe ? "Break-even hidden by the owner" : pct > 0 ? `${pct}% of spend below break-even` : "All spend above break-even",
-      say: noBe ? `${fmt.inr(F.spend)} spent in the last 7 days.` : F.spend ? `${fmt.inr(F.underSpend)} of this week's ${fmt.inr(F.spend)} went to ${plural(F.under.length, "campaign", "campaigns")} under break-even ${fmt.roas(F.be, { exact: true })}.` : "Nothing spent in the last 7 days.",
-      notes,
-      metricsKey: "ads",
-      defaults: ["spend", "buys", "roas", "poas", "on"],
-      max: 10,
-      catalog,
-      action: F.drag ? { label: "Biggest drag", onClick: () => findInTree(F.drag, ctx) } : null,
-      more: { title: "About these numbers", body: (b) => b.append(...[
-        h("section", { class: "dr-sec" }, h("h3", null, "Dates"), h("p", null, `Numbers are ${fmt.range(d.from, d.to)} from the warehouse. Status is the latest Meta reported at the last sync.`)),
-        d.banner ? h("section", { class: "dr-sec" }, h("h3", null, d.dry_run ? "Dry run" : "Live changes"), h("p", null, d.banner)) : null,
-        h("section", { class: "dr-sec" }, h("h3", null, "Every press is a ticket"), h("p", null, "Each Pause or Turn on is a ticket in the decision ledger, approved by you. It also shows on the Log screen.")),
-        d.poas ? h("section", { class: "dr-sec" }, h("h3", null, K.word("poas")), h("p", null, "Gross profit per rupee of ad spend: Meta revenue × the store's profit per rupee of sales on the same days. Above 1 the ads pay for themselves.")) : null,
-      ].filter(Boolean)) },
-    });
-  }
-
-  /** how 7-day ROAS is spread across campaigns, ad sets or ads (spend-weighted view lives in the bars) */
-  function distCard(d, F) {
-    const box = h("div");
-    const draw = () => {
-      const rows = (d.rows || []).filter((r) => r.level === S.distLevel && n(r.spend) > 0);
-      if (rows.length < 2) { K.emptyState(box, { art: "chart", title: "Too few with spend to show a spread" }); return; }
-      K.charts.hist(box, rows.map((r) => ({ value: n(r.roas), label: shortName(r.name) })), { fmt: (v) => fmt.roas(v), xLabel: `${K.word("roas")}, 7 days`,
-        unit: { campaign: "campaigns", adset: "ad sets", ad: "ads" }[S.distLevel], split: ok(F.be) ? F.be : null, splitLabel: "Below break-even",
-        marks: ok(F.be) ? [{ value: F.be, label: "b/e" }] : [], height: 220, label: `${K.word("roas")} across ${S.distLevel}s` });
-    };
-    const seg = K.seg([{ value: "campaign", label: "Campaigns" }, { value: "adset", label: "Ad sets" }, { value: "ad", label: "Ads" }], S.distLevel,
-      (v) => { S.distLevel = v; window.UI.store.set("aib-ads-dist", v); draw(); }, { small: true, label: "Level" });
-    const card = K.card({ id: "dist", title: `${K.word("roas")} distribution`, span: 3, tools: [seg.el], body: box,
-      help: "How many campaigns, ad sets or ads land at each 7-day return. Red bars sit below break-even. Solid line: mean; dashed: median." });
-    draw();
-    return card;
-  }
-
-  function spendCard(d, F, ctx) {
-    const box = h("div", { class: "ads-spc" });
-    const legend = ok(F.be) ? h("ul", { class: "legend ads-leg", "aria-label": "Legend" },
-      h("li", null, h("i", { class: "k box", style: { background: "var(--pos)" } }), "At or above break-even"),
-      h("li", null, h("i", { class: "k box", style: { background: "var(--neg)" } }), "Under break-even")) : null;
-    const card = K.card({ id: "spend", title: "Where this week's spend went", span: 6, hero: true, body: (b) => b.append(...[legend, box].filter(Boolean)),
-      sub: F.spent.length ? plural(F.spent.length, "campaign", "campaigns") : null,
-      help: `One bar per campaign, by 7-day spend. Green earned at or above break-even ${K.word("roas")}, red below. Click one to find it in the list.` });
-    if (!F.spent.length) { K.emptyState(box, { art: "chart", title: "Nothing spent in the last 7 days", hint: "Refresh the data to read new days." }); return card; }
-    const rows = F.spent.slice(0, 12).map((r) => {
-      const under = ok(F.be) && n(r.roas) < F.be;
-      return { label: shortName(r.name), value: n(r.spend), r, color: ok(F.be) ? (under ? "var(--neg)" : "var(--pos)") : "var(--c1)",
-        title: `${fmt.roas(r.roas, { exact: true })} ${K.word("roas")} · ${under ? "under" : "at or above"} break-even · ${fmt.num(r.purchases || 0)} purchases` };
-    });
-    window.UI.charts.bars(box, rows, { fmt: (v) => fmt.inr(v), label: "7-day spend by campaign", labelCol: "Campaign", valueCol: "Spend, 7 days", onClick: (x) => findInTree(x.r, ctx) });
-    if (F.spent.length > 12) box.append(h("p", { class: "ads-more muted" }, `+${F.spent.length - 12} more with smaller spend`));
-    return card;
-  }
-
-  function statusCard(d) {
-    const box = h("div", { class: "ads-don" });
-    const LV = { campaign: "Campaigns", adset: "Ad sets", ad: "Ads" };
-    const drawDon = () => {
-      const rows = (d.rows || []).filter((r) => r.level === S.level);
-      const g = { On: 0, Paused: 0, "Off (parent paused)": 0, "Issues or review": 0, Archived: 0 };
-      for (const r of rows) {
-        const e = r.effective || "UNKNOWN";
-        if (e === "ACTIVE") g.On++; else if (e === "PAUSED") g.Paused++; else if (/_PAUSED$/.test(e)) g["Off (parent paused)"]++;
-        else if (e === "ARCHIVED" || e === "DELETED") g.Archived++; else g["Issues or review"]++;
-      }
-      const parts = Object.entries(g).filter(([, v]) => v > 0).map(([name, value]) => ({ name, value }));
-      if (!parts.length) { K.emptyState(box, { art: "box", title: `No ${LV[S.level].toLowerCase()}` }); return; }
-      K.charts.donut(box, parts, { center: fmt.num(g.On), sub: "on now", fmt: fmt.num, size: 132, label: `${LV[S.level]} by status` });
-    };
-    const seg = K.seg(Object.entries(LV).map(([value, label]) => ({ value, label })), S.level, (v) => { S.level = v; window.UI.store.set("aib-ads-level", v); drawDon(); }, { small: true, label: "Level" });
-    drawDon();
-    return K.card({ id: "status", title: "On and off", span: 3, tools: [seg.el], body: box,
-      help: "How many are delivering now, paused by you, off because the campaign or ad set above is paused, waiting on Meta, or archived." });
-  }
-
-  /* ---------------------------------------------------------------- the tree card */
-  function treeCard(d, ctx) {
-    S.treeBody = h("div", { class: "ads-tb" });
-    const q = h("input", { class: "field ads-q", type: "search", placeholder: "Search campaigns, ad sets and ads", value: S.q, "aria-label": "Search ads" });
-    let t0 = 0;
-    q.addEventListener("input", () => { S.q = q.value; clearTimeout(t0); t0 = setTimeout(() => drawTree(S.d, ctx), 120); });
-    S.qEl = q;
-    const segBox = h("span", { class: "k-seg" });
-    S.seg = window.UI.charts.segmented(segBox, FILTERS, S.filter, (v) => { S.filter = v; window.UI.store.set(KEY, v); drawTree(S.d, ctx); }, { small: true, label: "Status" });
-    const bar = h("div", { class: "ads-bar" }, h("span", { class: "ads-qw" }, html(I.search), q), segBox, h("span", { class: "grow" }),
-      h("button", { type: "button", class: "btn line sm", onclick: () => placementChange(null, S.d, ctx, true) }, "Remove placements everywhere"),
-      h("button", { type: "button", class: "btn text sm", onclick: () => { S.open.clear(); drawTree(S.d, ctx); } }, "Collapse all"));
-    const card = K.card({ id: "tree", title: "Every ad", span: 12, cls: "ads-main",
-      sub: `${fmt.num(d.counts.campaign)} campaigns · ${fmt.num(d.counts.adset)} ad sets · ${fmt.num(d.counts.ad)} ads`,
-      help: `Status is the latest Meta reported at the last sync. Numbers are ${fmt.range(d.from, d.to)} from the warehouse. Pause, Turn on and the ⋯ menu (budget, placements, launch a copy) each make a ticket that runs on your click.`,
-      tools: [refreshLine(d), checkBox(d, ctx), refreshBox(d, ctx)], body: (b) => b.append(bar, S.treeBody) });
-    drawTree(d, ctx);
-    return card;
-  }
-  function drawTree(d, ctx) {
-    if (!S.treeBody) return;
-    if (S.qEl && S.qEl.value !== S.q) S.qEl.value = S.q;
-    if (S.seg && S.seg.get && S.seg.get() !== S.filter && S.seg.set) S.seg.set(S.filter);
-    const T = index(d.rows), V = visible(T);
-    const tops = T.tops.filter((r) => V.show.has(r.level + ":" + r.id));
-    const maxSpend = Math.max(0, ...d.rows.map((r) => n(r.spend)));
-    const body = [];
-    for (const r of tops.slice(0, 400)) body.push(...rowEl(r, 0, T, V, d, ctx, maxSpend));
-    const be = d.breakeven_roas;
-    const th = (label, help, cls) => { const c = h("th", { class: cls || null }, label); if (help) K.tip(c, help); return c; };
-    const table = tops.length ? h("div", { class: "ads-tblw" }, h("table", { class: "led ads-t" },
-      h("thead", null, h("tr", null, th("Name"), th("Status"),
-        th(`Spend ${fmt.date(d.to)}`, "Spend on the last day in the data.", "n"), th("Spend 7d", "The bar shows the share against the biggest spender.", "n"), th("By day", "Spend each of the 7 days. Hover for the day."), th("Purchases 7d", null, "n"),
-        th(`${K.word("roas")} 7d`, be ? `Green at or above break-even ${fmt.roas(be, { exact: true })}, red below.` : null, "n"),
-        d.poas ? th(`${K.word("poas")} 7d`, "Gross profit per rupee of ad spend. Above 1 the ads pay for themselves.", "n") : null,
-        h("th", null, ""))),
-      h("tbody", null, ...body)))
-      : K.emptyState(null, { art: "search", title: S.q ? `Nothing matches “${S.q}”` : "Nothing with this status",
-        action: { label: "Show all", onClick: () => { S.q = ""; S.filter = "all"; window.UI.store.set(KEY, "all"); drawTree(S.d, ctx); } } });
-    S.treeBody.replaceChildren(...[table, tops.length > 400 ? h("p", { class: "ads-none" }, `Showing the first 400 of ${tops.length}. Search to narrow it.`) : null].filter(Boolean));
-  }
-
-  /* ---------------------------------------------------------------- recent owner changes */
-  function recentCard(d) {
-    const c = d.controls || [];
-    if (!c.length) return null;
-    const ST = { dry_run: "Dry run", waiting_for_agent: "Waiting for the agent", not_sent: "Not sent", failed: "Failed",
-      running: "Working in Meta", done: "Done in Meta" };
-    const list = h("ul", { class: "ads-rc" }, ...c.slice(0, 8).map((x) => {
-      const li = h("li", null, h("span", { class: "ads-w num" }, when(x.at)),
-        K.chip(ST[x.status] || x.status, x.status === "failed" ? "bad" : x.status === "done" ? "good" : x.status === "running" ? "attention" : "neutral"),
-        h("span", { class: "ads-rt" }, x.result || ""), h("span", { class: "muted num ads-tid" }, x.ticket_id));
-      if (x.calls && x.calls.length) hover(li, () => tip.text("The exact call", x.calls.map((c2) => `${c2.tool} ${c2.args.entity_type} ${c2.args.entity_id}${c2.args.fields ? " " + c2.args.fields : ""}`).join("\n")));
-      return li;
-    }));
-    return K.card({ id: "recent", title: "Your recent changes", span: 12, body: list, sub: plural(c.length, "change", "changes"),
-      help: "Each press is a ticket in the decision ledger, approved by you. It also shows on the Log screen. Hover a row for the exact call." });
-  }
+  const be = (d) => (d && ok(d.breakeven_roas) ? +d.breakeven_roas : null);
+  /** "pos" | "neg" | "" for a ROAS against break-even, or a profit against 0 */
+  const roasTone = (v, b) => (ok(v) && ok(b) ? (+v >= b ? "pos" : "neg") : "");
+  const profitTone = (v) => (ok(v) ? (+v >= 0 ? "pos" : "neg") : "");
+  const pct = (v) => (ok(v) ? fmt.pct(v) : "—");
 
   /* ---------------------------------------------------------------- the screen */
-  function render(el, ctx) {
-    S.el = el;
-    el.classList.add("ads");
-    if (!el.childElementCount) K.skeleton(el, "dashboard");
-    clearTimeout(S.live);
-    return ctx.api("/api/ads").then((d) => {
-      draw(el, d, ctx);
-      if (d.refresh && d.refresh.state === "running") watch(ctx);
-      if ((d.controls || []).some((x) => x.status === "running"))   // a live change: Claude is working, look again in 4s
-        S.live = setTimeout(() => { if (el.isConnected && location.hash.startsWith("#ads")) render(el, ctx); }, 4000);
-    },
-      (e) => K.emptyState(el, { art: "plug", title: "Could not load your ads", hint: e.message, action: { label: "Try again", onClick: () => render(el, ctx) } }));
+  function view(ctx) {
+    const p = (ctx.params && ctx.params[0]) || "";
+    return p === "combine" ? "combine" : p === "breakdowns" ? "breakdowns" : "creatives";
+  }
+  async function render(el, ctx) {
+    S.el = el; S.ctx = ctx;
+    const v = view(ctx);
+    if (v === "breakdowns") { location.hash = "#analysis"; return; }
+    K.pageInfo({ title: "Ad Analytics", body: ABOUT, more: "ad-analytics" });
+    const my = ++S.token;
+    const body = h("div", { class: "aa-body" });
+    el.replaceChildren(h("div", { class: "aa" }, topBar(v), body));
+    K.skeleton(body, "dashboard");
+    try {
+      if (v === "combine") await drawCombine(body, my);
+      else await drawCreatives(body, my);
+    } catch (e) {
+      if (my !== S.token) return;
+      K.emptyState(body, { art: "chart", title: e.message || "Ad Analytics did not load.",
+        action: { label: "Try again", onClick: () => { S.cache.clear(); render(el, ctx); } } });
+    }
   }
 
-  function draw(el, d, ctx) {
-    S.d = d;
-    const F = facts(d);
-    const a = document.activeElement, refocus = a && el.contains(a) && a.matches(".ads-q");
-    const pos = refocus ? a.selectionStart : null;
-    el.replaceChildren(takeaway(d, F, ctx));
-    K.layout(el, "ads", [spendCard(d, F, ctx), distCard(d, F), statusCard(d), treeCard(d, ctx), recentCard(d)]);
-    if (refocus) { const x = el.querySelector(".ads-q"); x.focus({ preventScroll: true }); try { x.setSelectionRange(pos, pos); } catch (e) { /* search input */ } }
+  function topBar(v) {
+    const tabs = K.seg([{ value: "creatives", label: "Creatives" }, { value: "combine", label: "Combine" },
+      { value: "breakdowns", label: "Breakdowns", title: "Placements, people, audiences and creative elements, section by section" }], v, (nv) => {
+      const want = nv === "breakdowns" ? "#analysis" : nv === "combine" ? "#ads/combine" : "#ads";
+      if (nv === "breakdowns") { location.hash = want; return; }
+      history.replaceState(null, "", want);
+      S.ctx = { ...S.ctx, params: nv === "combine" ? ["combine"] : [] };
+      render(S.el, S.ctx);
+    }, { label: "Ad Analytics views" });
+    return h("div", { class: "aa-top" }, tabs.el, h("span", { class: "grow" }), refreshButton());
   }
 
-  window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "ads", label: "Ads", icon: ICON, render, keywords: "campaigns ad sets pause",
-    about: "Every campaign, ad set and ad over the last 7 days: what is on, where the spend went, how returns are spread, and Pause or Turn on for each." });
+  /* ---------------------------------------------------------------- Refresh: only on a click */
+  function refreshButton() {
+    const b = h("button", { type: "button", class: "btn line sm", disabled: S.poll ? true : null, onclick: async () => {
+      b.disabled = true; b.lastChild.textContent = "Refreshing…";
+      try {
+        const r = await S.ctx.api("/api/refresh/meta", { method: "POST", body: {} });
+        toast((r && r.message) || "Reading the new days from Meta.");
+        watch();
+      } catch (e) { toast(e.message, "err"); b.disabled = false; b.lastChild.textContent = "Refresh data"; }
+    } }, svg(I.refresh), h("span", null, S.poll ? "Refreshing…" : "Refresh data"));
+    K.tip(b, { title: "Refresh data", body: "Reads yesterday and today from Meta (read only), plus the words and pictures of creatives not held yet, then rebuilds. Opening this screen never pulls." });
+    return b;
+  }
+  function watch() {
+    clearTimeout(S.poll);
+    S.poll = setTimeout(async () => {
+      try {
+        const r = await S.ctx.api("/api/ads/refresh");
+        if (r && r.state === "running") return watch();
+        S.poll = 0;
+        toast(r && r.state === "failed" ? "Refresh failed: " + r.message : "Data refreshed.", r && r.state === "failed" ? "err" : "ok");
+        S.cache.clear();
+        if (S.el && S.el.isConnected) render(S.el, S.ctx);
+      } catch (e) { S.poll = 0; }
+    }, 1500);
+  }
+
+  /* ================================================================ Creatives */
+  async function drawCreatives(body, my) {
+    const d = await get("creatives", {});
+    if (my !== S.token) return;
+    const T = d.totals || {}, B = be(d);
+    const list = d.creatives || [];
+    if (!list.length) {
+      K.emptyState(body, { art: "box", title: "No creative spent in these dates.", hint: "Pick a wider date range, or Refresh to read the latest days." });
+      return;
+    }
+    const nums = [
+      { id: "aa-spend", label: "Spend", value: fmt.inr(T.spend), help: "Meta spend of these creatives in the dates." },
+      { id: "aa-roas", label: "ROAS", value: fmt.roas(T.roas), sub: B ? `Break-even ${fmt.roas(B, { exact: true })}` : null,
+        help: "Meta's purchase value / spend. Break-even is the ROAS at which ads pay for themselves." },
+      ok(T.profit) ? { id: "aa-profit", label: "Profit after ads", value: fmt.inr(T.profit, { sign: true }), help: "Meta sales / break-even ROAS − spend." } : null,
+      { id: "aa-count", label: "Creatives", value: fmt.num(T.creatives), sub: ok(T.above_be) ? `${fmt.num(T.above_be)} at or above break-even` : null },
+      { id: "aa-tired", label: "Tired", value: fmt.num(T.fatigued || 0), help: "Live 3 weeks or more, and the click rate fell 30% or more from its first two weeks (or frequency is 4+ and falling)." },
+    ].filter(Boolean);
+    const below = ok(T.roas) && B && +T.roas < B;
+    const take = K.takeaway({ id: "aa-take", numbers: nums, status: B ? (below ? "Below break-even" : "At or above break-even") : null,
+      verdict: B ? (below ? "bad" : "good") : "neutral", editable: false,
+      notes: ok(T.tagged_share) && T.tagged_share < 0.5 ? [`Only ${fmt.pct(T.tagged_share)} of spend has Gemini labels: hook style and creative type lean on the ad's words.`] : [] });
+
+    const grid = h("div", { class: "aa-grid", role: "list" });
+    const count = h("span", { class: "aa-count num" });
+    const draw = () => {
+      const rows = filtered(list, B);
+      count.textContent = rows.length === list.length ? `${list.length} creatives` : `${rows.length} of ${list.length}`;
+      grid.replaceChildren(...(rows.length ? rows.map((t) => tile(t, d)) : [h("p", { class: "aa-muted" }, "Nothing matches these filters.")]));
+    };
+    const bar = toolbar(list, draw);
+    const links = h("div", { class: "aa-links" },
+      d.links && d.links.ad_library ? extLink(d.links.ad_library, "Meta Ad Library") : null,
+      d.links && d.links.ads_manager ? extLink(d.links.ads_manager, "Ads Manager") : null);
+    const card = K.card({ id: "aa-creatives", title: "Creatives", help: "One tile per creative that spent in the dates; the same creative in several ads counts once. Hover for its words, click for the detail.",
+      sub: `${fmt.date(d.from)} – ${fmt.date(d.to)}`, tools: [count, links], body: (b) => b.append(bar, grid), cls: "aa-card" });
+    body.replaceChildren(take, card);
+    draw();
+  }
+
+  function filtered(list, B) {
+    const q = S.q.trim().toLowerCase();
+    const rows = list.filter((t) => {
+      if (S.format && t.format !== S.format) return false;
+      if (S.tag && !(t.tags || []).includes(S.tag)) return false;
+      if (S.show === "above" && !(ok(t.roas) && B && t.roas >= B)) return false;
+      if (S.show === "below" && !(ok(t.roas) && B && t.roas < B)) return false;
+      if (S.show === "fatigue" && !(t.fatigue && t.fatigue.flag)) return false;
+      if (q) {
+        const hay = [t.name, t.text, t.headline, t.transcript, ...(t.tags || []), ...(t.ads || []).map((a) => `${a.name} ${a.campaign}`)].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const s = SORTS.find((o) => o.value === S.sort) || SORTS[0];
+    const key = (t) => (ok(t[s.value]) ? +t[s.value] : null);
+    return rows.sort((a, b) => {
+      const x = key(a), y = key(b);
+      if (x === null && y === null) return (b.spend || 0) - (a.spend || 0);
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return s.low ? x - y : y - x;
+    });
+  }
+
+  function toolbar(list, draw) {
+    const input = h("input", { type: "search", class: "aa-q", placeholder: "Search words, names, campaigns", "aria-label": "Search creatives", value: S.q,
+      oninput: (e) => { S.q = e.target.value; draw(); } });
+    const q = h("label", { class: "aa-qw" }, svg(I.search), input);
+    const formats = [...new Set(list.map((t) => t.format).filter(Boolean))].sort();
+    const tags = [...new Set(list.flatMap((t) => t.tags || []))].sort();
+    const pick = (label, cur, opts, set) => h("select", { class: "aa-sel", "aria-label": label, onchange: (e) => { set(e.target.value); draw(); } },
+      h("option", { value: "" }, label), opts.map((o) => h("option", { value: o, selected: o === cur || null }, o)));
+    const sort = h("select", { class: "aa-sel", "aria-label": "Sort by", onchange: (e) => { S.sort = e.target.value; store.set("aib-aa-sort", S.sort); draw(); } },
+      SORTS.map((o) => h("option", { value: o.value, selected: o.value === S.sort || null }, "Sort: " + o.label + (o.low ? " (low first)" : ""))));
+    const show = K.seg(SHOW, S.show, (v) => { S.show = v; draw(); }, { small: true, label: "Show" });
+    return h("div", { class: "aa-bar" }, q,
+      pick("All formats", S.format, formats, (v) => { S.format = v; }),
+      tags.length ? pick("All creative types", S.tag, tags, (v) => { S.tag = v; }) : null,
+      show.el, h("span", { class: "grow" }), sort);
+  }
+
+  function thumb(t, big) {
+    const src = t.thumb || t.thumb_remote;
+    const box = h("div", { class: ["aa-th", big && "big"] });
+    const fallback = () => box.replaceChildren(h("span", { class: "aa-th-none" }, svg(I.img), h("span", null, t.format || "No picture")));
+    if (src) {
+      const img = h("img", { src, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" });
+      img.addEventListener("error", fallback, { once: true });
+      box.append(img);
+    } else fallback();
+    if (t.video) box.append(h("span", { class: "aa-play" }, svg(I.play)));
+    return box;
+  }
+
+  function stat(label, value, tone, tipText) {
+    const el = h("div", { class: "aa-m" }, h("span", { class: "aa-ml" }, label), h("b", { class: ["num", tone && "aa-" + tone] }, value));
+    if (tipText) K.tip(el, tipText);
+    return el;
+  }
+
+  function tile(t, d) {
+    const B = be(d);
+    const tired = t.fatigue && t.fatigue.flag;
+    const head = h("div", { class: "aa-tile-h" },
+      h("span", { class: "aa-fmt" }, t.format || "—"),
+      tired ? K.chip("Tired", "attention") : null);
+    const tags = (t.tags || []).slice(0, 3);
+    const el = h("button", { type: "button", class: ["aa-tile", tired && "tired"], role: "listitem", "aria-label": `${t.name}: ${fmt.inr(t.spend)} spend, ROAS ${fmt.roas(t.roas)}`,
+      onclick: () => openDrawer(t, d) },
+      h("div", { class: "aa-tile-pic" }, thumb(t), head),
+      h("div", { class: "aa-tile-b" },
+        h("div", { class: "aa-name", title: t.name }, t.name || "Creative " + t.key),
+        tags.length ? h("div", { class: "aa-tags" }, tags.map((x) => h("span", { class: "aa-tag" }, x)),
+          (t.tags || []).length > 3 ? h("span", { class: "aa-tag more" }, "+" + ((t.tags || []).length - 3)) : null) : null,
+        h("div", { class: "aa-ms" },
+          stat("Spend", fmt.inr(t.spend)),
+          stat("ROAS", fmt.roas(t.roas), roasTone(t.roas, B)),
+          ok(t.profit) ? stat("Profit", fmt.inr(t.profit, { sign: true }), profitTone(t.profit)) : stat("Orders", fmt.num(t.orders)),
+          stat("Hook", pct(t.hook_rate), "", t.video_basis === "lifetime" ? "3-second plays / impressions, over the ad's whole life (no daily plays in these dates)." : "3-second plays / impressions."),
+          stat("Hold", pct(t.hold_rate), "", t.video_basis === "lifetime" ? "ThruPlays / 3-second plays, over the ad's whole life." : "ThruPlays (15 s or the whole video) / 3-second plays."),
+          stat("CTR", pct(t.ctr)),
+          stat("CPM", ok(t.cpm) ? fmt.inr(t.cpm) : "—"),
+          stat("Freq.", ok(t.frequency) ? (+t.frequency).toFixed(1) : "—")),
+        t.d && t.d.length > 1 ? h("div", { class: "aa-spark", html: UI.charts.spark(t.d, { w: 200, h: 22, color: "var(--muted)", fmt: fmt.inr, label: "Spend a day" }) }) : null));
+    UI.hover(el, () => hoverCard(t));
+    return el;
+  }
+
+  function clip(s, n) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+  function hoverCard(t) {
+    const ads = t.ads || [];
+    return [
+      h("div", { class: "t-h" }, t.headline || t.name || "Creative"),
+      t.text ? h("div", { class: "t-p aa-tp" }, clip(t.text, 240)) : null,
+      t.transcript ? h("div", { class: "t-p aa-tp" }, h("i", null, "Said: "), clip(t.transcript, 200)) : null,
+      ads.length ? h("div", { class: "t-p aa-tp" }, `In ${t.n_ads} ${t.n_ads === 1 ? "ad" : "ads"} across ${t.n_campaigns} ${t.n_campaigns === 1 ? "campaign" : "campaigns"}`) : null,
+      ...ads.slice(0, 4).map((a) => h("div", { class: "t-r" }, h("i", null), h("b", null, fmt.inr(a.spend)), h("span", null, clip(`${a.name} · ${a.campaign || ""}`, 60)))),
+      t.fatigue && t.fatigue.flag && t.fatigue.why ? h("div", { class: "t-p aa-tp" }, t.fatigue.why) : null,
+    ];
+  }
+
+  function extLink(href, label) {
+    return h("a", { class: "btn text sm aa-ext", href, target: "_blank", rel: "noopener noreferrer" }, h("span", null, label), svg(I.out));
+  }
+
+  /* ---------------------------------------------------------------- the drawer */
+  function openDrawer(t, d) {
+    const B = be(d);
+    const tags = [{ label: t.format || "Creative", kind: "hold" }, ...(t.fatigue && t.fatigue.flag ? [{ label: "Tired", kind: "warn" }] : [])];
+    UI.drawer({ title: t.name || "Creative", sub: `${fmt.date(d.from)} – ${fmt.date(d.to)} · ${t.n_ads} ${t.n_ads === 1 ? "ad" : "ads"}`, tags, width: "min(720px, 100vw)",
+      body: async (el) => {
+        el.classList.add("aa-dr");
+        const top = h("div", { class: "aa-dr-top" }, thumb(t, true), h("div", { class: "aa-dr-ms" },
+          stat("Spend", fmt.inrFull(t.spend)), stat("ROAS", fmt.roas(t.roas, { exact: true }), roasTone(t.roas, B)),
+          ok(t.profit) ? stat("Profit", fmt.inr(t.profit, { sign: true }), profitTone(t.profit)) : null,
+          stat("Orders", fmt.num(t.orders)), stat("Hook rate", pct(t.hook_rate)), stat("Hold rate", pct(t.hold_rate)),
+          stat("CTR", pct(t.ctr)), stat("CPM", ok(t.cpm) ? fmt.inr(t.cpm) : "—"), stat("Frequency", ok(t.frequency) ? (+t.frequency).toFixed(2) : "—")));
+        const rest = h("div", { class: "aa-dr-rest" });
+        el.replaceChildren(top, rest);
+        UI.skeleton(rest, 4);
+        let x;
+        try { x = await get("creative", { key: t.key }); }
+        catch (e) { rest.replaceChildren(h("p", { class: "aa-muted" }, e.message || "The detail did not load.")); return; }
+        drawDetail(rest, t, x, B);
+      } });
+  }
+
+  function section(title, help, ...kids) {
+    const head = h("h3", { class: "aa-h3" }, title);
+    if (help) head.append(K.help(help));
+    return h("section", { class: "aa-sec" }, head, ...kids);
+  }
+
+  function splitBars(rows, B) {
+    if (!rows || !rows.length) return h("p", { class: "aa-muted" }, "No rows for this creative yet.");
+    const max = Math.max(1, ...rows.map((r) => +r.spend || 0));
+    return h("div", { class: "aa-bars" }, rows.slice(0, 10).map((r) => h("div", { class: "aa-br" },
+      h("span", { class: "aa-bl", title: r.label }, r.label),
+      h("span", { class: "aa-bt" }, h("i", { style: { width: Math.max(2, (100 * (+r.spend || 0)) / max) + "%" } })),
+      h("b", { class: "num" }, fmt.inr(r.spend)),
+      h("span", { class: ["num", "aa-" + roasTone(r.roas, B)] }, (+r.orders || 0) > 0 || ok(r.roas) ? fmt.roas(r.roas) : "—"))));
+  }
+
+  function drawDetail(el, t, x, B) {
+    const kids = [];
+    // the trend: spend, and ROAS against break-even
+    const trend = x.trend || [];
+    if (trend.length > 1) {
+      const a = h("div", { class: "aa-chart" }), b = h("div", { class: "aa-chart" });
+      UI.charts.line(a, [{ name: "Spend", points: trend.map((p) => ({ x: p.date, y: p.spend })) }], { height: 150, yFmt: fmt.inr, label: "Spend a day" });
+      const rp = trend.filter((p) => ok(p.roas));
+      if (rp.length > 1) {
+        const series = [{ name: "ROAS", points: rp.map((p) => ({ x: p.date, y: p.roas })) }];
+        if (B) series.push({ name: "Break-even", kind: "target", points: rp.map((p) => ({ x: p.date, y: B })) });
+        UI.charts.line(b, series, { height: 150, yFmt: (v) => fmt.roas(v), label: "ROAS a day" });
+      }
+      kids.push(section("Daily trend", `From ${fmt.date(x.trend_from)}: at least four weeks, so a change shows against what came before.`, a, rp.length > 1 ? b : null));
+    }
+    // who and where
+    const ag = section("Age and gender", `Meta gives this per ad ${x.age_gender_basis && x.age_gender_basis.startsWith("month") ? "by whole month (" + x.age_gender_basis.replace("month ", "") + ")" : "over the ad's whole life"}.`,
+      splitBars(x.age_gender, B));
+    const cover = ok(x.placement_cover) && x.placement_cover < 0.9
+      ? h("p", { class: "aa-note" }, `Meta's placement split was last pulled before this creative's latest days: it holds ${fmt.pct(x.placement_cover)} of its spend. Resync brings it up to date.`) : null;
+    const pl = section("Placement", "Where it showed, over each ad's whole life (Meta's placement split for ads).", cover, splitBars(x.placement, B));
+    kids.push(h("div", { class: "aa-two" }, ag, pl));
+    // the words
+    const words = [
+      x.headline ? h("p", { class: "aa-hl" }, x.headline) : null,
+      x.text ? h("p", { class: "aa-txt" }, x.text) : null,
+      x.transcript ? h("p", { class: "aa-txt" }, h("span", { class: "aa-ml" }, "Transcript "), x.transcript) : null,
+      x.summary ? h("p", { class: "aa-muted" }, x.summary) : null,
+    ].filter(Boolean);
+    const traits = h("div", { class: "aa-tags" }, [...(x.tags || []), x.hook && x.hook !== "Not tagged" ? "Hook: " + x.hook : null,
+      x.offer && x.offer !== "No offer" ? "Offer: " + x.offer : null, x.product ? "Product: " + x.product : null].filter(Boolean).map((s) => h("span", { class: "aa-tag" }, s)));
+    kids.push(section("Script and words", null, traits, ...(words.length ? words : [h("p", { class: "aa-muted" }, "No words held for this creative.")])));
+    // the ads that use it
+    const ads = x.ads || [];
+    kids.push(section("Used in", null, h("table", { class: "t aa-ads" },
+      h("thead", null, h("tr", null, h("th", null, "Ad"), h("th", null, "Campaign"), h("th", { class: "n" }, "Spend"), h("th", { class: "n" }, "ROAS"), h("th", null, ""))),
+      h("tbody", null, ads.map((a) => h("tr", null,
+        h("td", { "data-label": "Ad" }, a.name, a.status && a.status !== "ACTIVE" ? h("span", { class: "aa-muted" }, " · " + a.status.toLowerCase()) : null),
+        h("td", { "data-label": "Campaign", title: a.campaign }, clip(a.campaign, 46)),
+        h("td", { class: "n num", "data-label": "Spend" }, fmt.inr(a.spend)),
+        h("td", { class: ["n", "num", "aa-" + roasTone(a.roas, B)], "data-label": "ROAS" }, fmt.roas(a.roas)),
+        h("td", null, a.links && a.links.ads_manager ? extLink(a.links.ads_manager, "Open") : null)))))));
+    // links and the brief
+    const L = x.links || {};
+    const brief = h("button", { type: "button", class: "btn primary sm", onclick: () => makeBrief(t) }, "Make a brief from this");
+    K.tip(brief, "Posts a card for the creative strategist on the Agent Board with this creative's numbers, words and splits. Nothing is made or spent.");
+    kids.push(h("div", { class: "aa-acts" }, brief, h("span", { class: "grow" }),
+      L.preview ? extLink(L.preview, "Preview") : L.post ? extLink(L.post, "See the post") : null,
+      L.ads_manager ? extLink(L.ads_manager, "Ads Manager") : null,
+      L.ad_library ? extLink(L.ad_library, "Meta Ad Library") : null));
+    el.replaceChildren(...kids);
+  }
+
+  function makeBrief(t) {
+    const note = h("textarea", { class: "aa-note-in", rows: 3, placeholder: "Anything the strategist should know (optional)", "aria-label": "Note for the brief" });
+    UI.modal({ title: "Make a brief from this", body: (el) => el.append(h("p", { class: "aa-muted" }, `A creative brief card for "${t.name}" goes to the creative strategist on the Agent Board.`), note),
+      actions: [{ label: "Cancel" }, { label: "Post the brief", kind: "primary", onClick: async ({ close }) => {
+        try {
+          const r = await S.ctx.api("/api/desk/ad_analytics/brief", { method: "POST", body: { key: t.key, ...dates(), note: note.value } });
+          if (r && r.ok === false) { toast(r.error || "The brief was not posted.", "err"); return false; }
+          toast("Brief posted to the Agent Board.", "ok", { action: { label: "Open board", onClick: () => { location.hash = "#board"; } } });
+          close();
+        } catch (e) { toast(e.message, "err"); }
+        return false;
+      } }] });
+  }
+
+  /* ================================================================ Combine */
+  const pairKey = (a, b) => [a, b].sort().join("|");
+  async function drawCombine(body, my) {
+    const base = await get("creatives", {});            // shares the cache with Creatives; carries dims and break-even
+    if (my !== S.token) return;
+    const dims = (base.dims && base.dims.list) || [];
+    const cant = (base.dims && base.dims.cant) || {};
+    const ids = dims.map((d) => d.id);
+    if (!ids.includes(S.x)) S.x = ids[0];
+    if (!ids.includes(S.y) || S.y === S.x || cant[pairKey(S.x, S.y)]) S.y = ids.find((i) => i !== S.x && !cant[pairKey(S.x, i)]);
+
+    const pickRow = (label, which) => h("div", { class: "aa-dims", role: "group", "aria-label": label },
+      h("span", { class: "aa-ml" }, label),
+      dims.map((d) => {
+        const other = which === "x" ? S.y : S.x;
+        const why = d.id === other ? "Already picked on the other side." : cant[pairKey(d.id, other)] || null;
+        const on = (which === "x" ? S.x : S.y) === d.id;
+        const b = h("button", { type: "button", class: ["aa-dim", on && "on", why && "off"], "aria-pressed": String(on), "aria-disabled": why ? "true" : null,
+          onclick: () => { if (why || on) return; S[which] = d.id; store.set("aib-aa-" + which, d.id); render(S.el, S.ctx); } }, d.label);
+        K.tip(b, why ? { title: `${d.label}: can't pair`, body: why } : { title: d.label, body: d.help });
+        return b;
+      }));
+    const pickers = h("div", { class: "aa-pick" }, pickRow("Columns", "x"), pickRow("Rows", "y"));
+    const holder = h("div", { class: "aa-heat-wrap" });
+    const card = K.card({ id: "aa-combine", title: "Combine", help: "Pick any two traits. Each cell is the spend, ROAS, profit or orders where both meet. Cells with little spend or few orders are dimmed: too thin to act on.",
+      sub: `${fmt.date(base.from)} – ${fmt.date(base.to)}`, body: (b) => b.append(pickers, holder), cls: "aa-card" });
+    body.replaceChildren(card);
+    UI.skeleton(holder, 5);
+    const r = await get("combine", { x: S.x, y: S.y });
+    if (my !== S.token) return;
+    drawHeat(holder, r, dims);
+  }
+
+  function drawHeat(el, r, dims) {
+    const lab = (id) => (dims.find((d) => d.id === id) || {}).label || id;
+    if (!r.ok) { K.emptyState(el, { art: "chart", title: r.why || "These two can't be combined." }); return; }
+    if (!r.cells || !r.cells.length) { K.emptyState(el, { art: "chart", title: "No rows for these two in the dates.", hint: (r.notes || []).join(" ") }); return; }
+    const B = ok(r.breakeven_roas) ? +r.breakeven_roas : null;
+    const moneyHidden = !ok(r.total && r.total.profit) && !B;
+    const allowed = METRICS.filter((m) => !(r.no_sales && m.value !== "spend") && !(moneyHidden && m.value === "profit"));
+    if (!allowed.some((m) => m.value === S.metric)) S.metric = "spend";
+    const grid = h("div", { class: "aa-heat-scroll" });
+    const seg = K.seg(allowed, S.metric, (v) => { S.metric = v; store.set("aib-aa-metric", v); paint(); }, { small: true, label: "Show" });
+    const legend = h("div", { class: "aa-leg" });
+    const head = h("div", { class: "aa-heat-h" }, seg.el, h("span", { class: "grow" }), legend);
+    const notes = [r.basis ? `Basis: ${r.basis}.` : null, ...(r.notes || [])].filter(Boolean);
+    el.replaceChildren(head, grid, notes.length ? h("ul", { class: "aa-notes" }, notes.map((n) => h("li", null, n))) : null);
+
+    const at = new Map(r.cells.map((c) => [c.x + ":" + c.y, c]));
+    const maxSpend = Math.max(1, ...r.cells.map((c) => +c.spend || 0));
+    const totalSpend = (r.total && +r.total.spend) || r.cells.reduce((a, c) => a + (+c.spend || 0), 0);
+    const maxOrders = Math.max(1, ...r.cells.map((c) => +c.orders || 0));
+    const maxProfit = Math.max(1, ...r.cells.map((c) => Math.abs(+c.profit || 0)));
+    function look(c) {
+      const m = S.metric;
+      if (m === "spend") return { text: fmt.inr(c.spend), bg: `color-mix(in srgb, var(--text) ${Math.round(4 + 30 * (+c.spend || 0) / maxSpend)}%, transparent)` };
+      if (m === "orders") return { text: ok(c.orders) ? fmt.num(c.orders) : "—", bg: `color-mix(in srgb, var(--text) ${Math.round(4 + 30 * (+c.orders || 0) / maxOrders)}%, transparent)` };
+      if (m === "roas") {
+        if (!ok(c.roas)) return { text: "—", bg: "transparent" };
+        const tone = B ? (c.roas >= B ? "--pos" : "--neg") : null;
+        const k = B ? Math.min(1, Math.abs(c.roas - B) / B) : 0;
+        return { text: fmt.roas(c.roas), bg: tone ? `color-mix(in srgb, var(${tone}) ${Math.round(8 + 32 * k)}%, transparent)` : "transparent" };
+      }
+      if (!ok(c.profit)) return { text: "—", bg: "transparent" };
+      return { text: fmt.inr(c.profit, { sign: true }), bg: `color-mix(in srgb, var(${c.profit >= 0 ? "--pos" : "--neg"}) ${Math.round(8 + 32 * Math.abs(c.profit) / maxProfit)}%, transparent)` };
+    }
+    function tipFor(c) {
+      return UI.tip.rows(`${r.cols[c.x]} · ${r.rows[c.y]}`, [
+        { value: fmt.inrFull(c.spend), name: "spend" },
+        ok(c.orders) ? { value: fmt.num(c.orders), name: "orders" } : null,
+        ok(c.roas) ? { value: fmt.roas(c.roas, { exact: true }), name: B ? `ROAS (break-even ${fmt.roas(B, { exact: true })})` : "ROAS" } : null,
+        ok(c.profit) ? { value: fmt.inr(c.profit, { sign: true }), name: "profit after ads" } : null,
+        c.thin ? { value: "Thin", name: "too little spend or too few orders to act on" } : null,
+      ].filter(Boolean));
+    }
+    function totalText(t) {
+      if (!t) return "—";
+      if (S.metric === "roas") return fmt.roas(t.roas);
+      if (S.metric === "spend") return fmt.inr(t.spend);
+      return "";
+    }
+    function paint() {
+      legend.replaceChildren(...(S.metric === "roas" && B ? [h("span", { class: "aa-key pos" }), h("span", null, `≥ ${fmt.roas(B, { exact: true })}`), h("span", { class: "aa-key neg" }), h("span", null, "below")]
+        : S.metric === "profit" ? [h("span", { class: "aa-key pos" }), h("span", null, "profit"), h("span", { class: "aa-key neg" }), h("span", null, "loss")]
+          : [h("span", { class: "aa-key ink" }), h("span", null, "darker = more")]));
+      const table = h("table", { class: "aa-heat wide" },
+        h("thead", null, h("tr", null, h("th", { class: "aa-corner" }, `${lab(r.y)} \\ ${lab(r.x)}`),
+          r.cols.map((c, i) => h("th", { scope: "col", title: c }, h("span", null, c), h("small", { class: "num" }, totalText(r.col_totals && r.col_totals[i])))))),
+        h("tbody", null, r.rows.map((row, yi) => h("tr", null,
+          h("th", { scope: "row", title: row }, h("span", null, row), h("small", { class: "num" }, totalText(r.row_totals && r.row_totals[yi]))),
+          r.cols.map((col, xi) => {
+            const c = at.get(xi + ":" + yi);
+            if (!c) return h("td", { class: "aa-c empty" }, "");
+            const L = look(c);
+            // spend is never "thin" for want of orders: only a sliver of the spend dims it; return metrics dim on c.thin
+            const dim = S.metric === "spend" ? (+c.spend || 0) < 0.02 * totalSpend : c.thin;
+            const td = h("td", { class: ["aa-c", "num", dim && "thin"], style: { background: L.bg }, tabindex: "0" }, L.text);
+            UI.hover(td, () => tipFor(c));
+            return td;
+          })))));
+      grid.replaceChildren(table);
+    }
+    paint();
+  }
+
+  window.SCREENS.push({ id: "ads", label: "Ad Analytics", icon: ICON, render, dates: true, about: ABOUT,
+    keywords: "ad analytics creatives gallery thumbnails hook hold rate fatigue combine heat grid ad library brief" });
 })();

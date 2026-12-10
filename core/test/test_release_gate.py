@@ -100,14 +100,21 @@ def test_stage_10_structure_and_action(synth_brand: Path):
 
 
 def test_stages_13_14_15_agent_os_loop(synth_brand: Path):
+    # PRD 21: a GET only reads; the cycle runs on a button (run-cycle, the board's propose) or nightly
+    ov0 = agents_os_routes.agents_overview(synth_brand, {}, {})
+    assert ov0["loop"].get("never_run") and not (synth_brand / "outputs" / "agents_os" / "daily_loop.json").exists()
+    agents_os_routes.agents_run_cycle(synth_brand, {}, {"by": "owner"})
     ov = agents_os_routes.agents_overview(synth_brand, {}, {})
     actions = ov["loop"]["prioritized_actions"]
     assert actions, "Expected synthesized specialist proposals"
-    sim = actions[0]["simulator_reply"]
-    assert "predicted_roas_30d" in sim
-    assert "predicted_roas_90d" in sim
-    assert "profit_p20" in sim and "profit_p80" in sim
-    assert "fatigue_half_life_days" in sim
+    sims = [a["simulator_reply"] for a in actions if a.get("simulator_reply")]
+    assert sims
+    for sim in sims:      # a forecast where the Simulator has one; otherwise it says so (no made-up numbers)
+        if sim.get("available"):
+            assert "predicted_roas_30d" in sim and "predicted_roas_90d" in sim
+            assert "profit_p20" in sim and "profit_p80" in sim and "fatigue_half_life_days" in sim
+        else:
+            assert "predicted_roas_30d" not in sim and sim.get("summary")
 
     # Stage 14: Deliver brief & parse natural-language reply
     deliv = agents_os_routes.agents_comms_deliver(synth_brand, {"role": "founder", "dry_run": True}, {})

@@ -967,12 +967,12 @@ def _query_openai_web(api_key: str, query: str) -> dict:
 
 
 def _query_gemini_search(api_key: str, query: str) -> dict:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={urllib.parse.quote(api_key)}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     payload = {
         "contents": [{"parts": [{"text": query}]}],
         "tools": [{"google_search": {}}],
     }
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
     st, raw, _, _ = _call_fetcher(None, url, payload=payload, headers=headers, method="POST", timeout=30)
     if st < 200 or st >= 300:
         return {"status": "error", "error": f"Gemini HTTP {st}: {raw.decode('utf-8', errors='replace')[:200]}"}

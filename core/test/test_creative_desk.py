@@ -372,22 +372,32 @@ def test_video_6_stage_pipeline_5s_beats_and_render(tmp_path):
 def test_influencer_discovery_analysis_deals_and_contracts(tmp_path):
     root = _seed_example_brand(tmp_path / "example-brand")
 
-    # 1. Offline discovery
+    # 1. No scraper connected: nothing is made up, the run says so
     disc = creative_desk.discover_creators(root, niche="commute coffee", platform="instagram", min_followers=10000, max_followers=80000, limit=5)
-    assert disc["ok"] is True and len(disc["creators"]) == 5
-    assert all(10000 <= c["followers"] <= 80000 for c in disc["creators"])
+    assert disc["ok"] is False and disc["status"] == "no_scraper" and disc["creators"] == []
+    assert "Connect a scraper" in disc["message"]
+    assert creative_desk.get_influencers_state(root)["creators"] == []
 
-    # 2. Mocked Apify discovery
-    (root / ".env").write_text("APIFY_API_KEY=apify-test\n", encoding="utf-8")
+    # 2. Mocked Apify discovery: the creator comes from the actor's answer, with its source URL and read time
+    (root / ".env").write_text("APIFY_API_KEY=apify-test-key\n", encoding="utf-8")
+    from core.connect import scrapers
+    scrapers.save_settings(root, provider="apify")
 
     def mock_apify(url, payload=None, headers=None, method="POST"):
+        assert "apify-test-key" not in url and headers["Authorization"] == "Bearer apify-test-key"
         return 200, json.dumps([
-            {"username": "daily_brew_tester", "fullName": "Aarav Tester", "followersCount": 32000, "engagementRate": 4.9, "biography": "Honest coffee tumbler reviews \u2014 daily gear"}
+            {"username": "daily_brew_tester", "fullName": "Aarav Tester", "followersCount": 32000, "biography": "Honest coffee tumbler reviews — daily gear",
+             "url": "https://www.instagram.com/daily_brew_tester/"}
         ]).encode(), "application/json"
 
-    disc_live = creative_desk.discover_creators(root, niche="tumbler", fetcher=mock_apify)
+    disc_live = creative_desk.discover_creators(root, niche="tumbler", fetcher=mock_apify, post_to_board=False)
     assert disc_live["source"] == "apify"
-    assert disc_live["creators"][0]["handle"] == "@daily_brew_tester"
+    c0 = disc_live["creators"][0]
+    assert c0["handle"] == "@daily_brew_tester" and c0["followers"] == 32000
+    assert c0["source_url"] == "https://www.instagram.com/daily_brew_tester/" and c0["fetched_at"]
+    assert "engagement_rate" not in c0   # no posts were returned, so no engagement figure
+    (root / ".env").unlink()
+    scrapers.save_settings(root, provider="firecrawl")
 
     # 3. Handle analysis & SKU matching (French press vs Tumbler)
     an = creative_desk.analyze_creator_and_script(
@@ -532,7 +542,7 @@ def test_import_media_buyer_idea_and_desk_routes_roundtrip(tmp_path):
 
     # 4. Influencers route round-trips + contract 3-tuple download
     i_disc = desk_routes.handle_post(root, "desk/creative/influencers/discover", {"niche": "coffee", "limit": 3}, {"by": "owner"})
-    assert len(i_disc["creators"]) == 3
+    assert i_disc["creators"] == [] and i_disc["status"] == "no_scraper"
     i_an = desk_routes.handle_post(root, "desk/creative/influencers/analyze", {"handle_or_url": "@coffee_route"}, {"by": "owner"})
     assert i_an["ok"] is True
     i_dl = desk_routes.handle_post(root, "desk/creative/influencers/deal", {"handle": "@coffee_route", "fee": 6000, "status": "contracted"}, {"by": "owner"})
@@ -547,7 +557,9 @@ def test_import_media_buyer_idea_and_desk_routes_roundtrip(tmp_path):
     assert "\u2014" not in md_bytes.decode("utf-8") and "\u2014" not in html_bytes.decode("utf-8")
 
     i_state = desk_routes.handle_get(root, "desk/creative/influencers/state", {}, {"by": "owner"})
-    assert len(i_state["deals"]) >= 2
+    # the idea made a creator brief, not a deal with a made-up handle: only the owner's deal is in the CRM
+    assert [d["handle"] for d in i_state["deals"]] == ["@coffee_route"]
+    assert any(a.get("source") == "idea_brief" and a.get("handle") == "" for a in i_state["analyses"])
 
 
 def test_cross_platform_static_and_video_google_and_both(tmp_path):

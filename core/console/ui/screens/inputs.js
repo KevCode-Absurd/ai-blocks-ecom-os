@@ -92,7 +92,7 @@
       UI.charts.line(box, [
         { name: `${t.name} per ${t.unit}`, color: "var(--c1)", points: pts },
         { name: `${w}-point average`, color: "var(--s4)", points: avg }],
-      { yFmt: (v) => fmt.inr(v), height: 280, yMin: Math.min(...pts.map((p) => p.y)) * 0.98, label: `${t.name} price per ${t.unit}`, legend: true });
+      { yFmt: (v) => fmt.inr(v), height: 280, yMin: Math.min(...pts.map((p) => p.y)) * 0.98, label: `${t.name} price per ${t.unit}`, legend: true, dualAxis: false });
     };
     st.mat = st.mat || (d.trends[0] || {}).key;
     const tools = [matSeg(d, st.mat, (v) => { st.mat = v; draw(); }),
@@ -218,7 +218,7 @@
     UI.charts.line(box, [
       { name: "Unhedged (market cost)", color: "var(--s4)", points: hv.days.map((r) => ({ x: r.date, y: r.unhedged })) },
       { name: "Hedged", color: "var(--c1)", points: hv.days.map((r) => ({ x: r.date, y: r.hedged })) }],
-    { yFmt: (v) => fmt.inr(v), height: 220, label: "Daily gross profit, hedged and unhedged", legend: true });
+    { yFmt: (v) => fmt.inr(v), height: 220, label: "Daily gross profit, hedged and unhedged", legend: true, dualAxis: false });
     box.append(h("ul", { class: "ic-hlist" }, hv.hedges.map((x) => h("li", null, h("b", null, x.name), h("span", null, `${qty(x.quantity, x.qty_unit)} at ${price(x.locked_rate)}`),
       h("span", { class: "num muted" }, `${fmt.date(x.start, { year: true })} to ${fmt.date(x.end, { year: true })}`), h("span", { class: "ic-st" }, x.status),
       n(money(x.gp_effect), `Gross profit from this hedge on the days in the data: covered quantity used ${qty(x.used, x.qty_unit)}, market price minus the locked rate.`)))));

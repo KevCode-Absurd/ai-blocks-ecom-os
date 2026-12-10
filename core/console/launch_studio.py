@@ -89,7 +89,7 @@ def _gemini_json(
     if not key:
         return None
     for model in (models or GEMINI_MODELS):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         ml = str(model or "").lower()
         use_tb = thinking_budget is not None and any(k in ml for k in ("gemini-4", "gemini-3", "2.5"))
         attempts = [True, False] if use_tb else [False]
@@ -98,7 +98,7 @@ def _gemini_json(
             if with_tb:
                 gc["thinkingConfig"] = {"thinkingBudget": int(thinking_budget)}
             payload = json.dumps({"contents": [{"parts": parts}], "generationConfig": gc}).encode("utf-8")
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": key}, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     raw = json.loads(r.read().decode("utf-8", "replace"))
@@ -138,8 +138,8 @@ def _gemini_text(
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens},
     }).encode("utf-8")
     for model in (models or GEMINI_MODELS):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(key)}"
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": key}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = json.loads(r.read().decode("utf-8", "replace"))

@@ -867,7 +867,7 @@
       hdNode,
       numsWrap,
       h("div", { class: "k-tside" }, st,
-        noteText.length ? h("span", { class: "k-tnote" }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
+        noteText.length ? h("span", { class: "k-tnote", title: noteText.join(" · ") }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
         act || more || toolList.length || editBtn
           ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null, ...toolList, editBtn)
           : null));

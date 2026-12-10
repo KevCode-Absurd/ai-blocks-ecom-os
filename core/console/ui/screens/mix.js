@@ -167,7 +167,7 @@
       line() {
         const series = [{ name: "Store sold", points: roll(D, "store_revenue"), color: "var(--c1)", area: true }, { name: "Meta says", points: roll(D, "meta_claimed_value"), color: "var(--s5)" }];
         if (w30.utm_meta_orders) series.push({ name: "Store tags as Meta", points: roll(D, "utm_meta_revenue"), color: "var(--s3)" });
-        window.UI.charts.line(box, series, { yFmt: (v) => fmt.inr(v), height: 260, label: "Meta's claimed sales and the store's real sales, 7-day totals" });
+        window.UI.charts.line(box, series, { yFmt: (v) => fmt.inr(v), height: 260, label: "Meta's claimed sales and the store's real sales, 7-day totals", dualAxis: false });
       },
       dots() {
         K.charts.scatter(box, D.filter((r) => ok(r.store_revenue) && ok(r.meta_claimed_value)).map((r) => ({ x: r.store_revenue, y: r.meta_claimed_value, label: `${window.UI.fmt.weekday(r.date)} ${window.UI.fmt.date(r.date)}`,

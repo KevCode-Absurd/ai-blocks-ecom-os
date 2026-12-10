@@ -127,6 +127,10 @@ def insight_entity(level: str, fields: list[str], breakdowns: list[str], row: di
             e[f] = row.get(f"{lv}_name")
         else:
             e[f] = row.get(f)
+    # Ad days: the connector has no ad-level 3-second plays, so its plan asks for the cost per 3-second play and
+    # meta_mcp derives them. Graph has the exact count in `actions` (video_view): send it too, and it wins.
+    if lv == "ad" and "cost_per_video_view" in fields and "3_second_video_plays" not in fields:
+        e["3_second_video_plays"] = _action(row, "actions", ACTION_TYPES["3_second_video_plays"])
     return e
 
 

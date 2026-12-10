@@ -311,6 +311,12 @@ A short brief on one campaign, right in its row.
 
 **How to use it.** Click Analyse for the quick read. Click Full analysis to open the [Analysis](#analysis) screen for that campaign. Click [Explain with AI](#explain-ai) for the same facts as prose.
 
+## Ad Analytics {#ad-analytics}
+
+Every creative you ran, with its picture or video, spend, sales, hook rate (how many people watched the first 3 seconds) and hold rate (how many kept watching), and the tags that describe it: format, type (founder, gifting, product), hook and offer. Hover a creative to read its script and see which ads use it; the link opens it in Meta's Ad Library.
+
+Combine crosses any two cuts, such as placement by age or age by gender, so you can see where the money works. Cuts Meta does not report together are not offered. Numbers come from the warehouse: the nightly pull adds only yesterday and today, and pictures are fetched only for creatives that are new. Nothing here pulls from Meta when you open it.
+
 ## Analysis {#analysis}
 
 What is working inside a campaign, or across the account. Sections come in order of money at stake. Each card has one chart, one takeaway, the top 3 findings, a Detail table and Explain with AI.
@@ -953,9 +959,21 @@ Rank what the agent aims for and set the lines it may never cross.
 
 **How to use it.** Replay a goal on the past year before you adopt it. See [The goal](#goal).
 
+### Board {#screen-board}
+
+The first place in the console. Every proposal from every desk (Meta, Google, creative, retention, stock and the rest) is a card here, in one of five columns: proposed, approved, running, done and rejected. The desks have no approve buttons of their own; they post cards here.
+
+**How to use it.** Open a card to see its evidence, the money at stake and how to undo it, then approve or reject. Nothing reaches an ad account, store or inbox without your yes. The Board's other tabs: Agents (who does what and when), Always-on (the schedule and the morning brief) and Approval channels (email, Slack, WhatsApp or Teams). Old links to Actions or Agent Command open here.
+
+### Refreshing numbers {#refresh-rule}
+
+Opening a screen never pulls from Meta, the store or an AI model. Screens read what is already saved. New numbers come from the nightly job, the always-on schedule, or the Refresh button on the top bar.
+
+**How to use it.** Click Refresh when you need today's numbers now. A plain click pulls at most once every 15 minutes; Shift-click (or Full Sync in its right-click menu) pulls anyway. Heavy checks (the stock read, the Brand Brain and coherence pulse, the technical SEO audit) run only when you click their own button.
+
 ### Agent {#screen-agent}
 
-The always-on agent: where it is in its loop, what wakes it next, and what it has learned.
+The always-on agent (Board > Always-on): where it is in its loop, what wakes it next, and what it has learned.
 
 **How to use it.** Ask it questions or tell it facts to keep. It never changes the ad account from here.
 
@@ -973,13 +991,13 @@ How the agent's changes reach you for a yes: email, Slack, WhatsApp or Teams.
 
 ### Actions {#screen-actions}
 
-The agent's proposed changes, biggest money first.
+The old Action Queue is now the [Board](#screen-board). Links to Actions open the Board.
 
-**How to use it.** Approve, or reject with a reason it learns from. Nothing reaches the ad account without your yes.
+**How to use it.** Approve, or reject with a reason it learns from, on the Board. Nothing reaches the ad account without your yes.
 
 ### Ads {#screen-ads}
 
-Every campaign, ad set and ad over the last 7 days.
+Meta Ads > Ad Analytics > Creatives (it was called Ad Library). Every ad over the last 7 days, shown as its picture or video with its numbers. Breakdowns, the other view in Ad Analytics, splits results by placement, age, gender, region and creative element.
 
 **How to use it.** See what is on, where spend went, how returns are spread, and pause or turn on each one.
 
@@ -1033,7 +1051,7 @@ Is the agent getting better?
 
 ### Setup {#screen-setup}
 
-How far this brand is from a working agent: every step in order and the next command to run.
+Settings > Brand setup > Brand details. How far this brand is from a working agent: every step in order and the next command to run.
 
 **How to use it.** Work down the list. An agency sees each brand's progress.
 
@@ -1126,9 +1144,17 @@ Grow repeat customer revenue across Email, Automated Flows, SMS, WhatsApp, and P
 
 ### Coherence Loop {#coherence-loop}
 
-Located inside **Brand Brain > Coherence Loop**. Compares live Ads, Landing Pages, Emails, and SEO pages against your Brand Brain so offers, prices, shipping promises, and claims stay aligned across the entire funnel.
+Located inside **Brand Brain > Coherence**. Compares live Ads, Landing Pages, Emails, and SEO pages against your Brand Brain so offers, prices, shipping promises, and claims stay aligned across the entire funnel.
+
+### Add a brand {#add-brand}
+
+Settings > Brand setup > Add a brand is the one way to add a brand. "+ Add a new brand" in the brand menu, on Brand details and on the Agency's Brand Portfolio all open it.
+
+**How we work it out.** Four steps: the brand (name, website, currency, market, and whether it sells gold or silver jewellery), its connections (Meta, the store and shipping), its real costs, then a review. Costs are asked for as they are, not as one margin guess: where product costs live (a Google Sheet link, a CSV, the store's cost field), the gold rate per 10 g and its date for jewellery, the prepaid discount and what it applies to, and the break-even ROAS if you know it. They are saved to the brand's files and its economics.
+
+**How to use it.** Finish the four steps, then open the new brand or stay on the current one. Adding a brand never starts the agents; they run once you switch them on for it.
 
 ### Agency and CRM {#agency-crm}
 
-Located inside **Agency & CRM**. Combines the Multi-Brand Portfolio Matrix (1-click workspace switching across clients) with full Agency Sales CRM: Sales Today, Pipeline, Sales Calls & Scorecards, Rep Coaching, Sales Learning, Contracts, Client Onboarding, and Access Checklists.
+Located inside **Agency**. Combines the Brand Portfolio (every brand's 30-day spend per currency, Meta ROAS, broken connections and cards waiting, with one-click switching) with the Agency Sales CRM: Sales Today, Pipeline, Sales Calls & Scorecards, Rep Coaching, Sales Learning, Contracts, Client Onboarding, and Access Checklists.
 
