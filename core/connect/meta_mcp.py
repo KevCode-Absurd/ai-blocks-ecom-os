@@ -611,6 +611,21 @@ def _entities(raw: dict) -> list[dict]:
     return json.loads(e) if isinstance(e, str) else (e or [])
 
 
+def _said_empty(raw: dict) -> bool:
+    """Meta answered, with an empty list (no delivery), rather than an error or a reply we could not read."""
+    try:
+        r = raw["result_raw"]
+        r = json.loads(r) if isinstance(r, str) else r
+        return isinstance(r, dict) and "ad_entities" in r and not r.get("error") and _entities(raw) == []
+    except Exception:
+        return False
+
+
+def _days(since: str, until: str) -> list[str]:
+    a, b = date.fromisoformat(str(since)[:10]), date.fromisoformat(str(until)[:10])
+    return [(a + timedelta(days=i)).isoformat() for i in range((b - a).days + 1)]
+
+
 def video_3s_from_cost(spend, cost_per_3s) -> float | None:
     """An ad's 3-second plays from its spend and Meta's cost per 3-second play (the connector has no ad-level count)."""
     sp, c = _num(spend), _num(cost_per_3s)
@@ -772,7 +787,9 @@ def ingest_placement_daily(meta: Path, raws: list[dict], tolerance: float = 0.00
         df = df.drop_duplicates(spec["key"], keep="last")
         p = pd.to_numeric(df.spend, errors="coerce").fillna(0).groupby(df.date_start).sum()
         short = {d for d, v in c.items() if win["since"] <= d <= win["until"] and v > 0 and p.get(d, 0) < v * (1 - tolerance)}
-        r = merge_rows(meta / spec["file"], df, spec["key"], window=(win["since"], win["until"]), window_col="date_start")
+        # an empty reply (nothing delivered) keeps what the file holds and lets the rest of the sync go on
+        r = merge_rows(meta / spec["file"], df, spec["key"], window=(win["since"], win["until"]), window_col="date_start") \
+            if len(df) else {"added": 0, "changed": 0, "dropped": 0}
         for k in ("added", "changed", "dropped"):
             stats[k] += r[k]
         stats["short_days"] += sorted(short)
@@ -854,7 +871,8 @@ def ingest(brand_root: Path, download=None, today: date | None = None, archive: 
         if item == "ad_rankings":
             rows = [r for raw in raws for r in ranking_rows(raw)]
             df = pd.DataFrame(rows, columns=RANKING_COLS)
-            stats[item] = merge_rows(meta / spec["file"], df, spec["key"])
+            stats[item] = merge_rows(meta / spec["file"], df, spec["key"]) if len(df) else \
+                {"added": 0, "changed": 0, "dropped": 0, "empty_reply": True}
             continue
         if item == "ad_daily":  # ads come in batches with their own windows, and the connector can pad with zeros
             stats[item] = ingest_ad_daily(meta, raws)
@@ -867,7 +885,18 @@ def ingest(brand_root: Path, download=None, today: date | None = None, archive: 
             else raws[0]["input"]["time_range"]
         df = pd.DataFrame(rows)
         if df.empty:
-            df = pd.DataFrame(columns=DAILY_COLS + spec["extra"])
+            # Meta sends no rows for days nothing delivered (every campaign paused). An empty pull must never empty
+            # a window, and must not stop the rest of the sync either (10 Dec: a brand paused every campaign, the
+            # empty reply failed every warehouse update, and the store orders stopped landing with it).
+            # The account's own days are a real 0 when Meta answered with an empty list: write them as 0 so the day
+            # can settle. Other levels keep what they hold.
+            closed = [d for d in _days(win["since"], win["until"]) if d < str(today or date.today())]
+            if item == "account_daily" and closed and all(_said_empty(r) for r in raws):
+                df = pd.DataFrame([{**{c: "0" for c in DAILY_COLS}, "date_start": d, "date_stop": d, "month": d[:7],
+                                    "roas": "", "cost_per_purchase": "", "frequency": ""} for d in closed])
+            else:
+                stats[item] = {"added": 0, "changed": 0, "dropped": 0, "empty_reply": True}
+                continue
         stats[item] = merge_rows(meta / spec["file"], df, spec["key"], window=(win["since"], win["until"]), window_col="date_start")
         if item == "campaign_daily_repair":
             # Fetched again and still short: the missing spend sits in a campaign the connector no longer lists

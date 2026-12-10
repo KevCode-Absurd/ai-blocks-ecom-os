@@ -856,7 +856,7 @@ def settle(root: Path, day: date | None = None) -> dict:
     store_to = str(store_to)[:10] if store_to else None
     if not meta_to or meta_to < ys:
         reasons.append(f"Meta has days only up to {meta_to or 'none'}")
-    if not store_to or store_to < ys:
+    if (not store_to or store_to < ys) and not _store_quiet(root, ys, store_to):
         reasons.append(f"store orders only up to {store_to or 'none'}")
     v = {}
     try:
@@ -876,6 +876,30 @@ def settle(root: Path, day: date | None = None) -> dict:
     tmp.write_text(json.dumps(out, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     tmp.replace(p)
     return out
+
+
+def _store_quiet(root: Path, ys: str, store_to: str | None) -> bool:
+    """A day with no store orders is a real quiet day, not missing data, when a store pull landed after the day ended
+    and the warehouse already holds every order that pull brought (10 Dec: a brand had its ads paused and a single
+    order in four days, and the brief kept saying the numbers were not final)."""
+    st = state(root)
+    fresh = any(str((st.get(k) or {}).get("started") or "")[:10] > ys and ((st.get(k) or {}).get("store") or {}).get("landed")
+                for k in ("quick", "nightly"))
+    if not fresh or not store_to:
+        return False
+    f = root / "inputs" / "orders.csv"
+    if not f.exists():
+        return False
+    try:
+        import pandas as pd
+        o = pd.read_csv(f, dtype=str)
+        if "owner_test" in o.columns:     # the owner's test orders never reach the warehouse
+            o = o[o["owner_test"].fillna("").str.lower() != "true"]
+        newest = o["created_at"].dropna().str[:10]
+        newest = newest[newest <= ys].max() if len(newest) else None
+    except Exception:
+        return False
+    return not newest or str(newest) <= store_to
 
 
 # ------------------------------------------------------------------ the public runs (the worker calls these)

@@ -187,8 +187,18 @@ def collect(root: Path, con=None) -> list[dict]:
                           "facts": {"brand": brand, **(it.get("facts") or {}), "why": it.get("why", "")}})
     # what the always-on agent noticed (the gate's digest) and notes that waited for the brief
     if con is not None:
-        for row in con.execute("SELECT id, kind, text, money FROM digest WHERE sent_at IS NULL ORDER BY money DESC, id").fetchall():
+        rows = con.execute("SELECT id, kind, text, money FROM digest WHERE sent_at IS NULL ORDER BY money DESC, id").fetchall()
+        # The same notice raised on two days ("Meta data is 4 days old", then "5 days old") is one thing: keep the
+        # newest, and still mark the older one sent with this brief.
+        same = lambda row: (row["kind"], re.sub(r"\d+", "#", (row["text"].strip().splitlines() or [""])[0]))
+        newest: dict[tuple, int] = {}
+        for row in rows:
+            newest[same(row)] = max(newest.get(same(row), 0), row["id"])
+        for row in rows:
             first = row["text"].strip().splitlines()[0][:400]
+            if newest[same(row)] != row["id"]:
+                items.append({"id": f"notice-{row['id']}", "kind": "skip", "digest_id": row["id"]})
+                continue
             r = notice_rubric(row["money"] or 0, False)
             items.append({"id": f"notice-{row['id']}", "agent": "Always-on watch", "kind": "notice", "needs_yes": False,
                           "you_do_it": False, "title": first[:120], "rubric": r, "card": {"title": first[:120], "why": first},

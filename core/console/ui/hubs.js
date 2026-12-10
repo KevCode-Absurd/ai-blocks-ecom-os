@@ -362,6 +362,17 @@
     wizard: "onboarding",
   };
 
+  /* Tabs that belong to one kind of brand. The same rule as the screen's own when(), known BEFORE its code loads, so a
+     tab is hidden from the start instead of vanishing after its first visit (10 Dec: CRM tabs and Founder P&L went one
+     by one as you clicked them). Keep in step with the when() in each screen file. */
+  const AGENCY_ONLY = (s) => !!(s && s.brand && s.brand.install === "agency");
+  const FOUNDER_ONLY = (s) => !!(s && s.brand && s.brand.founder_mode);
+  const TAB_WHEN = {
+    founder: FOUNDER_ONLY, "founder-stock": FOUNDER_ONLY,
+    "crm-today": AGENCY_ONLY, "crm-pipeline": AGENCY_ONLY, "crm-calls": AGENCY_ONLY, "crm-reps": AGENCY_ONLY,
+    "crm-learning": AGENCY_ONLY, "crm-contracts": AGENCY_ONLY, "crm-onboarding": AGENCY_ONLY,
+  };
+
   /* ------------------------------------------------------------------ Build fast lookup indexes */
   const HUB_BY_ID = new Map();
   const ROUTE_MAP = new Map();   // any screenId -> { hub, primaryTab, leafTab }
@@ -678,5 +689,6 @@
       prefetchScreen(screenId);
     },
     renderHub,
+    whenFor: (id) => TAB_WHEN[id] || null,
   };
 })();

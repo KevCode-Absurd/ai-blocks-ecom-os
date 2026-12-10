@@ -141,3 +141,21 @@ def test_no_pull_on_open():
     assert "/api/desk/agents/overview" not in bo and "quickApprove" not in bo and "#actions" not in bo
     seo = (UI / "screens" / "seo_audit.js").read_text(encoding="utf-8")
     assert 'reloadState(fresh = false)' in seo
+
+
+def test_every_screen_with_its_own_when_rule_is_known_before_it_loads():
+    """10 Dec: a tab whose screen sets when() vanished only after its first visit (CRM tabs, Founder P&L). hubs.js
+    TAB_WHEN must name every such screen with the same rule, so lib.js's tabOff hides it from the start."""
+    import re
+    hubs = (UI / "hubs.js").read_text(encoding="utf-8")
+    table = hubs.split("const TAB_WHEN = {", 1)[1].split("};", 1)[0]
+    rules = {"agency": "AGENCY_ONLY", "founder_mode": "FOUNDER_ONLY"}
+    for f in sorted((UI / "screens").glob("*.js")):
+        src = f.read_text(encoding="utf-8")
+        for m in re.finditer(r'id:\s*"([^"]+)"[^{}]*?when:\s*\(s\)\s*=>([^\n]+)', src):
+            sid, rule = m.group(1), m.group(2)
+            want = next((v for k, v in rules.items() if k in rule), None)
+            assert want, f"{f.name}: new when() rule for {sid}; add it to TAB_WHEN"
+            assert re.search(rf'"?{re.escape(sid)}"?:\s*{want}', table), f"{sid} missing from TAB_WHEN as {want}"
+    lib = (UI / "lib.js").read_text(encoding="utf-8")
+    assert "AIB_HUBS.whenFor(id)" in lib

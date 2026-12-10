@@ -799,27 +799,134 @@ def _flag_id(chash: str, issue: dict) -> str:
     return "cf_" + hashlib.sha1(f"{chash}|{issue['kind']}|{_norm_q(issue['ad_quote'])}|{_norm_q(issue['page_quote'])}".encode("utf-8")).hexdigest()[:10]
 
 
-def _post_board_card(root: Path, flag: dict) -> str | None:
+def _group_key(flag: dict) -> str:
+    """One Board card per problem, not per ad: the same claim, broken the same way, on many ads is one fix
+    (10 Dec: the first baseline posted 214 cards, most of them one missing discount code)."""
+    q = re.sub(r"[^a-z0-9%]+", " ", str(flag.get("ad_quote") or "").lower()).strip()
+    return f"{flag.get('kind')}:{hashlib.sha1(q.encode()).hexdigest()[:12]}"
+
+
+def _live_ad_ids(root: Path) -> set[str] | None:
+    """Ad ids Meta shows as ACTIVE now (outputs/console/live_status.json); None when that file is missing."""
+    try:
+        ls = json.loads((Path(root) / "outputs" / "console" / "live_status.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return {str(a.get("id")) for a in ls.get("ads") or [] if str(a.get("effective_status") or "").upper() == "ACTIVE"}
+
+
+def _touches_live(group: list[dict], live: set[str] | None) -> bool:
+    return live is None or any(str(a) in live for f in group for a in f.get("ad_ids") or [])
+
+
+def _post_past_summary(root: Path, groups: list[list[dict]]) -> str | None:
+    """One card for problems found only on ads that no longer run: worth knowing before the next brief, not a fix."""
+    if not groups:
+        return None
     try:
         from core.orchestrator import board
     except Exception:
         return None
+    groups = sorted(groups, key=lambda g: -len({a for f in g for a in f.get("ad_ids") or []}))
+    n_ads = len({a for g in groups for f in g for a in f.get("ad_ids") or []})
+    top = [f"\"{g[0]['ad_quote']}\" ({len({a for f in g for a in f.get('ad_ids') or []})} ads): {g[0]['explanation']}"
+           for g in groups[:5]]
     try:
         card = board.post_card(
             root, agent="coherence", kind="coherence_fix",
-            title=_clean_text(f"Ad and page disagree on {flag['kind']}: {flag.get('ad_name') or 'ad'}")[:140],
-            why=_clean_text(f"Ad says \"{flag['ad_quote']}\". Page says \"{flag['page_quote']}\". {flag['explanation']}"),
+            title=_clean_text(f"Past ads: {len(groups)} promises the landing page did not back up ({n_ads} ads, none running now)")[:140],
+            why=_clean_text("None of these ads run now, so nothing needs fixing today. Read them before writing the next "
+                            "ads, so new ads only promise what the page shows. The most common: " + " | ".join(top)),
             module="coherence",
-            payload={"flag_id": flag["id"], "creative_id": flag.get("creative_id"), "ad_ids": flag.get("ad_ids"),
-                     "lp_url": flag.get("lp_url"), "kind": flag["kind"], "severity": flag["severity"],
-                     "ad_quote": flag["ad_quote"], "page_quote": flag["page_quote"], "fix": flag.get("suggested_fix")},
-            confidence={"high": "high", "medium": "medium"}.get(flag["severity"], "low"),
-            dedupe_key=f"coherence:{flag['id']}",
+            payload={"problems": len(groups), "ad_count": n_ads, "kind": "past_summary",
+                     "top": [{"ad_quote": g[0]["ad_quote"], "page_quote": g[0]["page_quote"],
+                              "ads": len({a for f in g for a in f.get("ad_ids") or []})} for g in groups[:10]]},
+            confidence="medium", dedupe_key="coherence:group:past-ads",
+            links=[{"label": "Coherence", "href": "#coherence"}],
+        )
+    except Exception:
+        return None
+    return str(card.get("id") or "") if isinstance(card, dict) else None
+
+
+def _post_grouped(root: Path, groups: list[list[dict]]) -> None:
+    """Live problems get one card each; problems only on stopped ads share the one past-ads card."""
+    live = _live_ad_ids(root)
+    past = []
+    for g in groups:
+        if _touches_live(g, live):
+            cid = _post_board_card(root, g[0], g)
+        else:
+            past.append(g)
+            cid = None
+        for f in g:
+            f["board_card_id"] = cid
+    pid = _post_past_summary(root, past)
+    for g in past:
+        for f in g:
+            f["board_card_id"] = pid
+
+
+def _post_board_card(root: Path, flag: dict, group: list[dict] | None = None) -> str | None:
+    """Post (or revise) the one card for this flag's problem; `group` is every open flag with the same problem."""
+    try:
+        from core.orchestrator import board
+    except Exception:
+        return None
+    group = [f for f in (group or [flag]) if f.get("status", "open") == "open"] or [flag]
+    ads = []
+    for f in group:
+        for a in f.get("ad_ids") or []:
+            if a not in ads:
+                ads.append(a)
+    names = list(dict.fromkeys(str(f.get("ad_name") or "") for f in group if f.get("ad_name")))
+    pages = list(dict.fromkeys(str(f.get("lp_url") or "") for f in group if f.get("lp_url")))
+    n_ads = max(len(ads), len(group))
+    sev = "high" if any(f.get("severity") == "high" for f in group) else "medium"
+    spend = sum(float(f.get("spend") or 0) for f in group)
+    seen = (f" Seen on {n_ads} ads" + (f" across {len(pages)} pages" if len(pages) > 1 else "") +
+            (", for example " + ", ".join(names[:3]) if names else "") + ".") if n_ads > 1 else ""
+    try:
+        card = board.post_card(
+            root, agent="coherence", kind="coherence_fix",
+            title=_clean_text(f"Ad and page disagree on {flag['kind']}: \"{flag['ad_quote']}\""
+                              + (f" ({n_ads} ads)" if n_ads > 1 else f" ({flag.get('ad_name') or 'one ad'})"))[:140],
+            why=_clean_text(f"Ad says \"{flag['ad_quote']}\". Page says \"{flag['page_quote']}\". {flag['explanation']}{seen}"),
+            module="coherence",
+            payload={"flag_ids": [f["id"] for f in group], "flag_id": flag["id"], "ad_ids": ads[:200],
+                     "ad_count": n_ads, "ad_names": names[:20], "lp_urls": pages[:20], "lp_url": flag.get("lp_url"),
+                     "kind": flag["kind"], "severity": sev, "ad_quote": flag["ad_quote"], "page_quote": flag["page_quote"],
+                     "fix": flag.get("suggested_fix"), "spend_on_these_ads": round(spend) if spend else None},
+            confidence={"high": "high", "medium": "medium"}.get(sev, "low"),
+            dedupe_key=f"coherence:group:{_group_key(flag)}",
             links=[{"label": "Coherence", "href": "#coherence"}, {"label": "Landing page", "href": flag.get("lp_url") or ""}],
         )
     except Exception:
         return None
     return str(card.get("id") or "") if isinstance(card, dict) else None
+
+
+def regroup_board_cards(root: Path) -> dict:
+    """Replace per-ad coherence cards still waiting on the Board with one card per problem. Cards the owner already
+    moved (approved, rejected, done) stay as they are."""
+    from core.orchestrator import board
+    root = Path(root)
+    with board._locked(root):
+        bst = board._load(root)
+        before = len(bst["cards"])
+        bst["cards"] = [c for c in bst["cards"] if not (c.get("agent") == "coherence" and c.get("stage") == "proposed")]
+        removed = before - len(bst["cards"])
+        board._save(root, bst)
+    with _STATE_LOCK:
+        st = _load_state(root)
+        groups: dict[str, list[dict]] = {}
+        for f in st["flags"]:
+            if f.get("status", "open") == "open" and f.get("severity") in ("high", "medium"):
+                groups.setdefault(_group_key(f), []).append(f)
+        _post_grouped(root, list(groups.values()))
+        _save_state(root, st)
+    cards = len({f.get("board_card_id") for g in groups.values() for f in g if f.get("board_card_id")})
+    return {"removed": removed, "problems": len(groups), "cards": cards}
 
 
 def _apply_result(root: Path, st: dict, unit: dict, page: dict | None, res: dict, *, post_cards: bool) -> int:
@@ -862,9 +969,16 @@ def _apply_result(root: Path, st: dict, unit: dict, page: dict | None, res: dict
                     "ad_quote": iss["ad_quote"], "page_quote": iss["page_quote"], "explanation": iss["explanation"],
                     "suggested_fix": iss["fix"], "status": "open", "created_at": now, "engine": res.get("engine"),
                     "model": res.get("model"), "board_card_id": None}
-            if post_cards and flag["severity"] in ("high", "medium"):
-                flag["board_card_id"] = _post_board_card(root, flag)
             st["flags"].append(flag)
+            if post_cards and flag["severity"] in ("high", "medium"):
+                gk = _group_key(flag)
+                group = [f for f in st["flags"] if f.get("status", "open") == "open" and _group_key(f) == gk]
+                if _touches_live(group, _live_ad_ids(root)):
+                    flag["board_card_id"] = _post_board_card(root, flag, group)
+                    for f in group:
+                        f["board_card_id"] = flag["board_card_id"]
+                else:
+                    flag["board_card_id"] = None      # stopped ads: folded into the past-ads card when the run ends
             known[fid] = flag
             new_flags += 1
     st["units"][unit["key"]] = _clean_obj(rec)
@@ -997,6 +1111,17 @@ def run_check(root: Path, *, scope: str = "auto", creative_ids: list[str] | None
             "pages_read": sum(1 for p in pages.values() if p.get("ok")),
             "scraper_pages": (credits or {}).get("pages"), "scraper_credits": (credits or {}).get("credits_used"),
             "seconds": round((datetime.now() - t0).total_seconds(), 1)})
+        if post_cards and counts["flags"]:      # problems only on stopped ads: refresh the one past-ads card
+            live = _live_ad_ids(root)
+            groups: dict[str, list[dict]] = {}
+            for f in st["flags"]:
+                if f.get("status", "open") == "open" and f.get("severity") in ("high", "medium"):
+                    groups.setdefault(_group_key(f), []).append(f)
+            past = [g for g in groups.values() if not _touches_live(g, live)]
+            pid = _post_past_summary(root, past)
+            for g in past:
+                for f in g:
+                    f["board_card_id"] = pid
         _save_state(root, st)
     clear_summary_memo()
     return {"ok": True, "scope": scope, **counts, "errors": errors[:10], "baseline": st["baseline"],

@@ -1193,7 +1193,9 @@
   /** a hub tab is off when its own screen's when(state) says so (founder-only screens) */
   const tabOff = (id) => {
     const sc = (window.SCREENS || []).find((x) => x && x.id === id && !x._hubPlaceholder);
-    return !!(sc && typeof sc.when === "function" && !shown(sc));
+    if (sc && typeof sc.when === "function") return !shown(sc);
+    const w = window.AIB_HUBS && window.AIB_HUBS.whenFor && window.AIB_HUBS.whenFor(id);   // not loaded yet: the same rule
+    return !!(w && !shown({ when: w }));
   };
 
   /** a screen may set when(state) -> false to stay out of the nav for this brand (Founder: state.brand.founder_mode) */

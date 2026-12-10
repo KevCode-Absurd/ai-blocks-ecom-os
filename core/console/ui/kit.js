@@ -15,7 +15,7 @@
          numbers: up to 5, each a big number + label (i) + ▲▼ delta + a short sub line + an optional sparkline.
          status: ONE short label ("Below break-even"); else chip; else by verdict (good | bad | attention | neutral -> a small dot).
          say (old callers' sentence) and notes are never printed: they show only in the status label's (i) tooltip
-         (notes also add a quiet "N alerts" marker). tone is ignored: numbers stay ink. more: a "How it's worked out" drawer.
+         (10 Dec: no note marker on the page either). tone is ignored: numbers stay ink. more: a "How it's worked out" drawer.
      K.metric(n)                            one headline metric (the same cell, for custom headers).
      K.pageInfo(text | {title, body})       (i) beside the page title (replaces the screen's `about`).
      K.kpi({id?, label, help?, value, num?, fmt?, delta?, good?: "up"|"down"|"none", spark?: [n], labels?: [iso], sparkFmt?, sub?, onClick?})
@@ -866,8 +866,8 @@
       loadLine,
       hdNode,
       numsWrap,
+      // 10 Dec (owner): no caveat lines on the page. Notes live only in the status label's (i), with say.
       h("div", { class: "k-tside" }, st,
-        noteText.length ? h("span", { class: "k-tnote", title: noteText.join(" · ") }, html(icons.warn), noteText.length === 1 ? noteText[0] : `${noteText.length} alerts`) : null,
         act || more || toolList.length || editBtn
           ? h("div", { class: "k-tact" }, act, more ? details(more, more.label || "How it's worked out") : null, ...toolList, editBtn)
           : null));

@@ -44,9 +44,17 @@ def _rs(x: float) -> str:
 
 def account_days(w, days: int = 15) -> list[dict]:
     """The last `days` account-level days from meta_daily_insights, oldest first."""
-    rows = w.execute("SELECT date, SUM(spend), SUM(purchases), SUM(purchase_value) FROM meta_daily_insights "
-                     "WHERE level = 'account' GROUP BY date ORDER BY date DESC LIMIT ?", [days]).fetchall()
-    return [{"day": r[0], "spend": float(r[1] or 0), "landed": r[2] is not None,      # None = conversions not in yet
+    # Meta leaves an action out when its count is 0. So a day with add-to-carts or checkouts but no purchases is a
+    # real 0 purchases (landed), not a half-loaded day. Only a day with no actions at all is still waiting.
+    try:
+        rows = w.execute("SELECT date, SUM(spend), SUM(purchases), SUM(purchase_value), SUM(add_to_cart), "
+                         "SUM(initiate_checkout) FROM meta_daily_insights "
+                         "WHERE level = 'account' GROUP BY date ORDER BY date DESC LIMIT ?", [days]).fetchall()
+    except Exception:       # an older warehouse without the funnel columns
+        rows = [(*r, None, None) for r in w.execute(
+            "SELECT date, SUM(spend), SUM(purchases), SUM(purchase_value) FROM meta_daily_insights "
+            "WHERE level = 'account' GROUP BY date ORDER BY date DESC LIMIT ?", [days]).fetchall()]
+    return [{"day": r[0], "spend": float(r[1] or 0), "landed": any(x is not None for x in (r[2], r[4], r[5])),
              "purchases": float(r[2] or 0), "value": float(r[3] or 0)} for r in reversed(rows)]
 
 
