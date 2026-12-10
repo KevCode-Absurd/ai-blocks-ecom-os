@@ -21,6 +21,20 @@ Routes:
     POST /api/desk/seo/audit/run
     GET  /api/desk/seo/audit/llms_txt[?download=1]
 
+  AEO query board (PRD 23): value questions by stage, background run, side by side, sources to reach:
+    GET  /api/desk/seo/aeo/board
+    GET  /api/desk/seo/aeo/job
+    POST /api/desk/seo/aeo/plan        {count: 10|30|50}
+    POST /api/desk/seo/aeo/query       {action: add|edit|delete|toggle|stage, id, query, stage}
+    POST /api/desk/seo/aeo/presence    {mode: online|omnichannel, cities, areas, country} or {reset: true}
+    POST /api/desk/seo/aeo/run         {engines: [...], query_ids: [...]}
+
+  SEO launch and watch (PRD 23):
+    GET  /api/desk/seo/launch/state
+    POST /api/desk/seo/launch/run
+    POST /api/desk/seo/launch/manual   {id, done}
+    POST /api/desk/seo/launch/gsc      {csv}
+
   Content, Comparison & Interactive Free-Tool Studio:
     GET  /api/desk/seo/content/state
     POST /api/desk/seo/content/generate
@@ -34,7 +48,7 @@ from pathlib import Path
 
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
-from core.engine import seo_desk
+from core.engine import aeo_queries, seo_desk, seo_launch
 
 
 def _opt_int(val, default: int | None = None) -> int | None:
@@ -47,6 +61,85 @@ def _opt_float(val, default: float | None = None) -> float | None:
     if val is None or val == "":
         return default
     return float(val)
+
+
+# ------------------------------------------------------------------ AEO query board (PRD 23)
+
+@route_get("desk/seo/aeo/board")
+def get_aeo_board(root: Path, q: dict, ctx: dict) -> dict:
+    return aeo_queries.board_state(root)
+
+
+get_aeo_board.nocache = True
+
+
+@route_get("desk/seo/aeo/job")
+def get_aeo_job(root: Path, q: dict, ctx: dict) -> dict:
+    return {"ok": True, "job": aeo_queries.job_status(root)}
+
+
+get_aeo_job.nocache = True
+
+
+@route_post("desk/seo/aeo/plan", role="editor", write=True)
+def post_aeo_plan(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return aeo_queries.plan_value_queries(root, count=_opt_int(body.get("count"), aeo_queries.DEFAULT_COUNT) or aeo_queries.DEFAULT_COUNT,
+                                          keep_custom=bool(body.get("keep_custom", True)))
+
+
+@route_post("desk/seo/aeo/query", role="editor", write=True)
+def post_aeo_query(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return aeo_queries.edit_query(root, action=str(body.get("action") or ""), query_id=str(body.get("id") or ""),
+                                  query=str(body.get("query") or ""), stage=str(body.get("stage") or ""),
+                                  enabled=body.get("enabled"))
+
+
+@route_post("desk/seo/aeo/presence", role="editor", write=True)
+def post_aeo_presence(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    if body.get("reset"):
+        return aeo_queries.reset_presence(root)
+    return aeo_queries.save_presence(root, mode=str(body.get("mode") or ""), cities=body.get("cities"),
+                                     areas=body.get("areas"), country=str(body.get("country") or ""))
+
+
+@route_post("desk/seo/aeo/run", role="editor", write=True)
+def post_aeo_run(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    engines = body.get("engines")
+    if isinstance(engines, str):
+        engines = [x.strip() for x in engines.split(",") if x.strip()]
+    ids = body.get("query_ids") if isinstance(body.get("query_ids"), list) else None
+    return {"ok": True, "job": aeo_queries.start_run(root, engines=engines or None, query_ids=ids)}
+
+
+# ------------------------------------------------------------------ SEO launch and watch (PRD 23)
+
+@route_get("desk/seo/launch/state")
+def get_launch_state(root: Path, q: dict, ctx: dict) -> dict:
+    return seo_launch.get_state(root)
+
+
+get_launch_state.nocache = True
+
+
+@route_post("desk/seo/launch/run", role="editor", write=True)
+def post_launch_run(root: Path, body: dict, ctx: dict) -> dict:
+    return seo_launch.run_checks(root)
+
+
+@route_post("desk/seo/launch/manual", role="editor", write=True)
+def post_launch_manual(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return seo_launch.set_manual(root, str(body.get("id") or ""), bool(body.get("done")))
+
+
+@route_post("desk/seo/launch/gsc", role="editor", write=True)
+def post_launch_gsc(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return seo_launch.import_gsc(root, str(body.get("csv") or ""), period=str(body.get("period") or ""))
 
 
 # ------------------------------------------------------------------ Module 1: AEO / GEO

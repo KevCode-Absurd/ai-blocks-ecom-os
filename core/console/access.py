@@ -622,7 +622,7 @@ ROUTE_MODULES: dict[str, tuple[str, ...]] = {
     "desk/google": ("google-overview", "google-keywords", "google-audit", "creative-google"),
     "desk/creative": ("creative-static", "creative-video", "creative-influencers", "creative-google"),
     "desk/studio": ("creative-static", "creative-video", "creative-influencers", "creative-google"),
-    "desk/seo": ("seo-geo", "seo-audit", "seo-content"), "desk/lp": ("lp-builder", "lp-cro", "lp-speed"),
+    "desk/seo": ("seo-geo", "seo-audit", "seo-content", "seo-aeo-board", "seo-launch"), "desk/lp": ("lp-builder", "lp-cro", "lp-speed"),
     "desk/ret": ("ret-overview", "ret-email", "ret-flows", "ret-messages"),
     "profit": ("profit",), "desk/founder": ("founder",), "costs": ("costs",), "inputs": ("inputs",),
     "shipping": ("shipping",), "stock": ("stock",), "desk/catalog-stock": ("stock",), "desk/reorder": ("founder-stock",),

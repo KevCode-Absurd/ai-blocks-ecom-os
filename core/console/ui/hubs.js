@@ -47,7 +47,9 @@
     "creative-influencers": { js: "screens/creative_influencers.js", css: "screens/creative_influencers.css" },
     "creative-google": { js: "screens/creative_google.js", css: "screens/creative_google.css" },
     // SEO & AEO
+    "seo-aeo-board": { js: "screens/aeo_board.js", css: "screens/aeo_board.css" },
     "seo-geo": { js: "screens/seo_geo.js", css: "screens/seo_geo.css" },
+    "seo-launch": { js: "screens/seo_launch.js", css: "screens/seo_launch.css" },
     "seo-audit": { js: "screens/seo_audit.js", css: "screens/seo_audit.css" },
     "seo-content": { js: "screens/seo_content.js", css: "screens/seo_content.css" },
     // Landing Pages & CRO
@@ -93,7 +95,7 @@
 
   /* Screens whose first paint reads a lot (the Simulator's vector map is ~860 KB): never warmed on hover, only opened
      on click. */
-  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit"]);
+  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch"]);
 
   /* ------------------------------------------------------------------ Places (hubs) and their tabs */
   const ICO_SEO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/></svg>';
@@ -208,7 +210,9 @@
       guide: "seo-aeo-geo",
       tabs: [
         { id: "seo-geo", label: "AEO / GEO (AI Search)", hint: "Ask buyer questions that don't name you on Claude (your plan), OpenAI and Gemini (with keys), or paste answers from ChatGPT, Gemini, Perplexity, Google AI Mode and Copilot. See if you're named, recommended or cited, and what to fix.", keywords: "seo aeo geo ai search citations frontshelf outreach" },
+        { id: "seo-aeo-board", label: "AEO Query Board", hint: "The questions worth money for your store, by stage of intent (online, or online plus your store cities). Edit them, ask them on ChatGPT, Gemini and Claude at once, read the answers side by side, and see which sites to reach first.", keywords: "aeo query board valuable questions funnel stages local city chatgpt gemini claude side by side sources sites outreach" },
         { id: "seo-audit", label: "Technical Audit", hint: "Check AI search bots can reach your pages and prices, then fix metadata, schema and indexing. It runs only when you click Run Audit.", keywords: "seo technical audit crawl schema meta tags llms.txt" },
+        { id: "seo-launch", label: "SEO Launch & Watch", hint: "One main address, canonicals, sitemaps, brand markup and favicon on your live store; Search Console and Bing set-up; brand vs non-brand and page 2-3 queries; the pages to build next.", keywords: "seo launch canonical sitemap schema search console bing indexnow ga4 brand regex striking distance pages community reddit" },
         { id: "seo-content", label: "Content Studio", hint: "Fact-checked, brand-voice SEO blogs, buying guides and collection copy.", keywords: "seo content studio blog articles collection copy" },
       ],
     },

@@ -44,7 +44,7 @@ FALLBACK = [
     ("today", "Meta Ads", [("today", "Overview"), ("manager", "Campaigns"), ("brand-structure", "Structure tree"), ("ads", "Creatives"), ("analysis", "Breakdowns"), ("launch", "Launch Studio"), ("plan", "Plan Next"), ("playbooks", "Playbooks"), ("pacing", "Pacing"), ("budget", "Budget Curves"), ("goals", "Goals & Floors"), ("signals", "Signals & Tracking"), ("capi", "Profit CAPI"), ("valuerules", "Value Rules"), ("history", "Account History")]),
     ("google-overview", "Google Ads", [("google-overview", "Overview"), ("google-keywords", "Keywords & Negatives"), ("google-audit", "Feed & Bidding Audit")]),
     ("creative-static", "Creative Studio", [("creative-static", "Static Ads"), ("creative-video", "Video Ads"), ("creative-influencers", "Influencers & UGC"), ("creative-google", "Google Ad Copy")]),
-    ("seo-geo", "SEO & AEO", [("seo-geo", "AEO / GEO (AI Search)"), ("seo-audit", "Technical Audit"), ("seo-content", "Content Studio")]),
+    ("seo-geo", "SEO & AEO", [("seo-aeo-board", "AEO Query Board"), ("seo-geo", "AEO / GEO (AI Search)"), ("seo-audit", "Technical Audit"), ("seo-launch", "SEO Launch & Watch"), ("seo-content", "Content Studio")]),
     ("lp-builder", "Landing Pages & CRO", [("lp-builder", "Page Builder & Cloner"), ("lp-cro", "CRO & Heatmaps"), ("lp-speed", "Site Speed")]),
     ("ret-overview", "Retention", [("ret-overview", "Overview & Calendar"), ("ret-email", "Email Studio"), ("ret-flows", "Automated Flows"), ("ret-messages", "SMS, WhatsApp & Push")]),
     ("profit", "Profit & Costs", [("profit", "Campaign Profit"), ("founder", "Founder P&L"), ("costs", "Unit Costs"), ("inputs", "Input Costs"), ("shipping", "Shipping & RTO"), ("stock", "Catalog Stock"), ("founder-stock", "Reorder Planner")]),

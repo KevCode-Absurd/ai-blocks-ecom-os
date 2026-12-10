@@ -132,7 +132,9 @@ _NAVIGATE_SCREEN_LABELS: dict[str, str] = {
     "creative-video": "Video Studio",
     "creative-influencers": "Influencers",
     "creative-google": "Google Ad Copy",
+    "seo-aeo-board": "AEO Query Board",
     "seo-geo": "AEO / GEO",
+    "seo-launch": "SEO Launch & Watch",
     "seo-audit": "SEO Audit",
     "seo-content": "SEO Content",
     "lp-builder": "LP Builder",
@@ -1779,7 +1781,7 @@ ACTION CARD RULES:
 - For `budget`, set `"value"` to the new numeric daily budget (positive number; a raise is at most 20% above the current budget in any 48 hours, and only when tracking passes: the spend rules refuse more).
 - For `cancel_schedule`, set `"schedule_id"` to the exact `id` from `scheduled_actions`.
 - For `launch_draft`, fill `"title"`, `"note"` (concrete launch brief), `"optimize_for"` (`"roas"` or `"poas"`), `"destination_url"` (from context if available), and `"value"` (optional daily budget).
-- For `navigate`, set `"screen"` to the console screen hash (e.g. `brand-overview`, `brandbrain`, `coherence`, `experiment-log`, `founder`, `mix`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `google-overview`, `google-keywords`, `google-audit`, `creative-static`, `creative-video`, `creative-influencers`, `creative-google`, `seo-geo`, `seo-audit`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
+- For `navigate`, set `"screen"` to the console screen hash (e.g. `brand-overview`, `brandbrain`, `coherence`, `experiment-log`, `founder`, `mix`, `today`, `manager`, `ads`, `actions`, `profit`, `playbooks`, `google-overview`, `google-keywords`, `google-audit`, `creative-static`, `creative-video`, `creative-influencers`, `creative-google`, `seo-aeo-board`, `seo-geo`, `seo-audit`, `seo-launch`, `seo-content`, `lp-builder`, `lp-cro`, `lp-speed`, `launch`, `insights`, `experiments`, `shipping`, `sources`, `settings`).
 - In prose, tell the user briefly that they can click **Confirm & Schedule** (for scheduled cards) or **Run Now** (for immediate cards) on the action cards below.
 - Do NOT emit a ```actions block for purely informational questions unless the user explicitly asks to act, schedule, remind, launch, cancel, or navigate."""
 
