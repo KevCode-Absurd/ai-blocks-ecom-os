@@ -218,14 +218,27 @@
       }
     }
 
+    // Each brand keeps its own currency, and totals are never added across currencies: a ₹ brand and a $ brand
+    // read "₹1.4Cr + $21,953", not one made-up sum.
+    const byCur = {};
+    for (const b of data.brands || []) {
+      const c = String(b.currency || fmt.currency()).toUpperCase();
+      const t = byCur[c] || (byCur[c] = { spend: 0, rev: 0 });
+      t.spend += +b.spend_30d || 0;
+      t.rev += +b.revenue_30d || 0;
+    }
+    const total = (k, all) => (Object.keys(byCur).length
+      ? Object.entries(byCur).map(([c, t]) => fmt.moneyIn(t[k], c)).join(" + ")
+      : fmt.inr(all));
+
     el.replaceChildren(
       h("div", { class: "osh-row" },
         h("div", { class: "osh-sub" }, `Portfolio overview across ${data.brand_count} configured workspaces.`),
         h("a", { class: "btn sm primary", href: "#onboarding" }, "+ Onboard New Brand")),
       h("div", { class: "osh-kpis" },
         h("div", { class: "osh-kpi" }, h("span", null, "Brands Managed"), h("b", { class: "num" }, String(data.brand_count))),
-        h("div", { class: "osh-kpi" }, h("span", null, "Portfolio 30d Spend"), h("b", { class: "num" }, fmt.inr(data.total_spend_30d))),
-        h("div", { class: "osh-kpi" }, h("span", null, "Portfolio 30d Revenue"), h("b", { class: "num" }, fmt.inr(data.total_revenue_30d))),
+        h("div", { class: "osh-kpi" }, h("span", null, "Portfolio 30d Spend"), h("b", { class: "num", "data-own-currency": "" }, total("spend", data.total_spend_30d))),
+        h("div", { class: "osh-kpi" }, h("span", null, "Portfolio 30d Revenue"), h("b", { class: "num", "data-own-currency": "" }, total("rev", data.total_revenue_30d))),
         h("div", { class: "osh-kpi" }, h("span", null, "Broken Connectors"), h("b", { class: ["num", data.total_broken > 0 ? "neg" : "up"] }, String(data.total_broken)))),
       h("div", { class: "osh-card" },
         h("div", { class: "osh-card-h" }, h("h3", null, "Multi-Brand Command Matrix"), h("span", { class: "osh-sub" }, "1-click switch · Live health & pending P0 moves")),
@@ -234,7 +247,7 @@
             h("strong", { style: { fontSize: "14px", display: "inline-flex", alignItems: "center", gap: "7px" } }, dot(b.status), b.name),
             b.active ? h("span", { class: "osh-tag" }, "Active") : h("span", { class: "osh-tag" }, b.currency)),
           h("div", { class: "osh-brand-metrics" },
-            h("div", null, h("span", null, "30d Spend"), h("b", { class: "num" }, fmt.inr(b.spend_30d))),
+            h("div", null, h("span", null, "30d Spend"), h("b", { class: "num", "data-own-currency": "" }, fmt.moneyIn(b.spend_30d, b.currency))),
             h("div", null, h("span", null, "30d ROAS"), h("b", { class: "num" }, fmt.roas(b.roas_30d))),
             h("div", null, h("span", null, "P0 Moves"), h("b", { class: "num" }, String(b.pending_actions)))),
           h("div", { class: "osh-row" },

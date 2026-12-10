@@ -84,6 +84,15 @@
     /** The same two under currency-neutral names (new code should use these). */
     money(v, o) { return fmt.inr(v, o); },
     moneyFull(v, o) { return fmt.inrFull(v, o); },
+    /** Money in a given currency, whatever brand is open: for views that list several brands (the agency matrix).
+        Put the result inside an element with data-own-currency, so the ₹ safety net below leaves it alone. */
+    moneyIn(v, code, o) {
+      const keep = { code: MONEY.code, sym: MONEY.sym };
+      const c = String(code || keep.code).trim().toUpperCase();
+      MONEY.code = /^[A-Z]{3}$/.test(c) ? c : keep.code;
+      MONEY.sym = CUR[MONEY.code] || MONEY.code + " ";
+      try { return fmt.inr(v, o); } finally { MONEY.code = keep.code; MONEY.sym = keep.sym; }
+    },
     /** The brand's currency symbol ("₹", "$", "AED ") and code ("INR", "USD"). */
     sym() { return MONEY.sym; },
     currency() { return MONEY.code; },
@@ -167,10 +176,12 @@
   function curFix(node) {
     if (node.nodeType === 3) {
       const p = node.parentNode;
-      if (p && !CUR_SKIP.has(p.nodeName) && !p.isContentEditable && CUR_RE.test(node.data)) { const t = fmt.cur(node.data); if (t !== node.data) node.data = t; }
+      if (p && !CUR_SKIP.has(p.nodeName) && !p.isContentEditable && !(p.closest && p.closest("[data-own-currency]"))
+          && CUR_RE.test(node.data)) { const t = fmt.cur(node.data); if (t !== node.data) node.data = t; }
       return;
     }
     if (node.nodeType !== 1 || CUR_SKIP.has(node.nodeName) || node.isContentEditable) return;
+    if (node.closest && node.closest("[data-own-currency]")) return;   // amounts already in their own brand's currency
     curFixEl(node);
     const walk = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
