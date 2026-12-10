@@ -80,6 +80,17 @@ def check_stale(acc: list[dict], orders: list[dict], today: date) -> list[dict]:
     return out
 
 
+def _quiet_store(root: Path, today: date, sig: dict) -> bool:
+    """No orders is not old data: a store pull landed after yesterday ended and brought nothing newer than the
+    warehouse holds (a paused brand with no orders for days would otherwise get "store data is old" every day)."""
+    try:
+        from datetime import timedelta
+        from core.alwayson import autosync
+        return autosync._store_quiet(Path(root), (today - timedelta(days=1)).isoformat(), sig["data"]["last_day"])
+    except Exception:
+        return False
+
+
 def check_account(acc: list[dict], k: dict) -> list[dict]:
     if len(acc) < 8:
         return []
@@ -168,7 +179,7 @@ def detect(root: Path, today: date | None = None, w=None) -> list[dict]:
     try:
         acc = _safe(lambda: account_days(w), [])
         orders = _safe(lambda: order_days(w), [])
-        out += check_stale(acc, orders, today)
+        out += [x for x in check_stale(acc, orders, today) if not (x["entity"] == "store" and _quiet_store(root, today, x))]
         out += check_account(acc, k)
         out += check_orders(orders, k)
         out += _safe(lambda: check_campaigns(w, acc, k), [])

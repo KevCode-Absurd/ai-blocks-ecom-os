@@ -124,3 +124,17 @@ def test_coherence_posts_one_card_per_problem_and_one_for_stopped_ads(tmp_path):
     past = next(c for c in cards if c["title"].startswith("Past ads"))
     assert past["payload"]["problems"] == 2
     assert coherence.regroup_board_cards(tmp_path)["cards"] == 2      # run again: still two, nothing piles up
+
+
+def test_a_quiet_store_is_not_reported_as_old_data(monkeypatch, tmp_path):
+    from datetime import date
+
+    from core.alwayson import autosync, watchers
+    today = date(2026, 12, 10)
+    orders = [{"day": date(2026, 12, 8), "orders": 1.0, "revenue": 500.0}]
+    sig = watchers.check_stale([], orders, today)
+    assert [s["entity"] for s in sig] == ["store"]
+    monkeypatch.setattr(autosync, "_store_quiet", lambda root, ys, to: ys == "2026-12-09" and to == "2026-12-08")
+    assert watchers._quiet_store(tmp_path, today, sig[0])
+    monkeypatch.setattr(autosync, "_store_quiet", lambda root, ys, to: False)
+    assert not watchers._quiet_store(tmp_path, today, sig[0])
