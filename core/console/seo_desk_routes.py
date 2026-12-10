@@ -34,12 +34,16 @@ Routes:
     POST /api/desk/seo/launch/run
     POST /api/desk/seo/launch/manual   {id, done}
     POST /api/desk/seo/launch/gsc      {csv}
+    GET  /api/desk/seo/launch/google   (what is set up for Search Console and GA4; never a key)
+    POST /api/desk/seo/launch/google_settings {gsc_property, ga4_property}
+    POST /api/desk/seo/launch/google_pull     (read Search Console and GA4 now, read only)
 
   Content, Comparison & Interactive Free-Tool Studio:
     GET  /api/desk/seo/content/state
     POST /api/desk/seo/content/generate
     POST /api/desk/seo/content/save
     GET  /api/desk/seo/content/export?asset_id=...&format=html|md|shopify_json
+    POST /api/desk/seo/content/publish {asset_id, kind: page|article, confirm: true}  (an unpublished Shopify draft)
 """
 
 from __future__ import annotations
@@ -140,6 +144,30 @@ def post_launch_manual(root: Path, body: dict, ctx: dict) -> dict:
 def post_launch_gsc(root: Path, body: dict, ctx: dict) -> dict:
     body = body or {}
     return seo_launch.import_gsc(root, str(body.get("csv") or ""), period=str(body.get("period") or ""))
+
+
+@route_get("desk/seo/launch/google")
+def get_launch_google(root: Path, q: dict, ctx: dict) -> dict:
+    from core.connect import google_search
+    return {"ok": True, **google_search.status(root)}
+
+
+get_launch_google.nocache = True
+
+
+@route_post("desk/seo/launch/google_settings", role="editor", write=True)
+def post_launch_google_settings(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return seo_launch.set_google_settings(
+        root,
+        gsc_property=str(body["gsc_property"]) if "gsc_property" in body and body["gsc_property"] is not None else None,
+        ga4_property=str(body["ga4_property"]) if "ga4_property" in body and body["ga4_property"] is not None else None,
+    )
+
+
+@route_post("desk/seo/launch/google_pull", role="editor", write=True)
+def post_launch_google_pull(root: Path, body: dict, ctx: dict) -> dict:
+    return seo_launch.pull_google(root)
 
 
 # ------------------------------------------------------------------ Module 1: AEO / GEO
@@ -404,3 +432,14 @@ def get_content_export(root: Path, q: dict, ctx: dict) -> tuple[bytes, str, str]
 
 
 get_content_export.nocache = True
+
+
+@route_post("desk/seo/content/publish", role="editor", write=True)
+def post_content_publish(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    asset_id = str(body.get("asset_id") or body.get("id") or "").strip()
+    if not asset_id:
+        raise ValueError("Missing field: asset_id")
+    # Only a real true counts: the owner's click on "Send to store as a draft" is the approval.
+    return seo_desk.publish_content_draft(root, asset_id, confirm=body.get("confirm") is True,
+                                          kind=str(body.get("kind") or "article"))

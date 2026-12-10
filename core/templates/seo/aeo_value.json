@@ -82,5 +82,10 @@
   },
   "publisher_action": "Pitch the editor or writer: one paragraph with the facts that fit their article, a photo, and a sample or a quote. Ask to be added the next time they update it.",
   "competitor_action": "A rival's own site. You cannot get on it. Win these questions with your own comparison or answer page instead.",
-  "own_action": "Your own site. Keep this page accurate, fast and easy for AI to read."
+  "own_action": "Your own site. Keep this page accurate, fast and easy for AI to read.",
+  "insights": {
+    "praise_words": ["best", "trusted", "reputable", "known for", "quality", "handcrafted", "handmade", "authentic", "certified", "hallmarked", "beautiful", "elegant", "unique", "affordable", "good value", "great value", "excellent", "popular", "loved", "recommended", "well-reviewed", "highly rated", "top-rated", "reliable", "fast delivery", "easy returns", "premium", "craftsmanship", "stands out", "standout", "favourite", "favorite", "strongest", "top pick", "first pick", "go-to", "specialises", "specializes"],
+    "concern_words": ["expensive", "pricey", "overpriced", "limited", "complaint", "complaints", "slow", "delay", "delayed", "poor", "issue", "issues", "problem", "however", "but some", "mixed reviews", "negative", "not available", "out of stock", "no returns", "non-returnable", "hard to find", "lesser-known", "less known", "smaller", "few reviews", "not as", "drawback", "downside", "con:", "cons", "avoid", "scam", "unclear"],
+    "not_brands": ["consider", "ensure", "classic", "simple", "look", "for", "read", "rose", "return policy", "charm bracelets", "south indian", "south india", "american diamond", "boho", "intricate", "incorporate", "tennis bracelets", "cuffs", "the", "best", "top", "shop", "store", "online", "gold", "silver", "diamond", "price", "prices", "quality", "tata group", "google", "amazon", "flipkart", "myntra", "instagram", "facebook", "youtube", "reddit", "quora", "justdial", "sulekha"]
+  }
 }

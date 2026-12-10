@@ -36,8 +36,11 @@ ACTION_TYPES = {
     "3_second_video_plays": ["video_view"],
 }
 VALUE_TYPES = {"omni_purchase_values": ["omni_purchase", "purchase", "offsite_conversion.fb_pixel_purchase"]}
+# Graph sends these as action lists ([{"action_type": "video_view", "value": ...}]); the connector sends the number.
+# The 25/50/75/100% counts come back blank (None) for an ad Meta sent none for, never 0.
 VIDEO_LISTS = {"video_thruplay_watched_actions", "video_play_actions", "video_avg_time_watched_actions",
-               "video_continuous_2_sec_watched_actions"}
+               "video_continuous_2_sec_watched_actions", "video_p25_watched_actions", "video_p50_watched_actions",
+               "video_p75_watched_actions", "video_p100_watched_actions"}
 OPTIONAL = {"video_avg_time_watched_actions", "video_continuous_2_sec_watched_actions", "cost_per_video_view",
             "quality_ranking", "engagement_rate_ranking", "conversion_rate_ranking"}
 # Entity fields the connector names flat that Graph only serves through the parent object.

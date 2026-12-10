@@ -48,6 +48,7 @@
     "creative-google": { js: "screens/creative_google.js", css: "screens/creative_google.css" },
     // SEO & AEO
     "seo-aeo-board": { js: "screens/aeo_board.js", css: "screens/aeo_board.css" },
+    "weekly-moves": { js: "screens/weekly_moves.js", css: "screens/weekly_moves.css" },
     "seo-geo": { js: "screens/seo_geo.js", css: "screens/seo_geo.css" },
     "seo-launch": { js: "screens/seo_launch.js", css: "screens/seo_launch.css" },
     "seo-audit": { js: "screens/seo_audit.js", css: "screens/seo_audit.css" },
@@ -95,7 +96,7 @@
 
   /* Screens whose first paint reads a lot (the Simulator's vector map is ~860 KB): never warmed on hover, only opened
      on click. */
-  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch"]);
+  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "weekly-moves"]);
 
   /* ------------------------------------------------------------------ Places (hubs) and their tabs */
   const ICO_SEO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/></svg>';
@@ -129,6 +130,7 @@
       guide: "overview",
       tabs: [
         { id: "today", label: "Overview", dates: true, hint: "Daily Meta ROAS, profit after ads, live campaigns, Setup Check and Drop Diagnosis.", keywords: "meta overview today live campaigns roas poas setup check" },
+        { id: "weekly-moves", label: "This week's moves", hint: "Budget moves by profit for your yes, the date each ad will tire, five new briefs from your winning elements, Meta's purchases against real orders, and a holdout test plan.", keywords: "weekly moves budget profit poas reallocate fatigue refresh date creative tired briefs winning hooks elements purchase check signal duplicate events holdout lift test plan" },
         {
           id: "manager-group",
           label: "Ads Manager",

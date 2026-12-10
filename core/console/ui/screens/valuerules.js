@@ -1,5 +1,8 @@
-/* Value rules: which people, places, devices and placements to bid more (or less) for, per ad set, from this brand's
-   own history, and one click to put them on an ad set through the owner's approval.
+/* Value rules: which people, places, devices and placements to bid more (or less) for, from this brand's own history,
+   and one click to put them on a campaign or an ad set through the owner's approval.
+   Tabs: Account rules, Live campaigns, New campaign, Past campaigns (GET /api/desk/value-rules/plan?basis=&days=, POST
+   .../plan/new and .../plan/attach; core/engine/value_rules_plan.py), with a goal (POAS, ROAS, order value) and a
+   look-back window; Per ad set is the view below.
    Metric header (ad sets that can take rules, ones with rules, the permission, break-even), then cards:
      one card per ad set with rules: the ordered rules (each with spend, purchases, ROAS against the ad set's own,
        the shrunk true ratio with its 90% range, confidence), the overlap note, the expected impact (an estimate),
@@ -26,7 +29,12 @@
     S.el = el;
     el.classList.add("vr");
     K.skeleton(el, "dashboard");
-    return ctx.api("/api/desk/value-rules", { fresh }).then((d) => draw(el, d, ctx),
+    const my = (S.token = (S.token || 0) + 1);
+    if (P.tab !== "adset") {
+      return ctx.api(planUrl(), { fresh }).then((d) => { if (my === S.token) drawPlan(el, d, ctx); },
+        (e) => { if (my === S.token) K.emptyState(el, { art: "chart", title: "Could not plan the value rules: " + e.message, action: { label: "Try again", onClick: () => render(el, ctx, { fresh: true }) } }); });
+    }
+    return ctx.api("/api/desk/value-rules", { fresh }).then((d) => { if (my === S.token) draw(el, d, ctx); },
       (e) => K.emptyState(el, { art: "chart", title: "Could not read the value rules: " + e.message, action: { label: "Try again", onClick: () => render(el, ctx, { fresh: true }) } }));
   }
 
@@ -219,10 +227,246 @@
     } catch (e) { K.toast(e.message, "err"); return false; }
   }
 
+  /* ------------------------------------------------------------------ the plan: account, live campaigns, new, past */
+  const TAG = { as_universal: ["Same as account", "neutral"], stronger: ["Stronger here", "good"], weaker: ["Weaker here", "neutral"],
+    opposite: ["Opposite here", "attention"], here_only: ["This campaign only", "attention"], universal: ["Account rule", "neutral"] };
+  const VERDICT = { raise: ["Raise", "good"], lower: ["Lower", "bad"], leave: ["Leave", "neutral"], watch: ["Watch", "attention"],
+    depends: ["Per campaign", "attention"], thin: ["Too thin", "neutral"], skip: ["Cannot target", "neutral"] };
+  const TABS = [{ value: "account", label: "Account rules" }, { value: "live", label: "Live campaigns" }, { value: "new", label: "New campaign" },
+    { value: "past", label: "Past campaigns" }, { value: "adset", label: "Per ad set" }];
+  const WINDOWS = [{ value: "14", label: "14d" }, { value: "30", label: "30d" }, { value: "60", label: "60d" }, { value: "90", label: "90d" },
+    { value: "180", label: "180d" }, { value: "all", label: "All" }];
+  const P = { tab: "account", basis: "", days: "all", newName: "", newSource: "similar", picked: new Set(), newRes: null, busy: false };
+  const money = (L) => (Math.round(L.profit_low) === Math.round(L.profit_high) ? fmt.inr(L.profit_low, { sign: true })
+    : `${fmt.inr(L.profit_low, { sign: true })} to ${fmt.inr(L.profit_high, { sign: true })}`);
+  const pct1 = (v) => (ok(v) && Math.abs(v) < 0.1 && v !== 0 ? `${v > 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}%` : pct(v));
+  const lift = (L) => (!L ? "n/a" : L.low === L.high ? pct1(L.low) : `${pct1(L.low)} to ${pct1(L.high)}`);
+  const sh2 = (v) => (ok(v) ? `${Math.round(v * 100)}%` : "n/a");
+
+  function planUrl() {
+    const q = new URLSearchParams();
+    if (P.basis) q.set("basis", P.basis);
+    if (P.days && P.days !== "all") q.set("days", P.days);
+    return "/api/desk/value-rules/plan" + (q.toString() ? "?" + q : "");
+  }
+
+  function controls(d, el, ctx) {
+    const tabs = K.seg(TABS, P.tab, (v) => { P.tab = v; render(el, ctx); }, { label: "View" });
+    const bases = Object.entries((d && d.bases) || {}).map(([k, b]) => ({ value: k, label: b.short, title: b.say }));
+    const basis = bases.length && P.tab !== "adset" ? K.seg(bases, (d && d.basis) || P.basis, (v) => { P.basis = v; P.newRes = null; render(el, ctx); }, { small: true, label: "Goal" }) : null;
+    const win = P.tab !== "adset" ? K.seg(WINDOWS, WINDOWS.some((w) => w.value === P.days) ? P.days : null, (v) => { P.days = v; P.newRes = null; render(el, ctx); }, { small: true, label: "Look-back window" }) : null;
+    const custom = P.tab !== "adset" ? h("input", { class: "field sm num vr-days", type: "number", min: "7", max: "730", placeholder: "Days",
+      "aria-label": "Custom look-back in days", value: WINDOWS.some((w) => w.value === P.days) ? "" : P.days }) : null;
+    if (custom) custom.addEventListener("change", () => { const n = parseInt(custom.value, 10); if (n >= 7 && n <= 730) { P.days = String(n); P.newRes = null; render(el, ctx); } });
+    return h("div", { class: "vr-bar" }, tabs.el,
+      P.tab !== "adset" ? h("div", { class: "vr-bar-r" }, basis && h("span", { class: "vr-bar-l" }, "Goal"), basis && basis.el,
+        h("span", { class: "vr-bar-l" }, "Look back"), win.el, custom) : null);
+  }
+
+  function planHeader(d) {
+    const A = d.account || {}, W = d.window || {}, B = (d.bases || {})[d.basis] || {}, ps = (d.past || {}).summary;
+    return K.takeaway({
+      verdict: (A.rules || []).length ? "good" : "neutral",
+      status: (A.rules || []).length ? `${A.rules.length} account rules on ${B.short || d.basis}` : "No account rule holds yet",
+      say: W.say || "",
+      notes: [d.basis_note, d.location_method, d.warning, ...(d.missing || [])].filter(Boolean),
+      numbers: [
+        { id: "vrp-n", label: "Account rules", num: (A.rules || []).length, fmt: fmt.num, sub: `of ${d.limits ? d.limits.rules_per_set : 10} Meta allows`,
+          help: "Groups that differ from the account average with enough sales behind them, and point the same way across campaigns and over time." },
+        { id: "vrp-l", label: "Upper bound lift", value: lift(A.lift), sub: A.lift && ok(A.lift.profit_low) ? `${money(A.lift)} profit` : "if Meta shifts spend fully",
+          help: "If Meta moves spend toward each raised group in proportion to its bid change. Meta moves less than that, so read the past-campaigns test as the realistic number." },
+        { id: "vrp-t", label: "Tested on past campaigns", value: ps && ok(ps.hit_rate) ? sh2(ps.hit_rate) : "n/a", sub: ps ? `pointed right in ${ps.checks} checks; median lift ${pct1(ps.median_lift)}` : "none old enough in this window",
+          help: ps ? ps.how : "Widen the look-back window to test the rules on campaigns that have ended." },
+        { id: "vrp-c", label: "Live campaigns", num: (d.live || []).length, fmt: fmt.num, sub: `${(d.counts || {}).live_eligible || 0} can take rules` },
+      ],
+      more: { title: "How the numbers are made", body: (b) => b.append(h("section", { class: "dr-sec" }, h("pre", { class: "vr-how" }, d.how || "")),
+        h("section", { class: "dr-sec" }, h("h3", null, "Meta's limits"), h("p", null, (d.limits || {}).say || ""))) },
+    });
+  }
+
+  function planRules(rules, { tagged = false, why = false } = {}) {
+    return h("div", { class: "vr-tv" }, h("table", { class: "t" },
+      h("thead", null, h("tr", null, ["#", "Rule", "Bid change", "Share of spend", "Sales", "Worth vs average (90%)", "Confidence", tagged ? "Against account" : why ? "Why" : null]
+        .filter((x) => x !== null).map((x, i) => h("th", { scope: "col", class: i >= 2 && i <= 5 ? "n" : null }, x)))),
+      h("tbody", null, rules.map((r) => {
+        const c = CONF[r.confidence] || CONF.low, t = TAG[r.tag];
+        return h("tr", null, h("td", { class: "n num" }, String(r.order || "")),
+          h("td", null, h("b", null, r.label), h("small", { class: "vr-dim" }, DIM[r.dimension] || r.dimension)),
+          h("td", { class: ["n", "num", "vr-adj", r.adj > 0 ? "up" : "down"] }, pct(r.adj)),
+          h("td", { class: "n num" }, sh2(r.share)),
+          h("td", { class: "n num" }, ok(r.purchases) ? (+r.purchases).toFixed(r.purchases % 1 ? 1 : 0) : "n/a"),
+          h("td", { class: "n num" }, ok(r.true_ratio) ? `${x2(r.true_ratio)} (${x2(r.lo90)} to ${x2(r.hi90)})` : "n/a"),
+          h("td", null, K.chip(c[0], c[1])),
+          tagged ? h("td", null, t ? K.chip(t[0], t[1]) : null, ok(r.universal) && r.tag !== "as_universal" ? h("small", { class: "vr-dim" }, `account ${pct(r.universal)}`) : null) : null,
+          why ? h("td", null, h("small", { class: "vr-why" }, r.why || "")) : null);
+      }))));
+  }
+
+  function sheetBox(sh) {
+    return h("div", { class: "vr-body" },
+      h("ol", { class: "vr-steps" }, (sh.steps || []).map((x) => h("li", null, x))),
+      h("div", { class: "vr-sheet" }, h("div", { class: "vr-sheet-h" }, h("span", null, "Rule set name"), h("b", null, sh.rule_set_name || "")),
+        h("table", { class: "t" }, h("thead", null, h("tr", null, h("th", null, "#"), h("th", null, "Criteria"), h("th", null, "Change"))),
+          h("tbody", null, (sh.rules || []).map((x) => h("tr", null, h("td", { class: "num" }, String(x.order)), h("td", null, x.criteria.join(" and ")), h("td", { class: "num" }, x.change)))))),
+      sh.region_note ? h("p", { class: "vr-note" }, sh.region_note) : null,
+      h("p", { class: "vr-links" }, sh.links && sh.links.campaign ? h("a", { class: "lnk", href: sh.links.campaign, target: "_blank", rel: "noopener" }, "Open the campaign in Ads Manager") : null,
+        h("button", { type: "button", class: "btn text sm", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(JSON.stringify(sh.api_body, null, 2)); K.toast("API body copied.", "ok"); } }, "Copy the API body")),
+      h("p", { class: "vr-note" }, sh.warning || ""));
+  }
+
+  function sheetModal(title, sh) {
+    window.UI.modal({ title, body: (b) => b.append(sheetBox(sh)), actions: [{ label: "Close", kind: "line" }] });
+  }
+
+  function attachModal(c, d, el, ctx) {
+    let which = (c.rules || []).length ? "campaign" : "account";
+    const inp = h("input", { type: "text", inputmode: "numeric", class: "field", placeholder: "Rule set ID from Ads Manager", "aria-label": "Rule set ID" });
+    const host = h("div");
+    const targets = (c.adsets || []).filter((a) => a.eligible);
+    const show = () => host.replaceChildren(sheetBox(which === "account" ? (d.account || {}).sheet || {} : c.sheet || {}));
+    const pick = K.seg([{ value: "campaign", label: "This campaign's rules" }, { value: "account", label: "Account rules" }], which, (v) => { which = v; show(); }, { small: true, label: "Which rule set" });
+    show();
+    window.UI.modal({
+      title: "Put value rules on this campaign",
+      body: (b) => b.append(h("p", { class: "ads-m-name" }, c.campaign_name), pick.el, host,
+        h("p", { class: "vr-note" }, `It goes on ${targets.length} ad set${targets.length === 1 ? "" : "s"} that can take it: ${targets.map((a) => a.adset_name).join(", ") || "none"}. Each one goes through your approval, like Attach on one ad set.`),
+        h("label", { class: "ads-fl" }, h("span", null, "Rule set ID"), inp)),
+      actions: [{ label: "Close", kind: "line" }, { label: "Attach to the campaign", kind: "primary", onClick: async () => {
+        const id = (inp.value || "").trim();
+        if (!/^\d{5,30}$/.test(id)) { K.toast("Paste the rule set's ID (digits) from Ads Manager first.", "warn"); return false; }
+        try {
+          const r = await post(ctx, "/api/desk/value-rules/plan/attach", { campaign_id: c.campaign_id, rule_set_id: id, which, basis: d.basis, days: P.days === "all" ? null : P.days });
+          const done = (r.adsets || []).filter((a) => a.status !== "skipped" && a.status !== "failed").length;
+          K.toast(`${done} of ${(r.adsets || []).length} ad sets: ${((r.adsets || [])[0] || {}).result || "recorded"}`, r.ok ? "ok" : "warn", { ms: 8000 });
+          return true;
+        } catch (e) { K.toast(e.message, "err"); return false; }
+      } }],
+    });
+  }
+
+  function accountCards(d) {
+    const A = d.account || {};
+    const cards = [];
+    const body = h("div", { class: "vr-body" },
+      (A.rules || []).length ? planRules(A.rules, { why: true }) : h("p", { class: "vr-note" }, "No group holds across the account in this window. Try a longer look-back, or see Per campaign rows below."),
+      A.overlap ? h("p", { class: "vr-note" }, A.overlap) : null,
+      A.lift ? K.stats([
+        { label: "Lift if Meta fully shifts (estimate)", value: lift(A.lift), help: "The upper bound. Meta shifts less than that in practice." },
+        ok(A.lift.profit_low) ? { label: `Extra profit over ${A.days} days (estimate)`, value: `${money(A.lift)}` } : null,
+        { label: `Spend, ${A.days} days`, value: fmt.inr(A.spend) }].filter(Boolean)) : null,
+      A.sheet ? h("div", { class: "vr-btns" }, h("button", { type: "button", class: "btn primary sm", onclick: () => sheetModal("Make the account rule set in Ads Manager", A.sheet) }, "Set it up in Ads Manager")) : null);
+    cards.push(K.card({ id: "vrp-acct", title: "Account rule set", span: 12, sub: `${((d.bases || {})[d.basis] || {}).label || ""} · one set for every campaign that has none of its own`, body,
+      help: "Meta allows up to 6 rule sets an account and one per ad set. This is the set to put on any ad set without a campaign set of its own." }));
+    Object.entries(A.segments || {}).forEach(([dim, blk]) => {
+      const rows = (blk.rows || []).slice(0, 14);
+      cards.push(K.card({ id: "vrp-d-" + dim, title: DIM[dim] || dim, span: 6, sub: `${rows.length} groups`,
+        body: h("div", { class: "vr-tv" }, h("table", { class: "t" },
+          h("thead", null, h("tr", null, ["Group", "Share", "Sales", "Worth vs avg", "Campaigns agree", "Read"].map((x, i) => h("th", { scope: "col", class: i && i < 5 ? "n" : null }, x)))),
+          h("tbody", null, rows.map((r) => { const v = VERDICT[r.verdict] || VERDICT.leave; const row = h("tr", null, h("td", null, r.label),
+            h("td", { class: "n num" }, sh2(r.share)), h("td", { class: "n num" }, ok(r.purchases) ? fmt.num(Math.round(r.purchases)) : "n/a"),
+            h("td", { class: "n num" }, x2(r.true_ratio)), h("td", { class: "n num" }, ok(r.agree) ? `${sh2(r.adj >= 0 ? r.agree : 1 - r.agree)} of ${r.agree_n}` : "n/a"),
+            h("td", null, K.chip(v[0], v[1]))); K.tip(row, r.why || ""); return row; })))) }));
+    });
+    return cards;
+  }
+
+  function liveCards(d, el, ctx) {
+    const L = d.live || [];
+    if (!L.length) return [K.card({ id: "vrp-live-0", title: "No live campaigns", span: 12, body: h("p", { class: "vr-note" }, "No campaign is running in Meta right now.") })];
+    return L.map((c) => {
+      const el2 = (c.adsets || []).filter((a) => a.eligible).length;
+      const body = h("div", { class: "vr-body" },
+        h("div", { class: "vr-meta" }, K.chip(c.eligible ? `${el2} ad set${el2 === 1 ? "" : "s"} can take rules` : "Cannot take rules", c.eligible ? "good" : "neutral"),
+          h("span", { class: "vr-rs" }, `${c.bid_strategy || "bid strategy unknown"} · ${fmt.inr(c.spend)} spent · ${x2(c.roas)} ROAS`)),
+        c.blocked ? h("p", { class: "vr-note err" }, c.blocked) : null,
+        !c.eligible && !c.blocked ? h("p", { class: "vr-note" }, [...new Set((c.adsets || []).flatMap((a) => a.reasons || []))].join("; ")) : null,
+        c.fit ? h("p", { class: "vr-note" }, c.fit) : null,
+        (c.rules || []).length ? planRules(c.rules, { tagged: true }) : h("p", { class: "vr-note" }, "No group in this campaign differs from its average by enough yet."),
+        c.overlap ? h("p", { class: "vr-note" }, c.overlap) : null,
+        c.lift ? K.stats([{ label: "Lift if Meta fully shifts (estimate)", value: lift(c.lift) },
+          ok(c.lift.profit_low) ? { label: "Extra profit over the window (estimate)", value: `${money(c.lift)}` } : null].filter(Boolean)) : null,
+        h("div", { class: "vr-btns" },
+          c.sheet ? h("button", { type: "button", class: "btn line sm", onclick: () => sheetModal("Make this campaign's rule set in Ads Manager", c.sheet) }, "Setup sheet") : null,
+          c.eligible && ((c.rules || []).length || ((d.account || {}).rules || []).length) ? h("button", { type: "button", class: "btn primary sm", onclick: () => attachModal(c, d, el, ctx) }, "Attach to this campaign") : null));
+      return K.card({ id: "vrp-c-" + c.campaign_id, title: c.campaign_name || c.campaign_id, span: 12, sub: "Its own numbers, pulled toward the account where they are thin", body,
+        help: "Each group's reading in this campaign is pulled toward the account's value for the same group, as hard as campaigns in this account really differ from it. 'Against account' says whether this campaign needs something the account set does not give it." });
+    });
+  }
+
+  function newCards(d, el, ctx) {
+    const name = h("input", { class: "field vr-name", type: "text", placeholder: "Campaign name, e.g. TOF - Earrings video - Broad", value: P.newName, "aria-label": "New campaign name" });
+    name.addEventListener("input", () => { P.newName = name.value; });
+    const src = K.seg([{ value: "similar", label: "Similar past campaigns" }, { value: "account", label: "Whole account" }, { value: "picked", label: "Campaigns I pick" }],
+      P.newSource, (v) => { P.newSource = v; render(el, ctx); }, { small: true, label: "Learn from" });
+    const list = P.newSource === "picked" ? h("div", { class: "vr-pick" }, (d.campaigns || []).map((c) => {
+      const cb = h("input", { type: "checkbox", checked: P.picked.has(c.campaign_id) || null });
+      cb.addEventListener("change", () => { cb.checked ? P.picked.add(c.campaign_id) : P.picked.delete(c.campaign_id); });
+      return h("label", { class: "vr-pick-i" }, cb, h("span", null, c.campaign_name), h("small", { class: "num" }, `${fmt.inr(c.spend)} · ${fmt.num(Math.round(c.purchases))} sales`));
+    })) : null;
+    const go = h("button", { type: "button", class: "btn primary sm", disabled: P.busy || null, onclick: async () => {
+      P.busy = true; go.disabled = true;
+      try {
+        P.newRes = await post(ctx, "/api/desk/value-rules/plan/new", { name: P.newName, source: P.newSource, campaign_ids: [...P.picked], basis: d.basis, days: P.days === "all" ? null : P.days });
+      } catch (e) { K.toast(e.message, "err"); }
+      P.busy = false; render(el, ctx);
+    } }, "Build the rules");
+    const form = h("div", { class: "vr-body" }, h("label", { class: "ads-fl" }, h("span", null, "New campaign"), name),
+      h("div", { class: "vr-meta" }, h("span", { class: "vr-bar-l" }, "Learn from"), src.el), list,
+      h("p", { class: "vr-note" }, "Similar campaigns are the ones whose names share the most words with this one (stage, product, audience, format). Their numbers are pooled, then pulled toward the account where they are thin."),
+      h("div", { class: "vr-btns" }, go));
+    const cards = [K.card({ id: "vrp-new", title: "Rules for a new campaign", span: 12, sub: "Before it has any data of its own", body: form })];
+    const R = P.newRes;
+    if (R) {
+      cards.push(K.card({ id: "vrp-new-r", title: R.name, span: 12, sub: R.say,
+        body: h("div", { class: "vr-body" },
+          (R.picked || []).length ? h("p", { class: "vr-note" }, "Learned from: " + R.picked.map((p) => p.campaign_name + (ok(p.score) && p.score > 0 ? ` (${(p.shared || []).join(", ")})` : "")).join("; ")) : null,
+          (R.rules || []).length ? planRules(R.rules, { tagged: R.source !== "account" }) : h("p", { class: "vr-note" }, "No group stands out enough in these campaigns. Start without rules, or use the account set."),
+          R.lift ? K.stats([{ label: "Lift if Meta fully shifts (estimate)", value: lift(R.lift) }]) : null,
+          h("div", { class: "vr-btns" }, h("a", { class: "btn line sm", href: "#launch" }, "Open Launch"),
+            R.sheet ? h("button", { type: "button", class: "btn primary sm", onclick: () => sheetModal("Make this rule set in Ads Manager", R.sheet) }, "Setup sheet") : null)) }));
+    }
+    return cards;
+  }
+
+  function pastCards(d) {
+    const X = d.past || {}, ps = X.summary, rows = X.campaigns || [];
+    const cards = [K.card({ id: "vrp-past-s", title: "Would the account rules have helped?", span: 12, sub: ps ? ps.how : "",
+      body: ps ? K.stats([
+        { label: "Campaigns tested", value: fmt.num(ps.tested), sub: `${ps.with_rules} had rules that applied` },
+        { label: "Helped (estimate)", value: `${ps.helped} of ${ps.with_rules}` },
+        { label: "Median lift (estimate)", value: pct1(ps.median_lift), help: "Rules built without the campaign, tried on its own numbers: the realistic size of the gain." },
+        { label: "Pointed the right way", value: sh2(ps.hit_rate), sub: `${ps.checks} rule checks` }]) : h("p", { class: "vr-note" }, "No ended campaign has enough sales in this window. Widen the look-back window.") })];
+    if (rows.length) cards.push(K.card({ id: "vrp-past-t", title: "Campaign by campaign", span: 12, sub: `${((d.bases || {})[d.basis] || {}).short || ""} per campaign, the account rules' lift, and what it should have bid`,
+      body: h("div", { class: "vr-tv" }, h("table", { class: "t" },
+        h("thead", null, h("tr", null, ["Campaign", "Spend", "Sales", "Account rules lift", "Pointed right", "What it should have bid (hindsight)", "Hindsight lift"].map((x, i) => h("th", { scope: "col", class: i && i < 5 || i === 6 ? "n" : null }, x)))),
+        h("tbody", null, rows.map((r) => h("tr", null,
+          h("td", null, h("b", null, r.campaign_name), /^\d{4}-\d{2}-\d{2}$/.test(r.ended || "") ? h("small", { class: "vr-dim" }, `last change ${fmt.date(r.ended, { year: true })}`) : null),
+          h("td", { class: "n num" }, fmt.inr(r.spend)), h("td", { class: "n num" }, fmt.num(Math.round(r.purchases))),
+          h("td", { class: "n num" }, r.account_lift ? lift(r.account_lift) : "n/a"),
+          h("td", { class: "n num" }, (r.checks || []).length ? `${r.checks.filter((c) => c.right).length} of ${r.checks.length}` : "n/a"),
+          h("td", null, (r.hindsight || []).length ? h("small", { class: "vr-why" }, r.hindsight.map((x) => x.name).join(", ")) : h("small", { class: "vr-dim" }, "nothing stood out")),
+          h("td", { class: "n num" }, r.hindsight_lift ? lift(r.hindsight_lift) : "n/a")))))) }));
+    return cards;
+  }
+
+  function drawPlan(el, d, ctx) {
+    if (d.status && d.status !== "OK") {
+      el.replaceChildren(controls(d, el, ctx));
+      const box = h("div"); el.append(box);
+      K.emptyState(box, { art: "chart", title: d.reason || "Nothing to plan from yet" });
+      return;
+    }
+    if (!P.basis) P.basis = d.basis;
+    const cards = P.tab === "live" ? liveCards(d, el, ctx) : P.tab === "new" ? newCards(d, el, ctx) : P.tab === "past" ? pastCards(d) : accountCards(d);
+    el.replaceChildren(controls(d, el, ctx), planHeader(d));
+    K.layout(el, "valuerules-" + P.tab, cards);
+  }
+
   /* ------------------------------------------------------------------ the page */
   function draw(el, d, ctx) {
     if (d.status === "NOT_RUN" || d.status === "NO_DATA") {
-      el.replaceChildren();
+      el.replaceChildren(controls(null, el, ctx));
+      const box0 = h("div"); el.append(box0); el = box0;
       K.emptyState(el, { art: "chart", title: d.reason || "No proposals yet", action: { label: "Recompute", onClick: () => recompute(ctx) } });
       return;
     }
@@ -249,18 +493,18 @@
             h("td", { class: "n num" }, ok(s.cod_share) ? fmt.pct(s.cod_share) : "—"), h("td", { class: "n num" }, ok(s.repeat_rate) ? fmt.pct(s.repeat_rate) : "—"),
             h("td", { class: "n num" }, ok(s.kappa) ? (+s.kappa).toFixed(2) : "—")))))) }));
     }
-    el.replaceChildren(header(d, ctx));
+    el.replaceChildren(controls(null, el, ctx), header(d, ctx));
     if (!cards.length) { const box = h("div"); el.append(box); K.emptyState(box, { art: "calm", title: "No ad sets to show" }); return; }
     K.layout(el, "valuerules", cards);
   }
 
   window.SCREENS = window.SCREENS || [];
-  window.SCREENS.push({ id: "valuerules", label: "Value rules", icon: ICON, render, keywords: "bid adjustment bid multiplier value rules age gender location placement device",
+  window.SCREENS.push({ id: "valuerules", label: "Value rules", icon: ICON, render, keywords: "bid adjustment bid multiplier value rules age gender location state placement device account universal campaign new campaign past backtest poas roas look-back window",
     badge: async (ctx) => {
       try {
         const d = await ((ctx && ctx.api) || window.UI.api)("/api/desk/value-rules");
         return ((d && d.adsets) || []).filter((a) => (a.rules || []).length && (!a.action || a.action.status !== "applied")).length;
       } catch (e) { return 0; }
     },
-    about: "Which groups of people, places and placements are worth bidding more or less for, per ad set, from your own numbers, and one click to put them on an ad set." });
+    about: "Which groups of people, places and placements are worth bidding more or less for, from your own numbers over the window you pick: one rule set for the account, rules per live campaign, rules for a new campaign from similar ones, a test on past campaigns, and one click to put them on a campaign or ad set." });
 })();

@@ -1,7 +1,9 @@
 /* SEO launch and watch (#seo-launch, PRD 23): the new-domain checks that matter to a store, the set-up steps only the
    owner can do, a weekly read of Search Console (brand vs non-brand, questions, page 2 and 3), the commercial pages to
-   build, and the community threads the AIs already read. API: /api/desk/seo/launch/*. Styles: screens/seo_launch.css
-   (prefix sl-). */
+   build, and the community threads the AIs already read. Each failed check carries a ready-to-paste fix for the
+   store's platform (Copy fix + where to paste); nothing is changed on the store. Search Console and GA4 connect
+   directly (Connect Google card, read only); the CSV import still works. API: /api/desk/seo/launch/*.
+   Styles: screens/seo_launch.css (prefix sl-). */
 (() => {
   "use strict";
   const UI = window.UI, K = window.K;
@@ -14,7 +16,7 @@
     body: "The checks that decide whether Google, Bing and the AI search engines can find and trust your store, the set-up steps only you can do, a weekly read of Search Console, the pages to build next and the threads worth answering.",
   };
   const ST = { pass: "Pass", warn: "Fix soon", fail: "Fix now" };
-  const S = { data: null, token: 0, tab: "checks", busy: "", gsc: "", period: "", open: {} };
+  const S = { data: null, token: 0, tab: "checks", busy: "", gsc: "", period: "", open: {}, gscProp: null, ga4Prop: null };
   let ROOT = null, CTX = null;
 
   const noDash = (s) => String(s || "").replace(/—/g, " - ");
@@ -22,11 +24,14 @@
 
   async function load() { S.data = await CTX.api("/api/desk/seo/launch/state", { fresh: true }); }
   async function act(path, body, okMsg) {
+    let ok = false;
     try {
       S.data = await CTX.api(path, { method: "POST", body });
       if (okMsg) K.toast(okMsg, "ok");
+      ok = true;
     } catch (e) { K.toast(e.message || "That did not work", "err"); }
     draw();
+    return ok;
   }
 
   async function copy(text, label) {
@@ -54,6 +59,22 @@
       } }, S.busy === "run" ? "Reading the store..." : d.ran_at ? "Check again" : "Run the launch checks"));
   }
 
+  // A ready-to-paste fix for one failed check: where it goes, the code, and a plain note. Nothing is sent to the store.
+  function fixPack(fp) {
+    if (!fp) return null;
+    return h("div", { class: "sl-pack" },
+      h("div", { class: "sl-pack-h" },
+        h("small", { class: "sl-pack-l" }, `Fix for ${fp.platform_label || "your site"}`),
+        fp.code ? h("button", { type: "button", class: "btn sm", onclick: () => copy(fp.code, "Fix") }, "Copy fix") : null),
+      fp.find ? h("div", { class: "sl-sub" }, `Search your theme or code for: ${fp.find}`) : null,
+      (fp.where || []).length ? h("div", null,
+        h("small", { class: "sl-pack-l" }, fp.code ? "Where to paste" : "What to do"),
+        h("ol", { class: "sl-where" }, ...fp.where.map((w) => h("li", null, noDash(w))))) : null,
+      fp.code ? h("pre", { class: "sl-pre" }, fp.code) : null,
+      fp.note ? h("div", { class: "sl-sub" }, noDash(fp.note)) : null,
+      h("div", { class: "sl-sub sl-untouched" }, noDash(fp.untouched || "Nothing was changed on your store.")));
+  }
+
   function checksTab(d) {
     const checks = d.checks || [];
     if (!checks.length) return h("div", { class: "sl-empty" }, h("b", null, "Not checked yet"), h("p", { class: "sl-sub" }, "About 15 seconds. It reads the home page, a product, a collection, robots.txt and the sitemaps."));
@@ -66,6 +87,7 @@
           h("span", { class: "sl-check-t" }, h("b", null, c.title), h("span", { class: "sl-sub" }, noDash(c.detail))),
           h("small", { class: "sl-grp" }, c.group)),
         c.fix ? h("div", { class: "sl-fix" }, h("small", null, "Fix"), h("span", null, noDash(c.fix))) : null,
+        c.status !== "pass" ? fixPack(c.fix_pack) : null,
         open && (c.evidence || []).length ? h("ul", { class: "sl-ev" }, ...c.evidence.map((e) => h("li", null, e))) : null);
     }), (d.sitemap || {}).children && (d.sitemap.children || []).length ? h("p", { class: "sl-sub" }, `Sitemap: ${d.sitemap.root}, ${d.sitemap.urls} URLs in ${d.sitemap.children.length} child sitemaps.`) : null,
     h("p", { class: "sl-sub" }, "AI bot rules, llms.txt, product schema and price-in-HTML checks are on the Technical Audit tab."));
@@ -92,17 +114,75 @@
       h("tbody", null, ...rows.map((r) => h("tr", null, ...cols.map((c) => h("td", null, String(r[c[1]] ?? ""))))))));
   }
 
+  const money = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+
+  function googleCard(d) {
+    const g = d.google || {};
+    if (S.gscProp === null) S.gscProp = g.gsc_property || "";
+    if (S.ga4Prop === null) S.ga4Prop = g.ga4_property || "";
+    const lp = g.last_pull || {};
+    const errs = Object.entries(lp.errors || {});
+    const gscIn = h("input", { class: "field sm", type: "text", placeholder: "sc-domain:yourstore.com or https://www.yourstore.com/", value: S.gscProp, oninput: (e) => { S.gscProp = e.target.value; } });
+    const ga4In = h("input", { class: "field sm", type: "text", placeholder: "A number, e.g. 123456789", value: S.ga4Prop, oninput: (e) => { S.ga4Prop = e.target.value; } });
+    const setup = h("details", { class: "sl-setup" }, h("summary", null, "How to set it up"),
+      h("ol", { class: "sl-rules" }, ...(g.steps || []).map((x) => h("li", null, noDash(x)))),
+      h("p", { class: "sl-sub" }, `Names to use in the brand's .env: ${(g.env_names || []).join(", ")}. The values stay in that file and never show here.`));
+    setup.open = !g.ready;
+    const save = async () => {
+      S.busy = "gsave"; draw();
+      const ok = await act("/api/desk/seo/launch/google_settings", { gsc_property: S.gscProp.trim(), ga4_property: S.ga4Prop.trim() }, "Saved.");
+      if (ok) { S.gscProp = null; S.ga4Prop = null; }
+      S.busy = ""; draw();
+    };
+    const pull = async () => {
+      S.busy = "gpull"; draw();
+      await act("/api/desk/seo/launch/google_pull", {}, "Pulled from Google.");
+      S.busy = ""; draw();
+    };
+    return K.card({ title: "Connect Google", sub: "Search Console and GA4, read only. No more CSV pasting.", span: 12, body: h("div", { class: "sl-stack" },
+      h("div", { class: ["sl-gstat", g.ready ? "on" : "off"] }, h("b", null, g.ready ? "Connected" : "Not connected"), h("span", null, noDash(g.say))),
+      (g.missing || []).length ? h("ul", { class: "sl-rules" }, ...g.missing.map((m) => h("li", null, noDash(m)))) : null,
+      h("div", { class: "sl-gform" },
+        h("label", { class: "sl-fl" }, h("small", null, "Search Console property"), gscIn),
+        h("label", { class: "sl-fl" }, h("small", null, "GA4 property id (Admin > Property details)"), ga4In)),
+      h("div", { class: "sl-row" },
+        h("button", { type: "button", class: "btn sm", disabled: !!S.busy, onclick: save }, S.busy === "gsave" ? "Saving..." : "Save"),
+        h("button", { type: "button", class: "btn primary sm", disabled: !g.can_pull || !!S.busy, title: g.can_pull ? null : "Connect Google and save a property first", onclick: pull },
+          S.busy === "gpull" ? "Pulling..." : "Pull now"),
+        h("span", { class: "sl-sub" }, lp.at ? `Last pulled ${when(lp.at)} (${lp.period})` : "Not pulled yet")),
+      errs.length ? h("ul", { class: "sl-errs" }, ...errs.map(([k, v]) => h("li", null, `${k === "gsc" ? "Search Console" : "GA4"}: ${noDash(v)}`))) : null,
+      setup) });
+  }
+
+  function ga4Card(d) {
+    const ga = d.ga4 || {};
+    if (!ga.has_data) return null;
+    const sm = ga.summary || {};
+    return K.card({ title: "Visits from AI assistants (GA4)", sub: `${ga.period || ""} · sessions whose source matches the AI assistants regex`, span: 12, body: h("div", { class: "sl-stack" },
+      h("div", { class: "sl-split" },
+        h("div", { class: "sl-box" }, h("small", null, "AI sessions"), h("b", null, money(sm.ai_sessions)), h("span", { class: "sl-sub" }, `${sm.ai_share || 0}% of ${money(sm.sessions)} sessions`)),
+        h("div", { class: "sl-box" }, h("small", null, "Conversions from AI"), h("b", null, money(sm.ai_conversions)), h("span", { class: "sl-sub" }, "Key events in GA4")),
+        h("div", { class: "sl-box" }, h("small", null, "Revenue from AI"), h("b", null, money(sm.ai_revenue)), h("span", { class: "sl-sub" }, "In your GA4 currency"))),
+      (sm.by_source || []).length
+        ? qTable(sm.by_source, [["Source", "source"], ["Sessions", "sessions"], ["Conversions", "conversions"], ["Revenue", "revenue"]])
+        : h("p", { class: "sl-sub" }, "No visits from AI assistants in these dates yet."),
+      (sm.top_pages || []).length ? h("div", null, h("small", { class: "sl-pack-l" }, "Pages AI visitors land on"),
+        qTable(sm.top_pages, [["Landing page", "landing_page"], ["Sessions", "sessions"]])) : null) });
+  }
+
   function watchTab(d) {
     const w = d.watch || {};
     const ta = h("textarea", { class: "sl-ta", placeholder: "Search Console > Performance > Search results > Export > Download CSV. Open Queries.csv and paste it here.", oninput: (e) => { S.gsc = e.target.value; } });
     ta.value = S.gsc;
     const per = h("input", { class: "field sm", type: "text", placeholder: "Period, e.g. last 28 days to 10 Dec", value: S.period, oninput: (e) => { S.period = e.target.value; } });
-    const imp = K.card({ title: w.has_data ? "Import a newer export" : "Import Search Console queries", span: 12, body: h("div", { class: "sl-stack" }, ta,
+    const imp = K.card({ title: w.has_data ? "Or import a newer CSV export" : "Or import a Search Console CSV", span: 12, body: h("div", { class: "sl-stack" }, ta,
       h("div", { class: "sl-row" }, per, h("button", { type: "button", class: "btn primary sm", onclick: () => act("/api/desk/seo/launch/gsc", { csv: S.gsc, period: S.period }, "Imported.").then(() => { S.gsc = ""; }) }, "Import"))) });
-    if (!w.has_data) return h("div", { class: "sl-stack" }, imp, h("p", { class: "sl-sub" }, "Once imported: brand vs non-brand, the questions Google already tests you for, and the queries on page 2 and 3 that one better page could lift."));
+    if (!w.has_data) return h("div", { class: "sl-stack" }, googleCard(d), ga4Card(d), imp, h("p", { class: "sl-sub" }, "Once pulled or imported: brand vs non-brand, the questions Google already tests you for, and the queries on page 2 and 3 that one better page could lift."));
     const b = w.brand || {}, n = w.non_brand || {};
     const share = (b.impressions + n.impressions) ? Math.round((100 * n.impressions) / (b.impressions + n.impressions)) : 0;
     return h("div", { class: "sl-stack" },
+      googleCard(d),
+      h("p", { class: "sl-sub" }, `${w.source === "google" ? "From Search Console directly" : "From a CSV import"}${w.period ? `, ${w.period}` : ""}${w.imported_at ? `, updated ${when(w.imported_at)}` : ""}. ${w.queries} queries.`),
       h("div", { class: "sl-split" },
         h("div", { class: "sl-box" }, h("small", null, "Brand"), h("b", null, `${b.clicks} clicks`), h("span", { class: "sl-sub" }, `${b.impressions} impressions, ${b.queries} queries`)),
         h("div", { class: "sl-box" }, h("small", null, "Non-brand"), h("b", null, `${n.clicks} clicks`), h("span", { class: "sl-sub" }, `${n.impressions} impressions, ${n.queries} queries`)),
@@ -111,6 +191,7 @@
         body: qTable(w.striking || [], [["Query", "query"], ["Impressions", "impressions"], ["Clicks", "clicks"], ["Position", "position"]]) }),
       K.card({ title: "Questions Google already shows you for", sub: "Each one is an H2 on the right page, or a page of its own.", span: 12,
         body: qTable(w.questions || [], [["Question", "query"], ["Impressions", "impressions"], ["Clicks", "clicks"], ["Position", "position"]]) }),
+      ga4Card(d),
       imp);
   }
 
@@ -171,6 +252,6 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "seo-launch", label: "SEO Launch & Watch", icon: ICON, render, about: ABOUT.body,
-    keywords: "seo launch canonical redirect sitemap lastmod schema organization sameAs favicon search console brand regex questions striking distance bing indexnow ga4 ai assistants reddit community pages",
+    keywords: "seo launch canonical redirect sitemap lastmod schema organization sameAs favicon fix pack copy fix search console connect google ga4 ai sessions brand regex questions striking distance bing indexnow ai assistants reddit community pages",
   });
 })();

@@ -23,6 +23,12 @@ read of Search Console:
   Community: the forum threads the AIs already cite (from the AEO board), and the rules that keep posts from being
   removed.
 
+Fix packs: every warn or fail check carries a ready-to-paste fix for the store's platform (Shopify, Next.js or any
+site): where to paste it and the code. They are suggestions only; nothing is sent to the store.
+
+Google: pull_google reads Search Console and GA4 directly (core/connect/google_search.py, read only) into the same
+gsc rows a CSV import fills, plus a GA4 block of AI-assistant sessions. The CSV import still works.
+
 Nothing here writes to the store or posts anywhere. Brand wall: no client names.
 """
 
@@ -36,6 +42,7 @@ import struct
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 
 from core.engine import aeo_queries, aeo_site, desk_common, seo_desk
@@ -477,8 +484,12 @@ def run_checks(root: Path, fetcher=None) -> dict:
                          ("robots.txt blocks: " + ", ".join(blocked_bots)) if blocked_bots else ("robots.txt lets Google, Bing and the AI search bots in." if robots else "No robots.txt (everything is allowed)."),
                          "Allow these bots. Blocking GPTBot (training) is fine; blocking OAI-SearchBot hides you from ChatGPT search." if blocked_bots else ""))
 
+    # what the fix packs need to know about the store (platform, share image, search page, profiles, blocked bots)
+    facts = {"platform": detect_platform(home), "og_image": _og_image(home, base), "has_search": _has_search(home),
+             "socials": _profile_links(home, same_as), "host": canon_host, "sitemap_root": sm_root,
+             "sitemap_listed": bool(sm_urls), "blocked_bots": blocked_bots, "robots_found": bool(robots)}
     data = _load(root)
-    data.update({"checks": checks, "ran_at": _now(), "host": canon_host,
+    data.update({"checks": checks, "ran_at": _now(), "host": canon_host, "site": facts,
                  "sitemap": {"root": sm_root, "kind": sm_kind, "children": children, "urls": len(all_urls)}})
     _save(root, data)
     return get_state(root)
@@ -494,6 +505,486 @@ def set_manual(root: Path, step_id: str, done: bool) -> dict:
         data["manual"].pop(step_id, None)
     _save(root, data)
     return get_state(root)
+
+
+# ------------------------------------------------------------------ fix packs: a ready-to-paste fix for each failed check
+
+PLATFORM_LABEL = {"shopify": "Shopify", "nextjs": "Next.js", "generic": "your site"}
+SEARCH_BOTS = ("Googlebot", "Bingbot", "OAI-SearchBot", "PerplexityBot", "Claude-SearchBot")
+# Bots with their own group in robots.txt skip the "User-agent: *" rules, so on Shopify each group repeats these.
+SHOPIFY_PRIVATE = ("/admin", "/cart", "/orders", "/checkouts/", "/checkout", "/account", "/search")
+_PROFILE_HOSTS = ("instagram.com", "facebook.com", "youtube.com", "linkedin.com", "x.com", "twitter.com", "pinterest.com",
+                  "tiktok.com", "threads.net", "threads.com", "wikipedia.org", "wikidata.org", "crunchbase.com")
+_NOT_PROFILE = re.compile(r"^/?(sharer|share|intent|dialog|plugins|hashtag|search|explore|watch|embed|p/|reel/|status/|"
+                          r"login|signup|help|privacy|policies|terms)", re.I)
+LOGO_PLACEHOLDER = "REPLACE-WITH-YOUR-LOGO-URL (a square PNG, 112 x 112 px or larger)"
+PROFILE_PLACEHOLDERS = ["REPLACE-WITH-YOUR-INSTAGRAM-URL", "REPLACE-WITH-YOUR-FACEBOOK-URL", "REPLACE-WITH-YOUR-YOUTUBE-URL"]
+UNTOUCHED = "Nothing was changed on your store. Paste this yourself, then run the checks again."
+RICH_TEST = "Test the home page in Google's Rich Results Test (search.google.com/test/rich-results)."
+
+
+def detect_platform(html: str) -> str:
+    """shopify | nextjs | generic, from the raw home page HTML."""
+    text = html or ""
+    if "cdn.shopify.com" in text or "Shopify.theme" in text:
+        return "shopify"
+    if "__NEXT_DATA__" in text or "/_next/" in text:
+        return "nextjs"
+    return "generic"
+
+
+def _og_image(html: str, base: str) -> str:
+    for m in re.finditer(r"<meta[^>]+>", html or "", re.I):
+        tag = m.group(0)
+        if re.search(r'(?:property|name)=["\']og:image(?::secure_url)?["\']', tag, re.I):
+            c = re.search(r'content=["\']([^"\']+)', tag, re.I)
+            if c:
+                u = _html_unescape(c.group(1).strip())
+                u = "https:" + u if u.startswith("//") else u
+                return urllib.parse.urljoin(base + "/", u)
+    return ""
+
+
+def _has_search(html: str) -> bool:
+    return bool(re.search(r'action=["\'][^"\']*/search\b', html or "", re.I))
+
+
+def _profile_url(url: str) -> str:
+    """The clean profile address if url is a social or reference profile, else ''."""
+    try:
+        sp = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return ""
+    if sp.scheme not in ("http", "https"):
+        return ""
+    host = sp.netloc.lower()
+    for pre in ("www.", "m.", "en."):
+        host = host[len(pre):] if host.startswith(pre) else host
+    if not any(host == h or host.endswith("." + h) for h in _PROFILE_HOSTS):
+        return ""
+    path = sp.path.rstrip("/")
+    if not path.strip("/") or _NOT_PROFILE.search(path.lstrip("/")):
+        return ""
+    keep_www = host.count(".") == 1 and host not in ("x.com", "threads.net", "threads.com")
+    return f"https://{'www.' if keep_www else ''}{host}{path}"
+
+
+def _dedupe(items) -> list[str]:
+    seen, out = set(), []
+    for x in items:
+        if x and x.lower() not in seen:
+            seen.add(x.lower())
+            out.append(x)
+    return out
+
+
+def _profile_links(html: str, same_as) -> list[str]:
+    found = [_profile_url(h) for h in re.findall(r'href=["\']([^"\']+)', html or "", re.I)]
+    found += [_profile_url(x) for x in (same_as or [])]
+    return _dedupe(found)[:10]
+
+
+def _brand_profiles(root: Path) -> list[str]:
+    """Profile addresses written anywhere in the Brand Brain (brand_brain.json and its notes)."""
+    from core.engine import brand_brain
+    texts = []
+    try:
+        texts.append((Path(root) / "brand_brain.json").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    for name in ("brand-guidelines.md", "brain.md", "README.md"):
+        try:
+            texts.append(brand_brain._read_text(root, name))
+        except Exception:
+            continue
+    urls = re.findall(r"https?://[^\s\"'<>()\[\]|,]+", "\n".join(texts))
+    return _dedupe(_profile_url(u.rstrip(".;:")) for u in urls)[:10]
+
+
+def _ld(obj: dict) -> str:
+    return '<script type="application/ld+json">\n' + json.dumps(obj, indent=2, ensure_ascii=False) + "\n</script>"
+
+
+def _ld_for(platform: str, obj: dict) -> tuple[str, str]:
+    """(code, language) for a home-page JSON-LD block on this platform."""
+    if platform == "shopify":
+        return "{% if request.page_type == 'index' %}\n" + _ld(obj) + "\n{% endif %}", "liquid"
+    if platform == "nextjs":
+        return ("const jsonLd = " + json.dumps(obj, indent=2, ensure_ascii=False) + ";\n\n"
+                "// Inside the JSX the home page returns:\n"
+                '<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />'), "tsx"
+    return _ld(obj), "html"
+
+
+def _ld_where(platform: str, kind: str) -> list[str]:
+    if platform == "shopify":
+        return ["Shopify admin > Online Store > Themes > on the live theme, open the ... menu > Edit code.",
+                f'Open layout/theme.liquid and search it for "{kind}". If the theme already has a {kind} block, change '
+                "that one instead of adding a second.",
+                "Otherwise paste this just above </head> and save.", RICH_TEST]
+    if platform == "nextjs":
+        return ["Open app/page.tsx (App Router) or pages/index.tsx (Pages Router).",
+                "Put the const above the component and the <script> line inside the JSX it returns.",
+                "Deploy.", RICH_TEST]
+    return ["Open the template or page builder that makes your home page.",
+            "Paste this inside <head>. If you cannot reach <head>, the page body works too.", "Publish.", RICH_TEST]
+
+
+def _alt_names(truth: dict, host: str) -> list[str]:
+    name = str(truth.get("brand_name") or "").strip()
+    alts = [a for a in (truth.get("aliases") or []) if "." not in str(a) and str(a).strip().lower() != name.lower()]
+    apex = host[4:] if host.startswith("www.") else host
+    return _dedupe([str(a).strip() for a in alts] + ([apex] if apex else []))[:3]
+
+
+def _robots_lines(platform: str, bots, base: str) -> str:
+    out = []
+    for b in bots:
+        out.append(f"User-agent: {b}")
+        out.append("Allow: /")
+        if platform == "shopify":
+            out += [f"Disallow: {p}" for p in SHOPIFY_PRIVATE]
+        out.append("")
+    out.append(f"Sitemap: {base}/sitemap.xml")
+    return "\n".join(out)
+
+
+def fix_pack(check: dict, facts: dict, truth: dict, profiles: list[str] | None = None) -> dict | None:
+    """Ready-to-paste fix for one warn / fail check: {platform, platform_label, where, code, lang, find, note,
+    untouched}. It only suggests: nothing is sent to the store."""
+    if check.get("status") not in ("warn", "fail"):
+        return None
+    cid = check.get("id")
+    p = facts.get("platform") or "generic"
+    host = facts.get("host") or urllib.parse.urlsplit(truth.get("store_url") or "").netloc.lower()
+    base = f"https://{host}" if host else (truth.get("store_url") or "https://example.com")
+    apex = host[4:] if host.startswith("www.") else host
+    other = apex if host.startswith("www.") else f"www.{apex}"
+    brand = truth.get("brand_name") or "Your brand"
+    where: list[str] = []
+    code, lang, find, note = "", "text", "", ""
+
+    if cid == "canonical_host":
+        if p == "shopify":
+            where = ["Shopify admin > Settings > Domains.", f"Set {host} as the primary domain.",
+                     "Turn on 'Redirect all traffic to this domain'. Shopify then sends every other version there in one hop.",
+                     "If Cloudflare sits in front of Shopify, remove extra redirect rules that add a second hop."]
+            note = "Shopify makes the redirects itself. There is no code to paste."
+        elif p == "nextjs":
+            code = ("// next.config.js (or next.config.mjs): one 301 from the other host to the main one\n"
+                    "module.exports = {\n  async redirects() {\n    return [\n      {\n        source: '/:path*',\n"
+                    f"        has: [{{ type: 'host', value: '{other}' }}],\n        destination: '{base}/:path*',\n"
+                    "        permanent: true,\n      },\n    ]\n  },\n}")
+            lang = "js"
+            where = [f"On Vercel: Project > Settings > Domains, set {other} to redirect to {host}. That alone is enough.",
+                     "Other hosts: merge this into next.config.js and deploy.",
+                     "Also check that http goes straight to https on the final host (most hosts do this for you)."]
+        else:
+            code = (f"# nginx: every other version goes to https://{host} in one 301\n"
+                    f"server {{\n    listen 80;\n    server_name {apex} www.{apex};\n    return 301 https://{host}$request_uri;\n}}\n"
+                    f"server {{\n    listen 443 ssl;\n    server_name {other};\n    # keep the ssl_certificate lines from your main server block\n"
+                    f"    return 301 https://{host}$request_uri;\n}}")
+            lang = "nginx"
+            where = [f"Send every version (http, https, www and non-www) to https://{host} in one 301.",
+                     "On nginx, add these blocks. On Cloudflare, one Redirect Rule does the same (Rules > Redirect Rules).",
+                     "Ask whoever runs your hosting if you do not manage the server."]
+    elif cid == "sitemap_split":
+        listed = facts.get("sitemap_listed")
+        if p == "shopify":
+            note = ("Shopify builds /sitemap.xml for you, already split into products, collections, pages and blogs. "
+                    "You cannot edit it, add to it or split it another way.")
+            if not listed:
+                code, lang = f"Sitemap: {base}/sitemap.xml", "text"
+                where = ["Online Store > Themes > Edit code > templates/robots.txt.liquid.",
+                         "If that file exists and has no Sitemap line, add this line at the end and save.",
+                         "If the file does not exist, Shopify's own robots.txt already lists the sitemap. Run the checks again later."]
+            else:
+                where = [f"Submit {base}/sitemap.xml and each child sitemap in Search Console > Sitemaps. Nothing else to do on Shopify."]
+        elif p == "nextjs":
+            code = ("// app/sitemap.ts: one sitemap per page type\nimport type { MetadataRoute } from 'next'\n\n"
+                    "export async function generateSitemaps() {\n"
+                    "  return [{ id: 'products' }, { id: 'collections' }, { id: 'pages' }, { id: 'blog' }]\n}\n\n"
+                    "export default async function sitemap({ id }: { id: string }): Promise<MetadataRoute.Sitemap> {\n"
+                    "  const items = await getUrls(id) // your own data: [{ path, updatedAt }]\n"
+                    f"  return items.map((it) => ({{ url: `{base}${{it.path}}`, lastModified: it.updatedAt }}))\n}}")
+            lang = "tsx"
+            where = ["Add app/sitemap.ts (or replace the one you have) with this. Write getUrls with your own data.",
+                     "Next.js serves each part at /sitemap/<id>.xml. It does not write an index file, so list each part on "
+                     "its own Sitemap: line in robots.txt (app/robots.ts).",
+                     "Submit each part in Search Console > Sitemaps."]
+        else:
+            code = ('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                    + "".join(f"  <sitemap><loc>{base}/sitemap-{t}.xml</loc></sitemap>\n" for t in ("products", "collections", "pages", "blog"))
+                    + "</sitemapindex>")
+            lang = "xml"
+            where = ["Make one sitemap file per page type (products, collections, pages, blog).",
+                     "Save this index as /sitemap.xml so it points at them.",
+                     f"Add 'Sitemap: {base}/sitemap.xml' to robots.txt and submit it in Search Console > Sitemaps."]
+    elif cid == "lastmod":
+        if p == "shopify":
+            note = ("Nothing to paste. Shopify sets each lastmod to the time the item was last saved, and you cannot set "
+                    "it by hand.")
+            where = ["When most dates match, an app or a bulk edit re-saved everything on one day.",
+                     "Avoid bulk re-saves that change nothing (some inventory and SEO apps do this every night).",
+                     "The dates spread out again as you edit real products."]
+        elif p == "nextjs":
+            code = ("// in app/sitemap.ts: the date the record really changed, never the build time\n"
+                    f"return items.map((it) => ({{ url: `{base}${{it.path}}`, lastModified: it.updatedAt }}))")
+            lang = "tsx"
+            where = ["In your sitemap code, set lastModified from each record's own updated date.",
+                     "Remove new Date() or the build time if it is used for every URL.", "Deploy."]
+        else:
+            code = f"<url>\n  <loc>{base}/products/example</loc>\n  <lastmod>2026-11-28</lastmod>\n</url>"
+            lang = "xml"
+            where = ["Set each URL's lastmod to the day that page last changed in a way a shopper would notice.",
+                     "Do not stamp every URL with today's date when the sitemap is rebuilt."]
+    elif cid == "noindex":
+        find = "noindex"
+        if p == "shopify":
+            where = ["If the store is live, open Online Store > Preferences and turn off the store password.",
+                     "Online Store > Themes > Edit code. Search the theme for noindex (theme.liquid, snippets/meta-tags.liquid) "
+                     "and delete the line that adds it to product or collection pages.",
+                     "Check SEO apps for a 'hide from search' setting on those pages.",
+                     "A page with the metafield seo.hidden set to 1 is hidden from search: delete that metafield.",
+                     "Run the checks again."]
+        elif p == "nextjs":
+            code = "// app/layout.tsx (or the page's generateMetadata)\nexport const metadata = {\n  robots: { index: true, follow: true },\n}"
+            lang = "tsx"
+            where = ["Search the project for noindex and for 'index: false' in metadata or generateMetadata, and remove it "
+                     "from product and collection pages.",
+                     "Check next.config.js headers() and middleware for an X-Robots-Tag header.", "Deploy, then run the checks again."]
+        else:
+            where = ["Search your templates for noindex and remove it from the home, product and collection pages.",
+                     "Ask your host to remove any X-Robots-Tag: noindex header (often left from a staging site).",
+                     "Run the checks again."]
+    elif cid == "canonical_tags":
+        if p == "shopify":
+            code, lang = '<link rel="canonical" href="{{ canonical_url }}">', "liquid"
+            where = ["Online Store > Themes > Edit code > layout/theme.liquid.",
+                     "Look inside <head> for a canonical line. Most themes have this exact line: keep one, delete any other.",
+                     "If an app or snippet adds a second canonical, turn that off.",
+                     "Link to products as /products/<handle> in menus, so links, canonicals and the sitemap match."]
+        elif p == "nextjs":
+            code = (f"// app/layout.tsx\nexport const metadata = {{\n  metadataBase: new URL('{base}'),\n"
+                    "  alternates: { canonical: './' },\n}\n\n// app/products/[handle]/page.tsx\n"
+                    "export async function generateMetadata({ params }) {\n"
+                    "  return { alternates: { canonical: `/products/${params.handle}` } }\n}")
+            lang = "tsx"
+            where = ["Set metadataBase once in app/layout.tsx.",
+                     "Give each dynamic page its own canonical path in generateMetadata.",
+                     "Use the same path in the sitemap and in your links.", "Deploy."]
+        else:
+            code, lang = f'<link rel="canonical" href="{base}/the-page-path">', "html"
+            where = ["Put one canonical tag in the <head> of every page, pointing at that page's own https address.",
+                     "No tracking parameters in it, and the same string as the sitemap URL."]
+    elif cid == "website_schema":
+        obj = {"@context": "https://schema.org", "@type": "WebSite", "name": brand}
+        alts = _alt_names(truth, host)
+        if alts:
+            obj["alternateName"] = alts
+        obj["url"] = base + "/"
+        if facts.get("has_search") or p == "shopify":
+            obj["potentialAction"] = {"@type": "SearchAction",
+                                      "target": {"@type": "EntryPoint", "urlTemplate": base + "/search?q={search_term_string}"},
+                                      "query-input": "required name=search_term_string"}
+        code, lang = _ld_for(p, obj)
+        where = _ld_where(p, "WebSite")
+        note = "Google uses name and alternateName for the site name it shows above your results."
+    elif cid == "org_schema":
+        same = _dedupe(list(facts.get("socials") or []) + list(profiles or []))[:10]
+        logo = facts.get("og_image") or ""
+        obj = {"@context": "https://schema.org", "@type": "Organization", "name": brand, "url": base + "/",
+               "logo": logo or LOGO_PLACEHOLDER}
+        pitch = str(truth.get("elevator_pitch") or "").strip()
+        if pitch:
+            obj["description"] = pitch[:240]
+        obj["sameAs"] = same or PROFILE_PLACEHOLDERS
+        code, lang = _ld_for(p, obj)
+        where = _ld_where(p, "Organization")
+        bits = []
+        if not logo:
+            bits.append("Replace the logo value (it says REPLACE) with your logo's address.")
+        else:
+            bits.append("The logo is your home page's share image (og:image). Swap in a square logo if that image is a banner.")
+        if not same:
+            bits.append("No profile links were found on the store or in the Brand Brain: replace each REPLACE line with "
+                        "a profile you own, and delete the rest.")
+        else:
+            bits.append("Profiles come from links on your store and the Brand Brain. Add any that are missing.")
+        note = " ".join(bits)
+    elif cid == "favicon":
+        if p == "shopify":
+            code = "\n".join([
+                '<link rel="icon" type="image/png" sizes="48x48" href="{{ settings.favicon | image_url: width: 48, height: 48 }}">',
+                '<link rel="icon" type="image/png" sizes="192x192" href="{{ settings.favicon | image_url: width: 192, height: 192 }}">',
+                '<link rel="icon" type="image/png" sizes="512x512" href="{{ settings.favicon | image_url: width: 512, height: 512 }}">',
+                '<link rel="apple-touch-icon" sizes="180x180" href="{{ settings.favicon | image_url: width: 180, height: 180 }}">'])
+            lang = "liquid"
+            where = ["Online Store > Themes > Customize > Theme settings > Logo > Favicon: upload a square PNG of 512 x 512.",
+                     "If the check still finds a small icon, open Edit code > layout/theme.liquid, find the favicon <link> "
+                     "line and replace it with these four lines.",
+                     "Most themes call the setting settings.favicon. If yours names it differently, use that name."]
+        elif p == "nextjs":
+            code = ("// app/layout.tsx\nexport const metadata = {\n  icons: {\n    icon: [\n"
+                    "      { url: '/favicon-48x48.png', sizes: '48x48', type: 'image/png' },\n"
+                    "      { url: '/favicon-192x192.png', sizes: '192x192', type: 'image/png' },\n"
+                    "      { url: '/favicon-512x512.png', sizes: '512x512', type: 'image/png' },\n"
+                    "    ],\n    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180' }],\n  },\n}")
+            lang = "tsx"
+            where = ["Make square PNGs at 48, 192 and 512 px and a 180 px apple-touch-icon, and put them in public/.",
+                     "Add this to app/layout.tsx. (Or drop icon.png and apple-icon.png into app/ and Next.js writes the tags.)",
+                     "Deploy."]
+        else:
+            code = "\n".join([
+                '<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png">',
+                '<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">',
+                '<link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512.png">',
+                '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">'])
+            lang = "html"
+            where = ["Make square PNGs at 48, 192 and 512 px and a 180 px apple-touch-icon, and upload them to the site's root.",
+                     "Paste these lines in the <head> of every page, in place of the old favicon line."]
+        note = "Google shows a favicon only if it is square and at least 48 x 48 px."
+    elif cid == "real_links":
+        if p == "shopify":
+            code = ('<nav>\n  {%- for link in linklists.main-menu.links -%}\n    <a href="{{ link.url }}">{{ link.title }}</a>\n'
+                    "  {%- endfor -%}\n</nav>")
+            lang = "liquid"
+            where = ["Online Store > Navigation: put your main collections and best products in the Main menu and the Footer menu.",
+                     "Most themes print menu items as real links. If your menu opens only by a button or script (some mega "
+                     "menus), pick a theme setting that prints links, or ask your theme developer to use a loop like this.",
+                     "Run the checks again."]
+        elif p == "nextjs":
+            code = ("import Link from 'next/link'\n\n<nav>\n  <Link href=\"/collections/best-sellers\">Best sellers</Link>\n"
+                    "  <Link href=\"/products/your-hero-product\">Our best product</Link>\n</nav>")
+            lang = "tsx"
+            where = ["Use <Link href> for menus, product cards and filters. Avoid onClick with router.push for navigation.",
+                     "Render the menu on the server, so the links are in the HTML before any script runs.", "Deploy."]
+        else:
+            code = ('<nav>\n  <a href="/collections/best-sellers">Best sellers</a>\n'
+                    '  <a href="/products/your-hero-product">Our best product</a>\n</nav>')
+            lang = "html"
+            where = ["Print menus, product cards and category links as <a href> in the HTML.",
+                     "Crawlers do not click buttons or run onclick handlers."]
+    elif cid == "search_bots":
+        blocked = list(facts.get("blocked_bots") or []) or list(SEARCH_BOTS)
+        code = _robots_lines(p, blocked, base)
+        lang = "text"
+        if p == "shopify":
+            where = ["Online Store > Themes > Edit code > templates/robots.txt.liquid "
+                     "(if it is missing: Add a new template > robots.txt).",
+                     "Delete any lines in it that block " + ", ".join(blocked) + ".",
+                     "Paste these lines at the end of the file, below Shopify's default rules, and save.",
+                     "Open your-store/robots.txt to see the result."]
+            note = "A bot with its own group skips the 'User-agent: *' rules, so each group repeats Shopify's private paths."
+        elif p == "nextjs":
+            where = ["Open app/robots.ts (or public/robots.txt).",
+                     "Remove the rules that block " + ", ".join(blocked) + ", and add these groups.", "Deploy."]
+        else:
+            where = ["Open robots.txt at the root of the site.",
+                     "Remove the rules that block " + ", ".join(blocked) + ", and add these lines.",
+                     "Blocking GPTBot (training) is fine. Blocking OAI-SearchBot hides you from ChatGPT search."]
+    else:
+        return None
+    return {"platform": p, "platform_label": PLATFORM_LABEL.get(p, p), "where": where, "code": code, "lang": lang,
+            "find": find, "note": note, "untouched": UNTOUCHED}
+
+
+def _with_fix_packs(root: Path, data: dict, truth: dict) -> list[dict]:
+    checks = data.get("checks") or []
+    if not any(c.get("status") in ("warn", "fail") for c in checks):
+        return checks
+    facts = dict(data.get("site") or {})
+    if not facts.get("host"):
+        facts["host"] = data.get("host") or urllib.parse.urlsplit(truth.get("store_url") or "").netloc.lower()
+    profiles = _brand_profiles(root)
+    return [{**c, "fix_pack": fix_pack(c, facts, truth, profiles)} if c.get("status") in ("warn", "fail") else c
+            for c in checks]
+
+
+# ------------------------------------------------------------------ Search Console and GA4, pulled directly (read only)
+
+def set_google_settings(root: Path, gsc_property=None, ga4_property=None) -> dict:
+    """Save the Search Console property and the GA4 property id. None leaves a value as it is; '' clears it."""
+    from core.connect import google_search
+    data = _load(root)
+    g = data.setdefault("google", {})
+    if gsc_property is not None:
+        g["gsc_property"] = google_search.normalize_gsc_property(gsc_property)
+    if ga4_property is not None:
+        g["ga4_property"] = google_search.normalize_ga4_property(ga4_property)
+    g["saved_at"] = _now()
+    _save(root, data)
+    return get_state(root)
+
+
+def google_window(today: date | None = None) -> tuple[date, date]:
+    """The last 28 days that Search Console has finished counting (it runs about 2 days behind)."""
+    end = (today or date.today()) - timedelta(days=2)
+    return end - timedelta(days=27), end
+
+
+def pull_google(root: Path, transport=None, start=None, end=None) -> dict:
+    """Fill launch.json from Search Console (gsc rows, the same shape a CSV import stores) and GA4 (the AI
+    assistants block). Read only. A part that fails keeps its last data and says why."""
+    from core.connect import google_search
+    root = Path(root)
+    data = _load(root)
+    g = data.setdefault("google", {})
+    gsc_prop, ga4_prop = g.get("gsc_property") or "", g.get("ga4_property") or ""
+    if not gsc_prop and not ga4_prop:
+        raise ValueError("Add your Search Console property or GA4 property id first, then pull.")
+    st = google_search.status(root)
+    if not st["ready"]:
+        raise ValueError(" ".join(st["missing"]) or st["say"])
+    if start is None or end is None:
+        start, end = google_window()
+    period = f"{start} to {end}"
+    errors: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    if gsc_prop:
+        try:
+            rows = google_search.gsc_rows(root, gsc_prop, start, end, transport=transport)
+            counts["gsc_rows"] = len(rows)
+            if rows:
+                data["gsc"] = {"rows": rows[:5000], "period": period, "imported_at": _now(), "source": "google",
+                               "property": gsc_prop}
+            else:
+                errors["gsc"] = f"Search Console sent no queries for {period}. A new property can take a few days to fill."
+        except (google_search.GoogleError, ValueError) as e:
+            errors["gsc"] = str(e)
+        except Exception:
+            errors["gsc"] = "Could not reach Google. Check the internet connection and try again."
+    if ga4_prop:
+        try:
+            rep = google_search.ga4_ai_sessions(root, ga4_prop, start, end, transport=transport)
+            counts["ga4_rows"] = len(rep["rows"])
+            data["ga4"] = {"property": rep["property"], "period": rep["period"], "metrics": rep["metrics"],
+                           "summary": rep["summary"], "ai_rows": rep["ai_rows"][:100], "rows_total": len(rep["rows"]),
+                           "pulled_at": _now()}
+        except (google_search.GoogleError, ValueError) as e:
+            errors["ga4"] = str(e)
+        except Exception:
+            errors["ga4"] = "Could not reach Google. Check the internet connection and try again."
+    g["last_pull"] = {"at": _now(), "period": period, "errors": errors, **counts}
+    _save(root, data)
+    return get_state(root)
+
+
+def _google_state(root: Path, data: dict) -> dict:
+    from core.connect import google_search
+    g = data.get("google") or {}
+    st = google_search.status(root)
+    return {**st, "gsc_property": g.get("gsc_property") or "", "ga4_property": g.get("ga4_property") or "",
+            "last_pull": g.get("last_pull") or {},
+            "can_pull": bool(st["ready"] and (g.get("gsc_property") or g.get("ga4_property")))}
+
+
+def _ga4_state(data: dict) -> dict:
+    ga = data.get("ga4") or {}
+    if not ga:
+        return {"has_data": False}
+    return {"has_data": True, "property": ga.get("property"), "period": ga.get("period"), "pulled_at": ga.get("pulled_at"),
+            "summary": ga.get("summary") or {}, "ai_rows": (ga.get("ai_rows") or [])[:30], "rows_total": ga.get("rows_total", 0)}
 
 
 # ------------------------------------------------------------------ Search Console
@@ -572,6 +1063,7 @@ def _watch(truth: dict, gsc: dict) -> dict:
     top10 = sum(1 for r in non if 0 < r["position"] <= 10)
     return {
         "has_data": True, "period": gsc.get("period"), "imported_at": gsc.get("imported_at"), "queries": len(rows),
+        "source": gsc.get("source") or "csv",
         "brand": {"queries": len(brand), "clicks": tot(brand, "clicks"), "impressions": tot(brand, "impressions")},
         "non_brand": {"queries": len(non), "clicks": tot(non, "clicks"), "impressions": tot(non, "impressions")},
         "questions": questions, "striking": striking, "top10_non_brand": top10,
@@ -655,7 +1147,7 @@ def get_state(root: Path) -> dict:
     queries = [aeo_queries._ensure_stage(p, ctx, truth) for p in geo.get("prompts") or []]
     sources = aeo_queries.source_table(geo, queries, truth)
     manual = [{**s, "done": bool(data["manual"].get(s["id"])), "done_at": data["manual"].get(s["id"])} for s in MANUAL_STEPS]
-    checks = data.get("checks") or []
+    checks = _with_fix_packs(root, data, truth)
     counts = {k: sum(1 for c in checks if c["status"] == k) for k in ("pass", "warn", "fail")}
     gsc_rows = (data.get("gsc") or {}).get("rows") or []
     return {
@@ -675,4 +1167,7 @@ def get_state(root: Path) -> dict:
                       "has_run": bool(sources.get("site_count")),
                       "forums": [s for s in sources.get("sites") or [] if s["kind"] in ("forum", "video")][:10]},
         "metrics": WATCH_METRICS,
+        "platform": (data.get("site") or {}).get("platform") or "",
+        "google": _google_state(root, data),
+        "ga4": _ga4_state(data),
     }

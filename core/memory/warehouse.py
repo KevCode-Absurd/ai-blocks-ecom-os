@@ -61,6 +61,11 @@ DDL: dict[str, str] = {
             promo_event          VARCHAR,
             confounder_type      VARCHAR,
             discount_pct         DOUBLE,
+            -- how far plays got (ad days only so far): NULL until a pull asked Meta for them, never 0 for "not pulled"
+            video_p25            BIGINT,
+            video_p50            BIGINT,
+            video_p75            BIGINT,
+            video_p100           BIGINT,
             PRIMARY KEY (level, entity_id, date, attribution_setting)
         )""",
     # Month grain for campaigns, ad sets and ads (Meta's own monthly numbers, incl. video depth).
@@ -382,6 +387,10 @@ def connect(path: str | Path = ":memory:", read_only: bool = False) -> duckdb.Du
                     return tune(con, False, path)
                 except Exception:
                     continue
+            if not read_only and "different configuration" in msg:
+                # A read in another thread of this process (a screen loading) holds a read-only connection for a
+                # moment; wait for it like a lock instead of failing the write.
+                continue
             if "conflicting lock" in msg or "being used by another process" in msg or "could not set lock" in msg:
                 continue
             raise
@@ -407,7 +416,10 @@ def init_schema(con: duckdb.DuckDBPyConnection) -> None:
     """Create any missing core tables. Safe to run again.
 
     A derived table left over from schema 0.1 (other columns) is dropped and recreated: it holds nothing the next
-    sync does not rebuild. App tables (decision_ledger, experiments, eval_runs, ...) are never dropped.
+    sync does not rebuild. When the only change is new columns at the end (10 Dec 2026: the video depth columns of
+    meta_daily_insights), they are added in place instead, empty (NULL), so the history stays readable until the next
+    full build fills them: a hands-free build only rewrites its own days. App tables (decision_ledger, experiments,
+    eval_runs, ...) are never dropped.
     """
     for name, ddl in DDL.items():
         have = _cols(con, name)
@@ -415,8 +427,15 @@ def init_schema(con: duckdb.DuckDBPyConnection) -> None:
             probe = duckdb.connect()
             probe.execute(ddl)
             want = _cols(probe, name)
+            info = {r[0]: (r[1], r[2]) for r in probe.execute(
+                "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+                "WHERE table_schema='main' AND table_name=?", [name]).fetchall()}
+            types = {c: t for c, (t, _n) in info.items()}
             probe.close()
-            if have != want:
+            if have != want and want[:len(have)] == have and all(info[c][1] == "YES" for c in want[len(have):]):
+                for c in want[len(have):]:
+                    con.execute(f"ALTER TABLE {name} ADD COLUMN {c} {types[c]}")
+            elif have != want:
                 con.execute(f"DROP TABLE {name}")
         con.execute(ddl)
 

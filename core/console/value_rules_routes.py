@@ -3,6 +3,12 @@
     GET  /api/desk/value-rules                 proposals per ad set, each one's latest action, the readout once applied
     POST /api/desk/value-rules/refresh         (owner) recompute from the warehouse (no Meta call)
     POST /api/desk/value-rules/apply           (owner) {adset_id, step, rule_set_id?}
+    GET  /api/desk/value-rules/plan?basis=&days=   the account rule set, rules per live campaign, past campaigns
+                                               (core/engine/value_rules_plan.py); basis poas|roas|aov, days 7-730
+    POST /api/desk/value-rules/plan/new        {basis, days, name, source: similar|account|picked, campaign_ids}
+    POST /api/desk/value-rules/plan/attach     (owner) {campaign_id, rule_set_id, basis, days, which: campaign|account}
+                                               attaches one rule set to every ad set of the campaign that can take
+                                               it, each through the same approved step as Attach on one ad set
 
 What the Meta connector can and cannot do (checked read-only, 1 Dec 2026): it has no tool that creates a value rule set
 (Marketing API POST /act_<id>/value_rule_set), and ads_create_ad_set's value_rules_spec only applies to a NEW ad set.
@@ -205,7 +211,8 @@ def apply_route(root: Path, body: dict, ctx: dict) -> dict:
     return res
 
 
-def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | None = None, wait: bool = False) -> dict:
+def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | None = None, wait: bool = False,
+          rules: list | None = None) -> dict:
     """One step of the owner's apply flow. runner (tests): an object with run_call and read_status, like
     core.act.mcp_runner; with it the live part runs at once in this thread, so tests never start Claude or reach Meta."""
     from core.console import controls
@@ -219,6 +226,8 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | No
     item = next((a for a in d.get("adsets") or [] if a["adset_id"] == aid), None)
     if item is None:
         raise ValueError("no proposal for that ad set; press Recompute first")
+    if rules is not None:   # a campaign or account rule set from the plan (the server computed it, never the body)
+        item = {**item, "rules": rules}
     cfg = cfg or controls.config(root)
     acct = str(cfg.get("account_id") or d.get("account_id") or "").removeprefix("act_")
     st = state_by_adset(root).get(aid) or {}
@@ -398,3 +407,80 @@ def wait(ticket_id: str, timeout: float | None = None) -> None:
     th = RUNNING.get(ticket_id)
     if th:
         th.join(timeout)
+
+
+# ------------------------------------------------------------------ the plan: account, live campaigns, past, new
+
+def _basis_days(d: dict) -> tuple:
+    from core.engine import value_rules_plan as vp
+    b = str((d or {}).get("basis") or "").lower() or None
+    return (b if b in vp.BASES else None), vp.window_days((d or {}).get("days"))
+
+
+@get("desk/value-rules/plan")
+def plan_screen(root: Path, q: dict, ctx: dict) -> dict:
+    from core.engine import value_rules_plan as vp
+    b, days = _basis_days(q)
+    return vp.cached(root, b, days)
+
+
+plan_screen.nocache = True
+
+
+@post("desk/value-rules/plan/new", role="editor")
+def plan_new(root: Path, body: dict, ctx: dict) -> dict:
+    from core.engine import value_rules_plan as vp
+    b, days = _basis_days(body)
+    src = str(body.get("source") or "similar")
+    if src not in ("similar", "account", "picked"):
+        raise ValueError("source: similar, account or picked")
+    ids = [str(x) for x in (body.get("campaign_ids") or []) if str(x).isdigit()][:20]
+    return vp.new_campaign_cached(root, b, days, name=str(body.get("name") or "")[:120], source=src, campaign_ids=ids)
+
+
+@post("desk/value-rules/plan/attach", role="owner", write=True)
+def plan_attach(root: Path, body: dict, ctx: dict) -> dict:
+    """One rule set (made in Ads Manager from the plan's sheet) onto every ad set of a live campaign that can take
+    it. Each ad set goes through apply(step attach): the approval in the ledger, the permission, the connector."""
+    from core.engine import value_rules as vr
+    from core.engine import value_rules_plan as vp
+    root = Path(root)
+    cid = str(body.get("campaign_id") or "").strip()
+    rs = str(body.get("rule_set_id") or "").strip()
+    if not cid.isdigit():
+        raise ValueError("campaign_id: a live campaign's number")
+    if not (rs.isdigit() and 5 <= len(rs) <= 30):
+        raise ValueError("rule_set_id: the rule set's number from Ads Manager (digits only)")
+    b, days = _basis_days(body)
+    p = vp.cached(root, b, days)
+    camp = next((c for c in p.get("live") or [] if c["campaign_id"] == cid), None)
+    if camp is None:
+        raise ValueError("that campaign is not live (or not in this plan); refresh the page")
+    which = str(body.get("which") or "campaign")
+    rules = (p.get("account") or {}).get("rules") if which == "account" else camp.get("rules")
+    if not rules:
+        raise ValueError("no rules to attach for that choice")
+    targets = [a for a in camp.get("adsets") or [] if a.get("eligible")]
+    if not targets:
+        raise ValueError("no ad set of this campaign can take value rules: " +
+                         "; ".join(sorted({r for a in camp.get("adsets") or [] for r in a.get("reasons") or []})))
+    _clear_cache()
+    known = {a["adset_id"] for a in _proposals(root).get("adsets") or []}
+    if any(a["adset_id"] not in known for a in targets):
+        vr.run(root)   # the ad set proposals file lists every live ad set; refresh it once when one is missing
+    out = []
+    by = (ctx or {}).get("by") or "owner"
+    why = (f"Owner attached the {'account' if which == 'account' else 'campaign'} value rule set {rs} to "
+           f"{camp.get('campaign_name')} on the Value rules screen ({vp.BASES[p['basis']]['short']}, "
+           f"{('last ' + str(p['window']['days']) + ' days') if (p.get('window') or {}).get('days') else 'all history'})")
+    for a in targets:
+        try:
+            t = apply(root, {"adset_id": a["adset_id"], "step": "attach", "rule_set_id": rs, "why": why}, by=by,
+                      rules=rules)
+            out.append({"adset_id": a["adset_id"], "adset_name": a.get("adset_name"), "status": t.get("status"),
+                        "result": t.get("result"), "ticket_id": t.get("ticket_id")})
+        except ValueError as e:
+            out.append({"adset_id": a["adset_id"], "adset_name": a.get("adset_name"), "status": "skipped", "result": str(e)})
+    _clear_cache()
+    return {"ok": any(x["status"] not in ("skipped", "failed") for x in out), "campaign_id": cid, "rule_set_id": rs,
+            "which": which, "adsets": out}

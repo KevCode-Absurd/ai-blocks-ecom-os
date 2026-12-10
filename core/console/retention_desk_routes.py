@@ -24,6 +24,13 @@ Two extra routes the screens need (not in the PRD 4.4 list):
   GET  message/export?id=&format=dlt_csv|bsp_json   export_message(root, message_id, fmt)
   POST message/revise editor write                  revise_message(root, message_id, payload, by=)
 
+Repeat buyers (10 Dec, core/engine/repeat_buyers.py): collectors and gifters, email + WhatsApp sequences:
+  GET  repeat                          get_flows(root)               segments (masked) and both flows
+  POST repeat/write    editor write    write_flow(root, payload, by=)  AI writes, Brand Brain checks; drafts only
+  POST repeat/ask      editor write    ask_to_send(root, payload, by=) one Board approval card; sends nothing
+  POST repeat/push/preview editor      preview_drafts(root, payload)   what a draft push would create
+  POST repeat/push     owner write     push_drafts(..., confirm=True)  drafts and template reviews only
+
 The engine is imported when a route first runs, not at import time, so the console starts without loading it.
 Nothing here sends or schedules a message to customers, and no key value
 is ever returned.
@@ -348,6 +355,72 @@ def get_ret_push_log(root: Path, q: dict, ctx: dict) -> dict:
 
 
 get_ret_push_log.nocache = True
+
+
+# ------------------------------------------------------------------ repeat buyers: collectors and gifters
+
+REPEAT_ENGINE = "core.engine.repeat_buyers"
+REPEAT_FLOWS = ("collector_next_piece", "gifter_occasion")
+REPEAT_CHANNELS = ("email", "whatsapp")
+
+
+def _repeat():
+    try:
+        return importlib.import_module(REPEAT_ENGINE)
+    except ModuleNotFoundError as e:
+        if e.name == REPEAT_ENGINE:
+            raise ValueError("The repeat buyers engine is not installed yet (core/engine/repeat_buyers.py).") from None
+        raise
+
+
+def _repeat_payload(body: dict, *, channels: tuple[str, ...] | None = None) -> dict:
+    flow_key = _choice((body or {}).get("flow_key"), REPEAT_FLOWS, "flow_key")
+    out: dict = {"flow_key": flow_key}
+    if channels is not None:
+        out["channel"] = _choice((body or {}).get("channel"), channels, "channel",
+                                 "both" if "both" in channels else None)
+    return out
+
+
+@route_get("desk/ret/repeat")
+def get_ret_repeat(root: Path, q: dict, ctx: dict) -> dict:
+    return _repeat().get_flows(root)
+
+
+get_ret_repeat.nocache = True
+
+
+@route_post("desk/ret/repeat/write", role="editor", write=True)
+def post_ret_repeat_write(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    payload = _repeat_payload(body)
+    if "channels" in body:
+        chans = _str_list(body["channels"], "channels")
+        if not chans or any(c not in REPEAT_CHANNELS for c in chans):
+            raise ValueError("channels may be email and whatsapp")
+        payload["channels"] = chans
+    return _repeat().write_flow(root, payload, by=_by(ctx))
+
+
+@route_post("desk/ret/repeat/ask", role="editor", write=True)
+def post_ret_repeat_ask(root: Path, body: dict, ctx: dict) -> dict:
+    """Posts one approval card on the Board. Sends nothing."""
+    return _repeat().ask_to_send(root, _repeat_payload(body or {}, channels=("email", "whatsapp", "both")), by=_by(ctx))
+
+
+@route_post("desk/ret/repeat/push/preview", role="editor")
+def post_ret_repeat_push_preview(root: Path, body: dict, ctx: dict) -> dict:
+    return _repeat().preview_drafts(root, _repeat_payload(body or {}, channels=REPEAT_CHANNELS))
+
+
+@route_post("desk/ret/repeat/push", role="owner", write=True)
+def post_ret_repeat_push(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    payload = _repeat_payload(body, channels=REPEAT_CHANNELS)
+    if body.get("confirm") is not True:
+        raise ValueError("Not pushed. Look at the preview first, then confirm (confirm: true). "
+                         "This only creates drafts or submits templates for review; nothing is sent to customers.")
+    return _repeat().push_drafts(root, payload, by=_by(ctx), confirm=True)
 
 
 # ------------------------------------------------------------------ any saved email, flow or message

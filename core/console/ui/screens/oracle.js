@@ -1320,6 +1320,7 @@
     atc_per_1k: "Adds to cart per 1,000 views", ic_rate: "Carts that started checkout", cost_per_ic: "Cost per checkout started",
     frequency: "Times each person saw it", early_roas: "ROAS in the first days", hook_rate: "Video starts per view",
     hold_rate: "Watched to the end per view", avg_watch_s: "Average watch time", sale_share: "Share of first days on sale",
+    p25_rate: "Plays watched to 25%", p50_rate: "Plays watched to 50%", p75_rate: "Plays watched to 75%",
   };
   const ES_SEG = { all: "All ads", video: "Video ads", static: "Static image ads", carousel: "Carousel ads", catalog: "Catalog (DPA) ads", dynamic: "Dynamic creative ads" };
   const ES_TARGET = { roas: "ROAS", poas: "POAS", profit: "Profit after ads", revenue: "Revenue", purchases: "Purchases", beat_be: "Beat break-even" };
@@ -1379,6 +1380,18 @@
   const esP = (p) => (!ok(p) ? "n/a" : +p < 0.01 ? "clear" : +p < 0.05 ? "likely" : "unclear");
   const esRho = (v) => (ok(v) ? (+v > 0 ? "+" : +v < 0 ? MINUS : "") + Math.abs(+v).toFixed(2) : "n/a");
   const esDir = (better) => (better === "lower" ? "▼" : better === "higher" ? "▲" : "");
+
+  /* how far plays got (25/50/75%) that the answer could not show: never pulled, or too few ads with it yet. Shown as
+     words, never as 0. [] outside the video segment, where no video number is judged. */
+  function esDepthMissing(d, shown, lv) {
+    const vd = (d.data || {}).video_depth;
+    if (!vd || !vd.applies) return [];
+    const have = new Set(shown);
+    const why = vd.pulled ? `Pulled from ${vd.since ? dayY(vd.since) : "recently"}; too few ${(lv || ES_LVL.ad)[1]} with it yet` : "Not pulled yet";
+    return (vd.features || []).filter((f) => f && f.id && !have.has(f.id))
+      .map((f) => ({ id: f.id, label: f.label || ES_LABEL[f.id] || pretty(f.id), why, pulled: !!vd.pulled }));
+  }
+  const ES_DEPTH_HELP = "Plays that reached 25%, 50% or 75% of the video, out of the 3-second plays (plays started when Meta gave no 3-second count). The next Meta pull asks for them; days pulled before that stay blank, not zero.";
 
   /* feature id -> {label, better, unit, control}: the answer's own words first, then the PRD's plain names */
   function esMeta(d) {
@@ -1627,6 +1640,7 @@
         });
         return h("th", { scope: "col", class: c.n ? "n" : null, "aria-sort": on ? (st.desc ? "descending" : "ascending") : null }, b);
       });
+      const gone = esDepthMissing(d, rows.map((x) => x.feature));
       box.replaceChildren(h("table", { class: "t or-t or-es-tbl" },
         h("thead", null, h("tr", null, head)),
         h("tbody", null, sorted.map((x) => {
@@ -1641,6 +1655,10 @@
             h("td", { class: "n" }, esRho(x.spearman)),
             h("td", null, h("span", { class: `or-es-ev or-es-ev-${pw.replace("/", "")}` }, pw)),
             h("td", { class: "n" }, ok(x.n) ? fmt.num(x.n) : "n/a"));
+        }), gone.map((g) => {
+          const td = h("td", { class: "or-es-muted", colspan: String(ES_COLS.length - 1) }, g.why);
+          K.tip(td, ES_DEPTH_HELP);
+          return h("tr", { class: "or-es-depth-gone" }, h("td", { class: "or-es-sig or-es-muted" }, g.label), td);
         }))));
     };
     draw();
@@ -1871,6 +1889,16 @@
       row.addEventListener("click", go);
       row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
       return row;
+    }), esDepthMissing(d, rows.map((r) => r.feature), lv).map((g) => {
+      const row = h("div", { class: "or-es-lr or-es-lr-none or-es-depth-gone", role: "listitem", "aria-label": `${g.label}: ${g.why}` },
+        h("span", { class: "or-es-ll" }, h("b", null, g.label), h("span", { class: "or-tag" }, "Video")),
+        h("span", { class: "or-es-ld" }, g.why),
+        h("span", { class: "or-es-tb", "aria-hidden": "true" }, h("i", { class: "or-es-tb-mid" })),
+        h("span", { class: "or-es-lv num" }, "n/a"),
+        h("span", { class: "or-es-lw or-es-lw-none" }, g.pulled ? "Too few yet" : "Not pulled yet"),
+        h("span", { class: "or-es-ln num" }, ""));
+      K.tip(row, ES_DEPTH_HELP);
+      return row;
     }));
     const head = h("div", { class: "or-es-lr or-es-lh", "aria-hidden": "true" },
       h("span", null, "Early number"), h("span", null, "Which way"), h("span", { class: "or-es-lhb" }, h("span", null, "worse"), h("span", null, "better")),
@@ -1904,7 +1932,7 @@
     }));
     const chk = f.check;
     return K.card({ id: "or-es-flags", title: `Red flags in the first ${p.window || ""} days`, span: 12,
-      help: `A ${lv[0]} gets a red flag for each number below where it lands in the worst quarter of past ${lv[1]}. Up to ${f.rule.length} numbers known before any sale, strongest link first, skipping any that repeat a stronger one. The bars show the share of past ${lv[1]} with that many flags that ${good}.`,
+      help: `A ${lv[0]} gets a red flag for each number below where it lands in the worst quarter of past ${lv[1]}. Up to ${f.rule.length} numbers known before any sale, strongest link first, skipping any that repeat a stronger one.${f.rule.some((x) => x.fixed) ? ` On video ${lv[1]}, plays watched to 75% is always checked: the bottom quarter gets a flag.` : ""} The bars show the share of past ${lv[1]} with that many flags that ${good}.`,
       body: h("div", { class: "or-es-fl2" },
         h("div", { class: "or-es-rules" }, h("h3", null, "A red flag is"), h("ul", null, f.rule.map((x) => h("li", null, fmt.cur(x.text))))),
         h("div", { class: "or-es-fbw" }, h("h3", null, `Share that ${good}`), bars,

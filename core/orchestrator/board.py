@@ -59,6 +59,7 @@ KIND_LABEL = {
     "coherence_fix": "Coherence fix", "outreach": "Influencer outreach", "retention_send": "Retention send",
     "seo_fix": "SEO fix", "lp_fix": "Landing page fix", "launch_blueprint": "Launch blueprint",
     "google_action": "Google Ads", "meta_insight": "Meta idea", "data_refresh": "Data refresh", "review": "Review",
+    "budget_move": "Budget move",
 }
 # a person may make these moves; the orchestrator and the ledger mirror may make any move
 HUMAN_MOVES = {

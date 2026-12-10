@@ -1,0 +1,61 @@
+{
+  "_about": "Big gifting dates by market for the Repeat buyers flows (core/engine/repeat_buyers.py). Generic for any brand. Market keys match the retention desk jurisdictions (IN, US, UK, EU, global). Rules: fixed (month, day), nth_weekday (month, weekday, n), easter (offset_days from Easter Sunday), relative (to another occasion key, offset_days), dated (a list of ISO dates for occasions that move with the lunar calendar). Dated occasions say check_yearly: confirm them against a local calendar each year. A brand's own sales calendar (warehouse sales_calendar or inputs/sales_calendar.csv, festival rows) is added on top.",
+  "version": 1,
+  "gift_window_days": 21,
+  "anniversary_lead_days": 21,
+  "markets": {
+    "IN": {
+      "label": "India",
+      "delivery_days": 5,
+      "occasions": [
+        {"key": "valentines_day", "name": "Valentine's Day", "rule": {"type": "fixed", "month": 2, "day": 14}, "lead_days": 14},
+        {"key": "mothers_day", "name": "Mother's Day", "rule": {"type": "nth_weekday", "month": 5, "weekday": "sunday", "n": 2}, "lead_days": 14},
+        {"key": "fathers_day", "name": "Father's Day", "rule": {"type": "nth_weekday", "month": 6, "weekday": "sunday", "n": 3}, "lead_days": 14},
+        {"key": "raksha_bandhan", "name": "Raksha Bandhan", "rule": {"type": "dated", "dates": ["2025-08-09", "2026-08-28", "2027-08-17", "2028-08-05"]}, "lead_days": 21, "check_yearly": true},
+        {"key": "dhanteras", "name": "Dhanteras", "rule": {"type": "relative", "to": "diwali", "offset_days": -2}, "lead_days": 21, "check_yearly": true},
+        {"key": "diwali", "name": "Diwali", "rule": {"type": "dated", "dates": ["2025-10-20", "2026-11-08", "2027-10-29", "2028-10-17"]}, "lead_days": 21, "check_yearly": true},
+        {"key": "christmas", "name": "Christmas", "rule": {"type": "fixed", "month": 12, "day": 25}, "lead_days": 14}
+      ]
+    },
+    "US": {
+      "label": "United States",
+      "delivery_days": 5,
+      "occasions": [
+        {"key": "valentines_day", "name": "Valentine's Day", "rule": {"type": "fixed", "month": 2, "day": 14}, "lead_days": 14},
+        {"key": "mothers_day", "name": "Mother's Day", "rule": {"type": "nth_weekday", "month": 5, "weekday": "sunday", "n": 2}, "lead_days": 14},
+        {"key": "fathers_day", "name": "Father's Day", "rule": {"type": "nth_weekday", "month": 6, "weekday": "sunday", "n": 3}, "lead_days": 14},
+        {"key": "christmas", "name": "Christmas", "rule": {"type": "fixed", "month": 12, "day": 25}, "lead_days": 21}
+      ]
+    },
+    "UK": {
+      "label": "United Kingdom",
+      "delivery_days": 4,
+      "occasions": [
+        {"key": "valentines_day", "name": "Valentine's Day", "rule": {"type": "fixed", "month": 2, "day": 14}, "lead_days": 14},
+        {"key": "mothering_sunday", "name": "Mother's Day", "rule": {"type": "easter", "offset_days": -21}, "lead_days": 14},
+        {"key": "fathers_day", "name": "Father's Day", "rule": {"type": "nth_weekday", "month": 6, "weekday": "sunday", "n": 3}, "lead_days": 14},
+        {"key": "christmas", "name": "Christmas", "rule": {"type": "fixed", "month": 12, "day": 25}, "lead_days": 21}
+      ]
+    },
+    "EU": {
+      "label": "Europe",
+      "delivery_days": 5,
+      "note": "Mother's Day falls on different dates across Europe. The second Sunday of May is the most common; add your own date to the sales calendar if your market differs.",
+      "occasions": [
+        {"key": "valentines_day", "name": "Valentine's Day", "rule": {"type": "fixed", "month": 2, "day": 14}, "lead_days": 14},
+        {"key": "mothers_day", "name": "Mother's Day", "rule": {"type": "nth_weekday", "month": 5, "weekday": "sunday", "n": 2}, "lead_days": 14},
+        {"key": "christmas", "name": "Christmas", "rule": {"type": "fixed", "month": 12, "day": 25}, "lead_days": 21}
+      ]
+    },
+    "global": {
+      "label": "Any market",
+      "delivery_days": 6,
+      "occasions": [
+        {"key": "valentines_day", "name": "Valentine's Day", "rule": {"type": "fixed", "month": 2, "day": 14}, "lead_days": 14},
+        {"key": "mothers_day", "name": "Mother's Day", "rule": {"type": "nth_weekday", "month": 5, "weekday": "sunday", "n": 2}, "lead_days": 14},
+        {"key": "fathers_day", "name": "Father's Day", "rule": {"type": "nth_weekday", "month": 6, "weekday": "sunday", "n": 3}, "lead_days": 14},
+        {"key": "christmas", "name": "Christmas", "rule": {"type": "fixed", "month": 12, "day": 25}, "lead_days": 21}
+      ]
+    }
+  }
+}

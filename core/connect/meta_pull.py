@@ -352,6 +352,11 @@ BREAKDOWNS = {"age_gender": (["age", "gender"], ["age", "gender"]),
               "device": (["device_platform"], ["device_platform"]),
               "region": (["region"], ["region"])}
 
+# Ad days also keep how far the plays got (25/50/75/100% of the video); blank when Meta sent none, never 0.
+AD_DAY_DEPTH = ["video_p25", "video_p50", "video_p75", "video_p100"]
+AD_DAY_DEPTH_FIELDS = ["video_p25_watched_actions", "video_p50_watched_actions", "video_p75_watched_actions",
+                       "video_p100_watched_actions"]
+
 HEADERS: dict[str, list[str]] = {
     "insights_campaign_monthly.csv": ["month", "date_start", "date_stop", *ID_CAMPAIGN, "objective", "attribution_setting",
                                       *MONTHLY_TAIL, "video_3s_plays", "video_plays", *VIDEO_TAIL],
@@ -365,7 +370,8 @@ HEADERS: dict[str, list[str]] = {
     # Ad x day and campaign x placement x day: what the simulator replays below campaign level (the connector route
     # fills the same files, core/connect/meta_mcp.py).
     "insights_ad_daily.csv": ["date_start", "date_stop", "month", "campaign_id", "adset_id", "adset_name", "ad_id", "ad_name",
-                              *BD_METRICS, "video_plays", "video_avg_watch_time_s", "attribution_setting"],
+                              *BD_METRICS, "video_plays", "video_avg_watch_time_s", *AD_DAY_DEPTH,
+                              "attribution_setting"],
     "insights_campaign_daily_by_placement.csv": ["date_start", "date_stop", "month", *ID_CAMPAIGN, "publisher_platform",
                                                  "platform_position", *BD_METRICS, "attribution_setting"],
     "insights_ad_monthly_by_age_gender.csv": ["date_start", "date_stop", "month", "campaign_id", "adset_id", "ad_id", "ad_name",
@@ -971,7 +977,9 @@ class MetaPuller:
 
     def _step_daily(self, level: str) -> int:
         f = ["spend", "impressions", "reach", "frequency", "inline_link_clicks", "actions", "action_values",
-             "video_thruplay_watched_actions"] + (["attribution_setting", "objective"] if level == "campaign" else [])             + (["attribution_setting", "video_play_actions", "video_avg_time_watched_actions"] if level == "ad" else [])
+             "video_thruplay_watched_actions"] + (["attribution_setting", "objective"] if level == "campaign" else []) \
+            + (["attribution_setting", "video_play_actions", "video_avg_time_watched_actions", *AD_DAY_DEPTH_FIELDS]
+               if level == "ad" else [])
         rows = self._insights(level, f, self.since, self.until, "1", chunk_months=1 if level in ("campaign", "ad") else 6)
         out = []
         for r in rows:

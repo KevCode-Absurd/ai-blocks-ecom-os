@@ -679,6 +679,12 @@ def _run_job(root: Path, job: dict, prompts: list[dict], engines: list[str], ask
                                           max_calls=len(prompts) * len(engines) + 1, budget_usd=0, runner=cached)
         job.update({"state": "done", "finished_at": _now(), "run_id": res["run"]["id"],
                     "message": f"{job['done']} answers saved."})
+        try:  # the changes since the last run go to the morning brief and the board's log
+            from core.engine import aeo_insights
+            aeo_insights.log_event(root, "run", f"Run finished: {job['done']} answers on {', '.join(ENGINE_NAMES[e] for e in engines)}", res["run"]["id"])
+            aeo_insights.publish_queue(root)
+        except Exception:
+            pass
     except Exception as exc:
         job.update({"state": "error", "finished_at": _now(), "message": f"The run failed: {str(exc)[:200]}"})
     desk_common.write_json(_job_path(root), job)

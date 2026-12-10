@@ -544,7 +544,9 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
     for r in acct.itertuples():
         k = pd.Timestamp(r.date).strftime("%Y-%m-%d")
         meta_vs_store.append({"date": k, "meta_revenue": _num(r.purchase_value, 0),
-                              "store_revenue": _num(st.revenue.get(k, 0), 0), "spend": _num(r.spend, 0)})
+                              "store_revenue": _num(st.revenue.get(k, 0), 0), "spend": _num(r.spend, 0),
+                              "meta_purchases": _num(getattr(r, "purchases", 0), 0),
+                              "store_orders": _num(st.orders.get(k, 0), 0) if "orders" in st.columns else None})
     funnel = [{"step": "Impressions", "value": tot["impressions"]}, {"step": "Link clicks", "value": tot["link_clicks"]},
               {"step": "Landing views", "value": tot["landing_page_views"]}, {"step": "Add to cart", "value": tot["add_to_cart"]},
               {"step": "Checkout", "value": tot["initiate_checkout"]}, {"step": "Purchase", "value": tot["purchases"]}]

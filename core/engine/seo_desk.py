@@ -3464,8 +3464,18 @@ def get_content_state(root: Path) -> dict:
             "gemini": bool(env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY")),
             "claude": _claude_plan_ready(),
         },
+        "store_publish": _store_publish_status(root),
         "updated_at": st.get("updated_at"),
     }
+
+
+def _store_publish_status(root: Path) -> dict:
+    """Can a draft be sent to the store? Never includes the token."""
+    from core.connect import store_write
+    try:
+        return store_write.publish_status(root)
+    except Exception:
+        return {"ready": False, "platform": "", "reason": "The store connection could not be read. Check connections.yaml."}
 
 
 def _score_content_asset(asset: dict, truth: dict) -> dict:
@@ -4507,3 +4517,55 @@ def export_content_asset(root: Path, asset_id: str, fmt: str = "html") -> tuple[
         }
     })
     return json.dumps(shopify_payload, ensure_ascii=False, indent=2).encode("utf-8"), "application/json", f"{slug}-shopify.json"
+
+
+def _draft_body_html(rec: dict) -> str:
+    """The body Shopify gets: the article HTML plus its JSON-LD (free tools keep their own HTML)."""
+    if rec.get("content_type") == "free_tool":
+        return _clean_text(str(rec.get("html") or ""))
+    body = _md_to_html_body(rec.get("markdown") or "")
+    ld = rec.get("json_ld")
+    if ld:
+        body += ('\n<script type="application/ld+json">' +
+                 json.dumps(ld, ensure_ascii=False).replace("</", "<\\/") + "</script>")
+    return _clean_text(body)
+
+
+def publish_content_draft(root: Path, asset_id: str, *, confirm: bool, kind: str = "article", transport=None) -> dict:
+    """Send a Content Studio asset to the Shopify store as an UNPUBLISHED draft (a page or a blog post).
+
+    The owner's click is the approval: without confirm=True nothing is sent. Idempotent: once an asset has a draft
+    in the store, a second call sends nothing and returns the draft it already made. Never publishes anything live.
+    """
+    from core.connect import store_write
+    root = Path(root)
+    if confirm is not True:
+        raise ValueError("Not sent. Sending a draft to your store needs your click on Send to store as a draft.")
+    kind = str(kind or "").strip().lower()
+    if kind in ("blog", "post", "blog_post"):
+        kind = "article"
+    if kind not in store_write.KINDS:
+        raise ValueError("Pick page or article (blog post)")
+    st = _load_content_state(root)
+    assets = list(st.get("assets") or [])
+    rec = next((a for a in assets if a.get("id") == asset_id), None)
+    if not rec:
+        raise ValueError(f"Content asset '{asset_id}' not found")
+    if (rec.get("shopify_draft") or {}).get("id"):
+        return {"ok": True, "already": True, "draft": rec["shopify_draft"], "asset": rec}
+    truth = _brand_truth(root)
+    handle = _safe_slug(rec.get("slug") or rec.get("title") or "draft")
+    tags = [t for t in (rec.get("content_type"), rec.get("target_keyword"), rec.get("product")) if t]
+    try:
+        draft = store_write.create_draft(
+            root, kind, _clean_text(rec.get("title") or ""), _draft_body_html(rec), handle=handle, tags=tags,
+            seo_title=_clean_text(rec.get("meta_title") or ""), seo_description=_clean_text(rec.get("meta_description") or ""),
+            transport=transport, author=_clean_text(truth.get("brand_name") or ""),
+        )
+    except store_write.AccessDenied as e:
+        raise ValueError(str(e)) from None
+    rec["shopify_draft"] = {**draft, "created_at": _now_iso()}
+    rec["updated_at"] = _now_iso()
+    st["assets"] = assets
+    _save_content_state(root, st)
+    return {"ok": True, "already": False, "draft": rec["shopify_draft"], "asset": rec}

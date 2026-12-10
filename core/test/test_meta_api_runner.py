@@ -95,6 +95,34 @@ def test_an_ad_day_comes_back_exactly_as_the_connector_sends_it():
     assert mine == theirs and mine[0]["spend"] == "10859.2"
 
 
+def test_video_depth_lands_on_both_routes_and_stays_blank_when_meta_sends_none():
+    """Plays that reached 25/50/75/100% of the video: asked on every ad-day pull, read from Graph's action lists or the
+    connector's flat numbers into the same landing columns. An ad Meta sent none for keeps them blank, never 0."""
+    fields = meta_mcp.FIELDS_BY_LEVEL["ad"]
+    assert set(meta_mcp.VIDEO_DEPTH_FIELDS) <= set(fields)
+    assert set(meta_mcp.VIDEO_DEPTH_FIELDS) <= set(R.insight_fields("ad", fields))
+    args = {"ad_account_id": "1", "level": "ad", "time_increment": "1",
+            "time_range": json.dumps({"since": "2026-12-09", "until": "2026-12-09"}), "fields": fields, "limit": 20000}
+    video = {**AD_ROW, **{f"video_p{p}_watched_actions": [{"action_type": "video_view", "value": str(v)}]
+                          for p, v in ((25, 40), (50, 22), (75, 11), (100, 5))}}
+    still = {**AD_ROW, "ad_id": "2", "ad_name": "Still image"}
+    g = Graph([("insights", lambda p: True, {"data": [video, still]})])
+    r = _runner(g).run_pull([{"item": "ad_daily", "part": 1, "tool": "ads_get_ad_entities", "args": args}])
+    assert r["ok"], r
+    assert {"video_p25_watched_actions", "video_p75_watched_actions"} <= set(g.asked("insights")[0]["fields"].split(","))
+    ents = json.loads(r["results"][0]["text"])["ad_entities"]
+    assert ents[0]["video_p75_watched_actions"] == "11" and ents[1]["video_p75_watched_actions"] is None
+    rows = meta_mcp.insight_rows("ad_daily", _raw("ad_daily", args, r["results"][0]["text"]))
+    assert [rows[0][c] for c in meta_mcp.VIDEO_DEPTH_COLS] == ["40", "22", "11", "5"]
+    assert [rows[1][c] for c in meta_mcp.VIDEO_DEPTH_COLS] == ["", "", "", ""]
+    # the connector's own answer (flat numbers, a missing field) lands the same way
+    mcp = {**AD_MCP, "video_p25_watched_actions": "40", "video_p50_watched_actions": "22", "video_p75_watched_actions": "11",
+           "video_p100_watched_actions": "5"}
+    theirs = meta_mcp.insight_rows("ad_daily", _raw("ad_daily", args, json.dumps({"ad_entities": [mcp, AD_MCP]})))
+    assert [theirs[0][c] for c in meta_mcp.VIDEO_DEPTH_COLS] == ["40", "22", "11", "5"]
+    assert [theirs[1][c] for c in meta_mcp.VIDEO_DEPTH_COLS] == ["", "", "", ""]
+
+
 def test_purchases_and_value_come_from_the_omni_action():
     row = {"date_start": T, "date_stop": T, "spend": "100", "account_id": "1", "account_name": "A",
            "actions": [{"action_type": "omni_purchase", "value": "3"}, {"action_type": "offsite_conversion.fb_pixel_purchase", "value": "2"}],

@@ -371,3 +371,67 @@ def test_renders_the_basic_view():
     assert out["afterMode"] == [] and "or-es-combos" in out["advCards"]
     assert json.loads(out["stored"])["mode"] == "advanced"
     assert len(out["afterLevel"]) == 1 and "level=campaign" in out["afterLevel"][0]["path"]
+
+
+# ------------------------------------------------------------------------------- how far plays got (% viewed)
+
+DEPTH_FEATS = [{"id": "p25_rate", "label": "Plays watched to 25%"}, {"id": "p50_rate", "label": "Plays watched to 50%"},
+               {"id": "p75_rate", "label": "Plays watched to 75%"}]
+DEPTH_BODY = r"""
+(async () => {
+  const out = {};
+  const api = (path, o) => { calls.push({ path, o: o || null }); return Promise.resolve(JSON.parse(JSON.stringify(fixtures.full))); };
+  const root = new N("div");
+  await scr.render(root, { api });
+  await tick(); await tick();
+  out.basic = root.textContent;
+  const adv = root.find((n) => n.tag === "button" && n.textContent.trim() === "Advanced")[0];
+  adv.fire("click"); await tick(); await tick();
+  out.advanced = root.textContent;
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _depth_run(answer: dict) -> dict:
+    harness = HARNESS[:HARNESS.index("(async () => {")] + DEPTH_BODY
+    r = subprocess.run([NODE, "-e", harness, str(ORACLE), json.dumps({"full": answer})],
+                       capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_video_depth_not_pulled_says_so_instead_of_zero():
+    ans = {**FULL_BASIC, "data": {**FULL_BASIC["data"], "video_depth": {
+        "pulled": False, "since": None, "features": DEPTH_FEATS, "units_with_data": 0, "applies": True}}}
+    out = _depth_run(ans)
+    for view in ("basic", "advanced"):
+        t = out[view]
+        assert "Plays watched to 25%" in t and "Plays watched to 75%" in t, view
+        assert "Not pulled yet" in t, view
+    # outside the video segment nothing is said about it
+    other = {**ans, "data": {**ans["data"], "video_depth": {**ans["data"]["video_depth"], "applies": False}}}
+    out = _depth_run(other)
+    assert "Not pulled yet" not in out["basic"] and "Plays watched to 25%" not in out["advanced"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_video_depth_row_and_the_low_completion_flag():
+    row = {"feature": "p75_rate", "label": "Plays watched to 75%", "stage": "video", "stage_label": "Video", "unit": "pct",
+           "rho": 0.27, "p": 0.001, "n": 180, "better": "higher", "link": "moderate", "surprise": None,
+           "line": "Those with more plays watched to 75% tend to earn a higher ROAS later (moderate link, +0.27).",
+           "bad_edge": 0.08, "bad_side": "below", "quartiles": _Q}
+    fixed = {"feature": "p75_rate", "label": "Plays watched to 75%", "unit": "pct", "better": "higher", "side": "below",
+             "cut": 0.08, "rho": 0.27, "fixed": True, "text": "Plays watched to 75% 8.0% or less (bottom quarter, always checked)"}
+    basic = {**BASIC, "correlations": [*BASIC["correlations"], row],
+             "flags": {**BASIC["flags"], "rule": [*BASIC["flags"]["rule"], fixed]}}
+    ans = {**FULL_BASIC, "basic": basic, "data": {**FULL_BASIC["data"], "video_depth": {
+        "pulled": True, "since": "2026-12-01", "features": DEPTH_FEATS, "units_with_data": 180, "applies": True}}}
+    out = _depth_run(ans)
+    t = out["basic"]
+    assert "Plays watched to 75%" in t and "+0.27" in t
+    assert "Plays watched to 75% 8.0% or less (bottom quarter, always checked)" in t
+    assert "Too few yet" in t and "Plays watched to 25%" in t        # pulled, but not enough ads with it yet
+    assert "Not pulled yet" not in t
+    assert "\u2014" not in t                    # no em dashes

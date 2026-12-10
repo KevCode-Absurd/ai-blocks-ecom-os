@@ -360,6 +360,20 @@ def h_watch(root: Path, events: list, k: dict, con=None) -> str:
     sigs = watchers.detect(root)
     new = watchers.to_events(con, sigs) if con is not None else []
     trace.current().step("watchers", {"signals": len(sigs), "new": len(new)})
+    try:  # once a day: profit budget moves as Board cards, purchase and fatigue lines for the brief, Monday briefs
+        from core.engine import weekly_moves
+        wm = weekly_moves.tick(root)
+        if wm.get("ran"):
+            trace.current().step("weekly moves", {"budget_moves": wm.get("moves")})
+    except Exception as exc:
+        trace.current().step("weekly moves tick failed", {"error": str(exc)[:160]})
+    try:  # the AEO board's weekly rerun (owner's setting on the board) and its line for the morning brief
+        from core.engine import aeo_insights
+        r = aeo_insights.tick(root)
+        if r.get("ran"):
+            trace.current().step("aeo weekly rerun started", {"engines": (r.get("job") or {}).get("engines")})
+    except Exception as exc:
+        trace.current().step("aeo weekly tick failed", {"error": str(exc)[:160]})
     return "SILENT"
 
 

@@ -133,6 +133,7 @@ _NAVIGATE_SCREEN_LABELS: dict[str, str] = {
     "creative-influencers": "Influencers",
     "creative-google": "Google Ad Copy",
     "seo-aeo-board": "AEO Query Board",
+    "weekly-moves": "This week's moves",
     "seo-geo": "AEO / GEO",
     "seo-launch": "SEO Launch & Watch",
     "seo-audit": "SEO Audit",

@@ -22,11 +22,14 @@ RUN_DAYS = 40
 BE = 2.5
 FORMATS = ["video"] * 140 + ["single_image"] * 120 + ["carousel"] * 45 + ["catalog_dpa"] * 15
 NOISE = ("ctr", "cpm", "cpc", "lpv_rate", "cost_per_lpv", "ic_rate", "frequency", "early_roas")
+DEPTH_COLS = ["video_p25", "video_p50", "video_p75", "video_p100"]
 
 
-def _brand(root: Path, seed: int = 7) -> Path:
+def _brand(root: Path, seed: int = 7, depth: str | None = None) -> Path:
+    """depth: None (no 25/50/75/100% counts pulled), "csv" (in the landing file) or "warehouse" (in the table)."""
     rng = np.random.default_rng(seed)
-    rows, cre, vid = [], [], []
+    drng = np.random.default_rng(seed + 1000)      # its own draws: the planted signal is the same with or without depth
+    rows, cre, vid, deep = [], [], [], {}
     for i in range(N_ADS):
         aid = f"ad{i:03d}"
         start = i % 280
@@ -38,6 +41,7 @@ def _brand(root: Path, seed: int = 7) -> Path:
         freq = float(rng.uniform(1.0, 1.6))
         roas_true = 3.0 * (atc_rate / 0.05) * float(np.exp(rng.normal(0.0, 0.25)))
         fmt = FORMATS[i]
+        keep25, keep75 = float(drng.uniform(0.5, 0.8)), float(drng.uniform(0.05, 0.3))
         cre.append((aid, f"Ad {i}", fmt, f"c{i % 4}"))
         for d in range(RUN_DAYS):
             day = START + timedelta(days=start + d)
@@ -53,12 +57,19 @@ def _brand(root: Path, seed: int = 7) -> Path:
             rows.append(("ad", aid, aid, f"c{i % 4}", f"s{i % 8}", aid, day, sp, imp, int(imp / freq), clk, lpv, atc,
                          ic, val / 2000.0, val, None, False))
             if fmt == "video":
-                vid.append((str(day), aid, int(imp * 0.3), 2.0 + i % 7, f"Ad {i}"))
+                plays = int(imp * 0.3)
+                vid.append((str(day), aid, plays, 2.0 + i % 7, f"Ad {i}"))
+                deep[(aid, str(day))] = (int(plays * keep25), int(plays * keep25 * 0.6), int(plays * keep75),
+                                         int(plays * keep75 * 0.5))
     df = pd.DataFrame(rows, columns=["level", "entity_id", "entity_name", "campaign_id", "adset_id", "ad_id", "date",
                                      "spend", "impressions", "reach", "link_clicks", "landing_page_views",
                                      "add_to_cart", "initiate_checkout", "purchases", "purchase_value", "thruplays",
                                      "is_promo_day"])
     df["thruplays"] = df["thruplays"].astype("float64")
+    if depth == "warehouse":
+        got = [deep.get((a, str(d))) for a, d in zip(df["ad_id"], df["date"])]
+        for j, c in enumerate(DEPTH_COLS):
+            df[c] = pd.array([g[j] if g else None for g in got], dtype="Int64")
     con = duckdb.connect(str(root / "warehouse.duckdb"))
     con.register("df", df)
     con.execute("create table main.meta_daily_insights as select * from df")
@@ -66,8 +77,12 @@ def _brand(root: Path, seed: int = 7) -> Path:
     con.execute("create table main.meta_creatives as select * from cre")
     con.close()
     (root / "meta").mkdir()
-    pd.DataFrame(vid, columns=["date_start", "ad_id", "video_plays", "video_avg_watch_time_s", "ad_name"]).to_csv(
-        root / "meta" / "insights_ad_daily.csv", index=False)
+    v = pd.DataFrame(vid, columns=["date_start", "ad_id", "video_plays", "video_avg_watch_time_s", "ad_name"])
+    if depth == "csv":
+        for j, c in enumerate(DEPTH_COLS):
+            v[c] = [deep[(a, d)][j] for a, d in zip(v["ad_id"], v["date_start"])]
+        v.loc[v.index[:3], DEPTH_COLS] = np.nan          # rows landed before depth was asked for: blank, not 0
+    v.to_csv(root / "meta" / "insights_ad_daily.csv", index=False)
     return root
 
 
@@ -258,3 +273,88 @@ def test_basic_too_few_and_levels(brand: Path) -> None:
         E.early_signals(brand, "all", "roas", 3, 28, breakeven=BE, level="campaign", fresh=True)
     with pytest.raises(ValueError):
         E.early_signals(brand, "all", "roas", 3, 28, breakeven=BE, level="account")
+
+
+# ------------------------------------------------------------------------------------- how far plays got (% viewed)
+
+@pytest.fixture(scope="module")
+def deep_brand(tmp_path_factory) -> Path:
+    return _brand(tmp_path_factory.mktemp("early_deep"), depth="csv")
+
+
+@pytest.fixture(scope="module")
+def deep_video(deep_brand: Path) -> dict:
+    return E.early_signals(deep_brand, "video", "roas", 3, 28, breakeven=BE)
+
+
+def test_depth_not_pulled_is_missing_and_said_so(brand: Path) -> None:
+    A = E.build_ads(E.load_base(brand), 3, 28)
+    for f in E.DEPTH_FEATURES:
+        assert A[f].isna().all(), f                 # never 0 when Meta was never asked
+    r = E.early_signals(brand, "video", "roas", 3, 28, breakeven=BE)
+    vd = r["data"]["video_depth"]
+    assert vd["pulled"] is False and vd["since"] is None and vd["applies"] is True and vd["units_with_data"] == 0
+    assert [x["id"] for x in vd["features"]] == ["p25_rate", "p50_rate", "p75_rate"]
+    assert {x["label"] for x in vd["features"]} == {"Plays watched to 25%", "Plays watched to 50%", "Plays watched to 75%"}
+    shown = {s["feature"] for s in r["singles"]} | {c["feature"] for c in r["basic"]["correlations"]}
+    assert not shown & set(E.DEPTH_FEATURES)
+    assert not any(f.get("fixed") for f in (r["basic"]["flags"] or {}).get("rule", []))
+    assert E.early_signals(brand, "all", "roas", 3, 28, breakeven=BE)["data"]["video_depth"]["applies"] is False
+
+
+def test_depth_shares_use_the_same_plays_as_the_hook_rate(deep_brand: Path) -> None:
+    base = E.load_base(deep_brand)
+    # ad000's first 3 landed rows are blank (landed before depth was asked for): the first day with depth is the next ad's
+    assert str(base["depth_since"].date()) == str(START + timedelta(days=1))
+    A = E.build_ads(base, 3, 28)
+    assert np.isnan(A.loc["ad000", "p75_rate"])                     # its first days have no depth: missing, not 0
+    vid = A[(A["format"] == "video") & (A.index != "ad000")]
+    assert vid["p75_rate"].notna().all() and A.loc[A["format"] != "video", "p75_rate"].isna().all()
+    one = vid.iloc[5]
+    # no 3-second plays in this warehouse, so plays started are the denominator, as for hook_rate
+    assert one["p75_rate"] == pytest.approx(one["e_p75"] / one["e_video_plays"])
+    assert one["p25_rate"] == pytest.approx(one["e_p25"] / one["e_video_plays"])
+    assert one["hook_rate"] == pytest.approx(one["e_video_plays"] / one["e_impressions"])
+    assert (vid["p25_rate"] <= 1.0).all() and (vid["p25_rate"] >= vid["p75_rate"]).all()
+
+
+def test_depth_shows_in_basic_and_advanced_like_hold_rate(deep_video: dict) -> None:
+    vd = deep_video["data"]["video_depth"]
+    assert vd["pulled"] is True and vd["since"] == str(START + timedelta(days=1)) and vd["units_with_data"] == 139
+    singles = {s["feature"]: s for s in deep_video["singles"]}
+    rows = {c["feature"]: c for c in deep_video["basic"]["correlations"]}
+    for f in E.DEPTH_FEATURES:
+        assert f in singles and f in rows, f
+        assert rows[f]["stage"] == "video" and rows[f]["unit"] == "pct" and rows[f]["label"] == E.FEAT[f][1]
+    assert rows["p75_rate"]["label"] == "Plays watched to 75%"
+    assert set(deep_video["basic"]["dots"]["x"]) == set(rows)
+
+
+def test_low_completion_is_always_a_red_flag_on_video_ads(deep_video: dict) -> None:
+    f = deep_video["basic"]["flags"]
+    fixed = [x for x in f["rule"] if x.get("fixed")]
+    assert len(fixed) == 1 and len(f["rule"]) <= E.MAX_FLAGS
+    lc = fixed[0]
+    assert lc["feature"] == "p75_rate" and lc["side"] == "below" and lc["better"] == "higher"
+    assert f["rule"][-1] is not None and f["rule"][-1]["feature"] == "p75_rate"
+    # the cut is the bottom quarter of the account's video ads being judged
+    xs = np.array([v for v in deep_video["basic"]["dots"]["x"]["p75_rate"] if v is not None], dtype=float)
+    assert lc["cut"] == pytest.approx(float(np.quantile(xs, 0.25)), abs=1e-4)
+    assert lc["text"].startswith("Plays watched to 75% ") and "always checked" in lc["text"]
+    assert "\u2014" not in lc["text"]          # no em dashes
+    # the units in the bottom quarter carry the flag
+    low = int((xs <= lc["cut"]).sum())
+    assert 0.2 * len(xs) <= low <= 0.3 * len(xs)
+    assert "plays watched to 75% is always one of them" in deep_video["basic"]["how"]
+    # other segments never get it: their units have no video numbers
+    assert E._low_completion(pd.DataFrame({"p75_rate": np.linspace(0.05, 0.3, 30)}), np.arange(30.0), "all") is None
+
+
+def test_depth_reads_the_warehouse_columns_too(tmp_path: Path, deep_brand: Path) -> None:
+    wh = _brand(tmp_path, depth="warehouse")
+    a = E.build_ads(E.load_base(wh), 3, 28)
+    b = E.build_ads(E.load_base(deep_brand), 3, 28)
+    v = a["format"] == "video"
+    late = a.index[v & (a["d0"] > pd.Timestamp(START))]   # the first ad's first rows are blank in the landing file only
+    assert a.loc[late, "p75_rate"].to_numpy() == pytest.approx(b.loc[late, "p75_rate"].to_numpy())
+    assert E.SCHEMA >= 4

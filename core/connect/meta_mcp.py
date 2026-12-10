@@ -57,11 +57,16 @@ INSIGHT_FIELDS = ["amount_spent", "impressions", "reach", "frequency", "link_cli
 # (cost_per_video_view), so an ad's 3-second plays are spend / that cost (as the breakdowns do, meta_breakdowns.py); the
 # token route reads the exact count (meta_api_runner). Ad Analytics' hook rate (3-second plays / impressions) and hold rate
 # (ThruPlays / 3-second plays) need them in every ad day (PRD 21 T6).
+# How far each play got: plays that reached 25%, 50%, 75% and 100% of the video (Meta's video_pNN_watched_actions,
+# ad level, confirmed in the connector's field context 10 Dec 2026). Early signals judge "% viewed" from them (PRD 22).
+VIDEO_DEPTH_FIELDS = ["video_p25_watched_actions", "video_p50_watched_actions", "video_p75_watched_actions",
+                      "video_p100_watched_actions"]
+VIDEO_DEPTH_COLS = ["video_p25", "video_p50", "video_p75", "video_p100"]
 FIELDS_BY_LEVEL = {
     "ad_account": INSIGHT_FIELDS,
     "campaign": INSIGHT_FIELDS + ["id", "name", "attribution_setting", "objective"],
     "ad": [f for f in INSIGHT_FIELDS if f != "3_second_video_plays"] + ["video_play_actions", "video_avg_time_watched_actions",
-                                                                         "cost_per_video_view",
+                                                                         *VIDEO_DEPTH_FIELDS, "cost_per_video_view",
                                                                          "id", "name", "campaign_id", "adset_id", "attribution_setting"],
 }
 PLACEMENT_FIELDS = ["amount_spent", "impressions", "link_click", "omni_landing_page_view", "omni_add_to_cart",
@@ -77,8 +82,11 @@ FIELD_MAP = {"amount_spent": "spend", "link_click": "link_clicks", "omni_landing
              "omni_add_to_cart": "add_to_cart", "omni_initiated_checkout": "initiate_checkout", "omni_purchase": "purchases",
              "omni_purchase_values": "purchase_value", "3_second_video_plays": "video_3s_plays",
              "video_thruplay_watched_actions": "thruplays", "video_play_actions": "video_plays",
-             "video_avg_time_watched_actions": "video_avg_watch_time_s"}
-AD_EXTRA_METRICS = ["video_play_actions", "video_avg_time_watched_actions"]
+             "video_avg_time_watched_actions": "video_avg_watch_time_s", **dict(zip(VIDEO_DEPTH_FIELDS, VIDEO_DEPTH_COLS))}
+AD_EXTRA_METRICS = ["video_play_actions", "video_avg_time_watched_actions", *VIDEO_DEPTH_FIELDS]
+# The ad-day file's columns past DAILY_COLS. A field Meta did not send stays blank (never 0): an older file without the
+# depth columns reads as "not pulled", not as "nobody watched".
+AD_DAILY_EXTRA = ["video_plays", "video_avg_watch_time_s", *VIDEO_DEPTH_COLS]
 DAILY_COLS = ["date_start", "date_stop", "month", "spend", "impressions", "reach", "frequency", "link_clicks", "landing_page_views",
               "add_to_cart", "initiate_checkout", "purchases", "purchase_value", "roas", "cost_per_purchase", "video_3s_plays",
               "thruplays"]
@@ -644,7 +652,7 @@ def insight_rows(item: str, raw: dict) -> list[dict]:
         spend, purch, value = row.get("spend") or 0, row.get("purchases") or 0, row.get("purchase_value") or 0
         row["roas"] = value / spend if spend else None
         row["cost_per_purchase"] = spend / purch if purch else None
-        for k in DAILY_COLS + (["video_plays", "video_avg_watch_time_s"] if spec["level"] == "ad" else []):
+        for k in DAILY_COLS + (AD_DAILY_EXTRA if spec["level"] == "ad" else []):
             row[k] = row[k] if k in ("date_start", "date_stop", "month") else _fmt(row.get(k))
         for b in PLACEMENT_BREAKDOWNS:
             if b in e:

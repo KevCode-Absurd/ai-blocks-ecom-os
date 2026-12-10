@@ -200,8 +200,14 @@ def creative_brief(root, card: dict) -> dict:
             "links": [{"label": "Open Creative Studio", "href": "#creative-static"}]}
 
 
+def budget_move(root, card: dict) -> dict:
+    """A profit-based budget move (core/engine/weekly_moves.py): the yes runs the console's guarded budget change."""
+    from core.engine import weekly_moves
+    return weekly_moves.execute_budget_move(root, card)
+
+
 DEFAULT_EXECUTORS = {**{k: handoff for k in DESKS}, "handoff": handoff, "creative_brief": creative_brief,
-                     "meta_action": meta_action, "stock_visibility": stock_visibility}
+                     "meta_action": meta_action, "stock_visibility": stock_visibility, "budget_move": budget_move}
 for _k, _fn in DEFAULT_EXECUTORS.items():      # a desk that registered its own executor first keeps it
     board.EXECUTORS.setdefault(_k, _fn)
 

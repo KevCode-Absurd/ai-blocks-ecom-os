@@ -10,7 +10,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="16" r="3"/><path d="M20.2 18.2 22 20"/></svg>';
   const ABOUT = {
     title: "AEO Query Board",
-    body: "The questions shoppers ask AI before they buy, sorted by how close each one is to a sale. Edit them, ask them on ChatGPT, Gemini and Claude at once, read the answers side by side, and see which sites the AIs lean on, so you know who to reach first.",
+    body: "The questions shoppers ask AI before they buy, sorted by how close each one is to a sale. Ask them on ChatGPT, Gemini and Claude at once, read the answers side by side, see how you rank against rivals and what the AIs say about you, pitch the sites they lean on, track campaigns, check that shopping agents can read your product facts, and rerun every week.",
   };
   const ENGINE_SHORT = { openai: "ChatGPT", gemini: "Gemini", claude: "Claude" };
   const ENGINE_DOT = { openai: "GPT", gemini: "Gem", claude: "Cl" };
@@ -19,6 +19,8 @@
     data: null, token: 0, tab: "questions", busy: "", stageFilter: "all", missingOnly: false,
     editId: "", editText: "", newText: "", newStage: "", engines: { openai: true, gemini: true, claude: true },
     qSel: "", siteOpen: "", siteKind: "all", poll: null, presenceOpen: false,
+    ins: null, tone: "all", pitchEdit: {}, pitchOpen: "", cmpSel: new Set(), cmpName: "",
+    geoUrl: "", geoQ: "", geoQuotes: "", geoRes: null,
   };
   let ROOT = null, CTX = null;
 
@@ -40,8 +42,13 @@
   const stageOf = (d, id) => (d.stages || []).find((s) => s.id === id) || { label: id, funnel: "" };
   const when = (iso) => { if (!iso) return ""; const t = new Date(iso); return isNaN(t) ? "" : t.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 
+  async function loadIns() {
+    try { S.ins = await CTX.api("/api/desk/seo/aeo/insights", { fresh: true }); } catch (e) { S.ins = S.ins || null; }
+  }
+
   async function load() {
-    S.data = await CTX.api("/api/desk/seo/aeo/board", { fresh: true });
+    const [board] = await Promise.all([CTX.api("/api/desk/seo/aeo/board", { fresh: true }), loadIns()]);
+    S.data = board;
     const j = S.data.job || {};
     // An AI that failed every call last run (no credit, bad key) starts unticked, so one click does not repeat it.
     if (!S.autoOffDone && j.state && j.state !== "running") {
@@ -188,7 +195,8 @@
           S.busy = ""; draw();
         },
       }, `Ask ${nq} questions on ${on.length} AI${on.length === 1 ? "" : "s"}`),
-      engines.some((e) => !e.ready) ? h("div", { class: "ab-sub ab-full" }, ...engines.filter((e) => !e.ready).map((e) => h("div", null, `${e.name}: ${e.missing}`))) : null);
+      engines.some((e) => !e.ready) ? h("div", { class: "ab-sub ab-full" }, ...engines.filter((e) => !e.ready).map((e) => h("div", null, `${e.name}: ${e.missing}`))) : null,
+      S.ins ? weeklyLine() : null);
   }
 
   // ---------------------------------------------------------------- questions tab
@@ -349,9 +357,14 @@
           h("span", null, `${s.query_count} (${s.missing_count})`),
           h("span", { class: "ab-heat" }, ...stIds.map((st) => { const n = (s.stages || {})[st] || 0; return h("i", { class: `l${Math.min(3, n)}`, title: `${stageOf(d, st).label}: ${n}` }, n ? String(n) : ""); })),
           h("span", { class: "ab-eng-dots" }, ...["openai", "gemini", "claude"].map((e) => h("i", { class: (s.engines || []).includes(e) ? "on" : "", title: ENGINE_SHORT[e] }, ENGINE_DOT[e]))),
-          h("span", { class: "ab-move" }, s.reachable ? s.kind_label === "Publisher or blog" ? "Pitch" : "Act" : "Skip"));
+          h("span", { class: "ab-move" }, s.reachable ? (((S.ins && S.ins.pitches) || []).find((p) => p.site === s.site) || {}).status ? PITCH_LABEL[((S.ins.pitches || []).find((p) => p.site === s.site)).status] : s.kind_label === "Publisher or blog" ? "Pitch" : "Act" : "Skip"));
+        const pitched = ((S.ins && S.ins.pitches) || []).find((p) => p.site === s.site);
         const more = open ? h("div", { class: "ab-site-more" },
           h("p", null, noDash(s.action)),
+          s.reachable ? h("div", { class: "ab-row" },
+            pitched ? h("button", { type: "button", class: "btn sm", onclick: () => { S.tab = "outreach"; S.pitchOpen = s.site; draw(); } }, `Pitch: ${PITCH_LABEL[pitched.status] || pitched.status}. Open it`)
+              : h("button", { type: "button", class: "btn sm primary", onclick: () => actIns("/api/desk/seo/aeo/pitch", { site: s.site }, "Pitch drafted. It is on the Outreach tab.").then((r) => { if (r) { S.tab = "outreach"; S.pitchOpen = s.site; draw(); } }) }, "Draft a pitch"),
+            h("span", { class: "ab-sub" }, "A draft from your Brand Brain facts and the questions this site shapes. You send it yourself.")) : null,
           s.rivals.length ? h("p", { class: "ab-sub" }, `Named in answers that use this site: ${s.rivals.join(", ")}`) : null,
           h("div", { class: "ab-two" },
             h("div", null, h("small", null, "Questions where it is cited"),
@@ -367,6 +380,259 @@
       kindSeg.el, table, more, threads);
   }
 
+  // ---------------------------------------------------------------- insights (PRD 24): moves, rivals, voice, outreach, campaigns, agents, changes
+
+  const PITCH_LABEL = { drafted: "Drafted", sent: "Sent", replied: "Replied", won: "Won", dropped: "Dropped" };
+  const TONE_LABEL = { praise: "Praise", concern: "Concern", neutral: "Neutral" };
+  const pct = (v) => (v === null || v === undefined ? "n/a" : `${v}%`);
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); K.toast("Copied.", "ok"); } catch (e) { K.toast("Could not copy. Select the text and copy it.", "warn"); }
+  }
+  async function actIns(path, body, okMsg) {
+    try {
+      const res = await CTX.api(path, { method: "POST", body });
+      await loadIns();
+      if (okMsg) K.toast(typeof okMsg === "function" ? okMsg(res) : okMsg, "ok");
+      draw();
+      return res;
+    } catch (e) { K.toast(e.message || "That did not work", "err"); return null; }
+  }
+
+  function movesStrip() {
+    const mv = (S.ins && S.ins.moves) || [];
+    if (!mv.length) return null;
+    return h("div", { class: "ab-moves" },
+      h("div", { class: "ab-moves-h" }, h("b", null, "Next moves"), h("span", { class: "ab-sub" }, "Ranked by the money at stake in the questions each one touches.")),
+      h("div", { class: "ab-moves-l" }, ...mv.map((m, i) => h("button", {
+        type: "button", class: "ab-move-c",
+        onclick: () => { S.tab = m.go.tab; if (m.go.site) S.siteOpen = m.go.site; draw(); },
+      }, h("span", { class: "ab-move-n" }, String(i + 1)), h("span", { class: "ab-move-t" }, h("b", null, noDash(m.title)), h("span", { class: "ab-sub" }, noDash(m.why)))))));
+  }
+
+  function weeklyLine() {
+    const w = (S.ins && S.ins.weekly) || {};
+    const days = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"]];
+    return h("div", { class: "ab-weekly ab-full" },
+      h("label", { class: "ab-chk" }, h("input", { type: "checkbox", checked: !!w.on, onchange: (e) => actIns("/api/desk/seo/aeo/weekly", { on: e.target.checked, weekday: w.weekday || "mon", engines: w.engines }, e.target.checked ? "Weekly rerun is on." : "Weekly rerun is off.") }), "Ask again every week"),
+      h("select", { class: "field sm", "aria-label": "Day of the weekly rerun", disabled: !w.on, onchange: (e) => actIns("/api/desk/seo/aeo/weekly", { on: true, weekday: e.target.value, engines: w.engines }, "Saved.") },
+        ...days.map(([v, l]) => h("option", { value: v, selected: (w.weekday || "mon") === v }, l))),
+      h("span", { class: "ab-sub" }, "Runs in the background after 6 a.m. while the app is open. What changed goes into your 9 a.m. brief. An AI that failed every answer last time is skipped."));
+  }
+
+  function rivalsTab() {
+    const r = (S.ins && S.ins.rivals) || {};
+    const brands = r.brands || [];
+    if (!r.answers) return h("div", { class: "ab-empty-big" }, h("b", null, "No answers yet"), h("p", { class: "ab-sub" }, "After a run, you and each rival are ranked by how often the AIs name you and pick you first."));
+    const max = Math.max(1, ...brands.map((b) => b.named_pct));
+    const engs = ["openai", "gemini", "claude"];
+    const table = h("div", { class: "ab-riv" },
+      h("div", { class: "ab-riv-r hd" }, h("span", null, "#"), h("span", null, "Brand"), h("span", null, "Picked first"), h("span", null, "Named"), h("span", null, "Value share"), h("span", { title: "Position-weighted share of the answer's words in sentences naming the brand (the KDD 2024 GEO study's measure)" }, "Share of answer"), ...engs.map((e) => h("span", null, ENGINE_SHORT[e]))),
+      ...brands.map((b, i) => h("div", { class: ["ab-riv-r", b.you && "me"] },
+        h("span", { class: "ab-rank" }, String(i + 1)),
+        h("span", { class: "ab-riv-n" }, h("b", null, b.name), b.you ? h("small", null, "You") : null),
+        h("span", { class: "ab-reach" }, h("i", { style: { width: `${Math.round((100 * b.first_pct) / max)}%` } }), h("em", null, `${b.first_pct}%`)),
+        h("span", { class: "ab-reach lt" }, h("i", { style: { width: `${Math.round((100 * b.named_pct) / max)}%` } }), h("em", null, `${b.named_pct}%`)),
+        h("span", null, `${b.value_pct}%`),
+        h("span", null, `${b.answer_share_pct ?? 0}%`),
+        ...engs.map((e) => { const v = b.by_engine[e] || {}; return h("span", { class: "ab-sub", title: `${ENGINE_SHORT[e]}: named in ${v.named} of ${v.asked}, first in ${v.first}` }, v.asked ? `${Math.round((100 * v.named) / v.asked)}% / ${Math.round((100 * v.first) / v.asked)}%` : "n/a"); }))));
+    const stages = S.data.stages || [];
+    const stageGrid = h("div", { class: "ab-riv-st" },
+      h("div", { class: "ab-riv-sr hd" }, h("span", null, "Brand"), ...stages.map((s) => h("span", { title: s.label }, SHORT_STAGE[s.id] || s.label))),
+      ...brands.map((b) => h("div", { class: ["ab-riv-sr", b.you && "me"] }, h("span", null, b.name),
+        ...stages.map((s) => { const v = b.by_stage[s.id] || {}; const p = v.asked ? Math.round((100 * v.named) / v.asked) : 0; return h("i", { class: `l${p >= 40 ? 3 : p >= 20 ? 2 : p > 0 ? 1 : 0}`, title: `${s.label}: named in ${v.named} of ${v.asked}` }, v.asked ? `${p}%` : ""); }))));
+    const disc = (r.discovered || []).length ? K.card({ title: "Other brands the AIs keep naming", sub: "Track one to rank it here next to you.", span: 12,
+      body: h("div", { class: "ab-row" }, ...r.discovered.map((x) => h("button", { type: "button", class: "ab-ic", onclick: () => actIns("/api/desk/seo/aeo/rival", { name: x.name }, `Now tracking ${x.name}.`) }, `+ ${x.name} (${x.answers})`))) }) : null;
+    const extra = (S.ins.extra_rivals || []).length ? h("div", { class: "ab-row" }, h("span", { class: "ab-sub" }, "You added:"), ...S.ins.extra_rivals.map((n) => h("button", { type: "button", class: "ab-ic del", title: "Stop tracking", onclick: () => actIns("/api/desk/seo/aeo/rival", { name: n, remove: true }, `Stopped tracking ${n}.`) }, `${n} x`))) : null;
+    const me = brands.find((b) => b.you) || {};
+    return h("div", { class: "ab-stack" },
+      h("p", { class: "ab-say sm" }, `You rank ${r.rank || "n/a"} of ${r.of} brands. Picked first in ${me.first_pct || 0}% of ${r.answers} answers, named in ${me.named_pct || 0}%.`),
+      h("p", { class: "ab-sub" }, "Picked first = the first brand the answer names. Value share = the share of question value where the brand is named. Share of answer = how much of each answer's words sit in sentences naming the brand, with early sentences counting more (the measure from the KDD 2024 GEO study). Per AI: named % / first %. Questions that name you are left out."),
+      table, h("small", { class: "ab-cap" }, "Named, by stage"), stageGrid, extra, disc);
+  }
+
+  function voiceTab() {
+    const v = (S.ins && S.ins.voice) || {};
+    const lines = (v.lines || []).filter((l) => S.tone === "all" || l.tone === S.tone);
+    const seg = K.seg([{ value: "all", label: `All (${(v.lines || []).length})` }, { value: "concern", label: `Concern (${v.concern || 0})` }, { value: "praise", label: `Praise (${v.praise || 0})` }, { value: "neutral", label: `Neutral (${v.neutral || 0})` }], S.tone, (x) => { S.tone = x; draw(); });
+    const wrong = (v.wrong_facts || []).length ? K.card({ title: `Wrong facts the AIs repeat (${v.wrong_facts.length})`, sub: "Fix the page the AI reads, then rerun. Details on the AEO / GEO tab.", span: 12,
+      body: h("ul", { class: "ab-wf" }, ...v.wrong_facts.map((w) => h("li", null, h("b", null, noDash(w.claim || "")), w.truth ? h("span", { class: "ab-sub" }, ` Truth: ${noDash(w.truth)}`) : null, h("span", { class: "ab-sub" }, ` (${ENGINE_SHORT[w.engine] || w.engine || ""})`)))) }) : null;
+    return h("div", { class: "ab-stack" },
+      h("p", { class: "ab-sub" }, "Every sentence where an AI names you. Tone is a plain word check (praise words vs concern words), so read the sentence before acting on it."),
+      seg.el, wrong,
+      lines.length ? h("div", { class: "ab-voice" }, ...lines.map((l) => h("div", { class: ["ab-vl", l.tone] },
+        h("div", { class: "ab-row" }, h("span", { class: ["ab-tone", l.tone] }, TONE_LABEL[l.tone]), h("span", { class: "ab-sub" }, `${ENGINE_SHORT[l.engine]} · ${stageOf(S.data, l.stage).label}`)),
+        h("p", null, noDash(plain(l.text))), h("span", { class: "ab-sub" }, `Asked: ${l.query}`))))
+        : h("div", { class: "ab-empty-big" }, h("b", null, "Nothing here yet"), h("p", { class: "ab-sub" }, "No answer has named you in this tone.")));
+  }
+
+  function pitchEditor(p) {
+    const st = S.pitchEdit[p.site] || (S.pitchEdit[p.site] = { subject: p.subject, body: p.body, contact: p.contact_name, email: p.contact_email });
+    return h("div", { class: "ab-pitch-ed" },
+      h("div", { class: "ab-pres-grid" },
+        h("label", { class: "ab-fl" }, "Contact name", h("input", { class: "field sm", value: st.contact || "", oninput: (e) => { st.contact = e.target.value; } })),
+        h("label", { class: "ab-fl" }, "Contact email", h("input", { class: "field sm", value: st.email || "", oninput: (e) => { st.email = e.target.value; } }))),
+      h("label", { class: "ab-fl" }, "Subject", h("input", { class: "field sm", value: st.subject || "", oninput: (e) => { st.subject = e.target.value; } })),
+      h("label", { class: "ab-fl" }, "Message", h("textarea", { class: "field", rows: 9, oninput: (e) => { st.body = e.target.value; } }, st.body || "")),
+      h("div", { class: "ab-row" },
+        h("button", { type: "button", class: "btn sm", onclick: () => actIns("/api/desk/seo/aeo/pitch/update", { site: p.site, subject: st.subject, body: st.body, contact: st.contact, email: st.email }, "Saved.") }, "Save"),
+        h("button", { type: "button", class: "btn sm", onclick: () => copyText(`${st.subject}\n\n${st.body}`) }, "Copy to send"),
+        h("span", { class: "ab-sub" }, "You send it from your own email. Nothing is sent from here.")));
+  }
+
+  function outreachTab() {
+    const rows = (S.ins && S.ins.pitches) || [];
+    const sts = (S.ins && S.ins.pitch_statuses) || Object.keys(PITCH_LABEL);
+    if (!rows.length) {
+      return h("div", { class: "ab-empty-big" }, h("b", null, "No pitches yet"), h("p", { class: "ab-sub" }, "Open a site on Sites to reach and press Draft a pitch. The draft uses your Brand Brain facts and the questions that site shapes. After you send it, each rerun checks whether answers that cite the site now name you."));
+    }
+    const count = (s) => rows.filter((r) => r.status === s).length;
+    return h("div", { class: "ab-stack" },
+      h("div", { class: "ab-row" }, ...sts.map((s) => h("span", { class: "ab-chip" }, `${PITCH_LABEL[s] || s} ${count(s)}`))),
+      ...rows.map((p) => {
+        const open = S.pitchOpen === p.site;
+        const result = p.moved === null || p.moved === undefined ? (p.now.answers ? `Named in ${p.now.named} of ${p.now.answers} answers that cite it` : "Not cited in the latest answers")
+          : p.moved > 0 ? `Working: named in ${p.moved} more answer${p.moved === 1 ? "" : "s"} that cite it than when you sent it` : p.moved < 0 ? `Named in ${-p.moved} fewer answers that cite it than when you sent it` : `No change yet in answers that cite it (${p.now.named} of ${p.now.answers})`;
+        return h("div", { class: ["ab-pitch", open && "on"] },
+          h("div", { class: "ab-row" },
+            h("button", { type: "button", class: "ab-pitch-n", "aria-expanded": open ? "true" : "false", onclick: () => { S.pitchOpen = open ? "" : p.site; draw(); } }, h("b", null, p.site), h("span", { class: "ab-sub" }, p.subject ? ` ${p.subject}` : "")),
+            h("span", { class: "grow" }),
+            h("span", { class: ["ab-sub", p.moved > 0 && "ab-up"] }, result),
+            h("select", { class: "field sm", "aria-label": `Status for ${p.site}`, onchange: (e) => actIns("/api/desk/seo/aeo/pitch/update", { site: p.site, status: e.target.value }, `${p.site}: ${PITCH_LABEL[e.target.value]}.`) },
+              ...sts.map((s) => h("option", { value: s, selected: p.status === s }, PITCH_LABEL[s] || s)))),
+          open ? pitchEditor(p) : null);
+      }));
+  }
+
+  function campaignsTab(d) {
+    const cs = (S.ins && S.ins.campaigns) || [];
+    const qs = (d.queries || []).filter((q) => q.kind !== "branded").sort((a, b) => (b.value || 0) - (a.value || 0));
+    const sel = S.cmpSel;
+    const form = K.card({ title: "Start a campaign", sub: "Group the questions you are working on (a new page, a round of pitches, a listing). From the start date, the board compares how often you are named on them against the questions you left alone.", span: 12,
+      body: h("div", { class: "ab-stack" },
+        h("div", { class: "ab-row" },
+          h("input", { class: "field sm", placeholder: "Campaign name, e.g. Gift guide pages", value: S.cmpName, oninput: (e) => { S.cmpName = e.target.value; } }),
+          h("button", { type: "button", class: "btn sm primary", disabled: !sel.size, onclick: () => actIns("/api/desk/seo/aeo/campaign", { name: S.cmpName, query_ids: [...sel] }, "Campaign started.").then((r) => { if (r) { S.cmpName = ""; S.cmpSel = new Set(); draw(); } }) }, `Start with ${sel.size} question${sel.size === 1 ? "" : "s"}`)),
+        h("div", { class: "ab-cmp-q" }, ...qs.map((q) => h("label", { class: "ab-chk" },
+          h("input", { type: "checkbox", checked: sel.has(q.id), onchange: (e) => { if (e.target.checked) sel.add(q.id); else sel.delete(q.id); draw(); } }),
+          valueBadge(q), h("span", null, q.query))))) });
+    const list = cs.map((c) => {
+      const s = c.stats || {}; const i = s.in || {}; const o = s.out || {};
+      const gap = i.after && i.after.pct !== null && i.before && i.before.pct !== null ? i.after.pct - i.before.pct : null;
+      return K.card({ title: c.name, sub: `Started ${when(c.start)} · ${(c.query_ids || []).length} questions`, span: 6,
+        tools: h("button", { type: "button", class: "ab-ic del", onclick: () => { if (confirm(`Delete the campaign "${c.name}"? The answers stay.`)) actIns("/api/desk/seo/aeo/campaign", { id: c.id, delete: true }, "Deleted."); } }, "Delete"),
+        body: h("div", { class: "ab-cmp-st" },
+          h("div", null, h("small", null, "Campaign questions"), h("b", null, `${pct(i.before && i.before.pct)} → ${pct(i.after && i.after.pct)}`), h("span", { class: "ab-sub" }, `named before → after (${(i.after || {}).answers || 0} answers since)`)),
+          h("div", null, h("small", null, "Questions left alone"), h("b", null, `${pct(o.before && o.before.pct)} → ${pct(o.after && o.after.pct)}`), h("span", { class: "ab-sub" }, "the same, for comparison")),
+          h("p", { class: "ab-sub ab-full" }, gap === null ? "Needs a run after the start date." : `Campaign questions moved ${gap > 0 ? "+" : ""}${gap} points. Small groups move by chance; trust a gap that holds over two or three runs.`)) });
+    });
+    return h("div", { class: "ab-stack" }, form, cs.length ? h("div", { class: "k-grid" }, ...list) : null);
+  }
+
+  function agentsTab() {
+    const a = (S.ins && S.ins.agent_ready) || {};
+    const run = h("button", { type: "button", class: "btn sm primary", disabled: S.busy === "agents", onclick: async () => {
+      S.busy = "agents"; draw();
+      await actIns("/api/desk/seo/aeo/agents", {}, (r) => `Checked ${(r.pages || []).length} product pages: ${r.score} of 100.`);
+      S.busy = ""; draw();
+    } }, S.busy === "agents" ? "Reading product pages..." : a.checked_at ? "Check again" : "Check my product pages");
+    const intro = h("p", { class: "ab-sub" }, "AI shopping agents (ChatGPT shopping, Gemini, Perplexity and the agents that buy for people) read price, stock, returns and shipping from the structured data on a product page, not from the words. This reads five product pages from your sitemap, the way an agent does, without running JavaScript. Read only.");
+    if (!a.checked_at) return h("div", { class: "ab-stack" }, intro, h("div", { class: "ab-row" }, run));
+    const stCls = (s) => (s === "pass" ? "hit" : s === "fail" ? "miss" : "na");
+    return h("div", { class: "ab-stack" },
+      intro,
+      h("div", { class: "ab-row" }, h("b", { class: "ab-score" }, `${a.score} / 100`), h("span", { class: "ab-sub" }, `${(a.pages || []).length} product pages read ${when(a.checked_at)}${a.platform && a.platform !== "other" ? ` · ${a.platform === "nextjs" ? "Next.js" : a.platform} store` : ""}`), h("span", { class: "grow" }), run),
+      a.js_only ? h("p", { class: "ab-err ab-sub" }, `${a.js_only} of ${(a.pages || []).length} pages have no product facts in the HTML the server sends. An agent that does not run JavaScript sees a page with no price, no stock and no policy.`) : null,
+      h("div", { class: "ab-agents" }, ...[...(a.fields || []), ...(a.extras || [])].map((f) => h("div", { class: "ab-ag" },
+        h("span", { class: ["ab-verd", stCls(f.status)] }, f.status === "pass" ? "Yes" : f.status === "fail" ? "Missing" : "Check"),
+        h("b", null, f.label), h("span", { class: "ab-sub" }, f.of !== undefined ? `${f.pages} of ${f.of} pages. ${f.need}` : f.need)))),
+      ...(a.fix || []).map((fx) => K.card({ title: `Fix: ${fx.title}`, sub: noDash(fx.where), span: 12,
+        tools: h("button", { type: "button", class: "btn sm", onclick: () => copyText(fx.code) }, "Copy"),
+        body: h("pre", { class: "ab-code" }, fx.code) })),
+      h("details", { class: "ab-branded" }, h("summary", null, "Pages read"), h("ul", { class: "ab-threads" }, ...(a.pages || []).map((p) => h("li", null, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.url), ` (${Object.values(p.fields).filter(Boolean).length} of ${Object.keys(p.fields).length} facts)`)))));
+  }
+
+  // ---------------------------------------------------------------- make pages quotable (GEO study, KDD 2024)
+
+  const GEO_ST = { pass: "Yes", warn: "Some", fail: "Missing" };
+  function quotableTab(d) {
+    const g = (S.ins && S.ins.geo) || {};
+    const qs = (d.queries || []).filter((p) => p.enabled !== false && p.enabled !== "False");
+    if (!S.geoQ && qs.length) S.geoQ = [...qs].sort((a, b) => (b.value || 0) - (a.value || 0))[0].id;
+    const urlIn = h("input", { type: "url", class: "ab-in", placeholder: "https://yourstore.com/products/...", value: S.geoUrl, list: "ab-geo-urls", oninput: (e) => { S.geoUrl = e.target.value; } });
+    const dl = h("datalist", { id: "ab-geo-urls" }, ...(g.suggested_urls || []).map((u) => h("option", { value: u })));
+    const qSel = h("select", { class: "ab-in", onchange: (e) => { S.geoQ = e.target.value; } },
+      ...qs.map((p) => h("option", { value: p.id, selected: p.id === S.geoQ }, `${p.query} (${p.type_label || p.type}, value ${p.value})`)));
+    const busy = S.busy === "geo" || S.busy === "geow";
+    const run = (kind) => async () => {
+      if (!S.geoUrl) { K.toast("Paste a page address first.", "err"); return; }
+      S.busy = kind; draw();
+      const path = kind === "geo" ? "/api/desk/seo/aeo/geo/check" : "/api/desk/seo/aeo/geo/rewrite";
+      const r = await actIns(path, { url: S.geoUrl, query_id: S.geoQ, quotes: S.geoQuotes },
+        kind === "geo" ? (x) => `Scored ${x.score} of 100.` : (x) => (x.written ? "Draft written and checked against your Brand Brain." : "The writer was not reachable; the checklist still applies."));
+      if (r) S.geoRes = kind === "geo" ? { check: r } : { check: { ...(S.geoRes || {}).check, ...r.check, url: r.url, query: r.query }, draft: r };
+      S.busy = ""; draw();
+    };
+    const intro = h("div", { class: "ab-stack" },
+      h("p", { class: "ab-sub" }, "A KDD 2024 study (GEO: Generative Engine Optimization) rewrote one of the five sources behind 10,000 questions and measured how much of the AI answer used it. Quotes raised it 41%, numbers 31%, easy reading 28% and naming sources 28%. Repeating the keyword lowered it 8%. Smaller sites gained the most: the fifth result gained up to 115% while the top result lost ground. The best method depends on the question: numbers for 'best' and comparison questions, sources for facts like price and returns, quotes for how-to questions."),
+      h("p", { class: "ab-sub" }, h("a", { href: (g.paper || {}).url || "#", target: "_blank", rel: "noopener noreferrer" }, "Read the study")));
+    const form = h("div", { class: "ab-geo-form" },
+      h("label", null, h("small", null, "Page"), urlIn, dl),
+      h("label", null, h("small", null, "Question it should win"), qSel),
+      h("details", { class: "ab-branded" }, h("summary", null, "Paste real customer quotes (optional, one per line, with name and city)"),
+        h("textarea", { class: "ab-in", rows: 4, placeholder: "\"Wore it to my sister's wedding and got asked about it all night.\" - Priya, Pune", oninput: (e) => { S.geoQuotes = e.target.value; } }, S.geoQuotes)),
+      h("div", { class: "ab-row" },
+        h("button", { type: "button", class: "btn sm primary", disabled: busy, onclick: run("geo") }, S.busy === "geo" ? "Reading the page..." : "Check the page"),
+        h("button", { type: "button", class: "btn sm", disabled: busy, onclick: run("geow") }, S.busy === "geow" ? "Writing (a minute)..." : "Rewrite it with these methods")));
+    const res = S.geoRes;
+    let out = null;
+    if (res && res.check && res.check.methods) {
+      const c = res.check;
+      out = h("div", { class: "ab-stack" },
+        h("div", { class: "ab-row" }, h("b", { class: "ab-score" }, `${c.score} / 100`), h("span", { class: "ab-sub" }, `${c.url || S.geoUrl} for "${c.query || ""}"${c.question_kind ? ` · a ${c.question_kind} question` : ""}`)),
+        c.note ? h("p", { class: "ab-err ab-sub" }, noDash(c.note)) : null,
+        h("div", { class: "ab-agents" }, ...c.methods.map((m) => h("div", { class: ["ab-ag", m.lead && "lead"] },
+          h("span", { class: ["ab-verd", m.status === "pass" ? "hit" : m.status === "fail" ? "miss" : "na"] }, GEO_ST[m.status] || m.status),
+          h("b", null, `${m.label}${m.lead ? " · lead with this" : ""}`),
+          h("span", { class: "ab-sub" }, `${m.lift > 0 ? "+" : ""}${m.lift}% in the study. ${noDash(m.found)}. ${noDash(m.do)}`)))));
+    }
+    const dr = res && res.draft;
+    let draftEl = null;
+    if (dr) {
+      const x = dr.draft || {};
+      const txt = [x.answer_first, ...(x.sections || []).map((s) => `${s.heading}\n${s.text}`), ...(x.faq || []).map((f) => `Q: ${f.q}\nA: ${f.a}`)].filter(Boolean).join("\n\n");
+      draftEl = dr.written ? K.card({ title: "Draft to paste on the page", sub: "Nothing was changed on your store. Fill every [ADD: ...] gap with a real fact before you publish.", span: 12,
+        tools: h("button", { type: "button", class: "btn sm", onclick: () => copyText(txt) }, "Copy"),
+        body: h("div", { class: "ab-stack" },
+          x.answer_first ? h("p", { class: "ab-say sm" }, noDash(x.answer_first)) : null,
+          ...(x.sections || []).map((s) => h("div", null, h("b", null, noDash(s.heading)), h("p", { class: "ab-geo-p" }, noDash(s.text)))),
+          (x.faq || []).length ? h("div", null, h("b", null, "FAQ"), ...(x.faq || []).map((f) => h("p", { class: "ab-geo-p" }, h("b", null, noDash(f.q)), h("br"), noDash(f.a)))) : null,
+          (x.gaps || []).length ? h("div", null, h("b", null, "Facts to add"), h("ul", { class: "ab-threads" }, ...(x.gaps || []).map((t) => h("li", null, noDash(t))))) : null,
+          (x.numbers_used || []).length ? h("p", { class: "ab-sub" }, "Numbers used: " + x.numbers_used.map((n) => `${n.text} (${n.from})`).join("; ")) : null,
+          (dr.open_issues || []).length ? h("div", null, h("b", { class: "ab-err" }, "Check before you publish"), h("ul", { class: "ab-threads" }, ...dr.open_issues.map((t) => h("li", null, noDash(typeof t === "string" ? t : (t.issue || t.text || JSON.stringify(t))))))) : null) })
+        : h("p", { class: "ab-err ab-sub" }, noDash(dr.note));
+    }
+    const hist = (g.pages || []).length ? K.card({ title: "Pages checked", span: 12, body: h("ul", { class: "ab-log" }, ...g.pages.map((p) => h("li", null,
+      h("button", { type: "button", class: "ab-ic", onclick: () => { S.geoUrl = p.url; if (p.query_id) S.geoQ = p.query_id; S.geoRes = { check: p }; draw(); } }, `${p.score} / 100`),
+      ` ${p.url} `, h("span", { class: "ab-sub" }, `for "${p.query}" · ${when(p.checked_at)}`)))) }) : null;
+    return h("div", { class: "ab-stack" }, intro, form, out, draftEl, hist);
+  }
+
+  function changesTab() {
+    const c = (S.ins && S.ins.changes) || {};
+    const ev = (S.ins && S.ins.events) || [];
+    const lst = (title, rows, cls, fmt) => rows.length ? K.card({ title: `${title} (${rows.length})`, span: 6, body: h("ul", { class: "ab-chg" }, ...rows.map((r) => h("li", { class: cls }, fmt(r)))) }) : null;
+    const q = (r) => [h("b", null, r.query), h("span", { class: "ab-sub" }, ` ${ENGINE_SHORT[r.engine]} · value ${r.value}`)];
+    return h("div", { class: "ab-stack" },
+      h("p", { class: "ab-say sm" }, noDash(c.summary || "")),
+      c.compared ? h("div", { class: "k-grid" },
+        lst("Won", c.won || [], "hit", q), lst("Lost", c.lost || [], "miss", q),
+        lst("A rival newly named", c.new_rivals || [], "", (r) => [...q(r), h("span", { class: "ab-sub" }, ` · ${r.names.join(", ")}`)]),
+        lst("Sites newly cited", c.sites_added || [], "", (r) => [h("b", null, r.site), h("span", { class: "ab-sub" }, ` in ${r.answers} answers`)]),
+        lst("Sites no longer cited", c.sites_dropped || [], "", (r) => [h("b", null, r.site), h("span", { class: "ab-sub" }, ` was in ${r.answers}`)])) : null,
+      K.card({ title: "Log", sub: "Runs, pitches, campaigns and checks, newest first.", span: 12,
+        body: ev.length ? h("ul", { class: "ab-log" }, ...ev.map((e) => h("li", null, h("span", { class: "ab-sub" }, when(e.at)), ` ${noDash(e.text)}`))) : h("p", { class: "ab-sub" }, "Nothing logged yet.") }));
+  }
+
   // ---------------------------------------------------------------- draw
 
   function draw() {
@@ -376,12 +642,26 @@
       { value: "questions", label: `Questions (${d.neutral_count || 0})` },
       { value: "answers", label: "Answers side by side" },
       { value: "sites", label: `Sites to reach (${(d.sources || {}).site_count || 0})` },
+      { value: "rivals", label: "Rivals" },
+      { value: "voice", label: "What AI says" },
+      { value: "outreach", label: `Outreach (${((S.ins || {}).pitches || []).length})` },
+      { value: "campaigns", label: "Campaigns" },
+      { value: "quotable", label: "Make pages quotable" },
+      { value: "agents", label: "Shopping agents" },
+      { value: "changes", label: "Changes" },
     ], S.tab, (v) => { S.tab = v; draw(); });
     let body;
     if (S.tab === "answers") body = answersTab(d);
     else if (S.tab === "sites") body = sitesTab(d);
+    else if (S.tab === "rivals") body = rivalsTab();
+    else if (S.tab === "voice") body = voiceTab();
+    else if (S.tab === "outreach") body = outreachTab();
+    else if (S.tab === "campaigns") body = campaignsTab(d);
+    else if (S.tab === "agents") body = agentsTab();
+    else if (S.tab === "quotable") body = quotableTab(d);
+    else if (S.tab === "changes") body = changesTab();
     else body = questionsTab(d);
-    ROOT.replaceChildren(h("div", { class: "ab-wrap" }, header(d), runBar(d), h("div", { class: "ab-bar" }, tabs.el), body));
+    ROOT.replaceChildren(h("div", { class: "ab-wrap" }, header(d), movesStrip(), runBar(d), h("div", { class: "ab-bar" }, tabs.el), body));
   }
 
   async function render(el, ctx) {
@@ -401,6 +681,6 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "seo-aeo-board", label: "AEO Query Board", icon: ICON, render, about: ABOUT.body,
-    keywords: "aeo query board economically valuable questions funnel stage intent chatgpt gemini claude side by side sources outreach sites to reach local city",
+    keywords: "aeo query board economically valuable questions funnel stage intent chatgpt gemini claude side by side sources outreach sites to reach local city rivals share of voice picked first perception what ai says pitch campaigns shopping agents product schema weekly rerun changes",
   });
 })();

@@ -1,5 +1,6 @@
 /* On-Brand Content, Comparison & Interactive Free-Tool Studio (#seo-content).
-   Styles: screens/seo_content.css (prefix sc-). */
+   "Send to store as a draft" makes an UNPUBLISHED Shopify page or blog post after the owner confirms
+   (POST /api/desk/seo/content/publish); it never publishes live. Styles: screens/seo_content.css (prefix sc-). */
 (() => {
   "use strict";
   const UI = window.UI, K = window.K;
@@ -38,6 +39,7 @@
     editCodeMode: "markdown",
     previewTab: "preview",
     busy: "",
+    sendKind: {},
   };
   let ROOT = null, CTX = null;
 
@@ -168,6 +170,51 @@
     }
     S.busy = "";
     draw();
+  }
+
+  // Blog-style formats go to a blog as a post; the rest become a page. The owner can switch before sending.
+  const PAGE_TYPES = ["collection_copy_faq", "free_tool", "page_refresh"];
+  const SEND_BAR = { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" };
+  const defaultKind = (a) => (PAGE_TYPES.includes(a.content_type) ? "page" : "article");
+
+  async function sendDraft(active, kind) {
+    const what = kind === "page" ? "page" : "blog post";
+    const ok = window.confirm(`Send "${noEmDash(active.title)}" to your Shopify store as an unpublished ${what}?\n\n`
+      + "This creates a hidden draft. Nothing goes live until you publish it yourself in Shopify. It uses the last saved version, so save your edits first.");
+    if (!ok) return;
+    S.busy = "send";
+    draw();
+    try {
+      const res = await CTX.api("/api/desk/seo/content/publish", { method: "POST", body: { asset_id: active.id, kind, confirm: true } });
+      await reloadState();
+      if (res.asset) syncDraftFromAsset(res.asset);
+      K.toast(res.already ? "This draft is already in your store." : "Draft made in your store. It is not published.", "ok");
+    } catch (e) {
+      K.toast(e.message || "Could not send the draft", "err");
+    }
+    S.busy = "";
+    draw();
+  }
+
+  function storeDraftBar(d, active) {
+    const sp = d.store_publish || {};
+    const dr = active.shopify_draft;
+    if (dr && dr.id) {
+      return h("div", { class: "sc-send", style: SEND_BAR },
+        h("a", { class: "btn line sm", href: dr.admin_url, target: "_blank", rel: "noopener noreferrer" }, "Draft in your store"),
+        h("small", { class: "muted" }, `Unpublished ${dr.kind === "page" ? "page" : "blog post"}${dr.blog ? ` in ${dr.blog}` : ""}. Publish it in Shopify when you are happy with it.`));
+    }
+    const kind = S.sendKind[active.id] || defaultKind(active);
+    const kindSel = h("select", { class: "field sm", "aria-label": "Send as", disabled: !sp.ready },
+      h("option", { value: "article", selected: kind === "article" || null }, "Blog post"),
+      h("option", { value: "page", selected: kind === "page" || null }, "Page"));
+    kindSel.addEventListener("change", () => { S.sendKind[active.id] = kindSel.value; });
+    return h("div", { class: "sc-send", style: SEND_BAR },
+      kindSel,
+      h("button", { type: "button", class: "btn primary sm", disabled: !sp.ready || !!S.busy, title: sp.ready ? null : (sp.reason || null),
+        onclick: () => sendDraft(active, S.sendKind[active.id] || defaultKind(active)) },
+        S.busy === "send" ? "Sending..." : "Send to store as a draft"),
+      h("small", { class: "muted" }, sp.ready ? "Makes a hidden draft. Nothing goes live." : noEmDash(sp.reason || "Sending drafts works only with Shopify stores.")));
   }
 
   function headerTakeaway(d) {
@@ -388,6 +435,7 @@
 
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } },
       wbHead,
+      storeDraftBar(d, active),
       sourceLine,
       h("div", { class: "sc-wb-grid" }, leftPane, rightPane));
   }
@@ -430,6 +478,6 @@
     icon: ICON,
     render,
     about: ABOUT.body,
-    keywords: "seo content blog comparison alternatives buying guide free tool calculator programmatic shopify",
+    keywords: "seo content blog comparison alternatives buying guide free tool calculator programmatic shopify draft send to store",
   });
 })();

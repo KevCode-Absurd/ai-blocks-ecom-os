@@ -10,7 +10,7 @@ missing for that ad, not 0. The stats are pure numpy: weighted least squares, sl
 t-distribution (regularized incomplete beta), 5-fold cross-validated R-squared with one fixed set of folds,
 VIF, Spearman, an exhaustive search over all 1-, 2- and 3-feature sets, and quartile thresholds.
 
-Read only: the brand warehouse (and the landing files for video plays and watch time). Writes only
+Read only: the brand warehouse (and the landing files for video plays, watch time and how far plays got). Writes only
 outputs/oracle/early_signals/. No pulls, no AI.
 """
 
@@ -56,7 +56,7 @@ SEG_ADJ = {"all": "", "video": "video", "static": "static image", "carousel": "c
 # what is judged: one ad, one ad set or one campaign, each from its own first day with spend
 LEVELS: dict[str, tuple[str, str, str]] = {"ad": ("Ads", "ad", "ads"), "adset": ("Ad sets", "ad set", "ad sets"),
                                            "campaign": ("Campaigns", "campaign", "campaigns")}
-SCHEMA = 3              # bump when the payload changes, so saved answers from an older build are not served
+SCHEMA = 4              # bump when the payload changes, so saved answers from an older build are not served
 
 
 def seg_words(seg: str, level: str = "ad") -> tuple[str, str]:
@@ -102,13 +102,17 @@ FEATURES: tuple[tuple[str, str, str, str, str, bool], ...] = (
     ("hold_rate", "ThruPlays per view", "pct", "log", "video", False),
     ("hold_of_hooked", "Plays that became ThruPlays", "pct", "lin", "video", False),
     ("avg_watch_s", "Average watch time (seconds)", "s", "log", "video", False),
+    ("p25_rate", "Plays watched to 25%", "pct", "lin", "video", False),
+    ("p50_rate", "Plays watched to 50%", "pct", "lin", "video", False),
+    ("p75_rate", "Plays watched to 75%", "pct", "lin", "video", False),
     ("sale_share", "Share of early days that were sale days", "pct", "lin", "all", True),
 )
 FEAT = {f[0]: f for f in FEATURES}
 
 # where in the funnel each early number sits; red flags use only the numbers known before any sale
 STAGE = {"cpm": "ad", "ctr": "ad", "cpc": "ad", "frequency": "ad", "hook_rate": "video", "hold_rate": "video",
-         "hold_of_hooked": "video", "avg_watch_s": "video", "lpv_rate": "site", "cost_per_lpv": "site",
+         "hold_of_hooked": "video", "avg_watch_s": "video", "p25_rate": "video", "p50_rate": "video", "p75_rate": "video",
+         "lpv_rate": "site", "cost_per_lpv": "site",
          "atc_rate": "site", "cost_per_atc": "site", "atc_per_1k": "site", "ic_rate": "site", "cost_per_ic": "site",
          "early_roas": "sales"}
 STAGE_LABEL = {"ad": "Before the click", "video": "Video", "site": "After the click", "sales": "Sales so far"}
@@ -119,7 +123,11 @@ TRAIN_SHARE = 0.7       # the rule is re-built on the oldest 70% of units and ch
 LINK_P = 0.05
 
 _SUMS = ("spend", "impressions", "reach", "link_clicks", "lpv", "atc", "ic", "purchases", "value", "thruplays",
-         "video_plays", "v3s")
+         "video_plays", "v3s", "p25", "p50", "p75")
+# How far plays got (Meta's plays that reached 25/50/75% of the video): the warehouse column, its name here, the feature.
+DEPTH = (("video_p25", "p25", "p25_rate"), ("video_p50", "p50", "p50_rate"), ("video_p75", "p75", "p75_rate"))
+DEPTH_FEATURES = tuple(f for _c, _a, f in DEPTH)
+LOW_COMPLETION = "p75_rate"     # always a red flag on video ads when it is in the bottom quarter of the account's ads
 
 
 # --------------------------------------------------------------------------------------------------- stats
@@ -349,7 +357,7 @@ def _load_base(root: Path) -> dict:
                        {col('reach')}, {col('link_clicks')}, {col('landing_page_views', 'lpv')},
                        {col('add_to_cart', 'atc')}, {col('initiate_checkout', 'ic')}, {col('purchases')},
                        {col('purchase_value', 'value')}, {col('thruplays')}, {col('video_3s_plays', 'v3s')},
-                       {promo} AS promo
+                       {', '.join(col(c, a) for c, a, _f in DEPTH)}, {promo} AS promo
                 FROM main.meta_daily_insights WHERE level IN ('ad', 'adset', 'campaign')) WHERE unit IS NOT NULL""").df()
         cre = pd.DataFrame(columns=["ad_id", "format", "ad_name", "product_set_id"])
         ccols = set(_cols(con, "meta_creatives"))
@@ -368,29 +376,38 @@ def _load_base(root: Path) -> dict:
         ad_days[c] = np.nan
         other[c] = np.nan
 
-    # video plays and average watch time of single ads live only in the landing file
+    # video plays and average watch time of single ads live only in the landing file; how far plays got lives in both
+    # (the warehouse wins). A file pulled before the depth columns were asked for has none: they stay missing, not 0.
     csv = root / "meta" / "insights_ad_daily.csv"
     names = pd.Series(dtype=object)
     cc = _csv_cols(csv)
     if {"date_start", "ad_id"} <= set(cc):
         use = [c for c in ("date_start", "ad_id", "video_plays", "video_3s_plays", "video_avg_watch_time_s",
-                           "ad_name") if c in cc]
+                           *(c for c, _a, _f in DEPTH), "ad_name") if c in cc]
         v = pd.read_csv(csv, usecols=use, dtype={"ad_id": str, "ad_name": str})
         v["date"] = pd.to_datetime(v["date_start"], errors="coerce")
         if "ad_name" in v:
             names = v.dropna(subset=["ad_name"]).groupby("ad_id")["ad_name"].last()
-        vc = [c for c in ("video_plays", "video_3s_plays", "video_avg_watch_time_s") if c in v]
+        vc = [c for c in ("video_plays", "video_3s_plays", "video_avg_watch_time_s", *(c for c, _a, _f in DEPTH))
+              if c in v]
         if vc:
+            for c in vc:
+                v[c] = pd.to_numeric(v[c], errors="coerce")
             g = v.dropna(subset=["date"]).groupby(["ad_id", "date"], as_index=False)[vc].max()
             ad_days = ad_days.drop(columns=["video_plays", "watch_s"]).merge(g, on=["ad_id", "date"], how="left")
             ad_days = ad_days.rename(columns={"video_avg_watch_time_s": "watch_s"})
             if "video_3s_plays" in ad_days:
                 ad_days["v3s"] = ad_days["v3s"].where(ad_days["v3s"].notna(), ad_days["video_3s_plays"])
                 ad_days = ad_days.drop(columns=["video_3s_plays"])
+            for c, a, _f in DEPTH:
+                if c in ad_days:
+                    ad_days[a] = ad_days[a].where(ad_days[a].notna(), ad_days[c])
+                    ad_days = ad_days.drop(columns=[c])
             for c in ("video_plays", "watch_s"):
                 if c not in ad_days:
                     ad_days[c] = np.nan
     days = ad_days
+    deep = days[days[[a for _c, a, _f in DEPTH]].notna().any(axis=1)]
 
     # creatives: format (and product set, if the table lacks it) fall back to the landing file
     cfile = root / "meta" / "creatives.csv"
@@ -440,6 +457,8 @@ def _load_base(root: Path) -> dict:
         "aov": float(tot["value"] / tot["purchases"]) if tot["purchases"] > 0 else None,
         "account_roas": float(tot["value"] / tot["spend"]) if tot["spend"] > 0 else None,
         "median_daily_spend": float(spent.groupby("ad_id")["spend"].mean().median()) if len(spent) else 0.0,
+        # first ad day with any 25/50/75% count: None means they were never pulled for this brand
+        "depth_since": deep["date"].min() if len(deep) else None,
     }
 
 
@@ -520,6 +539,12 @@ def build_ads(base: dict, window: int, horizon: int, level: str = "ad") -> pd.Da
     A["hold_rate"] = _ratio(thru, imp)
     A["hold_of_hooked"] = np.minimum(_ratio(thru, hook_num), 1.0)
     A["avg_watch_s"] = A["watch_s"]
+    # "% viewed": plays that reached 25/50/75% of the video, out of the SAME plays hook_rate counts and hold_of_hooked
+    # divides by (3-second plays when Meta gave them, else plays started). Meta also counts a play that reaches 25% of a
+    # very short video before 3 seconds, so a share can pass 100%: capped at 1, as hold_of_hooked is. With no depth
+    # columns pulled the sums are missing, so the shares are missing (never 0).
+    for _c, a, fid in DEPTH:
+        A[fid] = np.minimum(_ratio(A["e_" + a].to_numpy(float), hook_num), 1.0)
 
     pdays = base["promo_days"]
     s = A["d0"].to_numpy(dtype="datetime64[D]").astype("int64")
@@ -911,6 +936,9 @@ PHRASE = {
     "hold_rate": ("more ThruPlays per view", "fewer ThruPlays per view"),
     "hold_of_hooked": ("more plays turning into ThruPlays", "fewer plays turning into ThruPlays"),
     "avg_watch_s": ("a longer average watch time", "a shorter average watch time"),
+    "p25_rate": ("more plays watched to 25%", "fewer plays watched to 25%"),
+    "p50_rate": ("more plays watched to 50%", "fewer plays watched to 50%"),
+    "p75_rate": ("more plays watched to 75%", "fewer plays watched to 75%"),
 }
 # a cost that goes UP with a better result, or a rate that goes DOWN with it, surprises people: say why it can happen
 SURPRISE = {
@@ -1026,12 +1054,28 @@ def _corr_row(fid: str, x: np.ndarray, y: np.ndarray, good: np.ndarray, roas: np
             "quartiles": quart}
 
 
+def _low_completion(Q: pd.DataFrame, y: np.ndarray, seg: str) -> tuple | None:
+    """The fixed red flag on video ads: plays watched to 75% in the bottom quarter of the account's video ads (the
+    units being judged), whatever its link with the result. None when too few units have it (not pulled yet)."""
+    if LOW_COMPLETION not in _features_for(seg):
+        return None
+    x = Q[LOW_COMPLETION].to_numpy(float)
+    ok = np.isfinite(x)
+    if ok.sum() < MIN_ADS or np.std(x[ok]) <= 1e-12:
+        return None
+    m = ok & np.isfinite(y)
+    r = spearman(x[m], y[m]) if m.sum() >= 4 else float("nan")
+    return (None, LOW_COMPLETION, r, x)
+
+
 def flag_rule(Q: pd.DataFrame, y: np.ndarray, seg: str) -> list[dict]:
     """Up to MAX_FLAGS numbers known before any sale, strongest rank link first, that do not repeat each other.
-    The red-flag cut-off is the worst quarter's edge."""
+    The red-flag cut-off is the worst quarter's edge. On video ads, plays watched to 75% always takes one of the
+    places (bottom quarter of the account's video ads), and a number that repeats it is skipped like any other."""
+    fixed = _low_completion(Q, y, seg)
     cand = []
     for fid in _features_for(seg):
-        if STAGE.get(fid) not in FLAG_STAGES:
+        if STAGE.get(fid) not in FLAG_STAGES or (fixed and fid == LOW_COMPLETION):
             continue
         x = Q[fid].to_numpy(float)
         m = np.isfinite(x) & np.isfinite(y)
@@ -1042,7 +1086,7 @@ def flag_rule(Q: pd.DataFrame, y: np.ndarray, seg: str) -> list[dict]:
             continue
         cand.append((abs(r), fid, r, x))
     cand.sort(key=lambda c: -c[0])
-    picked: list[tuple] = []
+    picked: list[tuple] = [fixed] if fixed else []
     for c in cand:
         if len(picked) >= MAX_FLAGS:
             break
@@ -1054,11 +1098,16 @@ def flag_rule(Q: pd.DataFrame, y: np.ndarray, seg: str) -> list[dict]:
                 break
         if not overlap:
             picked.append(c)
+    if fixed:   # strongest-link order on the screen; the fixed one goes last
+        picked = picked[1:] + picked[:1]
     rule = []
-    for _a, fid, r, x in picked:
+    for a, fid, r, x in picked:
         xs = x[np.isfinite(x)]
         unit = FEAT[fid][2]
-        if r > 0:
+        if a is None:   # the fixed low-completion flag: always the bottom quarter
+            rule.append({"feature": fid, "label": FEAT[fid][1], "unit": unit, "better": "higher", "side": "below",
+                         "cut": _sig(float(np.quantile(xs, 0.25)), unit), "rho": _r(r, 3), "fixed": True})
+        elif r > 0:
             rule.append({"feature": fid, "label": FEAT[fid][1], "unit": unit, "better": "higher", "side": "below",
                          "cut": _sig(float(np.quantile(xs, 0.25)), unit), "rho": _r(r, 3)})
         else:
@@ -1067,6 +1116,8 @@ def flag_rule(Q: pd.DataFrame, y: np.ndarray, seg: str) -> list[dict]:
     for f in rule:
         f["text"] = (f"{f['label']} {_fmt(f['cut'], f['unit'])} or less" if f["side"] == "below"
                      else f"{f['label']} above {_fmt(f['cut'], f['unit'])}")
+        if f.get("fixed"):
+            f["text"] += " (bottom quarter, always checked)"
     return rule
 
 
@@ -1318,7 +1369,9 @@ def _how_basic(window: int, horizon: int, target: str, be: float | None, min_ear
         f"chance (under 1 in 20). The quarters split {many} into four equal groups by the early number; each shows the "
         f"share that {good}. Red flags: up to {MAX_FLAGS} of the clearest numbers known before any sale, skipping any that "
         f"repeat a stronger one (rank correlation above {FLAG_OVERLAP}); a {one} gets a flag when it lands in the worst "
-        f"quarter on that number. The rule is re-built on the oldest {round(TRAIN_SHARE * 100)}% of {many} and checked "
+        f"quarter on that number. On video {many}, plays watched to 75% is always one of them: the bottom quarter gets a "
+        f"flag even when the link is weak. Plays watched to 25%, 50% and 75% are counted out of 3-second plays (plays "
+        f"started when Meta gave no 3-second count), the same plays the hook rate counts. The rule is re-built on the oldest {round(TRAIN_SHARE * 100)}% of {many} and checked "
         f"on the newest {round((1 - TRAIN_SHARE) * 100)}%, which it never saw. "
         f"{'An ad set or campaign takes the format of its ad with the most spend. ' if level != 'ad' else ''}"
         f"These are links across past {many}, not proof that changing a number changes the result: a retargeting "
@@ -1423,6 +1476,12 @@ def early_signals(root: Path, segment: str = "all", target: str = "roas", window
     how_basic = _how_basic(window, horizon, target, be, min_early, min_out, level)
     first, last = base["first_day"], base["last_day"]
     ads_seen = int(len(A))
+    since = base.get("depth_since")
+    # how far plays got (25/50/75%): never pulled, or pulled from a day on. The screen says "not pulled yet" for a
+    # feature that is missing because of this, instead of showing 0.
+    depth = {"pulled": since is not None, "since": str(since.date()) if since is not None else None,
+             "features": [{"id": f, "label": FEAT[f][1]} for f in DEPTH_FEATURES],
+             "units_with_data": int(np.isfinite(A[LOW_COMPLETION].to_numpy(float)).sum())}
 
     results = {}
     for s in SEGMENTS:
@@ -1440,7 +1499,7 @@ def early_signals(root: Path, segment: str = "all", target: str = "roas", window
                      "last_day": str(last.date()) if last is not None else None,
                      "ads_seen": ads_seen, "ads_used": r["ads"], "breakeven_roas": be,
                      "min_early_spend": round(min_early), "min_outcome_spend": round(min_out),
-                     "excluded": excluded},
+                     "excluded": excluded, "video_depth": {**depth, "applies": sid == "video"}},
             "headline": r["headline"],
             "watch": r["watch"],
             "singles": r["singles"],

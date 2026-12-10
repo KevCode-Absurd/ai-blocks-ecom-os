@@ -63,6 +63,15 @@ def _metrics(cols: set[str]) -> str:
     ])
 
 
+# How far the plays got (plays that reached 25/50/75/100% of the video). Only ad days have them so far; a file pulled
+# before they were asked for has no such columns, and its days load as NULL ("not pulled"), never as 0.
+DEPTH = ("video_p25", "video_p50", "video_p75", "video_p100")
+
+
+def _depth(cols: set[str]) -> str:
+    return ", ".join(f"{_col(cols, c, 'BIGINT')} AS {c}" for c in DEPTH)
+
+
 def _attr(cols: set[str]) -> str:
     return "COALESCE(NULLIF(attribution_setting, ''), 'default')" if "attribution_setting" in cols else "'default'"
 
@@ -119,7 +128,7 @@ def _meta_daily_parts(con, raw: set[str], where: str = "") -> list[str]:
         ename = ename if ename.startswith("'") or ename in c else "NULL"
         parts.append(f"""SELECT CAST(date_start AS DATE) AS date, '{level}' AS level, {eid} AS entity_id, {ename} AS entity_name,
                                 {cid} AS campaign_id, {asid} AS adset_id, {adid} AS ad_id, {_attr(c)} AS attribution_setting,
-                                {_metrics(c)} FROM raw.{t}{(" WHERE " + where) if where else ""}""")
+                                {_metrics(c)}, {_depth(c)} FROM raw.{t}{(" WHERE " + where) if where else ""}""")
     if "meta_ad_daily" in raw and "meta_adset_daily" not in raw:
         # Ad set days are the sum of their ads' days (the pull fetches ads only). Reach and frequency do not add up: blank.
         c = _raw_cols(con, "meta_ad_daily")
@@ -128,14 +137,15 @@ def _meta_daily_parts(con, raw: set[str], where: str = "") -> list[str]:
         S = lambda n, t="DOUBLE": f"sum({_col(c, n, t)})"
         parts.append(f"""SELECT date, 'adset', adset_id, {name.replace('a.adset_id', 'g.adset_id')}, campaign_id, adset_id, NULL,
                                 attribution_setting, spend, impressions, NULL, NULL, link_clicks, landing_page_views, add_to_cart,
-                                initiate_checkout, purchases, purchase_value, NULL, thruplays
+                                initiate_checkout, purchases, purchase_value, NULL, thruplays, {", ".join(DEPTH)}
                          FROM (SELECT CAST(date_start AS DATE) AS date, adset_id, any_value(campaign_id) AS campaign_id,
                                       {_attr(c)} AS attribution_setting, COALESCE({S('spend')}, 0) AS spend,
                                       {S('impressions', 'BIGINT')} AS impressions, {S('link_clicks', 'BIGINT')} AS link_clicks,
                                       {S('landing_page_views', 'BIGINT')} AS landing_page_views,
                                       {S('add_to_cart', 'BIGINT')} AS add_to_cart, {S('initiate_checkout', 'BIGINT')} AS initiate_checkout,
                                       {S('purchases')} AS purchases, {S('purchase_value')} AS purchase_value,
-                                      {S('thruplays', 'BIGINT')} AS thruplays
+                                      {S('thruplays', 'BIGINT')} AS thruplays,
+                                      {", ".join(f"{S(x, 'BIGINT')} AS {x}" for x in DEPTH)}
                                FROM raw.meta_ad_daily WHERE adset_id IS NOT NULL AND adset_id <> ''{(" AND " + where) if where else ""}
                                GROUP BY 1, 2, 4) g""")
     return parts
@@ -145,7 +155,8 @@ def _insert_meta_daily(con, parts: list[str]) -> None:
     if parts:
         con.execute(f"""
             INSERT INTO meta_daily_insights
-            SELECT m.*, COALESCE(t.is_promo_day, false), t.promo_event, t.confounder_type, t.discount_pct
+            SELECT m.* EXCLUDE ({", ".join(DEPTH)}), COALESCE(t.is_promo_day, false), t.promo_event, t.confounder_type,
+                   t.discount_pct, {", ".join("m." + c for c in DEPTH)}
             FROM ({' UNION ALL '.join(parts)}) m LEFT JOIN ({DAY_TAGS}) t ON t.day = m.date""")
 
 
