@@ -1,6 +1,6 @@
 /* Oracle (#oracle): the forecast engine that checks itself (docs/prds/19-PRD-ORACLE.md, section 9).
-   Five tabs: Live campaigns, New creative, Concepts, Accuracy, How it works.
-   Reads GET /api/desk/oracle/live | ads | options | accuracy | concepts | coldstart and POST scenario | creative |
+   Six tabs: Live campaigns, New creative, Concepts, Accuracy, Early signals (PRD 22), How it works.
+   Reads GET /api/desk/oracle/live | ads | options | accuracy | concepts | coldstart | early-signals and POST scenario | creative |
    concepts/generate | retrain (owner). Every number on the page comes from those answers; nothing here publishes,
    launches or spends. Styles: screens/oracle.css (prefix or-). Green and red only for money up or down. */
 (() => {
@@ -19,6 +19,7 @@
     { value: "creative", label: "New creative" },
     { value: "concepts", label: "Concepts" },
     { value: "accuracy", label: "Accuracy" },
+    { value: "early", label: "Early signals" },
     { value: "how", label: "How it works" },
   ];
   const LEVEL = { campaign: "Campaigns", adset: "Ad sets", ad: "Ads" };
@@ -62,6 +63,7 @@
     concepts: null, gen: {},            // concept id -> {busy, kind, res, err}
     cr: { campaign: "", budget: "", from: "", to: "", files: [], describe: { format: "single_image", text: "" }, ex: { placement: new Set(), age: new Set(), gender: new Set() }, opts: null, busy: false, res: null, err: null },
     cold: undefined,
+    es: null,            // early signals: {segment, target, window, horizon, data, sort}
   };
   const api = (p, o) => ((CTX && CTX.api) || UI.api)(p, o);
 
@@ -1308,7 +1310,458 @@
     return [sec, alone, steps, holdout, champion, feats];
   }
 
-  /* ================================================================ TAB 5: HOW IT WORKS */
+  /* ================================================================ TAB 5: EARLY SIGNALS (docs/prds/22-PRD-EARLY-SIGNALS.md)
+     Which first-days numbers go with a better ROAS later. Reads GET /api/desk/oracle/early-signals only (read only, no
+     pulls, no AI); one request per control change. Explanations sit behind (i), never as lines on the page. */
+  const ES_KEY = "aib-oracle-early";
+  const ES_LABEL = {
+    ctr: "Click-through rate", cpm: "Cost per 1,000 views", cpc: "Cost per click", lpv_rate: "Clicks that loaded the page",
+    cost_per_lpv: "Cost per page view", atc_rate: "Page views that added to cart", cost_per_atc: "Cost per add to cart",
+    atc_per_1k: "Adds to cart per 1,000 views", ic_rate: "Carts that started checkout", cost_per_ic: "Cost per checkout started",
+    frequency: "Times each person saw it", early_roas: "ROAS in the first days", hook_rate: "Video starts per view",
+    hold_rate: "Watched to the end per view", avg_watch_s: "Average watch time", sale_share: "Share of first days on sale",
+  };
+  const ES_SEG = { all: "All ads", video: "Video ads", static: "Static image ads", carousel: "Carousel ads", catalog: "Catalog (DPA) ads", dynamic: "Dynamic creative ads" };
+  const ES_TARGET = { roas: "ROAS", poas: "POAS", profit: "Profit after ads", revenue: "Revenue", purchases: "Purchases", beat_be: "Beat break-even" };
+  const ES_STRENGTH = { strong: "Strong link", moderate: "Moderate link", weak: "Weak link", none: "No clear link" };
+  const ES_VERDICT = { strong: "good", moderate: "good", weak: "attention", none: "neutral" };
+  const ES_COLS = [
+    { key: "label", label: "Signal", help: "The number, worked out from the ad's first days with spend." },
+    { key: "better", label: "Better", help: "Which way goes with a better result later: ▲ higher or ▼ lower." },
+    { key: "cv_r2", label: "Explains", n: true, help: "How much of the ups and downs in the later result this one number explains, checked on ads it was not fitted on (5-fold cross-check)." },
+    { key: "spearman", label: "Rank link", n: true, help: "Rank correlation from −1 to +1: do ads that rank higher on this number also rank higher later? 0 means no link." },
+    { key: "p", label: "Evidence", help: "Clear: under 1 in 100 that a link this strong is chance. Likely: under 1 in 20. Unclear: more than that." },
+    { key: "n", label: "Ads", n: true, help: "Ads that had this number in their first days." },
+  ];
+
+  function esPrefs() {
+    let p = {};
+    try { p = JSON.parse(store.get(ES_KEY) || "{}") || {}; } catch { p = {}; }
+    return {
+      segment: typeof p.segment === "string" && p.segment ? p.segment : "all",
+      target: typeof p.target === "string" && p.target ? p.target : "roas",
+      window: [3, 5, 7].includes(+p.window) ? +p.window : 3,
+      horizon: [14, 28].includes(+p.horizon) ? +p.horizon : 28,
+    };
+  }
+  function esState() { return S.es || (S.es = { ...esPrefs(), data: null, sort: { key: "cv_r2", desc: true } }); }
+  function esSave() { const E = esState(); store.set(ES_KEY, JSON.stringify({ segment: E.segment, target: E.target, window: E.window, horizon: E.horizon })); }
+  function esQuery() {
+    const E = esState();
+    return `/api/desk/oracle/early-signals?segment=${encodeURIComponent(E.segment)}&target=${encodeURIComponent(E.target)}`
+      + `&window=${encodeURIComponent(E.window)}&horizon=${encodeURIComponent(E.horizon)}`;
+  }
+  function esSet(key, v) {
+    const E = esState();
+    if (E[key] === v) return;
+    E[key] = v;
+    esSave();
+    mount();
+  }
+
+  /* numbers in their own units: inr (money), pct (a 0..1 share), x (a ratio), s (seconds), n (a count per 1,000) */
+  function esFmt(v, unit) {
+    if (!ok(v)) return "n/a";
+    const x = +v, a = Math.abs(x);
+    if (unit === "inr") return a < 100 && Math.round(x * 10) / 10 !== Math.round(x) ? (x < 0 ? MINUS : "") + fmt.sym() + (Math.round(a * 10) / 10).toFixed(1) : money(x);
+    if (unit === "pct") return fmt.pct(x);
+    if (unit === "x") return x.toFixed(2) + "×";
+    if (unit === "s") return x.toFixed(1) + "s";
+    if (unit === "n") return a < 10 ? x.toFixed(2) : a < 100 ? x.toFixed(1) : fmt.num(x);
+    return a < 10 ? x.toFixed(2) : fmt.num(x);
+  }
+  const esRange = (lo, hi, unit) => (!ok(lo) && !ok(hi) ? "n/a" : `${esFmt(lo, unit)}–\u200b${esFmt(hi, unit)}`);
+  const esExplains = (v) => (!ok(v) ? "n/a" : +v <= 0 ? "0%" : +v < 0.01 ? "<1%" : Math.round(+v * 100) + "%");
+  const esP = (p) => (!ok(p) ? "n/a" : +p < 0.01 ? "clear" : +p < 0.05 ? "likely" : "unclear");
+  const esRho = (v) => (ok(v) ? (+v > 0 ? "+" : +v < 0 ? MINUS : "") + Math.abs(+v).toFixed(2) : "n/a");
+  const esDir = (better) => (better === "lower" ? "▼" : better === "higher" ? "▲" : "");
+
+  /* feature id -> {label, better, unit, control}: the answer's own words first, then the PRD's plain names */
+  function esMeta(d) {
+    const m = new Map();
+    for (const x of [...(d.watch || []), ...(d.singles || [])]) if (x && x.feature && !m.has(x.feature)) m.set(x.feature, x);
+    if (d.scatter && d.scatter.feature && !m.has(d.scatter.feature)) m.set(d.scatter.feature, d.scatter);
+    return (f) => {
+      const x = m.get(f) || {};
+      return { label: x.label || ES_LABEL[f] || pretty(f), better: x.better || null, unit: x.unit || null, control: !!x.control || f === "sale_share" };
+    };
+  }
+
+  async function mountEarly(stage, gen) {
+    const E = esState();
+    const body = h("div", { class: "or-es-body" });
+    stage.replaceChildren(esControls(E.data && E.data.options), body);
+    K.skeleton(body, "dashboard");
+    let d;
+    try { d = await api(esQuery()); } catch (e) { if (gen === GEN) failView(body, "Could not load the early signals", e, () => mount()); return; }
+    if (gen !== GEN) return;
+    if (d && d.hidden) { hiddenView(body, d); return; }
+    if (!d || !d.ok) { K.emptyState(body, { art: "chart", title: "No early signals yet", hint: (d && (d.reason || d.error)) || "The Oracle needs ad data first." }); return; }
+    const p = d.params || {};
+    if (typeof p.segment === "string" && p.segment) E.segment = p.segment;
+    if (typeof p.target === "string" && p.target) E.target = p.target;
+    if (ok(p.window)) E.window = +p.window;
+    if (ok(p.horizon)) E.horizon = +p.horizon;
+    esSave();
+    E.data = d;
+    drawEarly(stage);
+  }
+
+  function esControls(o) {
+    const E = esState();
+    o = o || {};
+    const fld = (label, ctl, help) => h("div", { class: "or-es-fld" }, h("span", { class: "or-es-fl" }, label, help || null), ctl);
+    let segs = (o.segments || []).filter((x) => x && x.id);
+    if (!segs.length) segs = Object.keys(ES_SEG).map((id) => ({ id, label: ES_SEG[id], enough: true }));
+    if (!segs.some((x) => x.id === E.segment)) segs = [{ id: E.segment, label: ES_SEG[E.segment] || pretty(E.segment) }, ...segs];
+    const segSel = h("select", { class: "field", "aria-label": "Segment" }, segs.map((x) => h("option", {
+      value: x.id, selected: x.id === E.segment || null, disabled: x.enough === false && x.id !== E.segment ? true : null,
+    }, `${x.label || ES_SEG[x.id] || pretty(x.id)}${ok(x.ads) ? ` (${fmt.num(x.ads)} ads)` : ""}`)));
+    segSel.addEventListener("change", () => esSet("segment", segSel.value));
+    let tgts = (o.targets || []).filter((x) => x && x.id);
+    if (!tgts.length) tgts = Object.keys(ES_TARGET).map((id) => ({ id, label: ES_TARGET[id] }));
+    if (!tgts.some((x) => x.id === E.target)) tgts = [{ id: E.target, label: ES_TARGET[E.target] || pretty(E.target) }, ...tgts];
+    const tgtSel = h("select", { class: "field", "aria-label": "Target" }, tgts.map((x) => h("option", { value: x.id, selected: x.id === E.target || null }, x.label || ES_TARGET[x.id] || pretty(x.id))));
+    tgtSel.addEventListener("change", () => esSet("target", tgtSel.value));
+    const cur = tgts.find((x) => x.id === E.target) || {};
+    const tgtHelp = K.help({ title: cur.label || "Target", body: fmt.cur(cur.note || "What the later days are judged on. Break-even ROAS comes from your margin.") });
+    const wins = (o.windows && o.windows.length ? o.windows : [3, 5, 7]).map(Number);
+    const hors = (o.horizons && o.horizons.length ? o.horizons : [14, 28]).map(Number);
+    const winBox = h("div"), horBox = h("div");
+    UI.charts.segmented(winBox, wins.map((w) => ({ value: w, label: `${w} days` })), E.window, (v) => esSet("window", v), { label: "First days", small: true });
+    UI.charts.segmented(horBox, hors.map((x) => ({ value: x, label: `Next ${x}` })), E.horizon, (v) => esSet("horizon", v), { label: "Judged over", small: true });
+    return h("div", { class: "or-es-ctl" },
+      fld("Segment", segSel, K.help("Ads of one format. A segment needs at least 25 ads that qualify; smaller ones can't be picked.")),
+      fld("Target", tgtSel, tgtHelp),
+      fld("First days", winBox, K.help("The early window: the ad's first days with spend, counted from its first day with spend.")),
+      fld("Judged over", horBox, K.help("The days right after the first days. The first days are never part of it, so an early number can't predict itself.")));
+  }
+
+  function drawEarly(stage) {
+    const E = esState(), d = E.data;
+    const meta = esMeta(d);
+    const hd = d.headline || {};
+    const none = hd.strength === "none" || !(hd.features || []).length;
+    const cards = [none ? esNone(d) : esHeadline(d, meta), esWatch(d, meta), esCombos(d, meta)];
+    const singles = esSingles(d, meta), scatter = esScatter(d, meta);
+    if (singles && scatter) { cards.push(singles, scatter); }
+    else if (singles || scatter) { const one = singles || scatter; one.dataset.span = "12"; cards.push(one); }
+    cards.push(esCompare(d, meta));
+    stage.replaceChildren(esControls(d.options), esHeader(d), h("div", { class: "k-grid" }, cards.filter(Boolean)));
+  }
+
+  function esHeader(d) {
+    const dt = d.data || {}, hd = d.headline || {}, p = d.params || {};
+    const ex = dt.excluded || {};
+    const left = [["too_little_early_spend", "too little spend in the first days"], ["too_little_outcome_spend", "too little spend afterwards"],
+      ["outcome_window_not_complete", "too new to judge"], ["other_segment", "in another segment"], ["other_campaign", "in other campaigns"]]
+      .filter(([k]) => ok(ex[k]) && +ex[k] > 0).map(([k, t]) => `${fmt.num(ex[k])} ${t}`);
+    const n = (hd.set && hd.set.length ? hd.set : hd.features || []).length;
+    const strength = hd.strength || "none";
+    return K.takeaway({
+      id: "oracle-early", editable: false,
+      numbers: [
+        { id: "or-es-ads", label: "Ads used", value: ok(dt.ads_used) ? fmt.num(dt.ads_used) : "n/a", sub: ok(dt.ads_seen) ? `of ${fmt.num(dt.ads_seen)} seen` : null,
+          help: `Ads with at least ${money(dt.min_early_spend)} spent in their first ${p.window || "few"} days and ${money(dt.min_outcome_spend)} in the ${p.horizon || ""} days after.` },
+        { id: "or-es-r2", label: "Explains", value: esExplains(hd.cv_r2), sub: n ? `${n} signal${n > 1 ? "s" : ""} together` : null,
+          help: "How much of the ups and downs in the later result the best set of early numbers explains, checked on ads it was not fitted on. It is a link, not proof of cause." },
+        { id: "or-es-be", label: "Break-even ROAS", value: rx(dt.breakeven_roas), sub: "from your margin", help: "ROAS where gross profit equals ad spend. Beat break-even means the later days were above it." },
+      ],
+      verdict: ES_VERDICT[strength] || "neutral",
+      status: ES_STRENGTH[strength] || pretty(strength),
+      say: fmt.cur(hd.text || ""),
+      notes: [dt.first_day ? `Data ${span(dt.first_day, dt.last_day)}${d.computed_at ? `, worked out ${dayY(d.computed_at)}${d.cached ? " (saved answer)" : ""}` : ""}.` : null,
+        left.length ? `Left out: ${left.join(", ")}.` : null, d.how ? fmt.cur(d.how) : null].filter(Boolean),
+    });
+  }
+
+  function esChip(f, meta, w) {
+    const m = meta(f);
+    const chip = h("span", { class: "or-es-chip" }, h("b", null, m.label),
+      m.control ? h("span", { class: "or-es-dir" }, "control")
+        : m.better ? h("span", { class: "or-es-dir" }, h("i", { "aria-hidden": "true" }, esDir(m.better)), `${m.better} is better`) : null);
+    const th = w ? esThresholds(w, m) : null;
+    if (m.control) K.tip(chip, "Allowed for, so sale days don't flatter an ad. Never a signal to watch.");
+    else if (th) K.tip(chip, () => UI.tip.rows(m.label, th));
+    return chip;
+  }
+  /* the good and bad edges: lower-is-better signals carry good_below / bad_above, higher-is-better ones good_above / bad_below */
+  function esThresholds(w, m) {
+    const unit = w.unit || m.unit;
+    const rows = (w.better || m.better) === "higher"
+      ? [ok(w.good_above) ? { value: `above ${esFmt(w.good_above, unit)}`, name: "good", color: "var(--up)" } : null,
+        ok(w.bad_below) ? { value: `${esFmt(w.bad_below, unit)} or less`, name: "weak", color: "var(--down)" } : null]
+      : [ok(w.good_below) ? { value: `${esFmt(w.good_below, unit)} or less`, name: "good", color: "var(--up)" } : null,
+        ok(w.bad_above) ? { value: `above ${esFmt(w.bad_above, unit)}`, name: "weak", color: "var(--down)" } : null];
+    const r = rows.filter(Boolean);
+    return r.length ? r : null;
+  }
+  function esHeadline(d, meta) {
+    const hd = d.headline || {};
+    return K.card({ id: "or-es-head", title: "What to watch", span: 12,
+      help: fmt.cur(d.how || "The best one, two or three early numbers together. A bigger set wins only if it explains at least 2 points more than a smaller one."),
+      body: h("div", { class: "or-es-hl" }, h("p", { class: "or-es-hl-t" }, fmt.cur(hd.text || "")),
+        h("div", { class: "or-es-chips" }, [...(hd.features || []), ...(hd.controls || []).filter((f) => !(hd.features || []).includes(f))]
+          .map((f) => esChip(f, meta, (d.watch || []).find((w) => w && w.feature === f))))) });
+  }
+  function esNone(d) {
+    const hd = d.headline || {};
+    return K.card({ id: "or-es-none", span: 12, body: K.emptyState(null, { art: "calm", title: fmt.cur(hd.text || "No early number reliably predicts the result here.") }) });
+  }
+
+  function esWatch(d, meta) {
+    const w = (d.watch || []).filter((x) => x && x.feature);
+    if (!w.length) return null;
+    const p = d.params || {};
+    return K.card({ id: "or-es-watch", title: `Watch these in the first ${p.window || esState().window} days`, span: 12,
+      help: "Ads are split into four equal groups by each number in their first days. Each bar is the share of that group that beat break-even ROAS in the days after. Hover a bar for the ads and the middle ROAS.",
+      body: h("div", { class: "or-es-watch" }, w.map((x) => esWatchRow(x, meta, p))) });
+  }
+  function esWatchRow(x, meta, p) {
+    const m = meta(x.feature);
+    const unit = x.unit || m.unit;
+    const QN = ["Lowest quarter", "Second quarter", "Third quarter", "Highest quarter"];
+    const qs = (x.quartiles || []).slice().sort((a, b) => (+a.q || 0) - (+b.q || 0));
+    const byRoas = qs.length > 0 && qs.every((q) => !ok(q.beat_be_share));
+    const roasMax = Math.max(1e-9, ...qs.map((q) => (ok(q.median_outcome_roas) ? +q.median_outcome_roas : 0)));
+    const bars = h("div", { class: "or-es-q", role: "list", "aria-label": `${byRoas ? "Middle ROAS later" : "Share that beat break-even"}, by quarter of ${m.label}` }, qs.map((q, i) => {
+      // without a break-even ROAS the share is missing: the bars show the middle ROAS later instead
+      const v = byRoas ? (ok(q.median_outcome_roas) ? Math.max(0, +q.median_outcome_roas) / roasMax : null)
+        : ok(q.beat_be_share) ? Math.max(0, Math.min(1, +q.beat_be_share)) : null;
+      const shown = byRoas ? rx(q.median_outcome_roas) : pct(v);
+      const r = esRange(q.lo, q.hi, unit);
+      const col = h("div", { class: "or-es-qc", role: "listitem", tabindex: "0", "aria-label": `${r.replace("\u200b", "")}: ${shown} ${byRoas ? "middle ROAS later" : "beat break-even"}` },
+        h("b", { class: "num" }, shown),
+        h("span", { class: "or-es-qt" }, h("i", { style: `height:${v === null ? 0 : Math.max(2, v * 100)}%` })),
+        h("small", { class: "num" }, r));
+      K.tip(col, () => UI.tip.rows(`${QN[(+q.q || i + 1) - 1] || "Quarter"}: ${r.replace("\u200b", "")}`, [
+        byRoas ? null : { value: pct(v), name: "beat break-even later", color: "var(--c1)" },
+        { value: rx(q.median_outcome_roas), name: p.horizon ? `middle ROAS, next ${p.horizon} days` : "middle ROAS later" },
+        { value: fmt.num(q.ads), name: "ads" }].filter(Boolean)));
+      return col;
+    }));
+    return h("div", { class: "or-es-wr" },
+      h("div", { class: "or-es-wl" }, esChip(x.feature, meta, x), x.line ? h("p", null, fmt.cur(x.line)) : null),
+      qs.length ? bars : null);
+  }
+
+  function esCombos(d, meta) {
+    const c = d.combos || {};
+    const cols = ["1", "2", "3"].map((k) => ({ k, rows: (c[k] || []).filter(Boolean).slice(0, 5) })).filter((x) => x.rows.length);
+    if (!cols.length) return null;
+    const key = (fs) => (fs || []).slice().sort().join("|");
+    const hd = d.headline || {};
+    const head = key(hd.set && hd.set.length ? hd.set : hd.features);
+    const big = Math.max(0.05, ...cols.flatMap((x) => x.rows.flatMap((r) => (r.terms || []).map((t) => Math.abs(+t.std_coef || 0)))));
+    return K.card({ id: "or-es-combos", title: "Best combinations", span: 12,
+      help: "Every set of one, two and three early numbers was fitted across ads and scored on ads it was not fitted on. The top 5 of each size. Bars are the weight of each number in its set: ▲ more of it goes with a better result, ▼ less of it. Pairs that say the same thing are skipped.",
+      body: h("div", { class: "or-es-cb" }, cols.map(({ k, rows }) => h("div", { class: "or-es-cbc" },
+        h("h3", null, k === "1" ? "1 signal" : `${k} signals`),
+        h("ol", { class: "or-es-cbl" }, rows.map((r, i) => esComboItem(r, i, meta, big, head && key(r.features) === head)))))) });
+  }
+  function esComboItem(r, i, meta, big, isHead) {
+    const terms = (r.terms && r.terms.length ? r.terms : (r.features || []).map((f) => ({ feature: f })));
+    const ex = h("span", { class: "or-es-ex" }, "explains ", h("b", { class: "num" }, esExplains(r.cv_r2)));
+    K.tip(ex, () => UI.tip.rows("This set", [
+      { value: esExplains(r.cv_r2), name: "explained, cross-checked", color: "var(--c1)", rule: true },
+      { value: ok(r.r2) ? (+r.r2).toFixed(2) : "n/a", name: "R² on the ads it was fitted on" },
+      { value: ok(r.adj_r2) ? (+r.adj_r2).toFixed(2) : "n/a", name: "adjusted R²" },
+      { value: ok(r.max_vif) ? (+r.max_vif).toFixed(1) : "n/a", name: "largest overlap (VIF)" },
+      { value: fmt.num(r.n), name: "ads" }]));
+    return h("li", { class: ["or-es-ci", isHead && "or-es-on"] },
+      h("div", { class: "or-es-ci-h" }, h("span", { class: "or-es-rank" }, String(i + 1)), ex),
+      terms.map((t) => {
+        const m = meta(t.feature), c = ok(t.std_coef) ? +t.std_coef : null;
+        const w = c === null ? 0 : (Math.abs(c) / big) * 50;
+        const row = h("div", { class: "or-es-term" },
+          h("span", { class: "or-es-term-l" }, m.label),
+          h("span", { class: "or-es-tb", "aria-hidden": "true" }, h("i", { class: "or-es-tb-mid" }),
+            c === null ? null : h("i", { class: "or-es-tb-b", style: `${c >= 0 ? "left:50%" : `left:${50 - w}%`};width:${Math.max(w, 1)}%` })),
+          h("span", { class: "or-es-tg" }, c === null ? "" : c >= 0 ? "▲" : "▼"));
+        K.tip(row, () => UI.tip.rows(m.label, [
+          { value: c === null ? "n/a" : (c > 0 ? "+" : c < 0 ? MINUS : "") + Math.abs(c).toFixed(2), name: c === null ? "weight" : c >= 0 ? "weight: more goes with better" : "weight: less goes with better", color: "var(--c1)" },
+          { value: esP(t.p), name: "evidence" }]));
+        return row;
+      }));
+  }
+
+  function esSingles(d, meta) {
+    const rows = (d.singles || []).filter((x) => x && x.feature);
+    if (!rows.length) return null;
+    const box = h("div", { class: "tw" });
+    const draw = () => {
+      const E = esState(), st = E.sort;
+      const val = {
+        label: (x) => meta(x.feature).label.toLowerCase(), better: (x) => x.better || "",
+        cv_r2: (x) => (ok(x.cv_r2) ? +x.cv_r2 : -Infinity), spearman: (x) => (ok(x.spearman) ? Math.abs(+x.spearman) : -Infinity),
+        p: (x) => (ok(x.p) ? -x.p : -Infinity), n: (x) => (ok(x.n) ? +x.n : -Infinity),
+      }[st.key] || ((x) => x.cv_r2);
+      const sorted = rows.slice().sort((a, b) => {
+        const va = val(a), vb = val(b);
+        const c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+        return st.desc ? -c : c;
+      });
+      const head = ES_COLS.map((c) => {
+        const on = st.key === c.key;
+        const b = h("button", { type: "button", class: ["or-es-th", on && "on"], "aria-label": `Sort by ${c.label}` },
+          c.label, h("span", { class: "or-es-arr", "aria-hidden": "true" }, on ? (st.desc ? "↓" : "↑") : ""));
+        K.tip(b, c.help);
+        b.addEventListener("click", () => {
+          if (st.key === c.key) st.desc = !st.desc;
+          else { st.key = c.key; st.desc = c.key !== "label" && c.key !== "better"; }
+          UI.tip.hide();
+          draw();
+        });
+        return h("th", { scope: "col", class: c.n ? "n" : null, "aria-sort": on ? (st.desc ? "descending" : "ascending") : null }, b);
+      });
+      box.replaceChildren(h("table", { class: "t or-t or-es-tbl" },
+        h("thead", null, h("tr", null, head)),
+        h("tbody", null, sorted.map((x) => {
+          const m = meta(x.feature);
+          const tag = m.control ? h("span", { class: "or-tag" }, "control") : null;
+          if (tag) K.tip(tag, "Used only to account for sale days. Never a signal to watch.");
+          const pw = esP(x.p);
+          return h("tr", null,
+            h("td", { class: "or-es-sig" }, m.label, tag),
+            h("td", null, x.better ? h("span", { class: "or-es-dir" }, h("i", { "aria-hidden": "true" }, esDir(x.better)), x.better) : "n/a"),
+            h("td", { class: "n" }, h("b", null, esExplains(x.cv_r2))),
+            h("td", { class: "n" }, esRho(x.spearman)),
+            h("td", null, h("span", { class: `or-es-ev or-es-ev-${pw.replace("/", "")}` }, pw)),
+            h("td", { class: "n" }, ok(x.n) ? fmt.num(x.n) : "n/a"));
+        }))));
+    };
+    draw();
+    return K.card({ id: "or-es-singles", title: "Every signal on its own", span: 6,
+      help: "Each early number fitted alone against the later result. Click a column to sort.", body: box });
+  }
+
+  function esScatter(d, meta) {
+    const sc = d.scatter;
+    if (!sc || !(sc.points || []).length) return null;
+    const m = meta(sc.feature);
+    const p = d.params || {};
+    return K.card({ id: "or-es-scatter", title: `${sc.label || m.label} against later ROAS`, span: 6,
+      help: `Each dot is one ad: its ${(sc.label || m.label).toLowerCase()} in the first ${p.window || ""} days, against its ROAS in the ${p.horizon || ""} days after (log scale). Bigger dot, more spend. Hover a dot for the ad.`,
+      body: (el) => esScatterChart(el, sc, (d.data || {}).breakeven_roas, p, sc.unit || m.unit, sc.label || m.label) });
+  }
+  function esScatterChart(el, sc, be, p, unit, xName) {
+    const P = (sc.points || []).filter((q) => q && ok(q.x) && ok(q.y) && +q.y >= 0).map((q) => ({ ...q, x: +q.x, y: +q.y, sp: ok(q.spend) ? Math.max(0, +q.spend) : 0 }));
+    const box = h("div", { class: "or-chart" });
+    el.append(box);
+    if (!P.length) { box.append(note("No ads to plot.")); return; }
+    const xs = P.map((q) => q.x).sort((a, b) => a - b);
+    const qx = (f) => xs[Math.max(0, Math.min(xs.length - 1, Math.round((xs.length - 1) * f)))];
+    const logX = xs[0] > 0 && qx(0.95) / Math.max(1e-12, qx(0.05)) > 25;
+    const LX = (v) => (logX ? Math.log10(v) : v);
+    const LY = (v) => Math.log10(Math.max(0, v) + 0.1);
+    const ymax = Math.max(1, ...P.map((q) => q.y), ok(be) ? +be : 0);
+    const cand = [0, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500];
+    const top = cand.find((t) => t >= ymax) || ymax;
+    const yt = cand.filter((t) => t <= top && (t !== 0.5 || top <= 20));
+    const spMax = Math.max(1, ...P.map((q) => q.sp));
+    const ext = Math.max(...P.map((q) => LX(q.x))), exb = Math.min(...P.map((q) => LX(q.x)));
+    const xLabel = `${xName}, first ${p.window || ""} days`.replace(/\s+days$/, " days");
+    const yLabel = `ROAS, next ${p.horizon || ""} days`;
+    const draw = () => {
+      box.replaceChildren();
+      const W = Math.max(300, box.clientWidth || 560), H = 280, mt = 18, mb = 36, mr = 14;
+      const ml = Math.max(...yt.map((t) => esTick(t).length)) * 6.9 + 14;
+      let x0 = exb, x1 = ext;
+      if (x0 === x1) { x0 -= logX ? 0.5 : Math.abs(x0) * 0.1 || 1; x1 += logX ? 0.5 : Math.abs(x1) * 0.1 || 1; }
+      const pad = (x1 - x0) * 0.05; x0 -= pad; x1 += pad;
+      let xt;
+      if (logX) {
+        xt = [];
+        for (let e = Math.floor(x0) - 1; e <= Math.ceil(x1) + 1; e++) for (const k of [1, 2, 5]) { const v = k * 10 ** e; if (Math.log10(v) >= x0 && Math.log10(v) <= x1) xt.push(v); }
+      } else {
+        xt = UI.charts.ticks(x0, x1, 4).filter((v) => v >= x0 && v <= x1);
+      }
+      const room = Math.max(2, Math.floor((W - ml - mr) / 72));
+      if (xt.length > room) { const every = Math.ceil(xt.length / room); xt = xt.filter((_, i) => i % every === 0); }
+      const X = (v) => ml + ((LX(v) - x0) / (x1 - x0 || 1)) * (W - ml - mr);
+      const y0 = LY(0), y1 = LY(top);
+      const Y = (v) => mt + (1 - (LY(v) - y0) / (y1 - y0 || 1)) * (H - mt - mb);
+      const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", class: "or-svg",
+        "aria-label": `${xLabel} against ${yLabel}, one dot per ad` });
+      const ax = s("g", { class: "or-ax" });
+      for (const t of yt) {
+        svg.append(s("line", { class: "or-grid", x1: ml, x2: W - mr, y1: Y(t), y2: Y(t) }));
+        ax.append(s("text", { x: ml - 8, y: Y(t) + 4, "text-anchor": "end" }, esTick(t)));
+      }
+      const xf = (v) => (unit === "pct" ? fmt.pct(v) : unit === "inr" ? money(v) : String(+(+v).toPrecision(3)) + (unit === "x" ? "×" : unit === "s" ? "s" : ""));
+      xt.forEach((v) => ax.append(s("text", { x: X(v), y: H - 20, "text-anchor": "middle" }, xf(v))));
+      ax.append(s("text", { class: "or-es-axl", x: W - mr, y: H - 4, "text-anchor": "end" }, xLabel + (logX ? " (log scale)" : "")));
+      ax.append(s("text", { class: "or-es-axl", x: ml, y: 10, "text-anchor": "start" }, yLabel));
+      svg.append(ax);
+      if (ok(be) && +be <= top) svg.append(s("line", { class: "or-be", x1: ml, x2: W - mr, y1: Y(+be), y2: Y(+be) }));
+      const dots = P.slice().sort((a, b) => b.sp - a.sp).map((q) => {
+        const col = q.beat_be ? "var(--pos)" : "var(--neg)";
+        const c = s("circle", { class: "or-es-dot", cx: X(q.x), cy: Y(q.y), r: 3 + Math.sqrt(q.sp / spMax) * 8, style: `fill:${col};stroke:${col}` });
+        svg.append(c);
+        return { q, c, col, cx: X(q.x), cy: Y(q.y) };
+      });
+      if (ok(be) && +be <= top) svg.append(s("text", { class: "or-be-l or-es-halo", x: W - mr - 4, y: Y(+be) - 6, "text-anchor": "end" }, `Break-even ${rx(be)}`));
+      const hit = s("rect", { x: 0, y: 0, width: W, height: H, fill: "transparent", style: "cursor:crosshair" });
+      svg.append(hit);
+      let cur = null;
+      const show = (dd, e) => {
+        if (cur) cur.c.classList.remove("hot");
+        cur = dd;
+        if (!dd) { UI.tip.hide(); return; }
+        dd.c.classList.add("hot");
+        UI.tip.show(UI.tip.rows(dd.q.ad_name || dd.q.ad_id || "Ad", [
+          { value: rx(dd.q.y), name: yLabel, color: dd.col },
+          { value: esFmt(dd.q.x, unit), name: xLabel },
+          { value: money(dd.q.spend), name: "spend" },
+          { value: dd.q.beat_be ? "yes" : "no", name: "beat break-even" }]), e.clientX, e.clientY);
+      };
+      hit.addEventListener("pointermove", (e) => {
+        const r = svg.getBoundingClientRect(), k = W / (r.width || W), px = (e.clientX - r.left) * k, py = (e.clientY - r.top) * k;
+        let best = null, bd = 900;
+        for (const dd of dots) { const q = (dd.cx - px) ** 2 + (dd.cy - py) ** 2; if (q < bd) { bd = q; best = dd; } }
+        show(best, e);
+      });
+      hit.addEventListener("pointerleave", () => show(null));
+      box.append(svg);
+    };
+    draw();
+    if (window.ResizeObserver) { let w0 = box.clientWidth; new ResizeObserver(() => { if (Math.abs(box.clientWidth - w0) > 4) { w0 = box.clientWidth; draw(); } }).observe(box); }
+    el.append(h("div", { class: "or-legend" },
+      h("span", null, h("i", { class: "or-es-k or-es-k-pos" }), "Beat break-even later"),
+      h("span", null, h("i", { class: "or-es-k or-es-k-neg" }), "Did not"),
+      h("span", null, h("i", { class: "or-es-k or-es-k-size" }), "Bigger dot, more spend"),
+      ok(be) ? h("span", null, h("i", { class: "or-k-be" }), "Break-even") : null));
+  }
+  const esTick = (t) => (t === 0.5 ? "0.5×" : `${t}×`);
+
+  function esCompare(d, meta) {
+    const rows = (d.compare || []).filter((x) => x && x.segment);
+    if (!rows.length) return null;
+    const curSeg = (d.params || {}).segment || esState().segment;
+    const name = (r) => r.label || ES_SEG[r.segment] || pretty(r.segment);
+    return K.card({ id: "or-es-cmp", title: "Compare formats", span: 12,
+      help: "One row per segment with enough ads: its best single early number and its best set. Click a row to open that segment.",
+      body: h("div", { class: "tw" }, h("table", { class: "t or-t or-es-cmp" },
+        h("thead", null, h("tr", null, h("th", null, "Segment"), th("Ads", "Ads that qualify in this segment."),
+          h("th", null, "Best signal"), th("Explains", "How much the best single number explains, cross-checked."),
+          h("th", null, "Best set"), th("Explains", "How much the best set of one to three numbers explains, cross-checked."))),
+        h("tbody", null, rows.map((r) => {
+          const on = r.segment === curSeg;
+          const go = () => { if (!on) esSet("segment", r.segment); };
+          const tr = h("tr", { class: ["or-es-cr", on && "or-best"], tabindex: "0", "aria-current": on ? "true" : null, "aria-label": on ? `${name(r)}, open now` : `Open ${name(r)}` },
+            h("td", null, h("b", null, name(r))),
+            h("td", { class: "n" }, ok(r.ads) ? fmt.num(r.ads) : "n/a"),
+            h("td", null, r.best_single ? meta(r.best_single).label : "n/a"),
+            h("td", { class: "n" }, esExplains(r.best_single_cv_r2)),
+            h("td", { class: "or-es-set" }, (r.best_set || []).length ? r.best_set.map((f) => meta(f).label).join(" + ") : "n/a"),
+            h("td", { class: "n" }, h("b", null, esExplains(r.best_set_cv_r2))));
+          tr.addEventListener("click", go);
+          tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+          return tr;
+        })))) });
+  }
+
+  /* ================================================================ TAB 6: HOW IT WORKS */
   const LOOP = [
     ["Stand on an earlier day", "The Oracle picks a past Monday and hides everything after it. It may only use what was known that day: spend, sales, budgets, margins and the sale calendar."],
     ["Forecast what comes next", "From there it forecasts the next days for every campaign, ad set and ad: spend, revenue, ROAS and gross profit, each with a likely range."],
@@ -1326,6 +1779,12 @@
     ["New creatives have no history", "Even Meta's own large study could explain only a small part of new-ad results before launch.", "A new creative gets a range and a hit rate from similar past ads, never one promise."],
     ["Few festivals each year", "One festival cannot set a campaign's festive lift.", "Sale and festival effects are learned for the whole account, with wide ranges."],
   ];
+  const EARLY = [
+    ["Split each ad's life in two", "Its first 3, 5 or 7 days with spend, then the next 14 or 28 days. Only the later days are judged, so an early number can never predict itself."],
+    ["Test every early number", "Each one alone, then every pair and trio, is fitted across ads. The score is how much of the later result it explains on ads it was not fitted on."],
+    ["Prefer the simpler set", "A bigger set wins only if it explains at least 2 points more than a smaller one."],
+    ["Read it as odds", "A link is not proof of cause. When the best set explains under 5%, the tab says no early number predicts the result."],
+  ];
   function drawHow(stage) {
     const loop = K.card({ id: "or-h-loop", title: "The loop", span: 12,
       body: h("ol", { class: "or-loop" }, LOOP.map(([t, x], i) => h("li", null, h("span", { class: "or-loop-k" }, String(i + 1)), h("div", null, h("b", null, t), h("p", null, x))))) });
@@ -1334,6 +1793,9 @@
         h("p", { class: "or-p" }, "Every ad set is put in a pool by who it reaches: prospecting (new people), retargeting (people who visited or added to cart), or past buyers. A campaign takes the pool where most of its money goes."),
         h("p", { class: "or-p" }, "Ads are only compared with ads in the same pool. Retargeting shows a high ROAS because it reaches people who were about to buy, so that ROAS is not a reason to do more of it. Retargeting ROAS is shown twice: as Meta reports it, and after a discount for sales that would have happened anyway."),
         h("p", { class: "or-p" }, "New concepts are for prospecting. The Oracle only suggests more retargeting when prospecting is already full and retargeting is a small share of spend.")) });
+    const early = K.card({ id: "or-h-early", title: "Early signals", span: 12,
+      help: "Which numbers from an ad's first days go with a better ROAS later, so a call can be made before purchases pile up.",
+      body: h("ol", { class: "or-loop" }, EARLY.map(([t, x], i) => h("li", null, h("span", { class: "or-loop-k" }, String(i + 1)), h("div", null, h("b", null, t), h("p", null, x))))) });
     const limits = K.card({ id: "or-h-limits", title: "Honest limits", span: 12,
       help: "What the data can and cannot tell us, and what the Oracle does about it.",
       body: h("div", { class: "tw" }, h("table", { class: "t or-t or-limits" },
@@ -1344,7 +1806,7 @@
         h("li", null, "It never changes a budget, pauses an ad or launches anything. Every slider and tick box is a what-if."),
         h("li", null, "The concept buttons only save files or a draft job in the Creative desk for you to check."),
         h("li", null, "It never spends money. Anything that would spend or publish needs your own click somewhere else.")) });
-    stage.replaceChildren(h("div", { class: "k-grid" }, loop, pools, limits, safe));
+    stage.replaceChildren(h("div", { class: "k-grid" }, loop, pools, early, limits, safe));
   }
 
   /* ================================================================ shell */
@@ -1356,6 +1818,7 @@
     else if (S.tab === "creative") mountCreative(STAGE, gen);
     else if (S.tab === "concepts") mountConcepts(STAGE, gen);
     else if (S.tab === "accuracy") mountAccuracy(STAGE, gen);
+    else if (S.tab === "early") mountEarly(STAGE, gen);
     else drawHow(STAGE);
   }
 
@@ -1367,12 +1830,16 @@
     STAGE = h("div", { class: "or-stage" });
     ROOT.replaceChildren(h("div", { class: "or" }, tabs, STAGE));
     UI.charts.segmented(tabs, TABS, S.tab, (v) => { S.tab = v; store.set("aib-oracle-tab", v); mount(); }, { label: "Oracle sections" });
+    requestAnimationFrame(() => {   // on a phone the tab row scrolls: keep the open tab in view
+      const b = tabs.querySelector('[aria-pressed="true"]');
+      if (b && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft += Math.max(0, b.getBoundingClientRect().right - tabs.getBoundingClientRect().right + 12);
+    });
     mount();
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: ID, label: "Oracle", icon: ICON, render, about: ABOUT.body,
-    keywords: "oracle forecast predict budget what if scenario keep cut ads new creative concepts accuracy backtest roas range break-even funnel pool",
+    keywords: "oracle forecast predict budget what if scenario keep cut ads new creative concepts accuracy backtest roas range break-even funnel pool early signals first days predict winning ad",
   });
 })();

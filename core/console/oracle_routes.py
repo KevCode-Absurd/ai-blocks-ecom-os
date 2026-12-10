@@ -7,6 +7,8 @@ Routes:
   POST /api/desk/oracle/scenario   {campaign_id, budget_mult, from, to, exclude: {placement: [], age: [], gender: []}}
   GET  /api/desk/oracle/accuracy                                  backtest report + live ledger scores
   POST /api/desk/oracle/retrain    (owner) re-run the backtest and hill climb now
+  GET  /api/desk/oracle/early-signals?segment=all&target=roas&window=3&horizon=28&campaign_ids=&fresh=
+                                                                  which first-days numbers predict a winning ad (PRD 22)
 
 Everything reads the brand's warehouse (read-only) and writes only outputs/oracle/. Nothing calls Meta.
 """
@@ -120,3 +122,30 @@ def post_retrain(root: Path, body: dict, ctx: dict) -> dict:
         return {"ok": False, "error": str(e)}
     return {"ok": bool(rep.get("ok")), "version": rep.get("version"), "promoted": rep.get("promoted"),
             "reason": rep.get("promotion_reason"), "seconds": rep.get("seconds")}
+
+
+@route_get("desk/oracle/early-signals")
+def get_early_signals(root: Path, q: dict, ctx: dict) -> dict:
+    """Which first-days numbers go with an ad's later ROAS, profit or revenue (docs/prds/22-PRD-EARLY-SIGNALS.md).
+    Read only; cached in outputs/oracle/early_signals/ until the warehouse changes; ?fresh=1 recomputes."""
+    if (ctx or {}).get("nomoney"):
+        return HIDDEN
+    import duckdb
+
+    from core.oracle import early_signals as E
+
+    def num(name: str, default: int) -> int:
+        try:
+            return int(str(q.get(name) or default))
+        except ValueError as e:
+            raise ValueError(f"{name} must be a whole number") from e
+
+    cids = [c.strip() for c in str(q.get("campaign_ids") or "").split(",") if c.strip()]
+    fresh = str(q.get("fresh") or "").lower() in ("1", "true", "yes")
+    try:
+        return E.early_signals(root, segment=str(q.get("segment") or "all"), target=str(q.get("target") or "roas"),
+                               window=num("window", 3), horizon=num("horizon", 28), campaign_ids=cids, fresh=fresh)
+    except FileNotFoundError as e:
+        return {"ok": False, "error": str(e)}
+    except (RuntimeError, duckdb.Error) as e:   # the warehouse is busy (a sync is writing it)
+        return {"ok": False, "error": f"The warehouse could not be read right now ({e}). Try again in a minute."}
