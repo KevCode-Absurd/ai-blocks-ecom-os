@@ -14,7 +14,7 @@
   if (!UI || !K) return;
   const { h, fmt } = UI;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c1.5-4 4-7 9-9l4-4 1 1-4 4c-2 5-5 7.5-9 9z"/><path d="M14 10l-4-4M7 14l-2-2M10 17l2 2"/></svg>';
-  const ABOUT = { title: "Launch", body: "Build a new campaign from your own best settings, check it, and stage it in Meta as a draft (or paused). Nothing spends until someone publishes it in Ads Manager.", more: "launch" };
+  const ABOUT = { title: "Launch", body: "Build a campaign from your best settings and stage it in Meta as a draft. Nothing spends until someone publishes it.", more: "launch" };
   const STEPS = [["campaign", "Campaign"], ["adsets", "Ad sets"], ["ads", "Ads"], ["review", "Review"]];
   const OBJ = { OUTCOME_SALES: "Sales", OUTCOME_TRAFFIC: "Traffic", OUTCOME_ENGAGEMENT: "Engagement", OUTCOME_AWARENESS: "Awareness", OUTCOME_LEADS: "Leads" };
   const CTA = { SHOP_NOW: "Shop now", BUY_NOW: "Buy now", ORDER_NOW: "Order now", LEARN_MORE: "Learn more", SEE_MORE: "See more", SIGN_UP: "Sign up", GET_OFFER: "Get offer", CONTACT_US: "Contact us" };
@@ -31,6 +31,15 @@
   const ls = { get: () => { try { return localStorage.getItem(LS); } catch (e) { return null; } }, set: (v) => { try { v ? localStorage.setItem(LS, v) : localStorage.removeItem(LS); } catch (e) { /* private */ } } };
   const ddmm = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`; };
   const posLabel = (p) => { const [a, b] = String(p).split(":"); return `${PLAT[a] || a} ${(POS[b] || b || "").toLowerCase()}`; };
+  /** an error that names a missing key or settings file becomes "Not set up yet" with a Set up button (PRD 25) */
+  function errToast(e, fallback, flow) {
+    const m = (e && e.message) || fallback;
+    if (flow && K.setup && /_API_KEY|\.env\b/i.test(String(m))) {
+      K.toast("Not set up yet.", "err", { action: { label: "Set up", onClick: () => K.setup.open(flow) }, ms: 8000 });
+      return;
+    }
+    K.toast(m, "err");
+  }
 
   let D = null, S = null, ROOT = null, CTX = null;
 
@@ -165,7 +174,7 @@
     slot.replaceChildren(K.takeaway({
       verdict: ck.errors.length ? "attention" : "neutral",
       status,
-      say: D.mode === "read" ? "Dry run is on: Create writes the plan and sends nothing." : "Create stages the campaign in Ads Manager as a draft (or paused). Nothing spends until someone publishes it there.",
+      say: D.mode === "read" ? "Dry run is on: Create writes the plan and sends nothing." : "Create stages it in Ads Manager as a draft. Nothing spends until published.",
       notes: ck.errors.length ? [`${ck.errors.length} to fix before you create`] : [],
       numbers: [
         { id: "la-b", label: "Daily budget", value: fmt.inr(dailyTotal()), sub: cbo() ? "campaign" : "all ad sets", help: { body: "What the new campaign may spend a day.", more: "launch-budget" } },
@@ -291,7 +300,7 @@
       field("Audience", seg(Object.entries(D.options.presets), () => a.preset, (v) => {
         a.preset = v;
         a.include = v === "lookalike" ? (lists.lookalike || []).slice(0, 3).map((x) => x.id) : v === "retargeting" ? (lists.retargeting || []).slice(0, 2).map((x) => x.id) : [];
-      }), { help: "Broad lets Meta find buyers. Lookalike starts from people like your buyers. Retargeting reaches people who visited or engaged.", more: "launch-audience",
+      }), { help: "Broad lets Meta find buyers. Lookalike finds people like your buyers; Retargeting reaches past visitors.", more: "launch-audience",
         why: W("audience"), isDefault: () => a.preset === d.preset, reset: () => { a.preset = d.preset; a.include = clone(d.include); } }),
       a.preset !== "broad" ? field(a.preset === "lookalike" ? "Lookalikes to use" : "People to reach",
         checklist(lists[a.preset] || [], () => a.include || [], (v) => { a.include = v; }), { help: "Your audiences in Meta, the ones in use first.", more: "launch-audience" }) : null,
@@ -409,7 +418,7 @@
     const file = h("input", { type: "file", accept: MEDIA_ACCEPT, class: "la-file", id: `la-file-${k}` });
     const drop = h("label", { class: ["la-drop", ad.upload && "has"], for: `la-file-${k}` },
       ad.upload ? media(ad, "la-dropm") : null,
-      h("span", null, ad.upload ? "Replace file" : "Add an image or video"), h("small", { class: "muted" }, "JPG, PNG, WEBP, GIF, MP4, MOV, WEBM, MKV, AVI & more, up to 120 MB"));
+      h("span", null, ad.upload ? "Replace file" : "Add an image or video"), h("small", { class: "muted" }, "Image or video, up to 120 MB"));
     const up = async (f) => {
       if (!f) return;
       if (f.size > MAX_UPLOAD_BYTES) { K.toast("That file is over 120 MB.", "err"); return; }
@@ -553,13 +562,13 @@
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     let rec = null;
     const promptInp = h("input", { class: "field la-st-prompt", type: "text",
-      placeholder: "Speak or type what to launch — e.g. 'Launch festive diamond ring videos for women 25-54 at ₹6,000/day, exclude weak placements'",
+      placeholder: "Say or type the campaign, e.g. 'videos for women 25-54'",
       value: st.prompt || "" });
     promptInp.addEventListener("input", () => { st.prompt = promptInp.value; });
     const micBtn = h("button", { type: "button", class: ["btn", "line", "sm", "la-mic", st.listening && "on"],
       title: SpeechRec ? "Speak your campaign brief" : "Voice input works in Chrome/Edge desktop",
       onclick: () => {
-        if (!SpeechRec) { K.toast("Voice dictation requires Edge/Chrome speech support — type your brief instead.", "err"); return; }
+        if (!SpeechRec) { K.toast("Voice needs Chrome or Edge. Type your brief instead.", "err"); return; }
         if (st.listening && rec) { rec.stop(); return; }
         rec = new SpeechRec();
         rec.lang = "en-IN";
@@ -572,7 +581,7 @@
             promptInp.value = st.prompt;
           }
         };
-        rec.onerror = () => { K.toast("Could not capture audio — check mic permission.", "err"); };
+        rec.onerror = () => { K.toast("Could not capture audio. Check mic permission.", "err"); };
         rec.onend = () => { st.listening = false; micBtn.classList.remove("on"); micBtn.textContent = "Speak"; };
         rec.start();
       } }, st.listening ? "Listening…" : "Speak");
@@ -614,7 +623,7 @@
       ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); uploadMany(e.dataTransfer?.files); },
       onclick: () => fileInput.click() },
       h("strong", null, "Drop images or videos here"),
-      h("span", { class: "muted" }, "MP4, MOV, WEBM, MKV, AVI, JPG, PNG, WEBP, GIF — single or multiple catalog images together"),
+      h("span", { class: "muted" }, "Images or videos, one or many"),
       fileInput);
 
     const driveInp = h("input", { class: "field sm la-st-drive", type: "url",
@@ -644,9 +653,9 @@
 
     // 3. Copy Bank toggle + box
     const copyToggle = h("button", { type: "button", class: "btn text sm", onclick: () => { st.showCopy = !st.showCopy; renderStudio(host); } },
-      st.showCopy ? "Hide Copy Bank" : `Copy Bank${st.copyBank ? " (loaded)" : " (paste Google Doc / past copy)"}`);
+      st.showCopy ? "Hide Copy Bank" : `Copy Bank${st.copyBank ? " (loaded)" : ""}`);
     const copyBox = st.showCopy ? h("textarea", { class: "field la-st-copy", rows: 3,
-      placeholder: "Paste ad copy doc / hooks / offers here — Launch Studio analyzes this alongside your past top-ROAS ads to write matched variants." }) : null;
+      placeholder: "Paste ad copy, hooks or offers…", title: "Used with your best past ads to write new variants." }) : null;
     if (copyBox) {
       copyBox.value = st.copyBank || "";
       copyBox.addEventListener("input", () => { st.copyBank = copyBox.value; });
@@ -680,7 +689,7 @@
     const buildBtn = h("button", { type: "button", class: "btn primary sm", disabled: !!st.busy, onclick: () => buildFromStudio(host) },
       st.busy || (st.scans.length ? `Build campaign from ${st.selected.size} creative${st.selected.size === 1 ? "" : "s"}` : "Generate campaign from brief"));
 
-    const routeNote = st.routing && st.routing.guidance ? h("p", { class: "la-st-note" }, st.routing.guidance) : null;
+    const routeNote = st.routing && st.routing.guidance ? h("p", { class: "la-st-note" }, "How it will route", K.help(st.routing.guidance)) : null;
 
     let varEl = null;
     if (st.variants && st.variants.length) {
@@ -718,7 +727,7 @@
 
   async function scanFiles(uploads, host) {
     const st = S.studio;
-    st.busy = `Scanning ${uploads.length} creative${uploads.length > 1 ? "s" : ""} with Gemini Vision…`;
+    st.busy = `Scanning ${uploads.length} creative${uploads.length > 1 ? "s" : ""}…`;
     renderStudio(host);
     try {
       const res = await CTX.api("/api/desk/launch/scan", { method: "POST", body: { uploads } });
@@ -729,7 +738,7 @@
       }
       st.scans = [...byName.values()];
       st.routing = res.routing || null;
-      K.toast(`Scanned ${res.scans.length} creative${res.scans.length > 1 ? "s" : ""}. Pick the ones you want and click Build.`, "ok");
+      K.toast(`Scanned ${res.scans.length} creative${res.scans.length > 1 ? "s" : ""}. Pick some, then Build.`, "ok");
     } catch (e) { K.toast(e.message, "err"); }
     st.busy = "";
     renderStudio(host);
@@ -758,10 +767,10 @@
     const st = S.studio;
     const picked = st.scans.filter((sc) => st.selected.has(sc.upload));
     if (!picked.length && !(st.prompt || "").trim()) {
-      K.toast("Drop/import a creative or describe the campaign you want to launch first.", "err");
+      K.toast("Add a creative or describe the campaign first.", "err");
       return;
     }
-    st.busy = "Generating campaign structure, audiences, placements & copy variants…";
+    st.busy = "Building the campaign…";
     renderStudio(host);
     try {
       const res = await CTX.api("/api/desk/launch/ideate", {
@@ -785,7 +794,7 @@
       await save();
       draw();
       paintSteps();
-      K.toast(`Campaign ready: ${res.full_name || fullName()}. Review levers or jump straight to Publish.`, "ok");
+      K.toast(`Campaign ready: ${res.full_name || fullName()}.`, "ok");
     } catch (e) { K.toast(e.message, "err"); }
     st.busy = "";
     renderStudio(host);
@@ -807,7 +816,7 @@
       h("h3", { class: "la-h3" }, "Campaign"),
       h("dl", { class: "la-kv" }, kv("Name", fullName()), kv("Objective", OBJ[c.objective] || c.objective), kv("Budget", cbo() ? `${fmt.inr(c.daily_budget)} a day, campaign (CBO)` : "Per ad set (ABO)"),
         kv("Optimise for", GOAL[d.setup.optimization_goal] || d.setup.optimization_goal), kv("Bidding", "Highest volume"),
-        kv("Meta enhancements", "All OFF (no auto-translation, touch-ups, music, or AI text)"),
+        kv("Meta enhancements", "All off", { help: "No auto-translation, touch-ups, music or AI text." }),
         kv("Starts", S.publishLive && canPublish ? "Publish LIVE in Meta" : "Meta Draft / Paused")),
       h("h3", { class: "la-h3" }, `Ad sets (${d.adsets.length})`),
       h("table", { class: "t la-t" }, h("thead", null, h("tr", null, ["Ad set", "Audience", "Ages", "Gender", "Placements", "Leave out", !cbo() ? "Budget" : null].filter(Boolean).map((x) => h("th", null, x)))),
@@ -823,7 +832,7 @@
       d.ads.length ? h("div", { class: "la-rads" }, d.ads.map((ad) => h("div", { class: "la-rad" }, media(ad, "la-th"),
         h("span", null, ad.name || ad.label || "New creative"),
         h("small", { class: "muted" }, [ad.aspect, ad.primary_texts && ad.primary_texts.length > 1 ? `${ad.primary_texts.length} copy variants` : null, ad.source === "existing" ? "Past" : "New"].filter(Boolean).join(" · "))))) : h("p", { class: "la-none" }, "No ads yet"),
-      h("h3", { class: "la-h3" }, "Meta calls (via Claude subscription)", K.help({ body: "Executed through your Claude subscription + Meta MCP connector. Every creative opts out of all Meta enhancements.", more: "launch-create-paused" })), callsBox);
+      h("h3", { class: "la-h3" }, "Meta calls", K.help({ body: "Run on your Claude plan through the Meta connector. Every creative opts out of Meta enhancements.", more: "launch-create-paused" })), callsBox);
 
     const btn = h("button", { type: "button", class: "btn primary la-go", disabled: true },
       S.publishLive && canPublish ? "Create & Publish live in Meta" : "Create in Meta as a draft");
@@ -833,8 +842,8 @@
       modeNote.textContent = D.mode === "read"
         ? "Dry run: the plan is saved, nothing is sent."
         : S.publishLive && canPublish
-          ? "Claude creates the campaign, ad sets & ads, then activates it live in Meta."
-          : "Staged as a draft/paused in Ads Manager via Claude. Nothing spends until published.";
+          ? "Creates the campaign and turns it on in Meta."
+          : "Saved as a draft in Ads Manager; nothing spends yet.";
     };
     updateModeUI();
 
@@ -897,12 +906,12 @@
         const news = d.ads.filter((a) => a.source !== "existing").length;
         b.append(h("dl", { class: "la-kv" }, kv("Campaign", fullName()), kv("Ad sets", String(d.adsets.length)), kv("Ads", String(d.ads.length * d.adsets.length)),
           kv("New files", String(news)), kv("Daily budget", fmt.inr(dailyTotal())),
-          kv("Enhancements", "All Meta enhancements & auto-translations OFF"),
+          kv("Enhancements", "All off"),
           kv("Status after", goLive ? "ACTIVE (live spending)" : "Draft in Ads Manager (or paused)"),
           kv("Runner", "Claude subscription + Meta MCP")),
           h("p", { class: "la-fs" }, D.mode === "read" ? "Dry run: the plan is written, nothing goes to Meta."
-            : goLive ? "Claude will upload your creatives, build the campaign, and switch it ACTIVE in Meta immediately."
-              : "Claude builds it in Meta now. Nothing spends until someone publishes it."));
+            : goLive ? "Builds the campaign and turns it on now."
+              : "Builds a draft in Meta; nothing spends until published."));
       },
       actions: [{ label: "Cancel" }, { label: D.mode === "read" ? "Write the plan" : goLive ? "Publish live now" : "Create draft", kind: "primary", onClick: () => { create(btn, result, goLive); } }],
     });
@@ -929,7 +938,7 @@
       if (st.status === "running") {
         if (pubNow.parentNode) pubNow.remove();
         line.textContent = st.step ? `Claude → Meta: step ${st.step} of ${st.of}, ${st.label}` : "Claude → Meta: starting";
-        sub.textContent = st.publish_live ? "Creating objects and activating live in Meta." : "Staging as draft/paused. Nothing spends until published.";
+        sub.textContent = st.publish_live ? "Creating and turning it on in Meta." : "Staging as a draft; nothing spends yet.";
         return false;
       }
       if (st.status === "created") {
@@ -1031,7 +1040,7 @@
     const topBar = h("div", { class: "la-topbar" },
       h("div", { class: "la-tb-left" },
         h("span", { class: "la-st-badge" }, "Autonomous"),
-        h("span", { class: "muted sm" }, "Powered by your 12 Playbooks · Gemini Vision & Voice · Claude + Meta MCP")),
+        h("span", { class: "muted sm" }, "Built on your 12 playbooks")),
       h("div", { class: "la-tb-right" },
         h("a", { href: "#plan", class: "btn line sm" }, "Creative Studio →"),
         h("a", { href: "#playbooks", class: "btn line sm" }, "Edit 12 Playbooks →"),
@@ -1069,7 +1078,7 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
       // Fallback to browser SpeechRecognition when MediaRecorder is unavailable
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { K.toast("Microphone capture is unavailable here — type your brief in the note box.", "err"); return; }
+      if (!SR) { K.toast("No microphone here. Type your brief instead.", "err"); return; }
       const rec = new SR();
       rec.lang = "en-IN";
       rec.interimResults = false;
@@ -1122,7 +1131,7 @@
           K.toast("Voice brief transcribed and added.", "ok");
         }
       } catch (err) {
-        K.toast(err.message || "Could not transcribe voice note.", "err");
+        errToast(err, "Could not transcribe voice note.", "gemini");
       }
       A.transcribing = false;
       renderAutoView(autoHost, manualWrap);
@@ -1305,7 +1314,7 @@
       onclick: () => !A.busy && fileInp.click() },
       h("span", { class: "la-hero-ic", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>' }),
       h("strong", null, "Drop creatives here or click to upload"),
-      h("span", { class: "muted" }, "MP4, MOV, WEBM, MKV, AVI, JPG, PNG, WEBP, GIF & more — drop one or multiple catalog/carousel creatives together"),
+      h("span", { class: "muted" }, "Images or videos, one or many"),
       fileInp);
 
     const driveInp = h("input", { class: "field la-hero-drive", type: "url",
@@ -1320,7 +1329,7 @@
     const driveRow = h("div", { class: "la-drv-row" }, driveInp, driveLoadBtn);
 
     const noteInp = h("input", { class: "field sm la-hero-note", type: "text",
-      placeholder: "Speak or type extra context (e.g. 'BFCM carousel, start with 5% budget, use ABO, exclude 18-24, push gross profit/order')…", value: A.note || "" });
+      placeholder: "Extra context, e.g. 'carousel, ABO, exclude 18-24'…", value: A.note || "" });
     noteInp.addEventListener("input", () => { A.note = noteInp.value; });
 
     const micIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/></svg>';
@@ -1328,7 +1337,7 @@
       type: "button",
       class: ["btn", A.recording ? "la-mic-btn rec" : "line sm la-mic-btn"],
       disabled: !!A.busy || !!A.transcribing,
-      title: A.recording ? "Stop recording & transcribe" : "Speak additional campaign context (BFCM, 5% budget, ABO/CBO, ages, carousel, existing campaign…)",
+      title: A.recording ? "Stop recording & transcribe" : "Speak extra campaign context",
       onclick: () => toggleAutoVoice(autoHost, manualWrap),
     },
       h("i", { class: "la-mic-ic", html: micIcon }),
@@ -1423,7 +1432,7 @@
           fmtControl,
           h("span", { class: "la-tag ai" }, badgeTxt),
           reorgBtn),
-        meta ? h("small", { class: "muted la-org-why" }, [meta.format_reason, meta.order_reason].filter(Boolean).join(" ")) : null);
+        meta && (meta.format_reason || meta.order_reason) ? h("small", { class: "muted la-org-why" }, "Why this order", K.help([meta.format_reason, meta.order_reason].filter(Boolean).join(" "))) : null);
     }
 
     const chips = A.uploads.length ? h("div", { class: ["la-up-list", (isCarousel || isSplit) && "carousel"] }, A.uploads.map((u, idx) => {
@@ -1444,7 +1453,7 @@
 
       const uInp = h("input", {
         class: "field sm la-up-url", type: "url",
-        placeholder: u.urlPageTitle ? `Auto: ${u.urlPageTitle} (+ UTMs) — or paste URL…` : "Landing URL (leave blank to auto-match site page + UTMs)…",
+        placeholder: u.urlPageTitle ? `Auto: ${u.urlPageTitle} (+ UTMs), or paste a URL…` : "Landing URL (blank picks a page + UTMs)…",
         value: u.destUrl || "",
       });
       uInp.addEventListener("input", () => { u.destUrl = uInp.value; u.userEditedUrl = true; });
@@ -1507,7 +1516,7 @@
 
     const destUrlInp = h("input", {
       class: "field sm la-dest-url", type: "url",
-      placeholder: "Optional landing page URL (leave blank to auto-match each creative to the right site page + UTMs)…",
+      placeholder: "Landing page URL (optional)…", title: "Leave blank to match each creative to a page on your site, with UTMs.",
       value: A.destinationUrl || "",
     });
     destUrlInp.addEventListener("input", () => { A.destinationUrl = destUrlInp.value; });
@@ -1517,12 +1526,12 @@
 
     const prog = (A.busy || A.organizing) ? h("div", { class: "la-auto-prog" },
       h("i", { class: "la-prog-dot" }),
-      h("span", null, A.busy || "Running quick creative intelligence check (Carousel vs Individual + sequence order + card headlines)…")) : null;
+      h("span", null, A.busy || "Checking format, order and card headlines…")) : null;
 
     // Collapsible Sample Ad Copy + Emoji Style dropdown (optional — stays neatly tucked away when unused)
     const sampleTa = h("textarea", {
       class: "field la-sample-ta", rows: 3,
-      placeholder: "Paste a sample ad copy from your client or writer… The agent will polish it, generate variations, and add emojis automatically.",
+      placeholder: "Paste sample ad copy to polish and vary…",
     });
     sampleTa.value = A.sampleCopy || "";
     sampleTa.addEventListener("input", () => { A.sampleCopy = sampleTa.value; });
@@ -1542,7 +1551,7 @@
 
     const sampleDrop = h("details", { class: "la-sample-det", open: !!(A.sampleCopy || "").trim() || null },
       h("summary", { class: "la-sample-sum" },
-        h("span", null, "Paste sample ad copy (optional — create variations & add emojis)"),
+        h("span", null, "Sample ad copy (optional)"),
         (A.sampleCopy || "").trim() ? h("span", { class: "la-tag ai" }, "Sample added") : null),
       h("div", { class: "la-sample-body" },
         sampleTa,
@@ -1571,17 +1580,17 @@
       sampleDrop,
       prog,
       h("div", { class: "la-hero-foot" },
-        h("small", { class: "muted" }, "Uses all 12 Playbooks (Value vs Conversions, Existing vs New Campaign, Visual Archetypes, ABO/CBO, Demographics, Placements, Enhancements) + Master Ad Copy Doc."),
+        h("small", { class: "muted" }, "Uses your 12 playbooks and ad copy doc", K.help("Value vs conversions, new vs existing campaign, visual style, ABO/CBO, ages, placements and enhancements.")),
         goBtn));
   }
 
   async function runAutonomous(autoHost, manualWrap) {
     const A = S.auto;
     if (!A.uploads.length && !(A.driveUrl || "").trim()) {
-      K.toast("Drop at least one creative or paste a Google Drive link first.", "err");
+      K.toast("Add a creative or paste a Google Drive link first.", "err");
       return;
     }
-    A.busy = A.driveUrl ? "Importing from Drive, detecting Carousel/order, scanning visual archetypes & applying all 12 Playbooks…" : "Scanning visual archetypes with Gemini Vision & applying all 12 Playbooks…";
+    A.busy = A.driveUrl ? "Importing from Drive and applying playbooks…" : "Scanning creatives and applying playbooks…";
     renderAutoView(autoHost, manualWrap);
     try {
       const creativeUrls = {};
@@ -1818,8 +1827,8 @@
         h("div", { class: "la-pr-top" },
           h("span", { class: prec.sale_enforced_new ? "la-tag ai" : "la-tag" }, prec.sale_enforced_new ? "Playbook #11 · Sale → New Campaign" : "Playbook #11 · Existing vs New"),
           modeSel.el,
-          targetSel),
-        h("small", { class: "muted" }, prec.reason));
+          targetSel,
+          K.help(prec.reason)));
     }
 
     // Playbook #12: Meta Conversion Goal (Maximise value vs Maximise number of conversions)
@@ -1837,8 +1846,8 @@
     const optBar = h("div", { class: "la-place-rec" },
       h("div", { class: "la-pr-top" },
         h("span", { class: "la-tag ai" }, "Playbook #12 · Conversion Goal"),
-        goalSeg.el),
-      h("small", { class: "muted" }, orec.reason || "Matched to your brand's historical VALUE vs Max Conversions performance."));
+        goalSeg.el,
+        K.help(orec.reason || "Matched to how value and conversion goals did for you before.")));
 
     // Campaign Schedule Bar (Start Date, End Date & Auto-Pause)
     const sched = c.schedule;
@@ -1868,8 +1877,8 @@
           sched.end_date ? h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = ""; sched.auto_pause_on_end = false; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "Clear end") : null)),
       h("small", { class: "muted" },
         sched.end_date && sched.auto_pause_on_end
-          ? `When created live, an automatic pause job will be scheduled for ${sched.end_date} at ${sched.end_time || "23:59"}.`
-          : (saleCtx.suggested_end_reason || "Optional: set an end date to turn off time-bound sale campaigns automatically.")));
+          ? `Auto-pause on ${sched.end_date} at ${sched.end_time || "23:59"}.`
+          : ["End date optional", K.help(saleCtx.suggested_end_reason || "Set an end date to switch a sale campaign off on time.")]));
 
     // Value Rules Bar (brand-local proposals + Meta Rule Set ID attach/reminder)
     const vrCtx = P.value_rules_context || {};
@@ -1901,11 +1910,11 @@
         vrSeg.el,
         vrSel,
         vrInp,
-        h("a", { href: "#value-rules", class: "btn line sm" }, "Open Value Rules ↗")),
+        h("a", { href: "#value-rules", class: "btn line sm" }, "Open Value Rules ↗"),
+        K.help(vrCtx.summary || "Optional: attach a Meta value rule set to bid more for high-margin buyers.")),
       (vrCtx.top_rules || []).length ? h("div", { class: "la-dir-tags" },
         h("small", { class: "muted" }, "Brand proposals:"),
-        ...vrCtx.top_rules.map((r) => h("span", { class: "la-tag" }, r))) : null,
-      h("small", { class: "muted" }, vrCtx.summary || "Optional: attach a Meta Value Rule Set ID to bid up high-margin segments."));
+        ...vrCtx.top_rules.map((r) => h("span", { class: "la-tag" }, r))) : null);
 
     // Live Reactive KPI Summary Strip (always reflects current inline edits!)
     const liveAudSummary = Array.from(new Set(d.adsets.map((a) => `${pres[a.preset] || a.preset} · ${({ all: "All", women: "Women", men: "Men" })[a.gender] || a.gender} ${a.age_min}–${a.age_max}`))).join(" / ");
@@ -1969,10 +1978,10 @@
       structBar = h("div", { class: "la-place-rec" },
         h("div", { class: "la-pr-top" },
           h("span", { class: "la-tag ai" }, "Ad Set Structure"),
-          structSeg.el),
-        h("small", { class: "muted" }, curStruct === "single"
-          ? "Recommended: keeps 9:16 Story & Feed creatives together inside 1 Broad ad set so budget & learning are never fragmented. Edit placements directly inside the ad set."
-          : "Split into 2 separate placement ad sets (Stories & Reels 9:16 vs Feeds & Explore). Switch back to Single Ad Set anytime."));
+          structSeg.el,
+          K.help(curStruct === "single"
+            ? "Recommended: one ad set keeps budget and learning together. Edit placements inside it."
+            : "Stories and Reels (9:16) and Feeds run as two ad sets. Switch back anytime.")));
     }
     const liveSchedSummary = sched.end_date
       ? `${sched.start_date || "Today"} → ${sched.end_date}${sched.auto_pause_on_end ? " (Auto-off)" : ""}`
@@ -1999,7 +2008,7 @@
         h("div", { class: "la-pc-acts" },
           h("button", { type: "button", class: "btn line sm", onclick: () => { A.editCamp = !A.editCamp; renderAutoView(autoHost, manualWrap); } }, A.editCamp ? "Close edit" : "Edit campaign"),
           h("button", { type: "button", class: "btn text sm", onclick: () => { A.proposal = null; A.uploads = []; A.driveUrl = ""; A.adFormat = "auto"; A.orgMeta = null; A.userFormatLocked = false; renderAutoView(autoHost, manualWrap); } }, "Start over"))),
-      P.rationale?.summary ? h("p", { class: "la-pc-sum" }, P.rationale.summary) : null,
+      P.rationale?.summary ? h("p", { class: "la-pc-sum" }, "Why this plan", K.help(P.rationale.summary)) : null,
       saleBanner,
       dirTags,
       placeBar,
@@ -2070,7 +2079,7 @@
         };
         const posBox = h("div", { class: "la-ie-section" },
           h("div", { class: "la-ie-sec-top" },
-            h("span", { class: "la-ie-sec-lbl" }, "Placements (manual — click to toggle)"),
+            h("span", { class: "la-ie-sec-lbl" }, "Placements (tap to toggle)"),
             h("div", { class: "la-qchips-inline" },
               h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(REELS_STORIES_SET) }, "Stories & Reels (9:16)"),
               h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(FEEDS_SET) }, "Feeds & Explore"),
@@ -2166,7 +2175,7 @@
               renderAutoView(autoHost, manualWrap);
             } }, editing ? "Close edit" : "Edit"))),
         h("div", { class: "la-as-body" },
-          a.playbook_why ? h("p", { class: "la-st-note" }, a.playbook_why) : null,
+          a.playbook_why ? h("p", { class: "la-st-note" }, "Why this ad set", K.help(a.playbook_why)) : null,
           h("div", { class: "la-as-meta" },
             h("span", null, h("b", null, "Placements: "), (a.positions || []).map(posLabel).join(", ") || "None selected"),
             h("span", null, h("b", null, "Excluded: "), `${(a.exclusions || []).length} past-buyer audience(s) + all losing placements`)),
@@ -2220,7 +2229,7 @@
                     h("span", { class: "la-tag ai" }, "Feed Carousel · 1 headline + sub-headline per card"),
                     h("span", { class: "la-tag" }, "Card order locked · Drag to reorder")),
                   splitBtn),
-                P.carousel_meta?.order_reason ? h("small", { class: "muted" }, P.carousel_meta.order_reason) : null,
+                P.carousel_meta?.order_reason ? h("small", { class: "muted" }, "Why this order", K.help(P.carousel_meta.order_reason)) : null,
                 h("div", { class: "la-car-cards" }, ad.cards.map((cd, ci) => {
                   const hlI = h("input", { class: "field sm la-card-hl", type: "text", maxLength: 60, value: cd.headline || "", placeholder: `Card ${ci + 1} headline (≤ 40 chars)…` });
                   hlI.addEventListener("input", () => { cd.headline = hlI.value; syncCards(); });
@@ -2325,8 +2334,8 @@
                   ad.aspect ? h("span", { class: "la-tag" }, ad.aspect) : null,
                   ad.placement_role ? h("span", { class: "la-tag ai" }, ad.placement_role) : null,
                   ad.scan?.visual_archetype ? h("span", { class: "la-tag ai" }, String(ad.scan.visual_archetype).replace(/_/g, " ")) : null,
-                  ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null),
-                ad.scan?.visual_summary ? h("small", { class: "muted" }, ad.scan.visual_summary) : null,
+                  ad.scan?.has_human_face ? h("span", { class: "la-tag" }, "face visible") : null,
+                  ad.scan?.visual_summary ? K.help(ad.scan.visual_summary, { label: "What the scan saw" }) : null),
                 h("div", { class: "la-ad-urlrow" },
                   h("span", { class: "la-tag ai", title: ad.url_reason || "" }, `${srcBadge} + UTMs`),
                   urlInp,
@@ -2337,7 +2346,7 @@
     });
 
     // 3. Primary Copy Card (inline-editable + add variant + sample-copy regenerator + RAG disclosures)
-    const pSampleTa = h("textarea", { class: "field la-sample-ta", rows: 2, placeholder: "Paste a sample ad copy here to regenerate variations & add emojis…" });
+    const pSampleTa = h("textarea", { class: "field la-sample-ta", rows: 2, placeholder: "Paste sample ad copy to make new variations…" });
     pSampleTa.value = A.sampleCopy || "";
     pSampleTa.addEventListener("input", () => { A.sampleCopy = pSampleTa.value; });
     const pEmojiSel = h("select", { class: "field sm", "aria-label": "Emoji style" }, [
@@ -2368,7 +2377,7 @@
     } }, "Generate variations");
 
     const sampleInline = h("details", { class: "la-sample-det" },
-      h("summary", { class: "la-sample-sum" }, h("span", null, "Paste sample copy to regenerate variations & add emojis")),
+      h("summary", { class: "la-sample-sum" }, h("span", null, "New variations from sample copy")),
       h("div", { class: "la-sample-body" }, pSampleTa, h("div", { class: "la-sample-opts" }, pEmojiSel, regenBtn)));
 
     const activePrimaryCnt = (P.primary_texts || []).filter((x) => x.selected !== false && (x.text || "").trim()).length;
@@ -2405,15 +2414,15 @@
             ta);
         })),
         (P.rag_matches || []).length ? h("details", { class: "la-rag-det" },
-          h("summary", null, `See ${(P.rag_matches || []).length} archetype-matched winners & doc examples used (RAG)`),
+          h("summary", null, `See ${(P.rag_matches || []).length} past winners used`),
           h("ul", { class: "la-rag-ul" }, P.rag_matches.map((m) => h("li", null,
             h("b", null, m.source === "doc" ? "Master Doc" : `${m.roas || "—"}× ROAS`),
             (m.archetype_match || []).length ? h("span", { class: "la-tag ai" }, m.archetype_match.join(" · ")) : null,
-            " — ", m.excerpt)))) : null,
+            ": ", m.excerpt)))) : null,
         (P.avoid_patterns || []).length ? h("details", { class: "la-rag-det" },
           h("summary", null, `Avoided ${(P.avoid_patterns || []).length} past low-ROAS flop patterns`),
           h("ul", { class: "la-rag-ul" }, P.avoid_patterns.map((m) => h("li", null,
-            h("b", null, `${m.roas ?? 0}× ROAS (${fmt.inr(m.spend || 0)})`), " — ", m.ad_name || m.headline || m.excerpt)))) : null));
+            h("b", null, `${m.roas ?? 0}× ROAS (${fmt.inr(m.spend || 0)})`), ": ", m.ad_name || m.headline || m.excerpt)))) : null));
 
     // 4. Dedicated Separate Headlines & Descriptions Card
     const hasOnlyCarousel = (d.ads || []).length > 0 && (d.ads || []).every((x) => x.format === "carousel");
@@ -2432,12 +2441,12 @@
       h("summary", { class: "la-as-sum" },
         h("div", { class: "la-as-title" },
           h("span", { class: "la-as-n" }, "Headlines"),
-          h("strong", null, hasOnlyCarousel ? "Configured 1 per card inside Carousel deck above" : `${activeHlCnt} active headline${activeHlCnt === 1 ? "" : "s"} & ${(P.descriptions || []).filter((x) => String(x || "").trim()).length} descriptions`),
-          hasCarousel && !hasOnlyCarousel ? h("span", { class: "la-tag ai" }, "Applies to Individual Ads (Carousel cards edited inline above)") : h("span", { class: "la-tag" }, "≤ 40 chars recommended")),
+          h("strong", null, hasOnlyCarousel ? "Set per card in the carousel above" : `${activeHlCnt} active headline${activeHlCnt === 1 ? "" : "s"} & ${(P.descriptions || []).filter((x) => String(x || "").trim()).length} descriptions`),
+          hasCarousel && !hasOnlyCarousel ? h("span", { class: "la-tag ai" }, "For single ads only") : h("span", { class: "la-tag" }, "≤ 40 chars recommended")),
         h("div", { class: "la-pc-acts" }, addHlBtn)),
       h("div", { class: "la-as-body" },
         hasOnlyCarousel
-          ? h("small", { class: "muted" }, "Every Carousel card has its own dedicated Headline & Sub-headline input inside the Carousel deck above.")
+          ? h("small", { class: "muted" }, "Each carousel card has its own headline above.")
           : [
             h("div", { class: "la-hl-list" }, (P.headline_items || []).map((hiObj, hi) => {
               const cntBadge = h("span", { class: ["la-char-cnt", (hiObj.text || "").length > 40 && "over"] }, `${(hiObj.text || "").length}/40`);
@@ -2490,12 +2499,12 @@
       `${d.adsets.length} ad set${d.adsets.length === 1 ? "" : "s"} · ${d.ads.length} ad${d.ads.length === 1 ? "" : "s"}`,
       sched.end_date && sched.auto_pause_on_end ? `Auto-pause ${sched.end_date} ${sched.end_time || "23:59"}` : null,
       vr.mode === "attach_id" && vr.rule_set_id ? `Value Rule Set #${vr.rule_set_id}` : null,
-      "All Meta creative enhancements OFF",
+      "Enhancements off",
     ].filter(Boolean).join(" · ");
 
     const pubBar = h("section", { class: "card la-pub-bar" },
       h("div", { class: "la-pb-info" },
-        h("strong", null, "Ready to launch via your Claude subscription + Meta MCP"),
+        h("strong", null, "Ready to launch"),
         h("small", { class: "muted" }, pubSummary)),
       h("div", { class: "la-pb-acts" }, modeSeg, actBtn),
       resultBox);
@@ -2505,17 +2514,14 @@
 
   function renderHistoryCard() {
     const H = S.history;
-    if (!H || !(H.items || []).length) {
-      return h("section", { class: "card la-hist" },
-        h("div", { class: "la-hist-h" },
-          h("h2", null, "Previous launches vs baseline"),
-          H && H.baseline_roas ? h("span", { class: "la-tag" }, `30d account baseline: ${H.baseline_roas}× ROAS`) : null),
-        h("p", { class: "muted sm" }, "No campaigns launched from here yet. Every campaign you create is tracked here against your baseline ROAS so playbooks keep improving."));
-    }
-    return h("section", { class: "card la-hist" },
-      h("div", { class: "la-hist-h" },
-        h("h2", null, "Previous launches vs baseline"),
-        H.baseline_roas ? h("span", { class: "la-tag" }, `30d baseline: ${H.baseline_roas}× ROAS`) : null),
+    // one main thing on Launch is the builder; past launches open in a side drawer
+    if (!H || !(H.items || []).length) return null;
+    return h("div", { class: "la-hist-link" },
+      K.details({ title: "Previous launches vs baseline", sub: H.baseline_roas ? `30d baseline: ${H.baseline_roas}× ROAS` : "", body: (b) => b.append(historyTable(H)) },
+        `Previous launches (${H.items.length})`));
+  }
+  function historyTable(H) {
+    return h("div", { class: "la-hist" },
       h("div", { class: "tw" }, h("table", { class: "t la-t" },
         h("thead", null, h("tr", null, ["Campaign", "Date", "Status", "Spend", "ROAS", "vs Baseline"].map((x) => h("th", null, x)))),
         h("tbody", null, H.items.slice(0, 10).map((it) => h("tr", null,
@@ -2578,7 +2584,7 @@
       S.auto.note = bp.prompt || bp.title || "";
       S.studio.prompt = bp.prompt || bp.title || "";
       S.dirty = true;
-      K.toast(`Loaded blueprint: ${bp.title || bp.campaign.name}. Drop creatives or paste a Drive link to launch.`, "ok");
+      K.toast(`Loaded blueprint: ${bp.title || bp.campaign.name}. Add creatives to launch.`, "ok");
     }
 
     renderAutoView(autoHost, manualWrap);

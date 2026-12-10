@@ -9,7 +9,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12.5 11 14.5 15 10.5"/><path d="M12 3.5 5 6.5v5.5c0 4.5 3 7.7 7 9 4-1.3 7-4.5 7-9V6.5l-7-3z"/></svg>';
   const ABOUT = {
     title: "Technical SEO & AI-Crawler Audit",
-    body: "Check that AI search bots can reach your products, collections, blogs and pages (robots.txt and your CDN), that prices and text show without JavaScript, plus noindex tags, sitemap dates, canonicals, meta tags, H1s, Product/Offer/FAQPage JSON-LD and stale pages, with copyable fixes.",
+    body: "Checks that AI bots can read your store, prices show without JavaScript, and tags, sitemap and schema are right. Fixes you can copy.",
   };
 
   const S = {
@@ -78,7 +78,8 @@
       body(el) {
         el.append(
           h("p", { class: "muted", style: { fontSize: "12.5px", marginBottom: "10px" } },
-            "Generated directly from Brand Brain guidelines, catalog pricing, policies, and recent updates. Upload or serve at your store root /llms.txt."),
+            "Built from your brand facts. Serve it at /llms.txt.",
+            K.help("Uses your guidelines, catalog prices, policies and recent updates.")),
           h("pre", { class: "sa-pre", style: { maxHeight: "52vh" } }, txt)
         );
       },
@@ -100,10 +101,10 @@
     return K.takeaway({
       verdict: aud ? (aud.health_score >= 80 ? "good" : (aud.health_score >= 55 ? "attention" : "bad")) : "neutral",
       status: aud ? `Crawled ${aud.pages_crawled} pages${prov.firecrawl ? " · Firecrawl ready" : ""}` : "Ready to audit",
-      say: aud ? `Last audit ${aud.created_at} for ${aud.base_url}` : "Run technical crawl to score AI-crawler and schema health.",
+      say: aud ? `Last audit ${aud.created_at} for ${aud.base_url}` : "Run the crawl to score AI and schema health.",
       numbers: [
         { id: "sa-health", label: "Overall Health", value: aud ? `${aud.health_score}/100` : "-", sub: "Technical + Schema" },
-        { id: "sa-ai", label: "AI Readiness", value: aud ? `${aud.ai_readiness_score}/100` : "-", sub: "Bots + CDN + readable text + prices + JSON-LD" },
+        { id: "sa-ai", label: "AI Readiness", value: aud ? `${aud.ai_readiness_score}/100` : "-", sub: "Bots, text, prices, schema", help: "Bots allowed, CDN lets them in, text and prices readable without JavaScript, valid JSON-LD." },
         { id: "sa-sch", label: "Schema Coverage", value: aud ? `${aud.schema_coverage_pct}%` : "-", sub: "Valid JSON-LD pages" },
         { id: "sa-pgs", label: "Pages Crawled", num: Number(aud ? aud.pages_crawled : 0), fmt: fmt.num, sub: aud ? `${aud.pages_ok} HTTP 200` : "Up to 30 URLs" },
         { id: "sa-iss", label: "Priority Issues", num: Number(aud ? aud.priority_issues_count : 0), fmt: fmt.num, sub: aud ? `${(aud.issues || []).length} total flags` : "-" },
@@ -141,7 +142,7 @@
         K.emptyState(null, {
           art: "search",
           title: "No technical SEO audit run yet",
-          hint: "Enter your storefront URL above and click Run Audit, or preview your Brand Brain /llms.txt right away.",
+          hint: "Enter your store URL and run the audit.",
           action: { label: "Run Audit", onClick: runAudit },
         })));
       return;
@@ -160,7 +161,8 @@
       id: "sa-bots",
       title: "Can AI bots read your store?",
       span: 12,
-      sub: `robots.txt HTTP ${aud.robots?.status_code || 0}, checked on ${(aud.robots?.paths || ["/"]).join(" ")} · sitemap ${smChk.url_count || 0} URLs · Blocking training bots is your choice and is not counted as a problem.`,
+      sub: `robots.txt HTTP ${aud.robots?.status_code || 0} · sitemap ${smChk.url_count || 0} URLs`,
+      help: `Checked on ${(aud.robots?.paths || ["/"]).join(" ")}. Blocking training bots is your choice, not a problem.`,
       body: h("div", { class: "sa-tw" },
         h("table", { class: "t" },
           h("thead", null, h("tr", null, h("th", null, "Bot or check"), h("th", null, "What it does"), h("th", null, "Status"), h("th", null, "Rule or result"))),
@@ -174,17 +176,17 @@
               h("td", { style: { fontWeight: "600" } }, "CDN / firewall"),
               h("td", null, "Same page for bots as for browsers?"),
               h("td", null, K.chip((cdn.blocked || []).length ? `${cdn.blocked.length} turned away` : "ok", (cdn.blocked || []).length ? "bad" : "good")),
-              h("td", null, (cdn.blocked || []).length ? `${cdn.blocked.join(", ")} got a block or challenge. ${noEmDash(cdn.caveat || "")}` : `Browser got HTTP ${cdn.browser_status}; crawlers matched it.`)) : null,
+              h("td", null, ...((cdn.blocked || []).length ? [`${cdn.blocked.join(", ")} got blocked`, cdn.caveat ? K.help(noEmDash(cdn.caveat)) : null] : [`Browser got HTTP ${cdn.browser_status}; crawlers matched it.`]))) : null,
             h("tr", null,
               h("td", { style: { fontWeight: "600" } }, "sitemap.xml"),
               h("td", null, "Lists your pages and when they changed"),
               h("td", null, K.chip(smChk.present ? "present" : "missing", smChk.present ? "good" : "attention")),
-              h("td", null, `${smChk.url_count || 0} URLs; ${smChk.urls_with_lastmod || 0} with a last-updated date${smChk.newest_lastmod ? `, newest ${smChk.newest_lastmod}` : ""}${smChk.all_same_date ? " (all the same date)" : ""}`)),
+              h("td", null, `${smChk.url_count || 0} URLs, ${smChk.urls_with_lastmod || 0} dated`, smChk.newest_lastmod ? `, newest ${smChk.newest_lastmod}` : "", smChk.all_same_date ? " (all one date)" : "")),
             h("tr", null,
               h("td", { style: { fontWeight: "600" } }, "/llms.txt"),
               h("td", null, "Short index for AI tools (low priority)"),
               h("td", null, K.chip(llmsChk.status || "missing", llmsChk.present ? "good" : "neutral")),
-              h("td", null, llmsChk.present ? `${llmsChk.line_count} lines (${llmsChk.bytes} bytes)` : "Missing. Cheap to add, but it rarely changes answers on its own."))))),
+              h("td", null, ...(llmsChk.present ? [`${llmsChk.line_count} lines (${llmsChk.bytes} bytes)`] : ["Missing", K.help("Cheap to add, but it rarely changes answers on its own.")])))))),
     });
 
     const sevSel = h("select", { class: "field sm" },
@@ -205,7 +207,7 @@
               K.chip(iss.category, "line"),
               h("strong", { style: { fontSize: "13px" } }, noEmDash(iss.title))),
             h("span", { class: "muted", style: { fontSize: "11.5px" } }, `${(iss.affected_urls || []).length} URL(s)`)),
-          h("div", { style: { fontSize: "12.5px", color: "var(--text-2)" } }, noEmDash(iss.explanation)),
+          iss.explanation ? h("div", { style: { fontSize: "12.5px", color: "var(--text-2)" } }, "Why it matters", K.help(noEmDash(iss.explanation))) : null,
           iss.captured_excerpt ? h("div", { style: { fontSize: "11.5px", color: "var(--muted)" } }, h("b", null, "Captured: "), noEmDash(iss.captured_excerpt)) : null,
           h("div", { class: "sa-diff" },
             h("div", { class: "sa-code-box" },
@@ -214,7 +216,7 @@
             h("div", { class: "sa-code-box" },
               h("header", null, h("span", null, "After (Recommended Fix)"), h("button", { type: "button", class: "btn line sm", onclick: () => copyText(iss.remediation_after, "Fix snippet") }, "Copy Fix")),
               h("pre", { class: "sa-pre" }, noEmDash(iss.remediation_after)))),
-          h("div", { style: { fontSize: "11.5px", color: "var(--muted)" } }, h("b", null, "Acceptance: "), noEmDash(iss.acceptance_criteria)))))
+          iss.acceptance_criteria ? h("div", { style: { fontSize: "11.5px", color: "var(--muted)" } }, h("b", null, "Done when"), K.help(noEmDash(iss.acceptance_criteria))) : null)))
         : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No issues in this severity filter."),
     });
 
@@ -244,8 +246,7 @@
             h("td", null, (p.json_ld_types || []).length ? (p.json_ld_types || []).join(", ") : h("span", { class: "muted" }, "None")),
             h("td", null, p.needs_refresh
               ? h("div", { style: { display: "grid", gap: "5px" } },
-                K.chip("Needs Refresh", "attention"),
-                h("small", { class: "muted" }, noEmDash((p.refresh_reasons || []).join("; "))),
+                (p.refresh_reasons || []).length ? K.tip(K.chip("Needs Refresh", "attention"), noEmDash(p.refresh_reasons.join("; "))) : K.chip("Needs Refresh", "attention"),
                 h("button", {
                   type: "button",
                   class: "btn line sm",

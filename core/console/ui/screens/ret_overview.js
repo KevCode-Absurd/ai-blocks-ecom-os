@@ -48,7 +48,7 @@
     const row = (x, tone, word) => h("li", { class: ["ret-check", `is-${tone}`] },
       dot(word, tone === "err" ? "miss" : tone === "warn" ? "draft" : "ok"),
       h("span", { class: "ret-check-t" }, noDash(txt(x))),
-      x && typeof x === "object" && x.fix ? h("small", { class: "ret-muted" }, noDash(x.fix)) : null);
+      x && typeof x === "object" && x.fix ? K.help(noDash(x.fix)) : null);
     if (!errs.length && !warns.length) {
       return h("ul", { class: "ret-checks" }, h("li", { class: "ret-check is-ok" }, dot("Passed", "ok"), h("span", { class: "ret-check-t" }, "Every check passed.")));
     }
@@ -118,9 +118,9 @@
   }
 
   const DRAFT_WORDS = {
-    klaviyo: { btn: "Create draft in Klaviyo", what: "This creates a draft in Klaviyo. You review it there and decide when, or if, to send it." },
-    whatsapp: { btn: "Submit for review", what: "This submits the template to Meta for review. Meta approves or rejects it. Nothing goes to any customer." },
-    onesignal: { btn: "Save as OneSignal template", what: "This saves a template in OneSignal. No notification is sent." },
+    klaviyo: { btn: "Create draft in Klaviyo", what: "Creates a draft in Klaviyo. You decide there when, or if, to send it." },
+    whatsapp: { btn: "Submit for review", what: "Sends the template to Meta for review. Meta approves or rejects it." },
+    onesignal: { btn: "Save as OneSignal template", what: "Saves a template in OneSignal. No notification is sent." },
   };
 
   /** Push flow: POST push/preview, show the exact payload summary, warnings and any blocked reason, then (and only
@@ -138,15 +138,18 @@
     const words = DRAFT_WORDS[platform] || DRAFT_WORDS.klaviyo;
     const missing = arr(pv.missing_keys || pv.missing);
     const warns = arr(pv.warnings);
-    const blocked = pv.blocked ? txt(pv.blocked) : (missing.length ? `Add ${missing.join(", ")} to the brand's .env file first.` : "");
+    const blocked = pv.blocked ? txt(pv.blocked) : (missing.length ? "Not set up yet" : "");
+    const setupId = platform === "klaviyo" || platform === "whatsapp" ? platform : "";
     const payloads = arr(pv.payloads || pv.requests || (pv.payload ? [pv.payload] : []));
     UI.modal({
       title: title || `${PLATFORM_NAME[platform] || "Platform"}: check before you push`,
       body(b) {
         b.classList.add("ret-modal");
         b.append(
-          h("p", { class: "ret-safe" }, h("strong", null, "Nothing is sent to customers. "), words.what),
-          blocked ? h("div", { class: "ret-blocked" }, dot("Blocked", "miss"), h("span", null, noDash(blocked))) : null,
+          h("p", { class: "ret-safe" }, h("strong", null, "Nothing is sent to customers."), " ", K.help(words.what)),
+          blocked ? h("div", { class: "ret-blocked" }, dot("Blocked", "miss"),
+            missing.length ? h("span", null, "Not set up yet") : h("span", null, "Cannot push yet ", K.help(noDash(blocked))),
+            missing.length && setupId ? K.setup.button(setupId) : null) : null,
           h("h4", null, `What will be sent to ${PLATFORM_NAME[platform] || platform} (${payloads.length})`),
           payloads.length ? h("ol", { class: "ret-payloads" }, payloads.map((p) => h("li", null,
             h("span", null, payloadSummary(p)),
@@ -154,8 +157,7 @@
               h("pre", { class: "ret-pre" }, JSON.stringify(scrub(p), null, 2).slice(0, 8000))))))
             : h("p", { class: "ret-muted" }, "No payload."),
           warns.length ? h("div", null, h("h4", null, "Warnings"), h("ul", { class: "ret-checks" }, warns.map((w) =>
-            h("li", { class: "ret-check is-warn" }, dot("Check", "draft"), h("span", { class: "ret-check-t" }, noDash(txt(w))))))) : null,
-          missing.length ? h("p", { class: "ret-muted" }, `Missing keys: ${missing.join(", ")}. Values are never shown here.`) : null);
+            h("li", { class: "ret-check is-warn" }, dot("Check", "draft"), h("span", { class: "ret-check-t" }, noDash(txt(w))))))) : null);
       },
       actions: blocked ? [{ label: "Close", kind: "line" }] : [
         { label: "Cancel", kind: "line" },
@@ -183,7 +185,7 @@
   function productPicker(kit, selected, onChange) {
     const prods = arr(kit && kit.products);
     const sel = new Set(arr(selected).map(String));
-    if (!prods.length) return { el: h("p", { class: "ret-muted" }, "No products in the Brand Brain yet. Add them on the Brand Brain screen."), get: () => [] };
+    if (!prods.length) return { el: h("p", { class: "ret-muted" }, "No products in the Brand Brain yet."), get: () => [] };
     const el = h("div", { class: "ret-prods" }, prods.slice(0, 40).map((p) => {
       const id = String(p.id || p.handle || p.title || "");
       const box = h("input", { type: "checkbox", checked: sel.has(id) || null });
@@ -212,7 +214,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg>';
   const ABOUT = {
     title: "Retention",
-    body: "What the brand's email, SMS, WhatsApp and push channels do today: which platforms are connected, which of the core flows are live, what the audit says to fix first, and the next 4 weeks of campaigns. Nothing on this desk sends a message to customers.",
+    body: "Email, SMS, WhatsApp and push at a glance: connections, live flows, audit fixes and the next 4 weeks. Nothing here sends to customers.",
   };
   const S = { token: 0, state: null, plan: null, busy: "" };
   let ROOT = null, CTX = null;
@@ -228,10 +230,11 @@
     const has = !!(c.has_key || c.connected || c.ok);
     const last = c.last_pulled || c.pulled_at || (c.snapshot && c.snapshot.pulled_at) || null;
     const help = {
-      klaviyo: "Reads flows, campaigns, lists and results with KLAVIYO_PRIVATE_API_KEY from the brand's .env file. Pull is read-only. No key? Import a CSV export from Klaviyo instead.",
-      whatsapp: "Needs WHATSAPP_TOKEN and WHATSAPP_BUSINESS_ACCOUNT_ID in the brand's .env file. Used only to submit templates for Meta's review.",
-      onesignal: "Needs ONESIGNAL_APP_ID and ONESIGNAL_API_KEY in the brand's .env file. Used only to save push templates. No notification is sent.",
+      klaviyo: "Reads flows, campaigns, lists and results. Read only. Not set up? Import a CSV from Klaviyo instead.",
+      whatsapp: "Used only to send templates to Meta for review.",
+      onesignal: "Used only to save push templates. No notification is sent.",
     }[c.key];
+    const setupId = c.key === "klaviyo" || c.key === "whatsapp" ? c.key : "";
     const summary = c.summary || (c.snapshot && c.snapshot.summary) || null;
     const counts = summary && typeof summary === "object"
       ? Object.entries(summary).filter(([, v]) => typeof v === "number").slice(0, 3).map(([k, v]) => `${v} ${humanize(k).toLowerCase()}`).join(" · ")
@@ -239,10 +242,11 @@
     return h("div", { class: "rov-conn" },
       h("div", { class: "rov-conn-h" }, h("strong", null, PLATFORM_NAME[c.key]), K.help(help)),
       dot(has ? "Key set" : "No key", has ? "ok" : "miss"),
-      h("small", { class: "ret-muted" }, c.key === "klaviyo" ? `Last pulled ${when(last)}` : (has ? "Ready for drafts" : "Add the key to use it")),
+      h("small", { class: "ret-muted" }, c.key === "klaviyo" ? `Last pulled ${when(last)}` : (has ? "Ready for drafts" : "Not set up yet")),
       counts ? h("small", { class: "ret-muted" }, counts) : null,
+      !has && setupId ? h("div", { class: "rov-conn-a" }, K.setup.button(setupId, { onDone: () => load().then(draw).catch(() => {}) })) : null,
       c.key === "klaviyo" ? h("div", { class: "rov-conn-a" },
-        h("button", { type: "button", class: "btn line sm", disabled: !has || !!S.busy || null, title: has ? "Read-only pull" : "Add the key first", onclick: () => runPull("klaviyo") },
+        h("button", { type: "button", class: "btn line sm", disabled: !has || !!S.busy || null, title: has ? "Read-only pull" : "Set up Klaviyo first", onclick: () => runPull("klaviyo") },
           S.busy === "pull" ? "Pulling..." : "Pull"),
         h("button", { type: "button", class: "btn text sm", disabled: !!S.busy || null, onclick: openImport }, "Import CSV")) : null);
   }
@@ -267,7 +271,7 @@
         textEl = h("textarea", { class: "ret-ta", rows: "6", placeholder: "Paste the CSV here, or pick the file below" });
         fileEl = h("input", { type: "file", accept: ".csv,text/csv", class: "field" });
         fileEl.addEventListener("change", async () => { const f = fileEl.files && fileEl.files[0]; if (f) textEl.value = await f.text(); });
-        b.append(h("p", { class: "ret-muted" }, "Use this when there is no API key. In Klaviyo, export the report as CSV."),
+        b.append(h("p", { class: "ret-muted" }, "Export the report as CSV in Klaviyo."),
           h("label", { class: "ret-fl" }, h("span", null, "What it is"), kindSel),
           h("label", { class: "ret-fl" }, h("span", null, "CSV file"), fileEl),
           h("label", { class: "ret-fl" }, h("span", null, "Or paste"), textEl));
@@ -341,16 +345,16 @@
       : K.emptyState(null, { art: "inbox", title: "No flow plan yet", action: { label: "Configure Connectors", onClick: () => CTX.go("#control-center/env") } });
     const live = flows.filter((f) => String(f.status).startsWith("live")).length;
     return K.card({ id: "rov-flows", title: "Core flows", span: 8, sub: flows.length ? `${live}/${flows.length} live` : "",
-      help: "The automated emails and messages every store needs, in the order to build them. Live means it runs on the platform now. Draft here means it is built on this desk but not pushed. Build opens it on the Flows screen.",
+      help: "The automated messages every store needs, in build order. Live runs on the platform now. Draft here is built but not pushed.",
       body });
   }
 
   function stageCard(st) {
     const s = stageInfo(st);
     return K.card({ id: "rov-stage", title: "Stage", span: 4,
-      help: "Worked out from the brand's own monthly orders or revenue. It decides which flows to build first. Starting: welcome, abandoned checkout and post-purchase. Growing adds cart, browse, reviews and win-back. Established adds the rest.",
-      body: s.name ? h("div", { class: "rov-stage" }, h("b", { class: "rov-big" }, humanize(s.name)), s.basis ? h("small", { class: "ret-muted" }, noDash(s.basis)) : null)
-        : h("p", { class: "ret-muted" }, "Not known yet. Add store orders on the Data screen.") });
+      help: "Set by the brand's monthly orders or revenue. It decides which flows to build first.",
+      body: s.name ? h("div", { class: "rov-stage" }, h("b", { class: "rov-big" }, humanize(s.name)), s.basis ? (s.basis.split(/\s+/).length <= 8 ? h("small", { class: "ret-muted" }, noDash(s.basis)) : h("small", { class: "ret-muted" }, "How it is set ", K.help(noDash(s.basis)))) : null)
+        : h("p", { class: "ret-muted" }, "Not known yet: add store orders on Data.") });
   }
 
   function auditCard(st) {
@@ -362,14 +366,13 @@
       : h("div", { class: "rov-audit" },
         h("div", { class: "rov-score" }, h("b", { class: "rov-big num" }, score === null ? "n/a" : String(score)), h("small", { class: "ret-muted" }, `out of 100 · ${when(a.ran_at || a.created_at || a.at)}`)),
         fixes.length ? h("ol", { class: "rov-fixes" }, fixes.map((f) => h("li", null,
-          h("strong", null, noDash(txt(f.label || f.title || f))),
-          f.fix ? h("span", { class: "ret-muted" }, noDash(f.fix)) : null,
+          h("strong", null, noDash(txt(f.label || f.title || f)), f.fix ? K.help(noDash(f.fix)) : null),
           h("span", { class: "rov-fix-meta" },
             f.area ? K.chip(humanize(f.area), "line") : null,
             arr(f.cards).slice(0, 2).map((c) => K.chip(txt(c), "line"))))))
           : h("p", { class: "ret-muted" }, "Nothing to fix. Every check passed."));
     return K.card({ id: "rov-audit", title: "Audit", span: 6, tools: [btn],
-      help: "Checks the Klaviyo account, list hygiene, flows, the store link, sending domain (SPF, DKIM, DMARC), one-click unsubscribe, spam rate and frequency caps. Fixes are ranked by how much they matter, with the playbook card behind each one.",
+      help: "Checks lists, flows, store link, sending domain, unsubscribe, spam rate and caps. Fixes are ranked by how much they matter.",
       body });
   }
 
@@ -384,9 +387,9 @@
       K.charts.bullet(box, { value: toPct(val), target: Number.isFinite(+bench) ? toPct(bench) : null, fmt: (v) => `${Math.round(v * 10) / 10}%`, label: "Email and SMS share of revenue" });
     }
     return K.card({ id: "rov-share", title: "Share of revenue", span: 6,
-      help: `Revenue the platform credits to email and SMS, as a share of store revenue${bench != null ? `. The line is the benchmark for this stage${sh.card ? ` (card ${sh.card})` : ""}` : ""}. The platform's own number, so treat it as a ceiling.`,
+      help: `Email and SMS revenue as a share of store revenue${bench != null ? `, with this stage's benchmark${sh.card ? ` (card ${sh.card})` : ""}` : ""}. The platform's own number, so a ceiling.`,
       sub: known ? `${pct(val)}${bench != null ? ` vs ${pct(bench)}` : ""}` : "",
-      body: known ? box : h("p", { class: "ret-muted" }, "Not known yet. Pull from Klaviyo or import a CSV to see it.") });
+      body: known ? box : h("p", { class: "ret-muted" }, "Pull from Klaviyo or import a CSV.") });
   }
 
   function calendarCard(st) {
@@ -409,7 +412,7 @@
         caps.length ? h("p", { class: "ret-muted rov-caps" }, `Caps: ${caps.join(" · ")}`) : null);
     }
     return K.card({ id: "rov-cal", title: "Campaign calendar", span: 12, tools: [btn],
-      help: "A dated plan of campaigns for the next weeks, with a cap on how often each segment hears from the brand and the occasions that fit. A plan only: nothing is scheduled or sent.",
+      help: "Dated campaigns for the next weeks, with a cap per segment. A plan only: nothing is scheduled or sent.",
       body });
   }
 
@@ -440,7 +443,7 @@
     ROOT.replaceChildren(header(st));
     K.layout(ROOT, "ret-overview", [
       K.card({ id: "rov-conns", title: "Connections", span: 12,
-        help: "Which platforms this brand can read from or save drafts to. Key values are never shown, only whether one is set.",
+        help: "Platforms this brand reads from or saves drafts to. Key values are never shown.",
         body: h("div", { class: "rov-conns" }, connections(st).map(connCard)) }),
       flowsCard(st),
       stageCard(st),

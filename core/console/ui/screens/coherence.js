@@ -11,7 +11,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><path d="M8 12h8"/></svg>';
   const ABOUT = {
     title: "Coherence",
-    body: "Checks that each ad and the page it links to agree on price, offer, product and claims. A model quotes the ad and the page for every flag. It runs once over every ad that has spent, then only for new ads, or when you press Check now.",
+    body: "Checks each ad and its page agree on price, offer, product and claims. Runs once on every ad, then on new ads.",
   };
 
   const KIND_LABEL = { price: "Price", offer: "Offer", product: "Product", claim: "Claim", availability: "Availability", audience: "Audience", other: "Other" };
@@ -119,8 +119,8 @@
       verdict,
       status,
       say: started
-        ? `${num(r.units_checked)} ads checked against their own landing page. Baseline: ${BASE_LABEL[base.status] || base.status}.`
-        : "Press Check now to run the one-time baseline over every ad that has spent. After that only new ads are checked.",
+        ? `${num(r.units_checked)} ads checked against their page. Baseline: ${BASE_LABEL[base.status] || base.status}.`
+        : "Press Check now to check every ad that has spent once.",
       numbers: [
         { id: "coh-checked", label: "Ads checked", num: Number(r.units_checked || 0), fmt: fmt.num, sub: `${num(r.units_skipped)} skipped` },
         { id: "coh-aligned", label: "Page agrees", value: r.aligned_pct == null ? "-" : `${r.aligned_pct}%`, sub: "of checked ads" },
@@ -151,13 +151,16 @@
     const rows = [
       ["Baseline", `${BASE_LABEL[base.status] || base.status || "Not started"}${base.finished_at ? ` · finished ${when(base.finished_at)}` : (base.started_at ? ` · started ${when(base.started_at)}` : "")}`],
       ["Ads that spent", `${num(base.total)} · ${num(base.pending_ads)} not checked yet`],
-      ["Still to check", `${num(base.pending_model_checks)} model checks (ads with the same copy and page are checked once) · ${num(base.pending_pages)} landing pages`],
-      ["Model", eng.ready ? `${clean(eng.engine)} · ${clean(eng.model)}` : clean(eng.why_not_ready || "No model available")],
+      ["Still to check", `${num(base.pending_model_checks)} model checks · ${num(base.pending_pages)} pages`, "Ads with the same copy and page are checked once."],
+      ["Model", eng.ready ? `${clean(eng.engine)} · ${clean(eng.model)}` : h("span", null, "Not ready ", eng.why_not_ready ? K.help(clean(eng.why_not_ready)) : null, " ", K.setup.button("gemini", { onDone: () => reloadState().then(draw).catch(() => {}) }))],
     ];
     if (lc) {
-      rows.push(["Last check", `${when(lc.at)} · ${clean(lc.scope)} · ${num(lc.checked)} checked, ${num(lc.reused)} reused, ${num(lc.skipped)} skipped, ${num(lc.errors)} errors · ${num(lc.flags)} new flags · ${num(lc.model_calls)} model calls${lc.scraper_pages ? ` · ${lc.scraper_pages} pages by scraper${lc.scraper_credits != null ? ` (${lc.scraper_credits} credits)` : ""}` : ""}${lc.seconds != null ? ` · ${lc.seconds}s` : ""}`]);
-      if (lc.error) rows.push(["Last error", clean(lc.error)]);
-      (lc.errors_sample || []).slice(0, 3).forEach((e, i) => rows.push([i ? "" : "Errors", clean(e)]));
+      rows.push(["Last check", `${when(lc.at)} · ${num(lc.checked)} checked · ${num(lc.flags)} new flags`,
+        `${clean(lc.scope)}: ${num(lc.reused)} reused, ${num(lc.skipped)} skipped, ${num(lc.errors)} errors, ${num(lc.model_calls)} model calls${lc.scraper_pages ? `, ${lc.scraper_pages} pages by scraper${lc.scraper_credits != null ? ` (${lc.scraper_credits} credits)` : ""}` : ""}${lc.seconds != null ? `, ${lc.seconds}s` : ""}.`]);
+      if (lc.error || (lc.errors_sample || []).length) {
+        rows.push(["Last error", lc.error ? "Check failed" : `${(lc.errors_sample || []).length} errors`,
+          [lc.error, ...(lc.errors_sample || []).slice(0, 3)].filter(Boolean).map(clean).join(" · ")]);
+      }
     }
     if (job && job.running) rows.push(["Running", `since ${when(job.started_at)} (${clean(job.scope)})`]);
 
@@ -165,9 +168,9 @@
       id: "coh-status",
       title: "Baseline and checks",
       span: 12,
-      help: "The baseline runs once. After it, the sync checks each new ad or creative, and Check now checks anything not checked yet. Opening this screen never checks.",
+      help: "Runs once on every ad. Then the sync checks new ads. Opening this screen never checks.",
       tools: [engSel],
-      body: h("dl", { class: "coh-kv" }, rows.map(([k, v]) => h("div", { class: "coh-kv-row" }, h("dt", null, k), h("dd", null, v)))),
+      body: h("dl", { class: "coh-kv" }, rows.map(([k, v, more]) => h("div", { class: "coh-kv-row" }, h("dt", null, k), h("dd", null, v, more ? K.help(more) : null)))),
     });
   }
 
@@ -181,7 +184,7 @@
       h("div", { class: "coh-flag-main" },
         h("div", { class: "coh-flag-top" },
           h("div", { class: "coh-flag-title" },
-            h("strong", null, clean(f.explanation || f.title)),
+            h("strong", null, `${KIND_LABEL[f.kind] || "Other"} mismatch`, f.explanation || f.title ? K.help(clean(f.explanation || f.title)) : null),
             h("div", { class: "coh-flag-meta" },
               K.chip(String(f.severity || "medium").toUpperCase(), SEV_KIND[f.severity] || "neutral"),
               K.chip(KIND_LABEL[f.kind] || f.kind || "Other", "line"),
@@ -197,9 +200,9 @@
         h("div", { class: "coh-quotes" },
           h("blockquote", { class: "coh-q" }, h("small", null, "The ad says"), h("p", null, `"${clean(f.ad_quote)}"`)),
           h("blockquote", { class: "coh-q" }, h("small", null, `The page says${f.page_type ? ` (${clean(f.page_type)} page)` : ""}`), h("p", null, `"${clean(f.page_quote)}"`))),
-        f.suggested_fix && st === "open" ? h("div", { class: "coh-fix" }, h("b", null, "Fix: "), clean(f.suggested_fix)) : null,
-        st === "resolved" && f.resolution_note ? h("div", { class: "coh-fix" }, h("b", null, "Fixed: "), clean(f.resolution_note)) : null,
-        st === "dismissed" ? h("div", { class: "coh-fix" }, h("b", null, "Dismissed because: "), clean(f.dismiss_reason)) : null,
+        f.suggested_fix && st === "open" ? h("div", { class: "coh-fix" }, h("b", null, "How to fix "), K.help(clean(f.suggested_fix))) : null,
+        st === "resolved" && f.resolution_note ? h("div", { class: "coh-fix" }, h("b", null, "Fixed "), K.help(clean(f.resolution_note))) : null,
+        st === "dismissed" ? h("div", { class: "coh-fix" }, h("b", null, "Dismissed "), f.dismiss_reason ? K.help(clean(f.dismiss_reason)) : null) : null,
         h("div", { class: "coh-flag-foot muted" }, `Checked by ${clean(f.engine || "model")} ${clean(f.model || "")} · ${when(f.created_at)}${f.board_card_id ? " · on the Agent Board" : ""}`)));
   }
 
@@ -224,7 +227,7 @@
         : K.emptyState(null, {
           art: "calm",
           title: S.filter === "open" ? (started ? "No open flags" : "Nothing checked yet") : "Nothing here",
-          hint: started ? "Every flag quotes the ad and the page. Real mismatches also go to the Agent Board." : "Press Check now to run the baseline.",
+          hint: started ? "Every flag quotes the ad and the page." : "Press Check now to run the baseline.",
         }),
     });
   }
@@ -237,13 +240,13 @@
       id: "coh-notjudged",
       title: `Ads not judged (${rows.length})`,
       span: 12,
-      help: "Ads with no copy are skipped. A page that could not be read is tried again on the next check.",
+      help: "Ads with no copy are skipped. Unreadable pages are tried again next check.",
       body: h("div", { class: "coh-tw" }, h("table", { class: "t" },
         h("thead", null, h("tr", null, h("th", null, "Ad"), h("th", null, "Result"), h("th", null, "Why"))),
         h("tbody", null, rows.slice(0, 30).map((u) => h("tr", null,
           h("td", null, h("strong", null, clean(u.ad_name || u.key)), h("div", { class: "muted coh-small" }, clean(u.campaign_name || ""))),
           h("td", null, K.chip(label[u.result] || u.result, u.result === "error" ? "attention" : "line")),
-          h("td", { class: "coh-small" }, clean(u.note || ""))))))),
+          h("td", { class: "coh-small" }, u.note ? K.help(clean(u.note)) : "-")))))),
     });
   }
 
@@ -253,8 +256,8 @@
     const open = leg.flags.filter((f) => f.status !== "resolved").length;
     const det = h("details", { class: "coh-legacy" },
       h("summary", null, leg.superseded
-        ? `${leg.flags.length} flags from the old word-match check, superseded by the new baseline on ${when(leg.superseded_at)}.`
-        : `${leg.flags.length} flags from the old word-match check (${open} open). The new baseline supersedes them when it runs.`),
+        ? `${leg.flags.length} flags from the old check, replaced ${when(leg.superseded_at)}`
+        : `${leg.flags.length} flags from the old check, ${open} open`),
       h("ul", null, leg.flags.map((f) => h("li", null,
         `${clean(f.title)} · ${clean(f.ad_name || "")} `,
         K.chip(f.status === "superseded" ? "Superseded" : (f.status === "resolved" ? "Resolved" : "Open (old)"), "line")))));
@@ -268,14 +271,13 @@
       id: "coh-signals",
       title: "Brand proof, store copies and tests",
       span: 12,
-      help: "How ready each desk is to write from your own brand facts, how fresh your store copy is, and whether your tests keep moving.",
+      help: "How ready each desk is to write from your brand facts, how fresh your store copy is, and if tests keep moving.",
       body: h("div", { class: "coh-dims" }, rows.map((s) => {
         const val = Number(s.score ?? 0);
         const tone = val >= 80 ? "is-good" : (val >= 60 ? "is-warn" : "is-bad");
         return h("div", { class: "coh-dim-card" },
-          h("div", { class: "coh-dim-head" }, h("b", null, clean(s.label)), h("span", { class: "coh-dim-score num" }, `${val}`)),
+          h("div", { class: "coh-dim-head" }, h("b", null, clean(s.label), s.next_step ? K.help(clean(s.next_step)) : null), h("span", { class: "coh-dim-score num" }, `${val}`)),
           h("div", { class: "coh-bar-track" }, h("div", { class: ["coh-bar-fill", tone], style: { width: `${Math.max(4, Math.min(100, val))}%` } })),
-          h("span", { class: "coh-dim-sub" }, clean(s.next_step)),
           s.fix_hash ? h("a", { class: "coh-dim-sub", href: String(s.fix_hash) }, "Open ->") : null);
       })),
     });
@@ -293,8 +295,8 @@
         h("div", { class: "coh-ev-main" },
           h("div", { class: "coh-ev-top" },
             K.chip(clean(ev.event_type || "sync"), ev.event_type === "coherence_resolved" ? "good" : "line"),
-            h("span", { class: "coh-ev-route" }, `${clean(ev.source_desk || "desk")} -> ${clean(ev.target_desk || "brand_brain")}`)),
-          h("div", { class: "coh-small" }, clean(ev.summary))),
+            h("span", { class: "coh-ev-route" }, `${clean(ev.source_desk || "desk")} -> ${clean(ev.target_desk || "brand_brain")}`),
+            ev.summary ? K.help(clean(ev.summary)) : null)),
         h("span", { class: "coh-ev-time num" }, when(ev.at))))),
     });
   }

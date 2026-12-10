@@ -24,7 +24,6 @@ Nothing here changes Meta on its own. Brand wall: no client names.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path

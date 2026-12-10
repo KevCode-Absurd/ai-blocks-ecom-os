@@ -6,6 +6,7 @@ month at a time, like ad x day (core/connect/meta_mcp.py), and fills the same fi
 warehouse (core/connect/dlt_sources.py) loads them unchanged:
 
     bd_{account,campaign}_{age_gender,device,region}   insights_{account,campaign}_monthly_by_<bd>.csv
+    bd_{account,campaign}_{age_gender,device}_daily     insights_{account,campaign}_daily_by_<bd>.csv (last 92 days, by day)
     bd_ad_age_gender                                    insights_ad_monthly_by_age_gender.csv (+ lifetime, below)
     bd_ad_placement                                     -> insights_ad_lifetime_by_placement.csv
     bd_ad_asset (body, title, image, video; one call    -> insights_ad_lifetime_by_asset.csv
@@ -38,7 +39,7 @@ from pathlib import Path
 import pandas as pd
 
 from core.connect.landing import read
-from core.connect.meta_pull import HEADERS
+from core.connect.meta_pull import DAILY_BD, DAILY_BD_DAYS, HEADERS
 
 TOLERANCE = 0.01
 SHORT_TRIES = 2                 # a month still short after this many answers is accepted as it is
@@ -61,6 +62,13 @@ for _lvl, _ref in (("account", "insights_account_daily.csv"), ("campaign", "insi
             "level": "ad_account" if _lvl == "account" else "campaign", "bd": _bd, "breakdowns": BD[_bd],
             "fields": BASE_FIELDS + ([] if _lvl == "account" else ["id", "name", "attribution_setting"]),
             "file": f"insights_{_lvl}_monthly_by_{_bd}.csv", "ref": _ref}
+# By day (PRD 25): age x gender and device for the last DAILY_BD_DAYS days, so a 14-day look-back reads exact days.
+for _lvl, _ref in (("account", "insights_account_daily.csv"), ("campaign", "insights_campaign_daily.csv")):
+    for _bd in DAILY_BD:
+        ITEMS[f"bd_{_lvl}_{_bd}_daily"] = {
+            "level": "ad_account" if _lvl == "account" else "campaign", "bd": _bd, "breakdowns": BD[_bd], "daily": True,
+            "fields": BASE_FIELDS + ([] if _lvl == "account" else ["id", "name", "attribution_setting"]),
+            "file": f"insights_{_lvl}_daily_by_{_bd}.csv", "ref": _ref}
 ITEMS["bd_ad_age_gender"] = {"level": "ad", "bd": "age_gender", "breakdowns": BD["age_gender"], "fields": AD_FIELDS,
                              "file": "insights_ad_monthly_by_age_gender.csv", "ref": "insights_ad_daily.csv",
                              "monthly": "ad_monthly_by_age_gender.csv", "lifetime": "insights_ad_lifetime_by_age_gender.csv"}
@@ -98,7 +106,7 @@ def _key(item: str) -> list[str]:
     if spec["bd"] == "asset":
         return ["month", "ad_id", "asset_type", "asset_id"]
     ids = {"ad_account": [], "campaign": ["campaign_id"], "ad": ["ad_id"]}[spec["level"]]
-    return ["month", *ids, *BD[spec["bd"]]]
+    return ["date_start" if spec.get("daily") else "month", *ids, *BD[spec["bd"]]]
 
 
 # ------------------------------------------------------------------ what is held
@@ -152,6 +160,8 @@ def windows(meta: Path, item: str, today: date) -> list[tuple[date, date, str]]:
     until = today - timedelta(days=1)
     if start is None or start > until:
         return []
+    if ITEMS[item].get("daily"):
+        start = max(start, until - timedelta(days=DAILY_BD_DAYS - 1))
     first = until.replace(day=1)
     recent = max((first - timedelta(days=1)).replace(day=1), start)
     old = [(s, e) for s, e in mm._month_windows(start, until) if s < recent]
@@ -165,7 +175,8 @@ def windows(meta: Path, item: str, today: date) -> list[tuple[date, date, str]]:
 def call_args(account_id: str, item: str, since: date, until: date, breakdowns: list[str]) -> dict:
     spec = ITEMS[item]
     fields = spec["fields"] + (["cost_per_video_view"] if breakdowns == ["video_asset"] else [])
-    args = {"ad_account_id": account_id.removeprefix("act_"), "level": spec["level"], "time_increment": "monthly",
+    args = {"ad_account_id": account_id.removeprefix("act_"), "level": spec["level"],
+            "time_increment": "1" if spec.get("daily") else "monthly",
             "time_range": json.dumps({"since": str(since), "until": str(until)}), "breakdowns": breakdowns,
             "fields": fields, "object_state": "live", "limit": _mcp().SEARCH_LIMIT, "include_additional_context": False,
             "reporting_purpose": ["metric_lookup"], "advertiser_job": "report_measure_or_look_up"}
@@ -184,7 +195,7 @@ def plan_items(brand_root: Path, account_id: str, today: date | None = None) -> 
         part = 1
         for s, e, why in windows(meta, item, today):
             for bds in ([[b] for b in ASSET_BREAKDOWNS] if spec["bd"] == "asset" else [spec["breakdowns"]]):
-                label = f"{spec['level']} x month x {'/'.join(bds)}"
+                label = f"{spec['level']} x {'day' if spec.get('daily') else 'month'} x {'/'.join(bds)}"
                 out.append({"item": item, "part": part, "tool": "ads_get_ad_entities",
                             "args": call_args(account_id, item, s, e, bds), "window": [str(s), str(e)],
                             "backfill": why.startswith("backfill"), "why": f"{label}: {why}"})

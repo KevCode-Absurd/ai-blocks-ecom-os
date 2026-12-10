@@ -11,7 +11,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5c2.6 2.5 4 5.4 4 8.5s-1.4 6-4 8.5c-2.6-2.5-4-5.4-4-8.5s1.4-6 4-8.5z"/></svg>';
   const ABOUT = {
     title: "AEO / GEO",
-    body: "Ask AI the questions shoppers ask before they know your name. See if each answer names you, recommends you or cites your site, why you lost the rest, and what to fix first. Run Claude on your plan, OpenAI and Gemini with keys, or paste answers from ChatGPT, Gemini, Perplexity, Google AI Mode and Copilot.",
+    body: "Ask AI what shoppers ask before they know you. See who gets named, recommended and cited, and what to fix first.",
   };
 
   const TYPE_SHORT = {
@@ -99,7 +99,7 @@
     S.busy = "plan";
     draw();
     await post("/api/desk/seo/geo/plan_queries", { count: Number(S.planCount || 24) },
-      (res) => `Wrote ${res.neutral_count || 0} questions that don't name you and ${res.branded_count || 0} that do.`);
+      (res) => `Wrote ${(res.neutral_count || 0) + (res.branded_count || 0)} questions.`);
     S.busy = "";
     draw();
   }
@@ -119,7 +119,7 @@
       const r = res.run || {};
       K.toast(r.neutral_measured
         ? `Done: named in ${r.mentioned_count}/${r.neutral_measured} answers (${r.mention_rate}%).`
-        : `Done, but nothing was measured (${r.unmeasured_count || 0} unmeasured). Check keys or paste answers by hand.`,
+        : "Done, but nothing was measured. Check set-up or paste answers.",
       r.neutral_measured ? "ok" : "warn");
     } catch (e) {
       K.toast(e.message || "The run failed", "err");
@@ -172,14 +172,13 @@
       width: 580,
       body(el) {
         if (row.error) {
-          el.append(h("div", { class: "sg-drawer-sec" }, h("strong", null, "Why it was not measured"), h("p", { class: "muted" }, noEmDash(row.error))));
+          el.append(h("div", { class: "sg-drawer-sec" }, h("strong", null, "Not measured", K.help(noEmDash(row.error)))));
         }
         if (row.status === "measured" && row.kind !== "branded") {
           const recIn = h("input", { class: "field sm", type: "text", value: recs.join(", "), placeholder: "Brands it recommends, in order (empty if none)" });
           el.append(h("div", { class: "sg-drawer-sec" },
-            h("strong", null, "Who this answer recommends"),
-            h("p", { class: "muted", style: { fontSize: "12px", margin: 0 } },
-              row.recommended_confirmed ? "You confirmed this list." : "Our guess from the answer's list and wording. Fix it if it's wrong; your list wins."),
+            h("strong", null, "Who this answer recommends",
+              K.help(row.recommended_confirmed ? "You confirmed this list." : "Our guess from the answer. Fix it if wrong; your list wins.")),
             recIn,
             h("div", { style: { display: "flex", gap: "8px" } },
               h("button", {
@@ -197,7 +196,7 @@
                 onclick: () => post("/api/desk/seo/geo/score",
                   { run_id: run.id, query_id: row.query_id, engine: row.engine, sample: row.sample || 1, reset: true }, "Back to our guess."),
               }, "Use our guess") : null),
-            lost ? h("div", { class: "sg-wf-box" }, h("small", null, "Why you lost it (suggested)"), h("span", null, `${lost.label}: ${lost.fix}`)) : null,
+            lost ? h("div", { class: "sg-wf-box" }, h("small", null, "Why you lost it"), h("span", null, lost.label, lost.fix ? K.help(lost.fix) : null)) : null,
             (row.skipped_other_company || []).length
               ? h("div", { class: "sg-wf-box" }, h("small", null, "Skipped: another company with your name"),
                 ...(row.skipped_other_company || []).map((s) => h("span", null, noEmDash(s))))
@@ -213,7 +212,7 @@
             ? h("ul", { class: "sg-notes" }, cits.map((c) => h("li", null,
               h("a", { href: c.canonical_url, target: "_blank", rel: "noopener" }, c.title || c.canonical_url),
               c.is_owned ? " (your site)" : "")))
-            : h("p", { class: "muted" }, "No links. Answers with no links often come from the model's memory, not a search.")));
+            : h("p", { class: "muted" }, "No links.", K.help("Answers with no links often come from the model's memory, not a search."))));
       },
     });
   }
@@ -257,7 +256,7 @@
             (insp.h2 && insp.h2.length) ? h("div", null, h("b", null, "Headings: "), noEmDash(insp.h2.slice(0, 4).join(" | "))) : null,
             (insp.contact_cues && (insp.contact_cues.emails?.length || insp.contact_cues.social?.length))
               ? h("div", null, h("b", null, "Contacts: "), [...(insp.contact_cues.emails || []), ...(insp.contact_cues.social || [])].join(", "))
-              : null) : h("p", { class: "muted", style: { fontSize: "12px" } }, "Not read yet. Click Read page to pull its headings and contact details.");
+              : null) : h("p", { class: "muted", style: { fontSize: "12px" } }, "Not read yet.", K.help("Read page pulls its headings and contact details."));
 
           el.replaceChildren(
             h("div", { class: "sg-drawer-sec" },
@@ -290,8 +289,8 @@
                 }, "Draft pitch"),
                 h("button", { type: "button", class: "btn line sm", onclick: () => copyText(`Subject: ${cur.subject || ""}\n\n${cur.body || ""}`, "Pitch") }, "Copy pitch")),
               inspBox,
-              h("div", { style: { fontSize: "11px", color: "var(--faint)" } },
-                `Brand files ${String(cur.brain_hash || "").slice(0, 10)} · Seen in: ${(cur.evidence_urls || [cur.canonical_url]).join(", ")}`)),
+              h("div", { style: { fontSize: "11px", color: "var(--faint)" } }, `Seen in ${(cur.evidence_urls || [cur.canonical_url]).length} answer link(s)`,
+                K.help(`Brand files ${String(cur.brain_hash || "").slice(0, 10)}. Seen in: ${(cur.evidence_urls || [cur.canonical_url]).join(", ")}`))),
             h("div", { class: "sg-drawer-sec", style: { borderBottom: "0" } },
               h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } },
                 h("label", { class: "sg-fl" }, h("span", null, "Kind"), kindSel),
@@ -299,7 +298,7 @@
                 h("label", { class: "sg-fl" }, h("span", null, "Contact name"), cnameIn),
                 h("label", { class: "sg-fl" }, h("span", null, "Contact email"), cemailIn)),
               h("label", { class: "sg-fl" }, h("span", null, "Subject"), subjIn),
-              h("label", { class: "sg-fl" }, h("span", null, "Pitch (you send it; nothing is sent from here)"), bodyTa),
+              h("label", { class: "sg-fl" }, h("span", null, "Pitch", K.help("You send it. Nothing is sent from here.")), bodyTa),
               h("label", { class: "sg-fl" }, h("span", null, "Notes"), notesTa),
               h("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end" } },
                 h("button", {
@@ -352,15 +351,15 @@
     const delta = sum.run_delta_pts;
     return K.takeaway({
       verdict: sum.recommended_rate != null && sum.recommended_rate >= 30 ? "good" : (sum.wrong_facts_open > 0 ? "attention" : "neutral"),
-      status: `${live}/3 engines ready · ${sum.neutral_prompt_count || 0} questions that don't name you · ${sum.branded_prompt_count || 0} that do`,
+      status: `${live}/3 engines ready · ${sum.neutral_prompt_count || 0} questions`,
       say: n
         ? `Out of ${n} answers to questions that don't name ${d.brand_name || "you"}: named in ${sum.mentioned_count || 0}, recommended in ${sum.recommended_count || 0}, your site cited in ${sum.cited_count || 0}.${delta != null ? ` Change since the last comparable run: ${delta > 0 ? "+" : ""}${delta} pts${sum.run_delta_within_noise ? " (within normal noise)" : ""}.` : ""}`
-        : "No answers measured yet. Run the questions, or paste answers by hand.",
+        : "No answers yet. Run the questions or paste answers.",
       numbers: [
-        { id: "sg-named", label: "Named", value: pct(sum.mention_rate), sub: n ? `${sum.mentioned_count || 0}/${n} neutral answers` : "Not measured yet" },
+        { id: "sg-named", label: "Named", value: pct(sum.mention_rate), sub: n ? `${sum.mentioned_count || 0}/${n} answers` : "Not measured yet", help: "Answers to questions that don't name you." },
         { id: "sg-rec", label: "Recommended", value: pct(sum.recommended_rate), sub: n ? `${sum.first_place || 0} in first place` : "Not measured yet" },
         { id: "sg-cited", label: "Your site cited", value: pct(sum.cited_rate), sub: n ? `${sum.cited_count || 0}/${n} answers` : "Not measured yet" },
-        { id: "sg-open", label: "Up for grabs", num: Number(sum.up_for_grabs || 0), fmt: fmt.num, sub: "answers that recommend nobody" },
+        { id: "sg-open", label: "Up for grabs", num: Number(sum.up_for_grabs || 0), fmt: fmt.num, sub: "recommend nobody" },
         { id: "sg-fix", label: "Fixes to do", num: Number(sum.actions_open || 0), fmt: fmt.num, sub: `${sum.actions_shipped || 0} shipped · ${sum.wrong_facts_open || 0} wrong facts` },
       ],
     });
@@ -369,11 +368,14 @@
   // ------------------------------------------------------------------ Scoreboard
 
   function controlsCard(d) {
+    const redraw = async () => { try { await reloadState(); } catch (e) { /* keep the last state */ } draw(); };
     const chk = (eng, label) => {
       const cb = h("input", { type: "checkbox", checked: !!S.engines[eng] });
       cb.addEventListener("change", () => { S.engines[eng] = !!cb.checked; });
       const ready = !!(d.providers || {})[eng];
-      return h("label", { class: "sg-chk" }, cb, h("span", null, `${label}${ready ? "" : (eng === "claude" ? " (Claude app not found)" : " (no key)")}`));
+      if (!ready && eng !== "claude") return h("span", { class: "sg-chk" }, h("span", null, label), K.setup.button(eng, { onDone: redraw }));
+      return h("label", { class: "sg-chk" }, cb, h("span", null, `${label}${ready ? "" : " (not found)"}`),
+        ready ? null : K.help("Claude runs on your plan. Open the Claude app on this computer."));
     };
     const callsIn = h("input", { class: "field sm num", type: "number", min: "1", max: "100", value: String(S.maxCalls) });
     callsIn.addEventListener("input", () => { S.maxCalls = Number(callsIn.value) || 30; });
@@ -383,7 +385,7 @@
       id: "sg-controls",
       title: "Ask the questions",
       span: 12,
-      sub: "Engines without a key stay 'not measured'. Nothing is made up. API answers can differ from the apps, so also paste a few by hand.",
+      help: "Engines not set up stay 'not measured'. Nothing is made up. API answers can differ from the apps, so paste a few by hand too.",
       tools: [
         h("a", { class: "btn line sm", href: "/api/desk/seo/geo/export?format=csv", download: "aeo-geo-pack.csv" }, "Export CSV"),
         h("a", { class: "btn line sm", href: "/api/desk/seo/geo/export?format=md", download: "aeo-geo-pack.md" }, "Export report"),
@@ -414,7 +416,7 @@
         K.emptyState(null, {
           art: "search",
           title: "No answers yet",
-          hint: "Write questions from your brand files, then run them here or paste answers from the AI apps in Collect by hand.",
+          hint: "Write questions, then run them or paste answers.",
           action: { label: "Write questions", onClick: runPlanQueries },
         }));
     }
@@ -453,7 +455,8 @@
       id: "sg-matrix",
       title: "Questions that don't name you",
       span: 12,
-      sub: `These make the score. ${sc.answers || 0} answers, first sample only. A green dot means your site was cited. Click a cell to read the answer or fix who it recommends.`,
+      sub: `${sc.answers || 0} answers`,
+      help: "These make the score, first sample only. A green dot means your site was cited. Click a cell to read the answer.",
       tools: [runPicker(d), typeSel].filter(Boolean),
       body: neutralRows.length ? table(neutralRows) : h("p", { class: "muted" }, "No answers of this type in this run."),
     });
@@ -461,7 +464,7 @@
       id: "sg-branded",
       title: "Questions that name you",
       span: 12,
-      sub: "Not counted in the score. Used to catch wrong prices, policies and products (see Wrong facts).",
+      help: "Not counted in the score. Used to catch wrong prices, policies and products.",
       body: table(brandedRows),
     }) : null;
 
@@ -471,12 +474,12 @@
       id: "sg-lost",
       title: "Why you lost answers",
       span: 6,
-      sub: "One suggested reason per lost answer. Each reason has its own fix.",
+      help: "One suggested reason per lost answer. Each reason has its own fix.",
       tools: [h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "fixes"; draw(); } }, "Open fix list")],
       body: h("div", { class: "sg-lost" }, lostRows.map((lr) => h("div", { class: "sg-lost-row" },
         h("div", null, K.chip(`${lr.label} · ${lr.count}`, lr.count ? (LOST_KIND[lr.id] || "neutral") : "neutral"),
-          lr.ex ? h("div", { class: "sg-sub" }, `e.g. ${noEmDash(lr.ex)}`) : null),
-        h("div", { class: "sg-sub" }, lr.fix)))),
+          lr.ex ? K.help(`e.g. ${noEmDash(lr.ex)}`) : null),
+        lr.fix ? h("div", { class: "sg-sub" }, "Fix", K.help(lr.fix)) : null))),
     });
 
     // Share of voice
@@ -493,7 +496,8 @@
       id: "sg-sov",
       title: "Share of voice",
       span: 6,
-      sub: sc.brand_share_pct != null ? `You have ${sc.brand_share_pct}% of all recommendations${(sc.positions || []).length ? `; your places: ${sc.positions.slice(0, 6).join(", ")}` : ""}` : "Who the answers recommend",
+      sub: sc.brand_share_pct != null ? `You: ${sc.brand_share_pct}% of recommendations` : "Who the answers recommend",
+      help: (sc.positions || []).length ? `Your places: ${sc.positions.slice(0, 6).join(", ")}` : "Who the answers recommend.",
       tools: [comps[0] ? h("button", {
         type: "button", class: "btn line sm",
         onclick: () => {
@@ -503,8 +507,8 @@
       }, `Compare with ${comps[0].name}`) : null].filter(Boolean),
       body: h("div", { style: { display: "grid", gap: "10px" } },
         sovEl,
-        (sc.untracked || []).length ? h("p", { class: "sg-sub" },
-          `Brands you don't track that answers recommend twice or more: ${(sc.untracked || []).map((u) => `${u.name} (${u.count})`).join(", ")}. Add them to your competitors file.`) : null),
+        (sc.untracked || []).length ? h("p", { class: "sg-sub" }, `${sc.untracked.length} rival(s) you don't track`,
+          K.help(`Recommended twice or more: ${(sc.untracked || []).map((u) => `${u.name} (${u.count})`).join(", ")}. Add them to your competitors file.`)) : null),
     });
 
     // Up for grabs + compare with last run
@@ -513,7 +517,7 @@
       id: "sg-grabs",
       title: `Up for grabs (${grabs.length})`,
       span: 6,
-      sub: "Answers that recommend no brand. Nobody owns these yet, so a clear page can win them.",
+      help: "Answers that recommend no brand. A clear page can win them.",
       body: grabs.length
         ? h("ul", { class: "sg-notes" }, grabs.slice(0, 12).map((g) => h("li", null, `${noEmDash(g.query)} (${engineLabel(d, g.engine)})`)))
         : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Every answer recommended someone."),
@@ -525,9 +529,8 @@
       id: "sg-delta",
       title: "Since the last comparable run",
       span: 6,
-      sub: delta.comparable
-        ? `Same questions and engines as ${String(delta.prev_run_id || "").slice(-6)}${delta.within_noise ? " · within normal noise" : ""}`
-        : "Runs compare only when they asked the same questions on the same engines, the same way.",
+      sub: delta.comparable ? `vs run ${String(delta.prev_run_id || "").slice(-6)}${delta.within_noise ? " · normal noise" : ""}` : "No comparable run yet",
+      help: "Runs compare only when they asked the same questions on the same engines, the same way.",
       body: h("div", { style: { display: "grid", gap: "8px" } },
         delta.comparable ? h("div", { class: "sg-levels" },
           [["Site read", lv.read_your_site], ["Named", lv.named], ["Recommended", lv.recommended], ["First place", lv.first_place]].map(([l, v]) =>
@@ -541,7 +544,7 @@
       id: "sg-log",
       title: "Rerun log",
       span: 12,
-      sub: "One row per run. Compare a row only with the run it names.",
+      help: "One row per run. Compare a row only with the run it names.",
       body: h("div", { class: "sg-tw" }, h("table", { class: "t wide" },
         h("thead", null, h("tr", null, ["Date", "How", "Answers", "Named", "Recommended", "Cited", "First", "Nobody picked", "Top rival", "Compared with", "Change", "Shipped since"].map((c) => h("th", null, c)))),
         h("tbody", null, log.slice(0, 15).map((r) => h("tr", null,
@@ -555,11 +558,13 @@
           h("td", { class: "n num" }, String(r.shipped_since))))))),
     }) : null;
 
+    const more = [brandedCard && K.details({ title: "Questions that name you", body: (el) => el.append(brandedCard) }, "Questions that name you"),
+      logCard && K.details({ title: "Rerun log", body: (el) => el.append(logCard) }, "Rerun log")].filter(Boolean);
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } },
       ctrl, matrixCard,
       h("div", { class: "sg-grid-2" }, lostCard, sovCard),
       h("div", { class: "sg-grid-2" }, grabCard, deltaCard),
-      brandedCard, logCard);
+      more.length ? h("div", { style: { display: "flex", gap: "12px", flexWrap: "wrap" } }, more) : null);
   }
 
   // ------------------------------------------------------------------ Collect by hand
@@ -587,28 +592,29 @@
       id: "sg-paste-how",
       title: "Collect answers by hand",
       span: 12,
-      sub: "The apps shoppers use answer differently from the APIs. Pasting answers gives you the real picture, at no cost.",
+      help: "The apps shoppers use answer differently from the APIs. Pasting answers shows the real picture, at no cost.",
       tools: [
         h("button", { type: "button", class: "btn line sm", onclick: copyPack }, "Copy paste pack"),
         h("a", { class: "btn line sm", href: "/api/desk/seo/geo/paste_pack?download=1", download: "aeo-paste-pack.md" }, "Download paste pack"),
       ],
       body: h("div", { style: { display: "grid", gap: "10px" } },
-        h("ol", { class: "sg-notes" },
+        K.details({ title: "Collect answers by hand", body: (el) => el.append(h("ol", { class: "sg-notes" },
           h("li", null, "Open a temporary or private chat in the app (ChatGPT: Temporary Chat; Google: the AI Mode tab)."),
           h("li", null, "Paste one question per chat. Copy the full answer with the app's copy button so the links come too."),
           h("li", null, "Paste it below under the same question, pick the app, and save. It is scored the same way as every other answer."),
-          h("li", null, "Questions marked 'ask 3 times' are close to buying. Ask them in 3 fresh chats and save samples 1, 2 and 3. Only sample 1 counts in the score.")),
+          h("li", null, "Questions marked 'ask 3 times' are close to buying. Ask them in 3 fresh chats and save samples 1, 2 and 3. Only sample 1 counts in the score."))) }, "How to collect"),
         h("div", { class: "sg-run-row" },
           h("label", { class: "sg-fl", style: { width: "200px" } }, h("span", null, "App"), engSel),
           h("label", { class: "sg-fl", style: { width: "120px" } }, h("span", null, "Sample"), sampSel),
-          h("span", { class: "sg-sub" }, pastedRun ? `Today's round: ${(pastedRun.results || []).length} answers saved.` : "Answers pasted today go into one round. A new day starts a new round."))),
+          h("span", { class: "sg-sub" }, pastedRun ? `Today's round: ${(pastedRun.results || []).length} answers saved.` : "No answers saved today.",
+            K.help("Answers pasted today go into one round. A new day starts a new round.")))),
     });
 
     const nearTypes = new Set(["alternatives", "vs", "price", "best"]);
     const rows = prompts.map((p) => {
       const key = `${p.id}|${S.pasteEngine}|${S.pasteSample}`;
       const saved = have.get(key);
-      const ta = h("textarea", { class: "sg-ta", style: { minHeight: "70px" }, placeholder: saved ? "Saved. Paste a new answer here to update it." : "Paste the full answer here..." });
+      const ta = h("textarea", { class: "sg-ta", style: { minHeight: "70px" }, placeholder: saved ? "Saved. Paste a new answer to update it." : "Paste the full answer here..." });
       ta.value = S.pasteText[key] || "";
       ta.addEventListener("input", () => { S.pasteText[key] = ta.value; });
       const lab = saved ? resultLabel(d, saved) : null;
@@ -653,7 +659,7 @@
       id: "sg-fix-head",
       title: "Fix list",
       span: 12,
-      sub: "Built from the latest run, the wrong facts and the site check. Every card shows its evidence and has one thing to deliver. Ranked by how many answers it could move, with questions close to buying counted higher.",
+      help: "From the latest run, wrong facts and site check. Ranked by answers it could move, near-buying questions first.",
       tools: [sel, h("button", { type: "button", class: "btn line sm", onclick: () => post("/api/desk/seo/geo/actions", { rebuild: true }, "Fix list rebuilt.") }, "Rebuild")],
     });
     if (!list.length) {
@@ -662,7 +668,7 @@
         K.emptyState(null, {
           art: "calm",
           title: winning ? "Nothing to fix from this run" : "No cards in this view",
-          hint: winning ? "You win the answers you were measured on. Add harder questions or more apps to find the next gap." : "Run the questions or paste answers to build the list.",
+          hint: winning ? "Add harder questions or more apps to find gaps." : "Run the questions or paste answers.",
         }));
     }
     const cards = h("div", { class: "sg-wf-list" }, list.map((c) => {
@@ -678,7 +684,7 @@
             h("strong", { style: { fontSize: "13px" } }, noEmDash(c.title))),
           K.chip(c.status || "open", c.status === "shipped" ? "good" : "neutral")),
         h("div", { class: "sg-wf-cmp" },
-          h("div", { class: "sg-wf-box" }, h("small", null, "Why"), h("span", null, noEmDash(c.why)), c.who_wins ? h("span", null, h("b", null, "Who wins now: "), noEmDash(c.who_wins)) : null),
+          h("div", { class: "sg-wf-box" }, h("small", null, "Why", c.why ? K.help(noEmDash(c.why)) : null), c.who_wins ? h("span", null, h("b", null, "Who wins now: "), noEmDash(c.who_wins)) : null),
           h("div", { class: "sg-wf-box" }, h("small", null, "Deliver this"), h("span", null, noEmDash(c.deliverable)),
             c.shipped_url ? h("span", null, h("b", null, "Shipped: "), h("a", { href: c.shipped_url, target: "_blank", rel: "noopener" }, c.shipped_url)) : null)),
         h("details", null, h("summary", { class: "sg-sub" }, `Evidence (${(c.evidence || []).length})${(c.target_prompts || []).length ? ` · ${(c.target_prompts || []).length} questions` : ""}`),
@@ -702,7 +708,7 @@
           (c.status || "open") === "open" ? urlIn : null,
           (c.status || "open") === "open" ? h("button", {
             type: "button", class: "btn primary sm",
-            onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "shipped", shipped_url: (S.shipUrl[c.id] || "").trim() }, "Marked shipped. The rerun log will show what moved."),
+            onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "shipped", shipped_url: (S.shipUrl[c.id] || "").trim() }, "Marked shipped."),
           }, "Mark shipped") : null,
           (c.status || "open") === "open" ? h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "dismissed" }, "Dismissed.") }, "Dismiss")
             : h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "open" }, "Back on the list.") }, "Reopen")));
@@ -722,12 +728,12 @@
       id: "sg-wf-bar",
       title: "Wrong facts in AI answers",
       span: 12,
-      sub: "Answers that name you, checked against your brand files: prices, offers, policies and products. Fix your own pages first, then the sites the answers cite.",
+      help: "Answers that name you, checked against your brand files. Fix your own pages first, then the sites they cite.",
       tools: [filtSel],
     });
     if (!list.length) {
       return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, barCard,
-        K.emptyState(null, { art: "calm", title: "No wrong facts in this view", hint: "Answers that name you match your brand files, or nothing has been run yet." }));
+        K.emptyState(null, { art: "calm", title: "No wrong facts here", hint: "Answers match your brand files, or none yet." }));
     }
     const updateWf = (id, status) => post("/api/desk/seo/geo/wrong_fact", { id, status }, `Marked ${status}.`);
     const cards = h("div", { class: "sg-wf-list" }, list.map((wf) => h("article", { class: "sg-wf-card" },
@@ -771,7 +777,7 @@
       id: "sg-out-card",
       title: "Sites the answers cite",
       span: 12,
-      sub: "Independent pages the answers link to, ranked by how often they appear and how close to buying the questions are. Your own site is left out.",
+      help: "Pages the answers link to, ranked by how often they appear and how close to buying. Your own site is left out.",
       tools: [
         kindSel, stSel,
         h("label", { class: "sg-chk" }, absChk, h("span", null, "Only where you're not named")),
@@ -796,7 +802,7 @@
               h("td", null, h("div", { style: { display: "flex", gap: "6px" } },
                 h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => inspectUrl(o.canonical_url) }, "Read page"),
                 h("button", { type: "button", class: "btn primary sm", onclick: () => openOutreachDrawer(o) }, o.body ? "Edit pitch" : "Draft pitch"))))))))
-        : K.emptyState(null, { art: "inbox", title: "No cited pages match", hint: "Run the questions or paste answers to collect the pages they cite." }),
+        : K.emptyState(null, { art: "inbox", title: "No cited pages match", hint: "Run the questions or paste answers." }),
     });
     return h("div", null, card);
   }
@@ -826,7 +832,8 @@
       id: "sg-prompts-card",
       title: `Buyer questions (${prompts.length}/50)`,
       span: 12,
-      sub: `${neutral} don't name you (these make the score) and ${prompts.length - neutral} do (fact checks only). A question you type with your brand name in it is filed as a fact check.`,
+      sub: `${neutral} scored · ${prompts.length - neutral} fact checks`,
+      help: "Questions that don't name you make the score. Ones with your brand name only check facts.",
       tools: [
         h("label", { class: "sg-fl", style: { width: "90px" } }, h("span", null, "How many"), countIn),
         h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runPlanQueries }, "Rewrite from brand files"),
@@ -848,14 +855,14 @@
     // Same-name companies
     const ncw = (d.settings || {}).not_confused_with || [];
     if (S.ncwText == null) S.ncwText = ncw.map((e) => [e.name, ...(e.terms || [])].join(", ")).join("\n");
-    const ncwTa = h("textarea", { class: "sg-ta", style: { minHeight: "70px" }, placeholder: "One company per line: name, then words that only appear around it.\nExample: Acme Anvils, anvil, cartoon" });
+    const ncwTa = h("textarea", { class: "sg-ta", style: { minHeight: "70px" }, placeholder: "One per line: name, then its words.\nExample: Acme Anvils, anvil, cartoon" });
     ncwTa.value = S.ncwText;
     ncwTa.addEventListener("input", () => { S.ncwText = ncwTa.value; });
     const ncwCard = K.card({
       id: "sg-ncw",
       title: "Other companies with your name",
       span: 12,
-      sub: "A mention in a sentence with these words is not counted as you. Every saved answer is scored again when you save.",
+      help: "A mention near these words is not counted as you. Saved answers are scored again when you save.",
       tools: [h("button", {
         type: "button", class: "btn primary sm",
         onclick: () => {
@@ -884,7 +891,7 @@
     };
     const perIn = h("input", { class: "field sm", type: "text", value: S.telPeriod, placeholder: "YYYY-MM" });
     perIn.addEventListener("input", () => { S.telPeriod = perIn.value; });
-    const csvTa = h("textarea", { class: "sg-ta", style: { minHeight: "70px" }, placeholder: "Or paste a CSV export (columns like period, source or utm_source, sessions, query, clicks, impressions, position)..." });
+    const csvTa = h("textarea", { class: "sg-ta", style: { minHeight: "70px" }, placeholder: "Paste a CSV export..." });
     csvTa.value = S.telCsv;
     csvTa.addEventListener("input", () => { S.telCsv = csvTa.value; });
     const saveTel = async () => {
@@ -902,7 +909,7 @@
       id: "sg-tel-card",
       title: "Visits from AI assistants and Google",
       span: 12,
-      sub: "Counts chatgpt.com, chat.openai.com, utm_source=openai, perplexity.ai, gemini.google.com, claude.ai and copilot.microsoft.com. Many AI visits arrive with no referrer, so this undercounts.",
+      help: "Counts visits from the main AI assistant sites. Many AI visits have no referrer, so this undercounts.",
       tools: [h("button", { type: "button", class: "btn primary sm", onclick: saveTel }, "Save")],
       body: h("div", { style: { display: "grid", gap: "14px" } },
         chartEl,
@@ -910,7 +917,7 @@
           h("label", { class: "sg-fl" }, h("span", null, "Month (YYYY-MM)"), perIn),
           mkNum("ChatGPT", "chatgpt"), mkNum("Perplexity", "perplexity"), mkNum("Gemini", "gemini"), mkNum("Claude", "claude"), mkNum("Copilot", "copilot"),
           mkGsc("Google clicks", "telGscClicks"), mkGsc("Google impressions", "telGscImpr")),
-        h("label", { class: "sg-fl" }, h("span", null, "Or paste a CSV"), csvTa),
+        h("label", { class: "sg-fl" }, h("span", null, "Or paste a CSV", K.help("Columns like period, source or utm_source, sessions, query, clicks, impressions, position.")), csvTa),
         (tel.gsc_queries && tel.gsc_queries.length) ? h("div", { class: "sg-tw" },
           h("table", { class: "t" },
             h("thead", null, h("tr", null, h("th", null, "Top Google search"), h("th", { class: "n" }, "Clicks"), h("th", { class: "n" }, "Impressions"), h("th", { class: "n" }, "CTR %"), h("th", { class: "n" }, "Avg position"))),

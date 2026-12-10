@@ -243,6 +243,44 @@ def month_weight(month, start: date, end: date) -> float:
     return ((hi - lo).days + 1) / ((seen_end - m0).days + 1)
 
 
+DAILY_PEOPLE = (
+    ("age_gender", "raw.meta_campaign_daily_by_age_gender", "lower(CAST(gender AS VARCHAR)) || ' ' || CAST(age AS VARCHAR)"),
+    ("device", "raw.meta_campaign_daily_by_device", "lower(CAST(device_platform AS VARCHAR))"),
+)
+
+
+def _daily_people(con, rows: pd.DataFrame, start: date, as_of: date) -> pd.DataFrame:
+    """Age, gender and device by campaign by DAY replace the prorated months when the daily file covers the whole
+    look-back (Meta keeps the last ~92 days of it; core/connect/meta_breakdowns.py)"""
+    from core.memory import warehouse
+    num = "CAST(coalesce(try_cast({c} AS DOUBLE), 0) AS DOUBLE)"
+    for dim, table, seg in DAILY_PEOPLE:
+        if not warehouse.has_table(con, table):
+            continue
+        lo = con.execute(f"SELECT min(try_cast(date_start AS DATE)) FROM {table}").fetchone()[0]
+        if lo is None or pd.Timestamp(lo).date() > start:
+            continue
+        x = con.execute(f"""SELECT CAST(campaign_id AS VARCHAR) entity_id, CAST(campaign_id AS VARCHAR) campaign_id, {seg} segment,
+                {num.format(c='spend')} spend, {num.format(c='impressions')} impressions,
+                {num.format(c='purchases')} purchases, {num.format(c='purchase_value')} AS "value"
+                FROM {table} WHERE campaign_id IS NOT NULL AND try_cast(date_start AS DATE) BETWEEN ? AND ?""",
+                        [str(start), str(as_of)]).df()
+        x = x[x.spend > 0]
+        if x.empty:
+            continue
+        base = x.assign(level="campaign", window="daily", month=None, w=1.0)
+        if dim == "device":
+            base["segment"] = base.segment.map(lambda s: vr.DEVICE_RULE.get(s, str(s).upper()))
+            parts, drop = [base.assign(dimension="device")], {"device"}
+        else:
+            parts = [base.assign(dimension="age_gender"),
+                     base.assign(dimension="age", segment=base.segment.str.split(" ", n=1).str[1]),
+                     base.assign(dimension="gender", segment=base.segment.str.split(" ", n=1).str[0])]
+            drop = {"age_gender", "age", "gender"}
+        rows = pd.concat([rows[~rows.dimension.isin(drop)], *parts], ignore_index=True)
+    return rows
+
+
 def _load(root: Path, k: dict, window: int | None = None) -> dict:
     from core.memory import warehouse
     db = root / "warehouse.duckdb"
@@ -286,6 +324,7 @@ def _load(root: Path, k: dict, window: int | None = None) -> dict:
                     x = x.drop(columns=["pp", "pos"]).assign(level="campaign", dimension="placement", window="daily",
                                                               month=None, w=1.0)
                     rows = pd.concat([rows[rows.dimension != "placement"], x[x.spend > 0]], ignore_index=True)
+            rows = _daily_people(con, rows, start, as_of)
             for dim in rows.dimension.unique():
                 exact[dim] = bool((rows[rows.dimension == dim].window == "daily").all())
         sets, camps = vr._structure(root, con)

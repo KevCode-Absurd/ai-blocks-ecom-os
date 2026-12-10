@@ -40,8 +40,7 @@
     "brand offer depth": "Offer deeper than the sale", "brand offer wording": "Say “up to”", "landing domain": "Link off the store domain",
     "landing url": "No landing page", "brand free-gift is live": "Gift with no live sale", "brand free-gift condition": "Gift with no condition",
     "landing offer match": "Page lacks the offer" };
-  const ABOUT = "Can you trust the numbers Meta spends your money on? Pixel, server events, deduplication, match quality, test sites, "
-    + "Meta against the store, reconciled totals and freshness, each scored by its weight out of 100. Fixes are tickets you copy; the agent never changes tracking itself.";
+  const ABOUT = "Can you trust the numbers Meta spends on? Each tracking check is scored out of 100. Fixes are tickets you copy.";
   const dmy = (iso) => (iso ? fmt.date(String(iso).slice(0, 10)) : "—");
   const month = (m) => { const [y, mm] = String(m).split("-"); return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+mm - 1] + " " + y.slice(2); };
   const fixFor = (sig, part) => (sig.problems || []).find((p) => (PART_FIX[part.id] || []).some((re) => re.test(p.id)));
@@ -84,11 +83,11 @@
         : `Every check passes. ${fmt.inr(m.spend_30d)} a month rides on this tracking.`,
       numbers: [
         { id: "sg-score", label: "Tracking score", num: score, fmt: (v) => String(Math.round(v)), sub: `/100 · ${word}`,
-          help: "Each check counts by its weight; together they add up to 100. The Checks card shows where the points went." },
+          help: "Each check counts by its weight; together they make 100." },
         { id: "sg-fail", label: "Checks failing", value: `${fails.length}/${parts.length}`, sub: `${parts.filter((p) => p.status === "watch").length} to watch` },
         { id: "sg-fix", label: "Fixes open", value: String(P2.length), sub: high.length ? `${high.length} high` : "none high" },
         { id: "sg-spb", label: "Server per browser", value: ok(S.server_per_browser) ? (+S.server_per_browser).toFixed(1) + "×" : "—", sub: "should be ~1×",
-          help: "Purchases Meta gets from your server (Conversions API) for each one from the browser pixel. Set up and deduplicated, it is about 1×. 2× means Meta sees every purchase twice." },
+          help: "Server purchases per browser purchase. About 1× is right; 2× means Meta counts each sale twice." },
         { id: "sg-emq", label: "Purchase match", value: ok(pur.emq) ? (+pur.emq).toFixed(1) : "—", sub: pur.band ? `/10 · ${pur.band}` : "/10",
           help: "How well Meta can tie a purchase to a real person, 0 to 10. Under 6 is weak; 8 and up is great." },
       ],
@@ -125,7 +124,7 @@
     }));
     const n = (k) => parts.filter((p) => p.status === k).length;
     return K.card({ id: "checks", title: "Checks", span: 8, hero: true, sub: `${score}/100 · ${n("act")} fail · ${n("watch")} watch · ${n("ok")} pass`,
-      help: "Pixel, server events, deduplication, match quality, server counts, test sites, Meta against the store, reconciled totals and freshness. Each check counts by its weight; the strip shows where the 100 points went. A failing check opens its fix.",
+      help: "Each tracking check, scored by its weight out of 100. Click a failing check for its fix.",
       body: (b) => b.append(strip, list) });
   }
 
@@ -139,7 +138,7 @@
       { label: "Meta over-claimed", value: fmt.inr(m.over_claim || 0), sub: (m.over_claim || 0) > 0 ? "above the store" : "never above the store",
         help: "Rupees Meta credited above what the store actually sold, summed over the months it happened." },
       { label: "On blocked ads", value: ok(blocked) ? fmt.inr(blocked) : "—", sub: comp ? `7 days · ${comp.counts.BLOCK} of ${comp.checked} ads` : null,
-        help: "Spend in the last 7 days on live ads the ad check blocks (banned claims, offers with no live sale, insecure links)." },
+        help: "Last 7 days' spend on live ads the ad check blocks." },
       { label: "Test-site events", value: sig.test_sites && ok(sig.test_sites.share) ? fmt.pct(sig.test_sites.share) : "—", sub: sig.test_sites ? `${fmt.num(sig.test_sites.events)} of ${fmt.num(sig.test_sites.total)}` : null,
         help: "Purchase events that came from staging or local sites, not the live store." },
     ]));
@@ -198,7 +197,7 @@
       return h("li", null, b);
     })));
     return K.card({ id: "fixes", title: "Fix list", span: 12, sub: counts.map(([k, n]) => `${n} ${SEV[k].w.toLowerCase()}`).join(" · ") || null, body,
-      help: "Each problem the checks found, worst first, with who fixes it. Hover a title for the fix in one line; open it for the steps and copy it as a ticket. The agent never changes tracking settings itself." });
+      help: "Problems found, worst first. Open one for its steps and copy it as a ticket." });
   }
 
   /* ------------------------------------------------------------------ match quality per event */
@@ -222,7 +221,7 @@
     wrap.append(h("div", { class: "sg-emq-ax", "aria-hidden": "true" }, h("span"), h("span", { class: "sg-emq-ticks" },
       [0, 6, 8, 10].map((t) => h("i", { style: { left: t * 10 + "%" } }, String(t)))), h("span")));
     const card = K.card({ id: "emq", title: "Match quality", span: 4, sub: "0 to 10",
-      help: "How well Meta can tie each event to a real person, 0 to 10. Under 6 is weak; 8 and up is great. The shaded bands are weak, good and great. Hover a row for the customer keys sent." });
+      help: "How well Meta ties each event to a real person, 0 to 10. Under 6 is weak; 8 and up is great." });
     const body = card.querySelector(".k-body");
     const btn = tableToggle(body, wrap, () => ({ cols: [{ label: "Event" }, { label: "Score", n: true }, { label: "Band" }, { label: "Server share", n: true }, { label: "Deduplicated", n: true }],
       rows: (sig.events || []).map((e) => [e.event, ok(e.emq) ? e.emq : "—", e.band || "—", ok(e.server_coverage_pct) ? e.server_coverage_pct + "%" : "—", ok(e.dedupe_pct) ? e.dedupe_pct + "%" : "—"]) }));
@@ -237,7 +236,7 @@
     const S = sig.sources || {};
     const srv = +S.server || 0, brw = +S.browser || 0, tot = srv + brw;
     const card = K.card({ id: "events", title: "Purchase events", span: 4, sub: S.from ? `${dmy(S.from)} – ${dmy(S.to)}` : null,
-      help: "Purchases Meta received from the browser (pixel) and from the server (Conversions API). Set up and deduplicated, there should be about one server event per browser event. The dashed line is 1×." });
+      help: "Purchases Meta got from the browser and from your server. About one server event per browser event is right." });
     const body = card.querySelector(".k-body");
     if (!tot) { K.emptyState(body, { art: "plug", title: "No event counts pulled yet" }); return card; }
     const ratio = S.server_per_browser;
@@ -286,7 +285,7 @@
   }
   function adsCard(comp) {
     const card = K.card({ id: "ads", title: "Ad checks", span: 4,
-      help: "Every ad that spent in the last 7 days, run through Meta's advertising standards, the brand's banned claims, the sales calendar (offers only during a confirmed sale) and the landing page. One square per ad." });
+      help: "Every ad that spent in 7 days, checked against Meta's rules, your banned claims, sale dates and landing page." });
     const body = card.querySelector(".k-body");
     if (!comp) { K.emptyState(body, { art: "search", title: "Ad checks did not load" }); return card; }
     const C = comp.counts || { PASS: 0, WARN: 0, BLOCK: 0 };
@@ -313,13 +312,14 @@
   /* ------------------------------------------------------------------ Meta vs store by month */
   function gapCard(sig) {
     const M = (sig.months || []).slice(-13);
+    const more = (sig.months || []).length ? [K.details({ title: "Meta's share by month", sub: "Sales and orders", body: (b) => b.append(heatCard(sig)) }, "By orders")] : null;
     const box = h("div");
     const share = M.map((m) => (m.store_sales ? m.meta_value / m.store_sales : 0));
     const overN = M.filter((m) => m.over_claim > 0).length;
     const avg = share.length ? share.reduce((a, b) => a + b, 0) / share.length : null;
-    const card = K.card({ id: "gap", title: "Meta says vs store", span: 8, body: box,
+    const card = K.card({ id: "gap", title: "Meta says vs store", span: 8, body: box, tools: more,
       sub: M.length ? `avg ${fmt.pct(avg).replace(/\.\d+%/, "%")} · ${overN ? `${overN} month${overN > 1 ? "s" : ""} over` : "never over"}` : null,
-      help: "Each bar is what Meta credited to ads as a share of everything the store sold that month. Under the 100% line is normal (not every sale comes from Meta). A red bar means Meta claimed more than the till took." });
+      help: "Meta's claimed sales as a share of store sales, by month. A red bar means Meta claimed more than the store sold." });
     if (!M.length) { K.emptyState(box, { art: "chart", title: "No monthly comparison yet" }); return card; }
     K.charts.vbars(box, M.map((m, i) => ({ label: month(m.month), value: share[i], tone: share[i] > 1 ? "neg" : null,
       note: `Meta ${fmt.inr(m.meta_value)} · store ${fmt.inr(m.store_sales)} · ${m.meta_orders} of ${m.store_orders} orders` })),
@@ -331,7 +331,7 @@
     const M = sig.months || [];
     const box = h("div");
     const card = K.card({ id: "heat", title: "Meta's share by month", span: 12, body: box, sub: M.length ? `${M.length} months` : null,
-      help: "How much of the store Meta claims, month by month: its share of sales (rupees) and of orders. Darker claims more. A sudden jump with no change in ads usually means a tracking change, not better ads." });
+      help: "Meta's share of store sales and orders by month. A sudden jump often means a tracking change." });
     if (!M.length) { K.emptyState(box, { art: "chart", title: "No monthly comparison yet" }); return card; }
     const sales = M.map((m) => (m.store_sales ? m.meta_value / m.store_sales : null));
     const orders = M.map((m) => (ok(m.order_share_pct) ? m.order_share_pct / 100 : m.store_orders ? m.meta_orders / m.store_orders : null));
@@ -344,7 +344,7 @@
   function hostsCard(sig) {
     const T = sig.test_sites || {}, box = h("div");
     const card = K.card({ id: "hosts", title: "Where purchases fire", span: 4, body: box, sub: T.days ? `${T.days} days` : null,
-      help: "Purchase events by the site that sent them. Anything other than the live store (staging, localhost) is a test purchase Meta counts as real and learns from." });
+      help: "Purchase events by the site that sent them. Test sites teach Meta fake sales." });
     const hosts = Object.entries(T.hosts || {});
     if (!ok(T.total) || !T.total) { K.emptyState(box, { art: "plug", title: "No event hosts pulled yet" }); return card; }
     K.charts.donut(box, [{ name: "Live store", value: T.total - (T.events || 0), color: "var(--c2)" }, ...hosts.map(([k, v]) => ({ name: k, value: v, color: "var(--neg)" }))],
@@ -355,7 +355,7 @@
   /* ------------------------------------------------------------------ what Meta rewards now */
   function factsCard(k) {
     const card = K.card({ id: "facts", title: "What Meta rewards now", span: 12,
-      help: "The facts the agent works by, from Meta's own docs and the playbook cards, each checked against this brand's own numbers. The (i) on a row says why it matters and where it comes from.",
+      help: "The facts the agent works by, each checked against your numbers. A row's (i) says why.",
       sub: k && k.counts ? ["act", "watch", "ok"].filter((s2) => k.counts[s2]).map((s2) => `${k.counts[s2]} ${STATUS[s2].w.toLowerCase()}`).join(" · ") : null,
       tools: k && k.api && k.api.pinned ? [K.chip(`API ${k.api.pinned}`, "line")] : null });
     const body = card.querySelector(".k-body");
@@ -389,7 +389,7 @@
       },
     });
   }
-  function footRow(sig) {
+  function footRow(sig, kn) {
     const A = sig.attribution || [];
     const F = sig.freshness || {};
     const chip = (label, v) => h("span", { class: "sg-chip" }, h("span", null, label), h("b", { class: "num" }, v));
@@ -397,10 +397,10 @@
     b.addEventListener("click", () => openRefresh(sig));
     let att = null;
     if (A.length) { att = h("span", { class: "sg-chip" }, h("span", null, "Attribution"), h("b", null, A.map((a) => `${a.label} (${a.adsets})`).join(", ")));
-      K.tip(att, "The attribution window live ad sets count results with. The agent decides on 7-day click; 1-day view credit is shown, not trusted."); }
+      K.tip(att, "The window live ad sets count results with. The agent decides on 7-day click only."); }
     return h("div", { class: "sg-foot" },
       chip("Meta data to", dmy(F.meta_to)), chip("Orders to", dmy(F.orders_to)), chip("Tracking pulled", dmy(F.signal_pulled)), att,
-      h("span", { class: "grow" }), b);
+      h("span", { class: "grow" }), kn !== undefined ? K.details({ title: "What Meta rewards now", body: (el) => el.append(factsCard(kn)) }, "What Meta rewards") : null, b);
   }
 
   /* ------------------------------------------------------------------ screen */
@@ -415,8 +415,8 @@
     const sig = sR.value, kn = kR.status === "fulfilled" ? kR.value : null, comp = cR.status === "fulfilled" ? cR.value : null;
     el.replaceChildren(header(sig, comp));
     K.layout(el, "signals", [checksCard(sig), moneyCard(sig, comp), fixCard(sig), emqCard(sig), eventsCard(sig), adsCard(comp),
-      gapCard(sig), hostsCard(sig), heatCard(sig), factsCard(kn)]);
-    el.append(footRow(sig));
+      gapCard(sig), hostsCard(sig)]);
+    el.append(footRow(sig, kn));
   }
 
   window.SCREENS = window.SCREENS || [];

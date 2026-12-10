@@ -14,6 +14,7 @@ Known keys (anything else is dropped):
   rail         {"pinned": [screen id], "hidden": [screen id], "order": [screen id]}
   layout       {"<screen id>": {"order": [card id], "hidden": [card id]}}
   metrics      {"<screen id>": [metric id]}   the headline numbers the person chose for that screen, in their order
+  charts       {"<chart id>": [line id]}      the lines the person chose for one chart (K.chart), up to 6
 """
 
 from __future__ import annotations
@@ -78,6 +79,9 @@ def clean(d) -> dict:
     metrics = d.get("metrics")
     if isinstance(metrics, dict):
         out["metrics"] = {str(sid): _ids(v)[:12] for sid, v in list(metrics.items())[:MAX_IDS] if ID.match(str(sid))}
+    charts = d.get("charts")
+    if isinstance(charts, dict):
+        out["charts"] = {str(cid): _ids(v)[:6] for cid, v in list(charts.items())[:MAX_IDS] if ID.match(str(cid))}
     return out
 
 

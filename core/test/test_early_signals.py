@@ -295,7 +295,7 @@ def test_depth_not_pulled_is_missing_and_said_so(brand: Path) -> None:
     vd = r["data"]["video_depth"]
     assert vd["pulled"] is False and vd["since"] is None and vd["applies"] is True and vd["units_with_data"] == 0
     assert [x["id"] for x in vd["features"]] == ["p25_rate", "p50_rate", "p75_rate"]
-    assert {x["label"] for x in vd["features"]} == {"Plays watched to 25%", "Plays watched to 50%", "Plays watched to 75%"}
+    assert {x["label"] for x in vd["features"]} == {"Watched 25% of video", "Watched 50% of video", "Watched 75% of video"}
     shown = {s["feature"] for s in r["singles"]} | {c["feature"] for c in r["basic"]["correlations"]}
     assert not shown & set(E.DEPTH_FEATURES)
     assert not any(f.get("fixed") for f in (r["basic"]["flags"] or {}).get("rule", []))
@@ -326,7 +326,7 @@ def test_depth_shows_in_basic_and_advanced_like_hold_rate(deep_video: dict) -> N
     for f in E.DEPTH_FEATURES:
         assert f in singles and f in rows, f
         assert rows[f]["stage"] == "video" and rows[f]["unit"] == "pct" and rows[f]["label"] == E.FEAT[f][1]
-    assert rows["p75_rate"]["label"] == "Plays watched to 75%"
+    assert rows["p75_rate"]["label"] == "Watched 75% of video"
     assert set(deep_video["basic"]["dots"]["x"]) == set(rows)
 
 
@@ -340,12 +340,12 @@ def test_low_completion_is_always_a_red_flag_on_video_ads(deep_video: dict) -> N
     # the cut is the bottom quarter of the account's video ads being judged
     xs = np.array([v for v in deep_video["basic"]["dots"]["x"]["p75_rate"] if v is not None], dtype=float)
     assert lc["cut"] == pytest.approx(float(np.quantile(xs, 0.25)), abs=1e-4)
-    assert lc["text"].startswith("Plays watched to 75% ") and "always checked" in lc["text"]
+    assert lc["text"].startswith("Watched 75% of video ") and "always checked" in lc["text"]
     assert "\u2014" not in lc["text"]          # no em dashes
     # the units in the bottom quarter carry the flag
     low = int((xs <= lc["cut"]).sum())
     assert 0.2 * len(xs) <= low <= 0.3 * len(xs)
-    assert "plays watched to 75% is always one of them" in deep_video["basic"]["how"]
+    assert "watched 75% of video is always one of them" in deep_video["basic"]["how"]
     # other segments never get it: their units have no video numbers
     assert E._low_completion(pd.DataFrame({"p75_rate": np.linspace(0.05, 0.3, 30)}), np.arange(30.0), "all") is None
 

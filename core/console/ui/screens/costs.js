@@ -280,13 +280,13 @@
       (() => { const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }); s.innerHTML = '<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="8.5"/>'; return s; })(),
       "Edit log", S.data.log.length ? h("span", { class: "costs-n num" }, String(S.data.log.length)) : null);
     flowCard = K.card({ id: "split", title: "Where ₹100 of sales goes", span: 8, hero: true, cls: "costs-flow", sub: " ",
-      help: S.month ? `From the store's sales and orders over the chosen ${S.month.days} days and the per-order costs on file. Edit any cost below and the bars move before you save; a dashed box is the value before your edit. Hover a row for its ₹ a month.` : "No store sales in this window.",
+      help: S.month ? `Store sales and costs over the chosen ${S.month.days} days. Edit a cost below to preview it; dashed is the old value.` : "No store sales in this window.",
       tools: [rebuildPill],
       body: (b) => b.append(wf, h("div", { class: "costs-hero" },
-        h("span", { class: "costs-hero-l" }, "Gross profit a month", info(S.month ? `Store gross profit over the chosen ${S.month.days} days, scaled to 30 days. An edit shows its effect here before you save.` : "No store sales in this window.")),
+        h("span", { class: "costs-hero-l" }, "Gross profit a month", info(S.month ? `Store gross profit over the chosen ${S.month.days} days, scaled to 30 days. Edits preview here.` : "No store sales in this window.")),
         h("div", { class: "costs-hero-v" }, heroVal, heroDelta))) });
     mixCard = K.card({ id: "mix", title: "Cost mix", span: 4, body: mixBox, sub: " ",
-      help: "The same ₹100 of store sales as shares: product cost, tax in the price, delivery and payment fees, the losses after the sale that are switched on, and what the store keeps." });
+      help: "The same ₹100 of store sales as shares: product, tax, delivery, fees, losses and what the store keeps." });
     drawRebuild();
     drawFlow();
 
@@ -371,7 +371,7 @@
     }
 
     const editorCard = K.card({ id: "editor", title: "What feeds the split", span: 12, cls: "costs-ed",
-      help: "Edit what each product costs, the per-order costs and see the margins by category. Every edit previews on the waterfall before you save, applies from today unless you restate from a date (with a reason), and is logged.",
+      help: "Edit product and per-order costs, and see margins by category. Edits apply from today unless you restate, and are logged.",
       tools: [tabs, logBtn], body: body });
 
     // ------------------------------------------------------------ products
@@ -489,10 +489,8 @@
       const odd = pp.losses.filter((l) => l.on !== l.suggested).map((l) => l.label);
       const sub = mk ? `${MARKET_LABEL[mk] || mk}${pp.cod_share_pct != null ? ` · ${(+pp.cod_share_pct).toFixed(0)}% COD` : ""}${odd.length ? ` · ${odd.length} off default` : ""}` : null;
       const card = K.card({ id: "losses", title: "Losses after the sale", span: 12, cls: "costs-loss", sub,
-        help: "Money a paid order can still lose: COD orders that come back, returns, chargebacks, refunds where the item is kept. " +
-          "Each has its own switch. Off means it counts as zero in every profit number, the profit sent to Meta and the agent's advice. " +
-          "A switch applies to every day, past and future; a number applies from today unless you restate it." +
-          (odd.length ? ` Different from the ${MARKET_LABEL[mk] || mk} defaults: ${odd.join(", ")}.` : ""),
+        help: "Money a paid order can still lose: COD that comes back, returns, chargebacks, refunds. Off counts as zero everywhere." +
+          (odd.length ? ` Not the ${MARKET_LABEL[mk] || mk} default: ${odd.join(", ")}.` : ""),
         tools: [h("label", { class: "costs-loss-m" }, h("span", {}, "Market"), sel), useBtn,
           h("a", { class: "btn line sm", href: "#settings", title: "Tracking and Meta conversion settings" }, "Tracking Settings")],
         body: h("div", { class: "costs-loss-list", role: "list" }, pp.losses.map(lossRow)) });
@@ -809,5 +807,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "costs", label: "Costs", icon: ICON, render, dates: true, keywords: "cogs sku product cost shipping rto returns chargebacks losses",
-    about: "Where ₹100 of sales goes: tax, product cost, delivery, fees and the losses after the sale, down to what the store keeps and what is left after ads. Edit any cost and see its effect before you save; every edit is logged." });
+    about: "Where ₹100 of sales goes, down to what is left after ads. Edit any cost to preview it; every edit is logged." });
 })();

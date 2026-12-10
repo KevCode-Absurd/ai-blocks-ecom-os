@@ -25,8 +25,7 @@
   // red only for sold out; the rest are greys with a legend
   const FILL = { sold_out: "var(--neg)", low: "var(--c1)", healthy: "var(--c2)", slow: "var(--c4)", untracked: "var(--line-2)" };
   const ACT = { pause: "Pause ad", reduce: "Cut budget", reallocate_in: "Move budget in", slow_stock_push: "Push slow stock" };
-  const ABOUT = "Which ads pay to sell products that are sold out, running low or slow, and where that money should go instead. "
-    + "Days of cover = stock on hand (plus incoming that lands in time) ÷ units sold a day. Everything here is a proposal: dry run is on and nothing is sent to Meta.";
+  const ABOUT = "Which ads spend on sold-out, low or slow products, and where that money should go. Proposals only: nothing is sent to Meta.";
   const pct0 = (v) => fmt.pct(v).replace(/\.\d+%/, "%");
   const dot = (st) => h("i", { class: ["sk-st", "sk-" + st], "aria-hidden": "true" });
 
@@ -38,26 +37,19 @@
   }
 
   /* ------------------------------------------------------------ no source: one line, one button, a faint preview */
-  function emptyView(d, ctx) {
+  function emptyView(d, ctx, redraw) {
     const e = d.empty || {};
-    const how = [e.say, ...(e.how || [])].filter(Boolean).join(" ");
-    if (how) K.pageInfo({ title: "Stock", body: `${ABOUT} To start: ${how}` });
     const ghost = h("div", { class: "sk-ghost", "aria-hidden": "true" },
       [0.94, 0.72, 0.56, 0.4, 0.26].map((w, i) => h("div", { class: "sk-gr" }, h("i", { class: "sk-gl", style: { width: 40 + ((i * 37) % 50) + "%" } }),
         h("span", { class: "sk-gb", style: { width: (w * 100).toFixed(0) + "%" } },
           h("b", { class: "so", style: { flex: [0.5, 2.4, 0.3, 1, 0][i] } }), h("b", { class: "lo", style: { flex: 1 } }), h("b", { class: "he", style: { flex: 4 } }), h("b", { class: "sl", style: { flex: 1.2 } })))));
     const box = h("div", { class: "sk-emptyw" });
-    K.emptyState(box, { art: "box", title: e.title || "No stock source connected",
-      hint: e.say || "Connect stock to stop ad spend on sold-out products.",
-      action: { label: "Connect stock", onClick: () => ctx.go(e.link || "#sources") } });
-    const steps = h("ol", { class: "sk-steps" },
-      h("li", null, h("b", null, "1"), h("span", null, "Add stock.csv or a store")),
-      h("li", null, h("b", null, "2"), h("span", null, "Cover per product")),
-      h("li", null, h("b", null, "3"), h("span", null, "Sold-out spend flagged")));
-    if (e.how && e.how.length) K.tip(steps, e.how.join(" "));
+    const node = K.emptyState(box, { art: "box", title: e.title || "No stock source connected",
+      hint: "Stop ad spend on sold-out products." });
+    node.append(K.setup.button("shopify", { onDone: redraw }));
     return K.card({ id: "empty", title: "Spend by stock status", span: 12, hero: true, cls: "sk-emptyc",
-      help: "Once stock is connected, each ad set's spend is split by the stock status of what it sells. Red is money spent selling products that are sold out.",
-      body: (b) => b.append(h("div", { class: "sk-emptyg" }, ghost, box), steps) });
+      help: "Once stock is connected, each ad set's spend is split by the stock status of what it sells.",
+      body: (b) => b.append(h("div", { class: "sk-emptyg" }, ghost, box)) });
   }
 
   /* ------------------------------------------------------------ metric header */
@@ -82,7 +74,7 @@
       ],
       action: pull ? { label: "Pull stock now", onClick: pull } : null,
       more: { title: "How stock is read", body: (b) => b.append(h("section", { class: "dr-sec" }, h("h3", null, "Method"), h("p", null, d.method)),
-        h("section", { class: "dr-sec" }, h("h3", null, "Source"), h("p", null, `${d.route === "csv" ? "CSV file" : d.route} · ${d.file || ""} · updated ${String(d.stock_updated || "").replace("T", " ")}. Sales and spend to ${fmt.date(d.data_to || d.as_of, { year: true })}.`))) },
+        h("section", { class: "dr-sec" }, h("h3", null, "Source"), h("p", null, `${d.route === "csv" ? "CSV file" : d.route} · updated ${String(d.stock_updated || "").replace("T", " ")}. Sales and spend to ${fmt.date(d.data_to || d.as_of, { year: true })}.`))) },
     });
   }
 
@@ -143,7 +135,7 @@
     setTimeout(paint, 80);   // a background tab paints no frames
     if ("ResizeObserver" in window) new ResizeObserver(() => paint()).observe(box);
     return K.card({ id: "lead", title: "Spend by stock status", span: 8, hero: true, sub: `${d.knobs.spend_days} days · top ${sets.length} ad sets`, tools: [tableBtn],
-      help: "Each bar is an ad set's spend, split by the stock status of the products its ads sell. Red is spend on products that are sold out. An ad's products come from your map (inputs/ad_products.csv), its own orders, its name, or your sales mix for catalogue ads.",
+      help: "Each bar is an ad set's spend, split by the stock status of what its ads sell. Red is spend on sold-out products.",
       body: (b) => b.append(h("ul", { class: "legend" }, KEYS.map((k) => h("li", null, h("i", { class: "k box", style: { background: FILL[k] } }), d.labels[k]))), box) });
   }
 
@@ -161,7 +153,7 @@
     const k = d.knobs, box = h("div");
     const rows = (d.products || []).filter((r) => r.tracked && ok(r.cover_days) && +r.cover_days > 0);
     const card = K.card({ id: "cover", title: "Days of cover", span: 6, body: box, sub: `${rows.length} products`,
-      help: `How many days each product's stock lasts at its current sell rate. Red bars run out within ${k.low_cover_days} days; past ${k.slow_cover_days} days it is slow stock. Sold-out products and products with no sales are left out.` });
+      help: `Days each product's stock lasts at today's sell rate. Red runs out within ${k.low_cover_days} days; past ${k.slow_cover_days} days is slow.` });
     if (rows.length < 3) { K.emptyState(box, { art: "chart", title: "Not enough products with sales" }); return card; }
     K.charts.hist(box, rows.map((r) => ({ value: +r.cover_days, label: r.product_name || r.sku })), { fmt: (v) => fmt.num(Math.round(v)), xLabel: "Days of cover", unit: "products",
       split: k.low_cover_days, splitLabel: `Under ${k.low_cover_days} days`, marks: [{ value: k.low_cover_days, label: "low" }, { value: k.slow_cover_days, label: "slow" }],
@@ -173,7 +165,7 @@
     const box = h("div");
     const rows = (d.products || []).filter((r) => r.tracked && ok(r.margin) && ok(r.cover_days) && +r.cover_days > 0);
     const card = K.card({ id: "margin", title: "Margin by cover", span: 6, body: box,
-      help: "Each dot is a product: right has more days of stock, higher earns more on each sale, bigger holds more stock value. High margin with long cover is the stock to push; a red dot runs out soon and needs no extra ad money." });
+      help: "Each dot is a product; bigger holds more stock value. Push high margin with long cover. Red runs out soon." });
     if (rows.length < 3) { K.emptyState(box, { art: "chart", title: "Not enough products with a margin" }); return card; }
     K.charts.scatter(box, rows.map((r) => ({ x: +r.cover_days, y: +r.margin, r: Math.max(1, +r.stock_value || 1), label: r.product_name || r.sku,
       tone: r.status === "low" ? "neg" : "pos" })),
@@ -191,7 +183,7 @@
       save.disabled = true;
       try {
         const r = await ctx.api("/api/stock/propose", { method: "POST", body: {} });
-        window.UI.toast(`${r.saved} proposals saved to ${r.file}. Dry run: nothing goes to Meta.`, "ok");
+        window.UI.toast(`${r.saved} proposals saved as tickets. Dry run: nothing goes to Meta.`, "ok");
       } catch (e) { window.UI.toast(e.message, "err"); }
       save.disabled = false;
     });
@@ -209,7 +201,7 @@
         h("td", { class: "n", "data-label": "Daily budget" }, ok(t.proposed_daily_budget) ? `${fmt.inr(t.current_daily_budget)} → ${fmt.inr(t.proposed_daily_budget)}` : "—"),
         h("td", { class: "sk-why", "data-label": "Why" }, K.help({ title: ACT[t.action] || t.action, body: [t.why, t.rollback_trigger ? `Back out: ${t.rollback_trigger}` : ""].filter(Boolean).join(" ") }))))))));
     return K.card({ id: "proposals", title: "Proposals", span: 12, sub: items.length ? `${items.length} · dry run` : "dry run", tools: items.length ? [save] : null, body,
-      help: "What the agent would change, from stock and margin. Each is a proposal only: dry run is on, and nothing is sent to Meta. Saving writes them to outputs/stock/tickets.json. The (i) on a row says why." });
+      help: "What the agent would change, from stock and margin. Proposals only: nothing is sent to Meta. A row's (i) says why." });
   }
 
   /* ------------------------------------------------------------ products */
@@ -258,7 +250,7 @@
     else K.charts.bars(body, s.map((x) => ({ label: x.name, value: x.count, title: ok(x.margin_from) ? `margin ${fmt.pct(x.margin_from)} to ${fmt.pct(x.margin_to)}` : x.note || "" })),
       { fmt: (v) => fmt.num(v), labelCol: "Product set", valueCol: "Products", label: "Products per suggested set" });
     return K.card({ id: "sets", title: "Product sets", span, sub: "catalogue ads",
-      help: "In-stock products split into your own margin thirds, plus the slow stock. Make each a product set in Commerce Manager (filter: retailer ID is any of the list) and point catalogue ads at the high-margin set first.",
+      help: "In-stock products by margin third, plus slow stock. Make each a product set and aim catalogue ads at the high set first.",
       tools: s.length ? [h("a", { class: "btn line sm", href: "/api/stock/sets.csv", download: "" }, "Download CSV")] : null, body });
   }
 
@@ -269,7 +261,7 @@
     const box = h("div", { class: "sk-cat" });
     const sub = h("span");
     const card = K.card({ id: "catalog", title: "Sold out but still advertised", span: 12, sub, body: box,
-      help: { body: "Catalogue ads that still show sold-out products, and ads whose link goes to a sold-out page, with the last 7 days' spend on them. Hide takes the products out of the catalogue, so no catalogue ad shows them; Show again puts back only products the agent hid. The source column says what decided each verdict: your stock, the product page, or Meta's catalogue.", more: "sold-out-advertised" } });
+      help: { body: "Ads still showing sold-out products or pages, with 7 days' spend. Hide takes them out of the catalogue; Show again puts back what the agent hid.", more: "sold-out-advertised" } });
     box.append(h("div", { class: "sk-cat-load", "aria-busy": "true" }, "Checking…"));
     ctx.api("/api/desk/catalog-stock").then((d) => fillCatalog(box, sub, d, ctx, redraw),
       (e) => { box.replaceChildren(); K.emptyState(box, { art: "box", title: "Could not read the catalogue check: " + e.message }); });
@@ -295,8 +287,8 @@
     window.UI.modal({
       title: `${word} ${n} product${n === 1 ? "" : "s"}`,
       body: (b) => {
-        b.append(h("p", null, live ? "Live: this changes your Meta catalogue now, then reads it back to check."
-          : "Dry run: nothing changes in Meta. The plan is written down."));
+        b.append(h("p", null, live ? "Live: changes your Meta catalogue now, then checks it."
+          : "Dry run: nothing changes in Meta."));
         b.append(h("ul", { class: "sk-cat-ul" }, rows.slice(0, 12).map((r) => h("li", null, r.name, h("small", null, ` ${r.retailer_id}`))),
           n > 12 ? h("li", null, `and ${n - 12} more`) : null));
       },
@@ -334,14 +326,14 @@
       rd.onload = async () => {
         try {
           const r = await ctx.api("/api/desk/catalog-stock/upload", { method: "POST", body: { name: f.name, data: String(rd.result).split(",").pop() } });
-          window.UI.toast(`Saved ${fmt.num(r.skus)} SKUs (${fmt.num(r.sold_out)} sold out) as ${r.file}.`, "ok"); redraw();
+          window.UI.toast(`Saved ${fmt.num(r.skus)} SKUs (${fmt.num(r.sold_out)} sold out).`, "ok"); redraw();
         } catch (e) { window.UI.toast(e.message, "err"); }
       };
       rd.readAsDataURL(f);
     });
     const up = h("div", { class: "sk-conn-o", "data-role": "owner" }, h("b", null, "Upload a stock file"), h("small", null, "CSV or Excel"),
       h("span", { class: "sk-conn-r" }, pick, fname), file);
-    K.tip(up, `Any column names: it needs ${c.upload ? c.upload.needs : "a SKU and a stock column"}. Saved as inputs/stock.csv.`);
+    K.tip(up, `Any column names: it needs ${c.upload ? c.upload.needs : "a SKU and a stock column"}.`);
     // 2 link: a shared file that refreshes itself
     const url = h("input", { type: "url", placeholder: "https://docs.google.com/spreadsheets/d/…", "aria-label": "Link to the stock file", class: "sk-url" });
     const go = h("button", { type: "button", class: "btn line sm" }, "Link");
@@ -359,9 +351,11 @@
     const sel = h("select", { "aria-label": "Store" }, routes.map((r) => h("option", { value: r.route }, r.label)));
     const dom = h("input", { type: "text", placeholder: "yourshop.myshopify.com", "aria-label": "Shop address", class: "sk-url" });
     const keys = h("small", { class: "sk-keys" });
+    // keys never show here: a store with keys missing gets the one Set up button (Shopify), else a short note
     const showKeys = () => {
       const r = routes.find((x) => x.route === sel.value);
-      keys.textContent = r ? `Keys go in ${r.env_file} only: ${r.keys.map((k) => k.name + (k.set ? " (set)" : "")).join(", ")}` : "";
+      const missing = r && (r.keys || []).some((k) => !k.set);
+      keys.replaceChildren(!missing ? "" : r.route === "shopify_api" ? K.setup.button("shopify", { onDone: redraw }) : "Store keys needed");
     };
     sel.addEventListener("change", showKeys);
     showKeys();
@@ -371,7 +365,8 @@
       try {
         const r = await ctx.api("/api/desk/catalog-stock/store", { method: "POST", body: { route: sel.value, domain: dom.value.trim() } });
         const miss = (r.env || []).filter((k) => !k.set).map((k) => k.name);
-        window.UI.toast(miss.length ? `Saved. Now put ${miss.join(", ")} in ${r.env_file}, then Pull stock now.` : "Connected. Pull stock now on this screen.", "ok"); redraw();
+        window.UI.toast(miss.length ? "Saved. Now set up the store keys." : "Connected. Pull stock now on this screen.", "ok");
+        if (miss.length && sel.value === "shopify_api") K.setup.open("shopify", { onDone: redraw }); else redraw();
       } catch (e) { window.UI.toast(e.message, "err"); st.disabled = false; }
     });
     const so = h("div", { class: "sk-conn-o", "data-role": "owner" }, h("b", null, "Connect the store"), h("small", null, "read only"), h("span", { class: "sk-conn-r" }, sel, dom, st), keys);
@@ -399,7 +394,7 @@
       text = `${pl(back.length, "product")} the agent hid ${back.length === 1 ? "is" : "are"} back in stock.`;
       act = { label: `Show again ${back.length}`, onClick: () => confirmApply(ctx, d, "show", back, redraw) };
     } else if (d.has_catalogue && !catalogRead(d)) {
-      text = "Your catalogue ads have not been read yet. The next Meta data pull reads them.";
+      text = "Catalogue ads not read yet; the next pull reads them.";
     } else if (d.has_catalogue) {
       verdict = "good";
       text = "Nothing sold out is being advertised.";
@@ -455,7 +450,7 @@
         cb.disabled = false;
       });
       const lab = h("label", { class: "sk-auto", "data-role": "owner" }, cb, " ", d.auto.label);
-      K.tip(lab, { body: "Off by default. When on, the nightly run hides sold-out products and shows the ones it hid again when back in stock, and logs a ticket each time.", more: "catalog-auto" });
+      K.tip(lab, { body: "Off by default. When on, each night it hides sold-out products and shows them again when back.", more: "catalog-auto" });
       tools.append(lab);
     }
     if (tools.childElementCount) box.append(tools);
@@ -485,8 +480,8 @@
       box.append(e);
     }
     if (d.connect) {
-      const note = h("p", { class: "sk-cat-note" }, "Verdicts come from product pages and Meta's catalogue. Connect your stock to make them exact:");
-      K.tip(note, { body: d.note || "", more: "stock-connect" });
+      const note = h("p", { class: "sk-cat-note" }, "Connect your stock for exact verdicts:");
+      K.tip(note, { body: d.note || "Verdicts now come from product pages and Meta's catalogue.", more: "stock-connect" });
       box.append(note, connectBox(d, ctx, redraw));
     }
   }
@@ -495,11 +490,11 @@
     el.replaceChildren();
     el.classList.add("sk-scr");
     const redraw = () => render(el, ctx);
-    if (!d.configured) { K.layout(el, "stock-empty", [catalogCard(ctx, redraw), emptyView(d, ctx)], { edit: false }); return; }
+    if (!d.configured) { K.layout(el, "stock-empty", [catalogCard(ctx, redraw), emptyView(d, ctx, redraw)], { edit: false }); return; }
     let pull = null;
     if (d.route !== "csv") pull = async (e) => {
       const b = e && e.currentTarget; if (b) b.disabled = true;
-      try { const r = await ctx.api("/api/stock/pull", { method: "POST", body: {} }); window.UI.toast(`Read ${r.skus || 0} SKUs into ${r.file || "inputs/stock.csv"}.`, "ok"); render(el, ctx); }
+      try { const r = await ctx.api("/api/stock/pull", { method: "POST", body: {} }); window.UI.toast(`Read ${r.skus || 0} SKUs.`, "ok"); render(el, ctx); }
       catch (err) { window.UI.toast(err.message, "err"); if (b) b.disabled = false; }
     };
     el.append(header(d, pull));

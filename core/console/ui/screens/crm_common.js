@@ -82,11 +82,11 @@
         const msg = h("textarea", { class: "field crm-msg", rows: 8, "aria-label": "Draft message" }, message || "");
         el.append(
           h("div", { class: "crm-row" }, inp, h("button", { class: "btn line sm", type: "button", onclick: () => copy(inp.value, "Link copied") }, "Copy link")),
-          h("small", { class: "muted" }, `Works until ${when(expires_at)}. Making a new link stops this one.`),
-          local_only ? h("p", { class: "crm-warn", role: "note" }, h("b", null, "This link only works on this computer. "),
-            "Set a public web address in CRM settings (for example your Cloudflare tunnel) so the client can open it.") : null,
+          h("small", { class: "muted" }, `Works until ${when(expires_at)}. A new link stops this one.`),
+          local_only ? h("p", { class: "crm-warn", role: "note" }, h("b", null, "This link only works on this computer."), " ",
+            K().help("Set a public web address in CRM settings so the client can open it.")) : null,
           note ? h("p", { class: "crm-note" }, note) : null,
-          h("label", { class: "crm-lab" }, "Draft message (not sent: copy it into your email or chat)"),
+          h("label", { class: "crm-lab" }, "Draft message ", K().help("Not sent. Copy it into your email or chat.")),
           msg,
           h("div", { class: "crm-row end" }, h("button", { class: "btn line sm", type: "button", onclick: () => copy(msg.value, "Message copied") }, "Copy message")));
       },
@@ -94,8 +94,8 @@
     });
   }
 
-  function field(lab, input, hint) {
-    return h("label", { class: "crm-f" }, h("span", null, lab), input, hint ? h("small", { class: "muted" }, hint) : null);
+  function field(lab, input, hint, help) {
+    return h("label", { class: "crm-f" }, h("span", null, lab, help ? [" ", K().help(help)] : null), input, hint ? h("small", { class: "muted" }, hint) : null);
   }
   const sel = (opts, cur, attrs) => h("select", { class: "field", ...(attrs || {}) },
     opts.map((o) => h("option", { value: o.id, selected: o.id === cur || null }, o.label)));
@@ -153,7 +153,7 @@
             v.deal_value = v.deal_value === "" ? null : +v.deal_value;
             if (!L.id) delete v.lost_reason;
             const r = L.id ? await post("lead/update", { id: L.id, patch: v }) : await post("lead/add", { lead: v });
-            UIx().toast(L.id ? "Saved." : r.merged ? "Matched an existing lead by email or domain: added the new details to it." : "Lead added.");
+            UIx().toast(L.id ? "Saved." : r.merged ? "Matched an existing lead: details added." : "Lead added.");
             done = true; resolve(r.lead);
           } }],
       });
@@ -163,19 +163,19 @@
   }
 
   const IMPORTS = [
-    { id: "csv", label: "Leads CSV", hint: "Any sheet with columns like brand, name, email, phone, website, source, value, next step, date.", file: ".csv,.tsv,.txt" },
-    { id: "calendly_csv", label: "Calendly CSV", hint: "Calendly > Scheduled events > Export. Bookings become calls; no-shows are marked.", file: ".csv" },
-    { id: "calendly_json", label: "Calendly webhook body", hint: "Paste one invitee.created or invitee.canceled body (or a list). For live bookings, see Settings > webhooks.", file: ".json" },
-    { id: "ics", label: "Google Calendar file", hint: "Google Calendar > Settings > Import and export > Export, or any .ics file. Read only. Calls with guests outside your domain become leads.", file: ".ics" },
-    { id: "ics_url", label: "Google Calendar feed", hint: "The calendar's secret address in iCal format (read only). Left empty, the GCAL_ICS_URL in agency/.env is used.", url: true },
-    { id: "meta_csv", label: "Meta lead form CSV", hint: "Meta Business Suite > Instant forms > Download leads. UTF-16 files are fine.", file: ".csv,.tsv,.txt" },
-    { id: "meta_json", label: "Meta lead webhook body", hint: "Paste a leadgen webhook body or one lead's field data. Read only.", file: ".json" },
+    { id: "csv", label: "Leads CSV", hint: "Any sheet with brand, name, email, phone and similar columns.", file: ".csv,.tsv,.txt" },
+    { id: "calendly_csv", label: "Calendly CSV", hint: "Calendly > Scheduled events > Export. Bookings become calls.", file: ".csv" },
+    { id: "calendly_json", label: "Calendly webhook body", hint: "Paste one booking or cancel body, or a list.", file: ".json" },
+    { id: "ics", label: "Google Calendar file", hint: "Any calendar export file. Outside guests become leads.", file: ".ics" },
+    { id: "ics_url", label: "Google Calendar feed", hint: "The calendar's secret iCal address. Read only.", url: true },
+    { id: "meta_csv", label: "Meta lead form CSV", hint: "Instant forms > Download leads, from Meta Business Suite.", file: ".csv,.tsv,.txt" },
+    { id: "meta_json", label: "Meta lead webhook body", hint: "Paste a lead webhook body or one lead's fields.", file: ".json" },
   ];
 
   /** The import drawer: pick a kind, drop or paste. onDone(result) after each import. */
   function importDrawer(onDone) {
     UIx().drawer({
-      title: "Bring in leads", sub: "Read only. Same email, then same web domain, merges into one lead.",
+      title: "Bring in leads", sub: "Same email or web domain merges into one lead.",
       body: (el) => {
         el.classList.add("crm-imp");
         let kind = IMPORTS[0];
@@ -280,18 +280,18 @@
             field("Meta Business ID", f.meta_business_id, "Clients add this as a partner"), field("Currency", f.currency, "Three letters, like INR or USD"),
             field("High value from", f.high_value_at, "Monthly value for the High value filter"), field("Team", f.team, "Names, comma between"),
             field("Signing link days", f.sign_days), field("Access link days", f.onboard_days)),
-          field("Public web address", f.public_url, "Where clients open signing and access pages, for example a Cloudflare tunnel to this console. Must start with https://. Without it, links only work on this computer."),
-          field("Sales reps", f.reps, "One a line: name, email, and manager for those who see every call. A rep signed in with that email sees only their own calls."),
-          field("Other agencies to listen for", f.competitors, "Names, comma between. Calls that mention them are marked."),
+          field("Public web address", f.public_url, "Must start with https://",
+            "Where clients open signing and access pages. Without it, links only work on this computer."),
+          field("Sales reps", f.reps, "One a line: name, email, manager",
+            "Add manager for those who see every call. A rep sees only their own calls."),
+          field("Other agencies to listen for", f.competitors, "Names, comma between", "Calls that mention them are marked."),
           h("div", { class: "crm-row end" }, save),
-          h("h3", { class: "crm-h3" }, "Keys in agency/.env"),
-          h("p", { class: "muted crm-small" }, "Set or not. The console never shows a key. Add them to agency/.env yourself, then reload."),
-          h("ul", { class: "crm-keys" }, Object.entries(keys).map(([k, on]) => h("li", null, h("code", null, k), on ? K().chip("Set", "good") : K().chip("Not set", "line")))),
+          h("h3", { class: "crm-h3" }, "Call and calendar keys"),
+          h("p", { class: "muted crm-small" }, `${Object.values(keys).filter(Boolean).length} of ${Object.keys(keys).length} set `,
+            K().help("Recorder, calendar and lead keys. Added in advanced setup. The console never shows a key.")),
           h("h3", { class: "crm-h3" }, "Live bookings and leads (optional)"),
-          h("p", { class: "muted crm-small" },
-            "Calendly webhook: point it at <public address>/p/hook/calendly and put its signing key in CALENDLY_WEBHOOK_SIGNING_KEY. ",
-            "Meta lead forms: point the app's leadgen webhook at <public address>/p/hook/meta, with META_WEBHOOK_VERIFY_TOKEN and META_APP_SECRET. ",
-            "Add META_LEADS_ACCESS_TOKEN (leads_retrieval, read only) so each lead's answers are fetched. Without these, use the CSV imports."));
+          h("p", { class: "muted crm-small" }, "Without webhooks, use the CSV imports. ",
+            K().help(`Calendly webhook: ${S.public_url || "<public address>"}/p/hook/calendly. Meta lead forms: ${S.public_url || "<public address>"}/p/hook/meta. Their keys go in advanced setup.`)));
       },
     });
   }
@@ -300,7 +300,7 @@
 
   function notAgency(el, msg) {
     K().emptyState(el, { art: "plug", title: "Clients and pipeline is for agency installs",
-      hint: msg || "This install runs one brand. Your access checklist is on the Checklist screen.",
+      hint: msg || "This install runs one brand.",
       action: { label: "Open the checklist", href: "#access" } });
   }
 

@@ -31,9 +31,9 @@
     early: "Not much data yet. Off by default.",
   };
   const MODE = {
-    read: { chip: "Dry run", line: "Dry run: nothing changes in Meta. Each change is written down as a plan.", more: "dry-run" },
-    draft: { chip: "Draft", line: "Draft: budget and placement changes are staged in Meta, not published. Pauses need Publish.", more: "dry-run" },
-    publish: { chip: "Live", line: "Live: these changes go to Meta now, one after another, and are checked after.", more: "your-click" },
+    read: { chip: "Dry run", line: "Dry run: nothing changes in Meta, it is only planned.", tip: "Nothing changes in Meta. Each change is written down as a plan.", more: "dry-run" },
+    draft: { chip: "Draft", line: "Draft: changes are staged in Meta, not published.", tip: "Budget and placement changes are staged in Meta, not published. Pauses need Publish.", more: "dry-run" },
+    publish: { chip: "Live", line: "Live: changes go to Meta now and get checked.", tip: "These changes go to Meta now, one after another, and are checked after.", more: "your-click" },
   };
   const GUIDE = {
     budget: { more: "lever-budget" }, pause: { more: "lever-pause" }, restart: { more: "lever-restart" },
@@ -61,7 +61,7 @@
       case "exclude_placement": return `Stop showing ${camp || "this campaign"} on ${n} (every live ad set)`;
       case "shift_budget": return `Move ${money(value)} a day from ${lv.from_name} to ${n}`;
       case "test": return `Save "${n}" as a test idea`;
-      case "catalog_hide": return `Hide ${n} in the catalogue: no catalogue ad shows them until you show them again`;
+      case "catalog_hide": return `Hide ${n} in the catalogue until you show them again`;
       case "catalog_show": return `Show ${n} again in the catalogue`;
       default: return `${verb(lv)}: ${n}`;
     }
@@ -96,12 +96,12 @@
       box.disabled = true;
       try {
         await UI.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on: box.checked } });
-        UI.toast(box.checked ? "On: every night it hides sold-out products and shows them again when back." : "Off: nothing changes without your click.", "ok");
+        UI.toast(box.checked ? "On: sold-out products hide and return each night." : "Off: nothing changes without your click.", "ok");
       } catch (e) { box.checked = !box.checked; UI.toast(e.message, "err"); }
       box.disabled = false;
     });
     const lab = h("label", { class: "lv-auto", "data-role": "owner" }, box, " ", lv.auto.label);
-    K().tip && K().tip(lab, { body: "Off by default. When on, the nightly run hides sold-out products and shows ours again by itself, and logs a ticket each time.", more: "catalog-auto" });
+    K().tip && K().tip(lab, { body: "Off by default. When on, each night hides sold-out products, shows them when back, and logs a ticket.", more: "catalog-auto" });
     return lab;
   }
 
@@ -261,7 +261,7 @@
       const n = chosen().length;
       const m = data.mode && MODE[data.mode.mode];
       const modeChip = m ? h("span", { class: ["lv-mode", data.mode.mode] }, m.chip) : null;
-      if (modeChip && K().tip) K().tip(modeChip, { body: m.line, more: m.more });
+      if (modeChip && K().tip) K().tip(modeChip, { body: m.tip || m.line, more: m.more });
       const apply = h("button", { type: "button", class: "btn primary lv-apply", disabled: !n }, n ? `Apply ${n} selected` : "Apply");
       apply.addEventListener("click", () => confirm());
       const skipAll = h("button", { type: "button", class: "btn text lv-skipall" }, "Skip all");
@@ -313,7 +313,7 @@
         body: (b) => {
           b.classList.add("lv-sheet");
           const modeLine = h("p", { class: ["lv-sheet-mode", data.mode && data.mode.mode] }, h("span", { class: ["lv-mode", data.mode && data.mode.mode] }, m.chip), " ", m.line.replace(/^[^:]+: (.)/, (_, c) => c.toUpperCase()));
-          if (K().help) modeLine.append(" ", K().help({ body: m.line, more: m.more }));
+          if (K().help) modeLine.append(" ", K().help({ body: m.tip || m.line, more: m.more }));
           const ol = h("ol", { class: "lv-sheet-list" });
           for (const lv of picks) {
             const st = state.get(lv.id);

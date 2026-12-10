@@ -75,19 +75,19 @@
     return Kit.takeaway({
       verdict: !Z ? "neutral" : bad ? "bad" : "good",
       status: !Z ? "No ads to read" : bad ? `${pct0(killShare)} of spend in Kill` : "Healthy split",
-      say: Z ? `${Z.kill.ads} ${Z.kill.ads === 1 ? "ad" : "ads"} and ${fmt.inr(Z.kill.spend)} past the cut line. Scale holds ${fmt.pct(Z.scale.share_of_spend)}. In a healthy account, ${KS.healthy}.` : null,
+      say: Z ? `${Z.kill.ads} ${Z.kill.ads === 1 ? "ad" : "ads"} and ${fmt.inr(Z.kill.spend)} past the cut line. Scale holds ${fmt.pct(Z.scale.share_of_spend)}.` : null,
       notes: errs,
       numbers: [
         Z ? { id: "ls-kill", label: "Spend in Kill", value: pct0(killShare), sub: `${Z.kill.ads} ads · ${fmt.inr(Z.kill.spend)}`,
-          help: "Share of prospecting spend on ads past the cut line: their CPA is too high to be an ad that is really at target." } : null,
+          help: "Share of prospecting spend on ads past the cut line. Their CPA is too high to be at target." } : null,
         Z ? { id: "ls-scale", label: "Spend in Scale", value: pct0(Z.scale.share_of_spend), sub: `${Z.scale.ads} ads`,
           help: `Share of prospecting spend on ads proven better than target. Healthy: ${KS.healthy}.` } : null,
         ok(Lr.step_pct) ? { id: "ls-step", label: "Scale step", value: `+${Lr.step_pct}%`, sub: Lr.source === "account" ? (Lr.firm ? "learned · firm" : "learned · not firm") : "default",
           help: Lr.why || "The budget raise the agent uses when it scales an ad set." } : null,
         A ? { id: "ls-never", label: "Never tried", value: `${never}/${A.coverage.length}`, sub: "audience types",
-          help: "Audience types and settings this account has never spent on. Hover a square in Audience coverage for the test to run." } : null,
+          help: "Audience types this account has never spent on. Audience coverage shows the test to run." } : null,
         E && E.heat ? { id: "ls-firm", label: "Firm creative cells", value: String(firmAll), sub: `${fmt.num(E.ads_with_labels)} labelled ads`,
-          help: "Element × age-gender cells whose 90% range is clear of the group's average and that pass the false-discovery check." } : null,
+          help: "Creative and age-gender cells clearly above or below the group's average." } : null,
       ].filter(Boolean),
       action: { label: "Recompute", onClick: recompute },
     });
@@ -157,8 +157,7 @@
     const tbl = tableBtn(box, () => ({ cols: [{ label: "Ad" }, { label: "Zone" }, { label: "Spend", n: true }, { label: "Purchases", n: true }, { label: "CPA", n: true }, { label: "ROAS", n: true }],
       rows: KS.ads.slice().sort((a, b) => b.spend - a.spend).map((a) => [a.ad, ZW[a.zone] || a.zone, fmt.inr(a.spend), fmt.num(a.purchases), a.cpa ? fmt.inr(a.cpa) : "—", fmt.roas(a.roas, { exact: true })]) }));
     return Kit.card({ id: "ks", title: "Kill or scale", span: 8, hero: true, sub: `${KS.ads.length} ads · ${KS.days || ""} days`, tools: [tbl],
-      help: `Each bubble is one prospecting ad (bigger = more spend), ${fmt.date(KS.window[0])} to ${fmt.date(KS.window[1])}. Target CPA ${fmt.inr(KS.target_cpa)} comes from the ${KS.target_source}${KS.target_roas ? " " + fmt.roas(KS.target_roas, { exact: true }) : ""}. ` +
-        `The cut line is the CPA where an ad truly at target would have under a ${Math.round((1 - KS.certainty) * 100)}% chance of so few purchases; the scale line is where it would have under a ${Math.round((1 - KS.certainty) * 100)}% chance of so many. In between: not sure yet, keep spending. An ad with no purchase is cut after ${fmt.inr(KS.no_purchase_kill_spend)}.`,
+      help: `Each bubble is one prospecting ad; bigger means more spend. Above the cut line: kill. Below the scale line: scale. Between: keep testing.`,
       body: (b) => b.append(legend, box) });
   }
 
@@ -194,9 +193,9 @@
     return out;
   }
   const EFFECT = {
-    budget: { label: "Budget steps", ci: "90%", what: "net ROAS change after the step", help: "Net change in ROAS in the 3 days after a budget change, against the week before, net of the rest of the account. Median per step size, bar = 90% range." },
-    audience: { label: "Audiences", ci: "95%", what: "ROAS change per doubling of spend", help: "What doubling an ad set's weekly spend does to its ROAS, per audience type. Bar = 95% range." },
-    creative: { label: "Creative", ci: "90%", what: "earned per ₹ vs the group's average ad", help: "Firm element × age-gender cells: what ads with this element earned per rupee against all ads shown to the same group (0% = average). Bar = 90% range." },
+    budget: { label: "Budget steps", ci: "90%", what: "net ROAS change after the step", help: "ROAS change in the 3 days after a budget step." },
+    audience: { label: "Audiences", ci: "95%", what: "ROAS change per doubling of spend", help: "What doubling spend does to ROAS, per audience type." },
+    creative: { label: "Creative", ci: "90%", what: "earned per ₹ vs the group's average ad", help: "What ads with an element earned per rupee, against the group's average." },
   };
   let effKind = null;
   function effectsCard(d) {
@@ -251,7 +250,7 @@
     const tbl = tableBtn(box, () => ({ cols: [{ label: "Lesson" }, { label: "Effect", n: true }, { label: "Low", n: true }, { label: "High", n: true }, { label: "Firm" }, { label: "Based on" }],
       rows: R[effKind].map((r) => [r.full || r.label, pct(r.v), pct(r.lo), pct(r.hi), r.firm ? "yes" : "no", r.n]) }));
     const card = Kit.card({ id: "effects", title: "Effect sizes", span: 8, sub: EFFECT[effKind].what, tools: [seg.el, tbl],
-      help: { title: "Effect sizes with intervals", body: Object.values(EFFECT).map((e) => `${e.label}: ${e.help}`).join(" ") + " Bars that clear the zero line with their whole range are firm." },
+      help: "What each lesson changed. A bar whose whole range clears zero is firm.",
       body: (b) => b.append(head, box) });
     paint();
     return card;
@@ -305,7 +304,7 @@
         ok(b.marginal_roas) ? fmt.roas(b.marginal_roas, { exact: true }) : "—", ok(b.share_held) ? fmt.pct(b.share_held) : "—"]) }));
     return Kit.card({ id: "budget", title: "Budget steps", span: 6, tools: [tbl],
       sub: ok(Lr.step_pct) ? `Step +${Lr.step_pct}% · ${Lr.source === "account" ? (Lr.firm ? "learned, firm" : "learned") : "default"}` : null,
-      help: `Every past budget change (a run of same-direction changes within 3 days counts as one), and ROAS in the 3 days after against the week before, net of what the rest of the account did and of the usual fall after a lucky week. Solid dots are clean changes. The bar is the median per step size, the thin line its 90% range; the shaded band is within 10% of before. Break-even ROAS ${Bd.breakeven_roas ? fmt.roas(Bd.breakeven_roas, { exact: true }) : "—"}. ${Lr.why || ""}`,
+      help: "ROAS in the 3 days after each past budget change, against the week before. Solid dots are clean changes.",
       body: box });
   }
 
@@ -336,7 +335,7 @@
         h("div", null, (firm.better || []).length ? [h("h3", null, "Earns more"), list(firm.better, "pos")] : null, (firm.worse || []).length ? [h("h3", null, "Earns less"), list(firm.worse, "neg")] : null), "Firm") : null,
     ].filter(Boolean);
     return Kit.card({ id: "coverage", title: "Audience coverage", span: 4, sub: `${never} never tried${under ? ` · ${under} under` : ""}`, tools,
-      help: "Which audience types and settings have been tried and which never were. Hover a square for its numbers and the test to run. " + (A.caveats || []).join(" "),
+      help: "Which audience types were tried and which never were. Hover a square for the test to run.",
       body: (b) => b.append(cov, legend) });
   }
 
@@ -385,7 +384,7 @@
     const tbl = tableBtn(box, () => ({ cols: [{ label: "Audience" }, ...LEVELS.map((lv) => ({ label: lv.replace("usual (0.8-1.25x)", "usual"), n: true }))],
       rows: types.map((t) => [t.replace(/_/g, " "), ...LEVELS.map((lv) => { const c = A.curve.find((x) => x.type === t && x.level === lv); return c && ok(c.index) ? c.index.toFixed(2) + "×" : "—"; })]) }));
     return Kit.card({ id: "curve", title: "ROAS as spend grows", span: 6, sub: "1.00× = usual", tools: [tbl],
-      help: "Each line is an audience type. 1.00× = the ad set's usual ROAS. Read along: what happens to ROAS in weeks when the ad set spends more than usual.",
+      help: "Each line is an audience type. It shows ROAS in weeks an ad set spends more than usual.",
       body: box });
   }
 
@@ -439,7 +438,7 @@
     const scale = h("div", { class: "ls-scale", "aria-hidden": "true" }, h("span", null, "0.5×"), h("i", { class: "n2" }), h("i", { class: "n1" }), h("i", { class: "z" }), h("i", { class: "p1" }), h("i", { class: "p2" }), h("span", null, "2×"),
       h("span", { class: "ls-scale-k" }, h("i", { class: "firm" }), "firm"), h("span", { class: "ls-scale-k" }, h("i", { class: "hunch" }), "hunch"));
     return Kit.card({ id: "elements", title: "Creative elements by who saw them", span: 12, sub: `${E.heat.filter((c) => c.firm).length} firm cells`, tools,
-      help: `What is in the image or video (shot type, shoot style, talent, hook, offer, length...) against results for each age-gender group. Index = what ads with this element earned per rupee against all ads shown to the same group in the same month and funnel stage; 1.30 = 30% more. Outlined cells are firm (90% range clear of 1 and past the false-discovery check); faded cells are hunches. ${E.ads_with_labels} ads carry labels. ` + (E.caveats || []).join(" "),
+      help: "What ads with each element earned per rupee, by age-gender group. 1.30 means 30% more. Outlined cells are firm.",
       body: (b) => b.append(chips, box, scale) });
   }
 
@@ -466,5 +465,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "lessons", label: "Lessons", icon: ICON, render, keywords: "kill scale budget step audiences creative elements",
-    about: "What this account's own history has proven: which ads to kill or scale, how big a budget step holds ROAS, which audiences were never tried, and which creative elements earn more for whom. Read from stored history; Recompute re-reads it." });
+    about: "What this account's own history has proven: which ads to kill or scale, and what works for whom." });
 })();

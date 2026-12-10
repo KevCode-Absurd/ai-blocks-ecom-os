@@ -16,6 +16,10 @@
   const date = (value) => value ? fmt.date(value, { year: true }) : "—";
   const link = (label, href) => h("a", { class: "btn line sm", href }, label);
   const note = (text) => h("p", { class: "bd-note" }, text);
+  // the (i): kit.js loads before the screens, so window.K is there by the time the desk opens
+  const tip = (text) => (text && window.K ? window.K.help(text) : null);
+  // a short label with the longer explanation behind an (i)
+  const noteTip = (label, text) => h("p", { class: "bd-note" }, label, text ? " " : null, tip(text));
   const button = (label, onclick) => h("button", { class: "btn line sm", type: "button", onclick }, label);
   const text = (value) => value == null || value === "" ? "—" : value;
 
@@ -46,15 +50,15 @@
     const c = d.coverage;
     const flags = [];
     if (d.meta_age_days > d.settle_days) flags.push(`The latest warehouse Meta data is ${d.meta_age_days} days old.`);
-    if (c.days < c.expected) flags.push(`Meta has ${c.days} of ${c.expected} requested days in this reporting setting.`);
+    if (c.days < c.expected) flags.push(`Meta has ${c.days} of ${c.expected} days in this setting.`);
     if (d.store.days < c.expected) flags.push(`Store has ${d.store.days} of ${c.expected} requested days.`);
-    if (d.settling) flags.push(`The latest ${d.settle_days} loaded days may still gain attributed purchases.`);
-    if (c.settings.length > 1) flags.push(c.setting ? "This view uses one reporting setting. Recommendations need extra review across mixed settings." : "No single reporting setting covers this range.");
+    if (d.settling) flags.push(`The last ${d.settle_days} days may still gain purchases.`);
+    if (c.settings.length > 1) flags.push(c.setting ? ["Mixed reporting settings: review with care. ", tip("This view uses one setting. Recommendations need extra review across mixed settings.")] : "No single reporting setting covers this range.");
     if (c.sale_days) flags.push(`${c.sale_days} sale ${c.sale_days === 1 ? "day" : "days"} in this range.`);
     const basis = attribution(c.setting);
     return section("Data coverage",
       stats([["Meta through", date(d.meta_to)], ["Store through", date(d.store_to)], ["Attribution", basis]]),
-      c.setting === "default" ? note("The export does not include the named click or view window.") : null,
+      c.setting === "default" ? note("Attribution window not named in the export.") : null,
       flags.length ? h("ul", { class: "bd-flags" }, flags.map((f) => h("li", null, f))) : null,
       link("View connectors", "#control-center/env"));
   }
@@ -92,13 +96,13 @@
           .filter(([, key]) => good(d.current[key]) || good(d.previous[key]))
           .map(([label, key, format]) => [label, format(d.current[key]), format(d.previous[key]),
             good(d.current[key]) && good(d.previous[key]) && d.previous[key] > 0 ? fmt.delta(d.current[key] / d.previous[key] - 1) || "0%" : "—"])),
-        good(d.current.profit_after_ads) ? note("Estimated contribution uses Meta-attributed sales and the store’s margin for the same dates.") : null),
+        good(d.current.profit_after_ads) ? noteTip("How profit is estimated", "From Meta-attributed sales and the store's margin for the same dates.") : null),
       section("Funnel diagnosis",
-        d.focus && !d.settling ? note(`${d.focus.label} fell ${percent(-d.focus.change)}. ${d.focus.next_step}`) :
-          note(d.settling ? "Recent purchases may still settle. Check these ratios again before acting." : "No clear drop with enough comparable volume."),
+        d.focus && !d.settling ? noteTip(`${d.focus.label} fell ${percent(-d.focus.change)}.`, d.focus.next_step) :
+          note(d.settling ? "Purchases may still settle: check again later." : "No clear drop with enough comparable volume."),
         table("Funnel ratios", ["Stage", "Selected", "Previous", "Volume"], d.funnel.map((f) =>
           [f.label, f.current <= 1 ? percent(f.current) : "—", f.previous <= 1 ? percent(f.previous) : "—", count(f.volume)])),
-        note("Meta event ratios use attributed counts. Volume is the first event in each step.")),
+        noteTip("About these ratios", "Meta event ratios use attributed counts. Volume is the first event in each step.")),
       section("Events in these windows", ...timeline(d.events)),
     ];
   }
@@ -121,7 +125,7 @@
     const p = d.pacing;
     const monthly = section("Account pacing", stats([["Month to date", money(p.to_date)], ["Projected spend", money(p.projected)], ["Spend target", money(p.target)]]),
       link("Open Ads Manager", "#manager"));
-    if (d.items.length < 2) return [monthly, section("Preview a budget transfer", note("Connect two active campaigns with their own daily budgets to model a transfer."))];
+    if (d.items.length < 2) return [monthly, section("Preview a budget transfer", note("Needs two campaigns with their own daily budgets."))];
     const pick = (label, i) => h("select", { class: "field", "aria-label": label }, d.items.map((r, index) =>
       h("option", { value: r.id, selected: i === index }, r.name || r.id)));
     const from = pick("Take budget from", 0), to = pick("Move budget to", 1);
@@ -130,24 +134,24 @@
     const update = () => {
       const a = d.items.find((r) => r.id === from.value), b = d.items.find((r) => r.id === to.value), n = Number(amount.value);
       if (!eligibleTransfer(a, b, n)) {
-        preview.replaceChildren(note(amount.value ? "Choose different campaigns and move up to 20% of either daily budget." : "Enter a daily amount to model."));
+        preview.replaceChildren(note(amount.value ? "Pick two campaigns; move up to 20% of a budget." : "Enter a daily amount to model."));
         return;
       }
       const estimates = d.eligible_estimate && !d.settling && [a, b].every((r) =>
         r.purchases >= d.minimum_purchases && good(r.profit_per_ad_rupee) && r.profit_per_ad_rupee >= 0);
       const assumption = estimates ? [
         stats([["Est. daily contribution change", `${money(n * (0.7 * b.profit_per_ad_rupee - a.profit_per_ad_rupee))} to ${money(n * (b.profit_per_ad_rupee - a.profit_per_ad_rupee))}`]]),
-        note("Scenario assumes the receiving campaign delivers 70–100% of its observed contribution per rupee and the source keeps its observed rate."),
-      ] : [note("Contribution range unavailable. It needs complete data, cost inputs, and enough purchases in both campaigns.")];
+        noteTip("A scenario, not a forecast", "Assumes the receiving campaign delivers 70 to 100% of its contribution per rupee, and the source keeps its rate."),
+      ] : [noteTip("Contribution range unavailable", "It needs complete data, cost inputs and enough purchases in both campaigns.")];
       preview.replaceChildren(stats([["Source daily budget", money(a.budget - n)], ["Destination daily budget", money(b.budget + n)],
         ["Combined daily budget", money(a.budget + b.budget)]]), ...assumption,
-        note(good(b.profit_break_even_cpa) && b.profit_break_even_cpa > 0 ?
-          `Review after seven complete days. Consider reversing if the receiving campaign’s CPA stays above its estimated break-even of ${money(b.profit_break_even_cpa)}.` :
-          "Review after seven complete days against the CPA and contribution targets you use for this account."));
+        noteTip("Review after seven full days", good(b.profit_break_even_cpa) && b.profit_break_even_cpa > 0 ?
+          `Consider reversing if the receiving campaign's CPA stays above its break-even of ${money(b.profit_break_even_cpa)}.` :
+          "Check it against the CPA and contribution targets you use for this account."));
     };
     [from, to, amount].forEach((control) => control.addEventListener("input", update));
     update();
-    return [monthly, section("Preview a budget transfer", note("Planning only. This does not change budgets in Meta."),
+    return [monthly, section("Preview a budget transfer", note("Planning only: Meta budgets do not change."),
       h("div", { class: "bd-form" }, h("label", null, "From", from), h("label", null, "To", to), h("label", null, "Move per day", amount)), preview)];
   }
 
@@ -196,8 +200,8 @@
         d.formats.length ? table("Creative formats", ["Format", "Ads", "Spend", "Purchases", "Meta ROAS"],
           d.formats.map((r) => [r.format, count(r.ads), money(r.spend), count(r.purchases), ratio(r.roas)])) : note("No creative performance in this window."),
         d.ads.length ? adTable : null,
-        note("CTR and CPM can change with auction conditions as well as creative fatigue.")),
-      section("Draft a creative test", note("Pick one change, such as the concept, hook, format, or offer."),
+        noteTip("Not only fatigue", "CTR and CPM can change with auction conditions as well as creative fatigue.")),
+      section("Draft a creative test", note("Change one thing: concept, hook, format or offer."),
         h("div", { class: "bd-form" }, h("label", null, "Reference ad", choices), fields.map(([id, label]) => h("label", null, label, inputs[id]))),
         button("Save brief", save), status,
         h("details", null, h("summary", null, "Label the reference ad"),
@@ -212,33 +216,33 @@
     return [
       section("Stock and offers",
         inv.configured ? stats([["Low stock", count(inv.counts?.low)], ["Sold out", count(inv.counts?.sold_out)], ["Stock updated", date(inv.stock_updated)]])
-          : note("Stock data is unavailable. Connect an inventory source to see delivery risk."),
+          : noteTip("No stock data yet", "Set up the store to see delivery risk from low or sold-out stock."),
         inv.ads?.length ? table("Mapped stock risk by ad", ["Matched ad", "Match source", "Low stock share", "Sold-out share"],
           inv.ads.map((r) => [r.ad_name, r.how, percent(r.share_low), percent(r.share_sold_out)])) : null,
         d.sales.length ? table("Sale calendar", ["Sale", "Dates"], d.sales.map((s) => [s.name, dateRange(s.start, s.end)])) : note("No confirmed sale in the selected window."),
         inv.configured
           ? button("Run Setup & Stock Check", () => window.MetaGuard && window.MetaGuard.openSweep({ api }))
-          : link("Connect stock data", "#control-center/sync")),
+          : window.K && window.K.setup ? window.K.setup.button("shopify") : link("Set up stock data", "#control-center/sync")),
       section("Store product economics",
         d.products.length ? table("Store product groups", ["Product group", "Store revenue", "Orders", "Returned orders", "Contribution"],
           d.products.map((r) => [r.name, money(r.revenue), count(r.orders), count(r.returned_orders), money(r.gross_profit)])) : note("No product-level order data in this window."),
-        note("Store totals include all channels. Product groups can share an order.")),
+        noteTip("Store totals, all channels", "Product groups can share an order.")),
       section("Customer quality",
         customers.orders ? stats([["Orders with a customer ID", `${count(customers.identified)} of ${count(customers.orders)}`],
           ["First observed buyers", count(customers.first_seen)],
           ["Meta click-tagged new CAC", money(customers.new_buyer_cac)]]) : note("No customer-level order data in this window."),
         customers.identified ? note(`First observed using store history from ${date(customers.history_from)}.`) : null,
-        note(good(customers.new_buyer_cac) ? "Acquisition cost uses account spend and first observed buyers with a paid Meta campaign tag."
-          : "New-customer CAC needs reliable customer IDs and paid Meta campaign tags.")),
+        good(customers.new_buyer_cac) ? noteTip("How new-customer CAC works", "Account spend over first observed buyers with a paid Meta campaign tag.")
+          : noteTip("New-customer CAC unavailable", "It needs reliable customer IDs and paid Meta campaign tags.")),
     ];
   }
 
   function followup(d) {
     return section("Follow up on changes",
-      note("Compare seven full days before and after the change. The change day is excluded. Observed changes can have several causes."),
+      noteTip("Seven full days before and after", "The change day is excluded. Observed changes can have several causes."),
       d.items.length ? h("ul", { class: "bd-list bd-followup" }, d.items.map((r) => h("li", null, h("div", null,
         h("b", null, r.name), note(`${ACTIONS[r.action] || r.action} · ${date(r.applied)} · Review ${date(r.review_on)}`),
-        r.expected ? note(r.expected) : null,
+        r.expected ? noteTip("Expected", r.expected) : null,
         !r.readback ? note("Meta read-back is unavailable for this change.") : null,
         r.state === "ready" ? table("Before and after", ["Metric", dateRange(r.before_from, r.before_to), dateRange(r.after_from, r.after_to)],
           [["Spend", money(r.before.spend), money(r.after.spend)], ["Purchases", count(r.before.purchases), count(r.after.purchases)],

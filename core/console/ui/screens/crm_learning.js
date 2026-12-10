@@ -107,14 +107,14 @@
       const t = h("textarea", { class: "field crm-paste crm-yaml", rows: 16, "aria-label": `${r.title} rubric`, readonly: !owner || null, spellcheck: "false" }, r.text);
       const save = owner ? h("button", { class: "btn primary sm", type: "button", onclick: async (e) => {
         const b = e.currentTarget; b.disabled = true;
-        try { await C.post("rubric/save", { text: t.value }); UI.toast("Rubric saved. New scores use it; press Score again on a call to rescore it."); }
+        try { await C.post("rubric/save", { text: t.value }); UI.toast("Rubric saved. Score a call again to use it."); }
         catch (err) { UI.toast(err.message, "err"); }
         finally { b.disabled = false; }
       } }, "Save rubric") : null;
       return h("details", { class: "crm-rubric" }, h("summary", null, h("b", null, r.title), " ", h("span", { class: "muted crm-small" }, `${r.criteria.length} parts${!r.builtin ? ", edited for your team" : ", the default"}`)),
         h("ul", { class: "crm-plain" }, r.criteria.map((c) => h("li", null, h("b", null, c.title), ` (counts x${c.weight}${c.applies_if ? ", only when an objection comes up" : ""}): `, c.good))),
         t, h("div", { class: "crm-row end" }, save));
-    }), h("p", { class: "muted crm-small" }, "Each part has a weight (how much it counts), what a 5 looks like, and words that show it when Claude is not reachable. Every score needs a quote from the call. Saved rubrics live in agency/crm/rubrics/."));
+    }), h("p", { class: "muted crm-small" }, "How rubrics work ", K.help("Each part has a weight, what a 5 looks like, and fallback words. Every score needs a quote from the call.")));
 
     K.layout(el, "crm-learning", [
       K.card({ id: "pb", title: "Playbook", sub: String(approved.length), span: 12, help: "What the team agrees to do, from the evidence in calls. Suggestions only join it when the owner approves them.", body: pb }),

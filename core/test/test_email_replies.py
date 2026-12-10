@@ -7,7 +7,6 @@ import json
 import re
 import sys
 import types
-from email import message_from_bytes, policy
 from email.message import EmailMessage
 
 import pytest

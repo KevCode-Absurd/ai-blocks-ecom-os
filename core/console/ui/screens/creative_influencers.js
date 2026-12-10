@@ -12,7 +12,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.9-4.8 5.5-4.8s4.9 1.6 5.5 4.8"/><circle cx="17.5" cy="9.5" r="2.3"/><path d="M16.5 14.5c2 .3 3.6 1.7 4 4.5"/></svg>';
   const ABOUT = {
     title: "Influencers & Creator Desk",
-    body: "Find real creators from their public pages (each with its source link and the time it was read), analyse one creator link, match a product and write a script, track deals and generate usage-rights contracts. Nothing is made up: with no scraper connected, the screen says so.",
+    body: "Find real creators from public pages, analyse a link, write a script, track deals and make contracts. Nothing is made up.",
   };
 
   const STATUS_LABEL = {
@@ -77,6 +77,8 @@
       ta.remove();
     }
   }
+
+  const afterSetup = async () => { await reloadState(); draw(); };
 
   async function reloadState() {
     S.data = await CTX.api("/api/desk/creative/influencers/state", { fresh: true });
@@ -240,7 +242,7 @@
       });
       await reloadState();
       const sc = S.data.scraper || {};
-      K.toast(sc.ready ? `${sc.label} is connected.` : `Saved. ${sc.why_not_ready || ""}`, sc.ready ? "ok" : "warn");
+      K.toast(sc.ready ? `${sc.label} is connected.` : "Saved. Not set up yet.", sc.ready ? "ok" : "warn");
       S.showConnect = !sc.ready;
     } catch (e) {
       K.toast(e.message || "Could not save the scraper", "err");
@@ -256,7 +258,7 @@
     const contracts = d.contracts || [];
     const contracted = deals.filter((x) => ["contracted", "filmed", "live"].includes(x.status)).length;
     const sc = d.scraper || {};
-    const srcLbl = sc.ready ? `${sc.label} connected` : "No scraper connected";
+    const srcLbl = sc.ready ? `${sc.label} connected` : "No scraper set up";
     const run = (d.runs || [])[0];
 
     return K.takeaway({
@@ -264,7 +266,7 @@
       status: `${contracted} contracted/live · ${srcLbl}`,
       say: sc.ready
         ? `Creators come from real pages read with ${sc.label}, each with its link and read time.${run ? ` Last run: ${run.found} found, ${run.pages} of ${run.cap} pages${run.credits_used != null ? `, ${run.credits_used} credits` : ""}.` : ""}`
-        : "No scraper is connected, so no creators can be found. Connect a scraper, or paste one link to analyse.",
+        : "No scraper set up yet.",
       numbers: [
         { id: "cin-cr", label: "Found", num: creators.length, fmt: fmt.num, sub: "Read from real pages" },
         { id: "cin-an", label: "Analysed", num: analyses.length, fmt: fmt.num, sub: "Product matched + script" },
@@ -272,7 +274,9 @@
         { id: "cin-ct", label: "Contracts", num: contracts.length, fmt: fmt.num, sub: "HTML & MD ready" },
       ],
       tools: [
-        h("button", { type: "button", class: "btn line sm", onclick: () => { S.showConnect = !S.showConnect; S.tab = "discover"; draw(); } }, sc.ready ? "Scraper settings" : "Connect a scraper"),
+        sc.ready
+          ? h("button", { type: "button", class: "btn line sm", onclick: () => { S.showConnect = !S.showConnect; S.tab = "discover"; draw(); } }, "Scraper settings")
+          : K.setup.button("firecrawl", { label: "Set up scraper", onDone: afterSetup }),
         h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "analyze"; draw(); } }, "Analyse one link"),
       ],
     });
@@ -293,15 +297,17 @@
       id: "cin-connect",
       title: "Connect a scraper",
       span: 12,
-      sub: sc.ready ? `Now: ${sc.label}` : (sc.why_not_ready || "Not connected"),
+      sub: sc.ready ? `Now: ${sc.label}` : "Not set up yet",
       tools: [h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: saveScraper }, S.busy === "scraper" ? "Saving..." : "Save")],
       body: h("div", { class: "cin-form" },
         h("div", { class: "cin-form-row" },
-          h("label", { class: "cin-fl", style: { gridColumn: "span 2" } }, h("span", null, "Scraper"), provSel),
+          h("label", { class: "cin-fl", style: { gridColumn: "span 2" } }, h("span", null, "Scraper", cur.note ? K.help(noEmDash(cur.note)) : null), provSel),
           h("label", { class: "cin-fl" }, h("span", null, "Most pages per run"), pagesIn),
           S.scr.provider === "mcp" ? h("label", { class: "cin-fl" }, h("span", null, "MCP tool prefix"), prefixIn) : null),
-        h("p", { class: "cin-note" }, noEmDash(cur.note || ""),
-          cur.key_name ? ` It reads ${cur.key_name} from the brand .env (or the workspace .env). Keys are sent in a header, never in a link.` : ""),
+        cur.available === false ? h("div", { class: "cin-note" },
+          cur.id === "firecrawl" ? K.setup.button("firecrawl", { onDone: afterSetup })
+            : cur.id === "mcp" ? h("span", null, "Claude app not found on this computer")
+              : h("span", null, `${cur.label || "This scraper"} is not set up yet`, K.help("It has no setup steps here yet. Pick Firecrawl to set one up now."))) : null,
         (sc.last_runs || []).length ? h("div", { class: "cin-runs" },
           h("strong", null, "Recent runs"),
           ...(sc.last_runs || []).slice(0, 5).map((r) => h("div", { class: "cin-run" },
@@ -327,12 +333,13 @@
         h("div", { class: "cin-kpi" }, h("small", null, "Engagement"), h("b", { class: "num" }, eng)),
         h("div", { class: "cin-kpi", title: cr.estimated_fee_basis || "" }, h("small", null, "Fee (rough)"), h("b", null, cr.estimated_fee_range || "-"))),
       cr.bio ? h("div", { class: "cin-bio" }, noEmDash(cr.bio)) : null,
-      h("div", { class: "cin-why" }, noEmDash(cr.fit_rationale || "")),
+      cr.fit_rationale ? h("div", { class: "cin-why" }, "Why they fit", K.help(noEmDash(cr.fit_rationale))) : null,
       h("div", { class: "cin-src" },
         src ? h("a", { href: src, target: "_blank", rel: "noopener" }, "Source page") : null,
         ` · read ${String(cr.fetched_at || "").slice(0, 16).replace("T", " ")} with ${cr.provider || cr.source || "scraper"}`,
         (cr.parsed_from || []).length ? ` · from ${(cr.parsed_from || []).join(", ")}` : "",
-        cr.page_read_error ? ` · profile page not read: ${noEmDash(cr.page_read_error)}` : ""),
+        cr.page_read_error ? " · profile page not read" : "",
+        cr.page_read_error ? K.help(noEmDash(cr.page_read_error)) : null),
       h("div", { class: "cin-foot" },
         h("button", {
           type: "button",
@@ -382,7 +389,7 @@
       id: "cin-disc-filter",
       title: "Find creators",
       span: 12,
-      sub: sc.ready ? `Searches the web with ${sc.label}, then reads each profile page. At most ${cap} pages per run.` : "Connect a scraper first: without one nothing can be found.",
+      sub: sc.ready ? `Searches with ${sc.label}, up to ${cap} pages a run` : "Set up a scraper first",
       tools: [
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || !sc.ready, onclick: runDiscover },
           S.busy === "discover" ? "Searching..." : "Find creators"),
@@ -396,12 +403,15 @@
     });
 
     const lr = S.lastRun;
-    const runNote = lr ? h("div", { class: ["cin-runnote", lr.creators && lr.creators.length ? "is-ok" : "is-warn"] },
+    const runTip = lr ? [
       noEmDash(lr.message || ""),
-      lr.pages_used != null ? ` ${lr.pages_used} of ${lr.cap || cap} pages used.` : "",
-      lr.credits_used != null ? ` ${lr.credits_used} credits used (${lr.credits_basis || ""}).` : "",
-      lr.credits_left != null ? ` ${fmt.num(lr.credits_left)} credits left.` : "",
-      lr.board_cards ? ` ${lr.board_cards} outreach idea${lr.board_cards === 1 ? "" : "s"} sent to the Agent Board.` : "") : null;
+      lr.credits_used != null ? `${lr.credits_used} credits used (${lr.credits_basis || ""}).` : "",
+      lr.credits_left != null ? `${fmt.num(lr.credits_left)} credits left.` : "",
+      lr.board_cards ? `${lr.board_cards} outreach idea${lr.board_cards === 1 ? "" : "s"} sent to the Agent Board.` : ""].filter(Boolean).join(" ") : "";
+    const runNote = lr ? h("div", { class: ["cin-runnote", lr.creators && lr.creators.length ? "is-ok" : "is-warn"] },
+      `Last run: ${(lr.creators || []).length} found`,
+      lr.pages_used != null ? ` · ${lr.pages_used} of ${lr.cap || cap} pages` : "",
+      runTip ? K.help(runTip) : null) : null;
 
     const creators = d.creators || [];
     const cards = creators.length
@@ -409,13 +419,13 @@
       : K.emptyState(null, sc.ready ? {
         art: "search",
         title: "No creators found yet",
-        hint: "Type a niche (or leave blank to use your brand category) and press Find creators. Only creators found on real pages are shown.",
+        hint: "Type a niche, or leave blank, then press Find creators.",
         action: { label: "Find creators", onClick: runDiscover },
       } : {
         art: "plug",
-        title: "No scraper connected",
-        hint: "Connect Firecrawl, Apify or a scraper MCP to find creators, or paste one creator link to analyse.",
-        action: { label: "Connect a scraper", onClick: () => { S.showConnect = true; draw(); } },
+        title: "No scraper set up",
+        hint: "Set one up, or analyse one creator link.",
+        action: { label: "Set up", onClick: () => K.setup.open("firecrawl", { onDone: afterSetup }) },
       });
 
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } },
@@ -436,14 +446,14 @@
       ...prods.map((p) => h("option", { value: p.name, selected: S.anProduct === p.name || null }, `${p.name}${p.price ? ` (${p.price})` : ""}`)));
     prodSel.addEventListener("change", () => { S.anProduct = prodSel.value; });
 
-    const notesTa = h("textarea", { class: "cin-ta", placeholder: "Optional: your own notes on how they come across (e.g. 'fast honest unboxing, dry wit')..." });
+    const notesTa = h("textarea", { class: "cin-ta", placeholder: "Optional: how they come across (e.g. 'dry wit')..." });
     notesTa.value = S.anNotes;
     notesTa.addEventListener("input", () => { S.anNotes = notesTa.value; });
 
     const formCard = K.card({
       id: "cin-an-form",
       title: "Analyse one link",
-      sub: (d.scraper || {}).ready ? `Reads the page with ${(d.scraper || {}).label} (1 page), saves the creator with what the page shows, matches a product and writes a script.` : "No scraper connected: the page will not be read, so only your notes are used.",
+      sub: (d.scraper || {}).ready ? `Reads 1 page with ${(d.scraper || {}).label}, then writes a script` : "No scraper: only your notes are used",
       span: 12,
       tools: [
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runAnalyze },
@@ -461,13 +471,13 @@
     const latest = analyses[0] || null;
     if (!latest) {
       return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, formCard,
-        K.emptyState(null, { art: "inbox", title: "No link analysed yet", hint: "Paste a creator's profile or post link above. The page is read once and the creator is saved with what it shows." }));
+        K.emptyState(null, { art: "inbox", title: "No link analysed yet", hint: "Paste a creator's profile or post link above." }));
     }
 
     const sp = latest.style_profile || {};
     const hooks = latest.hooks || [];
     const saveFromAnalysis = () => {
-      if (!latest.handle) { K.toast("This brief has no creator yet: find or paste a real creator first.", "warn"); return; }
+      if (!latest.handle) { K.toast("No creator yet. Find or paste one first.", "warn"); return; }
       saveDeal({
         handle: latest.handle,
         creator_name: latest.handle.replace(/^@/, ""),
@@ -483,7 +493,8 @@
       id: "cin-an-diag",
       title: `${latest.handle || "Creator brief (no creator picked yet)"} - Style & product match`,
       span: 12,
-      sub: noEmDash(latest.page_note || `${latest.platform} · ${latest.source}`),
+      help: latest.page_note ? noEmDash(/no scraper is connected/i.test(latest.page_note) ? "Page not read: no scraper set up." : latest.page_note) : undefined,
+      sub: `${latest.platform || ""} · ${latest.source || ""}`,
       tools: [
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: saveFromAnalysis }, "Save Deal →"),
       ],
@@ -495,8 +506,8 @@
           h("div", { class: "cin-kv-item" }, h("dt", null, `Matched Product (${latest.match_score || 0}/100)`), h("dd", null, latest.matched_product || ""))),
         Object.keys(latest.creator_fields || {}).length ? h("div", { class: "cin-src" }, "Found on the page: ",
           Object.entries(latest.creator_fields).filter(([k]) => k !== "recent_posts").map(([k, v]) => `${k.replace(/_/g, " ")} ${typeof v === "number" ? fmt.num(v) : noEmDash(String(v)).slice(0, 80)}`).join(" · ")) : null,
-        sp.basis ? h("div", { class: "cin-src" }, `Style read from: ${noEmDash(sp.basis)}`) : null,
-        h("p", { style: { fontSize: "12.5px", color: "var(--text-2)" } }, noEmDash(latest.match_rationale || "")),
+        sp.basis ? h("div", { class: "cin-src" }, "Style source", K.help(noEmDash(sp.basis))) : null,
+        latest.match_rationale ? h("div", { style: { fontSize: "12.5px", color: "var(--text-2)" } }, "Why this product", K.help(noEmDash(latest.match_rationale))) : null,
         (latest.talking_points && latest.talking_points.length) ? h("div", null,
           h("strong", { style: { fontSize: "12px", display: "block", marginBottom: "4px" } }, "Talking Points"),
           h("ul", { style: { margin: "0", paddingLeft: "18px", fontSize: "12px", color: "var(--text-2)", display: "grid", gap: "4px" } },

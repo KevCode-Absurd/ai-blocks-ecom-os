@@ -43,8 +43,8 @@
           h("td", { class: "crm-wrap" }, o.minimum_missing.length ? o.minimum_missing.join(", ") : h("span", { class: "muted" }, "Nothing required")),
           h("td", null, K.chip(o.status === "created" ? "Client created" : o.ready ? "Ready" : o.status === "canceled" ? "Canceled" : "Open", o.status === "created" ? "good" : o.ready ? "attention" : "line")),
           h("td", null, C.when(o.updated_at)))))));
-    } else K.emptyState(box, { art: "inbox", title: "No client is giving access yet", hint: "It starts by itself when a contract is signed, or from a lead's page." });
-    const items = h("ol", { class: "crm-plain" }, D.items.map((i) => h("li", null, h("b", null, i.title), i.required ? " (needed)" : " (optional)", h("small", { class: "muted crm-block" }, i.why))));
+    } else K.emptyState(box, { art: "inbox", title: "No client is giving access yet", hint: "Starts when a contract is signed, or from a lead." });
+    const items = h("ol", { class: "crm-plain" }, D.items.map((i) => h("li", null, h("b", null, i.title), i.required ? " (needed)" : " (optional)", i.why ? [" ", K.help(i.why)] : null)));
     K.layout(el, "crm-onboarding", [
       K.card({ id: "list", title: "Clients", span: 12, body: box }),
       K.card({ id: "items", title: "What the access page asks for", span: 12, help: "Set your Meta Business ID and agency email in CRM settings so the steps show them.", body: items }),
@@ -76,7 +76,7 @@
         title: o.ready ? "Make the brand from what the client gave" : "Needs Meta, orders and costs first",
         onclick: (e) => createClient(e.currentTarget) }, "Create client"));
       tools.push(h("button", { class: "btn text sm", type: "button", onclick: () => UI.modal({ title: "Cancel onboarding?",
-        body: (b) => b.append(h("p", null, `The link stops working. Any keys already given stay in clients/${o.brand_id}/.env until you delete that file.`)),
+        body: (b) => b.append(h("p", null, "The link stops working. ", K.help("Keys already given stay saved until you delete them."))),
         actions: [{ label: "Keep it", kind: "text" }, { label: "Cancel onboarding", kind: "danger", onClick: async () => {
           const r = await C.post("onboarding/cancel", { id }); UI.toast(r.note || "Canceled.", "warn", { ms: 8000 }); reload();
         } }] }) }, "Cancel"));
@@ -86,14 +86,14 @@
       btn.disabled = true; btn.textContent = "Creating…";
       try {
         const r = await C.post("onboarding/create_client", { id });
-        UI.toast(`Client created in ${r.folder}. The console stays on this brand; switch brands to open it.`, "ok", { ms: 8000 });
+        UI.toast("Client created. Switch brands to open it.", "ok", { ms: 8000 });
         reload();
       } catch (e) { UI.toast(e.message, "err"); btn.disabled = false; btn.textContent = "Create client"; }
     }
 
     el.replaceChildren(
       h("div", { class: "crm-lead-head" }, h("a", { class: "btn text sm", href: "#crm-onboarding" }, "‹ Onboarding"), h("h2", { class: "crm-lead-t" }, o.brand_name || o.brand_id),
-        h("span", { class: "muted crm-small" }, `clients/${o.brand_id}`), h("a", { class: "btn text sm", href: C.leadHref(o.lead_id) }, "Open lead")),
+        h("span", { class: "muted crm-small" }, o.brand_id), h("a", { class: "btn text sm", href: C.leadHref(o.lead_id) }, "Open lead")),
       K.takeaway({
         status: created ? "Client created" : o.ready ? "Ready to create" : o.status === "canceled" ? "Canceled" : "Waiting on client",
         verdict: created ? "good" : o.ready ? "attention" : "neutral",
@@ -116,21 +116,20 @@
       const got = [
         way ? `Way: ${way}` : null,
         ...Object.entries(it.details || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`),
-        it.keys.length ? `Keys saved in .env: ${it.keys.join(", ")}` : null,
+        it.keys.length ? `Keys saved: ${it.keys.length}` : null,
         it.files.length ? `Files: ${it.files.join(", ")}` : null,
       ].filter(Boolean);
       return h("li", { class: ["crm-onb-i", "s-" + it.status] },
         h("span", { class: "crm-onb-dot", "aria-hidden": "true" }),
         h("div", { class: "crm-onb-b" },
-          h("b", null, it.title, it.required ? h("small", { class: "muted" }, " needed") : h("small", { class: "muted" }, " optional")),
-          sp.why ? h("small", { class: "muted crm-block" }, sp.why) : null,
+          h("b", null, it.title, it.required ? h("small", { class: "muted" }, " needed") : h("small", { class: "muted" }, " optional"), sp.why ? [" ", K.help(sp.why)] : null),
           got.length ? h("ul", { class: "crm-plain crm-small" }, got.map((g) => h("li", null, g))) : null,
           it.at ? h("small", { class: "muted" }, `Last change ${C.when(it.at)}`) : null),
         s);
     }));
 
     const cards = [
-      K.card({ id: "items", title: "Access", span: 12, help: "The client fills in the page. You can mark an item Requested, Verified (you checked it works) or Not needed. Keys are never shown here.", body: rows }),
+      K.card({ id: "items", title: "Access", span: 12, help: "The client fills in the page. Mark each item Requested, Verified or Not needed. Keys never show here.", body: rows }),
     ];
     if (created && o.checklist) cards.unshift(K.card({ id: "check", title: "Setup checklist", sub: `${o.checklist.done}/${o.checklist.total}`, span: 12, body: window.ACCESS_CHECK ? window.ACCESS_CHECK.list(o.checklist) : h("span") }));
     K.layout(el, "crm-onb-one", cards, { edit: false });
@@ -139,5 +138,5 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "crm-onboarding", label: "Onboarding", icon: ICON, render, keywords: "crm onboarding access permissions new client agency",
     when: (s) => !!(s.brand && s.brand.install === "agency"),
-    about: "New clients giving access through one page. Keys go only to the client's .env. When Meta, orders and costs are in, create the client." });
+    about: "New clients give access through one page. Create the client once Meta, orders and costs are in." });
 })();

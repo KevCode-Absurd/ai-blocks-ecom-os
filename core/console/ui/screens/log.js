@@ -77,7 +77,7 @@
       status: `${activeDays} of ${cols.length} days active`,
       numbers: [
         { id: "lg-moves", label: "Moves", num: inSpan, fmt: fmt.num, sub: `${cols.length} days`, spark: cols.map((d) => tot(byDay.get(d))), labels: cols,
-          help: "Every move the agent and you made: pulls and runs, rule checks, proposals, your decisions, what it did and measured, and settings." },
+          help: "Every move the agent and you made: runs, rule checks, proposals, decisions and settings." },
         { id: "lg-prop", label: "Proposed", value: fmt.inr(M.proposed_per_month || 0), sub: `/mo · ${M.proposals_unique || n("proposal")} ideas`,
           help: "Gross profit a month at stake in the agent's proposals. A proposal made again in a later run counts once; different proposals can still overlap." },
         { id: "lg-appr", label: "Approved", value: fmt.inr(M.approved_per_month || 0), sub: `/mo · ${n("approval")} yes · ${n("rejection")} no`,
@@ -85,7 +85,7 @@
         { id: "lg-stop", label: "Stopped by rules", num: blocked, fmt: fmt.num, sub: "never reached you",
           help: "Proposals the hard rules stopped before they reached you (a budget step over 20%, scaling while tracking is not clean)." },
         { id: "lg-meta", label: "Ads Manager changes", num: changes.length, fmt: fmt.num, sub: `${changes.filter((x) => x.who === "brand").length} people · ${changes.filter((x) => x.who === "meta").length} Meta`,
-          help: "Changes in Ads Manager over the last 30 days of Meta's activity log: by people on your team, by apps, or by Meta itself. They are in the feed, not in the activity chart." },
+          help: "Ads Manager changes in the last 30 days: by your team, apps or Meta. In the feed, not the chart." },
       ],
     }));
 
@@ -215,7 +215,7 @@
     function clear() { kinds.clear(); save(); who = "all"; whoSeg.set("all"); q = ""; search.value = ""; pick = null; from = to = ""; dFrom.value = dTo.value = ""; paintCols(); chips(); paint(); }
     chips();
     const feedCard = K.card({ id: "feed", title: "Every move", span: 12, cls: "lg-led", tools: [whoSeg.el],
-      help: "The full feed, newest first, grouped by day. Choose a row with detail to open it. A day chosen in the activity chart filters it too.",
+      help: "Newest first, grouped by day. Choose a row to open its detail.",
       body: h("div", null, h("div", { class: "lg-frow" }, search, h("div", { class: "lg-dates", role: "group", "aria-label": "Dates" }, dFrom, h("span", { class: "muted" }, "to"), dTo)), chipsBox, feed, more) });
     feedCard.querySelector(".card-h h2").after(count);
     window.UI.charts.bars(whoBox, Object.entries(whoCount).map(([k, v]) => ({ label: WHO[k] || k, value: v, id: k })), { sort: true, label: "Moves by who", labelCol: "Who", valueCol: "Moves",
@@ -224,7 +224,7 @@
 
     K.layout(el, "log", [
       K.card({ id: "activity", title: "Activity", span: 8, hero: true, sub: `${cols.length} days`, tools: [legend], body: chart,
-        help: "Every move per day, stacked by kind. Choose a day to read only that day in the feed; choose it again to clear." }),
+        help: "Moves per day, by kind. Choose a day to filter the feed." }),
       K.card({ id: "kinds", title: "By kind", span: 4, body: kindBox, help: "The agent's and your moves in these days, by kind." }),
       K.card({ id: "when", title: "When", span: 8, body: heat, help: "Moves by weekday and three-hour slot of the day. Darker is more." }),
       K.card({ id: "who", title: "By who", span: 4, body: whoBox, help: "Every move by who made it, Ads Manager changes included. Choose a bar to filter the feed." }),
@@ -234,5 +234,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "log", label: "Log", icon: ICON, render, keywords: "activity tape ledger",
-    about: "Every move the agent and you made, and the changes in Ads Manager, as one feed: what it has been doing, when, and what the moves were worth." });
+    about: "Every move the agent and you made, plus Ads Manager changes, in one feed." });
 })();

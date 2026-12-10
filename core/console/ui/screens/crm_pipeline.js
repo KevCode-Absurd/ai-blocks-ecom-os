@@ -83,7 +83,7 @@
       count.textContent = `${data.total} ${data.total === 1 ? "lead" : "leads"}`;
       if (!data.leads.length && st.view !== "calendar") {
         K.emptyState(body, { art: "inbox", title: st.q || st.quick || st.owner || st.stage ? "No lead matches" : "No leads yet",
-          hint: st.q || st.quick ? "Clear the search or the filter." : "Add one, or bring them in from Calendly, Google Calendar, Meta lead forms or a CSV.",
+          hint: st.q || st.quick ? "Clear the search or the filter." : "Add one, or bring them in from a calendar, form or CSV.",
           action: st.q || st.quick ? null : { label: "Bring in leads", onClick: () => C.importDrawer(() => load()) } });
         return;
       }
@@ -294,7 +294,7 @@
       }));
 
     async function removeLead() {
-      UI.modal({ title: `Delete ${L.brand_name}?`, body: (b) => b.append(h("p", null, "This removes the lead, its notes, calls and transcripts. A lead with a signed document cannot be deleted. The change log keeps a line that it was deleted.")),
+      UI.modal({ title: `Delete ${L.brand_name}?`, body: (b) => b.append(h("p", null, "Removes the lead, its notes, calls and transcripts. ", K.help("A lead with a signed document cannot be deleted. The change log keeps a line that it was deleted."))),
         actions: [{ label: "Cancel", kind: "text" }, { label: "Delete", kind: "danger", onClick: async () => {
           await C.post("lead/delete", { id }); UI.toast("Lead deleted."); location.hash = "#crm-pipeline";
         } }] });
@@ -352,7 +352,7 @@
     const txBox = h("div", { class: "crm-form" },
       h("div", { class: "crm-row" }, h("button", { class: "btn line sm", type: "button", onclick: () => addTranscript() }, "Add transcript"),
         h("a", { class: "btn text sm", href: "#crm-calls" }, "All calls")),
-      D.hidden_calls ? h("p", { class: "muted crm-small" }, "You see the calls you ran. Managers and the owner see every call.") : null, txList);
+      D.hidden_calls ? h("p", { class: "muted crm-small" }, "You see the calls you ran. ", K.help("Managers and the owner see every call.")) : null, txList);
 
     function analysisView(t) {
       const a = t.analysis;
@@ -375,7 +375,7 @@
           a.pains && a.pains.length ? h("div", null, h("b", null, "Pains"), h("ul", { class: "crm-plain" }, a.pains.map((p) => h("li", null, p)))) : null,
           a.objections && a.objections.length ? h("div", null, h("b", null, "Objections"), h("ul", { class: "crm-plain" }, a.objections.map((p) => h("li", null, p)))) : null,
           a.tags && a.tags.length ? h("span", { class: "crm-tags" }, a.tags.map((x) => h("span", { class: "crm-tag" }, x))) : null,
-          h("small", { class: "muted" }, t.analyzed_by === "rules" ? "Read with keyword rules (Claude was not reachable)." : `Read by ${t.analyzed_by || "Claude"} on your plan, ${C.when(t.analyzed_at)}.`))
+          h("small", { class: "muted" }, t.analyzed_by === "rules" ? ["Read with keyword rules ", K.help("Claude was not reachable.")] : `Read by ${t.analyzed_by || "Claude"}, ${C.when(t.analyzed_at)}`))
           : null);
     }
 
@@ -403,7 +403,7 @@
           const v = b._get();
           if (!v.data_b64 && !String(v.content || "").trim()) { UI.toast("Paste or choose a transcript.", "warn"); return false; }
           const r = await C.post("transcript/upload", v);
-          UI.toast(r.new ? "Saved and scored. Open it for the rubric and the follow-up draft." : "That call is already here."); reload();
+          UI.toast(r.new ? "Saved and scored. Open it for the follow-up." : "That call is already here."); reload();
         } }] });
     }
 
@@ -429,7 +429,7 @@
       onb ? h("div", { class: "crm-li" }, h("span", { class: "crm-li-main" }, h("a", { class: "crm-lead-a", href: "#crm-onboarding/" + encodeURIComponent(onb.id) }, onb.brand_name || onb.brand_id),
         h("small", { class: "muted" }, onb.status === "created" ? `Client created as ${onb.brand_id}` : onb.ready ? "Ready to create the client" : `Missing: ${(onb.minimum_missing || []).join(", ") || "optional items only"}`)),
         C.progress(onb.done, onb.total))
-        : h("p", { class: "muted crm-small" }, "Starts by itself when a contract is signed. You can also start it now."),
+        : h("p", { class: "muted crm-small" }, "Starts when a contract is signed, or start it now."),
       !onb ? h("button", { class: "btn line sm", type: "button", onclick: async () => {
         try { const r = await C.post("onboarding/start", { lead_id: id, base: location.origin }); C.linkModal({ title: "Access page ready", ...r }); reload(); }
         catch (e) { UI.toast(e.message, "err"); }

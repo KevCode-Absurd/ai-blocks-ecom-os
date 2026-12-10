@@ -16,7 +16,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 8.5l9 4.5 9-4.5z"/><path d="M7 10.8v4.4c0 1.5 2.2 2.8 5 2.8s5-1.3 5-2.8v-4.4"/><path d="M21 8.5V14"/></svg>';
   const ok = (v) => v !== null && v !== undefined && Number.isFinite(+v);
   const VERDICT = { better: ["Better", "good"], same: ["Same calls", "neutral"], hold: ["Hold", "bad"], worse: ["Worse", "bad"] };
-  const GNAME = { "hard rules": ["Hard rules", "Must all pass: budget steps, tracking, sale days, spend caps."], numbers: ["Money maths", "Break-even, profit after ads and the other sums, checked to the rupee."], decisions: ["Past decision days", "Real days from your account, labelled by what happened in the weeks after. Some were not knowable on the day, so this group can never reach 100%."] };
+  const GNAME = { "hard rules": ["Hard rules", "Must all pass: budget steps, tracking, sale days, spend caps."], numbers: ["Money maths", "Break-even, profit after ads and the other sums, checked to the rupee."], decisions: ["Past decision days", "Real days from your account, scored by what happened next. Some could not be known, so never 100%."] };
   const sign = (v, d = 1) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
   const KIND = { threshold: "Setting", rule: "Brand rule", fact: "Fact", correction: "Correction" };
   const th = (txt, tipText, cls) => { const c = h("th", { scope: "col", class: cls || null }, txt); if (tipText) K.tip(c, tipText); return c; };
@@ -99,13 +99,13 @@
       status: hardMiss ? `${hardMiss} hard-rule miss` : waiting ? `${waiting} draft${waiting === 1 ? "" : "s"} waiting` : `${V.active || "Working copy"} running`,
       numbers: [
         { id: "ln-ver", label: "Running", value: V.active || "Working copy", sub: lastAt ? `since ${fmt.date(lastAt.at)}` : null,
-          help: "The pack version this brand runs. A new version runs only after a replay on your last 10 decision days and your reason. Rolling back is one step." },
+          help: "The pack version this brand runs. A new one needs a replay and your reason." },
         { id: "ln-gold", label: "Golden suite", value: G ? `${G.passed}/${G.total}` : "—", sub: hard ? `hard ${hard.passed}/${hard.total}` : "not run",
-          help: "Fixed cases every version must face before it can run for you: the hard rules (all must pass), the money maths, and past decision days scored by what happened next." },
+          help: "Fixed cases every version must pass before it runs: hard rules, money maths and past days." },
         { id: "ln-calls", label: "Calls right", value: scored ? fmt.pct(n("r") / scored) : "—", sub: `${n("r")} right · ${n("w")} wrong`,
-          help: "Each pause or raise is checked 7, 14 and 30 days later: a pause was right if the campaign kept losing money, a raise was right if it made gross profit after ads. Tests and creatives are judged when they read out." },
+          help: "Each pause or raise is checked 7, 14 and 30 days later against the profit that followed." },
         { id: "ln-drafts", label: "Drafts waiting", num: waiting, fmt: fmt.num, sub: `${drafts.length - waiting} decided`,
-          help: "When you turn down a proposal, the agent reads your reason and drafts one change: a setting, a rule or a fact. Nothing changes until you say yes." },
+          help: "Your reason for a no becomes one drafted change. Nothing changes until you say yes." },
         { id: "ln-n", label: "Versions", num: (V.installed || []).length, fmt: fmt.num, sub: prev ? `back to ${prev}` : V.staged ? `${V.staged} staged` : null,
           help: "Each version is a frozen copy of the agent's rules and skills." },
       ],
@@ -155,7 +155,7 @@
     }
     paintDrafts();
     const draftsCard = K.card({ id: "drafts", title: "Drafts from your no's", span: 12, sub: waiting ? String(waiting) : null, body: draftList,
-      help: "When you turn down a proposal, the agent reads your reason and drafts one change: a setting, a rule for this brand, or a fact. A setting draft shows its 12-month replay in goal points. Nothing changes until you say yes." });
+      help: "Your reason for a no becomes a drafted setting, rule or fact. Nothing changes until you say yes." });
 
     /* ------------------------------------------------------------ replay scores by version */
     const installed = V.installed || [];
@@ -178,7 +178,7 @@
     }
     const seg = K.seg(Object.entries(VIEWS).map(([value, x]) => ({ value, label: x.label })), view, (v) => { view = v; window.UI.store.set("aib-learn-view", v); paintScores(); }, { small: true, label: "Score" });
     const scoresCard = K.card({ id: "scores", title: "Replay score by version", span: 8, hero: true, tools: [seg.el], body: scoreBox,
-      help: "Each version replayed on your last 10 decision days beside the version running then. Golden: the share of golden cases passed. Gross profit and goal points: the difference against the version it was replayed beside. The running version is in the accent colour." });
+      help: "Each version replayed on your last 10 decision days, against the version running then." });
     paintScores();
 
     /* ------------------------------------------------------------ golden suite by group */
@@ -212,7 +212,7 @@
       finally { goldBtn.disabled = false; }
     });
     const goldCard = K.card({ id: "golden", title: "Golden suite", span: 4, tools: [goldBtn], body: goldBox,
-      help: "Fixed test cases. Every version is run on them before it may be promoted; a hard-rule miss blocks it. Hover a group for what it checks." });
+      help: "Fixed test cases every version must pass. A hard-rule miss blocks it." });
 
     /* ------------------------------------------------------------ the version ladder */
     const vtb = h("tbody");
@@ -245,7 +245,7 @@
         h("td", { class: "ln-va" }, c ? h("a", { class: "btn text sm", href: `/api/versions/scorecard?version=${encodeURIComponent(v.version)}`, title: c.summary || "" }, "Scorecard") : null, acts)));
     });
     const versCard = K.card({ id: "versions", title: "Versions", span: 12, sub: String(installed.length),
-      help: "Each version is a frozen copy of the agent's rules and skills. A new one is staged, replayed on your last 10 decision days beside the running one, and promoted only with your reason. ΔGP and Δ points are against the version it was replayed beside.",
+      help: "Frozen copies of the agent's rules and skills. Stage, replay, then promote with your reason.",
       body: h("div", { class: "tw" }, h("table", { class: "led ln-vt" },
         h("thead", null, h("tr", null, th("Version"), th("Note"), th("Replay", "The replay's verdict against the version it was replayed beside."), th("Golden", "Golden cases passed in the replay."),
           th("ΔGP", "Gross profit against the version it was replayed beside, over the scored days.", "n"), th("Δ points", "Goal points against the version it was replayed beside.", "n"), th("Installed"), h("th"))),
@@ -258,7 +258,7 @@
     else K.charts.donut(callsBox, [{ name: NAME.r, value: n("r"), color: "var(--accent)" }, { name: NAME.w, value: n("w"), color: "var(--neg)" }, { name: NAME.q, value: n("q"), color: "var(--s4)" }, { name: NAME.x, value: n("x"), color: "var(--s2)" }],
       { center: String(T.length), sub: "calls", size: 132, label: "Past calls by verdict" });
     const callsCard = K.card({ id: "calls", title: "Past calls", span: 6, body: callsBox, sub: O ? `to ${fmt.date(O.data_runs_to)}` : null,
-      help: "Right and wrong are pauses and raises checked 7, 14 and 30 days after the call. Waiting: not enough days yet. At readout: tests and creatives, judged when they read out." });
+      help: "Pauses and raises scored after 7, 14 and 30 days. Tests and creatives wait for their readout." });
 
     const hzBox = h("div");
     const H = Array.isArray(O && O.horizons) ? O.horizons : [7, 14, 30];
@@ -272,7 +272,7 @@
       colors: ["var(--accent)", "var(--neg)", "var(--s3)"], height: 200, label: "Calls by days after", labelCol: "Checked after" });
     const scoredCards = (O && O.cards || []).filter((c) => c.scored).length;
     const hzCard = K.card({ id: "horizons", title: "Checked after 7, 14, 30 days", span: 6, body: hzBox, sub: `${scoredCards}/${(O && O.cards || []).length} rules scored`,
-      help: "Each pause and raise, checked 7, 14 and 30 days after the call against what happened. An expert rule earns weight only from scored calls." });
+      help: "Each pause and raise, checked against what happened. Rules earn weight only from scored calls." });
 
     K.layout(el, "learn", [waiting ? draftsCard : null, scoresCard, goldCard, versCard, callsCard, hzCard, waiting ? null : draftsCard]);
   }
@@ -280,7 +280,7 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "learn", label: "Learning", icon: ICON, render,
-    about: "Is the agent getting better? Versions replayed on your own days, the golden test suite, past calls scored later, and drafts from your no's.",
+    about: "Is the agent getting better? Version replays, test cases, scored calls and drafts.",
     badge: async (ctx) => { const d = await ctx.api("/api/learn"); return (d.drafts || []).filter((x) => x.status === "draft").length; },
   });
 })();

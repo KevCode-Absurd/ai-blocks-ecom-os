@@ -132,7 +132,7 @@
       h("option", { value: "search_terms" }, `Search Terms Report (${(d.search_terms || []).length} loaded)`),
       h("option", { value: "keywords" }, `Keywords Report (${(d.keywords || []).length} loaded)`));
     const fileIn = h("input", { class: "field", type: "file", accept: ".csv,.tsv,.txt" });
-    const ta = h("textarea", { class: "gkw-ta", placeholder: "Or paste Google Ads Search Terms / Keywords CSV rows..." });
+    const ta = h("textarea", { class: "gkw-ta", placeholder: "Or paste the rows here" });
 
     fileIn.addEventListener("change", async () => {
       const f = fileIn.files && fileIn.files[0];
@@ -144,10 +144,9 @@
       title: "Import Search Terms or Keywords CSV",
       body(el) {
         el.append(h("div", { class: "gkw-modal-form" },
-          h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Upload a Search Terms or Keywords export from Google Ads to classify 4-tier intent, surface waste negatives, and detect objection queries."),
-          h("label", { class: "gkw-fl" }, h("span", null, "Report Type"), kindSel),
-          h("label", { class: "gkw-fl" }, h("span", null, "Choose CSV File"), fileIn),
-          h("label", { class: "gkw-fl" }, h("span", null, "CSV Content (Paste Fallback)"), ta)));
+          h("label", { class: "gkw-fl" }, h("span", null, K.label("Report type", "A Google Ads export. We sort it by intent, find waste and spot objection searches.")), kindSel),
+          h("label", { class: "gkw-fl" }, h("span", null, "Choose file"), fileIn),
+          h("label", { class: "gkw-fl" }, h("span", null, "Or paste"), ta)));
       },
       actions: [
         { label: "Cancel", kind: "text" },
@@ -197,7 +196,7 @@
       });
       await reloadState({ syncNegatives: false });
       S.sourceTab = "blueprint";
-      K.toast(`Generated ${res.total_keywords || 0} blueprint keywords & ${(res.starter_negatives || []).length} starter negatives.`, "ok");
+      K.toast(`Made ${res.total_keywords || 0} keywords and ${(res.starter_negatives || []).length} starter negatives.`, "ok");
     } catch (e) {
       K.toast(e.message || "Blueprint generation failed.", "err");
     }
@@ -304,7 +303,7 @@
       status: d.has_search_terms || d.has_keywords
         ? `${sts.length} search terms · ${kws.length} keywords`
         : (bpTotal ? `Blueprint ready (${bpTotal} terms)` : "Offline Blueprint Ready"),
-      say: `4-tier search intent taxonomy & negative workbench for ${d.brand_name || "brand"}.`,
+      say: "Searches sorted by intent, plus your negative keyword list.",
       numbers: [
         {
           id: "gkw-terms",
@@ -357,7 +356,7 @@
     }
 
     const prodSel = h("select", { class: "field sm", "aria-label": "Target product" },
-      h("option", { value: "" }, "Auto (Hero Product from Brand Brain)"),
+      h("option", { value: "" }, "Auto (hero product)"),
       ...prodOpts.map((p) => h("option", { value: p, selected: S.product === p || null }, p)));
     prodSel.addEventListener("change", () => { S.product = prodSel.value; });
 
@@ -371,16 +370,16 @@
 
     return h("div", { class: "gkw-bar" },
       h("div", { class: "gkw-bp-form" },
-        h("label", { class: "gkw-fl" }, h("span", null, "Product (Brand Brain)"), prodSel),
-        h("label", { class: "gkw-fl" }, h("span", null, "Blueprint Focus"), focusIn),
+        h("label", { class: "gkw-fl" }, h("span", null, "Product"), prodSel),
+        h("label", { class: "gkw-fl" }, h("span", null, K.label("Focus", "Four intent tiers from your brand files: buy now, compare, problem, rivals.")), focusIn),
         h("button", {
           type: "button",
           class: "btn primary sm",
           disabled: !!S.busy || null,
           onclick: runGenerateBlueprint,
-        }, S.busy === "blueprint" ? "Generating..." : "Generate Brand-Brain Keyword Blueprint")),
+        }, S.busy === "blueprint" ? "Generating..." : "Make keyword plan")),
       h("div", { class: "gkw-bar-acts" },
-        h("button", { type: "button", class: "btn line sm", onclick: openImportModal }, "Import Search Terms / Keywords CSV"),
+        h("button", { type: "button", class: "btn line sm", onclick: openImportModal }, "Import CSV"),
         h("a", {
           class: "btn line sm",
           href: "/api/desk/google/keywords/negatives.csv",
@@ -454,9 +453,9 @@
         if (!bp || !bp.groups) {
           bodyBox.replaceChildren(K.emptyState(null, {
             art: "search",
-            title: "No Brand-Brain Keyword Blueprint generated yet",
-            hint: "Generate an offline 4-tier keyword blueprint grounded in Brand Brain catalog, avatars, and competitors.",
-            action: { label: "Generate Brand-Brain Keyword Blueprint", onClick: runGenerateBlueprint },
+            title: "No keyword plan yet",
+            hint: "Built from your products, buyers and rivals.",
+            action: { label: "Make keyword plan", onClick: runGenerateBlueprint },
           }));
           return;
         }
@@ -470,18 +469,21 @@
               h("b", null, noEmDash(grp.label || TIER_SHORT[tk] || tk)),
               K.chip(`${items.length} terms`, tk === "tier1_transactional" ? "good" : "neutral")),
             items.length
-              ? h("ul", { class: "gkw-bp-list" }, items.map((it) => h("li", { class: "gkw-bp-item" },
-                h("div", { class: "gkw-bp-item-top" },
-                  h("code", null, noEmDash(it.keyword)),
-                  K.chip(it.match_type || "phrase", "line")),
-                h("small", null, noEmDash(it.intent_note || "")))))
+              ? h("ul", { class: "gkw-bp-list" }, items.map((it) => {
+                const kwEl = h("code", null, noEmDash(it.keyword));
+                if (it.intent_note) K.tip(kwEl, noEmDash(it.intent_note));
+                return h("li", { class: "gkw-bp-item" },
+                  h("div", { class: "gkw-bp-item-top" },
+                    kwEl,
+                    K.chip(it.match_type || "phrase", "line")));
+              }))
               : h("p", { class: "muted", style: { fontSize: "12px" } }, "No blueprint keywords in this tier."));
         }).filter(Boolean);
 
         const starterNegs = bp.starter_negatives || [];
         bodyBox.replaceChildren(
           h("div", { class: "gkw-note" },
-            h("span", null, `${noEmDash(bp.product || d.brand_name)} · ${noEmDash(bp.structure_note || "")}`),
+            h("span", null, noEmDash(bp.product || d.brand_name), bp.structure_note ? K.help(noEmDash(bp.structure_note)) : null),
             h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
               starterNegs.length ? h("button", {
                 type: "button",
@@ -499,7 +501,7 @@
                 type: "button",
                 class: "btn primary sm",
                 onclick: () => sendToGoogleCopy({ tier: "tier1_transactional", product: bp.product }),
-              }, "Send Blueprint to Google Copy ->"))),
+              }, "Send to Google Copy ->"))),
           cards.length
             ? h("div", { class: "gkw-bp-grid" }, cards)
             : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No blueprint terms match current filter."));
@@ -511,8 +513,8 @@
         if (!kws.length) {
           bodyBox.replaceChildren(K.emptyState(null, {
             art: "inbox",
-            title: "No Keywords CSV imported yet",
-            hint: "Import keywords.csv from Google Ads or switch to Brand Brain Blueprint.",
+            title: "No keywords imported yet",
+            hint: "Import a Keywords CSV, or use the keyword plan.",
             action: { label: "Import Keywords CSV", onClick: openImportModal },
           }));
           return;
@@ -537,7 +539,7 @@
                 h("th", { class: "n" }, "ROAS"),
                 h("th", null, "Actions"))),
               h("tbody", null, rows.map((r) => h("tr", null,
-                h("td", null, h("b", null, noEmDash(r.keyword)), h("div", { class: "muted", style: { fontSize: "11px" } }, noEmDash(r.tier_reason))),
+                h("td", null, r.tier_reason ? K.tip(h("b", null, noEmDash(r.keyword)), noEmDash(r.tier_reason)) : h("b", null, noEmDash(r.keyword))),
                 h("td", null, tierChip(r.intent_tier)),
                 h("td", null, K.chip(r.match_type || "phrase", "neutral")),
                 h("td", null, noEmDash(r.campaign || DASH)),
@@ -567,8 +569,8 @@
       if (!sts.length) {
         bodyBox.replaceChildren(K.emptyState(null, {
           art: "inbox",
-          title: "No Search Terms imported yet",
-          hint: "Import search_terms.csv from Google Ads to inspect 4-tier intent and mine waste negatives, or use the Brand Brain Blueprint tab right now.",
+          title: "No search terms imported yet",
+          hint: "Import a Search Terms CSV, or use the keyword plan.",
           action: { label: "Import Search Terms CSV", onClick: openImportModal },
         }));
         return;
@@ -594,7 +596,7 @@
               h("th", { class: "n" }, "ROAS"),
               h("th", null, "Actions"))),
             h("tbody", null, stRows.map((r) => h("tr", null,
-              h("td", null, h("b", null, noEmDash(r.search_term)), h("div", { class: "muted", style: { fontSize: "11px" } }, noEmDash(r.tier_reason))),
+              h("td", null, r.tier_reason ? K.tip(h("b", null, noEmDash(r.search_term)), noEmDash(r.tier_reason)) : h("b", null, noEmDash(r.search_term))),
               h("td", null, tierChip(r.intent_tier)),
               h("td", null, K.chip(r.match_type || "broad", "neutral")),
               h("td", null, noEmDash(r.campaign || DASH)),
@@ -742,8 +744,8 @@
       }))
       : K.emptyState(null, {
         art: "calm",
-        title: "No negative keywords saved yet",
-        hint: "Stage suggested candidates on the right or add custom negative terms above, then click Save Negative List.",
+        title: "No negatives saved yet",
+        hint: "Add terms above or stage suggestions, then save.",
       });
 
     const candList = cands.length
@@ -754,8 +756,8 @@
             h("div", { style: { display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" } },
               h("b", null, formatNegToken(c.term, c.match_type)),
               K.chip(noEmDash(c.campaign_scope || "All"), "neutral"),
-              c.wasted_spend > 0 ? K.chip(`${fmt.inr(c.wasted_spend)} wasted`, "bad") : null),
-            h("small", null, noEmDash(c.reason || ""))),
+              c.wasted_spend > 0 ? K.chip(`${fmt.inr(c.wasted_spend)} wasted`, "bad") : null,
+              c.reason ? K.help(noEmDash(c.reason)) : null)),
           saved
             ? K.chip("In Workbench", "good")
             : h("button", {
@@ -811,7 +813,7 @@
                     for (const c of unsavedCands) {
                       if (stageNegativeItem(c)) added++;
                     }
-                    K.toast(`Staged ${added} negative candidate(s). Click Save Negative List to persist.`, "ok");
+                    K.toast(`Staged ${added}. Save the list to keep them.`, "ok");
                     draw();
                   },
                 }, `Stage All (${unsavedCands.length})`)
@@ -880,9 +882,9 @@
             }, "Send to SEO Content ->")))))
         : K.emptyState(null, {
           art: "search",
-          title: "No objection or comparison queries mined yet",
-          hint: "Import a Search Terms CSV or generate a Brand-Brain Keyword Blueprint to send comparison & objection angles into Google Copy Studio and SEO Content Studio.",
-          action: { label: "Generate Keyword Blueprint", onClick: runGenerateBlueprint },
+          title: "No objection searches yet",
+          hint: "Import search terms or make a keyword plan.",
+          action: { label: "Make keyword plan", onClick: runGenerateBlueprint },
         }),
     });
   }
@@ -904,7 +906,7 @@
     ROOT = el;
     CTX = ctx;
     const my = ++S.token;
-    K.pageInfo("4-tier search intent taxonomy, offline Brand Brain keyword blueprints, negative keyword workbench, and objection mining.");
+    K.pageInfo("Searches sorted into four intent tiers, a keyword plan, negatives and objection searches.");
     K.skeleton(el, "dashboard");
     try {
       await reloadState({ syncNegatives: !S.negDirty });
@@ -929,6 +931,6 @@
     icon: ICON,
     render,
     keywords: "google keywords negative search terms intent tiers objections",
-    about: "4-tier search intent taxonomy, offline Brand Brain keyword blueprint generator, interactive negative keyword workbench, and objection mining.",
+    about: "Searches sorted into four intent tiers, a keyword plan, negatives and objection searches.",
   });
 })();

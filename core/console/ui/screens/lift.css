@@ -82,3 +82,6 @@
 @media (max-width: 560px) {
   .lf .lf-dform .lf-fl { width:calc(50% - var(--sp-3)); }
 }
+
+/* tabs: one main thing at a time (estimate, evidence, test) */
+.lf-tabs { margin:var(--sp-3) 0 0; }

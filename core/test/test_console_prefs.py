@@ -67,3 +67,14 @@ def test_today_headline_metrics_are_saved_in_order_and_cleaned(tmp_path):
     js = (UI / "screens" / "today.js").read_text(encoding="utf-8")
     assert '_revenue"' in js.split("const DEFAULT")[1].split("\n")[0]           # revenue is a default headline number
     assert "/api/today/live" in js and "Edit metrics" in js and "K.metricStrip" in js
+
+
+def test_chart_lines_are_saved_per_chart_and_capped(tmp_path):
+    root = tmp_path / "brand"
+    root.mkdir()
+    d = prefs.save(root, "owner", {"prefs": {"charts": {"today-trend": ["spend", "revenue", "Bad!", "spend"], "Bad Chart": ["x"]}}})
+    assert d["prefs"]["charts"] == {"today-trend": ["spend", "revenue"]}
+    d = prefs.save(root, "owner", {"prefs": {"charts": {"today-trend": [f"l{i}" for i in range(9)]}}})
+    assert len(d["prefs"]["charts"]["today-trend"]) == 6
+    kit = (UI / "kit.js").read_text(encoding="utf-8")
+    assert "function chart(" in kit and '"Edit chart"' in kit and "charts: {}" in kit

@@ -82,7 +82,7 @@
       h("option", { value: "feed", selected: defaultKind === "feed" || null }, "Merchant Center Feed (feed.csv)"),
       h("option", { value: "ads_assets", selected: defaultKind === "ads_assets" || null }, "Ads / RSA Assets (ads_assets.csv)"));
     const fileIn = h("input", { class: "field", type: "file", accept: ".csv,.tsv,.txt" });
-    const ta = h("textarea", { class: "gaud-ta", placeholder: "Or paste Merchant Feed / Ads Assets CSV rows..." });
+    const ta = h("textarea", { class: "gaud-ta", placeholder: "Or paste the rows here" });
 
     fileIn.addEventListener("change", async () => {
       const f = fileIn.files && fileIn.files[0];
@@ -94,9 +94,9 @@
       title: "Import Feed or RSA Assets CSV",
       body(el) {
         el.append(h("div", { class: "gaud-modal-form" },
-          h("label", { class: "gaud-fl" }, h("span", null, "Report Type"), kindSel),
-          h("label", { class: "gaud-fl" }, h("span", null, "Choose CSV File"), fileIn),
-          h("label", { class: "gaud-fl" }, h("span", null, "CSV Content (Paste Fallback)"), ta)));
+          h("label", { class: "gaud-fl" }, h("span", null, "Report type"), kindSel),
+          h("label", { class: "gaud-fl" }, h("span", null, "Choose file"), fileIn),
+          h("label", { class: "gaud-fl" }, h("span", null, "Or paste"), ta)));
       },
       actions: [
         { label: "Cancel", kind: "text" },
@@ -135,7 +135,7 @@
     const kws = S.keywordsText.split(/[\r\n,]+/).map((x) => x.trim()).filter(Boolean);
     const hasImported = Boolean(S.data && S.data.ads_assets_summary && S.data.ads_assets_summary.rows > 0);
     if (!useImported && !hls.length && !descs.length && !hasImported) {
-      K.toast("Paste past headlines/descriptions or import ads_assets.csv first.", "warn");
+      K.toast("Paste headlines or import an RSA CSV first.", "warn");
       return;
     }
     S.busy = "headlines";
@@ -165,7 +165,7 @@
         body: { vertical: S.vertical },
       });
       await reloadState();
-      K.toast(`Optimized ${res.count || 0} catalog title(s) (avg 70-char score ${res.avg_first_70_score}/100).`, "ok");
+      K.toast(`Rewrote ${res.count || 0} titles. Score ${res.avg_first_70_score}/100.`, "ok");
     } catch (e) {
       K.toast(e.message || "Title optimization failed.", "err");
     }
@@ -202,7 +202,7 @@
       id: "gaud-takeaway",
       verdict: ready === tot ? "good" : (ready >= 2 ? "attention" : "neutral"),
       status: `${ready}/${tot} scaling gates ready`,
-      say: "5-Gate Retail Scaling checklist, RSA copy audit, Merchant 70-char titles & margin-backed tROAS guardrails.",
+      say: "Five scaling gates, headline check, Shopping titles and margin-based bid limits.",
       numbers: [
         {
           id: "gaud-gates",
@@ -284,8 +284,7 @@
           h("div", { class: "gaud-gate-h" },
             h("span", { class: "gaud-gate-num" }, `Gate ${g.gate}`),
             chipFor(g.status)),
-          h("div", { class: "gaud-gate-title", style: { marginTop: "4px" } }, noEmDash(g.title)),
-          h("div", { class: "gaud-gate-detail", style: { marginTop: "6px" } }, noEmDash(g.detail))),
+          h("div", { class: "gaud-gate-title", style: { marginTop: "4px" } }, noEmDash(g.title), g.detail ? K.help(noEmDash(g.detail)) : null)),
         h("div", { class: "gaud-gate-foot" }, ...gateActionNode(g))))),
     });
   }
@@ -296,14 +295,14 @@
 
     const hlTa = h("textarea", {
       class: "gaud-ta",
-      placeholder: "Paste Past Headlines (one per line, max 30 chars each)...\nExample:\nLeakproof 500ml Steel Tumbler\n18h Ice Cold Commuter Mug\nFree Shipping Across India",
+      placeholder: "One headline per line, 30 characters max",
     });
     hlTa.value = S.headlinesText;
     hlTa.addEventListener("input", () => { S.headlinesText = hlTa.value; });
 
     const descTa = h("textarea", {
       class: "gaud-ta",
-      placeholder: "Paste Descriptions (one per line, max 90 chars each)...",
+      placeholder: "One description per line, 90 characters max",
     });
     descTa.value = S.descriptionsText;
     descTa.addEventListener("input", () => { S.descriptionsText = descTa.value; });
@@ -312,7 +311,7 @@
       class: "field sm",
       type: "text",
       value: S.keywordsText,
-      placeholder: "Target bidding keywords (comma-separated, optional)...",
+      placeholder: "Keywords you bid on, comma separated (optional)",
     });
     kwIn.addEventListener("input", () => { S.keywordsText = kwIn.value; });
 
@@ -390,7 +389,8 @@
       id: "gaud-headlines",
       title: "Past Headlines & RSA Analyzer",
       span: 12,
-      sub: "Checks 30/90 char limits, angle diversity, duplicates & keyword fit",
+      sub: "Length, angles, repeats, keywords",
+      help: "Checks the 30 and 90 character limits, angle mix, near repeats and keyword fit.",
       tools: [
         h("button", { type: "button", class: "btn line sm", onclick: () => openCsvImportModal("ads_assets") }, "Import RSA CSV"),
         h("button", {
@@ -438,7 +438,8 @@
     if (items) {
       bodyNode = h("div", null,
         h("div", { class: "gaud-note" },
-          `Highlighted segment shows the critical first 70-character Google Shopping matching zone. Average 70-char density score: ${to.avg_first_70_score}/100 across ${to.count} SKU(s).`),
+          `First-70 score: ${to.avg_first_70_score}/100 over ${to.count} SKUs`,
+          K.help("The highlight marks the first 70 characters, the part Shopping matches on.")),
         h("div", { class: "gaud-tw" },
           h("table", { class: "led gaud-tbl" },
             h("thead", null, h("tr", null,
@@ -462,7 +463,8 @@
     } else if (catItems.length) {
       bodyNode = h("div", null,
         h("div", { class: "gaud-note" },
-          `Loaded ${catItems.length} catalog item(s) (${d.has_feed ? "Merchant Feed + Brand Brain" : "Brand Brain catalog"}). Pick your vertical and click Optimize Catalog Titles to front-load the 70-character matching zone.`),
+          `${catItems.length} items loaded. Pick a type, then optimize.`,
+          K.help(`From ${d.has_feed ? "your Merchant feed and brand files" : "your brand files"}. Optimizing moves key words into the first 70 characters.`)),
         h("div", { class: "gaud-tw" },
           h("table", { class: "led gaud-tbl" },
             h("thead", null, h("tr", null,
@@ -478,8 +480,8 @@
     } else {
       bodyNode = K.emptyState(null, {
         art: "box",
-        title: "No catalog or Merchant Feed SKUs found yet",
-        hint: "Import Merchant Center feed.csv or populate Brand Brain products to optimize 70-char Shopping titles.",
+        title: "No products yet",
+        hint: "Import a Merchant feed or add products to brand files.",
         action: { label: "Import Feed CSV", onClick: () => openCsvImportModal("feed") },
       });
     }
@@ -522,7 +524,7 @@
           stat("Cold-Start tROAS", "Hidden by the owner", "Costs are private"),
           stat("Actual Google ROAS", ok(bg.actual_roas) ? fmt.roas(bg.actual_roas, { exact: true }) : DASH, "Imported/synced Google Ads"),
           stat("Monthly Conversions", ok(bg.monthly_conversions) ? fmt.num(bg.monthly_conversions) : DASH, "Normalized 30d run rate")),
-        h("div", { class: "gaud-note" }, noEmDash(bg.rationale || "Margin-backed tROAS guardrails are hidden because costs and profit are private.")));
+        h("div", { class: "gaud-note" }, "Bid limits hidden: costs are private", bg.rationale ? K.help(noEmDash(bg.rationale)) : null));
     } else {
       const aovIn = h("input", { class: "field sm num", type: "number", min: "1", value: String(S.simAov) });
       const gmIn = h("input", { class: "field sm num", type: "number", min: "1", max: "95", step: "0.5", value: String(S.simMarginPct) });
@@ -549,9 +551,11 @@
           stat("Recommended tROAS", ok(bg.recommended_target_roas) ? fmt.roas(bg.recommended_target_roas, { exact: true }) : DASH, ok(bg.actual_roas) ? `Actual ${fmt.roas(bg.actual_roas, { exact: true })}` : "10-15% headroom"),
           stat("Portfolio Max CPC Cap", ok(bg.max_cpc_cap_estimate) ? fmt.inr(bg.max_cpc_cap_estimate) : DASH, "At 2% CVR & store AOV"),
           stat("Monthly Conversions", ok(bg.monthly_conversions) ? fmt.num(bg.monthly_conversions) : DASH, (bg.monthly_conversions || 0) >= 50 ? "Mature tROAS volume" : "Target 50+/mo for tight tROAS")),
-        h("div", { class: "gaud-note" },
-          h("div", null, noEmDash(bg.rationale || "")),
-          bg.max_cpc_cap_guidance ? h("div", { class: "muted", style: { marginTop: "4px" } }, noEmDash(bg.max_cpc_cap_guidance)) : null),
+        (bg.rationale || bg.max_cpc_cap_guidance)
+          ? h("div", { class: "gaud-note" },
+            "Why these numbers",
+            K.help(noEmDash([bg.rationale, bg.max_cpc_cap_guidance].filter(Boolean).join(" "))))
+          : null,
         h("div", { class: "gaud-cpc-calc" },
           h("label", { class: "gaud-fl" }, h("span", null, "Portfolio Helper: Target AOV"), aovIn),
           h("label", { class: "gaud-fl" }, h("span", null, "Gross Margin %"), gmIn),
@@ -561,15 +565,15 @@
 
     const driftBox = h("div", { class: ["gaud-drift", drift.active && "is-active"] },
       h("div", { class: "gaud-drift-h" },
-        h("b", null, noEmDash(drift.title || "August 2026 Budget-Limited tROAS Drift Guardrail")),
-        K.chip(drift.active ? "Drift Risk Active" : "Guardrail", drift.active ? "attention" : "neutral")),
-      h("p", null, noEmDash(drift.detail || "Keep daily budget >= 2x target CPA / avg conversion value and leave 10-15% tROAS headroom below actual ROAS.")));
+        h("b", null, noEmDash(drift.title || "Budget-limited tROAS drift"),
+          K.help(noEmDash(drift.detail || "Keep daily budget at 2x target CPA or more. Set tROAS 10-15% below actual ROAS."))),
+        K.chip(drift.active ? "Drift Risk Active" : "Guardrail", drift.active ? "attention" : "neutral")));
 
     return K.card({
       id: "gaud-bidding",
       title: "Margin-Backed Bidding & tROAS Guardrails",
       span: 12,
-      sub: "Margin floor + Portfolio Max CPC cap + Aug 2026 drift rule",
+      sub: "Margin floor, CPC cap, drift rule",
       body: h("div", null, metricsSection, driftBox),
     });
   }
@@ -592,7 +596,7 @@
     ROOT = el;
     CTX = ctx;
     const my = ++S.token;
-    K.pageInfo("5-Gate Retail Scaling Readiness, Past Headlines & RSA analyzer, 70-char Shopping Title Optimizer, and margin-backed tROAS guardrails.");
+    K.pageInfo("Five scaling gates, a headline check, Shopping title fixes and margin-based bid limits.");
     K.skeleton(el, "dashboard");
     try {
       await reloadState();
@@ -617,6 +621,6 @@
     icon: ICON,
     render,
     keywords: "google merchant feed titles headlines rsa bidding troas 5 gate",
-    about: "5-Gate Retail Scaling Readiness checklist, RSA past headline analyzer, Merchant Center 70-char product title optimizer, and margin-backed tROAS guardrails.",
+    about: "Five scaling gates, a headline check, Shopping title fixes and margin-based bid limits.",
   });
 })();

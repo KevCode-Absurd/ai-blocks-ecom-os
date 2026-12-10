@@ -86,14 +86,12 @@
       rubric.append(h("div", { class: "crm-rub-top" }, h("div", { class: "crm-rub-score" }, h("b", { class: "num" }, String(Math.round(rv.score))), h("span", null, "out of 100")),
         h("div", { class: "crm-rub-meta muted crm-small" }, `${(D.rubrics.find((r) => r.id === rv.rubric) || {}).title || rv.rubric}`, h("br"),
           rv.method === "claude" ? "Scored by Claude" : "Scored by rules", ` on ${C.day(rv.at)}`)));
-      if (rv.note) rubric.append(h("p", { class: "crm-note" }, rv.note));
+      if (rv.note) rubric.append(h("p", { class: "crm-note" }, "Scoring note ", K.help(rv.note)));
       rubric.append(h("ol", { class: "crm-rub-list" }, rv.criteria.map((c) => h("li", { class: c.na ? "na" : null },
-        h("div", { class: "crm-row" }, h("b", null, c.title), h("span", { class: "grow" }), c.na ? h("span", { class: "muted crm-small" }, "Does not count") : dots(c.score),
+        h("div", { class: "crm-row" }, h("b", null, c.title), c.why || c.good ? K.help({ title: c.title, body: [c.why, c.good ? `A 5 looks like: ${c.good}` : ""].filter(Boolean).join(" ") }) : null, h("span", { class: "grow" }), c.na ? h("span", { class: "muted crm-small" }, "Does not count") : dots(c.score),
           h("span", { class: "muted crm-small num", title: "How much this counts" }, `x${c.weight}`)),
-        c.why ? h("p", { class: "crm-small" }, c.why) : null,
         c.quote ? h("button", { type: "button", class: "crm-quote", onclick: () => jump(c.i), title: "Jump to this line" },
-          h("span", { class: "num" }, clock(c.t) || "line"), " ", `"${c.quote}"`) : null,
-        h("details", { class: "crm-good" }, h("summary", null, "What a 5 looks like"), h("p", { class: "crm-small" }, c.good))))));
+          h("span", { class: "num" }, clock(c.t) || "line"), " ", `"${c.quote}"`) : null))));
     }
 
     // ---- actions
@@ -123,13 +121,13 @@
       h("div", { class: "crm-row" }, h("b", null, o.label), h("span", { class: "grow" }), handledChip(o.handled)),
       jumpLink(o.i, o.t, `"${o.quote}"`),
       o.answer ? h("p", { class: "crm-small" }, h("span", { class: "muted" }, "Answer: "), jumpLink(o.answer_i, segs[o.answer_i] && segs[o.answer_i].t, o.answer)) : null,
-      o.handled !== "good" && o.better ? h("p", { class: "crm-small" }, h("span", { class: "muted" }, "Try: "), o.better) : null), "No objections came up.") : null;
+      o.handled !== "good" && o.better ? h("p", { class: "crm-small" }, h("span", { class: "muted" }, "A better answer "), K.help(o.better)) : null), "No objections came up.") : null;
 
     // follow-up draft: the owner copies it; nothing is sent
     const fu = rv && rv.follow_up;
     const fuSubj = fu ? h("input", { class: "field", value: fu.subject || "", "aria-label": "Subject" }) : null;
     const fuBody = fu ? h("textarea", { class: "field crm-msg", rows: 10, "aria-label": "Draft email" }, fu.body || "") : null;
-    const fuBox = fu ? h("div", { class: "crm-form" }, h("p", { class: "crm-note" }, h("b", null, "Draft, not sent. "), "Edit it, copy it and send it from your own email."),
+    const fuBox = fu ? h("div", { class: "crm-form" }, h("p", { class: "crm-note" }, h("b", null, "Draft, not sent."), " ", K.help("Edit it, copy it and send it from your own email.")),
       C.field("Subject", fuSubj), fuBody, h("div", { class: "crm-row end" },
         h("button", { class: "btn line sm", type: "button", onclick: () => C.copy(`${fuSubj.value}\n\n${fuBody.value}`, "Draft copied") }, "Copy draft")))
       : h("p", { class: "muted crm-small" }, "Score the call to get a draft.");
@@ -140,8 +138,7 @@
     const FLOW = ["new", "booked", "discovery", "audit", "proposal", "negotiation", "won"];
     const ahead = (to, from) => !["won", "lost"].includes(from) && (["lost", "nurture"].includes(to) ? to !== from : FLOW.indexOf(to) > FLOW.indexOf(from));
     const stageBox = sug && sug.to && ahead(sug.to, L.stage) ? h("div", { class: "crm-sug" },
-      h("p", null, "Move ", C.leadLink(L.id, L.brand_name), " from ", C.stageChip(L.stage), " to ", C.stageChip(sug.to), "?"),
-      h("p", { class: "muted crm-small" }, sug.why),
+      h("p", null, "Move ", C.leadLink(L.id, L.brand_name), " from ", C.stageChip(L.stage), " to ", C.stageChip(sug.to), "?", sug.why ? [" ", K.help(sug.why)] : null),
       h("div", { class: "crm-row" }, h("button", { class: "btn primary sm", type: "button", onclick: async (e) => {
         const b = e.currentTarget; b.disabled = true;
         try { await C.post("lead/update", { id: L.id, patch: { stage: sug.to } }); UI.toast(`Moved to ${C.stageLabel(sug.to)}.`); reload(); }
@@ -167,16 +164,16 @@
       h("div", { class: "crm-call-head" },
         h("a", { class: "btn text sm", href: "#crm-calls" }, "All calls"),
         h("div", { class: "crm-call-title" }, h("h1", null, call.title || "Call"),
-          h("p", { class: "crm-row wrap" }, C.leadLink(L.id, L.brand_name), C.stageChip(L.stage), h("span", { class: "muted crm-small" }, meta))),
+          h("p", { class: "crm-row wrap" }, C.leadLink(L.id, L.brand_name), C.stageChip(L.stage), h("span", { class: "muted crm-small" }, meta),
+            rv && rv.summary ? h("span", { class: "muted crm-small" }, "Summary ", K.help({ title: "Summary", body: rv.summary })) : null)),
         h("div", { class: "crm-row wrap crm-call-tools" }, repSel, rubSel, rulesBtn, scoreBtn)));
     K.layout(el, "crm-call", [
       K.card({ id: "tx", title: "Transcript", sub: `${segs.length} lines`, span: 7, cls: "crm-tx-card",
         help: "The rep's lines are marked. Markers on the bar are moments worth a look: click one, or press j and k.", body: h("div", null, timeline, legend, lines) }),
-      K.card({ id: "rub", title: "Rubric", span: 5, cls: "crm-rub-card", help: "Each part of the call scored 1 to 5 with the line that shows it. Click a quote to jump to it. A score with no quote from the call is capped at 2.", body: rubric }),
+      K.card({ id: "rub", title: "Rubric", span: 5, cls: "crm-rub-card", help: "Each part scored 1 to 5 with a quote. A score with no quote is capped at 2.", body: rubric }),
       K.card({ id: "well", title: "What went well", span: 6, body: rv ? list(rv.went_well, (x) => h("li", null, x), "Nothing stood out yet.") : null }),
       K.card({ id: "wrong", title: "What to work on", span: 6, body: rv ? list(rv.went_wrong, (x) => h("li", null, x), "Nothing weak stood out.") : null }),
-      rv && rv.summary ? K.card({ id: "sum", title: "Summary", span: 12, body: h("p", { class: "crm-small" }, rv.summary) }) : null,
-      K.card({ id: "obj", title: "Objections", span: 6, help: "What worried the prospect, and whether the rep asked what was behind it and answered with proof.", body: objCard }),
+      K.card({ id: "obj", title: "Objections", span: 6, help: "What worried the prospect, and whether the rep dug in and answered with proof.", body: objCard }),
       K.card({ id: "missed", title: "Missed moments", span: 6, help: "The prospect opened a door and the rep did not ask about it.", body: rv ? list(rv.missed, (m) => h("li", null, jumpLink(m.i, m.t, `"${m.they_said}"`), h("p", { class: "crm-small" }, h("span", { class: "muted" }, "Could ask: "), m.should_ask)), "None found.") : null }),
       K.card({ id: "sig", title: "Buying signals and risks", span: 6, body: rv ? h("div", { class: "crm-form" },
         list(rv.buying_signals, (s) => h("li", null, jumpLink(s.i, s.t, `"${s.quote}"`)), "No buying signals heard."),

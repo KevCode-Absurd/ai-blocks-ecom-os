@@ -35,7 +35,7 @@
       store.set("aib-sim-ptab", activeTab);
       UI.charts.segmented(ptabsEl, PRIMARY_TABS, activeTab, (v) => mountPrimary(v), { label: "Simulator mode" });
       if (!window.SIM2) {
-        stage.innerHTML = '<div class="sim2-card"><p class="sim2-neg">Simulator v2 module failed to load.</p></div>';
+        stage.innerHTML = '<div class="sim2-card"><p class="sim2-neg">The simulator did not load.</p></div>';
         return;
       }
       if (SIM2.mountGlobalDateBar) {
@@ -68,6 +68,6 @@
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>',
     render,
     keywords: "vector map creative similarity what-if live forecast upload optimize proposed campaign growth lab",
-    about: "Dual-space creative vector map, live campaign trajectory forecasts, pre-launch upload simulator, agent-proposed campaign forecasts, and growth lab. Nothing here talks to Meta.",
+    about: "Map your ads, forecast live campaigns, and test new ads before launch. Nothing here talks to Meta.",
   });
 })();

@@ -23,6 +23,11 @@
           h("span", { class: "muted" }, it.reason || "")))));
   }
 
+  /* The finding's evidence and fix sit behind an (i), not on the page. */
+  const findingHelp = (f) => (window.K && (f.evidence || f.fix)
+    ? window.K.help({ title: "Why and how to fix", body: [f.evidence, f.fix && `Fix: ${f.fix}`].filter(Boolean).join(" ") })
+    : null);
+
   /* ------------------------------------------------ 1. Setup Leak Check (Drawer + Badge) */
   function sweepButton(ctx) {
     const dot = h("span", { class: "mg-dot slate", "aria-hidden": "true" });
@@ -30,7 +35,7 @@
     const btn = h("button", {
       type: "button",
       class: "btn line sm mg-pill",
-      title: "Check broken links, out-of-stock ads, missing promo end dates, and Meta defaults",
+      title: "Checks links, stock, promo end dates and Meta defaults",
       onclick: () => openSweep(ctx),
     }, dot, lbl);
 
@@ -66,7 +71,7 @@
     const body = h("div", { class: "mg-stack" });
     drawer({
       title: "Setup Leak Check",
-      sub: "Technical errors only (links, stock, promo end dates, Meta defaults)",
+      sub: "Links, stock, promo end dates, Meta defaults",
       width: "min(620px, 100vw)",
       body: (el) => el.append(body),
     });
@@ -92,8 +97,7 @@
             reds.length
               ? h("div", { class: "mg-list" }, ...reds.map((f) => h("div", { class: "mg-item red" },
                 h("div", { class: "mg-item-top" }, h("strong", null, f.issue), h("span", { class: "mo-chip" }, f.section)),
-                h("div", { class: "mg-item-sub" }, `${f.entity_name} · ${f.evidence}`),
-                h("div", { class: "mg-item-fix" }, `Fix: ${f.fix}`))))
+                h("div", { class: "mg-item-sub" }, f.entity_name, findingHelp(f)))))
               : h("p", { class: "muted" }, "Zero red flags found.")),
           h("section", { class: "mg-sec" },
             h("div", { class: "mg-sec-h" }, h("span", { class: "mg-dot amber" }), `Review (${flags.length})`),
@@ -102,8 +106,7 @@
                 h("div", { class: "mg-item-top" },
                   h("strong", null, f.issue),
                   f.meta_default ? h("span", { class: "mo-chip amber" }, "Meta default") : h("span", { class: "mo-chip" }, f.section)),
-                h("div", { class: "mg-item-sub" }, `${f.entity_name} · ${f.evidence}`),
-                h("div", { class: "mg-item-fix" }, `Fix: ${f.fix}`))))
+                h("div", { class: "mg-item-sub" }, f.entity_name, findingHelp(f)))))
               : h("p", { class: "muted" }, "Zero setup flags.")),
         ].filter(Boolean);
         body.replaceChildren(...parts);
@@ -119,7 +122,7 @@
     const body = h("div", { class: "mg-stack" });
     drawer({
       title: "Weekly Creative Read",
-      sub: "Top 3 moves with 72h new-ad protection and attribution stress-test",
+      sub: "Top 3 moves; new ads protected for 72h",
       width: "min(680px, 100vw)",
       body: (el) => el.append(body),
     });
@@ -205,12 +208,11 @@
             h("div", { class: "mg-sec-h" }, h("span", { class: "mg-dot amber" }), `Stress-test: ${stress.flipped || 0} flipped · ${stress.survived || 0} survived`),
             h("div", { class: "mg-list" }, ...(stress.results || []).map((r) => h("div", { class: "mg-item" },
               h("div", { class: "mg-item-top" }, h("strong", null, r.ad_name), h("span", { class: `mo-chip ${r.flipped ? "amber" : "green"}` }, r.flipped ? `Flipped -> ${r.final_verdict}` : r.final_verdict)),
-              h("div", { class: "mg-item-sub" }, `${r.hours_live}h live · ${r.recent_48h_spend_pct ?? 0}% spend in 48h · ${r.reason}`))))) : null,
+              h("div", { class: "mg-item-sub" }, `${r.hours_live}h live · ${r.recent_48h_spend_pct ?? 0}% spend in 48h`, r.reason && window.K ? window.K.help(r.reason) : null))))) : null,
           (d.top_actions || []).length ? h("section", { class: "mg-sec" },
             h("div", { class: "mg-sec-h" }, "Top moves this week"),
             h("div", { class: "mg-list" }, ...d.top_actions.map((a) => h("div", { class: "mg-item" },
-              h("div", { class: "mg-item-top" }, h("strong", null, `${a.priority}. ${a.title}`)),
-              h("div", { class: "mg-item-sub" }, a.impact))))) : null,
+              h("div", { class: "mg-item-top" }, h("strong", null, `${a.priority}. ${a.title}`), a.impact && window.K ? window.K.help(a.impact) : null))))) : null,
           tabBar,
           listBox,
         ].filter(Boolean);
@@ -271,8 +273,7 @@
           (d.drilldown || []).length ? h("section", { class: "mg-sec" },
             h("div", { class: "mg-sec-h" }, `Why ${String(d.dominant_lever || "").toUpperCase()} moved`),
             h("div", { class: "mg-list" }, ...d.drilldown.slice(0, 4).map((dr) => h("div", { class: "mg-item" },
-              h("div", { class: "mg-item-top" }, h("strong", null, dr.metric || dr.label), h("span", { class: "mo-chip" }, dr.delta != null ? deltaTxt(dr.delta) : String(dr.value ?? "-"))),
-              dr.detail ? h("div", { class: "mg-item-sub" }, dr.detail) : null)))) : null,
+              h("div", { class: "mg-item-top" }, h("strong", null, dr.metric || dr.label, dr.detail && window.K ? window.K.help(dr.detail) : null), h("span", { class: "mo-chip" }, dr.delta != null ? deltaTxt(dr.delta) : String(dr.value ?? "-"))))))) : null,
           h("section", { class: "mg-sec" },
             h("div", { class: "mg-sec-h" }, "Test a hypothesis"),
             h("div", { class: "mo-presets" }, ...PRESETS.map((txt) => h("button", {
@@ -285,9 +286,8 @@
             ...(d.unlisted_signals || []).map((sig) => h("div", { class: "mg-item red" }, h("div", { class: "mg-item-sub" }, `Also noticed: ${sig}`))),
             ...(d.hypothesis_results || []).map((r) => h("div", { class: "mg-item" },
               h("div", { class: "mg-item-top" },
-                h("strong", null, r.hypothesis),
-                h("span", { class: `mo-chip ${r.status === "survived" ? "red" : (r.status === "killed" ? "green" : "amber")}` }, r.status.toUpperCase())),
-              h("div", { class: "mg-item-sub" }, r.evidence_for || r.evidence_against)))),
+                h("strong", null, r.hypothesis, (r.evidence_for || r.evidence_against) && window.K ? window.K.help(r.evidence_for || r.evidence_against) : null),
+                h("span", { class: `mo-chip ${r.status === "survived" ? "red" : (r.status === "killed" ? "green" : "amber")}` }, r.status.toUpperCase()))))),
         ].filter(Boolean);
         body.replaceChildren(...parts);
       }).catch((e) => {
@@ -340,7 +340,7 @@
                   toast(`Saved PAUSED draft ${built.draft_id}`, "ok");
                   out.replaceChildren(h("div", { class: "mg-item" },
                     h("div", { class: "mg-item-top" }, h("strong", null, `Draft ${built.draft_id} saved`), h("span", { class: "mo-chip green" }, okAll ? "PAUSED · Verified" : "Check diff")),
-                    h("div", { class: "mg-item-sub" }, "Never published live. Review creative & UTMs in Ads Manager before enabling.")));
+                    h("div", { class: "mg-item-sub" }, "Paused. Check it in Ads Manager first.")));
                 }).catch((e) => toast(e.message, "err"));
               },
             }, "Confirm & Save PAUSED Draft"));
@@ -443,7 +443,7 @@
           h("label", { class: "mg-chk" }, promoCk, h("span", null, "Require end date on promos")),
           h("label", { class: "mg-chk" }, advCk, h("span", null, "Allow Advantage+ creative defaults"))),
         h("div", { class: "mg-bar" },
-          h("span", { class: "muted", style: { fontSize: "12px" } }, "Used by Setup Leak Check and Weekly Creative Read."),
+          h("span", { class: "muted", style: { fontSize: "12px" } }, "Used by the setup check and creative read."),
           saveBtn));
     }).catch((e) => {
       if (box.isConnected) box.replaceChildren(h("p", { class: "muted" }, e.message));

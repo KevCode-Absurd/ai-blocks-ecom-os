@@ -30,9 +30,7 @@
     { value: "move", label: "Move to other campaigns", hint: "Paused money goes to the rest of the account." },
     { value: "cut", label: "Don't spend it", hint: "Paused money stays unspent, so total spend falls." },
   ];
-  const FREED_INFO = "When the agent pauses a campaign, its budget is freed. Let the goal pick: the test tries both and keeps " +
-    "whichever scores higher on the months before. Move to other campaigns: the money goes to the rest of the account, " +
-    "earning about 0.8 × its recent ROAS. Don't spend it: the money is saved, so spend and revenue both fall.";
+  const FREED_INFO = "A paused campaign frees its budget. Move it to other campaigns, keep it unspent, or let the test pick.";
   const SVG = {
     up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>',
     down: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>',
@@ -290,7 +288,7 @@
   function replayCard() {
     const box = h("div", { class: "goals-replay" });
     const card = K.card({ id: "replay", title: "Goal points", span: 4, body: box, sub: S.test ? S.test.evaluation.goal.label : null,
-      help: "The tested goal and today's rules replayed on the same months. Goal points: each metric's change in % of what really happened, times its weight. Hover a bar for the change in each metric." });
+      help: "The tested goal and today's rules on the same months. Points: each metric's % change times its weight." });
     if (!S.test) { K.emptyState(box, { art: "chart", title: "Not tested yet", action: { label: "Test on past year", onClick: () => runTest() } }); return card; }
     const E = S.test.evaluation, G = E.goal_line, N = E.current_rules;
     const sg = +G.score || 0, sn = +N.score || 0, mx = Math.max(1e-9, Math.abs(sg), Math.abs(sn));
@@ -313,7 +311,7 @@
   function floorsCard() {
     const E = S.test ? S.test.evaluation : null;
     return K.card({ id: "floors", title: "Floors", span: 4, body: floorChecks(E),
-      help: "Lines the agent may never cross to win the goal, each checked against the replay. The bar: the red part is past the limit, the tick is the limit, the dot is where the replay landed." });
+      help: "Lines the agent may never cross, checked on the replay. Tick: the limit. Dot: where the replay landed." });
   }
 
   /* ---------------------------------------------------------------- after "Use this goal": what was written */
@@ -334,12 +332,13 @@
     return K.card({ id: "written", title: "Goal set", sub: (w.goal && w.goal.label) || "Goal", span: 12, cls: "goals-written",
       tools: [K.chip("Nothing changes on Meta"), K.chip("Approvals still apply"),
         h("button", { type: "button", class: "icon-btn", "aria-label": "Hide", onclick: () => { S.written = null; drawAll(); } }, svgEl(SVG.x))],
-      help: "The agent uses these settings from its next run. Setting a goal only changes the agent's own settings (goal.yaml, tuning.yaml) and logs it. Dry run stays on; you still approve every pause or budget change before anything reaches Meta.",
+      help: "The agent uses these settings from its next run. You still approve every change before it reaches Meta.",
       body: (b) => b.append(...kids(
         h("ul", { class: "goals-written-l" },
           kn.map(([k, v]) => h("li", null, svgEl(SVG.check, "i"), h("span", null, KNOB_WORDS[k] ? KNOB_WORDS[k](v) : `${k} = ${v}`), h("code", { class: "num" }, k.replace("decisions.", "")))),
           h("li", null, svgEl(SVG.check, "i"), h("span", null, freedWords(w.freed_budget)), h("code", { class: "num" }, "money.count"))),
-        refused.length ? h("p", { class: "goals-small" }, "Outside the safe range, not written: " + refused.map(([k, v]) => `${k.replace("decisions.", "")} ${v}`).join(", ")) : null)) });
+        refused.length ? h("p", { class: "goals-small" }, `Not written (outside safe range): ${refused.length}`,
+          info(refused.map(([k, v]) => `${k.replace("decisions.", "")} ${v}`).join(", "))) : null)) });
   }
 
   /* ---------------------------------------------------------------- builder */
@@ -398,14 +397,14 @@
           h("div", { class: "goals-sub" }, h("h3", null, "Metrics"), info("Drag a metric into the list, or press +. Drag one back here to drop it.")),
           R.pool),
         h("div", { class: "goals-col" },
-          h("div", { class: "goals-sub" }, h("h3", null, "Weights"), info("Weights follow the rank unless you move a slider. They always add up to 100%: moving one re-scales the others.")),
+          h("div", { class: "goals-sub" }, h("h3", null, "Weights"), info("Weights follow the rank unless you move a slider. They always add up to 100%.")),
           R.weights)),
-      h("div", { class: "goals-sub goals-sub-gap" }, h("h3", null, "Floors"), info("Lines the agent may never cross to win the goal. A result that crosses one scores nothing, whatever it gains. Each % is of what really happened.")),
+      h("div", { class: "goals-sub goals-sub-gap" }, h("h3", null, "Floors"), info("Lines the agent may never cross. A result that crosses one scores nothing.")),
       R.floors,
       h("div", { class: "goals-sub goals-sub-gap" }, h("h3", null, "Freed budget"), info(FREED_INFO)),
       h("div", { class: "goals-freed" }, freedSlot, R.freedHint),
       h("div", { class: "goals-run" }, R.testBtn,
-        info("Replays the past 12 months. Each month's settings are picked only on the months before it, then counted on what really happened. About 10 seconds."),
+        info("Replays the past 12 months, picking each month's settings without hindsight. About 10 seconds."),
         R.dirtyNote, R.prog));
     R.freedSeg = UI.charts.segmented(freedSlot, FREED.map((f) => ({ value: f.value, label: f.label })), S.b.freed, (v) => { S.b.freed = v; freedHint(); update(); }, { label: "Freed budget" });
     freedHint();
@@ -627,7 +626,7 @@
     const breaks = E.goal_line.breaks || [];
     const tilesC = K.card({ id: "tiles", title: "By metric", sub: fmt.range(E.test_from, E.test_to), span: 12, cls: "goals-resc",
       tools: [dl("html", "Report"), dl("md", "Markdown"), R.useBtn],
-      help: "Each metric over the replay: the tested goal and today's rules, against what really happened on the same months. Hover a tile for the totals. " + (E.caveats || []).join(" "),
+      help: "Each metric over the replay: the tested goal and today's rules, against what really happened. Hover a tile for totals.",
       body: (b) => b.append(...kids(R.stale,
         breaks.length ? h("p", { class: "goals-breaks" }, svgEl(UI.icons.warn.replace('class="i" ', "")), "Crosses a floor: " + breaks.join(", ")) : null,
         tiles(E))) });
@@ -701,7 +700,7 @@
       h("li", null, h("i", { class: "goals-k now" }), "Rules as they are now"),
       h("li", null, h("i", { class: "goals-k act" }), "What really happened"));
     card = K.card({ id: "trade", title: "Trade-off", span: 8, hero: true, cls: "goals-trade", tools: [tableBtn], body: (bb) => bb.append(legend, body),
-      help: "Each dot is a goal replayed on the same months: how much revenue (across) and gross profit (up) it adds against what really happened. Dot colour is the goal's first metric. Click a goal to load it." });
+      help: "Each dot is a goal: revenue added (across) and gross profit added (up) on the replay. Click one to load it." });
     const s = UI.s;
     const tipOf = (p) => {
       if (p.kind === "actual") return UI.tip.rows("What really happened", [{ value: tot("revenue", E.actual.revenue), name: "revenue", color: COLOR.revenue }, { value: tot("gross_profit", E.actual.gross_profit), name: "gross profit", color: COLOR.gross_profit }]);
@@ -775,20 +774,20 @@
     if (bb) {
       row(`Judge on ${bb.window_days} days`, bb.window_days !== cb.window_days ? `${cb.window_days} days` : null, "ROAS over this many days decides a pause.");
       row(`Pause under ${Math.round(bb.share_of_account * 100)}% of account ROAS`, bb.share_of_account !== cb.share_of_account ? `${Math.round(cb.share_of_account * 100)}%` : null,
-        "The pause bar is the lower of break-even and this share of the account's 7-day ROAS.");
+        "The pause bar: the lower of break-even and this share of 7-day account ROAS.");
       row(`Never pause above ${(bb.share_of_breakeven * B).toFixed(1)}× ROAS`, bb.share_of_breakeven !== cb.share_of_breakeven ? `${(cb.share_of_breakeven * B).toFixed(1)}×` : null,
         `${bb.share_of_breakeven}× break-even (${B.toFixed(2)}×) caps the pause bar.`);
       row(`New ads get ${bb.launch_days} days`, bb.launch_days !== cb.launch_days ? `${cb.launch_days} days` : null, "Nothing new is paused before this day of its life.");
     } else rows.push(h("li", null, svgEl(SVG.check, "i"), h("span", null, "No new pauses under the ROAS bar"), info(E.now.note || "No setting kept every floor.")));
-    if (np) row(`No sale after ${np.cpa_multiple}× CPA → pause`, np.cpa_multiple !== cn.cpa_multiple ? `${cn.cpa_multiple}×` : null, "A campaign that spends this many times the target cost per order with no purchase is paused.");
+    if (np) row(`No sale after ${np.cpa_multiple}× CPA → pause`, np.cpa_multiple !== cn.cpa_multiple ? `${cn.cpa_multiple}×` : null, "Paused after spending this many times the target CPA with no sale.");
     row(freedWords(freed), freed !== cur.freed_budget ? (cur.freed_budget === "cut" ? "don't spend" : "move") : null,
       E.goal.freed_budget === "auto" ? "Picked by the test: it scored higher on the months before." : "Set by you in the goal.");
     const sh = E.scale_headroom || {};
     if (sh.value != null) rows.push(h("li", null, svgEl(SVG.check, "i"), h("span", null, `Raise budgets above ${(sh.value * B).toFixed(1)}× ROAS`), h("span", { class: "pill hold goals-was" }, "not replayed"), info(sh.why || "")));
     return K.card({ id: "verdict", title: "Next month", span: 4, cls: "goals-side",
       tools: [K.chip(use ? "Goal's settings" : "Today's settings", use ? "good" : "neutral")],
-      help: (use ? "The goal's settings won the replay: from its next run the agent uses the settings below. " : "Today's settings stay; the goal only changes how the agent scores. ")
-        + (V.why || "") + ` Picked on ${String(E.now.train_window || "the last 180 days")}.` + (E.now.note ? " " + E.now.note.charAt(0).toUpperCase() + E.now.note.slice(1) + "." : ""),
+      help: (use ? "The goal's settings won the replay; the agent uses them from its next run. " : "Today's settings stay; only the scoring changes. ")
+        + (V.why || ""),
       body: (bb) => bb.append(h("ul", { class: "goals-do" }, rows)) });
   }
 
@@ -836,7 +835,7 @@
       return el;
     };
     return K.card({ id: "months", title: "Month by month", span: 8, cls: "goals-months", sub: `${(E.by_month || []).length} months`,
-      help: "Before each month the goal picked its settings on the months before, never on hindsight. Bars show how strict the pause bar was; the dot means it kept today's settings. Hover a month for its settings.",
+      help: "Each month's settings, picked without hindsight. Bars show how strict the pause bar was. Hover a month for detail.",
       body: (bb) => bb.append(
       h("div", { class: "goals-strip" }, cells.map(cell)),
       h("div", { class: "goals-strip-k" },
@@ -898,7 +897,7 @@
         h("label", { class: "goals-lab", for: "goals-why" }, "Why this goal?"), Object.assign(ta, { id: "goals-why" }),
         err, busy,
         h("div", { class: "goals-safe" }, K.chip("Nothing changes on Meta"), K.chip("Approvals still apply"),
-          info("This writes the agent's own settings and logs the change with your reason. Dry run stays on; you still approve every action.")))),
+          info("Writes the agent's own settings and logs your reason. You still approve every action.")))),
       actions: [
         { label: "Cancel", kind: "text" },
         { label: "Use goal", kind: "primary", onClick: async ({ el }) => {
@@ -923,5 +922,5 @@
   }
 
   window.SCREENS.push({ id: ID, label: "Goals", icon: ICON, render,
-    about: "Rank what the agent optimises for (profit, revenue, ROAS, orders), set lines it may never cross, and replay the goal on the past year against today's rules before you adopt it. Nothing here talks to Meta." });
+    about: "Rank what the agent optimises for, set lines it may never cross, and test the goal on the past year. Nothing here talks to Meta." });
 })();

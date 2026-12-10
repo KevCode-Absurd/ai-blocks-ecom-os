@@ -373,7 +373,7 @@
     L.editSlot = h("span", { class: "td-edit-slot" });
     L.box = h("div");
     const sec = h("section", { class: "card td-live", "aria-label": "Today so far" },
-      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Account totals for today from Meta, read live. Campaign and ad rows are read a few seconds apart, so the top numbers are the account total. The rest of the screen shows whole days."), L.earlyPill, L.asOf, L.editSlot, ref), L.box);
+      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Today's account totals, read live from Meta. The rest of the screen shows whole days."), L.earlyPill, L.asOf, L.editSlot, ref), L.box);
     drawLive(L);
     return sec;
   }
@@ -485,7 +485,7 @@
     const strip = K.metricStrip({
       key: "today_live",
       title: "Today so far metrics",
-      sub: "Drag to rearrange or add/remove live metrics for today. Saved automatically.",
+      sub: "Drag to reorder, add or remove. Saves itself.",
       catalog: liveCatalog,
       defaults: ["spend", "rev", "roas", "orders", "store"],
       max: 10,
@@ -591,7 +591,7 @@
     let open = null;
     const aBtn = btn("Why", () => toggle("brief")), pBtn = btn("Levers", () => toggle("apply"), "primary");
     K.tip(aBtn, "Short breakdown of what works and what leaks. [[inline-brief]]");
-    K.tip(pBtn, "Review and apply changes — nothing hits Meta until you confirm. [[levers]]");
+    K.tip(pBtn, "Review and apply changes. Nothing hits Meta until you confirm. [[levers]]");
     aBtn.setAttribute("aria-expanded", "false"); pBtn.setAttribute("aria-expanded", "false");
     function toggle(kind) {
       if (open === kind) { open = null; x.hidden = true; x.replaceChildren(); }
@@ -729,7 +729,8 @@
     const list = h("ul", { class: "ov-rows" }, items.map((c) => {
       const n = parseName(c.name);
       const pause = btn("Pause it", () => UI.modal({ title: `Pause ${n.name}?`,
-        body: (el) => el.append(h("p", null, `It is on but has not spent since ${c.last_spend_date ? fmt.date(c.last_spend_date) : "a while"}. Pausing stops it starting again by surprise. You can turn it back on any time.`)),
+        body: (el) => el.append(h("p", null, `On, but no spend since ${c.last_spend_date ? fmt.date(c.last_spend_date) : "a while"}. `,
+          K.help("Pausing stops it starting again by surprise. You can turn it back on any time."))),
         actions: [{ label: "Cancel", kind: "text" }, { label: "Pause it", kind: "primary", onClick: async () => {
           const r = await ctx.api("/api/controls", { method: "POST", body: { level: "campaign", entity_id: c.id, action: "pause", why: "On but not delivering" } });
           UI.toast((r && r.result) || "Pause sent.", "ok");

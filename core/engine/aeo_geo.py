@@ -31,7 +31,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from core.engine import aeo_insights, aeo_queries, desk_common, seo_desk
+from core.engine import aeo_insights, desk_common, seo_desk
 
 _now = desk_common.now_iso
 _clean = desk_common.clean_text

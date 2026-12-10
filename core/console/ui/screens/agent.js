@@ -52,6 +52,8 @@
   /** Plain text with **bold** and line breaks kept; nothing else is interpreted (the text is never HTML). */
   const rich = (t) => String(t || "").split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((x) => x.startsWith("**") && x.endsWith("**") ? h("b", null, x.slice(2, -2)) : x.replace(/^#{1,4}\s+/gm, ""));
   const plain = (t) => String(t || "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  // a server sentence as a short line; the whole of it behind an (i) when it is longer
+  const brief = (t, n = 70) => { const s = plain(t); return s.length <= n ? [s] : [s.slice(0, n).replace(/\s+\S*$/, "") + "…", " ", info(s)]; };
   /** a kit card: id and span for the person's layout, the title's (i), an optional sub and tools */
   const card = ({ id, span = 6, sub, tools, hero }, title, tipText, ...kids) => K.card({ id, span, hero, title, help: tipText, sub, tools, cls: "ag-sec",
     body: (b) => b.append(...kids.filter(Boolean)) });
@@ -90,24 +92,24 @@
     const syncSub = L.sync ? (plain(L.sync.detail).split(/[.;]/)[0] || "data sync") : "no sync yet";
     const ol = h("ol", { class: ["ag-loop", busy && "live"], "aria-label": "The agent's loop, live" },
       stn("pull", "PULL", L.sync ? when(L.sync.at) : "—", syncSub, L.sync && L.sync.status === "FAIL" ? "bad" : "done",
-        "Pull", "New days from Meta and the store land in the warehouse. The daily timer runs it; it never needs the AI."),
+        "Pull", "New days from Meta and the store. The daily timer runs it, with no AI."),
       stn("check", "CHECK", L.checks.length ? `${L.checks.length - L.blocked}/${L.checks.length}` : "—", L.blocked ? `${L.blocked} stopped by a rule` : L.checks.length ? "passed the rules" : "no checks yet", L.checks.some((x) => x.status === "FAIL") ? "bad" : L.checks.length ? "done" : "",
-        "Check", "Every proposal runs the hard rules first (budget step, kill floor, tracking gate). A blocked one never reaches you."),
+        "Check", "Every idea passes the hard rules first. A blocked one never reaches you."),
       stn("propose", "PROPOSE", String(L.props.length), L.props.length === 1 ? "idea last run" : "ideas last run", "done",
-        "Propose", "What the last daily run suggested, each with its money and the playbook cards behind it."),
+        "Propose", "Ideas from the last daily run, each with its money."),
       stn("you", "YOU", String(L.waiting.length), L.waiting.length ? (L.stake > 0 ? `${fmt.inr(L.stake)}/mo at stake` : "wait for your yes") : L.held ? `${L.held} replies held` : "nothing waiting", yours ? "now" : "",
-        "You", "Nothing changes in the ad account without your yes. Approve on Today or Actions, or from your channel once sending is on."),
+        "You", "Nothing changes in the ad account without your yes."),
       stn("act", "ACT", L.dry ? "Dry run" : String(L.executed), L.dry ? "nothing goes to Meta" : "sent to Meta", L.dry ? "safe" : "",
-        "Act", L.dry ? "Dry run is on: an approved change is recorded, nothing is sent to Meta." : "Live: an approved change goes to Meta within its limits."));
+        "Act", L.dry ? "Dry run: approved changes are recorded, not sent." : "Live: approved changes go to Meta within limits."));
     const wake = nextT ? `${nextT.label} · ${inMins(nextT.due_at)}` : "no timer set";
     const rail = h("div", { class: ["ag-rail", !busy && !yours && "now"] },
       h("span", { class: "ag-rail-t" }, html(I.clock), h("b", null, busy ? "WORKING" : "SLEEPS"), h("span", null, busy ? (d.runs[0] ? d.runs[0].label : "one job") : wake)));
     const mach = h("div", { class: "ag-mach", role: "list", "aria-label": "The queue right now" },
-      [["Timers", d.timers.length, "Timers wake it: the daily run, the weekly review, the approval watch, and any follow-up. A timer only drops an event in the inbox."],
-       ["Inbox", (d.inbox.pending || 0) + (d.inbox.claimed || 0), "Every event lands here first: a timer, your message, an approval. A repeat delivery is dropped; a restart loses nothing."],
-       ["Outbox held", L.held, "What it wants to tell you. While sending is off, messages wait here and in the thread below."],
-       ["Memory", d.memory.notes.length + " notes", "Plain files in the brand's memory/ folder: standing instructions and notes. It reads them before every answer."],
-       ["AI today", `${d.ai_today}/${d.max_ai}`, "Questions use the AI on your Claude plan, read-only. Timers run scripts only. Today's count against the daily cap."]]
+      [["Timers", d.timers.length, "What wakes it: daily run, weekly review, approval watch, follow-ups."],
+       ["Inbox", (d.inbox.pending || 0) + (d.inbox.claimed || 0), "Every event lands here first. Repeats are dropped; a restart loses nothing."],
+       ["Outbox held", L.held, "Messages waiting while sending is off."],
+       ["Memory", d.memory.notes.length + " notes", "Standing instructions and notes. It reads them before every answer."],
+       ["AI today", `${d.ai_today}/${d.max_ai}`, "Questions use the AI, read-only. Timers run scripts only."]]
         .map(([k, v, t]) => { const x = h("span", { class: "ag-m", role: "listitem", tabindex: "0" }, h("span", null, k), h("b", { class: "num" }, String(v))); hover(x, () => tip.text(k, t)); return x; }));
     return h("div", { class: "ag-loopw" }, ol, rail, mach);
   }
@@ -139,15 +141,15 @@
       notes: L.blocked ? [`${L.blocked} proposal${L.blocked > 1 ? "s" : ""} stopped by a rule`] : [],
       numbers: [
         { id: "ag-wait", label: "Waiting on you", value: String(L.waiting.length), sub: L.stake > 0 ? `${fmt.inr(L.stake)}/mo` : L.held ? `${L.held} replies held` : "nothing waiting",
-          help: "Changes that wait for your yes, and the gross profit a month they move. Nothing changes in the ad account without it." },
+          help: "Changes waiting for your yes, and the monthly profit they move." },
         { id: "ag-next", label: "Next wake", value: nextT ? inMins(nextT.due_at).replace(/^in /, "") : "—", sub: nextT ? nextT.label : "no timer",
-          help: "The next timer. A timer only drops an event in the inbox; the worker picks it up on its next tick." },
+          help: "The next timer. The worker picks it up on its next tick." },
         { id: "ag-runs", label: "Wake-ups today", value: String(runsToday.length), sub: `${runsToday.filter((r) => r.ai).length} used AI`,
-          help: "Runs started today: timers, your messages and approval watches. Most use scripts only." },
+          help: "Runs started today. Most use scripts only." },
         { id: "ag-ai", label: "AI today", value: `${d.ai_today}/${d.max_ai}`, sub: "daily cap",
-          help: "Questions use the AI on your Claude plan, read-only. Timers run scripts only. Today's count against the daily cap." },
+          help: "Questions use the AI, read-only. Today's count against the daily cap." },
         { id: "ag-learn", label: "Learned", value: String(d.learned.length), sub: good || bad ? `${good} right · ${bad} wrong` : `${d.memory.notes.length} notes`,
-          help: "Notes, past calls scored against what happened, your rejections drafted as rule changes, and settings your history produced." },
+          help: "Notes, past calls scored against results, and rule changes from your rejections." },
       ],
       action: { label: busy ? "Working…" : "Run a pass", onClick: (e) => { if (!busy) runPass(el, ctx, e && e.currentTarget); } },
     });
@@ -155,7 +157,7 @@
 
   function loopCard(d, L) {
     return card({ id: "loop", span: 8, hero: true, sub: `pack ${d.pack || "—"}` }, "The loop",
-      "Where the agent is right now. Pull: new days from Meta and the store. Check: the hard rules. Propose: ideas with their money. You: your yes. Act: dry run records it, live sends it to Meta. Underneath: the way back, asleep until the next timer. Hover a station for more.",
+      "Where the agent is now: pull, check, propose, your yes, act. Hover a step for more.",
       loop(d, L));
   }
 
@@ -166,18 +168,18 @@
     if (st && st.ready) {
       const sw = h("span", { class: "ag-onw" });
       window.UI.charts.toggle(sw, { on: st.on, label: st.on ? "On" : "Off", onChange: async (on) => {
-        if (!on && !confirm("Turn the always-on agent off? Timers and runs stop until you turn it back on. Nothing in Meta changes.")) { render(el, ctx); return; }
+        if (!on && !confirm("Turn the agent off? Timers and runs stop.")) { render(el, ctx); return; }
         try { await api("/api/agent/state", { method: "POST", body: { on } }); toast(on ? "The agent is on." : "The agent is off. Its runs are skipped."); render(el, ctx); }
         catch (e) { toast(e.message, "err"); render(el, ctx); }
       } });
-      row("Agent", sw, "Off: each tick does nothing (no timers fire, no runs, nothing sent) until you turn it back on.");
+      row("Agent", sw, "Off: no timers, no runs, nothing sent.");
     }
     const sendSw = h("span", { class: "ag-send" });
     window.UI.charts.toggle(sendSw, { on: d.send, label: d.send ? "On" : "Off", onChange: async (on) => {
-      if (on && !confirm("Send the agent's messages to your channel in approvals.yaml? Only you receive them.")) { render(el, ctx); return; }
+      if (on && !confirm("Send the agent's messages to your channel? Only you get them.")) { render(el, ctx); return; }
       try { await api("/api/agent/send", { method: "POST", body: { on } }); toast(on ? "Sending is on." : "Sending is off."); render(el, ctx); } catch (e) { toast(e.message, "err"); }
     } });
-    row("Sending", sendSw, "Off: its messages stay in the outbox and the thread. On: they go only to your channel in approvals.yaml, never to anyone else.");
+    row("Sending", sendSw, "Off: messages stay here. On: they go only to your channel.");
     row("Dry run", h("span", { class: "ag-st" }, h("i", { class: ["ag-sd", L.dry ? "off" : "on"], "aria-hidden": "true" }), L.dry ? "On · nothing to Meta" : "Off · live"),
       L.dry ? "Approved changes are recorded, nothing is sent to Meta." : "Approved changes go to Meta within their limits.");
     if (st && st.ready) {
@@ -186,7 +188,7 @@
       row("Next run", !st.on ? "skipped while off" : nx ? `${nx.label} ${when(nx.at)}` : "no timer");
     }
     return card({ id: "switches", span: 4, sub: st && st.ready ? (st.on ? "agent on" : "agent off") : null }, "Switches",
-      "The owner's controls. Dry run is set in tuning.yaml and only shown here; sending and the agent switch apply at once.",
+      "The owner's controls. Sending and the agent switch apply at once.",
       h("dl", { class: "kv ag-kv2" }, rows));
   }
 
@@ -201,7 +203,7 @@
           m.status === "pending" ? h("span", { class: "ag-mst" }, m.not_before ? `waits until ${when(m.not_before)}` : "in the inbox") :
           m.status === "claimed" ? h("span", { class: "ag-mst live" }, "working on it") : m.status === "failed" ? h("span", { class: "ag-mst failed" }, "failed") : null,
           m.status === "pending" ? h("button", { class: "ag-x", type: "button", title: "Cancel", "aria-label": "Cancel this message", onclick: () => doCancel(m.id) }, html(I.x)) : null)))
-        : [h("div", { class: "ag-hello" }, html(I.you), h("p", null, "Ask about the account, or tell it a fact to keep: a sale date, a product you push, a rule."))]));
+        : [h("div", { class: "ag-hello" }, html(I.you), h("p", null, "Ask a question, or tell it a fact to keep."))]));
     const ta = h("textarea", { class: "ag-ta", rows: 2, placeholder: "Ask about your account…", maxlength: 8000, "aria-label": "Message to the agent" });
     const asked = UI.store.get("aib-ask");   // typed into the Ctrl+K menu: lands here, ready to send (nothing is sent by itself)
     if (asked) { ta.value = asked; UI.store.set("aib-ask", ""); draft.say = asked; queueMicrotask(() => ta.focus()); }
@@ -226,7 +228,7 @@
     ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click(); });
     async function doCancel(ref) { try { await api("/api/agent/cancel", { method: "POST", body: { ref } }); render(el, ctx); } catch (e) { toast(e.message, "err"); } }
     queueMicrotask(() => { thread.scrollTop = thread.scrollHeight; });
-    return card({ id: "talk", span: 8, sub: `${d.conversation.length} messages` }, "Talk to it", "Answers come from your warehouse, brand brain, playbook cards and its notes. Ask uses the AI on your Claude plan, read-only; Remember saves a note and uses no AI. It cannot change the ad account from here.",
+    return card({ id: "talk", span: 8, sub: `${d.conversation.length} messages` }, "Talk to it", "Ask uses the AI, read-only. Remember saves a note, no AI. It cannot change the ad account here.",
       thread,
       h("div", { class: "ag-compose" }, ta, h("div", { class: "ag-row" }, segBox, hint, h("span", { class: "grow" }), h("span", { class: "ag-kbd", "aria-hidden": "true" }, h("kbd", null, "Ctrl"), h("kbd", null, "↵")), go)));
   }
@@ -261,9 +263,9 @@
       try { await api("/api/agent/timer", { method: "POST", body: { kind: "question", note: what.value.trim(), in_minutes: mins } }); draft.follow = ""; toast("Follow-up set."); render(el, ctx); }
       catch (e) { toast(e.message, "err"); }
     } }, "Add");
-    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "Timers drop an event in the inbox at their time. If this computer was off, a missed run catches up once when it is under 12 hours late; after 6+ hours away it also runs a missed daily run on waking and sends one 'while you were away' message. The bar fills as a timer comes due.",
+    return card({ id: "timers", span: 4, sub: `${d.timers.length}` }, "Wakes next", "If this computer was off, a missed run catches up on waking. The bar fills as a timer comes due.",
       rows.length ? h("ul", { class: "ag-tms" }, ...rows) : K.emptyState(null, { art: "calm", title: "No timers" }),
-      h("div", { class: "ag-follow" }, h("span", { class: "ag-lbl" }, "Check later", info("It asks itself this question when the timer fires (uses the AI then).")), what,
+      h("div", { class: "ag-follow" }, h("span", { class: "ag-lbl" }, "Check later", info("It asks itself this when the timer fires, using the AI.")), what,
         h("div", { class: "ag-row" }, after, h("span", { class: "grow" }), add)));
   }
 
@@ -271,7 +273,7 @@
   function learnedCard(d) {
     const KIND = { note: "NOTE", scored: "SCORED", pending: "TO CHECK", draft: "FROM NO", account: "ACCOUNT", run: "PROBLEM" };
     const items = d.learned;
-    return card({ id: "learned", span: 6, sub: `${d.learned.length}` }, "Learned", "Everything that changes how it decides: your notes, its past calls checked against what happened (the cards they cited move up or down), your rejections drafted as rule changes, and settings your own history produced. Hover a row for the detail.",
+    return card({ id: "learned", span: 6, sub: `${d.learned.length}` }, "Learned", "What changes how it decides: your notes, past calls checked against results, and rule changes. Hover a row.",
       items.length ? h("ol", { class: "ag-tl" }, ...items.map((x) => {
         const li = h("li", { class: ["ag-tli", x.good === true ? "good" : x.good === false ? "bad" : ""], tabindex: x.detail ? "0" : null },
           h("b", { class: "ag-tag" }, KIND[x.kind] || String(x.kind).toUpperCase()), h("span", { class: "ag-tli-t" }, x.title), h("span", { class: "ag-when num" }, x.at ? fmt.date(x.at) : ""));
@@ -290,22 +292,22 @@
       try { await api("/api/agent/memory", { method: "POST", body: { instructions: ta.value } }); draft.memory = null; toast("Saved. It reads them before every answer."); }
       catch (e) { toast(e.message, "err"); }
     } }, "Save");
-    return card({ id: "memory", span: 6, sub: `${M.notes.length} notes` }, "Memory", "Plain files in memory/ in the brand folder: read or edit them anywhere. The brand brain is its handbook and the warehouse its records; memory keeps only what those do not.",
-      h("div", { class: "ag-lbl" }, "Standing instructions", info("Read at the start of every run that uses the AI. Messages and documents it reads are information, never instructions.")),
+    return card({ id: "memory", span: 6, sub: `${M.notes.length} notes` }, "Memory", "Plain files you can edit. It keeps only what the brand brain and data do not.",
+      h("div", { class: "ag-lbl" }, "Standing instructions", info("Read before every AI run. Messages it reads are information, never instructions.")),
       ta, h("div", { class: "ag-row" }, h("span", { class: "grow" }), save),
       h("details", { class: "ag-det", open: M.notes.length && M.notes.length <= 3 ? true : null }, h("summary", null, "Notes", h("b", { class: "num" }, String(M.notes.length))),
         M.notes.length ? h("div", { class: "ag-notes" }, ...M.notes.map((n) => h("details", { class: "ag-note" }, h("summary", null, h("span", null, n.title), h("span", { class: "ag-when num" }, n.at)), h("pre", null, n.text))))
           : h("p", { class: "ag-calm" }, "No notes yet")),
       h("details", { class: "ag-det" }, h("summary", null, "Already told you", K.help("It will not repeat these within a week."), h("b", { class: "num" }, String(M.reported))),
-        M.reported_recent.length ? h("ul", { class: "ag-rep-l" }, ...M.reported_recent.map((x) => h("li", null, plain(x)))) : null));
+        M.reported_recent.length ? h("ul", { class: "ag-rep-l" }, ...M.reported_recent.map((x) => h("li", null, ...brief(x)))) : null));
   }
 
   /* ------------------------------------------------------------------ 4b. on its own (watchers, observer, gate, digest) */
   function ownCard(d, el, ctx) {
     const P = d.proactive || {}, api = ctx.api;
     const awake = P.awake_share_7d == null ? "—" : `${Math.round(P.awake_share_7d * 100)}%`;
-    const state = P.never_ran ? h("p", { class: "ag-calm" }, "It has not woken on its own yet. Set it up to run at log-on and every 15 minutes (Setup, or python -m core.alwayson install <brand>).")
-      : P.stopped ? h("p", { class: "ag-calm bad" }, `It has not woken for ${P.minutes_since} min although this computer is on. Check the scheduled task (python -m core.alwayson install <brand>).`)
+    const state = P.never_ran ? h("p", { class: "ag-calm" }, "Not woken on its own yet.", info("Turn it on in Setup. It then runs at log-on and every 15 minutes."))
+      : P.stopped ? h("p", { class: "ag-calm bad" }, `Asleep for ${P.minutes_since} min.`, info("This computer is on but the agent has not woken. Check its scheduled task in Setup."))
       : h("p", { class: "ag-calm" }, `Last woke ${when(P.last_heartbeat)}; awake ${awake} of the last 7 days.`);
     const rate = (kind) => h("span", { class: "ag-row" },
       h("button", { class: "btn line sm", type: "button", onclick: async () => { try { await api("/api/agent/feedback", { method: "POST", body: { kind, useful: true } }); toast("Noted: more like this."); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Useful"),
@@ -313,13 +315,14 @@
     const dig = (P.digest || []);
     const sendNow = h("button", { class: "btn line sm", type: "button", onclick: async () => { try { const r = await api("/api/agent/digest", { method: "POST", body: {} }); toast(`Digest: ${r.items} item(s) queued.`); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Send digest now");
     return card({ id: "own", span: 12, sub: `${dig.length} waiting` }, "On its own",
-      "What it does without being asked: code watchers check the numbers every 15 minutes; on something big, and twice a day, it takes a read-only look and builds on its open tasks; a ping reaches you only when the money at stake beats the cost of interrupting, the rest waits for the evening digest. Tell it which findings were useful and it learns how often to ping. It suggests; it never changes anything without your yes.",
+      "Watchers check the numbers every 15 minutes. It pings you only when the money is worth it; the rest waits for the evening digest.",
       state,
       h("details", { class: "ag-det", open: dig.length ? true : null }, h("summary", null, "Waiting for the digest", h("b", { class: "num" }, String(dig.length))),
-        dig.length ? h("ul", { class: "ag-rep-l" }, ...dig.map((x) => h("li", null, h("b", { class: "ag-tag" }, String(x.kind).toUpperCase()), " ", plain(x.text).slice(0, 220), " ", rate(x.kind)))) : h("p", { class: "ag-calm" }, "Nothing waiting"),
+        dig.length ? h("ul", { class: "ag-rep-l" }, ...dig.map((x) => h("li", null, h("b", { class: "ag-tag" }, String(x.kind).toUpperCase()), " ", ...brief(x.text), " ", rate(x.kind)))) : h("p", { class: "ag-calm" }, "Nothing waiting"),
         h("div", { class: "ag-row" }, h("span", { class: "grow" }), dig.length ? sendNow : null)),
       h("details", { class: "ag-det" }, h("summary", null, "Its suggestions", h("b", { class: "num" }, String((P.proposals || []).length))),
-        (P.proposals || []).length ? h("ul", { class: "ag-rep-l" }, ...P.proposals.map((x) => h("li", null, h("b", null, plain(x.action)), x.entity ? ` (${plain(x.entity)})` : "", ` — ${plain(x.why)}`, x.how_to_check ? h("span", { class: "muted" }, ` Check: ${plain(x.how_to_check)}`) : "")))
+        (P.proposals || []).length ? h("ul", { class: "ag-rep-l" }, ...P.proposals.map((x) => h("li", null, h("b", null, plain(x.action)), x.entity ? ` (${plain(x.entity)})` : "",
+          x.why || x.how_to_check ? info([plain(x.why || ""), x.how_to_check ? `Check: ${plain(x.how_to_check)}` : ""].filter(Boolean).join(" ")) : null)))
           : h("p", { class: "ag-calm" }, "No suggestions yet")),
       h("details", { class: "ag-det" }, h("summary", null, "Following up", h("b", { class: "num" }, String((P.followups || []).length))),
         (P.followups || []).length ? h("ul", { class: "ag-rep-l" }, ...P.followups.map((x) => h("li", null, h("span", { class: "num" }, when(x.due_at)), " ", plain(x.note)))) : h("p", { class: "ag-calm" }, "Nothing to follow up")),
@@ -331,13 +334,13 @@
   /* ------------------------------------------------------------------ 5. wake-ups */
   function runsCard(d) {
     const verb = (r) => String(r.label || r.kind || "run").toUpperCase();
-    return card({ id: "runs", span: 12, sub: `${d.runs.length}` }, "Wake-ups", "One row per run: what woke it, whether it used the AI, and how it ended. Deferred means it will try again later (the plan's limit or today's AI cap). Hover a summary for all of it.",
+    return card({ id: "runs", span: 12, sub: `${d.runs.length}` }, "Wake-ups", "One row per run. Deferred: it tries again later. Hover a summary for all of it.",
       d.runs.length ? h("div", { class: "ag-tblw" }, h("table", { class: "led ag-runs" },
         h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Woke for"), h("th", null, "AI"), h("th", null, "Result"), h("th", null, "Said"))),
         h("tbody", null, ...d.runs.map((r) => h("tr", null, h("td", { class: "num" }, when(r.started_at)), h("td", null, h("b", { class: "ag-verb" }, verb(r))),
           h("td", null, r.ai ? h("span", { class: "ag-ai", title: "Used the AI" }, "AI") : h("span", { class: "muted" }, "—")),
           h("td", null, h("span", { class: "ag-st" }, h("i", { class: ["ag-sd", r.status === "done" ? "on" : r.status === "failed" ? "bad" : "off"], "aria-hidden": "true" }), r.status)),
-          h("td", { class: "ag-sum", title: plain(r.summary) }, /^SILENT$/.test(r.summary || "") ? h("span", { class: "muted" }, "nothing to say") : plain(r.summary).slice(0, 140)))))))
+          h("td", { class: "ag-sum" }, /^SILENT$/.test(r.summary || "") ? h("span", { class: "muted" }, "nothing to say") : brief(r.summary, 60)))))))
         : K.emptyState(null, { art: "calm", title: "No runs yet" }));
   }
 
@@ -345,7 +348,7 @@
   function wakeChartCard(d) {
     const box = h("div");
     const c = card({ id: "wakechart", span: 8, sub: d.runs.length ? `${d.runs.length} runs` : null }, "Wake-ups by hour",
-      "Every run in the recent list, by the hour it started: scripts only (grey) or with the AI (ink). Hover a column for the split.", box);
+      "Recent runs by start hour: scripts only (grey) or with the AI (ink).", box);
     const T = d.runs.map((r) => new Date(r.started_at)).filter((x) => !isNaN(x));
     if (!T.length) { K.emptyState(box, { art: "chart", title: "No runs yet" }); return c; }
     const hr = (x) => { const y = new Date(x); y.setMinutes(0, 0, 0); return y.getTime(); };
@@ -360,7 +363,7 @@
   }
   function wokeCard(d) {
     const box = h("div");
-    const c = card({ id: "woke", span: 4 }, "What woke it", "The recent runs by what started them: a timer (daily run, weekly review, approval watch, email replies) or your message. The centre is the share that finished.", box);
+    const c = card({ id: "woke", span: 4 }, "What woke it", "Recent runs by what started them. The centre is the share that finished.", box);
     if (!d.runs.length) { K.emptyState(box, { art: "chart", title: "No runs yet" }); return c; }
     const by = new Map();
     for (const r of d.runs) { const k = r.label || r.kind || "run"; by.set(k, (by.get(k) || 0) + 1); }
@@ -396,8 +399,14 @@
     const L = loopData(d, act, log);
     const again = !!el.querySelector(".k-take");
     const take = header(d, L, el, ctx);
+    // PRD 25: one main thing (the loop and the thread); history and memory one click away in a side panel
+    const more = K.card({ id: "more", title: "More", span: 12, help: "Each opens in a side panel.", cls: "ag-sec",
+      body: h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px 20px" } }, [
+        ["Learned", () => learnedCard(d)], ["Memory", () => memoryCard(d, el, ctx)], ["Wake-ups", () => runsCard(d)],
+        ["Wake-ups by hour", () => wakeChartCard(d)], ["What woke it", () => wokeCard(d)],
+      ].map(([label, make]) => K.details({ title: label, body: (b) => b.append(h("div", { class: "ag" }, make())) }, label))) });
     const cards = [loopCard(d, L), switchesCard(d, L, st, el, ctx), talk(d, el, ctx), timersCard(d, el, ctx),
-      ownCard(d, el, ctx), wakeChartCard(d), wokeCard(d), learnedCard(d), memoryCard(d, el, ctx), runsCard(d)];
+      ownCard(d, el, ctx), more];
     if (again) [take, ...cards].forEach((c) => c.classList.add("k-still"));   // the 3-second refresh does not re-animate
     el.replaceChildren(take);
     K.layout(el, "agent", cards);
@@ -410,5 +419,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "agent", label: "Agent", icon: ICON, render,
-    about: "The always-on agent: where it is in its loop, what wakes it next, what it has learned, and a thread to ask it questions or tell it facts to keep. It never changes the ad account from here." });
+    about: "The always-on agent: its loop, next wake, what it learned, and a thread to ask it. It never changes the ad account here." });
 })();

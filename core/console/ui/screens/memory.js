@@ -108,9 +108,9 @@
         { id: "mem-wait", label: "Waiting for you", num: wait, fmt: fmt.num, sub: wait ? "confirm or reject" : "none",
           help: "Things the agent thinks it learned. It does not use one until you confirm it; one nobody confirms retires after 30 days." },
         { id: "mem-eps", label: "Events", num: c.episodes, fmt: fmt.num, sub: share !== null ? `${fmt.pct(share)} measured` : null,
-          help: "Every change, proposal and decision the agent knows about, with the date and who did it. Measured: the ROAS 1, 3 and 7 days later is known." },
+          help: "Every change, proposal and decision it knows about. Measured: ROAS after 1, 3 and 7 days is known." },
         judged.length ? { id: "mem-job", label: "Did its job, 7d", value: fmt.pct(good / judged.length), sub: `${good}/${judged.length} judged`,
-          help: "Of recent changes with a 7-day verdict, the share that did their own job. A cut or pause: ROAS held and spend came down. A raise or launch: more purchases with ROAS within 10%." } : null,
+          help: "Share of recent changes that did their job after 7 days." } : null,
         { id: "mem-old", label: "Replaced", num: c.facts_superseded_total, fmt: fmt.num, sub: `${fmt.num(c.retired)} retired · ${fmt.num(acct)} acct`,
           help: "Old versions of facts, kept so you can see what was true before. Open History on any fact." },
       ],
@@ -124,7 +124,7 @@
     if (!d.candidates.length) K.emptyState(list, { art: "calm", title: "Nothing waiting" });
     else d.candidates.forEach((f) => list.append(candRow(f, ctx, reload)));
     return K.card({ id: "waiting", title: "Waiting for you", span: 12, sub: d.candidates.length ? String(d.candidates.length) : null,
-      help: "The agent only uses one of these after you confirm it. The nightly review turns a pattern seen three times or more into a candidate; a run can add a guess too. Reject drops it. Unconfirmed candidates retire after 30 days.",
+      help: "Patterns the agent saw. It uses one only after you confirm it. Unconfirmed ones retire after 30 days.",
       body: list });
   }
   function candRow(f, ctx, reload) {
@@ -156,7 +156,7 @@
     const ev = f.evidence_read || [];
     window.UI.drawer({ title: "Evidence", sub: f.kind_label + " · " + f.source_label, body(b) {
       b.append(h("p", { class: "mem-st" }, f.statement),
-        f.conflict ? h("p", { class: "mem-hs" }, "Disagrees with what you said: ", h("q", null, f.conflict.statement), ". Your fact stays unless you change it.") : null,
+        f.conflict ? h("p", { class: "mem-hs" }, "Disagrees with your fact: ", h("q", null, f.conflict.statement), K.help("Your fact stays unless you change it.")) : null,
         h("ul", { class: "mem-evl" }, ev.map((x) => h("li", null,
           h("span", { class: "num mem-hs" }, x.date ? day(x.date) : x.ref),
           h("span", { class: "mem-evt" }, x.text),
@@ -252,7 +252,7 @@
     const seg = K.seg(HZ.map((x) => ({ value: x, label: x + "d" })), state.hz, (v) => { state.hz = v; draw(); }, { small: true, label: "Days after" });
     const n = eps.filter((e) => ((e.outcome || {})["7"] || {}).status === "done").length;
     const card = K.card({ id: "effect", title: "Effect of changes on ROAS", span: 8, hero: true, sub: `${fmt.num(eps.length)} recent · ${fmt.num(n)} at 7d`, tools: [seg.el], body: box,
-      help: "Each recent change in Ads Manager (budget, pause, launch) and the ROAS change 1, 3 or 7 days later against the same number of days before. Left of the zero line: ROAS fell. Solid line: mean; dashed: median. Hover a bar for the changes in it." });
+      help: "How ROAS moved 1, 3 or 7 days after each change, against the days before. Left of zero: it fell." });
     draw();
     return card;
   }
@@ -265,7 +265,7 @@
     if (!(tally.pos + tally.neg + tally.none)) K.emptyState(box, { art: "chart", title: "No 7-day outcomes yet" });
     else K.charts.donut(box, parts, { center: tally.pos + tally.neg ? fmt.pct(tally.pos / (tally.pos + tally.neg)) : "—", sub: "did its job", size: 132, label: "Verdicts on recent changes at 7 days" });
     return K.card({ id: "verdicts", title: "Verdicts at 7 days", span: 4, body: box,
-      help: "A cut or pause did its job when ROAS held (no fall over 5%) and spend came down. A raise or launch did when purchases rose and ROAS fell no more than 10%. Anything else has no verdict." });
+      help: "A cut worked if spend fell and ROAS held. A raise worked if purchases rose and ROAS held." });
   }
   function kindCard(d) {
     const box = h("div");
@@ -358,7 +358,7 @@
     }
     paint();
     const card = K.card({ id: "facts", title: "Facts the agent knows", span: 12, cls: "mem-facts",
-      help: "Each fact has a source and the day it became true. A new fact replaces the old one, which stays in its history. You can also edit memory/facts.md; your edits there win at the next nightly review.",
+      help: "Each fact has a source and a start day. A new fact replaces the old one, which stays in history.",
       tools: [add], body: h("div", null, h("div", { class: "mem-bar" }, search, kindSel, srcSel, group.el), body) });
     card.querySelector(".card-h h2").after(count);
     card.bindEpisodes = (fn) => { epsPaint = fn; if (state.q) runSearch(); };
@@ -389,7 +389,7 @@
     }
     paint(null);
     const card = K.card({ id: "events", title: "Things that happened", span: 8, tools: [seg.el], body: list,
-      help: "Changes in Meta, the agent's proposals and your decisions, newest first. The three numbers are the ROAS change 1, 3 and 7 days later against the same days before; the arrow is tinted when the change did (or did not) do its job. Hover for spend and purchases." });
+      help: "Meta changes, proposals and your decisions, newest first. The numbers: ROAS change after 1, 3 and 7 days." });
     card.querySelector(".card-h h2").after(sub);
     card.paint = paint;
     return card;
@@ -418,7 +418,7 @@
     go.addEventListener("click", run);
     for (const i of [ent, sit]) i.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
     return K.card({ id: "preview", title: "What the agent will read", span: 4,
-      help: "Before each decision the agent gets one block of memory: your standing instructions, today's facts about the campaigns in the decision and the account, the most similar past events with what came next, and the playbook cards. This shows that block word for word. Looking does not count as using a fact.",
+      help: "The exact memory the agent reads before a decision: your instructions, facts, similar past events and playbook cards.",
       body: h("div", { class: "mem-prev" }, h("div", { class: "mem-pf" }, ent, sit, go), meter, out) });
   }
 
@@ -452,7 +452,7 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "memory", label: "Memory", icon: ICON, render, keywords: "facts remembers history",
-    about: "What the agent remembers about this brand: facts it works from, guesses waiting for your yes, and how past changes turned out.",
+    about: "What the agent remembers: facts, guesses waiting for your yes, and how past changes turned out.",
     badge: async (ctx) => { const d = await ctx.api("/api/memory?counts=1"); return (d.counts || {}).candidates || 0; },
   });
 })();

@@ -36,7 +36,7 @@
       notes: stale.map((p) => `${p.name}: ${age(p.days_old)}`),
       numbers: [
         { id: "dx-fresh", label: "Sources fresh", value: `${P.length - stale.length}/${P.length}`, sub: stale.length ? `${stale.length} behind` : "none behind",
-          help: "A source is behind when its newest day is older than its limit: two days for daily sources, about a week for the gold price, a month for the cost sheet." },
+          help: "Behind means its newest day is past its limit: two days for daily sources, longer for slow ones." },
         { id: "dx-newest", label: "Newest day", value: newest ? fmt.date(newest) : "—", sub: newest ? age(dates.days(newest, d.today) - 1) : "nothing yet" },
         { id: "dx-tables", label: "Tables", num: d.tables.length, fmt: (v) => fmt.num(v), sub: `${d.schemas.length} schemas · ${dated.length} dated` },
         { id: "dx-rows", label: "Rows", num: rows, fmt: (v) => fmt.num(v), sub: "all tables", help: "Rows in every table and view added up. Views repeat rows from the tables they read." },
@@ -45,8 +45,8 @@
       action: stale.length ? { label: "Open Sources", href: "#sources" } : null,
       more: { title: "How the warehouse is laid out", body: (b) => b.append(
         h("section", { class: "dr-sec" }, h("h3", null, "Schemas"), h("ul", { class: "dx-ul" }, d.schemas.map((s) => h("li", null, h("b", null, s.schema), " ", s.note || SCHEMA_WORD[s.schema] || "")))),
-        h("section", { class: "dr-sec" }, h("h3", null, "Fresh or behind"), h("p", null, "Each source has an age after which it counts as behind: two days for the daily sources, about a week for the gold price, a month for the cost sheet.")),
-        h("section", { class: "dr-sec" }, h("h3", null, "Read only"), h("p", null, "This screen never changes the warehouse. The browser names a table; the server checks the name and runs one SELECT."))) },
+        h("section", { class: "dr-sec" }, h("h3", null, "Fresh or behind"), h("p", null, "Daily sources: two days. Slow sources: a week or a month.")),
+        h("section", { class: "dr-sec" }, h("h3", null, "Read only"), h("p", null, "This screen never changes the warehouse."))) },
     });
   }
 
@@ -61,7 +61,7 @@
     const notes = P.map((p) => cols.map(() => `newest ${p.newest ? fmt.date(p.newest) : "—"} · behind after ${+p.stale_after_days || 2}d`));
     const card = K.card({ id: "fresh", title: "Freshness, last 14 days", span: 8, hero: true, cls: "dx-fresh", body: box,
       sub: stale ? `${stale}/${P.length} behind` : `${P.length}/${P.length} fresh`,
-      help: "One row per source, one column per day. A filled cell is a day that is loaded; empty cells on the right are days not loaded yet. Darker cells are nearer the source's newest day." });
+      help: "One row per source, one column per day. A filled cell is a loaded day; darker is newer." });
     K.charts.heatmap(box, { rows: P.map((p) => p.name), cols: cols.map((c) => String(+c.slice(8))), values, notes },
       { fmt: (v) => (v === DAYS ? "newest day" : `${DAYS - v}d before newest`), rowLabel: "Source", low: "older", high: "newest", label: "Days loaded per source, last 14 days" });
     return card;
@@ -71,7 +71,7 @@
     const box = h("div");
     const P = (d.pipeline || []).filter((p) => p.newest);
     const card = K.card({ id: "age", title: "Age vs limit", span: 4, body: box,
-      help: "How old each source's newest day is, as a share of the age at which it counts as behind. 100% is the limit. Choose a bar to open its table." });
+      help: "Each source's age as a share of its limit. 100% is the limit. Choose a bar to open its table." });
     UI.charts.bars(box, P.map((p) => ({ label: p.name, value: Math.round(((+p.days_old || 0) / (+p.stale_after_days || 2)) * 100), id: p.table,
       color: p.stale ? "var(--neg)" : "var(--c1)", title: `${age(p.days_old)} · limit ${+p.stale_after_days || 2}d` })),
     { fmt: (v) => v + "%", mark: { value: 100, label: "limit" }, max: 100, label: "Source age as a share of its limit", labelCol: "Source", valueCol: "Age / limit",
@@ -104,7 +104,7 @@
   function schemaCard(d) {
     const box = h("div", { class: "dx-donut" });
     const card = K.card({ id: "schemas", title: "Tables by schema", span: 3, body: box,
-      help: "main holds the clean tables the agent reads; safe holds totals with no order rows; raw is each source as it was loaded; raw_staging is the loader's scratch copy." });
+      help: "main: clean tables the agent reads. safe: totals only. raw: each source as loaded. raw_staging: scratch." });
     K.charts.donut(box, d.schemas.map((s) => ({ name: s.schema, value: s.tables })), { center: fmt.num(d.tables.length), sub: "tables", fmt: (v) => fmt.num(v), size: 120 });
     return card;
   }
@@ -207,5 +207,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "data", label: "Data", icon: ICON, render, keywords: "tables warehouse",
-    about: "What is in the warehouse and how fresh it is: each source's newest day, table sizes and ages, and the rows of any table. Read only." });
+    about: "What is in the warehouse, how fresh it is, and the rows of any table. Read only." });
 })();

@@ -8,6 +8,8 @@
 (() => {
   "use strict";
   const { h } = window.UI;
+  const K = window.K;
+  const FLOW = { openai: "openai", google: "gemini" };   // providers with a step-by-step setup
   const toast = (m, k, o) => window.UI.toast(m, k, o);
 
   function ModelsPanel(api) {
@@ -23,7 +25,7 @@
       const ready = isClaude || (p.key_set && (p.base_set !== false));
       const n = (p.models || []).length;
       const btn = !isClaude ? h("button", { type: "button", class: "btn line sm", disabled: !ready || null,
-        title: ready ? "Ask " + p.label + " which models your key can use (free)" : "Add the key to .env first" },
+        title: ready ? "Ask " + p.label + " which models your key can use (free)" : "Set up its key first" },
         n ? "Reload models" : "Load models") : null;
       if (btn && ready) btn.addEventListener("click", async () => {
         btn.disabled = true; btn.textContent = "Loading…";
@@ -31,16 +33,16 @@
           toast(`${p.label}: ${r.models.length} models your key can use.`, "ok"); await load(); }
         catch (e) { toast(e.message, "err", { ms: 7000 }); btn.disabled = false; btn.textContent = n ? "Reload models" : "Load models"; }
       });
-      const keys = [...p.keys, ...(p.base_key ? [p.base_key] : [])];
+      const setup = !isClaude && !ready
+        ? (FLOW[id] && K && K.setup ? h("div", { class: "mdl-act" }, K.setup.button(FLOW[id], { onDone: load }))
+          : h("p", { class: "mdl-small" }, "Not set up", K ? K.help("Add its key in Control center, under advanced keys.") : null))
+        : null;
       return h("article", { class: ["mdl-p", ready && "ok"] },
         h("header", { class: "mdl-ph" }, h("i", { class: ["mdl-dot", ready && "on"], "aria-hidden": "true" }), h("b", null, p.label)),
-        isClaude ? h("p", { class: "mdl-small" }, "Your Claude plan: always on, through Claude Code on this computer.") : null,
-        h("ul", { class: "mdl-kl" }, keys.map((k, i) => {
-          const set = k === p.base_key ? p.base_set : (i === 0 || !p.key_set ? p.key_set : null);
-          return set === null ? null : h("li", null, h("code", null, k), h("span", { class: ["mdl-set", set && "on"] }, set ? "set" : "not set"));
-        })),
-        !isClaude ? h("p", { class: "mdl-small" }, n ? `${n} models · checked ${String(p.models_at || "").replace("T", " ")}` : (p.hint || "Add the key to the brand's .env, then load its models.")) : null,
-        btn ? h("div", { class: "mdl-act" }, btn) : null);
+        isClaude ? h("p", { class: "mdl-small" }, "Your Claude plan: always on") : null,
+        !isClaude && ready ? h("p", { class: "mdl-small" }, n ? `${n} models · checked ${String(p.models_at || "").replace("T", " ")}` : "Key set. Load its models.") : null,
+        setup,
+        btn && ready ? h("div", { class: "mdl-act" }, btn) : null);
     }
 
     function jobRow(id, t) {
@@ -71,8 +73,10 @@
         const claudeNote = pv === "anthropic" ? (ms.find((m) => m.id === model()) || {}).note : "";
         const conn = pv === "anthropic" ? cSel.value : "api";
         const bill = conn === "plan" ? "Uses your Claude plan's limits, no bill per call." : `Billed by ${p.label.replace(/ \(.*\)$/, "")} per call, on your key. Traces shows the tokens used.`;
-        const needKey = conn === "api" && !p.key_set ? ` Add ${p.keys[0]} to .env first.` : "";
-        note.textContent = [t.claude_only ? t.why_locked : (pv !== "anthropic" || conn === "api") && t.other ? t.other : "", claudeNote ? claudeNote[0].toUpperCase() + claudeNote.slice(1) + "." : "", bill + needKey].filter(Boolean).join(" ");
+        const needKey = conn === "api" && !p.key_set ? " Set up its key first." : "";
+        const full = [t.claude_only ? t.why_locked : (pv !== "anthropic" || conn === "api") && t.other ? t.other : "", claudeNote ? claudeNote[0].toUpperCase() + claudeNote.slice(1) + "." : "", bill].filter(Boolean).join(" ");
+        const short = (t.claude_only ? "Claude only" : conn === "plan" ? "Your Claude plan" : "Billed per call") + (needKey ? ". Set up its key first" : "");
+        note.replaceChildren(short, K ? K.help(full) : "");
       };
       pSel.addEventListener("change", () => {
         const ms = provs[pSel.value].models || [];
@@ -96,7 +100,7 @@
       });
       fill();
       return h("div", { class: "mdl-row", role: "row" },
-        h("div", { class: "mdl-job", role: "cell" }, h("b", null, t.label), h("span", { class: "mdl-small" }, t.what)),
+        h("div", { class: "mdl-job", role: "cell" }, h("b", null, t.label), t.what && K ? K.help(t.what) : null),
         h("div", { class: "mdl-pick", role: "cell" }, pSel, cSel, mSel, mIn, save),
         h("div", { class: "mdl-why", role: "cell" }, note));
     }
@@ -105,8 +109,7 @@
       wrap.replaceChildren(
         h("div", { class: "mdl-grid" }, Object.entries(D.providers).map(([k, p]) => provTile(k, p))),
         h("div", { class: "mdl-rows", role: "table", "aria-label": "Model for each job" }, Object.entries(D.tasks).map(([k, t]) => jobRow(k, t))),
-        h("p", { class: "mdl-small" }, "Keys go in the brand's .env file, one per line (for example ", h("code", null, "OPENAI_API_KEY=..."),
-          "). The console only checks whether each one is set; it never shows it. Choices are saved in ", h("code", null, D.file), "."));
+        h("p", { class: "mdl-small" }, "Keys are never shown here."));
     }
     load();
     return wrap;

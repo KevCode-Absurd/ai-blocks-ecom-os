@@ -194,7 +194,7 @@
     const tools = [vizSlot, ...(sets.length ? [K.seg([{ value: "campaign", label: `Campaigns ${F.C.filter((c) => c.spend > 0).length}` }, { value: "adset", label: `Ad sets ${sets.length}` }], st.size,
       (v) => { st.size = v; st.sizeViz = "auto"; draw(); }, { small: true, label: "Level" }).el] : [])];
     const card = K.card({ id: "bubble", title: "Profit and loss by size", span: 8, hero: true, body: box, tools,
-      help: "Shows each campaign (or 7-day ad set) by spend, ROAS and profit after ads. Below 5 items, a ranked list is shown automatically; switch to Scatter anytime. Click a campaign for its detail." });
+      help: "Each campaign (or 7-day ad set) by spend, ROAS and profit after ads. Click one for its detail." });
     draw();
     return card;
   }
@@ -214,7 +214,7 @@
     const tools = [K.seg([...(sets.length ? [{ value: "adset", label: "Ad sets" }] : []), { value: "cday", label: "Campaign-days" }], st.dist === "adset" && !sets.length ? "cday" : st.dist,
       (v) => { st.dist = v; draw(); }, { small: true, label: "Distribution" }).el];
     const card = K.card({ id: "dist", title: `${K.word("roas")} distribution`, span: 4, body: box, tools,
-      help: "How returns spread. Solid line: mean; dashed: median; red bars sit below break-even. A long tail on the left is spend that never paid back." });
+      help: "How returns spread. Solid line: mean; dashed: median; red bars sit below break-even." });
     draw();
     return card;
   }
@@ -222,7 +222,7 @@
   function heatCard(d) {
     const days = accountDays(d), box = h("div");
     const card = K.card({ id: "heat", title: "Daily profit by weekday", span: 8, body: box,
-      help: "One cell per day: columns are weeks, rows are weekdays. Blue made money after ads (darker is more), red lost it. Hover for the day." });
+      help: "One cell per day, weeks across. Blue made money after ads, red lost it. Hover for the day." });
     if (!days.length) { K.emptyState(box, { art: "chart", title: "No days in this range" }); return card; }
     const first = dates.add(days[0].date, -dates.dow(days[0].date));
     const weeks = Math.ceil(dates.days(first, days[days.length - 1].date) / 7);
@@ -268,7 +268,7 @@
     const F = facts(d), box = h("div");
     const top = F.C.filter((c) => (c.daily || []).filter((x) => +x.spend > 0).length >= 3).sort((a, b) => b.spend - a.spend).slice(0, 8);
     const card = K.card({ id: "spread", title: "Daily profit spread", span: 6, body: box,
-      help: "Each row is a campaign's days (biggest spend first): the box holds the middle half of its days, the thick line is the median day, whiskers reach the best and worst day, the dot is the mean. Right of the zero line made money." });
+      help: "Each row is a campaign's days. The box is the middle half, the line the median day. Right of zero made money." });
     if (!top.length) { K.emptyState(box, { art: "chart", title: "Not enough days" }); return card; }
     K.charts.box(box, top.map((c) => ({ label: parseName(c.campaign).name, values: c.daily.filter((x) => +x.spend > 0).map((x) => +x.profit) })),
       { fmt: (v) => fmt.inr(v, { sign: true }), mark: { value: 0 }, label: "Spread of daily profit after ads per campaign" });
@@ -279,7 +279,7 @@
     const ms = d.meta_vs_store || [], box = h("div");
     const metaT = ms.reduce((a, x) => a + (x.meta_revenue || 0), 0), storeT = ms.reduce((a, x) => a + (x.store_revenue || 0), 0);
     const card = K.card({ id: "mvs", title: "Meta says vs store", span: 8, body: box, sub: storeT ? `Meta claims ${fmt.pct(metaT / storeT).replace(/\.\d+%/, "%")}` : null,
-      help: "Store = every order in the till. Meta = sales it links to an ad. A wide gap means Meta sees only part of what ads drive, or other channels sell too." });
+      help: "Store = every order. Meta = sales it links to an ad. A wide gap means other channels sell too, or Meta misses some." });
     charts.line(box, [
       { name: "Store sales", color: "var(--c1)", area: true, points: ms.map((x) => ({ x: x.date, y: x.store_revenue })) },
       { name: "Meta says", color: "var(--c2)", points: ms.map((x) => ({ x: x.date, y: x.meta_revenue })) },
@@ -352,7 +352,7 @@
       ...[["spend", "Spend"], ["roas", "ROAS vs break-even"], ["profit", "Profit after ads"]].map(([k, l]) =>
         h("button", { type: "button", "aria-sort": st.sort === k ? (st.dir < 0 ? "descending" : "ascending") : "none",
           onclick: () => { if (st.sort === k) st.dir *= -1; else { st.sort = k; st.dir = -1; } if (onSort) onSort(); rows(listEl, d, onPick, onSort); } }, l, html(SORT))),
-      h("span", { class: "pfx-dh" }, days.length === 1 ? fmt.date(days[0]) : `Last ${days.length} days`, info("One column a day: up and green made money after ads, down and red lost it, a flat tick did not spend. Taller is more (same scale on every row).")),
+      h("span", { class: "pfx-dh" }, days.length === 1 ? fmt.date(days[0]) : `Last ${days.length} days`, info("One column a day: green up made money after ads, red down lost it. Same scale on every row.")),
       h("span"));
     const list = h("div", { class: "cmp-list", role: "list" });
     for (const c of C) {
@@ -482,7 +482,7 @@
       (v) => { st.sort = v; st.dir = -1; rows(listEl, d, pick, sync); }, { small: true, label: "Sort by" });
     const sync = () => sortSeg.set(st.sort);
     const camps = K.card({ id: "campaigns", title: "Campaigns", span: 12, body: listEl, cls: "pfx-camps",
-      help: "Spend bar, ROAS dot against the break-even mark, profit after ads (right is profit, left is loss) and a column per day. Click a row for its detail.",
+      help: "Spend, ROAS against break-even, profit after ads and a column per day. Click a row for its detail.",
       tools: [viewSeg.el, daysSeg.el, sortSeg.el] });
     rows(listEl, d, pick, sync);
 
@@ -491,7 +491,7 @@
     const deepBody = h("div", { class: "pfx-deep-body" });
     let deepLoaded = false;
     const deep = h("details", { class: "mo-details pfx-deep", style: { marginTop: "16px" } },
-      h("summary", null, "Deep Dive Charts (8) - bubble map, waterfall, margin vs spend, funnel, heatmap & distributions"),
+      h("summary", null, "Deep-dive charts (8)"),
       deepBody);
     deep.addEventListener("toggle", async () => {
       if (!deep.open || deepLoaded) return;
@@ -514,5 +514,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "profit", label: "Profit", icon: ICON, render, dates: true, keywords: "campaigns roas",
-    about: "Which campaigns make money after ads and which lose it: profit and loss by size, how returns are spread, which days pay, and how each campaign's profit is built." });
+    about: "Which campaigns make money after ads and which lose it, which days pay, and how each campaign's profit is built." });
 })();

@@ -218,10 +218,12 @@
   function priorities() {
     const items = ((S.prio && S.prio.items) || []).filter((x) => x.status === "waiting");
     if (!items.length) return h("span", { hidden: true });
-    return h("section", { class: "am-prio", "aria-label": "The agent's priorities" },
-      h("div", { class: "am-prio-h" }, h("b", null, "Awaiting approval"), h("span", { class: "am-n" }, String(items.length))),
-      items.map((x) => h("a", { class: "am-prio-r", href: "#actions/" + encodeURIComponent(x.ticket_id) },
-        h("span", null, x.title || x.action), h("span", { class: "am-prio-review" }, "Review", glyph("arrow")))));
+    // the table is the one main thing; the agent's waiting proposals open in a side drawer
+    return h("div", { class: "am-prio-more", "aria-label": "The agent's priorities" },
+      K.details({ title: "Awaiting approval", sub: `${items.length} waiting`, body: (b) => b.append(h("section", { class: "am-prio" },
+        items.map((x) => h("a", { class: "am-prio-r", href: "#actions/" + encodeURIComponent(x.ticket_id) },
+          h("span", null, x.title || x.action), h("span", { class: "am-prio-review" }, "Review", glyph("arrow")))))) },
+      `Awaiting approval (${items.length})`));
   }
 
   function bulkBar() {
@@ -315,7 +317,7 @@
       body.append(h("tr", { class: "am-empty" },
         h("td", { colspan: 4 },
           S.q ? "No matches. Try a different name or ID."
-            : zeroCount ? `Nothing spent in this range (${zeroCount} active or new with ₹0 spend). `
+            : zeroCount ? `Nothing spent in this range (${zeroCount} at ₹0). `
               : "No rows for this date range and delivery filter.",
           zeroCount ? h("button", { type: "button", class: "btn line sm", style: { marginLeft: "8px" }, onclick: () => { S.show = "delivery"; render(S.el, S.ctx); } }, "Show ₹0 rows") : null),
         h("td", { colspan: cols.length })));
@@ -471,7 +473,7 @@
         h("p", { class: "am-m-name" }, r.name),
         budget ? h("div", { class: "am-budget num" }, h("span", null, "Daily budget"), h("b", null, money(r.budget)), glyph("arrow"), h("b", null, money(rec.value))) : null,
         recommendationEvidence(rec, report),
-        rec.why || rec.means ? h("p", { class: "am-m-note" }, rec.why || rec.means) : null,
+        rec.why || rec.means ? h("p", { class: "am-m-note" }, "Why this", K.help(rec.why || rec.means, { label: "Why this was suggested" })) : null,
         rec.verdict === "scale" && !rec.action ? h("p", { class: "am-m-note" }, "Change the budget on the parent campaign or ad set.") : null,
         rec.action ? modeNotice(mode, [rec]) : null,
       ].filter(Boolean)),
@@ -562,7 +564,8 @@
     const boxes = PLACES.map(([id, label]) => h("label", { class: "am-rr" }, h("input", { type: "checkbox", value: id }), h("span", null, label)));
     window.UI.modal({
       title: `Remove placements from ${sets.length} ad set${sets.length === 1 ? "" : "s"}`,
-      body: (b) => b.append(h("p", { class: "am-m-note" }, "Every other targeting setting stays as it is. Ad sets on Advantage+ placements switch to all placements minus these."),
+      body: (b) => b.append(h("p", { class: "am-m-note" }, "Other targeting stays the same.",
+        K.help("Ad sets on Advantage+ placements switch to all placements minus these.")),
         h("div", { class: "am-rrs two" }, boxes), modeNotice(mode, items)),
       actions: [{ label: "Cancel", kind: "line" }, { label: confirmLabel(mode, items), kind: "primary", onClick: () => {
         const ex = boxes.map((x) => x.querySelector("input")).filter((x) => x.checked).map((x) => x.value);

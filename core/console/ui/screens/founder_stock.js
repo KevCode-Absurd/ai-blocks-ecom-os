@@ -21,8 +21,7 @@
   const K = window.K;
   const S = (tag, attrs, ...kids) => h("svg:" + tag, attrs, ...kids);
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-5 9 5v10H3z"/><path d="M7 19v-6h10v6"/><path d="M7 16h10"/></svg>';
-  const ABOUT = "When to buy or make more stock, how many, and what it costs. The forecast reads how many pieces sold lately, "
-    + "finds the trend and the busy weekdays, and leaves out days you were sold out. It only suggests: it never places an order.";
+  const ABOUT = "When to buy or make more stock, how many, and what it costs. It only suggests; it never places an order.";
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
   const NA = "n/a";
   const num = (v) => (ok(v) ? fmt.num(Math.round(+v)) : NA);
@@ -44,6 +43,16 @@
   const KIND = { product: "Product", part: "Part" };
   const ARROW = { up: "↑", down: "↓", flat: "→" };
   const tipped = (node, body, title) => { K.tip(node, title ? { title, body } : body); return node; };
+  /** a server sentence as a short line: the first clause, cut to n words; the full text behind a tooltip */
+  function brief(text, n = 9) {
+    const s = String(text || "").trim();
+    const first = s.split(/(?<=[.;:!?])\s/)[0].replace(/[.;:]$/, "");
+    const w = first.split(/\s+/);
+    const short = w.length > n ? `${w.slice(0, n).join(" ")}…` : first;
+    const el = h("span", { class: "fs-brief" }, short);
+    if (short !== s) K.tip(el, s);
+    return el;
+  }
   const st = { data: null };
 
   function render(el, ctx) {
@@ -71,11 +80,12 @@
   function emptyView(el, d, ctx) {
     const e = d.empty || {};
     const box = h("div", { class: "fs-empty" });
-    K.emptyState(box, { art: "box", title: e.title || "No stock count yet", hint: e.say || d.why,
-      action: e.link ? { label: "Connect stock", onClick: () => ctx.go(e.link) } : null });
-    if (e.how && e.how.length) box.append(h("ol", { class: "fs-steps" }, e.how.map((x, i) => h("li", null, h("b", null, String(i + 1)), h("span", null, x)))));
+    const node = K.emptyState(box, { art: "box", title: e.title || "No stock count yet", hint: "Connect your store to plan stock." });
+    const t = node.querySelector("h3");
+    if (t && d.why) t.append(" ", K.help(d.why));
+    node.append(K.setup.button("shopify", { onDone: () => refresh(ctx) }));
     el.append(K.card({ id: "empty", title: "Stock & reorder", span: 12, body: box,
-      help: "Once your stock is connected, each product and part gets a forecast, an order-by date, a suggested quantity and its cost." }));
+      help: "Once stock is connected, each item gets a forecast, an order-by date, a quantity and its cost." }));
   }
 
   /* ------------------------------------------------------------ small pieces */
@@ -164,8 +174,8 @@
     const src = d.stock_source || {};
     const read = src.can_refresh ? tipped(h("button", { type: "button", class: "btn line sm", "data-role": "editor",
       onclick: () => readStock(ctx, false) }, `Read stock from ${src.store}`),
-      src.stale ? `The counts are old. Click to read today's counts per location from ${src.store} now (read only; nothing in the store changes). It also runs each night.`
-        : `Reads today's counts per location from ${src.store} (read only; nothing in the store changes). It also runs each night.`) : null;
+      src.stale ? `The counts are old. Reads today's counts from ${src.store}, read only. Also runs each night.`
+        : `Reads today's counts from ${src.store}, read only. Also runs each night.`) : null;
     if (read && src.stale) read.classList.replace("line", "primary");
     return K.takeaway({
       id: "fs-head", headline: d.takeaway,
@@ -192,7 +202,7 @@
     const items = [...(d.needs || []).map((t) => ["Add this", t]), ...(d.warnings || []).map((t) => ["Check", t])];
     if (!items.length) return null;
     return K.card({ id: "needs", title: "To make the plan complete", span: 12, sub: `${items.length}`,
-      body: h("ul", { class: "fs-needs" }, items.map(([k, t]) => h("li", null, h("b", null, k), h("span", null, t)))) });
+      body: h("ul", { class: "fs-needs" }, items.map(([k, t]) => h("li", null, h("b", null, k), brief(t)))) });
   }
 
   /* ------------------------------------------------------------ the order-by table */
@@ -223,8 +233,8 @@
       th("Item"), th("Trend", false, "Weekly units sold (solid) and the forecast (dashed). The arrow compares the last 2 weeks with 4 weeks before."),
       th("Status"), th("On hand", true), th("Lasts", true, "Days until what is on hand runs out, with incoming stock added on the day it lands."),
       th("Order by", false, "The last day to order (or start making) so new stock lands before you dip into the safety stock."),
-      th("Suggested", true, "Forecast sales until it lands, then your target cover days, plus safety stock, minus what you have and what is on the way. Rounded up to the minimum order and case pack."),
-      th("Cost", true, "Quantity x unit cost, plus GST on the purchase as founder.yaml says."), th("Lands", false, "If you order today: today + lead time."), th(""))), body);
+      th("Suggested", true, "Sales until it lands plus your target cover and safety stock, minus stock and incoming. Rounded up to the pack."),
+      th("Cost", true, "Quantity x unit cost, plus GST on the purchase."), th("Lands", false, "If you order today: today + lead time."), th(""))), body);
     return K.card({ id: "order", title: "Order by", span: 12, sub: `${rows.length} items · soonest first`, help: "Click a row for the chart, the reason and where every number comes from.",
       body: rows.length ? h("div", { class: "fs-tw" }, table) : K.emptyState(null, { art: "calm", title: "Nothing selling yet" }) });
   }
@@ -237,7 +247,7 @@
       body: (b) => {
         if (p.chart) b.append(h("section", { class: "dr-sec" }, h("h3", null, "Sales and forecast"), bigChart(p.chart, p)));
         b.append(h("section", { class: "dr-sec" }, h("h3", null, "Why this forecast"), h("p", null, p.reason || "No sales history yet."),
-          p.backtest ? h("p", { class: "fs-muted" }, `Back-test: the forecast made 14 days ago said ${num(p.backtest.forecast)}, and ${num(p.backtest.actual)} sold (off by ${pct(p.backtest.error_pct)} on the total).`) : null));
+          p.backtest ? h("p", { class: "fs-muted" }, `Back-test: forecast ${num(p.backtest.forecast)}, sold ${num(p.backtest.actual)} (off ${pct(p.backtest.error_pct)})`) : null));
         const row = (k, v, src) => h("div", null, h("dt", null, k), h("dd", null, v), src ? h("small", null, src) : null);
         b.append(h("section", { class: "dr-sec" }, h("h3", null, "The numbers"), h("dl", { class: "fs-dl" },
           row("On hand", num(p.on_hand), p.on_hand_basis),
@@ -247,11 +257,11 @@
           row("Safety stock", num(p.safety_stock), `${p.safety_basis}${ok(p.safety_days_equiv) ? ` (about ${num1(p.safety_days_equiv)} days)` : ""}`),
           row("Reorder point", num(p.reorder_point), "Forecast sales during the lead time + safety stock"),
           row("Runs out", p.runs_out ? `${day(p.runs_out)} (${num(p.cover_days)} days)` : NA, p.back_in ? `Sold out until ${day(p.back_in)}, when incoming stock lands` : "On hand, with incoming added on the day it lands"),
-          row("Order by", p.order_by ? `${day(p.order_by)} (${rel(p.order_by, d.as_of)})` : NA, "Last day to order so it lands before the safety stock is used"),
-          row("Suggested", `${num(p.qty)}${ok(p.kits_equivalent) ? ` (${num1(p.kits_equivalent)} kits)` : ""}`, `Needed ${num1(p.qty_raw)}; minimum order ${num(p.moq)}, case pack or batch ${num(p.case_pack)} (${p.pack_source}); covers ${p.target_cover_days} days after it lands`),
+          row("Order by", p.order_by ? `${day(p.order_by)} (${rel(p.order_by, d.as_of)})` : NA, "Lands before the safety stock is used"),
+          row("Suggested", `${num(p.qty)}${ok(p.kits_equivalent) ? ` (${num1(p.kits_equivalent)} kits)` : ""}`, `Needed ${num1(p.qty_raw)}; min ${num(p.moq)}, pack ${num(p.case_pack)} (${p.pack_source}); covers ${p.target_cover_days} days`),
           row("Unit cost", money(p.unit_cost), p.cost_basis),
           row("Cash", money(p.cash), ok(p.gst) && p.gst ? `${money(p.cost)} + ${money(p.gst)} GST` : "No GST added"),
-          ok(p.margin_per_unit) ? row("Earns per unit", money(p.margin_per_unit), p.kind === "part" ? "Profit on the products it goes into, shared per piece (before GST)" : "Average price before GST minus unit cost") : null)));
+          ok(p.margin_per_unit) ? row("Earns per unit", money(p.margin_per_unit), p.kind === "part" ? "Profit per piece in the products it goes into" : "Average price before GST minus unit cost") : null)));
         if (p.weeks && p.weeks.length) {
           b.append(h("section", { class: "dr-sec" }, h("h3", null, p.action === "make" ? "Make plan" : "Buy plan"),
             h("div", { class: "fs-scroll" }, h("table", { class: "t wide fs-wk" },
@@ -279,7 +289,7 @@
     });
     const lab = (t, el) => h("label", { class: "fs-f" }, h("span", null, t), el);
     const sec = h("section", { class: "dr-sec fs-form" }, h("h3", null, p.action === "make" ? "Mark a production run" : "Mark as ordered"),
-      h("p", { class: "fs-muted" }, "This only records it here so the plan counts it as on the way. No order is sent to anyone."),
+      h("p", { class: "fs-muted" }, "Recorded here only. No order is sent."),
       h("div", { class: "fs-fg" }, lab("Quantity", qty), lab("Expected on", when), lab("Unit cost before GST", cost), lab("Note", note)), save);
     if (focus) setTimeout(() => { sec.scrollIntoView({ block: "nearest" }); qty.focus(); }, 240);
     return sec;
@@ -290,8 +300,8 @@
     const c = d.components;
     if (!c || !(c.rows || []).length) return null;
     const head = h("p", { class: "fs-lede" }, ok(c.kits_can_make)
-      ? `You can make ${num(c.kits_can_make)} kits with the parts on hand. ${c.limited_by} runs out first.`
-      : "Add a count for every part to see how many kits you can make.");
+      ? `${num(c.kits_can_make)} kits possible now · ${c.limited_by} runs out first`
+      : "Count every part to see how many kits fit");
     const t = h("table", { class: "led" }, h("thead", null, h("tr", null, ["Part", "Per kit", "On hand", "Uses a day", "Lasts", "Order by", "Buy", "Kits worth", "Cost"].map((x, i) => h("th", { scope: "col", class: i && i !== 5 ? "n" : null }, x)))),
       h("tbody", null, c.rows.map((p) => h("tr", null, h("td", null, p.name), h("td", { class: "n" }, num1(p.pieces_per_kit)),
         h("td", { class: "n" }, p.on_hand === null ? "add count" : h("span", null, num(p.on_hand), String(p.on_hand_basis || "").startsWith("estimate") ? estTag(p.on_hand_basis) : null)),
@@ -299,7 +309,7 @@
         h("td", null, p.order_by ? day(p.order_by) : NA), h("td", { class: "n" }, num(p.qty)), h("td", { class: "n" }, ok(p.kits_equivalent) ? num1(p.kits_equivalent) : NA),
         h("td", { class: "n" }, p.qty ? money(p.cash) : NA)))));
     return K.card({ id: "parts", title: "Parts and packaging", span: 12, sub: `kit cost ${money(c.kit_cost)} before ${window.UI.fmt.currency() === "INR" ? "GST" : "tax"}`,
-      help: "From your bill of materials. A part's daily use = each product's forecast x the pieces of that part in its recipe, so you know which raw parts or packaging to buy. Kits worth = pieces to buy / pieces per kit.",
+      help: "From your bill of materials. Daily use = each product's forecast x pieces in its recipe. Kits worth = pieces to buy / pieces per kit.",
       body: h("div", null, head, h("div", { class: "fs-tw" }, t)) });
   }
 
@@ -311,11 +321,11 @@
       h("thead", null, h("tr", null, h("th", { scope: "col" }, "Item"), ...pr.weeks.map((w) => h("th", { scope: "col", class: "n" }, day(w))), h("th", { scope: "col", class: "n" }, "Total"))),
       h("tbody", null, pr.rows.map((r) => h("tr", null, h("td", null, h("div", { class: "fs-name" }, h("span", null, r.name), h("small", null, r.action === "make" ? "make" : "buy"))),
         ...r.weeks.map((w) => { const c = h("td", { class: ["n", w.make ? "fs-mk" : null, w.late ? "fs-late" : null] }, w.make ? num(w.make) : h("span", { class: "fs-muted" }, num(w.demand)));
-          K.tip(c, w.make ? `Lands this week: ${num(w.make)}. Start (or order) by ${day(w.start_by)}${w.late ? ", which has passed: start as soon as you can" : ""}. Sells about ${num(w.demand)} this week; ${num(w.stock_end)} left at the end.` : `Sells about ${num(w.demand)} this week; ${num(w.stock_end)} left at the end.`);
+          K.tip(c, w.make ? `Lands this week: ${num(w.make)}. Start by ${day(w.start_by)}${w.late ? " (passed: start now)" : ""}; sells ${num(w.demand)}, ${num(w.stock_end)} left.` : `Sells about ${num(w.demand)} this week; ${num(w.stock_end)} left at the end.`);
           return c; }),
         h("td", { class: "n" }, h("b", null, num(r.total_make)))))));
     return K.card({ id: "plan", title: "Make and buy plan", span: 12, sub: `${pr.weeks.length} weeks`,
-      help: "Bold numbers are batches that must land that week so stock never ends a week under the safety stock; each covers your target days. Grey numbers are the forecast sales. Hover a week for the start-by date.",
+      help: "Bold: batches that must land that week to stay above safety stock. Grey: forecast sales. Hover a week for its start-by date.",
       body: h("div", { class: "fs-scroll" }, t) });
   }
 
@@ -325,8 +335,8 @@
     if (!L) return null;
     const sum = h("table", { class: "led" }, h("thead", null, h("tr", null, ["Place", "Items", "Units", "Value at cost", "Running low"].map((x, i) => h("th", { scope: "col", class: i ? "n" : null }, x)))),
       h("tbody", null, L.summary.map((r) => h("tr", null, h("td", null, r.location), h("td", { class: "n" }, num(r.items)), h("td", { class: "n" }, num(r.units)), h("td", { class: "n" }, money(r.value)), h("td", { class: "n" }, num(r.low))))));
-    const moves = L.transfers.length ? h("ul", { class: "fs-moves" }, L.transfers.map((t) => h("li", null, h("b", null, `Move ${num(t.qty)} ${t.name}`), ` from ${t.from} to ${t.to}. `, h("span", { class: "fs-muted" }, `${t.why} After: ${num1(t.to_cover_after)} days at ${t.to}${ok(t.from_cover_after) ? `, ${num1(t.from_cover_after)} at ${t.from}` : ""}.`))))
-      : h("p", { class: "fs-muted" }, "No transfers needed: no place is low while another has spare.");
+    const moves = L.transfers.length ? h("ul", { class: "fs-moves" }, L.transfers.map((t) => h("li", null, tipped(h("b", null, `Move ${num(t.qty)} ${t.name}`), t.why || "Move"), ` from ${t.from} to ${t.to}. `, h("span", { class: "fs-muted" }, `After: ${num1(t.to_cover_after)} days at ${t.to}${ok(t.from_cover_after) ? `, ${num1(t.from_cover_after)} at ${t.from}` : ""}`))))
+      : h("p", { class: "fs-muted" }, "No transfers needed");
     const low = L.rows.filter((r) => r.low);
     const detail = low.length ? h("div", { class: "fs-tw" }, h("table", { class: "led" }, h("thead", null, h("tr", null, ["Item", "Place", "On hand", "Lasts"].map((x, i) => h("th", { scope: "col", class: i > 1 ? "n" : null }, x)))),
       h("tbody", null, low.map((r) => h("tr", null, h("td", null, r.name), h("td", null, r.location), h("td", { class: "n" }, num(r.on_hand)), h("td", { class: "n" }, `${num1(r.cover_days)} days`)))))) : null;
@@ -347,7 +357,7 @@
       h("tbody", null, pri.map((r, i) => h("tr", { class: r.fits === false ? "fs-out" : null }, h("td", null, String(i + 1)),
         h("td", null, h("div", { class: "fs-name" }, h("span", null, r.name), h("small", null, r.sells_out_before_new_stock ? "sells out before new stock could land" : `lasts ${num(r.cover_days)} days`))),
         h("td", { class: "n" }, money(r.cash)), h("td", { class: "n" }, money(r.running_total)), h("td", null, r.fits === null ? NA : r.fits ? "Yes" : "Not yet")))))) : h("p", { class: "fs-muted" }, "Nothing to pay for now or soon.");
-    return K.card({ id: "cash", title: "Cash check", span: 6, help: c.rule, body: h("div", { class: "fs-stack" }, h("p", { class: "fs-lede" }, c.say || ""), stats, t) });
+    return K.card({ id: "cash", title: "Cash check", span: 6, help: c.rule, body: h("div", { class: "fs-stack" }, c.say ? h("p", { class: "fs-lede" }, brief(c.say)) : null, stats, t) });
   }
 
   /* ------------------------------------------------------------ slow stock */
@@ -367,26 +377,26 @@
     const act = (r, status, label) => { const b = h("button", { type: "button", class: "btn text sm", "data-role": "editor" }, label);
       b.addEventListener("click", async () => { b.disabled = true; try { await ctx.api("/api/desk/reorder/order_status", { method: "POST", body: { id: r.id, status } }); toast(`${r.name}: ${status}.`, "ok"); refresh(ctx); } catch (e) { toast(e.message, "err"); b.disabled = false; } });
       return b; };
-    return K.card({ id: "orders", title: "On the way (marked here)", span: 6, sub: `${o.length}`, help: "Orders and production runs you marked. They count as incoming until you mark them received or cancelled.",
+    return K.card({ id: "orders", title: "On the way (marked here)", span: 6, sub: `${o.length}`, help: "Orders and runs you marked. They count as incoming until received or cancelled.",
       body: h("ul", { class: "fs-ord" }, o.map((r) => h("li", null, h("div", null, h("b", null, `${num(r.qty)} ${r.name}`), h("small", null, ` due ${day(r.expected_date)}${r.counted ? "" : " · not counted"}`)),
-        r.counted ? null : h("small", { class: "fs-muted" }, r.why), h("div", { class: "fs-oa" }, act(r, "received", "Received"), act(r, "cancelled", "Cancel"))))) });
+        r.counted || !r.why ? null : h("small", { class: "fs-muted" }, brief(r.why)), h("div", { class: "fs-oa" }, act(r, "received", "Received"), act(r, "cancelled", "Cancel"))))) });
   }
 
   function eventsCard(d, openSettings) {
     const ev = d.events || [];
     if (!ev.length) return null;
-    return K.card({ id: "events", title: "Sales and launches ahead", span: 6, help: "On the days of an event with a multiplier, the forecast is multiplied by it. Events without one are not planned for.",
+    return K.card({ id: "events", title: "Sales and launches ahead", span: 6, help: "On event days the forecast is multiplied by its multiplier. Events without one are not planned for.",
       tools: [h("button", { type: "button", class: "btn text sm", "data-role": "owner", onclick: openSettings }, "Set multipliers")],
       body: h("ul", { class: "fs-ord" }, ev.map((e) => h("li", null, h("div", null, h("b", null, e.name), h("small", null, ` ${day(e.start)} to ${day(e.end)}`)),
-        h("small", { class: "fs-muted" }, ok(e.multiplier) ? `Planned at ${e.multiplier}x the usual sales (${e.source}).` : e.say)))) });
+        h("small", { class: "fs-muted" }, ok(e.multiplier) ? `Planned at ${e.multiplier}x the usual sales (${e.source})` : brief(e.say))))) });
   }
 
   /* ------------------------------------------------------------ settings drawer */
   function openSettings(d, ctx) {
     const s = d.settings || {};
     const names = (d.items || []).map((p) => [p.key, p.name]);
-    window.UI.drawer({ title: "Stock settings", sub: "Saved for this brand in outputs/reorder/settings.json", width: "min(640px, 100vw)", body: (b) => {
-      const field = (label, input, hint) => h("label", { class: "fs-f" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
+    window.UI.drawer({ title: "Stock settings", sub: "Saved for this brand", width: "min(640px, 100vw)", body: (b) => {
+      const field = (label, input, hint) => h("label", { class: "fs-f" }, h("span", null, label, hint ? K.help(hint) : null), input);
       const numIn = (v, attrs = {}) => h("input", { type: "number", class: "fs-in", value: ok(v) ? String(v) : "", ...attrs });
       const sl = h("select", { class: "fs-in" }, [0.9, 0.95, 0.98, 0.99].map((x) => h("option", { value: String(x), selected: Math.abs((s.service_level || 0.95) - x) < 1e-6 || null }, `${Math.round(x * 100)}%`)));
       const f = { target_cover_days: numIn(s.target_cover_days, { min: 1, max: 365 }), safety_days: numIn(s.safety_days, { min: 0, max: 180 }),
@@ -415,7 +425,7 @@
         init.forEach(add);
         const more = h("button", { type: "button", class: "btn line sm" }, "Add a row");
         more.addEventListener("click", () => add());
-        b.append(h("section", { class: "dr-sec" }, h("h3", null, title), hint ? h("p", { class: "fs-muted" }, hint) : null, list, more));
+        b.append(h("section", { class: "dr-sec" }, h("h3", null, title, hint ? K.help(hint) : null), list, more));
         return () => [...list.children].map((line) => Object.fromEntries([...line.querySelectorAll("[data-k]")].map((i) => [i.dataset.k, i.value.trim()]))).filter((r) => Object.values(r).some((v) => v !== "")).map(make);
       };
       const nz = (v) => (v === "" ? null : +v);
@@ -457,7 +467,12 @@
     mounted = el;
     el.replaceChildren();
     el.classList.add("fs-scr");
-    if (d.enabled === false) { K.emptyState(el, { art: "box", title: "Stock & reorder is off", hint: d.why }); return; }
+    if (d.enabled === false) {
+      const n = K.emptyState(el, { art: "box", title: "Stock & reorder is off" });
+      const t = n.querySelector("h3");
+      if (t && d.why) t.append(" ", K.help(d.why));
+      return;
+    }
     if (!d.configured) { emptyView(el, d, ctx); return; }
     const settings = () => openSettings(d, ctx);
     el.append(header(d, ctx, settings));

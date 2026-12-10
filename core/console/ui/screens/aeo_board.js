@@ -10,8 +10,10 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="16" r="3"/><path d="M20.2 18.2 22 20"/></svg>';
   const ABOUT = {
     title: "AEO Query Board",
-    body: "The questions shoppers ask AI before they buy, sorted by how close each one is to a sale. Ask them on ChatGPT, Gemini and Claude at once, read the answers side by side, see how you rank against rivals and what the AIs say about you, pitch the sites they lean on, track campaigns, check that shopping agents can read your product facts, and rerun every week.",
+    body: "Questions shoppers ask AI before they buy, ranked by how close each is to a sale. See who each AI names, then act.",
   };
+  const SETUP_ID = { openai: "openai", gemini: "gemini" };
+  const reload = () => load().then(draw).catch(() => {});
   const ENGINE_SHORT = { openai: "ChatGPT", gemini: "Gemini", claude: "Claude" };
   const ENGINE_DOT = { openai: "GPT", gemini: "Gem", claude: "Cl" };
 
@@ -114,8 +116,7 @@
     const country = h("input", { class: "field sm", type: "text", value: p.country || "", placeholder: "Country you sell in" });
     const seg = K.seg([{ value: "online", label: "Online only" }, { value: "omnichannel", label: "Online + stores" }], mode, (v) => { mode = v; box.dataset.mode = v; });
     const box = h("div", { class: "ab-pres-ed", dataset: { mode } },
-      h("p", { class: "ab-sub" }, "Online-only brands get delivery, payment and 'best online store' questions. Brands with a shop also get city questions like 'best jeweller in <city>', which are the closest to a sale."),
-      seg.el,
+      h("div", { class: "ab-row" }, seg.el, K.help("Store cities add local questions like 'best shop in <city>'. Those are the closest to a sale.")),
       h("div", { class: "ab-pres-grid" },
         h("label", { class: "ab-fl" }, "Store cities", cities),
         h("label", { class: "ab-fl" }, "Street or area", areas),
@@ -135,13 +136,13 @@
     const engs = Object.keys(pe);
     const named = engs.map((e) => `${ENGINE_SHORT[e]} ${pe[e].named_pct}%`).join(" · ");
     const value = engs.length ? Math.round(engs.reduce((a, e) => a + pe[e].value_share, 0) / engs.length) : null;
-    let say;
+    let say, sayTip = null;
     if (!d.neutral_count) say = "Build the question list to start.";
-    else if (!engs.length) say = `${d.neutral_count} questions ready across five stages. Ask them on the AIs to see who gets named.`;
-    else say = `Named in ${named} of answers. Weighted by how close each question is to a sale, you hold ${value}% of the value.`;
+    else if (!engs.length) say = `${d.neutral_count} questions ready. Ask the AIs who they name.`;
+    else { say = `Named in ${named}. Value held: ${value}%.`; sayTip = "Value held: your share of question value, weighted by how close each question is to a sale."; }
     return h("div", { class: "ab-head" },
       h("div", { class: "ab-head-l" },
-        h("div", { class: "ab-say" }, say),
+        h("div", { class: "ab-say" }, say, sayTip ? K.help(sayTip) : null),
         presenceLine(d),
         S.presenceOpen ? presenceEditor(d) : null),
       h("div", { class: "ab-stats" },
@@ -161,14 +162,16 @@
     const engines = d.engines || [];
     if (j.state === "running") {
       const pct = j.total ? Math.round((100 * j.done) / j.total) : 0;
+      const perEngine = j.total / Math.max(1, (j.engines || []).length);
+      const askedOn = (j.engines || []).map((e) => ENGINE_SHORT[e]).join(", ");
       return h("div", { class: "ab-run" },
         h("div", { class: "ab-run-l" },
-          h("b", null, `Asking ${j.total / Math.max(1, (j.engines || []).length)} questions on ${(j.engines || []).map((e) => ENGINE_SHORT[e]).join(", ")}`),
-          h("span", { class: "ab-sub" }, `${j.done} of ${j.total} answers back. Claude answers take a minute or two each; you can leave this screen.`)),
+          h("b", null, `Asking ${perEngine} questions on ${askedOn}`),
+          h("span", { class: "ab-sub" }, `${j.done} of ${j.total} answers back`, K.help("Claude answers take a minute or two each. You can leave this screen."))),
         h("div", { class: "ab-prog" }, h("i", { style: { width: `${pct}%` } })),
         h("div", { class: "ab-run-eng" }, ...Object.entries(j.by_engine || {}).map(([e, v]) =>
           h("span", { class: "ab-chip", title: v.first_error || "" }, `${ENGINE_SHORT[e]} ${v.done}/${v.total}${v.errors ? `, ${v.errors} failed` : ""}`))),
-        ...Object.entries(j.by_engine || {}).filter(([, v]) => v.first_error).map(([e, v]) => h("div", { class: "ab-sub ab-err ab-full" }, `${ENGINE_SHORT[e]}: ${errText(v.first_error)}`)));
+        ...Object.entries(j.by_engine || {}).filter(([, v]) => v.first_error).map(([e, v]) => h("div", { class: "ab-sub ab-err ab-full" }, `${ENGINE_SHORT[e]}: error`, K.help(errText(v.first_error)))));
     }
     const on = engines.filter((e) => S.engines[e.id] && e.ready);
     const nq = (d.queries || []).filter((q) => q.enabled !== false).length;
@@ -178,8 +181,8 @@
         h("span", { class: "ab-sub" }, d.last_run_at ? `Last run ${when(d.last_run_at)}.` : "Not run yet."),
         j.state && j.state !== "running" && (j.skipped || []).length ? h("span", { class: "ab-sub" }, `Skipped last time: ${(j.skipped || []).map((e) => ENGINE_SHORT[e]).join(", ")}.`) : null,
         ...Object.entries(j.by_engine || {}).filter(([, v]) => v.errors && j.state !== "running").map(([e, v]) =>
-          h("span", { class: "ab-sub ab-err" }, `${ENGINE_SHORT[e]}: ${v.errors} of ${v.total} failed last run. ${errText(v.first_error || "")} It starts unticked until that is fixed.`))),
-      h("div", { class: "ab-engs" }, ...engines.map((e) => h("label", { class: ["ab-eng", !e.ready && "off"], title: e.ready ? `Runs on ${e.how}` : e.missing },
+          h("span", { class: "ab-sub ab-err" }, `${ENGINE_SHORT[e]}: ${v.errors} of ${v.total} failed last run`, K.help(`${errText(v.first_error || "")} It stays unticked until fixed.`)))),
+      h("div", { class: "ab-engs" }, ...engines.map((e) => h("label", { class: ["ab-eng", !e.ready && "off"], title: e.ready ? `Runs on ${e.how}` : "Needs set-up" },
         h("input", { type: "checkbox", checked: S.engines[e.id] && e.ready, disabled: !e.ready, onchange: (ev) => { S.engines[e.id] = ev.target.checked; draw(); } }),
         h("span", null, e.name),
         h("small", null, e.ready ? e.how : "needs set-up")))),
@@ -195,7 +198,9 @@
           S.busy = ""; draw();
         },
       }, `Ask ${nq} questions on ${on.length} AI${on.length === 1 ? "" : "s"}`),
-      engines.some((e) => !e.ready) ? h("div", { class: "ab-sub ab-full" }, ...engines.filter((e) => !e.ready).map((e) => h("div", null, `${e.name}: ${e.missing}`))) : null,
+      engines.some((e) => !e.ready) ? h("div", { class: "ab-sub ab-full ab-row" }, ...engines.filter((e) => !e.ready).map((e) => SETUP_ID[e.id]
+        ? K.setup.button(SETUP_ID[e.id], { label: `Set up ${e.name}`, kind: "", onDone: reload })
+        : h("span", null, `${e.name}: not signed in`, K.help(noDash(e.missing))))) : null,
       S.ins ? weeklyLine() : null);
   }
 
@@ -237,7 +242,7 @@
   function questionsTab(d) {
     const qs = d.queries || [];
     const countSeg = K.seg((d.plan_counts || [10, 30, 50]).map((n) => ({ value: String(n), label: String(n) })), String(d.plan_count || 30), (v) => { S.planCount = Number(v); });
-    const add = h("input", { class: "field sm", type: "text", placeholder: "Add your own question, the way a shopper would type it", value: S.newText, oninput: (e) => { S.newText = e.target.value; } });
+    const add = h("input", { class: "field sm", type: "text", placeholder: "Add a question, as a shopper would type it", value: S.newText, oninput: (e) => { S.newText = e.target.value; } });
     const addSt = h("select", { class: "field sm", "aria-label": "Stage for the new question", onchange: (e) => { S.newStage = e.target.value; } },
       h("option", { value: "" }, "Stage: guess for me"), ...(d.stages || []).map((s) => h("option", { value: s.id, selected: S.newStage === s.id }, s.label)));
     const doAdd = () => act("/api/desk/seo/aeo/query", { action: "add", query: S.newText, stage: S.newStage }, "Added.").then((r) => { if (r) { S.newText = ""; draw(); } });
@@ -253,7 +258,8 @@
             await act("/api/desk/seo/aeo/plan", { count: n }, (r) => `Built ${r.neutral_count} questions. Your own questions were kept.`);
             S.busy = ""; draw();
           },
-        }, qs.length ? "Rebuild the list" : "Build the list")),
+        }, qs.length ? "Rebuild the list" : "Build the list"),
+        K.help({ title: "Value, 1 to 100", body: "The stage sets the base. A city, price, rival or best seller moves it up. Hover a number for why." })),
       h("div", { class: "ab-row ab-add" }, add, addSt, h("button", { type: "button", class: "btn sm", onclick: doAdd }, "Add")));
     const branded = qs.filter((q) => q.kind === "branded");
     const cols = (d.stages || []).map((s) => {
@@ -261,16 +267,14 @@
       return h("div", { class: "ab-col" },
         h("div", { class: "ab-col-h" },
           h("small", null, `${s.funnel} of funnel`),
-          h("b", null, s.label),
-          h("span", { class: "ab-sub" }, s.hint),
+          h("b", null, s.label, s.hint ? K.help(noDash(s.hint)) : null),
           h("span", { class: "ab-col-n" }, `${items.filter((q) => q.kind !== "branded").length}`)),
         h("div", { class: "ab-col-b" }, ...(items.length ? items.map((q) => qCard(d, q)) : [h("div", { class: "ab-sub ab-empty" }, "No questions here.")])));
     });
     const brandRow = branded.length ? h("details", { class: "ab-branded" },
-      h("summary", null, `Questions that name you (${branded.length}): checked for wrong facts, left out of every rate`),
+      K.tip(h("summary", null, `Questions that name you (${branded.length})`), "Checked for wrong facts. Left out of every rate."),
       h("div", { class: "ab-branded-b" }, ...branded.map((q) => qCard(d, q)))) : null;
-    return h("div", { class: "ab-stack" }, tools, h("div", { class: "ab-board" }, ...cols), brandRow,
-      h("p", { class: "ab-sub" }, "Value is 1 to 100: the stage sets the base (ready to buy 80, has a problem 16), and a store city, a price, a rival's name, a best-selling product or a high-ticket occasion move it up. It ranks closeness to a sale, not search volume. Hover a number to see why."));
+    return h("div", { class: "ab-stack" }, tools, h("div", { class: "ab-board" }, ...cols), brandRow);
   }
 
   // ---------------------------------------------------------------- answers tab
@@ -295,7 +299,7 @@
       .filter((r) => !S.missingOnly || Object.values(r.cells).some((c) => c.status === "measured" && !c.named))
       .sort((a, b) => (b.value || 0) - (a.value || 0));
     if (!(d.grid || []).some((r) => Object.keys(r.cells || {}).length)) {
-      return h("div", { class: "ab-empty-big" }, h("b", null, "No answers yet"), h("p", { class: "ab-sub" }, "Ask the questions on the AIs above. Answers show here side by side."));
+      return h("div", { class: "ab-empty-big" }, h("b", null, "No answers yet"), h("p", { class: "ab-sub" }, "Ask the AIs above to see answers here."));
     }
     if (!rows.find((r) => r.id === S.qSel)) S.qSel = rows.length ? rows[0].id : "";
     const sel = rows.find((r) => r.id === S.qSel);
@@ -317,7 +321,7 @@
         const v = verdict(c);
         return h("div", { class: "ab-ans" },
           h("div", { class: "ab-ans-h" }, h("b", null, ENGINE_SHORT[e]), h("span", { class: ["ab-verd", v.cls] }, v.text)),
-          !c || c.status !== "measured" ? h("p", { class: "ab-sub" }, c && c.error ? errText(c.error) : "This AI was not asked this question.") : h("div", { class: "ab-ans-b" },
+          !c || c.status !== "measured" ? h("p", { class: "ab-sub" }, ...(c && c.error ? ["Failed", K.help(errText(c.error))] : ["Not asked this question."])) : h("div", { class: "ab-ans-b" },
             (c.named_in_order || []).length ? h("div", { class: "ab-names" }, h("small", null, "Named, in order"),
               h("ol", null, ...c.named_in_order.map((n) => h("li", { class: n.toLowerCase() === String(d.brand || "").toLowerCase() ? "me" : "" }, n)))) : null,
             h("div", { class: "ab-text" }, ...marked(plain(noDash(c.answer)), [d.brand, ...(c.rivals || [])])),
@@ -334,7 +338,7 @@
     const src = d.sources || {};
     const all = src.sites || [];
     if (!all.length) {
-      return h("div", { class: "ab-empty-big" }, h("b", null, "No sources yet"), h("p", { class: "ab-sub" }, "After a run, every page the AIs cited is grouped by site here, ranked by the value of the questions it controls where you are missing."));
+      return h("div", { class: "ab-empty-big" }, h("b", null, "No sources yet"), h("p", { class: "ab-sub" }, "After a run, cited sites show here, ranked by value."));
     }
     const kinds = ["all", ...Object.keys(src.by_kind || {})];
     const top = src.shown_top || all.length;
@@ -350,6 +354,8 @@
         h("span", { class: "ab-heat-h" }, ...(d.stages || []).map((s) => h("i", { title: s.label }, SHORT_STAGE[s.id] || s.label.split(" ")[0]))), h("span", null, "AIs"), h("span", null, "Move")),
       ...sites.map((s, i) => {
         const open = S.siteOpen === s.site;
+        const pitched = ((S.ins && S.ins.pitches) || []).find((p) => p.site === s.site);
+        const moveLabel = !s.reachable ? "Skip" : pitched && pitched.status ? PITCH_LABEL[pitched.status] : s.kind_label === "Publisher or blog" ? "Pitch" : "Act";
         const row = h("button", { type: "button", class: ["ab-site", !s.reachable && "dim", open && "on"], "aria-expanded": open ? "true" : "false", onclick: () => { S.siteOpen = open ? "" : s.site; draw(); } },
           h("span", { class: "ab-rank" }, String(i + 1)),
           h("span", { class: "ab-site-n" }, h("b", null, s.site), h("small", null, s.kind_label)),
@@ -357,15 +363,14 @@
           h("span", null, `${s.query_count} (${s.missing_count})`),
           h("span", { class: "ab-heat" }, ...stIds.map((st) => { const n = (s.stages || {})[st] || 0; return h("i", { class: `l${Math.min(3, n)}`, title: `${stageOf(d, st).label}: ${n}` }, n ? String(n) : ""); })),
           h("span", { class: "ab-eng-dots" }, ...["openai", "gemini", "claude"].map((e) => h("i", { class: (s.engines || []).includes(e) ? "on" : "", title: ENGINE_SHORT[e] }, ENGINE_DOT[e]))),
-          h("span", { class: "ab-move" }, s.reachable ? (((S.ins && S.ins.pitches) || []).find((p) => p.site === s.site) || {}).status ? PITCH_LABEL[((S.ins.pitches || []).find((p) => p.site === s.site)).status] : s.kind_label === "Publisher or blog" ? "Pitch" : "Act" : "Skip"));
-        const pitched = ((S.ins && S.ins.pitches) || []).find((p) => p.site === s.site);
+          h("span", { class: "ab-move" }, moveLabel));
         const more = open ? h("div", { class: "ab-site-more" },
-          h("p", null, noDash(s.action)),
+          h("p", null, h("b", null, "What to do"), K.help(noDash(s.action))),
           s.reachable ? h("div", { class: "ab-row" },
             pitched ? h("button", { type: "button", class: "btn sm", onclick: () => { S.tab = "outreach"; S.pitchOpen = s.site; draw(); } }, `Pitch: ${PITCH_LABEL[pitched.status] || pitched.status}. Open it`)
               : h("button", { type: "button", class: "btn sm primary", onclick: () => actIns("/api/desk/seo/aeo/pitch", { site: s.site }, "Pitch drafted. It is on the Outreach tab.").then((r) => { if (r) { S.tab = "outreach"; S.pitchOpen = s.site; draw(); } }) }, "Draft a pitch"),
-            h("span", { class: "ab-sub" }, "A draft from your Brand Brain facts and the questions this site shapes. You send it yourself.")) : null,
-          s.rivals.length ? h("p", { class: "ab-sub" }, `Named in answers that use this site: ${s.rivals.join(", ")}`) : null,
+            K.help("A draft from your brand facts and this site's questions. You send it yourself.")) : null,
+          s.rivals.length ? h("p", { class: "ab-sub" }, `Rivals named here: ${s.rivals.join(", ")}`) : null,
           h("div", { class: "ab-two" },
             h("div", null, h("small", null, "Questions where it is cited"),
               h("ul", null, ...s.queries.map((q) => h("li", null, h("span", { class: ["ab-verd", q.you_named ? "hit" : "miss"] }, q.you_named ? "You named" : "You missing"), ` ${q.query} `, h("span", { class: "ab-sub" }, `(value ${q.value}, ${q.engines.map((e) => ENGINE_SHORT[e]).join(", ")})`))))),
@@ -373,10 +378,10 @@
               h("ul", null, ...(s.urls.length ? s.urls.map((u) => h("li", null, h("a", { href: u.url, target: "_blank", rel: "noopener noreferrer" }, u.title || u.url))) : [h("li", { class: "ab-sub" }, "Gemini hides the exact page behind a Google link.")]))))) : null;
         return h("div", { class: "ab-site-wrap" }, row, more);
       }));
-    const threads = (src.threads || []).length ? K.card({ title: "Threads the AIs already read", sub: "Answer here with a useful, disclosed reply. No link needed.", span: 12,
+    const threads = (src.threads || []).length ? K.card({ title: "Threads the AIs already read", help: "Answer here with a useful, disclosed reply. No link needed.", span: 12,
       body: h("ul", { class: "ab-threads" }, ...src.threads.map((t) => h("li", null, h("a", { href: t.url, target: "_blank", rel: "noopener noreferrer" }, t.title || t.url)))) }) : null;
     return h("div", { class: "ab-stack" },
-      h("p", { class: "ab-sub" }, `${src.site_count} sites cited across all answers. Reach = the value of each question the site shows up in, counted more when two or three AIs use it, and much less where you are already named. Rivals' sites, your own site and encyclopedias sink to the bottom.`),
+      h("p", { class: "ab-sub" }, `${src.site_count} sites cited`, K.help({ title: "Reach", body: "The value of the questions a site shows up in. More when several AIs use it, less where you are named." })),
       kindSeg.el, table, more, threads);
   }
 
@@ -402,11 +407,14 @@
     const mv = (S.ins && S.ins.moves) || [];
     if (!mv.length) return null;
     return h("div", { class: "ab-moves" },
-      h("div", { class: "ab-moves-h" }, h("b", null, "Next moves"), h("span", { class: "ab-sub" }, "Ranked by the money at stake in the questions each one touches.")),
-      h("div", { class: "ab-moves-l" }, ...mv.map((m, i) => h("button", {
-        type: "button", class: "ab-move-c",
-        onclick: () => { S.tab = m.go.tab; if (m.go.site) S.siteOpen = m.go.site; draw(); },
-      }, h("span", { class: "ab-move-n" }, String(i + 1)), h("span", { class: "ab-move-t" }, h("b", null, noDash(m.title)), h("span", { class: "ab-sub" }, noDash(m.why)))))));
+      h("div", { class: "ab-moves-h" }, h("b", null, "Next moves"), K.help("Ranked by the money at stake in the questions each one touches.")),
+      h("div", { class: "ab-moves-l" }, ...mv.map((m, i) => {
+        const b = h("button", {
+          type: "button", class: "ab-move-c",
+          onclick: () => { S.tab = m.go.tab; if (m.go.site) S.siteOpen = m.go.site; draw(); },
+        }, h("span", { class: "ab-move-n" }, String(i + 1)), h("span", { class: "ab-move-t" }, h("b", null, noDash(m.title))));
+        return m.why ? K.tip(b, noDash(m.why)) : b;
+      })));
   }
 
   function weeklyLine() {
@@ -416,17 +424,17 @@
       h("label", { class: "ab-chk" }, h("input", { type: "checkbox", checked: !!w.on, onchange: (e) => actIns("/api/desk/seo/aeo/weekly", { on: e.target.checked, weekday: w.weekday || "mon", engines: w.engines }, e.target.checked ? "Weekly rerun is on." : "Weekly rerun is off.") }), "Ask again every week"),
       h("select", { class: "field sm", "aria-label": "Day of the weekly rerun", disabled: !w.on, onchange: (e) => actIns("/api/desk/seo/aeo/weekly", { on: true, weekday: e.target.value, engines: w.engines }, "Saved.") },
         ...days.map(([v, l]) => h("option", { value: v, selected: (w.weekday || "mon") === v }, l))),
-      h("span", { class: "ab-sub" }, "Runs in the background after 6 a.m. while the app is open. What changed goes into your 9 a.m. brief. An AI that failed every answer last time is skipped."));
+      K.help("Runs after 6 a.m. while the app is open. Changes go into your 9 a.m. brief."));
   }
 
   function rivalsTab() {
     const r = (S.ins && S.ins.rivals) || {};
     const brands = r.brands || [];
-    if (!r.answers) return h("div", { class: "ab-empty-big" }, h("b", null, "No answers yet"), h("p", { class: "ab-sub" }, "After a run, you and each rival are ranked by how often the AIs name you and pick you first."));
+    if (!r.answers) return h("div", { class: "ab-empty-big" }, h("b", null, "No answers yet"), h("p", { class: "ab-sub" }, "After a run, see how often each brand gets named."));
     const max = Math.max(1, ...brands.map((b) => b.named_pct));
     const engs = ["openai", "gemini", "claude"];
     const table = h("div", { class: "ab-riv" },
-      h("div", { class: "ab-riv-r hd" }, h("span", null, "#"), h("span", null, "Brand"), h("span", null, "Picked first"), h("span", null, "Named"), h("span", null, "Value share"), h("span", { title: "Position-weighted share of the answer's words in sentences naming the brand (the KDD 2024 GEO study's measure)" }, "Share of answer"), ...engs.map((e) => h("span", null, ENGINE_SHORT[e]))),
+      h("div", { class: "ab-riv-r hd" }, h("span", null, "#"), h("span", null, "Brand"), h("span", null, "Picked first"), h("span", null, "Named"), h("span", null, "Value share"), h("span", { title: "Share of each answer's words in sentences naming the brand. Early sentences count more." }, "Share of answer"), ...engs.map((e) => h("span", null, ENGINE_SHORT[e]))),
       ...brands.map((b, i) => h("div", { class: ["ab-riv-r", b.you && "me"] },
         h("span", { class: "ab-rank" }, String(i + 1)),
         h("span", { class: "ab-riv-n" }, h("b", null, b.name), b.you ? h("small", null, "You") : null),
@@ -440,13 +448,13 @@
       h("div", { class: "ab-riv-sr hd" }, h("span", null, "Brand"), ...stages.map((s) => h("span", { title: s.label }, SHORT_STAGE[s.id] || s.label))),
       ...brands.map((b) => h("div", { class: ["ab-riv-sr", b.you && "me"] }, h("span", null, b.name),
         ...stages.map((s) => { const v = b.by_stage[s.id] || {}; const p = v.asked ? Math.round((100 * v.named) / v.asked) : 0; return h("i", { class: `l${p >= 40 ? 3 : p >= 20 ? 2 : p > 0 ? 1 : 0}`, title: `${s.label}: named in ${v.named} of ${v.asked}` }, v.asked ? `${p}%` : ""); }))));
-    const disc = (r.discovered || []).length ? K.card({ title: "Other brands the AIs keep naming", sub: "Track one to rank it here next to you.", span: 12,
+    const disc = (r.discovered || []).length ? K.card({ title: "Other brands the AIs keep naming", help: "Track one to rank it here next to you.", span: 12,
       body: h("div", { class: "ab-row" }, ...r.discovered.map((x) => h("button", { type: "button", class: "ab-ic", onclick: () => actIns("/api/desk/seo/aeo/rival", { name: x.name }, `Now tracking ${x.name}.`) }, `+ ${x.name} (${x.answers})`))) }) : null;
     const extra = (S.ins.extra_rivals || []).length ? h("div", { class: "ab-row" }, h("span", { class: "ab-sub" }, "You added:"), ...S.ins.extra_rivals.map((n) => h("button", { type: "button", class: "ab-ic del", title: "Stop tracking", onclick: () => actIns("/api/desk/seo/aeo/rival", { name: n, remove: true }, `Stopped tracking ${n}.`) }, `${n} x`))) : null;
     const me = brands.find((b) => b.you) || {};
     return h("div", { class: "ab-stack" },
-      h("p", { class: "ab-say sm" }, `You rank ${r.rank || "n/a"} of ${r.of} brands. Picked first in ${me.first_pct || 0}% of ${r.answers} answers, named in ${me.named_pct || 0}%.`),
-      h("p", { class: "ab-sub" }, "Picked first = the first brand the answer names. Value share = the share of question value where the brand is named. Share of answer = how much of each answer's words sit in sentences naming the brand, with early sentences counting more (the measure from the KDD 2024 GEO study). Per AI: named % / first %. Questions that name you are left out."),
+      h("p", { class: "ab-say sm" }, `Rank ${r.rank || "n/a"} of ${r.of}: first in ${me.first_pct || 0}%, named in ${me.named_pct || 0}%`,
+        K.help({ title: `Out of ${r.answers} answers`, body: "Picked first: the first brand named. Value share: question value where named. Per AI: named % / first %." })),
       table, h("small", { class: "ab-cap" }, "Named, by stage"), stageGrid, extra, disc);
   }
 
@@ -454,11 +462,11 @@
     const v = (S.ins && S.ins.voice) || {};
     const lines = (v.lines || []).filter((l) => S.tone === "all" || l.tone === S.tone);
     const seg = K.seg([{ value: "all", label: `All (${(v.lines || []).length})` }, { value: "concern", label: `Concern (${v.concern || 0})` }, { value: "praise", label: `Praise (${v.praise || 0})` }, { value: "neutral", label: `Neutral (${v.neutral || 0})` }], S.tone, (x) => { S.tone = x; draw(); });
-    const wrong = (v.wrong_facts || []).length ? K.card({ title: `Wrong facts the AIs repeat (${v.wrong_facts.length})`, sub: "Fix the page the AI reads, then rerun. Details on the AEO / GEO tab.", span: 12,
+    const wrong = (v.wrong_facts || []).length ? K.card({ title: `Wrong facts the AIs repeat (${v.wrong_facts.length})`, help: "Fix the page the AI reads, then rerun. Details on the AEO / GEO tab.", span: 12,
       body: h("ul", { class: "ab-wf" }, ...v.wrong_facts.map((w) => h("li", null, h("b", null, noDash(w.claim || "")), w.truth ? h("span", { class: "ab-sub" }, ` Truth: ${noDash(w.truth)}`) : null, h("span", { class: "ab-sub" }, ` (${ENGINE_SHORT[w.engine] || w.engine || ""})`)))) }) : null;
     return h("div", { class: "ab-stack" },
-      h("p", { class: "ab-sub" }, "Every sentence where an AI names you. Tone is a plain word check (praise words vs concern words), so read the sentence before acting on it."),
-      seg.el, wrong,
+      h("div", { class: "ab-row" }, seg.el, K.help("Every sentence where an AI names you. Tone is a simple word check, so read before you act.")),
+      wrong,
       lines.length ? h("div", { class: "ab-voice" }, ...lines.map((l) => h("div", { class: ["ab-vl", l.tone] },
         h("div", { class: "ab-row" }, h("span", { class: ["ab-tone", l.tone] }, TONE_LABEL[l.tone]), h("span", { class: "ab-sub" }, `${ENGINE_SHORT[l.engine]} · ${stageOf(S.data, l.stage).label}`)),
         h("p", null, noDash(plain(l.text))), h("span", { class: "ab-sub" }, `Asked: ${l.query}`))))
@@ -476,27 +484,29 @@
       h("div", { class: "ab-row" },
         h("button", { type: "button", class: "btn sm", onclick: () => actIns("/api/desk/seo/aeo/pitch/update", { site: p.site, subject: st.subject, body: st.body, contact: st.contact, email: st.email }, "Saved.") }, "Save"),
         h("button", { type: "button", class: "btn sm", onclick: () => copyText(`${st.subject}\n\n${st.body}`) }, "Copy to send"),
-        h("span", { class: "ab-sub" }, "You send it from your own email. Nothing is sent from here.")));
+        h("span", { class: "ab-sub" }, "Nothing is sent from here.")));
   }
 
   function outreachTab() {
     const rows = (S.ins && S.ins.pitches) || [];
     const sts = (S.ins && S.ins.pitch_statuses) || Object.keys(PITCH_LABEL);
     if (!rows.length) {
-      return h("div", { class: "ab-empty-big" }, h("b", null, "No pitches yet"), h("p", { class: "ab-sub" }, "Open a site on Sites to reach and press Draft a pitch. The draft uses your Brand Brain facts and the questions that site shapes. After you send it, each rerun checks whether answers that cite the site now name you."));
+      return h("div", { class: "ab-empty-big" }, h("b", null, "No pitches yet"), h("p", { class: "ab-sub" }, "Draft one from a site on Sites to reach.",
+        K.help("After you send it, each rerun checks if answers citing that site now name you.")));
     }
     const count = (s) => rows.filter((r) => r.status === s).length;
     return h("div", { class: "ab-stack" },
       h("div", { class: "ab-row" }, ...sts.map((s) => h("span", { class: "ab-chip" }, `${PITCH_LABEL[s] || s} ${count(s)}`))),
       ...rows.map((p) => {
         const open = S.pitchOpen === p.site;
-        const result = p.moved === null || p.moved === undefined ? (p.now.answers ? `Named in ${p.now.named} of ${p.now.answers} answers that cite it` : "Not cited in the latest answers")
-          : p.moved > 0 ? `Working: named in ${p.moved} more answer${p.moved === 1 ? "" : "s"} that cite it than when you sent it` : p.moved < 0 ? `Named in ${-p.moved} fewer answers that cite it than when you sent it` : `No change yet in answers that cite it (${p.now.named} of ${p.now.answers})`;
+        const nowNamed = `${p.now.named} of ${p.now.answers}`;
+        const result = p.moved === null || p.moved === undefined ? (p.now.answers ? `Named in ${nowNamed} citing answers` : "Not cited lately")
+          : p.moved > 0 ? `Working: named in ${p.moved} more` : p.moved < 0 ? `Named in ${-p.moved} fewer` : `No change yet (${nowNamed})`;
         return h("div", { class: ["ab-pitch", open && "on"] },
           h("div", { class: "ab-row" },
             h("button", { type: "button", class: "ab-pitch-n", "aria-expanded": open ? "true" : "false", onclick: () => { S.pitchOpen = open ? "" : p.site; draw(); } }, h("b", null, p.site), h("span", { class: "ab-sub" }, p.subject ? ` ${p.subject}` : "")),
             h("span", { class: "grow" }),
-            h("span", { class: ["ab-sub", p.moved > 0 && "ab-up"] }, result),
+            K.tip(h("span", { class: ["ab-sub", p.moved > 0 && "ab-up"] }, result), "Answers that cite this site, compared with when you sent the pitch."),
             h("select", { class: "field sm", "aria-label": `Status for ${p.site}`, onchange: (e) => actIns("/api/desk/seo/aeo/pitch/update", { site: p.site, status: e.target.value }, `${p.site}: ${PITCH_LABEL[e.target.value]}.`) },
               ...sts.map((s) => h("option", { value: s, selected: p.status === s }, PITCH_LABEL[s] || s)))),
           open ? pitchEditor(p) : null);
@@ -507,7 +517,7 @@
     const cs = (S.ins && S.ins.campaigns) || [];
     const qs = (d.queries || []).filter((q) => q.kind !== "branded").sort((a, b) => (b.value || 0) - (a.value || 0));
     const sel = S.cmpSel;
-    const form = K.card({ title: "Start a campaign", sub: "Group the questions you are working on (a new page, a round of pitches, a listing). From the start date, the board compares how often you are named on them against the questions you left alone.", span: 12,
+    const form = K.card({ title: "Start a campaign", help: "Group the questions you are working on. From the start date, see how often you are named on them vs the rest.", span: 12,
       body: h("div", { class: "ab-stack" },
         h("div", { class: "ab-row" },
           h("input", { class: "field sm", placeholder: "Campaign name, e.g. Gift guide pages", value: S.cmpName, oninput: (e) => { S.cmpName = e.target.value; } }),
@@ -523,7 +533,8 @@
         body: h("div", { class: "ab-cmp-st" },
           h("div", null, h("small", null, "Campaign questions"), h("b", null, `${pct(i.before && i.before.pct)} → ${pct(i.after && i.after.pct)}`), h("span", { class: "ab-sub" }, `named before → after (${(i.after || {}).answers || 0} answers since)`)),
           h("div", null, h("small", null, "Questions left alone"), h("b", null, `${pct(o.before && o.before.pct)} → ${pct(o.after && o.after.pct)}`), h("span", { class: "ab-sub" }, "the same, for comparison")),
-          h("p", { class: "ab-sub ab-full" }, gap === null ? "Needs a run after the start date." : `Campaign questions moved ${gap > 0 ? "+" : ""}${gap} points. Small groups move by chance; trust a gap that holds over two or three runs.`)) });
+          gap === null ? h("p", { class: "ab-sub ab-full" }, "Needs a run after the start date.")
+            : h("p", { class: "ab-sub ab-full" }, `Moved ${gap > 0 ? "+" : ""}${gap} points`, K.help("Small groups move by chance. Trust a gap that holds over two or three runs."))) });
     });
     return h("div", { class: "ab-stack" }, form, cs.length ? h("div", { class: "k-grid" }, ...list) : null);
   }
@@ -535,20 +546,25 @@
       await actIns("/api/desk/seo/aeo/agents", {}, (r) => `Checked ${(r.pages || []).length} product pages: ${r.score} of 100.`);
       S.busy = ""; draw();
     } }, S.busy === "agents" ? "Reading product pages..." : a.checked_at ? "Check again" : "Check my product pages");
-    const intro = h("p", { class: "ab-sub" }, "AI shopping agents (ChatGPT shopping, Gemini, Perplexity and the agents that buy for people) read price, stock, returns and shipping from the structured data on a product page, not from the words. This reads five product pages from your sitemap, the way an agent does, without running JavaScript. Read only.");
+    const intro = h("p", { class: "ab-sub" }, "Can AI shopping agents read your product facts?",
+      K.help("Agents read price, stock, returns and shipping from a page's structured data. This reads 5 product pages, read only."));
     if (!a.checked_at) return h("div", { class: "ab-stack" }, intro, h("div", { class: "ab-row" }, run));
     const stCls = (s) => (s === "pass" ? "hit" : s === "fail" ? "miss" : "na");
     return h("div", { class: "ab-stack" },
       intro,
       h("div", { class: "ab-row" }, h("b", { class: "ab-score" }, `${a.score} / 100`), h("span", { class: "ab-sub" }, `${(a.pages || []).length} product pages read ${when(a.checked_at)}${a.platform && a.platform !== "other" ? ` · ${a.platform === "nextjs" ? "Next.js" : a.platform} store` : ""}`), h("span", { class: "grow" }), run),
-      a.js_only ? h("p", { class: "ab-err ab-sub" }, `${a.js_only} of ${(a.pages || []).length} pages have no product facts in the HTML the server sends. An agent that does not run JavaScript sees a page with no price, no stock and no policy.`) : null,
+      a.js_only ? h("p", { class: "ab-err ab-sub" }, `${a.js_only} of ${(a.pages || []).length} pages hide product facts from agents`,
+        K.help("The facts load only with JavaScript. An agent that does not run it sees no price, stock or policy.")) : null,
       h("div", { class: "ab-agents" }, ...[...(a.fields || []), ...(a.extras || [])].map((f) => h("div", { class: "ab-ag" },
         h("span", { class: ["ab-verd", stCls(f.status)] }, f.status === "pass" ? "Yes" : f.status === "fail" ? "Missing" : "Check"),
-        h("b", null, f.label), h("span", { class: "ab-sub" }, f.of !== undefined ? `${f.pages} of ${f.of} pages. ${f.need}` : f.need)))),
-      ...(a.fix || []).map((fx) => K.card({ title: `Fix: ${fx.title}`, sub: noDash(fx.where), span: 12,
+        h("b", null, f.label), h("span", { class: "ab-sub" }, f.of !== undefined ? `${f.pages} of ${f.of} pages` : "", f.need ? K.help(noDash(f.need)) : null)))),
+      ...(a.fix || []).map((fx) => K.card({ title: `Fix: ${fx.title}`, help: noDash(fx.where), span: 12,
         tools: h("button", { type: "button", class: "btn sm", onclick: () => copyText(fx.code) }, "Copy"),
         body: h("pre", { class: "ab-code" }, fx.code) })),
-      h("details", { class: "ab-branded" }, h("summary", null, "Pages read"), h("ul", { class: "ab-threads" }, ...(a.pages || []).map((p) => h("li", null, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.url), ` (${Object.values(p.fields).filter(Boolean).length} of ${Object.keys(p.fields).length} facts)`)))));
+      h("details", { class: "ab-branded" }, h("summary", null, "Pages read"), h("ul", { class: "ab-threads" }, ...(a.pages || []).map((p) => {
+        const vals = Object.values(p.fields);
+        return h("li", null, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.url), ` (${vals.filter(Boolean).length} of ${vals.length} facts)`);
+      }))));
   }
 
   // ---------------------------------------------------------------- make pages quotable (GEO study, KDD 2024)
@@ -573,13 +589,14 @@
       S.busy = ""; draw();
     };
     const intro = h("div", { class: "ab-stack" },
-      h("p", { class: "ab-sub" }, "A KDD 2024 study (GEO: Generative Engine Optimization) rewrote one of the five sources behind 10,000 questions and measured how much of the AI answer used it. Quotes raised it 41%, numbers 31%, easy reading 28% and naming sources 28%. Repeating the keyword lowered it 8%. Smaller sites gained the most: the fifth result gained up to 115% while the top result lost ground. The best method depends on the question: numbers for 'best' and comparison questions, sources for facts like price and returns, quotes for how-to questions."),
-      h("p", { class: "ab-sub" }, h("a", { href: (g.paper || {}).url || "#", target: "_blank", rel: "noopener noreferrer" }, "Read the study")));
+      h("p", { class: "ab-sub" }, "Make a page easy for AI to quote.",
+        K.help({ title: "GEO study, KDD 2024", body: "Quotes raised AI use of a page 41%, numbers 31%, easy reading and named sources 28%. Keyword stuffing cut it 8%." }),
+        " ", h("a", { href: (g.paper || {}).url || "#", target: "_blank", rel: "noopener noreferrer" }, "Read the study")));
     const form = h("div", { class: "ab-geo-form" },
       h("label", null, h("small", null, "Page"), urlIn, dl),
       h("label", null, h("small", null, "Question it should win"), qSel),
-      h("details", { class: "ab-branded" }, h("summary", null, "Paste real customer quotes (optional, one per line, with name and city)"),
-        h("textarea", { class: "ab-in", rows: 4, placeholder: "\"Wore it to my sister's wedding and got asked about it all night.\" - Priya, Pune", oninput: (e) => { S.geoQuotes = e.target.value; } }, S.geoQuotes)),
+      h("details", { class: "ab-branded" }, K.tip(h("summary", null, "Customer quotes (optional)"), "One real quote per line, with name and city."),
+        h("textarea", { class: "ab-in", rows: 4, placeholder: "\"Got asked about it all night.\" - Name, City", oninput: (e) => { S.geoQuotes = e.target.value; } }, S.geoQuotes)),
       h("div", { class: "ab-row" },
         h("button", { type: "button", class: "btn sm primary", disabled: busy, onclick: run("geo") }, S.busy === "geo" ? "Reading the page..." : "Check the page"),
         h("button", { type: "button", class: "btn sm", disabled: busy, onclick: run("geow") }, S.busy === "geow" ? "Writing (a minute)..." : "Rewrite it with these methods")));
@@ -589,18 +606,18 @@
       const c = res.check;
       out = h("div", { class: "ab-stack" },
         h("div", { class: "ab-row" }, h("b", { class: "ab-score" }, `${c.score} / 100`), h("span", { class: "ab-sub" }, `${c.url || S.geoUrl} for "${c.query || ""}"${c.question_kind ? ` · a ${c.question_kind} question` : ""}`)),
-        c.note ? h("p", { class: "ab-err ab-sub" }, noDash(c.note)) : null,
+        c.note ? h("p", { class: "ab-err ab-sub" }, "Read with care", K.help(noDash(c.note))) : null,
         h("div", { class: "ab-agents" }, ...c.methods.map((m) => h("div", { class: ["ab-ag", m.lead && "lead"] },
           h("span", { class: ["ab-verd", m.status === "pass" ? "hit" : m.status === "fail" ? "miss" : "na"] }, GEO_ST[m.status] || m.status),
           h("b", null, `${m.label}${m.lead ? " · lead with this" : ""}`),
-          h("span", { class: "ab-sub" }, `${m.lift > 0 ? "+" : ""}${m.lift}% in the study. ${noDash(m.found)}. ${noDash(m.do)}`)))));
+          h("span", { class: "ab-sub" }, `${m.lift > 0 ? "+" : ""}${m.lift}% in the study`, K.help(`${noDash(m.found)}. ${noDash(m.do)}`))))));
     }
     const dr = res && res.draft;
     let draftEl = null;
     if (dr) {
       const x = dr.draft || {};
       const txt = [x.answer_first, ...(x.sections || []).map((s) => `${s.heading}\n${s.text}`), ...(x.faq || []).map((f) => `Q: ${f.q}\nA: ${f.a}`)].filter(Boolean).join("\n\n");
-      draftEl = dr.written ? K.card({ title: "Draft to paste on the page", sub: "Nothing was changed on your store. Fill every [ADD: ...] gap with a real fact before you publish.", span: 12,
+      draftEl = dr.written ? K.card({ title: "Draft to paste on the page", sub: "Fill every [ADD] gap before you publish.", help: "Nothing was changed on your store.", span: 12,
         tools: h("button", { type: "button", class: "btn sm", onclick: () => copyText(txt) }, "Copy"),
         body: h("div", { class: "ab-stack" },
           x.answer_first ? h("p", { class: "ab-say sm" }, noDash(x.answer_first)) : null,
@@ -609,7 +626,7 @@
           (x.gaps || []).length ? h("div", null, h("b", null, "Facts to add"), h("ul", { class: "ab-threads" }, ...(x.gaps || []).map((t) => h("li", null, noDash(t))))) : null,
           (x.numbers_used || []).length ? h("p", { class: "ab-sub" }, "Numbers used: " + x.numbers_used.map((n) => `${n.text} (${n.from})`).join("; ")) : null,
           (dr.open_issues || []).length ? h("div", null, h("b", { class: "ab-err" }, "Check before you publish"), h("ul", { class: "ab-threads" }, ...dr.open_issues.map((t) => h("li", null, noDash(typeof t === "string" ? t : (t.issue || t.text || JSON.stringify(t))))))) : null) })
-        : h("p", { class: "ab-err ab-sub" }, noDash(dr.note));
+        : h("p", { class: "ab-err ab-sub" }, "No draft written", dr.note ? K.help(noDash(dr.note)) : null);
     }
     const hist = (g.pages || []).length ? K.card({ title: "Pages checked", span: 12, body: h("ul", { class: "ab-log" }, ...g.pages.map((p) => h("li", null,
       h("button", { type: "button", class: "ab-ic", onclick: () => { S.geoUrl = p.url; if (p.query_id) S.geoQ = p.query_id; S.geoRes = { check: p }; draw(); } }, `${p.score} / 100`),

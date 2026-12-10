@@ -68,7 +68,7 @@ def _shop(root: Path) -> tuple[str, str]:
         return "", f"connections.yaml has a problem: {e}"
     store = conn.get("store") or {}
     stock = conn.get("stock") or {}
-    domain = str(store.get("domain") or stock.get("domain") or "").strip().lower()
+    domain = str(store.get("domain") or stock.get("domain") or connections.env(Path(root)).get("SHOPIFY_STORE_DOMAIN") or "").strip().lower()
     domain = re.sub(r"^https?://", "", domain).strip("/")
     shopify_route = store.get("route") == "shopify_api" or stock.get("route") == "shopify_api"
     if domain and (shopify_route or domain.endswith(".myshopify.com")):
@@ -77,8 +77,7 @@ def _shop(root: Path) -> tuple[str, str]:
     if platform and platform != "shopify":
         return "", f"Your store runs on {platform}, not Shopify. Sending drafts works only with Shopify stores for now."
     if not domain:
-        return "", ("Your Shopify store is not connected. In connections.yaml set store: {route: shopify_api, "
-                    "domain: yourshop.myshopify.com}.")
+        return "", "Shopify is not set up yet. Settings, Connections, Shopify."
     return "", ("This store is not connected through Shopify's Admin API (store route shopify_api in connections.yaml). "
                 "Sending drafts works only with Shopify stores for now.")
 

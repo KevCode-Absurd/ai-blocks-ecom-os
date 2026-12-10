@@ -12,7 +12,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>';
   const ABOUT = {
     title: "SMS, WhatsApp & push",
-    body: "Write SMS, WhatsApp templates and push notifications that fit the length and consent rules of the market. The counters and checks update as you type. Push saves a draft or submits a template for review; nothing is sent to customers from here.",
+    body: "Write SMS, WhatsApp templates and push messages that fit each market's length and consent rules. Nothing is sent from here.",
   };
   const FLOW_KEYS = ["welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon", "post_purchase_education",
     "review_request", "replenishment", "winback", "vip", "sunset"];
@@ -74,8 +74,8 @@
       setMessage(m && m.message ? m.message : m);
       S.state = await CTX.api("/api/desk/ret/state", { fresh: true }).catch(() => S.state);
       const got = S.msg[ch] || {};
-      K.toast(got.copy_source === "ai" ? `Written by AI (${(got.written_by || {}).model || "model"}) and checked against the Brand Brain. Check the counters and the checks.`
-        : "AI was not reachable, so this is a fact-only template draft. Check the counters and the checks.", got.copy_source === "ai" ? "ok" : "warn");
+      K.toast(got.copy_source === "ai" ? "Written by AI and checked."
+        : "AI not reachable: template draft.", got.copy_source === "ai" ? "ok" : "warn");
     } catch (e) { K.toast(e.message || "Could not write the message.", "err"); }
     S.busy = ""; draw();
   }
@@ -165,7 +165,7 @@
     const own = h("input", { class: "field sm", type: "text", placeholder: "Your own offer", value: b.own_offer });
     own.addEventListener("input", () => { b.own_offer = own.value; });
     return K.card({ id: "rms-compose", title: "Composer",
-      help: "What the message is for. Products, offers and the brand name come from the Brand Brain; an offer is only used if it is saved there or you type it.",
+      help: "Products and offers come from the Brand Brain. An offer is used only if saved or typed.",
       tools: [h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: generate }, S.busy === "gen" ? "Writing..." : "Generate")],
       body: h("div", { class: "rms-form" },
         purpose.el,
@@ -175,9 +175,9 @@
           h("label", { class: "ret-fl" }, h("span", null, "Offer"), RD.select(offers.map((o) => (typeof o === "string" ? { value: o, label: o }
             : { value: String(o.id || o.code || o.text || o.label || ""), label: RD.noDash(o.label || o.text || o.code || o.id) })), b.offer, (v) => { b.offer = v; }, { auto: "No offer" })),
           h("label", { class: "ret-fl" }, h("span", null, "Or your own"), own),
-          ch !== "push" ? h("label", { class: "ret-fl" }, K.label("Market", "Sets the consent, quiet hours and opt-out rules. India also needs a DLT header and {#var#} template."),
+          ch !== "push" ? h("label", { class: "ret-fl" }, K.label("Market", "Sets consent, quiet hours and opt-out rules. India also needs a DLT template."),
             RD.select(MARKETS, b.jurisdiction, (v) => { b.jurisdiction = v || "global"; scheduleLint(); }, { auto: null })) : null,
-          ch === "sms" ? h("label", { class: "ret-fl" }, K.label("Type", "Promotional messages have stricter rules on timing and opt-out than order updates."),
+          ch === "sms" ? h("label", { class: "ret-fl" }, K.label("Type", "Promotional messages have stricter timing and opt-out rules."),
             RD.select([{ value: "promotional", label: "Promotional" }, { value: "transactional", label: "Order update" }], b.kind, (v) => { b.kind = v || "promotional"; scheduleLint(); }, { auto: null })) : null)) });
   }
 
@@ -201,7 +201,7 @@
     const d = S.draft[ch];
     let fields;
     if (ch === "sms") {
-      fields = [textField(d, "text", "Message", { area: true, rows: 5, help: "One segment is 160 plain characters, or 70 if it has emoji or non-Latin letters. Longer messages cost more segments." })];
+      fields = [textField(d, "text", "Message", { area: true, rows: 5, help: "One segment is 160 plain characters, or 70 with emoji or non-Latin letters." })];
     } else if (ch === "whatsapp") {
       if (d.header && typeof d.header === "object") d.header = d.header.text || "";
       fields = [
@@ -211,12 +211,12 @@
             (v) => { d.category = v; onEdit(); }, { auto: null })),
           textField(d, "language", "Language")),
         textField(d, "header", "Header", { help: "Up to 60 characters." }),
-        textField(d, "body", "Body", { area: true, rows: 5, help: "Up to 1024 characters. Variables are {{1}}, {{2}} in order, never at the very start or end." }),
+        textField(d, "body", "Body", { area: true, rows: 5, help: "Up to 1024 characters. Variables {{1}}, {{2}} go in order, never at the start or end." }),
         textField(d, "footer", "Footer", { help: "Up to 60 characters." }),
         Array.isArray(d.examples) || !d.examples
-          ? linesField(d, "examples", "Examples", "One example value per variable, one per line, in order. Meta needs these to review the template.", (x) => x, (x) => (typeof x === "string" ? x : JSON.stringify(x)))
+          ? linesField(d, "examples", "Examples", "One example per variable, one per line, in order. Meta needs these.", (x) => x, (x) => (typeof x === "string" ? x : JSON.stringify(x)))
           : null,
-        linesField(d, "buttons", "Buttons", "One per line. Text only for a quick reply, or Text | https://link for a link button.",
+        linesField(d, "buttons", "Buttons", "One per line. Text for a quick reply, or Text | https://link for a link.",
           (x) => { const [text, url] = x.split("|").map((s) => s.trim()); return url ? { type: "URL", text, url } : { type: "QUICK_REPLY", text }; },
           (b) => (typeof b === "string" ? b : [b.text, b.url].filter(Boolean).join(" | "))),
       ];
@@ -235,7 +235,7 @@
       : ch === "whatsapp" ? h("a", { class: "btn line sm", href: `/api/desk/ret/message/export?id=${id}&format=bsp_json`, download: "" }, "Export BSP JSON")
         : h("a", { class: "btn line sm", href: `/api/desk/ret/message/export?id=${id}&format=json`, download: "" }, "Export JSON");
     return K.card({ id: "rms-edit", title: m ? "Edit" : "Draft", sub: m ? (S.dirty[ch] ? "Unsaved changes" : `Saved ${R().when(m.updated_at || m.created_at)}`) : "Not saved",
-      help: "Change any line. The preview, counters and checks update as you type. Save keeps your edits; push and export always use the saved version.",
+      help: "Checks update as you type. Push and export use the saved version.",
       body: h("div", { class: "rms-form" }, ...fields,
         h("div", { class: "rms-acts" },
           SAVEBTN = m ? h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || !S.dirty[ch] || null, onclick: save }, S.busy === "save" ? "Saving..." : "Save") : null,
@@ -255,7 +255,7 @@
     paintPhone();
     paintLint();
     return K.card({ id: "rms-preview", title: "Preview and checks",
-      help: "Roughly how it looks on a phone. Counters show characters, segments, encoding and variables. Fix items come before check items.",
+      help: "Roughly how it looks on a phone. Fix items come before check items.",
       body: h("div", { class: "rms-prev" }, PHONE, h("div", { class: "rms-side" }, COUNTERS, CHECKS,
         S.msg[S.channel] ? h("details", { class: "rms-srcs" }, h("summary", null, "Sources used"), R().sources(S.msg[S.channel])) : null)) });
   }
@@ -304,7 +304,7 @@
     const my = ++S.token;
     K.pageInfo(ABOUT);
     K.skeleton(el, "dashboard");
-    if (!R()) { K.emptyState(el, { art: "plug", title: "This screen could not start", hint: "ret_overview.js did not load. Reload the page." }); return; }
+    if (!R()) { K.emptyState(el, { art: "plug", title: "This screen could not start", hint: "Reload the page." }); return; }
     try {
       const [kit, st] = await Promise.all([
         ctx.api("/api/desk/ret/brand_kit", { fresh: true }).catch(() => ({})),

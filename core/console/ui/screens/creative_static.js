@@ -12,7 +12,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="m4.5 17 4.8-4.4a1.2 1.2 0 0 1 1.6.1l2.8 2.8 2.2-2a1.2 1.2 0 0 1 1.6.1l3 3"/></svg>';
   const ABOUT = {
     title: "Static Ads Studio",
-    body: "Make still ads from your own brand files: quick batches, copies of past winners, one-change tests on a winner, product page sets and photo shoots. Every ad shows which of your files it used and whether it passed the copy check. The gap check shows which buyers, stages, hooks and formats you have not tried yet.",
+    body: "Make still ads from your brand files. Each ad shows its sources. The gap check shows what you have not tried.",
   };
 
   const WORKFLOWS = [
@@ -234,8 +234,10 @@
       title: `Prompts Ready - ${item.layout_type || "Static Ad"}`,
       body(el) {
         el.append(
-          h("p", { class: "muted", style: { marginBottom: "10px", fontSize: "12.5px" } },
-            res.reason || "No image provider API key configured. Copy either prompt below into Gemini Imagen / GPT Image."),
+          h("div", { class: "muted", style: { marginBottom: "10px", fontSize: "12.5px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+            "No image tool set up. Copy a prompt instead.",
+            K.setup.button("openai", { label: "Set up OpenAI" }),
+            K.setup.button("gemini", { label: "Set up Gemini", kind: "line" })),
           h("div", { class: "cst-prompt-box" },
             h("strong", { style: { fontSize: "12px" } }, "Nano Banana / Gemini Imagen Prompt"),
             h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_nano_banana)),
@@ -289,7 +291,7 @@
         body: { item_ids: picked },
       });
       await reloadState();
-      K.toast(`Staged ${picked.length} static ad(s) to Launch Studio (draft ${res.draft_id}).`, "ok", {
+      K.toast(`Sent ${picked.length} ad(s) to Launch Studio.`, "ok", {
         action: {
           label: "Open Launch →",
           onClick: () => {
@@ -328,7 +330,8 @@
     const renderedCount = items.filter((x) => x.render_status === "rendered").length;
     const launchCount = items.filter((x) => x.sent_to_launch).length;
     const prov = d.providers || {};
-    const provLbl = (prov.gemini_imagen || prov.openai_gpt_image) ? "Render API ready" : "Prompt-ready (no image key)";
+    const hasImg = !!(prov.gemini_imagen || prov.openai_gpt_image);
+    const provLbl = hasImg ? "Image tool ready" : "Prompts only";
     const selCount = [...S.selected].filter((id) => items.some((x) => x.id === id)).length;
 
     return K.takeaway({
@@ -342,6 +345,7 @@
         { id: "cst-assets", label: "Product Refs", num: Number((d.assets && d.assets.image_count) || 0), fmt: fmt.num, sub: d.hero_product || "Catalog" },
       ],
       tools: [
+        hasImg ? null : K.setup.button("openai", { label: "Set up images", kind: "line", onDone: async () => { await reloadState(); draw(); } }),
         h("button", {
           type: "button",
           class: "btn primary sm",
@@ -391,7 +395,7 @@
     if (axisSel) axisSel.addEventListener("change", () => { S.axis = axisSel.value || "hook"; });
     const axisLabel = axisSel ? h("label", { class: "cst-fl" },
       h("span", { class: "cst-fl-h" }, "Change only",
-        K.help("Every ad in the batch keeps the winner as it is and changes just this one thing, so a result tells you what worked.")),
+        K.help("Each ad keeps the winner and changes only this, so you see what worked.")),
       axisSel) : null;
 
     const angleInp = h("input", {
@@ -431,7 +435,7 @@
     const leversBox = h("details", { class: "cst-levers", open: S.leversOpen || null },
       h("summary", null,
         h("span", null, `Look and feel (8 levers${lockedCount ? `, ${lockedCount} set` : ""})`),
-        K.help("Pick a value to keep it the same on every ad. Leave Auto and the batch tries different ones. Auto picks start from what your past ad photos show most.")),
+        K.help("Pick a value to keep it on every ad. Auto tries a mix, led by your past ads.")),
       leverGrid,
       lockedCount ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.levers = {}; draw(); } }, "Reset to Auto") : null);
     leversBox.addEventListener("toggle", () => { S.leversOpen = leversBox.open; });
@@ -440,7 +444,7 @@
       id: "cst-gen",
       title: "Generate Static Ad Batch",
       span: 12,
-      sub: `Grounds every prompt on ${d.brand_name || "Brand Brain"} palette, avatars & assets`,
+      sub: "Uses your palette, buyers and product photos",
       tools: [modeSeg.el, genBtn],
       body: h("div", { class: "cst-form" },
         h("div", { class: "cst-form-row" },
@@ -479,11 +483,11 @@
           r.cta ? h("span", { class: "cst-cta-pill" }, noEmDash(r.cta)) : null,
           r.why_it_works ? h("span", { class: "cst-why" }, "Why it works", K.help(noEmDash(r.why_it_works))) : null),
         receiptLine(r.grounding_receipt))))
-      : h("p", { class: "muted cst-empty-note" }, "Five ways to say it: lead with the problem, a proof point, the main doubt, who it is for, or the plain benefit. Uses the product, buyer and angle picked above.");
+      : h("p", { class: "muted cst-empty-note" }, "Five headlines for the product and buyer above.");
     return K.card({
       id: "cst-headlines",
       title: "5 headline angles",
-      help: "Five different openings for the same product, each written from your own brand files and checked for AI filler words.",
+      help: "Problem, proof, main doubt, who it is for, plain benefit. Written from your brand files.",
       span: 12,
       sub: pack ? `${noEmDash(pack.product || "")}${pack.avatar ? ` · ${noEmDash(pack.avatar)}` : ""}` : "",
       tools: [btn],
@@ -494,7 +498,8 @@
   function hookHoldGrid(hh) {
     if (!hh || hh.status !== "ok") {
       return h("div", { class: "cst-hh-empty muted" },
-        `Hook and hold: ${noEmDash((hh && hh.needs) || "No video results yet.")}${hh && hh.videos ? ` Found ${hh.videos} so far.` : ""}`);
+        hh && hh.videos ? `Hook and hold: ${hh.videos} videos so far` : "Hook and hold: no video results yet",
+        hh && hh.needs ? K.help(noEmDash(hh.needs)) : null);
     }
     const quads = hh.quadrants || [];
     const byId = Object.fromEntries(quads.map((q) => [q.id, q]));
@@ -502,10 +507,10 @@
       if (!q) return h("div", { class: "cst-hh-cell" });
       const node = h("div", { class: ["cst-hh-cell", `is-${q.id}`] },
         h("strong", null, noEmDash(q.label)),
-        h("span", { class: "num" }, `${fmt.num(q.count)} video${q.count === 1 ? "" : "s"} · ${fmt.inr(q.spend || 0)}`),
-        h("small", null, noEmDash(q.advice)));
+        h("span", { class: "num" }, `${fmt.num(q.count)} video${q.count === 1 ? "" : "s"} · ${fmt.inr(q.spend || 0)}`));
       const ex = (q.examples || []).map((e) => `${e.name}: hook ${e.hook_rate_pct}%, hold ${e.hold_rate_pct}%`);
-      if (ex.length) K.tip(node, { title: "Biggest spenders here", body: noEmDash(ex.join(". ")) });
+      const tipBody = [q.advice, ex.length ? `Biggest spenders: ${ex.join(". ")}` : ""].filter(Boolean).join(" ");
+      if (tipBody) K.tip(node, { title: noEmDash(q.label), body: noEmDash(tipBody) });
       return node;
     };
     return h("div", { class: "cst-hh" },
@@ -531,16 +536,16 @@
       return K.card({
         id: "cst-audit",
         title: "Creative gap check",
-        help: "Reads the ads you ran and the drafts here, then shows which buyers, buyer stages, hook types and formats are missing.",
+        help: "Reads your past ads and drafts, then shows which buyers, stages, hooks and formats are missing.",
         span: 12,
         tools: [runBtn],
-        body: h("p", { class: "muted cst-empty-note" }, "No gap check yet. It reads only your own files and takes a few seconds."),
+        body: h("p", { class: "muted cst-empty-note" }, "No gap check yet. It takes a few seconds."),
       });
     }
     const div = a.diversity || {};
     const statRow = K.stats([
       { label: "Diversity score", value: div.score != null ? `${div.score} / 100` : "Not yet", sub: noEmDash(div.band || ""), help: noEmDash(div.help || "") },
-      { label: "Mix covered", value: a.coverage_pct != null ? `${a.coverage_pct}%` : "Not yet", sub: "of buyers, stages, hooks, formats", help: "Share of the spots in each list below that at least one ad you ran already covers, averaged across the lists." },
+      { label: "Mix covered", value: a.coverage_pct != null ? `${a.coverage_pct}%` : "Not yet", sub: "of buyers, stages, hooks, formats", help: "Share of the spots below that at least one past ad covers, averaged." },
       { label: "Ads read", value: fmt.num(a.ads_read || 0), sub: `${fmt.num(a.ads_with_copy || 0)} with copy` },
       { label: "Drafts read", value: fmt.num(a.drafts_read || 0), sub: "made on this desk" },
     ]);
@@ -557,11 +562,11 @@
         K.tip(chipEl, `${STATUS_LABEL[v.status] || v.status}: ${v.in_market || 0} ad${v.in_market === 1 ? "" : "s"} ran, ${v.drafts || 0} draft${v.drafts === 1 ? "" : "s"} here.`);
         return chipEl;
       })),
-      dm.not_clear ? h("small", { class: "muted" }, `${dm.not_clear} ad${dm.not_clear === 1 ? "" : "s"} did not clearly fit one of these.`) : null));
+      dm.not_clear ? h("small", { class: "muted" }, `${dm.not_clear} ad${dm.not_clear === 1 ? "" : "s"} unclear`) : null));
 
     const dupes = (div.near_duplicates || []);
     const dupeBox = dupes.length ? h("div", { class: "cst-dupes" },
-      h("strong", null, "Ads that read almost the same", K.help("Meta may treat these as one ad. Change the opening, the buyer or the look before you run more like them.")),
+      h("strong", null, "Ads that read almost the same", K.help("Meta may treat these as one ad. Change the opening, buyer or look.")),
       ...dupes.map((g) => h("div", { class: "cst-dupe" }, h("b", { class: "num" }, `${g.size} ads`), h("span", null, noEmDash((g.examples || []).join(" / ")))))) : null;
 
     const briefs = a.next_briefs || [];
@@ -586,7 +591,7 @@
     return K.card({
       id: "cst-audit",
       title: "Creative gap check",
-      help: "Reads the ads you ran and the drafts here, then shows which buyers, buyer stages, hook types and formats are missing. Every count comes from your own files.",
+      help: "Reads your past ads and drafts, then shows which buyers, stages, hooks and formats are missing.",
       span: 12,
       sub: when ? `Checked ${when}` : "",
       tools: [runBtn],
@@ -625,9 +630,12 @@
       h("summary", null, "Prompts (Nano Banana & GPT Image)"),
       h("div", { class: "cst-prompt-box" },
         h("p", { class: "muted", style: { fontSize: "12px", margin: "0 0 6px" } },
-          item.design_source === "ai"
-            ? noEmDash(`Designed by AI${item.design_model ? ` (${item.design_model})` : ""}, checked against the brand's design guide.${item.design_concept ? ` Idea: ${item.design_concept}` : ""}`)
-            : noEmDash((item.design_notes || [])[0] || "Image prompt from the fixed layout template.")),
+          item.design_source === "ai" ? "Designed by AI, checked against your design guide" : "From the fixed layout template",
+          (item.design_source === "ai" ? (item.design_model || item.design_concept) : (item.design_notes || [])[0])
+            ? K.help(noEmDash(item.design_source === "ai"
+              ? [item.design_model ? `Model: ${item.design_model}.` : "", item.design_concept ? `Idea: ${item.design_concept}` : ""].filter(Boolean).join(" ")
+              : (item.design_notes || [])[0]))
+            : null),
         leverRows.length ? h("div", { class: "cst-lv" }, ...leverRows) : null,
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_nano_banana || "")),
         h("pre", { class: "cst-prompt-pre" }, noEmDash(item.prompt_gpt_image || ""))));
@@ -730,7 +738,7 @@
       : K.emptyState(null, {
         art: "box",
         title: items.length ? "No matching static concepts" : "No static ad concepts yet",
-        hint: items.length ? "Try clearing your batch or text filter." : "Pick a workflow above and click Generate to build your first Brand-Brain-grounded batch.",
+        hint: items.length ? "Try clearing your batch or text filter." : "Pick a workflow, then press Generate.",
         action: !items.length ? { label: "Generate 10 Concepts", onClick: () => runGenerate() } : null,
       });
 
@@ -788,7 +796,7 @@
         if (pre.product) S.product = String(pre.product);
         if (pre.avatar) S.avatar = String(pre.avatar);
         if (pre.count) S.count = Number(pre.count) || S.count;
-        K.toast(`Pre-filled Static Ads Studio: ${pre.title || pre.angle || pre.mode}. Click Generate to build creatives.`, "ok");
+        K.toast(`Filled in: ${pre.title || pre.angle || pre.mode}. Press Generate.`, "ok");
       }
     } catch (e) { /* ignore */ }
     draw();

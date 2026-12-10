@@ -77,10 +77,9 @@
       h("button", { class: "btn line sm", type: "button", onclick: () => editTemplate(D.templates) }, "Add your own template"));
 
     K.layout(el, "crm-contracts", [
-      K.card({ id: "docs", title: "Documents", span: 12, body: tbl }),
-      K.card({ id: "esign", title: "About signing", span: 6, body: h("div", { class: "crm-form" }, note(h, D.esign_note),
-        h("p", { class: "muted crm-small" }, "The client sees only that one document, with no password. Signing keeps their typed name, the time, a hashed IP and the document's hash, then saves a signed copy you can download.")) }),
-      K.card({ id: "tpl", title: "Templates", span: 6, help: "Markdown with {{fields}}. Built-in fields: agency_name, brand_name, contact_name, today. Owner only to add.", body: tplBox }),
+      K.card({ id: "docs", title: "Documents", span: 12, body: tbl,
+        help: { title: "About signing", body: `${D.esign_note || ""} Signing keeps the typed name, the time, a hashed IP and the document's hash.`.trim() } }),
+      K.card({ id: "tpl", title: "Templates", span: 12, help: "Markdown with {{fields}}. Built-in fields: agency_name, brand_name, contact_name, today. Owner only to add.", body: tplBox }),
     ]);
   }
 
@@ -102,7 +101,7 @@
         const body = h("textarea", { class: "field crm-mono", rows: 16, "aria-label": "Template" }, templates[0].body);
         from.addEventListener("change", () => { const t = templates.find((x) => x.id === from.value); body.value = t.body; kind.value = t.kind; });
         b.append(h("div", { class: "crm-grid2" }, C.field("Name", name), C.field("Kind", kind)), C.field("Start from", from),
-          C.field("Markdown", body, "Use {{field_name}} for blanks. They show as fields on each draft."));
+          C.field("Markdown", body, "Use {{field_name}} for blanks.", "Each blank shows as a field on every draft."));
         b._get = () => ({ name: name.value.trim(), kind: kind.value, body: body.value });
       },
       actions: [{ label: "Cancel", kind: "text" }, { label: "Save template", kind: "primary", onClick: async ({ el: b }) => {
@@ -149,7 +148,7 @@
           const saved = await saveFields();
           if (saved.missing && saved.missing.length) { UI.toast("Fill in: " + saved.missing.map((k) => FIELD_LABEL[k] || k).join(", "), "warn"); btn.disabled = false; return; }
           const r = await C.post("doc/link", { id, base: location.origin });
-          C.linkModal({ title: "Signing link ready", ...r, note: "The document is now frozen. To change it, void it and make a new one." });
+          C.linkModal({ title: "Signing link ready", ...r, note: "Frozen now. Void it to make changes." });
           reload();
         } catch (err) { UI.toast(err.message, "err"); btn.disabled = false; }
       } }, "Make signing link"));
@@ -163,7 +162,7 @@
     if (d.status === "signed") tools.push(h("a", { class: "btn primary sm", href: "/api/desk/crm/doc/record?id=" + encodeURIComponent(id) }, "Download signed copy"));
     if (d.status !== "signed" && d.status !== "void") {
       tools.push(h("button", { class: "btn text sm", type: "button", onclick: () => UI.modal({ title: "Void this document?",
-        body: (b) => b.append(h("p", null, "Its link stops working. The draft stays in the list as voided.")),
+        body: (b) => b.append(h("p", null, "Its link stops. It stays listed as voided.")),
         actions: [{ label: "Cancel", kind: "text" }, { label: "Void", kind: "danger", onClick: async () => { await C.post("doc/void", { id }); UI.toast("Voided."); reload(); } }] }) }, "Void"));
     }
 
@@ -191,14 +190,14 @@
 
     K.layout(el, "crm-doc", [
       draft ? K.card({ id: "fields", title: "Fields", span: 4, help: "Fill these in. The preview updates when you save.", body: form }) : null,
-      K.card({ id: "preview", title: draft ? "Preview" : "Document", span: draft ? 8 : 12, body: h("div", { class: "crm-doc", html: d.html || "" }) }),
+      K.card({ id: "preview", title: draft ? "Preview" : "Document", span: draft ? 8 : 12, body: h("div", { class: "crm-doc", html: d.html || "" }),
+        help: (C.META && C.META.esign_note) ? { title: "About signing", body: C.META.esign_note } : undefined }),
       proof ? K.card({ id: "proof", title: "Signature record", span: 12, body: proof }) : null,
-      K.card({ id: "esign", title: "About signing", span: 12, body: note(h, (C.META && C.META.esign_note) || "") }),
     ].filter(Boolean), { edit: false });
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "crm-contracts", label: "Contracts", icon: ICON, render, keywords: "crm proposals contracts agreements sign e-signature templates agency",
     when: (s) => !!(s.brand && s.brand.install === "agency"),
-    about: "Proposals and agreements from your templates, with a signing link the client opens without a password. Nothing is sent for you." });
+    about: "Proposals and agreements with a signing link the client opens without a password. Nothing is sent for you." });
 })();

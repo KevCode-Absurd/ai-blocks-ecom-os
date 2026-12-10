@@ -379,7 +379,8 @@ def test_the_town_app_warms_its_overview_window(brand, monkeypatch):
 
 
 def test_builds_take_turns(brand, monkeypatch):
-    import threading, time
+    import threading
+    import time
     live, most = [0], [0]
 
     def slow(root, start, end):

@@ -14,32 +14,6 @@
   };
   const svg = (paths) => h("span", { class: "chn-ico", html: `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>` });
 
-  async function copy(text, node) {
-    try { await navigator.clipboard.writeText(text); window.UI.toast("Copied. Paste it into the .env file.", "ok"); }
-    catch (e) {
-      const r = document.createRange(); r.selectNodeContents(node); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-      window.UI.toast("Selected: press Ctrl+C to copy.", "warn");
-    }
-  }
-
-  function connect(c, d) {
-    window.UI.modal({
-      title: `Connect ${c.label}`,
-      body(b) {
-        const pre = h("pre", { class: "chn-env num" }, c.env_lines);
-        b.append(
-          h("ol", { class: "chn-steps" }, c.steps.map((s) => h("li", null, s))),
-          h("p", { class: "chn-file" }, "Open ", h("code", null, d.env_file), d.env_exists ? "" : " (make the file if it is not there)", " and add:"),
-          h("div", { class: "chn-envbox" }, pre, h("button", { type: "button", class: "btn line sm", onclick: () => copy(c.env_lines, pre) }, "Copy")),
-          h("ul", { class: "chn-keys" }, c.keys.concat(c.or || []).map((k) => h("li", null, h("code", null, k.name), h("span", { class: ["chn-set", k.set && "on"] }, k.set ? "set" : "not set"), h("span", { class: "muted" }, k.what)))),
-          c.approve_keys && c.approve_keys.length ? h("p", { class: "chn-more" }, "For Approve and Reject buttons, also add: ",
-            c.approve_keys.map((k, i) => [i ? ", " : "", h("code", null, k.name), k.set ? " (set)" : ""])) : null,
-          h("p", { class: "chn-more muted" }, "Put the values after the = sign with no quotes. The console only checks whether each one is set; it never shows them. Nothing is sent until you turn sending on."));
-      },
-      actions: [{ label: "Done", kind: "primary" }],
-    });
-  }
-
   async function test(c, api, btn) {
     btn.disabled = true;
     try {
@@ -50,28 +24,29 @@
     finally { btn.disabled = false; }
   }
 
-  function card(c, d, api, onPick) {
+  function card(c, d, api, onPick, reload) {
+    const K = window.K;
     const why = c.can_test ? null : c.why_not;
-    const testBtn = h("button", { type: "button", class: "btn line sm", disabled: !c.can_test || null, title: why || `Send one test message to you on ${c.label}`,
+    const whyShort = !c.connected ? "Set up first" : !d.send ? "Sending is off" : "One step left";
+    const testBtn = h("button", { type: "button", class: "btn line sm", disabled: !c.can_test || null, title: c.connected ? (why || `Send one test message to you on ${c.label}`) : whyShort,
       "aria-describedby": why ? `chn-why-${c.id}` : null }, "Send test");
     if (c.can_test) testBtn.addEventListener("click", () => test(c, api, testBtn));
-    const have = c.keys.filter((k) => k.set).length;
+    const setup = K && K.setup ? K.setup.button(c.id, c.connected ? { label: "Edit", kind: "text", onDone: reload } : { onDone: reload }) : null;
     return h("article", { class: ["chn", c.connected && "ok", c.in_use && "use"] },
       h("header", { class: "chn-h" }, svg(ICO[c.id] || ""), h("b", null, c.label),
         h("span", { class: "grow" }),
         c.in_use ? h("span", { class: "chn-tag" }, "Approvals go here") : null),
       h("div", { class: "chn-state" },
         h("i", { class: ["chn-dot", c.connected && "on"], "aria-hidden": "true" }),
-        h("span", null, c.connected ? "Connected" : "Not connected"),
-        h("span", { class: "chn-n num" }, `${have} of ${c.keys.length} keys set`)),
-      h("ul", { class: "chn-kl" }, c.keys.map((k) => h("li", null, h("code", null, k.name), h("span", { class: ["chn-set", k.set && "on"] }, k.set ? "set" : "not set")))),
-      c.connected && c.approve_keys.length ? h("p", { class: "chn-small" }, c.approve_ready ? "Approve and Reject buttons are ready." : "Messages work. Buttons need " + c.approve_keys.filter((k) => !k.set).map((k) => k.name).join(", ") + ".") : null,
-      (c.notes || []).map((n) => h("p", { class: "chn-small" }, n)),
+        h("span", null, c.connected ? "Connected" : "Not connected")),
+      c.connected && c.approve_keys.length ? h("p", { class: "chn-small" }, c.approve_ready ? "Approve buttons ready" : "Approve buttons not ready",
+        c.approve_ready ? null : K.help("Run Edit again to turn on Approve and Reject buttons.")) : null,
+      c.connected && (c.notes || []).length ? h("p", { class: "chn-small" }, "One more step", K.help((c.notes || []).join(" "))) : null,
       h("div", { class: "chn-act" },
-        h("button", { type: "button", class: ["btn", c.connected ? "text" : "primary", "sm"], onclick: () => connect(c, d) }, c.connected ? "How it is set up" : "Connect"),
+        setup,
         c.in_use ? null : h("button", { type: "button", class: "btn text sm", onclick: () => onPick(c.id) }, "Use for approvals"),
         h("span", { class: "grow" }), testBtn),
-      why ? h("p", { class: "chn-why", id: `chn-why-${c.id}` }, why) : null);
+      why ? h("p", { class: "chn-why", id: `chn-why-${c.id}` }, whyShort, c.connected ? K.help(why) : null) : null);
   }
 
   window.ChannelsPanel = function ChannelsPanel(onPick) {
@@ -84,8 +59,9 @@
       catch (e) { window.UI.empty(box, { title: "Could not read the channels", hint: e.message, icon: "error" }); return; }
       box.replaceChildren(
         h("p", { class: ["chn-send", d.send && "on"] }, h("i", { "aria-hidden": "true" }),
-          d.send ? "Sending is on: tests and messages go to you only." : "Sending is off, so nothing leaves this computer and Send test stays off. Turn sending on from the Agent screen when you are ready."),
-        h("div", { class: "chn-grid" }, d.channels.map((c) => card(c, d, api, onPick))));
+          d.send ? "Sending is on: messages go to you only." : "Sending is off. Nothing leaves this computer.",
+          d.send ? null : window.K.help("Send test stays off until you turn sending on in the Agent screen.")),
+        h("div", { class: "chn-grid" }, d.channels.map((c) => card(c, d, api, onPick, load))));
     }
     load();
     return box;

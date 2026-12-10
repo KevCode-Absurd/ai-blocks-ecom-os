@@ -42,8 +42,8 @@ _cache: dict = {"mtime": None, "catalog": None}
 FALLBACK = [
     ("board", "Board", [("board", "Board"), ("agent-os", "Agents"), ("agent", "Always-on"), ("approvals", "Approval channels")]),
     ("today", "Meta Ads", [("today", "Overview"), ("weekly-moves", "This week's moves"), ("manager", "Campaigns"), ("brand-structure", "Structure tree"), ("ads", "Creatives"), ("analysis", "Breakdowns"), ("launch", "Launch Studio"), ("plan", "Plan Next"), ("playbooks", "Playbooks"), ("pacing", "Pacing"), ("budget", "Budget Curves"), ("goals", "Goals & Floors"), ("signals", "Signals & Tracking"), ("capi", "Profit CAPI"), ("valuerules", "Value Rules"), ("history", "Account History")]),
-    ("google-overview", "Google Ads", [("google-overview", "Overview"), ("google-keywords", "Keywords & Negatives"), ("google-audit", "Feed & Bidding Audit")]),
-    ("creative-static", "Creative Studio", [("creative-static", "Static Ads"), ("creative-video", "Video Ads"), ("creative-influencers", "Influencers & UGC"), ("creative-google", "Google Ad Copy")]),
+    ("google-overview", "Google Ads", [("google-overview", "Overview"), ("google-keywords", "Keywords & Negatives"), ("google-audit", "Feed & Bidding Audit"), ("creative-google", "Ad Copy")]),
+    ("creative-static", "Creative Studio", [("creative-static", "Static Ads"), ("creative-video", "Video Ads"), ("creative-influencers", "Influencers & UGC")]),
     ("seo-geo", "SEO & AEO", [("seo-aeo-board", "AEO Query Board"), ("seo-geo", "AEO / GEO (AI Search)"), ("seo-audit", "Technical Audit"), ("seo-launch", "SEO Launch & Watch"), ("seo-content", "Content Studio")]),
     ("lp-builder", "Landing Pages & CRO", [("lp-builder", "Page Builder & Cloner"), ("lp-cro", "CRO & Heatmaps"), ("lp-speed", "Site Speed")]),
     ("ret-overview", "Retention", [("ret-overview", "Overview & Calendar"), ("ret-email", "Email Studio"), ("ret-flows", "Automated Flows"), ("ret-messages", "SMS, WhatsApp & Push")]),
@@ -51,7 +51,7 @@ FALLBACK = [
     ("brandbrain", "Brand Brain", [("brandbrain", "Brand files"), ("coherence", "Coherence"), ("memory", "Brand Memory"), ("lessons", "Performance Lessons"), ("learn", "Evals")]),
     ("experiment-log", "Experiments & Lift", [("experiment-log", "Experiment Log"), ("experiments", "Ad Tests"), ("lift", "Incrementality & Lift")]),
     ("agency-matrix", "Agency", [("agency-matrix", "Brand Portfolio"), ("crm-today", "Sales Today"), ("crm-pipeline", "Pipeline"), ("crm-calls", "Sales Calls"), ("crm-reps", "Rep Coaching"), ("crm-learning", "Sales Learning"), ("crm-contracts", "Contracts"), ("crm-onboarding", "Client Onboarding"), ("access", "Access Checklist")]),
-    ("settings", "Settings", [("settings", "Workspace"), ("setup", "Brand details"), ("onboarding", "Add a brand"), ("people", "People & permissions"), ("modules", "Modules"), ("control-center", "System & Connections"), ("sources", "Sources"), ("data", "Warehouse Data"), ("rules", "Safety Rules"), ("log", "Activity Log"), ("traces", "AI Traces")]),
+    ("settings", "Settings", [("settings", "Workspace"), ("setup", "Brand details"), ("onboarding", "Add a brand"), ("people", "People & permissions"), ("modules", "Modules"), ("connections", "Connections"), ("control-center", "System & Connections"), ("sources", "Sources"), ("data", "Warehouse Data"), ("rules", "Safety Rules"), ("log", "Activity Log"), ("traces", "AI Traces")]),
 ]
 
 _PAIR = re.compile(r"\{\s*id:\s*\"([^\"]+)\"\s*,\s*label:\s*\"([^\"]*)\"")

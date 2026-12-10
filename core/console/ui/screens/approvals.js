@@ -27,6 +27,11 @@
   const dot = (done) => h("i", { class: ["apv-dot", done === true ? "ok" : done === false ? "no" : "info"], role: "img",
     "aria-label": done === true ? "done" : done === false ? "not done yet" : "a step to do once" });
   const state = (t, word) => h("span", { class: "apv-st" }, h("i", { class: ["apv-sd", t], "aria-hidden": "true" }), word);
+  const KEY_LABEL = { AGENT_EMAIL: "Agent mailbox", AGENT_EMAIL_APP_PASSWORD: "App password", SMTP_URL: "Other mail server",
+    IMAP_URL: "Other reply reader", APPROVAL_LINK_SECRET: "Link signature", APPROVAL_PUBLIC_URL: "Public address",
+    SLACK_BOT_TOKEN: "Bot token", SLACK_SIGNING_SECRET: "Signing secret", SLACK_WEBHOOK_URL: "Webhook",
+    WHATSAPP_TOKEN: "Access token", WHATSAPP_PHONE_NUMBER_ID: "Phone number ID", WHATSAPP_OWNER_NUMBER: "Your number",
+    WHATSAPP_APP_SECRET: "App secret", WHATSAPP_VERIFY_TOKEN: "Verify token", TEAMS_WEBHOOK_URL: "Webhook" };
   const th = (t, tipText, n) => { const c = h("th", { scope: "col", class: n ? "n" : null }, t); if (tipText) K.tip(c, tipText); return c; };
 
   function render(el, ctx) {
@@ -71,24 +76,25 @@
     return K.takeaway({
       verdict: !d.channel || !d.ready[d.channel] ? "attention" : d.send ? "good" : "neutral",
       status: !d.channel ? "No channel set" : !d.ready[d.channel] ? "Keys missing" : d.send ? "Sending on" : "Sending off",
-      say: (!d.channel ? "No channel is set yet. Email is free and works today."
-        : `${d.channel_label} is set${d.ready[d.channel] ? "" : ", but some keys are still missing from .env"}. `
-          + (d.send ? "Sending is on: approval messages go out after each daily run." : "Sending is off, so nothing leaves this computer: messages go to the outbox."))
-        + (d.dry_run ? " Dry run is on: an approved change is not made in Meta." : ""),
+      say: (!d.channel ? "No channel yet. Email is free."
+        : `${d.channel_label} is set${d.ready[d.channel] ? "" : " but not fully set up"}. `
+          + (d.send ? "Sending is on." : "Sending is off: messages go to the outbox."))
+        + (d.dry_run ? " Dry run is on." : ""),
       notes: d.approvers && d.approvers.unverified_sender_ok ? ["Unverified email senders allowed (testing only)"] : [],
       numbers: [
         { id: "apv-wait", label: "Waiting on you", value: String(d.pending.length), sub: d.batch ? "one email" : "one each",
-          help: "Changes the agent wants that wait for your yes. Email: reply YES, YES 1 3 or NO 2. Slack, WhatsApp and Teams: tap a button." },
+          help: "Changes waiting for your yes. Email: reply YES 1 3 or NO 2. Others: tap a button." },
         { id: "apv-ch", label: "Channel", value: d.channel_label || "None", sub: d.dry_run ? "dry run" : "live",
-          help: "The one channel approvals reach you on. While dry run is on, an approved change is not made in Meta." },
+          help: "Where approvals reach you. In dry run, an approved change is not made." },
         { id: "apv-keys", label: "Keys set", value: cur ? `${cur.keys}/${cur.keysN}` : "—", sub: cur ? (cur.ready ? "ready" : "missing") : "pick a channel",
-          help: `Names filled in ${d.env_file} for the channel in use. Values never leave this computer and are never shown.` },
+          help: "Setup items filled for the channel in use. Values are never shown." },
         { id: "apv-replies", label: "Email replies", value: String((d.replies || {}).used || 0), sub: replySub(d),
-          help: "Replies to the approval emails the agent has read and used. It reads its own mailbox every 5 minutes, only replies from your approvers, and moves the cards on the Board." },
+          help: "Approval email replies the agent used. It reads its mailbox every 5 minutes." },
         { id: "apv-dec", label: "Decisions", value: String(d.history.length), sub: `${calls("approved")} yes · ${calls("rejected")} no`,
-          help: "Every approve, reject or edit from any channel or this console. Each one is also an eval case labelled with your call (Traces > Evals)." },
+          help: "Every approve, reject or edit. Each one is also saved as an eval case." },
       ],
       action: { label: "Send a test email", onClick: (e) => testEmail(ctx, e && e.currentTarget, reload) },
+      tools: !d.channel || !d.ready[d.channel] ? [K.setup.button(d.channel || "email", { onDone: reload })] : undefined,
     });
   }
 
@@ -107,7 +113,7 @@
     const out = Object.entries(c.channels || {}).map(([ch, x]) => {
       const t = K.chip(`${CHL[ch] || ch} ${x.n}×${x.sent ? "" : " · written"}`, x.sent ? "neutral" : "line");
       K.tip(t, x.sent === x.n ? `Went out by ${CHL[ch] || ch} ${x.n} time${x.n === 1 ? "" : "s"}.`
-        : `${CHL[ch] || ch}: made ${x.n} time${x.n === 1 ? "" : "s"}; ${x.sent} really left this computer, the rest only reached the outbox (sending was off).`);
+        : `${CHL[ch] || ch}: ${x.sent} of ${x.n} sent. The rest stayed in the outbox.`);
       return t;
     });
     const a = c.answer;
@@ -133,32 +139,33 @@
       check.disabled = true; res.textContent = "Logging in, read only…";
       try {
         const x = await ctx.api("/api/desk/approvals/imap_check", { method: "POST", body: {} });
-        res.textContent = x.ok ? `Logged in to ${x.mailbox || "the mailbox"}. ${x.unseen} unread in the last ${x.lookback_days} days; ${x.replies_waiting} ${x.replies_waiting === 1 ? "reply" : "replies"} to approval emails waiting. Nothing was marked read.`
-          : `Could not check: ${x.why || "unknown error"}`;
+        if (x.ok) res.replaceChildren(`Mailbox OK: ${x.replies_waiting} ${x.replies_waiting === 1 ? "reply" : "replies"} waiting`,
+          K.help(`${x.mailbox || "The mailbox"}: ${x.unseen} unread in ${x.lookback_days} days. Nothing was marked read.`));
+        else res.replaceChildren("Could not check", K.help(x.why || "Unknown error."));
         K.toast(x.ok ? "Mailbox checked. Nothing was marked read." : "Mailbox check failed.", x.ok ? "ok" : "warn");
       } catch (e) { res.textContent = e.message; K.toast(e.message, "err"); }
       check.disabled = false;
     } }, "Check the mailbox");
     box.append(
-      h("p", { class: "apv-note" }, "Reply to the approval email in your own words: YES 1 3, NO 2 because a sale starts Friday. The agent reads its own mailbox every 5 minutes, takes replies only from your approvers, and moves the cards on the Board. No public address is needed."),
+      h("p", { class: "apv-note" }, "Reply YES 1 3 or NO 2 to the email."),
       h("dl", { class: "kv apv-kv" },
-        ...row("Agent mailbox", !!r.mailbox_set, r.mailbox_set ? "Set" : "Not set", "AGENT_EMAIL and AGENT_EMAIL_APP_PASSWORD (or IMAP_URL) in .env. Names only; values are never shown."),
-        ...row("Reply signature", !!r.secret_set, r.secret_set ? "Set" : "Not set", "APPROVAL_LINK_SECRET signs each email's reference, so a reply proves the person saw it."),
-        ...row("Approvers", r.approvers ? true : false, r.approvers ? `${r.approvers}` : "None", "approvals.yaml email_approvers: only their replies count."),
+        ...row("Agent mailbox", !!r.mailbox_set, r.mailbox_set ? "Set" : "Not set", "The mailbox the agent reads replies from."),
+        ...row("Reply signature", !!r.secret_set, r.secret_set ? "Set" : "Not set", "Signs each email, so a reply proves the person saw it."),
+        ...row("Approvers", r.approvers ? true : false, r.approvers ? `${r.approvers}` : "None", "Only their replies count."),
         ...row("Last read", p ? (p.ok ? true : false) : null, p ? (p.ok ? `${when(p.at)} · ${p.recorded || 0} used` : (p.why || "failed")) : "Not yet", "The always-on worker reads replies every 5 minutes."),
         ...row("Last check", c ? (c.ok ? true : false) : null, c ? (c.ok ? `${when(c.at)} · ${c.replies_waiting || 0} waiting` : "failed") : "Not yet"),
-        ...row("Approve links", d.public_url ? true : null, d.public_url ? "On" : "Off · reply instead", "Links appear only when APPROVAL_PUBLIC_URL (or link_base_url) is a public https address. Without one, emails say: reply to approve."),
-        ...row("Slack buttons", d.slack_buttons ? true : null, d.slack_buttons ? "On" : "Off", "Buttons appear only when Slack interactivity is set up (signing secret and a public address)."),
+        ...row("Approve links", d.public_url ? true : null, d.public_url ? "On" : "Off · reply instead", "Need a public https address. Without one, you reply to approve."),
+        ...row("Slack buttons", d.slack_buttons ? true : null, d.slack_buttons ? "On" : "Off", "Need Slack buttons set up and a public address."),
         ...row("Replies used", null, `${r.used || 0} used · ${r.refused || 0} refused`)),
-      h("div", { class: "apv-acts" }, check), res);
+      h("div", { class: "apv-acts" }, r.mailbox_set ? null : K.setup.button("email", { onDone: reload }), check), res);
     return K.card({ id: "replies", title: "Email replies", span: 4, sub: r.mailbox_set ? (p && p.ok ? "reading" : "set") : "not set", body: box,
-      help: "How answers come back. Check the mailbox logs in read-only (it marks nothing read and sends nothing) and counts replies waiting." });
+      help: "How answers come back. Check the mailbox is read-only: it marks nothing read." });
   }
 
   function waitingCard(d) {
     const box = h("div");
     const card = K.card({ id: "waiting", title: "Waiting on you", span: 8, sub: `${d.pending.length}`, body: box,
-      help: "Every change that waits for your yes, with how often it went out on each channel (\"written\": it only reached the outbox because sending was off) and whether it was answered." });
+      help: "Changes waiting for your yes, how often each went out, and if answered." });
     if (!d.pending.length) { K.emptyState(box, { art: "calm", title: "Nothing is waiting on you" }); return card; }
     box.append(h("div", { class: "tw apv-tw" }, h("table", { class: "led" },
       h("thead", null, h("tr", null, th("#", null, true), th("Change"), th("Sent and answered"))),
@@ -173,7 +180,7 @@
   function showEmail(title, m, note) {
     window.UI.modal({
       title,
-      body(b) { b.append(h("div", { class: "apv" }, note ? h("p", { class: "apv-note" }, note) : null, emailView(m))); },
+      body(b) { b.append(h("div", { class: "apv" }, note ? h("p", { class: "apv-note" }, "Not sent", K.help(note)) : null, emailView(m))); },
       actions: [{ label: "Done", kind: "primary" }],
     });
   }
@@ -237,7 +244,7 @@
     const seg = K.seg(VIEWS, first, (v) => { S.view = v; paint(v); }, { small: true, label: "Preview channel" });
     paint(first);
     return K.card({ id: "preview", title: "What you would get", span: 8, hero: true, sub: `${d.pending.length} waiting`, tools: [seg.el], body: box,
-      help: `${d.preview_note || ""} Email: one message for all changes, numbered; reply YES, YES 1 3 or NO 2. WhatsApp allows reply buttons only within 24 hours of your last message to the number; outside that the approved template goes instead.` });
+      help: `${d.preview_note || ""} Email: one numbered message. WhatsApp buttons work for 24 hours only.`.trim() });
   }
 
   /* ------------------------------------------------------------ channel readiness */
@@ -248,7 +255,7 @@
   function readyCard(d, openSetup) {
     const R = readiness(d);
     const rows = R.map((r) => {
-      const tr = h("tr", { tabindex: "0", class: r.inUse ? "on" : null, "aria-label": `${r.label}: ${r.keys} of ${r.keysN} keys, ${r.steps} of ${r.stepsN} steps. Open its steps.` },
+      const tr = h("tr", { tabindex: "0", class: r.inUse ? "on" : null, "aria-label": `${r.label}: ${r.keys}/${r.keysN} keys, ${r.steps}/${r.stepsN} steps. Set up.` },
         h("td", null, h("span", { class: "apv-chn" }, r.label, r.inUse ? h("small", null, "in use") : null)),
         h("td", null, meter(r.keys, r.keysN)), h("td", null, meter(r.steps, r.stepsN)),
         h("td", { class: "n" }, state(r.ready ? "ok" : r.keys ? "part" : "off", r.ready ? "Ready" : r.keys ? "Partly" : "Not set")));
@@ -259,13 +266,24 @@
     });
     return K.card({ id: "ready", title: "Channel readiness", span: 4, sub: `${R.filter((r) => r.ready).length}/${R.length} ready`,
       body: h("div", { class: "tw apv-tw" }, h("table", { class: "led apv-rt" },
-        h("thead", null, h("tr", null, th("Channel"), th("Keys", "Names filled in .env for that channel (never the values)."), th("Steps", "Setup steps the brand's files already show done."), th("", null, true))),
+        h("thead", null, h("tr", null, th("Channel"), th("Keys", "Setup items filled for that channel."), th("Steps", "Setup steps already done."), th("", null, true))),
         h("tbody", null, rows))),
-      help: "Each channel's keys set and checked setup steps done. Only one channel is used at a time. Click a row for its steps." });
+      help: "Setup progress per channel. One is used at a time. Click a row to set it up." });
   }
 
   /* ------------------------------------------------------------ setup */
-  function setupCard(d) {
+  function setupCard(d, reload) {
+    const R = readiness(d);
+    const list = h("ul", { class: "apv-setup" }, R.map((r) => h("li", null,
+      h("span", { class: "apv-chn" }, r.label, r.inUse ? h("small", null, "in use") : null),
+      state(r.ready ? "ok" : r.keys ? "part" : "off", r.ready ? "Ready" : r.keys ? "Partly" : "Not set"),
+      K.setup.button(r.id, r.ready ? { label: "Edit", kind: "text", onDone: reload } : { onDone: reload }))));
+    const more = K.details({ title: "All setup steps", body: (b) => b.append(h("div", { class: "apv" }, stepsBox(d))) }, "All steps");
+    return K.card({ id: "setup", title: "Set up a channel", span: 8, sub: `${R.filter((r) => r.ready).length}/${R.length} ready`, tools: [more], body: list,
+      help: "One button per channel. Public address and extra steps: All steps." });
+  }
+
+  function stepsBox(d) {
     const box = h("div");
     const TABS = CH.map(([value, label]) => ({ value, label })).concat([{ value: "expose", label: "Your address" }]);
     let sub = null;
@@ -284,12 +302,9 @@
     };
     const first = S.setup || d.channel || "email";
     const seg = K.seg(TABS, first, (v) => { S.setup = v; paint(v); }, { small: true, label: "Set up" });
-    const card = K.card({ id: "setup", title: "Set up a channel", span: 8, sub: " ", tools: [seg.el], body: box,
-      help: "The exact steps. A filled dot: the brand's files already show that step done. A hollow ring: not yet. Grey: a step you do once outside this console. Full guide: docs/PERMISSIONS.md, section 11." });
-    sub = card.querySelector(".k-sub");
+    sub = h("span", { class: "k-sub" });
     paint(first);
-    card._pick = (v) => { S.setup = v; seg.set(v); paint(v); };
-    return card;
+    return h("div", null, h("div", { class: "apv-acts" }, seg.el, sub), box);
   }
 
   /* ------------------------------------------------------------ who and keys */
@@ -302,29 +317,31 @@
     return K.card({ id: "who", title: "Who may approve", span: 4, sub: `${n} allowed`,
       body: h("dl", { class: "kv apv-kv" },
         row("Email goes to", a.email_to || none("not set")),
-        row("Replies from", list(a.email), "Only replies from these addresses count, and only when the mail server confirms the sender (DMARC or DKIM)."),
+        row("Replies from", list(a.email), "Only these addresses count, and only when the mail server confirms the sender."),
         row("Links", list(a.link), "Teams and email approve links."),
         row("Slack", list(a.slack)),
         row("WhatsApp", a.whatsapp ? `${a.whatsapp} (hashed)` : none()),
         a.unverified_sender_ok ? row("Unverified", K.chip("On · testing only", "attention")) : null),
-      help: "From approvals.yaml. Anyone not on these lists is refused, and the refusal is logged. Addresses are masked." });
+      help: "Anyone not listed is refused and logged. Addresses are masked." });
   }
 
   function keysCard(d) {
     const box = h("div");
     const paint = (c) => {
       const rows = (d.env || []).filter((r) => r.channel === c);
-      box.replaceChildren(...[!d.env_exists ? h("p", { class: "apv-note" }, "No .env yet: ", h("code", null, d.env_file)) : null,
+      box.replaceChildren(
         h("div", { class: "tw apv-tw" }, h("table", { class: "led apv-kt" },
-          h("thead", null, h("tr", null, th("Name"), th("Used for"), th("", null, true))),
-          h("tbody", null, rows.map((r) => h("tr", null, h("td", null, h("code", null, r.name)), h("td", { class: "apv-what" }, r.what),
-            h("td", { class: "n" }, state(r.set ? "ok" : "off", r.set ? "Set" : "Not set")))))))].filter(Boolean));
+          h("thead", null, h("tr", null, th("Item"), th("Used for"), th("", null, true))),
+          h("tbody", null, rows.map((r) => { const t = h("td", null, KEY_LABEL[r.name] || r.for); if (r.what) K.tip(t, r.what);
+            return h("tr", null, t, h("td", { class: "apv-what" }, r.for),
+              h("td", { class: "n" }, state(r.set ? "ok" : "off", r.set ? "Set" : "Not set"))); })))),
+        h("div", { class: "apv-acts" }, K.setup.button(c, rows.length && rows.every((r) => r.set) ? { label: "Edit", kind: "text" } : {})));
     };
     const first = S.ch || d.channel || "email";
     const seg = K.seg(CH.map(([value, label]) => ({ value, label })), first, (v) => { S.ch = v; paint(v); }, { small: true, label: "Channel" });
     paint(first);
-    return K.card({ id: "keys", title: "Filled in .env", span: 6, tools: [seg.el], body: box,
-      help: `Only whether each name is set in ${d.env_file}. Values never leave this computer and are never shown.` });
+    return K.card({ id: "keys", title: "What is set", span: 6, tools: [seg.el], body: box,
+      help: "Only whether each item is set. Values never leave this computer." });
   }
 
   /* ------------------------------------------------------------ outbox and decisions */
@@ -336,7 +353,7 @@
     const rows = [];
     for (let i = 13; i >= 0; i--) { const iso = dates.add(end, -i); rows.push({ label: fmt.date(iso), value: by.get(iso) || 0 }); }
     const card = K.card({ id: "activity", title: "Outbox by day", span: 6, sub: `${d.outbox.length} files`, body: box,
-      help: "Files the agent wrote to outputs/act/outbox per day over 14 days: emails, cards and batch records, sent or not." });
+      help: "Files the agent wrote to its outbox each day for 14 days, sent or not." });
     if (!d.outbox.length) K.emptyState(box, { art: "inbox", title: "Outbox is empty" });
     else K.charts.vbars(box, rows, { fmt: (v) => fmt.num(v), height: 180, label: "Outbox files by day", labelCol: "Day", valueCol: "Files" });
     return card;
@@ -345,7 +362,7 @@
   function outboxCard(d, ctx) {
     const box = h("div");
     const card = K.card({ id: "outbox", title: "Outbox", span: 12, sub: `${d.outbox.length}`, body: box,
-      help: "outputs/act/outbox: every card and email the agent made, sent or not. Batch records map the email's numbers to tickets. Click a row to read it." });
+      help: "Every card and email the agent made, sent or not. Click a row to read it." });
     if (!d.outbox.length) { K.emptyState(box, { art: "inbox", title: "Empty while nothing is sent" }); return card; }
     const open = async (f) => {
       try {
@@ -381,7 +398,7 @@
     const by = new Map();
     for (const x of d.history) { const k = x.call || x.decision; by.set(k, (by.get(k) || 0) + 1); }
     const card = K.card({ id: "calls", title: "Your calls", span: 4, body: box,
-      help: "Every decision by call. Each one is saved as an eval case labelled with your call, so the agent is graded on what you would have done." });
+      help: "Your decisions by call. Each is an eval case, so the agent is graded on your calls." });
     if (!d.history.length) { K.emptyState(box, { art: "calm", title: "No decisions yet" }); return card; }
     const ring = h("div");
     K.charts.donut(ring, [...by.entries()].map(([k, v]) => ({ name: word[k] || k, value: v, color: color[k] })),
@@ -395,7 +412,7 @@
     const word = { approved: "Approved", rejected: "Rejected", edited: "Edited" };
     const box = h("div");
     const card = K.card({ id: "history", title: "Decisions", span: 8, sub: `${d.history.length}`, body: box, tools: [h("a", { class: "btn line sm", href: "#traces/evals" }, "Open evals")],
-      help: "Every approve and reject from any channel or this console, newest first, from the decision ledger. Hover a change for your reason." });
+      help: "Every approve and reject, newest first. Hover a change for your reason." });
     if (!d.history.length) { K.emptyState(box, { art: "inbox", title: "No decisions yet", action: { label: "Open Actions", href: "#actions" } }); return card; }
     box.append(h("div", { class: "tw apv-tw" }, h("table", { class: "led" },
       h("thead", null, h("tr", null, th("When"), th("Change"), th("Decision"), th("By"), th("Channel"), th("Sent", "How often this change went out, per channel."), th("Eval", "Saved as an eval case labelled with your call."))),
@@ -413,14 +430,20 @@
 
   function draw(el, d, ctx) {
     const reload = () => render(el, ctx);
-    const setup = setupCard(d);
-    const openSetup = (id) => { setup._pick(id); setup.scrollIntoView({ block: "start", behavior: "smooth" }); };
+    const setup = setupCard(d, reload);
+    const openSetup = (id) => K.setup.open(id, { onDone: reload });
     el.replaceChildren(header(d, ctx, reload));
-    K.layout(el, "approvals", [waitingCard(d), repliesCard(d, ctx, reload), previewCard(d), readyCard(d, openSetup), setup, whoCard(d),
-      keysCard(d), activityCard(d), callsCard(d), historyCard(d), outboxCard(d, ctx)]);
+    // PRD 25: one main thing (what waits on you); the rest one click away in a drawer
+    const more = K.card({ id: "more", title: "More", span: 12, help: "Each opens in a side panel.",
+      body: h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px 20px" } }, [
+        ["Decisions", () => historyCard(d)], ["Your calls", () => callsCard(d)], ["Outbox", () => outboxCard(d, ctx)],
+        ["Outbox by day", () => activityCard(d)], ["Channel readiness", () => readyCard(d, openSetup)],
+        ["Who may approve", () => whoCard(d)], ["What is set", () => keysCard(d)],
+      ].map(([label, make]) => K.details({ title: label, body: (b) => b.append(h("div", { class: "apv" }, make())) }, label))) });
+    K.layout(el, "approvals", [waitingCard(d), previewCard(d), setup, repliesCard(d, ctx, reload), more]);
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "approvals", label: "Approval channels", icon: ICON, render, keywords: "email slack whatsapp teams approve reject outbox channel reply imap mailbox",
-    about: "How the agent's changes reach you for a yes (email, Slack, WhatsApp or Teams), how your reply comes back (the agent reads its mailbox), what each message looks like, and what is still to set up. Nothing is sent while sending is off." });
+    about: "How changes reach you for a yes, and how your reply comes back. Nothing is sent while sending is off." });
 })();

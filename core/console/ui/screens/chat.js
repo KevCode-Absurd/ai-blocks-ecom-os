@@ -42,7 +42,7 @@
     "</svg>";
 
   const ABOUT =
-    "Ask anything about your ad account, audit live performance, or schedule Meta actions like pausing campaigns at midnight. Press Ctrl+J on any screen to open Atlas AI as a slide-over dock.";
+    "Ask about your account or schedule Meta actions. Ctrl+J opens it on any screen.";
 
   const DEFAULT_STARTERS = [
     "Turn off all BFCM campaigns at midnight tonight",
@@ -1051,7 +1051,7 @@
     if (!active.length) {
       nodes.push(
         h("p", { class: "cp-sched-empty" },
-          "No armed actions yet. Ask Atlas AI to schedule a pause, restart, budget change, or reminder (e.g. “pause BFCM campaigns at midnight”).")
+          "No armed actions yet.", K.help("Ask Atlas AI to schedule a pause, budget change or reminder."))
       );
     } else {
       for (const job of active) {
@@ -1157,7 +1157,7 @@
           type: "button",
           class: "cp-model-badge",
           style: { width: "100%", textAlign: "left", cursor: "pointer" },
-          title: "Sync live Meta campaigns & today's spend so Atlas AI sees newly launched or toggled campaigns",
+          title: "Sync live Meta campaigns and today's spend",
           onclick: async () => {
             if (window.UI && window.UI.syncLiveMeta) {
               await window.UI.syncLiveMeta({ quiet: false, force: true });
@@ -1352,7 +1352,7 @@
         h("span", { class: ["cp-act-tag", meta.tone] }, meta.label),
         h("span", { class: "cp-acard-title" }, act.title || act.entity_name || meta.label)),
       metrics.length ? h("div", { class: "cp-acard-entity" }, ...metrics) : null,
-      act.why ? h("p", { class: "cp-acard-why" }, act.why) : null,
+      act.why ? h("p", { class: "cp-acard-why" }, "Why", K.help(act.why)) : null,
       timeBar,
       footerNode);
   }
@@ -1390,8 +1390,8 @@
     return h("div", { class: "cp-empty" },
       h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
       h("h2", null, "Ask Atlas AI"),
-      h("p", null,
-        "Connected to Claude, Meta MCP, Google Ads Desk, your warehouse, live today numbers, and all 13 Playbooks. Ask questions, plan next moves, or schedule actions like turning off BFCM campaigns at midnight."),
+      h("p", null, "Ask, plan next moves, or schedule an action.",
+        K.help("It reads your data, today's live numbers and your playbooks.")),
       h("div", {
         class: "cp-ctx-pills",
         role: "group",
@@ -1511,7 +1511,7 @@
       rows: 1,
       placeholder: isDock
         ? `Ask about #${currentScreenId()} or schedule an action…`
-        : "Ask anything about your account, or schedule an action (e.g. 'turn off BFCM campaigns at midnight')…",
+        : "Ask anything, or schedule an action…",
       "aria-label": "Message Atlas AI",
     });
     ta.value = S.draftText || "";
@@ -1926,7 +1926,7 @@
           h("div", { class: "cp-empty" },
             h("div", { class: "cp-empty-ic", html: SPARK_ICON }),
             h("h2", null, "Could not connect to Atlas AI"),
-            h("p", null, e.message || "Check that the console server is running."),
+            h("p", null, "Is the console running?", K.help(e.message || "Check that the console server is running.")),
             h("button", { type: "button", class: "btn primary sm", onclick: () => render(el) }, "Try again"))
         );
         return;

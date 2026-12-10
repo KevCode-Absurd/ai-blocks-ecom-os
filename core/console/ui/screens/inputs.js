@@ -80,7 +80,7 @@
   function priceCard(d) {
     const box = h("div");
     const card = K.card({ id: "price", title: "Price trend", span: 8, hero: true, body: box, sub: " ",
-      help: "The input's price per unit and its rolling average (7 days on the 60-day view, 4 points on the year view). A rise costs gross profit; a fall adds to it." });
+      help: "The input's price per unit and its rolling average. A rise costs gross profit; a fall adds to it." });
     const draw = () => {
       const t = d.trends.find((x) => x.key === st.mat) || d.trends[0];
       if (!t) { K.emptyState(box, { art: "chart", title: "No prices yet" }); return; }
@@ -107,7 +107,7 @@
   function sensCard(d) {
     const box = h("div");
     const card = K.card({ id: "sens", title: "Gross profit per price move", span: 4, body: box, sub: "next 30 days",
-      help: "What a move in the input price from today does to the next 30 days of gross profit, at the last 28 days' volume and today's selling prices. With a hedge, the covered quantity does not move." });
+      help: "What a price move from today does to the next 30 days of gross profit. Hedged quantity does not move." });
     st.sens = st.sens || (d.exposure[0] || {}).key;
     const draw = () => {
       const e = d.exposure.find((x) => x.key === st.sens) || d.exposure[0];
@@ -126,7 +126,7 @@
   function swingCard(d) {
     const box = h("div");
     const card = K.card({ id: "swing", title: "Daily profit swing", span: 8, body: box, sub: "vs 28-day average",
-      help: "Each day's profit after ads (store gross profit minus Meta spend) against the average of the 28 days before it, with a 7-day average and its ±1 sd band. The Table has the day's parts." });
+      help: "Each day's profit after ads against the 28 days before it, with a 7-day average and ±1 sd band." });
     K.charts.trend(box, d.swing.days.map((r) => ({ x: r.date, y: r.change })), { window: 7, yFmt: money, name: "Change vs 28-day avg", pl: true, height: 260, label: "Daily change in profit after ads" });
     return card;
   }
@@ -146,7 +146,7 @@
     const s = d.signal || {}, W = s.why || {}, box = h("div");
     const camps = (s.campaigns_between || []).length + (s.state === "hold" || s.state === "scale" ? (s.campaigns_above || []).length : 0);
     const card = K.card({ id: "be", title: `${K.word("be")} vs ${K.word("roas")}`, span: 6, body: box, sub: "proposal only",
-      help: `${W.rule || ""} Bars: break-even ROAS at last month's and today's input prices, your set figure, and ROAS over the last 7 days and the 4 weeks before. Line: today's break-even.` });
+      help: `${W.rule || ""} Bars: break-even then, now and set, and recent ROAS. Line: today's break-even.` });
     if (s.state === "none") { K.emptyState(box, { art: "chart", title: "Not enough data yet" }); return card; }
     K.charts.vbars(box, [
       { label: "b/e 30d ago", value: s.breakeven_then, tone: "muted" }, { label: "b/e now", value: s.breakeven_now }, ok(s.breakeven_base) ? { label: "Set b/e", value: s.breakeven_base, tone: "muted" } : null,
@@ -167,7 +167,7 @@
   function exposureCard(d) {
     const box = h("div");
     const card = K.card({ id: "exposure", title: "Exposure", span: 6, body: box, sub: " ",
-      help: "How much of the input the next 30, 60 and 90 days of sales need at the last 28 days' rate, split into what a recorded hedge covers and what is still open to the market price." });
+      help: "How much input the next 30, 60 and 90 days of sales need, split into hedged and still open." });
     st.exp = st.exp || (d.exposure[0] || {}).key;
     const draw = () => {
       const e = d.exposure.find((x) => x.key === st.exp) || d.exposure[0];
@@ -204,7 +204,7 @@
       h("td", { class: "n" }, n(money(t.gp_per_1pct), t.why.per_1pct)),
       h("td", null, t.spark.length > 1 ? h("span", { class: "ic-sp", html: UI.charts.spark(t.spark.map((p) => p.y), { w: 120, h: 28, labels: t.spark.map((p) => p.x), fmt: price, label: `${t.name} over a year` }) }) : null)));
     return K.card({ id: "trends", title: "Inputs", span: 12, sub: `${d.trends.length} tracked`,
-      help: "Each input's price now and its change over 30, 90 and 365 days (▲ is a rise, which costs gross profit). Hover a change for the before and after prices.",
+      help: "Each input's price now and its change over 30, 90 and 365 days. ▲ is a rise, which costs gross profit.",
       body: h("div", { class: "ic-tw" }, h("table", { class: "led" }, h("thead", null, thead), h("tbody", null, rows))) });
   }
 
@@ -253,13 +253,13 @@
       try {
         const r = await ctx.api("/api/inputs/hedge", { method: "POST", body: { input: inp.value, kind: kind.value, quantity: q.value, locked_rate: rate.value,
           start: start.value, end: end.value, note: note.value.trim() } });
-        UI.toast(`Hedge recorded in ${r.file}.${r.backup ? " The old file is kept as " + r.backup.split("/").pop() + "." : ""}`, "ok", { ms: 6000 });
+        UI.toast(`Hedge recorded.${r.backup ? " The old version is backed up." : ""}`, "ok", { ms: 6000 });
         reload();
       } catch (e) { UI.toast(e.message, "err"); save.disabled = false; }
     });
     unit();
     return K.card({ id: "hedge", title: "Record a hedge", span: 6, cls: "ic-hf",
-      help: "Write down a hedge you already have (a contract, stock bought ahead, a metal loan, futures). Nothing is bought or traded here. It is saved to inputs/hedges.yaml in the brand folder; the old file is kept as a .bak.",
+      help: "Write down a hedge you already have, like a contract or stock bought ahead. Nothing is bought or traded here.",
       body: h("div", { class: "ic-form" },
         field("input", "Input", inp), field("kind", "Kind", kind),
         h("label", { class: "ic-fl", for: id("q") }, qLab, q), h("label", { class: "ic-fl", for: id("rate") }, rLab, rate),
@@ -276,7 +276,7 @@
       return row;
     });
     const card = K.card({ id: "options", title: "Ways to hedge", span, sub: `${d.options.length} options`,
-      help: `Common ways a brand fixes part of its input cost; hover one for how it works, what it covers, what it does not protect and the risks. ${d.disclaimer || ""}`,
+      help: "Common ways to fix part of your input cost. Hover one for how it works and its risks.",
       body: h("ul", { class: "ic-opl" }, rows) });
     card.querySelector(".card-h").append(K.details({ title: "Ways to hedge, explained", body: (b) => b.append(
       d.disclaimer ? h("p", { class: "muted" }, d.disclaimer) : null,
@@ -291,9 +291,11 @@
     el.replaceChildren();
     if (!d.configured) {
       const box = h("div");
-      K.emptyState(box, { art: "chart", title: "Set up your input materials", action: { label: "Open Sources", href: "#sources/add" } });
-      K.tip(box.firstElementChild || box, d.setup || "");
-      K.layout(el, "inputs", [K.card({ id: "setup", title: "Input costs", span: 6, help: d.setup, body: box }), optionsCard(d, 6)]);
+      // the server's setup sentence names files, so the screen shows its own short line instead
+      const why = "List the materials your product cost follows, like gold or cotton.";
+      K.emptyState(box, { art: "chart", title: "Set up your input materials", action: { label: "Set up", href: "#sources/add" } });
+      K.tip(box.firstElementChild || box, why);
+      K.layout(el, "inputs", [K.card({ id: "setup", title: "Input costs", span: 6, help: why, body: box }), optionsCard(d, 6)]);
       return;
     }
     let form = null;
@@ -305,5 +307,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "inputs", label: "Input costs", icon: ICON, render, keywords: "gold silver metal prices hedge break-even",
-    about: "What your product cost follows (gold, silver, cotton...), how its price moves, and how much of gross profit and break-even ROAS that move shifts. Hedges are only recorded here, never traded." });
+    about: "What your product cost follows (gold, silver, cotton...) and how its price moves your profit and break-even. Hedges are recorded, never traded." });
 })();

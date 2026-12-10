@@ -37,7 +37,7 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({
     id: "actions", label: "Board", icon: ICON, render,
-    about: "Every proposal is a card on the Agent Board: approve, or reject with a reason the agent learns from. Nothing reaches the ad account without your yes.",
+    about: "Approve each proposal, or reject it with a reason the agent learns from. Nothing runs without your yes.",
     badge: async (ctx) => {
       const d = await ((ctx && ctx.api) || window.UI.api)("/api/desk/board");
       return (d.counts && d.counts.proposed) || 0;

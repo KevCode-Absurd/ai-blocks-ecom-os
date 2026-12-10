@@ -31,6 +31,8 @@
     return i;
   }
   const when = (s) => String(s || "").replace("T", " ").slice(0, 16);
+  const help = (t) => (window.K && window.K.help ? window.K.help(t) : null);
+  const lbl = (t, tipText) => h("span", null, t, help(tipText));
 
   function NotificationsPanel(api) {
     const wrap = h("div", { class: "ntf-wrap" }, h("p", { class: "ntf-small" }, "Loading…"));
@@ -42,7 +44,7 @@
 
     const load = async () => {
       try { D = await api("/api/desk/notifications"); S = JSON.parse(JSON.stringify(D.settings)); saveBtn.disabled = true; draw(); }
-      catch (e) { wrap.replaceChildren(h("p", { class: "ntf-small" }, "Could not load the notification settings: " + e.message)); }
+      catch (e) { wrap.replaceChildren(h("p", { class: "ntf-small" }, "Could not load the notification settings", help(e.message))); }
     };
 
     saveBtn.addEventListener("click", async () => {
@@ -64,7 +66,7 @@
         previewBox.hidden = false;
         previewBox.replaceChildren(
           h("div", { class: "ntf-prev-h" }, h("b", null, r.subject), h("span", { class: "ntf-small" },
-            `${r.items} items, ${r.asks} need a yes. A preview only: nothing was sent and nothing was registered for approval.`)),
+            `${r.items} items, ${r.asks} need a yes. Preview only, not sent.`)),
           fr);
         fr.addEventListener("load", () => { try { fr.style.height = Math.min(1400, fr.contentDocument.body.scrollHeight + 32) + "px"; } catch { /* sandboxed */ } });
         previewBox.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -73,24 +75,24 @@
     }
 
     function group(title, line, ...rows) {
-      return h("section", { class: "ntf-g" }, h("header", null, h("b", null, title), h("p", { class: "ntf-small" }, line)), h("div", { class: "ntf-rows" }, rows));
+      return h("section", { class: "ntf-g" }, h("header", null, h("b", null, title, help(line))), h("div", { class: "ntf-rows" }, rows));
     }
     const row = (label, ...ctl) => h("div", { class: "ntf-row" }, h("span", { class: "ntf-l" }, label), h("span", { class: "ntf-c" }, ctl));
 
     function draw() {
       const b = S.brief, r = S.refresh;
       const [qa, qb] = String(S.quiet_hours || "22:00-08:00").split("-");
-      const brief = group("Morning brief", "One message a day (email or Slack): yesterday's numbers (settled or not), today so far, the changes waiting for your yes in priority order, and how fresh each source is.",
+      const brief = group("Morning brief", "One message a day: yesterday's numbers, today so far, and the changes waiting for your yes.",
         row("Send the brief", sw(b.on, ["On", "Off"], (v) => set("brief.on", v))),
         row("Time", time(b.at, "Brief time", (v) => set("brief.at", v))),
-        row("Changes that need a yes", sw(b.include_changes, "Include them, numbered (reply YES 1 3 / NO 2 because…)", (v) => set("brief.include_changes", v))));
-      const alerts = group("Alerts between briefs", "Only for things that cannot wait until the morning. Everything else waits for the brief. Answers to your own questions always go.",
+        row(lbl("Changes that need a yes", "Numbered, so you can reply YES 1 3 or NO 2."), sw(b.include_changes, "Include them, numbered", (v) => set("brief.include_changes", v))));
+      const alerts = group("Alerts between briefs", "Only what cannot wait for the morning. Answers to your own questions always go.",
         ...D.alerts.map((a) => row(a.label, sw(S.alerts[a.key], ["On", "Off"], (v) => set("alerts." + a.key, v)))),
         row("At most", num(S.max_alerts_per_day, 0, 10, "Alerts a day", (v) => set("max_alerts_per_day", v)), h("span", { class: "ntf-small" }, "alerts a day")),
         row("Quiet hours", time(qa, "Quiet from", (v) => set("quiet_hours", `${v}-${S.quiet_hours.split("-")[1] || "08:00"}`)), h("span", { class: "ntf-small" }, "to"),
           time(qb, "Quiet until", (v) => set("quiet_hours", `${S.quiet_hours.split("-")[0] || "22:00"}-${v}`))),
-        row("Wake me in quiet hours", sw(S.wake_me, ["Yes, for an urgent alert", "No, hold it for the morning"], (v) => set("wake_me", v))));
-      const refresh = group("Data refresh", "Reads only yesterday and today from Meta and the store, read-only, no clicks. Yesterday is closed after midnight; the 7 and 14 day numbers come from the saved data.",
+        row("Wake me in quiet hours", sw(S.wake_me, ["Yes, if urgent", "No, hold till morning"], (v) => set("wake_me", v))));
+      const refresh = group("Data refresh", "Reads only yesterday and today, read-only. Longer ranges come from saved data.",
         row("Refresh on its own", sw(r.on, ["On", "Off"], (v) => set("refresh.on", v))),
         row("Every", h("select", { class: "field sm ntf-sel", "aria-label": "Refresh every", onchange: (e) => set("refresh.every_hours", parseInt(e.target.value, 10)) },
           [1, 2, 3, 4, 6, 12].map((n) => h("option", { value: String(n), selected: n === r.every_hours || null }, n === 1 ? "hour" : `${n} hours`))),
@@ -98,7 +100,7 @@
           h("span", { class: "ntf-small" }, "to"), time(r.to, "Refresh until", (v) => set("refresh.to", v))),
         row("When the app opens", h("span", { class: "ntf-small" }, "refresh if the last pull is older than"),
           num(r.on_open_if_older_min, 5, 1440, "Minutes", (v) => set("refresh.on_open_if_older_min", v)), h("span", { class: "ntf-small" }, "minutes")),
-        row("Weekly re-check", sw(r.recheck_week, "Re-read the last 7 days each Monday night (Meta credits late sales to the click day)", (v) => set("refresh.recheck_week", v))));
+        row(lbl("Weekly re-check", "Meta credits late sales to the click day, so last week can change."), sw(r.recheck_week, "Re-read last 7 days each Monday", (v) => set("refresh.recheck_week", v))));
 
       const plain = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, "Preview the brief");
       const aiBtn = h("button", { type: "button", class: "btn text sm", "data-role": "owner" }, "Preview as the AI writes it");
@@ -114,16 +116,17 @@
       const dec = D.decisions.length ? h("ul", { class: "ntf-dec" }, D.decisions.map((d) => h("li", null,
         h("span", { class: "ntf-tag " + d.event }, d.event === "approved" ? "Yes" : "No"), h("span", { class: "num ntf-small" }, d.day),
         h("span", null, d.id), d.reason ? h("span", { class: "ntf-why" }, "“" + d.reason + "”") : null)))
-        : h("p", { class: "ntf-small" }, "No replies yet. Each yes or no, with your reason, is kept here and in the agent's memory.");
+        : h("p", { class: "ntf-small" }, "No replies yet.", help("Each yes or no, with your reason, is kept here and in the agent's memory."));
 
       wrap.replaceChildren(
-        D.saved ? null : h("p", { class: "ntf-warn" }, "This brand has no notification settings saved yet, so each message still goes out on its own. Save once to switch to the morning brief."),
+        D.saved ? null : h("p", { class: "ntf-warn" }, "Not saved yet: messages go out one by one.", help("Save once to switch to the morning brief.")),
         h("div", { class: "ntf-grid" }, brief, alerts, refresh),
-        h("div", { class: "ntf-act" }, saveBtn, plain, aiBtn, h("span", { class: "ntf-small" }, "Sending stays as set on the Agent screen. A preview is never sent.")),
+        h("div", { class: "ntf-act" }, saveBtn, plain, aiBtn, h("span", { class: "ntf-small" }, "A preview is never sent.", help("Sending stays as set on the Agent screen."))),
         previewBox,
-        h("div", { class: "ntf-grid two" },
-          h("section", { class: "ntf-g" }, h("header", null, h("b", null, "Last messages")), msgs),
-          h("section", { class: "ntf-g" }, h("header", null, h("b", null, "Your last decisions")), dec)));
+        h("details", { class: "ntf-more" }, h("summary", null, "Last messages and decisions"),
+          h("div", { class: "ntf-grid two" },
+            h("section", { class: "ntf-g" }, h("header", null, h("b", null, "Last messages")), msgs),
+            h("section", { class: "ntf-g" }, h("header", null, h("b", null, "Your last decisions")), dec))));
     }
     load();
     return wrap;

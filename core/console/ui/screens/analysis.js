@@ -15,15 +15,15 @@
   const { h, fmt } = UI;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>';
   const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>';
-  const ABOUT = "What works inside a campaign, or the whole account: placements, people, audiences, structure, budget, creatives and copy, biggest money first.";
+  const ABOUT = "What works in a campaign or the whole account, biggest money first.";
   const GUIDE = { placements: "placements", age_gender: "age-gender", region_device: "regions-devices", audiences: "audiences",
     structure: "structure", budget: "budget-pacing", creatives: "creatives", copy: "copy" };
   const HELP = {
     placements: "Where the ads showed, such as feed, reels and stories.",
-    age_gender: "Who saw the ads, by age and gender (Meta gives these by whole month).",
+    age_gender: "Who saw the ads, by age and gender, by whole month.",
     region_device: "Which devices people used, and where the spend went.",
     audiences: "Broad, interest, lookalike, retargeting and past-buyer ad sets.",
-    structure: "Campaign budget or ad set budget, and how many ad sets and ads.",
+    structure: "Budget level, and how many ad sets and ads.",
     budget: "What happened after each budget change.",
     creatives: "Ad formats, video lengths and, once tagged, angles, hooks and shots.",
     copy: "The ad text: length, price, offer, emoji and script.",
@@ -156,7 +156,7 @@
       : m === "cpa" ? { id: "cpa", label: K.term("cpa"), value: fmt.inr(t.cpa) } : { id: "roas", label: K.term("roas"), value: x2(t.roas) };
     const nums = [
       { id: "spend", label: K.term("spend"), value: fmt.inr(t.spend), sub: a.window ? fmt.range(a.window.from, a.window.to) : null,
-        help: (S.ctx.range && S.ctx.range.days < MIN_DAYS) ? "A day is too short to read, so this shows the last 30 days of data." : null },
+        help: (S.ctx.range && S.ctx.range.days < MIN_DAYS) ? "A day is too short to read, so this shows 30 days." : null },
       { id: "revenue", label: K.term("meta"), value: fmt.inr(t.revenue) },
       metricNum,
       m !== "roas" ? { id: "roas", label: K.term("roas"), value: x2(t.roas) } : (ok(t.poas) ? { id: "poas", label: K.term("poas"), value: x2(t.poas) } : null),
@@ -170,7 +170,7 @@
     const hdText = a.scope === "account" ? "Account breakdown" : (a.scope_name || "Campaign breakdown");
     const headTools = [aiBtn];
     if (S.ctx.range && (S.ctx.range.days || 0) < MIN_DAYS) {
-      const hintChip = h("span", { class: "pill hold", style: { cursor: "pointer" }, title: "Analysis needs at least 7 days for statistical significance. Click to switch to Last 7 days.", onclick: () => window.UI.setRange && window.UI.setRange("7d") },
+      const hintChip = h("span", { class: "pill hold", style: { cursor: "pointer" }, title: "Needs at least 7 days. Click for the last 7 days.", onclick: () => window.UI.setRange && window.UI.setRange("7d") },
         "Showing 30d (needs ≥7d) · Switch to 7d →");
       headTools.unshift(hintChip);
     }
@@ -244,12 +244,13 @@
     if (s.this_campaign) {
       const c = s.this_campaign;
       box.append(h("p", { class: "an-note" }, `This campaign: ${c.budget_level || "budget level unknown"}, ${c.adsets} ad set${c.adsets === 1 ? "" : "s"}` +
-        (ok(c.ads_per_adset) ? `, ${Math.round(c.ads_per_adset)} ads per ad set` : "") + ". Compared across the account."));
+        (ok(c.ads_per_adset) ? `, ${Math.round(c.ads_per_adset)} ads each` : ""), K.help("The chart compares across the whole account.")));
     }
     if (s.learned_step && ok(s.learned_step.step_pct)) {
-      box.append(h("p", { class: "an-note" }, `Budget step in use: ${s.learned_step.step_pct}%` + (s.learned_step.firm ? ", learned from this account." : ", the default until more changes are clean.")));
+      box.append(h("p", { class: "an-note" }, `Budget step: ${s.learned_step.step_pct}%` + (s.learned_step.firm ? ", learned" : ", default"),
+        K.help(s.learned_step.firm ? "Learned from this account's own budget changes." : "The default until there are more clean budget changes.")));
     }
-    if (s.note && !s.regions) box.append(h("p", { class: "an-note" }, s.note));
+    if (s.note && !s.regions) box.append(h("p", { class: "an-note" }, "Note", K.help(s.note)));
   }
 
   /* ---------------------------------------------------------------- the chart: one axis, baseline line, thickness = spend */
@@ -291,7 +292,7 @@
     ul.replaceChildren();
     if (!F.length) {
       ul.append(h("li", { class: "an-none" }, s.needs === "more_data" ? "Not enough data for a finding yet."
-        : S.early ? "No clear finding in this window." : "No strong or likely finding yet. Turn on early findings to see weaker reads."));
+        : S.early ? "No clear finding in this window." : ["No clear finding yet.", K.help("Turn on Early findings to see weaker reads.")]));
       return;
     }
     for (const f of F) {
@@ -338,10 +339,10 @@
     try {
       const d = await S.ctx.api("/api/desk/explain", { method: "POST", body: { ...body, from: r.from, to: r.to } });
       if (!d || !d.text) throw new Error((d && d.error) || "Claude did not answer.");
-      const meta = [d.cached ? "Saved answer" : null, "Claude Sonnet", d.dropped ? `${d.dropped} sentence${d.dropped === 1 ? "" : "s"} left out: numbers not in the data` : "Every number checked"].filter(Boolean).join(" · ");
+      const meta = [d.cached ? "Saved answer" : null, "Claude Sonnet", d.dropped ? `${d.dropped} sentence${d.dropped === 1 ? "" : "s"} removed` : "Every number checked"].filter(Boolean).join(" · ");
       const close = h("button", { type: "button", class: "btn text sm", onclick: () => { box.hidden = true; } }, "Hide");
       box.replaceChildren(h("p", { class: "an-aitext" }, d.text), h("div", { class: "an-aimeta" }, h("span", null, meta), h("span", { class: "grow" }), close));
-      K.tip(box.querySelector(".an-aimeta span"), "Written by Claude from the numbers on this screen; any sentence with a number the data does not hold is removed. [[explain-ai]]");
+      K.tip(box.querySelector(".an-aimeta span"), "Written from this screen's numbers. A sentence with a number not in the data is removed. [[explain-ai]]");
     } catch (e) {
       box.replaceChildren(h("p", { class: "an-muted" }, e.message || "Claude did not answer."),
         h("button", { type: "button", class: "btn text sm", onclick: () => explain(btn, box, body) }, "Try again"));
@@ -352,13 +353,20 @@
 
   /* ---------------------------------------------------------------- creative tagging */
   function tagLine(s) {
+    if (s.gemini_key === false) {
+      const line = h("div", { class: "an-tag" }, h("span", null, "Tag creatives to see angles and hooks"),
+        K.setup.button("gemini", { onDone: () => { S.data.clear(); render(S.el, S.ctx, S.scope); } }));
+      K.tip(line.firstChild, "AI labels each ad's image or video with its angle, hook and shots.");
+      return line;
+    }
     const btn = h("button", { type: "button", class: "btn line sm" }, "Tag creatives");
-    const line = h("div", { class: "an-tag" }, h("span", null, "Tag creatives to see angles, hooks and shots"), btn);
-    K.tip(line.firstChild, (s.needs_note || "Gemini labels each ad's image or video.") + " [[gemini-key]]");
+    const line = h("div", { class: "an-tag" }, h("span", null, "Tag creatives to see angles and hooks"), btn);
+    K.tip(line.firstChild, "AI labels each ad's image or video with its angle, hook and shots. [[gemini-key]]");
     btn.addEventListener("click", () => tagDialog(btn, line));
     return line;
   }
 
+  const NEEDS = { tagger: "The tagger is not in this pack", media: "Ad images or videos not saved yet", nothing: "Every recent ad is tagged" };
   async function tagDialog(btn, line) {
     btn.disabled = true;
     let st;
@@ -376,7 +384,9 @@
           { label: "Catalogue ads", value: fmt.num(st.catalogue_ads), help: "Catalogue ads show products from the feed, so there is no single image to tag." },
           { label: "Media not saved", value: fmt.num(st.no_media_ads), help: "These ads' images or videos are not on this computer yet." },
         ]),
-        h("p", { class: "an-note" }, can ? `Tags the top ${n} by spend with ${st.model}. About $${(+st.est_cost_usd).toFixed(2)} of Gemini use.` : st.needs_line)),
+        can ? h("p", { class: "an-note" }, `Tags the top ${n} by spend. About $${(+st.est_cost_usd).toFixed(2)} of AI use.`, K.help(`Model: ${st.model}.`))
+          : st.needs === "key" ? h("p", { class: "an-note" }, "Needs an AI key. ", K.setup.button("gemini", { onDone: () => { S.data.clear(); render(S.el, S.ctx, S.scope); } }))
+          : h("p", { class: "an-note" }, NEEDS[st.needs] || "Nothing to tag now", st.needs_line ? K.help(st.needs_line) : null)),
       actions: [{ label: "Close", kind: "line" },
         can ? { label: `Tag ${n} ads`, kind: "primary", onClick: async ({ close }) => {
           try { await S.ctx.api("/api/desk/creative_tags/run", { method: "POST", body: { limit: n } }); close(); watch(line); }

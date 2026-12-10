@@ -11,7 +11,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/><path d="M9 9h2"/></svg>';
   const ABOUT = {
     title: "Account history",
-    body: "What the ad accounts have done so far: spend, results and profit by month, funnel stages, products, formats, audiences, messaging, the best and worst ads, and what could have been done better. Built when a brand's data first lands; rebuild it any time. Download it as a PDF for a new buyer, agency or founder.",
+    body: "What the ad accounts have done so far, and what could be better. A PDF for a new buyer or agency.",
   };
   const ok = (v) => v !== null && v !== undefined && Number.isFinite(+v);
   const money = (v) => (ok(v) ? fmt.inr(v) : "n/a");
@@ -48,7 +48,7 @@
   async function downloadPdf() {
     const d = S.data || {};
     if (!d.has_pdf) {
-      K.toast("No PDF on this computer yet. The page is opening: use Save as PDF there.", "warn");
+      K.toast("No PDF yet. Use Save as PDF on the page.", "warn");
       openPage();
       return;
     }
@@ -103,19 +103,19 @@
 
   function dayOneCard(d) {
     return K.card({ id: "day1", title: "Five things to know on day one", span: 12,
-      help: "The front page of the report. Every number comes from the brand's own data.",
+      help: "The report's front page, from the brand's own data.",
       body: h("ol", { class: "hx-list" }, (d.day_one || []).map((p, i) => h("li", null,
         h("span", { class: "hx-k" }, String(i + 1)),
-        h("div", null, h("b", null, p.title), h("p", null, p.text))))) });
+        h("div", null, h("b", null, p.title), p.text ? K.help(p.text) : null)))) });
   }
 
   function findingsCard(d) {
     const fs = d.findings || [];
     return K.card({ id: "findings", title: "What could have been done better", span: 12,
-      help: "Ranked by the money each one touches: real losses first, then estimates, then the rest.",
+      help: "Ranked by money: real losses first, then estimates.",
       body: fs.length ? h("ol", { class: "hx-list" }, fs.map((f, i) => h("li", null,
         h("span", { class: "hx-k" }, String(i + 1)),
-        h("div", null, h("div", { class: "hx-ft" }, h("b", null, f.title), K.chip(f.area || "", "line")), h("p", null, f.text)),
+        h("div", null, h("div", { class: "hx-ft" }, h("b", null, f.title), f.text ? K.help(f.text) : null, K.chip(f.area || "", "line"))),
         ok(f.at_stake) ? h("div", { class: "hx-st" }, pl(-Math.abs(f.at_stake)), h("small", null, "at stake")) : h("span"))))
         : h("p", { class: "muted" }, "Nothing stands out.") });
   }
@@ -124,7 +124,7 @@
     const ms = d.months || [];
     const known = (d.costs || {}).known;
     return K.card({ id: "months", title: known ? "Profit after ads by month" : "Spend by month", span: 8,
-      help: known ? "Meta sales times the store's own gross profit rate for that month, minus ad spend." : "Ad spend each month.",
+      help: known ? "Meta sales times that month's gross profit rate, minus ad spend." : "Ad spend each month.",
       body: (el) => {
         const box = h("div"); el.append(box);
         if (known) K.charts.vbars(box, ms.map((m) => ({ label: mlabel(m.month), value: m.profit, tone: ok(m.profit) && m.profit < 0 ? "neg" : "pos" })),
@@ -137,7 +137,7 @@
   function stagesCard(d) {
     const rows = ((d.stages || {}).rows || []).filter((r) => ok(r.spend) && r.spend > 0);
     return K.card({ id: "stages", title: "Spend by funnel stage", span: 4,
-      help: "Each ad set placed at the top (new people), middle (warm) or bottom (visitors, cart and past buyers). How each was told is in the report.",
+      help: "Top: new people. Middle: warm. Bottom: visitors, carts and past buyers.",
       body: (el) => {
         const box = h("div"); el.append(box);
         if (!rows.length) { box.append(h("p", { class: "muted" }, "No stage data.")); return; }
@@ -158,7 +158,7 @@
 
   function previewCard() {
     return K.card({ id: "preview", title: "The full report", span: 12,
-      help: "The same page the PDF is printed from. Open it in its own window to read or print it.",
+      help: "The page the PDF is printed from. Open it to read or print.",
       tools: [h("button", { type: "button", class: "btn text sm", onclick: openPage }, "Open page")],
       body: h("iframe", { class: "hx-frame", src: `/api/desk/history/html?t=${encodeURIComponent((S.data || {}).built_at || "")}`, title: "Account history report", loading: "lazy" }) });
   }
@@ -169,22 +169,27 @@
     if (d.hidden) { K.emptyState(ROOT, { art: "calm", title: "Hidden for your role", hint: d.why }); return; }
     if (!d.built) {
       K.emptyState(ROOT, { art: "chart", title: S.busy ? "Building the report…" : "No account history report yet",
-        hint: d.error || "It is built when the brand's ad data first lands. Build it now from the data already synced.",
+        hint: d.error || "Build it from the data already synced.",
         action: S.busy ? null : { label: "Build report", onClick: rebuild } });
       return;
     }
     if (!d.has_meta) {
       ROOT.replaceChildren(header(d));
       ROOT.append(h("div", null));
-      K.emptyState(ROOT.lastChild, { art: "plug", title: "No Meta history yet", hint: d.why_empty || "Connect Meta and sync, then rebuild.",
+      const empty = K.emptyState(ROOT.lastChild, { art: "plug", title: "No Meta history yet", hint: "Connect Meta and sync, then rebuild.",
         action: { label: "Rebuild", onClick: rebuild } });
+      if (K.setup) empty.append(K.setup.button("meta", { onDone: rebuild }));
       return;
     }
     ROOT.replaceChildren(header(d));
-    K.layout(ROOT, "history", [dayOneCard(d), findingsCard(d), monthsCard(d), stagesCard(d),
-      groupCard("formats", "Formats", "Format", d.formats, "format", "Image, video, carousel and catalog ads, from each ad's saved creative or, failing that, its name."),
-      groupCard("audiences", "Audiences", "Audience", d.audiences, "audience", "Who each ad set was shown to: broad, interest, lookalike, custom, past buyers or Advantage+."),
-      previewCard()]);
+    // PRD 25: one main thing (day one); the detail tables and the full report one click away in a side panel
+    const more = K.card({ id: "more", title: "More", span: 12, help: "Each opens in a side panel.",
+      body: h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px 20px" } }, [
+        ["Formats", () => groupCard("formats", "Formats", "Format", d.formats, "format", "Image, video, carousel and catalog ads, from each ad's creative or name.")],
+        ["Audiences", () => groupCard("audiences", "Audiences", "Audience", d.audiences, "audience", "Who each ad set was shown to: broad, interest, lookalike, custom or past buyers.")],
+        ["The full report", () => previewCard()],
+      ].map(([label, make]) => K.details({ title: label, body: (b) => b.append(make()) }, label))) });
+    K.layout(ROOT, "history", [dayOneCard(d), findingsCard(d), monthsCard(d), stagesCard(d), more]);
   }
 
   async function render(el, ctx) {

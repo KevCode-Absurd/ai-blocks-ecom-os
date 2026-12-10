@@ -31,6 +31,27 @@
   const EXPAND_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4M14 2l-5 5M6 14H2v-4M2 14l5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const expandBtnHtml = (id, label = "Expand") => `<button type="button" class="sim2-expand-btn" id="${id}" title="View full screen">${EXPAND_SVG}<span>${esc(label)}</span></button>`;
 
+  /* (i) inside template HTML: info(text) leaves a placeholder that becomes a real K.help button once it is in the page
+     (PRD 25: explanations live behind the (i), not as visible sentences). */
+  const info = (text) => (text ? `<span class="sim2-i" data-sim2-help="${esc(text)}"></span>` : "");
+  function hydrateHelp(root) {
+    if (!root || root.nodeType !== 1) return;
+    const list = root.matches && root.matches("[data-sim2-help]") ? [root] : [];
+    list.push(...root.querySelectorAll("[data-sim2-help]"));
+    list.forEach((n) => {
+      const t = n.getAttribute("data-sim2-help");
+      n.removeAttribute("data-sim2-help");
+      if (window.K && K.help) n.replaceWith(K.help(t));
+      else { n.textContent = "ⓘ"; n.title = t; }
+    });
+  }
+  let helpObs = null;
+  function watchHelp() {
+    if (helpObs || !window.MutationObserver || !document.body) return;
+    helpObs = new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach(hydrateHelp)));
+    helpObs.observe(document.body, { childList: true, subtree: true });
+  }
+
   const HORIZON_PRESETS = [7, 14, 30, 60, 90, 180];
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const addDaysIso = (iso, days) => {
@@ -65,9 +86,9 @@
     below_breakeven: { label: "Below break-even", dot: "bad" },
   };
   const SPACE_GUIDE = {
-    joint: "Dots close together look similar AND performed similarly over time.",
-    sem: "Dots close together share similar visuals, product category, angle, and copy.",
-    perf: "Dots close together share similar ROAS, scale durability, and fatigue curves.",
+    joint: "Close dots look alike and performed alike.",
+    sem: "Close dots share visuals, product, angle and copy.",
+    perf: "Close dots share ROAS, staying power and fatigue.",
   };
   const bucketBadge = (b) => {
     const m = BUCKET_META[b] || { label: b || "Unknown", dot: "" };
@@ -118,6 +139,7 @@
   };
 
   function ensureCss() {
+    watchHelp();
     if (document.querySelector('link[href$="screens/simulator_v2.css"]')) return;
     const l = document.createElement("link");
     l.rel = "stylesheet";
@@ -158,7 +180,7 @@
         <label class="sim2-date-lbl">As-of date
           <input type="date" class="sim2-date-input num" id="sim-g-cut" value="${esc(cutVal)}" ${G.minDate ? `min="${esc(G.minDate)}"` : ""} ${G.maxDate ? `max="${esc(G.maxDate)}"` : ""}/>
         </label>
-        <button type="button" class="sim2-btn sm ${G.backtest ? "active" : ""}" id="sim-g-bt" title="Hold out the last 30 days to verify real out-of-sample forecast accuracy">${G.backtest ? "Backtest −30d: ON" : "Backtest −30d"}</button>
+        <button type="button" class="sim2-btn sm ${G.backtest ? "active" : ""}" id="sim-g-bt" title="Hide the last 30 days to test forecast accuracy">${G.backtest ? "Backtest −30d: ON" : "Backtest −30d"}</button>
         ${G.cutoff && !G.backtest ? '<button type="button" class="sim2-btn sm" id="sim-g-latest">Reset latest</button>' : ""}
       </div>
       <div class="sim2-date-group">
@@ -301,9 +323,9 @@
     const mode = await ensureManagerMode(api);
     const verb = action === "pause" ? "Pause" : action === "budget" ? "Update daily budget" : "Apply change";
     const modeLabels = {
-      read: "Dry run — records an audited preview plan in Log (nothing sent to Meta).",
-      draft: "Meta draft mode — stages the change via audited control queue.",
-      publish: "Live Meta mode — applies through the audited Meta connector with money gate checks.",
+      read: "Dry run: logs a preview, nothing sent to Meta.",
+      draft: "Draft mode: stages the change for review.",
+      publish: "Live mode: applies in Meta after money checks.",
     };
     const safeLine = modeLabels[mode] || modeLabels.read;
     const ctaLabel = mode === "read" ? "Record preview ticket" : (action === "pause" ? "Confirm pause" : "Confirm budget change");
@@ -327,7 +349,7 @@
             <div><dt>Target (${esc(level)})</dt><dd>${esc(entity_name || entity_id)}</dd></div>
             <div><dt>Action</dt><dd>${action === "pause" ? '<span class="sim2-neg">Pause delivery</span>' : `${esc(inr(current_budget))}/d → <b class="sim2-vio">${esc(inr(value))}/d</b>`}</dd></div>
           </div>
-          ${why ? `<p class="sim2-sub" style="color:var(--text-2)"><b>Why:</b> ${esc(why)}</p>` : ""}
+          ${why ? `<p class="sim2-sub" style="color:var(--text-2)"><b>Why</b> ${info(why)}</p>` : ""}
           <p class="sim2-takeaway" style="margin:0"><span><b>Safety mode (${esc(mode)}):</b> ${esc(safeLine)}</span></p>
         </div>`;
       },
@@ -1037,7 +1059,7 @@
         </div>
         <div class="sim2-card">
           <div class="sim2-card-hd"><h3>Selected Creative &amp; Nearest Neighbors</h3></div>
-          <div class="sim2-inspector" id="sv-insp"><p class="sim2-sub">Click any dot on the map to inspect its semantic &amp; performance neighbors and take action.</p></div>
+          <div class="sim2-inspector" id="sv-insp"><p class="sim2-sub">Click a dot to see its closest matches.</p></div>
         </div>
       </div>
     </div>`;
@@ -1156,7 +1178,7 @@
             <div class="sim2-dna-meta">
               <span>Observed <b class="sim2-pos">${esc(roas1(topGem ? topGem.roas : be))}</b></span>
               <span>Low spend <b>${esc(inr(topGem ? topGem.spend : 0))}</b></span>
-              <span>Format <b>${esc(topGem ? (topGem.format || "Mixed") : "—")}</b></span>
+              <span>Format <b>${esc(topGem ? (topGem.format || "Mixed") : "–")}</b></span>
             </div>
             <div class="sim2-dna-act">
               <button type="button" class="sim2-btn sm primary" id="dna-open-prop">Proposed campaigns →</button>
@@ -1167,7 +1189,7 @@
         ${fmts.length ? `<div class="sim2-fmt-strip">
           <div class="sim2-fmt-head">
             <h4>Brand Creative Structure · Formats &amp; Win Rates</h4>
-            <span class="sim2-sub">Click any format to filter the Vector Map · Green = above ${esc(roas1(be))} break-even</span>
+            <span class="sim2-sub">Click a format to filter the map ${info(`Green means above ${roas1(be)} break-even ROAS.`)}</span>
           </div>
           <div class="sim2-fmt-grid">
             ${fmts.map((f) => {
@@ -1203,10 +1225,10 @@
             angle: (winCluster && winCluster.label) || (topWinner && topWinner.angle) || "",
             format: (topWinner && topWinner.format) || "static",
             reference_ad: topWinner ? topWinner.name : "",
-            notes: `Clone winning creative DNA (${roas1(winCluster ? winCluster.avg_roas : topWinner.roas)} ROAS).`,
+            notes: `Clone the winner (${roas1(winCluster ? winCluster.avg_roas : topWinner.roas)} ROAS).`,
           }));
         } catch (e) {}
-        if (window.UI && UI.toast) UI.toast("Winning Creative DNA loaded — opening Creative Studio.", "ok");
+        if (window.UI && UI.toast) UI.toast("Winner loaded. Opening Creative Studio.", "ok");
         location.hash = "#creative-static";
       });
       box.querySelector("#dna-focus-leak")?.addEventListener("click", () => {
@@ -1271,7 +1293,16 @@
       if (!host.isConnected || !host.querySelector("#sv-meta")) return;
       const m = S.data.meta;
       syncDateMeta(m);
-      host.querySelector("#sv-meta").innerHTML = `Cutoff <b>${esc(m.cutoff_date)}</b> · ${esc(m.embedding_mode === "gemini" ? "Gemini 768d" : "Offline TF-IDF")}`;
+      host.querySelector("#sv-meta").innerHTML = `Cutoff <b>${esc(m.cutoff_date)}</b> · ${esc(m.embedding_mode === "gemini" ? "AI match" : "Basic match")}`;
+      const pill = host.querySelector("#sv-meta");
+      const oldSetup = host.querySelector("#sv-ai-setup");
+      if (oldSetup) oldSetup.remove();
+      if (m.embedding_mode !== "gemini" && window.K && K.setup && pill) {
+        const b = K.setup.button("gemini", { label: "Set up AI match", kind: "line", onDone: () => { ST.space.data = null; loadAndDraw(); } });
+        b.id = "sv-ai-setup";
+        const ctl = host.querySelector(".sim2-topbar .sim2-controls");
+        if (ctl) ctl.append(b); else pill.after(b);
+      }
       const ev = (S.data.explained_variance || []).map((x) => Math.round(x * 100) + "%").join(" / ");
       host.querySelector("#sv-var").textContent = `Spread ${ev}`;
       const bc = m.bucket_counts || {};
@@ -1517,7 +1548,7 @@
       <div class="sim2-topbar">
         <div class="sim2-controls">
           <div class="sim2-seg" id="lv-met">${[["roas", "ROAS"], ["revenue", "Revenue"], ["gp", "Gross profit"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${S.metric === v ? "on" : ""}">${l}</button>`).join("")}</div>
-          <span class="sim2-sub">Forecasting ${G.horizon} days ahead · change horizon or dates at the top</span>
+          <span class="sim2-sub">Forecast: ${G.horizon} days ${info("Change the window or dates at the top.")}</span>
         </div>
         <div class="sim2-controls">
           <a class="sim2-btn sm" href="#manager">Open Ads Manager →</a>
@@ -1578,7 +1609,7 @@
         await runForecast(S.selected.entity_id, S.selected.level, S.budget);
       } else {
         drawTree();
-        host.querySelector("#lv-detail").innerHTML = '<p class="sim2-sub">No campaigns spent money on this cutoff day. Pick another As-of date at the top to inspect historical runs.</p>';
+        host.querySelector("#lv-detail").innerHTML = `<p class="sim2-sub">No spend on this day ${info("Pick another as-of date at the top to see past runs.")}</p>`;
       }
     }
 
@@ -1697,9 +1728,9 @@
     }
 
     function nextActionHint(f) {
-      if (f.verdict === "holds_up") return { text: `Projected to hold above break-even over ${G.horizon}d. Safe candidate to scale budget.`, primary: "scale" };
-      if (f.verdict === "below_breakeven") return { text: `Projected below break-even (${roas(f.totals.avg_roas)} vs ${roas(f.breakeven_roas)}). Pause or cut spend and swap in fresh creatives.`, primary: "pause" };
-      return { text: `Shows creative fatigue (${((f.weights?.effective_decay || 0) * 100).toFixed(2)}%/day decay). Refresh creatives before scaling further.`, primary: "refresh" };
+      if (f.verdict === "holds_up") return { label: "Safe to scale", text: `Holds above break-even over ${G.horizon}d. Safe to raise budget.`, primary: "scale" };
+      if (f.verdict === "below_breakeven") return { label: "Pause or cut", text: `Projected ${roas(f.totals.avg_roas)} vs ${roas(f.breakeven_roas)} break-even. Cut spend and swap in fresh creatives.`, primary: "pause" };
+      return { label: "Refresh creatives", text: `Fading ${((f.weights?.effective_decay || 0) * 100).toFixed(2)}% a day. Refresh creatives before scaling.`, primary: "refresh" };
     }
 
     function drawDetail() {
@@ -1731,7 +1762,7 @@
           </div>
         </div>
         <div class="sim2-action-bar">
-          <span class="sim2-sub" style="color:var(--text-2);flex:1;min-width:200px"><b>Next action:</b> ${esc(hint.text)}</span>
+          <span class="sim2-sub" style="color:var(--text-2);flex:1;min-width:200px"><b>Next:</b> ${esc(hint.label)} ${info(hint.text)}</span>
           <div class="sim2-action-btns">
             ${canBudget && hint.primary === "scale" ? `<button type="button" class="sim2-btn sm primary" id="lv-act-scale">Scale +25% (${esc(inr(Math.round(f.current_daily_spend * 1.25)))})</button>` : ""}
             ${canBudget && hint.primary !== "scale" ? `<button type="button" class="sim2-btn sm" id="lv-act-cut">Cut −30% (${esc(inr(Math.round(f.current_daily_spend * 0.7)))})</button>` : ""}
@@ -1757,13 +1788,13 @@
         </div>
         <div>
           <div class="sim2-sub" style="display:flex;justify-content:space-between;margin-bottom:4px">
-            <span>Signal weight: <b style="color:var(--text)">${ownPct}% own history</b> (ROAS ${esc(roas(w.own_roas))}) + ${100 - ownPct}% dual-space lookalikes (${esc(roas(w.cohort_roas))})</span>
+            <span>Weight: <b style="color:var(--text)">${ownPct}% own</b> (${esc(roas(w.own_roas))}) · ${100 - ownPct}% lookalikes (${esc(roas(w.cohort_roas))}) ${info("The forecast blends this ad's own history with similar past ads.")}</span>
             <span class="num">Decay ${esc(((w.effective_decay || 0) * 100).toFixed(2))}%/d · Elasticity b=${esc((w.elasticity_b || 0).toFixed(2))}</span>
           </div>
           <div class="sim2-weight-bar"><div class="own" style="width:${ownPct}%"></div><div class="coh" style="width:${100 - ownPct}%"></div></div>
         </div>
         <div>
-          <div class="sim2-sub" style="margin-bottom:6px">Budget scaling sensitivity (${G.horizon}d)</div>
+          <div class="sim2-sub" style="margin-bottom:6px">Budget vs result (${G.horizon}d)</div>
           <div class="sim2-sweep">
             ${(f.budget_sweep || []).map((s) => `<button type="button" class="sim2-sweep-cell ${Math.abs((f.budget_mult || 1) - s.mult) < 0.05 ? "on" : ""}" data-sw="${s.daily_spend}">
               <span>${esc(s.label)} · ${esc(inr(s.daily_spend))}/d</span>
@@ -1773,7 +1804,7 @@
           </div>
         </div>
         ${(f.constituents && f.constituents.length) ? `<div>
-          <div class="sim2-sub" style="margin-bottom:6px">Constituent ads building this ${esc(f.level)} (click a row to isolate, or fix inline)</div>
+          <div class="sim2-sub" style="margin-bottom:6px">Ads in this ${esc(f.level)} ${info("Click a row to forecast one ad alone, or fix it here.")}</div>
           <div class="sim2-tbl-wrap"><table class="sim2-tbl">
             <thead><tr><th>Ad</th><th>Verdict</th><th class="r">Share</th><th class="r">Spend/d</th><th class="r">Proj ROAS</th><th class="r">${G.horizon}d Profit</th><th class="r">Action</th></tr></thead>
             <tbody>${f.constituents.map((a) => `<tr class="click" data-iso="${esc(a.entity_id)}">
@@ -1792,7 +1823,7 @@
           </table></div>
         </div>` : ""}
         ${(f.neighbors && f.neighbors.length) ? `<div>
-          <div class="sim2-sub" style="margin-bottom:6px">Most similar historical ads (Dual Vector Space)</div>
+          <div class="sim2-sub" style="margin-bottom:6px">Most similar past ads</div>
           <div class="sim2-tbl-wrap"><table class="sim2-tbl">
             <thead><tr><th>Past creative</th><th class="r">Lookalike</th><th class="r">Perf match</th><th class="r">ROAS</th><th class="r">Decay/d</th><th class="r">Spend</th></tr></thead>
             <tbody>${f.neighbors.slice(0, 5).map((n) => `<tr>
@@ -1828,7 +1859,7 @@
       bindId("lv-act-cut", () => openControlModal(api, {
         level: f.level, entity_id: f.entity_id, entity_name: f.entity_name, action: "budget",
         current_budget: f.current_daily_spend, value: Math.max(500, Math.round(f.current_daily_spend * 0.7)),
-        why: `Projected ${f.verdict.replace(/_/g, " ")} (${roas(tot.avg_roas)} over ${G.horizon}d) — trim budget 30%.`,
+        why: `Projected ${f.verdict.replace(/_/g, " ")} (${roas(tot.avg_roas)} over ${G.horizon}d). Trim budget 30%.`,
       }));
       bindId("lv-act-pause", () => openControlModal(api, {
         level: f.level, entity_id: f.entity_id, entity_name: f.entity_name, action: "pause",
@@ -1866,7 +1897,7 @@
 
     function openLiveFullscreen(f) {
       openFullscreen({
-        title: `${f.entity_name} — ${G.horizon}d Trajectory & Budget Plan`,
+        title: `${f.entity_name}: ${G.horizon}d forecast and budget`,
         subtitle: `${f.level} · Current ${inr(f.current_daily_spend)}/d · Projected ${roas(f.totals.avg_roas)} ROAS · Profit ${inr(f.totals.total_gp, { sign: true })}`,
         renderBody(body) {
           body.innerHTML = `<div class="sim2-topbar">
@@ -1974,18 +2005,18 @@
       <div class="sim2-card">
         <div class="sim2-card-hd">
           <div>
-            <h3>Upload New Creative or Campaign Batch</h3>
-            <p class="sim2-sub">Simulating for ${G.horizon} days · change horizon or end date at the top</p>
+            <h3>Upload New Creative or Campaign Batch ${info("AI scans each creative, places it among your past ads, and compares raw vs optimized results.")}</h3>
+            <p class="sim2-sub">Simulating ${G.horizon} days ${info("Change the window or end date at the top.")}</p>
           </div>
           <div class="sim2-controls">
             <label class="sim2-sub">Daily budget <input type="number" id="up-bud" class="sim2-input num" value="${S.budget}" min="500" step="500" style="width:96px"/></label>
-            <button type="button" class="sim2-btn primary" id="up-run" ${S.busy ? "disabled" : ""}>${S.busy ? "Scanning with Gemini…" : "Simulate Campaign"}</button>
+            <button type="button" class="sim2-btn primary" id="up-run" ${S.busy ? "disabled" : ""}>${S.busy ? "Scanning…" : "Simulate Campaign"}</button>
           </div>
         </div>
         <div class="sim2-drop" id="up-drop">
           <input type="file" id="up-inp" accept="image/*,video/*" multiple hidden/>
-          <div style="font-size:13px;font-weight:500;color:var(--text)">Drop 1 creative or a full campaign batch (Post + Story pairs)</div>
-          <div class="sim2-sub">Gemini 4 Neon scans each creative, maps it onto your Creative Vector Space, and compares Raw vs Account-Optimized performance</div>
+          <div style="font-size:13px;font-weight:500;color:var(--text)">Drop a creative or a batch of ads</div>
+          <div class="sim2-sub">Post and Story pairs welcome</div>
         </div>
         <div class="sim2-file-chips" id="up-chips"></div>
         <div id="up-samples-box"></div>
@@ -2031,7 +2062,7 @@
       if (!S.samples || !S.samples.length) { box.innerHTML = ""; return; }
       const pickedPaths = new Set(S.files.map((f) => f.path).filter(Boolean));
       box.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
-        <span class="sim2-sub">Quick pick from local Downloads (${S.samples.length} creatives found)</span>
+        <span class="sim2-sub">Quick pick: ${S.samples.length} files in Downloads</span>
         <div class="sim2-controls">
           <button type="button" class="sim2-btn sm" id="up-pick-1">Load 1 Creative</button>
           <button type="button" class="sim2-btn sm" id="up-pick-6">Load 6-Creative Campaign Batch</button>
@@ -2205,12 +2236,12 @@
       r.creatives.forEach((c) => (c.lookalikes || []).slice(0, 3).forEach((l) => {
         if (!seen.has(l.entity_id)) { seen.add(l.entity_id); allLks.push(l); }
       }));
-      if (!allLks.length) return "Mapped against your historical creative universe. Click Full screen to inspect neighbors.";
+      if (!allLks.length) return `Placed among your past ads ${info("Click Full screen to see the closest matches.")}`;
       const be = r.meta.breakeven_roas;
       const winners = allLks.filter((l) => (l.roas || 0) >= be).length;
       const avgRoas = allLks.reduce((s, l) => s + (l.roas || 0), 0) / allLks.length;
       const topCamp = allLks[0].campaign_name || allLks[0].entity_name || "past ads";
-      return `Closest to <b>${esc(topCamp.slice(0, 34))}</b> · <b>${winners} of ${allLks.length}</b> nearest historical ads beat break-even (avg <b class="num">${esc(roas1(avgRoas))}</b> ROAS).`;
+      return `<b>${winners} of ${allLks.length}</b> closest past ads beat break-even ${info(`Closest to ${topCamp.slice(0, 34)}. Their average ROAS is ${roas1(avgRoas)}.`)}`;
     }
 
     function drawResults() {
@@ -2308,8 +2339,7 @@
           <div class="sim2-card">
             <div class="sim2-card-hd">
               <div>
-                <h3>Account-Learned Optimizations</h3>
-                <p class="sim2-sub">Toggle levers on/off to see live impact, or click to apply each fix</p>
+                <h3>Account-Learned Optimizations ${info("Turn each fix on or off to see its effect, or apply it in Launch.")}</h3>
               </div>
               <span class="sim2-tag vio">${arrowDelta(extraRoasPct)} active</span>
             </div>
@@ -2324,15 +2354,15 @@
                     <label class="sim2-lever-chk">
                       <input type="checkbox" data-lv-tog="${esc(lkey)}" ${on ? "checked" : ""}/>
                       <span>${esc(lv.label)}</span>
+                      ${info(lv.detail)}
                     </label>
                     ${arrowDelta(on ? lv.roas_lift_pct : 0)}
                   </div>
                   <div class="sim2-lever-bar"><i style="width:${on ? Math.min(100, Math.max(8, Math.round((lv.roas_lift_pct || 0) * 5))) : 0}%"></i></div>
-                  <div class="sim2-lever-sub">${esc(lv.detail)}</div>
                   <div class="sim2-lever-foot">
-                    <span class="sim2-lever-sub" style="color:var(--text-2)">Proof: ${esc(lv.basis)}</span>
+                    <span class="sim2-lever-sub" style="color:var(--text-2)">Proof ${info(lv.basis)}</span>
                     <div class="sim2-action-btns">
-                      ${isAspect ? `<button type="button" class="sim2-btn xs" data-lv-act="studio">Generate Missing Ratio in Studio →</button>` : ""}
+                      ${isAspect ? `<button type="button" class="sim2-btn xs" data-lv-act="studio">Make Missing Size →</button>` : ""}
                       ${isBudget && opt.recommended_setup && opt.recommended_setup.recommended_daily_budget ? `<button type="button" class="sim2-btn xs" data-lv-act="snapbud" data-val="${opt.recommended_setup.recommended_daily_budget}">Use ${esc(inr(opt.recommended_setup.recommended_daily_budget))}/d</button>` : ""}
                       <button type="button" class="sim2-btn xs" data-lv-act="launch">Apply in Launch →</button>
                     </div>
@@ -2343,7 +2373,7 @@
           </div>
           <div class="sim2-card">
             <div class="sim2-card-hd">
-              <h3>${isCons ? "Meta Spend Concentration & Creative Actions" : "Gemini 4 Neon Visual Breakdown & Lookalikes"}</h3>
+              <h3>${isCons ? "Meta Spend Concentration & Creative Actions" : "AI Visual Breakdown & Lookalikes"}</h3><span id="up-ai-setup"></span>
               ${expandBtnHtml("up-exp-cards", "Expand")}
             </div>
             <div class="sim2-creative-cards">
@@ -2361,7 +2391,7 @@
                     </div>
                     ${alloc ? `<span class="sim2-tag vio num">${esc(alloc.share_pct)}% spend</span>` : ""}
                   </div>
-                  <div class="sim2-sub">${esc(sc.visual_summary || "")}</div>
+                  ${sc.visual_summary ? `<div class="sim2-sub" data-nocard="1">What the AI sees ${info(sc.visual_summary)}</div>` : ""}
                   <div class="sim2-scores num">
                     <div><span>Thumb-stop</span><b>${sc.thumb_stop_score ?? "–"}/10</b></div>
                     <div><span>Clarity</span><b>${sc.product_clarity_score ?? "–"}/10</b></div>
@@ -2379,7 +2409,7 @@
               }).join("")}
             </div>
             ${!isCons && cur.lookalikes && cur.lookalikes.length ? `<div style="margin-top:8px">
-              <div class="sim2-sub" style="margin-bottom:4px">Closest historical creatives in Vector Space</div>
+              <div class="sim2-sub" style="margin-bottom:4px">Closest past creatives</div>
               <div class="sim2-tbl-wrap"><table class="sim2-tbl">
                 <thead><tr><th>Historical ad</th><th class="r">Similarity</th><th class="r">ROAS</th><th class="r">Spend</th></tr></thead>
                 <tbody>${cur.lookalikes.slice(0, 5).map((lk) => `<tr>
@@ -2432,6 +2462,10 @@
         };
       });
 
+      const aiSlot = box.querySelector("#up-ai-setup");
+      if (aiSlot && window.K && K.setup && r.creatives.length && r.creatives.every((c) => (c.scan_source || "") === "offline_heuristic")) {
+        aiSlot.replaceWith(K.setup.button("gemini", { label: "Set up AI scan", kind: "line", onDone: () => runSim() }));
+      }
       renderUploadChartInto(box.querySelector("#up-chart"), r, cur, scale, 275);
       const upOverlay = overlayNodes.map((ov, idx) => {
         const alloc = (r.consolidated.spend_allocation || []).find((a) => a.index === idx);
@@ -2479,8 +2513,8 @@
 
       box.querySelector("#up-exp-map").onclick = () => {
         openFullscreen({
-          title: `Vector Space Placement — ${r.creatives.length} Uploaded Creative${r.creatives.length > 1 ? "s" : ""}`,
-          subtitle: "Stars (★) show your uploaded creatives; dashed lines connect to their closest historical lookalikes",
+          title: `Vector Space Placement: ${r.creatives.length} Uploaded Creative${r.creatives.length > 1 ? "s" : ""}`,
+          subtitle: "★ your uploads · dashed lines to closest past ads",
           renderBody(fsBody, { addCleanup }) {
             let dim = "quad";
             fsBody.innerHTML = `<div class="sim2-topbar">
@@ -2531,7 +2565,7 @@
 
       box.querySelector("#up-exp-cards").onclick = () => {
         openFullscreen({
-          title: `Creative Breakdown & Gemini 4 Neon Scores (${r.creatives.length} ads)`,
+          title: `Creative Breakdown & AI Scores (${r.creatives.length} ads)`,
           subtitle: `${r.horizon_days}d simulation at ${inr(r.daily_budget)}/day`,
           renderBody(fsBody) {
             fsBody.innerHTML = `<div class="sim2-creative-cards" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">
@@ -2543,9 +2577,11 @@
                     <div style="min-width:0;flex:1"><div class="sim2-node-title">${esc(c.name)}</div><div class="sim2-sub">${esc(sc.angle || "")} · ${esc(sc.model_used || c.scan_source)}</div></div>
                     ${bucketBadge(c.bucket)}
                   </div>
-                  <div class="sim2-sub">${esc(sc.visual_summary || "")}</div>
-                  ${(sc.risks && sc.risks.length) ? `<div class="sim2-sub"><b style="color:var(--neg)">Risks:</b> ${esc(sc.risks.join(" · "))}</div>` : ""}
-                  ${(sc.strengths && sc.strengths.length) ? `<div class="sim2-sub"><b style="color:var(--pos)">Strengths:</b> ${esc(sc.strengths.join(" · "))}</div>` : ""}
+                  <div class="sim2-sub">
+                    ${sc.visual_summary ? `What the AI sees ${info(sc.visual_summary)}` : ""}
+                    ${(sc.risks && sc.risks.length) ? ` · <b style="color:var(--neg)">${sc.risks.length} risks</b> ${info(sc.risks.join(". "))}` : ""}
+                    ${(sc.strengths && sc.strengths.length) ? ` · <b style="color:var(--pos)">${sc.strengths.length} strengths</b> ${info(sc.strengths.join(". "))}` : ""}
+                  </div>
                   <div class="sim2-scores num">
                     <div><span>Thumb-stop</span><b>${sc.thumb_stop_score ?? "–"}/10</b></div>
                     <div><span>Clarity</span><b>${sc.product_clarity_score ?? "–"}/10</b></div>
@@ -2599,7 +2635,7 @@
           <div class="sim2-seg" id="pr-met">
             ${[["roas", "ROAS"], ["revenue", "Revenue"], ["gp", "Gross profit"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${S.metric === v ? "on" : ""}">${l}</button>`).join("")}
           </div>
-          <span class="sim2-sub">Comparing over ${G.horizon} days · pick custom dates or 60d/90d/180d at top</span>
+          <span class="sim2-sub">Comparing ${G.horizon} days ${info("Pick other dates or windows at the top.")}</span>
         </div>
         <span class="sim2-meta-pill" id="pr-meta">Loading proposals…</span>
       </div>
@@ -2812,8 +2848,7 @@
       box.innerHTML = `
         <div class="sim2-card-hd">
           <div>
-            <h3>${esc(p.title)} <span class="sim2-tag vio">${esc(p.source_label || p.source)}</span></h3>
-            <p class="sim2-sub">${esc(p.why || "")}</p>
+            <h3>${esc(p.title)} <span class="sim2-tag vio">${esc(p.source_label || p.source)}</span> ${info(p.why || "")}</h3>
           </div>
           <div class="sim2-card-hd-r">
             ${expandBtnHtml("pr-expand", "Full screen")}
@@ -2850,7 +2885,7 @@
           <span><i class="be"></i>Break-even</span>
         </div>
         <div>
-          <div class="sim2-sub" style="margin-bottom:6px">Supporting historical creatives in this vector cluster &amp; audience</div>
+          <div class="sim2-sub" style="margin-bottom:6px">Past ads behind this idea</div>
           <div class="sim2-tbl-wrap"><table class="sim2-tbl">
             <thead><tr><th>Historical ad</th><th>Audience / Age</th><th class="r">ROAS</th><th class="r">Spend</th><th class="r">Days</th></tr></thead>
             <tbody>${(p.evidence_ads || []).map((e) => `<tr>
@@ -2876,7 +2911,7 @@
       box.querySelector("#pr-test").onclick = () => ST.nav?.switchTab("upload", { budget: Math.round(S.budget || p.recommended_daily_budget), campaignName: p.title });
       box.querySelector("#pr-expand").onclick = () => {
         openFullscreen({
-          title: `${p.title} — ${G.horizon}d Forecast vs Account Baseline`,
+          title: `${p.title}: ${G.horizon}d forecast vs baseline`,
           subtitle: `Predicted ${roas(sm.pred_roas)} vs ${roas(sm.baseline_roas)} baseline (${pct(sm.roas_lift_pct, true)} · ${inr(sm.extra_gp, { sign: true })} extra profit)`,
           renderBody(fsBody) {
             fsBody.innerHTML = `<div class="sim2-topbar">
@@ -2932,7 +2967,7 @@
      ═══════════════════════════════════════════════════════════════════════════ */
   async function renderGrowthLabTab(el, api, nav) {
     ensureCss();
-    el.innerHTML = '<div class="sim2-card"><p class="sim2-sub">Loading Creative Gallery, Fatigue Radar, Cross-Channel MER &amp; Cohort LTV…</p></div>';
+    el.innerHTML = '<div class="sim2-card"><p class="sim2-sub">Loading Growth Lab…</p></div>';
     const [gallery, fatigue, ltv, mer0] = await Promise.all([
       api("/api/desk/sim2/gallery?limit=16").catch(() => ({ items: [] })),
       api("/api/desk/sim2/fatigue-radar").catch(() => ({ alerts: [] })),
@@ -2946,8 +2981,7 @@
       <div class="sim2-card">
         <div class="sim2-card-hd">
           <div>
-            <h3>Cross-Channel Blended MER Simulator (Meta + Google + Retention)</h3>
-            <p class="sim2-sub">Shift monthly spend across channels to see diminishing-returns blended MER &amp; contribution profit.</p>
+            <h3>Blended MER Across Channels ${info("Move monthly spend between Meta, Google and retention. See blended MER and profit, with diminishing returns.")}</h3>
           </div>
           <span class="sim2-tag vio" id="lab-mer-badge">${mer0 ? `${roas(mer0.blended_mer)} Blended MER` : "Ready"}</span>
         </div>
@@ -2962,7 +2996,7 @@
       <div class="sim2-split">
         <div class="sim2-card">
           <div class="sim2-card-hd">
-            <div><h3>Creative Fatigue Early-Warning Radar</h3><p class="sim2-sub">Active ads decaying 5–7 days before breaking below profitable ROAS.</p></div>
+            <div><h3>Fatigue Early Warning ${info("Live ads fading 5 to 7 days before they drop below break-even ROAS.")}</h3></div>
             <span class="sim2-tag">${(fatigue.alerts || []).length} flagged</span>
           </div>
           ${(fatigue.alerts || []).length
@@ -2975,12 +3009,12 @@
                   <td class="r"><button type="button" class="sim2-btn xs" data-clone-name="${esc(a.name)}" data-clone-roas="${a.roas_30d}">Clone 3 Briefs</button></td>
                 </tr>`).join("")}
               </tbody></table></div>`
-            : `<p class="sim2-sub">No active winners showing severe fatigue inflection right now.</p>`}
+            : `<p class="sim2-sub">No winners fading right now.</p>`}
         </div>
 
         <div class="sim2-card">
           <div class="sim2-card-hd">
-            <div><h3>30 / 60 / 90-Day Cohort LTV Overlay</h3><p class="sim2-sub">Protects high-repeat acquisition campaigns from premature Day-1 ROAS kills.</p></div>
+            <div><h3>30 / 60 / 90-Day Cohort LTV ${info("Repeat buyers can make a weak day-1 ROAS profitable. This stops early kills.")}</h3></div>
             <span class="sim2-tag vio num">90d LTV ×${esc(ltv.ltv_90d_mult || 1.25)}</span>
           </div>
           ${(ltv.campaigns || []).length
@@ -2992,13 +3026,13 @@
                   <td class="r num sim2-pos">${esc(roas(c.ltv90_roas))}</td>
                 </tr>`).join("")}
               </tbody></table></div>`
-            : `<p class="sim2-sub">Sync store orders to overlay repeat-purchase cohort LTV multipliers.</p>`}
+            : `<div id="lab-ltv-setup"><p class="sim2-sub">No repeat-order data yet.</p></div>`}
         </div>
       </div>
 
       <div class="sim2-card">
         <div class="sim2-card-hd">
-          <div><h3>Visual Creative Gallery Wall &amp; 3s Video Hook DNA</h3><p class="sim2-sub">Lazy-loaded creative cards with 3-second hook classification and 1-click Clone &amp; Remix.</p></div>
+          <div><h3>Creative Gallery &amp; 3s Hooks ${info("Each card shows its 3-second hook type. Clone a winner into 3 new briefs.")}</h3></div>
           <span class="sim2-tag">${(gallery.items || []).length} creatives</span>
         </div>
         <div class="sim2-creative-cards">
@@ -3025,6 +3059,9 @@
         </div>
       </div>
     </div>`;
+
+    const ltvSlot = el.querySelector("#lab-ltv-setup");
+    if (ltvSlot && window.K && K.setup) K.setup.gate(ltvSlot, "shopify", { title: "No store orders yet", onDone: () => renderGrowthLabTab(el, api, nav) });
 
     function drawMer(d) {
       if (!d) return;
@@ -3077,7 +3114,7 @@
                 b.innerHTML = (res.briefs || []).map((br) => `<div style="padding:10px 12px;margin-bottom:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)">
                   <div style="font-weight:600;font-size:13px">${esc(br.title)}</div>
                   <div style="font-size:11.5px;color:var(--muted);margin:3px 0">${esc(br.format)} · ${esc(br.angle)} · CTA: ${esc(br.cta)}</div>
-                  <div style="font-size:12px">${esc(br.hypothesis)}</div>
+                  ${br.hypothesis ? `<div style="font-size:12px">Why it may work ${info(br.hypothesis)}</div>` : ""}
                 </div>`).join("");
               },
               actions: [
@@ -3109,4 +3146,5 @@
       ST.upload.result = null; ST.proposed.data = null; ST.proposed.selectedId = null;
     },
   };
+  if (document.body) watchHelp(); else addEventListener("DOMContentLoaded", watchHelp);
 })();

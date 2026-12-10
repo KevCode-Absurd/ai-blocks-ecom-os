@@ -37,6 +37,17 @@
     return el;
   }
 
+  /** a server sentence as a short line (first clause, at most n words); the full text behind a tooltip */
+  function brief(text, n = 10) {
+    const s = String(text || "").trim();
+    const first = s.split(/(?<=[.;:!?])\s/)[0].replace(/[.;:]$/, "");
+    const w = first.split(/\s+/);
+    const short = w.length > n ? `${w.slice(0, n).join(" ")}…` : first;
+    const el = h("span", null, short);
+    if (short !== s) K.tip(el, s);
+    return el;
+  }
+
   function render(el, ctx) {
     el.classList.add("shp");
     K.skeleton(el, "dashboard");
@@ -45,19 +56,16 @@
   }
 
   /* ------------------------------------------------------------ no shipping data yet */
+  // no shipping data: one Set up button (the courier); other ways (a file, the store) stay one click away in Sources.
+  // The server's option notes name keys and files, so they are not shown here.
   function empty(el, d, ctx) {
-    const e = d.empty || {};
     const box = h("div", { class: "shp-eb" });
-    K.emptyState(box, { art: "truck", title: e.title || "Connect shipping data to see where orders fail", action: { label: "Add a shipping source", onClick: () => ctx.go("sources/add/shipping") } });
-    const main = K.card({ id: "connect", title: "Shipping data", span: 8, hero: true, body: box, help: e.hint || "" });
-    const opts = K.card({ id: "ways", title: "Ways to connect", span: 4, sub: `${(e.options || []).length} options`,
-      help: `The file lands as ${(d.source && d.source.file) || "inputs/shipments.csv"}. Hover a way for what it needs.`,
-      body: h("ul", { class: "shp-ways" }, (e.options || []).map((o) => { const li = h("li", { tabindex: "0" }, h("span", { class: "shp-wi", html: ICON, "aria-hidden": "true" }), h("b", null, o.label)); K.tip(li, { title: o.label, body: o.detail }); return li; })) });
-    opts.querySelector(".card-h").append(K.details({ title: "What the file needs", body: (b) => b.append(
-      h("section", { class: "dr-sec" }, h("h3", null, "Columns"), h("div", { class: "shp-cols" },
-        (e.columns || []).map((c) => h("code", { class: (e.required || []).includes(c) ? "req" : null }, c, (e.required || []).includes(c) ? " *" : "")))),
-      h("section", { class: "dr-sec" }, h("h3", null, "Status words"), h("p", null, "Status is one of delivered, rto, returned, chargeback, in_transit or lost; a courier's own words (RTO Delivered, Returned to origin) are mapped. Names, phones and street addresses are dropped before the file lands. * = required."))) }, "Columns"));
-    K.layout(el, "shipping", [main, opts]);
+    const node = K.emptyState(box, { art: "truck", title: "No shipping data yet", hint: "See where orders fail after the sale." });
+    node.append(h("div", { class: "shp-eacts" }, K.setup.button("shiprocket", { onDone: () => render(el, ctx) }),
+      h("button", { type: "button", class: "btn text sm", onclick: () => ctx.go("sources/add/shipping") }, "Other ways")));
+    const main = K.card({ id: "connect", title: "Shipping data", span: 12, hero: true, body: box,
+      help: "Optional. Shows where orders come back, get returned or charged back, and what to change." });
+    K.layout(el, "shipping", [main]);
   }
 
   /* ------------------------------------------------------------ 1. the metric header */
@@ -89,7 +97,7 @@
     const catalog = [
       { id: "lead", name: d.lead_label || "Lead failure rate", group: "Rates", note: "Primary post-sale failure rate across finished orders",
         make: () => ({ id: "shp-lead", label: d.lead_label, value: pct(d.account_rate), sub: `${fmt.num(s[d.lead] || 0)} orders`,
-          help: "Share of finished orders that failed this way: RTO is an order that came back undelivered (return to origin)." }) },
+          help: "Share of finished orders that failed this way. RTO is an order that came back undelivered." }) },
       { id: "cod_rto", name: "COD RTO rate", group: "COD", note: "RTO rate on cash-on-delivery orders only",
         make: () => (s.cod_rto_rate != null ? { id: "shp-cod", label: "COD RTO", value: pct(s.cod_rto_rate), sub: `${fmt.num(s.cod_orders)} COD orders`,
           help: "RTO rate on cash-on-delivery orders only." } : null) },
@@ -101,7 +109,7 @@
           help: "Prepaid orders reversed through a payment dispute." } : null) },
       { id: "lost", name: "Shipping loss", group: "Loss", note: "Total money lost after the sale to RTOs, returns and chargebacks",
         make: () => ({ id: "shp-lost", label: "Lost", value: M(s.money_lost), sub: "after the sale",
-          help: "Shipping both ways on each RTO, the profit and pickup on each return, the fee and the sale on each chargeback, the product cost of each lost parcel." }) },
+          help: "Freight on RTOs, profit and pickup on returns, fee and sale on chargebacks, and lost parcels." }) },
       { id: "finished", name: "Finished orders", group: "Volume", note: "Orders that reached a final delivery or failure state",
         make: () => ({ id: "shp-fin", label: "Finished orders", num: s.finished, fmt: (v) => fmt.num(v),
           sub: s.from ? `${fmt.date(s.from)}–${fmt.date(s.to)}` : s.in_transit ? `${fmt.num(s.in_transit)} in transit` : null }) },
@@ -154,7 +162,7 @@
     const box = h("div", { class: "shp-chart" });
     const card = K.card({ id: "lead", title: `${d.lead_label} by ${useState ? "state" : "postcode area"}`, span: 8, hero: true, body: box,
       sub: `account ${pct(d.account_rate)}`,
-      help: `${d.method || ""} Red bars are clearly above the account rate (dashed line); grey bars have under ${d.min_orders} finished orders and are never flagged.` });
+      help: `Red is clearly above the account rate (dashed line). Grey has under ${d.min_orders} finished orders, never flagged.` });
     UI.charts.bars(box, rows, { fmt: pct, label: card.getAttribute("aria-label"), labelCol: useState ? "State" : "Postcode area", valueCol: d.lead_label,
       mark: { value: d.account_rate, label: `Account ${pct(d.account_rate)}` } });
     return card;
@@ -163,7 +171,7 @@
     const box = h("div");
     const S = (d.by.state || []).filter((r) => r.key !== "Unknown" && r.orders > 0).slice(0, 10);
     const card = K.card({ id: "heat", title: "RTO by state and payment", span: 4, body: box,
-      help: "RTO rate for each state, split into cash on delivery and prepaid orders. Darker is a higher rate. Hover for the orders behind each cell." });
+      help: "RTO rate per state, COD and prepaid. Darker is higher; hover for the orders." });
     if (!S.length || !S.some((r) => r.cod_orders != null)) { K.emptyState(box, { art: "chart", title: "No state or payment column" }); return card; }
     const cell = (r, cod) => { const n = cod ? +r.cod_orders || 0 : r.orders - (+r.cod_orders || 0), x = cod ? +r.cod_rto || 0 : r.rto - (+r.cod_rto || 0); return n ? [x / n, `${x} of ${n} orders`] : [null, ""]; };
     K.charts.heatmap(box, { rows: S.map((r) => r.label), cols: ["COD", "Prepaid"],
@@ -183,7 +191,7 @@
         h("thead", null, h("tr", null, [th(DIMS.find((x) => x[0] === tdim)[1], 0), th("Finished", 1, "Orders that reached an end state (not in transit)."),
           show.rto && th("RTO", 1), show.returned && th("Returned", 1), show.chargeback && th("Charged back", 1),
           th(d.lead_label, 1), th("95% range", 1, "Wilson 95% range of the rate: where the true rate likely sits."),
-          th("Lost", 1, "Shipping both ways on an RTO, the profit and pickup on a return, the fee and the sale on a chargeback."), h("th", { scope: "col" }, "Flag")].filter(Boolean))),
+          th("Lost", 1, "Freight on RTOs, profit and pickup on returns, fee and sale on chargebacks."), h("th", { scope: "col" }, "Flag")].filter(Boolean))),
         h("tbody", null, rows.slice(0, 60).map((r) => h("tr", { class: !r.enough ? "dim" : null },
           h("td", null, area(r, tdim)),
           h("td", { class: "n" }, fmt.num(r.orders)),
@@ -199,14 +207,14 @@
     const seg = K.seg(DIMS.map(([value, label]) => ({ value, label })), tdim, (v) => { tdim = v; paint(); }, { small: true, label: "Break down by" });
     paint();
     return K.card({ id: "table", title: "Where orders fail", span: 12, tools: [seg.el], body: box,
-      help: `Finished orders only. A row needs ${d.min_orders} finished orders before it can be flagged; Higher or Lower means the whole 95% range sits above or below the account's ${pct(d.account_rate)}.` });
+      help: `Finished orders only. A row needs ${d.min_orders} to be flagged against the account's ${pct(d.account_rate)}.` });
   }
 
   /* ------------------------------------------------------------ 4. courier, campaigns, money lost */
   function courierCard(d) {
     const box = h("div"), cour = (d.by.courier || []).filter((r) => r.key !== "Unknown");
     const card = K.card({ id: "courier", title: "By courier", span: 4, body: box,
-      help: "The same rate per courier; red is clearly above the account. Worth a word with that courier, or moving the worst pincodes to another." });
+      help: "The same rate per courier; red is clearly above the account." });
     if (!cour.length) { K.emptyState(box, { art: "truck", title: "No courier column" }); return card; }
     UI.charts.bars(box, cour.slice(0, 8).map((r) => ({ label: r.label, value: r.rate, color: !r.enough ? "var(--s3)" : r.flag === "high" ? "var(--neg)" : "var(--c1)", title: `${fmt.num(r.orders)} finished` })),
       { fmt: pct, mark: { value: d.account_rate }, label: "Rate by courier", labelCol: "Courier", valueCol: d.lead_label });
@@ -215,7 +223,7 @@
   function campaignCard(d) {
     const box = h("div"), camp = d.campaign_into_flagged || [];
     const card = K.card({ id: "campaigns", title: "Campaigns into flagged areas", span: 4, body: box,
-      help: "For each Meta campaign (matched from the order's utm_campaign), the share of its finished orders that went to a flagged state or postcode area." });
+      help: "For each Meta campaign, the share of its finished orders that went to a flagged area." });
     if (!camp.length) { K.emptyState(box, { art: "calm", title: (d.by.campaign || []).length > 1 ? "No campaign leans into a flagged area" : "Orders carry no utm_campaign" }); return card; }
     UI.charts.bars(box, camp.map((c) => ({ label: c.campaign, value: c.share, title: `${fmt.num(c.orders)} orders` })), { fmt: pct, label: "Share of orders into flagged areas", labelCol: "Campaign", valueCol: "Share" });
     return card;
@@ -237,7 +245,7 @@
     const P = d.proposals || {}, M = money(cur);
     const meta = P.meta || {}, tk = meta.tickets || [];
     const toMeta = K.card({ id: "to-meta", title: "To Meta", span: 4, sub: tk.length ? `${tk.length} proposals` : "none",
-      help: `Location changes are proposals for your yes in Actions: nothing changes in Meta until you approve, and the agent never uploads a list. ${(P.capi || {}).text || ""}`,
+      help: `Location changes wait for your yes in Actions. Nothing changes in Meta until you approve. ${(P.capi || {}).text || ""}`.trim(),
       body: (b) => {
         if (tk.length) b.append(h("ul", { class: "shp-tk" }, tk.map((t) => { const li = h("li", null, h("span", { class: "shp-fl" }, h("i", { class: t.kind === "exclude" ? "bad" : "mid" }), t.kind === "exclude" ? "Exclude" : "Bid down"),
           h("b", null, t.change_text), h("span", { class: "num muted" }, `${M(t.gp_at_stake_per_month)}/mo`)); K.tip(li, `${t.why} (${t.ticket_id})`); return li; })),
@@ -247,7 +255,7 @@
       } });
     const st = P.store || {};
     const toStore = K.card({ id: "to-store", title: "To the store", span: 4, sub: (st.rows || []).length ? `${st.rows.length} COD-off pincodes` : "none",
-      help: `${st.text || ""} Pincodes with ${st.min_orders || 10}+ COD orders whose RTO rate is clearly above the store's COD average.`,
+      help: st.text || `Pincodes with ${st.min_orders || 10}+ COD orders and RTO clearly above your COD average.`,
       body: (b) => {
         if (!(st.rows || []).length) { K.emptyState(b, { art: "calm", title: "No pincode to switch" }); return; }
         const box = h("div");
@@ -257,8 +265,8 @@
         if (st.has_csv) b.append(h("a", { class: "btn line sm", href: "/api/shipping/cod_off.csv", download: "" }, "Download CSV"));
       } });
     const toBuyers = K.card({ id: "to-buyers", title: "To the media buyers", span: 4, sub: `${(d.say || []).length} lines`,
-      help: "These lines go in the daily report and the always-on message. Messages are held while the brand's sending switch is off.",
-      body: (b) => ((d.say || []).length ? b.append(h("ul", { class: "shp-say-l" }, d.say.map((x) => h("li", null, x)))) : K.emptyState(b, { art: "calm", title: "Nothing to tell them today" })) });
+      help: "These lines go in the daily report. Messages wait while sending is off.",
+      body: (b) => ((d.say || []).length ? b.append(h("ul", { class: "shp-say-l" }, d.say.map((x) => h("li", null, brief(x))))) : K.emptyState(b, { art: "calm", title: "Nothing to tell them today" })) });
     return [toMeta, toStore, toBuyers];
   }
 
@@ -272,5 +280,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "shipping", label: "Shipping", icon: ICON, render, keywords: "rto ndr courier pincode zip chargeback returns delivery cod",
-    about: "Where orders fail after the sale: return-to-origin (RTO), returns and chargebacks by state, pincode, courier and payment mode, and what to do about it. Needs shipping data; everything here is a proposal." });
+    about: "Where orders fail after the sale (RTO, returns, chargebacks) by state, pincode, courier and payment. Proposals only." });
 })();

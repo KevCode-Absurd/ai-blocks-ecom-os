@@ -12,7 +12,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="13.5" height="13" rx="2.5"/><path d="m16.5 10 4.5-2.7v9.4L16.5 14z"/></svg>';
   const ABOUT = {
     title: "Video Ads Pipeline",
-    body: "Build 9:16 video ads across 6 structured stages: Script, Avatar, Visual Style, Character Sheets, 5-second Storyboard Beats, and AI Video Prompts & Clip Render.",
+    body: "Build 9:16 video ads in 6 steps, from script to 5-second beats and clip prompts.",
   };
 
   const STAGES = [
@@ -327,7 +327,9 @@
       if (res.ok) {
         K.toast(`Beat ${beatIdx + 1} ${res.status === "queued" ? "queued" : "rendered"} via ${res.provider}.`, "ok");
       } else if (res.status === "missing_api_key") {
-        K.toast(res.error || "API key not configured; prompt ready to copy.", "warn");
+        K.toast("Not set up yet. Prompt ready to copy.", "warn", S.activeModel === "veo3"
+          ? { action: { label: "Set up", onClick: () => K.setup.open("gemini", { onDone: async () => { await reloadState(proj.id); draw(); } }) } }
+          : undefined);
       } else {
         K.toast(res.error || "Clip render failed", "err");
       }
@@ -349,7 +351,7 @@
         body: { project_id: proj.id },
       });
       await reloadState(proj.id);
-      K.toast(`Staged video '${proj.title}' to Launch Studio (draft ${res.draft_id}).`, "ok", {
+      K.toast(`Sent '${proj.title}' to Launch Studio.`, "ok", {
         action: {
           label: "Open Launch →",
           onClick: () => {
@@ -426,7 +428,7 @@
       ta.addEventListener("input", () => { S.newRawScript = ta.value; });
       extraField = h("label", { class: "cvd-fl" }, h("span", null, "Spoken Script"), ta);
     } else if (S.newMode === "from_idea") {
-      const ta = h("textarea", { class: "cvd-ta", style: { minHeight: "100px" }, placeholder: "Paste idea JSON or type a hook / angle to convert into a 6-stage video project..." });
+      const ta = h("textarea", { class: "cvd-ta", style: { minHeight: "100px" }, placeholder: "Type a hook or angle, or paste idea JSON..." });
       ta.value = S.newIdeaText;
       ta.addEventListener("input", () => { S.newIdeaText = ta.value; });
       extraField = h("label", { class: "cvd-fl" }, h("span", null, "Idea Hook or Campaign JSON"), ta);
@@ -484,11 +486,11 @@
                 proj ? h("button", { type: "button", class: "btn line sm", onclick: () => useHookLine(hk.spoken_line) }, "Use as opening") : null)))));
       }))
       : h("p", { class: "muted", style: { margin: "0", fontSize: "12.5px" } },
-        "Twelve opening lines for the first 3 seconds, split across visual, voiceover, creator and pattern-break styles. All from your brand files.");
+        "Twelve opening lines for the first 3 seconds.");
     return K.card({
       id: "cvd-hook-pack",
       title: "Hook pack",
-      help: "Different ways to open a video. Test several openings on the same body to find the one that stops the scroll.",
+      help: "Visual, voiceover, creator and pattern-break openings from your brand files. Test several on one body.",
       span: 12,
       sub: pack ? `${noEmDash(pack.product || "")}${pack.avatar ? ` · ${noEmDash(pack.avatar)}` : ""}` : "",
       tools: [btn],
@@ -564,13 +566,13 @@
           ? h("div", { class: "cvd-beats-sum" },
             h("div", { class: "cvd-spine-h" },
               h("strong", null, "5-beat spine"),
-              K.help("Hook, Setup, Demo, an honest Turn that underclaims, and a soft call to action. Each beat shows if its words fit its seconds at a natural talking pace.")),
+              K.help("Hook, Setup, Demo, an honest Turn, and a soft call to action. Each beat checks its words fit its seconds.")),
             ...spine.map((b) => h("div", { class: ["cvd-beat-sum-row", b.fits_time === false && "long"] },
               h("b", null, noEmDash(b.label || b.beat)),
               h("span", { class: "cvd-beat-t num" }, b.time_range || ""),
               h("span", null, noEmDash(b.spoken_line || "")),
               b.fits_time === false
-                ? h("small", { class: "cvd-beat-warn" }, `Too long to say in ${b.seconds}s: ${b.spoken_words} words, aim for ${b.max_words} or fewer.`)
+                ? h("small", { class: "cvd-beat-warn" }, `Too long: ${b.spoken_words} words, aim for ${b.max_words}`)
                 : null)))
           : h("div", { class: "cvd-beats-sum" },
             ["Hook", "Setup", "Demo", "Turn", "CTA"].filter((k) => outline[k]).map((k) =>
@@ -600,7 +602,7 @@
       id: "cvd-s2-avatar",
       title: "Stage 2: Select or Upload Creator Avatar",
       span: 12,
-      sub: "Uploaded photos persist under outputs/creative_desk/avatars/ and lock into Character Sheets",
+      sub: "Uploaded photos are saved and used in Character Sheets",
       tools: [
         h("button", { type: "button", class: "btn primary sm", onclick: () => { S.activeStage = 3; draw(); } }, "Next: Visual Style →"),
       ],
@@ -640,7 +642,7 @@
       id: "cvd-s3-style",
       title: "Stage 3: Choose Visual Style Bible (7 Presets)",
       span: 12,
-      sub: "Automatically updates Character Sheets, 5s Beat Storyboard, and Model Prompts",
+      sub: "Updates sheets, storyboard and prompts",
       tools: [
         h("button", { type: "button", class: "btn primary sm", onclick: () => { S.activeStage = 4; draw(); } }, "Next: Character Sheets →"),
       ],
@@ -671,7 +673,7 @@
       id: "cvd-s4-sheets",
       title: "Stage 4: Character & Prop Consistency Sheets",
       span: 12,
-      sub: "Locked tokens keep face, wardrobe, and product geometry identical across every 5s beat",
+      sub: "Keeps face, outfit and product the same in every beat",
       tools: [
         h("button", {
           type: "button",
@@ -702,9 +704,9 @@
     const beats = S.storyboardDraft || (proj.stages && proj.stages.storyboard) || [];
     return K.card({
       id: "cvd-s5-story",
-      title: `Stage 5: 5-Second Beat Timeline (${beats.length} contiguous beats, 0-${beats.length * 5}s)`,
+      title: `Stage 5: ${beats.length} beats of 5 seconds (0-${beats.length * 5}s)`,
       span: 12,
-      sub: "Every shot, camera move, action, VO, overlay text, and SFX maps cleanly to a 5s generation window",
+      sub: "One shot, line and sound per 5-second clip",
       tools: [
         h("button", {
           type: "button",
@@ -759,8 +761,12 @@
       : perBeat.map((pb, i) => `--- Beat ${i + 1} (${pb.time_range} | ${pb.conversion_role}) ---\n${pb[S.activeModel] || pb.seedance || ""}`).join("\n\n");
 
     const provStatus = provs[S.activeModel]
-      ? K.chip(`${MODELS.find((m) => m.value === S.activeModel)?.label} key ready`, "good")
-      : K.chip("No API key (copy prompts)", "attention");
+      ? K.chip(`${MODELS.find((m) => m.value === S.activeModel)?.label} ready`, "good")
+      : (S.activeModel === "veo3"
+        ? K.setup.button("gemini", { label: "Set up Veo", kind: "line", onDone: async () => { await reloadState(proj.id); draw(); } })
+        : h("span", { style: { display: "inline-flex", alignItems: "center", gap: "4px" } },
+          K.chip("Prompts only", "attention"),
+          K.help("No render service for this model yet. Copy the prompts into its own app.")));
 
     const p6Sub = `${noEmDash(p6.aspect_ratio || (activePlat === "google" ? "16:9 / 9:16 Shorts" : "9:16 vertical"))} · ${beats.length} x 5s beats · ${noEmDash(PLATFORM_HINTS[activePlat] || "3s Meta hook")}`;
 

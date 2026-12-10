@@ -25,13 +25,13 @@
         { id: "rp-calls", label: "Calls scored", value: String(D.team.calls), sub: "every rep" },
       ],
       tools: noteBtn ? [noteBtn] : [],
-    }), h("p", { class: "crm-note", role: "note" }, "Sorted by name. Use this page to pick one thing to practise next, not to rank people. Scores rest on the rubric in Learning, and every score points to a line in the call."));
+    }), h("p", { class: "crm-note", role: "note" }, "For practice, not ranking. ", K.help("Sorted by name. Pick one thing to practise next. Every score rests on the rubric and a line in the call.")));
 
     if (!D.reps.length) {
       const box = h("div");
       K.emptyState(box, { art: "inbox", title: all ? "No reps yet" : "No calls of yours yet",
-        hint: all ? "Add your reps (name and email) in CRM settings, or add demo data on Calls. Cards fill in as calls are scored." :
-          "Your card fills in once your calls are uploaded or pulled and your email is on your rep in CRM settings.",
+        hint: all ? "Add reps in CRM settings, or demo data on Calls." :
+          "Fills in once your calls are in.",
         action: { label: "Open Calls", href: "#crm-calls" } });
       el.append(box);
       return;
@@ -66,7 +66,7 @@
         h("span", { class: "crm-vs-bar", "aria-label": `${c.title}: ${c.rep.toFixed(1)} of 5, team ${c.team !== null && c.team !== undefined ? c.team.toFixed(1) : "-"}` },
           h("i", { style: { width: `${(100 * c.rep) / 5}%` } }), c.team !== null && c.team !== undefined ? h("b", { style: { left: `${(100 * c.team) / 5}%` }, title: "Team average" }) : null),
         h("span", { class: "num crm-small" }, c.rep.toFixed(1)))));
-      const closedNote = r.closed < 5 ? `Only ${r.closed} closed ${r.closed === 1 ? "deal" : "deals"}: too few deals to read much into this yet.` : `${r.won} won of ${r.closed} closed.`;
+      const closedNote = r.closed < 5 ? `Only ${r.closed} closed ${r.closed === 1 ? "deal" : "deals"}: too few to read yet.` : `${r.won} won of ${r.closed} closed.`;
       const win = h("div", { class: "crm-form" },
         r.win_by_score.length ? h("table", { class: "t crm-t" }, h("thead", null, h("tr", null, h("th", null, "Call score"), h("th", { class: "n" }, "Deals"), h("th", { class: "n" }, "Won"))),
           h("tbody", null, r.win_by_score.map((b) => h("tr", null, h("td", null, b.bucket), h("td", { class: "n num" }, String(b.n)), h("td", { class: "n num" }, b.rate === null ? "-" : `${b.rate}%`))))) : null,
@@ -87,7 +87,7 @@
     K.layout(el, "crm-reps", cards, { edit: false });
 
     function digest() {
-      UI.drawer({ title: "Weekly coaching note", sub: "A draft to read out or paste into your team chat. Nothing is sent.", body: async (b) => {
+      UI.drawer({ title: "Weekly coaching note", sub: "A draft for your team chat. Nothing is sent.", body: async (b) => {
         b.classList.add("crm-form");
         try {
           const r = await C.get("digest");
@@ -102,5 +102,5 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "crm-reps", label: "Coaching", icon: ICON, render, keywords: "crm reps coaching scorecards sales team talk ratio win rate agency",
     when: (s) => !!(s.brand && s.brand.install === "agency"),
-    about: "One coaching card per salesperson: the two things to work on next, clips of teammates doing them well, and the trend." });
+    about: "One coaching card per rep: two things to work on, clips of teammates doing them well, and the trend." });
 })();

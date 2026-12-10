@@ -81,8 +81,7 @@
       const money = h("select", { class: "field ppl-sel", "aria-label": "Who can see costs and profit" },
         MONEY.map(([r, l]) => h("option", { value: r, selected: r === (P.money_visible_to || "viewer") || null }, l)));
       money.addEventListener("change", () => act("settings", { money_visible_to: money.value }, `Costs and profit: ${MONEY.find((m) => m[0] === money.value)[1].toLowerCase()}.`).catch(() => {}));
-      const moneyBox = h("label", { class: "ppl-money" }, h("b", null, "Who can see costs and profit"), money,
-        h("small", { class: "muted" }, "Product costs, margins and profit. Everyone else still sees spend, sales and ROAS."));
+      const moneyBox = h("label", { class: "ppl-money" }, h("b", null, "Who can see costs and profit", K.help("Product costs, margins and profit. Everyone else still sees spend, sales and ROAS.")), money);
 
       const pause = h("span");
       UI.charts.toggle(pause, { on: P.editor_can_pause, label: "Editors may pause and turn on ads", onChange: (on) => act("settings", { editor_can_pause: on }, on ? "Editors may now pause and turn on ads." : "Only the owner pauses and turns on ads.") });
@@ -99,16 +98,16 @@
           { id: "pp-pause", label: "Editors pause ads", value: P.editor_can_pause ? "Yes" : "No", sub: P.editor_can_pause ? "editors may pause" : "owner only", help: "Whether editors may pause and turn on ads. Everything else that touches Meta stays owner-only." },
           { id: "pp-pc", label: "This computer", value: P.require_key_on_localhost ? "Link" : "Owner", sub: P.require_key_on_localhost ? "needs an owner link" : "opens as owner", help: "Off: anyone at this computer is the owner. On: even this computer needs a link." },
           { id: "pp-money", label: "Costs and profit", value: { viewer: "Everyone", editor: "Editor+", guide: "Guide+", owner: "Owners" }[P.money_visible_to] || "Everyone", sub: n ? `${P.people.filter((p) => p.sees_money).length} of ${n} see them` : "who can see them",
-            help: "Who sees product costs, margins and profit. For everyone else the console takes those numbers out; owners always see them." },
+            help: "Who sees product costs, margins and profit. Owners always see them." },
         ],
         action: { label: "Add a person", onClick: () => { email.scrollIntoView({ behavior: "smooth", block: "center" }); email.focus(); } },
       }));
       K.layout(el, "people", [
         K.card({ id: "people", title: "People and access", span: 8, sub: n ? `${n}` : null,
-          help: "Each person opens the console with their own link. The key in the link is shown once; only its hash is kept in " + P.file + ". Every change they make is logged with their email.",
+          help: "Each person gets their own link, shown once. Every change they make is logged with their email.",
           body: h("div", { class: "ppl-body" }, list, h("div", { class: ["ppl-add", M && "mods"] }, email, role, addModsBtn, add)) }),
         K.card({ id: "switches", title: "Switches", span: 4,
-          help: "Turn on the second switch only after you have an Owner link for yourself; the console refuses otherwise.",
+          help: "Make yourself an Owner link before you turn on the last switch.",
           body: h("div", { class: "ppl-sw" }, moneyBox, pause, reqKey) }),
         ladderCard(h, K, P.roles, P.matrix, "owner", byRole),
         matrixCard(),
@@ -174,7 +173,7 @@
         title,
         body(b) {
           b.append(h("div", { class: "ppl-modpick" },
-            h("p", { class: "muted ppl-small" }, "They see only the ticked modules in the menu, and the console refuses the rest. Workspace, Modules and People always stay open. Roles still decide what they may change."),
+            h("p", { class: "muted ppl-small" }, "They see only the ticked modules.", K.help("The console refuses the rest. Workspace, Modules and People always stay open. Roles still decide what they may change.")),
             h("label", { class: "ppl-mod ppl-modall" }, allBox, h("b", null, "Every module"), count),
             h("div", { class: "ppl-modgs" }, groups)));
         },
@@ -213,7 +212,7 @@
       const box = h("code", { class: "ppl-link" }, link);
       UI.modal({
         title: `Link for ${who}`,
-        body: (b) => b.append(h("p", {}, "Shown once. Copy it now and send it to them privately; anyone with it gets their role."), box),
+        body: (b) => b.append(h("p", {}, "Shown once. Send it to them privately.", K.help("Anyone with this link gets their role.")), box),
         actions: [{ label: "Done", kind: "line" }, { label: "Copy link", kind: "primary", onClick: async () => {
           try { await navigator.clipboard.writeText(link); UI.toast("Copied the link.", "ok"); }
           catch { const r = document.createRange(); r.selectNodeContents(box); const s = getSelection(); s.removeAllRanges(); s.addRange(r); UI.toast("Selected: press Ctrl+C to copy.", "warn"); }
@@ -226,7 +225,7 @@
       const by = {};
       for (const m of P.matrix) (by[m.role] = by[m.role] || []).push(m);
       return K.card({ id: "matrix", title: "What each change needs", span: 12,
-        help: "The lowest role that may make each change. A higher role can do everything below it. Every screen can be seen by every role, except costs and profit when you hide them; a change not listed is owner-only. Hover a change for what it does.",
+        help: "The lowest role that may make each change. A change not listed is owner-only. Hover one for what it does.",
         body: h("div", { class: "ppl-mx" }, ROLES.map((r) => h("div", { class: "ppl-mx-c" },
           h("div", { class: "ppl-mx-h" }, h("b", {}, label(r)), h("span", { class: "num muted" }, String((by[r] || []).length))),
           (by[r] || []).length ? h("div", { class: "ppl-mx-l" }, (by[r] || []).map((m) => K.tip(h("code", { class: "ppl-rt" }, m.route), m.what)))
@@ -243,7 +242,7 @@
     const cum = R.map((r) => (acc += own[r.role] || 0));
     const max = Math.max(1, ...cum);
     return K.card({ id: "roles", title: "Roles", span: 12,
-      help: "Each role can do everything the one before it can, and more. The bar is how many kinds of change it may make. Hover a role for what it can do.",
+      help: "Each role can do all the one before it can, and more. The bar counts kinds of change.",
       body: h("ol", { class: "ppl-ladder" }, R.map((r, i) => {
         const li = h("li", { class: ["ppl-step", r.role === cur && "cur"] },
           h("span", { class: "ppl-step-n num" }, String(i + 1)),
@@ -259,5 +258,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "people", label: "People", icon: ICON, render, keywords: "access roles links team",
-    about: "Who can open this console, with which role, and what each role may change. Each person gets their own link." });
+    about: "Who can open this console, with which role, and what each role may change." });
 })();

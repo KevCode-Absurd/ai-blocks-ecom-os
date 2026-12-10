@@ -35,7 +35,7 @@
   }
 
   /* ------------------------------------------------------------------ metric header */
-  function header(d) {
+  function header(d, tools) {
     const w30 = d.windows["30"], w7 = d.windows["7"], D = d.daily || [], lab = D.map((r) => r.date), f = d.flag || {};
     const utm = w30.overclaim_basis === "utm";
     const metaSpend30 = ok(w30.total_spend) && ok(w30.meta_share) ? +w30.total_spend * +w30.meta_share : (d.only_meta && ok(w30.total_spend) ? +w30.total_spend : null);
@@ -45,7 +45,7 @@
       { id: "mer", name: "Blended MER", group: "Return", note: "All store sales ÷ all ad spend (30d)",
         make: () => ({ id: "mx-mer", label: K.term("mer"), value: fmt.roas(w30.mer, { exact: true }), delta: ch(w7.mer, w30.mer), deltaTitle: "last 7 days vs the last 30",
           sub: `7d ${fmt.roas(w7.mer, { exact: true })}`, spark: D.map((r) => r.mer_7d), labels: lab, sparkFmt: (v) => fmt.roas(v, { exact: true }),
-          help: `Everything the store sold ÷ everything spent on ads, last 30 days${d.only_meta ? " (only Meta is connected, so all ad spend is Meta)" : ""}. It does not care which channel claims a sale, so it cannot double count.` }) },
+          help: `All store sales ÷ all ad spend, last 30 days${d.only_meta ? " (only Meta connected)" : ""}. It cannot double count a sale.` }) },
       { id: "spend", name: "Total ad spend", group: "Spend", note: "All connected ad channels over 30 days",
         make: () => ({ id: "mx-spend", label: K.term("spend"), num: w30.total_spend, fmt: (v) => fmt.inr(v), good: "none", delta: ch(w7.total_spend / 7, w30.total_spend / 30), deltaTitle: "daily average, last 7 days vs the last 30",
           sub: d.only_meta ? "30d · Meta" : `30d · Meta ${fmt.pct(w30.meta_share)}`, spark: D.map((r) => r.total_spend), labels: lab }) },
@@ -55,7 +55,7 @@
       { id: "cac", name: "Blended CAC", group: "Efficiency", note: "All ad spend ÷ new customers (30d)",
         make: () => ({ id: "mx-cac", label: "Blended CAC", value: ok(w30.blended_cac) ? fmt.inr(w30.blended_cac) : "—",
           sub: ok(w30.blended_cac) ? `${fmt.num(w30.new_customers)} new${w30.cac_partial ? " · partial" : ""}` : "few buyer ids",
-          help: `All ad spend ÷ new buyers (first ever order in the window). ${Math.round((w30.customer_coverage || 0) * 100)}% of the last 30 days' orders carry a buyer id${w30.cac_partial ? ", so new buyers are undercounted and this reads high" : ""}.` }) },
+          help: `All ad spend ÷ first-time buyers. ${Math.round((w30.customer_coverage || 0) * 100)}% of orders carry a buyer id${w30.cac_partial ? ", so this reads high" : ""}.` }) },
       { id: "claim", name: "Meta claim ratio", group: "Attribution", note: "Meta claimed sales vs store or tagged sales",
         make: () => ({ id: "mx-claim", label: "Meta claims", value: ratio(w30.overclaim_ratio), delta: ch(w7.overclaim_ratio, w30.overclaim_ratio), good: "none", deltaTitle: "last 7 days vs the last 30",
           sub: utm ? "of tagged sales" : "of store sales", spark: D.map((r) => r.overclaim_7d), labels: lab, sparkFmt: ratio,
@@ -106,6 +106,7 @@
       defaults: ["mer", "spend", "store", "cac", "claim"],
       max: 10,
       catalog,
+      tools,
       more: { title: "How the blend is worked out", body: (b) => b.append(...Object.entries(d.basis || {}).map(([k, v]) =>
         h("section", { class: "dr-sec" }, h("h3", null, k === "store_revenue" ? "Store sales" : k === "meta" ? "Meta's numbers" : k === "new_customer" ? "New buyer" : k), h("p", null, v))),
         h("section", { class: "dr-sec" }, h("h3", null, "Data"), h("p", null, `To ${fmt.date(d.as_of, { year: true })}. ${d.note || ""}`))) },
@@ -128,21 +129,22 @@
     const seg = K.seg([{ value: "trend", label: "Daily" }, { value: "line", label: "7-day" }, { value: "sales", label: "Sales vs spend" }], cur,
       (v) => { cur = v; window.UI.store.set("aib-mix-mer", v); views[v](); }, { small: true, label: "MER view" });
     const card = K.card({ id: "mer", title: d.only_meta ? "MER · Meta only" : "Blended MER", sub: `${D.length}d`, span: 8, hero: true, tools: [seg.el], body: box,
-      help: "MER: everything the store sold ÷ everything spent on ads. Daily: bars are each day, the line is the 7-day rolling average and the band ±1 standard deviation. 7-day: MER on 7-day totals. Sales vs spend: both on 7-day totals." });
+      help: "All store sales ÷ all ad spend. Daily shows each day with a 7-day average; the other views use 7-day totals." });
     views[cur]();
     return card;
   }
 
   /* ------------------------------------------------------------------ 2. spend share */
-  function shareCard(d) {
+  function shareCard(d, reload) {
     const on = d.spend_mix.filter((r) => r.connected && ok(r.spend_30)), off = d.spend_mix.filter((r) => !r.connected);
     const total = on.reduce((a, r) => a + +r.spend_30, 0);
     const ring = h("div");
     K.charts.donut(ring, on.map((r) => ({ name: r.label, value: r.spend_30 })), { center: fmt.inr(total), sub: "30 days", fmt: (v) => fmt.inr(v), size: 132, label: "Ad spend by channel, last 30 days" });
     const list = off.length ? h("ul", { class: "mx-off", "aria-label": "Channels not connected" }, off.map((r) => h("li", null, dot("off", r.label),
-      h("a", { href: "#mix", class: "lnk", onclick: (e) => { e.preventDefault(); const t = document.getElementById(r.channel === "google_ads" ? "mx-src-google_ads" : "mx-src-channel_csv"); if (t) { t.scrollIntoView({ behavior: "smooth", block: "start" }); t.open = true; } } }, "Set up")))) : null;
+      r.channel === "google_ads" ? K.setup.button("google_ads", { kind: "text", onDone: reload })
+        : h("a", { href: "#mix", class: "lnk", onclick: (e) => { e.preventDefault(); openSources(d, reload); } }, "Add by CSV")))) : null;
     return K.card({ id: "share", title: "Spend share", span: 4, sub: `${on.length}/${d.spend_mix.length} connected`, body: h("div", { class: "mx-share" }, ring, list),
-      help: "Where the ad money went in the last 30 days. Meta comes from the Meta pull; Google Ads from its API or a CSV; TikTok, Snapchat, affiliates and influencers from the channel CSV." });
+      help: "Where the ad money went in the last 30 days, by channel." });
   }
 
   /* ------------------------------------------------------------------ 3. spend by week */
@@ -179,7 +181,7 @@
     if (!views[cur]) cur = "line";
     const seg = K.seg([{ value: "line", label: "7-day" }, { value: "dots", label: "By day" }], cur, (v) => { cur = v; window.UI.store.set("aib-mix-claim", v); views[v](); }, { small: true, label: "Claim view" });
     const card = K.card({ id: "claim", title: "Meta says vs the store", span: 8, sub: f.moved ? `moved ${f.change_pct > 0 ? "+" : "−"}${Math.abs(f.change_pct)}%` : "steady", tools: [seg.el], body: box,
-      help: "Meta counts a sale when someone saw or clicked an ad before buying, at the account's attribution setting. The store counts every real order once. The gap is what other channels, or no ad, brought. By day: one dot a day." });
+      help: "Meta counts sales after an ad view or click. The store counts each real order once. The gap came from elsewhere." });
     views[cur]();
     return card;
   }
@@ -201,58 +203,59 @@
         row("Meta purchases", fmt.num(w7.meta_claimed_purchases), fmt.num(w30.meta_claimed_purchases)),
         row("Store orders", fmt.num(w7.store_orders), fmt.num(w30.store_orders)),
         row(utm ? "Over-claim (÷ tagged)" : "Claim ÷ all sales", ratio(w7.overclaim_ratio), ratio(w30.overclaim_ratio),
-          utm ? "Meta's claimed sales ÷ the sales the store tags as Meta. UTMs miss some real ad sales (views, other devices), so a little above 1× is normal." : "With no UTMs on the orders, Meta's claim is set against everything the store sold."),
+          utm ? "Meta's claim ÷ sales the store tags as Meta. A little above 1× is normal." : "With no UTMs on the orders, Meta's claim is set against everything the store sold."),
         row("Claimed by no channel", fmt.inr(w7.unclaimed_revenue), fmt.inr(w30.unclaimed_revenue), "Store sales minus what every channel claims: organic, direct, repeat buyers, word of mouth."),
         ok(w30.organic_revenue) ? row("Organic or email", fmt.inr(w7.organic_revenue), fmt.inr(w30.organic_revenue)) : null)));
     const mt = d.meta_totals_check || {};
     const attr = dot(mt.status === "green" ? "ok" : mt.status === "gap" ? "bad" : "off", mt.status === "green" ? "Meta totals match" : mt.status === "gap" ? "Meta totals gap" : "Not checked");
     K.tip(attr, `${mt.note || ""} Attribution: ${d.meta_attribution && d.meta_attribution !== "default" ? d.meta_attribution : "the account's default (7-day click, 1-day view)"}.`);
     return K.card({ id: "ratio", title: "Claim ratio", span: 4, tools: [attr], body: h("div", null, chart, table),
-      help: "Meta's claimed sales ÷ the store's sales, on 7-day totals. The dot beside the title checks that the stored Meta days still match Meta's own totals: a gap there is a data problem, not over-claiming." });
+      help: "Meta's claimed sales ÷ store sales, on 7-day totals. The dot checks our Meta data still matches Meta." });
   }
 
   /* ------------------------------------------------------------------ 6. sources */
-  function steps(list) {
-    return h("ol", { class: "mx-steps" }, list.map((s) => h("li", { class: s.done ? "done" : null }, h("i", { class: ["mx-dot", s.done ? "ok" : "off"], "aria-label": s.done ? "done" : "to do" }), h("span", null, s.text))));
-  }
-  function envList(env) {
-    return env && env.length ? h("ul", { class: "mx-env" }, env.map((k) => h("li", null, h("code", null, k.name), h("span", { class: ["mx-set", k.set && "on"] }, k.set ? "set" : "not set")))) : null;
-  }
-  function sourceRow(s) {
+  /* a source row: a dot, one word, the route and rows, an (i) with the server's note, and one Set up button
+     (PRD 25: no steps, key names or file paths on the screen) */
+  const FLOW = { google_ads: "google_ads", store: "shopify", meta: "meta" };
+  function sourceRow(s, reload) {
     const t = s.connected ? "ok" : s.configured ? "bad" : "off";
     const word = s.connected ? "Connected" : s.configured ? "Set up, no rows yet" : s.kind === "derived" ? "Worked out" : "Not connected";
     const meta = [s.route && s.route !== "not set" ? s.route : null, s.rows ? `${fmt.num(s.rows)} rows` : null, s.newest ? `to ${fmt.date(s.newest)}` : null].filter(Boolean).join(" · ");
-    const kids = [
-      s.note ? h("p", { class: "mx-p" }, s.note) : null,
-      (s.problems || []).length ? h("ul", { class: "mx-prob" }, s.problems.map((p) => h("li", null, p))) : null,
-      s.error ? h("p", { class: "mx-p" }, s.error) : null,
-      s.steps && s.steps.length ? steps(s.steps) : null, envList(s.env),
-      s.alt_steps && s.alt_steps.length ? h("details", { class: "mx-alt" }, h("summary", null, "No API access? Use a CSV export"), h("ol", { class: "mx-steps plain" }, s.alt_steps.map((x) => h("li", null, x)))) : null,
-      ...(s.routes ? Object.entries(s.routes).map(([, r]) => h("details", { class: "mx-alt", open: r.in_use || null },
-        h("summary", null, r.label, r.in_use ? " (in use)" : ""),
-        h("p", { class: "mx-p muted" }, "Scopes: ", r.scopes.map((x, i) => [i ? ", " : "", h("code", null, x.name), ` (${x.why})`])),
-        steps(r.steps), envList(r.env))) : [])].filter(Boolean);
-    const sum = h("summary", null, dot(t, s.label), h("span", { class: "mx-sw" }, word), h("span", { class: "mx-sm num" }, meta));
-    return h("details", { class: ["mx-src", t], id: `mx-src-${s.id}`, open: kids.length && !s.connected && s.kind !== "derived" && s.configured ? true : null }, sum, kids.length ? h("div", { class: "mx-sb" }, kids) : null);
+    const csvSteps = !FLOW[s.id] && s.kind !== "derived" && !s.connected && (s.steps || []).length ? "To add: " + s.steps.map((x) => x.text).join(" ") : null;
+    const why = [s.note, s.error, ...(s.problems || []), csvSteps].filter(Boolean).join(" ");
+    const flow = FLOW[s.id];
+    const wantsSetup = flow && s.kind !== "derived" && (!s.connected || (s.id === "store" && !s.in_use_api));
+    const act = wantsSetup ? K.setup.button(flow, { label: s.connected ? "Add order details" : "Set up", kind: s.connected ? "" : "primary", onDone: reload }) : null;
+    const sw = h("span", { class: "mx-sw" }, word, (s.problems || []).length ? ` · ${s.problems.length} to fix` : "", s.error ? " · error" : "", why ? K.help(why) : null);
+    return h("div", { class: ["mx-src", t], id: `mx-src-${s.id}` },
+      h("div", { class: "mx-row" }, dot(t, s.label), sw, h("span", { class: "mx-sm num" }, meta), act || h("span")));
   }
-  function setupCard(d) {
+  /* secondary: the source list opens in a side drawer, so the page leads with the blend (PRD 25) */
+  function openSources(d, reload) {
     const n = d.sources.filter((s) => s.connected).length;
-    return K.card({ id: "sources", title: "Sources", span: 12, sub: `${n}/${d.sources.length} connected`, body: h("div", { class: "mx-srcs" }, d.sources.map(sourceRow)),
-      help: "Each source the blended numbers read. Open a row for its steps (ticked when done) and key slots. Keys go in the brand's .env file; this screen only shows whether each one is set." });
+    window.UI.drawer({ title: "Sources", sub: `${n}/${d.sources.length} connected`, body: (b) => b.append(h("div", { class: "mx-srcs" }, d.sources.map((s) => sourceRow(s, reload)))) });
+  }
+  function setupCard(d, reload) {
+    const n = d.sources.filter((s) => s.connected).length;
+    return K.card({ id: "sources", title: "Sources", span: 12, sub: `${n}/${d.sources.length} connected`, body: h("div", { class: "mx-srcs" }, d.sources.map((s) => sourceRow(s, reload))),
+      help: "Each feed the blended numbers read, and whether it is connected." });
   }
 
-  function draw(el, d) {
+  function draw(el, d, ctx) {
+    const reload = () => render(el, ctx);
     if (!d.ready) {
       el.replaceChildren();
       K.emptyState(el, { art: "plug", title: "No blended numbers yet" });
-      if (d.sources) K.layout(el, "mix", [setupCard(d)]);
+      if (d.sources) K.layout(el, "mix", [setupCard(d, reload)]);
       return;
     }
-    el.replaceChildren(header(d));
-    K.layout(el, "mix", [merCard(d), shareCard(d), claimCard(d), ratioCard(d), weeksCard(d), setupCard(d)]);
+    const n = (d.sources || []).filter((s) => s.connected).length;
+    const src = d.sources ? h("button", { type: "button", class: "btn line sm", onclick: () => openSources(d, reload) }, `Sources ${n}/${d.sources.length}`) : null;
+    el.replaceChildren(header(d, src ? [src] : undefined));
+    K.layout(el, "mix", [merCard(d), shareCard(d, reload), claimCard(d), ratioCard(d), weeksCard(d)]);
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "mix", label: "Channels mix", icon: ICON, render, keywords: "mer blended cac google ads tiktok channels over-claim attribution utm",
-    about: "Every store and ad channel together: what the store sold for each rupee of all ad spend (MER), where the spend went, and how much of the store's sales Meta claims." });
+    about: "All channels together: store sales per rupee of ad spend, where spend went, and how much Meta claims." });
 })();

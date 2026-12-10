@@ -83,3 +83,6 @@
   .elg-modal-grid { grid-template-columns:minmax(0, 1fr); }
   .elg-win-grid, .elg-mut-grid { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* tabs: one main thing at a time (next tests, winners, log) */
+.elg-tabs { margin:var(--sp-3) 0 0; }

@@ -140,7 +140,11 @@ def test_ingest_lands_the_token_route_files_and_months_that_add_up_are_not_asked
     assert set(aug[aug.month == "2026-08"].date_start) == {"2026-08-20"}    # a month clipped to the first day
     nxt = _bd_items(meta_mcp.plan(root, ACCT, today=TODAY))
     assert {tuple(i["window"]) for i in nxt} == {("2026-10-01", "2026-11-01")}
-    assert len(nxt) == 8 + 4      # eight items with one call each, assets with one per asset type
+    assert len(nxt) == 8 + 4 + 4  # eight monthly items, assets with one per asset type, four by-day items (PRD 25)
+    d = next(i for i in nxt if i["item"] == "bd_campaign_age_gender_daily")["args"]
+    assert d["time_increment"] == "1" and d["breakdowns"] == ["age", "gender"]
+    dd = landing.read(meta / "insights_campaign_daily_by_device.csv")
+    assert list(dd.columns) == HEADERS["insights_campaign_daily_by_device.csv"] and len(dd)
 
 
 def test_a_short_month_is_asked_again_then_accepted_after_a_second_short_answer(tmp_path):

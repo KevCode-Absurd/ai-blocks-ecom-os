@@ -11,7 +11,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/><path d="M8.5 11h5M11 8.5v5"/></svg>';
   const ABOUT = {
     title: "Google Ad Copy Studio",
-    body: "Generate Brand-Brain-grounded RSA Search, Performance Max, Brand Defense, and Competitor Comparison copy packs with strict character-limit enforcement, live Google SERP previews, and Google Ads Editor CSV export.",
+    body: "Search, PMax, brand and rival ad copy from your brand files. Limits checked, with a preview and a CSV.",
   };
 
   const PACK_TYPES = [
@@ -199,7 +199,7 @@
         S.serpH3 = 4;
         S.serpD1 = 0;
       }
-      K.toast(`Generated Google Copy Pack (${(pack.headlines || []).length} headlines, ${(pack.descriptions || []).length} descriptions).`, "ok");
+      K.toast(`Made ${(pack.headlines || []).length} headlines and ${(pack.descriptions || []).length} descriptions.`, "ok");
     } catch (e) {
       K.toast(e.message || "Could not generate Google Copy Pack", "err");
     }
@@ -232,12 +232,12 @@
         ? `${pack.campaign_type.replace(/_/g, " ")} · 0 em dashes`
         : "Ready to generate RSA & PMax copy",
       say: !pack
-        ? `Google Ads copy for ${d.brand_name || "brand"}, written by AI and checked against the Brand Brain facts.`
+        ? "AI writes the copy. Facts are checked against your brand files."
         : pack.copy_source === "template"
-          ? `Written from the fact-only template, not by AI. ${(pack.copy_notes || [])[0] || ""}`.trim()
+          ? `Fact-only template, not AI. ${(pack.copy_notes || [])[0] || ""}`.trim()
           : pack.copy_source === "ai"
-            ? `Written by AI (${pack.copy_model || "your copywriting model"}), checked against the Brand Brain facts.${(pack.copy_notes || []).length ? " " + pack.copy_notes.slice(0, 2).join(" ") : ""}`
-            : `Google Ads copy for ${d.brand_name || "brand"}.`,
+            ? `Written by AI (${pack.copy_model || "your model"}), facts checked.${(pack.copy_notes || []).length ? " " + pack.copy_notes[0] : ""}`
+            : "Google Ads copy.",
       numbers: [
         {
           id: "cgc-hl-cnt",
@@ -278,7 +278,7 @@
         h("div", { class: "cgc-handoff-t" },
           K.chip("Prefilled from Google Desk", "good"),
           h("span", null, S.handoffBanner.source)),
-        h("div", { class: "cgc-handoff-s" }, noEmDash(S.handoffBanner.summary))),
+        h("div", { class: "cgc-handoff-s" }, noEmDash(S.handoffBanner.summary).split(" · ").slice(0, 3).join(" · "))),
       h("button", { type: "button", class: "btn line sm", onclick: dismissHandoffBanner }, "Dismiss"));
   }
 
@@ -301,7 +301,7 @@
     const kwIn = h("input", {
       class: "field sm",
       type: "text",
-      placeholder: "Comma-separated keywords (e.g. buy steel tumbler, leakproof mug)...",
+      placeholder: "Keywords, comma separated",
       value: S.keywordsText,
     });
     kwIn.addEventListener("input", () => { S.keywordsText = kwIn.value; });
@@ -309,14 +309,14 @@
     const angleIn = h("input", {
       class: "field sm",
       type: "text",
-      placeholder: "Optional angle / offer override...",
+      placeholder: "Optional angle or offer",
       value: S.angle,
     });
     angleIn.addEventListener("input", () => { S.angle = angleIn.value; });
 
     const pastTa = h("textarea", {
       class: "cgc-ta",
-      placeholder: "Optional: paste past RSA headlines (one per line) to audit over-limit lines, generic fluff, and missing angles...",
+      placeholder: "Optional: past headlines, one per line",
     });
     pastTa.value = S.pastHeadlinesText;
     pastTa.addEventListener("input", () => { S.pastHeadlinesText = pastTa.value; });
@@ -331,7 +331,7 @@
         class: "btn line sm",
         onclick: () => {
           S.pastHeadlinesText = importedPast.join("\n");
-          K.toast(`Loaded ${importedPast.length} headline(s) from ads_assets.csv.`, "ok");
+          K.toast(`Loaded ${importedPast.length} imported headlines.`, "ok");
           draw();
         },
       }, `Load Imported RSA (${importedPast.length})`)
@@ -348,7 +348,8 @@
       id: "cgc-gen",
       title: "Generate Google Ads Copy Pack",
       span: 12,
-      sub: `Enforces <=30c headlines, <=90c descriptions, <=15c paths, <=25c/35c sitelinks & 70c Shopping titles`,
+      sub: "Google's length limits enforced",
+      help: "Headlines 30, descriptions 90, paths 15, sitelinks 25 and 35, Shopping titles front-load 70 characters.",
       tools: [
         typeSeg.el,
         h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
@@ -356,13 +357,13 @@
       ],
       body: h("div", { class: "cgc-form" },
         h("div", { class: "cgc-form-row" },
-          h("label", { class: "cgc-fl" }, h("span", null, "Product (Brand Brain)"), prodSel),
+          h("label", { class: "cgc-fl" }, h("span", null, "Product"), prodSel),
           h("label", { class: "cgc-fl" }, h("span", null, "Intent Tier"), tierSel),
           h("label", { class: "cgc-fl", style: { gridColumn: "span 2" } }, h("span", null, "Target Keywords"), kwIn),
-          h("label", { class: "cgc-fl", style: { gridColumn: "span 2" } }, h("span", null, "Angle / Offer Override"), angleIn)),
+          h("label", { class: "cgc-fl", style: { gridColumn: "span 2" } }, h("span", null, "Angle or offer"), angleIn)),
         h("div", { style: { display: "grid", gap: "6px" } },
           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" } },
-            h("span", { style: { font: "500 11.5px var(--sans)", color: "var(--muted)" } }, "Past Headlines (optional, triggers automatic RSA gap & diff audit)"),
+            h("span", { style: { font: "500 11.5px var(--sans)", color: "var(--muted)" } }, K.label("Past headlines (optional)", "We check them for length, weak lines and missing angles, then show what changed.")),
             loadPastBtn),
           pastTa)),
     });
@@ -448,7 +449,7 @@
       id: "cgc-serp",
       title: "Live Google Search SERP Ad Preview",
       span: 12,
-      sub: "Interactive desktop & mobile ad preview with rotatable RSA headline slots",
+      sub: "Desktop and mobile, rotate headlines",
       tools: [devSeg.el, shuffleBtn],
       body: h("div", { class: "cgc-serp-grid" },
         h("div", { class: ["cgc-serp-box", S.serpDevice === "mobile" && "is-mobile"] },
@@ -519,7 +520,7 @@
             : K.chip("Fresh Brand Brain Pack", "neutral")),
         rationale.length
           ? h("ul", { class: "cgc-diff-list" }, rationale.map((r) => h("li", null, noEmDash(r))))
-          : h("p", { class: "muted", style: { fontSize: "12px" } }, "Paste past headlines above to audit length violations, weak lines, and angle gaps.")));
+          : h("p", { class: "muted", style: { fontSize: "12px" } }, "Paste past headlines above to check them.")));
   }
 
   function headlinesAndDescriptionsCards(pack) {
@@ -530,7 +531,7 @@
       id: "cgc-headlines",
       title: `15 RSA Headlines (<= 30 Chars)`,
       span: 6,
-      sub: "Every headline is condensed cleanly at word boundaries with zero em dashes",
+      sub: "Cut at whole words, no em dashes",
       tools: [
         h("button", {
           type: "button",
@@ -603,7 +604,8 @@
       id: "cgc-long-hl",
       title: `PMax Long Headlines (5 slots, <= 90 Chars)`,
       span: 12,
-      sub: `Business Name: ${noEmDash(pack.business_name || "")} (${String(pack.business_name || "").length}/25) · CTA: ${noEmDash(pack.cta_label || "Shop Now")}`,
+      sub: `${noEmDash(pack.business_name || "")} (${String(pack.business_name || "").length}/25) · ${noEmDash(pack.cta_label || "Shop Now")}`,
+      help: "Business name, with its 25 character limit, and the call to action.",
       tools: [
         h("button", {
           type: "button",
@@ -678,7 +680,8 @@
       id: "cgc-shopping",
       title: "Merchant Feed Shopping Titles (3 Variants, 70-Char Matching Zone)",
       span: 12,
-      sub: "Key commercial attributes front-loaded inside first 70 chars (Product Type -> Material -> Colour -> Size -> Feature -> Brand)",
+      sub: "Key words in the first 70 characters",
+      help: "Order: product type, material, colour, size, feature, brand.",
       body: h("div", { class: "cgc-shop-list" }, titles.map((t, idx) => {
         const clean = noEmDash(t || "");
         const z70 = clean.slice(0, 70);
@@ -716,8 +719,8 @@
     if (!pack) {
       parts.push(K.emptyState(null, {
         art: "search",
-        title: "No Google Ad Copy Packs generated yet",
-        hint: "Choose a pack type above and click Generate Google Copy Pack to build 15 <=30c headlines, descriptions, sitelinks, callouts, and 70c Shopping titles.",
+        title: "No copy packs yet",
+        hint: "Pick a pack type above, then generate.",
         action: { label: "Generate Google Copy Pack", onClick: runGenerate },
       }));
       ROOT.replaceChildren(h("div", { class: "cgc-wrap" }, ...parts));

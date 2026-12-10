@@ -10,7 +10,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4A3.5 3.5 0 0 0 6 7.5v.3A3.2 3.2 0 0 0 4 10.8a3.2 3.2 0 0 0 2 3V15a3.5 3.5 0 0 0 3.5 3.5h2V4h-2z"/><path d="M14.5 4A3.5 3.5 0 0 1 18 7.5v.3a3.2 3.2 0 0 1 2 3 3.2 3.2 0 0 1-2 3V15a3.5 3.5 0 0 1-3.5 3.5h-2V4h2z"/><path d="M9.5 9.5h-1M9.5 13.5H8M14.5 9.5h1M14.5 13.5H16"/></svg>';
   const ABOUT = {
     title: "Brand Brain",
-    body: "Canonical 9-file Living Brand Brain: brand guidelines, catalog positioning, grounded avatars, diagnosis, change log, winning ads, and product asset gallery.",
+    body: "Your brand in 9 files: guidelines, catalog, buyers, diagnosis, change log, winning ads and product photos.",
   };
 
   const S = {
@@ -168,7 +168,7 @@
           h("div", { class: "bb-form" },
             h("label", { class: "bb-fl" }, h("span", null, "Storefront URL"), urlInp),
             h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12.5px", cursor: "pointer" } },
-              imgChk, h("span", null, "Download product gallery images into brand_brain/assets/")))
+              imgChk, h("span", null, "Also save product photos")))
         );
       },
       actions: [
@@ -188,7 +188,7 @@
               await reloadState({ keepFile: S.tab === "files" });
               const sc = r.scrape || {};
               if (sc.ok) K.toast(`Imported ${sc.products_found || 0} products and ${sc.images_downloaded || 0} images.`, "ok");
-              else K.toast("Website blocked automated access or returned no data.", "warn");
+              else K.toast("The site blocked the read or had no data.", "warn");
             } catch (e) {
               K.toast(e.message, "err");
             }
@@ -206,7 +206,7 @@
       const r = await CTX.api("/api/desk/brandbrain/bootstrap", { method: "POST", body: {} });
       S.data = r.state || await CTX.api("/api/desk/brandbrain/state", { fresh: true });
       await loadFile(S.selectedFile, { force: true });
-      K.toast("Bootstrapped canonical 9-file Brand Brain.", "ok");
+      K.toast("Brand Brain set up with 9 files.", "ok");
     } catch (e) { K.toast(e.message, "err"); }
     S.busy = ""; draw();
   }
@@ -240,7 +240,7 @@
       say: rev.summary || "",
       numbers: [
         { id: "bb-score", label: "Health Score", value: `${score} / 100`, sub: rev.grade || "incomplete",
-          help: "Phase 6 grounding audit score across file completeness, zero em dashes, quote grounding, diagnosis, and consistency." },
+          help: "Grounding score: all files present, no em dashes, real quotes, a diagnosis and consistency." },
         { id: "bb-hash", label: "Brain Hash", value: hashShort, sub: "SHA-256 packet",
           help: `Full SHA-256: ${d.brain_hash || "none"}` },
         { id: "bb-avatars", label: "Grounded Avatars", value: `${meta.grounded_avatars || 0} / ${meta.total_avatars || 0}`,
@@ -324,9 +324,9 @@
     const platInp = h("input", { class: "field", type: "text", placeholder: "meta / instagram / tiktok / youtube", value: existing?.platform || "meta" });
     const hookInp = h("input", { class: "field", type: "text", placeholder: "Opening 3s hook or first line", value: existing?.hook || "" });
     const ctaInp = h("input", { class: "field", type: "text", placeholder: "e.g. Shop Now", value: existing?.cta || "" });
-    const urlInp = h("input", { class: "field", type: "url", placeholder: "https://... (Drive, Doc, or live ad URL)", value: existing?.source_url || "" });
+    const urlInp = h("input", { class: "field", type: "url", placeholder: "https://... Drive, Doc or ad link", value: existing?.source_url || "" });
     const perfInp = h("input", { class: "field", type: "text", placeholder: "e.g. 4.2x ROAS, 38% thumbstop", value: existing?.performance_note || "" });
-    const bodyTa = h("textarea", { class: "field", rows: "5", placeholder: "Paste full video script, shoot transcript, or historical winning copy..." });
+    const bodyTa = h("textarea", { class: "field", rows: "5", placeholder: "Paste a script, transcript or winning copy..." });
     bodyTa.value = existing?.script_text || "";
 
     UI.modal({
@@ -446,8 +446,8 @@
             h("td", null, h("button", { type: "button", class: "btn line sm", onclick: () => openScriptModal(sc) }, "Edit")))))))
         : K.emptyState(null, {
           art: "inbox",
-          title: "No past scripts or shoot transcripts yet",
-          hint: "Add past video scripts, creator shoots, or winning ad links so Creative Studio grounds every draft in real brand material.",
+          title: "No past scripts yet",
+          hint: "Add scripts or winning ads to ground new drafts.",
           action: { label: "+ Add Past Script", onClick: () => openScriptModal() },
         });
     } else if (S.corpusTab === "hooks") {
@@ -482,7 +482,7 @@
               ...expW.slice(0, 4).map((w) => h("li", null, `[WIN] ${w.title}${w.takeaway ? " - " + w.takeaway : ""}`)),
               ...expL.slice(0, 4).map((l) => h("li", null, `[AVOID] ${l.title}${l.takeaway ? " - " + l.takeaway : ""}`)),
             ])
-            : h("small", { class: "muted" }, "No recursive experiment outcomes recorded yet.")));
+            : h("small", { class: "muted" }, "No test results recorded yet.")));
     }
 
     return K.card({
@@ -512,7 +512,7 @@
 
     const ta = h("textarea", {
       class: "field bb-lint-ta",
-      placeholder: "Paste ad copy, hook, VSL script, or landing headline to test against ai-copy-blacklist.md and Brand Brain guardrails...",
+      placeholder: "Paste ad copy, a hook, script or headline to check...",
     });
     ta.value = S.lintText;
     ta.addEventListener("input", () => { S.lintText = ta.value; });
@@ -526,8 +526,7 @@
       const viols = res.violations || [];
       resultNode = h("div", { class: "bb-lint-wrap" },
         h("div", { class: "bb-lint-bar" },
-          h("div", { class: "bb-acts" }, scoreChip, statusChip),
-          h("small", { class: "muted" }, res.suggestion || "")),
+          h("div", { class: "bb-acts" }, scoreChip, statusChip, res.suggestion ? K.help(res.suggestion) : null)),
         res.cleaned_text ? h("div", { class: "bb-clean-box" },
           h("div", { class: "bb-acts", style: { justifyContent: "space-between" } },
             h("strong", { style: { fontSize: "12px" } }, "Cleaned Copy"),
@@ -542,8 +541,8 @@
         viols.length ? h("div", { class: "bb-viol-list" }, viols.map((v) => h("div", { class: "bb-viol-row" },
           h("div", { class: "bb-viol-top" },
             K.chip(v.rule, v.severity === "error" ? "bad" : "attention"),
-            h("span", { class: "bb-viol-match" }, v.match || "")),
-          h("div", { class: "bb-viol-hint" }, v.fix_hint || "")))) : null);
+            h("span", { class: "bb-viol-match" }, v.match || ""),
+            v.fix_hint ? K.help(v.fix_hint) : null)))) : null);
     }
 
     return K.card({
@@ -585,7 +584,7 @@
     const qInp = h("input", {
       class: "field sm",
       type: "search",
-      placeholder: "Search verified playbook cards (e.g. creative hook, PDP offer, ROAS)...",
+      placeholder: "Search playbook cards, e.g. creative hook...",
       value: S.ragQuery,
     });
     qInp.addEventListener("input", () => { S.ragQuery = qInp.value; });
@@ -602,27 +601,26 @@
           style: { cursor: "pointer", borderColor: S.ragDomain === dom ? "var(--violet)" : undefined },
           onclick: () => { S.ragDomain = S.ragDomain === dom ? "" : dom; runRagSearch(); },
         }, `${dom}: ${fmt.num(cnt)}`)))
-      : h("small", { class: "muted" }, sum.ok ? "No domain counts reported." : "Knowledge RAG library unavailable or unindexed.");
+      : h("small", { class: "muted" }, sum.ok ? "No domain counts reported." : "Card library not available.");
 
     let listNode = null;
     if (S.ragResults && !S.ragResults.ok) {
       listNode = h("div", { class: "bb-inferred-box" },
-        "Knowledge RAG retriever (core.knowledge.desk_rag) is not available yet in this runtime.");
+        "Card search is not available yet.");
     } else if (cards.length) {
       listNode = h("div", { class: "bb-rag-cards" }, cards.map((c) => {
         const src = typeof c.source === "object" ? (c.source?.title || c.source?.url || "") : (c.source || "");
         return h("article", { class: "bb-rag-card" },
           h("div", { class: "bb-rag-card-h" },
-            h("b", null, c.title || c.id || "Playbook Card"),
+            h("b", null, c.title || c.id || "Playbook Card", c.claim || c.summary || c.reason ? K.help([c.claim || c.summary, c.reason].filter(Boolean).join(" ")) : null),
             h("div", { class: "bb-acts" },
               c.domain ? K.chip(c.domain, "neutral") : null,
               c.topic ? K.chip(c.topic, "neutral") : null,
               c.match ? K.chip(c.match, c.match === "strong" ? "good" : "neutral") : null)),
-          c.claim ? h("p", null, c.claim) : (c.summary ? h("p", null, c.summary) : null),
-          (src || c.reason) ? h("small", null, [c.reason, src].filter(Boolean).join(" · ")) : null);
+          src ? h("small", null, src) : null);
       }));
     } else {
-      listNode = h("small", { class: "muted" }, "Run a query above to retrieve brand-filtered playbook cards.");
+      listNode = h("small", { class: "muted" }, "Search to see cards that fit your brand.");
     }
 
     return K.card({
@@ -665,8 +663,9 @@
       title: "Brand Diagnosis",
       span: 12,
       sub: diag.last_updated ? `Updated ${diag.last_updated}` : null,
+      help: diag.has_diagnosis && diag.diagnosis ? { title: "Diagnosis", body: diag.diagnosis } : null,
       body: h("div", null,
-        h("p", { class: "bb-diag-quote" }, diag.has_diagnosis ? diag.diagnosis : "Brand Diagnosis not yet populated. Click Run Grounding Review to synthesize."),
+        diag.has_diagnosis ? null : h("p", { class: "bb-diag-quote" }, "Not written yet. Run Grounding Review."),
         h("dl", { class: "bb-kv" },
           h("div", { class: "bb-kv-item" }, h("dt", null, "Market awareness"), h("dd", null, diag.market_awareness || "Not specified")),
           h("div", { class: "bb-kv-item" }, h("dt", null, "Highest-intensity persona"), h("dd", null, diag.highest_intensity_persona || "Not specified")),
@@ -834,7 +833,7 @@
           !isLegacy ? h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: saveFile },
             S.busy === "save" ? "Saving..." : "Save File") : null)),
       liveEmCount > 0 ? h("div", { class: "bb-em-warn" },
-        `Detected ${liveEmCount} em dash character(s). Saving automatically replaces em dashes with commas or hyphens.`) : null,
+        `${liveEmCount} em dashes found. Saving swaps them out.`) : null,
       S.previewMode ? renderMd(S.editorText || "_Empty file_") : ta);
 
     return h("div", { class: "bb-files-layout" }, rail, editorCard);
@@ -855,7 +854,7 @@
         const chipKind = c.status === "pass" ? "good" : c.status === "warn" ? "attention" : "bad";
         return h("div", { class: "bb-chk-row" },
           K.chip(c.status.toUpperCase(), chipKind),
-          h("div", { class: "bb-chk-body" }, h("b", null, c.label), h("small", null, c.detail)),
+          h("div", { class: "bb-chk-body" }, h("b", null, c.label, c.detail ? K.help(c.detail) : null)),
           h("span", { class: "bb-chk-pts num" }, `${c.earned} / ${c.weight}`));
       })),
     });
@@ -878,7 +877,7 @@
           (a.quotes && a.quotes.length)
             ? h("ul", { class: "bb-quotes" }, a.quotes.map((q) => h("li", null, q)))
             : h("div", { class: "bb-inferred-box" },
-              "Inferred from site copy and pre-launch research. Not yet grounded in verified customer reviews."),
+              "Inferred, not from real reviews yet.", K.help("Inferred from site copy and early research, not from verified reviews.")),
           (a.pain_points && a.pain_points.length) ? h("div", null,
             h("div", { style: { font: "600 11.5px var(--sans)", color: "var(--muted)", marginBottom: "4px" } }, "Pain Points"),
             h("ul", { class: "bb-list" }, a.pain_points.map((p) => h("li", null, p)))) : null,
@@ -890,7 +889,7 @@
             h("div", { style: { font: "600 11.5px var(--sans)", color: "var(--muted)", marginBottom: "5px" } }, "Hooks That Work"),
             h("div", { class: "bb-tags" }, a.hooks.slice(0, 8).map((hk) => h("span", { class: "bb-tag" }, hk)))) : null);
       }))
-      : K.emptyState(null, { art: "inbox", title: "No avatars parsed from customer-avatars.md" });
+      : K.emptyState(null, { art: "inbox", title: "No buyer profiles yet" });
 
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, checksCard, avCards);
   }
@@ -951,7 +950,7 @@
       : K.emptyState(null, {
         art: "box",
         title: allProds.length ? "No matching product assets" : "No product assets yet",
-        hint: allProds.length ? "Try a different filter term." : "Use Scrape Website to pull product photos into brand_brain/assets/.",
+        hint: allProds.length ? "Try a different filter term." : "Use Scrape Website to pull product photos.",
         action: !allProds.length ? { label: "Scrape Website", onClick: openScrapeModal } : null,
       });
 

@@ -398,6 +398,13 @@ for _bd, (_cols, _) in BREAKDOWNS.items():
     HEADERS[f"insights_account_monthly_by_{_bd}.csv"] = ["date_start", "date_stop", "month", *_cols, *BD_METRICS]
     HEADERS[f"insights_campaign_monthly_by_{_bd}.csv"] = ["date_start", "date_stop", "month", *ID_CAMPAIGN, *_cols, *BD_METRICS,
                                                          "attribution_setting"]
+# Age, gender and device by DAY (PRD 25): short look-backs (14 or 30 days) read exact days instead of prorated months.
+# Kept for the last DAILY_BD_DAYS days only (rows grow with every day x campaign x segment).
+DAILY_BD = ("age_gender", "device")
+DAILY_BD_DAYS = 92
+for _bd in DAILY_BD:
+    HEADERS[f"insights_account_daily_by_{_bd}.csv"] = HEADERS[f"insights_account_monthly_by_{_bd}.csv"]
+    HEADERS[f"insights_campaign_daily_by_{_bd}.csv"] = HEADERS[f"insights_campaign_monthly_by_{_bd}.csv"]
 
 TARGETING_COLS = ["age_min", "age_max", "age_range_suggestion", "genders", "geo_countries", "geo_regions", "geo_cities",
                   "geo_other", "geo_location_types", "excluded_geo", "advantage_audience", "targeting_automation",
@@ -728,6 +735,11 @@ class MetaPuller:
                     f"level={level}, breakdowns={','.join(api_bd)}, monthly, {win}; reach/frequency from a second query over "
                     f"the last {BREAKDOWN_REACH_MONTHS} months only",
                     lambda level=level, bd=bd, months=months: self._step_breakdown(level, bd, months))
+        for bd in DAILY_BD:
+            for level in ("account", "campaign"):
+                add(f"insights_{level}_daily_by_{bd}", f"insights_{level}_daily_by_{bd}.csv", f"{level} x day x {bd}", ins,
+                    f"level={level}, breakdowns={','.join(BREAKDOWNS[bd][1])}, time_increment=1, last {DAILY_BD_DAYS} days",
+                    lambda level=level, bd=bd: self._step_daily_breakdown(level, bd))
         add("ad_rankings", "ad_rankings.csv", "Meta's three ad rankings, last 7 days (one snapshot a day)", ins,
             "level=ad, fields: quality_ranking, engagement_rate_ranking, conversion_rate_ranking; Meta keeps no history, "
             "so each run adds one dated snapshot", self._step_ad_rankings)
@@ -998,6 +1010,17 @@ class MetaPuller:
                for r in rows if has_delivery(m := metrics(r))]
         out.sort(key=lambda x: (x["date_start"], str(x.get("campaign_id", "")), *[str(x.get(c)) for c in cols]))
         name = "insights_campaign_daily_by_placement.csv"
+        return write_csv(self.meta / name, HEADERS[name], out)
+
+    def _step_daily_breakdown(self, level: str, bd: str) -> int:
+        cols, api_bd = BREAKDOWNS[bd]
+        extra = ["attribution_setting"] if level == "campaign" else []
+        since = max(self.since, self.until - timedelta(days=DAILY_BD_DAYS - 1))
+        rows = self._insights(level, LIGHT_METRICS + extra, since, self.until, "1", api_bd, chunk_months=1)
+        out = [{**self._row_base(r), **{c: r.get(c) for c in LEVEL_IDS[level]}, **{c: r.get(c) for c in cols}, **m}
+               for r in rows if has_delivery(m := metrics(r))]
+        out.sort(key=lambda x: (x["date_start"], str(x.get("campaign_id", "")), *[str(x.get(c)) for c in cols]))
+        name = f"insights_{level}_daily_by_{bd}.csv"
         return write_csv(self.meta / name, HEADERS[name], out)
 
     def _step_breakdown(self, level: str, bd: str, chunk: int) -> int:

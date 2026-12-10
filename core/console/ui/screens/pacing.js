@@ -46,7 +46,7 @@
       { id: "to_date", name: "Spend to date", group: "Spend", note: "Month-to-date ad spend against target",
         make: () => ({ id: "pc-to", label: `${K.word("spend")} to date`, num: sp.to_date, fmt: (v) => fmt.inr(v), sub: ok(sp.target) ? `of ${fmt.inr(sp.target)}` : null,
           spark: days.filter((r) => ok(r.actual)).map((r) => r.cum_actual), labels: lab,
-          help: `${K.word("spend")} this month so far, against the month's target. ${d.targets && d.targets.source ? "Target: " + d.targets.source + "." : ""}` }) },
+          help: `${K.word("spend")} this month so far, against the month's target.` }) },
       { id: "projected", name: "Projected spend", group: "Spend", note: "Month-end spend at the last 7 days' rate",
         make: () => ({ id: "pc-proj", label: "Projected", num: sp.projected, fmt: (v) => fmt.inr(v), delta: sp.gap_pct, good: "none", deltaTitle: "vs the month's target",
           sub: "month-end", help: "Where the month lands at the last 7 days' rate. The arrow compares it with the target." }) },
@@ -58,7 +58,7 @@
           sub: ok(rv.target) ? `of ${fmt.inr(rv.target)}` : null, spark: rvDays.filter((r) => ok(r.actual)).map((r) => r.cum_actual), labels: rvLab }) },
       { id: "profit", name: "Profit after ads", group: "Profit", note: "Month-to-date gross profit minus ad spend",
         make: () => (pf ? { id: "pc-pf", label: "Profit after ads", num: pf.to_date, fmt: (v) => fmt.inr(v, { sign: true }), sub: ok(pf.projected) ? `${fmt.inr(pf.projected, { sign: true })} proj.` : null,
-          help: ok(pf.target) ? `Gross profit after ad spend, against ${fmt.inr(pf.target)}.` : "Gross profit after ad spend so far. Set a profit target in inputs/pacing.yaml to pace it." } : null) },
+          help: ok(pf.target) ? `Gross profit after ad spend, against ${fmt.inr(pf.target)}.` : "Gross profit after ad spend so far. No profit target set yet." } : null) },
       { id: "remaining", name: "Remaining budget", group: "Budget", note: "Month spend target minus spend to date",
         make: () => (remBudget !== null ? { id: "pc-rem", label: "Remaining budget", num: remBudget, fmt: (v) => fmt.inr(v), sub: remBudget < 0 ? "over target" : ok(sp.days_left) ? `${sp.days_left}d left` : null,
           help: "Spend target minus spend to date. Negative means spend has already passed the month's target." } : null) },
@@ -84,7 +84,7 @@
       { id: "days_left", name: "Days left", group: "Calendar", note: "Remaining days in the current pacing month",
         make: () => (ok(sp.days_left) ? { id: "pc-days", label: "Days left", num: sp.days_left, fmt: fmt.num,
           sub: `${sp.days_done ?? 0} done${sp.weights && sp.weights.sale_days_this_month ? ` · ${sp.weights.sale_days_this_month} sale` : ""}`,
-          help: "Days remaining in the month, alongside days elapsed and scheduled sale days." } : null) },
+          help: "Days left this month, with days done and sale days." } : null) },
       { id: "proposals", name: "Pacing proposals", group: "Actions", note: "Open pacing and sale-playbook tickets ready to save",
         make: () => ({ id: "pc-props", label: "Proposals", num: proposals.length, fmt: fmt.num,
           sub: playbooks.length ? `${playbooks.length} upcoming sale${playbooks.length === 1 ? "" : "s"}` : "dry run",
@@ -100,13 +100,13 @@
       action: proposals.length ? { label: "Save as tickets", onClick: () => saveTickets(ctx) } : null,
       more: { title: "How the pace is worked out", body: (b) => b.append(
         h("section", { class: "dr-sec" }, h("h3", null, "Method"), h("p", null, d.method || "")),
-        h("section", { class: "dr-sec" }, h("h3", null, "Target"), h("p", null, (d.targets && d.targets.source) || "Not set.")),
+        h("section", { class: "dr-sec" }, h("h3", null, "Target"), h("p", null, d.targets && d.targets.source ? "Set for this month." : "Not set.")),
         h("section", { class: "dr-sec" }, h("h3", null, "Data"), h("p", null, `To ${fmt.date(d.as_of, { year: true })}.`))) },
     });
   }
 
   async function saveTickets(ctx) {
-    try { const r = await ctx.api("/api/pacing/propose", { method: "POST", body: {} }); K.toast(`${r.saved} proposals saved to ${r.file}. Dry run: nothing goes to Meta.`, "ok"); }
+    try { const r = await ctx.api("/api/pacing/propose", { method: "POST", body: {} }); K.toast(`${r.saved} proposals saved as tickets. Nothing goes to Meta.`, "ok"); }
     catch (e) { K.toast(e.message, "err"); }
   }
 
@@ -214,7 +214,7 @@
   function spendCard(d) {
     const sp = d.spend, st = STATE[sp.state] || STATE.none;
     return K.card({ id: "spend", title: `${K.word("spend")}, ${monthName(d.month)}`, span: 8, hero: true, sub: st[0],
-      help: (d.method || "") + (d.targets && d.targets.source ? " Target: " + d.targets.source + "." : "") + " The shaded band is ±1 standard deviation of the daily spend, widening with each day left.",
+      help: "Spend to date against the pace line to the target. The band shows the normal daily swing.",
       body: paceChart(sp, "Month spend to date against the pace to the target", 300) });
   }
 
@@ -235,7 +235,7 @@
       { label: "Sale days", value: String((sp.weights && sp.weights.sale_days_this_month) || 0), help: "Sale days this month, weighted up in the pace." },
     ]));
     return K.card({ id: "bullets", title: "Month-end vs target", span: 4, body,
-      help: "Each bar is where the month is projected to land; the tick is the target. Hover for the exact numbers." });
+      help: "Bar: where the month should land. Tick: the target." });
   }
 
   /* ------------------------------------------------------------------ weekday weights */
@@ -247,16 +247,16 @@
     const body = h("div", null, box, K.stats([
       { label: "Sale day", value: `×${(+w.sale_weight || 1).toFixed(2)}`, help: w.sale_weight_from === "default" ? "Default: no sale days in the history." : "From your own sale days." },
       { label: "Normal day", value: ok(w.base_per_day) ? fmt.inr(w.base_per_day) : "—" },
-      { label: "History", value: `${(w.normal_days || 0) + (w.sale_days || 0)}d`, help: `${w.normal_days || 0} normal days and ${w.sale_days || 0} sale days in the history.` },
+      { label: "History", value: `${(w.normal_days || 0) + (w.sale_days || 0)}d`, help: `${w.normal_days || 0} normal and ${w.sale_days || 0} sale days.` },
     ]));
     return K.card({ id: "weights", title: "Weekday weights", span: 4, body,
-      help: "Each day's share of the month comes from the brand's own weekday pattern: above 1× spends more than an average day. Sale days get their own weight." });
+      help: "Each weekday's share of spend, from your own history. Above 1× spends more than average." });
   }
 
   function revenueCard(d) {
     const rv = d.revenue, st = STATE[rv.state] || STATE.none;
     return K.card({ id: "revenue", title: "Store sales pace", span: 8, sub: st[0],
-      help: "Store sales (all orders) to date, against the sales target spread the same way as spend.",
+      help: "Store sales to date against the sales target.",
       body: paceChart(rv, "Month sales to date against the pace to the target", 220) });
   }
 
@@ -286,7 +286,7 @@
     }
     const save = h("button", { type: "button", class: "btn line sm", "data-role": "editor", onclick: async () => { save.disabled = true; await saveTickets(ctx); save.disabled = false; } }, "Save as tickets");
     return K.card({ id: "alert", title: "Alert", span: 4, tools: items.length ? [save] : null, body,
-      help: "The pace alert and the proposal that lands the month. Proposal only, dry run: nothing goes to Meta. Hover a row for the reason." });
+      help: "The pace alert and its budget proposal. Nothing goes to Meta. Hover a row for why." });
   }
 
   /* ------------------------------------------------------------------ sale playbooks: a Gantt timeline */
@@ -366,17 +366,20 @@
         h("h3", null, "Dated steps"), steps));
   }
 
-  function playbooksCard(d) {
+  function playbooksCard(d, ctx, reload) {
     const items = d.playbooks || [];
     const body = h("div", { class: "pc-pbs" });
     if (!items.length) K.emptyState(body, { art: "chart", title: `No sale in the next ${d.horizon_days} days` });
     else body.append(gantt(d), h("div", { class: "pc-pbl" }, items.map(playbookItem)));
+    // secondary (PRD 25): the sale templates open in a side drawer instead of their own card
+    const tpl = (d.templates || []).length ? K.details({ title: "Sale templates", sub: `${d.templates.filter((t) => t.picked).length} picked`,
+      body: (b) => b.append(templatesList(d, ctx, reload)) }, "Templates") : null;
     return K.card({ id: "playbooks", title: "Sale playbooks", span: 12, sub: items.length ? `${items.length} in ${d.horizon_days}d` : null, body,
-      help: `Sales starting in the next ${d.horizon_days} days: from your calendar, the ones you ran in past years at their next expected date, and templates you pick. `
-        + "Bars are each phase; a deeper shade is a bigger budget step, learned from your own past sales where you have them (else the pack defaults). Hover a bar for its dated steps. All proposals." });
+      tools: tpl ? [tpl] : null,
+      help: `Sales in the next ${d.horizon_days} days. A deeper shade is a bigger budget step. Hover a bar for its steps.` });
   }
 
-  function templatesCard(d, ctx, reload) {
+  function templatesList(d, ctx, reload) {
     const list = h("ul", { class: "pc-tpl" }, (d.templates || []).map((t) => {
       const box = h("input", { type: "checkbox", "data-role": "editor" });
       box.checked = !!t.picked;
@@ -390,17 +393,16 @@
       return h("li", null, name, h("span", { class: "num muted" }, t.next_start ? fmt.range(t.next_start, t.next_end) : "—"),
         t.in_your_calendar ? h("span", { class: "pc-tag" }, "In calendar") : h("span"));
     }));
-    return K.card({ id: "templates", title: "Templates", span: 8, sub: `${(d.templates || []).filter((t) => t.picked).length} picked`, body: list,
-      help: "Generic sale plans in the pack. Pick the ones your brand runs; set your own dates in inputs/sale_playbooks.yaml." });
+    return list;
   }
 
   function draw(el, d, ctx) {
     const reload = () => render(el, ctx);
     el.replaceChildren(header(d, ctx));
-    K.layout(el, "pacing", [spendCard(d), bulletCard(d), revenueCard(d), proposalsCard(d, ctx), playbooksCard(d), weightsCard(d), templatesCard(d, ctx, reload)]);
+    K.layout(el, "pacing", [spendCard(d), bulletCard(d), revenueCard(d), proposalsCard(d, ctx), playbooksCard(d, ctx, reload), weightsCard(d)]);
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "pacing", label: "Pacing", icon: ICON, render, keywords: "pace month target budget sale playbook diwali bfcm festive calendar",
-    about: "Is this month's spend and sales on track for the target, and what each coming sale needs, phase by phase." });
+    about: "Is the month on track, and what each coming sale needs." });
 })();

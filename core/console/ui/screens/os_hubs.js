@@ -64,7 +64,7 @@
         h("div", { class: "osh-sub" },
           d.date_from && d.date_to
             ? `${d.brand} · ${d.date_from} to ${d.date_to} · Break-even ROAS ${fmt.roas(d.breakeven_roas)}`
-            : `${d.brand} · Connect or sync Meta Ads to populate live campaign structure.`),
+            : `${d.brand} · No Meta data yet`, d.date_from && d.date_to ? null : K.setup.button("meta", { onDone: () => load() })),
         h("div", { class: "osh-acts" },
           [7, 14, 30, 90].map((n) => h("button", {
             type: "button",
@@ -83,8 +83,7 @@
       const fmtCard = (d.formats && d.formats.length)
         ? h("div", { class: "osh-card" },
             h("div", { class: "osh-card-h" },
-              h("h3", null, "Creative Format Breakdown"),
-              h("span", { class: "osh-sub" }, "Which formats generate profitable scale vs bleed spend")),
+              h("h3", null, "Creative formats", K.help("Which formats scale with profit, and which lose money."))),
             h("div", { class: "osh-grid" }, d.formats.slice(0, 6).map((f) => h("div", { class: "osh-brand-card" },
               h("div", { class: "osh-row" },
                 h("strong", { style: { fontSize: "13px", display: "inline-flex", alignItems: "center", gap: "7px" } }, dot(f.health), f.format),
@@ -99,7 +98,7 @@
       const tree = h("div", { class: "osh-tree" });
       if (!d.funnels || !d.funnels.length) {
         tree.append(h("div", { class: "osh-card" },
-          h("p", { class: "osh-sub", style: { margin: 0 } }, "No campaign spend rows found in this window. Sync Meta Ads in Control Plane or expand the date window.")));
+          h("p", { class: "osh-sub", style: { margin: 0 } }, "No campaign spend in this window.", K.help("Sync Meta Ads, or pick a longer window."))));
       } else {
         for (const fn of d.funnels) {
           const fOpen = ST.openFunnels.has(fn.stage);
@@ -186,11 +185,13 @@
 
       const treeCard = h("div", { class: "osh-card" },
         h("div", { class: "osh-card-h" },
-          h("h3", null, "Brand → Funnel → Campaign → Ad Set → Creative Structure"),
-          h("span", { class: "osh-sub" }, "Click any row to drill down · Inline actions queue safely for approval")),
+          h("h3", null, "Campaign structure", K.help("Funnel, campaign, ad set and ad. Click a row to open it. Actions wait for your approval."))),
         tree);
 
-      el.append(hdr, kpis, fmtCard, treeCard);
+      // one main thing: the tree leads; the format breakdown sits behind a button
+      const fmtBtn = fmtCard ? K.details({ title: "Creative formats", body: (b) => b.append(fmtCard) }, "Formats") : null;
+      if (fmtBtn) hdr.querySelector(".osh-acts").append(fmtBtn);
+      el.append(hdr, kpis, treeCard);
     }
 
     try { await load(); }
@@ -228,7 +229,7 @@
       h("div", { class: "osh-row" },
         h("div", { class: "osh-sub" }, `${data.brand_count} brand workspace${data.brand_count === 1 ? "" : "s"}. ${builtAt}`),
         h("div", { class: "osh-acts" },
-          h("button", { type: "button", class: "btn sm line", title: "Read every brand's files again. Nothing is pulled from Meta or the store.",
+          h("button", { type: "button", class: "btn sm line", title: "Read every brand's files again. Pulls nothing new.",
             onclick: () => renderAgencyMatrix(el, ctx, { fresh: true }) }, "Recheck"),
           h("a", { class: "btn sm primary", href: "#onboarding" }, "+ Add a brand"))),
       h("div", { class: "osh-kpis" },
@@ -240,7 +241,7 @@
         h("div", { class: "osh-kpi" }, h("span", null, "Waiting for a yes"), h("b", { class: "num" }, String(data.total_waiting || 0)), h("small", null, "cards on the Board")),
         h("div", { class: "osh-kpi" }, h("span", null, "Broken connections"), h("b", { class: ["num", data.total_broken > 0 ? "neg" : "up"] }, String(data.total_broken)))),
       h("div", { class: "osh-card" },
-        h("div", { class: "osh-card-h" }, h("h3", null, "Brand Portfolio"), h("span", { class: "osh-sub" }, "One click to switch · health and cards waiting")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Brand Portfolio", K.help("One click to switch. Shows health and cards waiting."))),
         h("div", { class: "osh-grid" }, (data.brands || []).map((b) => h("div", { class: ["osh-brand-card", b.active && "active"] },
           h("div", { class: "osh-row" },
             h("strong", { style: { fontSize: "14px", display: "inline-flex", alignItems: "center", gap: "7px" } }, dot(b.status), b.name),
@@ -297,7 +298,7 @@
     };
     let result = null;
 
-    const field = (label, ctrl, help) => h("div", { class: "cc-field" }, h("label", null, label), ctrl, help ? h("small", { class: "osh-sub" }, help) : null);
+    const field = (label, ctrl, help) => h("div", { class: "cc-field" }, h("label", null, label, help ? K.help(help) : null), ctrl);
     const input = (key, attrs = {}) => {
       const i = h("input", { class: "field", value: f[key] == null ? "" : String(f[key]), autocomplete: "off", ...attrs });
       i.addEventListener("input", () => { f[key] = i.value; });
@@ -337,15 +338,15 @@
         fr.readAsDataURL(file);
       });
       card.append(
-        h("div", { class: "osh-card-h" }, h("h3", null, "Step 1 · The brand"), h("span", { class: "osh-sub" }, "Only the name is needed. Each brand gets its own folder, data and keys.")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 1 · The brand", K.help("Each brand keeps its own data and keys.")), h("span", { class: "osh-sub" }, "Only the name is needed.")),
         h("div", { class: "osh-form-grid" },
           field("Brand name *", nameIn),
-          field("Brand id", slugIn, "Its folder name: clients/<id>/"),
+          field("Brand id", slugIn, "A short id, made from the name."),
           field("Website", input("website", { placeholder: "https://yourbrand.com" })),
           field("Currency", curSel),
           field("Market and payment mix", mktSel),
           h("div", { class: "cc-field" }, h("label", null, "What you sell"),
-            h("label", { style: { display: "inline-flex", gap: "8px", alignItems: "center", fontSize: "12.5px" } }, jw, "Jewellery (product costs follow the gold price)")),
+            h("label", { style: { display: "inline-flex", gap: "8px", alignItems: "center", fontSize: "12.5px" } }, jw, "Jewellery", K.help("Product costs follow the gold price."))),
           h("div", { class: "cc-field" }, h("label", null, "Logo (optional)"),
             h("div", { class: "osh-acts" }, h("button", { type: "button", class: "btn line sm", onclick: () => logoFile.click() }, "Upload logo"), logoLbl, logoFile))),
         nav(false, "Next: Connections →", () => {
@@ -358,7 +359,7 @@
     function stepConnect(card) {
       const tokWrap = h("div");
       const drawTok = () => tokWrap.replaceChildren(...(f.meta_route === "api"
-        ? [field("Read-only Meta token", input("META_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "ads_read token" }), "Saved only to this brand's .env on this computer.")] : []));
+        ? [field("Read-only Meta token", input("META_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "ads_read token" }), "Saved only on this computer.")] : []));
       drawTok();
       const storeDyn = h("div", { class: "osh-form-grid" });
       const drawStore = () => {
@@ -372,7 +373,7 @@
           field("Read-only API key", input("STORE_API_KEY", { type: "password", autocomplete: "new-password" })));
         else if (v === "metabase") out.push(field("Metabase URL", input("store_api_url", { placeholder: "https://metabase.yourstore.com" })),
           field("API key (optional)", input("METABASE_API_KEY", { type: "password", autocomplete: "new-password" })));
-        else if (v === "csv_drop") out.push(h("p", { class: "osh-sub" }, "After the brand is made, drop a store orders CSV on Settings > Sources."));
+        else if (v === "csv_drop") out.push(h("p", { class: "osh-sub" }, "Upload the orders CSV after.", K.help("Once the brand is made, drop a store orders CSV on Settings > Sources.")));
         storeDyn.replaceChildren(...out);
       };
       drawStore();
@@ -382,12 +383,12 @@
         if (v === "shiprocket_api") out.push(field("Shiprocket API user email", input("SHIPROCKET_EMAIL", { type: "email" })),
           field("Shiprocket API password", input("SHIPROCKET_PASSWORD", { type: "password", autocomplete: "new-password" }), "Make a read-only API user in Shiprocket > Settings > API."));
         else if (v === "delhivery_api") out.push(field("Delhivery API token", input("DELHIVERY_API_TOKEN", { type: "password", autocomplete: "new-password" })));
-        else if (v === "shiprocket_csv" || v === "csv") out.push(h("p", { class: "osh-sub" }, "Upload a shipments CSV on Settings > Sources. Names, phones and addresses are stripped."));
+        else if (v === "shiprocket_csv" || v === "csv") out.push(h("p", { class: "osh-sub" }, "Upload the shipments CSV after.", K.help("Drop it on Settings > Sources. Names, phones and addresses are stripped.")));
         shipDyn.replaceChildren(...out);
       };
       drawShip();
       card.append(
-        h("div", { class: "osh-card-h" }, h("h3", null, "Step 2 · Connections"), h("span", { class: "osh-sub" }, "All optional. Connect or change any of them later in Settings > Sources.")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 2 · Connections", K.help("Connect or change any of them later in Settings > Connections.")), h("span", { class: "osh-sub" }, "All optional.")),
         h("h4", { class: "osh-sub", style: { margin: 0 } }, "Meta Ads"),
         h("div", { class: "osh-form-grid" },
           field("Meta ad account id", input("meta_account_id", { placeholder: "act_1234567890" })),
@@ -407,14 +408,14 @@
       const drawCost = () => {
         const out = [];
         if (f.cogs === "google_sheet") out.push(field("COGS Google Sheet link", input("cogs_sheet", { placeholder: "https://docs.google.com/spreadsheets/d/..." }), "Columns: sku, unit_cogs. Optional: valid_from, product_group."));
-        else if (f.cogs === "csv") out.push(h("p", { class: "osh-sub" }, "After the brand is made, drop the costs CSV on Settings > Sources."));
-        else if (f.cogs === "margin") out.push(field("Rough gross margin (%)", input("gross_margin_pct", { type: "number", min: "5", max: "95", step: "1", placeholder: "e.g. 55" }), "Price minus product cost, before ads and shipping. Replace it with SKU costs when you can."));
+        else if (f.cogs === "csv") out.push(h("p", { class: "osh-sub" }, "Upload the costs CSV after.", K.help("Once the brand is made, drop the costs CSV on Settings > Sources.")));
+        else if (f.cogs === "margin") out.push(field("Rough gross margin (%)", input("gross_margin_pct", { type: "number", min: "5", max: "95", step: "1", placeholder: "e.g. 55" }), "Price minus product cost, before ads and shipping. Swap in SKU costs later."));
         costDyn.replaceChildren(...out);
       };
       drawCost();
       const cod = f.market !== "global_prepaid";
       card.append(
-        h("div", { class: "osh-card-h" }, h("h3", null, "Step 3 · Real costs"), h("span", { class: "osh-sub" }, "Profit after ads and the break-even ROAS come from these. Leave blank what you do not know yet.")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 3 · Real costs", K.help("Profit after ads and break-even ROAS come from these.")), h("span", { class: "osh-sub" }, "Leave blank what you do not know.")),
         h("div", { class: "osh-form-grid" }, field("Where do product costs live?", select("cogs", [
           ["google_sheet", "A Google Sheet (SKU and unit cost)"], ["csv", "A CSV I will upload"], ["store", "The cost field in my store"], ["margin", "I only know a rough margin"]], drawCost))),
         costDyn,
@@ -422,7 +423,7 @@
           field("Gold rate the costs were set at (per 10 g)", input("gold_rate_10g", { type: "number", min: "0", step: "any", placeholder: "e.g. 76000" }), "So profit can re-cost when gold moves."),
           field("Date of that gold rate", input("gold_rate_date", { type: "date" }))) : null,
         cod ? h("div", { class: "osh-form-grid" },
-          field("Prepaid discount per order", input("prepaid_discount", { type: "number", min: "0", step: "any", placeholder: "0 if none" }), "A discount prepaid buyers get outside the store price. The store over-states revenue by this much."),
+          field("Prepaid discount per order", input("prepaid_discount", { type: "number", min: "0", step: "any", placeholder: "0 if none" }), "A discount prepaid buyers get outside the store price. Store revenue is overstated by this much."),
           field("It applies to", select("prepaid_discount_scope", [["all_prepaid_orders", "Every prepaid order"], ["kit_orders", "Only orders of the main product"]]))) : null,
         h("div", { class: "osh-form-grid" },
           field("Break-even ROAS you work to (if you know it)", input("breakeven_roas", { type: "number", min: "1", max: "50", step: "0.01", placeholder: "e.g. 2.8" }), "Used until SKU costs give the real one.")),
@@ -469,7 +470,7 @@
       const row = (k, v) => h("div", { class: "osh-kpi" }, h("span", null, k), h("b", null, v));
       const shown = (v, suffix = "") => (v === undefined || v === "" ? "Later" : `${v}${suffix}`);
       card.append(
-        h("div", { class: "osh-card-h" }, h("h3", null, "Step 4 · Check and create"), h("span", { class: "osh-sub" }, "Nothing runs on its own: the agents stay off until you run the first sync and turn them on.")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 4 · Check and create", K.help("The agents stay off until you run the first sync and turn them on.")), h("span", { class: "osh-sub" }, "Nothing runs on its own.")),
         h("div", { class: "osh-kpis" },
           row("Brand", `${p.name} (${p.slug})`), row("Currency", p.currency), row("Meta", p.meta_account_id || "Later"),
           row("Keys to save", String(keyN)),
@@ -536,7 +537,7 @@
       icon: ICO_TREE,
       render: renderStructure,
       keywords: "structure hierarchy funnel tof mof bof campaign adset creative format tree",
-      about: "Interactive Brand → Funnel → Campaign → Ad Set → Creative Format tree with spend share, ROAS, profit, and inline actions.",
+      about: "Funnel, campaign, ad set and ad as one tree, with spend, ROAS and profit.",
     },
     {
       id: "agency-matrix",
@@ -544,7 +545,7 @@
       icon: ICO_MATRIX,
       render: renderAgencyMatrix,
       keywords: "agency portfolio multi brand switch client health matrix",
-      about: "Every brand workspace side by side: 30-day Meta spend per currency, Meta ROAS, broken connections and cards waiting on the Board. One click to switch.",
+      about: "Every brand side by side: 30-day spend, ROAS, broken links and cards waiting. One click to switch.",
     },
     {
       id: "onboarding",
@@ -552,7 +553,7 @@
       icon: ICO_WIZ,
       render: renderOnboarding,
       keywords: "add new brand onboard setup wizard create workspace cogs gold prepaid break-even",
-      about: "The one way to add a brand: its name, connections and real costs (COGS sheet, gold rate, prepaid discount, break-even ROAS). It never starts the agents by itself.",
+      about: "Add a brand: its name, connections and real costs. It never starts the agents by itself.",
     }
   );
 })();

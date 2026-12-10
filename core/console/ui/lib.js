@@ -1997,7 +1997,7 @@
     const ago = Date.now() - last;
     if (!forced && last && ago < MANUAL_PULL_GAP_MS) {
       const mins = Math.max(1, Math.round(ago / 60e3)), wait = Math.max(1, Math.ceil((MANUAL_PULL_GAP_MS - ago) / 60e3));
-      toast(`Pulled ${mins} min ago. Pull again in ${wait} min, or Shift-click Refresh to pull now.`, "warn");
+      toast(`Pulled ${mins} min ago. Shift-click to pull now.`, "warn");
       return;
     }
     sess.set(MANUAL_PULL_KEY, String(Date.now()));
@@ -2300,7 +2300,7 @@
       `Store / Metabase: complete through ${storeD}`,
       `COGS Sheet: ${cogsN}`,
       syncInfo && syncInfo.last_sync_at ? `Last full sync: ${shortTime(syncInfo.last_sync_at)}` : null,
-      "Click Refresh to pull today (and yesterday until it is final) from Meta and the store; right-click for Full Sync.",
+      "Right-click Refresh for a full sync.",
     ].filter(Boolean).join("\n");
 
     const refWrap = h("div", { class: "tape-ref-wrap" });
@@ -2310,7 +2310,7 @@
       type: "button",
       class: ["tape-ref", isRunning && "spinning"],
       disabled: isRunning,
-      title: isRunning ? "Updating live numbers from Meta MCP & Metabase…" : "Refresh today's live numbers from Meta MCP & Metabase (~10s). Once per 15 min; Shift-click to pull anyway. Right-click for Full Sync.",
+      title: isRunning ? "Updating live numbers from Meta MCP & Metabase…" : "Refresh today's numbers. Right-click for a full sync.",
       "aria-label": "Refresh today's live numbers",
       onclick: () => { closeRefMenu(); stale ? startGlobalSync() : manualPull(); },
       oncontextmenu: (ev) => {
@@ -2626,7 +2626,7 @@
     if (state.brand && state.brand.demo && !document.getElementById("aib-demo-note")) {   // workspace.yaml demo: true (core/demo)
       const note = document.createElement("div");
       note.id = "aib-demo-note"; note.setAttribute("role", "note");
-      note.textContent = "Demo brand: every number here is made up. Use it to learn the app, not to judge a real business.";
+      note.textContent = "Demo brand. Every number is made up.";
       note.style.cssText = "padding:6px 16px;font-size:12px;text-align:center;background:var(--surface-2,#f4f0ff);color:var(--text-2,#4b3f72);border-bottom:1px solid var(--border,#e4e0f0)";
       const main = document.getElementById("main");
       if (main && main.parentNode) main.parentNode.insertBefore(note, main);

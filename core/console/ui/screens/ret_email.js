@@ -11,7 +11,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
   const ABOUT = {
     title: "Email studio",
-    body: "Build an on-brand email from the Brand Brain: pick the goal, products and offer, then check it on desktop, mobile and dark mode. Edit any block, fix what the checks flag, then export the HTML or push it to Klaviyo as a draft. Nothing is sent to customers from here.",
+    body: "Build an on-brand email, check it on every screen, then export it or push a draft. Nothing is sent.",
   };
   const FLOW_KEYS = ["welcome", "abandoned_checkout", "abandoned_cart", "browse_abandon", "post_purchase_education",
     "review_request", "replenishment", "winback", "vip", "sunset"];
@@ -78,9 +78,9 @@
       setEmail(em && em.email ? em.email : em);
       S.state = await CTX.api("/api/desk/ret/state", { fresh: true }).catch(() => S.state);
       const em2 = S.email || {};
-      const by = em2.design_source === "ai" ? "Designed and written by AI, checked against the Brand Brain."
-        : em2.copy_source === "ai" ? "Written by AI in blocks and checked against the Brand Brain." : "AI was not reachable, so this is a fact-only template draft.";
-      K.toast(`${by} Check the preview and the checks.`, (S.email || {}).copy_source === "ai" ? "ok" : "warn");
+      const by = em2.design_source === "ai" ? "Designed by AI and checked."
+        : em2.copy_source === "ai" ? "Written by AI and checked." : "AI not reachable: template draft.";
+      K.toast(by, (S.email || {}).copy_source === "ai" ? "ok" : "warn");
     } catch (e) { K.toast(e.message || "Could not build the email.", "err"); }
     S.busy = ""; draw();
   }
@@ -115,7 +115,7 @@
       (v) => { b.build = v; draw(); }, { small: true });
     const body = h("div", { class: "rem-form" },
       purpose.el,
-      h("div", { class: "ret-fl" }, K.label("Layout", "AI designs it: the AI lays out the whole email in the brand's style, using the Brand Brain design guide and your live site, and you change it by describing what you want. Blocks: a stack of blocks you edit one by one."), build.el),
+      h("div", { class: "ret-fl" }, K.label("Layout", "AI designs it: one piece in the brand's style; describe changes. Blocks: edit block by block."), build.el),
       b.purpose === "flow" ? h("div", { class: "rem-row" },
         h("label", { class: "ret-fl" }, h("span", null, "Flow"), RD.select(FLOW_KEYS, b.flow_key, (v) => { b.flow_key = v; }, { auto: "Pick a flow" })),
         h("label", { class: "ret-fl" }, h("span", null, "Step"), (() => {
@@ -123,23 +123,23 @@
           el.addEventListener("input", () => { b.step = el.value; });
           return el;
         })())) : null,
-      h("label", { class: "ret-fl" }, K.label("Goal", "What should the reader do? For example: first order with the welcome offer, or come back for a refill."), input("goal", "Get a first order")),
-      h("label", { class: "ret-fl" }, K.label("Brief", "Anything the writer should know: the idea, the mood, what to lead with. The AI writes the words and picks the layout; the Brand Brain only checks the facts."),
+      h("label", { class: "ret-fl" }, K.label("Goal", "What should the reader do? For example, place a first order."), input("goal", "Get a first order")),
+      h("label", { class: "ret-fl" }, K.label("Brief", "The idea, the mood, what to lead with. The Brand Brain checks the facts."),
         (() => { const el = h("textarea", { class: "field sm", rows: "3", placeholder: "A cosy winter note that leads with the gift box" }, b.brief || ""); el.addEventListener("input", () => { b.brief = el.value; }); return el; })()),
       h("div", { class: "rem-row" },
-        h("label", { class: "ret-fl" }, K.label("Copy framework", "Optional hint for the writer, such as problem then fix, or a short story. Leave on Auto to let the AI choose."),
+        h("label", { class: "ret-fl" }, K.label("Copy framework", "Optional, such as problem then fix. Auto lets the AI choose."),
           RD.select(opts("frameworks"), b.framework, (v) => { b.framework = v; })),
         h("label", { class: "ret-fl" }, K.label("Block recipe", "Optional hint. Leave on Auto and the AI picks the layout."),
           RD.select(opts("recipes"), b.recipe, (v) => { b.recipe = v; })),
-        h("label", { class: "ret-fl" }, K.label("Art direction", "How colors and type are used. Leave on Auto to let the AI choose; the logo, colors and fonts are the brand's own."),
+        h("label", { class: "ret-fl" }, K.label("Art direction", "How colors and type are used. Auto lets the AI choose."),
           RD.select(opts("art_directions"), b.art_direction, (v) => { b.art_direction = v; }))),
       h("div", { class: "ret-fl" }, K.label("Products", "Picked from the Brand Brain. Photos, prices and links come from there."), picker.el),
       h("div", { class: "rem-row" },
-        h("label", { class: "ret-fl" }, K.label("Offer", "Only offers saved in the Brand Brain, or one you type. The email never makes one up."), offerSel),
+        h("label", { class: "ret-fl" }, K.label("Offer", "Saved offers or one you type. The email never makes one up."), offerSel),
         h("label", { class: "ret-fl" }, h("span", null, "Or your own offer"), input("own_offer", "10% off the first order")),
         h("label", { class: "ret-fl" }, h("span", null, "Occasion"), input("occasion", "Diwali, a launch, a restock"))));
     return K.card({ id: "rem-brief", title: "Brief", span: 5,
-      help: "Tell the writer what the email is for. AI writes it and picks the layout, then every line is checked against the Brand Brain: a claim the facts do not back up is rewritten once, then taken out. Writing takes about a minute.",
+      help: "AI writes it, then every line is checked against the Brand Brain. Takes about a minute.",
       tools: [h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: generate }, S.busy === "gen" ? (b.build === "design" ? "Designing..." : "Writing...") : "Generate")],
       body });
   }
@@ -159,7 +159,7 @@
     FRAME.classList.toggle("is-mobile", S.mode === "mobile");
     const id = encodeURIComponent(em.id);
     return K.card({ id: "rem-preview", title: "Preview", span: 7, tools: [seg.el],
-      help: "The exact HTML that would go to Klaviyo. Mobile shows it at phone width. Dark shows how dark-mode inboxes recolor it.",
+      help: "The exact HTML that would be pushed. Mobile and Dark show phone width and dark-mode inboxes.",
       body: h("div", { class: "rem-prev" },
         h("div", { class: "rem-frame-wrap" }, FRAME),
         h("div", { class: "rem-acts" },
@@ -204,8 +204,8 @@
       tools: [h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null,
         onclick: () => (changed ? revise({ subject: R().noDash(S.subject), preview_text: R().noDash(S.preview) }, "Saved.") : K.toast("No changes to save.", "ok")) }, "Save")],
       body: h("div", { class: "rem-row2" },
-        counted("subject", "Subject", "Keep it under 50 characters so phones show all of it. Over 90 gets cut everywhere.", "subject", 50),
-        counted("preview", "Preview text", "The grey line after the subject in the inbox. Aim for 40 to 110 characters.", "preview", 110)) });
+        counted("subject", "Subject", "Under 50 characters shows in full on phones. Over 90 is cut.", "subject", 50),
+        counted("preview", "Preview text", "The grey line after the subject. Aim for 40 to 110 characters.", "preview", 110)) });
   }
 
   /* ---------------------------------------------------------------- module editor */
@@ -242,21 +242,21 @@
     const em = S.email;
     const w = em.written_by || {};
     const warn = R().arr(w.design_warnings);
-    const box = h("textarea", { class: "field sm", rows: "3", placeholder: "Make the photo bigger and put the button above the reviews" }, S.change || "");
+    const box = h("textarea", { class: "field sm", rows: "3", placeholder: "Bigger photo, button above the reviews" }, S.change || "");
     box.addEventListener("input", () => { S.change = box.value; });
     const ask = async () => {
       const t = R().noDash((S.change || "").trim());
       if (!t) { K.toast("Describe the change first.", "warn"); return; }
-      await revise({ instruction: t }, "Changed. The new version was checked against the Brand Brain.");
+      await revise({ instruction: t }, "Changed and checked.");
       if (!S.busy) S.change = "";
       draw();
     };
     const flat = () => {
-      if (!window.confirm("Switch to the block editor? The AI rewrites this email as editable blocks, and this design is replaced.")) return;
+      if (!window.confirm("Switch to blocks? This design will be replaced.")) return;
       revise({ to_blocks: true }, "Switched to blocks.");
     };
     return K.card({ id: "rem-design", title: "Design", span: 12, sub: "Designed by AI, checked against Brand Brain",
-      help: "The AI designed this email as one piece from the brand's design guide, its colours, fonts and logo, and the live site. To change it, describe what you want. The new version is checked again. The unsubscribe footer is fixed and always added.",
+      help: "Designed as one piece from the brand's design guide. Describe a change and it is checked again.",
       body: h("div", { class: "rem-ed" },
         warn.length ? h("div", null, h("strong", null, "Design points to look at"),
           h("ul", { class: "ret-notes" }, warn.map((x) => h("li", null, R().noDash(x))))) : null,
@@ -296,7 +296,7 @@
           revise({ module_index: S.sel, fields }, "Block saved.");
         } }, S.busy === "rev" ? "Saving..." : "Save block"))) : null;
     return K.card({ id: "rem-modules", title: "Blocks", span: 12, sub: `${mods.length} blocks`,
-      help: "The email is a stack of blocks: header, hero, text, products, proof, offer, button and footer. Pick one to edit its words, move it, remove it, or add a new one.",
+      help: "Pick a block to edit, move or remove it, or add a new one.",
       body: h("div", { class: "rem-modwrap" }, h("div", { class: "rem-modlist" }, list, add), editor) });
   }
 
@@ -306,23 +306,22 @@
     const st = lint && R().stats(lint.stats);
     return K.card({ id: "rem-checks", title: "Checks", span: 12,
       sub: lint ? `${R().arr(lint.errors).length} to fix · ${R().arr(lint.warnings).length} to check` : "",
-      help: "Subject length, preview text, size under 102 KB (Gmail cuts longer emails), alt text on images, one main button, safe links, spam words, no em dashes, and every offer and review traced to a source. Fix items come first.",
+      help: "Subject, preview text, size under 102 KB, alt text, links, spam words and sourced offers. Fix items come first.",
       body: h("div", { class: "rem-checks" }, writtenBy(em), st, R().checks(lint, { empty: "Generate an email to see its checks." }),
         em && R().arr(em.notes).length ? h("ul", { class: "ret-notes" }, R().arr(em.notes).map((n) => h("li", null, R().noDash(n)))) : null) });
   }
   function writtenBy(em) {
     if (!em) return null;
     const w = em.written_by || {};
-    if (em.copy_source !== "ai") return h("p", { class: "ret-muted" }, h("strong", null, "Template draft. "), "AI writing was not reachable, so this is built from Brand Brain facts only.");
+    if (em.copy_source !== "ai") return h("p", { class: "ret-muted" }, h("strong", null, "Template draft"), " ", K.help("AI was not reachable, so this uses Brand Brain facts only."));
     const fixed = w.issues_fixed ? ` ${w.issues_fixed} line${w.issues_fixed === 1 ? "" : "s"} fixed after the Brand Brain check.` : "";
     const cut = w.lines_removed ? ` ${w.lines_removed} taken out.` : "";
-    return h("p", null, h("strong", null, `${em.design_source === "ai" ? "Designed and written" : "Written"} by AI (${w.model || "model"}). `),
-      `Checked against the Brand Brain${R().arr(w.checked_by).includes("brand_check") ? " by rules and a second model" : " by rules"}.${fixed}${cut}`,
-      w.idea ? h("span", { class: "ret-muted" }, ` Idea: ${R().noDash(w.idea)}`) : null);
+    return h("p", null, h("strong", null, `${em.design_source === "ai" ? "Designed and written" : "Written"} by AI`), " ",
+      K.help(`${w.model || "model"}. Checked against the Brand Brain${R().arr(w.checked_by).includes("brand_check") ? " by rules and a second model" : " by rules"}.${fixed}${cut}${w.idea ? ` Idea: ${R().noDash(w.idea)}` : ""}`));
   }
   function sourcesCard() {
     return K.card({ id: "rem-sources", title: "Sources used", span: 12,
-      help: "Where each fact in the email came from: Brand Brain files, products, reviews and the playbook cards behind the choices.",
+      help: "Where each fact came from: brand files, products, reviews and playbook cards.",
       body: S.email ? R().sources(S.email) : h("p", { class: "ret-muted" }, "Generate an email to see its sources.") });
   }
   function savedCard() {
@@ -367,7 +366,7 @@
     const my = ++S.token;
     K.pageInfo(ABOUT);
     K.skeleton(el, "dashboard");
-    if (!R()) { K.emptyState(el, { art: "plug", title: "Email studio could not start", hint: "ret_overview.js did not load. Reload the page." }); return; }
+    if (!R()) { K.emptyState(el, { art: "plug", title: "Email studio could not start", hint: "Reload the page." }); return; }
     try {
       await loadBase();
       const want = (ctx.params && ctx.params[0]) ? decodeURIComponent(ctx.params[0]) : "";

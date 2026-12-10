@@ -181,7 +181,7 @@
         h("div", { class: "aos-ag-meta" },
           h("span", null, ag.domain || ""), h("span", null, "· " + (ag.model || "no model")), h("span", null, "· " + (ag.schedule || "no schedule")),
           h("span", null, "· " + (AUTONOMY[ag.autonomy] || ag.autonomy || "")), ag.enabled === false ? h("span", null, "· off") : null),
-        ag.mandate ? h("p", { class: "aos-ag-mandate" }, ag.mandate) : null,
+        ag.mandate ? h("p", { class: "aos-ag-mandate" }, "Mandate", K.help(ag.mandate)) : null,
         h("div", { class: "aos-stats", style: { display: "flex", flexWrap: "wrap", gap: "4px 12px", marginTop: "4px" } },
           stat("waiting", b.proposed, link), stat("working", (b.approved || 0) + (b.executing || 0), link), stat("done", b.done, link),
           stat("rejected", b.rejected, link), stat(b.rules === 1 ? "rule taught" : "rules taught", b.rules)),
@@ -195,16 +195,16 @@
       const others = Object.keys(S.data.board || {}).filter((id) => !cfg.agents.some((a) => a.id === id));
       const roster = h("section", { class: "aos-card" },
         h("div", { class: "aos-hd" },
-          h("div", null, h("h3", null, "Agents"), h("p", { class: "aos-sub" },
-            loop.never_run ? "The specialists have not been asked for ideas yet. Ask them from the board."
-              : "Last asked for ideas " + (when(loop.generated_at) || "—") + ". Their proposals are cards on the board.")),
+          h("div", null, h("h3", null, "Agents", K.help("Their proposals are cards on the board. Ask them for ideas there.")), h("p", { class: "aos-sub" },
+            loop.never_run ? "Not asked for ideas yet."
+              : "Last asked for ideas " + (when(loop.generated_at) || "—"))),
           h("a", { class: "btn line sm", href: "#board" }, "Open the board")),
         h("div", { class: "aos-spec-grid" }, cfg.agents.map(agentCard)),
         others.length ? h("p", { class: "aos-sub" }, "Also posting to the board: ",
           ...others.map((id, i) => [i ? ", " : "", h("a", { href: "#board?agent=" + encodeURIComponent(id) }, id.replace(/_/g, " "))]).flat()) : null);
       const recips = h("section", { class: "aos-card" },
         h("div", { class: "aos-hd" },
-          h("div", null, h("h3", null, "Who gets the briefs"), h("p", { class: "aos-sub" }, "Each person gets the brief for their role. Nothing is sent from this screen.")),
+          h("div", null, h("h3", null, "Who gets the briefs", K.help("Each person gets the brief for their role. Nothing is sent from this screen."))),
           h("button", { type: "button", class: "btn line sm", onclick: () => openEditRecipient(null) }, "Add a person")),
         h("table", { class: "t aos-rec-table" },
           h("thead", null, h("tr", null, ["Name", "Role", "Receives", "Channel", ""].map((x) => h("th", null, x)))),
@@ -217,7 +217,7 @@
 
     try { await load(); }
     catch (e) {
-      K.emptyState(el, { art: "calm", title: "Could not load the agents: " + e.message, action: { label: "Retry", onClick: () => render(el, ctx) } });
+      K.emptyState(el, { art: "calm", title: "Could not load the agents", hint: e.message, action: { label: "Retry", onClick: () => render(el, ctx) } });
     }
   }
 
@@ -228,6 +228,6 @@
     icon: ICON,
     render,
     keywords: "agents roster models schedules specialists orchestrator comms recipients",
-    about: "The agent roster: who does what, which model each uses, when it runs and who gets its briefs. Their proposals are cards on the Board.",
+    about: "Who does what, which model, when it runs, and who gets its briefs.",
   });
 })();

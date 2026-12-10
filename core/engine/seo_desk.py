@@ -967,7 +967,7 @@ def _query_openai_web(api_key: str, query: str) -> dict:
 
 
 def _query_gemini_search(api_key: str, query: str) -> dict:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     payload = {
         "contents": [{"parts": [{"text": query}]}],
         "tools": [{"google_search": {}}],

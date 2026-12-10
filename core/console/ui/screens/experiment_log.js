@@ -8,8 +8,8 @@
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6.5L4.6 18.2A1.8 1.8 0 0 0 6.1 21h11.8a1.8 1.8 0 0 0 1.5-2.8L14 9.5V3"/><path d="M7.5 15h9"/><circle cx="17.5" cy="6.5" r="2.5"/></svg>';
   const ABOUT = {
-    title: "Experiment Log & Recursive Lineage",
-    body: "Track single-variable incremental tests (v1 -> v2 -> v3) across every desk, rank next mutations by brand win rate and Playbook RAG card outcomes, and log verdicts back into Brand Brain and card track records.",
+    title: "Experiment Log",
+    body: "One-change tests across every desk, ranked by what won before. Verdicts go back to Brand Brain.",
   };
 
   const SOURCE_LABELS = {
@@ -32,6 +32,7 @@
   const S = {
     data: null,
     token: 0,
+    tab: "next",
     statusFilter: "all",
     deskFilter: "all",
     axisFilter: "all",
@@ -98,6 +99,8 @@
     S.busy = "";
     draw();
   }
+  const TABS = [{ value: "next", label: "Next tests" }, { value: "winners", label: "Winners" }, { value: "log", label: "Log" }];
+  const TAB_OF = { "elg-mutations-card": "next", "elg-winners-card": "winners", "elg-log-card": "log" };
 
   async function setRunningStatus(exp) {
     S.busy = `run_${exp.id}`;
@@ -289,7 +292,7 @@
               h("label", { class: "elg-fl" }, h("span", null, "Lift %"), liftIn),
               h("label", { class: "elg-fl" }, h("span", null, "Sample Size"), sampleIn)),
             h("label", { class: "elg-fl" }, h("span", null, "Learnings & Self-Reflection Note"), learnTa),
-            h("small", { class: "muted" }, "Won/Lost decisions sync to Brand Brain recent-changes.md and update cited RAG card outcomes."))
+            h("small", { class: "muted" }, "Won or lost goes to Brand Brain.", K.help("It is logged in Brand Brain's change log and scores the playbook cards this test cited.")))
         );
       },
       actions: [
@@ -341,7 +344,7 @@
             h("label", { class: "elg-fl" },
               h("span", null, "Select 1 Variable to Mutate Next"),
               axisSel),
-            h("small", { class: "muted" }, "Creates a new v+1 child draft inheriting this winner's baseline and +15 probability boost."))
+            h("small", { class: "muted" }, "Makes a next-version draft from this winner.", K.help("The new draft keeps this winner as its baseline and gets a +15 probability boost.")))
         );
       },
       actions: [
@@ -357,7 +360,7 @@
             await reloadState();
             const nav = res.navigate_hash || (res.experiment && res.experiment.navigate_hash);
             K.toast(
-              `Created v${res.experiment?.version || Number(exp.version) + 1} child test on ${axisLabel(axisSel.value)}.`,
+              `Made v${res.experiment?.version || Number(exp.version) + 1}: ${axisLabel(axisSel.value)}.`,
               "ok",
               nav ? { action: { label: "Open in Desk ->", onClick: () => CTX.go(nav) } } : undefined
             );
@@ -407,8 +410,7 @@
           K.chip(SOURCE_LABELS[w.source] || clean(w.source), w.source === "experiment_log" ? "good" : "line"),
           K.chip(w.desk_label || deskLabel(w.desk), "neutral"),
           w.version > 1 ? K.chip(`v${w.version}`, "line") : null),
-        h("strong", { class: "elg-card-title" }, clean(w.title)),
-        h("p", { class: "elg-card-ev" }, clean(w.evidence || "Verified baseline")),
+        h("strong", { class: "elg-card-title" }, clean(w.title), w.evidence ? K.help({ title: "Evidence", body: clean(w.evidence) }) : null),
         h("div", { class: "elg-card-acts" },
           w.experiment_id
             ? h("button", {
@@ -434,13 +436,13 @@
           w.navigate_hash
             ? h("a", { class: "btn text sm", href: w.navigate_hash }, "Open in Desk ->")
             : null))))
-      : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No proven baselines found yet. Add winning ads, CRO wins, or record a won experiment below.");
+      : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No proven winners yet.", K.help("Add winning ads or page wins, or record a won test."));
 
     return K.card({
       id: "elg-winners-card",
-      title: `What's Working Right Now (Proven Winners Baseline) (${winners.length})`,
+      title: `Proven winners (${winners.length})`,
       span: 12,
-      help: "Real winning baselines pulled read-only from Ads Manager copy, CRO Tracker wins, Meta Ledger, and Won experiments. Zero fabricated metrics.",
+      help: "Real winners read from Ads Manager, page tests, the Meta ledger and won tests. No made-up numbers.",
       body,
     });
   }
@@ -465,11 +467,10 @@
             probChip,
             K.chip(m.desk_label || deskLabel(m.desk), "neutral"),
             K.chip(`+1 Var: ${m.mutation_axis_label || axisLabel(m.mutation_axis)}`, "attention")),
-          h("strong", { class: "elg-card-title" }, clean(m.title)),
+          h("strong", { class: "elg-card-title" }, clean(m.title), m.hypothesis ? K.help({ title: "Hypothesis", body: clean(m.hypothesis) }) : null),
           h("div", { class: "elg-mut-diff" },
-            h("span", { class: "elg-mut-k" }, "Baseline -> 1-Var Mutation"),
-            h("p", null, clean(m.single_variable_change || `${m.baseline_ref} -> ${m.mutation_axis_label}`))),
-          h("p", { class: "elg-hyp" }, clean(m.hypothesis)),
+            h("span", { class: "elg-mut-k" }, "The one change", K.help({ title: "Baseline to change", body: clean(m.single_variable_change || `${m.baseline_ref} -> ${m.mutation_axis_label}`) })),
+            h("p", null, clean(m.mutation_axis_label || axisLabel(m.mutation_axis)))),
           cardChips.length ? h("div", { class: "elg-chips" }, cardChips) : null,
           h("div", { class: "elg-card-acts" },
             h("button", {
@@ -495,13 +496,13 @@
             }, "Customize"),
             h("a", { class: "btn text sm", href: m.navigate_hash || "#today" }, "Open in Desk ->")));
       }))
-      : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No mutation candidates available.");
+      : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No next tests yet.");
 
     return K.card({
       id: "elg-mutations-card",
-      title: `Highest-Probability Next Incremental Tests (${items.length})`,
+      title: `Next tests (${items.length})`,
       span: 12,
-      help: "Ranked single-variable tests grounded in proven winners, brand history, and Playbook RAG card track records.",
+      help: "One-change tests, ranked by proven winners, brand history and playbook card records.",
       body,
     });
   }
@@ -550,7 +551,7 @@
           h("span", { class: "num muted" }, `${c.right}R / ${c.wrong}W (${c.cited} cited)`),
           h("strong", { class: "num" }, c.win_rate_pct != null ? `${c.win_rate_pct}%` : "-"))))) : null) : null;
 
-    return h("div", { class: "elg-lineage-wrap" }, treeBlock, intelBlock);
+    return K.details({ title: "Chains and win rates", body: (b) => b.append(h("div", { class: "elg-lineage-wrap" }, treeBlock, intelBlock)) }, "Chains and win rates");
   }
 
   function experimentsLogCard(d) {
@@ -650,30 +651,29 @@
               }, "Edit Verdict") : null,
               e.navigate_hash ? h("a", { class: "btn text sm", href: e.navigate_hash }, "Open in Desk ->") : null)),
           h("div", { class: "elg-exp-body" },
-            h("strong", { class: "elg-exp-title" }, clean(e.title)),
-            h("p", { class: "elg-hyp" }, clean(e.hypothesis)),
+            h("strong", { class: "elg-exp-title" }, clean(e.title), e.hypothesis ? K.help({ title: "Hypothesis", body: clean(e.hypothesis) }) : null),
             e.baseline_ref ? h("div", { class: "elg-meta-line" },
               h("b", null, "Baseline: "), clean(e.baseline_ref),
               e.parent_experiment_id ? h("span", { class: "muted" }, ` · Child of ${clean(e.parent_experiment_id)}`) : null) : null,
             metricBits.length ? h("div", { class: "elg-meta-line num" }, metricBits.join(" · ")) : null,
-            e.learnings ? h("div", { class: "elg-learning" }, h("b", null, "Learning: "), clean(e.learnings)) : null,
+            e.learnings ? h("div", { class: "elg-learning" }, h("b", null, "Learning"), K.help({ title: "Learning", body: clean(e.learnings) })) : null,
             (e.grounded_cards || []).length ? h("div", { class: "elg-chips" },
               (e.grounded_cards || []).map((cid) => K.chip(cid, "line"))) : null));
       }))
       : K.emptyState(null, {
         art: "box",
-        title: all.length ? "No experiments match these filters" : "No recursive experiments logged yet",
-        hint: all.length ? "Clear a filter above or search another keyword." : "Start a highest-probability mutation above or click + Log Experiment.",
+        title: all.length ? "No tests match these filters" : "No tests logged yet",
+        hint: all.length ? "Clear a filter or try another word." : "Start a next test, or log one.",
         action: !all.length ? { label: "+ Log Experiment", onClick: () => openCreateModal() } : null,
       });
 
     return K.card({
       id: "elg-log-card",
-      title: `Experiment Log & Recursive Lineage (v1 -> v2 -> v3) (${filtered.length})`,
+      title: `All tests (${filtered.length})`,
       span: 12,
-      help: "Full experiment history, recursive v1 -> v2 -> v3 winner chains, and closed-loop verdicts.",
+      help: "Every test, its verdict, and the v1 to v2 to v3 chains of winners.",
+      tools: [lineageAndSignalsSection(d)].filter(Boolean),
       body: h("div", { class: "elg-log-body" },
-        lineageAndSignalsSection(d),
         toolbar,
         listEl),
     });
@@ -683,11 +683,16 @@
     if (!ROOT || !S.data) return;
     const d = S.data;
     const wrap = h("div", { class: "elg-wrap" }, headerTakeaway(d));
+    // one main thing at a time: next tests lead; winners and the full log sit behind tabs
+    const show = (v) => { S.tab = v; wrap.querySelectorAll("[data-card]").forEach((c) => { c.hidden = (TAB_OF[c.dataset.card] || "next") !== v; }); };
+    const seg = K.seg(TABS, S.tab, show, { small: true, label: "Show" });
+    wrap.append(h("div", { class: "elg-tabs" }, seg.el));
     K.layout(wrap, "experiment-log", [
-      provenWinnersCard(d),
       nextMutationsCard(d),
+      provenWinnersCard(d),
       experimentsLogCard(d),
     ]);
+    show(S.tab);
     ROOT.replaceChildren(wrap);
   }
 

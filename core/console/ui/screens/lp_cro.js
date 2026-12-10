@@ -9,7 +9,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15l4-4 3 3 5-6"/><circle cx="19" cy="8" r="1.5"/></svg>';
   const ABOUT = {
     title: "CRO Audit & Heatmap Intelligence",
-    body: "Evaluate live storefronts or builder pages against 10 D2C CRO criteria (marking uninspected checkout flows honestly as Unassessed), import Microsoft Clarity / Hotjar heatmaps, prioritize ICE element moves, and sync winning A/B tests back to Brand Brain.",
+    body: "Score a page on 10 conversion checks, import heatmaps, rank page changes and track A/B tests.",
   };
 
   const SAMPLE_HEATMAP_CSV = [
@@ -64,7 +64,7 @@
   const STAGES = [
     { n: 1, title: "Step 1: Quick fixes", tip: "Small changes to what is already on the page. Up to 5. The layout stays the same." },
     { n: 2, title: "Step 2: New sections", tip: "2 or 3 new sections added in your own colors and fonts. Nothing on the page is removed." },
-    { n: 3, title: "Step 3: Bigger tests", tip: "Larger changes to run as a test. They open once you pick at least one change from step 1 and one from step 2, so you can tell what worked." },
+    { n: 3, title: "Step 3: Bigger tests", tip: "Larger changes to run as a test. Pick one change in steps 1 and 2 first." },
   ];
   const tweaksOf = (n) => ((S.ladder && S.ladder.tweaks) || []).filter((t) => Number(t.stage) === n);
   const pickedIn = (n) => tweaksOf(n).some((t) => S.picked.has(t.id));
@@ -171,7 +171,7 @@
     pagesSel.addEventListener("change", () => { S.crawlPages = pagesSel.value; });
 
     const captureRow = h("div", { class: "lpc-mir-bar" },
-      h("label", { class: "lpc-fl" }, K.label("Store address", "We copy your home page and a few key pages (collections, products, policies). Scripts on your pages never run here."), urlIn),
+      h("label", { class: "lpc-fl" }, K.label("Store address", "We copy your home page and a few key pages. Your scripts never run here."), urlIn),
       h("label", { class: "lpc-fl" }, h("span", null, "Pages"), pagesSel),
       h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runCrawl },
         S.busy === "crawl" ? "Copying..." : "Copy my store"));
@@ -186,13 +186,13 @@
       },
         h("strong", null, noEmDash(x.domain || x.store_url)),
         h("small", { class: "muted" }, `${fmtWhen(x.crawled_at)} \u00b7 ${x.pages_count} page${x.pages_count === 1 ? "" : "s"}`))))
-      : h("p", { class: "muted lpc-note" }, "No copy of your store yet. Enter your store address and press Copy my store.");
+      : h("p", { class: "muted lpc-note" }, "No store copy yet. Enter your address above.");
 
     if (!snap) {
       return K.card({
         id: "lpc-mirror",
         title: "Store copy and step-by-step changes",
-        help: "Copy your live store, pick small changes, and see your page before and after side by side. Then download the changes as a Shopify theme section.",
+        help: "Copy your store, pick changes, and compare before and after. Download them as a Shopify section.",
         span: 12,
         body: h("div", { class: "lpc-mir" }, captureRow, snapList),
       });
@@ -217,14 +217,14 @@
 
     const body = h("div", { class: "lpc-mir" }, captureRow, snapList, pageRow);
     if (!S.ladder) {
-      body.append(h("p", { class: "muted lpc-note" }, "Build the change plan to see up to 10 changes in 3 steps, based on your brand files."));
+      body.append(h("p", { class: "muted lpc-note" }, "Build the plan to see up to 10 changes."));
     } else {
       body.append(ladderAndPreview());
     }
     return K.card({
       id: "lpc-mirror",
       title: "Store copy and step-by-step changes",
-      help: "Copy your live store, pick small changes, and see your page before and after side by side. Then download the changes as a Shopify theme section.",
+      help: "Copy your store, pick changes, and compare before and after. Download them as a Shopify section.",
       span: 12,
       body,
     });
@@ -284,7 +284,7 @@
 
     const cols = STAGES.map((st) => {
       const items = tweaksOf(st.n);
-      const lock = st.n === 3 ? h("small", { class: "lpc-lock" }, "Pick one change from step 1 and one from step 2 to open this step.") : null;
+      const lock = st.n === 3 ? h("small", { class: "lpc-lock" }, "Pick one change in steps 1 and 2 first.") : null;
       const col = h("section", { class: "lpc-stage" },
         h("div", { class: "lpc-stage-head" }, K.label(st.title, st.tip), h("span", { class: "muted" }, String(items.length))),
         lock,
@@ -338,7 +338,7 @@
         countEl,
         h("span", { class: "grow" }),
         vpSeg.el,
-        K.tip(exportLink, "A Shopify theme section, its CSS file and a plan file. Add it in Online Store, Themes, Edit code. Nothing on your live store changes until you do that.")),
+        K.tip(exportLink, "A Shopify theme section, its CSS and a plan. Your live store changes only when you add it.")),
       frames);
     refresh();
     return out;
@@ -358,7 +358,7 @@
       });
       await reloadState();
       const a = res.audit || {};
-      K.toast(`CRO Audit: ${a.score || 0}/100 (${a.covered_criteria || 0}/${a.total_criteria || 10} assessed, ${a.unassessed_count || 0} Unassessed).`, "ok");
+      K.toast(`CRO score ${a.score || 0}/100, ${a.unassessed_count || 0} not assessed.`, "ok");
     } catch (e) {
       K.toast(e.message || "CRO audit failed", "err");
     }
@@ -375,7 +375,7 @@
         body: { provider: S.hmProvider, raw_payload: S.hmRaw.trim() || null },
       });
       await reloadState();
-      K.toast(`Imported ${res.heatmap?.provider || "heatmap"} telemetry across ${(res.heatmap?.sections || []).length} section(s).`, "ok");
+      K.toast(`Imported ${(res.heatmap?.sections || []).length} heatmap section(s).`, "ok");
     } catch (e) {
       K.toast(e.message || "Heatmap import failed", "err");
     }
@@ -393,7 +393,7 @@
       });
       await reloadState();
       if (res.experiment?.status === "won" && res.experiment?.synced_to_brain) {
-        K.toast("Experiment marked Won & synced to Brand Brain (brain.md + recent-changes.md).", "ok");
+        K.toast("Marked Won and saved to Brand Brain.", "ok");
       } else {
         K.toast("Experiment saved.", "ok");
       }
@@ -433,7 +433,7 @@
     if (S.cohSummary) applyCoherencePill(COH_PILL, S.cohSummary);
     return K.takeaway({
       verdict: aud ? (aud.score >= 80 ? "good" : aud.score >= 55 ? "attention" : "bad") : "neutral",
-      status: aud ? `${aud.covered_criteria}/${aud.total_criteria} criteria assessed (${aud.unassessed_count} Unassessed)` : "Ready to audit",
+      status: aud ? `${aud.covered_criteria}/${aud.total_criteria} checks assessed` : "Ready to audit",
       say: hm ? `Heatmap imported (${hm.provider}) with ${hm.total_rage_clicks} rage clicks.` : "Run 10-Point CRO Audit and import Clarity/Hotjar telemetry.",
       numbers: [
         { id: "lpc-score", label: "CRO Score", value: aud ? `${aud.score}/100` : "-", sub: aud ? `${aud.passed_count} passed` : "Assessed rubric" },
@@ -473,7 +473,7 @@
         id: "lpc-rubric",
         title: "10-Point CRO Rubric",
         span: 12,
-        body: h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Run a CRO Audit above to score the 10 D2C conversion criteria."),
+        body: h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Run the audit above to score 10 checks."),
       });
     }
     return K.card({
@@ -487,9 +487,8 @@
         return h("div", { class: "lpc-crit" },
           h("div", { class: "lpc-crit-head" },
             h("strong", { style: { fontSize: "12.5px" } }, noEmDash(c.title)),
-            K.chip(chipLbl, chipKind)),
-          h("small", null, noEmDash(c.evidence)),
-          h("small", { style: { color: "var(--faint)" } }, noEmDash(c.principle)));
+            (c.evidence || c.principle) ? K.help({ title: noEmDash(c.title), body: [c.evidence, c.principle].filter(Boolean).map(noEmDash).join(" ") }) : null,
+            K.chip(chipLbl, chipKind)));
       })),
     });
   }
@@ -508,7 +507,7 @@
       fr.readAsText(f);
     });
 
-    const ta = h("textarea", { class: "lpc-ta", placeholder: "Paste Clarity/Hotjar CSV or JSON export (or upload file)..." });
+    const ta = h("textarea", { class: "lpc-ta", placeholder: "Paste a CSV or JSON heatmap export..." });
     ta.value = S.hmRaw;
     ta.addEventListener("input", () => { S.hmRaw = ta.value; });
 
@@ -527,7 +526,7 @@
           (sec.rage_clicks > 0 || sec.dead_clicks > 0)
             ? h("small", { style: { color: "var(--down)" } }, `Alert: ${sec.rage_clicks} rage click(s), ${sec.dead_clicks} dead click(s)`)
             : null)))
-      : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No heatmap data imported yet. Upload/paste a Clarity or Hotjar export (or click Load Sample CSV Format).");
+      : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No heatmap data yet. Paste or upload an export.");
 
     return K.card({
       id: "lpc-heatmap",
@@ -535,6 +534,7 @@
       span: 12,
       tools: [
         provSel,
+        d.providers?.clarity_api ? null : K.setup.button("clarity", { label: "Set up Clarity", kind: "line", onDone: async () => { await reloadState(); draw(); } }),
         h("button", { type: "button", class: "btn line sm", onclick: () => { S.hmRaw = SAMPLE_HEATMAP_CSV; draw(); } }, "Load Sample Format"),
         h("button", { type: "button", class: "btn line sm", onclick: () => fileIn.click() }, "Upload CSV/JSON"),
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runHeatmapImport },
@@ -550,16 +550,16 @@
     const recs = d.recommendations || [];
     return K.card({
       id: "lpc-moves",
-      title: `ICE-Ranked Element-Move Recommendations (${recs.length})`,
+      title: `Ranked page changes (${recs.length})`,
+      help: "Ranked by ICE: impact, confidence and ease.",
       span: 12,
       body: recs.length
         ? h("div", { class: "lpc-moves" }, recs.map((r) => h("div", { class: "lpc-move-card" },
           h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" } },
             K.chip(`ICE ${r.ice_score}`, r.ice_score >= 55 ? "good" : "attention"),
             h("small", { class: "muted" }, `I:${r.impact} · C:${r.confidence} · E:${r.ease}`)),
-          h("strong", { style: { fontSize: "13px" } }, noEmDash(r.title)),
+          h("strong", { style: { fontSize: "13px" } }, noEmDash(r.title), r.evidence ? K.help({ title: "Evidence", body: noEmDash(r.evidence) }) : null),
           h("div", { style: { fontSize: "12px", color: "var(--text-2)" } }, noEmDash(r.recommended_move)),
-          h("small", { class: "muted" }, noEmDash(r.evidence)),
           h("button", {
             type: "button",
             class: "btn line sm",
@@ -573,7 +573,7 @@
               K.toast("Pre-filled A/B experiment form below.", "ok");
             },
           }, "Create A/B Test"))))
-        : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Run a CRO Audit or import heatmap data to generate prioritized ICE moves."),
+        : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Run an audit or import a heatmap first."),
     });
   }
 

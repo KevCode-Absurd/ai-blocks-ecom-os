@@ -57,6 +57,8 @@
      heatmap(el, {rows, cols, values:[[v]], notes?}, {fmt, rowLabel, name, low, high})   one hue; losses in muted red
      box(el, [{label, values}], {fmt, mark?:{value,label}})      box plots on a shared axis (min, q1, median, q3, max, mean)
      pie(el, parts, o)                                          donut drawn solid; donut keeps its centre number
+     K.chart(el, {key, catalog:[{id, name, points, fmt?}], defaults?, max = 3, ...line opts})   a line chart with "Edit chart":
+                                            the person picks which lines to show (saved in prefs.charts[key])
      trend(el, [{x: iso, y}], {window = 7, yFmt, name, marks?, band = true})   daily columns + rolling average + ±1 sd band
      multiples(el, [{title, points, value?, delta?, good?}], {yFmt, shared = true, height, min})   small multiples
      UI.charts.line also takes notes:[{x, label}] (dashed day markers) besides marks (target lines) and bands (shaded ranges).
@@ -109,7 +111,7 @@
 
   /* ================================================================== preferences */
   const DEFAULTS = { theme: "system", density: "comfortable", numbers: "indian", terms: "plain", range: "30d", opens: "yesterday", motion: "full",
-    rail: { pinned: [], hidden: [], order: [] }, layout: {}, metrics: {} };
+    rail: { pinned: [], hidden: [], order: [] }, layout: {}, metrics: {}, charts: {} };
   const PKEY = "aib-prefs";
   let P = load();
   const subs = new Set();
@@ -124,6 +126,7 @@
     o.rail = { ...DEFAULTS.rail, ...(a.rail || {}), ...((b && b.rail) || {}) };
     o.layout = b && b.layout && typeof b.layout === "object" ? b.layout : a.layout || {};   // a patch sends the whole layout map
     o.metrics = b && b.metrics && typeof b.metrics === "object" ? b.metrics : a.metrics || {};   // and the whole metrics map
+    o.charts = b && b.charts && typeof b.charts === "object" ? b.charts : a.charts || {};   // and the whole charts map
     return o;
   }
   let postT = 0, pending = {};
@@ -698,7 +701,7 @@
     function drawAddList() {
       const off = items.filter((m) => !ids.includes(m.id));
       addHint.replaceChildren(
-        h("span", null, ids.length >= cap ? "Maximum reached — remove one to add another" : "Add metrics"),
+        h("span", null, ids.length >= cap ? "Maximum reached. Remove one to add another." : "Add metrics"),
         h("span", { class: "k-mhint-r" }, `${off.length} available`)
       );
       searchWrap.hidden = off.length < 5 && !query;
@@ -1248,9 +1251,9 @@
       row("Theme", null, segOf("theme", [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }])),
       row("Density", "Compact fits more on the screen.", segOf("density", [{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }])),
       // the style choice is only for an INR brand: every other currency always reads in thousand and million
-      fmt.currency() === "INR" ? row("Numbers", "Lakh and crore, or thousand and million. The currency comes from the brand.", segOf("numbers", [{ value: "indian", label: "₹1.2L · ₹3.4Cr" }, { value: "intl", label: "₹120K · ₹34M" }])) : "",
-      row("Words", "Plain words spell things out; expert terms use the short names.", segOf("terms", [{ value: "plain", label: "Plain words" }, { value: "expert", label: "Expert terms" }])),
-      row("Opens on", "The dates the console opens on. A pick in the date menu lasts until the tab is closed.", segOf("opens", [{ value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "90d", label: "90 days" }])),
+      fmt.currency() === "INR" ? row("Numbers", "Lakh and crore, or thousand and million.", segOf("numbers", [{ value: "indian", label: "₹1.2L · ₹3.4Cr" }, { value: "intl", label: "₹120K · ₹34M" }])) : "",
+      row("Words", "Plain words or short expert terms.", segOf("terms", [{ value: "plain", label: "Plain words" }, { value: "expert", label: "Expert terms" }])),
+      row("Opens on", "The dates the console opens on.", segOf("opens", [{ value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "90d", label: "90 days" }])),
       row("Motion", "Less motion turns off count-ups and slides.", segOf("motion", [{ value: "full", label: "Full" }, { value: "less", label: "Less" }])));
     const list = h("ul", { class: "k-rl", "aria-label": "Sidebar screens" });
     const drawList = () => {
@@ -1853,6 +1856,61 @@
     return g;
   }
 
+  /** K.chart(el, {key, catalog:[{id, name, points:[{x,y}], fmt?, color?}], defaults?:[id], max = 3, ...line opts}) -> {redraw}
+      A line chart the person can change (PRD 25): "Edit chart" lists every line it can draw; they tick up to `max`.
+      The choice is saved per person in prefs.charts[key]. Lines with no points are left out of the list. */
+  function chart(el, { key, catalog = [], defaults, max = 3, ...o } = {}) {
+    const ck = normMetricKey(key || "chart");
+    const items = (catalog || []).filter((c) => c && c.id && (c.points || []).some((p) => ok(p.y)));
+    const byId = new Map(items.map((c) => [String(c.id), c]));
+    const cap = Math.max(1, Math.min(6, +max || 3));
+    let def = (Array.isArray(defaults) ? defaults.map(String) : []).filter((id) => byId.has(id)).slice(0, cap);
+    if (!def.length) def = items.slice(0, 1).map((c) => String(c.id));
+    const chosen = () => {
+      const v = (prefs.get("charts") || {})[ck];
+      const s0 = Array.isArray(v) ? v.filter((id) => byId.has(id)).slice(0, cap) : [];
+      return s0.length ? s0 : def;
+    };
+    const plot = h("div", { class: "k-chart-plot" });
+    const menu = h("div", { class: "k-chart-menu", role: "group", "aria-label": "Lines to show" });
+    const edit = h("details", { class: "k-chart-edit" },
+      h("summary", { class: "btn line sm" }, html(SLIDERS_ICO), h("span", null, "Edit chart")), menu);
+    const wrap = h("div", { class: "k-chart" }, items.length > 1 ? h("div", { class: "k-chart-bar" }, edit) : null, plot);
+    function save(ids) {
+      const map = { ...(prefs.get("charts") || {}) };
+      if (ids.length && ids.join() !== def.join()) map[ck] = ids; else delete map[ck];
+      prefs.set({ charts: map });
+      draw();
+    }
+    function drawMenu(ids) {
+      menu.replaceChildren(
+        h("div", { class: "k-chart-mh" }, `Show up to ${cap}`),
+        ...items.map((c) => {
+          const id = String(c.id), on = ids.includes(id);
+          const box = h("input", { type: "checkbox", checked: on, disabled: !on && ids.length >= cap,
+            onchange: () => save(on ? ids.filter((x) => x !== id) : [...ids, id]) });
+          if (on && ids.length === 1) box.disabled = true;   // always one line
+          return h("label", { class: "k-chart-opt" }, box, h("span", null, c.name));
+        }),
+        h("button", { type: "button", class: "btn text sm", onclick: () => save([]) }, "Reset"));
+    }
+    function draw() {
+      const ids = chosen();
+      drawMenu(ids);
+      if (!ids.length) { plot.replaceChildren(h("p", { class: "muted" }, "Nothing to plot.")); return; }
+      UI.charts.line(plot, ids.map((id) => { const c = byId.get(id); return { name: c.name, points: c.points, fmt: c.fmt, color: c.color, area: ids.length === 1 }; }),
+        { ...o, yFmt: byId.get(ids[0]).fmt || o.yFmt });   // the left axis speaks the first line's units
+    }
+    edit.addEventListener("keydown", (e) => { if (e.key === "Escape") { edit.open = false; edit.querySelector("summary").focus(); } });
+    document.addEventListener("pointerdown", function away(e) {
+      if (!wrap.isConnected) { document.removeEventListener("pointerdown", away); return; }
+      if (edit.open && !edit.contains(e.target)) edit.open = false;
+    });
+    el.replaceChildren(wrap);
+    draw();
+    return { redraw: draw };
+  }
+
   const toast = (...a) => UI.toast(...a);
   const charts = Object.assign({}, UI.charts, { vbars, stacked, waterfall, donut, bullet, calendar, scatter, hist, heatmap, box, bubble, pie, trend, multiples });
 
@@ -2157,7 +2215,7 @@
     return bar;
   }
 
-  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar,
+  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar, chart,
     emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS, enhanceSelect };
   window.K = K;
   UI.kit = K;

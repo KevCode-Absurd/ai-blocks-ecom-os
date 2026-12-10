@@ -102,9 +102,9 @@ FEATURES: tuple[tuple[str, str, str, str, str, bool], ...] = (
     ("hold_rate", "ThruPlays per view", "pct", "log", "video", False),
     ("hold_of_hooked", "Plays that became ThruPlays", "pct", "lin", "video", False),
     ("avg_watch_s", "Average watch time (seconds)", "s", "log", "video", False),
-    ("p25_rate", "Plays watched to 25%", "pct", "lin", "video", False),
-    ("p50_rate", "Plays watched to 50%", "pct", "lin", "video", False),
-    ("p75_rate", "Plays watched to 75%", "pct", "lin", "video", False),
+    ("p25_rate", "Watched 25% of video", "pct", "lin", "video", False),
+    ("p50_rate", "Watched 50% of video", "pct", "lin", "video", False),
+    ("p75_rate", "Watched 75% of video", "pct", "lin", "video", False),
     ("sale_share", "Share of early days that were sale days", "pct", "lin", "all", True),
 )
 FEAT = {f[0]: f for f in FEATURES}
@@ -539,12 +539,13 @@ def build_ads(base: dict, window: int, horizon: int, level: str = "ad") -> pd.Da
     A["hold_rate"] = _ratio(thru, imp)
     A["hold_of_hooked"] = np.minimum(_ratio(thru, hook_num), 1.0)
     A["avg_watch_s"] = A["watch_s"]
-    # "% viewed": plays that reached 25/50/75% of the video, out of the SAME plays hook_rate counts and hold_of_hooked
-    # divides by (3-second plays when Meta gave them, else plays started). Meta also counts a play that reaches 25% of a
-    # very short video before 3 seconds, so a share can pass 100%: capped at 1, as hold_of_hooked is. With no depth
-    # columns pulled the sums are missing, so the shares are missing (never 0).
+    # "% of the video watched" (PRD 25): of every play started, the share that reached 25/50/75% of the video's length
+    # (Meta's video_p25/p50/p75_watched_actions over video plays). With no plays count, 3-second plays stand in. A play
+    # of a very short video can reach 25% before it is counted, so a share is capped at 1. With no depth columns pulled
+    # the sums are missing, so the shares are missing (never 0).
+    play_num = np.where(np.isfinite(plays) & (plays > 0), plays, v3s)
     for _c, a, fid in DEPTH:
-        A[fid] = np.minimum(_ratio(A["e_" + a].to_numpy(float), hook_num), 1.0)
+        A[fid] = np.minimum(_ratio(A["e_" + a].to_numpy(float), play_num), 1.0)
 
     pdays = base["promo_days"]
     s = A["d0"].to_numpy(dtype="datetime64[D]").astype("int64")
@@ -1369,9 +1370,9 @@ def _how_basic(window: int, horizon: int, target: str, be: float | None, min_ear
         f"chance (under 1 in 20). The quarters split {many} into four equal groups by the early number; each shows the "
         f"share that {good}. Red flags: up to {MAX_FLAGS} of the clearest numbers known before any sale, skipping any that "
         f"repeat a stronger one (rank correlation above {FLAG_OVERLAP}); a {one} gets a flag when it lands in the worst "
-        f"quarter on that number. On video {many}, plays watched to 75% is always one of them: the bottom quarter gets a "
-        f"flag even when the link is weak. Plays watched to 25%, 50% and 75% are counted out of 3-second plays (plays "
-        f"started when Meta gave no 3-second count), the same plays the hook rate counts. The rule is re-built on the oldest {round(TRAIN_SHARE * 100)}% of {many} and checked "
+        f"quarter on that number. On video {many}, watched 75% of video is always one of them: the bottom quarter gets a "
+        f"flag even when the link is weak. Watched 25%, 50% and 75% are the share of plays that reached that much of "
+        f"the video's length (3-second plays when Meta gave no plays count). The rule is re-built on the oldest {round(TRAIN_SHARE * 100)}% of {many} and checked "
         f"on the newest {round((1 - TRAIN_SHARE) * 100)}%, which it never saw. "
         f"{'An ad set or campaign takes the format of its ad with the most spend. ' if level != 'ad' else ''}"
         f"These are links across past {many}, not proof that changing a number changes the result: a retargeting "

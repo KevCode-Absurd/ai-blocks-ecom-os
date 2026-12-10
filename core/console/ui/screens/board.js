@@ -85,7 +85,7 @@
   async function move(c, to, { note = "", edit = null } = {}) {
     if (c.stage === to) return;
     if (!allowed(c).includes(to)) {
-      toast(isMeta(c) && c.stage !== "proposed" ? "A Meta decision lives in the decision ledger: it cannot be moved back."
+      toast(isMeta(c) && c.stage !== "proposed" ? "A decided Meta card cannot move back."
         : `A card in ${c.stage} cannot go to ${to}.`, "warn");
       return;
     }
@@ -120,7 +120,7 @@
     modal({
       title: "Reject: say why",
       body: (box) => {
-        box.append(h("p", { class: "bd-muted" }, "One line. The agent keeps it: a rule for every future proposal, or a note about this one thing only."),
+        box.append(h("p", { class: "bd-muted" }, "One line. The agent learns from it.", K.help("It becomes a rule for every future proposal, or a note about this one case.")),
           h("p", { class: "bd-q" }, c.title));
         ta = h("textarea", { class: "bd-ta", rows: 3, maxlength: 1500, placeholder: "e.g. We never pause a campaign in its first 3 days.", "aria-label": "Why you reject it" });
         box.append(ta);
@@ -167,6 +167,10 @@
     return word ? h("span", { class: "bd-conf", title: cf.why ? "Confidence · " + cf.why : "Confidence" }, word.toLowerCase()) : null;
   }
 
+  // a long server sentence on a tile: a short line, the whole of it on hover (no button inside a clickable card)
+  const clip = (t, n = 60) => { const s = String(t || "").replace(/\s+/g, " ").trim(); return s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, "") + "…"; };
+  const tipped = (node, text) => { if (text && K && K.tip) K.tip(node, String(text)); return node; };
+
   function cardEl(c) {
     const m = money(c);
     const p = c.payload || {};
@@ -188,9 +192,9 @@
         (m.v >= 0 ? "" : "−") + m.text + (m.unit ? " / " + m.unit.replace(/^a /, "") : "")) : null,
       confFace(c),
       (c.comments || []).length ? h("span", { class: "bd-com", title: "Comments" }, "💬 " + c.comments.length) : null),
-    c.stage === "proposed" && c.auto_wait && S.data.level !== "manual" ? h("p", { class: "bd-wait" }, "Waits for you: " + c.auto_wait) : null,
-    c.stage !== "proposed" && c.result && c.result.text ? h("p", { class: ["bd-res", c.error && "err"] }, c.result.text) : null,
-    c.stage === "rejected" && c.rejection && c.rejection.reason ? h("p", { class: "bd-res" }, "Why: " + c.rejection.reason) : null);
+    c.stage === "proposed" && c.auto_wait && S.data.level !== "manual" ? tipped(h("p", { class: "bd-wait" }, "Waits for you"), c.auto_wait) : null,
+    c.stage !== "proposed" && c.result && c.result.text ? tipped(h("p", { class: ["bd-res", c.error && "err"] }, clip(c.result.text)), c.result.text) : null,
+    c.stage === "rejected" && c.rejection && c.rejection.reason ? tipped(h("p", { class: "bd-res" }, "Why: " + clip(c.rejection.reason, 50)), c.rejection.reason) : null);
     el.addEventListener("click", (e) => { if (S.drag && S.drag.moved) return; openCard(c.id); e.preventDefault(); });
     el.addEventListener("keydown", (e) => onKey(e, c));
     el.addEventListener("pointerdown", (e) => startDrag(e, c, el));
@@ -333,7 +337,7 @@
     const focusId = S.focus || (keep && keep.dataset.id);
     S.el.replaceChildren(h("div", { class: "bd" }, toolbar(),
       h("div", { class: ["bd-cols", !rejOpen() && "rej-closed"] }, cols),
-      h("p", { class: "bd-keys bd-muted" }, "Drag a card, or focus it: A approve · R reject · ← → move · Enter open.")));
+      h("p", { class: "bd-keys bd-muted" }, "A approve · R reject · ← → move · Enter open")));
     if (focusId) {
       const f = S.el.querySelector(`.bd-card[data-id="${CSS.escape(focusId)}"]`);
       f && f.focus({ preventScroll: true });
@@ -482,14 +486,14 @@
     const box = h("div", { class: "bd-acts" });
     if (!can.length) {
       box.append(h("p", { class: "bd-muted" }, c.stage === "done" ? "Done. Nothing more to decide." :
-        isMeta(c) ? "Decided in the decision ledger. The always-on agent makes the change." : "Nothing to decide here."));
+        isMeta(c) ? "Decided. The agent makes the change." : "Nothing to decide here."));
       return sect("Decide", box);
     }
     let budget = null;
     if (c.stage === "proposed" && p.editable_budget && p.budget_after) {
       budget = h("input", { type: "number", min: "1", step: "1", value: String(Math.round(p.budget_after)), class: "bd-in", "aria-label": "Daily budget to approve" });
       box.append(h("label", { class: "bd-edit" }, h("span", null, `New daily budget (${fmt.sym().trim()})`), budget,
-        h("small", { class: "bd-muted" }, `Proposed ${fmt.money(p.budget_after)}; now ${fmt.money(p.budget_now)}. The safety rules check your number again.`)));
+        h("small", { class: "bd-muted" }, `Proposed ${fmt.money(p.budget_after)}; now ${fmt.money(p.budget_now)}`, K.help("The safety rules check your number again."))));
     }
     const btns = h("div", { class: "bd-btns" });
     const close = () => document.querySelector(".drawer .dr-x")?.click();
@@ -559,12 +563,12 @@
       const d = await api("/api/desk/board", { fresh: true });
       S.data = { ...d, cards: (d.cards || []).slice() };
     } catch (e) {
-      K.emptyState(el, { art: "inbox", title: "Could not load the board: " + e.message, action: { label: "Try again", onClick: () => render(el, ctx) } });
+      K.emptyState(el, { art: "inbox", title: "Could not load the board", hint: e.message, action: { label: "Try again", onClick: () => render(el, ctx) } });
       return;
     }
     if (!S.data.exists && !S.data.cards.length) {
       K.emptyState(el, { art: "inbox", title: "No cards yet",
-        hint: "Ask every agent for its ideas: the daily run's Meta changes, the specialists, Plan Next and stock. Nothing is pulled from Meta.",
+        hint: "Ask the agents for ideas to fill it.",
         action: { label: "Ask agents for ideas", onClick: async () => {
           try {
             const r = await api("/api/desk/board/propose", { method: "POST", body: {} });
@@ -603,7 +607,7 @@
     window.SCREENS.push({
       id: "board", label: "Board", icon: ICON, render, badge,
       keywords: "board kanban cards proposals approve reject queue actions waiting agents",
-      about: "Every proposal from every agent is a card. Drag it to Approved or Rejected, or open it for the evidence. A rejection needs a reason, and the agent learns from it.",
+      about: "Every agent proposal is a card. Drag it to Approved or Rejected, or open it for the evidence. Rejecting needs a reason.",
     });
   }
 })();

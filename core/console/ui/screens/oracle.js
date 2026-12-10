@@ -12,7 +12,7 @@
   const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5z"/></svg>';
   const ABOUT = {
     title: "Oracle",
-    body: "Forecasts for every live campaign with an honest range, what-ifs for budget and placements, new creatives before launch, new concepts, and a record of how close past forecasts came. Nothing here publishes or spends.",
+    body: "Forecasts with honest ranges, budget what-ifs, new creative checks and a record of past accuracy. Nothing here publishes or spends.",
   };
   const TABS = [
     { value: "live", label: "Live campaigns" },
@@ -68,13 +68,27 @@
   const api = (p, o) => ((CTX && CTX.api) || UI.api)(p, o);
 
   function hiddenView(el, d) {
-    K.emptyState(el, { art: "calm", title: "Hidden for your role", hint: (d && d.why) || "The owner keeps these numbers private." });
+    K.emptyState(el, { art: "calm", title: "Hidden for your role", hint: hintMore("The owner keeps these numbers private.", d && d.why) });
   }
   function failView(el, title, e, retry) {
     K.emptyState(el, { art: "plug", title, hint: (e && e.message) || String(e || ""), action: retry ? { label: "Try again", onClick: retry } : null });
   }
   const callout = (...kids) => h("div", { class: "or-callout" }, ...kids);
   const note = (text) => (text ? h("p", { class: "or-note" }, text) : null);
+  // a short visible line with the longer words behind its (i)
+  const brief = (label, more) => (label ? h("p", { class: "or-note" }, label, more ? K.help(more) : null) : null);
+  // an empty-state hint: a short line, with the server's own sentence behind the (i)
+  const hintMore = (short, more) => (more && more !== short ? h("span", null, short, " ", K.help(more)) : short);
+  // a server sentence "Short part: the rest." -> the short part, the whole sentence behind the (i)
+  // a server sentence that may run long: kept as is when short, else a short line with the sentence behind the (i)
+  const fit = (text, short) => { const t = String(text || ""); return t.split(/\s+/).filter(Boolean).length <= 12 ? t : hintMore(short, t); };
+  // "X in the first days: 61% of these ads beat break-even later, against 18% ..." -> "61% of these ads beat break-even later" (i)
+  const oddsLine = (line) => {
+    const t = String(line || ""), i = t.indexOf(": ");
+    const short = (i > 0 ? t.slice(i + 2) : t).split(", against")[0].replace(/\.$/, "");
+    return short === t || short.split(/\s+/).length > 12 ? fit(t, "See the odds") : h("span", null, short, K.help(t));
+  };
+  const shortLine = (w) => { const t = String(w || ""), i = t.indexOf(":"); return i > 0 && i < 70 ? h("span", null, t.slice(0, i), K.help(t)) : t; };
   function stats(items) {
     return h("div", { class: "or-stats" }, items.filter(Boolean).map((it) => {
       const lbl = h("span", { class: "or-stat-l" }, it.label);
@@ -178,7 +192,7 @@
       h("span", null, h("i", { class: "or-k-col" }), "Revenue each day"),
       h("span", null, h("i", { class: "or-k-ln" }), "7-day average"),
       h("span", null, h("i", { class: "or-k-p50" }), "Forecast, middle"),
-      h("span", null, h("i", { class: "or-k-band" }), "Likely range (1 in 10 lower, 1 in 10 higher)"),
+      h("span", null, h("i", { class: "or-k-band" }), "Likely range"),
       ok(beDay) ? h("span", null, h("i", { class: "or-k-be" }), "Break-even") : null,
       ok(dBase) && Math.abs(dBase - d50) > 0.5 ? h("span", null, h("i", { class: "or-k-base" }), "At today's budget") : null);
     el.append(legend);
@@ -280,7 +294,7 @@
     try { d = await loadLive(); } catch (e) { if (gen === GEN) failView(stage, "Could not load the forecasts", e, () => mount()); return; }
     if (gen !== GEN) return;
     if (d && d.hidden) { hiddenView(stage, d); return; }
-    if (!d || !d.ok) { K.emptyState(stage, { art: "chart", title: "No forecasts yet", hint: (d && (d.reason || d.error)) || "The Oracle needs ad data first." }); return; }
+    if (!d || !d.ok) { K.emptyState(stage, { art: "chart", title: "No forecasts yet", hint: hintMore("The Oracle needs ad data first.", d && (d.reason || d.error)) }); return; }
     const first = !S.live;
     S.live = d;
     if (first && !S.range.from) S.range = { preset: S.range.preset, from: d.start, to: d.end };
@@ -322,13 +336,13 @@
 
   function accuracyText(d) {
     const a = d.accuracy;
-    if (!a) return "The Oracle has not checked its past forecasts yet. Open the Accuracy tab to run the check.";
-    const parts = [`In past weeks, ${a.horizon}-day revenue forecasts were off by ${pct(a.wape)} on average`
-      + (ok(a.naive) ? ` (just repeating the last 4 weeks' ROAS was off by ${pct(a.naive)}).` : ".")];
-    if (ok(a.noise_floor)) parts.push(`A perfect forecast would still be off by about ${pct(a.noise_floor)}, because big orders arrive by chance.`);
-    if (ok(a.gap_closed)) parts.push(`The Oracle has closed ${pct(a.gap_closed)} of the gap between the simple guess and that floor.`);
-    if (ok(a.coverage80)) parts.push(`The real result landed inside the range ${pct(a.coverage80)} of the time.`);
-    return parts.join(" ");
+    if (!a) return { main: "Past forecasts not checked yet.", more: "Open the Accuracy tab to run the check." };
+    const more = [];
+    if (ok(a.naive)) more.push(`Repeating the last 4 weeks' ROAS was off by ${pct(a.naive)}.`);
+    if (ok(a.noise_floor)) more.push(`A perfect forecast still misses by about ${pct(a.noise_floor)}.`);
+    if (ok(a.gap_closed)) more.push(`Gap closed toward that floor: ${pct(a.gap_closed)}.`);
+    if (ok(a.coverage80)) more.push(`Real result inside the range: ${pct(a.coverage80)} of the time.`);
+    return { main: `Past ${a.horizon}-day forecasts were off by ${pct(a.wape)}`, more: more.join(" ") };
   }
 
   function rangeBar(d) {
@@ -356,34 +370,35 @@
   function modelBadge(m) {
     const learner = m === "learned";
     const el = badge(`Model: ${learner ? "Learner" : "Structural"}`, "or-v-keep");
-    el.title = learner ? "The learner beat the main model on real results, so it sets these numbers now." : "The main (structural) model sets these numbers. The learner runs beside it and takes over only if it does better on real results.";
+    el.title = learner ? "The learner beat the main model on real results, so it sets these numbers." : "The main model sets these numbers. The learner takes over only if it does better.";
     return el;
   }
   function drawLive(stage) {
     const d = S.live;
     const head = h("div", { class: "or-slot" }, liveHeader(d));
     S.headSlot = head;
+    const acc = accuracyText(d);
+    const subMore = [`Meta keeps adding sales for a few days, so the newest ${d.unsettled_days} days look a little low.`,
+      ok(d.event_share) && d.event_share > 0 ? `${pct(d.event_share)} of forecast days are sale or festival days.` : "",
+      d.version ? `Model version ${d.version}.` : ""].filter(Boolean).join(" ");
     const strip = h("div", { class: "or-acc" },
-      h("p", { class: "or-acc-main" }, accuracyText(d)),
-      h("p", { class: "or-acc-sub" },
-        `Data up to ${dayY(d.as_of)}. Meta keeps adding sales for a few days, so the newest ${d.unsettled_days} days still look a little low.`,
-        ok(d.event_share) && d.event_share > 0 ? ` ${pct(d.event_share)} of the forecast days are sale or festival days.` : "",
-        d.version ? ` Model version ${d.version}.` : ""),
+      h("p", { class: "or-acc-main" }, acc.main, acc.more ? K.help(acc.more) : null),
+      h("p", { class: "or-acc-sub" }, `Data up to ${dayY(d.as_of)}`, K.help(subMore)),
       d.model || (d.rows || []).some((r) => r.model) ? h("p", { class: "or-acc-badge" }, modelBadge(d.model || (d.rows.find((r) => r.model) || {}).model)) : null);
     const rows = d.rows || [];
     const table = h("table", { class: "t or-t" },
       h("thead", null, h("tr", null,
         h("th", null, "Campaign"), h("th", null, "Funnel pool"),
-        th("Spend, last 7 days", "What the campaign spent in the 7 days up to the last day of data."),
-        th("Forecast spend", "Spend over the days you picked if the budget stays where it is (or moves as you set it below)."),
-        th("ROAS (likely range)", "The middle forecast, then the range: 1 in 10 weeks came in lower, 1 in 10 higher."),
+        th("Spend, last 7 days", "Spend in the 7 days up to the last day of data."),
+        th("Forecast spend", "Spend over the days you picked, at the budget you set."),
+        th("ROAS (likely range)", "The middle forecast, then the range. 1 in 10 weeks landed lower, 1 in 10 higher."),
         th("Revenue", "Meta's reported sales over the days you picked."),
         th("Gross profit", "Revenue times your margin, minus ad spend."),
-        th("POAS", "Gross profit from ads for each unit of spend. Above 1.00× makes money."),
+        th("POAS", "Gross profit per unit of ad spend. Above 1.00× makes money."),
         h("th", null, "How sure"))),
       h("tbody", null, rows.map((r) => campaignRows(r))));
     const tableCard = K.card({ id: "or-live-table", title: "Live campaigns", span: 12,
-      help: "Open a campaign to move its budget, see its ads, and try optimizations. Nothing here changes your ads.",
+      help: "Open a campaign to try budget moves, see its ads and test ideas. Nothing here changes your ads.",
       body: rows.length ? h("div", { class: "tw" }, table) : note("No campaign spent in the last 7 days.") });
     stage.replaceChildren(head, strip, rangeBar(d), h("div", { class: "k-grid" }, tableCard));
   }
@@ -529,17 +544,18 @@
           h("td", null, `${p.mult}×`, p.mult === cv.best_mult_for_profit ? h("small", { class: "or-tag" }, "most profit") : null),
           h("td", { class: "n" }, money(p.spend)), h("td", { class: "n" }, money(p.revenue)),
           h("td", { class: "n" }, rx(p.roas)), h("td", { class: "n" }, pl(p.gross_profit))))))));
-      curveCard.append(note([cv.note, ok(cv.b) ? `Each extra ${fmt.unit()} earns about ${(+cv.b).toFixed(2)} of what the average ${fmt.unit()} earns now (give or take ${ok(cv.b_sd) ? (+cv.b_sd).toFixed(2) : "n/a"}).` : ""].filter(Boolean).join(" ")));
+      const cvMore = [cv.note, ok(cv.b) ? `Each extra ${fmt.unit()} earns about ${(+cv.b).toFixed(2)} of what the average ${fmt.unit()} earns now (give or take ${ok(cv.b_sd) ? (+cv.b_sd).toFixed(2) : "n/a"}).` : ""].filter(Boolean).join(" ");
+      if (cvMore) curveCard.append(brief("How the curve is read", cvMore));
     }
 
     // 3. optimizations
     const optCard = h("section", { class: "or-sub" }, h("div", { class: "or-sub-h" }, h("h3", null, "Optimizations"), badge("Test ideas", "or-v-watch")));
     const o = c.opts;
     if (!o) optCard.append(note("Loading the tick boxes..."));
-    else if (o.hidden) optCard.append(note(o.why));
+    else if (o.hidden) optCard.append(brief("Hidden for your role", o.why));
     else if (o.error) optCard.append(note(o.error));
     else {
-      optCard.append(note(`Tick what you would leave out. Shares and ROAS are from ${o.since ? "the days since " + day(o.since) : "the last 4 weeks"}. Meta moves spend at the edges, so each tick shows two bounds, not one promise.`));
+      optCard.append(brief("Tick what you would leave out.", `Shares and ROAS are from ${o.since ? "the days since " + day(o.since) : "the last 4 weeks"}. Meta moves spend at the edges, so each tick shows two bounds.`));
       const groups = h("div", { class: "or-opt-groups" });
       for (const kind of ["placement", "age", "gender"]) {
         const items = o[kind] || [];
@@ -560,7 +576,7 @@
           }),
           items.length > 8 ? h("button", { type: "button", class: "btn text sm", onclick: () => { c.showAll[kind] = !all; drawPanel(id); } }, all ? "Show fewer" : `Show all ${items.length}`) : null));
       }
-      if (!groups.childNodes.length) groups.append(note("No placement, age or gender spend found for this campaign."));
+      if (!groups.childNodes.length) groups.append(note("No placement, age or gender spend found."));
       optCard.append(h("div", { class: "or-opt-head" }, h("span", null, "Leave out"), h("span", null, "Share of spend"), h("span", null, "ROAS")), groups);
       optCard.append(leversView(c.scen, exCount(c.ex)));
     }
@@ -569,16 +585,16 @@
     const adsCard = h("section", { class: "or-sub or-sub-wide" }, h("div", { class: "or-sub-h" }, h("h3", null, "Ads in this campaign")));
     const a = c.ads;
     if (!a) adsCard.append(note("Loading the ads..."));
-    else if (a.hidden) adsCard.append(note(a.why));
+    else if (a.hidden) adsCard.append(brief("Hidden for your role", a.why));
     else if (a.error) adsCard.append(note(a.error));
     else {
-      if (a.rank_note) adsCard.append(callout(h("b", null, "Read this first. "), a.rank_note));
+      if (a.rank_note) adsCard.append(callout(h("b", null, "Calls are rough guides"), K.help(a.rank_note)));
       const ar = a.rows || [];
       adsCard.append(ar.length ? h("div", { class: "tw" }, h("table", { class: "t or-t or-ads" },
         h("thead", null, h("tr", null, h("th", null, "Call"), h("th", null, "Ad"),
-          th("Spend, last 7 days", "What the ad spent in the 7 days up to the last day of data."),
+          th("Spend, last 7 days", "Spend in the 7 days up to the last day of data."),
           th("ROAS, last 7 days", "Meta's reported sales divided by spend, last 7 days."),
-          th("Forecast ROAS", "The middle forecast for the days you picked, then the likely range."),
+          th("Forecast ROAS", "The middle forecast for your days, then the likely range."),
           th("Share of campaign", "Meta's own split of the campaign's spend, last 7 days."),
           h("th", null, "Why"))),
         h("tbody", null, ar.map((x) => h("tr", null,
@@ -587,8 +603,8 @@
           h("td", { class: "n" }, money(x.spend_7d)), h("td", { class: "n" }, rx(x.roas_7d)),
           h("td", { class: "n" }, rx(x.roas), h("small", { class: "or-rng" }, rng(x.roas_p10, x.roas_p90, rx))),
           h("td", { class: "n" }, pct(x.share_of_campaign_7d)),
-          h("td", { class: "or-why" }, x.why || ""))))))
-        : note("No ad in this campaign spent in the last 7 days."));
+          h("td", { class: "or-why" }, x.why ? K.help(x.why) : ""))))))
+        : note("No ad spent in the last 7 days."));
     }
     c.panel.replaceChildren(h("div", { class: "or-panel-grid" }, forecastCard, curveCard, optCard, adsCard));
     paintBusy(id);
@@ -606,19 +622,20 @@
     const box = h("div", { class: "or-levers" });
     if (!ticked) return box;
     const lv = (scen && scen.levers) || [];
-    if (!lv.length) { box.append(note(scen ? "Nothing to measure for these ticks: they had no spend, or they are all of it." : "Working it out...")); return box; }
+    if (!lv.length) { box.append(scen ? brief("Nothing to measure for these ticks.", "They had no spend, or they are all of it.") : note("Working it out...")); return box; }
     for (const l of lv) {
       box.append(h("div", { class: "or-lever" },
         h("div", { class: "or-lever-h" }, badge(l.label || "Test idea", "or-v-watch"),
           h("b", null, `${KIND[l.kind] || pretty(l.kind)}: leave out ${(l.excluded || []).map(pretty).join(", ")}`)),
-        h("p", { class: "or-lever-p" }, `They take ${pct1(l.share_of_spend)} of spend and bring ${pct1(l.share_of_revenue)} of revenue. Their ROAS is ${rx(l.excluded_roas)} against ${rx(l.rest_roas)} for the rest.`),
+        h("p", { class: "or-lever-p" }, `ROAS ${rx(l.excluded_roas)} against ${rx(l.rest_roas)} for the rest`,
+          K.help(`They take ${pct1(l.share_of_spend)} of spend and bring ${pct1(l.share_of_revenue)} of revenue.`)),
         h("div", { class: "or-bounds" },
           l.drop ? leverBound("If the spend just goes away", l.drop, "Lower revenue") : null,
           l.reallocate ? leverBound("If Meta moves it to what is left", l.reallocate, "Higher revenue") : null),
-        note(l.note)));
+        brief(l.note ? "About this test" : "", l.note)));
     }
     const rw = scen.range_with_levers;
-    if (rw) box.append(h("p", { class: "or-lever-sum" }, `With these tests, revenue lands between ${money(rw.revenue_low)} and ${money(rw.revenue_high)}.`));
+    if (rw) box.append(h("p", { class: "or-lever-sum" }, `Revenue with these tests: ${money(rw.revenue_low)} to ${money(rw.revenue_high)}`));
     return box;
   }
 
@@ -701,10 +718,10 @@
     const words = v.words || [];
     const hk = (rep.holdout && rep.holdout.knn) || {};
     if (!words.length && !ok(hk.spearman_r)) return null;
+    const more = [...words, ok(hk.ads) ? `Checked on ${fmt.num(hk.ads)} new ads launched after each test day.` : ""].filter(Boolean).join(" ");
     return callout(
-      h("b", null, v.passes_prd_o5 === false ? "Read this first: similar past ads barely predict a new ad here. " : "How well this works on new ads it has not seen: "),
-      words.join(" "),
-      ok(hk.ads) ? h("span", { class: "or-callout-sub" }, `Checked on ${fmt.num(hk.ads)} new ads launched after each test day.`) : null);
+      h("b", null, v.passes_prd_o5 === false ? "Similar past ads barely predict new ads here" : "Tested on new ads it never saw"),
+      more ? K.help(more) : null);
   }
 
   function drawCreative(stage) {
@@ -764,7 +781,7 @@
     }
     const runBtn = h("button", { type: "button", class: "btn primary", disabled: R.busy || null, onclick: () => runCreative(stage) }, R.busy ? "Forecasting..." : "Forecast this creative");
     const form = K.card({ id: "or-cr-form", title: "The creative and where it runs", span: 12,
-      help: "Upload an image or video, or describe it. Pick a live campaign or a new one, a daily budget and the days. Nothing is launched.",
+      help: "Upload or describe a creative, then pick a campaign, budget and days. Nothing is launched.",
       body: h("div", { class: "or-form" },
         h("div", { class: "or-form-grid" },
           h("label", { class: "or-fld" }, h("span", null, "Campaign"), sel),
@@ -774,7 +791,7 @@
         h("div", { class: "or-form-grid or-form-2" },
           h("div", { class: "or-fld" }, h("span", null, "Upload (image or video)"), fileIn, chips),
           h("div", { class: "or-fld" }, h("span", null, "Or describe it"), fmtSel, txt)),
-        h("div", { class: "or-fld" }, h("span", null, "Optimizations to try (tick what you would leave out)"),
+        h("div", { class: "or-fld" }, h("span", null, "Optimizations to try", K.help("Tick what you would leave out.")),
           optBox.childNodes.length ? optBox : note("No placement, age or gender data for this choice yet.")),
         h("div", { class: "or-actions" }, runBtn, h("span", { class: "or-muted" }, "Nothing here publishes or spends."))) });
     const cards = [form];
@@ -810,6 +827,12 @@
     if (gen === GEN && S.tab === "creative") drawCreative(stage);
   }
 
+  function hitLine(hr) {
+    const n = ok(hr.beat_breakeven) ? `${Math.round(hr.beat_breakeven * 10)} in 10 similar ads beat break-even`
+      : ok(hr.beat_campaign) ? `${Math.round(hr.beat_campaign * 10)} in 10 similar ads beat their campaign` : "No similar ads yet";
+    const more = [hr.beat_breakeven_words, hr.beat_campaign_words].filter(Boolean).join(" ");
+    return h("p", { class: "or-hit" }, n, more ? K.help(more) : null);
+  }
   const q3 = (o, f) => (o && ok(o.p50) ? `${f(o.p50)} (${rng(o.p10, o.p90, f)})` : "n/a");
   function summaryTable(cols) {
     const rows = [
@@ -838,25 +861,27 @@
         h("small", null, f.roas ? `middle ${rx(f.roas.p50)}, never a promise` : ""),
         ok(be) ? h("small", null, `break-even ${rx(be)}`) : null),
       h("div", { class: "or-cr-meta" },
-        sure.grade ? h("p", { class: "or-sure-big" }, badge(`How sure: ${sure.grade}`, sure.grade === "Rough" ? "or-v-cut" : "or-v-keep"), " ", sure.why || "") : null,
-        r.hit_rate ? h("p", { class: "or-hit" }, [r.hit_rate.beat_breakeven_words, r.hit_rate.beat_campaign_words].filter(Boolean).join(" ")) : null,
+        sure.grade ? h("p", { class: "or-sure-big" }, badge(`How sure: ${sure.grade}`, sure.grade === "Rough" ? "or-v-cut" : "or-v-keep"), sure.why ? K.help(sure.why) : null) : null,
+        r.hit_rate ? hitLine(r.hit_rate) : null,
         h("p", null, h("b", null, where), `, ${r.pool_label || "prospecting"} pool, ${r.days || "n/a"} days (${span(r.start, r.end)})`,
           ok(r.daily_budget) ? `, about ${moneyFull(r.daily_budget)} a day.` : "."),
-        r.relative_effect && r.relative_effect.words ? h("p", { class: "or-muted" }, r.relative_effect.words) : null,
+        r.relative_effect && r.relative_effect.words ? h("p", { class: "or-muted" },
+          ok(r.relative_effect.vs_campaign_pct) ? `Similar ads: ${signPct(r.relative_effect.vs_campaign_pct)} vs their campaign` : "Similar ads vs their campaign",
+          K.help(r.relative_effect.words)) : null,
         r.money_hidden ? h("p", { class: "or-muted" }, "Money figures are hidden for your role.") : null));
     out.push(K.card({ id: "or-cr-res", title: "Forecast for this creative", span: 12,
-      help: "A range and a hit rate from similar past ads in the same funnel pool. Read it as odds, not a promise.",
+      help: "A range and a hit rate from similar past ads in the same pool. Odds, not a promise.",
       body: h("div", null, head, summaryTable([{ label: "Without optimizations", data: f }].concat(r.with_optimizations ? [{ label: "With optimizations", data: r.with_optimizations }] : [])),
-        r.honest_limits ? callout(r.honest_limits) : null,
-        (r.notes || []).length ? h("ul", { class: "or-bullets" }, r.notes.map((n) => h("li", null, n))) : null) }));
+        r.honest_limits ? callout(h("b", null, "Odds, not a promise"), K.help(r.honest_limits)) : null,
+        (r.notes || []).length ? brief(`${r.notes.length} note${r.notes.length === 1 ? "" : "s"} on this forecast`, r.notes.join(" ")) : null) }));
 
     const alts = r.alternatives || {};
     const ev = r.existing_vs_new || {};
     if (alts.existing || alts.new || ev.words) {
       out.push(K.card({ id: "or-cr-evn", title: "Existing campaign or a new one", span: 6,
-        help: "The same creative, forecast inside the campaign you picked and in a brand-new campaign.",
+        help: "The same creative, forecast in the campaign you picked and in a new one.",
         body: h("div", null,
-          ev.words ? h("p", { class: "or-p" }, ev.words) : null,
+          ev.words ? brief("How new campaigns compare", ev.words) : null,
           ok(ev.multiplier) ? stats([{ label: "New-campaign effect", value: `${(+ev.multiplier).toFixed(2)}×`, sub: rng(ev.low, ev.high, (v) => (+v).toFixed(2) + "×") },
             ok(ev.n_new) ? { label: "Launches compared", value: `${fmt.num(ev.n_new)} new, ${fmt.num(ev.n_existing)} existing` } : null]) : null,
           (alts.existing || alts.new) ? summaryTable([alts.existing ? { label: "Existing campaign", data: alts.existing } : null, alts.new ? { label: "New campaign", data: alts.new } : null].filter(Boolean)) : null) }));
@@ -866,16 +891,17 @@
       out.push(K.card({ id: "or-cr-opt", title: "Optimizations", span: 6, help: "Each tick is a test idea with two bounds.",
         body: h("div", { class: "or-levers" }, lv.map((l) => h("div", { class: "or-lever" },
           h("div", { class: "or-lever-h" }, badge(l.label || "Test idea", "or-v-watch"), h("b", null, `${KIND[l.kind] || pretty(l.kind)}: leave out ${(l.excluded || []).map(pretty).join(", ")}`)),
-          l.measured ? h("p", { class: "or-lever-p" }, `They take ${pct1(l.share_of_spend)} of spend and bring ${pct1(l.share_of_revenue)} of revenue. ROAS ${rx(l.excluded_roas)} against ${rx(l.rest_roas)} for the rest.`) : null,
+          l.measured ? h("p", { class: "or-lever-p" }, `ROAS ${rx(l.excluded_roas)} against ${rx(l.rest_roas)} for the rest`,
+            K.help(`They take ${pct1(l.share_of_spend)} of spend and bring ${pct1(l.share_of_revenue)} of revenue.`)) : null,
           l.measured && l.low && l.high ? h("div", { class: "or-bounds" },
             h("div", { class: "or-bound" }, h("span", { class: "or-bound-t" }, "If the spend just goes away"), h("small", null, `Spend ${signPct((l.low.spend_mult - 1) * 100)}, revenue ${signPct((l.low.revenue_mult - 1) * 100)}`)),
             h("div", { class: "or-bound" }, h("span", { class: "or-bound-t" }, "If Meta moves it to what is left"), h("small", null, `Spend ${signPct((l.high.spend_mult - 1) * 100)}, revenue ${signPct((l.high.revenue_mult - 1) * 100)}`))) : null,
-          note(l.note)))) }));
+          brief(l.note ? "About this test" : "", l.note)))) }));
     }
     const nb = r.neighbours || [];
     if (nb.length) {
       out.push(K.card({ id: "or-cr-nb", title: "Nearest past ads", span: 12,
-        help: "The past ads most like this one, in the same funnel pool, with what they really did in their first days.",
+        help: "Past ads most like this one, in the same pool, and what they did early on.",
         body: h("div", { class: "or-nb" }, nb.map((n) => h("div", { class: "or-nb-card" },
           thumb(n.ad_id, n.format || "ad"),
           h("div", { class: "or-nb-body" },
@@ -893,7 +919,7 @@
       out.push(K.card({ id: "or-cr-scan", title: "What the scan saw", span: 12,
         body: h("ul", { class: "or-bullets" }, files.map((x) => h("li", null, h("b", null, x.name || "File"), ": ",
           [x.format, x.aspect_ratio, x.hook_type && `hook ${pretty(x.hook_type)}`, x.angle && `angle ${pretty(x.angle)}`, x.talent && `talent ${pretty(x.talent)}`].filter(Boolean).join(", "),
-          x.visual_summary ? `. ${x.visual_summary}` : ""))) }));
+          x.visual_summary ? K.help(x.visual_summary) : null))) }));
     }
     return out;
   }
@@ -915,20 +941,21 @@
     const d = S.concepts || {};
     const list = Array.isArray(d) ? d : d.concepts || [];
     const be = S.live && S.live.ok ? S.live.breakeven_roas : null;
+    const poolLine = [ok(d.pool_roas_next_14_days) ? `${pretty(String(d.pool_label || "prospecting").toLowerCase())} pool: ${rx(d.pool_roas_next_14_days)} next 14 days` : "",
+      ok(be) ? `break-even ${rx(be)}` : ""].filter(Boolean).join(", ");
     const top = h("div", { class: "or-acc" },
-      h("p", { class: "or-acc-main" }, d.retargeting_note || "Concepts are for prospecting: people who do not know the brand yet."),
-      h("p", { class: "or-acc-sub" }, [
-        ok(d.pool_roas_next_14_days) ? `The ${String(d.pool_label || "prospecting").toLowerCase()} pool is forecast at ${rx(d.pool_roas_next_14_days)} for the next 14 days.` : "",
-        ok(be) ? ` Break-even is ${rx(be)}.` : "",
-        " Nothing here publishes or spends: buttons only save files or a draft job for you to review."].join("")));
+      h("p", { class: "or-acc-main" }, "Concepts are for prospecting only",
+        K.help(d.retargeting_note || "For people who do not know the brand yet.")),
+      h("p", { class: "or-acc-sub" }, poolLine || "Nothing here publishes or spends",
+        K.help("Nothing here publishes or spends. Buttons only save files or a draft job for you to review."),
+        d.model && d.model.how ? h("span", null, " How concepts are built", K.help(d.model.how)) : null));
     if (!list.length) {
       stage.replaceChildren(top, h("div", null));
-      K.emptyState(stage.lastChild, { art: "box", title: "No concepts yet", hint: (d && (d.reason || d.error)) || "The Oracle needs tagged prospecting ads first." });
+      K.emptyState(stage.lastChild, { art: "box", title: "No concepts yet", hint: hintMore("Needs tagged prospecting ads first.", d && (d.reason || d.error)) });
       return;
     }
     const cards = list.map((c) => conceptCard(c, be));
-    const how = d.model && d.model.how ? K.card({ id: "or-cc-how", title: "How concepts are built", span: 12, body: note(d.model.how) }) : null;
-    stage.replaceChildren(top, h("div", { class: "or-cc-grid" }, cards), how ? h("div", { class: "k-grid" }, how) : "");
+    stage.replaceChildren(top, h("div", { class: "or-cc-grid" }, cards));
   }
 
   function conceptCard(c, be) {
@@ -946,10 +973,10 @@
         h("div", null, h("span", { class: "or-stat-l" }, "Predicted ROAS range"), h("b", { class: "num" }, rng(r.p10, r.p90, rx)), h("small", null, `middle ${rx(r.p50)}, never a promise`)),
         ok(be) ? h("div", null, h("span", { class: "or-stat-l" }, "Break-even"), h("b", { class: "num" }, rx(be)), h("small", null, ok(r.p50) ? (r.p50 >= be ? "middle is above it" : "middle is below it") : "")) : null),
       Object.keys(el).length ? h("div", { class: "or-chips" }, Object.entries(el).map(([k, v]) => h("span", { class: "or-chip" }, `${pretty(k)}: ${pretty(v)}`))) : null,
-      (c.why || []).length ? h("div", null, h("span", { class: "or-stat-l" }, "Why"), h("ul", { class: "or-bullets" }, (Array.isArray(c.why) ? c.why : [c.why]).map((w) => h("li", null, w)))) : null,
+      (c.why || []).length ? h("div", null, h("span", { class: "or-stat-l" }, "Why this mix", K.help((Array.isArray(c.why) ? c.why : [c.why]).join(" ")))) : null,
       ev.length ? h("div", null, h("span", { class: "or-stat-l" }, `Evidence ads${ok(c.tried) ? `, this exact mix tried ${c.tried} times` : ""}`),
         h("div", { class: "or-ev" }, ev.slice(0, 6).map((a) => thumb(typeof a === "object" ? a.ad_id : a, "ad")))) : null,
-      sure ? h("p", { class: "or-sure" }, h("b", null, "How sure: "), sure) : null,
+      sure ? h("p", { class: "or-sure" }, h("b", null, "How sure: "), sure.includes(":") ? sure.split(":")[0] : (sure.split(" ").length > 3 ? "See why" : sure), K.help(sure)) : null,
       h("div", { class: "or-actions" }, btn("image", "Sample image"), btn("script", "Script"), btn("ugc", "Send to AI UGC")),
       genResult(g));
     return card;
@@ -960,16 +987,18 @@
     if (g.err) return h("div", { class: "or-gen" }, note(g.err));
     const r = g.res;
     const box = h("div", { class: "or-gen" });
-    if (r.hidden) { box.append(note(r.why)); return box; }
-    if (r.ok === false) { box.append(note(r.reason || r.error || "Nothing came back.")); return box; }
+    if (r.hidden) { box.append(brief("Hidden for your role", r.why)); return box; }
+    if (r.ok === false) { box.append(brief("Nothing came back", r.reason || r.error)); return box; }
     const status = r.status ? pretty(r.status) : r.ok ? "Done" : "";
     box.append(h("div", { class: "or-gen-h" }, badge(status || "Done", "or-v-keep"), r.kind ? h("span", { class: "or-muted" }, { image: "Sample image", script: "Script", ugc: "AI UGC job" }[r.kind] || r.kind) : null));
-    if (r.note) box.append(h("p", { class: "or-p" }, r.note));
+    const noKey = r.status === "prompt_only" && /\bkey\b/i.test(r.note || "");
+    if (noKey) box.append(h("p", { class: "or-note" }, "Prompt saved. Images need an AI key.", K.setup ? K.setup.button("gemini", { onDone: redrawConcepts }) : null));
+    else if (r.note) box.append(brief("What was saved", r.note));
     if (r.script && Array.isArray(r.script.beats)) {
       box.append(h("ol", { class: "or-script" }, r.script.beats.map((b) => h("li", null, h("b", null, b.beat || ""), h("span", null, b.say ? `Say: ${b.say}` : ""), h("small", null, b.show ? `Show: ${b.show}` : "")))));
     } else if (typeof r.text === "string") box.append(h("pre", { class: "or-pre" }, r.text));
     if (r.prompt) box.append(h("details", null, h("summary", null, "Image prompt"), h("p", { class: "or-p" }, r.prompt)));
-    if ((r.notes || []).length) box.append(h("ul", { class: "or-bullets" }, r.notes.map((n) => h("li", null, n))));
+    if ((r.notes || []).length) box.append(brief(`${r.notes.length} note${r.notes.length === 1 ? "" : "s"}`, r.notes.join(" ")));
     if (r.video_project_id) box.append(h("p", { class: "or-muted" }, `Saved in the Creative desk as video project ${r.video_project_id}.`));
     const pics = (r.paths || []).filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
     if (pics.length) box.append(h("div", { class: "or-gen-pics" }, pics.map((p) => h("img", { class: "or-gen-img", alt: "Sample image", loading: "lazy", src: `/api/desk/oracle/concepts/file?path=${encodeURIComponent(p)}` }))));
@@ -1029,7 +1058,7 @@
     const rep = d.report;
     if (!d.trained || !rep) {
       stage.replaceChildren(h("div"), h("div", { class: "or-actions", "data-or-retrain": "" }, retrainBtn()));
-      K.emptyState(stage.firstChild, { art: "chart", title: "The Oracle has not checked itself yet", hint: "Run the backtest once. It looks at the past as if standing on earlier days, forecasts, and scores itself. It takes about 90 seconds." });
+      K.emptyState(stage.firstChild, { art: "chart", title: "Not checked yet", hint: hintMore("Run the backtest once. About 90 seconds.", "It stands on earlier days, forecasts from there, and scores itself against what really happened.") });
       return;
     }
     const hold = rep.holdout || {};
@@ -1039,7 +1068,7 @@
     const head = K.takeaway({
       id: "oracle-acc", editable: false,
       numbers: [
-        { id: "or-a-w", label: `${pretty(LEVEL_ONE[hk.level] || "campaign")} ${hk.h || ""}-day error`, value: pct(hk.wape), sub: "holdout weeks", help: "How far off revenue forecasts were, on average, on weeks the Oracle never tuned on." },
+        { id: "or-a-w", label: `${pretty(LEVEL_ONE[hk.level] || "campaign")} ${hk.h || ""}-day error`, value: pct(hk.wape), sub: "holdout weeks", help: "Average revenue error on weeks the Oracle never tuned on." },
         { id: "or-a-n", label: "Simple guess error", value: pct(isFinite(bestNaive(hk)) ? bestNaive(hk) : null), sub: "best of last week or last 4 weeks" },
         { id: "or-a-f", label: "Perfect forecast floor", value: pct(hk.noise_floor), sub: "big orders arrive by chance" },
         { id: "or-a-g", label: "Gap closed", value: pct(hk.gap_closed), sub: "from simple guess to the floor" },
@@ -1053,17 +1082,18 @@
     const levels = ["campaign", "adset", "ad"];
     const hz = [...new Set(Object.values(hold).map((v) => v.h))].sort((a, b) => a - b);
     const headline = K.card({ id: "or-a-head", title: "How close the forecasts were", span: 12,
-      help: "Scored on the newest weeks (the holdout), read once per version. Error is how far off revenue was, as a share of real revenue.",
+      help: "Scored on the newest weeks (the holdout), read once per version. Error is revenue missed, as a share of real revenue.",
       body: h("div", null,
-        ok(hk.wape) ? h("p", { class: "or-p" }, `On the newest weeks, ${hk.h}-day ${LEVEL_ONE[hk.level] || "campaign"} forecasts were off by ${pct(hk.wape)} on average. The best simple guess was off by ${pct(bestNaive(hk))}, and even a perfect forecast would be off by about ${pct(hk.noise_floor)}. So the Oracle closed ${pct(hk.gap_closed)} of the gap it could close. It was ${bias(hk.bias).toLowerCase()} on average, and the real result landed inside the range ${pct(hk.coverage80)} of the time.`) : null,
+        ok(hk.wape) ? h("p", { class: "or-p" }, `${hk.h}-day ${LEVEL_ONE[hk.level] || "campaign"} forecasts: off by ${pct(hk.wape)}`,
+          K.help(`Simple guess: ${pct(bestNaive(hk))}. Perfect floor: ${pct(hk.noise_floor)}. Gap closed: ${pct(hk.gap_closed)}. Bias: ${bias(hk.bias).toLowerCase()}. Inside the range: ${pct(hk.coverage80)}.`)) : null,
         h("div", { class: "tw" }, h("table", { class: "t or-t" },
           h("thead", null, h("tr", null, h("th", null, "Level"), th("Days ahead", "How far ahead the forecast looked."),
             th("Oracle off by", "Average error on revenue, as a share of real revenue."),
             th("Last week's ROAS", "The error if you just repeat last week's ROAS."), th("Last 4 weeks' ROAS", "The error if you just repeat the last 4 weeks' ROAS."),
-            th("Perfect forecast floor", "Even a perfect forecast misses by this much, because big orders arrive by chance."),
-            th("Gap closed", "How much of the distance from the best simple guess to the floor the Oracle covered."),
+            th("Perfect forecast floor", "Even a perfect forecast misses this much. Big orders arrive by chance."),
+            th("Gap closed", "How far the Oracle got from the best simple guess toward the floor."),
             th("Bias", "Whether forecasts ran high or low on average.", null),
-            th("Inside the range", "How often the real result fell inside the likely range. The aim is about 80%."),
+            th("Inside the range", "How often the real result fell inside the likely range. Aim: about 80%."),
             th("Forecasts", "How many forecasts were scored."))),
           h("tbody", null, levels.flatMap((lv) => hz.map((hh) => {
             const v = hold[`${lv}:${hh}`];
@@ -1074,8 +1104,8 @@
           }).filter(Boolean)))))) });
 
     const overTime = K.card({ id: "or-a-time", title: "Error over time", span: 12,
-      help: "Each point is one Monday: how far off the 14-day campaign forecasts made that day were, against the simple guess.",
-      body: (el) => timeChart(el, rep.over_time || [], { shadeFrom: "holdout", shadeLabel: "Holdout weeks (the number we quote)" }) });
+      help: "Each point is one Monday: the error of 14-day campaign forecasts made that day, against the simple guess.",
+      body: (el) => timeChart(el, rep.over_time || [], { shadeFrom: "holdout", shadeLabel: "Holdout weeks" }) });
 
     const abl = rep.ablation || [];
     const full = abl.find((a) => a.key === "full") || {};
@@ -1085,7 +1115,7 @@
       return h("td", { class: "n" }, pct1(a[lv]), ok(dlt) && a.key !== "full" ? h("small", { class: "or-rng" }, Math.abs(dlt) < 0.0005 ? "no change" : `${dlt > 0 ? "+" : MINUS}${(Math.abs(dlt) * 100).toFixed(1)} pts`) : null);
     };
     const ablation = K.card({ id: "or-a-abl", title: "What each layer adds", span: 8,
-      help: "Each row turns one part of the model off and re-scores it. A plus means the error goes up without that part, so the part helps.",
+      help: "Each row turns one part off and re-scores. A plus means error rises without it, so the part helps.",
       body: h("div", { class: "tw" }, h("table", { class: "t or-t" },
         h("thead", null, h("tr", null, h("th", null, "Model"), h("th", { class: "n" }, "Campaigns"), h("th", { class: "n" }, "Ad sets"), h("th", { class: "n" }, "Ads"),
           ok(full.campaign_event_windows) ? th("Campaigns, sale weeks", "Campaign error on windows that hold sale or festival days.") : null)),
@@ -1093,32 +1123,34 @@
           cell(a, "campaign"), cell(a, "adset"), cell(a, "ad"),
           ok(full.campaign_event_windows) ? h("td", { class: "n" }, pct1(a.campaign_event_windows)) : null))))) });
     const matters = K.card({ id: "or-a-wm", title: "What matters most", span: 4,
-      body: (rep.what_matters || []).length ? h("ul", { class: "or-bullets" }, rep.what_matters.map((w) => h("li", null, w))) : note("Not worked out yet.") });
+      help: "From the layer test above, on 14-day forecasts in the holdout weeks.",
+      body: (rep.what_matters || []).length ? h("ul", { class: "or-bullets" }, rep.what_matters.map((w) => h("li", null, shortLine(w)))) : note("Not worked out yet.") });
 
     const b = rep.budget || {};
     const budget = K.card({ id: "or-a-bud", title: "Budget curve", span: 6,
-      help: "How sales grow when the budget grows, learned from past budget changes compared with the rest of the pool.",
+      help: "How sales grow with budget, learned from past budget changes against the rest of the pool.",
       body: h("div", null,
         stats([{ label: "Next-unit share", value: ok(b.b) ? (+b.b).toFixed(2) : "n/a", sub: ok(b.sd) ? `give or take ${(+b.sd).toFixed(2)}` : null, help: "What one more unit of budget earns, as a share of what the average unit earns now." },
           { label: "Budget changes used", value: ok(b.n) ? fmt.num(b.n) : "n/a" },
           ok(b.raw_b) ? { label: "From the raw data alone", value: (+b.raw_b).toFixed(2), sub: ok(b.raw_se) ? `give or take ${(+b.raw_se).toFixed(2)}` : null } : null]),
-        ok(b.b) ? h("p", { class: "or-p" }, `When a campaign's budget goes up, each extra ${fmt.unit()} earns about ${Math.round(b.b * 100)}% of what the average ${fmt.unit()} earns now.`
-          + (ok(b.raw_b) ? ` The raw data alone said ${Math.round(b.raw_b * 100)}%, which is noisy, so it is pulled toward a safer middle value.` : "")) : null) });
+        ok(b.b) ? h("p", { class: "or-p" }, `Each extra ${fmt.unit()} earns about ${Math.round(b.b * 100)}% of the average`,
+          K.help(`When a campaign's budget goes up, each extra ${fmt.unit()} earns about ${Math.round(b.b * 100)}% of what the average ${fmt.unit()} earns now.`
+            + (ok(b.raw_b) ? ` The raw data said ${Math.round(b.raw_b * 100)}%, which is noisy, so it is pulled toward a safer middle.` : ""))) : null) });
 
     const rk = (rep.rank && rep.rank.ad) || {};
     const rank = K.card({ id: "or-a-rank", title: "Ranking ads inside a campaign", span: 6,
-      help: "For pairs of ads in the same campaign: how often each rule picked the one that really did better over the next weeks. A coin flip gets 50%.",
+      help: "For pairs of ads in one campaign: how often each rule picked the one that did better. A coin flip gets 50%.",
       body: (el) => {
         const rows = [["Oracle", rk.oracle], ["Last week's ROAS", rk.naive7], ["Last 4 weeks' ROAS", rk.naive28], ["Meta's own spend split", rk.meta_share]].filter((x) => ok(x[1]));
         if (!rows.length) { el.append(note("Not scored yet.")); return; }
         const box = h("div"); el.append(box);
         UI.charts.bars(box, rows.map(([label, value]) => ({ label, value })), { fmt: pct1, mark: { value: 0.5, label: "Coin flip" }, max: 1, label: "Share of ad pairs ranked right", labelCol: "Rule", valueCol: "Right" });
-        el.append(note(`Scored on ${fmt.num(rk.pairs)} pairs of ads. Every rule is barely better than a coin flip, so treat Cut as a small test, not a verdict.`));
+        el.append(brief(`Scored on ${fmt.num(rk.pairs)} pairs of ads.`, "Every rule is barely better than a coin flip, so treat Cut as a small test, not a verdict."));
       } });
 
     const pools = rep.pools || [];
     const poolCard = K.card({ id: "or-a-pools", title: "Funnel pools", span: 6,
-      help: "Every ad set is put in a pool by who it targets. Ads are only compared inside their own pool. Retargeting ROAS looks high because it reaches people who were about to buy.",
+      help: "Ads are compared only inside their pool. Retargeting ROAS looks high because those people were about to buy.",
       body: pools.length ? h("div", { class: "tw" }, h("table", { class: "t or-t" },
         h("thead", null, h("tr", null, h("th", null, "Pool"), h("th", { class: "n" }, "Spend, 90 days"), h("th", { class: "n" }, "Revenue, 90 days"), h("th", { class: "n" }, "ROAS"), h("th", { class: "n" }, "Share of spend"))),
         h("tbody", null, pools.map((p) => h("tr", null, h("td", null, p.label || pretty(p.pool)), h("td", { class: "n" }, money(p.spend_90d)), h("td", { class: "n" }, money(p.revenue_90d)),
@@ -1130,21 +1162,21 @@
     const version = K.card({ id: "or-a-ver", title: "Version and test weeks", span: 6,
       body: h("div", null,
         stats([{ label: "Version", value: rep.version || "n/a", sub: rep.made_at ? `made ${dayY(rep.made_at)}` : null },
-          { label: "Status", value: rep.promoted ? "In use" : "Not promoted", sub: rep.promotion_reason || null },
+          { label: "Status", value: rep.promoted ? "In use" : "Not promoted", help: rep.promotion_reason || null },
           ok(rep.seconds) ? { label: "Run time", value: `${Math.round(rep.seconds)}s` } : null,
           dt.from ? { label: "Data", value: span(dt.from, dt.to), sub: dt.entities ? `${fmt.num(dt.entities.campaign)} campaigns, ${fmt.num(dt.entities.ad)} ads` : null } : null]),
         h("div", { class: "tw" }, h("table", { class: "t or-t or-t-sm" },
           h("thead", null, h("tr", null, h("th", null, "Weeks"), h("th", null, "Dates"), h("th", { class: "n" }, "Mondays"), h("th", null, "Used for"))),
-          h("tbody", null, splitRow("train", "Train", "tuning the knobs"), splitRow("validation", "Validation", "picking the winner and fitting the ranges"), splitRow("holdout", "Holdout", "the number we quote, read once"))))) });
+          h("tbody", null, splitRow("train", "Train", "tuning the knobs"), splitRow("validation", "Validation", "picking the winner and ranges"), splitRow("holdout", "Holdout", "the number we quote"))))) });
 
     const lv = d.live || {};
     const ledger = K.card({ id: "or-a-led", title: "Live forecasts so far", span: 12,
-      help: "Every day the Oracle saves its forecasts, then scores them once their days have passed and settled. This proves it live, not just on the past.",
+      help: "Each day's forecasts are saved, then scored once their days settle. This proves it live, not just on the past.",
       body: (lv.by || []).length ? h("div", { class: "tw" }, h("table", { class: "t or-t" },
         h("thead", null, h("tr", null, h("th", null, "Level"), h("th", { class: "n" }, "Days ahead"), h("th", { class: "n" }, "Scored"), h("th", { class: "n" }, "Oracle off by"), h("th", { class: "n" }, "Simple guess off by"), h("th", { class: "n" }, "Better than the guess by"), h("th", { class: "n" }, "Inside the range"))),
         h("tbody", null, lv.by.map((x) => h("tr", null, h("td", null, LEVEL[x.level] || pretty(x.level)), h("td", { class: "n" }, String(x.horizon)), h("td", { class: "n" }, fmt.num(x.n)),
           h("td", { class: "n" }, pct(x.wape)), h("td", { class: "n" }, pct(x.naive)), h("td", { class: "n" }, pct(x.skill)), h("td", { class: "n" }, pct(x.coverage80)))))))
-        : note(lv.note || "No live forecast has been scored yet.") });
+        : brief("No live forecast scored yet.", lv.note) });
 
     stage.replaceChildren(head, h("div", { class: "k-grid" }, headline, overTime, ablation, matters, budget, rank, poolCard, version, ledger, ...learnedCards(rep, lv)));
   }
@@ -1215,10 +1247,10 @@
 
   function learnedCards(rep, live) {
     const L = rep.learned;
-    const sec = h("div", { class: "or-sec" }, h("h3", null, "What data helps"),
-      h("p", null, "On top of the main (structural) model sits a learner. It looks at every other kind of data we have and tries to correct the forecast. Each source is kept only if it lowers the error on the validation weeks."));
+    const sec = h("div", { class: "or-sec" }, h("h3", null, "What data helps",
+      K.help("A learner sits on top of the main model and tries to correct it with other data. A source stays only if it lowers validation error.")));
     if (!L || L.ok === false) {
-      return [sec, K.card({ id: "or-a-ln-none", title: "The learner", span: 12, body: note((L && L.reason) || "The learner has not been built yet. Re-run the check to build it.") })];
+      return [sec, K.card({ id: "or-a-ln-none", title: "The learner", span: 12, body: brief("Not built yet. Re-run the check.", L && L.reason) })];
     }
     const kept = new Set(L.groups || []);
     const base = ok(L.base_validation) ? +L.base_validation : null;
@@ -1228,9 +1260,9 @@
       .sort((a, b) => (b.drop ?? -Infinity) - (a.drop ?? -Infinity));
     const maxAbs = Math.max(0.0005, ...single.map((r) => Math.abs(r.drop || 0)));
     const alone = K.card({ id: "or-a-ln-one", title: "Each data source on its own", span: 6,
-      help: "The learner was given one source at a time. Lower error is better. A bar to the right means that source alone made the forecast better than the structural model; to the left, worse.",
+      help: "The learner got one source at a time. A bar to the right means that source alone beat the main model.",
       body: single.length ? h("div", null,
-        h("p", { class: "or-p" }, `The structural model alone was off by ${pe(base)} on the validation weeks.`),
+        h("p", { class: "or-p" }, `Main model alone: off by ${pe(base)}`, K.help("Error on the validation weeks.")),
         h("div", { class: "or-dbars", role: "list" },
           h("div", { class: "or-dbar or-dbar-h", "aria-hidden": "true" }, h("span", null, "Source"), h("span", { class: "or-dbar-ends" }, h("span", null, "Worse"), h("span", null, "Better")), h("span", { class: "n" }, "Error"), h("span", { class: "n" }, "Change")),
           single.map((r) => {
@@ -1241,14 +1273,15 @@
               h("span", { class: "or-dbar-t" }, h("i", { class: "or-dbar-mid" }), h("i", { class: "or-dbar-b", style: `${good ? "left:50%" : `left:${50 - w}%`};width:${Math.max(w, 0.6)}%` })),
               h("span", { class: "n" }, pe(r.v)), h("span", { class: "n or-muted" }, dropText(r.drop)));
           })),
-        note(kept.size ? `Kept: ${[...kept].map(groupName).join(", ")}. A source that helps alone can still be dropped if it adds nothing once the others are in.` : "No source beat the structural model, so none was kept."))
+        kept.size ? brief(`Kept: ${[...kept].map(groupName).join(", ")}`, "A source that helps alone can still be dropped if it adds nothing once the others are in.")
+          : note("No source beat the main model, so none was kept."))
         : note("Not scored yet.") });
 
     /* 2. step line as sources are added in order */
     const sel = (L.selection || []).filter((x) => ok(x.validation)).slice().sort((a, b) => a.step - b.step);
     const P = sel.map((x) => ({ label: x.step === 0 || !x.added ? "Structural model alone" : groupName(x.added), v: +x.validation }));
     const steps = K.card({ id: "or-a-ln-steps", title: "Adding sources one by one", span: 6,
-      help: "Each step adds the source that lowers the validation error most. It stops when no source helps any more.",
+      help: "Each step adds the source that lowers validation error most. It stops when none helps.",
       body: (el) => {
         if (!P.length) { el.append(note("Not scored yet.")); return; }
         stepChart(el, P);
@@ -1256,7 +1289,7 @@
           h("thead", null, h("tr", null, h("th", { class: "n" }, "Step"), h("th", null, "Added"), h("th", { class: "n" }, "Error"), h("th", { class: "n" }, "Change"))),
           h("tbody", null, P.map((p, i) => h("tr", null, h("td", { class: "n" }, i ? `+${i}` : "Start"), h("td", null, p.label),
             h("td", { class: "n" }, pe(p.v)), h("td", { class: "n" }, i ? dropText(P[i - 1].v - p.v) : "")))))));
-        if (ok(L.alpha)) el.append(note(`Live, the learner's correction is used at ${pct(L.alpha)} strength, so it can only nudge the main forecast.`));
+        if (ok(L.alpha)) el.append(brief(`Used live at ${pct(L.alpha)} strength`, "So the learner can only nudge the main forecast."));
       } });
 
     /* 3. holdout: structural vs with the learner */
@@ -1267,19 +1300,18 @@
       return ["campaign", "adset", "ad"].indexOf(la) - ["campaign", "adset", "ad"].indexOf(lb) || +ha - +hb;
     });
     const holdout = K.card({ id: "or-a-ln-hold", title: "On the holdout weeks", span: 4,
-      help: "The newest weeks, which neither model was tuned on. Error is the average across levels and forecast lengths.",
+      help: "The newest weeks, which neither model was tuned on. Error is averaged across levels and lengths.",
       body: h("div", null,
         stats([{ label: "Structural alone", value: pe(L.structural_mean), sub: bias(L.structural_bias) },
           { label: "With the learner", value: pe(L.holdout_mean), sub: bias(L.holdout_bias) }]),
-        ok(gain) ? h("p", { class: "or-p" }, Math.abs(gain) < 0.0005
-          ? `With the learner on top, the error did not change (${pe(L.holdout_mean)}).`
-          : gain > 0 ? `With the learner on top, the error went from ${pe(L.structural_mean)} to ${pe(L.holdout_mean)}. So the learner helps by about ${pts(gain)}.`
-            : `With the learner on top, the error went from ${pe(L.structural_mean)} to ${pe(L.holdout_mean)}. So the learner made it worse by ${pts(gain)}.`) : null,
+        ok(gain) ? h("p", { class: "or-p" }, Math.abs(gain) < 0.0005 ? "The learner made no difference"
+          : gain > 0 ? `The learner helps by about ${pts(gain)}` : `The learner made it worse by ${pts(gain)}`) : null,
         ok(L.holdout_bias) && ok(L.structural_bias) && Math.abs(L.holdout_bias) > Math.abs(L.structural_bias) + 0.01
-          ? h("p", { class: "or-p" }, `But it is more one-sided: on average it is ${bias(L.holdout_bias).toLowerCase()}, against ${bias(L.structural_bias).toLowerCase()} for the structural model alone.`) : null,
-        h("p", { class: "or-p" }, ok(aov)
-          ? `Most of what is left is chance: one order is worth about ${money(aov)}, so a few lucky orders swing a week.`
-          : "Most of what is left is chance: one order is a big share of a week's sales, so a few lucky orders swing a week."),
+          ? h("p", { class: "or-p" }, "But it is more one-sided",
+            K.help(`On average it is ${bias(L.holdout_bias).toLowerCase()}, against ${bias(L.structural_bias).toLowerCase()} for the main model alone.`)) : null,
+        h("p", { class: "or-p" }, "Most of what is left is chance", K.help(ok(aov)
+          ? `One order is worth about ${money(aov)}, so a few lucky orders swing a week.`
+          : "One order is a big share of a week's sales, so a few lucky orders swing a week.")),
         hk.length ? h("details", { class: "or-more" }, h("summary", null, "By level"), h("div", { class: "tw" }, h("table", { class: "t or-t or-t-sm" },
           h("thead", null, h("tr", null, h("th", null, "Level"), h("th", { class: "n" }, "Days"), h("th", { class: "n" }, "Structural"), h("th", { class: "n" }, "With learner"))),
           h("tbody", null, hk.map((k) => { const [lv, hh] = k.split(":"); return h("tr", null, h("td", null, LEVEL[lv] || pretty(lv)), h("td", { class: "n" }, hh), h("td", { class: "n" }, pe((L.structural || {})[k])), h("td", { class: "n" }, pe(L.holdout[k]))); }))))) : null) });
@@ -1291,18 +1323,19 @@
       help: "Two models run side by side on live forecasts. Only one sets the numbers you see.",
       body: h("div", null,
         h("div", { class: "or-champ" }, h("span", { class: "or-stat-l" }, "In charge now"), badge(champ ? "Learner" : "Structural model", champ ? "or-v-cut" : "or-v-keep")),
-        h("p", { class: "or-p" }, "The learner logs its own forecast every day. It takes over only when it beats the main model by 1 point on real results."),
-        L.live_note ? callout(h("p", { class: "or-p" }, L.live_note)) : null,
+        h("p", { class: "or-p" }, "Takes over only if it wins by 1 point",
+          K.help("The learner logs its own forecast every day. It takes over only when it beats the main model by 1 point on real results.")),
+        L.live_note ? brief("Live status", L.live_note) : null,
         bym.length ? h("div", { class: "tw" }, h("table", { class: "t or-t or-t-sm" },
           h("thead", null, h("tr", null, h("th", null, "Model"), h("th", { class: "n" }, "Scored"), h("th", { class: "n" }, "Off by"))),
           h("tbody", null, bym.map((x) => h("tr", null, h("td", null, MODEL_NAME[x.model] || pretty(x.model)), h("td", { class: "n" }, fmt.num(x.n)), h("td", { class: "n" }, pe(x.wape)))))))
-          : note("No live forecast from either model has been scored yet.")) });
+          : note("No live forecast scored yet.")) });
 
     /* 5. top signals */
     const top = (L.gain || []).filter((g) => Array.isArray(g) && ok(g[1])).slice(0, 10);
     const gmax = Math.max(1e-9, ...top.map((g) => +g[1]));
     const feats = K.card({ id: "or-a-ln-feat", title: "Signals the learner leans on", span: 4,
-      help: "The 10 signals that moved the learner's corrections most, as a share of all its splits. Leaning on a signal does not prove it causes sales.",
+      help: "The 10 signals that moved the learner most. Leaning on a signal does not prove it causes sales.",
       body: top.length ? h("ol", { class: "or-feats" }, top.map(([f, v]) => h("li", { title: f },
         h("span", { class: "or-feat-l" }, featName(f)), h("span", { class: "or-feat-t" }, h("i", { style: `width:${Math.max(2, (+v / gmax) * 100)}%` })), h("span", { class: "n" }, pe(v)))))
         : note("No signals yet.") });
@@ -1320,7 +1353,7 @@
     atc_per_1k: "Adds to cart per 1,000 views", ic_rate: "Carts that started checkout", cost_per_ic: "Cost per checkout started",
     frequency: "Times each person saw it", early_roas: "ROAS in the first days", hook_rate: "Video starts per view",
     hold_rate: "Watched to the end per view", avg_watch_s: "Average watch time", sale_share: "Share of first days on sale",
-    p25_rate: "Plays watched to 25%", p50_rate: "Plays watched to 50%", p75_rate: "Plays watched to 75%",
+    p25_rate: "Watched 25% of video", p50_rate: "Watched 50% of video", p75_rate: "Watched 75% of video",
   };
   const ES_SEG = { all: "All ads", video: "Video ads", static: "Static image ads", carousel: "Carousel ads", catalog: "Catalog (DPA) ads", dynamic: "Dynamic creative ads" };
   const ES_TARGET = { roas: "ROAS", poas: "POAS", profit: "Profit after ads", revenue: "Revenue", purchases: "Purchases", beat_be: "Beat break-even" };
@@ -1329,9 +1362,9 @@
   const ES_COLS = [
     { key: "label", label: "Signal", help: "The number, worked out from the ad's first days with spend." },
     { key: "better", label: "Better", help: "Which way goes with a better result later: ▲ higher or ▼ lower." },
-    { key: "cv_r2", label: "Explains", n: true, help: "How much of the ups and downs in the later result this one number explains, checked on ads it was not fitted on (5-fold cross-check)." },
-    { key: "spearman", label: "Rank link", n: true, help: "Rank correlation from −1 to +1: do ads that rank higher on this number also rank higher later? 0 means no link." },
-    { key: "p", label: "Evidence", help: "Clear: under 1 in 100 that a link this strong is chance. Likely: under 1 in 20. Unclear: more than that." },
+    { key: "cv_r2", label: "Explains", n: true, help: "How much of the later result this number explains, checked on ads it was not fitted on." },
+    { key: "spearman", label: "Rank link", n: true, help: "Rank correlation, −1 to +1: do ads higher on this number also do better later? 0 is no link." },
+    { key: "p", label: "Evidence", help: "Clear: under 1 in 100 odds it is chance. Likely: under 1 in 20. Unclear: more." },
     { key: "n", label: "Ads", n: true, help: "Ads that had this number in their first days." },
   ];
 
@@ -1391,7 +1424,7 @@
     return (vd.features || []).filter((f) => f && f.id && !have.has(f.id))
       .map((f) => ({ id: f.id, label: f.label || ES_LABEL[f.id] || pretty(f.id), why, pulled: !!vd.pulled }));
   }
-  const ES_DEPTH_HELP = "Plays that reached 25%, 50% or 75% of the video, out of the 3-second plays (plays started when Meta gave no 3-second count). The next Meta pull asks for them; days pulled before that stay blank, not zero.";
+  const ES_DEPTH_HELP = "Share of plays that reached 25%, 50% or 75% of the video's length. Days before the first pull stay blank.";
 
   /* feature id -> {label, better, unit, control}: the answer's own words first, then the PRD's plain names */
   function esMeta(d) {
@@ -1413,7 +1446,7 @@
     try { d = await api(esQuery()); } catch (e) { if (gen === GEN) failView(body, "Could not load the early signals", e, () => mount()); return; }
     if (gen !== GEN) return;
     if (d && d.hidden) { hiddenView(body, d); return; }
-    if (!d || !d.ok) { K.emptyState(body, { art: "chart", title: "No early signals yet", hint: (d && (d.reason || d.error)) || "The Oracle needs ad data first." }); return; }
+    if (!d || !d.ok) { K.emptyState(body, { art: "chart", title: "No early signals yet", hint: hintMore("The Oracle needs ad data first.", d && (d.reason || d.error)) }); return; }
     const p = d.params || {};
     if (typeof p.segment === "string" && p.segment) E.segment = p.segment;
     if (typeof p.target === "string" && p.target) E.target = p.target;
@@ -1454,12 +1487,12 @@
     const lvlSel = h("select", { class: "field", "aria-label": "Judge" }, lvls.map((x) => h("option", { value: x.id, selected: x.id === E.level || null }, x.label || pretty(x.id))));
     lvlSel.addEventListener("change", () => esSet("level", lvlSel.value));
     return h("div", { class: "or-es-ctl" },
-      fld("View", modeBox, K.help("Basic: plain links between each early number and the result later, red flags, and new ads to check. Advanced: which one, two or three numbers together explain the most, fitted and cross-checked.")),
-      fld("Judge", lvlSel, K.help("Judge single ads, ad sets or campaigns, each from its own first day with spend. An ad set or campaign takes the format of its ad with the most spend.")),
-      fld("Segment", segSel, K.help("One format. A segment needs at least 25 that qualify; smaller ones can't be picked.")),
+      fld("View", modeBox, K.help("Basic: links, red flags and new ads to check. Advanced: which sets of one to three numbers explain the most.")),
+      fld("Judge", lvlSel, K.help("Ads, ad sets or campaigns, each from its own first day with spend.")),
+      fld("Segment", segSel, K.help("One format. It needs at least 25 that qualify to be picked.")),
       fld("Target", tgtSel, tgtHelp),
       fld("First days", winBox, K.help("The early window: the ad's first days with spend, counted from its first day with spend.")),
-      fld("Judged over", horBox, K.help("The days right after the first days. The first days are never part of it, so an early number can't predict itself.")));
+      fld("Judged over", horBox, K.help("The days right after the first days, so an early number can't predict itself.")));
   }
 
   function drawEarly(stage) {
@@ -1488,10 +1521,10 @@
       id: "oracle-early", editable: false,
       numbers: [
         { id: "or-es-ads", label: "Ads used", value: ok(dt.ads_used) ? fmt.num(dt.ads_used) : "n/a", sub: ok(dt.ads_seen) ? `of ${fmt.num(dt.ads_seen)} seen` : null,
-          help: `Ads with at least ${money(dt.min_early_spend)} spent in their first ${p.window || "few"} days and ${money(dt.min_outcome_spend)} in the ${p.horizon || ""} days after.` },
+          help: `At least ${money(dt.min_early_spend)} spent in the first ${p.window || "few"} days and ${money(dt.min_outcome_spend)} in the ${p.horizon || ""} days after.` },
         { id: "or-es-r2", label: "Explains", value: esExplains(hd.cv_r2), sub: n ? `${n} signal${n > 1 ? "s" : ""} together` : null,
-          help: "How much of the ups and downs in the later result the best set of early numbers explains, checked on ads it was not fitted on. It is a link, not proof of cause." },
-        { id: "or-es-be", label: "Break-even ROAS", value: rx(dt.breakeven_roas), sub: "from your margin", help: "ROAS where gross profit equals ad spend. Beat break-even means the later days were above it." },
+          help: "How much of the later result the best set explains, checked on unseen ads. A link, not proof of cause." },
+        { id: "or-es-be", label: "Break-even ROAS", value: rx(dt.breakeven_roas), sub: "from your margin", help: "ROAS where gross profit equals ad spend." },
       ],
       verdict: ES_VERDICT[strength] || "neutral",
       status: ES_STRENGTH[strength] || pretty(strength),
@@ -1525,14 +1558,14 @@
   function esHeadline(d, meta) {
     const hd = d.headline || {};
     return K.card({ id: "or-es-head", title: "What to watch", span: 12,
-      help: fmt.cur(d.how || "The best one, two or three early numbers together. A bigger set wins only if it explains at least 2 points more than a smaller one."),
-      body: h("div", { class: "or-es-hl" }, h("p", { class: "or-es-hl-t" }, fmt.cur(hd.text || "")),
+      help: fmt.cur(d.how || "The best one to three early numbers together. A bigger set must explain 2 points more to win."),
+      body: h("div", { class: "or-es-hl" }, h("p", { class: "or-es-hl-t" }, fit(fmt.cur(hd.text || ""), `Together they explain ${esExplains(hd.cv_r2)}`)),
         h("div", { class: "or-es-chips" }, [...(hd.features || []), ...(hd.controls || []).filter((f) => !(hd.features || []).includes(f))]
           .map((f) => esChip(f, meta, (d.watch || []).find((w) => w && w.feature === f))))) });
   }
   function esNone(d) {
     const hd = d.headline || {};
-    return K.card({ id: "or-es-none", span: 12, body: K.emptyState(null, { art: "calm", title: fmt.cur(hd.text || "No early number reliably predicts the result here.") }) });
+    return K.card({ id: "or-es-none", span: 12, body: K.emptyState(null, { art: "calm", title: "No clear early signal", hint: fit(fmt.cur(hd.text || ""), "Nothing early predicts the result here.") }) });
   }
 
   function esWatch(d, meta) {
@@ -1540,7 +1573,7 @@
     if (!w.length) return null;
     const p = d.params || {};
     return K.card({ id: "or-es-watch", title: `Watch these in the first ${p.window || esState().window} days`, span: 12,
-      help: "Ads are split into four equal groups by each number in their first days. Each bar is the share of that group that beat break-even ROAS in the days after. Hover a bar for the ads and the middle ROAS.",
+      help: "Ads split into four equal groups by each number. Each bar is the share that beat break-even later.",
       body: h("div", { class: "or-es-watch" }, w.map((x) => esWatchRow(x, meta, p))) });
   }
   function esWatchRow(x, meta, p) {
@@ -1567,7 +1600,7 @@
       return col;
     }));
     return h("div", { class: "or-es-wr" },
-      h("div", { class: "or-es-wl" }, esChip(x.feature, meta, x), x.line ? h("p", null, fmt.cur(x.line)) : null),
+      h("div", { class: "or-es-wl" }, esChip(x.feature, meta, x), x.line ? h("p", null, oddsLine(fmt.cur(x.line))) : null),
       qs.length ? bars : null);
   }
 
@@ -1580,7 +1613,7 @@
     const head = key(hd.set && hd.set.length ? hd.set : hd.features);
     const big = Math.max(0.05, ...cols.flatMap((x) => x.rows.flatMap((r) => (r.terms || []).map((t) => Math.abs(+t.std_coef || 0)))));
     return K.card({ id: "or-es-combos", title: "Best combinations", span: 12,
-      help: "Every set of one, two and three early numbers was fitted across ads and scored on ads it was not fitted on. The top 5 of each size. Bars are the weight of each number in its set: ▲ more of it goes with a better result, ▼ less of it. Pairs that say the same thing are skipped.",
+      help: "The top 5 sets of each size, scored on unseen ads. Bars are each number's weight: ▲ more is better, ▼ less is better.",
       body: h("div", { class: "or-es-cb" }, cols.map(({ k, rows }) => h("div", { class: "or-es-cbc" },
         h("h3", null, k === "1" ? "1 signal" : `${k} signals`),
         h("ol", { class: "or-es-cbl" }, rows.map((r, i) => esComboItem(r, i, meta, big, head && key(r.features) === head)))))) });
@@ -1663,7 +1696,7 @@
     };
     draw();
     return K.card({ id: "or-es-singles", title: "Every signal on its own", span: 6,
-      help: "Each early number fitted alone against the later result. Click a column to sort.", body: box });
+      help: "Each early number alone against the later result. Click a column to sort.", body: box });
   }
 
   function esScatter(d, meta) {
@@ -1672,7 +1705,7 @@
     const m = meta(sc.feature);
     const p = d.params || {};
     return K.card({ id: "or-es-scatter", title: `${sc.label || m.label} against later ROAS`, span: 6,
-      help: `Each dot is one ad: its ${(sc.label || m.label).toLowerCase()} in the first ${p.window || ""} days, against its ROAS in the ${p.horizon || ""} days after (log scale). Bigger dot, more spend. Hover a dot for the ad.`,
+      help: `One dot per ad: first ${p.window || ""} days against ROAS in the ${p.horizon || ""} days after. Bigger dot, more spend.`,
       body: (el) => esScatterChart(el, sc, (d.data || {}).breakeven_roas, p, sc.unit || m.unit, sc.label || m.label) });
   }
   function esScatterChart(el, sc, be, p, unit, xName, lab) {
@@ -1772,11 +1805,11 @@
     const curSeg = (d.params || {}).segment || esState().segment;
     const name = (r) => r.label || ES_SEG[r.segment] || pretty(r.segment);
     return K.card({ id: "or-es-cmp", title: "Compare formats", span: 12,
-      help: "One row per segment with enough ads: its best single early number and its best set. Click a row to open that segment.",
+      help: "Each format's best single number and best set. Click a row to open it.",
       body: h("div", { class: "tw" }, h("table", { class: "t or-t or-es-cmp" },
         h("thead", null, h("tr", null, h("th", null, "Segment"), th("Ads", "Ads that qualify in this segment."),
           h("th", null, "Best signal"), th("Explains", "How much the best single number explains, cross-checked."),
-          h("th", null, "Best set"), th("Explains", "How much the best set of one to three numbers explains, cross-checked."))),
+          h("th", null, "Best set"), th("Explains", "How much the best set explains, cross-checked."))),
         h("tbody", null, rows.map((r) => {
           const on = r.segment === curSeg;
           const go = () => { if (!on) esSet("segment", r.segment); };
@@ -1817,7 +1850,7 @@
     if (!E.feat || !rows.some((r) => r.feature === E.feat)) E.feat = rows.length ? rows[0].feature : null;
     const head = esBasicHeader(d, b, lv);
     if (!b.enough) {
-      const none = K.card({ id: "or-es-none", span: 12, body: K.emptyState(null, { art: "calm", title: fmt.cur((b.headline || {}).text || "Not enough to judge yet.") }) });
+      const none = K.card({ id: "or-es-none", span: 12, body: K.emptyState(null, { art: "calm", title: "Not enough to judge yet", hint: fit(fmt.cur((b.headline || {}).text || ""), "Too few to read a link.") }) });
       stage.replaceChildren(esControls(d.options), head, h("div", { class: "k-grid" }, [none, esGrid(d, b)].filter(Boolean)));
       return;
     }
@@ -1839,17 +1872,17 @@
     const typical = p.target === "beat_be"
       ? { id: "or-es-be", label: "Break-even ROAS", value: rx(dt.breakeven_roas), sub: "from your margin", help: "ROAS where gross profit equals ad spend." }
       : { id: "or-es-typ", label: `Typical ${tg.label || "result"} later`, value: esOutFmt(tg.typical, tg.unit), sub: `the middle ${lv[0]}, next ${p.horizon || ""} days`,
-          help: `Half the ${lv[1]} did better than this over the ${p.horizon || ""} days after their first days, half did worse. "Above typical" means better than this.` };
+          help: `Half the ${lv[1]} did better than this later, half did worse.` };
     return K.takeaway({
       id: "oracle-early-basic", editable: false,
-      headline: hd.text ? { text: fmt.cur(hd.text) } : null,
+      headline: hd.text && String(hd.text).split(/\s+/).length <= 12 ? { text: fmt.cur(hd.text) } : null,
       numbers: [
         { id: "or-es-ads", label: `${esCap(lv[1])} used`, value: ok(dt.ads_used) ? fmt.num(dt.ads_used) : "n/a", sub: ok(dt.ads_seen) ? `of ${fmt.num(dt.ads_seen)} seen` : null,
-          help: `${esCap(lv[1])} with at least ${money(dt.min_early_spend)} spent in their first ${p.window || "few"} days and ${money(dt.min_outcome_spend)} in the ${p.horizon || ""} days after.` },
+          help: `At least ${money(dt.min_early_spend)} spent in the first ${p.window || "few"} days and ${money(dt.min_outcome_spend)} in the ${p.horizon || ""} days after.` },
         typical,
         { id: "or-es-held", label: "Red flags on newer " + lv[1], value: chk ? (chk.held ? "Held" : "Did not hold") : "n/a",
           sub: chk ? `${fmt.num(chk.test)} newest ${lv[1]}` : "not enough to check",
-          help: `The red-flag rule was built again on the older ${lv[1]} only, then tried on the newest ones it never saw. Held means ${lv[1]} with red flags did at least 10 points worse there too.` },
+          help: `The rule was rebuilt on older ${lv[1]} and tried on the newest. Held: flagged ones did 10+ points worse there too.` },
       ],
       verdict: ES_VERDICT[hd.strength] || "neutral",
       status: ES_STRENGTH[hd.strength] || pretty(hd.strength || "none"),
@@ -1904,14 +1937,14 @@
       h("span", null, "Early number"), h("span", null, "Which way"), h("span", { class: "or-es-lhb" }, h("span", null, "worse"), h("span", null, "better")),
       h("span", { class: "num" }, "Link"), h("span", null, ""), h("span", { class: "num" }, esCap(lv[1])));
     return K.card({ id: "or-es-links", title: `How each early number moves with later ${tg.label || "ROAS"}`, span: 12,
-      help: `Rank correlation from −1 to +1 between each number in the first ${p.window || ""} days and the ${(tg.label || "result").toLowerCase()} over the next ${p.horizon || ""} days. Bars right of the middle: more of it goes with a better result. Left: less of it does. Strong is 0.4 or more, moderate 0.25, weak 0.1, and only if it is unlikely to be chance. Click a row to see its quarters and dots below.`,
+      help: `Rank correlation, −1 to +1. Right of the middle: more of it goes with a better result. Click a row for detail.`,
       body: h("div", { class: "or-es-lwrap" }, head, list) });
   }
 
   function esFlags(d, b, lv) {
     const f = b.flags, p = d.params || {};
     if (!f || !(f.rule || []).length) {
-      return K.card({ id: "or-es-flags", title: "Red flags", span: 12, body: K.emptyState(null, { art: "calm", title: "No number known before a sale has a clear enough link to flag here." }) });
+      return K.card({ id: "or-es-flags", title: "Red flags", span: 12, body: K.emptyState(null, { art: "calm", title: "No red flags to show", hint: "No early number has a clear enough link." }) });
     }
     const good = (b.target || {}).good || "ended above the typical one";
     const bk = (f.buckets || []).filter((x) => x);
@@ -1932,13 +1965,13 @@
     }));
     const chk = f.check;
     return K.card({ id: "or-es-flags", title: `Red flags in the first ${p.window || ""} days`, span: 12,
-      help: `A ${lv[0]} gets a red flag for each number below where it lands in the worst quarter of past ${lv[1]}. Up to ${f.rule.length} numbers known before any sale, strongest link first, skipping any that repeat a stronger one.${f.rule.some((x) => x.fixed) ? ` On video ${lv[1]}, plays watched to 75% is always checked: the bottom quarter gets a flag.` : ""} The bars show the share of past ${lv[1]} with that many flags that ${good}.`,
+      help: `A flag for each number in the worst quarter of past ${lv[1]}.${f.rule.some((x) => x.fixed) ? " Video: watched to 75% is always checked." : ""} Bars: share that ${good}.`,
       body: h("div", { class: "or-es-fl2" },
         h("div", { class: "or-es-rules" }, h("h3", null, "A red flag is"), h("ul", null, f.rule.map((x) => h("li", null, fmt.cur(x.text))))),
         h("div", { class: "or-es-fbw" }, h("h3", null, `Share that ${good}`), bars,
-          f.line ? h("p", { class: "or-es-fline" }, fmt.cur(f.line)) : null,
-          chk ? h("p", { class: ["or-es-chk", chk.held ? "held" : "nothold"] }, h("b", null, chk.held ? "Held on newer " + lv[1] + ". " : "Did not hold on newer " + lv[1] + ". "),
-            fmt.cur(chk.line || "")) : null)) });
+          f.line ? h("p", { class: "or-es-fline" }, oddsLine(fmt.cur(f.line))) : null,
+          chk ? h("p", { class: ["or-es-chk", chk.held ? "held" : "nothold"] }, h("b", null, chk.held ? "Held on newer " + lv[1] + "." : "Did not hold on newer " + lv[1] + "."),
+            chk.line ? K.help(fmt.cur(chk.line)) : null) : null)) });
   }
 
   function esQuarters(d, b, lv) {
@@ -1963,9 +1996,10 @@
       return col;
     }));
     return K.card({ id: "or-es-quarters", title: `${r.label}: four equal groups`, span: 4,
-      help: `Past ${lv[1]} split into four equal groups by ${r.label.toLowerCase()} in their first ${p.window || ""} days, lowest on the left. Each bar is the share that ${good}. With no link, every bar sits near the overall share.`,
-      body: h("div", { class: "or-es-qwrap" }, bars, r.line ? h("p", { class: "or-es-qline" }, fmt.cur(r.line)) : null,
-        r.surprise ? h("p", { class: "or-es-qline or-es-muted" }, fmt.cur(r.surprise)) : null) });
+      help: `Past ${lv[1]} in four equal groups, lowest on the left. Each bar is the share that ${good}.`,
+      body: h("div", { class: "or-es-qwrap" }, bars, r.line || r.surprise ? h("p", { class: "or-es-qline" },
+        r.link === "none" ? ES_LINK.none : `${ES_LINK[r.link] || pretty(r.link)} link, ${esRho(r.rho)}`,
+        K.help(fmt.cur([r.line, r.surprise].filter(Boolean).join(" ")))) : null) });
   }
 
   function esDots(d, b, lv) {
@@ -1977,7 +2011,7 @@
       points: dt.units.map((u, i) => ({ ad_id: u.id, ad_name: u.name, x: xs[i], y: u.roas, spend: u.spend, beat_be: u.good })).filter((q) => ok(q.x)) };
     const good = (b.target || {}).good || "ended above the typical one";
     return K.card({ id: "or-es-dots", title: `${r.label} against later ROAS`, span: 8,
-      help: `Each dot is one ${lv[0]}: its ${r.label.toLowerCase()} in the first ${p.window || ""} days, against its ROAS in the ${p.horizon || ""} days after (log scale). Bigger dot, more spend. Hover a dot for its name.`,
+      help: `One dot per ${lv[0]}: first ${p.window || ""} days against ROAS in the ${p.horizon || ""} days after. Bigger dot, more spend.`,
       body: (el) => esScatterChart(el, sc, (d.data || {}).breakeven_roas, p, r.unit, r.label,
         { good: esCap(good), bad: "Did not", tip: good }) });
   }
@@ -1987,13 +2021,13 @@
     if (!nw || !f) return null;
     const rows = (nw.rows || []).filter(Boolean);
     const title = `New ${lv[1]} to check now`;
-    const help = `${esCap(lv[1])} that started spending since ${nw.since ? dayY(nw.since) : "the last few days"} and still spent on the last day or the day before, checked against the red flags on their first ${p.window || ""} days so far. Two or more flags: likely below typical. These are odds from past ${lv[1]}, not a verdict.`;
-    if (!rows.length) return K.card({ id: "or-es-new", title, span: 12, help, body: K.emptyState(null, { art: "calm", title: `No new ${lv[1]} in this segment started in the last ${(p.window || 3) + 7} days.` }) });
+    const help = `Started since ${nw.since ? dayY(nw.since) : "the last few days"} and checked against the red flags. Two or more: likely below typical.`;
+    if (!rows.length) return K.card({ id: "or-es-new", title, span: 12, help, body: K.emptyState(null, { art: "calm", title: `No new ${lv[1]} yet`, hint: `None started in the last ${(p.window || 3) + 7} days.` }) });
     const rule = f.rule || [];
     const good = (b.target || {}).good || "ended above the typical one";
     const tbl = h("table", { class: "t or-t or-es-new" },
       h("thead", null, h("tr", null, h("th", null, esCap(lv[0])), th("Day", "Days with spend so far, out of the first days."), th("Spend", "Spent so far in the first days."),
-        rule.map((x) => th(x.label, `Red flag: ${x.text}.`)), th("Flags", "Red flags so far, out of the numbers that could be checked."), h("th", null, "Read"))),
+        rule.map((x) => th(x.label, `Red flag: ${x.text}.`)), th("Flags", "Red flags so far, out of the numbers checked."), h("th", null, "Read"))),
       h("tbody", null, rows.map((r) => {
         const st = ES_STATUS[r.status] || [pretty(r.status), ""];
         const chip = h("span", { class: ["or-es-st", st[1]] }, st[0]);
@@ -2036,7 +2070,7 @@
       return h("th", { scope: "col", class: "n" }, bt);
     });
     return K.card({ id: "or-es-grid", title: "Compare formats", span: 12,
-      help: "The rank correlation of each early number with the later result, for every format with enough to judge. Darker means a stronger link; grey means no clear link. Click a format to open it.",
+      help: "Each number's link with the later result, by format. Darker is stronger. Click a format to open it.",
       body: h("div", { class: "tw" }, h("table", { class: "t or-t or-es-gt" },
         h("thead", null, h("tr", null, h("th", null, "Early number"), headCells)),
         h("tbody", null, feats.map((f) => h("tr", null, h("td", null, (c.labels || {})[f] || f), segs.map((sg) => cell(sg, f))))))) });
@@ -2044,51 +2078,52 @@
 
   /* ================================================================ TAB 6: HOW IT WORKS */
   const LOOP = [
-    ["Stand on an earlier day", "The Oracle picks a past Monday and hides everything after it. It may only use what was known that day: spend, sales, budgets, margins and the sale calendar."],
-    ["Forecast what comes next", "From there it forecasts the next days for every campaign, ad set and ad: spend, revenue, ROAS and gross profit, each with a likely range."],
-    ["Check the real result", "Then it looks at what really happened and measures how far off it was, by level, by how far ahead it looked, and by funnel pool."],
-    ["Tune the knobs", "It tries small changes, such as how fast old days fade or how much a young ad borrows from its campaign. A change is kept only if it lowers the error on weeks it did not tune on."],
-    ["Quote an honest number", "The newest weeks are kept aside and read once per version. That is the error shown on the Accuracy tab, next to a simple guess and a perfect-forecast floor."],
-    ["Do it again every day", "From today on, every forecast is saved. Once its days have passed and the sales have settled, it is scored. A new version only replaces the old one if it wins."],
+    ["Stand on an earlier day", "It picks a past Monday and uses only what was known that day."],
+    ["Forecast what comes next", "Spend, revenue, ROAS and gross profit for every campaign, ad set and ad, each with a range."],
+    ["Check the real result", "It measures how far off it was, by level, days ahead and funnel pool."],
+    ["Tune the knobs", "Small changes are kept only if they lower the error on weeks it did not tune on."],
+    ["Quote an honest number", "The newest weeks are read once per version. That is the error on the Accuracy tab."],
+    ["Do it again every day", "Every forecast is saved and scored once its sales settle. A new version replaces the old only if it wins."],
   ];
   const LIMITS = [
-    ["Orders do not carry ad tags", "Revenue per ad is the sales Meta reports, not what the store saw.", "The Oracle forecasts Meta's reported sales. Gross profit is that revenue times your margin, minus spend."],
+    ["Orders do not carry ad tags", "Revenue per ad is what Meta reports.", "The Oracle forecasts Meta's reported sales. Gross profit is that times your margin, minus spend."],
     ["Budget history is only kept per campaign", "Ad set budgets are not known.", "Budget dials work at the campaign level."],
-    ["Targeting and creative tags are today's copy", "Settings may have been different in the past.", "Tags describe the creative, not its results, so they are safe to use. Funnel pools rarely change."],
-    ["Sales keep arriving for a few days", "The newest days look worse than they will.", "Past checks never score the newest days, and live forecasts mark them as still settling."],
-    ["Placement, age and gender splits are what Meta chose", "Meta moves spend at the edges, so the past cannot say what leaving one out would do.", "Each tick shows two bounds and is labelled a test idea. If you run it, the Oracle scores it later."],
-    ["New creatives have no history", "Even Meta's own large study could explain only a small part of new-ad results before launch.", "A new creative gets a range and a hit rate from similar past ads, never one promise."],
-    ["Few festivals each year", "One festival cannot set a campaign's festive lift.", "Sale and festival effects are learned for the whole account, with wide ranges."],
+    ["Targeting and creative tags are today's copy", "Settings may have changed.", "Tags describe the creative, not results, so they are safe. Funnel pools rarely change."],
+    ["Sales keep arriving for a few days", "The newest days look worse than they will.", "Past checks skip the newest days. Live forecasts mark them as settling."],
+    ["Placement, age and gender splits are Meta's choice", "The past cannot say what leaving one out would do.", "Each tick shows two bounds and is a test idea, scored later if you run it."],
+    ["New creatives have no history", "Little can be known before launch.", "A new creative gets a range and a hit rate from similar past ads, never one promise."],
+    ["Few festivals each year", "One festival cannot set a campaign's lift.", "Sale and festival effects are learned for the whole account, with wide ranges."],
   ];
   const EARLY = [
-    ["Split each ad's life in two", "Its first 3, 5 or 7 days with spend, then the next 14 or 28 days. Only the later days are judged, so an early number can never predict itself."],
-    ["Basic: read the links", "Each early number gets a rank correlation with the later result: higher or lower is better, and how strongly. Past ads are split into four equal groups on it to show the odds plainly."],
-    ["Basic: count red flags", "Up to four of the clearest numbers known before any sale become red flags at the worst quarter's edge. The rule is re-built on older ads and checked on the newest ones it never saw, then used on ads that started in the last few days."],
-    ["Advanced: test every set", "Each one alone, then every pair and trio, is fitted across ads. The score is how much of the later result it explains on ads it was not fitted on."],
-    ["Prefer the simpler set", "A bigger set wins only if it explains at least 2 points more than a smaller one."],
-    ["Read it as odds", "A link is not proof of cause. When the best set explains under 5%, the tab says no early number predicts the result."],
+    ["Split each ad's life in two", "The first 3, 5 or 7 days, then the next 14 or 28. Only the later days are judged."],
+    ["Basic: read the links", "Each early number gets a rank correlation with the later result, and four groups show the odds."],
+    ["Basic: count red flags", "Up to four clear numbers become red flags at the worst quarter's edge, checked on the newest ads."],
+    ["Advanced: test every set", "Every single number, pair and trio is scored on ads it was not fitted on."],
+    ["Prefer the simpler set", "A bigger set must explain at least 2 points more to win."],
+    ["Read it as odds", "A link is not proof of cause. Under 5% explained means no early number predicts it."],
   ];
   function drawHow(stage) {
     const loop = K.card({ id: "or-h-loop", title: "The loop", span: 12,
-      body: h("ol", { class: "or-loop" }, LOOP.map(([t, x], i) => h("li", null, h("span", { class: "or-loop-k" }, String(i + 1)), h("div", null, h("b", null, t), h("p", null, x))))) });
+      body: h("ol", { class: "or-loop" }, LOOP.map(([t, x], i) => h("li", null, h("span", { class: "or-loop-k" }, String(i + 1)), h("div", null, h("b", null, t), K.help(x))))) });
     const pools = K.card({ id: "or-h-pools", title: "Funnel pools", span: 12,
-      body: h("div", null,
-        h("p", { class: "or-p" }, "Every ad set is put in a pool by who it reaches: prospecting (new people), retargeting (people who visited or added to cart), or past buyers. A campaign takes the pool where most of its money goes."),
-        h("p", { class: "or-p" }, "Ads are only compared with ads in the same pool. Retargeting shows a high ROAS because it reaches people who were about to buy, so that ROAS is not a reason to do more of it. Retargeting ROAS is shown twice: as Meta reports it, and after a discount for sales that would have happened anyway."),
-        h("p", { class: "or-p" }, "New concepts are for prospecting. The Oracle only suggests more retargeting when prospecting is already full and retargeting is a small share of spend.")) });
+      body: h("ul", { class: "or-bullets" },
+        h("li", null, "Each ad set sits in a pool by who it reaches",
+          K.help("Prospecting (new people), retargeting (visited or added to cart) or past buyers. A campaign takes the pool where most of its money goes.")),
+        h("li", null, "Ads are compared only inside their pool",
+          K.help("Retargeting ROAS looks high because those people were about to buy. It is also shown after a discount for that.")),
+        h("li", null, "New concepts are for prospecting",
+          K.help("More retargeting is suggested only when prospecting is full and retargeting is a small share of spend."))) });
     const early = K.card({ id: "or-h-early", title: "Early signals", span: 12,
-      help: "Which numbers from an ad's first days go with a better ROAS later, so a call can be made before purchases pile up.",
-      body: h("ol", { class: "or-loop" }, EARLY.map(([t, x], i) => h("li", null, h("span", { class: "or-loop-k" }, String(i + 1)), h("div", null, h("b", null, t), h("p", null, x))))) });
+      help: "Which numbers from an ad's first days go with a better ROAS later, before purchases pile up.",
+      body: h("ol", { class: "or-loop" }, EARLY.map(([t, x], i) => h("li", null, h("span", { class: "or-loop-k" }, String(i + 1)), h("div", null, h("b", null, t), K.help(x))))) });
     const limits = K.card({ id: "or-h-limits", title: "Honest limits", span: 12,
-      help: "What the data can and cannot tell us, and what the Oracle does about it.",
-      body: h("div", { class: "tw" }, h("table", { class: "t or-t or-limits" },
-        h("thead", null, h("tr", null, h("th", null, "Limit"), h("th", null, "What it means"), h("th", null, "What we do"))),
-        h("tbody", null, LIMITS.map(([a, b, c]) => h("tr", null, h("td", null, h("b", null, a)), h("td", null, b), h("td", null, c)))))) });
+      help: "What the data cannot tell us, and what the Oracle does about it. Hover each (i).",
+      body: h("ul", { class: "or-bullets or-limits" }, LIMITS.map(([a, b, c]) => h("li", null, h("b", null, a), K.help({ title: b, body: c })))) });
     const safe = K.card({ id: "or-h-safe", title: "What it will never do", span: 12,
       body: h("ul", { class: "or-bullets" },
-        h("li", null, "It never changes a budget, pauses an ad or launches anything. Every slider and tick box is a what-if."),
-        h("li", null, "The concept buttons only save files or a draft job in the Creative desk for you to check."),
-        h("li", null, "It never spends money. Anything that would spend or publish needs your own click somewhere else.")) });
+        h("li", null, "Never changes a budget, pauses an ad or launches anything", K.help("Every slider and tick box is a what-if.")),
+        h("li", null, "Concept buttons only save files or a draft job", K.help("Drafts go to the Creative desk for you to check.")),
+        h("li", null, "Never spends money without your own click")) });
     stage.replaceChildren(h("div", { class: "k-grid" }, loop, pools, early, limits, safe));
   }
 

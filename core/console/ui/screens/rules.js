@@ -28,7 +28,7 @@
       b.append(h("p", { class: "rl-dfull" }, r.full || r.rule),
         r.numbers && r.numbers.length ? h("dl", { class: "rl-dnums" }, r.numbers.map((x) => h("div", null, h("dt", null, x.label), h("dd", { class: "num" }, x.value), h("small", null, "from " + x.from)))) : null,
         K.stats([{ label: "State", value: r.state }, { label: "Fired", value: f && f.times ? `${f.times}×` : "Not yet" }, { label: "Last", value: f && f.last ? when(f.last) : "—", sub: f && f.how }, { label: "Stopped", value: String((f && f.blocks) || 0) }]),
-        h("p", { class: "rl-dnote" }, r.hard ? "Checked in code before every change. It cannot be overridden." : "A guide. You can override it on a proposal; your reason is kept."));
+        h("p", { class: "rl-dnote" }, r.hard ? "Checked in code, never overridden." : "A guide you may override, with a reason."));
     } });
   }
 
@@ -49,13 +49,13 @@
       notes: probs.length ? ["Brand settings refused, pack default used: " + probs.join("; ")] : [],
       numbers: [
         { id: "rl-n", label: "Rules", num: R.length, fmt: fmt.num, sub: `${d.counts.hard} in code`,
-          help: "Rules checked in code run before every change and can never be overridden. The others guide its calls; you can override one on a proposal, with a reason that is kept." },
+          help: "Rules in code run before every change and are never overridden. Guides you may override, with a reason." },
         { id: "rl-f", label: "Fired, 30 days", num: d.counts.fired_30d, fmt: fmt.num, sub: recent[0] ? `last ${recent[0].id} ${fmt.date(recent[0].fired.last.slice(0, 10))}` : "none yet",
-          help: "A rule fires when the decision ledger shows it at work: checking or stopping a change, proposing a pause, or you changing a setting it reads." },
+          help: "A rule fires when it checks or stops a change, proposes a pause, or reads a setting you changed." },
         { id: "rl-b", label: "Changes stopped", num: blocks, fmt: fmt.num, sub: "before reaching you",
           help: "Proposals a rule checked in code blocked. A blocked change never reaches you or Meta." },
         { id: "rl-dry", label: "Dry run", value: dry ? (/on/i.test(dry.state) ? "On" : "Off") : "—", sub: send ? send.state.toLowerCase() : null,
-          help: "Dry run keeps every change away from Meta. Sending is whether the agent's messages leave this computer. Both are on the Settings and Agent screens." },
+          help: "Dry run keeps every change away from Meta. Sending: whether the agent's messages leave this computer." },
       ],
     }));
 
@@ -66,7 +66,7 @@
       .sort((a, b) => (b.parts.hard + b.parts.soft) - (a.parts.hard + a.parts.soft));
     K.charts.stacked(secBox, secRows, { keys: [{ key: "hard", name: "Checked in code" }, { key: "soft", name: "Guides" }], colors: ["var(--accent)", "var(--s3)"], height: 220, label: "Rules by section", labelCol: "Section" });
     const secCard = K.card({ id: "sections", title: "Rules by section", span: 8, hero: true, body: secBox, sub: `${secs.length} sections`,
-      help: "How many rules guard each part of the work. Checked in code: run before every change, never overridden. Guides: shape its calls; you may override one with a reason." });
+      help: "How many rules guard each part of the work, in code or as guides." });
 
     /* ------------------------------------------------------------ most fired */
     const firedBox = h("div");
@@ -98,7 +98,7 @@
         h("span", { class: ["rl-last", "num", f.last_block && f.last_block === f.last && "stop"] }, f.last ? fmt.date(f.last.slice(0, 10)) : "—"));
       K.tip(dot, r.state);
       window.UI.why(txt, { id: r.id, label: r.section, what: r.rule,
-        why: (r.hard ? "Checked in code before every change, so it cannot be overridden." : "A guide for the agent's calls. You can override it on a proposal, and your reason is kept.") + (f.how ? ` Last: ${f.how}.` : "") });
+        why: (r.hard ? "Checked in code, never overridden." : "A guide you may override, with a reason.") + (f.how ? ` Last: ${f.how}.` : "") });
       return btn;
     }
     function paint() {
@@ -115,7 +115,7 @@
     }
     paint();
     const listCard = K.card({ id: "rules", title: "The rules now", span: 12, cls: "rl-card",
-      help: `From the pack's rules.md (${d.pack}). Numbers come from this brand's files: brand_brain.json, tuning.yaml, goal.yaml and the latest job outputs. Accent dot: checked in code; hollow: a guide; grey: off. Choose a row for the full rule.`,
+      help: `Pack ${d.pack}, with this brand's numbers. Filled dot: in code; hollow: a guide; grey: off.`,
       tools: [search, seg.el],
       body: h("div", null, h("div", { class: "rl-head", "aria-hidden": "true" }, h("span"), h("span"), h("span", null, "Rule"), h("span", null, "This brand"), h("span", null, "Fired"), h("span", null, "Last")), listBox) });
     listCard.querySelector(".card-h h2").after(count);
@@ -130,15 +130,15 @@
     else K.emptyState(zBox, { art: "chart", title: "No account lessons yet" });
     const acctCard = K.card({ id: "account", title: "From your account", span: 4, tools: [go("#lessons", "Lessons")],
       sub: A.window ? fmt.range(A.window[0], A.window[1]) : null,
-      help: "What the account's own history taught it: which prospecting ads to cut, test or scale, the budget step, and the history lessons. The Lessons screen has the charts.",
+      help: "What your account's history taught it: ads to cut, test or scale, and the budget step.",
       body: h("div", { class: "rl-acct" }, zBox, K.stats([
-        A.budget_step ? { label: "Budget step", value: `${A.budget_step}%`, sub: A.budget_firm ? "learned" : "default", help: A.budget_firm ? "Learned from your account." : `The default for now: ${A.budget_changes || 0} past changes, too few clean ones to learn from.` } : null,
+        A.budget_step ? { label: "Budget step", value: `${A.budget_step}%`, sub: A.budget_firm ? "learned" : "default", help: A.budget_firm ? "Learned from your account." : `The default for now: ${A.budget_changes || 0} past changes, too few to learn from.` } : null,
         A.lessons ? { label: "History lessons", value: String(A.lessons) } : null])) });
 
     const bb = L.brand_brain || {};
     const tline = (t) => { const li = h("li", null, h("span", null, t)); K.tip(li, t); return li; };
     const brainCard = K.card({ id: "brain", title: "Brand brain", span: 8, sub: bb.count ? String(bb.count) : null,
-      help: `The learnings file in the brand brain${bb.file ? ` (${bb.file})` : ""}, rebuilt from the latest job outputs. The agent reads it before it answers. Hover a line for all of it.`,
+      help: "Learnings rebuilt from the latest jobs. The agent reads them before it answers.",
       body: bb.count ? h("ul", { class: "rl-ul" }, (bb.top || []).map(tline)) : K.emptyState(null, { art: "box", title: "No learnings file yet" }) });
 
     const ad = L.adopted || [], br = L.brand_rules || [];
@@ -160,5 +160,5 @@
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "rules", label: "Rules", icon: ICON, render, keywords: "playbook guardrails",
-    about: "Every rule the agent follows, with this brand's own numbers, how often each fires, and what it has learned from your account and from you." });
+    about: "Every rule the agent follows, how often each fires, and what it has learned." });
 })();

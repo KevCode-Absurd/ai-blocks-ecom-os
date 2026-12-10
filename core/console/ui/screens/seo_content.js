@@ -10,7 +10,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5z"/><path d="M14 3.5V8.5h5M8.5 13h7M8.5 16.5h5"/></svg>';
   const ABOUT = {
     title: "SEO & AEO Content Studio",
-    body: "Generate Brand-Brain-grounded articles, competitor comparisons, alternatives, buying guides, embeddable interactive free tools, programmatic SEO packs, collection FAQs, and stale page refreshes.",
+    body: "Write on-brand articles, comparisons, buying guides, free tools, collection FAQs and page refreshes from your brand facts.",
   };
 
   const FORMATS = [
@@ -135,7 +135,7 @@
       });
       await reloadState();
       if (res.asset) syncDraftFromAsset(res.asset);
-      K.toast(`Generated ${res.asset?.content_type || "asset"} (${res.asset?.quality_scorecard?.overall_score || 0}/100).`, "ok");
+      K.toast(`Done. Score ${res.asset?.quality_scorecard?.overall_score || 0}/100.`, "ok");
     } catch (e) {
       K.toast(e.message || "Content generation failed", "err");
     }
@@ -164,7 +164,7 @@
       });
       await reloadState();
       if (res.asset) syncDraftFromAsset(res.asset);
-      K.toast("Saved edits & recomputed scorecard (0 em dashes).", "ok");
+      K.toast("Saved. Score updated.", "ok");
     } catch (e) {
       K.toast(e.message || "Could not save edits", "err");
     }
@@ -179,8 +179,8 @@
 
   async function sendDraft(active, kind) {
     const what = kind === "page" ? "page" : "blog post";
-    const ok = window.confirm(`Send "${noEmDash(active.title)}" to your Shopify store as an unpublished ${what}?\n\n`
-      + "This creates a hidden draft. Nothing goes live until you publish it yourself in Shopify. It uses the last saved version, so save your edits first.");
+    const ok = window.confirm(`Send "${noEmDash(active.title)}" to Shopify as a hidden ${what}?\n\n`
+      + "Nothing goes live. Save your edits first.");
     if (!ok) return;
     S.busy = "send";
     draw();
@@ -202,7 +202,19 @@
     if (dr && dr.id) {
       return h("div", { class: "sc-send", style: SEND_BAR },
         h("a", { class: "btn line sm", href: dr.admin_url, target: "_blank", rel: "noopener noreferrer" }, "Draft in your store"),
-        h("small", { class: "muted" }, `Unpublished ${dr.kind === "page" ? "page" : "blog post"}${dr.blog ? ` in ${dr.blog}` : ""}. Publish it in Shopify when you are happy with it.`));
+        h("small", { class: "muted" }, `Unpublished ${dr.kind === "page" ? "page" : "blog post"}${dr.blog ? ` in ${dr.blog}` : ""}`),
+        K.help("Publish it in Shopify when you are happy with it."));
+    }
+    if (!sp.ready) {
+      const reason = noEmDash(sp.reason || "");
+      if (sp.platform && sp.platform !== "shopify") {
+        return h("div", { class: "sc-send", style: SEND_BAR },
+          h("small", { class: "muted" }, "Your store is not on Shopify. Download instead."), reason ? K.help(reason) : null);
+      }
+      const redraw = async () => { try { await reloadState(); } catch (e) { /* keep the last state */ } draw(); };
+      return h("div", { class: "sc-send", style: SEND_BAR },
+        h("small", { class: "muted" }, "Send drafts to Shopify"),
+        K.setup.button("shopify", { onDone: redraw }), reason ? K.help(reason) : null);
     }
     const kind = S.sendKind[active.id] || defaultKind(active);
     const kindSel = h("select", { class: "field sm", "aria-label": "Send as", disabled: !sp.ready },
@@ -214,7 +226,7 @@
       h("button", { type: "button", class: "btn primary sm", disabled: !sp.ready || !!S.busy, title: sp.ready ? null : (sp.reason || null),
         onclick: () => sendDraft(active, S.sendKind[active.id] || defaultKind(active)) },
         S.busy === "send" ? "Sending..." : "Send to store as a draft"),
-      h("small", { class: "muted" }, sp.ready ? "Makes a hidden draft. Nothing goes live." : noEmDash(sp.reason || "Sending drafts works only with Shopify stores.")));
+      h("small", { class: "muted" }, "Makes a hidden draft. Nothing goes live."));
   }
 
   function headerTakeaway(d) {
@@ -227,13 +239,13 @@
 
     return K.takeaway({
       verdict: assets.length ? "good" : "neutral",
-      status: `${assets.length} asset(s) · Zero em dashes`,
-      say: `Grounded on ${d.brand_name || "Brand Brain"} catalog, voice guardrails, and competitors.`,
+      status: `${assets.length} asset(s)`,
+      say: "Written from your brand facts, voice and rivals.",
       numbers: [
-        { id: "sc-tot", label: "Assets Created", num: assets.length, fmt: fmt.num, sub: "8 D2C formats supported" },
-        { id: "sc-avg", label: "Avg Quality Score", value: assets.length ? `${avg}/100` : "-", sub: "AEO + SEO + Voice" },
-        { id: "sc-sch", label: "Schema Ready", num: sch, fmt: fmt.num, sub: "Article / FAQPage / Tool" },
-        { id: "sc-em", label: "Em Dashes Found", num: emTot, fmt: fmt.num, sub: "Guaranteed 0" },
+        { id: "sc-tot", label: "Assets made", num: assets.length, fmt: fmt.num, help: "8 formats to pick from." },
+        { id: "sc-avg", label: "Avg quality score", value: assets.length ? `${avg}/100` : "-", help: "AI search, Google search and brand voice." },
+        { id: "sc-sch", label: "Schema ready", num: sch, fmt: fmt.num, help: "Article, FAQPage or Tool markup that checks out." },
+        { id: "sc-em", label: "Em dashes found", num: emTot, fmt: fmt.num, help: "Should stay at 0." },
       ],
     });
   }
@@ -277,7 +289,8 @@
 
     return K.card({
       id: "sc-composer",
-      title: "Generate On-Brand Organic Asset or Interactive Tool",
+      title: "Write a page or tool",
+      help: "Pick a format and product, then Generate. Write with AI off uses the fact-only template.",
       span: 12,
       tools: [
         h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
@@ -301,9 +314,9 @@
     if (!assets.length || !S.editDraft) {
       return K.emptyState(null, {
         art: "box",
-        title: "No organic content assets generated yet",
-        hint: "Pick any format above (such as Brand vs Competitor or Free Interactive Tool) and click Generate Asset.",
-        action: { label: "Generate Free Interactive Tool", onClick: () => { S.contentType = "free_tool"; runGenerate(); } },
+        title: "Nothing written yet",
+        hint: "Pick a format above and click Generate Asset.",
+        action: { label: "Make a free tool", onClick: () => { S.contentType = "free_tool"; runGenerate(); } },
       });
     }
 
@@ -409,7 +422,7 @@
       const links = active.internal_links || [];
       rightBody = h("div", { style: { display: "grid", gap: "12px" } },
         h("div", { class: "sc-checks" }, checks.map((c) => h("div", { class: "sc-chk-row" },
-          h("div", null, h("strong", null, c.label), h("div", { class: "muted", style: { fontSize: "11.5px" } }, noEmDash(c.detail))),
+          h("div", null, h("strong", null, c.label), c.detail ? K.help(noEmDash(c.detail)) : null),
           K.chip(c.passed ? "Pass" : "Needs Fix", c.passed ? "good" : "bad")))),
         links.length ? h("div", null,
           h("strong", { style: { fontSize: "12px", display: "block", marginBottom: "6px" } }, `Internal Brand Links (${links.length})`),
@@ -426,11 +439,10 @@
     // Who wrote it: the owner's AI model, or the fact-only template when no model answered.
     const notes = (active.copy_notes || []).map(noEmDash);
     const sourceLine = active.copy_source
-      ? h("div", { class: "muted", style: { fontSize: "12px", display: "grid", gap: "2px" } },
-        h("span", null, active.copy_source === "ai"
-          ? `Written by AI (${noEmDash(active.copy_model || "your copywriting model")}), checked against the Brand Brain facts.`
-          : "Written from the fact-only template, not by AI. Read it closely before you publish."),
-        ...notes.slice(0, 6).map((n) => h("span", null, n)))
+      ? h("div", { class: "muted", style: { fontSize: "12px" } },
+        h("span", null, active.copy_source === "ai" ? "Written by AI, checked against your facts" : "Fact-only template, read it closely"),
+        K.help([active.copy_source === "ai" ? `Model: ${noEmDash(active.copy_model || "your copywriting model")}.` : "Not written by AI.",
+          ...notes.slice(0, 6)].join(" ")))
       : null;
 
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } },

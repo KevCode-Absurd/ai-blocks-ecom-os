@@ -22,7 +22,7 @@ import importlib
 from collections.abc import Callable
 from pathlib import Path
 
-MODULES = ["desk", "insights", "explain", "levers", "plan_next", "experiments", "launch", "launch_studio", "playbooks", "creative_studio", "sync_desk", "numbers_engine", "guide", "goal_prefs", "catalog_screen", "copilot", "founder_routes", "value_rules_routes", "brand_brain_routes", "creative_desk_routes", "seo_desk_routes", "aeo_routes", "weekly_moves_routes", "landing_desk_routes", "coherence_routes", "brand_overview_routes", "google_ads_routes", "experiment_log_routes", "retention_desk_routes", "reorder_routes", "crm_routes", "account_history_routes", "notifications_routes", "sim_v2_routes", "control_plane_routes", "agents_os_routes", "os_hub_routes", "meta_ops_routes", "oracle_routes", "oracle_creative_routes", "board_routes", "ad_analytics_routes", "modules_routes"]
+MODULES = ["desk", "insights", "explain", "levers", "plan_next", "experiments", "launch", "launch_studio", "playbooks", "creative_studio", "sync_desk", "numbers_engine", "guide", "goal_prefs", "catalog_screen", "copilot", "founder_routes", "value_rules_routes", "brand_brain_routes", "creative_desk_routes", "seo_desk_routes", "aeo_routes", "weekly_moves_routes", "landing_desk_routes", "coherence_routes", "brand_overview_routes", "google_ads_routes", "experiment_log_routes", "retention_desk_routes", "reorder_routes", "crm_routes", "account_history_routes", "notifications_routes", "sim_v2_routes", "control_plane_routes", "agents_os_routes", "os_hub_routes", "meta_ops_routes", "oracle_routes", "oracle_creative_routes", "board_routes", "ad_analytics_routes", "modules_routes", "setup_flows"]
 
 GET: dict[str, Callable] = {}
 POST: dict[str, dict] = {}

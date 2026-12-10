@@ -26,6 +26,7 @@
 
 /* ------------------------------------------------------------------ empty state */
 .shp .shp-eb { display:grid; min-height:260px; place-items:center; }
+.shp .shp-eacts { display:flex; align-items:center; justify-content:center; gap:var(--sp-2); margin-top:var(--sp-3); }
 .shp .shp-ways { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:var(--sp-2); }
 .shp .shp-ways li { display:flex; align-items:center; gap:var(--sp-2); padding:var(--sp-3); border:1px solid var(--line); border-radius:var(--r-md); font:500 13px var(--sans); cursor:help; outline:none; min-width:0; }
 .shp .shp-ways li:hover, .shp .shp-ways li:focus-visible { background:var(--panel-2); }

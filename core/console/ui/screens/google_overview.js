@@ -59,25 +59,9 @@
     return clean;
   }
 
-  async function copyText(text, label = "Command") {
-    const val = noEmDash(text);
-    try {
-      await navigator.clipboard.writeText(val);
-      K.toast(`${label} copied.`, "ok");
-    } catch (e) {
-      const ta = h("textarea", { style: { position: "fixed", opacity: "0" } });
-      ta.value = val;
-      document.body.append(ta);
-      ta.select();
-      try { document.execCommand("copy"); K.toast(`${label} copied.`, "ok"); }
-      catch (err) { K.toast("Copy failed; select text manually.", "warn"); }
-      ta.remove();
-    }
-  }
-
   function statusChip(status) {
     if (status === "connected") return K.chip("Connected", "good");
-    if (status === "ga4_only") return K.chip("GA4 Connected · Google Ads Pending", "attention");
+    if (status === "ga4_only") return K.chip("GA4 only", "attention");
     return K.chip("Not connected", "neutral");
   }
 
@@ -103,37 +87,43 @@
       { name: "GOOGLE_ADS_REFRESH_TOKEN", set: false, required: true },
       { name: "GOOGLE_ADS_LOGIN_CUSTOMER_ID", set: false, required: false },
     ];
+    const SLOT_LABEL = {
+      GOOGLE_ADS_DEVELOPER_TOKEN: "Developer token",
+      GOOGLE_ADS_CLIENT_ID: "Client ID",
+      GOOGLE_ADS_CLIENT_SECRET: "Client secret",
+      GOOGLE_ADS_REFRESH_TOKEN: "Refresh token",
+      GOOGLE_ADS_LOGIN_CUSTOMER_ID: "Manager account ID",
+    };
+    const slotLabel = (n) => SLOT_LABEL[n] || String(n).replace(/^GOOGLE_ADS_/, "").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
     const secInputs = {};
     const secRows = slots.map((sl) => {
       const inp = h("input", {
         class: "field sm",
         type: sl.name.endsWith("ID") ? "text" : "password",
         autocomplete: "new-password",
-        placeholder: sl.set ? "Already set in .env (leave blank to keep)" : `Paste ${sl.name}`,
+        placeholder: sl.set ? "Saved. Leave blank to keep" : "Paste here",
       });
       secInputs[sl.name] = inp;
       return h("label", { class: "gad-fl" },
-        h("span", null, sl.name, " ", h("small", { class: "muted" }, sl.set ? "(set)" : (sl.required ? "(required for API)" : "(optional MCC)"))),
+        h("span", null, slotLabel(sl.name), " ", h("small", { class: "muted" }, sl.set ? "(saved)" : (sl.required ? "(needed)" : "(optional)"))),
         inp);
     });
 
     UI.modal({
-      title: "Connect Google Ads",
+      title: "Google Ads settings",
       body(el) {
         el.append(h("div", { class: "gad-form" },
-          h("div", { class: "gad-note-box" },
-            "Read-only GAQL connector. Customer ID and sync windows save to connections.yaml; OAuth secrets write strictly to this brand's local .env file."),
           h("div", { class: "gad-form-grid" },
-            h("label", { class: "gad-fl" }, h("span", null, "Google Ads Customer ID"), cidIn),
-            h("label", { class: "gad-fl" }, h("span", null, "Ingestion Route"), routeSel),
-            h("label", { class: "gad-fl" }, h("span", null, "History Days"), histIn),
-            h("label", { class: "gad-fl" }, h("span", null, "Lookback Days"), lookIn)),
+            h("label", { class: "gad-fl" }, h("span", null, "Customer ID"), cidIn),
+            h("label", { class: "gad-fl" }, h("span", null, K.label("How data comes in", "Read-only API, or CSV files you export from Google Ads.")), routeSel),
+            h("label", { class: "gad-fl" }, h("span", null, "History days"), histIn),
+            h("label", { class: "gad-fl" }, h("span", null, "Look-back days"), lookIn)),
           h("div", { class: "gad-form-grid" }, ...secRows)));
       },
       actions: [
         { label: "Cancel", kind: "text" },
         {
-          label: "Save Connection",
+          label: "Save",
           kind: "primary",
           async onClick() {
             const secrets = {};
@@ -169,14 +159,14 @@
       CSV_KINDS.map((k) => h("option", { value: k.value, selected: k.value === defaultKind || null }, k.label)));
     const statusHint = h("small", { class: "muted" });
     const fileIn = h("input", { class: "field", type: "file", accept: ".csv,.tsv,.txt" });
-    const pasteTa = h("textarea", { class: "gad-ta", placeholder: "Or paste CSV / TSV rows copied from Google Ads UI or Merchant Center..." });
+    const pasteTa = h("textarea", { class: "gad-ta", placeholder: "Or paste the rows here" });
 
     const updateHint = () => {
       const info = files[kindSel.value];
       if (info && info.exists) {
-        statusHint.textContent = `Currently loaded: ${fmt.num(info.rows)} rows in ${info.path}`;
+        statusHint.textContent = `Loaded: ${fmt.num(info.rows)} rows`;
       } else {
-        statusHint.textContent = `Target file: inputs/google_ads/${kindSel.value}.csv (not imported yet)`;
+        statusHint.textContent = "Not imported yet";
       }
     };
     kindSel.addEventListener("change", updateHint);
@@ -196,11 +186,9 @@
       title: "Import Google Ads CSV",
       body(el) {
         el.append(h("div", { class: "gad-form" },
-          h("div", { class: "gad-note-box" },
-            "Google Ads UI banner headers, summary Total rows, currency symbols, and commas are normalized automatically. Campaigns CSV also mirrors into channel spend and warehouse tables."),
-          h("label", { class: "gad-fl" }, h("span", null, "Report Type"), kindSel, statusHint),
-          h("label", { class: "gad-fl" }, h("span", null, "Choose CSV File"), fileIn),
-          h("label", { class: "gad-fl" }, h("span", null, "CSV Content (Paste Fallback)"), pasteTa)));
+          h("label", { class: "gad-fl" }, h("span", null, K.label("Report type", "Header lines, total rows, currency signs and commas are cleaned for you. Campaigns also feed channel spend.")), kindSel, statusHint),
+          h("label", { class: "gad-fl" }, h("span", null, "Choose file"), fileIn),
+          h("label", { class: "gad-fl" }, h("span", null, "Or paste"), pasteTa)));
       },
       actions: [
         { label: "Cancel", kind: "text" },
@@ -221,7 +209,7 @@
                 method: "POST",
                 body: { kind: kindSel.value, csv_text: csvText },
               });
-              K.toast(`Imported ${fmt.num(res.rows || 0)} ${kindSel.value} rows into ${res.path}.`, "ok", { ms: 5000 });
+              K.toast(`Imported ${fmt.num(res.rows || 0)} rows.`, "ok", { ms: 5000 });
               if (onDone) await onDone();
               return true;
             } catch (e) {
@@ -231,42 +219,6 @@
           },
         },
       ],
-    });
-  }
-
-  function openGa4GuideDrawer(d) {
-    const slug = d.brand || "<brand>";
-    const ga4 = d.ga4_bridge || {};
-    const cmdJs = `python -m core.connect.ga4_ingest clients/${slug} --browser-js`;
-    const cmdLand = `python -m core.connect.ga4_ingest clients/${slug}`;
-    const cmdLoad = `python -m core.connect.ga4_ingest clients/${slug} --load`;
-
-    UI.drawer({
-      title: "GA4 Search Bridge Guide",
-      sub: ga4.connected ? `Connected (${ga4.date_min || ""} to ${ga4.date_max || ""})` : "Not connected yet",
-      tags: [{ label: ga4.connected ? "GA4 Telemetry Active" : "Pending Setup", kind: ga4.connected ? "pos" : "hold" }],
-      width: 560,
-      body(el) {
-        el.append(h("div", { style: { display: "grid", gap: "14px" } },
-          h("div", { class: "gad-note-box" },
-            ga4.connected
-              ? `GA4 has ${fmt.num(ga4.site_baseline?.sessions)} sitewide sessions and ${fmt.num(ga4.google_search?.sessions)} Google Search sessions (${fmt.num(ga4.google_search?.purchases)} purchases). Re-run anytime to refresh.`
-              : "Pull read-only aggregate GA4 traffic and Google Search landing page conversion metrics from a signed-in Google Analytics 4 tab. PII and click IDs are stripped automatically."),
-          h("div", { class: "gad-code-box" },
-            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
-              h("strong", { style: { fontSize: "12.5px" } }, "1. Generate Browser Pull Script"),
-              h("button", { type: "button", class: "btn line sm", onclick: () => copyText(cmdJs, "Command") }, "Copy")),
-            h("pre", null, cmdJs)),
-          h("div", { class: "gad-note-box" },
-            "2. Open analytics.google.com on the brand's GA4 property (#/a<account>p<property>/...), run the generated browser JS in DevTools, wait for window.__aibGa4.done === true, and save window.__aibGa4.text into ",
-            h("code", null, `clients/${slug}/inputs/source/ga4_pull.txt`),
-            "."),
-          h("div", { class: "gad-code-box" },
-            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
-              h("strong", { style: { fontSize: "12.5px" } }, "3. Land CSVs & Load DuckDB Warehouse"),
-              h("button", { type: "button", class: "btn line sm", onclick: () => copyText(`${cmdLand}\n${cmdLoad}`, "Commands") }, "Copy")),
-            h("pre", null, `${cmdLand}\n${cmdLoad}`))));
-      },
     });
   }
 
@@ -412,8 +364,8 @@
       verdict,
       status,
       say: hasGoogle
-        ? `Google Ads ${d.from} to ${d.to} (${S.revMode === "overall" ? "Overall store comparison" : "Google attributed"}).`
-        : "Google Ads is not connected yet. Zero spend/ROAS numbers are fabricated.",
+        ? `Google Ads, ${d.from} to ${d.to}, ${S.revMode === "overall" ? "whole store" : "Google attributed"}.`
+        : "Google Ads not connected. No numbers are made up.",
       max: 6,
       numbers,
       tools: [
@@ -437,44 +389,45 @@
       h("span", null, desc),
       h("em", null, cta));
 
+    const stepEl = (st) => {
+      const lbl = h("b", null, noEmDash(st.label));
+      if (st.detail) K.tip(lbl, noEmDash(st.detail));
+      return h("div", { class: "gad-step" }, lbl);
+    };
+
     return K.card({
       id: "gad-onboarding",
-      title: "Connect Google Ads or Upload CSV",
+      title: "Connect Google Ads",
+      help: "Spend, ROAS, clicks and conversions stay blank until real data arrives. The tools below work now.",
       span: 12,
-      sub: d.status === "ga4_only" ? "GA4 Search active" : "Pre-launch & offline ready",
+      sub: d.status === "ga4_only" ? "GA4 is on" : "Tools work without data",
       body: h("div", { class: "gad-onboard" },
         h("div", { class: "gad-onboard-head" },
           h("div", { class: "gad-onboard-copy" },
-            h("h3", null, noEmDash(guide.title || "Connect Google Ads or import reports to unlock live KPIs")),
-            h("p", null, "All Google Ads spend, ROAS, clicks, and conversions remain blank until real data arrives. Meanwhile, you can run Brand-Brain-grounded keyword blueprints, headline audits, Merchant Center title optimization, and RSA copy drafting right now.")),
+            h("h3", null, "Connect Google Ads or import a CSV")),
           h("div", { class: "gad-onboard-acts" },
-            h("button", { type: "button", class: "btn primary sm", onclick: () => openConnectModal(d, reload) }, "Connect Google Ads"),
-            h("button", { type: "button", class: "btn line sm", onclick: () => openImportCsvModal(d, reload, "campaigns") }, "Import CSV"),
-            h("button", { type: "button", class: "btn line sm", onclick: () => openGa4GuideDrawer(d) }, "Pull GA4 Guide"))),
-        steps.length ? h("div", { class: "gad-steps" }, steps.map((st) => h("div", { class: "gad-step" },
-          h("b", null, noEmDash(st.label)),
-          h("small", null, noEmDash(st.detail))))) : null,
+            K.setup.button("google_ads", { onDone: reload }),
+            h("button", { type: "button", class: "btn line sm", onclick: () => openImportCsvModal(d, reload, "campaigns") }, "Import CSV"))),
+        steps.length ? h("div", { class: "gad-steps" }, steps.map(stepEl)) : null,
         h("div", { class: "gad-launchers" },
-          launch("Generate 4-Tier Keyword Blueprint", "Build transactional, comparison, problem-aware, competitor & brand defense lists from Brand Brain.", "Open #google-keywords ->", "google-keywords"),
-          launch("Audit Past Headlines & Feed Titles", "Check RSA 30/90 char limits, angle coverage & front-load 70-char Shopping titles.", "Open #google-audit ->", "google-audit"),
-          launch("Draft Google RSA Copy", "Generate 15 headlines, 4 descriptions, sitelinks & callouts grounded in Brand Brain.", "Open #creative-google ->", "creative-google"))),
+          launch("Keyword plan", "Four intent tiers from your brand files.", "Open ->", "google-keywords"),
+          launch("Headline and title check", "Length limits, angles and Shopping titles.", "Open ->", "google-audit"),
+          launch("Search ad copy", "15 headlines, 4 descriptions, sitelinks.", "Open ->", "creative-google"))),
     });
   }
 
-  function ga4BridgeCard(d) {
+  function ga4BridgeCard(d, reload) {
     const gb = d.ga4_bridge || {};
     if (!gb.connected) {
+      const gate = h("div");
+      K.setup.gate(gate, "google", { title: "GA4 not set up yet", onDone: reload });
       return K.card({
         id: "gad-ga4",
         title: "GA4 Google Search & Funnel Bridge",
+        help: "Google Search visits, funnel steps and landing page sales from GA4. Read only.",
         span: 12,
         tools: [K.chip("GA4 Telemetry", "neutral")],
-        body: K.emptyState(null, {
-          art: "plug",
-          title: "GA4 not connected yet",
-          hint: "Pull read-only GA4 telemetry from a signed-in Google Analytics 4 tab to see real Google Search sessions, funnel events, and landing page conversion rates.",
-          action: { label: "Connect GA4 Guide", onClick: () => openGa4GuideDrawer(d) },
-        }),
+        body: gate,
       });
     }
 
@@ -519,7 +472,6 @@
       sub: gb.date_min && gb.date_max ? `${fmt.date(gb.date_min)} to ${fmt.date(gb.date_max)}` : "Real GA4 window",
       tools: [
         K.chip("GA4 Telemetry", "good"),
-        h("button", { type: "button", class: "btn line sm", onclick: () => openGa4GuideDrawer(d) }, "GA4 Pull Guide"),
       ],
       body: h("div", null,
         h("div", { class: "gad-ga4-grid" },
@@ -541,13 +493,21 @@
     const S_rows = d.series || [];
     if (!d.has_google_ads || !S_rows.length) return null;
     const box = h("div", { class: "gad-chart-box" });
-    UI.charts.line(box, [
-      { name: "Google Conv. Value", color: "var(--c1)", area: true, points: S_rows.map((r) => ({ x: r.date, y: r.conversion_value })) },
-      { name: "Google Spend", color: "var(--s5)", points: S_rows.map((r) => ({ x: r.date, y: r.spend })) },
-    ], {
+    const pts = (k) => S_rows.map((r) => ({ x: r.date, y: r[k] }));
+    K.chart(box, {
+      key: "google-trend",
+      catalog: [
+        { id: "value", name: "Conv. value", points: pts("conversion_value"), fmt: (v) => fmt.inr(v) },
+        { id: "spend", name: "Spend", points: pts("spend"), fmt: (v) => fmt.inr(v) },
+        { id: "roas", name: "ROAS", points: pts("roas"), fmt: (v) => fmt.roas(v) },
+        { id: "clicks", name: "Clicks", points: pts("clicks"), fmt: (v) => fmt.num(v) },
+        { id: "conversions", name: "Conversions", points: pts("conversions"), fmt: (v) => fmt.num(v) },
+        { id: "sessions", name: "GA4 search sessions", points: pts("ga4_search_sessions"), fmt: (v) => fmt.num(v) },
+      ],
+      defaults: ["value", "spend"],
       yFmt: (v) => fmt.inr(v),
       height: 230,
-      label: "Daily Google Spend vs Conversion Value",
+      label: "Google a day",
     });
     return K.card({
       id: "gad-trend",
@@ -566,11 +526,11 @@
         title: "Brand vs Non-Brand Split",
         span: 6,
         sub: "Preview",
-        help: "Separates Brand Defense from incremental Non-Brand acquisition and warns when Performance Max lacks Brand Exclusion negatives.",
+        help: "Splits brand searches from new-customer searches. Warns when PMax bids on your own brand name.",
         body: K.emptyState(null, {
           art: "chart",
-          title: "Brand vs Non-Brand split unlocks with campaign data",
-          hint: "Once Campaigns CSV or API data is synced, see exact spend & conversion share and PMax brand cannibalization alerts.",
+          title: "Needs campaign data",
+          hint: "Connect Google Ads or import a Campaigns CSV.",
           action: { label: "Prepare Brand Exclusions", onClick: () => ctx.go("google-keywords") },
         }),
       });
@@ -605,7 +565,7 @@
           sideBox("Brand Defense", br, "neutral"),
           sideBox("Non-Brand Acquisition", nb, "good")),
         h("div", { class: "gad-warn-note" },
-          h("span", null, noEmDash(bnb.warning || "")),
+          h("span", null, bnb.cannibalization_risk ? "PMax may bid on your brand" : "Brand and non-brand kept apart", " ", bnb.warning ? K.help(noEmDash(bnb.warning)) : null),
           h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose({ api: window.UI.api }) }, "Diagnose Drop"))),
     });
   }
@@ -617,9 +577,9 @@
         id: "gad-stack",
         title: "4-Layer Retail Stack",
         span: 6,
-        sub: "Architecture preview",
+        sub: "Preview",
+        help: "Spend and ROAS fill in for each layer once campaign data arrives.",
         body: h("div", { style: { display: "grid", gap: "10px" } },
-          h("p", { class: "muted", style: { fontSize: "12px" } }, "Connect Google Ads or import Campaigns CSV to populate spend and ROAS across the 5 retail layers:"),
           h("div", { class: "gad-stack" }, STACK_PREVIEW.map((layer) => h("div", { class: "gad-layer is-empty" },
             h("div", null,
               h("div", { class: "gad-layer-h" }, h("b", null, layer.label)),
@@ -661,10 +621,10 @@
         span: 12,
         body: K.emptyState(null, {
           art: "inbox",
-          title: d.has_google_ads ? "No campaign rows in this date window" : "No Google Ads campaigns imported yet",
+          title: d.has_google_ads ? "No campaigns in these dates" : "No campaigns yet",
           hint: d.has_google_ads
-            ? "Pick a wider date range or import an updated Campaigns CSV."
-            : "Import your Google Ads Campaigns CSV or connect the read-only API to inspect campaign ROAS, CPC, CTR, and share.",
+            ? "Pick wider dates or import a newer CSV."
+            : "Import a Campaigns CSV or connect Google Ads.",
           action: { label: "Import Campaigns CSV", onClick: () => openImportCsvModal(d, reload, "campaigns") },
         }),
       });
@@ -736,7 +696,7 @@
   async function render(el, ctx) {
     const my = ++S.token;
     S.revMode = getRevMode();
-    K.pageInfo("Google Ads performance across Shopping, PMax, Demand Gen, and Search, bridged with GA4 Search telemetry.");
+    K.pageInfo("Google Ads results across Shopping, PMax, Demand Gen and Search, with GA4 search visits.");
     K.skeleton(el, "dashboard");
 
     const rd = reqDates(ctx.range || {});
@@ -785,7 +745,7 @@
           try {
             const res = await ctx.api("/api/desk/google/sync", { method: "POST", body: {} });
             if (res.ok) {
-              K.toast(`Synced Google Ads (${res.campaigns_rows || 0} campaign rows, ${res.search_terms_rows || 0} search terms).`, "ok");
+              K.toast(`Synced: ${res.campaigns_rows || 0} campaigns, ${res.search_terms_rows || 0} search terms.`, "ok");
               await reload();
             } else {
               K.toast(noEmDash(res.reason || "Google Ads API sync skipped."), "warn");
@@ -809,10 +769,11 @@
         d.connection && d.connection.customer_id ? h("span", { class: "gad-cid num" }, `ID ${d.connection.customer_id}`) : null,
         revSeg.el),
       h("div", { class: "gad-bar-r" },
-        h("button", { type: "button", class: "btn line sm", onclick: () => openConnectModal(d, reload) }, "Connect Google Ads"),
+        d.has_google_ads || d.status === "connected"
+          ? h("button", { type: "button", class: "btn line sm", onclick: () => openConnectModal(d, reload) }, "Settings")
+          : K.setup.button("google_ads", { kind: "line", onDone: reload }),
         h("button", { type: "button", class: "btn line sm", onclick: () => openImportCsvModal(d, reload, "campaigns") }, "Import CSV"),
-        syncBtn,
-        h("button", { type: "button", class: "btn line sm", onclick: () => openGa4GuideDrawer(d) }, "Pull GA4 Guide")));
+        syncBtn));
 
     el.replaceChildren();
     el.classList.add("gad");
@@ -820,7 +781,7 @@
 
     const cards = [
       onboardingCard(d, ctx, reload),
-      ga4BridgeCard(d),
+      ga4BridgeCard(d, reload),
       seriesCard(d),
       brandVsNonbrandCard(d, ctx),
       retailStackCard(d),
@@ -838,6 +799,6 @@
     render,
     dates: true,
     keywords: "google ads pmax shopping search ga4 overview roas",
-    about: "Google Ads performance across Standard Shopping, Performance Max, Demand Gen, and Search, paired with GA4 Search bridge telemetry.",
+    about: "Google Ads results across Shopping, PMax, Demand Gen and Search, with GA4 search visits.",
   });
 })();

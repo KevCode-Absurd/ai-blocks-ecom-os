@@ -9,7 +9,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>';
   const ABOUT = {
     title: "Landing Page & Funnel Builder",
-    body: "AI writes each page and picks its sections and layout, then every line is checked against your Brand Brain facts. Pick a page kind (PDP, Story Advertorial, 5 Reasons Why, Product Finder Quiz, Offer LP) or copy the section order of a page you like. Live desktop and mobile preview, Shopify OS 2.0 export.",
+    body: "AI writes and lays out each page, then checks every line against your brand facts. Export to Shopify.",
   };
 
   const TEMPLATES = [
@@ -94,7 +94,7 @@
       if (res.page) S.activePageId = res.page.id;
       S.previewNonce += 1;
       await reloadState();
-      const src = res.page?.copy_source === "ai" ? "written by AI, checked against Brand Brain" : "template draft, AI writing was not reachable";
+      const src = res.page?.copy_source === "ai" ? "written by AI" : "template draft, AI not reached";
       K.toast(`Built ${res.page?.template_type || "funnel"} page (${(res.page?.sections || []).length} sections, ${src}).`, res.page?.copy_source === "ai" ? "ok" : "warn");
     } catch (e) {
       K.toast(e.message || "Failed to generate page", "err");
@@ -124,8 +124,8 @@
       S.previewNonce += 1;
       await reloadState();
       K.toast(S.cloneMode === "faithful_mirror"
-        ? `Built ${res.page?.title || "page"} in the same layout, colors and fonts as that page, with your own words.`
-        : `Cloned structure into on-brand ${res.page?.title || "page"} (zero competitor text copied).`, "ok");
+        ? `Built ${res.page?.title || "page"} in that page's look, with your words.`
+        : `Copied the layout into ${res.page?.title || "page"}. No text copied.`, "ok");
     } catch (e) {
       K.toast(e.message || "Could not clone URL structure", "err");
     }
@@ -235,7 +235,7 @@
     mirrorChk.addEventListener("change", () => { S.cloneMode = mirrorChk.checked ? "faithful_mirror" : "standard"; draw(); });
     const mirrorOpt = h("label", { class: "lpb-chk" },
       mirrorChk,
-      K.label("Faithful mirror", "Keep that page's section order, colors, fonts and button shape as closely as we can. All words still come from your brand files. No text is copied from the page."));
+      K.label("Faithful mirror", "Keep that page's order, colors, fonts and buttons. All words come from your brand files."));
 
     const aiChk = h("input", { type: "checkbox", checked: !!S.useAi });
     aiChk.addEventListener("change", () => { S.useAi = !!aiChk.checked; });
@@ -243,7 +243,7 @@
     const body = S.mode === "clone"
       ? h("div", { class: "lpb-form" },
         h("div", { class: "lpb-row" },
-          h("label", { class: "lpb-fl", style: { gridColumn: "span 2" } }, h("span", null, "Reference URL (Extracts DOM hierarchy only, rebuilds strictly on-brand)"), cloneIn),
+          h("label", { class: "lpb-fl", style: { gridColumn: "span 2" } }, K.label("Reference URL", "Reads the page's layout only. Words come from your brand files."), cloneIn),
           S.cloneMode === "faithful_mirror" ? null : h("label", { class: "lpb-fl" }, h("span", null, "Template Hint"), tmplSel)),
         mirrorOpt)
       : h("div", { class: "lpb-form" },
@@ -284,7 +284,7 @@
       return K.emptyState(null, {
         art: "box",
         title: "No landing pages built yet",
-        hint: "Choose one of the 5 D2C funnel templates above (such as 5 Reasons Why or Interactive Product Quiz) or clone a reference URL structure.",
+        hint: "Pick a template above, or clone a page you like.",
         action: { label: "Build Interactive Quiz Funnel", onClick: () => { S.templateType = "quiz"; runGenerate(); } },
       });
     }
@@ -433,7 +433,7 @@
       h("option", { value: "", selected: !S.changeSection || null }, "Whole page"),
       ...parts.map((name) => h("option", { value: name, selected: name === S.changeSection || null }, `Only the ${name} part`)));
     secSel.addEventListener("change", () => { S.changeSection = secSel.value; });
-    const ta = h("textarea", { class: "lpb-ta", style: { minHeight: "78px" }, placeholder: "For example: make the photo bigger, move the price under the heading, use a darker background." });
+    const ta = h("textarea", { class: "lpb-ta", style: { minHeight: "78px" }, placeholder: "e.g. make the photo bigger" });
     ta.value = S.changeNote || "";
     ta.addEventListener("input", () => { S.changeNote = ta.value; });
     const send = () => {
@@ -447,7 +447,8 @@
     return h("section", { class: "lpb-pane", style: { display: "grid", gap: "10px", alignContent: "start" } },
       h("h3", { style: { fontSize: "13.5px" } }, "Designed by AI"),
       h("p", { class: "muted", style: { fontSize: "12px", margin: "0" } },
-        "AI chose the layout, colours and words. Brand Brain checked the facts, prices and claims and your brand's own design rules."),
+        "Checked by Brand Brain",
+        K.help("AI chose the layout, colors and words. Brand Brain checked facts, prices, claims and design rules.")),
       d.design_notes ? h("div", { style: { fontSize: "12px" } }, h("strong", null, "Designer's idea: "), noEmDash(d.design_notes)) : null,
       warnings.length ? h("div", { style: { display: "grid", gap: "4px" } },
         h("strong", { style: { fontSize: "12.5px" } }, "Check these against your brand"),
@@ -455,7 +456,7 @@
       notes.length ? h("div", { style: { display: "grid", gap: "4px" } },
         h("strong", { style: { fontSize: "12.5px" } }, "What the check did"),
         list(notes)) : null,
-      removed.length ? h("small", { class: "muted" }, `${removed.length} unsafe item${removed.length === 1 ? " was" : "s were"} taken out (scripts, outside links or images not from your store).`) : null,
+      removed.length ? h("small", { class: "muted" }, `${removed.length} unsafe item${removed.length === 1 ? "" : "s"} taken out`, K.help("Scripts, outside links or images not from your store.")) : null,
       h("label", { class: "lpb-fl" }, h("span", null, "Describe a change"), ta),
       h("div", { style: { display: "grid", gridTemplateColumns: "1fr auto", gap: "6px" } },
         secSel,

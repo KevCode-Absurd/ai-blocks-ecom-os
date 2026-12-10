@@ -28,7 +28,14 @@
     img: P('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 15 4.5-4.5 4 4 2.5-2.5L20 17"/>'),
   };
   const svg = (x) => h("span", { class: "aa-i", html: x, "aria-hidden": "true" });
-  const ABOUT = "Every creative that spent in these dates, with its hook, hold and return, and any two traits side by side. Reads the data already here: nothing is pulled from Meta until you press Refresh.";
+  const ABOUT = "Every creative that spent in these dates, and any two traits side by side. Nothing is pulled from Meta until you press Refresh.";
+  // an empty state whose reason (a server sentence) sits behind an (i) on the title
+  function emptyWhy(el, opts, why) {
+    const n = K.emptyState(el, opts);
+    const t = why && n.querySelector("h3");
+    if (t) t.append(" ", K.help(why));
+    return n;
+  }
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
   const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   const SORTS = [
@@ -85,8 +92,8 @@
       else await drawCreatives(body, my);
     } catch (e) {
       if (my !== S.token) return;
-      K.emptyState(body, { art: "chart", title: e.message || "Ad Analytics did not load.",
-        action: { label: "Try again", onClick: () => { S.cache.clear(); render(el, ctx); } } });
+      emptyWhy(body, { art: "chart", title: "Ad Analytics did not load.",
+        action: { label: "Try again", onClick: () => { S.cache.clear(); render(el, ctx); } } }, e.message);
     }
   }
 
@@ -112,7 +119,7 @@
         watch();
       } catch (e) { toast(e.message, "err"); b.disabled = false; b.lastChild.textContent = "Refresh data"; }
     } }, svg(I.refresh), h("span", null, S.poll ? "Refreshing…" : "Refresh data"));
-    K.tip(b, { title: "Refresh data", body: "Reads yesterday and today from Meta (read only), plus the words and pictures of creatives not held yet, then rebuilds. Opening this screen never pulls." });
+    K.tip(b, { title: "Refresh data", body: "Reads yesterday and today from Meta, read only, plus new creatives. Opening this screen never pulls." });
     return b;
   }
   function watch() {
@@ -136,7 +143,7 @@
     const T = d.totals || {}, B = be(d);
     const list = d.creatives || [];
     if (!list.length) {
-      K.emptyState(body, { art: "box", title: "No creative spent in these dates.", hint: "Pick a wider date range, or Refresh to read the latest days." });
+      K.emptyState(body, { art: "box", title: "No creative spent in these dates.", hint: "Pick wider dates, or Refresh for the latest days." });
       return;
     }
     const nums = [
@@ -150,7 +157,7 @@
     const below = ok(T.roas) && B && +T.roas < B;
     const take = K.takeaway({ id: "aa-take", numbers: nums, status: B ? (below ? "Below break-even" : "At or above break-even") : null,
       verdict: B ? (below ? "bad" : "good") : "neutral", editable: false,
-      notes: ok(T.tagged_share) && T.tagged_share < 0.5 ? [`Only ${fmt.pct(T.tagged_share)} of spend has Gemini labels: hook style and creative type lean on the ad's words.`] : [] });
+      notes: ok(T.tagged_share) && T.tagged_share < 0.5 ? [`Only ${fmt.pct(T.tagged_share)} of spend has AI labels: hook and type lean on the ad's words.`] : [] });
 
     const grid = h("div", { class: "aa-grid", role: "list" });
     const count = h("span", { class: "aa-count num" });
@@ -163,7 +170,7 @@
     const links = h("div", { class: "aa-links" },
       d.links && d.links.ad_library ? extLink(d.links.ad_library, "Meta Ad Library") : null,
       d.links && d.links.ads_manager ? extLink(d.links.ads_manager, "Ads Manager") : null);
-    const card = K.card({ id: "aa-creatives", title: "Creatives", help: "One tile per creative that spent in the dates; the same creative in several ads counts once. Hover for its words, click for the detail.",
+    const card = K.card({ id: "aa-creatives", title: "Creatives", help: "One tile per creative; the same creative in several ads counts once. Hover for its words, click for detail.",
       sub: `${fmt.date(d.from)} – ${fmt.date(d.to)}`, tools: [count, links], body: (b) => b.append(bar, grid), cls: "aa-card" });
     body.replaceChildren(take, card);
     draw();
@@ -332,8 +339,9 @@
     const ag = section("Age and gender", `Meta gives this per ad ${x.age_gender_basis && x.age_gender_basis.startsWith("month") ? "by whole month (" + x.age_gender_basis.replace("month ", "") + ")" : "over the ad's whole life"}.`,
       splitBars(x.age_gender, B));
     const cover = ok(x.placement_cover) && x.placement_cover < 0.9
-      ? h("p", { class: "aa-note" }, `Meta's placement split was last pulled before this creative's latest days: it holds ${fmt.pct(x.placement_cover)} of its spend. Resync brings it up to date.`) : null;
-    const pl = section("Placement", "Where it showed, over each ad's whole life (Meta's placement split for ads).", cover, splitBars(x.placement, B));
+      ? h("p", { class: "aa-note" }, `Covers ${fmt.pct(x.placement_cover)} of its spend`, " ",
+        K.help("Meta's placement split was pulled before this creative's latest days. Refresh brings it up to date.")) : null;
+    const pl = section("Placement", "Where it showed, over each ad's whole life.", cover, splitBars(x.placement, B));
     kids.push(h("div", { class: "aa-two" }, ag, pl));
     // the words
     const words = [
@@ -358,7 +366,7 @@
     // links and the brief
     const L = x.links || {};
     const brief = h("button", { type: "button", class: "btn primary sm", onclick: () => makeBrief(t) }, "Make a brief from this");
-    K.tip(brief, "Posts a card for the creative strategist on the Agent Board with this creative's numbers, words and splits. Nothing is made or spent.");
+    K.tip(brief, "Posts a card for the creative strategist on the Agent Board. Nothing is made or spent.");
     kids.push(h("div", { class: "aa-acts" }, brief, h("span", { class: "grow" }),
       L.preview ? extLink(L.preview, "Preview") : L.post ? extLink(L.post, "See the post") : null,
       L.ads_manager ? extLink(L.ads_manager, "Ads Manager") : null,
@@ -368,7 +376,7 @@
 
   function makeBrief(t) {
     const note = h("textarea", { class: "aa-note-in", rows: 3, placeholder: "Anything the strategist should know (optional)", "aria-label": "Note for the brief" });
-    UI.modal({ title: "Make a brief from this", body: (el) => el.append(h("p", { class: "aa-muted" }, `A creative brief card for "${t.name}" goes to the creative strategist on the Agent Board.`), note),
+    UI.modal({ title: "Make a brief from this", body: (el) => el.append(h("p", { class: "aa-muted" }, "Goes to the creative strategist on the Agent Board."), note),
       actions: [{ label: "Cancel" }, { label: "Post the brief", kind: "primary", onClick: async ({ close }) => {
         try {
           const r = await S.ctx.api("/api/desk/ad_analytics/brief", { method: "POST", body: { key: t.key, ...dates(), note: note.value } });
@@ -404,7 +412,7 @@
       }));
     const pickers = h("div", { class: "aa-pick" }, pickRow("Columns", "x"), pickRow("Rows", "y"));
     const holder = h("div", { class: "aa-heat-wrap" });
-    const card = K.card({ id: "aa-combine", title: "Combine", help: "Pick any two traits. Each cell is the spend, ROAS, profit or orders where both meet. Cells with little spend or few orders are dimmed: too thin to act on.",
+    const card = K.card({ id: "aa-combine", title: "Combine", help: "Pick any two traits. Each cell is where both meet. Dimmed cells are too thin to act on.",
       sub: `${fmt.date(base.from)} – ${fmt.date(base.to)}`, body: (b) => b.append(pickers, holder), cls: "aa-card" });
     body.replaceChildren(card);
     UI.skeleton(holder, 5);
@@ -415,8 +423,8 @@
 
   function drawHeat(el, r, dims) {
     const lab = (id) => (dims.find((d) => d.id === id) || {}).label || id;
-    if (!r.ok) { K.emptyState(el, { art: "chart", title: r.why || "These two can't be combined." }); return; }
-    if (!r.cells || !r.cells.length) { K.emptyState(el, { art: "chart", title: "No rows for these two in the dates.", hint: (r.notes || []).join(" ") }); return; }
+    if (!r.ok) { emptyWhy(el, { art: "chart", title: "These two can't be combined." }, r.why); return; }
+    if (!r.cells || !r.cells.length) { emptyWhy(el, { art: "chart", title: "No rows for these two in the dates." }, (r.notes || []).join(" ")); return; }
     const B = ok(r.breakeven_roas) ? +r.breakeven_roas : null;
     const moneyHidden = !ok(r.total && r.total.profit) && !B;
     const allowed = METRICS.filter((m) => !(r.no_sales && m.value !== "spend") && !(moneyHidden && m.value === "profit"));

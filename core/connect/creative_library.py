@@ -374,8 +374,8 @@ def manifest(life: pd.DataFrame, cr: pd.DataFrame | None, media: Media, min_spen
         sd = lambda a, b: (a / b) if (a == a and b == b and b) else np.nan
         r.update(hook_rate_3s=sd(v3, im), hook_rate_2s=sd(v2, im), hook_rate_plays=sd(d["video_plays"], im),
                  hold_rate_3s=sd(d["thruplays"], v3), hold_rate_2s=sd(d["thruplays"], v2), thruplay_rate=sd(d["thruplays"], im),
-                 p25_rate=sd(d["video_p25"], im), p50_rate=sd(d["video_p50"], im), p75_rate=sd(d["video_p75"], im),
-                 p100_rate=sd(d["video_p100"], im), link_ctr=sd(d["link_clicks"], im), cpc_link=sd(sp, d["link_clicks"]),
+                 p25_rate=sd(d["video_p25"], d["video_plays"]), p50_rate=sd(d["video_p50"], d["video_plays"]),
+                 p75_rate=sd(d["video_p75"], d["video_plays"]), p100_rate=sd(d["video_p100"], d["video_plays"]), link_ctr=sd(d["link_clicks"], im), cpc_link=sd(sp, d["link_clicks"]),
                  lpv_rate=sd(d["landing_page_views"], d["link_clicks"]), atc_rate=sd(d["add_to_cart"], d["landing_page_views"]),
                  checkout_rate=sd(d["initiate_checkout"], d["add_to_cart"]), purchase_cvr_lpv=sd(d["purchases"], d["landing_page_views"]),
                  aov=sd(d["purchase_value"], d["purchases"]), share_of_account_spend=sd(sp, account_spend), spend_rank=len(rows) + 1)
@@ -389,8 +389,8 @@ def ad_monthly(m: pd.DataFrame, ads: pd.Series) -> pd.DataFrame:
     x["hook_rate_2s"] = _div(x.video_2s_continuous_plays, im)
     x["hook_rate_plays"] = _div(x.video_plays, im)
     x["hold_rate_2s"] = _div(x.thruplays, x.video_2s_continuous_plays)
-    for p in ("p25", "p50", "p75", "p100"):
-        x[f"{p}_rate"] = _div(x[f"video_{p}"], im)
+    for p in ("p25", "p50", "p75", "p100"):   # share of plays that reached that part of the video's length
+        x[f"{p}_rate"] = _div(x[f"video_{p}"], x.video_plays)
     x["link_ctr_calc"] = _div(x.link_clicks, im)
     x["cpm_calc"] = (1000 * _div(x.spend, im)).round(2)
     x["cpc_link"] = _div(x.spend, x.link_clicks).round(2)

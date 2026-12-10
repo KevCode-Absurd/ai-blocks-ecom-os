@@ -13,7 +13,7 @@
   const { h, fmt } = UI;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6.5v13.5L9 17.5l6 2.5 6-2.5V4L15 6.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg>';
   const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>';
-  const ABOUT = "What to launch next, from the account's last 365 days: who to aim at, where to show, what to make and how to set it up. Sale days and other days can be read apart.";
+  const ABOUT = "What to launch next, from the last 365 days: who to aim at, where to show, what to make and how to set it up.";
   const HELP = {
     who: "Who buys: audience types, funnel stage, age, gender and regions, ranked by your goal metric. [[audiences]]",
     where: "Where the ads showed, and which placements to keep or leave out. [[placements]]",
@@ -373,8 +373,8 @@
         copyBtn.addEventListener("click", async () => {
           if (!currentMd) return;
           const okCopy = await copyFormattedBrief(currentMd, null, camp.title);
-          if (okCopy) K.toast("Formatted brief copied — ready to paste into Google Docs, Notion, Slack, or Gmail.", "ok");
-          else K.toast("Copy failed — use Download (.md).", "warn");
+          if (okCopy) K.toast("Brief copied, ready to paste.", "ok");
+          else K.toast("Copy failed. Use Download (.md).", "warn");
         });
 
         gdocBtn.addEventListener("click", async () => {
@@ -395,10 +395,10 @@
             } else {
               await copyFormattedBrief(r.markdown || currentMd, r.html || null, r.title || camp.title);
               window.open(safeUrl(r.url) || "https://docs.new", "_blank", "noopener");
-              K.toast("Formatted brief copied! Press Ctrl+V in Google Docs to paste with full formatting.", "ok");
+              K.toast("Brief copied. Press Ctrl+V in the new doc.", "ok");
             }
           } catch (e) {
-            K.toast(e.message || "Google Docs export failed — try Copy Brief (Formatted).", "err");
+            K.toast(e.message || "Google Docs export failed. Try Copy Brief.", "err");
           } finally {
             syncControls();
           }
@@ -423,7 +423,7 @@
   }
 
   async function runAnalyze() {
-    S.studioBusy = "Analyzing historical ads, visual elements & landing pages with Gemini (using your Playbook filters)…";
+    S.studioBusy = "Reading past ads and landing pages…";
     drawRoot();
     try {
       const res = await S.ctx.api("/api/desk/studio/analyze", { method: "POST", body: {} });
@@ -435,7 +435,7 @@
   }
 
   async function runGenerate() {
-    S.studioBusy = "Generating 18 diverse campaign & creative ideas from all 13 Playbooks & Gemini intelligence…";
+    S.studioBusy = "Writing 18 campaign ideas…";
     drawRoot();
     try {
       const res = await S.ctx.api("/api/desk/studio/generate", {
@@ -456,7 +456,7 @@
   }
 
   async function runReplenish() {
-    S.studioBusy = "Generating a fresh campaign idea to add to your queue…";
+    S.studioBusy = "Adding a fresh idea…";
     drawRoot();
     try {
       const r = await S.ctx.api("/api/desk/studio/replenish", { method: "POST", body: { count: 1 } });
@@ -488,9 +488,9 @@
         S.studio = await S.ctx.api("/api/desk/studio/state");
       }
       if (status === "launched") {
-        K.toast(r.replacement ? "Marked launched — a fresh idea took its place!" : "Marked as launched.", "ok");
+        K.toast(r.replacement ? "Marked launched. A fresh idea took its place." : "Marked as launched.", "ok");
       } else if (status === "dismissed") {
-        K.toast(r.replacement ? "Dismissed — a fresh idea took its place!" : "Idea dismissed.", "ok");
+        K.toast(r.replacement ? "Dismissed. A fresh idea took its place." : "Idea dismissed.", "ok");
       } else {
         K.toast("Restored to Active Queue.", "ok");
       }
@@ -529,7 +529,7 @@
         body: { campaign_id: camp.id, uploads, drive_url: driveUrl || undefined },
       });
       try { sessionStorage.setItem("aib-studio-proposal", JSON.stringify(res.proposal || {})); } catch (e) { /* private */ }
-      K.toast(`Campaign ready for '${camp.title}' — opening Launch for 1-click publish.`, "ok");
+      K.toast(`Campaign ready for '${camp.title}'. Opening Launch.`, "ok");
       delete S.cardBusy[camp.id];
       location.hash = "#launch";
     } catch (e) {
@@ -571,9 +571,8 @@
     }
     return h("div", { class: "pn-cs-lpban" },
       h("div", { class: "pn-cs-lpban-h" },
-        h("strong", null, "Landing Page Routing Insight (Playbook #13)"),
+        h("strong", null, "Landing page insight", lp.summary_line ? K.help(lp.summary_line) : null),
         h("a", { href: "#playbooks", class: "pn-cs-mlnk" }, "View Playbook #13 →")),
-      lp.summary_line ? h("p", { class: "pn-cs-exec" }, lp.summary_line) : null,
       pills.length ? h("div", { class: "pn-cs-badges" }, pills) : null);
   }
 
@@ -603,8 +602,8 @@
           ok(lp.lp_roas) && +lp.lp_roas > 0 ? h("span", { class: "pn-cs-lpm num" }, `${x2(lp.lp_roas)} ROAS`) : null,
           ok(lp.lp_aov) && +lp.lp_aov > 0 ? h("span", { class: "pn-cs-lpm num" }, `AOV ${fmt.inr(lp.lp_aov)}`) : null,
           lpHref ? h("a", { href: lpHref, target: "_blank", rel: "noopener", class: "pn-cs-lpurl", title: lpHref },
-            `${lp.title || shortUrl(lpHref)} ↗`) : (lp.title ? h("span", { class: "pn-cs-lpurl muted" }, lp.title) : null)),
-        lp.why ? h("p", { class: "pn-cs-lpwhy" }, lp.why) : null);
+            `${lp.title || shortUrl(lpHref)} ↗`) : (lp.title ? h("span", { class: "pn-cs-lpurl muted" }, lp.title) : null),
+          lp.why ? K.help(lp.why) : null));
     }
 
     // Reference Creatives strip
@@ -650,23 +649,22 @@
     ].filter(([, v]) => v);
     const onScreen = Array.isArray(sc.on_screen_text) ? sc.on_screen_text.filter(Boolean).join(" · ") : (sc.on_screen_text || "");
     const previewDetails = h("details", { class: "pn-cs-scr" },
-      h("summary", null, "Strategy preview: avatar, winning elements & flexible concept outline"),
+      h("summary", null, "Strategy preview", c.why_it_will_win && c.why_it_will_win !== pitch ? K.help({ title: "Why it will win", body: c.why_it_will_win }) : null),
       h("div", { class: "pn-cs-prev" },
-        c.why_it_will_win && c.why_it_will_win !== pitch ? h("p", { class: "pn-cs-why" }, c.why_it_will_win) : null,
         h("div", { class: "pn-cs-meta2" },
           h("div", { class: "pn-cs-avb" },
             h("small", { class: "pn-cs-lbl" }, "Customer Avatar"),
-            h("strong", null, `${av.name || "Core Buyer"}${avDemo ? ` · ${avDemo}` : ""}`),
-            av.psychographics ? h("p", null, av.psychographics) : null,
-            av.core_desire ? h("small", { class: "muted" }, h("b", null, "Desire: "), av.core_desire) : null,
-            (av.key_objection || av.main_objection) ? h("small", { class: "muted" }, h("b", null, "Overcome: "), av.key_objection || av.main_objection) : null),
+            h("strong", null, `${av.name || "Core Buyer"}${avDemo ? ` · ${avDemo}` : ""}`,
+              av.psychographics || av.core_desire || av.key_objection || av.main_objection
+                ? K.help({ title: av.name || "Core Buyer", body: [av.psychographics, av.core_desire ? `Desire: ${av.core_desire}` : "", (av.key_objection || av.main_objection) ? `Overcome: ${av.key_objection || av.main_objection}` : ""].filter(Boolean).join(" ") })
+                : null)),
           h("div", { class: "pn-cs-elb" },
             h("small", { class: "pn-cs-lbl" }, "Winning Elements & Guardrails"),
             (c.winning_elements || []).length ? h("div", { class: "pn-cs-tags" }, (c.winning_elements || []).map((t) => h("span", { class: "pn-cs-tag win" }, t))) : null,
             (c.avoid_elements || []).length ? h("div", { class: "pn-cs-tags" }, (c.avoid_elements || []).map((t) => h("span", { class: "pn-cs-tag lose" }, `Avoid: ${t}`))) : null)),
         (sc.visual_direction || beats.length || onScreen || (sc.starter_headlines || []).length) ? h("div", { class: "pn-cs-outline" },
           h("small", { class: "pn-cs-lbl" }, `Flexible Concept Outline${c.angle ? ` · ${c.angle}` : ""}`),
-          sc.visual_direction ? h("p", { class: "pn-cs-vdir" }, h("b", null, "Visual direction: "), sc.visual_direction) : null,
+          sc.visual_direction ? h("p", { class: "pn-cs-vdir" }, h("b", null, "Visual direction"), K.help(sc.visual_direction)) : null,
           beats.length ? h("ol", { class: "pn-cs-beats" }, beats.map(([k, v]) => h("li", null, h("b", null, `${k}: `), v))) : null,
           onScreen ? h("p", { class: "pn-cs-vdir" }, h("b", null, "On-screen text ideas: "), onScreen) : null,
           (sc.starter_headlines || []).length ? h("div", { class: "pn-cs-hls" },
@@ -713,7 +711,7 @@
       ondrop: (e) => { e.preventDefault(); dropEl.classList.remove("over"); if (e.dataTransfer?.files?.length) attachCreativeToCard(c, Array.from(e.dataTransfer.files), ""); },
       onclick: () => !busyMsg && fInp.click(),
     },
-      h("strong", null, busyMsg || "Drop finished creative(s) → Launch"),
+      h("strong", null, busyMsg || "Drop finished creatives → Launch"),
       h("small", { class: "muted" }, "Any image or video up to 120 MB"),
       fInp);
 
@@ -768,7 +766,7 @@
       { value: "gp_per_order", label: "Gross profit / order" },
     ], S.genObj, (v) => { S.genObj = v; }, { small: true });
     const noteInp = h("input", { class: "field sm pn-cs-note", type: "text",
-      placeholder: "Optional focus (e.g. 'festive gifting reels', 'high-margin bestsellers', 'women 35-54')…", value: S.genNote || "" });
+      placeholder: "Optional focus, e.g. festive gifting reels…", value: S.genNote || "" });
     noteInp.addEventListener("input", () => { S.genNote = noteInp.value; });
 
     const briefConn = connLabel(briefModel.connection);
@@ -783,8 +781,7 @@
         h("div", { class: "pn-cs-hcopy" },
           h("div", { class: "pn-cs-htitle" },
             h("span", { class: "pn-bp-tag" }, "Creative Studio v6"),
-            h("h2", null, "What creatives & campaigns to build next")),
-          h("p", { class: "muted" }, `Generates 18 diverse strategy & creative ideas from all 13 Playbooks (including Landing Page ROAS) + Gemini creative intelligence — with on-demand deep briefs via ${briefModel.label}.`),
+            h("h2", null, "What to build next", K.help(`18 ideas from your playbooks and past ads, with deep briefs by ${briefModel.label} on demand.`))),
           modelStrip),
         h("div", { class: "pn-cs-hacts" },
           h("button", { type: "button", class: "btn line sm", disabled: !!S.studioBusy, onclick: runAnalyze }, an ? "Refresh Gemini Analysis" : "Run Gemini Analysis"),
@@ -802,34 +799,30 @@
       analysisCard = h("details", { class: "card pn-cs-an", open: !camps.length },
         h("summary", { class: "pn-cs-ansum" },
           h("div", { class: "pn-cs-ant" },
-            h("strong", null, "2-Year Gemini Creative & Landing Page Intelligence"),
+            h("strong", null, "Creative and landing page read", syn.executive_summary ? K.help(syn.executive_summary) : null),
             h("span", { class: "pn-cs-pill num" }, `${fmt.num(stats?.total_ads_analyzed || 0)} ads · ${fmt.inr(stats?.total_spend || 0)}`),
             h("span", { class: "pn-cs-pill num" }, `Baseline ${stats?.baseline_roas || "—"}× ROAS`),
             evn.existing_starvation_pct != null ? h("span", { class: "pn-cs-pill num" }, `Existing-camp starvation: ${evn.existing_starvation_pct}%`) : null),
           h("small", { class: "muted" }, an.analyzed_at ? `Updated ${fmt.date(an.analyzed_at)}` : "")),
         h("div", { class: "pn-cs-anbody" },
           lpInsightEl,
-          syn.executive_summary ? h("p", { class: "pn-cs-exec" }, syn.executive_summary) : null,
           h("div", { class: "pn-cs-2col" },
             h("div", { class: "pn-cs-box win" },
               h("h4", null, "Proven ROAS Boosters (Include)"),
-              h("ul", null, boosters.map((b) => h("li", null, h("strong", null, b.element), " — ", b.why_it_lifts_roas, b.proof ? h("small", { class: "muted" }, ` (${b.proof})`) : null)))),
+              h("ul", null, boosters.map((b) => h("li", null, h("strong", null, b.element), b.why_it_lifts_roas || b.proof ? K.help([b.why_it_lifts_roas, b.proof ? `(${b.proof})` : ""].filter(Boolean).join(" ")) : null)))),
             h("div", { class: "pn-cs-box lose" },
               h("h4", null, "Proven ROAS Killers (Avoid)"),
-              h("ul", null, killers.map((k) => h("li", null, h("strong", null, k.element), " — ", k.why_it_hurts, k.proof ? h("small", { class: "muted" }, ` (${k.proof})`) : null))))),
+              h("ul", null, killers.map((k) => h("li", null, h("strong", null, k.element), k.why_it_hurts || k.proof ? K.help([k.why_it_hurts, k.proof ? `(${k.proof})` : ""].filter(Boolean).join(" ")) : null))))),
           avatars.length ? h("div", { class: "pn-cs-avs" },
-            h("h4", { class: "pn-cs-subh" }, "Target Customer Avatars (Demographics & Psychographics)"),
+            h("h4", { class: "pn-cs-subh" }, "Target customers"),
             h("div", { class: "pn-cs-avgrid" }, avatars.map((av) => h("article", { class: "pn-cs-av" },
-              h("strong", null, av.name),
-              h("small", { class: "pn-cs-demo" }, av.demographics),
-              h("p", null, av.psychographics),
-              h("small", { class: "muted" }, h("b", null, "Desire: "), av.core_desire || ""),
-              h("small", { class: "muted" }, h("b", null, "Objection: "), av.main_objection || ""))))) : null));
+              h("strong", null, av.name, K.help({ title: av.name || "Customer", body: [av.psychographics, av.core_desire ? `Desire: ${av.core_desire}` : "", av.main_objection ? `Objection: ${av.main_objection}` : ""].filter(Boolean).join(" ") })),
+              h("small", { class: "pn-cs-demo" }, av.demographics))))) : null));
     } else if (lpInsightEl) {
       analysisCard = h("details", { class: "card pn-cs-an", open: !camps.length },
         h("summary", { class: "pn-cs-ansum" },
           h("div", { class: "pn-cs-ant" },
-            h("strong", null, "Landing Page Routing Intelligence (Playbook #13)"),
+            h("strong", null, "Landing page insight"),
             evn.existing_starvation_pct != null ? h("span", { class: "pn-cs-pill num" }, `Existing-camp starvation: ${evn.existing_starvation_pct}%`) : null),
           h("small", { class: "muted" }, "Expand for breakdown")),
         h("div", { class: "pn-cs-anbody" }, lpInsightEl));
@@ -877,10 +870,10 @@
 
       if (!filtered.length) {
         queueBlock = h("section", { class: "card pn-cs-empty" },
-          h("h3", null, S.filterTab === "archived" && !archived.length ? "No launched or archived ideas yet" : "No ideas match these filters"),
+          h("h3", null, S.filterTab === "archived" && !archived.length ? "Nothing launched yet" : "No ideas match these filters"),
           h("p", { class: "muted" }, S.filterTab === "archived" && !archived.length
-            ? "When you click 'Mark Launched & Replace' on any active idea, it moves here and a fresh idea automatically takes its place."
-            : "Try clearing one of the format, stage, or landing page filters to see all ideas."),
+            ? "Launched and dismissed ideas move here."
+            : "Clear a filter to see more ideas."),
           activeFilters ? h("button", { type: "button", class: "btn line sm", onclick: () => { S.filterFmt = "all"; S.filterStage = "all"; S.filterLp = "all"; S.visibleCount = 5; drawRoot(); } }, "Clear all filters") : null);
       } else {
         const shown = filtered.slice(0, S.visibleCount);
@@ -899,8 +892,8 @@
       }
     } else {
       queueBlock = h("section", { class: "card pn-cs-empty" },
-        h("h3", null, "Ready to generate your next 18 campaign & creative ideas"),
-        h("p", { class: "muted" }, `Click 'Generate 18 Campaign Ideas' above. The studio reads all 13 Playbooks (including Landing Page ROAS) + Gemini creative intelligence to build a prioritized queue shown 5 at a time, with on-demand ${briefModel.label} briefs and 1-click Google Docs export.`),
+        h("h3", null, "No campaign ideas yet"),
+        h("p", { class: "muted" }, "Generate 18 ranked ideas, shown 5 at a time."),
         h("button", { type: "button", class: "btn primary", disabled: !!S.studioBusy, onclick: runGenerate }, "Generate 18 Campaign Ideas"));
     }
 
@@ -925,8 +918,7 @@
       h("div", { class: "pn-bp-h" },
         h("span", { class: "pn-bp-tag" }, bp.tag || "Blueprint"),
         bp.weekly_upside ? h("span", { class: "pn-bp-up num" }, `+${fmt.inr(Math.abs(bp.weekly_upside))}/wk`) : null),
-      h("h3", { class: "pn-bp-t" }, bp.title),
-      h("p", { class: "pn-bp-why" }, bp.why),
+      h("h3", { class: "pn-bp-t" }, bp.title, bp.why ? K.help(bp.why) : null),
       h("dl", { class: "pn-bp-meta" },
         h("div", null, h("dt", null, "Audience"), h("dd", null, bp.audience)),
         h("div", null, h("dt", null, "Placements"), h("dd", null, bp.placements)),
@@ -938,7 +930,7 @@
           : h("button", { type: "button", class: "btn primary sm pn-bp-go", disabled: !!bp.board, onclick: (e) => postBp(bp, e.currentTarget) },
               bp.board ? `On the board · ${bp.board.stage}` : "Post to board"),
         h("button", { type: "button", class: "btn ghost sm", onclick: () => loadBp(bp) }, "Open in Launch")))));
-    return K.card({ id: "pn-blueprints", title: "Ready-to-launch blueprints", sub: "Data-backed campaigns you can pre-fill into Launch Studio in one click", span: 12, body: grid });
+    return K.card({ id: "pn-blueprints", title: "Ready-to-launch blueprints", sub: "Pre-fill Launch in one click", span: 12, body: grid });
   }
 
   function productionQueueCard(d) {
@@ -953,7 +945,7 @@
         h("td", null, r.angle),
         h("td", null, r.shot),
         h("td", { class: "muted" }, r.placement))))));
-    return K.card({ id: "pn-queue", title: "Creative production queue", sub: "Exact formats, ratios, hooks & quantities to shoot/edit next", span: 12, body: tbl });
+    return K.card({ id: "pn-queue", title: "Creative production queue", sub: "What to shoot or edit next", span: 12, body: tbl });
   }
 
   function header(d) {
@@ -968,7 +960,7 @@
       return b;
     };
     const fz = n.per_month ? { id: "per_month", label: "New creatives a month", value: fmt.num(n.per_month), sub: ok(n.life_days) ? `winners last ${n.life_days} days` : "",
-      help: "Enough new ads to keep replacing winners as they fade, capped by what the budget can test." } : null;
+      help: "Enough new ads to replace winners as they fade, capped by what the budget can test." } : null;
     const hdText = `Next-test plan · ${d.window.days}d`;
     return K.takeaway({
       headline: { text: hdText, action: { label: "Draft in Launch", href: "#launch" } },
@@ -1002,7 +994,7 @@
   function blockCard(b, d) {
     const charts = b.charts || [];
     let cur = charts[0] ? charts[0].id : null;
-    const take = h("p", { class: "pn-take" }, b.takeaway);
+    const take = b.takeaway ? h("p", { class: "pn-take" }, "What the data says", K.help(b.takeaway)) : null;
     const box = h("div", { class: "pn-chart" });
     const sub = h("p", { class: "pn-sub" });
     const extra = h("div", { class: "pn-extra" });
@@ -1012,7 +1004,7 @@
       ranked(box, ch, S.period, d);
       const p = ch.periods[S.period] ? S.period : "all";
       const fell = p !== S.period;
-      sub.replaceChildren(...[ch.takeaway && p === "all" ? h("span", null, ch.takeaway) : null,
+      sub.replaceChildren(...[ch.takeaway && p === "all" ? h("span", null, "Read", K.help(ch.takeaway)) : null,
         fell ? h("span", { class: "pn-note" }, ch.note || "All days shown") : ch.note ? h("span", { class: "pn-note" }, ch.note) : null].filter(Boolean));
     };
     S.redraw.push(draw);
@@ -1027,7 +1019,7 @@
     if (b.id === "where") whereExtra(extra, b, d);
     if (b.id === "how") howExtra(extra, b);
     const card = K.card({ id: "pn-" + b.id, title: b.title, help: HELP[b.id], span: 6, tools, cls: "pn-card",
-      body: (el) => el.append(take, extra, box, sub, (b.next || []).length ? h("h3", { class: "pn-h3" }, "Next") : null, next) });
+      body: (el) => el.append(...[take, extra, box, sub].filter(Boolean), (b.next || []).length ? h("h3", { class: "pn-h3" }, "Next") : null, next) });
     draw();
     return card;
   }
@@ -1115,9 +1107,9 @@
   function fatigueCard(what, d) {
     const fz = what.fatigue;
     return K.card({ id: "pn-fatigue", title: "How fast winners fade", span: 6,
-      help: "ROAS and click-through rate by week since launch, against each ad's first two weeks (1 = as good as launch). [[creatives]]",
+      help: "ROAS and click-through rate by week since launch, against the first two weeks (1 = as good). [[creatives]]",
       body: (b) => {
-        if (!fz || !(fz.curve || []).length) { b.append(h("p", { class: "pn-muted" }, "Not enough new ads in the window to read it yet.")); return; }
+        if (!fz || !(fz.curve || []).length) { b.append(h("p", { class: "pn-muted" }, "Not enough new ads to read yet.")); return; }
         b.append(K.stats([
           { label: "Winner life", value: ok(fz.life_days) ? `${fz.life_days} days` : "—", sub: fz.still_running ? `${fz.still_running} still running` : "median" },
           { label: "Winners", value: `${fmt.num(fz.winners)} of ${fmt.num(fz.tested)}`, sub: "tested ads" },
@@ -1151,7 +1143,7 @@
         cur = r;
         doc.replaceChildren(md(r.markdown || ""));
         note.hidden = !r.note && !r.ai;
-        note.textContent = r.note || (r.ai ? "Written with AI from the same facts. Numbers it could not back were left out." : "");
+        note.textContent = r.note || (r.ai ? "Written with AI from the same facts." : "");
       };
       copy.addEventListener("click", async () => {
         if (!cur) return;

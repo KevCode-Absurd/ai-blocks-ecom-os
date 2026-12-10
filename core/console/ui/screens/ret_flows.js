@@ -13,7 +13,7 @@
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M8.3 7.2l7.4 3.6M8.3 16.8l7.4-3.6"/></svg>';
   const ABOUT = {
     title: "Flows",
-    body: "The automated emails and messages the brand needs, in the order to build them for its stage. Pick a flow to see what starts it, who it skips, when it stops and every step with its timing and channel. Generate writes every message; push saves the flow to Klaviyo as a draft that nobody receives until you turn it on there.",
+    body: "The automated messages the brand needs, in build order. Generate writes them; push saves a Klaviyo draft nobody gets until you turn it on.",
   };
   const CATEGORIES = ["beauty", "supplements", "fashion", "home", "food", "pet", "baby", "fitness", "jewelry"];
   const CHANNELS = [["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"], ["push", "Push"]];
@@ -110,9 +110,9 @@
           h("span", { class: "rfl-pm" }, R().flowStatus(f.status),
             f.min_stage ? h("small", { class: "rfl-stage" }, R().humanize(f.min_stage)) : null,
             f.tier ? h("small", { class: "ret-muted" }, `Tier ${f.tier}`) : null))))))
-      : K.emptyState(null, { art: "inbox", title: "No flow plan yet", hint: "The plan needs the flow blueprints in knowledge/retention." });
+      : K.emptyState(null, { art: "inbox", title: "No flow plan yet", hint: "Flow blueprints are missing." });
     return K.card({ id: "rfl-plan", title: "Build order", sub: stage ? `Stage: ${R().humanize(stage)}` : "",
-      help: "Build them top to bottom. The badge is the earliest stage a flow is worth building. Live runs on the platform now, Draft here is built on this desk, Missing is not built yet.",
+      help: "Build top to bottom. The badge is the earliest stage a flow is worth building.",
       body });
   }
 
@@ -198,13 +198,13 @@
     "Push flow to Klaviyo as draft") : null;
     return K.card({ id: "rfl-flow", title: R().noDash(f.name || R().humanize(S.key)),
       sub: S.flow ? `Built ${R().when(S.flow.updated_at || S.flow.created_at)}` : "Blueprint, not built yet",
-      help: "What starts this flow, who it skips, what stops it, and each step with its wait time and channel. SMS, WhatsApp and push steps show their words here; email steps open in the Email studio.",
+      help: "Trigger, filters, exit and each step with its wait and channel. Email steps open in Email studio.",
       tools: [push, gen],
       body: h("div", { class: "rfl-body" },
         facts,
         h("div", { class: "rfl-opts" },
           h("span", { class: "ret-muted" }, "Channels"), channelPicker(bp), catSel),
-        note ? h("p", { class: "rfl-note" }, h("strong", null, `${R().humanize(cat)}: `), R().noDash(note)) : null,
+        note ? h("p", { class: "rfl-note" }, h("strong", null, `${R().humanize(cat)} note`), " ", K.help(R().noDash(note))) : null,
         steps.length ? h("ol", { class: "rfl-steps" }, steps.map(stepNode)) : h("p", { class: "ret-muted" }, "No steps in this blueprint."),
         S.flow ? h("div", { class: "rfl-src" }, R().sources(S.flow)) : null) });
   }
@@ -246,7 +246,7 @@
       await rbReload();
       const f = rbFlow() || {};
       const off = [f.email, f.whatsapp].some((c) => c && c.state === "needs_writer");
-      K.toast(off ? "The writer was not reachable, so nothing was written. See the note in each column." : "Both sequences are written. Read every message before you ask to send.", off ? "warn" : "ok");
+      K.toast(off ? "Writer not reachable. Nothing was written." : "Written. Read every message before you ask to send.", off ? "warn" : "ok");
     } catch (e) { K.toast(e.message || "Could not write the messages.", "err"); }
     S.rbBusy = ""; draw();
   }
@@ -284,7 +284,8 @@
         seg.due_now ? `${seg.due_now} are due for their next message now.` : "",
         R().arr(seg.top_lines).length ? `Lines they collect: ${R().arr(seg.top_lines).map((l) => `${R().noDash(l.line)} (${l.customers})`).join(", ")}.` : ""]
       : [R().arr(seg.signals_seen).length ? `Gift signs found: ${R().arr(seg.signals_seen).map((x) => `${R().noDash(x.signal)} (${x.customers})`).join(", ")}.` : "",
-        seg.next_occasion ? `Next big gifting day: ${R().noDash(seg.next_occasion.name)} on ${dateText(seg.next_occasion.date)}. The reminder goes on ${dateText(seg.next_occasion.remind_on)}.` : "No upcoming gifting day was found for this market."];
+        seg.next_occasion ? `Next gifting day: ${R().noDash(seg.next_occasion.name)}, ${dateText(seg.next_occasion.date)}.` : "No upcoming gifting day found.",
+        seg.next_occasion ? `Reminder goes on ${dateText(seg.next_occasion.remind_on)}.` : ""];
     const rows = R().arr(seg.samples);
     const table = rows.length ? h("table", { class: "rfl-rb-table" },
       h("thead", null, h("tr", null, h("th", null, "Customer"), h("th", null, "Why they are here"), h("th", null, isC ? "Next message" : "Next reminder"))),
@@ -295,8 +296,7 @@
           : dateText(r.thank_you_on || r.same_date_reminder_on) + (r.thank_you_on ? " (thank-you)" : " (same date next year)"))))))
       : h("p", { class: "ret-muted" }, "Nobody in this group yet.");
     return h("div", { class: "rfl-rb-seg" },
-      h("div", { class: "rfl-rb-segh" }, h("strong", null, isC ? "Collectors" : "Gifters"), h("span", { class: "rfl-rb-count num" }, String(seg.count || 0))),
-      h("p", { class: "ret-muted" }, R().noDash(seg.rule || "")),
+      h("div", { class: "rfl-rb-segh" }, h("strong", null, isC ? "Collectors" : "Gifters"), seg.rule ? K.help(R().noDash(seg.rule)) : null, h("span", { class: "rfl-rb-count num" }, String(seg.count || 0))),
       facts.filter(Boolean).map((t) => h("p", { class: "rfl-rb-fact" }, t)),
       table,
       rows.length && (seg.count || 0) > rows.length ? h("small", { class: "ret-muted" }, `Showing ${rows.length} of ${seg.count}.`) : null);
@@ -341,16 +341,16 @@
       isWa ? "Push as draft (submit for review)" : "Push as draft to Klaviyo") : null;
     return h("div", { class: "rfl-rb-col" },
       h("div", { class: "rfl-rb-colh" }, h("strong", null, isWa ? "WhatsApp sequence" : "Email sequence"), state, h("span", { class: "grow" }), push),
-      c.state === "needs_writer" && c.error ? h("p", { class: "rfl-note" }, R().noDash(c.error)) : null,
-      isWa ? h("ul", { class: "rfl-rb-rules" }, R().arr(f.whatsapp_rules).map((r) => h("li", null, R().noDash(r)))) : null,
+      c.state === "needs_writer" && c.error ? h("p", { class: "rfl-note" }, "Writer not reachable ", K.help(R().noDash(c.error))) : null,
+      isWa && R().arr(f.whatsapp_rules).length ? h("small", { class: "ret-muted" }, "WhatsApp rules ", K.help(R().arr(f.whatsapp_rules).map((r) => R().noDash(r)).join(" "))) : null,
       h("ol", { class: "rfl-rb-steps" }, R().arr(c.steps).map(isWa ? rbStepWa : rbStepEmail)),
-      R().arr(c.notes).length ? h("ul", { class: "rfl-rb-rules" }, R().arr(c.notes).map((n) => h("li", null, R().noDash(n)))) : null);
+      R().arr(c.notes).length ? h("small", { class: "ret-muted" }, "Notes ", K.help(R().arr(c.notes).map((n) => R().noDash(n)).join(" "))) : null);
   }
 
   function repeatCard() {
     if (!S.rb) return null;
     if (S.rb.error) {
-      return K.card({ id: "rfl-rb", title: "Repeat buyers", body: h("p", { class: "ret-muted" }, R().noDash(S.rb.error)) });
+      return K.card({ id: "rfl-rb", title: "Repeat buyers", body: h("p", { class: "ret-muted" }, "Could not load repeat buyers ", K.help(R().noDash(S.rb.error))) });
     }
     const seg = S.rb.segments || {};
     const f = rbFlow();
@@ -370,12 +370,12 @@
       h("div", { class: "rfl-rb-cols" }, rbColumn(f, "email"), rbColumn(f, "whatsapp"))) : null;
     return K.card({ id: "rfl-rb", title: "Repeat buyers",
       sub: `From ${R().noDash(seg.source || "store orders")}${seg.market_label ? `, ${seg.market_label}` : ""}`,
-      help: "People who already bought, in two groups. Collectors come back for more from the same line. Gifters buy for someone else. AI writes every message and the Brand Brain checks the facts. Nothing is sent from here: Ask to send puts an approval card on the Board, and Push as draft only makes drafts and templates for review.",
+      help: "Collectors come back for the same line. Gifters buy for others. Ask to send posts an approval card on the Board.",
       tools: [ask, write],
       body: h("div", { class: "rfl-body" },
-        h("p", { class: "ret-safe" }, h("strong", null, "Nothing is sent from this screen. "), "Customers show as short masked references. Email addresses and phone numbers never show here."),
+        h("p", { class: "ret-safe" }, h("strong", null, "Nothing is sent from this screen."), " ", K.help("Customers show as masked references. Emails and phone numbers never show here.")),
         h("div", { class: "rfl-rb-segs" }, rbSegment(seg.collectors, "collectors"), rbSegment(seg.gifters, "gifters")),
-        R().arr(seg.notes).length ? h("ul", { class: "rfl-rb-rules" }, R().arr(seg.notes).map((n) => h("li", null, R().noDash(n)))) : null,
+        R().arr(seg.notes).length ? h("small", { class: "ret-muted" }, "Notes ", K.help(R().arr(seg.notes).map((n) => R().noDash(n)).join(" "))) : null,
         tabs, flowBody) });
   }
 
@@ -389,7 +389,7 @@
     const my = ++S.token;
     K.pageInfo(ABOUT);
     K.skeleton(el, "dashboard");
-    if (!R()) { K.emptyState(el, { art: "plug", title: "Flows could not start", hint: "ret_overview.js did not load. Reload the page." }); return; }
+    if (!R()) { K.emptyState(el, { art: "plug", title: "Flows could not start", hint: "Reload the page." }); return; }
     try { await load(); } catch (e) {
       if (my !== S.token) return;
       K.emptyState(el, { art: "plug", title: "Could not load Flows", hint: e.message, action: { label: "Try again", onClick: () => render(el, ctx) } });

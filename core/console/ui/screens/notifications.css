@@ -34,3 +34,6 @@
 
 @media (max-width:1280px) { .ntf-grid { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:767px) { .ntf-grid.two { grid-template-columns:minmax(0,1fr); } .ntf-row { grid-template-columns:minmax(0,1fr); } }
+
+/* PRD 25: secondary history behind one click */
+.ntf-more > summary { cursor:pointer; font:500 12.5px var(--sans); color:var(--text-2); margin:var(--sp-2) 0; }

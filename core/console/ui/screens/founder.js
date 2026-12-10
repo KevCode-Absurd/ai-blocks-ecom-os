@@ -25,8 +25,8 @@
     returns: "Orders still on the road are counted at the brand's own RTO rate for their payment mode.",
     net_revenue: "Includes the expected value of orders still on the road (some will come back).",
     gross_profit: "Built on net revenue, which includes the expected value of open orders.",
-    shipping: "Courier charges from the wallet passbook; orders with no charge yet use recent averages, and orders on the road add the return freight and COD fee changes they may still bring.",
-    ship_forward: "Orders with no courier charge yet use the average forward freight of recent orders for the same payment mode and zone.",
+    shipping: "Courier charges from the wallet passbook. Orders not billed yet use recent averages, plus the return costs they may bring.",
+    ship_forward: "Orders not billed yet use recent average freight for the same payment mode and zone.",
     ship_cod_fee: "A COD fee is booked only when the courier billed it; it is reversed if the parcel comes back, so open orders carry that chance.",
     ship_rto: "Orders on the road carry their chance of coming back times the brand's average return freight.",
     ship_weight: "Courier weight-dispute charges, as billed. The owner expects most of them back.",
@@ -42,7 +42,7 @@
     net_payable: "Uses GST on open orders weighted by the chance they are delivered.",
   };
   const DEFAULT_EST = "Estimate: part of this number is a forecast for orders that are not finished yet.";
-  const OWNER_NOTE = "The owner's own number, from Founder > Settings (founder.yaml).";
+  const OWNER_NOTE = "The owner's own number, from Founder > Settings.";
   const ASSUME = { prepaid_discount_per_order: "Prepaid discount per order", "payment_gateway.fee_pct": "Gateway fee",
     "returns.method": "How open orders are counted", "returns.fallback_rto_rate": "Fallback RTO rates", marketing_other: "Other marketing" };
 
@@ -99,7 +99,14 @@
   }
   const pill = (text, kind) => h("span", { class: ["pill", kind] }, text);
   const tw = (table, cls) => h("div", { class: ["fd-tw", cls] }, table);
-  function empty(el, title, hint) { return K.emptyState(el, { art: "chart", title, hint }); }
+  /** an empty state; a long hint (often a server sentence) moves behind an (i) beside the title */
+  function empty(el, title, hint, art = "chart") {
+    const long = hint && String(hint).split(/\s+/).length > 10;
+    const n = K.emptyState(el, { art, title, hint: long ? null : hint });
+    const t = long && n.querySelector("h3");
+    if (t) t.append(" ", K.help(String(hint)));
+    return n;
+  }
 
   /* ------------------------------------------------------------------ statements (P&L, cash flow, GST) */
   /** months as columns + Total (+ % of net revenue); subtotals bold, costs in brackets */
@@ -160,11 +167,11 @@
           sub: ok(H.net_revenue) && +H.net_revenue ? `${fmt.pct(H.gross_profit / H.net_revenue)} margin` : null, help: "Net revenue minus what the goods cost (bill of materials)." }) },
       { id: "cam", name: "Profit after ads", group: "Money", note: "Direct profit after GST, COGS, shipping, fees and ads",
         make: () => ({ id: "fd-cam", label: "Profit after ads", num: H.contribution_after_marketing, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("contribution_after_marketing"), labels: labs,
-          sub: "before fixed costs", help: "Direct order economics: net revenue minus COGS, shipping/RTO freight, payment fees and ads. Monthly subscriptions and fixed overhead are bifurcated separately." }) },
+          sub: "before fixed costs", help: "Net revenue minus goods, shipping, payment fees and ads. Fixed costs come off later." }) },
       { id: "fixed", name: "Fixed costs", group: "Money", note: "Subscriptions and overhead pro-rated over the month",
         make: () => ({ id: "fd-fix", label: "Fixed costs", num: fixedTot, fmt: (v) => fmt.inr(v),
           sub: isSingleDay ? "pro-rated / month" : (periodDays && periodDays <= 31 ? `pro-rated (${periodDays}d)` : "subscriptions & opex"),
-          help: "Subscriptions (Shopify, Shiprocket, Workspace, apps) and recurring fixed costs divided equally across each month's days, plus any dated one-off costs." }) },
+          help: "Subscriptions, apps and other monthly costs, spread evenly over each month's days, plus one-off costs." }) },
       { id: "net_income", name: "Net income", group: "Money", note: "Profit after ads minus pro-rated fixed costs and tax",
         make: () => ({ id: "fd-ni", label: "Net income", num: H.net_income, fmt: (v) => fmt.inr(v, { sign: true }), spark: spark("net_income"), labels: labs,
           sub: isSingleDay ? `after ${fmt.inr(fixedTot)}/day fixed` : since,
@@ -176,7 +183,7 @@
           help: "Store orders, without the owner's own test orders and orders cancelled before shipping." }) },
       { id: "rto", name: "RTO rate", group: "Orders", note: "Share of finished orders that came back",
         make: () => isIndia() ? ({ id: "fd-rto", label: "RTO: COD · prepaid", value: `${fmt.pct(rto.cod)} · ${fmt.pct(rto.prepaid)}`, sub: "of finished orders",
-          help: "Share of finished orders (delivered or returned) that came back to you. Returned orders save GST and return COGS to stock; only forward + reverse freight are lost." }) : ({ id: "fd-rto", label: "Return rate", value: fmt.pct(rto.prepaid), sub: "of finished orders",
+          help: "Share of finished orders that came back. GST is saved and goods go back to stock; only the freight is lost." }) : ({ id: "fd-rto", label: "Return rate", value: fmt.pct(rto.prepaid), sub: "of finished orders",
           help: "Share of finished orders that came back to you. Returned goods go back to stock; the shipping both ways is lost." }) },
       { id: "cac", name: "Meta CAC", group: "Marketing", note: "Meta spend per real order",
         make: () => ({ id: "fd-cac", label: "Meta CAC", num: H.cac_meta, fmt: (v) => fmt.inr(v), sub: ok(H.meta_spend) ? `${fmt.inr(H.meta_spend)} on Meta` : null,
@@ -184,7 +191,7 @@
       { id: "be", name: "Break-even ROAS", group: "Marketing", note: "Meta ROAS needed to break even at today's price",
         make: () => ({ id: "fd-be", label: "Break-even ROAS (now)", value: fmt.roas(H.breakeven_roas, { exact: true }),
           sub: ok(H.breakeven_roas_blended) ? `blended since launch ${fmt.roas(H.breakeven_roas_blended, { exact: true })}` : "store price ÷ break-even CAC",
-          help: "Measured from your own orders and bills at today's price, mix, RTO and courier costs. Below this ROAS each order's contribution does not pay for the Meta spend it took to get it. The media buyer judges Meta against this number." }) },
+          help: "From your own orders and bills at today's price. Below this ROAS, an order does not pay for its Meta spend." }) },
       { id: "wd", name: "If disputes come back", group: "Money", note: "Net income if the weight-dispute charges are refunded",
         make: () => ({ id: "fd-wd", label: "If disputes refunded", num: H.net_income_if_weight_disputes_refunded, fmt: (v) => fmt.inr(v, { sign: true }),
           sub: ok(H.weight_disputes) ? `${fmt.inr(H.weight_disputes)} under dispute` : null,
@@ -288,7 +295,7 @@
               class: "field fd-wta",
               rows: "2",
               maxlength: "600",
-              placeholder: "Add context (e.g. refunded via gateway, courier dispute approved, already accounted for…)",
+              placeholder: "Add context, e.g. refunded or dispute approved",
             });
             const topicChk = h("input", { type: "checkbox" });
             const memChk = h("input", { type: "checkbox", checked: true });
@@ -529,7 +536,7 @@
       title: "What moves profit? (live unit simulator)",
       span: 12,
       tools: [beBtn, resetBtn],
-      help: (isIndia() ? "Slide Meta CAC, COD RTO, prepaid share or order volume." : "Slide Meta CAC or order volume.") + " Uses your exact current delivered contribution and " + (isIndia() ? "RTO" : "return") + " cost from the ledger — nothing is saved.",
+      help: (isIndia() ? "Slide Meta CAC, COD RTO, prepaid share or order volume." : "Slide Meta CAC or order volume.") + " Uses your real costs from the ledger. Nothing is saved.",
       body: h("div", { class: "fd-sim" }, outBox, sliders),
     });
   }
@@ -547,10 +554,10 @@
     const pDays = ok(H.period_days) ? +H.period_days : null;
     const kp = [
       K.kpi({ id: "fd-pl-cam", label: "Profit after ads", num: H.contribution_after_marketing, fmt: (v) => fmt.inr(v, { sign: true }),
-        sub: "direct: orders + ads", help: "Net revenue minus COGS, shipping/RTO, payment fees and ads — before monthly subscriptions and fixed overhead." }),
+        sub: "direct: orders + ads", help: "Net revenue minus goods, shipping, payment fees and ads, before fixed costs." }),
       K.kpi({ id: "fd-pl-fix", label: "Fixed costs", num: H.fixed_costs_total, fmt: (v) => fmt.inr(v),
         sub: pDays && pDays <= 31 ? `pro-rated (${pDays}d)` : "subscriptions & opex",
-        help: "Monthly subscriptions and recurring fixed costs divided equally across each month's calendar days, plus one-off costs." }),
+        help: "Monthly costs spread evenly over each month's days, plus one-off costs." }),
       K.kpi({ id: "fd-pl-ni", label: "Net income", num: H.net_income, fmt: (v) => fmt.inr(v, { sign: true }), sub: "after fixed & tax" }),
     ];
     if (ok(H.net_income_if_weight_disputes_refunded) && +H.weight_disputes > 0) kp.push(K.kpi({ id: "fd-pl-wd", label: "If disputes refunded", num: H.net_income_if_weight_disputes_refunded,
@@ -560,7 +567,7 @@
       help: `${sv.note} Shipping as shown: ${fmt.inrFull(sv.shipping_as_shown)} now, ${fmt.inrFull(sv.shipping_as_shown_other_reading)} under the other reading.` }));
     el.append(K.kpis(kp));
     el.append(K.card({ id: "pl", title: "Income statement", span: 12, body: statement(inc, { bifurcate: true }),
-      sub: `${(inc.months || []).length} month${(inc.months || []).length === 1 ? "" : "s"}`, help: "Direct order & ad costs sit above Profit after ads; subscriptions and fixed costs are pro-rated across each month below." }));
+      sub: `${(inc.months || []).length} month${(inc.months || []).length === 1 ? "" : "s"}`, help: "Order and ad costs sit above Profit after ads. Fixed costs are spread by month below." }));
   }
 
   function cashTab(el, d) {
@@ -570,7 +577,7 @@
     const last = months.length ? cl[months[months.length - 1]] : null;
     el.append(K.kpis([K.kpi({ id: "fd-cl", label: "Closing cash (est.)", num: last, fmt: (v) => fmt.inr(v), sub: months.length ? `end of ${monthLabel(months[months.length - 1], true)}` : null, help: EST_NOTE.cash })]));
     el.append(K.card({ id: "cf", title: "Cash flow", span: 12, body: statement(cf, { pct: false, closing: cl, plKeys: new Set(["operating", "investing", "financing", "net_change"]) }),
-      help: "Money in and out by month: prepaid at order, COD when delivered, stock when bought, GST paid the month after. Costs in brackets." }));
+      help: "Money in and out by month. Prepaid lands at order, COD on delivery, GST is paid the month after." }));
   }
 
   function balanceTab(el, d) {
@@ -597,7 +604,7 @@
     const np = g.lines.find((l) => l.key === "net_payable");
     el.append(K.kpis([K.kpi({ id: "fd-gstp", label: "Net GST for the period", num: np ? np.total : null, fmt: (v) => fmt.inr(v), sub: np && +np.total < 0 ? "credit carried forward" : "to pay", help: "Output GST on sales minus the input credit on ads, goods, shipping and fees. Below 0 is credit you carry forward." })]));
     el.append(K.card({ id: "gst", title: "GST ledger", span: 12, body: statement(sec, { pct: false, plKeys: new Set() }),
-      help: "Input credits are in brackets: they come off the GST you collected. Input credit on goods is a simple 18% of the cost of goods sold." }));
+      help: "Input credits (in brackets) come off the GST you collected. Credit on goods is 18% of their cost." }));
   }
 
   /* ------------------------------------------------------------------ Unit economics */
@@ -681,7 +688,7 @@
       const [mode, kind] = pick.split("_");
       const x = ((pm || {})[mode] || {})[kind] || {};
       wfHint.textContent = kind === "rto"
-        ? `No GST owed (${money(x.gst_saved)} saved) · goods back to stock (${money(x.cogs_recovered)} COGS recovered) · loss = forward (${money(x.forward_freight)}) + reverse freight (${money(x.rto_freight)}).`
+        ? `Lost: ${money(x.forward_freight)} + ${money(x.rto_freight)} freight · Saved: ${money(x.gst_saved)} GST, ${money(x.cogs_recovered)} goods`
         : "Costs before GST where it is credited back.";
     };
     const seg = K.seg(CASES.map(([value, label]) => ({ value, label })), pick, (v) => { pick = v; drawWf(); }, { small: true, label: "Case" });
@@ -732,7 +739,7 @@
     const winSeg = K.seg([{ value: "last_14d", label: "Last 14 days" }, { value: "all_time", label: "All time" }], st.ueWin, (v) => { st.ueWin = v; draw(); }, { small: true, label: "Window" });
     const modeSeg = K.seg(modes.map(([v, label]) => ({ value: v, label })), st.ueMode, (v) => { st.ueMode = v; draw(); }, { small: true, label: "Payment mode" });
     el.append(K.card({ id: "ue", title: "One order, by payment mode (as the P&L shows it)", span: 12, body: tableBox, tools: [winSeg.el],
-      help: "Average per real order, shipping as the P&L shows it. RTO cost is the return freight you can expect, so it is an estimate. Meta CAC = Meta spend ÷ real orders." }));
+      help: "Average per real order, as the P&L shows it. RTO cost is an estimate. Meta CAC = Meta spend ÷ real orders." }));
     el.append(K.card({ id: "uewf", title: "Where one order's money goes (actual orders)", span: 12, body: wfBox, tools: [modeSeg.el],
       help: "Price at the top; each cost comes off until what is left after Meta." }));
     draw();
@@ -743,7 +750,7 @@
         h("tbody", null, OUT_ROWS.map(([k, lab, kind]) => h("tr", { class: [(kind === "sub" || kind === "pl") && "fd-sub"] }, h("td", { class: "fd-sl" }, lab),
           ...cases.map(([c]) => { const v = (bo[c] || {})[k]; return h("td", { class: "n num" }, kind === "count" ? fmt.num(v) : kind === "back" ? amount(Math.abs(+v || 0)) : amount(v, { cost: kind === "cost", pl: kind === "pl" })); })))));
       el.append(K.card({ id: "ueout", title: "Delivered vs returned, from real orders", span: 12, body: tw(t),
-        help: "What a delivered order really left and what one return to origin really cost, end to end, from the courier bills. Shipping as the P&L shows it." }));
+        help: "What a delivered order really left, and what one RTO really cost, from the courier bills." }));
     }
   }
 
@@ -805,7 +812,7 @@
     const outSeg = K.seg([{ value: "all", label: "All" }, { value: "delivered", label: "Delivered" }, { value: "rto", label: "RTO" }, { value: "open", label: "On the road" }, { value: "cancelled", label: "Cancelled" }],
       O.outcome, (v) => { O.outcome = v; O.limit = 200; draw(); }, { small: true, label: "Outcome" });
     el.append(K.card({ id: "orders", title: "Every order", span: 12, cls: "fd-ocard",
-      help: "One row per store order with what it really left. Orders on the road are counted at their expected value (est.). Test orders are left out of every total; tick Show test orders to see them.",
+      help: "One row per order with what it really left. Orders on the road are estimates. Test orders are left out of totals.",
       body: h("div", { class: "fd-ob" }, h("div", { class: "fd-filters" }, modeSeg.el, outSeg.el, search, exc), sum, box) }));
     draw();
   }
@@ -863,18 +870,17 @@
       const extra = (rc.reassign_extra_credits || []).reduce((acc, x) => acc + (+x.extra_credit || 0), 0);
       el.append(K.card({ id: "recon", title: "Courier passbook vs the books", span: 12, tools: [badge], body: h("div", { class: "fd-recon" },
         h("div", null, h("h4", null, "Passbook, by category"), kv([...CAT.map(([k, l]) => [l, money(pc[k])]), ["Passbook total", money(rc.passbook_total), "fd-sub"]])),
-        h("div", null, h("h4", null, "What the books carry"), kv([["Booked on real orders", money(rc.booked_on_orders)], ["Not on a real order", money(rc.booked_not_on_a_real_order)],
+        h("div", null, h("h4", null, "What the books carry", rc.units ? K.help(rc.units) : null), kv([["Booked on real orders", money(rc.booked_on_orders)], ["Not on a real order", money(rc.booked_not_on_a_real_order)],
           ["Difference", money(rc.difference), "fd-sub"], ["Still expected (estimates)", money(rc.estimates_on_top)], ["Shipping in the P&L", money(rc.as_the_pnl_shows), "fd-sub"],
-          ["Orders billed / on quotes / estimated", `${fmt.num(rc.orders_billed)} / ${fmt.num(rc.orders_on_shipment_quotes)} / ${fmt.num(rc.orders_estimated)}`]]),
-        h("p", { class: "fd-hint" }, rc.units || "")),
+          ["Orders billed / on quotes / estimated", `${fmt.num(rc.orders_billed)} / ${fmt.num(rc.orders_on_shipment_quotes)} / ${fmt.num(rc.orders_estimated)}`]])),
         h("div", null, h("h4", null, "COD payouts"), kv([["COD on delivered orders", money(cp.cod_delivered)], ["Paid out by the courier", money(cp.cod_payable)],
           ["COD remittance fee", money(cp.deduction)], ["Moved to the courier wallet", money(cp.moved_to_wallet)], ["Sent to the bank", money(cp.remitted)],
           ["Not paid out yet", money(cp.not_yet_paid_out), "fd-sub"], ["Payouts", fmt.num(cp.payouts)]])),
         h("div", null, h("h4", null, "COD fees and disputes"), kv([["Shipped COD orders", fmt.num(rc.cod_orders_shipped)], ["Billed a COD fee", fmt.num(cs.cod_orders_billed_a_fee)],
           ["Average fee billed", money(cs.cod_fee_avg)], ["Disputes rejected by the courier", money(wt.rejected)], ["Disputes accepted", money(wt.accepted)],
           ["Return-leg weight charges", money(wt.return_leg)], ["Under dispute in total", money(wt.total), "fd-sub"]]),
-        extra ? h("p", { class: "fd-hint" }, `AWB re-assignments gave back ${fmt.inrFull(extra)} more than the old AWB's posted charges.`) : null)),
-      help: "Every wallet passbook row is booked once: on its order, or as a charge not tied to a real order. Estimates are what is still to come on orders on the road." }));
+        extra ? h("p", { class: "fd-hint" }, `Re-assigned AWBs gave back ${fmt.inrFull(extra)} extra.`) : null)),
+      help: "Every passbook row is booked once, on its order or as a loose charge. Estimates cover orders on the road." }));
     }
     const cards = [["rto_by_mode", "RTO by payment mode", 6], ["by_mode", "Freight by payment mode", 6], ["by_courier", "By courier", 6], ["by_zone", "By zone", 6],
       ["rto_by_state", "RTO by state", 6], ["by_state", "Freight by state", 6], ["open_orders", "Orders on the road", 12], ["open", "Orders on the road", 12],
@@ -882,9 +888,9 @@
     const known = new Set([...cards.map((c) => c[0]), "avg_last_14d"]);
     for (const [k, v] of Object.entries(s)) if (!known.has(k) && Array.isArray(v)) cards.push([k, humanize(k), 12]);
     K.layout(el, "founder-ship", cards.filter(([k]) => Array.isArray(s[k])).map(([k, title, span]) => K.card({ id: k, title, span, body: genericTable(s[k]),
-      sub: `${s[k].length}`, help: k.startsWith("rto") ? "Counts are shown so a small sample is visible: a rate from a handful of orders can swing a lot." :
-        k === "weight_disputes" ? "Every weight charge from the passbook: rejected means you disputed it and the courier said no; accepted means it was accepted. The owner expects most back." :
-        "Courier charges as the P&L shows them: freight, COD fees billed, weight charges and return freight." })), { edit: false });
+      sub: `${s[k].length}`, help: k.startsWith("rto") ? "Counts are shown because a rate from a few orders can swing a lot." :
+        k === "weight_disputes" ? "Every weight charge from the passbook. Rejected means the courier said no to your dispute." :
+        "Courier charges as the P&L shows them: freight, COD fees, weight charges and return freight." })), { edit: false });
   }
 
   /* ------------------------------------------------------------------ COGS */
@@ -911,9 +917,9 @@
     K.layout(el, "founder-cogs", [
       K.card({ id: "price", title: "Price an order", span: 12, body: priceTool(recipes, ctx), help: "Pick products and how many: goods cost updates automatically. Loose parts with no kit add the packaging cost once." }),
       K.card({ id: "recipes", title: "What is inside each product", span: 12, body: recipes.length ? tw(recT) : h("p", { class: "fd-muted" }, "No recipes yet."),
-        sub: `${recipes.length}`, help: c.editable ? "Edit a product to change how many of each part it holds. Saving rewrites that product's rows in inputs/sku_recipe.csv (a .bak keeps the old file)." : "Read from the report; add inputs/sku_recipe.csv to edit." }),
+        sub: `${recipes.length}`, help: c.editable ? "Edit a product to change how many of each part it holds. The old version is backed up." : "Read only: no recipe file yet." }),
       K.card({ id: "bom", title: "Bill of materials", span: 12, body: bom.length ? tw(bomT) : h("p", { class: "fd-muted" }, "No bill of materials yet."), sub: `${bom.length} parts`,
-        help: "The cost of each part, before GST, from the owner's product sheet (inputs/bom.csv)." }),
+        help: "The cost of each part, before GST, from the owner's product sheet." }),
     ], { edit: false });
   }
 
@@ -929,7 +935,7 @@
           h("button", { type: "button", class: "icon-btn", "aria-label": `Remove ${humanize(x.component)}`, onclick: () => { rows.splice(i, 1); draw(); } }, "×"))),
         h("button", { type: "button", class: "btn line sm", onclick: () => { rows.push({ component: comps.find((cname) => !rows.some((y) => y.component === cname)) || comps[0], qty: 1 }); draw(); } }, "+ Add a part"));
       };
-      b.append(h("p", { class: "fd-muted" }, "How many of each part go into one unit of this product."), list);
+      b.append(h("p", { class: "fd-muted" }, "Parts in one unit of this product."), list);
       draw();
     }, actions: [
       { label: "Cancel" },
@@ -986,7 +992,7 @@
     const rto = S["returns.fallback_rto_rate"] || {};
     const pricing = h("div", { class: "fd-fg" }, num("pricing.prepaid_discount_per_order", "Prepaid discount per order", { hint: "taken off every prepaid order" }),
       num("payment_gateway.fee_pct", "Gateway fee", { pct: true, hint: "on prepaid orders" }),
-      num("platform_fee.fee_pct", "Platform transaction fee", { pct: true, hint: "on the store price of prepaid orders; billed fees win" }));
+      num("platform_fee.fee_pct", "Platform transaction fee", { pct: true, hint: "on prepaid orders; billed fees win" }));
     const shipGst = h("input", { type: "checkbox", checked: S["gst.shipping_rates_include_gst"] ? true : null, "aria-label": "Courier figures include GST" });
     pricing.append(h("label", { class: "fd-chk" }, shipGst, "Courier (passbook) amounts already include 18% GST"));
     const rtoBox = h("div", { class: "fd-fg" },
@@ -1011,7 +1017,7 @@
     drawM(); drawL();
     const eq = S["capital.founder_equity_in"];
     const eqIn = h("input", { class: "field", type: "number", min: "0", step: "1", value: ok(eq) ? eq : "", placeholder: "blank = work it out", "aria-label": "Founder money in" });
-    const capital = h("div", { class: "fd-fg" }, h("label", { class: "fd-f" }, h("span", null, "Founder money in (₹)"), eqIn, h("small", null, "Leave blank and the report works out what you must have put in.")));
+    const capital = h("div", { class: "fd-fg" }, h("label", { class: "fd-f" }, h("span", null, "Founder money in (₹)"), eqIn, h("small", null, "Leave blank to work it out")));
     const form = h("form", { class: "fd-form", onsubmit: (e) => e.preventDefault() });
     const val = (name) => { const i = form.querySelector(`input[name="${name}"]`); if (!i || i.value === "") return null; return i.dataset.pct ? +i.value / 100 : +i.value; };
     const save = h("button", { type: "submit", class: "btn primary" }, "Save settings");
@@ -1030,20 +1036,20 @@
       save.disabled = true;
       try {
         const res = await ctx.api("/api/desk/founder/settings", { method: "POST", body });
-        toast(res.comments_kept ? "Saved. The report is up to date; founder.yaml.bak keeps the old file." : "Saved (the file was rewritten; founder.yaml.bak keeps the old one with its notes).", "ok");
+        toast(res.comments_kept ? "Saved. The report is up to date." : "Saved. The old settings are backed up.", "ok");
         await reload();
       } catch (e) { toast(e.message, "err"); }
       finally { save.disabled = false; }
     });
     const sec = (title, sub, body) => h("section", { class: "fd-fs" }, h("h3", null, title), sub ? h("p", { class: "fd-muted" }, sub) : null, body);
     form.append(
-      sec("Fixed costs a month", "Costs you pay every month whatever you sell. They come off after marketing.", fixed),
+      sec("Fixed costs a month", "Paid every month, whatever you sell", fixed),
       sec("Discounts and fees", null, pricing),
-      sec("Returns", "When too few orders have finished, open orders use these RTO rates.", rtoBox),
-      sec("Other marketing", "Influencers, events and anything that is not Meta.", mBox),
-      sec("Money in", "For the cash flow and balance sheet.", h("div", null, capital, h("h4", { class: "fd-h4" }, "Loans"), lBox)),
-      h("div", { class: "fd-save" }, save, h("span", { class: "fd-muted" }, "Owner only. A copy of the old founder.yaml is kept as founder.yaml.bak.")));
-    el.append(K.card({ id: "settings", title: "Owner settings", span: 12, body: form, help: "Facts only you know. Saving updates founder.yaml in the brand folder and rebuilds the report." }));
+      sec("Returns", "Used until enough orders have finished", rtoBox),
+      sec("Other marketing", "Influencers, events and anything not Meta", mBox),
+      sec("Money in", "For the cash flow and balance sheet", h("div", null, capital, h("h4", { class: "fd-h4" }, "Loans"), lBox)),
+      h("div", { class: "fd-save" }, save, h("span", { class: "fd-muted" }, "Owner only; old settings are backed up")));
+    el.append(K.card({ id: "settings", title: "Owner settings", span: 12, body: form, help: "Facts only you know. Saving rebuilds the report." }));
   }
 
   /* ------------------------------------------------------------------ render */
@@ -1068,7 +1074,7 @@
     if (!d || d.enabled === false) {
       const box = h("div");
       el.append(K.card({ id: "off", title: "Founder mode", span: 12, body: box }));
-      return K.emptyState(box, { art: "box", title: "No founder report", hint: (d && d.why) || "Founder mode is off for this brand." });
+      return empty(box, "No founder report", (d && d.why) || "Founder mode is off for this brand.", "box");
     }
     const body = h("div", { class: "fd-body" });
     const tabs = h("div", { class: "seg fd-tabs", role: "tablist", "aria-label": "Founder views" });

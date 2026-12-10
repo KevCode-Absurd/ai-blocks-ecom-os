@@ -333,7 +333,28 @@ Pick the **goal** (profit per rupee, ROAS or order value) and the **look-back** 
 - **Past campaigns:** each ended campaign is left out, the account rules are rebuilt from the rest, then tried on it: did each rule point the right way, and how much would it have added. This is the realistic size of the gain. The bigger "if Meta fully shifts" number is an upper bound.
 - **Per ad set:** the proposals per ad set, with Apply, Publish and Switch off.
 
-Meta reports spend by state but no sales by state, so location rules use your store's orders by state (after RTO and returns for profit) and are account-wide only. Age, gender and device come from Meta's monthly numbers, so a short look-back counts each month by its share of days; placement is exact to the day.
+Meta reports spend by state but no sales by state, so location rules use your store's orders by state (after RTO and returns for profit) and are account-wide only. Age, gender and device are pulled by day for the last 92 days, so any look-back inside that is exact to the day; an older look-back counts each month by its share of days. Placement is exact to the day.
+
+### Set up a value rule set {#valuerules-setup}
+
+The app makes the rules; Meta's tools cannot create the set itself, so you make it once in Ads Manager. **Attach** on a campaign opens these steps one at a time:
+
+1. **Open Ads Manager.** The button opens your ad account.
+2. **Make the set.** Advertising settings, Value rules, Create. Add each rule from the sheet, in the same order (Meta uses the first rule that matches).
+3. **Copy its ID.** The number under the set's name.
+4. **Paste it.** The app checks it looks right.
+5. **Verify.** The app asks for your yes, attaches the set to every ad set that can take it, and shows what changed.
+
+An ad set with a ROAS goal or a bid cap cannot take a value rule set; the app skips it and says so.
+
+## Connections {#connections}
+
+Settings, Connections lists every service the app can use: Meta, Conversions API, Google Ads, Shopify, Metabase, Shiprocket, Search Console and GA4, Klaviyo, WhatsApp, email, Slack, Teams, Gemini, OpenAI, PageSpeed, Firecrawl and Clarity.
+
+- **Set up** opens a short dialog: one step a screen, Back and Next, a box to paste into, then **Verify**.
+- **Verify** really checks: it reads your Meta ad account name, your Shopify shop, a Klaviyo list, and so on. Slack and Teams are only checked for shape, since a real check would post a message.
+- Keys are saved in the brand's own file on this computer and never shown again. **Edit** lets you replace one; leave a box empty to keep what is saved.
+- Anywhere in the app that needs a connection shows the same **Set up** button.
 
 ## Ad Analytics {#ad-analytics}
 

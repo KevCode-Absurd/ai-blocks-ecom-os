@@ -102,3 +102,7 @@
 .apv-rep { display:grid; gap:var(--sp-3); }
 .apv-rep .apv-kv { margin:0; }
 .apv-acts { display:flex; gap:var(--sp-2); flex-wrap:wrap; }
+/* PRD 25: one Set up button per channel */
+.apv-setup { list-style:none; margin:0; padding:0; display:grid; }
+.apv-setup li { display:grid; grid-template-columns:minmax(0, 1fr) auto auto; align-items:center; gap:var(--sp-3); padding:8px 0; border-bottom:1px solid var(--line); }
+.apv-setup li:last-child { border-bottom:0; }

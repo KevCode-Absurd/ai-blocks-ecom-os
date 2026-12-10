@@ -416,3 +416,19 @@ textarea.field { height:auto; padding:9px 11px; line-height:1.5; }
 .k-fs-head p { margin:2px 0 0; font:400 12px/1.35 var(--sans); }
 .k-fs-acts { display:flex; align-items:center; gap:10px; }
 .k-fs-body { flex:1 1 auto; overflow:auto; padding:16px; }
+
+/* K.chart: a line chart with "Edit chart" (PRD 25) */
+.k-chart { display:flex; flex-direction:column; gap:8px; }
+.k-chart-bar { display:flex; justify-content:flex-end; }
+.k-chart-edit { position:relative; }
+.k-chart-edit > summary { list-style:none; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:none; color:var(--muted); }
+.k-chart-edit > summary::-webkit-details-marker { display:none; }
+.k-chart-edit > summary:hover, .k-chart-edit[open] > summary { color:var(--text); }
+.k-chart-edit > summary svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.7; }
+.k-chart-menu { position:absolute; right:0; top:calc(100% + 6px); z-index:30; min-width:200px; max-height:320px; overflow:auto; padding:8px;
+  background:var(--surface, var(--bg)); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.12); display:flex; flex-direction:column; gap:2px; }
+.k-chart-mh { font-size:12px; color:var(--muted); padding:2px 6px 6px; }
+.k-chart-opt { display:flex; align-items:center; gap:8px; padding:6px; border-radius:6px; font-size:13px; cursor:pointer; }
+.k-chart-opt:hover { background:var(--s1, rgba(0,0,0,.04)); }
+.k-chart-opt input:disabled + span { color:var(--muted); }
+.k-chart-menu .btn.text { align-self:flex-start; margin-top:4px; }

@@ -235,7 +235,7 @@ def test_renders_the_contract_fixture():
     for p in ("segment=all", "target=roas", "window=3", "horizon=28"):
         assert p in call["path"], call["path"]
     # the headline sentence, the blocks, the metric header
-    assert HEADLINE in out["text"]
+    assert HEADLINE not in out["text"] and "Together they explain 31%" in out["text"]   # the long sentence sits behind an (i)
     for id_ in ("or-es-head", "or-es-watch", "or-es-combos", "or-es-singles", "or-es-scatter", "or-es-cmp"):
         assert id_ in out["cards"], id_
     tk = out["takeaways"][-1]
@@ -359,7 +359,7 @@ def test_renders_the_basic_view():
     for id_ in ("or-es-combos", "or-es-singles"):          # the fitted view stays under Advanced
         assert id_ not in out["cards"], id_
     t = out["text"]
-    assert out["takeaways"][-1]["headline"] == BASIC_HEAD
+    assert out["takeaways"][-1]["headline"] is None and out["takeaways"][-1]["say"] == BASIC_HEAD   # long: behind the (i)
     assert "Higher is better" in t and "No clear link" in t and "+0.31" in t and "why?" in t
     assert "Click-through rate 0.80% or less" in t and "Cost per add to cart above ₹1,100" in t
     assert "63%" in t and "2 red flags" in t and "Held on newer ads." in t
@@ -375,8 +375,8 @@ def test_renders_the_basic_view():
 
 # ------------------------------------------------------------------------------- how far plays got (% viewed)
 
-DEPTH_FEATS = [{"id": "p25_rate", "label": "Plays watched to 25%"}, {"id": "p50_rate", "label": "Plays watched to 50%"},
-               {"id": "p75_rate", "label": "Plays watched to 75%"}]
+DEPTH_FEATS = [{"id": "p25_rate", "label": "Watched 25% of video"}, {"id": "p50_rate", "label": "Watched 50% of video"},
+               {"id": "p75_rate", "label": "Watched 75% of video"}]
 DEPTH_BODY = r"""
 (async () => {
   const out = {};
@@ -408,30 +408,30 @@ def test_video_depth_not_pulled_says_so_instead_of_zero():
     out = _depth_run(ans)
     for view in ("basic", "advanced"):
         t = out[view]
-        assert "Plays watched to 25%" in t and "Plays watched to 75%" in t, view
+        assert "Watched 25% of video" in t and "Watched 75% of video" in t, view
         assert "Not pulled yet" in t, view
     # outside the video segment nothing is said about it
     other = {**ans, "data": {**ans["data"], "video_depth": {**ans["data"]["video_depth"], "applies": False}}}
     out = _depth_run(other)
-    assert "Not pulled yet" not in out["basic"] and "Plays watched to 25%" not in out["advanced"]
+    assert "Not pulled yet" not in out["basic"] and "Watched 25% of video" not in out["advanced"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_video_depth_row_and_the_low_completion_flag():
-    row = {"feature": "p75_rate", "label": "Plays watched to 75%", "stage": "video", "stage_label": "Video", "unit": "pct",
+    row = {"feature": "p75_rate", "label": "Watched 75% of video", "stage": "video", "stage_label": "Video", "unit": "pct",
            "rho": 0.27, "p": 0.001, "n": 180, "better": "higher", "link": "moderate", "surprise": None,
            "line": "Those with more plays watched to 75% tend to earn a higher ROAS later (moderate link, +0.27).",
            "bad_edge": 0.08, "bad_side": "below", "quartiles": _Q}
-    fixed = {"feature": "p75_rate", "label": "Plays watched to 75%", "unit": "pct", "better": "higher", "side": "below",
-             "cut": 0.08, "rho": 0.27, "fixed": True, "text": "Plays watched to 75% 8.0% or less (bottom quarter, always checked)"}
+    fixed = {"feature": "p75_rate", "label": "Watched 75% of video", "unit": "pct", "better": "higher", "side": "below",
+             "cut": 0.08, "rho": 0.27, "fixed": True, "text": "Watched 75% of video 8.0% or less (bottom quarter, always checked)"}
     basic = {**BASIC, "correlations": [*BASIC["correlations"], row],
              "flags": {**BASIC["flags"], "rule": [*BASIC["flags"]["rule"], fixed]}}
     ans = {**FULL_BASIC, "basic": basic, "data": {**FULL_BASIC["data"], "video_depth": {
         "pulled": True, "since": "2026-12-01", "features": DEPTH_FEATS, "units_with_data": 180, "applies": True}}}
     out = _depth_run(ans)
     t = out["basic"]
-    assert "Plays watched to 75%" in t and "+0.27" in t
-    assert "Plays watched to 75% 8.0% or less (bottom quarter, always checked)" in t
-    assert "Too few yet" in t and "Plays watched to 25%" in t        # pulled, but not enough ads with it yet
+    assert "Watched 75% of video" in t and "+0.27" in t
+    assert "Watched 75% of video 8.0% or less (bottom quarter, always checked)" in t
+    assert "Too few yet" in t and "Watched 25% of video" in t        # pulled, but not enough ads with it yet
     assert "Not pulled yet" not in t
     assert "\u2014" not in t                    # no em dashes

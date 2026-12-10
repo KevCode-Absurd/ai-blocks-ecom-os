@@ -24,7 +24,9 @@
   const KIND = { geo_holdout: "Geo holdout", conversion_lift: "Meta Conversion Lift", time_split: "On/off time split" };
   const STATE = { planned: "Planned", running: "Running", finished: "Finished", cancelled: "Cancelled" };
   const STATE_KIND = { planned: "line", running: "attention", finished: "good", cancelled: "neutral" };
-  const st = { plan: "geo" };   // the test the designer shows; kept while moving between screens
+  const st = { plan: "geo", tab: "estimate" };   // the test the designer shows and the open tab; kept while moving between screens
+  const TABS = [{ value: "estimate", label: "Estimate" }, { value: "evidence", label: "Evidence" }, { value: "test", label: "Test" }];
+  const TAB_OF = { methods: "estimate", true: "estimate", organic: "estimate", daily: "evidence", dips: "evidence", design: "test", tests: "test", record: "test" };
   const whyText = (w) => (w ? { title: w.label, body: [w.what, w.why].filter(Boolean).join(" ") } : null);
   const sec = (title, ...kids) => h("section", { class: "dr-sec" }, title ? h("h3", null, title) : null, ...kids);
   const para = (t) => (t ? h("p", null, t) : null);
@@ -61,9 +63,9 @@
       say: `Best estimate ${x2(e.iroas)} in sales per ₹1 (likely ${range(e)}), against ${x2(rv.meta_roas_30d)} Meta claims${ok(be) ? ` and break-even ${x2(be)}` : ""}.`,
       numbers: [
         { id: "lf-iroas", label: "Incremental ROAS", value: x2(e.iroas), sub: `90% ${range(e)}`,
-          help: { title: "Incremental ROAS", body: `Store sales that would not have come without the ads, per ₹1 of spend. From ${e.label || "history"}. ${e.label_note || ""}` } },
+          help: { title: "Incremental ROAS", body: `Store sales the ads caused, per ₹1 of spend. From ${e.label || "history"}. ${e.label_note || ""}` } },
         { id: "lf-meta", label: "Meta claims", value: x2(rv.meta_roas_30d), delta: vsMeta, good: "none", deltaTitle: "the best estimate against Meta's claim", sub: "30 days",
-          help: "Purchase value Meta credits to its ads ÷ spend. It counts every buyer who saw or clicked an ad, even ones who would have bought anyway. The arrow: the best estimate against this claim." },
+          help: "Purchase value Meta credits to its ads ÷ spend, counting buyers who would have bought anyway. The arrow: the best estimate against it." },
         vsBe !== null ? { id: "lf-be", label: K.term("be"), value: x2(be), delta: vsBe, deltaTitle: "the best estimate against break-even", sub: "estimate vs b/e",
           help: "The ROAS where ad spend pays for itself in gross profit. The arrow: the best estimate against it." } : null,
         ok(rg.baseline_share) ? { id: "lf-org", label: "Would come anyway", value: pct0(rg.baseline_share), sub: `${pct0(rg.baseline_share_low)}–${pct0(rg.baseline_share_high)} of orders`,
@@ -89,7 +91,7 @@
         label: what === "spend" ? "Meta spend by day with a 7-day average" : "Store orders by day with a 7-day average" });
     const seg = K.seg([{ value: "spend", label: "Spend" }, { value: "orders", label: "Orders" }], what, (v) => { what = v; draw(); }, { small: true, label: "Series" });
     const card = K.card({ id: "daily", title: "Spend and orders by day", span: 6, body: box, tools: [seg.el], sub: `${sd.length} days`,
-      help: "Daily Meta spend or store orders, with a 7-day average and a ±1 sd band. A sharp dip in spend is a natural experiment: if orders hold up, the ads were adding less." });
+      help: "Daily spend or orders with a 7-day average. A sharp spend dip is a natural experiment: if orders hold, the ads added less." });
     if (sd.length < 2) K.emptyState(box, { art: "chart", title: "Not enough days yet" }); else draw();
     return card;
   }
@@ -188,7 +190,7 @@
       h("li", null, h("i", { class: "lf-k zone" }), "Pays back"));
     const why = h("ul", { class: "lf-why" }, rows.filter((r) => r.why).map((r) => h("li", null, K.label(r.name, r.why))));
     const card = K.card({ id: "methods", title: "Incremental ROAS by method", span: 12, hero: true, sub: "90% ranges", cls: "lf-lead",
-      help: { title: "Incremental ROAS by method", body: "Each row is one way to estimate the sales the ads cause per ₹1. The dot is the estimate, the bar its likely range. Right of the dashed line, ads pay for themselves." },
+      help: { title: "Incremental ROAS by method", body: "Each row estimates the sales the ads cause per ₹1. Dot: estimate. Bar: likely range. Right of the dashed line, ads pay back." },
       tools: [tableBtn], body: (b) => b.append(h("div", { class: "lf-top" }, legend, why), box) });
     requestAnimationFrame(paint);
     if ("ResizeObserver" in window) { let w = 0; new ResizeObserver((en) => { const nw = Math.round(en[0].contentRect.width); if (Math.abs(nw - w) > 2) { w = nw; paint(); } }).observe(box); }
@@ -203,14 +205,14 @@
     window.UI.modal({
       title: `Use incrementality factor ${(+sug).toFixed(2)}?`,
       body(el) {
-        el.append(h("p", null, `True ROAS will show as Meta ROAS × ${(+sug).toFixed(2)} wherever a screen reads the factor. `
-          + `It comes from: ${d.estimate.label} (${CONF[d.estimate.confidence] || ""}).`),
-        d.estimate.method !== "test" ? h("p", { class: "lf-warn" }, "This is an estimate from history, not a test. A test read-out is a safer base.") : null,
+        el.append(h("p", null, `True ROAS = Meta ROAS × ${(+sug).toFixed(2)} on every screen.`,
+          K.help({ title: "Where it comes from", body: `${d.estimate.label} (${CONF[d.estimate.confidence] || ""}). Screens that read the factor change.` })),
+        d.estimate.method !== "test" ? h("p", { class: "lf-warn" }, "From history, not a test.", K.help("A test read-out is a safer base for the factor.")) : null,
         h("label", { class: "lf-fl" }, h("span", null, "Why"), why));
       },
       actions: [{ label: "Cancel" }, { label: "Use this factor", kind: "primary", onClick: async () => {
         const r = await ctx.api("/api/lift/factor", { method: "POST", body: { value: sug, why: why.value.trim(), source: d.estimate.label } });
-        window.UI.toast(`Factor ${r.factor.value} saved in ${r.file}.`, "ok");
+        window.UI.toast(`Factor ${r.factor.value} saved.`, "ok");
         reload();
       } }],
     });
@@ -258,14 +260,14 @@
         label: `${pct0(r.baseline_share)} of ${fmt.num(r.orders)} orders would come with Meta at zero` });
     const wr = whyText((d.why || {}).regression) || { title: "Regression", body: "" };
     return K.card({ id: "organic", title: "Orders that come without Meta", span: 6, cls: "lf-org", sub: "Upper bound for the ads",
-      help: { title: wr.title, body: `${wr.body} An upper bound for the ads: budgets usually rise when sales are already good, so the model can give the ads credit for demand that was coming anyway.` },
+      help: { title: wr.title, body: `${wr.body} An upper bound: budgets rise when sales are already good, so the ads may get extra credit.` },
       tools: [K.chip(CONF[r.confidence] || "—", CONF_KIND[r.confidence] || "line")],
       body: (b) => b.append(donut,
         K.stats([
           { label: "Range", value: `${pct0(r.baseline_share_low)}–${pct0(r.baseline_share_high)}`, help: "The likely range for the organic share (90%)." },
           { label: "iROAS", value: x2(r.iroas), help: `Orders per ₹ × the average order value ${fmt.inr(r.aov)}. Range ${range(r)}. From revenue directly: ${x2(r.iroas_revenue)}.` },
           { label: "Orders per ₹1L a day", value: fmt.num(r.orders_per_lakh), help: `Extra store orders for each ₹1 lakh of daily spend. Range ${fmt.num(r.orders_per_lakh_low)} to ${fmt.num(r.orders_per_lakh_high)}.` },
-          { label: "Fit", value: ok(r.r2) ? `R² ${(+r.r2).toFixed(2)}` : "—", help: `How much of the day-to-day swing in orders the model explains, over ${fmt.num(r.n)} days. Carry-over to the next day: ${pct0(r.adstock)}. ${r.rule || ""}` },
+          { label: "Fit", value: ok(r.r2) ? `R² ${(+r.r2).toFixed(2)}` : "—", help: `Share of the daily swing in orders the model explains, over ${fmt.num(r.n)} days. Carry-over: ${pct0(r.adstock)}.` },
         ])) });
   }
 
@@ -283,7 +285,7 @@
         ok(ne.iroas_revenue) ? para(`Straight from revenue the pooled iROAS is ${x2(ne.iroas_revenue)} (${x2(ne.low_revenue)} to ${x2(ne.high_revenue)}): revenue swings much more day to day than orders.`) : null));
     const box = h("div");
     const card = K.card({ id: "dips", title: "Natural experiments", span: 12, cls: "lf-dips", help: whyText((d.why || {}).natural),
-      sub: ok(ne.iroas) ? `${ne.n} dips · ${fmt.inr(ne.spend_not_spent)} not spent · about ${fmt.num(ne.orders_lost)} orders lost` : null,
+      sub: ok(ne.iroas) ? `${ne.n} dips · ${fmt.inr(ne.spend_not_spent)} not spent` : null,
       tools: [K.chip(CONF[ne.confidence] || "No estimate", CONF_KIND[ne.confidence] || "line"), P.length ? K.details({ title: "Every spend dip", sub: `${P.length} dips found in the history`, body: table }, "All dips") : null].filter(Boolean),
       body: box });
     if (!P.length) { K.emptyState(box, { art: "search", title: "No clear spend dips found yet" }); return card; }
@@ -385,7 +387,7 @@
     const segP = K.seg(PLANS, st.plan, (v) => { st.plan = v; paint(); }, { small: true, label: "Test" });
     const card = K.card({ id: "design", title: "Test designer", span: 12, cls: "lf-design",
       sub: "Smallest effect each test can see",
-      help: { title: "Three ways to measure", body: "Sized from your own daily orders. Each line is the minimum detectable effect for a test of that length: under the target line, the test can settle the question. Each is a proposal: the agent changes nothing in Meta." },
+      help: { title: "Three ways to measure", body: "Each line is the smallest effect a test of that length can see. Under the target line, it settles the question. Proposals only." },
       tools: [segP.el],
       body: (b) => b.append(form, h("div", { class: "lf-dz" }, chartBox, side)) });
     requestAnimationFrame(paint);
@@ -427,13 +429,13 @@
       if (kind.value === "conversion_lift") body.meta_result = { iroas: mi.value, low: ml.value, high: mh.value, lift_pct: mlift.value ? +mlift.value / 100 : "" };
       try {
         const r = await ctx.api("/api/lift/test", { method: "POST", body });
-        window.UI.toast(`Test ${r.test.id} saved in ${r.file}.`, "ok");
+        window.UI.toast(`Test ${r.test.id} saved.`, "ok");
         reload();
       } catch (e) { window.UI.toast(e.message, "err"); save.disabled = false; }
     });
     show();
     return K.card({ id: "record", title: "Record a test", span: 12, cls: "lf-recc",
-      help: "Write down a test you set up or ran. Nothing changes in Meta. It is saved to inputs/lift_tests.yaml in the brand folder (the old file kept as .bak). The read-out runs once the end date is in the data.",
+      help: "Write down a test you set up or ran. Nothing changes in Meta. The read-out runs once the end date is in the data.",
       body: h("div", { class: "lf-form" }, fl("kind", "Kind", kind), fl("start", "From", start), fl("end", "To", end), ...geoF, ...tsF, ...clF,
         fl("saved", "Spend not spent (₹)", saved), fl("note", "Note", note), h("div", { class: "lf-act" }, save)) });
   }
@@ -460,7 +462,7 @@
         ro);
     };
     return K.card({ id: "tests", title: "Your tests", span: 12, sub: `${ts.length} recorded`,
-      help: "A finished geo test is read with difference in differences and a 7-day block bootstrap; a time split compares on and off days; a Conversion Lift study shows Meta's own numbers.",
+      help: "Geo tests: difference in differences. Time splits: on days against off days. Conversion Lift: Meta's own numbers.",
       body: h("ul", { class: "lf-tl" }, ts.slice().reverse().map(item)) });
   }
 
@@ -475,15 +477,25 @@
       return;
     }
     const act = {
-      plan: () => { const c = el.querySelector('[data-card="design"]'); if (c) { c.scrollIntoView({ behavior: "smooth", block: "start" }); c.querySelector(".k-seg button")?.focus({ preventScroll: true }); } },
+      plan: () => { if (act.show) act.show("test"); const c = el.querySelector('[data-card="design"]'); if (c) { c.scrollIntoView({ behavior: "smooth", block: "start" }); c.querySelector(".k-seg button")?.focus({ preventScroll: true }); } },
       factor: () => confirmFactor(d, ctx, reload),
     };
     el.append(takeaway(d, act));
-    K.layout(el, "lift", [methodsCard(d), trueCard(d, ctx, reload), organicCard(d), dailyCard(d), dipsCard(d), designCard(d, ctx),
+    // one main thing at a time: the estimate leads; the evidence and the tests sit behind tabs
+    const seg = K.seg(TABS, st.tab, (v) => show(v), { small: true, label: "Show" });
+    el.append(h("div", { class: "lf-tabs" }, seg.el));
+    const lay = K.layout(el, "lift", [methodsCard(d), trueCard(d, ctx, reload), organicCard(d), dailyCard(d), dipsCard(d), designCard(d, ctx),
       testsCard(d, ctx, reload), recordCard(d, ctx, reload)].filter(Boolean));
+    const show = (v) => {
+      st.tab = v;
+      if (seg.get && seg.get() !== v && seg.set) seg.set(v);
+      (lay.grid || el).querySelectorAll("[data-card]").forEach((c) => { c.hidden = (TAB_OF[c.dataset.card] || "estimate") !== v; });
+    };
+    act.show = show;
+    show(st.tab);
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "lift", label: "Lift", icon: ICON, render, keywords: "incrementality holdout geo test conversion lift iroas true roas baseline organic",
-    about: "How many store sales Meta's ads really cause per ₹1 (incremental ROAS), against what Meta claims and break-even, and how to test it. Proposals only: nothing here changes Meta." });
+    about: "Store sales Meta's ads really cause per ₹1, against Meta's claim and break-even. Nothing here changes Meta." });
 })();

@@ -19,7 +19,7 @@
 
   /* PRD-21 T12: opening Overall Brand reads only its numbers. The Brand Brain and coherence pulse (a cross-desk read)
      loads when the owner clicks Check; nothing here pulls from Meta or runs the agents. */
-  const CUR = { tk: null, d: null };
+  const CUR = { tk: null, d: null, redraw: null };
   function checkBtn(ctx, label) {
     return h("button", { type: "button", class: "btn text sm", title: "Read Brand Brain and coherence now (files on this computer only)",
       onclick: (ev) => { ev.stopPropagation(); ev.currentTarget.disabled = true; if (CUR.tk && CUR.tk.isConnected) fillPulse(ctx, CUR.d, CUR.tk, null); } }, label);
@@ -236,7 +236,7 @@
       loading: false,   // the pulse is read on demand (checkBtn), so the numbers never wait on it
       verdict,
       status,
-      say: sayParts.join(" · ") || "Overall Brand executive view across store revenue, paid media, and net profit.",
+      say: sayParts.join(" · ") || "Store sales, ad spend and profit in one view.",
       metricsKey: "brand-overview",
       catalog: resolvedCatalog,
       defaults: [
@@ -288,10 +288,9 @@
 
         const acts = isGoogleOff
           ? h("span", { class: "bov-ch-acts" },
-            h("a", { class: "btn line sm", href: "#google-overview" }, "Connect"),
-            h("a", { class: "btn line sm", href: "#control-center/sync" }, "Upload CSV"))
+            K.setup.button("google_ads", { onDone: () => CUR.redraw && CUR.redraw() }))
           : (ch.id === "ga4" && !d.ga4?.connected
-            ? h("span", { class: "bov-ch-acts" }, h("a", { class: "btn line sm", href: "#control-center/sync" }, "Set up GA4"))
+            ? h("span", { class: "bov-ch-acts" }, K.setup.button("google", { onDone: () => CUR.redraw && CUR.redraw() }))
             : null);
 
         return h("tr", null,
@@ -301,7 +300,7 @@
           h("td", { class: "n num" }, revCell),
           h("td", { class: "n num" }, roasCell),
           h("td", { class: "n num" }, ordCell),
-          h("td", { class: "bov-note-cell" }, h("div", { class: "bov-note-inner" }, h("span", null, ch.note || ""), acts)));
+          h("td", { class: "bov-note-cell" }, h("div", { class: "bov-note-inner" }, ch.note ? K.help(ch.note) : null, acts)));
       })));
 
     const ga4 = d.ga4 || {};
@@ -331,7 +330,7 @@
       id: "bov-channels",
       title: "Channel Comparison Matrix",
       span: 12,
-      help: "Side-by-side truth across Store orders, Meta Ads, Google Ads, GA4 web analytics, and other paid channels. Unconnected channels stay blank instead of guessing.",
+      help: "Store, Meta, Google Ads and GA4 side by side. Channels not connected stay blank.",
       tools: [gChip, h("a", { class: "btn line sm", href: "#mix" }, "Channels mix ->")],
       body: h("div", null, h("div", { class: "bov-tw" }, tbl), strip),
     });
@@ -365,15 +364,26 @@
         });
         return;
       }
-      const lines = [
-        { name: "Store Revenue", color: "var(--c1)", area: true, points: S.map((r) => ({ x: r.date, y: r.store_revenue })) },
-        { name: "Total Ad Spend", color: "var(--s5)", points: S.map((r) => ({ x: r.date, y: r.total_spend })) },
-        { name: "Meta Spend", color: "var(--s3)", points: S.map((r) => ({ x: r.date, y: r.meta_spend })) },
+      const pts = (k) => S.map((r) => ({ x: r.date, y: r[k] }));
+      const catalog = [
+        { id: "store_revenue", name: "Store Revenue", color: "var(--c1)", points: pts("store_revenue"), fmt: (v) => fmt.inr(v) },
+        { id: "total_spend", name: "Total Ad Spend", color: "var(--s5)", points: pts("total_spend"), fmt: (v) => fmt.inr(v) },
+        { id: "meta_spend", name: "Meta Spend", color: "var(--s3)", points: pts("meta_spend"), fmt: (v) => fmt.inr(v) },
+        { id: "meta_revenue", name: "Meta Revenue", color: "var(--c2)", points: pts("meta_revenue"), fmt: (v) => fmt.inr(v) },
       ];
       if (d.google_connected && S.some((r) => ok(r.google_spend) && +r.google_spend > 0)) {
-        lines.push({ name: "Google Spend", color: "var(--pos)", points: S.map((r) => ({ x: r.date, y: r.google_spend })) });
+        catalog.push({ id: "google_spend", name: "Google Spend", color: "var(--pos)", points: pts("google_spend"), fmt: (v) => fmt.inr(v) });
       }
-      UI.charts.line(box, lines, {
+      catalog.push(
+        { id: "store_orders", name: "Store Orders", points: pts("store_orders"), fmt: (v) => fmt.num(v) },
+        { id: "blended_mer", name: "Blended MER", points: pts("blended_mer"), fmt: (v) => fmt.roas(v, { exact: true }) },
+        { id: "ga4_sessions", name: "GA4 Sessions", points: pts("ga4_sessions"), fmt: (v) => fmt.num(v) }
+      );
+      K.chart(box, {
+        key: "brand-trend",
+        catalog,
+        defaults: ["store_revenue", "total_spend", "meta_spend"],
+        max: 3,
         yFmt: (v) => fmt.inr(v),
         height: 260,
         label: "Store sales vs ad spend by day",
@@ -393,7 +403,7 @@
       sub: `${S.length}d`,
       span: 12,
       hero: true,
-      help: "Daily store revenue compared against combined paid ad spend, or daily Blended MER against break-even.",
+      help: "Daily store sales against all ad spend, or daily blended MER against break-even.",
       tools: [seg.el],
       body: box,
     });
@@ -455,7 +465,7 @@
       title: "Business Ledger Pulse",
       sub: scope,
       span: 12,
-      help: "Full store accounting after GST, COGS, shipping, RTO losses, payment fees, ads, and fixed opex.",
+      help: "Store accounts after GST, COGS, shipping, RTO, payment fees, ads and fixed costs.",
       tools: [links],
       body: grid,
     });
@@ -487,7 +497,7 @@
         metric: gState === "connected" ? (ok(g.roas) ? `${fmt.roas(g.roas, { exact: true })} ROAS` : (ok(g.spend) ? fmt.inr(g.spend) : "Connected")) : "Not connected",
         sub: gState === "connected"
           ? (ok(g.spend) ? `Spend ${fmt.inr(g.spend)} · ${fmt.num(g.clicks || 0)} clicks` : "Search, PMax & Shopping configured")
-          : (gState === "ga4_only" ? `${fmt.num(d.ga4?.search_bridge?.sessions || 0)} GA4 search sessions` : "Connect API or upload Google Ads CSV"),
+          : (gState === "ga4_only" ? `${fmt.num(d.ga4?.search_bridge?.sessions || 0)} GA4 search sessions` : "Not set up yet"),
         cta: gState === "connected" ? "Open Google Ads ->" : "Set up Google Ads ->",
       },
       {
@@ -551,7 +561,7 @@
       title: "Your desks",
       sub: "6 connected desks",
       span: 12,
-      help: "One tap into each part of AI Blocks D2C OS: Meta ads, Google ads, creative, SEO, landing pages and the Brand Brain.",
+      help: "One tap into each desk: Meta, Google, creative, ads manager, profit and Brand Brain.",
       body: grid,
     });
   }
@@ -578,7 +588,7 @@
         h("div", { class: "bov-coffee-sub num" },
           topWin
             ? `Spend ${fmt.inr(topWin.spend)} · Est. profit ${fmt.inr(topWin.profit, { sign: true })} (${Math.round((topWin.spend_share || 0) * 100)}% share)`
-            : "Once synced, your highest-profit campaign & creative format appear here."),
+            : "Your best campaign shows here after a sync."),
         h("div", { class: "bov-coffee-acts" },
           h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale →"),
           h("a", { class: "btn xs line", href: "#brand-structure" }, "Structure Tree"))),
@@ -591,7 +601,7 @@
         h("div", { class: "bov-coffee-sub num" },
           topLeak
             ? `Spent ${fmt.inr(topLeak.spend)} below ${fmt.roas(be)} b/e · Est. drag ${fmt.inr(topLeak.profit, { sign: true })}`
-            : `Every tracked campaign is beating your ${fmt.roas(be)} break-even floor.`),
+            : `All campaigns beat ${fmt.roas(be)} break-even.`),
         h("div", { class: "bov-coffee-acts" },
           topLeak
             ? h("button", {
@@ -613,7 +623,7 @@
           ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
               h("span", { title: m.title }, m.title),
               h("a", { class: "btn xs line", href: "#board" }, "Open"))))
-          : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing is waiting. Desks post new cards to the Board." : "Open the Board to see what is waiting."),
+          : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing is waiting." : "Open the Board to see what is waiting."),
         h("div", { class: "bov-coffee-acts" },
           h("a", { class: "btn xs line", href: "#board" }, "Open Board →"))));
   }
@@ -639,7 +649,7 @@
     el.replaceChildren();
     el.classList.add("bov");
     K.pageInfo({
-      body: "Executive brand view across store revenue, Meta Ads, Google Ads, GA4 analytics, Founder P&L, Brand Brain, and Cross-Domain Coherence.",
+      body: "Store sales, ad spend and profit across every channel, in one view.",
       more: "mer",
     });
 
@@ -649,7 +659,7 @@
     const lastData = ctx.brand && ctx.brand.data_to;
     if (revNow === 0 && spendNow === 0 && lastData && lastData !== "None") {
       el.append(h("div", { class: "bov-stale-banner" },
-        h("span", null, `No synced rows yet in this date range  -  latest warehouse truth is through ${fmt.date(lastData, { year: true })}.`),
+        h("span", null, `No data in this range. Data runs to ${fmt.date(lastData, { year: true })}.`),
         h("div", { style: { display: "flex", gap: "8px" } },
           h("button", {
             type: "button", class: "btn xs primary",
@@ -661,6 +671,7 @@
           h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now →"))));
     }
 
+    CUR.redraw = () => render(el, ctx);
     const tk = buildTakeaway(d, ctx);
     CUR.tk = tk; CUR.d = d;
     el.append(tk);
@@ -715,6 +726,6 @@
     render,
     dates: true,
     keywords: "brand executive summary blended mer poas store revenue meta google ga4 founder",
-    about: "Executive overview across store truth, Meta Ads, Google Ads, GA4, Founder P&L, and all 6 OS desks.",
+    about: "Store sales, ad spend and profit across every channel, in one view.",
   });
 })();

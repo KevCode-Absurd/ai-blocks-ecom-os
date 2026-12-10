@@ -7,8 +7,8 @@
    Places and tabs (PRD-21 section 7):
      Board            Board, Agents, Always-on, Approval channels
      Meta Ads         Overview, Ads Manager, Ad Analytics, Launch & Playbooks, Budget & Pacing, Signals & CAPI, Account History
-     Google Ads       Overview, Keywords & Negatives, Feed & Bidding Audit
-     Creative Studio  Static, Video, Influencers & UGC, Google Ad Copy
+     Google Ads       Overview, Keywords & Negatives, Feed & Bidding Audit, Ad Copy
+     Creative Studio  Static, Video, Influencers & UGC
      SEO & AEO, Landing Pages & CRO, Retention, Experiments    as before
      Profit & Costs   Campaign Profit, Founder P&L, Unit Costs, Input Costs, Shipping & RTO, Stock & Reorder
      Brand Brain      Brand files, Coherence, Memory & Lessons, Evals
@@ -78,6 +78,7 @@
     lift: { js: "screens/lift.js", css: "screens/lift.css" },
     // Settings
     setup: { js: "screens/setup.js", css: "screens/setup.css" },
+    connections: { js: "screens/connections.js", css: "screens/connections.css" },
     sources: { js: "screens/sources.js", css: "screens/sources.css" },
     data: { js: "screens/data.js", css: "screens/data.css" },
     rules: { js: "screens/rules.js", css: "screens/rules.css" },
@@ -118,10 +119,10 @@
         return (d && d.counts && d.counts.proposed) || 0;
       },
       tabs: [
-        { id: "board", label: "Board", fallback: "actions", hint: "Every proposal as a card: drag it, open it for the evidence and undo, and approve or reject. Desks post cards here; they have no approve buttons of their own.", keywords: "board kanban cards proposals approve reject queue actions inbox waiting" },
-        { id: "agent-os", label: "Agents", hint: "The agent roster: who does what, which model each uses and when it runs.", keywords: "agents roster models schedules specialists orchestrator comms" },
-        { id: "agent", label: "Always-on", hint: "The always-on agent: what wakes it next, quiet hours, its runs and the morning brief.", keywords: "always on agent watchers schedule digest runs timers" },
-        { id: "approvals", label: "Approval channels", hint: "How cards reach you for a yes (email, Slack, WhatsApp, Teams), what was sent, and what came back.", keywords: "approvals email slack whatsapp outbox digest channels reply" },
+        { id: "board", label: "Board", fallback: "actions", hint: "Every proposal as a card. Approve or reject.", keywords: "board kanban cards proposals approve reject queue actions inbox waiting" },
+        { id: "agent-os", label: "Agents", hint: "Which agent does what, and when.", keywords: "agents roster models schedules specialists orchestrator comms" },
+        { id: "agent", label: "Always-on", hint: "The always-on agent and its schedule.", keywords: "always on agent watchers schedule digest runs timers" },
+        { id: "approvals", label: "Approval channels", hint: "How cards reach you for a yes.", keywords: "approvals email slack whatsapp outbox digest channels reply" },
       ],
     },
     {
@@ -129,15 +130,15 @@
       label: "Meta Ads",
       guide: "overview",
       tabs: [
-        { id: "today", label: "Overview", dates: true, hint: "Daily Meta ROAS, profit after ads, live campaigns, Setup Check and Drop Diagnosis.", keywords: "meta overview today live campaigns roas poas setup check" },
-        { id: "weekly-moves", label: "This week's moves", hint: "Budget moves by profit for your yes, the date each ad will tire, five new briefs from your winning elements, Meta's purchases against real orders, and a holdout test plan.", keywords: "weekly moves budget profit poas reallocate fatigue refresh date creative tired briefs winning hooks elements purchase check signal duplicate events holdout lift test plan" },
+        { id: "today", label: "Overview", dates: true, hint: "Today's Meta return, profit and live campaigns.", keywords: "meta overview today live campaigns roas poas setup check" },
+        { id: "weekly-moves", label: "This week's moves", hint: "This week's budget, ad and test moves.", keywords: "weekly moves budget profit poas reallocate fatigue refresh date creative tired briefs winning hooks elements purchase check signal duplicate events holdout lift test plan" },
         {
           id: "manager-group",
           label: "Ads Manager",
           defaultChild: "manager",
           children: [
-            { id: "manager", label: "Campaigns", dates: true, hint: "Campaigns, ad sets and ads side by side, judged on profit, with a suggested move for each.", keywords: "ads manager campaigns adsets table filter" },
-            { id: "brand-structure", label: "Structure tree", hint: "Brand to funnel stage to campaign to ad set to format, with spend share and profit at each level.", keywords: "structure hierarchy funnel tof mof bof campaign adset creative format tree" },
+            { id: "manager", label: "Campaigns", dates: true, hint: "Campaigns, ad sets and ads, judged on profit.", keywords: "ads manager campaigns adsets table filter" },
+            { id: "brand-structure", label: "Structure tree", hint: "Brand to campaign to ad, with profit.", keywords: "structure hierarchy funnel tof mof bof campaign adset creative format tree" },
           ],
         },
         {
@@ -145,8 +146,8 @@
           label: "Ad Analytics",
           defaultChild: "ads",
           children: [
-            { id: "ads", label: "Creatives", dates: true, hint: "Every ad as a picture or video with its numbers: hook, hold, spend and return. Combine winners into the next test.", keywords: "ad analytics creatives gallery thumbnails hook hold combine library" },
-            { id: "analysis", label: "Breakdowns", dates: true, hint: "Winners and leaks by placement, age, gender, region, audience and creative element.", keywords: "analysis breakdown placements age gender regions funnel" },
+            { id: "ads", label: "Creatives", dates: true, hint: "Every ad with its hook, hold and return.", keywords: "ad analytics creatives gallery thumbnails hook hold combine library" },
+            { id: "analysis", label: "Breakdowns", dates: true, hint: "Winners and leaks by audience and creative.", keywords: "analysis breakdown placements age gender regions funnel" },
           ],
         },
         {
@@ -154,9 +155,9 @@
           label: "Launch & Playbooks",
           defaultChild: "launch",
           children: [
-            { id: "launch", label: "Launch Studio", hint: "Build paused Meta campaigns with naming, exclusions, previews and pre-flight checks.", keywords: "launch studio create campaign paused draft meta" },
-            { id: "plan", label: "Plan Next", hint: "The next creative and campaign tests, with briefs. Its proposals go to the Board.", keywords: "plan next creative brief client brief" },
-            { id: "playbooks", label: "Playbooks", hint: "Your reusable Meta scaling, testing and retargeting playbooks.", keywords: "playbooks rules templates scaling testing" },
+            { id: "launch", label: "Launch Studio", hint: "Build paused Meta campaigns safely.", keywords: "launch studio create campaign paused draft meta" },
+            { id: "plan", label: "Plan Next", hint: "The next tests to run, with briefs.", keywords: "plan next creative brief client brief" },
+            { id: "playbooks", label: "Playbooks", hint: "Your reusable Meta playbooks.", keywords: "playbooks rules templates scaling testing" },
           ],
         },
         {
@@ -164,9 +165,9 @@
           label: "Budget & Pacing",
           defaultChild: "pacing",
           children: [
-            { id: "pacing", label: "Pacing", hint: "Monthly spend pace against target, within the profit floor.", keywords: "pacing monthly spend target run rate" },
-            { id: "budget", label: "Budget Curves", hint: "How returns fall as spend rises, per campaign. A curve guides a budget move only after a step test has backed it; until then it suggests the step test.", keywords: "budget curves diminishing returns marginal allocation step test" },
-            { id: "goals", label: "Goals & Floors", hint: "Target ROAS, CPA or profit floors that every Meta proposal respects.", keywords: "goals floors target roas cpa strategy mode" },
+            { id: "pacing", label: "Pacing", hint: "Monthly spend pace against target.", keywords: "pacing monthly spend target run rate" },
+            { id: "budget", label: "Budget Curves", hint: "Where more spend still pays, per campaign.", keywords: "budget curves diminishing returns marginal allocation step test" },
+            { id: "goals", label: "Goals & Floors", hint: "The targets every proposal respects.", keywords: "goals floors target roas cpa strategy mode" },
           ],
         },
         {
@@ -174,12 +175,12 @@
           label: "Signals & CAPI",
           defaultChild: "signals",
           children: [
-            { id: "signals", label: "Signals & Tracking", hint: "Pixel and Conversions API match quality, double-counted purchases, catalog health and policy checks.", keywords: "signals compliance emq pixel quality tracking" },
-            { id: "capi", label: "Profit CAPI", hint: "Send gross profit back to Meta as the conversion value, so it optimises for profit.", keywords: "capi profit to meta conversions api server side" },
-            { id: "valuerules", label: "Value Rules", hint: "Meta Value Rules: bid more on profitable segments and less on low-margin ones.", keywords: "value rules bid adjustments segments" },
+            { id: "signals", label: "Signals & Tracking", hint: "Pixel, Conversions API and catalog health.", keywords: "signals compliance emq pixel quality tracking" },
+            { id: "capi", label: "Profit CAPI", hint: "Send profit to Meta as the purchase value.", keywords: "capi profit to meta conversions api server side" },
+            { id: "valuerules", label: "Value Rules", hint: "Bid more on profitable people, less on others.", keywords: "value rules bid adjustments segments" },
           ],
         },
-        { id: "history", label: "Account History", hint: "The account's whole history as a PDF or HTML report: spend, revenue and lifetime profit.", keywords: "account history pdf report audit lifetime" },
+        { id: "history", label: "Account History", hint: "The account's whole history as a report.", keywords: "account history pdf report audit lifetime" },
       ],
     },
     {
@@ -187,9 +188,10 @@
       label: "Google Ads",
       guide: "google-ads",
       tabs: [
-        { id: "google-overview", label: "Overview", dates: true, hint: "Search, PMax, Shopping, Demand Gen and the GA4 search bridge in one view. Connect Google Ads here when it is not connected yet.", keywords: "google ads overview pmax shopping search ga4 connect" },
-        { id: "google-keywords", label: "Keywords & Negatives", hint: "Mine search terms, block wasted spend with negative lists and build search blueprints.", keywords: "google keywords search terms negatives blueprint" },
-        { id: "google-audit", label: "Feed & Bidding Audit", hint: "Merchant Center titles, RSA headlines and bidding guardrails.", keywords: "google audit feed merchant center titles bidding" },
+        { id: "google-overview", label: "Overview", dates: true, hint: "Search, PMax, Shopping and Demand Gen.", keywords: "google ads overview pmax shopping search ga4 connect" },
+        { id: "google-keywords", label: "Keywords & Negatives", hint: "Search terms, negatives and blueprints.", keywords: "google keywords search terms negatives blueprint" },
+        { id: "google-audit", label: "Feed & Bidding Audit", hint: "Merchant Center and bidding checks.", keywords: "google audit feed merchant center titles bidding" },
+        { id: "creative-google", label: "Ad Copy", hint: "Google ad text, ready to export.", keywords: "google ad copy rsa headlines pmax text" },
       ],
     },
     {
@@ -197,11 +199,10 @@
       label: "Creative Studio",
       guide: "creative-studio",
       tabs: [
-        { id: "creative-static", label: "Static Ads", hint: "Brand-grounded static ads, winner iterations, PDP image sets and photoshoot briefs.", keywords: "static ads studio sprint recreate winner pdp photoshoot" },
-        { id: "creative-video", label: "Video Ads", hint: "Hooks, scripts, storyboards, avatars and clip renders for video ads.", keywords: "video ads ugc hooks script storyboard avatar clip render" },
-        { id: "creative-influencers", label: "Influencers & UGC", hint: "Real creators found by the scrapers you connect, their past results, outreach and deals.", keywords: "influencers creators ugc outreach deals contracts" },
-        { id: "creative-google", label: "Google Ad Copy", hint: "Brand-checked Search RSA headlines, descriptions and PMax text, ready to export.", keywords: "google ad copy rsa headlines pmax text" },
-      ],
+        { id: "creative-static", label: "Static Ads", hint: "Static ads, iterations and product images.", keywords: "static ads studio sprint recreate winner pdp photoshoot" },
+        { id: "creative-video", label: "Video Ads", hint: "Hooks, scripts and video ads.", keywords: "video ads ugc hooks script storyboard avatar clip render" },
+        { id: "creative-influencers", label: "Influencers & UGC", hint: "Creators, their results and deals.", keywords: "influencers creators ugc outreach deals contracts" },
+              ],
     },
     {
       id: "seo-geo",
@@ -211,11 +212,11 @@
       about: "Grow organic Google and AI-answer visibility: track whether AI answers name you, run technical audits and llms.txt checks, and publish brand-grounded SEO content.",
       guide: "seo-aeo-geo",
       tabs: [
-        { id: "seo-geo", label: "AEO / GEO (AI Search)", hint: "Ask buyer questions that don't name you on Claude (your plan), OpenAI and Gemini (with keys), or paste answers from ChatGPT, Gemini, Perplexity, Google AI Mode and Copilot. See if you're named, recommended or cited, and what to fix.", keywords: "seo aeo geo ai search citations frontshelf outreach" },
-        { id: "seo-aeo-board", label: "AEO Query Board", hint: "The questions worth money for your store, by stage of intent (online, or online plus your store cities). Edit them, ask them on ChatGPT, Gemini and Claude at once, read the answers side by side, and see which sites to reach first.", keywords: "aeo query board valuable questions funnel stages local city chatgpt gemini claude side by side sources sites outreach" },
-        { id: "seo-audit", label: "Technical Audit", hint: "Check AI search bots can reach your pages and prices, then fix metadata, schema and indexing. It runs only when you click Run Audit.", keywords: "seo technical audit crawl schema meta tags llms.txt" },
-        { id: "seo-launch", label: "SEO Launch & Watch", hint: "One main address, canonicals, sitemaps, brand markup and favicon on your live store; Search Console and Bing set-up; brand vs non-brand and page 2-3 queries; the pages to build next.", keywords: "seo launch canonical sitemap schema search console bing indexnow ga4 brand regex striking distance pages community reddit" },
-        { id: "seo-content", label: "Content Studio", hint: "Fact-checked, brand-voice SEO blogs, buying guides and collection copy.", keywords: "seo content studio blog articles collection copy" },
+        { id: "seo-geo", label: "AEO / GEO (AI Search)", hint: "Are you named when buyers ask AI?", keywords: "seo aeo geo ai search citations frontshelf outreach" },
+        { id: "seo-aeo-board", label: "AEO Query Board", hint: "Money questions asked on ChatGPT, Gemini and Claude.", keywords: "aeo query board valuable questions funnel stages local city chatgpt gemini claude side by side sources sites outreach" },
+        { id: "seo-audit", label: "Technical Audit", hint: "Can AI bots and Google read your store?", keywords: "seo technical audit crawl schema meta tags llms.txt" },
+        { id: "seo-launch", label: "SEO Launch & Watch", hint: "Store search setup, checks and Search Console.", keywords: "seo launch canonical sitemap schema search console bing indexnow ga4 brand regex striking distance pages community reddit" },
+        { id: "seo-content", label: "Content Studio", hint: "SEO blogs and collection copy.", keywords: "seo content studio blog articles collection copy" },
       ],
     },
     {
@@ -226,9 +227,9 @@
       about: "Turn ad clicks into orders: build or clone D2C landing pages, run CRO and heatmap audits, and fix Core Web Vitals.",
       guide: "landing-pages-cro",
       tabs: [
-        { id: "lp-builder", label: "Page Builder & Cloner", hint: "Build D2C funnel pages, clone reference URLs and export Shopify OS 2.0 sections grounded in Brand Brain.", keywords: "landing page builder cloner shopify funnel os 2.0 sections" },
-        { id: "lp-cro", label: "CRO & Heatmaps", hint: "Find conversion leaks above the fold, import heatmap findings and rank CRO tests.", keywords: "cro conversion rate optimization heatmaps audit funnel" },
-        { id: "lp-speed", label: "Site Speed", hint: "Core Web Vitals (LCP, INP, CLS), safe storefront speed fixes, and roll back any time.", keywords: "site speed core web vitals lcp cls performance rollback" },
+        { id: "lp-builder", label: "Page Builder & Cloner", hint: "Build and export store pages.", keywords: "landing page builder cloner shopify funnel os 2.0 sections" },
+        { id: "lp-cro", label: "CRO & Heatmaps", hint: "Where the page loses buyers.", keywords: "cro conversion rate optimization heatmaps audit funnel" },
+        { id: "lp-speed", label: "Site Speed", hint: "Page speed and safe fixes.", keywords: "site speed core web vitals lcp cls performance rollback" },
       ],
     },
     {
@@ -236,10 +237,10 @@
       label: "Retention",
       guide: "retention-desk",
       tabs: [
-        { id: "ret-overview", label: "Overview & Calendar", hint: "Klaviyo, WhatsApp and OneSignal connections, flow gaps and the monthly campaign calendar.", keywords: "retention overview klaviyo calendar flows audit" },
-        { id: "ret-email", label: "Email Studio", hint: "Brand-kit emails with live preview, fact checks, revisions and ESP export.", keywords: "email studio design html klaviyo newsletter" },
-        { id: "ret-flows", label: "Automated Flows", hint: "Welcome, Abandoned Cart, Browse, Post-Purchase and Winback flows.", keywords: "retention flows welcome abandoned cart post purchase winback" },
-        { id: "ret-messages", label: "SMS, WhatsApp & Push", hint: "Compliant SMS, WhatsApp and Push messages with length and lint checks.", keywords: "sms whatsapp push messages compliance lint" },
+        { id: "ret-overview", label: "Overview & Calendar", hint: "Retention connections, gaps and calendar.", keywords: "retention overview klaviyo calendar flows audit" },
+        { id: "ret-email", label: "Email Studio", hint: "Brand emails with preview and checks.", keywords: "email studio design html klaviyo newsletter" },
+        { id: "ret-flows", label: "Automated Flows", hint: "Welcome, cart, winback and other flows.", keywords: "retention flows welcome abandoned cart post purchase winback" },
+        { id: "ret-messages", label: "SMS, WhatsApp & Push", hint: "SMS, WhatsApp and push messages.", keywords: "sms whatsapp push messages compliance lint" },
       ],
     },
     {
@@ -247,18 +248,18 @@
       label: "Profit & Costs",
       guide: "screen-profit",
       tabs: [
-        { id: "profit", label: "Campaign Profit", dates: true, hint: "Contribution profit per campaign after product cost, shipping, fees, returns and ad spend.", keywords: "profit poas contribution margin waterfall campaign" },
-        { id: "founder", label: "Founder P&L", dates: true, hint: "The whole store's P&L, balance sheet, cash flow and GST.", keywords: "founder pnl balance sheet cash flow gst tax statements" },
-        { id: "costs", label: "Unit Costs", dates: true, hint: "SKU product costs, payment fees and gross margins behind every profit number.", keywords: "costs cogs sku margin unit economics" },
-        { id: "inputs", label: "Input Costs", hint: "Raw material prices (gold, silver, cotton...) and what their moves do to margin and break-even.", keywords: "input costs raw materials gold commodity hedges" },
-        { id: "shipping", label: "Shipping & RTO", hint: "Courier costs and prepaid vs COD return-to-origin losses, with COD-off pincode savings.", keywords: "shipping rto courier cod prepaid delivery" },
+        { id: "profit", label: "Campaign Profit", dates: true, hint: "Profit per campaign after every cost.", keywords: "profit poas contribution margin waterfall campaign" },
+        { id: "founder", label: "Founder P&L", dates: true, hint: "The store's P&L, cash and GST.", keywords: "founder pnl balance sheet cash flow gst tax statements" },
+        { id: "costs", label: "Unit Costs", dates: true, hint: "Product costs, fees and margins.", keywords: "costs cogs sku margin unit economics" },
+        { id: "inputs", label: "Input Costs", hint: "Raw material prices and their effect on margin.", keywords: "input costs raw materials gold commodity hedges" },
+        { id: "shipping", label: "Shipping & RTO", hint: "Courier costs and COD return losses.", keywords: "shipping rto courier cod prepaid delivery" },
         {
           id: "stock-group",
           label: "Stock & Reorder",
           defaultChild: "stock",
           children: [
-            { id: "stock", label: "Catalog Stock", hint: "Sold-out or broken-size products still getting ad spend, and hiding them from catalog ads.", keywords: "catalog stock out of stock sold out hide ads" },
-            { id: "founder-stock", label: "Reorder Planner", hint: "Days of cover, reorder quantities and purchase orders. Stock is read nightly or when you click Read stock.", keywords: "reorder planner inventory stockout days cover po" },
+            { id: "stock", label: "Catalog Stock", hint: "Sold-out products still getting ad spend.", keywords: "catalog stock out of stock sold out hide ads" },
+            { id: "founder-stock", label: "Reorder Planner", hint: "Days of cover and what to reorder.", keywords: "reorder planner inventory stockout days cover po" },
           ],
         },
       ],
@@ -268,18 +269,18 @@
       label: "Brand Brain",
       guide: "screen-memory",
       tabs: [
-        { id: "brandbrain", label: "Brand files", hint: "The brand's truth files, buyer avatars, product assets and grounded sources.", keywords: "brand brain files avatars positioning assets rag" },
-        { id: "coherence", label: "Coherence", hint: "Does each new ad match its landing page, price and offer? A baseline once, then new ads only.", keywords: "coherence scorecard mismatch ad page match" },
+        { id: "brandbrain", label: "Brand files", hint: "The brand's facts, buyers and assets.", keywords: "brand brain files avatars positioning assets rag" },
+        { id: "coherence", label: "Coherence", hint: "Do ads match their page, price and offer?", keywords: "coherence scorecard mismatch ad page match" },
         {
           id: "brain-mem",
           label: "Memory & Lessons",
           defaultChild: "memory",
           children: [
-            { id: "memory", label: "Brand Memory", hint: "Facts the agents remember about the brand and its customers, and guesses waiting for your yes.", keywords: "memory facts confirm brand rules" },
-            { id: "lessons", label: "Performance Lessons", hint: "What past winning and losing campaigns taught: what to kill, scale and test.", keywords: "lessons insights history patterns" },
+            { id: "memory", label: "Brand Memory", hint: "What the agents remember about the brand.", keywords: "memory facts confirm brand rules" },
+            { id: "lessons", label: "Performance Lessons", hint: "What past campaigns taught.", keywords: "lessons insights history patterns" },
           ],
         },
-        { id: "learn", label: "Evals", hint: "Golden benchmark evals, prompt drafts and pack versions.", keywords: "learning golden evals prompt versions" },
+        { id: "learn", label: "Evals", hint: "Evals, prompt drafts and versions.", keywords: "learning golden evals prompt versions" },
       ],
     },
     {
@@ -290,9 +291,9 @@
       about: "Disciplined testing: log every hypothesis across ads, landing pages and retention, manage Meta A/B tests, and measure true incremental lift.",
       guide: "experiments",
       tabs: [
-        { id: "experiment-log", label: "Experiment Log", hint: "Hypotheses across desks and their verdicts (win, loss, inconclusive). A winner has to clear break-even.", keywords: "experiment log hypothesis verdict iteration testing" },
-        { id: "experiments", label: "Ad Tests", hint: "Structured Meta split tests and creative or audience experiments.", keywords: "ad tests ab split test meta experiments" },
-        { id: "lift", label: "Incrementality & Lift", hint: "Conversion and geo lift studies that check Meta's claims against real store sales.", keywords: "lift incrementality geo holdout calibration factor" },
+        { id: "experiment-log", label: "Experiment Log", hint: "Every test and its verdict.", keywords: "experiment log hypothesis verdict iteration testing" },
+        { id: "experiments", label: "Ad Tests", hint: "Meta split tests.", keywords: "ad tests ab split test meta experiments" },
+        { id: "lift", label: "Incrementality & Lift", hint: "Check Meta's claims against real sales.", keywords: "lift incrementality geo holdout calibration factor" },
       ],
     },
     {
@@ -300,20 +301,20 @@
       label: "Agency",
       guide: "agency-crm",
       tabs: [
-        { id: "agency-matrix", label: "Brand Portfolio", hint: "Every brand side by side: 30-day spend per currency, Meta ROAS, broken connections and cards waiting. One click to switch.", keywords: "agency matrix portfolio multi brand switch clients" },
+        { id: "agency-matrix", label: "Brand Portfolio", hint: "Every brand side by side.", keywords: "agency matrix portfolio multi brand switch clients" },
         {
           id: "crm",
           label: "CRM",
           defaultChild: "crm-today",
           children: [
-            { id: "crm-today", label: "Sales Today", hint: "Today's calls, overdue follow-ups, no-shows and new leads.", keywords: "crm sales today follow ups leads" },
-            { id: "crm-pipeline", label: "Pipeline", hint: "Prospects through deal stages, notes and the retainer forecast.", keywords: "crm pipeline deals stages retainer" },
+            { id: "crm-today", label: "Sales Today", hint: "Today's calls and follow-ups.", keywords: "crm sales today follow ups leads" },
+            { id: "crm-pipeline", label: "Pipeline", hint: "Prospects, deal stages and forecast.", keywords: "crm pipeline deals stages retainer" },
             { id: "crm-calls", label: "Sales Calls", hint: "Recorded sales calls, objections and call scorecards.", keywords: "crm calls recordings objections scorecard" },
             { id: "crm-reps", label: "Rep Coaching", hint: "Rep close rates, rubric scores and coaching priorities.", keywords: "crm reps coaching close rate" },
             { id: "crm-learning", label: "Sales Learning", hint: "Winning scripts, objection handlers and deal lessons.", keywords: "crm learning objection scripts" },
             { id: "crm-contracts", label: "Contracts", hint: "Proposals, e-sign agreements and signed retainers.", keywords: "crm contracts proposals esign agreements" },
-            { id: "crm-onboarding", label: "Client Onboarding", hint: "New client handoff from signed deal to live Meta and store access.", keywords: "crm onboarding handoff progress" },
-            { id: "access", label: "Access Checklist", hint: "The client access checklist (Meta BM, Shopify, GA4, Klaviyo).", keywords: "access checklist bm permissions client" },
+            { id: "crm-onboarding", label: "Client Onboarding", hint: "New client handoff to live access.", keywords: "crm onboarding handoff progress" },
+            { id: "access", label: "Access Checklist", hint: "The client access checklist.", keywords: "access checklist bm permissions client" },
           ],
         },
       ],
@@ -323,29 +324,30 @@
       label: "Settings",
       guide: "screen-settings",
       tabs: [
-        { id: "settings", label: "Workspace", hint: "Appearance, plain or expert terms, number style, notification channels and AI models.", keywords: "settings appearance theme terms notifications models channels" },
+        { id: "settings", label: "Workspace", hint: "Look, words, numbers and AI models.", keywords: "settings appearance theme terms notifications models channels" },
+        { id: "connections", label: "Connections", hint: "Connect your ads, store, search and messages.", keywords: "connections keys tokens set up connect meta shopify google klaviyo whatsapp gemini env" },
         {
           id: "brand-setup",
           label: "Brand setup",
           defaultChild: "setup",
           children: [
-            { id: "setup", label: "Brand details", hint: "How far this brand is from a working agent, and the setup interview.", keywords: "setup intake brand profile interview checklist" },
-            { id: "onboarding", label: "Add a brand", hint: "The one way to add a brand: name, connections and real costs (COGS sheet, gold rate, prepaid discount, break-even ROAS).", keywords: "add new brand wizard onboard create workspace" },
+            { id: "setup", label: "Brand details", hint: "How far this brand is from ready.", keywords: "setup intake brand profile interview checklist" },
+            { id: "onboarding", label: "Add a brand", hint: "Add a brand, its connections and costs.", keywords: "add new brand wizard onboard create workspace" },
           ],
         },
-        { id: "people", label: "People & permissions", hint: "Who can open the console, their role, and which modules each person can use.", keywords: "people access roles links team permissions modules" },
-        { id: "modules", label: "Modules", screen: "settings", focus: "modules", hint: "Turn modules on or off for this brand. Off modules leave the navigation.", keywords: "modules switch on off brand features" },
-        { id: "control-center", label: "System & Connections", hint: "Keys, OAuth, MCP servers, cloud sync, guardrails and health checks.", keywords: "control plane env keys mcp cloud sync health guardrails connections" },
-        { id: "sources", label: "Sources", hint: "Connect Shopify, WooCommerce, Shiprocket or Metabase, or drop CSV exports.", keywords: "sources upload csv shopify metabase shiprocket connectors" },
+        { id: "people", label: "People & permissions", hint: "Who can open the console, and what.", keywords: "people access roles links team permissions modules" },
+        { id: "modules", label: "Modules", screen: "settings", focus: "modules", hint: "Turn modules on or off.", keywords: "modules switch on off brand features" },
+        { id: "control-center", label: "System & Connections", hint: "Advanced keys, servers and health.", keywords: "control plane env keys mcp cloud sync health guardrails connections" },
+        { id: "sources", label: "Sources", hint: "Store data sources and CSV drops.", keywords: "sources upload csv shopify metabase shiprocket connectors" },
         {
           id: "gov-group",
           label: "Data, Rules, Log & Traces",
           defaultChild: "data",
           children: [
-            { id: "data", label: "Warehouse Data", hint: "Browse the warehouse tables and download CSV slices.", keywords: "data warehouse duckdb tables csv browser" },
+            { id: "data", label: "Warehouse Data", hint: "Browse warehouse tables.", keywords: "data warehouse duckdb tables csv browser" },
             { id: "rules", label: "Safety Rules", hint: "Money guardrails, pause rules and budget caps.", keywords: "rules guardrails pause caps limits" },
-            { id: "log", label: "Activity Log", hint: "Every sync, proposal, approval and change, in one hash-chained ledger.", keywords: "log ledger audit trail history" },
-            { id: "traces", label: "AI Traces", hint: "AI call traces, token use, latency and release gates.", keywords: "traces evals gate ai telemetry latency" },
+            { id: "log", label: "Activity Log", hint: "Every change, in one ledger.", keywords: "log ledger audit trail history" },
+            { id: "traces", label: "AI Traces", hint: "AI calls, cost and speed.", keywords: "traces evals gate ai telemetry latency" },
           ],
         },
       ],
@@ -540,6 +542,18 @@
     });
   }
 
+  /* Learn more (PRD 25): each tab opens the guide at its own section (core/console/guide.md anchors); a tab with no
+     section of its own opens its place's section. */
+  const GUIDE_AT = {
+    analysis: "analysis", connections: "connections", experiments: "experiments", launch: "launch", playbooks: "playbooks",
+    valuerules: "valuerules", "weekly-moves": "weekly-moves", today: "overview", manager: "screen-ads-manager", plan: "plan-next",
+    learn: "screen-learning", coherence: "coherence-loop", "brand-structure": "structure", onboarding: "add-brand",
+    "founder-stock": "screen-stock", mix: "screen-mix", simulator: "screen-simulator",
+  };
+  for (const id of ["ads", "agent", "approvals", "board", "budget", "capi", "costs", "data", "goals", "inputs", "lessons", "lift", "log", "memory",
+    "pacing", "people", "profit", "rules", "settings", "setup", "shipping", "signals", "sources", "stock", "traces"]) GUIDE_AT[id] = "screen-" + id;
+  const guideAt = (tab, hub) => tab.guide || GUIDE_AT[tab.id] || hub.guide || "top";
+
   /* ------------------------------------------------------------------ Render a Hub with active tab
      off(id): true for a tab this person or brand cannot open (money hidden, module off, screen's own when()). */
   async function renderHub(page, ctx, resolved, { moneyOff, off } = {}) {
@@ -595,8 +609,7 @@
           h("div", { class: "hub-hint-head" },
             h("h2", { class: "hub-hint-title" }, leafTab.label),
             h("nav", { class: "hub-hint-links", "aria-label": `${leafTab.label} help` },
-              h("a", { class: "hub-guide-link", href: "#guide/" + encodeURIComponent(hub.id) }, "How this works"),
-              hub.guide ? h("a", { class: "hub-guide-link", href: "/guide#" + hub.guide, target: "_blank", rel: "noopener" }, "Glossary") : null)),
+              h("a", { class: "hub-guide-link", href: "/guide#" + guideAt(leafTab, hub), target: "_blank", rel: "noopener" }, "Learn more"))),
           h("p", { class: "hub-hint-text" }, leafTab.hint))
       : null;
 

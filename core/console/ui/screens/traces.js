@@ -87,10 +87,10 @@
         status: bad ? `${bad} failed` : "None failed",
         numbers: [
           { id: "tr-runs", label: "Runs, 30 days", num: n30, fmt: fmt.num, sub: ((k) => `${k} active day${k === 1 ? "" : "s"}`)(days.filter((x) => by.get(x).n).length), spark: days.map((x) => by.get(x).n), labels: days,
-            help: "The daily run, always-on ticks (a watch that found nothing keeps no record), console buttons, Claude calls and eval runs." },
+            help: "The daily run, always-on ticks, console buttons, Claude calls and eval runs." },
           { id: "tr-fail", label: "Failed", num: bad, fmt: fmt.num, sub: n30 ? `${fmt.pct(bad / n30)} of runs` : null },
           { id: "tr-cost", label: "Claude cost", value: usd(cost), sub: "notional on a plan", spark: days.map((x) => by.get(x).cost), labels: days, sparkFmt: usd,
-            help: "What the Claude calls in these runs would cost, from Claude's own total_cost_usd. On a subscription it is notional." },
+            help: "What these runs' Claude calls would cost. On a plan it is notional." },
           { id: "tr-med", label: "Median run", value: secs(med), sub: `${items.length} runs` },
           { id: "tr-daily", label: "Last daily run", value: daily ? fmt.date(day(daily.started)) : "—", sub: daily ? hhmm(daily.started) : "none yet" },
         ],
@@ -117,7 +117,7 @@
 
       K.layout(el, "traces-runs", [
         K.card({ id: "perday", title: "Runs per day", span: 8, hero: true, sub: "30 days", tools: dry ? [dry] : null, body: perDay,
-          help: "One column a day for the last 30 days, split into runs that finished and runs that failed. Hover a day for the counts." }),
+          help: "Runs that finished and failed, per day. Hover a day for counts." }),
         K.card({ id: "kinds", title: "By kind", span: 4, body: kindBox, help: "Every traced run, by what started it." }),
         listCard(d, all),
         K.card({ id: "dur", title: "Run time", span: 6, body: durBox, help: "How many runs took how long. The solid line is the mean, the dashed line the median." }),
@@ -161,7 +161,7 @@
           th("Cost", "n", "What the run's Claude calls would cost (notional on a plan)."), th("Time", null, "How long the run took, against the longest on this page."))),
         h("tbody", null, rows))) : K.emptyState(null, { art: "search", title: "No runs match" }), more);
       return K.card({ id: "list", title: "Runs", span: 12, sub: String(d.total), cls: "tr-list", tools: [kindSeg.el, failBtn], body,
-        help: "Every run the agent made, newest first. Choose one for its inputs, its timeline, its rule checks and every step." });
+        help: "Every run, newest first. Choose one for its timeline, checks and steps." });
     }
     function reload() {
       Promise.all([load(), ctx.api("/api/traces?limit=500")]).then(([d, all]) => {
@@ -195,9 +195,9 @@
         numbers: [
           { id: "ov-runs", label: "Runs", num: d.runs, fmt: fmt.num, sub: d.days === 1 ? "today" : `${d.days} days`, spark: D.map((x) => (bd.get(x) || {}).runs || 0), labels: D },
           { id: "ov-err", label: "Error rate", value: d.runs ? fmt.pct(d.errors / d.runs) : "—", sub: `${d.error_steps} failed steps`,
-            help: "Runs that failed, out of all runs in the period. Failed steps counts every step that failed, also inside runs that finished." },
+            help: "Share of runs that failed. Failed steps also counts steps inside runs that finished." },
           { id: "ov-usd", label: "Claude spend", value: usdK(d.spend_usd), sub: "notional", spark: D.map((x) => (bd.get(x) || {}).usd || 0), labels: D, sparkFmt: usdK,
-            help: d.spend_basis || "Claude's own total_cost_usd per call. A call without a figure is not counted, never estimated." },
+            help: d.spend_basis || "Claude's own cost per call. A call without a figure is not counted." },
           { id: "ov-mem", label: "Memory calls", num: d.memory.calls, fmt: fmt.num, sub: d.memory.errors ? `${d.memory.errors} failed` : "reads, writes, reflect" },
           { id: "ov-cap", label: "Today vs cap", value: `${usdK(b.spent_today_usd)} / ${usdK(b.day_cap_usd)}`, sub: `per run ${usdK(b.run_cap_usd)}`,
             help: "Today's Claude spend against the day's cap. A run stops before it passes the per-run cap." },
@@ -231,7 +231,7 @@
         ...c.traces.slice(0, 3).map((t) => h("button", { type: "button", class: "btn text sm", onclick: () => openRun(ctx, t) }, "Open run"))));
       K.layout(el, "traces-overview", [
         K.card({ id: "spend", title: "Claude spend per day", span: 8, hero: true, tools: [period.el], body: spendBox,
-          help: "Every Claude call, tool call and memory call goes through one meter. Bars are each day's spend; the line is the 7-day average." }),
+          help: "Each day's Claude spend. The line is the 7-day average." }),
         K.card({ id: "kinds", title: "Runs by kind", span: 4, body: kindBox }),
         K.card({ id: "tools", title: "Calls per tool", span: 6, sub: String((d.tools || []).length), body: toolBox, help: "Meta MCP calls, Metabase, Sheets, the cost index, scripts. Hover a bar for errors, average time and spend." }),
         K.card({ id: "errors", title: "Error rate", span: 6, body: errBox, help: "Share of each day's runs that failed. Days without runs are left out." }),
@@ -240,7 +240,7 @@
         K.card({ id: "models", title: "Models", span: 6, sub: String((d.models || []).length), help: "Claude calls by model: the console's headless runs, the always-on agent's questions and run reviews.",
           body: models.length ? table(["Model", "Calls", "Errors", "Avg", "Tokens in / out", "Spend"], models, "Models") : K.emptyState(null, { art: "chart", title: "No Claude calls" }) }),
         K.card({ id: "checks", title: "Run checks that failed", span: 6, sub: String((d.checks_failed || []).length),
-          help: "Checks in code on every finished run: spend claims, duplicates, numbers from the data, errors handled, budget and safety switches. Open a run for each check's why.",
+          help: "Code checks on every finished run: spend, duplicates, data numbers, errors and safety switches.",
           body: checks.length ? h("ul", { class: "tr-rows" }, checks) : K.emptyState(null, { art: "calm", title: "Every run check passed" }) }),
       ]);
     }
@@ -273,7 +273,7 @@
     K.emptyState(el, { art: "chart", title: "No runs traced yet" });
     const btn = dryButton(dr, ctx, () => ctx.go("traces"));
     const box = el.querySelector(".k-empty");
-    if (box) { box.append(btn || h("span", { class: "muted" }, av.why ? `Dry run not available: ${av.why}` : "")); K.tip(box.querySelector("h3"), "Runs are recorded from now on: the daily run, always-on ticks, console buttons and Claude calls. Nothing older is made up."); }
+    if (box) { box.append(btn || (av.why ? h("span", { class: "muted" }, "Dry run not available", info(av.why)) : "")); K.tip(box.querySelector("h3"), "Runs are recorded from now on. Nothing older is made up."); }
   }
 
   /* ------------------------------------------------------------ one run: the stepper */
@@ -324,8 +324,8 @@
     const bad = cs.filter((c) => c.passed === false && !c.acknowledged);
     return h("section", { class: "dr-sec" }, h("h3", null, "Run checks"), h("div", { class: "tr-rr" }, chips),
       ...cs.filter((c) => c.passed === false || c.passed === null).map((c) => h("p", { class: ["tr-d", c.passed === false ? "" : "muted"] },
-        h("b", null, c.id.replace(/_/g, " ") + ": "), c.detail || "")),
-      bad.length ? null : h("p", { class: "tr-d muted" }, "Checked by code on the run as recorded. Hover a chip for what it checks and why it matters."));
+        h("b", null, c.id.replace(/_/g, " ")), c.passed === false ? " failed" : " n/a", c.detail ? info(c.detail) : "")),
+      bad.length ? null : h("p", { class: "tr-d muted" }, "Checked by code. Hover a chip for why."));
   }
 
   /* the timeline: steps on the run's own time axis */
@@ -344,7 +344,7 @@
     }));
     list.prepend(h("li", { class: "tr-tl-r tr-tl-ax", "aria-hidden": "true" }, h("span"), h("span", { class: "tr-tl-track" },
       [0, 0.25, 0.5, 0.75, 1].map((p) => h("small", { class: "num", style: { left: `${p * 100}%` } }, ms(end * p)))), h("span")));
-    return h("section", { class: "dr-sec" }, h("div", { class: "tr-l" }, h("h3", null, "Timeline"), info("Each step on the run's own clock: where the bar starts is when the step started, its length is how long it took. Red is a failed step; the slowest is marked. A pale bar was written after the run ended (its phase's time)."),
+    return h("section", { class: "dr-sec" }, h("div", { class: "tr-l" }, h("h3", null, "Timeline"), info("Each bar starts when its step started and is as long as it took. Red: failed. Pale: written after the run."),
       h("span", { class: "grow" }), h("span", { class: "tr-sub num" }, `${ms(end)}` + (slow ? ` · slowest ${slow.name} ${ms(slow.ms)}` : ""))), list);
   }
 
@@ -362,10 +362,10 @@
       } catch (e) { K.toast(e.message, "err"); btn.disabled = false; btn.textContent = "Review"; }
     });
     return h("section", { class: "dr-sec tr-rv" }, h("div", { class: "tr-l" }, h("h3", null, "Review"), h("span", { class: "pill line" }, "a model's view"),
-      info("Optional. Claude reads this run's reply and tool outputs and says what looks wrong. It runs on your plan (never an API key), costs one Claude call, and is only a model's view: the run checks above are the code's own. Off until act.review_runs is true."),
+      info("Optional. Claude reads this run on your plan and says what looks wrong. One call, and only a model's view."),
       h("span", { class: "grow" }), btn),
-      rv ? h("div", { class: "tr-rvb" }, h("p", { class: "tr-d" }, rv.ok ? rv.text : `The review did not finish: ${rv.error}`),
-        h("p", { class: "tr-d muted" }, `${when(rv.at)} · ${rv.model}` + (rv.usd ? ` · ${usdK(rv.usd)}` : ""))) : (!av.ok ? h("p", { class: "tr-d muted" }, av.why) : null));
+      rv ? h("div", { class: "tr-rvb" }, h("p", { class: "tr-d" }, rv.ok ? rv.text : h("span", null, "The review did not finish", info(String(rv.error || "")))),
+        h("p", { class: "tr-d muted" }, `${when(rv.at)} · ${rv.model}` + (rv.usd ? ` · ${usdK(rv.usd)}` : ""))) : (!av.ok ? h("p", { class: "tr-d muted" }, "Review is off", av.why ? info(av.why) : "") : null));
   }
 
   function stepItem(s, ctx) {
@@ -376,8 +376,7 @@
       if (s.why_rule) window.UI.why(lab, s.why_rule);
       return h("li", { class: ["tr-s", "rule", tone(st)] }, h("i", { class: "tr-mk", "aria-hidden": "true" }),
         h("div", { class: "tr-c" }, h("div", { class: "tr-l" }, dot(tone(st), st), lab, h("span", { class: ["tr-v", tone(st)] }, st === "PASS" ? "pass" : st === "BLOCK" ? "blocked" : "did not apply"),
-          s.ticket ? h("code", null, s.ticket) : null, s.case ? h("span", { class: "muted" }, s.case) : null, h("span", { class: "grow" }), t),
-          s.why ? h("p", { class: "tr-d" }, s.why) : null));
+          s.ticket ? h("code", null, s.ticket) : null, s.case ? h("span", { class: "muted" }, s.case) : null, s.why ? info(String(s.why), { label: "Why" }) : null, h("span", { class: "grow" }), t)));
     }
     if (s.type === "tool") {
       return h("li", { class: ["tr-s", "tool", s.ok === false ? "bad" : ""] }, h("i", { class: "tr-mk", "aria-hidden": "true" }),
@@ -390,17 +389,16 @@
     if (s.type === "proposal") {
       return h("li", { class: ["tr-s", "prop"] }, h("i", { class: "tr-mk", "aria-hidden": "true" }),
         h("div", { class: "tr-c" }, h("div", { class: "tr-l" }, h("b", { class: "tr-k" }, "Proposed"), h("span", { class: "tr-n" }, `${String(s.action || "change").replace(/_/g, " ")}: ${s.entity || ""}`),
-          s.ticket_id ? h("code", null, s.ticket_id) : null, s.route ? h("span", { class: "pill line" }, String(s.route).replace(/_/g, " ")) : null, h("span", { class: "grow" }), t),
-          s.why ? h("p", { class: "tr-d" }, s.why) : null,
+          s.ticket_id ? h("code", null, s.ticket_id) : null, s.route ? h("span", { class: "pill line" }, String(s.route).replace(/_/g, " ")) : null, s.why ? info(String(s.why), { label: "Why" }) : null, h("span", { class: "grow" }), t),
           s.card || s.deploy ? h("p", { class: "tr-d muted" }, [s.card ? `card: ${s.card}${s.card_sent ? ", sent" : ", in the outbox"}` : null, s.deploy].filter(Boolean).join(" · ")) : null));
     }
     const child = s.name === "child run" && s.detail && s.detail.trace;
     return h("li", { class: ["tr-s", "step", s.ok === false ? "bad" : ""] }, h("i", { class: "tr-mk", "aria-hidden": "true" }),
       h("div", { class: "tr-c" }, h("div", { class: "tr-l" }, h("b", { class: "tr-k" }, child ? "Started" : "Step"),
         child ? h("button", { type: "button", class: "btn text sm", onclick: () => openRun(ctx, child) }, KIND(s.detail.kind) + " ↗") : h("span", { class: "tr-n" }, s.name),
-        s.ok === false ? h("span", { class: "tr-v bad" }, "problem") : null, h("span", { class: "grow" }), t),
-        !child && s.detail !== null && s.detail !== undefined && s.detail !== "" ? (typeof s.detail === "string" ? h("p", { class: "tr-d" }, s.detail)
-          : h("details", { class: "tr-x" }, h("summary", null, "Detail"), h("pre", null, text(s.detail)))) : null));
+        s.ok === false ? h("span", { class: "tr-v bad" }, "problem") : null, !child && typeof s.detail === "string" && s.detail ? info(s.detail, { label: "Detail" }) : null, h("span", { class: "grow" }), t),
+        !child && s.detail !== null && s.detail !== undefined && s.detail !== "" && typeof s.detail !== "string"
+          ? h("details", { class: "tr-x" }, h("summary", null, "Detail"), h("pre", null, text(s.detail))) : null));
   }
 
   /* ================================================================== 3. History */
@@ -434,7 +432,7 @@
           { id: "hi-agent", label: "Agent", num: g.agent || 0, fmt: fmt.num, sub: tot ? fmt.pct((g.agent || 0) / tot) : null },
           { id: "hi-you", label: "You", num: g.owner || 0, fmt: fmt.num, sub: "decisions" },
           { id: "hi-people", label: "Instructions", num: g.people || 0, fmt: fmt.num, sub: "notes and use", help: "What people told it: the instructions log, notes, owner facts in its memory, and console use." },
-          { id: "hi-meta", label: "Meta changes", num: g.meta || 0, fmt: fmt.num, sub: "Ads Manager", help: "Changes Meta's activity log shows in Ads Manager: by people on your team, by apps, or by Meta itself." },
+          { id: "hi-meta", label: "Meta changes", num: g.meta || 0, fmt: fmt.num, sub: "Ads Manager", help: "Ads Manager changes by your team, apps or Meta itself." },
         ],
       }));
       const kindBox = h("div");
@@ -447,7 +445,7 @@
         K.card({ id: "kinds", title: "By kind", span: 8, hero: true, body: kindBox, help: "Every kind of move in the history. Choose a bar to show only that kind in the timeline." }),
         K.card({ id: "who", title: "By who", span: 4, body: whoBox }),
         K.card({ id: "timeline", title: "Timeline", span: 12, tools: [whoSeg.el, daysSeg.el],
-          help: "One timeline: what the agent proposed and did, what you approved or turned down, what people told it, and what Meta shows changed in Ads Manager. Emails are masked.",
+          help: "What the agent did, what you decided, what people told it, and Ads Manager changes. Emails masked.",
           body: h("div", null, h("div", { class: "tr-frow" }, q, from, h("span", { class: "muted" }, "to"), to), chips, out) }),
       ]);
       drawn = true;
@@ -517,7 +515,7 @@
     };
     const btnRun = h("button", { type: "button", class: "btn primary sm", "data-role": "editor", disabled: running || null, onclick: run("run") }, running ? "Running…" : "Run the gate");
     const btnRec = h("button", { type: "button", class: "btn line sm", "data-role": "editor", disabled: running || null, onclick: run("recorded"),
-      title: "Uses the last unit-test run for this exact code instead of running the tests again" }, "Recorded tests");
+      title: "Reuse the last unit-test run for this code" }, "Recorded tests");
     const parts = last ? Object.entries(last.parts || {}).map(([k, p]) => {
       const detail = k === "unit_tests" ? (p.counts && Object.keys(p.counts).length ? Object.entries(p.counts).map(([a, n]) => `${n} ${a}`).join(", ") : p.why || (p.passed ? "passed" : "failed"))
         : k === "eval_cases" ? (p.cases ? `${p.pass} / ${p.cases}` : p.why || "no cases") : `${(p.open_failures || []).length} open in ${p.runs || 0} runs` + (p.acknowledged ? `, ${p.acknowledged} accepted` : "");
@@ -569,7 +567,7 @@
   function paintEvals(el, d, g, ctx) {
     const btn = h("button", { type: "button", class: "btn primary sm", "data-role": "editor" }, d.cases ? "Run evals" : "Save cases and run");
     btn.addEventListener("click", () => runEvals(ctx, el, btn, g));
-    const help = "A case is a past day from the decision ledger with an answer known to be right: a change you approved or turned down, or what the hard rules said about a proposal that day, rule by rule. Each run re-checks every case with the rules this console runs now, and records the rules and prompts version. No model grades anything.";
+    const help = "A case is a past day with a known right answer. Each run re-checks every case with today's rules. No model grades.";
     const runs = d.runs || [];
     const lr = d.last_run || runs[runs.length - 1] || null;
     const nf = (d.latest || []).filter((r) => r.newly_failing);
@@ -583,9 +581,9 @@
           spark: runs.map((r) => r.rate), labels: runs.map((r) => day(r.at)), sparkFmt: (v) => fmt.pct(v), help },
         { id: "ev-cases", label: "Cases", num: d.cases || 0, fmt: fmt.num, sub: d.not_run_yet ? `${d.not_run_yet} new` : Object.keys(d.by_source || {}).map((k) => (k === "owner_label" ? "your decisions" : "rule outcomes")).join(", ") || null },
         { id: "ev-nf", label: "Newly failing", num: nf.length, fmt: fmt.num, sub: `${failing.length} failing in all`,
-          help: "Cases that passed on the run before and fail now: a change to the rules or prompts changed a past answer." },
+          help: "Cases that passed last run and fail now: a rule or prompt change moved a past answer." },
         { id: "ev-gate", label: "Release gate", value: gl ? (gl.passed ? "Passed" : "Not passed") : "Not run", sub: gl ? fmt.date(day(gl.at)) : null,
-          help: "A pack version can be promoted or bundled only when the unit tests, the saved cases and the run checks on the last 7 days all pass." },
+          help: "A version ships only when unit tests, saved cases and 7 days of run checks all pass." },
         { id: "ev-runs", label: "Eval runs", num: runs.length, fmt: fmt.num, sub: lr ? `v ${lr.version}` : null },
       ],
     }));
@@ -603,7 +601,7 @@
       K.card({ id: "rate", title: "Pass rate over time", span: 8, hero: true, tools: [btn], body: chart, help }),
       K.card({ id: "split", title: "Last run", span: 4, body: split, help: "Cases passing and failing on the last eval run." }),
       K.card({ id: "gate", title: "Release gate", span: 12, body: gateBox,
-        help: "Unit tests, saved cases and the run checks on the last 7 days must all pass before a pack version is promoted or bundled. A failed run check you accept (with a reason) no longer blocks it. The dots are the last gate results." }),
+        help: "Tests, cases and 7 days of run checks must pass. An accepted failure no longer blocks." }),
       K.card({ id: "newly", title: "Newly failing", span: 12, sub: String(nf.length), help: "Cases that passed on the run before and fail now. Check each one is on purpose.",
         body: nf.length ? h("ul", { class: "tr-cases" }, nf.map(caseRow)) : K.emptyState(null, { art: "calm", title: failing.length ? `None new · ${failing.length} still failing` : "None" }) }),
       casesCard(d),
@@ -633,7 +631,7 @@
     more.addEventListener("click", () => { shown += 40; paint(); });
     paint();
     return K.card({ id: "cases", title: "Cases on the last run", span: 12, sub: String(rows.length),
-      help: "Failing cases first. Each rule chip shows what that rule said on the day; hover it for what the rule checks and why it matters. Hover a case for its label.",
+      help: "Failing cases first. Hover a rule chip or a case for more.",
       body: rows.length ? h("div", null, ul, rows.length > shown ? h("div", { class: "tr-page" }, more) : null) : K.emptyState(null, { art: "inbox", title: "No run yet" }) });
   }
 
@@ -645,10 +643,10 @@
         h("span", { class: "muted num" }, r.cases ? `${r.cases} checks` : ""));
     });
     return K.card({ id: "rubric", title: "Rubric", span: 12, sub: String(list.length),
-      help: "The rules every answer is held to, in the pack's own words. A filled dot is checked in code and can never be overridden; a hollow one is guidance. Hover a rule number for what it checks and why.",
+      help: "The rules every answer is held to. Filled dot: checked in code. Hollow: a guide.",
       body: list.length ? h("ul", { class: "tr-rubric" }, list) : K.emptyState(null, { art: "box", title: "No rubric" }) });
   }
 
   window.SCREENS.push({ id: "traces", label: "Traces", icon: ICON, render, keywords: "runs evals history steps overview",
-    about: "What the agent ran, step by step, and what it cost; one history of everyone's moves; and the saved evals that check its past answers." });
+    about: "What the agent ran and what it cost, everyone's moves, and the evals that check past answers." });
 })();

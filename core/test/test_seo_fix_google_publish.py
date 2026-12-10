@@ -443,7 +443,7 @@ def test_publish_gives_the_scope_message_on_access_denied(tmp_path):
 def test_non_shopify_store_cannot_send_drafts(tmp_path):
     root = _seed_example_brand(tmp_path / "plain")
     sp = seo_desk.get_content_state(root)["store_publish"]
-    assert sp["ready"] is False and "connections.yaml" in sp["reason"]
+    assert sp["ready"] is False and "not set up" in sp["reason"] and "connections.yaml" not in sp["reason"]
     bb = json.loads((root / "brand_brain.json").read_text(encoding="utf-8"))
     bb["identity"]["store_platform"] = "woocommerce"
     (root / "brand_brain.json").write_text(json.dumps(bb), encoding="utf-8")

@@ -60,7 +60,7 @@
       status: D.scope.all ? `${tx.length} calls` : `Your calls: ${tx.length}`,
       numbers: [
         { id: "cl-n", label: "Calls this month", value: String(thisMonth), sub: `${tx.length} in all` },
-        { id: "cl-avg", label: "Average score", value: avg === null ? "-" : String(Math.round(avg)), sub: "out of 100", help: "Each call is scored against its rubric (Learning > Rubrics). Every score needs a quote from the call." },
+        { id: "cl-avg", label: "Average score", value: avg === null ? "-" : String(Math.round(avg)), sub: "out of 100", help: "Scored against its rubric (Learning > Rubrics). Every score needs a quote from the call." },
         { id: "cl-ai", label: "Read by Claude", value: String(scored.filter((t) => t.review_method === "claude").length), sub: "the rest by rules" },
         { id: "cl-up", label: "Booked", value: String(upcoming.length), sub: upcoming[0] ? "next " + C.when(upcoming[0].starts_at) : "none ahead" },
       ],
@@ -68,14 +68,15 @@
     });
 
     const notes = h("div", { class: "crm-banners" });
-    if (!D.consent) notes.append(h("p", { class: "crm-warn", role: "note" }, h("b", null, "Recording is not confirmed. "),
-      "Pulls from Zoom, Google Meet and Fireflies, and recorder webhooks, stay off until the owner confirms everyone on a call is told it is recorded. ",
+    if (!D.consent) notes.append(h("p", { class: "crm-warn", role: "note" }, h("b", null, "Recording is not confirmed."), " ",
+      K.help("Pulls and recorder webhooks stay off until the owner confirms callers are told."), " ",
       h("button", { class: "btn text sm", type: "button", onclick: () => sourcesDrawer(D, owner, reload) }, "Open sources")));
-    if (D.demo) notes.append(h("p", { class: "crm-note", role: "note" }, h("b", null, "Demo data is on. "),
-      "The reps, leads and calls marked demo are made up, to try the screens. ",
+    if (D.demo) notes.append(h("p", { class: "crm-note", role: "note" }, h("b", null, "Demo data is on."), " ",
+      K.help("Reps, leads and calls marked demo are made up, to try the screens."), " ",
       owner ? h("button", { class: "btn text sm", type: "button", onclick: () => demo("clear", reload) }, "Clear demo data") : null));
     if (!D.scope.all) notes.append(h("p", { class: "crm-note", role: "note" },
-      D.scope.rep ? `You see your own calls, ${D.scope.rep}. Managers and the owner see the whole team.` : "Your calls show here once the owner adds your email to a rep in CRM settings."));
+      D.scope.rep ? `You see your own calls, ${D.scope.rep}.` : "Your calls show here once you are a rep.", " ",
+      K.help(D.scope.rep ? "Managers and the owner see the whole team." : "The owner adds your email to a rep in CRM settings.")));
 
     // ---- filters
     const reps = [...new Set([...D.reps.map((r) => r.name), ...tx.map((t) => t.rep).filter(Boolean)])].sort();
@@ -101,7 +102,7 @@
       count.textContent = `${list.length} of ${tx.length}`;
       if (!tx.length) {
         K.emptyState(tableBox, { art: "inbox", title: "No calls yet",
-          hint: "Upload a transcript, connect a source, or add demo data to see how scoring and coaching work.",
+          hint: "Upload a transcript, connect a source or add demo data.",
           action: owner ? { label: "Add demo data", onClick: () => demo("seed", reload) } : { label: "Upload a call", onClick: () => upload(D, leads, reload) } });
         return;
       }
@@ -132,8 +133,8 @@
       h("div", { class: "crm-bar-top" }, h("div", { class: "crm-row wrap" }, search, repSel, stageSel, rubSel, outSeg.el, count)));
     draw();
     K.layout(el, "crm-calls", [
-      K.card({ id: "tx", title: "Recorded calls", span: 12, help: "Click a call to see its lines, the score for each part of the rubric with the quote behind it, what went well and what to do next.", body: tableBox }),
-      K.card({ id: "up", title: "Booked calls", sub: String(upcoming.length), span: 12, body: upcoming.length ? h("ol", { class: "crm-list" }, upcoming.slice(0, 30).map(callRow)) : h("p", { class: "muted crm-small" }, "No calls booked. Bring in Calendly or Google Calendar on Pipeline.") }),
+      K.card({ id: "tx", title: "Recorded calls", span: 12, help: "Open a call for its lines, scores with quotes, and what to do next.", body: tableBox }),
+      K.card({ id: "up", title: "Booked calls", sub: String(upcoming.length), span: 12, body: upcoming.length ? h("ol", { class: "crm-list" }, upcoming.slice(0, 30).map(callRow)) : h("p", { class: "muted crm-small" }, "No calls booked. Import bookings on Pipeline.") }),
     ]);
   }
 
@@ -183,16 +184,16 @@
         const rep = C.sel([{ id: "", label: "Work it out from the speakers" }, ...D.reps.map((r) => ({ id: r.name, label: r.name }))], D.scope.all ? "" : (D.scope.rep || ""), { "aria-label": "Rep", disabled: !D.scope.all || null });
         const title = h("input", { class: "field", placeholder: "Discovery call", "aria-label": "Title", autocomplete: "off" });
         const audioNote = h("p", { class: "crm-note", hidden: true },
-          D.sources.audio ? "Audio is turned into text on this computer with faster-whisper. A long call can take a few minutes." :
-            "Audio needs faster-whisper on this computer: run  .venv/Scripts/python -m pip install faster-whisper  then try again. Or upload the transcript your recorder makes.");
+          D.sources.audio ? ["Audio is turned into text on this computer. ", K().help("A long call can take a few minutes.")] :
+            ["Audio upload is not set up here. ", K().help("Upload the transcript your recorder makes instead.")]);
         file.addEventListener("change", () => {
           const fl = file.files && file.files[0];
           audioNote.hidden = !(fl && AUDIO_EXT.test(fl.name));
           if (fl && !title.value) title.value = fl.name.replace(/\.[^.]+$/, "");
         });
-        b.append(C.field("File", file, "VTT, SRT, TXT, DOCX, or a JSON export from Fathom, tl;dv, Otter, Read.ai or Fireflies"), audioNote, paste,
+        b.append(C.field("File", file, "Transcript, recorder export or audio", "VTT, SRT, TXT, DOCX, or a JSON export from Fathom, tl;dv, Otter, Read.ai or Fireflies."), audioNote, paste,
           h("div", { class: "crm-grid2" }, C.field("Lead", lead), C.field("Rep", rep)), C.field("Title", title),
-          h("p", { class: "muted crm-small" }, "The file stays in this agency's folder on this computer. It is scored with the rules at once; open the call to score it with Claude."));
+          h("p", { class: "muted crm-small" }, "The file stays on this computer. ", K().help("Scored by rules at once. Open the call to score it with Claude.")));
         b._get = async () => {
           const fl = file.files && file.files[0];
           let v = {};
@@ -221,17 +222,17 @@
     const h = UI.h, C = window.CRMUI, M = C.META || {};
     const pub = (M.settings && M.settings.public_url) || "<public address>";
     UI.drawer({
-      title: "Where calls come from", sub: "Read only. Transcripts stay in this agency's folder on this computer.", width: "min(560px, 100vw)",
+      title: "Where calls come from", sub: "Read only. Transcripts stay on this computer.", width: "min(560px, 100vw)",
       body: (el) => {
         el.classList.add("crm-form", "crm-src");
         const consent = h("div", { class: D.consent ? "crm-note" : "crm-warn", role: "note" },
-          h("b", null, D.consent ? "Recording consent confirmed. " : "Before you connect a recorder: "),
-          "Tell everyone on a call that it is recorded and why, at the start, every time. Many places require it by law. Clients and prospects can ask you to delete a recording. ",
+          h("b", null, D.consent ? "Recording consent confirmed." : "Confirm recording consent first."), " ",
+          K().help("Tell everyone on a call it is recorded and why, every time. Many places require it by law."), " ",
           owner ? h("button", { class: "btn line sm", type: "button", onclick: () => consentModal(!D.consent) }, D.consent ? "Turn recording off" : "I confirm") : h("span", { class: "muted" }, "Only the owner can confirm this."));
         const pull = (src, label) => {
           const ok = D.sources[src];
           const b = h("button", { class: "btn line sm", type: "button", disabled: !ok || !D.consent || null,
-            title: !ok ? "Add the keys to agency/.env first" : !D.consent ? "Confirm recording consent first" : `Bring in the last 14 days from ${label}` }, "Pull last 14 days");
+            title: !ok ? "Not set up yet" : !D.consent ? "Confirm recording consent first" : `Bring in the last 14 days from ${label}` }, "Pull last 14 days");
           b.addEventListener("click", async () => {
             b.disabled = true; b.textContent = "Pulling...";
             try {
@@ -244,31 +245,29 @@
           return b;
         };
         const row = (label, on, hint, tools) => h("li", { class: "crm-src-li" },
-          h("div", { class: "crm-row" }, h("b", null, label), h("span", { class: "grow" }), on === null ? null : on ? K().chip("Ready", "line") : K().chip("Not set", "neutral"), tools || null),
-          h("p", { class: "muted crm-small" }, hint));
-        const hook = (s) => `${pub}/p/hook/calls/${s}/<CALLS_WEBHOOK_SECRET>`;
+          h("div", { class: "crm-row" }, h("b", null, label), hint ? K().help(hint) : null, h("span", { class: "grow" }), on === null ? null : on ? K().chip("Ready", "line") : K().chip("Not set", "neutral"), tools || null));
+        const hook = (s) => `${pub}/p/hook/calls/${s}/<webhook secret>`;
         el.append(consent,
-          h("h3", { class: "crm-h3" }, "Pull (read only, keys in agency/.env)"),
+          h("h3", { class: "crm-h3" }, "Pull (read only)"),
           h("ul", { class: "crm-src-list" },
-            row("Zoom", D.sources.zoom, "A Server-to-Server OAuth app (Zoom Marketplace) with the cloud recording read scopes. Turn on cloud recording and the audio transcript. Keys: ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET.", pull("zoom", "Zoom")),
-            row("Google Meet", D.sources.google_meet, "Turn on transcripts in Meet. On Google Workspace the Meet API gives each line with its speaker; otherwise the Transcript Docs Meet saves in Drive are read. Keys: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN (read-only scopes).", pull("google_meet", "Google Meet")),
-            row("Fireflies", D.sources.fireflies, "Fireflies > Integrations > Fireflies API. Key: FIREFLIES_API_KEY.", pull("fireflies", "Fireflies"))),
-          h("h3", { class: "crm-h3" }, "Recorders that send calls (webhook) or export a file"),
+            row("Zoom", D.sources.zoom, "Needs a Zoom server app that can read cloud recordings, with audio transcripts on. Its keys go in advanced setup.", pull("zoom", "Zoom")),
+            row("Google Meet", D.sources.google_meet, "Turn on Meet transcripts. Needs read-only Google access, added in advanced setup.", pull("google_meet", "Google Meet")),
+            row("Fireflies", D.sources.fireflies, "Needs a Fireflies API key, added in advanced setup.", pull("fireflies", "Fireflies"))),
+          h("h3", { class: "crm-h3" }, "Recorders (webhook or file)", " ", K().help("The webhook secret is added in advanced setup. The console never shows it.")),
           h("ul", { class: "crm-src-list" },
             ...[["fathom", "Fathom"], ["tldv", "tl;dv"], ["otter", "Otter"], ["readai", "Read.ai"]].map(([s, lab]) =>
-              row(lab, D.sources.webhook, `Point its webhook (or a Zapier step) at ${hook(s)}. Or export the transcript and upload it here.`))),
-          h("p", { class: "muted crm-small" }, "Put a long random value in CALLS_WEBHOOK_SECRET in agency/.env. The console never shows it."),
+              row(lab, D.sources.webhook, `Point its webhook at ${hook(s)}, or upload the transcript.`))),
           h("h3", { class: "crm-h3" }, "Upload"),
           h("ul", { class: "crm-src-list" },
             row("Transcript file", null, "VTT, SRT, TXT, DOCX, or a JSON export. Use Upload a call."),
-            row("Audio file", D.sources.audio, D.sources.audio ? "Turned into text on this computer with faster-whisper. Nothing leaves the machine." : "Optional: install faster-whisper (.venv/Scripts/python -m pip install faster-whisper) to upload MP3, M4A or WAV."),
-            row("Wispr Flow", null, "Wispr Flow is a dictation tool: it types what you say. It does not record calls, so it cannot be a source here.")));
+            row("Audio file", D.sources.audio, D.sources.audio ? "Turned into text on this computer. Nothing leaves the machine." : "Optional: a speech-to-text add-on lets you upload MP3, M4A or WAV."),
+            row("Wispr Flow", null, "A dictation tool. It does not record calls, so it cannot be a source.")));
       },
     });
     function consentModal(on) {
       UI.modal({ title: on ? "Confirm recording consent" : "Turn recording off",
-        body: (b) => b.append(h("p", null, on ? "You confirm your team tells everyone on a sales call that it is recorded, before recording starts, and deletes a recording when asked. Pulls and recorder webhooks turn on." :
-          "Pulls and recorder webhooks stop. Calls already here stay until you delete them.")),
+        body: (b) => b.append(h("p", null, on ? ["Your team tells every caller they are recorded. ", K().help("Before recording starts, and you delete a recording when asked. Pulls and webhooks turn on.")] :
+          ["Pulls and webhooks stop. ", K().help("Calls already here stay until you delete them.")])),
         actions: [{ label: "Cancel", kind: "text" }, { label: on ? "I confirm" : "Turn off", kind: "primary", onClick: async () => {
           await C.post("calls/consent", { on }); UI.toast(on ? "Recording consent confirmed." : "Recording is off."); reload();
         } }] });
@@ -280,5 +279,5 @@
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "crm-calls", label: "Calls", icon: ICON, render, keywords: "crm sales calls transcripts score rubric zoom meet fireflies fathom otter coaching agency",
     when: (s) => !!(s.brand && s.brand.install === "agency"),
-    about: "Every recorded sales call with its score. Open one to see each line, the quote behind each score and what to do next." });
+    about: "Every recorded sales call with its score. Open one for the quotes and next steps." });
 })();

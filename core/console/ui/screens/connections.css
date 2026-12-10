@@ -1,0 +1,14 @@
+/* Settings > Connections (connections.js). */
+.cn-wrap { display:grid; gap:var(--sp-5); margin-top:var(--sp-4); }
+.cn-group h3 { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 var(--sp-2); }
+.cn-list { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:var(--sp-2); }
+.cn-tile { display:grid; grid-template-columns:8px 1fr auto auto; align-items:center; gap:10px; padding:12px 14px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-md); min-width:0; }
+.cn-dot { width:8px; height:8px; border-radius:50%; background:var(--line-2); }
+.cn-tile.is-connected .cn-dot { background:var(--pos, #2f7d4f); }
+.cn-tile.is-broken .cn-dot { background:var(--neg); }
+.cn-tile.is-partial .cn-dot { background:var(--warn, #b7791f); }
+.cn-name { display:grid; min-width:0; }
+.cn-name b { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cn-name small { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cn-name small:empty { display:none; }
+.cn-count { margin:0; color:var(--muted); font-size:13px; }

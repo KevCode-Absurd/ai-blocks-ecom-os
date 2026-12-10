@@ -17,7 +17,10 @@
   const K = window.K;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 4 7-8"/><path d="M15 8h5v5"/><circle cx="5" cy="20" r="1"/></svg>';
   const TIER = { POAS_EXACT: ["Exact cost", "good"], POAS_ESTIMATED: ["Estimated cost", "neutral"], ROAS_MER_FALLBACK: ["No cost: not sent", "bad"] };
-  const GATE = { keys: "Keys in .env", dry_run: "Dry run", purchase: "Purchase untouched", test_event: "Test event" };
+  const GATE = { keys: "Keys added", dry_run: "Dry run", purchase: "Purchase untouched", test_event: "Test event" };
+  const GATE_HELP = { keys: "The Meta dataset and its token. Set up adds them; values are never shown here.",
+    dry_run: "Prices the last 7 days of orders without sending anything.", purchase: "Your store's own Purchase event is never changed.",
+    test_event: "One test event that Meta confirms it received." };
   const when = (s) => (s ? `${fmt.date(String(s).slice(0, 10))} ${String(s).slice(11, 16)}` : "");
   const st = { sample: 0 };
 
@@ -50,22 +53,24 @@
       numbers: [
         T ? { id: "cap-val", label: "Value, 7 days", num: T.value, fmt: (v) => M(v), sub: `${fmt.num(T.orders)} orders`,
           spark: days.map((x) => x.value), labels: days.map((x) => x.day), sparkFmt: (v) => M(v),
-          help: "What would be sent for the last 7 days of paid orders: the sum of AIB_GrossProfit values." }
+          help: "The profit value that would be sent for the last 7 days of paid orders." }
           : { id: "cap-val", label: "Value, 7 days", value: "—", sub: "no orders" },
         { id: "cap-share", label: "Of revenue", value: T && T.share != null ? fmt.pct(T.share) : "—", sub: T ? `on ${M(T.revenue)}` : null,
           help: "Value sent as a share of revenue. Revenue is what the Purchase event already sends." },
         { id: "cap-priced", label: "Orders priced", value: T ? `${fmt.num(priced)}/${fmt.num(T.orders)}` : "—", sub: `${tiers.POAS_EXACT || 0} exact cost`,
-          help: `Orders with a product cost, so a profit value: exact cost ${tiers.POAS_EXACT || 0}, estimated ${tiers.POAS_ESTIMATED || 0}, no cost ${tiers.ROAS_MER_FALLBACK || 0} (not sent).` },
+          help: `Orders with a product cost: exact ${tiers.POAS_EXACT || 0}, estimated ${tiers.POAS_ESTIMATED || 0}, none ${tiers.ROAS_MER_FALLBACK || 0} (not sent).` },
         { id: "cap-checks", label: "Safety checks", value: `${pass}/${G.length}`, sub: d.gates.ready ? "all pass" : `${G.length - pass} to do`,
-          help: "All four must pass before the switch can be turned on. A dry run or test older than 7 days has to be done again." },
+          help: "All four must pass before the switch can go on. Redo a dry run or test older than 7 days." },
         { id: "cap-route", label: "Route", value: d.route === "batch" ? "Local" : "Worker", sub: d.route === "batch" ? "this computer" : "Cloudflare",
           help: "Which side sends the events. Change it under Route." },
       ],
-      action: { label: "Read the guide", onClick: openGuide },
+      action: { label: "Read the guide", onClick: openGuide }, tools: [useCard()],
       more: { title: "How the value is worked out", body: (b) => b.append(
-        h("section", { class: "dr-sec" }, h("h3", null, "Why profit"), h("p", null, "Meta learns from the value you send it. Revenue tells it to find big baskets; profit tells it to find orders that make you money.")),
-        h("section", { class: "dr-sec" }, h("h3", null, "The value"), h("p", null, "Price paid, minus the tax in the price, the product cost, shipping and packing, the payment fee and the expected losses switched on in Costs. An order at a loss sends 0.")),
-        h("section", { class: "dr-sec" }, h("h3", null, "Separate events"), h("p", null, `It sends ${(d.events || []).join(" and ")} per paid order and never touches the store's Purchase event.`))) },
+        h("section", { class: "dr-sec" }, h("h3", null, "Why profit"), h("p", null, "Profit, not revenue, points Meta at orders that make money.")),
+        h("section", { class: "dr-sec" }, h("h3", null, "The value"), h("ul", null, h("li", null, "Price paid, minus tax, product, shipping, fees and losses."),
+          h("li", null, "An order at a loss sends 0."))),
+        h("section", { class: "dr-sec" }, h("h3", null, "Separate events ", K.help(`Sent per paid order: ${(d.events || []).join(" and ")}.`)),
+          h("p", null, "Your store's Purchase event is never touched."))) },
     });
   }
 
@@ -83,35 +88,34 @@
     });
     const code = h("input", { class: "field sm", type: "text", placeholder: "TEST12345", "aria-label": "Test event code", maxlength: "40", "data-role": "owner" });
     const testBtn = h("button", { type: "button", class: "btn primary sm", "data-role": "owner" }, "Send a test event");
-    if (!d.keys.dataset || !d.keys.token) { testBtn.disabled = true; testBtn.title = "Add the dataset id and token to .env first"; }
+    if (!d.keys.dataset || !d.keys.token) { testBtn.disabled = true; testBtn.title = "Set up the keys first"; }
     testBtn.addEventListener("click", async () => {
       testBtn.disabled = true;
       try {
         const r = await post(ctx, "test_send", { code: code.value.trim() });
-        UI.toast(r.ok ? "Meta received the test event. Look for it in Events Manager > Test events." : "Meta refused it: " + r.error, r.ok ? "ok" : "err");
+        UI.toast(r.ok ? "Meta got the test event: see Events Manager, Test events." : "Meta refused it: " + r.error, r.ok ? "ok" : "err");
         reload();
       } catch (e) { UI.toast(e.message, "err"); testBtn.disabled = false; }
     });
-    K.tip(code, d.keys.test_code ? `The code from Events Manager > Test events. Leave it empty to use ${d.env_names.test_code} from .env.` : "The code from Events Manager > Test events.");
+    K.tip(code, `The code from Events Manager, Test events.${d.keys.test_code ? " Leave empty to use the saved one." : ""}`);
     const dr = d.gate_dry_run;
     const extra = {
-      keys: () => K.details({ title: "Keys in .env", body: (b) => b.append(h("section", { class: "dr-sec" }, h("h3", null, "What to add"),
-        h("p", null, "In the brand's .env: ", h("code", null, d.env_names.dataset), " and ", h("code", null, d.env_names.token), "."),
-        h("p", null, "Make the token in Events Manager > your dataset > Settings > Conversions API. Values are never shown here."))) }, "How"),
+      keys: (g) => K.setup.button("capi", g.ok ? { label: "Edit", kind: "line", onDone: reload } : { onDone: reload }),
       dry_run: () => h("div", { class: "cap-ga" }, dryBtn, dr ? h("small", { class: "num" }, `${fmt.date(String(dr.at).slice(0, 10))} · ${dr.orders} orders`) : null),
       test_event: () => h("div", { class: "cap-ga" }, code, testBtn),
     };
     const firstTodo = G.findIndex((g) => !g.ok);
     const steps = G.map((g, i) => {
+      // the keys check's own detail names the missing env keys: never on screen, so it gets the plain line instead
+      const tip = g.id === "keys" ? GATE_HELP.keys : [GATE_HELP[g.id], g.detail].filter(Boolean).join(" ");
       const li = h("li", { class: ["cap-g", g.ok ? "ok" : "no", i === firstTodo && "next"] },
         h("span", { class: "cap-gn", "aria-hidden": "true" }, g.ok ? "✓" : String(i + 1)),
-        h("span", { class: "cap-gt", tabindex: "0" }, h("b", null, GATE[g.id] || g.label), h("small", null, g.ok ? "Done" : "To do")),
-        extra[g.id] ? extra[g.id]() : null);
-      K.tip(li.querySelector(".cap-gt"), { title: g.label, body: g.detail });
+        h("span", { class: "cap-gt" }, h("b", null, GATE[g.id] || g.label, " ", K.help({ title: GATE[g.id] || g.label, body: tip })), h("small", null, g.ok ? "Done" : "To do")),
+        extra[g.id] ? extra[g.id](g) : null);
       return li;
     });
     return K.card({ id: "gates", title: "Safety checks", span: 8, hero: true, sub: `${pass}/${G.length} pass`,
-      help: "All four must pass before the switch can be turned on, in order: keys in .env, a 7-day dry run, the Purchase event untouched, a test event Meta received. A dry run or test older than 7 days has to be done again. Hover a step for its detail.",
+      help: "All four must pass, in order, before the switch can go on. Redo a dry run or test older than 7 days.",
       body: (b) => {
         b.append(h("ol", { class: "cap-track", style: { "--n": G.length } }, steps));
         if (dr) {
@@ -139,10 +143,11 @@
         UI.modal({
           title: "Turn on Profit to Meta?",
           body(b) {
-            b.append(h("p", null, "From today, every paid order's profit goes to your Meta dataset as ", h("code", null, "AIB_GrossProfit"),
-              " (and ", h("code", null, "AIB_GrossProfit_NewCustomer"), " for a first order). Your store's own Purchase event stays exactly as it is."),
-            h("p", null, d.route === "batch" ? "This computer sends them on each always-on tick." : "The Cloudflare worker sends them. Set DRY_RUN to \"false\" in its wrangler.toml and deploy."),
-            h("p", { class: "muted" }, "Your name is logged as the person who turned it on. You can turn it off at any time."));
+            b.append(h("p", null, "Every paid order's profit goes to Meta as its own event. ",
+              K.help("A first order also sends a new-customer event. Your store's own Purchase event stays exactly as it is.")),
+            h("p", null, d.route === "batch" ? "This computer sends them every few minutes." : "The Cloudflare worker sends them. ",
+              d.route === "batch" ? null : K.help("Turn the worker's dry run off and deploy it. The guide has the steps.")),
+            h("p", { class: "muted" }, "Logged with your name. Turn it off any time."));
           },
           actions: [{ label: "Cancel" }, { label: "Turn on", kind: "primary", onClick: async () => {
             try { await post(ctx, "switch", { on: true }); UI.toast("Profit to Meta is on.", "ok"); reload(); }
@@ -156,7 +161,7 @@
     }
     const row = (k, v) => h("div", { class: "cap-kv" }, h("span", null, k), h("b", null, v));
     return K.card({ id: "switch", title: "Switch", span: 4, sub: d.send ? "sending" : "nothing sent",
-      help: "The master switch, capi.send in the brand's tuning.yaml. Off by default; only the owner can turn it on, and only when every safety check passes. Turning it on is logged with your name.",
+      help: "Off by default. Only the owner can turn it on, after every safety check passes. Logged with your name.",
       body: (b) => b.append(
         h("div", { class: ["cap-big", d.send ? "on" : "off"] }, sw),
         h("div", { class: "cap-kvs" },
@@ -174,7 +179,7 @@
   function payloadCard(d) {
     const S = d.samples || [], M = money(d.currency), box = h("div");
     const card = K.card({ id: "payload", title: "What one order sends", span: 8, body: box, sub: " ",
-      help: "One recent paid order, priced the way the switch would send it: the price paid, minus the tax in the price, the product cost, shipping and packing, the payment fee and each expected loss switched on in Costs. The last bar is the value sent. Customer data is only ever sent hashed (SHA-256).",
+      help: "One recent paid order: price paid, minus tax, product, shipping, fees and losses. The last bar is sent. Customer data goes hashed.",
       tools: S.length > 1 ? [K.seg(S.map((s, i) => ({ value: String(i), label: M(s.parts[0] ? s.parts[0].v : 0) })), String(Math.min(st.sample, S.length - 1)),
         (v) => { st.sample = +v; draw(); }, { small: true, label: "Order" }).el] : null });
     if (!S.length) { K.emptyState(box, { art: "box", title: "No paid orders in the last 7 days", action: { label: "Open Costs", href: "#costs" } }); return card; }
@@ -202,7 +207,7 @@
   function trendCard(d) {
     const rows = d.days || [], M = money(d.currency), box = h("div");
     const card = K.card({ id: "days", title: "Value vs revenue", span: 4, body: box, sub: d.totals && d.totals.share != null ? `${fmt.pct(d.totals.share)} of revenue` : null,
-      help: "Grey: revenue, what the Purchase event already tells Meta. Solid: the profit value that would be sent for the same orders. Last 7 days of order data, priced as if each order had just been paid." });
+      help: "Grey: revenue, what Purchase already sends. Solid: the profit value that would be sent. Last 7 days." });
     if (!rows.length) { K.emptyState(box, { art: "chart", title: "No orders in the last 7 days" }); return card; }
     UI.charts.line(box, [
       { name: "Revenue", color: "var(--s4)", points: rows.map((r) => ({ x: r.day, y: r.revenue })) },
@@ -216,7 +221,7 @@
     const t = d.tiers || {}, box = h("div", { class: "cap-donut" });
     const n = (t.POAS_EXACT || 0) + (t.POAS_ESTIMATED || 0) + (t.ROAS_MER_FALLBACK || 0);
     const card = K.card({ id: "tiers", title: "Orders by cost", span: 4, body: box,
-      help: "How each order in the last 7 days is costed. Exact: the real cost of every product. Estimated: category margins. No cost: no profit value, so nothing is sent for it." });
+      help: "Exact: real product costs. Estimated: category margins. No cost: nothing is sent. Last 7 days." });
     if (!n) { K.emptyState(box, { art: "chart", title: "No orders yet" }); return card; }
     K.charts.donut(box, [{ name: "Exact cost", value: t.POAS_EXACT || 0, color: "var(--c1)" }, { name: "Estimated", value: t.POAS_ESTIMATED || 0, color: "var(--s4)" },
       { name: "No cost", value: t.ROAS_MER_FALLBACK || 0, color: "var(--neg)" }], { center: fmt.pct((t.POAS_EXACT || 0) / n).replace(/\.\d+%/, "%"), sub: "exact", size: 116, label: "Orders by cost tier" });
@@ -228,7 +233,7 @@
     const on = d.losses || [], off = d.losses_off || [];
     const li = (name, yes) => h("li", null, h("i", { class: ["cap-dot", yes ? "ok" : "off"], role: "img", "aria-label": yes ? "counted" : "not counted" }), h("span", null, name), h("small", null, yes ? "counted" : "off"));
     return K.card({ id: "losses", title: "Losses counted", span: 4, sub: `${on.length} of ${on.length + off.length}`,
-      help: "The expected losses after the sale that come off each order's value. Switch them on or off in Costs > Per order; off means zero everywhere.",
+      help: "Losses after the sale that come off each order's value. Change them in Costs.",
       tools: [h("a", { class: "btn line sm", href: "#costs" }, "Costs")],
       body: h("ul", { class: "cap-ll" }, on.map((x) => li(x.label, true)), off.map((x) => li(x, false))) });
   }
@@ -236,33 +241,34 @@
   /* ------------------------------------------------------------ 4b. route and setup */
   const STEPS = {
     batch: [
-      ["Nothing to install", "This computer sends on each always-on tick (about every 5 minutes).", null],
-      ["Keys in .env", "Add META_DATASET_ID and META_CAPI_TOKEN to the brand's .env.", "keys"],
-      ["Dry run and test event", "Run the dry run and send a test event (Safety checks).", "gates"],
-      ["Turn the switch on", "Orders from that day on are sent; older ones never are.", null],
-      ["Keep orders fresh", "Events go out after the nightly sync brings the orders in, and Meta takes events up to 7 days old.", null],
+      ["Nothing to install", "This computer sends about every 5 minutes.", null],
+      ["Add the keys", "Set up adds the Meta dataset and its token.", "keys"],
+      ["Dry run and test event", "Run both under Safety checks.", "gates"],
+      ["Turn the switch on", "Orders from that day on are sent. Older ones never are.", null],
+      ["Keep orders fresh", "Events go out after the nightly sync. Meta takes events up to 7 days old.", null],
     ],
     worker: [
-      ["Build the cost file", "python -m core.capi config clients/<brand>, and again every week.", "config"],
-      ["Cloudflare KV", "Make a free Cloudflare account. In workers/profit-capi-worker: npx wrangler kv namespace create AIB, then paste the id into wrangler.toml.", null],
-      ["Upload the cost file", "npx wrangler kv key put --binding AIB worker_config --path ../../clients/<brand>/capi/worker_config.json", null],
-      ["Secrets and deploy", "npx wrangler secret put META_ACCESS_TOKEN, and SHOPIFY_WEBHOOK_SECRET (or AIB_WEBHOOK_SECRET). Set META_DATASET_ID in wrangler.toml. Deploy: npx wrangler deploy.", null],
-      ["Store webhook", "Shopify: Settings > Notifications > Webhooks > Order payment, to the worker URL + /webhooks/shopify/orders-paid. WooCommerce or others: post paid orders to /webhooks/orders.", null],
-      ["Test, then turn on", "Test with META_TEST_EVENT_CODE set and DRY_RUN = \"false\". Then turn the switch on here (it records your yes) and clear the test code.", null],
+      ["Build the cost file", "Build it now and again each week. The guide has the steps.", "config"],
+      ["Cloudflare storage", "Make a free Cloudflare account and the worker's storage.", null],
+      ["Upload the cost file", "Put the cost file in the worker's storage.", null],
+      ["Secrets and deploy", "Add the worker's secrets, then deploy it.", null],
+      ["Store webhook", "Send each paid order from your store to the worker.", null],
+      ["Test, then turn on", "Send a test event, then turn the switch on here.", null],
     ],
   };
-  const ROUTE_WHY = { batch: "Good for any store whose orders reach the agent (Shopify, WooCommerce, Metabase or a CSV). Store exports have no browser data, so events go as action source \"other\" and match on hashed email, phone or customer id.",
-    worker: "Best match quality: the webhook carries the browser, fbp and fbc cookies, so events go as website events. Free on Cloudflare's plan for most stores." };
+  const ROUTE_WHY = { batch: "Works for any store. No browser data, so matching uses hashed email, phone or customer id.",
+    worker: "Best match quality: the webhook carries browser data. Free on Cloudflare for most stores." };
   function routeCard(d, ctx, reload) {
     const pick = h("div", { "data-role": "owner" }), box = h("div");
     const done = { keys: d.keys.dataset && d.keys.token, gates: d.gates.ready, config: d.worker_config };
     const paint = (r) => {
       box.replaceChildren(h("ol", { class: "cap-steps" }, STEPS[r].map(([t, x, k]) => {
-        const li = h("li", { tabindex: "0" }, k ? h("i", { class: ["cap-dot", done[k] ? "ok" : "no"], role: "img", "aria-label": done[k] ? "done" : "not done yet" }) : h("i", { class: "cap-dot off", "aria-hidden": "true" }), h("span", null, t));
+        const li = h("li", { tabindex: "0" }, k ? h("i", { class: ["cap-dot", done[k] ? "ok" : "no"], role: "img", "aria-label": done[k] ? "done" : "not done yet" }) : h("i", { class: "cap-dot off", "aria-hidden": "true" }), h("span", null, t),
+          k === "keys" && !done.keys ? K.setup.button("capi", { onDone: reload }) : null);
         K.tip(li, { title: t, body: x });
         return li;
-      })), h("div", { class: "cap-rf" }, K.details({ title: r === "batch" ? "This computer" : "Cloudflare worker", body: (b) => b.append(
-        h("p", null, ROUTE_WHY[r]), h("ol", { class: "cap-md" }, STEPS[r].map(([t, x]) => h("li", null, h("b", null, t), ": ", x)))) }, "All steps")));
+      })), h("div", { class: "cap-rf" }, h("span", { class: "muted" }, r === "batch" ? "This computer " : "Cloudflare worker ", K.help(ROUTE_WHY[r])),
+        h("button", { type: "button", class: "btn text sm", onclick: openGuide }, "Guide")));
     };
     UI.charts.segmented(pick, [{ value: "batch", label: "This computer" }, { value: "worker", label: "Worker" }], d.route, async (v) => {
       paint(v);
@@ -272,7 +278,7 @@
     }, { small: true, label: "Route" });
     paint(d.route);
     return K.card({ id: "route", title: "Route", span: 4, tools: [pick], body: box,
-      help: "How events reach Meta. Pick one, never both: the event ids are the same, so Meta would keep one, but the logs would only show one side. Hover a step for what to do." });
+      help: "How events reach Meta. Pick one, never both. Hover a step for what to do." });
   }
 
   /* ------------------------------------------------------------ 4c. logs */
@@ -284,14 +290,14 @@
     const box = h("div");
     const card = K.card({ id: "logs", title: "Sent log", span: 12, body: box,
       sub: lr ? `last run ${when(lr.at)} · ${lr.sent || 0} sent · ${lr.already_sent || 0} already sent` : `${sent.length} sent`,
-      help: "Every event Meta accepted, newest first (outputs/capi/sent.jsonl). Test events are marked; they never count as sent. Errors and who flipped the switch sit below." });
+      help: "Every event Meta accepted, newest first. Test events never count as sent." });
     if (lr && lr.error) K.tip(card.querySelector(".k-sub"), lr.error);
     box.append(sent.length ? h("div", { class: "cap-tw" }, h("table", { class: "led" }, h("thead", null, h("tr", null, ["When", "Event", "Order", "Value", "Cost", ""].map((c, i) => h("th", { scope: "col", class: i === 3 ? "n" : null }, c)))),
       h("tbody", null, sent.slice(0, 30).map((x) => h("tr", null, h("td", { class: "num" }, when(x.at)), h("td", null, x.event_name),
         h("td", { class: "num" }, x.order_id), h("td", { class: "n" }, M(x.value)), h("td", null, (TIER[x.margin_tier] || [x.margin_tier])[0]),
         h("td", null, x.test ? K.chip("Test", "neutral") : "")))))) : K.emptyState(null, { art: "inbox", title: "Nothing sent yet" }));
     if (errs.length) box.append(h("h3", { class: "cap-h3" }, `Errors · ${errs.length}`), h("ul", { class: "cap-errs" }, errs.map((x) => h("li", null,
-      h("span", { class: "num muted" }, when(x.at)), h("span", { class: "cap-st" }, h("i", { class: "cap-dot no" }), x.status ? `HTTP ${x.status}` : "Not sent"), h("span", null, x.error)))));
+      h("span", { class: "num muted" }, when(x.at)), h("span", { class: "cap-st" }, h("i", { class: "cap-dot no" }), x.status ? `HTTP ${x.status}` : "Not sent"), h("span", null, x.error ? K.help(x.error) : null)))));
     if (sw.length) box.append(h("h3", { class: "cap-h3" }, "Switch history"), h("ul", { class: "cap-errs" }, sw.map((x) => h("li", null,
       h("span", { class: "num muted" }, when(x.at)), h("b", null, x.on === undefined ? `Route: ${x.route}` : x.on ? "Turned on" : "Turned off"), h("span", null, x.by || "")))));
     return card;
@@ -300,19 +306,15 @@
   /* ------------------------------------------------------------ 4d. using it in Meta */
   function useCard() {
     const steps = [
-      ["Check it arrives", "Events Manager > your dataset > Overview: AIB_GrossProfit shows beside Purchase. Look at its event match quality; 6 or more is good."],
-      ["Report on it first", "Make a custom conversion on AIB_GrossProfit (Events Manager > Custom conversions). Add it as a column in Ads Manager. For two weeks, compare profit per campaign with what ROAS said."],
-      ["Then test it", "Start a new test campaign, or duplicate one, optimised for the custom conversion with value optimisation (highest value). Give it its own budget, at least about 50 conversions a week."],
-      ["When to switch", "Only when the test beats the Purchase campaign on profit after ads for 2 to 3 weeks. Move budget in steps, not all at once."],
-      ["What switching costs", "A new optimisation event restarts learning: about a week of shaky results and higher costs while Meta relearns. Never switch a scaling campaign mid-flight; switch at a quiet time, not during a sale."],
+      ["Check it arrives", "In Events Manager, the profit event shows beside Purchase. Match quality of 6 or more is good."],
+      ["Report on it first", "Make a custom conversion on the profit event and add it as an Ads Manager column. Compare for two weeks."],
+      ["Then test it", "Run a test campaign on that conversion, highest value, with its own budget of about 50 conversions a week."],
+      ["When to switch", "Only when the test beats Purchase on profit after ads for 2 to 3 weeks. Move budget in steps."],
+      ["What switching costs", "Learning restarts: about a week of shaky results. Never switch a scaling campaign or during a sale."],
     ];
-    return K.card({ id: "use", title: "Using the events in Meta", span: 12, sub: "5 steps, all yours",
-      help: "The agent does none of this by itself. Each change in Meta is a proposal for your yes. Hover a step for what to do.",
-      body: h("ol", { class: "cap-use", style: { "--n": steps.length } }, steps.map(([t, x], i) => {
-        const li = h("li", { tabindex: "0" }, h("span", { class: "cap-gn", "aria-hidden": "true" }, String(i + 1)), h("b", null, t));
-        K.tip(li, { title: t, body: x });
-        return li;
-      })) });
+    // a secondary how-to (PRD 25: one main thing per screen): behind a button in the header, opened in a drawer
+    return K.details({ title: "Using the events in Meta", sub: "5 steps, all yours. Each change waits for your yes.",
+      body: (b) => b.append(h("ol", { class: "cap-md" }, steps.map(([t, x]) => h("li", null, h("b", null, t), " ", K.help(x))))) }, "Using it in Meta");
   }
 
   /* ------------------------------------------------------------ the guide, in a drawer */
@@ -361,11 +363,11 @@
     const reload = () => render(el, ctx);
     el.replaceChildren(header(d));
     K.layout(el, "capi", [gatesCard(d, ctx, reload), switchCard(d, ctx, reload), payloadCard(d), trendCard(d), tierCard(d), lossesCard(d),
-      routeCard(d, ctx, reload), logsCard(d), useCard()].filter(Boolean));
+      routeCard(d, ctx, reload), logsCard(d)].filter(Boolean));
   }
 
   window.SCREENS = window.SCREENS || [];
   window.SCREENS.push({ id: "capi", label: "Profit to Meta", icon: ICON, render,
     keywords: "conversions api capi profit event gross profit poas value optimisation dataset worker test events",
-    about: "Send each paid order's real profit to Meta as its own event, so Meta can find orders that make money. Off until the owner turns it on after four safety checks; the store's Purchase event is never touched." });
+    about: "Send each paid order's real profit to Meta, so it finds orders that make money. Off until you turn it on." });
 })();

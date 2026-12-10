@@ -8,7 +8,7 @@
   if (!UI || !K) return;
   const { h, fmt } = UI;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/><path d="M9 7h6M9 11h6"/></svg>';
-  const ABOUT = { title: "Playbooks", body: "Living brand playbooks and your ad copy repository. Autonomous Launch reads these playbooks to decide campaign structure, audiences, placements, budgets, and on-brand ad copy.", more: "playbooks" };
+  const ABOUT = { title: "Playbooks", body: "Brand playbooks and your ad copy library. Launch reads them for structure, audiences, budgets and copy.", more: "playbooks" };
 
   let S = { data: null, tab: "ad_copy", editing: false, busy: "", search: "", searchRes: null };
   let ROOT = null, CTX = null;
@@ -159,7 +159,7 @@
         h("span", { class: "pb-pill" }, cfg.require_purchase !== false ? "≥1 purchase ON" : "0-purchase included"),
         h("span", { class: "pb-pill num" }, `Top ${cfg.ad_copy_limit || 300} copies`)),
       h("div", { class: "pb-fgrid" },
-        h("div", { class: "pb-f" }, h("span", null, "History window (includes pre-24m in All-time)"), lbSeg.el),
+        h("div", { class: "pb-f" }, h("span", null, "History window", K.help("All-time includes everything older than 24 months.")), lbSeg.el),
         h("label", { class: "pb-f" }, h("span", null, "Visual tags & repo min spend (₹)"), minSpInp),
         h("label", { class: "pb-f" }, h("span", null, "Analysis min spend (₹)"), anMinInp),
         h("label", { class: "pb-f" }, h("span", null, "Optional max spend (₹)"), maxSpInp),
@@ -172,24 +172,24 @@
         h("div", null,
           h("h2", null, "Playbook sources & autonomous defaults"),
           h("small", { class: "muted" },
-            `Indexed ${fmt.num(d.repo?.total || 0)} ads (${fmt.num(d.repo?.recent_60d_count || 0)} active in 60d) · ${fmt.num(pagesTot)} site pages · Master Doc: ${docStat}` +
-            (cfg.last_refreshed_at ? ` · Updated ${fmt.date(cfg.last_refreshed_at)}` : "") +
-            (d.stale ? " · Refresh recommended" : ""))),
+            `${fmt.num(d.repo?.total || 0)} ads · ${fmt.num(pagesTot)} site pages · Doc: ${docStat}` + (d.stale ? " · Refresh due" : ""),
+            K.help(`${fmt.num(d.repo?.recent_60d_count || 0)} ads active in the last 60 days.` + (cfg.last_refreshed_at ? ` Updated ${fmt.date(cfg.last_refreshed_at)}.` : "")))),
         h("div", { class: "pb-src-acts" },
           h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => refreshPlaybooks(false) }, S.busy ? "Working…" : "Refresh playbooks"),
           h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: () => refreshPlaybooks(true) }, "Rebuild Ad Copy (Claude)"),
           h("a", { href: "#launch", class: "btn line sm" }, "Go to Launch →"))),
+      h("details", { class: "pb-fdet" }, h("summary", { class: "pb-fsum" }, h("span", null, "Sources & launch priority")),
       h("div", { class: "pb-src-grid" },
         h("label", { class: "pb-f" }, h("span", null, "Master Ad Copy Google Doc"), h("div", { class: "pb-frow" }, docInp,
           h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync"))),
-        h("label", { class: "pb-f" }, h("span", null, "Website URL (live promos & full SKU site map)"), h("div", { class: "pb-frow" }, siteInp,
+        h("label", { class: "pb-f" }, h("span", null, "Website URL", K.help("Used for live promos and the full product site map.")), h("div", { class: "pb-frow" }, siteInp,
           h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync"))),
-        h("div", { class: "pb-f" }, h("span", null, "Launch priority"), metricSeg.el)),
+        h("div", { class: "pb-f" }, h("span", null, "Launch priority"), metricSeg.el))),
       filterRow);
   }
 
   function repoView(d) {
-    const qInp = h("input", { class: "field sm pb-search", type: "search", placeholder: "Search ad copies by product, occasion, hook, or format (TF-IDF similarity)…", value: S.search || "" });
+    const qInp = h("input", { class: "field sm pb-search", type: "search", placeholder: "Search ad copies (product, hook, format)…", value: S.search || "" });
     const runSearch = async () => {
       const q = qInp.value.trim();
       S.search = q;
@@ -204,7 +204,7 @@
     const list = S.searchRes !== null ? S.searchRes : (d.repo?.top || []);
     return h("section", { class: "card pb-body" },
       h("div", { class: "pb-bh" },
-        h("div", null, h("h2", null, "Ad Copy Repository (RAG Index)"), h("small", { class: "muted" }, "Historical Meta ads + Master Google Doc chunks ranked by ROAS & similarity")),
+        h("div", null, h("h2", null, "Ad Copy Repository (RAG Index)"), h("small", { class: "muted" }, "Past ads and doc sections, ranked by ROAS")),
         h("div", { class: "pb-frow" }, qInp, h("button", { type: "button", class: "btn primary sm", onclick: runSearch }, "Search"),
           S.searchRes !== null ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.search = ""; S.searchRes = null; draw(); } }, "Clear") : null)),
       list.length ? h("div", { class: "pb-rgrid" }, list.map((it) => h("article", { class: "pb-rc" },
