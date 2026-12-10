@@ -292,6 +292,11 @@ def test_build_check_finds_missing_and_forbidden_files(tmp_path):
     for rel in good:
         (f / rel).parent.mkdir(parents=True, exist_ok=True)
         (f / rel).write_bytes(b"x")
+    init = f / "app/core/__init__.py"
+    init.write_text("x = 1\n", encoding="utf-8")   # a core that would let console windows pop up: refused
+    assert any("console windows" in m for m in build.check(f)["missing"])
+    init.write_text("from core.quiet import quiet_children as _quiet\n", encoding="utf-8")
+    good.append("app/core/__init__.py")
     c = build.check(f)
     assert c["missing"] == [] and c["forbidden"] == [] and c["files"] == len(good)
     for rel in ("app/clients/brand-01/inputs/a.csv", "app/.env", "app/core/x/warehouse.duckdb"):

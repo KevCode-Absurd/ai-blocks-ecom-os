@@ -130,6 +130,11 @@ def check(folder: Path) -> dict:
     missing = [n for n in need if not any(f == n or f.startswith(n + "/") for f in files)]
     bad = [f for f in files if FORBIDDEN.search(f) and not f.startswith(f"{core}/") and not f.startswith(f"{agents}/")]
     bad += [f for f in files if (f.startswith(f"{core}/") or f.startswith(f"{agents}/")) and SKIP_FILE.search(f) and not f.endswith(".pyc")]
+    # The app runs windowless: without core/quiet.py applied at import, every claude -p / node child would pop up a
+    # console window on the owner's laptop (core/test/test_quiet.py).
+    init = folder / core / "__init__.py"
+    if not init.is_file() or "from core.quiet import quiet_children" not in init.read_text(encoding="utf-8"):
+        missing.append(f"{core}/__init__.py hiding child console windows (core/quiet.py)")
     return {"files": len(files), "bytes": sum((folder / f).stat().st_size for f in files), "missing": missing, "forbidden": bad}
 
 

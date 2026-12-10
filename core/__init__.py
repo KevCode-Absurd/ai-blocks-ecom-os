@@ -8,6 +8,15 @@ import os as _os
 # notice. Set before anything imports numpy; child processes inherit it. An explicit setting still wins.
 _os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
 
+# A windowless process (pythonw: the desktop app, its server, the sync child, scheduled tasks) starts its console
+# children (claude -p, node, git) without a console window, or each opens a Windows Terminal window (core/quiet.py).
+try:
+    from core.quiet import quiet_children as _quiet
+
+    _quiet()
+except Exception:
+    pass
+
 try:
     from core.pack.versions import pick_from_argv as _pick
 

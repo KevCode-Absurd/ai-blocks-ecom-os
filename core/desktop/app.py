@@ -974,26 +974,10 @@ def window_icon(home: Path) -> str | None:
 
 
 def quiet_children() -> bool:
-    """Windows: a window app has no console, so each console program the console starts (node, claude, powershell,
-    python jobs) would open a black console window of its own. Start them without one. True when applied."""
-    if sys.platform != "win32":
-        return False
-    import ctypes
-    import subprocess
-    if ctypes.windll.kernel32.GetConsoleWindow() or getattr(subprocess.Popen, "_aib_quiet", False):
-        return False   # started from a terminal: children share it, as they would from the command line
-    orig = subprocess.Popen.__init__
-    no_window, own = 0x08000000, 0x00000008 | 0x00000010   # CREATE_NO_WINDOW; DETACHED_PROCESS, CREATE_NEW_CONSOLE
-
-    def init(self, *a, **k):
-        flags = k.get("creationflags", 0) or 0
-        if not flags & own:
-            k["creationflags"] = flags | no_window
-        orig(self, *a, **k)
-
-    subprocess.Popen.__init__ = init
-    subprocess.Popen._aib_quiet = True
-    return True
+    """Windows: a window app has no console, so each console program it starts would open a console window of its
+    own. core/__init__.py already applies this to every process that imports core (core/quiet.py); kept for callers."""
+    from core.quiet import quiet_children as q
+    return q()
 
 
 def main(argv=None) -> int:
