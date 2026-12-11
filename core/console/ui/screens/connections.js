@@ -586,9 +586,15 @@
     }
 
     const quickSteps = h("ol", { class: "cn-steps" },
-      h("li", null, h("b", null, "1. Connect in 1 click"), h("small", null, "Click Connect on Meta Ads or Shopify below and approve in your browser tab.")),
-      h("li", null, h("b", null, "2. Paste any extra MCP"), h("small", null, "Click + Add or paste MCP to add Stripe, GA4, HubSpot, or any custom URL or JSON.")),
-      h("li", null, h("b", null, "3. Agency multi-brand"), h("small", null, "Click Agency multi-brand setup to sign in once, split ad accounts into brands, and import safely."))
+      h("li", null,
+        h("span", { class: "cn-step-num", "aria-hidden": "true" }, "1"),
+        h("div", { class: "cn-step-copy" }, h("b", null, "Connect in 1 click"), h("small", null, "Click Connect on Meta Ads or Shopify below and approve in your browser tab."))),
+      h("li", null,
+        h("span", { class: "cn-step-num", "aria-hidden": "true" }, "2"),
+        h("div", { class: "cn-step-copy" }, h("b", null, "Paste any extra MCP"), h("small", null, "Click + Add or paste MCP to add Stripe, GA4, HubSpot, or any custom URL or JSON."))),
+      h("li", null,
+        h("span", { class: "cn-step-num", "aria-hidden": "true" }, "3"),
+        h("div", { class: "cn-step-copy" }, h("b", null, "Agency multi-brand"), h("small", null, "Click Agency multi-brand setup to sign in once, split ad accounts into brands, and import safely.")))
     );
 
     return h("section", { class: "cn-group cn-mcp-box" },
@@ -643,9 +649,14 @@
       return h("section", { class: "cn-group" }, h("h3", null, g), h("ul", { class: "cn-list" }, ...list.map(tile)));
     });
     const mcpSection = renderDirectMcp(el, mcp, catalog, () => render(el));
+    const legacyHead = groups.some(Boolean)
+      ? h("div", { class: "cn-legacy-head" },
+          h("h3", null, "Manual API Keys & Optional Integrations"),
+          h("p", null, "Only needed if you prefer manual API keys or want to add Search Console, WhatsApp, Slack, or shipping tokens."))
+      : null;
     el.replaceChildren(
-      h("p", { class: "cn-count num" }, `${on} of ${flows.length} connected`),
-      h("div", { class: "cn-wrap" }, ...[mcpSection, ...groups].filter(Boolean)));
+      h("p", { class: "cn-count num" }, `${on} of ${flows.length} manual integrations configured`),
+      h("div", { class: "cn-wrap" }, ...[mcpSection, legacyHead, ...groups].filter(Boolean)));
     if (off) off();
     off = K.setup.on(() => { if (el.isConnected) render(el); });
   }

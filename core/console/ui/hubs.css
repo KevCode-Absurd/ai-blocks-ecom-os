@@ -4,14 +4,14 @@
 .hub-shell {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 
 .hub-header {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-bottom: 10px;
+  gap: 12px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -26,8 +26,9 @@
 .hub-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px 6px;
   flex-wrap: wrap;
+  padding: 2px 0;
 }
 
 .hub-tab {
@@ -35,9 +36,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 8px 13px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   font: 500 13px/1.2 var(--sans);
@@ -50,31 +51,22 @@
 .hub-tab:hover {
   color: var(--text);
   background: var(--raise);
+  border-color: var(--line);
 }
 
 .hub-tab[aria-selected="true"] {
   color: var(--text);
-  background: var(--panel);
-  border-color: var(--line);
+  background: color-mix(in srgb, var(--violet) 16%, var(--panel));
+  border-color: color-mix(in srgb, var(--violet) 55%, var(--line));
   font-weight: 600;
-}
-
-.hub-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -11px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--violet);
+  box-shadow: inset 0 -2px 0 var(--violet);
 }
 
 .hub-tab-count {
   font-size: 11px;
-  color: var(--muted);
-  font-weight: 500;
-  padding: 1px 5px;
+  color: var(--text-2);
+  font-weight: 600;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--raise);
 }

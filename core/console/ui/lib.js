@@ -2626,10 +2626,12 @@
     if (state.brand && state.brand.demo && !document.getElementById("aib-demo-note")) {   // workspace.yaml demo: true (core/demo)
       const note = document.createElement("div");
       note.id = "aib-demo-note"; note.setAttribute("role", "note");
-      note.textContent = "Demo brand. Every number is made up.";
-      note.style.cssText = "padding:6px 16px;font-size:12px;text-align:center;background:var(--surface-2,#f4f0ff);color:var(--text-2,#4b3f72);border-bottom:1px solid var(--border,#e4e0f0)";
+      note.textContent = "Demo brand. Sample numbers shown so you can explore safely.";
+      note.style.cssText = "padding:8px 14px;font-size:12px;border-radius:var(--r-md,8px);margin-bottom:var(--sp-3,12px);background:color-mix(in srgb,var(--violet) 12%,var(--panel));color:var(--text-2);border:1px solid color-mix(in srgb,var(--violet) 32%,var(--line))";
       const main = document.getElementById("main");
-      if (main && main.parentNode) main.parentNode.insertBefore(note, main);
+      const view = document.getElementById("view");
+      if (main && view && view.parentNode === main) main.insertBefore(note, view);
+      else if (main) main.prepend(note);
     }
     loadBrandAvatar(document.getElementById("brand-av"), state.brand);
     loadBrandAvatar(document.getElementById("head-brand-avatar"), state.brand);

@@ -109,7 +109,12 @@ from PyInstaller.utils.hooks import collect_submodules
 SRC = {src!r}
 sys.path.insert(0, SRC)
 hidden = [m for m in collect_submodules("core") if ".test" not in m]
-a = Analysis([{entry!r}], pathex=[SRC], hiddenimports=hidden + ["webview.platforms.winforms", "webview.platforms.edgechromium", "openpyxl", "et_xmlfile"],
+for _pkg in ("mcp", "httpx_sse", "sse_starlette"):
+    try:
+        hidden += collect_submodules(_pkg)
+    except Exception:
+        pass
+a = Analysis([{entry!r}], pathex=[SRC], hiddenimports=hidden + ["webview.platforms.winforms", "webview.platforms.edgechromium", "openpyxl", "et_xmlfile", "pydantic", "anyio"],
              excludes={excludes!r}, datas=[({core!r}, "core"), ({agents!r}, "agents")], noarchive=False)
 # core/ ships as source files beside the exe (datas above), not in its archive: entry.py can then prefer the pack's copy
 a.pure = [x for x in a.pure if not (x[0] == "core" or x[0].startswith("core."))]
