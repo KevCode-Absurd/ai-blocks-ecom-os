@@ -58,6 +58,17 @@ CONFIG_FILE_NAME = "mcp_servers.yaml"
 DEFAULT_CALLBACK_PORT = 8791
 DEFAULT_CIMD_URL = "https://useaiblocks.com/oauth/mcp-client.json"
 SERVER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_RATE_LIMIT_RE = re.compile(
+    r"(?:\b429\b|too many requests|rate[\s_-]?limit|request limit reached|throttl"
+    r"|['\"]?(?:code|error_code)['\"]?\s*[:=]\s*(?:4|17|32|613|80004)\b)",
+    re.I,
+)
+_SERVER_CONCURRENCY: dict[str, int] = {"meta": 1, "shopify": 2, "klaviyo": 2}
+_DEFAULT_CONCURRENCY = 2
+_RATE_LOCK = threading.Lock()
+_SERVER_SEMAPHORES: dict[str, threading.BoundedSemaphore] = {}
+_RATE_STATE: dict[str, dict[str, Any]] = {}
 
 # Official remote Streamable HTTP MCP endpoints verified live (Dec 2026).
 BUILTIN_SERVERS: dict[str, dict[str, Any]] = {
@@ -118,8 +129,178 @@ BUILTIN_SERVERS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Quick-add presets users can add in 1 click (or customize / paste any remote MCP URL or JSON).
+MCP_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "stripe",
+        "label": "Stripe MCP",
+        "group": "Store",
+        "url": "https://mcp.stripe.com",
+        "auth": "oauth2",
+        "note": "Official Stripe remote MCP for revenue, payouts, refunds, and subscriptions.",
+    },
+    {
+        "id": "google_ads",
+        "label": "Google Ads MCP",
+        "group": "Ads",
+        "url": "",
+        "auth": "oauth2",
+        "note": "Paste your Google Ads remote MCP server URL to pull campaign spend and conversions.",
+    },
+    {
+        "id": "google_analytics",
+        "label": "Google Analytics (GA4) MCP",
+        "group": "Ads",
+        "url": "",
+        "auth": "oauth2",
+        "note": "Paste your GA4 remote MCP URL for sessions, funnel drop-off, and attribution checks.",
+    },
+    {
+        "id": "tiktok_ads",
+        "label": "TikTok Ads MCP",
+        "group": "Ads",
+        "url": "",
+        "auth": "bearer",
+        "env_key": "TIKTOK_MCP_TOKEN",
+        "note": "Paste your TikTok Ads remote MCP URL and API token for cross-channel ad tracking.",
+    },
+    {
+        "id": "hubspot",
+        "label": "HubSpot MCP",
+        "group": "Messages",
+        "url": "https://mcp.hubspot.com",
+        "auth": "oauth2",
+        "note": "Official HubSpot remote MCP for CRM contacts, lifecycle deals, and campaigns.",
+    },
+    {
+        "id": "slack",
+        "label": "Slack MCP",
+        "group": "Messages",
+        "url": "https://mcp.slack.com/mcp",
+        "auth": "oauth2",
+        "note": "Official Slack remote MCP for reading alerts and posting team summaries.",
+    },
+    {
+        "id": "notion",
+        "label": "Notion MCP",
+        "group": "AI",
+        "url": "https://mcp.notion.com/mcp",
+        "auth": "oauth2",
+        "note": "Official Notion remote MCP for creative briefs, SOPs, and brand docs.",
+    },
+    {
+        "id": "posthog",
+        "label": "PostHog MCP",
+        "group": "Store",
+        "url": "https://mcp.posthog.com/mcp",
+        "auth": "oauth2",
+        "note": "Official PostHog remote MCP for product funnels, cohorts, and experiment data.",
+    },
+    {
+        "id": "linear",
+        "label": "Linear MCP",
+        "group": "AI",
+        "url": "https://mcp.linear.app/mcp",
+        "auth": "oauth2",
+        "note": "Official Linear remote MCP for tracking creative requests and sprint tasks.",
+    },
+    {
+        "id": "supabase",
+        "label": "Supabase MCP",
+        "group": "Store",
+        "url": "https://mcp.supabase.com/mcp",
+        "auth": "oauth2",
+        "note": "Official Supabase remote MCP for querying brand order or customer tables.",
+    },
+    {
+        "id": "metabase",
+        "label": "Metabase MCP",
+        "group": "Store",
+        "url": "",
+        "auth": "bearer",
+        "env_key": "METABASE_API_KEY",
+        "note": "Connect your hosted Metabase MCP endpoint using METABASE_API_KEY.",
+    },
+    {
+        "id": "woocommerce",
+        "label": "WooCommerce MCP",
+        "group": "Store",
+        "url": "",
+        "auth": "bearer",
+        "env_key": "WOO_MCP_TOKEN",
+        "note": "Connect a WooCommerce remote MCP endpoint for store orders and stock.",
+    },
+]
+
 _LOGIN_LOCK = threading.Lock()
 _LOGIN_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def catalog() -> list[dict[str, Any]]:
+    """Return quick-add remote MCP preset templates."""
+    return [dict(item) for item in MCP_CATALOG]
+
+
+def _server_semaphore(server_id: str) -> threading.BoundedSemaphore:
+    sid = str(server_id or "").strip().lower() or "default"
+    with _RATE_LOCK:
+        sem = _SERVER_SEMAPHORES.get(sid)
+        if sem is None:
+            limit = _SERVER_CONCURRENCY.get(sid, _DEFAULT_CONCURRENCY)
+            sem = threading.BoundedSemaphore(limit)
+            _SERVER_SEMAPHORES[sid] = sem
+        return sem
+
+
+def is_rate_limit_error(text: str | None, *, status_code: int | None = None) -> bool:
+    """True when an MCP error message or HTTP status indicates a provider rate limit (429 / Meta 17 / 80004)."""
+    if status_code == 429:
+        return True
+    return bool(text and _RATE_LIMIT_RE.search(str(text)))
+
+
+def _retry_after_seconds(text: str | None, attempt: int, *, base_delay: float = 1.5, max_delay: float = 30.0) -> float:
+    m = re.search(r"retry[_ -]?after[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", str(text or ""), re.I)
+    if m:
+        try:
+            return min(max(float(m.group(1)), 0.5), max_delay)
+        except ValueError:
+            pass
+    return min(base_delay * (2 ** max(attempt, 0)), max_delay)
+
+
+def _record_rate_limit(server_id: str, wait_s: float) -> None:
+    sid = str(server_id or "").strip().lower()
+    with _RATE_LOCK:
+        st = _RATE_STATE.setdefault(sid, {"hits": 0, "throttled_until": None, "last_hit_at": None})
+        st["hits"] = int(st.get("hits") or 0) + 1
+        st["last_hit_at"] = _now_iso()
+        st["throttled_until"] = round(time.time() + max(wait_s, 0.0), 2)
+
+
+def rate_limit_snapshot(server_id: str) -> dict[str, Any]:
+    sid = str(server_id or "").strip().lower()
+    with _RATE_LOCK:
+        st = dict(_RATE_STATE.get(sid) or {})
+    until = st.get("throttled_until")
+    cooldown = max(0.0, round(float(until) - time.time(), 1)) if isinstance(until, (int, float)) else 0.0
+    return {
+        "hits": int(st.get("hits") or 0),
+        "cooldown_seconds": cooldown,
+        "last_hit_at": st.get("last_hit_at"),
+    }
+
+
+def agency_dir(root: Path | str | None) -> Path | None:
+    """Return the shared `agency/` folder for a brand under `clients/<brand>/`, or None for standalone folders."""
+    if not root:
+        return None
+    p = Path(root).resolve()
+    if p.name == "agency":
+        return p
+    if p.parent.name == "clients":
+        return p.parent.parent / "agency"
+    return None
 
 
 def _now_iso() -> str:
@@ -210,6 +391,18 @@ def set_mode(root: Path | str, new_mode: str, *, by: str = "owner") -> dict[str,
     return {"ok": True, "mode": m, "updated_at": cfg["updated_at"]}
 
 
+def _target_root(root: Path | str, scope: str = "brand") -> Path:
+    sc = str(scope or "brand").strip().lower()
+    if sc == "agency":
+        ag = agency_dir(root)
+        if ag is None:
+            raise ValueError("Agency scope is available only for brands under clients/<brand>/")
+        return ag
+    if sc != "brand":
+        raise ValueError("scope must be 'brand' or 'agency'")
+    return Path(root)
+
+
 def configure_server(
     root: Path | str,
     server_id: str,
@@ -219,12 +412,25 @@ def configure_server(
     env_key: str | None = None,
     client_metadata_url: str | None = None,
     label: str | None = None,
+    group: str | None = None,
+    write_url: str | None = None,
+    scope_read: str | None = None,
+    scope_write: str | None = None,
+    note: str | None = None,
+    use_agency_auth: bool | None = None,
+    bearer_token: str | None = None,
+    headers: dict[str, str] | None = None,
+    scope: str = "brand",
     by: str = "owner",
 ) -> dict[str, Any]:
-    """Save or override a remote MCP server entry in `clients/<brand>/mcp_servers.yaml`."""
+    """Save or override a remote MCP server entry in `mcp_servers.yaml` (brand or agency scope).
+
+    Secrets (`bearer_token`, `headers`) are stored ONLY in `.mcp_oauth/<id>.json` (chmod 0600,
+    gitignored, excluded from R2 and LLM reads) and never written to `mcp_servers.yaml`.
+    """
     sid = _clean_server_id(server_id)
-    root_p = Path(root)
-    cfg = _load_config(root_p)
+    target = _target_root(root, scope)
+    cfg = _load_config(target)
     servers = cfg.setdefault("servers", {})
     if not isinstance(servers, dict):
         servers = {}
@@ -238,6 +444,14 @@ def configure_server(
             entry["url"] = u
         else:
             entry.pop("url", None)
+    if write_url is not None:
+        wu = str(write_url).strip()
+        if wu and not re.match(r"^https?://", wu, re.I):
+            raise ValueError("MCP write_url must start with https:// or http://")
+        if wu:
+            entry["write_url"] = wu
+        else:
+            entry.pop("write_url", None)
     if auth is not None:
         a = str(auth).strip().lower()
         if a not in ("oauth2", "bearer", "none"):
@@ -260,20 +474,253 @@ def configure_server(
         else:
             entry.pop("client_metadata_url", None)
     if label is not None:
-        entry["label"] = str(label).strip()[:80]
+        lbl = str(label).strip()[:80]
+        if lbl:
+            entry["label"] = lbl
+        else:
+            entry.pop("label", None)
+    if group is not None:
+        grp = str(group).strip()[:40]
+        if grp:
+            entry["group"] = grp
+        else:
+            entry.pop("group", None)
+    if scope_read is not None:
+        entry["scope_read"] = str(scope_read).strip()[:400]
+    if scope_write is not None:
+        entry["scope_write"] = str(scope_write).strip()[:400]
+    if note is not None:
+        entry["note"] = str(note).strip()[:240]
+    if use_agency_auth is not None:
+        entry["use_agency_auth"] = bool(use_agency_auth)
+
+    # Store secrets strictly in .mcp_oauth/<sid>.json (never in mcp_servers.yaml)
+    clean_headers: dict[str, str] | None = None
+    if headers is not None:
+        clean_headers = {}
+        for hk, hv in headers.items():
+            name = str(hk or "").strip()
+            val = str(hv or "").strip()
+            if not name or not val:
+                continue
+            if not HEADER_NAME_RE.fullmatch(name):
+                raise ValueError(f"Invalid HTTP header name {name!r}")
+            if name.lower() == "authorization" and val.lower().startswith("bearer ") and bearer_token is None:
+                bearer_token = val[7:].strip()
+                if not entry.get("auth") and auth is None:
+                    entry["auth"] = "bearer"
+                continue
+            clean_headers[name] = val
+
+    if bearer_token is not None or clean_headers is not None:
+        tp = token_path(target, sid)
+        cur = _read_store(tp)
+        if bearer_token is not None:
+            bt = str(bearer_token).strip()
+            if bt:
+                cur["bearer_token"] = bt
+                cur["connected_at"] = cur.get("connected_at") or _now_iso()
+            else:
+                cur.pop("bearer_token", None)
+        if clean_headers is not None:
+            if clean_headers:
+                cur["headers"] = clean_headers
+                entry["header_names"] = sorted(clean_headers.keys())
+            else:
+                cur.pop("headers", None)
+                entry.pop("header_names", None)
+        _write_store(tp, cur)
+
     entry["updated_at"] = _now_iso()
     entry["updated_by"] = str(by or "owner")[:80]
     servers[sid] = entry
-    _save_config(root_p, cfg)
-    return server_spec(root_p, sid)
+    _save_config(target, cfg)
+    return server_spec(Path(root), sid)
+
+
+def remove_server(root: Path | str, server_id: str, *, scope: str = "brand") -> dict[str, Any]:
+    """Remove a custom MCP server (or reset a built-in server override) and delete its stored tokens."""
+    sid = _clean_server_id(server_id)
+    target = _target_root(root, scope)
+    cfg = _load_config(target)
+    servers = cfg.get("servers")
+    removed_cfg = False
+    if isinstance(servers, dict) and sid in servers:
+        servers.pop(sid, None)
+        _save_config(target, cfg)
+        removed_cfg = True
+    tp = token_path(target, sid)
+    removed_tok = False
+    if tp.is_file():
+        tp.unlink()
+        removed_tok = True
+    return {
+        "ok": True,
+        "server": sid,
+        "scope": scope,
+        "builtin": sid in BUILTIN_SERVERS,
+        "removed_config": removed_cfg,
+        "removed_tokens": removed_tok,
+    }
+
+
+def _slug_from_url(url: str) -> str:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    parts = [p for p in host.split(".") if p and p not in ("www", "mcp", "api", "app", "com", "io", "dev", "ai", "co", "net", "org")]
+    raw = parts[0] if parts else (host.replace(".", "_") or "custom_mcp")
+    clean = re.sub(r"[^a-z0-9_-]+", "_", raw).strip("_-")[:32]
+    return clean if clean and SERVER_ID_RE.fullmatch(clean) else "custom_mcp"
+
+
+def _normalize_pasted_entry(name_hint: str, obj: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(obj, dict):
+        raise ValueError("MCP server config must be a JSON object")
+    url = str(obj.get("url") or obj.get("serverUrl") or obj.get("endpoint") or obj.get("httpUrl") or "").strip()
+    if not url:
+        if obj.get("command"):
+            raise ValueError(
+                f"Server {name_hint or 'custom'} uses a local stdio command ({obj.get('command')}). "
+                "Paste a remote Streamable HTTP MCP URL (https://...) for zero-LLM direct MCP."
+            )
+        raise ValueError(f"Server {name_hint or 'custom'} is missing a remote https:// url")
+    if not re.match(r"^https?://", url, re.I):
+        raise ValueError(f"Server URL must start with https:// or http:// (got {url[:40]!r})")
+
+    raw_id = str(obj.get("id") or name_hint or _slug_from_url(url)).strip().lower()
+    sid = re.sub(r"[^a-z0-9_-]+", "_", raw_id).strip("_-")[:40]
+    if not sid or not SERVER_ID_RE.fullmatch(sid):
+        sid = _slug_from_url(url)
+
+    label = str(obj.get("label") or obj.get("name") or name_hint or sid.replace("_", " ").replace("-", " ").title()).strip()[:80]
+    headers_in = obj.get("headers") if isinstance(obj.get("headers"), dict) else {}
+    bearer_token = str(obj.get("bearer_token") or obj.get("api_key") or obj.get("token") or "").strip() or None
+    extra_headers: dict[str, str] = {}
+    for hk, hv in headers_in.items():
+        hname = str(hk or "").strip()
+        hval = str(hv or "").strip()
+        if not hname or not hval:
+            continue
+        if hname.lower() == "authorization" and hval.lower().startswith("bearer "):
+            bearer_token = bearer_token or hval[7:].strip()
+        else:
+            extra_headers[hname] = hval
+
+    auth_raw = str(obj.get("auth") or "").strip().lower()
+    env_key = str(obj.get("env_key") or "").strip() or None
+    if auth_raw in ("oauth2", "bearer", "none"):
+        auth_kind = auth_raw
+    elif bearer_token or env_key:
+        auth_kind = "bearer"
+    elif extra_headers:
+        auth_kind = "none"
+    else:
+        auth_kind = "oauth2"
+
+    return {
+        "server_id": sid,
+        "label": label,
+        "group": str(obj.get("group") or "Custom").strip()[:40],
+        "url": url,
+        "auth": auth_kind,
+        "env_key": env_key,
+        "bearer_token": bearer_token,
+        "headers": extra_headers or None,
+        "client_metadata_url": str(obj.get("client_metadata_url") or "").strip() or None,
+        "note": str(obj.get("note") or f"Added from pasted MCP config ({urllib.parse.urlsplit(url).hostname or 'remote'}).").strip()[:240],
+    }
+
+
+def parse_mcp_paste(raw_text: str, *, default_id: str | None = None, default_label: str | None = None) -> list[dict[str, Any]]:
+    """Parse a pasted MCP URL or JSON snippet (Claude Desktop / Cursor / VS Code / single-server JSON)."""
+    txt = str(raw_text or "").strip()
+    if not txt:
+        raise ValueError("Paste an MCP server URL (https://...) or JSON config snippet.")
+    # Strip optional markdown code fences
+    txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
+
+    if re.match(r"^https?://\S+$", txt, re.I):
+        sid = default_id or _slug_from_url(txt)
+        lbl = default_label or sid.replace("_", " ").replace("-", " ").title()
+        return [_normalize_pasted_entry(sid, {"id": sid, "label": lbl, "url": txt})]
+
+    try:
+        parsed = json.loads(txt)
+    except ValueError as exc:
+        raise ValueError("Paste either a valid https:// MCP URL or a valid JSON snippet.") from exc
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Pasted MCP JSON must be an object.")
+
+    out: list[dict[str, Any]] = []
+    # Standard Claude Desktop / Cursor / VS Code wrappers
+    for wrapper_key in ("mcpServers", "mcp_servers", "servers"):
+        block = parsed.get(wrapper_key)
+        if isinstance(block, dict) and block:
+            for name, cfg in block.items():
+                if isinstance(cfg, dict):
+                    out.append(_normalize_pasted_entry(str(name), cfg))
+            if out:
+                return out
+
+    # Single server object with direct URL
+    if any(k in parsed for k in ("url", "serverUrl", "endpoint", "httpUrl", "command")):
+        return [_normalize_pasted_entry(default_id or str(parsed.get("id") or parsed.get("name") or ""), parsed)]
+
+    # Bare map of {"stripe": {"url": "..."}}
+    for name, cfg in parsed.items():
+        if isinstance(cfg, dict) and any(k in cfg for k in ("url", "serverUrl", "endpoint", "httpUrl", "command")):
+            out.append(_normalize_pasted_entry(str(name), cfg))
+    if out:
+        return out
+
+    raise ValueError("Could not find an MCP server URL in the pasted JSON.")
+
+
+def import_from_paste(
+    root: Path | str,
+    raw_text: str,
+    *,
+    scope: str = "brand",
+    by: str = "owner",
+    default_id: str | None = None,
+    default_label: str | None = None,
+) -> dict[str, Any]:
+    """Parse pasted URL/JSON and save all discovered remote MCP servers safely (secrets in .mcp_oauth/)."""
+    entries = parse_mcp_paste(raw_text, default_id=default_id, default_label=default_label)
+    saved: list[dict[str, Any]] = []
+    for e in entries:
+        spec = configure_server(
+            root,
+            e["server_id"],
+            url=e["url"],
+            auth=e["auth"],
+            env_key=e.get("env_key"),
+            client_metadata_url=e.get("client_metadata_url"),
+            label=e.get("label"),
+            group=e.get("group"),
+            note=e.get("note"),
+            bearer_token=e.get("bearer_token"),
+            headers=e.get("headers"),
+            scope=scope,
+            by=by,
+        )
+        saved.append(spec)
+    return {"ok": True, "count": len(saved), "servers": saved, "scope": scope}
 
 
 def server_spec(root: Path | str | None, server_id: str, *, allow_writes: bool = False) -> dict[str, Any]:
-    """Resolve effective spec for a built-in or brand-configured remote MCP server."""
+    """Resolve effective spec for a built-in, agency-configured, or brand-configured remote MCP server."""
     sid = _clean_server_id(server_id)
     base = dict(BUILTIN_SERVERS.get(sid) or {"id": sid, "label": sid, "group": "Custom", "url": "", "auth": "oauth2"})
     if root:
-        cfg = _load_config(Path(root))
+        root_p = Path(root)
+        ag = agency_dir(root_p)
+        if ag is not None and ag.resolve() != root_p.resolve():
+            ag_cfg = _load_config(ag)
+            ag_servers = ag_cfg.get("servers")
+            if isinstance(ag_servers, dict) and isinstance(ag_servers.get(sid), dict):
+                base.update({k: v for k, v in ag_servers[sid].items() if v is not None})
+        cfg = _load_config(root_p)
         servers = cfg.get("servers")
         if isinstance(servers, dict) and isinstance(servers.get(sid), dict):
             base.update({k: v for k, v in servers[sid].items() if v is not None})
@@ -287,18 +734,25 @@ def server_spec(root: Path | str | None, server_id: str, *, allow_writes: bool =
 def list_server_ids(root: Path | str | None) -> list[str]:
     ids = list(BUILTIN_SERVERS.keys())
     if root:
-        cfg = _load_config(Path(root))
-        servers = cfg.get("servers")
-        if isinstance(servers, dict):
-            for k in servers:
-                ks = str(k).strip().lower()
-                if SERVER_ID_RE.fullmatch(ks) and ks not in ids:
-                    ids.append(ks)
+        root_p = Path(root)
+        roots_to_check: list[Path] = []
+        ag = agency_dir(root_p)
+        if ag is not None and ag.resolve() != root_p.resolve():
+            roots_to_check.append(ag)
+        roots_to_check.append(root_p)
+        for rp in roots_to_check:
+            cfg = _load_config(rp)
+            servers = cfg.get("servers")
+            if isinstance(servers, dict):
+                for k in servers:
+                    ks = str(k).strip().lower()
+                    if SERVER_ID_RE.fullmatch(ks) and ks not in ids:
+                        ids.append(ks)
     return ids
 
 
 # ---------------------------------------------------------------------------
-# Brand-isolated OAuth token storage (`clients/<brand>/.mcp_oauth/<id>.json`)
+# Brand-isolated + optional Agency-shared OAuth token storage (`.mcp_oauth/<id>.json`)
 # ---------------------------------------------------------------------------
 
 
@@ -306,9 +760,10 @@ def oauth_dir(root: Path | str) -> Path:
     return Path(root) / OAUTH_DIR_NAME
 
 
-def token_path(root: Path | str, server_id: str) -> Path:
+def token_path(root: Path | str, server_id: str, *, scope: str = "brand") -> Path:
     sid = _clean_server_id(server_id)
-    return oauth_dir(root) / f"{sid}.json"
+    target = _target_root(root, scope)
+    return oauth_dir(target) / f"{sid}.json"
 
 
 def _read_store(path: Path) -> dict[str, Any]:
@@ -379,30 +834,116 @@ class FileTokenStorage:
         _write_store(self.path, cur)
 
 
+def _store_has_oauth(store: dict[str, Any]) -> bool:
+    tokens = store.get("tokens")
+    return isinstance(tokens, dict) and bool(str(tokens.get("access_token") or "").strip())
+
+
+def _resolve_oauth_root(root: Path, server_id: str, spec: dict[str, Any]) -> tuple[Path, str]:
+    """Return `(effective_root, source)` checking brand store first, then agency shared vault if allowed."""
+    brand_store = _read_store(token_path(root, server_id))
+    if _store_has_oauth(brand_store):
+        return root, "brand"
+    if spec.get("use_agency_auth", True) is not False:
+        ag = agency_dir(root)
+        if ag is not None and ag.resolve() != root.resolve():
+            ag_store = _read_store(token_path(ag, server_id))
+            if _store_has_oauth(ag_store):
+                return ag, "agency"
+    return root, "none"
+
+
 def _bearer_for(root: Path | str, spec: dict[str, Any]) -> str:
-    """Resolve Bearer API token for bearer-auth MCP servers from brand/shared .env or process env."""
+    """Resolve Bearer API token: brand `.mcp_oauth`, brand/shared `.env`/env var, then agency `.mcp_oauth`."""
+    root_p = Path(root)
+    sid = str(spec.get("id") or "").strip().lower()
+    if sid and SERVER_ID_RE.fullmatch(sid):
+        local_tok = str(_read_store(token_path(root_p, sid)).get("bearer_token") or "").strip()
+        if local_tok:
+            return local_tok
     env_key = str(spec.get("env_key") or "").strip()
-    if not env_key:
-        return ""
-    return env_util.get_key(Path(root), env_key) or (os.environ.get(env_key) or "").strip()
+    if env_key:
+        val = env_util.get_key(root_p, env_key) or (os.environ.get(env_key) or "").strip()
+        if val:
+            return val
+    if sid and SERVER_ID_RE.fullmatch(sid) and spec.get("use_agency_auth", True) is not False:
+        ag = agency_dir(root_p)
+        if ag is not None and ag.resolve() != root_p.resolve():
+            ag_tok = str(_read_store(token_path(ag, sid)).get("bearer_token") or "").strip()
+            if ag_tok:
+                return ag_tok
+    return ""
+
+
+def _custom_headers_for(root: Path | str, server_id: str, spec: dict[str, Any]) -> dict[str, str]:
+    """Resolve custom secret HTTP headers stored in `.mcp_oauth/<id>.json` (brand first, else agency)."""
+    root_p = Path(root)
+    local_h = _read_store(token_path(root_p, server_id)).get("headers")
+    if isinstance(local_h, dict) and local_h:
+        return {str(k): str(v) for k, v in local_h.items() if k and v}
+    if spec.get("use_agency_auth", True) is not False:
+        ag = agency_dir(root_p)
+        if ag is not None and ag.resolve() != root_p.resolve():
+            ag_h = _read_store(token_path(ag, server_id)).get("headers")
+            if isinstance(ag_h, dict) and ag_h:
+                return {str(k): str(v) for k, v in ag_h.items() if k and v}
+    return {}
+
+
+def _auth_source(root: Path, server_id: str, spec: dict[str, Any]) -> str:
+    auth_kind = str(spec.get("auth") or "oauth2").lower()
+    if auth_kind == "none":
+        return "open" if spec.get("url") else "none"
+    if auth_kind == "bearer":
+        if str(_read_store(token_path(root, server_id)).get("bearer_token") or "").strip():
+            return "brand"
+        env_key = str(spec.get("env_key") or "").strip()
+        if env_key and (env_util.get_key(root, env_key) or (os.environ.get(env_key) or "").strip()):
+            return "env"
+        if spec.get("use_agency_auth", True) is not False:
+            ag = agency_dir(root)
+            if ag is not None and ag.resolve() != root.resolve():
+                if str(_read_store(token_path(ag, server_id)).get("bearer_token") or "").strip():
+                    return "agency"
+        return "none"
+    _, src = _resolve_oauth_root(root, server_id, spec)
+    return src
 
 
 def has_credentials(root: Path | str | None, server_id: str) -> bool:
-    """True when this brand has stored OAuth tokens or a configured Bearer key for `server_id`."""
+    """True when this brand (or shared agency auth) has valid OAuth tokens or Bearer key for `server_id`."""
     if not root:
         return False
     root_p = Path(root)
     spec = server_spec(root_p, server_id)
     if not spec.get("url"):
         return False
+    return _auth_source(root_p, server_id, spec) != "none"
+
+
+def has_write_scope(root: Path | str | None, server_id: str) -> bool:
+    """True when the connected server has write permissions (e.g. Meta ads_management to pause/restart/publish)."""
+    if not root:
+        return False
+    root_p = Path(root)
+    spec = server_spec(root_p, server_id)
     auth_kind = str(spec.get("auth") or "oauth2").lower()
-    if auth_kind == "none":
-        return True
-    if auth_kind == "bearer":
-        return bool(_bearer_for(root_p, spec))
-    store = _read_store(token_path(root_p, server_id))
-    tokens = store.get("tokens")
-    return isinstance(tokens, dict) and bool(str(tokens.get("access_token") or "").strip())
+    if auth_kind != "oauth2":
+        return has_credentials(root_p, server_id)
+    eff_root, src = _resolve_oauth_root(root_p, server_id, spec)
+    if src == "none":
+        return False
+    store = _read_store(token_path(eff_root, server_id))
+    scope_txt = str(store.get("scope") or "").lower()
+    srv_url = str(store.get("server_url") or "").lower()
+    sid = _clean_server_id(server_id)
+    if sid == "meta":
+        return "ads_management" in scope_txt or "ads_mcp_management" in scope_txt
+    if sid == "klaviyo":
+        return ("read-only=true" not in srv_url) or ("write" in scope_txt)
+    if spec.get("scope_write") and spec.get("scope_write") != spec.get("scope_read"):
+        return str(spec["scope_write"]).lower() in scope_txt or "write" in scope_txt
+    return True
 
 
 def is_ready(root: Path | str | None, server_id: str) -> bool:
@@ -414,49 +955,77 @@ def is_ready(root: Path | str | None, server_id: str) -> bool:
     return has_credentials(root, server_id)
 
 
-def logout(root: Path | str, server_id: str) -> dict[str, Any]:
-    """Delete stored OAuth tokens for a server inside this brand's folder."""
+def logout(root: Path | str, server_id: str, *, scope: str = "brand") -> dict[str, Any]:
+    """Delete stored OAuth/Bearer tokens for a server (brand or agency scope)."""
     sid = _clean_server_id(server_id)
-    p = token_path(Path(root), sid)
+    p = token_path(root, sid, scope=scope)
     removed = False
     if p.is_file():
         p.unlink()
         removed = True
-    return {"ok": True, "server": sid, "removed": removed}
+    return {"ok": True, "server": sid, "scope": scope, "removed": removed}
 
 
 def status(root: Path | str) -> dict[str, Any]:
     """Safe status summary for all direct MCP servers (booleans & metadata only, never token values)."""
     root_p = Path(root)
+    ag = agency_dir(root_p)
     cur_mode = mode(root_p)
     sdk_ok = sdk_available()
     servers_out: list[dict[str, Any]] = []
     for sid in list_server_ids(root_p):
         spec = server_spec(root_p, sid)
         auth_kind = str(spec.get("auth") or "oauth2").lower()
-        store = _read_store(token_path(root_p, sid)) if auth_kind == "oauth2" else {}
-        connected = has_credentials(root_p, sid)
-        login_key = f"{root_p.resolve()}::{sid}"
+        src = _auth_source(root_p, sid, spec)
+        eff_root = ag if (src == "agency" and ag is not None) else root_p
+        store = _read_store(token_path(eff_root, sid))
+        agency_conn = False
+        if ag is not None:
+            ag_store = _read_store(token_path(ag, sid))
+            agency_conn = _store_has_oauth(ag_store) or bool(str(ag_store.get("bearer_token") or "").strip())
+        connected = bool(spec.get("url")) and src != "none"
+        login_keys = [f"{root_p.resolve()}::{sid}"]
+        if ag is not None:
+            login_keys.append(f"{ag.resolve()}::{sid}")
+        pending: dict[str, Any] = {}
         with _LOGIN_LOCK:
-            pending = dict(_LOGIN_SESSIONS.get(login_key) or {})
+            for lk in login_keys:
+                cand = _LOGIN_SESSIONS.get(lk)
+                if cand and cand.get("state") in ("starting", "waiting_browser", "failed"):
+                    pending = dict(cand)
+                    break
         tools = store.get("tools") if isinstance(store.get("tools"), list) else []
+        hdrs = store.get("headers") if isinstance(store.get("headers"), dict) else {}
+        hdr_names = sorted(str(k) for k in hdrs.keys()) if hdrs else list(spec.get("header_names") or [])
+        supports_write = bool(
+            (spec.get("scope_write") and spec.get("scope_write") != spec.get("scope_read"))
+            or spec.get("write_url")
+        )
+        rl = rate_limit_snapshot(sid)
         servers_out.append(
             {
                 "id": sid,
                 "label": spec.get("label") or sid,
                 "group": spec.get("group") or "Custom",
+                "builtin": sid in BUILTIN_SERVERS,
                 "url": spec.get("url") or "",
                 "auth": auth_kind,
+                "auth_source": src,
+                "agency_connected": agency_conn,
                 "oauth_kind": spec.get("oauth_kind") or "",
                 "env_key": spec.get("env_key") or "",
+                "header_names": hdr_names,
                 "connected": connected,
                 "ready": bool(cur_mode == "direct" and sdk_ok and connected),
+                "supports_write": supports_write,
+                "has_write_scope": has_write_scope(root_p, sid) if connected else False,
                 "connected_at": store.get("connected_at"),
                 "refreshed_at": store.get("refreshed_at"),
                 "scope": store.get("scope") or "",
                 "tools_count": len(tools),
                 "tools": tools[:40],
                 "note": spec.get("note") or "",
+                "rate_limit": rl,
                 "login_state": pending.get("state") or "idle",
                 "authorize_url": pending.get("authorize_url") if pending.get("state") == "waiting_browser" else None,
                 "login_error": pending.get("error") if pending.get("state") == "failed" else None,
@@ -465,6 +1034,7 @@ def status(root: Path | str) -> dict[str, Any]:
     return {
         "mode": cur_mode,
         "sdk_available": sdk_ok,
+        "agency_available": ag is not None,
         "servers": servers_out,
     }
 
@@ -574,9 +1144,10 @@ def _build_http_client(
     redirect_uri: str | None = None,
     scope: str | None = None,
     bearer_override: str | None = None,
+    storage_root: Path | None = None,
 ) -> httpx.AsyncClient:
     auth_kind = str(spec.get("auth") or "oauth2").lower()
-    headers: dict[str, str] = {}
+    headers: dict[str, str] = _custom_headers_for(root, server_id, spec)
     auth: httpx.Auth | None = None
 
     if bearer_override:
@@ -585,7 +1156,7 @@ def _build_http_client(
         tok = _bearer_for(root, spec)
         if not tok:
             ek = spec.get("env_key") or "API_KEY"
-            raise RuntimeError(f"Add {ek} to the brand's .env to use {spec.get('label') or server_id}")
+            raise RuntimeError(f"Add {ek} or paste an API key to use {spec.get('label') or server_id}")
         headers["Authorization"] = f"Bearer {tok}"
     elif auth_kind == "oauth2":
         from mcp.client.auth import OAuthClientProvider
@@ -602,7 +1173,13 @@ def _build_http_client(
             token_endpoint_auth_method="none",
             scope=eff_scope or None,
         )
-        storage = FileTokenStorage(root, server_id)
+        if storage_root is not None:
+            eff_root = storage_root
+        elif redirect_handler is not None:
+            eff_root = root
+        else:
+            eff_root, _ = _resolve_oauth_root(root, server_id, spec)
+        storage = FileTokenStorage(eff_root, server_id)
         cimd = str(spec.get("client_metadata_url") or "").strip() or None
 
         async def _no_interactive_redirect(_url: str) -> None:
@@ -637,11 +1214,13 @@ async def _login_async(
     allow_writes: bool = False,
     open_browser: bool = True,
     timeout: float = 180.0,
+    scope_target: str = "brand",
     on_authorize_url: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
+    target = _target_root(root, scope_target)
     spec = server_spec(root, server_id, allow_writes=allow_writes)
     url = str(spec.get("url") or "").strip()
     if not url:
@@ -651,7 +1230,13 @@ async def _login_async(
     if auth_kind != "oauth2":
         # Bearer or open MCP server: verify by listing tools directly
         tools = await _list_tools_async(root, server_id, timeout=min(timeout, 45.0))
-        return {"ok": True, "server": server_id, "url": url, "tools": tools, "tools_count": len(tools)}
+        p = token_path(target, server_id)
+        cur = _read_store(p)
+        cur["server_url"] = url
+        cur["tools"] = tools
+        cur["connected_at"] = cur.get("connected_at") or _now_iso()
+        _write_store(p, cur)
+        return {"ok": True, "server": server_id, "scope": scope_target, "url": url, "tools": tools, "tools_count": len(tools)}
 
     port = _pick_callback_port()
     cb = _LoopbackCallback(port)
@@ -668,7 +1253,7 @@ async def _login_async(
     async def _callback() -> tuple[str, str | None]:
         return await asyncio.to_thread(cb.wait, timeout)
 
-    scope = str(spec.get("scope_write") if allow_writes else spec.get("scope_read") or "")
+    oauth_scope = str(spec.get("scope_write") if allow_writes else spec.get("scope_read") or "")
     try:
         async with _build_http_client(
             root,
@@ -678,7 +1263,8 @@ async def _login_async(
             redirect_handler=_redirect,
             callback_handler=_callback,
             redirect_uri=cb.redirect_uri,
-            scope=scope,
+            scope=oauth_scope,
+            storage_root=target,
         ) as http_client:
             async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
                 async with ClientSession(read_stream, write_stream) as session:
@@ -689,16 +1275,17 @@ async def _login_async(
         cb.close()
 
     # Persist discovered tool metadata alongside stored OAuth tokens
-    p = token_path(root, server_id)
+    p = token_path(target, server_id)
     cur = _read_store(p)
     cur["server_url"] = url
-    cur["scope"] = scope or ("write" if allow_writes else "read")
+    cur["scope"] = oauth_scope or ("write" if allow_writes else "read")
     cur["tools"] = tool_names
     cur["connected_at"] = cur.get("connected_at") or _now_iso()
     _write_store(p, cur)
     return {
         "ok": True,
         "server": server_id,
+        "scope": scope_target,
         "url": url,
         "tools": tool_names,
         "tools_count": len(tool_names),
@@ -713,9 +1300,10 @@ def login(
     allow_writes: bool = False,
     open_browser: bool = True,
     timeout: float = 180.0,
+    scope: str = "brand",
     on_authorize_url: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run the 1-click OAuth 2.1 browser sign-in flow for a remote MCP server."""
+    """Run the 1-click OAuth 2.1 browser sign-in flow for a remote MCP server (brand or agency scope)."""
     if not sdk_available():
         return {"ok": False, "error": "The mcp Python SDK is not installed in this Python environment."}
     try:
@@ -726,6 +1314,7 @@ def login(
                 allow_writes=allow_writes,
                 open_browser=open_browser,
                 timeout=timeout,
+                scope_target=scope,
                 on_authorize_url=on_authorize_url,
             )
         )
@@ -740,15 +1329,17 @@ def start_login(
     allow_writes: bool = False,
     open_browser: bool = True,
     timeout: float = 180.0,
+    scope: str = "brand",
 ) -> dict[str, Any]:
     """Start non-blocking OAuth 2.1 login for Console UI; returns authorize_url as soon as ready."""
     root_p = Path(root).resolve()
+    target = _target_root(root_p, scope).resolve()
     sid = _clean_server_id(server_id)
     spec = server_spec(root_p, sid, allow_writes=allow_writes)
     if str(spec.get("auth") or "oauth2").lower() != "oauth2":
-        return login(root_p, sid, allow_writes=allow_writes, open_browser=False, timeout=45.0)
+        return login(root_p, sid, allow_writes=allow_writes, open_browser=False, timeout=45.0, scope=scope)
 
-    key = f"{root_p}::{sid}"
+    key = f"{target}::{sid}"
     url_ready = threading.Event()
 
     with _LOGIN_LOCK:
@@ -756,6 +1347,7 @@ def start_login(
             "state": "starting",
             "authorize_url": None,
             "error": None,
+            "scope": scope,
             "started_at": _now_iso(),
         }
 
@@ -772,6 +1364,7 @@ def start_login(
             allow_writes=allow_writes,
             open_browser=open_browser,
             timeout=timeout,
+            scope=scope,
             on_authorize_url=_on_url,
         )
         with _LOGIN_LOCK:
@@ -790,6 +1383,7 @@ def start_login(
     return {
         "ok": snap.get("state") in ("waiting_browser", "connected", "starting"),
         "server": sid,
+        "scope": scope,
         "state": snap.get("state") or "starting",
         "authorize_url": snap.get("authorize_url"),
         "error": snap.get("error"),
@@ -841,7 +1435,7 @@ def _next_cursor_from(parsed: Any, tool_name: str) -> tuple[str | None, str]:
     return None, "cursor"
 
 
-async def _list_tools_async(root: Path, server_id: str, *, timeout: float = 45.0) -> list[str]:
+async def _list_tools_detailed_async(root: Path, server_id: str, *, timeout: float = 45.0) -> list[dict[str, Any]]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
@@ -854,18 +1448,50 @@ async def _list_tools_async(root: Path, server_id: str, *, timeout: float = 45.0
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
                 listed = await session.list_tools()
-                return [t.name for t in (listed.tools or [])]
+                out: list[dict[str, Any]] = []
+                for t in listed.tools or []:
+                    schema = getattr(t, "inputSchema", None)
+                    out.append(
+                        {
+                            "name": str(t.name),
+                            "description": str(getattr(t, "description", "") or "")[:240],
+                            "input_schema": schema if isinstance(schema, dict) else {},
+                        }
+                    )
+                return out
+
+
+async def _list_tools_async(root: Path, server_id: str, *, timeout: float = 45.0) -> list[str]:
+    detailed = await _list_tools_detailed_async(root, server_id, timeout=timeout)
+    return [t["name"] for t in detailed]
 
 
 def list_tools(root: Path | str, server_id: str, *, timeout: float = 45.0) -> dict[str, Any]:
-    """List remote MCP tools directly via Python SDK ($0 LLM)."""
+    """List remote MCP tools directly via Python SDK ($0 LLM) and refresh cached tool metadata."""
     if not sdk_available():
-        return {"ok": False, "tools": [], "error": "mcp Python SDK not installed"}
+        return {"ok": False, "tools": [], "tools_detail": [], "error": "mcp Python SDK not installed"}
     try:
-        tools = asyncio.run(_list_tools_async(Path(root), _clean_server_id(server_id), timeout=timeout))
-        return {"ok": True, "server": server_id, "tools": tools, "tools_count": len(tools)}
+        sid = _clean_server_id(server_id)
+        root_p = Path(root)
+        detailed = asyncio.run(_list_tools_detailed_async(root_p, sid, timeout=timeout))
+        names = [t["name"] for t in detailed]
+        # Refresh cached tool names on whichever token store exists
+        spec = server_spec(root_p, sid)
+        eff_root, src = _resolve_oauth_root(root_p, sid, spec)
+        tp = token_path(eff_root if src != "none" else root_p, sid)
+        if tp.is_file():
+            cur = _read_store(tp)
+            cur["tools"] = names
+            _write_store(tp, cur)
+        return {
+            "ok": True,
+            "server": sid,
+            "tools": names,
+            "tools_detail": detailed,
+            "tools_count": len(names),
+        }
     except Exception as exc:
-        return {"ok": False, "server": server_id, "tools": [], "error": f"{type(exc).__name__}: {str(exc)[:260]}"}
+        return {"ok": False, "server": server_id, "tools": [], "tools_detail": [], "error": f"{type(exc).__name__}: {str(exc)[:260]}"}
 
 
 async def _call_tool_async(
@@ -900,10 +1526,18 @@ def call_tool(
     *,
     timeout: float = 120.0,
     allow_writes: bool = False,
+    max_retries: int | None = None,
+    backoff_base_s: float = 1.5,
+    sleep_fn: Callable[[float], None] = time.sleep,
     invoker: Callable[[str, str, dict[str, Any]], tuple[str, Any, bool]] | None = None,
 ) -> dict[str, Any]:
-    """Execute ONE remote MCP tool call directly via Python SDK with zero LLM tokens."""
+    """Execute ONE remote MCP tool call directly via Python SDK with zero LLM tokens.
+
+    Read calls automatically back off and retry on provider rate-limit responses (429 / Meta 17 / 80004).
+    Write calls (`allow_writes=True`) NEVER auto-retry so a create or budget edit is never sent twice.
+    """
     t0 = time.monotonic()
+    retries = 0 if allow_writes else (2 if max_retries is None else max(0, int(max_retries)))
     out: dict[str, Any] = {
         "ok": False,
         "server": server_id,
@@ -915,36 +1549,66 @@ def call_tool(
         "seconds": 0.0,
         "cost_usd": 0.0,
         "via": "direct_mcp",
+        "rate_limited": False,
+        "retries": 0,
     }
-    try:
-        if invoker is not None:
-            raw_text, parsed, is_err = invoker(server_id, tool_name, arguments)
-        else:
-            if not sdk_available():
-                raise RuntimeError("mcp Python SDK not installed")
-            raw_text, parsed, is_err = asyncio.run(
-                _call_tool_async(
-                    Path(root),
-                    _clean_server_id(server_id),
-                    tool_name,
-                    arguments,
-                    timeout=timeout,
-                    allow_writes=allow_writes,
-                )
-            )
-    except Exception as exc:
-        out["seconds"] = round(time.monotonic() - t0, 2)
-        out["error"] = f"{type(exc).__name__}: {str(exc)[:280]}"
-        return out
+    sem = _server_semaphore(server_id)
+    attempt = 0
+    while True:
+        try:
+            with sem:
+                if invoker is not None:
+                    raw_text, parsed, is_err = invoker(server_id, tool_name, arguments)
+                else:
+                    if not sdk_available():
+                        raise RuntimeError("mcp Python SDK not installed")
+                    raw_text, parsed, is_err = asyncio.run(
+                        _call_tool_async(
+                            Path(root),
+                            _clean_server_id(server_id),
+                            tool_name,
+                            arguments,
+                            timeout=timeout,
+                            allow_writes=allow_writes,
+                        )
+                    )
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {str(exc)[:280]}"
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if is_rate_limit_error(err_msg, status_code=status_code):
+                out["rate_limited"] = True
+                wait_s = _retry_after_seconds(err_msg, attempt, base_delay=backoff_base_s)
+                _record_rate_limit(server_id, wait_s)
+                if attempt < retries:
+                    attempt += 1
+                    out["retries"] = attempt
+                    sleep_fn(wait_s)
+                    continue
+            out["seconds"] = round(time.monotonic() - t0, 2)
+            out["error"] = err_msg
+            return out
 
-    out["seconds"] = round(time.monotonic() - t0, 2)
-    out["raw_text"] = raw_text
-    out["response"] = parsed
-    if is_err or (isinstance(parsed, dict) and parsed.get("error_message")):
-        out["error"] = str(parsed.get("error_message") if isinstance(parsed, dict) else raw_text)[:300] or "MCP tool returned an error"
+        out["raw_text"] = raw_text
+        out["response"] = parsed
+        err_detail = ""
+        if is_err or (isinstance(parsed, dict) and parsed.get("error_message")):
+            err_detail = str(parsed.get("error_message") if isinstance(parsed, dict) else raw_text)[:300] or "MCP tool returned an error"
+            if is_rate_limit_error(err_detail):
+                out["rate_limited"] = True
+                wait_s = _retry_after_seconds(err_detail, attempt, base_delay=backoff_base_s)
+                _record_rate_limit(server_id, wait_s)
+                if attempt < retries:
+                    attempt += 1
+                    out["retries"] = attempt
+                    sleep_fn(wait_s)
+                    continue
+            out["seconds"] = round(time.monotonic() - t0, 2)
+            out["error"] = err_detail
+            return out
+
+        out["seconds"] = round(time.monotonic() - t0, 2)
+        out["ok"] = True
         return out
-    out["ok"] = True
-    return out
 
 
 async def _call_batch_async(
@@ -955,6 +1619,9 @@ async def _call_batch_async(
     paginate_meta: bool = False,
     max_pages: int = 25,
     timeout: float = 300.0,
+    page_delay_s: float = 0.25,
+    max_retries: int = 2,
+    backoff_base_s: float = 1.5,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
@@ -982,8 +1649,18 @@ async def _call_batch_async(
                         call_args = dict(base_args)
                         if cursor:
                             call_args[cursor_key] = cursor
-                        res = await session.call_tool(tool_name, arguments=call_args)
-                        raw_text, parsed, is_err = _extract_mcp_text(res)
+                        attempt = 0
+                        while True:
+                            res = await session.call_tool(tool_name, arguments=call_args)
+                            raw_text, parsed, is_err = _extract_mcp_text(res)
+                            if (is_err or (isinstance(parsed, dict) and parsed.get("error_message"))) and is_rate_limit_error(raw_text):
+                                wait_s = _retry_after_seconds(raw_text, attempt, base_delay=backoff_base_s)
+                                _record_rate_limit(server_id, wait_s)
+                                if attempt < max_retries:
+                                    attempt += 1
+                                    await asyncio.sleep(wait_s)
+                                    continue
+                            break
                         ok = bool(raw_text) and not is_err
                         tool_calls.append({"tool": tool_name, "ok": ok})
                         if not ok:
@@ -1007,6 +1684,8 @@ async def _call_batch_async(
                         cursor = next_cur
                         cursor_key = next_key
                         page_num += 1
+                        if page_delay_s > 0:
+                            await asyncio.sleep(page_delay_s)
     return results, tool_calls, unmatched
 
 
@@ -1077,16 +1756,17 @@ def call_batch(
         else:
             if not sdk_available():
                 raise RuntimeError("mcp Python SDK not installed")
-            results, tool_calls, unmatched = asyncio.run(
-                _call_batch_async(
-                    Path(root),
-                    _clean_server_id(server_id),
-                    items,
-                    paginate_meta=paginate_meta,
-                    max_pages=max_pages,
-                    timeout=timeout,
+            with _server_semaphore(server_id):
+                results, tool_calls, unmatched = asyncio.run(
+                    _call_batch_async(
+                        Path(root),
+                        _clean_server_id(server_id),
+                        items,
+                        paginate_meta=paginate_meta,
+                        max_pages=max_pages,
+                        timeout=timeout,
+                    )
                 )
-            )
     except Exception as exc:
         out["seconds"] = round(time.monotonic() - t0, 2)
         out["error"] = f"{type(exc).__name__}: {str(exc)[:280]}"
@@ -1129,7 +1809,8 @@ def main(argv: list[str] | None = None) -> int:
     p_in = sub.add_parser("login", help="1-click OAuth 2.1 browser sign-in for a remote MCP server")
     p_in.add_argument("brand")
     p_in.add_argument("server", help="meta | shopify | klaviyo | firecrawl | apify | <custom>")
-    p_in.add_argument("--write", action="store_true", help="Request write scopes (Meta Level 2 / Klaviyo drafts)")
+    p_in.add_argument("--write", action="store_true", help="Request write scopes (Meta pause/restart/publish or Klaviyo drafts)")
+    p_in.add_argument("--agency", action="store_true", help="Save shared agency-level login for all client brands")
     p_in.add_argument("--no-browser", action="store_true", help="Print sign-in URL instead of opening browser")
 
     p_out = sub.add_parser("logout", help="Remove stored OAuth tokens for a server")
@@ -1159,6 +1840,7 @@ def main(argv: list[str] | None = None) -> int:
             args.server,
             allow_writes=bool(args.write),
             open_browser=not bool(args.no_browser),
+            scope="agency" if getattr(args, "agency", False) else "brand",
             on_authorize_url=_print_url,
         )
         print(json.dumps(res, indent=2))

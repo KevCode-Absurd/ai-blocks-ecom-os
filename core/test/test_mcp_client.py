@@ -564,3 +564,270 @@ def test_autosync_and_controls_recognize_direct_mcp_without_claude_cli(
     assert st["pulls_meta"] is True
     assert "no AI cost" in st["note"]
 
+
+# ---------------------------------------------------------------------------
+# Custom MCP paste, secrets isolation, edit/remove, and catalog presets
+# ---------------------------------------------------------------------------
+
+
+def test_paste_custom_mcp_url_and_json_isolates_secrets(tmp_path: Path) -> None:
+    brand = tmp_path / "brand-paste"
+    brand.mkdir()
+
+    # 1. Paste bare URL
+    r1 = mcp_client.import_from_paste(brand, "https://mcp.stripe.com", by="owner")
+    assert r1["ok"] is True
+    assert r1["count"] == 1
+    assert r1["servers"][0]["id"] == "stripe"
+    assert r1["servers"][0]["auth"] == "oauth2"
+
+    # 2. Paste Claude Desktop / Cursor JSON with Bearer token and custom header
+    snippet = json.dumps(
+        {
+            "mcpServers": {
+                "my_crm": {
+                    "url": "https://crm.example.com/mcp",
+                    "headers": {
+                        "Authorization": "Bearer super_secret_crm_token",
+                        "X-Tenant-Key": "tenant_secret_999",
+                    },
+                }
+            }
+        }
+    )
+    r2 = mcp_client.import_from_paste(brand, snippet, by="owner")
+    assert r2["ok"] is True
+    assert r2["count"] == 1
+    assert r2["servers"][0]["id"] == "my_crm"
+    assert r2["servers"][0]["auth"] == "bearer"
+    assert mcp_client.is_ready(brand, "my_crm") is True
+
+    # Secrets MUST live in .mcp_oauth/ and NEVER in mcp_servers.yaml or status()
+    yaml_txt = (brand / "mcp_servers.yaml").read_text(encoding="utf-8")
+    assert "super_secret_crm_token" not in yaml_txt
+    assert "tenant_secret_999" not in yaml_txt
+    st_json = json.dumps(mcp_client.status(brand))
+    assert "super_secret_crm_token" not in st_json
+    assert "tenant_secret_999" not in st_json
+    assert "X-Tenant-Key" in st_json  # header name metadata only
+
+    # 3. Stdio command without URL is rejected with clear guidance
+    with pytest.raises(ValueError, match="Streamable HTTP"):
+        mcp_client.parse_mcp_paste('{"mcpServers": {"local": {"command": "npx", "args": ["foo"]}}}')
+
+    # 4. Remove custom server deletes config + secret store cleanly
+    rm = mcp_client.remove_server(brand, "my_crm")
+    assert rm["ok"] is True
+    assert rm["removed_config"] is True
+    assert rm["removed_tokens"] is True
+    assert "my_crm" not in mcp_client.list_server_ids(brand)
+    assert not mcp_client.token_path(brand, "my_crm").exists()
+
+
+def test_rate_limit_backoff_retries_reads_and_never_retries_writes(tmp_path: Path) -> None:
+    brand = tmp_path / "brand-rl"
+    brand.mkdir()
+    sleeps: list[float] = []
+    calls = {"read": 0, "write": 0}
+
+    def read_invoker(_srv: str, _tool: str, _args: dict[str, Any]) -> tuple[str, Any, bool]:
+        calls["read"] += 1
+        if calls["read"] < 3:
+            return '{"error_message": "HTTP 429 Too Many Requests (Retry-After: 1)"}', {"error_message": "HTTP 429 Too Many Requests (Retry-After: 1)"}, True
+        return '{"data": [{"id": "1"}]}', {"data": [{"id": "1"}]}, False
+
+    res = mcp_client.call_tool(
+        brand,
+        "meta",
+        "ads_get_ad_entities",
+        {"ad_account_id": "123"},
+        allow_writes=False,
+        max_retries=3,
+        sleep_fn=sleeps.append,
+        invoker=read_invoker,
+    )
+    assert res["ok"] is True
+    assert res["retries"] == 2
+    assert res["rate_limited"] is True
+    assert len(sleeps) == 2
+
+    # Write calls MUST NEVER auto-retry on rate limit (prevents duplicate creates/edits)
+    def write_invoker(_srv: str, _tool: str, _args: dict[str, Any]) -> tuple[str, Any, bool]:
+        calls["write"] += 1
+        return '{"error_message": "Rate limit reached (code 17)"}', {"error_message": "Rate limit reached (code 17)"}, True
+
+    wres = mcp_client.call_tool(
+        brand,
+        "meta",
+        "ads_update_entity",
+        {"ad_account_id": "123"},
+        allow_writes=True,
+        sleep_fn=sleeps.append,
+        invoker=write_invoker,
+    )
+    assert wres["ok"] is False
+    assert calls["write"] == 1
+    assert wres["retries"] == 0
+
+
+def test_agency_shared_auth_and_write_scope_detection(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    brand_a = repo / "clients" / "brand-alpha"
+    brand_b = repo / "clients" / "brand-beta"
+    agency = repo / "agency"
+    brand_a.mkdir(parents=True)
+    brand_b.mkdir(parents=True)
+    agency.mkdir(parents=True)
+
+    # Brand A's own token MUST NOT leak to Brand B
+    _seed_oauth_token(brand_a, "meta", token="brand_a_only_tok")
+    assert mcp_client.has_credentials(brand_a, "meta") is True
+    assert mcp_client.has_credentials(brand_b, "meta") is False
+
+    # Agency-level shared token covers Brand B (while Brand A keeps its own brand token)
+    ag_tok_path = mcp_client.token_path(brand_b, "meta", scope="agency")
+    ag_tok_path.parent.mkdir(parents=True, exist_ok=True)
+    ag_tok_path.write_text(
+        json.dumps(
+            {
+                "tokens": {"access_token": "agency_shared_tok", "token_type": "Bearer"},
+                "scope": "ads_read ads_management ads_mcp_management",
+                "connected_at": "2026-12-11T12:00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert mcp_client.has_credentials(brand_b, "meta") is True
+    assert mcp_client.has_write_scope(brand_b, "meta") is True
+    assert mcp_client.has_write_scope(brand_a, "meta") is False
+
+    st_b = mcp_client.status(brand_b)
+    assert st_b["agency_available"] is True
+    meta_b = next(s for s in st_b["servers"] if s["id"] == "meta")
+    assert meta_b["auth_source"] == "agency"
+    assert meta_b["agency_connected"] is True
+    assert meta_b["has_write_scope"] is True
+    assert "agency_shared_tok" not in json.dumps(st_b)
+
+
+def test_shopify_direct_mcp_switches_shop_for_multi_store_agency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    brand = tmp_path / "brand-shop-switch"
+    brand.mkdir()
+    _seed_oauth_token(brand, "shopify")
+
+    state = {"active_shop": "other-brand.myshopify.com", "switched": False}
+
+    def fake_shopify(root: Path, server: str, tool: str, args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        if tool == "get-shop-info":
+            raw = json.dumps({"shop": {"myshopifyDomain": state["active_shop"]}})
+            return {"ok": True, "raw_text": raw, "response": json.loads(raw), "cost_usd": 0.0}
+        if tool == "switch-shop":
+            state["active_shop"] = str(args.get("shop") or "")
+            state["switched"] = True
+            return {"ok": True, "raw_text": '{"ok": true}', "response": {"ok": True}, "cost_usd": 0.0}
+        if tool == "graphql_query":
+            payload = {"data": {"orders": {"nodes": []}}}
+            return {"ok": True, "raw_text": json.dumps(payload), "response": payload, "cost_usd": 0.0}
+        raise AssertionError(f"Unexpected tool {tool}")
+
+    monkeypatch.setattr(mcp_client, "call_tool", fake_shopify)
+    res = shopify_mcp.pull(brand, "target-brand.myshopify.com", days=3)
+    assert res["ok"] is True
+    assert state["switched"] is True
+    assert state["active_shop"] == "target-brand.myshopify.com"
+
+
+def test_agency_discover_provision_and_rate_limited_dynamic_import(tmp_path: Path) -> None:
+    from core.connect import mcp_agency
+
+    repo = tmp_path / "agency-repo"
+    seed_brand = repo / "clients" / "seed-brand"
+    seed_brand.mkdir(parents=True)
+    (repo / "agency").mkdir(parents=True)
+
+    # Seed agency-level Meta + Shopify OAuth logins
+    for srv in ("meta", "shopify"):
+        p = mcp_client.token_path(seed_brand, srv, scope="agency")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"tokens": {"access_token": f"ag_{srv}_tok", "token_type": "Bearer"}}), encoding="utf-8")
+
+    def fake_tools(_r: Path, srv: str) -> dict[str, Any]:
+        if srv == "meta":
+            return {"ok": True, "tools": ["ads_get_ad_accounts", "ads_get_ad_entities"]}
+        return {"ok": True, "tools": ["list-shops", "get-shop-info", "graphql_query"]}
+
+    def fake_call(_r: Path, srv: str, tool: str, _args: dict[str, Any]) -> dict[str, Any]:
+        if srv == "meta" and tool == "ads_get_ad_accounts":
+            return {
+                "ok": True,
+                "response": {
+                    "data": [
+                        {"id": "act_111222333", "name": "Lumen Skin India", "currency": "INR", "account_status": 1},
+                        {"id": "act_444555666", "name": "Peak Coffee US", "currency": "USD", "account_status": 1},
+                    ]
+                },
+            }
+        if srv == "shopify" and tool == "list-shops":
+            return {
+                "ok": True,
+                "response": {
+                    "shops": [
+                        {"name": "Lumen Skin", "myshopifyDomain": "lumen-skin.myshopify.com", "currencyCode": "INR"},
+                        {"name": "Peak Coffee", "myshopifyDomain": "peak-coffee.myshopify.com", "currencyCode": "USD"},
+                    ]
+                },
+            }
+        return {"ok": False, "error": "unexpected"}
+
+    disc = mcp_agency.discover_accounts(seed_brand, tools_fn=fake_tools, call_fn=fake_call)
+    assert disc["ok"] is True
+    assert len(disc["suggestions"]) == 2
+    by_acct = {s["meta_account_id"]: s for s in disc["suggestions"]}
+    assert by_acct["act_111222333"]["shopify_domain"] == "lumen-skin.myshopify.com"
+    assert by_acct["act_444555666"]["shopify_domain"] == "peak-coffee.myshopify.com"
+
+    # Provision isolated brands & run staggered sequential dynamic import
+    synced: list[str] = []
+
+    def fake_sync(b_root: Path) -> dict[str, Any]:
+        synced.append(b_root.name)
+        return {"ok": True, "message": f"Synced {b_root.name}"}
+
+    prov = mcp_agency.provision_brands(
+        seed_brand,
+        disc["suggestions"],
+        start_import=True,
+        stagger_seconds=0.0,
+        sync_runner=fake_sync,
+    )
+    assert prov["ok"] is True
+    assert len(prov["created"]) == 2
+    assert not prov["errors"]
+
+    final_job = mcp_agency.wait_import(repo, timeout=10.0)
+    assert final_job["state"] == "done"
+    assert final_job["completed"] == 2
+    assert len(synced) == 2
+
+    # Each created brand has isolated folder, connections.yaml, and direct MCP mode
+    for binfo in prov["created"]:
+        ws = repo / "clients" / binfo["brand_id"]
+        assert ws.is_dir()
+        conn = (ws / "connections.yaml").read_text(encoding="utf-8")
+        assert binfo["meta_account_id"] in conn
+        assert binfo["shopify_domain"] in conn
+        assert mcp_client.mode(ws) == "direct"
+        assert mcp_client.is_ready(ws, "meta") is True
+
+
+def test_new_mcp_routes_registered_with_rbac() -> None:
+    desk_routes.load()
+    assert "desk/mcp/catalog" in desk_routes.GET
+    assert "desk/mcp/agency/import_status" in desk_routes.GET
+    for path in ("desk/mcp/paste", "desk/mcp/remove", "desk/mcp/agency/discover", "desk/mcp/agency/provision", "desk/mcp/agency/import_cancel"):
+        assert path in desk_routes.POST
+        assert desk_routes.POST[path]["role"] == "owner"
+
+

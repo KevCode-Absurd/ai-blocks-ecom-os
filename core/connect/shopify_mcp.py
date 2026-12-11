@@ -321,14 +321,33 @@ def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None
     }
 
 
+def _ensure_direct_shop(root: Path, dom: str, timeout: int) -> tuple[bool, str | None]:
+    """Verify the connected Shopify MCP shop matches `dom`; if an agency shares one Shopify login
+    across multiple stores, attempt `switch-shop` to `dom` and re-verify fail-closed."""
+    from core.connect import mcp_client
+
+    info = mcp_client.call_tool(root, "shopify", "get-shop-info", {}, timeout=float(min(timeout, 45)))
+    if not info.get("ok") or not info.get("raw_text"):
+        return True, None
+    if _shop_matches(info["raw_text"], dom):
+        return True, None
+    # Agency multi-store support: try switching active shop to this brand's domain, then verify
+    sw = mcp_client.call_tool(root, "shopify", "switch-shop", {"shop": dom}, timeout=float(min(timeout, 30)))
+    if sw.get("ok"):
+        info2 = mcp_client.call_tool(root, "shopify", "get-shop-info", {}, timeout=float(min(timeout, 45)))
+        if info2.get("ok") and info2.get("raw_text") and _shop_matches(info2["raw_text"], dom):
+            return True, None
+    return False, f"connected Shopify store did not match {dom}"
+
+
 def _pull_direct(root: Path, dom: str, gql: str, day: date, timeout: int) -> dict:
-    """Zero-LLM direct Python MCP Shopify orders pull (`get-shop-info` + `graphql_query`)."""
+    """Zero-LLM direct Python MCP Shopify orders pull (`get-shop-info` + optional `switch-shop` + `graphql_query`)."""
     from core.connect import mcp_client
 
     t0 = time.monotonic()
-    info = mcp_client.call_tool(root, "shopify", "get-shop-info", {}, timeout=float(min(timeout, 45)))
-    if info.get("ok") and info.get("raw_text") and not _shop_matches(info["raw_text"], dom):
-        return {"ok": False, "error": f"connected Shopify store did not match {dom}", "seconds": round(time.monotonic() - t0, 1), "via": "direct_mcp"}
+    ok_shop, shop_err = _ensure_direct_shop(root, dom, timeout)
+    if not ok_shop:
+        return {"ok": False, "error": shop_err, "seconds": round(time.monotonic() - t0, 1), "via": "direct_mcp"}
     qres = mcp_client.call_tool(root, "shopify", "graphql_query", {"query": gql}, timeout=float(timeout))
     secs = round(time.monotonic() - t0, 1)
     if not qres.get("ok"):
@@ -501,9 +520,9 @@ def _pull_stock_direct(root: Path, dom: str, timeout: int) -> dict:
     from core.connect import mcp_client
 
     t0 = time.monotonic()
-    info = mcp_client.call_tool(root, "shopify", "get-shop-info", {}, timeout=float(min(timeout, 45)))
-    if info.get("ok") and info.get("raw_text") and not _shop_matches(info["raw_text"], dom):
-        return {"ok": False, "error": f"connected Shopify store did not match {dom}", "seconds": round(time.monotonic() - t0, 1), "via": "direct_mcp"}
+    ok_shop, shop_err = _ensure_direct_shop(root, dom, timeout)
+    if not ok_shop:
+        return {"ok": False, "error": shop_err, "seconds": round(time.monotonic() - t0, 1), "via": "direct_mcp"}
 
     pages: list[dict] = []
     cursor: str | None = None

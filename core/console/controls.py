@@ -54,8 +54,8 @@ VERB = {"pause": "pause", "restart": "turn on", "budget": "change the daily budg
 DONE = {"pause": "Paused", "restart": "Turned on", "budget": "Changed the budget of", "placements": "Changed placements of",
         "launch": "Launched a copy of"}
 MAX_BUDGET_STEP = 3.0   # a new daily budget more than 3x (or under a third of) the current one is refused as a likely typo
-BANNER = ("Dry run is on. Buttons record what would change. With dry run off, a click starts Claude, which makes the "
-          "change through your Meta connector and checks it took.")
+BANNER = ("Dry run is on. Buttons record what would change. With dry run off, a click runs directly through your Meta MCP "
+          "connection (zero AI cost) and verifies the change took.")
 RUNNING: dict[str, threading.Thread] = {}     # ticket id -> the live call's thread (tests join it)
 _LIVE = threading.Lock()   # live changes run one at a time: a bulk apply queues, it never starts ten Claude sessions
 _log_lock = threading.Lock()
