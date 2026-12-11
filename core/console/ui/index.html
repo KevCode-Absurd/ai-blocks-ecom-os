@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>AI Blocks D2C OS</title>
-<meta name="application-name" content="AI Blocks D2C OS">
-<meta name="apple-mobile-web-app-title" content="D2C OS">
+<title>AI Blocks D2C Town</title>
+<meta name="application-name" content="AI Blocks D2C Town">
+<meta name="apple-mobile-web-app-title" content="D2C Town">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -15,6 +15,12 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <!-- Offline-first, zero CDN round-trips: uses local Inter if installed, else the system UI sans with tabular figures. -->
 <script>
+  // Unified AI Blocks D2C Town look across web, desktop, and embedded portals.
+  window.AIB_NAV_FIRST = ["town"]; window.AIB_APP_NAME = "D2C Town";
+  document.documentElement.setAttribute("data-look", "town");
+  if (!location.hash || location.hash === "#") history.replaceState(null, "", "#town");
+</script>
+<script>
   // Theme before first paint: saved choice, else the computer's setting. No light flash in dark mode.
   // The phone's status bar takes the page colour, and follows the theme switch.
   (function () {
@@ -22,7 +28,7 @@
     try { t = localStorage.getItem("aib-theme"); } catch (e) {}
     if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     root.setAttribute("data-theme", t);
-    function bar() { if (m) m.setAttribute("content", root.getAttribute("data-theme") === "dark" ? "#090a0d" : "#f6f7f9"); }
+    function bar() { if (m) m.setAttribute("content", root.getAttribute("data-theme") === "dark" ? "#0c1426" : "#f6f3e8"); }
     bar();
     if (window.MutationObserver) new MutationObserver(bar).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
   })();
@@ -67,6 +73,7 @@
 <link rel="stylesheet" href="screens/people.css">
 <link rel="stylesheet" href="screens/chat.css">
 <link rel="stylesheet" href="tour.css">
+<link rel="stylesheet" href="/town/town.css">
 <script defer src="lib.js"></script>
 <script defer src="kit.js"></script>
 <script defer src="wizard.js"></script>
@@ -98,6 +105,8 @@
 <script defer src="screens/people.js"></script>
 <script defer src="screens/chat.js"></script>
 <script defer src="screens/os_hubs.js"></script>
+<script defer src="/town/roads.js"></script>
+<script defer src="/town/town.js"></script>
 <script defer src="tour_steps.js"></script>
 <script defer src="tour.js"></script>
 <script defer src="access.js"></script>
@@ -106,15 +115,15 @@
 <div class="aib-boot" id="aib-boot" aria-hidden="true">
   <div class="aib-boot-in">
     <div class="aib-blocks"><i></i><i></i><i></i><i></i></div>
-    <span class="aib-boot-t">AI Blocks D2C OS</span>
-    <span class="aib-boot-s">Loading your brand…</span>
+    <span class="aib-boot-t">AI Blocks D2C Town</span>
+    <span class="aib-boot-s">Waking up the town…</span>
   </div>
 </div>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
   <aside class="side" aria-label="Navigation">
     <header class="top">
-      <a class="mark" href="#brand-overview" aria-label="Home"><span class="mk-av" id="brand-av" aria-hidden="true">D</span><span class="brand-name" id="brand-name">D2C OS</span></a>
+      <a class="mark" href="#brand-overview" aria-label="Home"><span class="mk-av" id="brand-av" aria-hidden="true">D</span><span class="brand-name" id="brand-name">D2C Town</span></a>
       <button class="cmd" id="cmd" type="button" aria-label="Jump to a screen, campaign or action (Ctrl K)" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
         <span class="cmd-t">Search or jump</span>

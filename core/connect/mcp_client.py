@@ -156,6 +156,15 @@ BUILTIN_SERVERS: dict[str, dict[str, Any]] = {
 # Quick-add presets users can add in 1 click (or customize / paste any remote MCP URL or JSON).
 MCP_CATALOG: list[dict[str, Any]] = [
     {
+        "id": "open_seo",
+        "label": "OpenSEO MCP (every-app/open-seo)",
+        "group": "Search",
+        "url": "",
+        "auth": "bearer",
+        "env_key": "OPENSEO_API_KEY",
+        "note": "Optional self-hosted OpenSEO remote MCP server (Cloudflare/Docker) for external DataForSEO & SERP workflows.",
+    },
+    {
         "id": "stripe",
         "label": "Stripe MCP",
         "group": "Store",

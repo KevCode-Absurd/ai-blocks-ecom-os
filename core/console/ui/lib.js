@@ -1284,7 +1284,7 @@
     })).filter((g) => g.items.length);
     const close = drawer({
       title: "All screens",
-      sub: state.brand ? state.brand.name : "AI Blocks D2C OS",
+      sub: state.brand ? state.brand.name : "AI Blocks D2C Town",
       body(el) {
         el.classList.add("rail-sheet");
         for (const g of grouped) {
@@ -1485,7 +1485,7 @@
     if (usesDates && state.rangeText) state.rangeText();
     for (const rid of ["range", "range-text"]) { const r = document.getElementById(rid); if (r) r.hidden = !usesDates; }
     const docLabel = hubHit && hubHit.leafTab.id !== hubHit.hub.id ? `${hubHit.leafTab.label} · ${hubHit.hub.label}` : dispLabel;
-    const appN = window.AIB_APP_NAME || "D2C OS";   // the town look sets "D2C Town"
+    const appN = window.AIB_APP_NAME || "D2C Town";   // unified AI Blocks D2C Town branding everywhere
     document.title = state.brand ? `${docLabel} · ${state.brand.name} · ${appN}` : `${docLabel} · AI Blocks ${appN}`;
     for (const a of document.querySelectorAll("#rail a")) {
       const cur = a.dataset.id === navId;

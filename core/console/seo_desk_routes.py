@@ -52,7 +52,7 @@ from pathlib import Path
 
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
-from core.engine import aeo_queries, seo_desk, seo_launch
+from core.engine import aeo_queries, seo_desk, seo_launch, seo_research
 
 
 def _opt_int(val, default: int | None = None) -> int | None:
@@ -443,3 +443,82 @@ def post_content_publish(root: Path, body: dict, ctx: dict) -> dict:
     # Only a real true counts: the owner's click on "Send to store as a draft" is the approval.
     return seo_desk.publish_content_draft(root, asset_id, confirm=body.get("confirm") is True,
                                           kind=str(body.get("kind") or "article"))
+
+
+# ------------------------------------------------------------------ D2C Open-SEO Research & Competitor Spy
+
+@route_get("desk/seo/research/state")
+def get_seo_research_state(root: Path, q: dict, ctx: dict) -> dict:
+    return seo_research.get_state(root)
+
+
+get_seo_research_state.nocache = True
+
+
+@route_post("desk/seo/research/settings", role="editor", write=True)
+def post_seo_research_settings(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    comps = body.get("competitors")
+    if isinstance(comps, str):
+        comps = [x.strip() for x in comps.replace("\n", ",").split(",") if x.strip()]
+    return seo_research.save_settings(
+        root,
+        monthly_cap_usd=_opt_float(body.get("monthly_cap_usd")),
+        location_code=_opt_int(body.get("location_code")),
+        language_code=str(body.get("language_code")) if body.get("language_code") is not None else None,
+        domain=str(body.get("domain")) if body.get("domain") is not None else None,
+        competitors=comps if isinstance(comps, list) else None,
+    )
+
+
+@route_post("desk/seo/research/keywords", role="editor", write=True)
+def post_seo_research_keywords(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    raw_seeds = body.get("seeds")
+    if isinstance(raw_seeds, str):
+        seeds = [x.strip() for x in raw_seeds.replace("\n", ",").split(",") if x.strip()]
+    elif isinstance(raw_seeds, list):
+        seeds = [str(x).strip() for x in raw_seeds if str(x).strip()]
+    else:
+        seeds = []
+    return seo_research.research_keywords(
+        root,
+        seeds,
+        limit=_opt_int(body.get("limit"), 40) or 40,
+        mode=str(body.get("mode") or "auto"),
+    )
+
+
+@route_post("desk/seo/research/competitor", role="editor", write=True)
+def post_seo_research_competitor(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    return seo_research.spy_competitor(
+        root,
+        str(body.get("domain") or body.get("competitor") or ""),
+        limit=_opt_int(body.get("limit"), 50) or 50,
+    )
+
+
+@route_post("desk/seo/research/track", role="editor", write=True)
+def post_seo_research_track(root: Path, body: dict, ctx: dict) -> dict:
+    body = body or {}
+    raw_kws = body.get("keywords")
+    if isinstance(raw_kws, str):
+        kws = [x.strip() for x in raw_kws.replace("\n", ",").split(",") if x.strip()]
+    elif isinstance(raw_kws, list):
+        kws = [str(x).strip() for x in raw_kws if str(x).strip()]
+    elif body.get("keyword"):
+        kws = [str(body.get("keyword")).strip()]
+    else:
+        kws = []
+    return seo_research.manage_tracked(
+        root,
+        action=str(body.get("action") or "add"),
+        keywords=kws,
+        target_url=str(body.get("target_url") or ""),
+    )
+
+
+@route_post("desk/seo/research/overlap", role="editor", write=True)
+def post_seo_research_overlap(root: Path, body: dict, ctx: dict) -> dict:
+    return seo_research.analyze_paid_organic_overlap(root)

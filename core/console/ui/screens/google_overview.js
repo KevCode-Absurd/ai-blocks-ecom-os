@@ -7,7 +7,7 @@
   if (!UI || !K) return;
   const { h, fmt, dates } = UI;
 
-  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/><path d="M8.5 11.5 10 9.5l1.5 1.5 2-2.5"/></svg>';
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5"/></svg>';
   const REV_MODE_KEY = "aib-google-rev-mode";
   const DASH = fmt.num(null);
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);

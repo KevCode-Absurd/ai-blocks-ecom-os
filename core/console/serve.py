@@ -418,7 +418,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if not u.path.startswith("/api/") and not who["bad_key"]:
                 if who["role"] is None and access.password_info(R())["set"]:   # not signed in on the web link: sign-in page only
                     if u.path == "/login":
-                        self._send(200, access.LOGIN_PAGE.encode("utf-8"), "text/html")
+                        login_html = access.LOGIN_PAGE.replace("AI Blocks D2C OS", "AI Blocks D2C Town")
+                        self._send(200, login_html.encode("utf-8"), "text/html")
                     else:
                         self._redirect("/login")
                     return None

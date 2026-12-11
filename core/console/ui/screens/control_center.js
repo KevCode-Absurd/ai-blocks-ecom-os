@@ -474,7 +474,7 @@
       const topBar = h("div", { class: "cc-card-hd" },
         h("div", null,
           h("h3", null, "Native MCP Server Registry"),
-          h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Add, edit, toggle, and probe HTTP, SSE, or local Stdio MCP servers directly inside D2C OS — zero Claude Code setup required.")),
+          h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Add, edit, toggle, and probe HTTP, SSE, or local Stdio MCP servers directly inside AI Blocks D2C Town with zero Claude Code setup required.")),
         h("div", { class: "cc-actions" },
           h("button", { type: "button", class: "btn primary sm", onclick: () => openMcpModal(null) }, "+ Add MCP Server")));
 
@@ -717,7 +717,7 @@
 
       const modeCard = h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
-          h("h3", null, "Where D2C OS Runs: Local Computer vs. 24/7 Cloud"),
+          h("h3", null, "Where AI Blocks D2C Town Runs: Local Computer vs. 24/7 Cloud"),
           h("span", { class: ["cc-tag", isCloud ? "ok" : ""] }, isCloud ? `24/7 Cloud (${cfg.provider})` : "Local Only ($0/mo)")),
         h("p", { style: { margin: "0 0 12px", fontSize: "12.5px", color: "var(--muted)" } },
           "Keep everything on this computer for free, or turn on 24/7 Cloud so yesterday + today syncs, nightly close, and your Always-On agent run automatically even while your laptop is shut off."),
@@ -955,6 +955,6 @@
     icon: ICON,
     render,
     keywords: "env api keys secrets mcp servers sync flow health broken diagnostics connectors",
-    about: "Edit every API key, .env variable, MCP server, and data/agent flow node directly inside D2C OS — plus see anything broken and trigger syncs immediately.",
+    about: "Edit every API key, .env variable, MCP server, and data/agent flow node directly inside AI Blocks D2C Town, see anything broken, and trigger syncs immediately.",
   });
 })();

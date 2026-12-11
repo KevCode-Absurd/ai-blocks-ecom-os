@@ -10,7 +10,7 @@
   const { h, fmt, toast } = UI;
 
   const ICO_TREE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="6" height="4" rx="1"/><rect x="15" y="4" width="6" height="4" rx="1"/><rect x="15" y="10" width="6" height="4" rx="1"/><rect x="15" y="16" width="6" height="4" rx="1"/><path d="M9 6h6M12 6v12h3M12 12h3"/></svg>';
-  const ICO_MATRIX = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>';
+  const ICO_MATRIX = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8" width="7.5" height="12" rx="1.3"/><rect x="13" y="4" width="7.5" height="16" rx="1.3"/><path d="M6.2 12h2M6.2 15.5h2M15.8 8.5h2M15.8 12h2M15.8 15.5h2"/></svg>';
   const ICO_WIZ = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 5.2L20 10.6l-4.2 3.8 1.1 5.6L12 17.2 7.1 20l1.1-5.6L4 10.6l5.6-2.4z"/></svg>';
 
   const dot = (st) => h("i", { class: ["osh-dot", st || "off"], "aria-hidden": "true" });

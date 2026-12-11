@@ -11,6 +11,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#000000" id="theme-color">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <!-- AI Blocks D2C Town: the same console (every screen, the same data) in the town look. The console's own files
      (lib.js, kit.js, hubs.js, screens/*) load from /town/<file>, which the server answers from core/console/ui/.
      Town-only files live in core/console/ui_town/: town.css (the look), roads.js (where people may walk), town.js. -->
@@ -38,7 +40,8 @@
   (function () {
     try { var p = JSON.parse(localStorage.getItem("aib-prefs") || "{}") || {};
       if (p.density === "compact") document.documentElement.setAttribute("data-density", "compact");
-      if (p.motion === "less") document.documentElement.setAttribute("data-motion", "less"); } catch (e) {}
+      if (p.motion === "less") document.documentElement.setAttribute("data-motion", "less");
+      if (/[?&]embed=1\b/.test(location.search)) document.documentElement.setAttribute("data-embed", "1"); } catch (e) {}
   })();
 </script>
 <link rel="stylesheet" href="app.css">
@@ -122,7 +125,7 @@
 <div class="app">
   <aside class="side" aria-label="Navigation">
     <header class="top">
-      <a class="mark" href="#brand-overview" aria-label="Home"><span class="mk-av" id="brand-av" aria-hidden="true">D</span><span class="brand-name" id="brand-name">D2C OS</span></a>
+      <a class="mark" href="#brand-overview" aria-label="Home"><span class="mk-av" id="brand-av" aria-hidden="true">D</span><span class="brand-name" id="brand-name">D2C Town</span></a>
       <button class="cmd" id="cmd" type="button" aria-label="Jump to a screen, campaign or action (Ctrl K)" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
         <span class="cmd-t">Search or jump</span>

@@ -14,7 +14,7 @@
   const UI = window.UI || {};
   const fmt = UI.fmt || {};
   const MW = 1536, MH = 1024;
-  const ART = "art/";
+  const ART = "/town/art/";
   const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

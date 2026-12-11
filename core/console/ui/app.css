@@ -385,8 +385,8 @@ input[type="file"].field::file-selector-button { margin-right:10px; padding:5px 
 input[type="file"].field::file-selector-button:hover { background:var(--panel); border-color:var(--text-2); }
 @media (max-width:680px) { .ab-grid, .src-up-grid { grid-template-columns:1fr; } }
 
-@media (max-width:1180px) {
-  :root { --side:56px; }
+@media (max-width:900px) {
+  :root { --side:60px; }
   .top { padding:10px 8px 8px; }
   .top .mark { justify-content:center; padding:0; } .top .mark .brand-name, .top .bsw .brand-name, .top .bsw svg { display:none; }
   .cmd { justify-content:center; padding:0; } .cmd .cmd-t, .cmd .cmd-k { display:none; }

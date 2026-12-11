@@ -11,7 +11,7 @@
   const { h, fmt, dates } = window.UI;
   const K = window.K;
 
-  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>';
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5v3a1 1 0 0 0 1 1h2.4l5 4a.6.6 0 0 0 1-.47V5.97a.6.6 0 0 0-1-.47l-5 4H4.5a1 1 0 0 0-1 1Z"/><path d="M16.5 9.2a3.8 3.8 0 0 1 0 5.6M19 6.8a7.2 7.2 0 0 1 0 10.4"/></svg>';
   const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></svg>';
   const qs = (r) => `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`;

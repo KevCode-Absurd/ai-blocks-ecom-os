@@ -47,6 +47,7 @@
     "creative-influencers": { js: "screens/creative_influencers.js", css: "screens/creative_influencers.css" },
     "creative-google": { js: "screens/creative_google.js", css: "screens/creative_google.css" },
     // SEO & AEO
+    "seo-research": { js: "screens/seo_research.js", css: "screens/seo_research.css" },
     "seo-aeo-board": { js: "screens/aeo_board.js", css: "screens/aeo_board.css" },
     "weekly-moves": { js: "screens/weekly_moves.js", css: "screens/weekly_moves.css" },
     "seo-geo": { js: "screens/seo_geo.js", css: "screens/seo_geo.css" },
@@ -97,10 +98,11 @@
 
   /* Screens whose first paint reads a lot (the Simulator's vector map is ~860 KB): never warmed on hover, only opened
      on click. */
-  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "weekly-moves"]);
+  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "seo-research", "weekly-moves"]);
 
   /* ------------------------------------------------------------------ Places (hubs) and their tabs */
-  const ICO_SEO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/></svg>';
+  /* Tonsky icon discipline: one unique silhouette per hub (no repeated magnifying glass or 2x2 grid). */
+  const ICO_SEO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5a12 12 0 0 1 0 17M12 3.5a12 12 0 0 0 0 17"/></svg>';
   const ICO_LP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>';
   const ICO_EXP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.5V3"/><path d="M8 14h8"/></svg>';
   const ICO_BOARD = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="16" y="4" width="5" height="7" rx="1.5"/></svg>';
@@ -213,6 +215,7 @@
       guide: "seo-aeo-geo",
       tabs: [
         { id: "seo-geo", label: "AEO / GEO (AI Search)", hint: "Are you named when buyers ask AI?", keywords: "seo aeo geo ai search citations frontshelf outreach" },
+        { id: "seo-research", label: "Keywords & Competitors", hint: "D2C commercial keywords, competitor collections, rank tracking and paid vs organic overlap.", keywords: "seo keywords competitors dataforseo open-seo rank tracker cannibalization collections pdp" },
         { id: "seo-aeo-board", label: "AEO Query Board", hint: "Money questions asked on ChatGPT, Gemini and Claude.", keywords: "aeo query board valuable questions funnel stages local city chatgpt gemini claude side by side sources sites outreach" },
         { id: "seo-audit", label: "Technical Audit", hint: "Can AI bots and Google read your store?", keywords: "seo technical audit crawl schema meta tags llms.txt" },
         { id: "seo-launch", label: "SEO Launch & Watch", hint: "Store search setup, checks and Search Console.", keywords: "seo launch canonical sitemap schema search console bing indexnow ga4 brand regex striking distance pages community reddit" },

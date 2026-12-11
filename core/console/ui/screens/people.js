@@ -120,7 +120,7 @@
       }));
       const embedOrigin = location.origin.replace(/\/+$/, "");
       const portalIframe = `<iframe src="${embedOrigin}/?embed=1#brand-overview" style="width:100%;height:860px;border:1px solid #e5e7eb;border-radius:12px" allow="clipboard-write"></iframe>`;
-      const portalBtn = `<a href="${embedOrigin}/#brand-overview" target="_blank" rel="noopener" style="display:inline-block;padding:10px 18px;background:#5b67e0;color:#fff;border-radius:8px;text-decoration:none;font:600 14px system-ui">Open Growth Portal</a>`;
+      const portalBtn = `<a href="${embedOrigin}/#town" target="_blank" rel="noopener" style="display:inline-block;padding:10px 18px;background:#6a3df0;color:#fff;border-radius:8px;text-decoration:none;font:600 14px system-ui">Open AI Blocks D2C Town</a>`;
       const copyCode = async (txt, msg) => {
         try { await navigator.clipboard.writeText(txt); UI.toast(msg, "ok"); }
         catch { UI.toast("Select the snippet and press Ctrl+C.", "warn"); }
