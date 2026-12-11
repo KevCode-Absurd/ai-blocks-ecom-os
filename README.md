@@ -1,120 +1,92 @@
+<div align="center">
+
 # AI Blocks D2C Town
 
-**A full-stack multi-agent operating system for D2C brands and agencies** — Meta & Google Ads, AI Creative Studio & 6-stage video pipeline, 3D creative vector simulation, Oracle early-signal prediction, Profit CAPI, Landing/CRO, Open-SEO/AEO/GEO, retention, inventory, and true contribution profit in one unified console.
+**Run your whole D2C store from one calm 9am brief — Meta &amp; Google Ads, Creative Studio &amp; Video Pipelines, Landing Pages &amp; CRO, SEO/AEO, Retention, Stock, and True Profit.**
 
-[![Live Showcase](https://img.shields.io/badge/Showcase-useaiblocks.com%2Fd2c%2Ffounders-15803D?style=flat-square)](https://useaiblocks.com/d2c/founders)
-[![Stack](https://img.shields.io/badge/Stack-Python%203.11%20%7C%20DuckDB%20%7C%20Cloudflare%20%7C%20MCP-111111?style=flat-square)](#architecture)
-[![Tests](https://img.shields.io/badge/Tests-168%20Test%20Suites%20%2B%20Worker%20Parity-0A66C2?style=flat-square)](#verification)
-[![Deploy](https://img.shields.io/badge/Deploy-Local%20%7C%20Desktop%20%7C%20PWA%20%7C%20Cloudflare%20BYOC-F38020?style=flat-square)](#getting-started--deployment)
+[![Interactive Product Tour](https://img.shields.io/badge/Live_Tour-useaiblocks.com%2Fd2c%2Ffounders-2FAE6A?style=for-the-badge)](https://useaiblocks.com/d2c/founders)
+[![Instant Demo](https://img.shields.io/badge/Try_It-1--Command_Demo_Brand-6A3DF0?style=for-the-badge)](#try-it-in-60-seconds)
+[![Cloud BYOC](https://img.shields.io/badge/Deploy-Local_%7C_Desktop_%7C_Cloudflare_BYOC-1F2B37?style=for-the-badge)](#run-it-anywhere)
 
-AI handles creative synthesis, video script decomposition, art direction, and strategic diagnosis. A shared **Brand Brain** fact-checks every claim, offer, and tone against ground truth. **Code does all the math**, **MCP syncs run at `$0` LLM cost**, and **nothing goes live without human approval**.
+<a href="https://useaiblocks.com/d2c/founders">
+  <img src="https://useaiblocks.com/d2c/shots/town-light/town-1200.webp" alt="AI Blocks D2C Town" width="100%" />
+</a>
+
+</div>
 
 ---
 
-## Instant End-to-End Demo
+## The Problem It Solves
 
-This repository ships with a **pre-populated, 100% synthetic demo brand** (`clients/example-brand/`) containing 90 days of Meta Ads, creative formats, 3-second video hooks, store orders with 30/60/90-day repeat cohorts, COGS, fatigue alerts, and a ready Multi-Agent Daily Loop:
+Sales live in Shopify. Ad spend lives in Meta and Google. Product costs live in spreadsheets. Creatives live in Drive folders. Every morning, founders, media buyers, and creative teams jump across eight tabs — none of the numbers agree, fatigued ads quietly burn cash, and editors guess what to make next.
+
+**AI Blocks D2C Town puts your entire store on one reconciled source of truth** so specialist agents do the daily rounds overnight, check each other's work, and hand your team one short list of high-impact decisions at 9am. **Nothing goes live without human approval.**
+
+---
+
+## What Your Team Actually Gets Out of It
+
+<details open>
+<summary><strong>For the Creative Strategist &amp; Video Editor — Ship More Winning Ads, Faster</strong></summary>
+
+- **Know exactly why past ads won:** Breaks historical video ads into unbiased visual tags and timestamped script beats (3-second hook, problem, reveal, social proof, offer, CTA) so editors replicate winning structures instead of guessing.
+- **18 data-backed test concepts on demand:** Generates diverse ready-to-shoot campaign concepts matched to winning funnel stages and landing pages, with **1-click Google Docs briefs** ready for designers and editors.
+- **Static &amp; video creative production:** Produces brand-matched static ad batches, hook/overlay variations, and 6-stage video prototypes with custom creator references.
+- **Brand Brain claim protection:** Automatically checks every script, headline, overlay, landing page, and email against verified product facts, offers, and banned claims before anyone reviews it.
+
+</details>
+
+<details open>
+<summary><strong>For the Meta Media Buyer — Cut Waste Early &amp; Scale on True Profit</strong></summary>
+
+- **Test new creatives before spending $1:** Compares uploaded videos and proposed campaigns against your account's historical winners and burners to flag likely fatigue vs. hold-up pre-spend.
+- **Spot winners &amp; bleeders on Day 3–7:** Identifies which early metrics (thumbstop, watch depth, CTR, ATC cost) reliably predict Day 14–28 ROAS and profit in your specific account.
+- **Scale on true profit (POAS), not inflated ROAS:** Ranks every ad by actual gross profit after COGS, shipping, and refunds — and shows diminishing-returns budget curves so you know where extra spend prints profit vs. saturates.
+- **Train Meta's algorithm on real margin:** Optional **Profit CAPI** streams real confirmed order gross profit (`AIB_GrossProfit` &amp; `AIB_GrossProfit_NewCustomer`) back to Meta without touching your store's native `Purchase` pixel.
+- **Zero-error launches &amp; 1-tap moves:** Finished creatives drop straight into Launch Studio with naming, UTMs, and landing pages pre-loaded — ready for 1-tap approval in Slack, WhatsApp, or the console.
+
+</details>
+
+<details open>
+<summary><strong>For the Founder &amp; Agency — Calm Mornings &amp; Plugged Profit Leaks</strong></summary>
+
+- **Did yesterday actually make money?** Every morning at 9am, see exactly what you kept from every `$100` in sales after ad spend, product costs, shipping, payment fees, and refunds.
+- **Catch silent leaks before they compound:** Flags ads still pushing out-of-stock SKUs, landing pages contradicting ad promises, rising refund cohorts, and wasted Google Search spend.
+- **Full-funnel growth in one place:** Connects paid ads directly to brand-guided Landing Pages &amp; CRO audits, Open-SEO &amp; AI Search (AEO/GEO) visibility, draft-only Klaviyo/WhatsApp retention flows, and SKU reorder cash forecasting.
+- **Built for single brands or 40+ brand agencies:** Includes a multi-brand Agency Matrix, automated Leak Audits, and role-scoped embeddable Client Portals.
+
+</details>
+
+---
+
+## Core Guarantees
+
+1. **No made-up numbers.** Every profit metric, cohort, scaling curve, and backtest is computed deterministically from your store and ad accounts.
+2. **Zero-LLM data syncing.** Daily syncs from Meta, Shopify, Klaviyo, Google Ads, and GA4 run in code at `$0` LLM token cost.
+3. **Human approval on every change.** Budgets, launches, store edits, and customer messages wait in an approval queue (console, Slack, or WhatsApp) with hard safety guardrails and instant undo.
+4. **Draft-only customer messaging.** Retention flows and campaigns are pushed strictly as drafts — never sent autonomously.
+5. **You own your data.** Every brand lives privately on your machine or inside your own encrypted Cloudflare R2 bucket.
+
+---
+
+## Try It in 60 Seconds
+
+Ships with a **pre-populated 90-day synthetic D2C demo brand** (`clients/example-brand/`) so you can explore every screen immediately without connecting live credentials:
 
 ```bash
 python -m core.console clients/example-brand --port 8767
 ```
 
-Open `http://127.0.0.1:8767` to explore **D2C Town**, **Brand Overview**, **Agent Board**, **Creative Studio & Video Pipeline**, **3D Creative Vector Simulator & Oracle Early Signals**, **Launch Studio**, **Control Center (Zero-CLI `.env`, MCPs, OAuth, Guardrails & Audit Undo)**, and **Agency Matrix**.
+Open `http://127.0.0.1:8767` to inspect **D2C Town**, **Brand Overview**, **Creative Studio &amp; Video Pipeline**, **Pre-Spend Creative Simulator &amp; Early Signals**, **Launch Studio**, **Approvals**, and **Founder Profit**.
 
 ---
 
-## End-to-End Capabilities
+## Run It Anywhere
 
-### 1. Creative Studio v6, Video Pipeline & Blind Gemini Ad Intelligence (`core/engine/creative_desk.py`, `core/console/creative_studio.py`, `agents/.../creative-intel/`)
-- **Creative Library & Copy Deduplication (`core/connect/creative_library.py`):** Maps every spending Meta ad to local MP4/image assets and deduplicates base copy, dynamic variants, and carousel cards.
-- **Unbiased Gemini Tagging & Timestamped Script Beats (`gemini_tag.py`, `gemini_script.py`):** Analyzes each distinct video (by SHA-256) *without showing performance results* to extract visual tags, archetypes, hook promises, and timestamped beats (`hook`, `problem_or_desire`, `product_reveal`, `social_proof`, `offer`, `cta`).
-- **Creative Studio v6:** Runs statistical element-level ROAS lift regressions, generates **18 ready-to-test creative campaign concepts** enriched with Playbook #13 landing-page routing and historical winning references, drafts on-demand deep briefs with **1-click Google Docs export**, auto-replenishes launched/dismissed ideas, and hands finished assets straight into **Autonomous Launch Studio**.
-- **Static Ads Studio & 6-Stage Video Pipeline (PRD-02):** Brand-grounded static ad batches (PNG rendering), 6-stage video projects (MP4 clips + custom creator/avatar references), Google Ads copy, and real-only influencer discovery & deal tracking.
+| Mode | Best For | How to Launch |
+|---|---|---|
+| **Local Console** | Instant testing &amp; local-first teams | `setup.cmd` (Windows) · `bash setup.sh` (Mac/Linux) · `python -m core.console clients/<brand> --port 8767` |
+| **Native Desktop App &amp; Mobile PWA** | Zero-latency daily operator use | `python -m core.desktop` (or add to Home Screen over HTTPS tunnel) |
+| **Online Cloud BYOC (Cloudflare)** | Agencies &amp; remote teams (`~$5–$7/mo` for 1–40+ brands) | 3-minute self-hosted setup in [deploy/cloudflare/README.md](deploy/cloudflare/README.md) with custom domain, encrypted OAuth vault, client portals &amp; 1-tap Slack/WhatsApp approvals |
 
-### 2. Predictive 3D Creative Vector Simulator & Oracle Early Signals (`core/sim/`, `core/oracle/`)
-- **Dual-Space 3D Creative Vector Map ([PRDs 13–16](docs/prds/13-PRD-CREATIVE-VECTOR-SPACE-ENGINE.md)):** Couples 768-d semantic creative vectors (`v_sem`: visual tags, 3s hooks, scripts, copy, targeting) with behavioral trajectories (`v_perf`: realized ROAS vs. baseline, gross profit after ads, decay constant `decay_lambda`, spend elasticity) via pure NumPy PCA for `<5ms` pre-spend simulation and honest **30-day walk-forward backtests**.
-- **Oracle Early Signals & Budget Curves ([PRDs 19, 22](docs/prds/22-PRD-EARLY-SIGNALS.md)):** Pure-NumPy statistical engine (WLS, t-distribution p-values, 5-fold CV R², VIF, Spearman, exhaustive 1/2/3-feature search) identifying which **first 3-, 5-, or 7-day signals** predict an ad's **14–28 day ROAS, POAS, profit, or revenue**, paired with spend-scaling budget response curves.
-
-### 3. Zero-LLM Remote MCP Connectors & Profit CAPI Edge Worker (`core/connect/`, `workers/profit-capi-worker/`)
-- **Code-Driven Zero-LLM MCP (`mcp_client.py`, `meta_mcp.py`, `shopify_mcp.py`):** Connects directly to **Meta Ads, Shopify, Klaviyo, Google Ads, GA4, Firecrawl, and Apify** (plus direct Meta Graph API, Shiprocket, and `dlt` loaders) at **`$0` LLM token cost**.
-- **Self-Hosted OAuth & Encrypted R2 Vault:** Serves `/oauth/mcp-client.json` from your own domain and encrypts `.mcp_oauth/` tokens with AES-256-GCM (`AIB_VAULT_KEY`) in private Cloudflare R2 storage.
-- **Profit CAPI Cloudflare Worker (`workers/profit-capi-worker/`):** Optional edge worker sending real order gross profit (`AIB_GrossProfit` & `AIB_GrossProfit_NewCustomer`) to Meta Conversions API so Meta optimizes for profit instead of top-line revenue — without touching the store's native `Purchase` event, verified by shared Python/JS parity tests.
-
-### 4. Always-On Multi-Agent OS, 1-Tap Approvals & Guardrails (`core/alwayson/`, `core/orchestrator/`, `core/governance/`)
-- **Hands-Free Operations ([PRDs 12, 21](docs/prds/21-PRD-AGENT-BOARD-AND-MOTHERSHIP.md)):** Incremental headless sync (`autosync.py`), quiet-day-aware watchers, Agent Board, and priority-scored **P0–P4 Morning Briefs** checked against warehouse facts.
-- **1-Tap Slack & WhatsApp Approvals + Deterministic Guardrails:** Cryptographically signed Slack and WhatsApp approval webhooks write directly to the approval ledger; hard code guardrails, compliance checks, Brand Brain fact-checks, Coherence Loop alerts, hash-chained action logs, and audit undo protect every live action.
-
-### 5. Unified D2C Desks & Agency Suite (85+ Console Screens)
-
-| Desk / Module | What It Covers |
-|---|---|
-| **Overview & Brand Brain** | Store revenue, blended spend, MER, CAC, contribution profit, Coherence Loop cross-checks, and shared Brand Brain (facts, voice, SKUs, offers, design rules). |
-| **Meta Ads & Launch Studio** | Live today pacing, POAS by ad, weekly ranked moves, kill/scale & pause rules, bid ladders, Value Rules, incrementality/lift, decision replay, and guarded Launch Studio. |
-| **Google Ads** | Account audit, keyword & negative mining, and Google Ads / GA4 MCP overview. |
-| **Creative Desk & Studio** | Blind Gemini video/image tagging, script-beat analysis, 18-idea Creative Studio v6, Static Ads Studio, 6-Stage Video Pipeline, Google Ads copy, and influencers. |
-| **Landing Pages & CRO** | Brand-guided HTML/Shopify landing page builder, CRO audits, and speed diagnostics. |
-| **Open-SEO, AEO & GEO** | Technical SEO audits, SEO Launch & Watch, **AEO Query Board** (AI search visibility across models), and on-brand content publishing ([PRDs 23–24](docs/prds/23-PRD-AEO-QUERY-BOARD-AND-SEO-LAUNCH.md)). |
-| **Retention** | Stage-aware Email, SMS, WhatsApp, and Push flows pushed to Klaviyo, WhatsApp, or OneSignal strictly as **drafts only**. |
-| **Founder Profit & Stock** | Live store stock, MOQ/case-pack reorder timelines, cash requirements, and net contribution profit after every cost. |
-| **Agency CRM & Portals** | Multi-brand Agency Matrix, Leak Audit, CRM pipeline & call coach, and role-preset embeddable Client Portals (`?embed=1`). |
-
----
-
-## Core Engineering Guarantees
-
-1. **No math in the model.** Every KPI, POAS figure, cohort, elasticity curve, early-signal regression, and backtest runs deterministically in Python and DuckDB.
-2. **Zero-LLM data plumbing.** Daily syncs and MCP/Graph API pulls run in pure code at `$0` LLM cost.
-3. **No change without approval.** Ads, budgets, pages, and store edits wait in an approval queue (console, Slack, or WhatsApp), enforced by code guardrails and audit undo.
-4. **Draft-only customer messaging.** Retention flows and campaigns are pushed strictly as drafts.
-5. **Local-first & BYOC sovereignty.** Brand warehouses live in git-ignored `clients/<brand>/` or your own private Cloudflare R2 bucket — never shared across tenants.
-
----
-
-## Getting Started & Deployment
-
-**Local Setup (Windows / Mac / Linux):**
-- **Windows:** double-click `setup.cmd` · **Mac / Linux:** `bash setup.sh` · **Claude Code:** run `/setup`
-
-**Launch Modes:**
-```bash
-open-console.cmd                                   # Windows console
-bash open-console.sh                               # Mac / Linux console
-python -m core.console clients/<brand> --port 8767 # Any brand, any port
-python -m core.desktop                             # Native desktop app (pywebview)
-```
-
-**Cloudflare BYOC Agency Kit (`~$5–$7/mo` for 1–40+ brands):**
-Deploy the entire console, encrypted R2 OAuth vault, custom domain, embeddable portals, and 1-tap Slack/WhatsApp webhooks into your own Cloudflare account in 3 minutes — see [deploy/cloudflare/README.md](deploy/cloudflare/README.md).
-
-Full guides: [docs/START_HERE.md](docs/START_HERE.md) · Index: [docs/README.md](docs/README.md) · Live showcase: [useaiblocks.com/d2c/founders](https://useaiblocks.com/d2c/founders)
-
----
-
-## Architecture
-
-| Path | Responsibility |
-|---|---|
-| `core/connect/` | Zero-LLM remote MCP client (Meta, Shopify, Klaviyo, Google Ads, GA4, Firecrawl, Apify), Graph API runners, `dlt` loaders, Creative Library |
-| `core/engine/` | Deterministic desk engines (profit, stock, reorder, Meta ops, Creative Desk, Landing/CRO, Open-SEO/AEO/GEO, Retention, Coherence, Brand Brain) |
-| `core/sim/` & `core/oracle/` | Dual-Space 3D Creative Vector Simulator, Early Signals statistical engine, Budget Response Curves, walk-forward backtests |
-| `core/alwayson/` & `core/orchestrator/` | Headless incremental sync, watchers, Agent Board, P0–P4 morning briefs, multi-agent orchestration |
-| `core/act/` & `core/governance/` | Guarded action executors, Slack/WhatsApp approval webhooks, compliance checks, bid ladders, reconciliation |
-| `core/console/` & `core/desktop/` | Python server, Control Center APIs, 85+ plain-JS PWA screens (`core/console/ui/`), and `pywebview` desktop shell |
-| `core/crm/` & `core/cloud/` | Agency CRM, Leak Audit, client portal access presets, AES-256-GCM encrypted R2 sync |
-| `core/eval/` & `core/expert/` | Golden-task evals, decision/Q&A/memory benchmarks, bias auditor, release gates |
-| `agents/d2c-meta-media-buyer/` | Meta media-buying agent skills (account auditor, Gemini creative intel, data analyst, decision planner, deployer, signal QA) |
-| `workers/profit-capi-worker/` | Cloudflare Worker sending gross-profit (`AIB_GrossProfit`) events to Meta Conversions API |
-| `deploy/cloudflare/` | One-script BYOC Cloudflare Workers + Containers + R2 deployment kit |
-| `docs/prds/` | Architecture & product PRDs ([00](docs/prds/00-MASTER-PRD.md)–[25](docs/prds/25-PRD-CRISP-APP-AND-ONE-CLICK-SETUP.md)) |
-
-**Stack:** Python 3.11, DuckDB, `dlt`, pandas, NumPy, Pydantic, Claude Agent SDK / Deep Agents / LangGraph (multi-provider routing), plain JavaScript (zero build step), `pywebview`, and Cloudflare Workers + R2.
-
----
-
-## Verification
-
-```bash
-python -m pytest core/test -q          # 168 Python test suites
-python -m core.pack doctor <brand>     # Brand warehouse & contract health check
-cd workers/profit-capi-worker && npm test  # Profit CAPI worker + Python parity tests
-```
+Full documentation: [docs/START_HERE.md](docs/START_HERE.md) · [docs/README.md](docs/README.md) · Live product showcase: [useaiblocks.com/d2c/founders](https://useaiblocks.com/d2c/founders)
