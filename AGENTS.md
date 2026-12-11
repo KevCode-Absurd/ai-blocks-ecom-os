@@ -53,4 +53,4 @@ Modeled code-to-spec locks live in [`specs/drift_lock.json`](specs/drift_lock.js
 - **Brand data stays local:** Every brand workspace lives in `clients/<brand>/` (gitignored except `clients/example-brand/`). Never copy facts or files across brands.
 - **No Anthropic API key:** Model calls run through `core/models.complete` on the owner's Claude plan (`claude -p`). Never print secret values from `.env`.
 - **Plain English UI & docs:** Grade 8–9 reading level, zero em dashes, every number computed by code/SQL.
-- **Windows Desktop & Azure Web App:** Local web console `python -m core.console`, Windows app `python -m core.desktop`, Azure container `deploy/azure/Dockerfile` (`/healthz` probe).
+- **Windows Desktop & Cloudflare Web App:** Local web console `python -m core.console`, Windows app `python -m core.desktop`, Cloudflare container `deploy/cloudflare/Dockerfile` (`/healthz` probe).

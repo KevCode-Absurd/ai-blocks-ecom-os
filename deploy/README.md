@@ -2,10 +2,10 @@
 
 | Folder | Way | For |
 |---|---|---|
-| `tunnel/` | A web app on your own computer, opened through a Cloudflare Tunnel | An owner or agency who wants it on a phone or shared with a team, but kept on their own computer |
-| `server/` | Your own server: Docker, or a plain Linux box with systemd, with Caddy for https | An agency that wants it always on |
-| (no folder) | The Windows desktop app | A founder on one laptop. See `INSTRUCTIONS.md`, part C |
+| `cloudflare/` | Cloudflare Containers + R2 (scale-to-zero HTTPS Web App + 3h/nightly crons) | Agencies & founders wanting a managed 24/7 Web App (~$5–$7/mo) |
+| `vps/` | Portable 24/7 Docker Compose (Hetzner / Oracle Free + Cloudflare Tunnel) | Always-on self-hosting with zero cold starts |
+| `server/` | Your own Linux server: Docker or systemd with Caddy auto-HTTPS | Teams managing their own bare-metal or VM infrastructure |
+| `tunnel/` | Local console on your computer exposed through a Cloudflare Tunnel | Sharing your local console securely on phone or with a team |
+| (no folder) | Windows Desktop App (`dist/AIBlocks-D2C-Town/AI Blocks D2C Town.exe`) | Solo founder or media buyer running locally ($0/mo hosting) |
 
-Step by step for each: `INSTRUCTIONS.md` in the pack's top folder. In every way, the console can be reached only
-from `127.0.0.1` on the machine it runs on, every visitor from outside signs in with the brand's console password or a personal link, and the AI
-runs on the owner's Claude plan, never on an API key.
+All MCP syncs and ad actions run through **Direct Python MCP** by default (zero AI token cost). AI jobs (Comms Agent, Creative analysis, Brand Brain, Atlas AI) can use OpenAI, Google Gemini, DeepSeek, any OpenAI-compatible API, or Claude (plan or API) via **Settings > Workspace > Notifications, approval channels & AI models**.
