@@ -57,6 +57,7 @@ OAUTH_DIR_NAME = ".mcp_oauth"
 CONFIG_FILE_NAME = "mcp_servers.yaml"
 DEFAULT_CALLBACK_PORT = 8791
 WEB_CALLBACK_PATH = "/oauth/mcp/callback"
+WEB_CIMD_PATH = "/oauth/mcp-client.json"
 DEFAULT_CIMD_URL = "https://useaiblocks.com/oauth/mcp-client.json"
 SERVER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -728,7 +729,7 @@ def server_spec(root: Path | str | None, server_id: str, *, allow_writes: bool =
     if allow_writes and base.get("write_url"):
         base["url"] = base["write_url"]
     if base.get("oauth_kind") == "cimd" and not base.get("client_metadata_url"):
-        base["client_metadata_url"] = (os.environ.get("AIB_MCP_CLIENT_METADATA_URL") or DEFAULT_CIMD_URL).strip()
+        base["client_metadata_url"] = resolve_cimd_url(base)
     return base
 
 
@@ -1104,6 +1105,75 @@ def _is_loopback_origin(origin: str | None) -> bool:
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+def _https_public_origin(raw: str | None) -> str | None:
+    norm = _normalize_origin(raw)
+    if norm and norm.startswith("https://") and not _is_loopback_origin(norm):
+        return norm
+    return None
+
+
+def resolve_cimd_url(spec: dict[str, Any], *, origin: str | None = None) -> str | None:
+    """Resolve OAuth 2.1 Client ID Metadata Document URL with zero external dependency for HTTPS deployments."""
+    explicit = str(spec.get("client_metadata_url") or "").strip()
+    if explicit and explicit != DEFAULT_CIMD_URL:
+        return explicit
+    if spec.get("oauth_kind") != "cimd":
+        return explicit or None
+    env_override = str(os.environ.get("AIB_MCP_CLIENT_METADATA_URL") or "").strip()
+    if env_override:
+        return env_override
+    pub = _https_public_origin(origin) or _https_public_origin(os.environ.get("AIB_PUBLIC_ORIGIN"))
+    if pub:
+        return f"{pub}{WEB_CIMD_PATH}"
+    return DEFAULT_CIMD_URL
+
+
+def public_origin_from_headers(headers: Any) -> str | None:
+    """Derive the public origin for this self-hosted console from AIB_PUBLIC_ORIGIN or HTTP request headers."""
+    env_origin = _normalize_origin(os.environ.get("AIB_PUBLIC_ORIGIN"))
+    if env_origin:
+        return env_origin
+    if headers is None:
+        return None
+    get_hdr = headers.get if hasattr(headers, "get") else None
+    if get_hdr is None:
+        return None
+    host = str(get_hdr("X-Forwarded-Host") or get_hdr("Host") or "").split(",")[0].strip()
+    if not host:
+        return None
+    proto = str(get_hdr("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    if proto not in ("http", "https"):
+        bare_host = host.split(":", 1)[0].lower()
+        proto = "http" if bare_host in ("127.0.0.1", "localhost", "::1") else "https"
+    return _normalize_origin(f"{proto}://{host}")
+
+
+def build_client_metadata_document(origin: str) -> dict[str, Any]:
+    """Build RFC/MCP OAuth 2.1 Client ID Metadata Document served at `<origin>/oauth/mcp-client.json`."""
+    norm = _normalize_origin(origin)
+    if not norm:
+        raise ValueError(f"Invalid origin for client metadata document: {origin!r}")
+    return {
+        "client_id": f"{norm}{WEB_CIMD_PATH}",
+        "client_name": "AI Blocks D2C OS",
+        "client_uri": norm,
+        "redirect_uris": [
+            f"{norm}{WEB_CALLBACK_PATH}",
+            f"http://127.0.0.1:{DEFAULT_CALLBACK_PORT}/oauth/callback",
+        ],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+
+
+def handle_client_metadata_request(headers: Any) -> tuple[int, bytes, str]:
+    """Serve `GET /oauth/mcp-client.json` unauthenticated for self-hosted OAuth CIMD providers (e.g. Shopify MCP)."""
+    origin = public_origin_from_headers(headers) or _normalize_origin(DEFAULT_CIMD_URL) or "https://useaiblocks.com"
+    doc = build_client_metadata_document(origin)
+    return 200, json.dumps(doc, indent=2).encode("utf-8"), "application/json"
+
+
 class _WebCallback:
     """In-process OAuth 2.1 callback waiter served on the console's own HTTP/HTTPS origin (`/oauth/mcp/callback`)."""
 
@@ -1283,10 +1353,12 @@ def _build_http_client(
         from mcp.shared.auth import OAuthClientMetadata
 
         cb_uri = redirect_uri or f"http://127.0.0.1:{DEFAULT_CALLBACK_PORT}/oauth/callback"
+        cb_origin = _normalize_origin(cb_uri)
         eff_scope = scope if scope is not None else str(spec.get("scope_read") or "")
+        client_uri_str = _https_public_origin(cb_origin) or _https_public_origin(os.environ.get("AIB_PUBLIC_ORIGIN")) or "https://useaiblocks.com"
         meta = OAuthClientMetadata(
             client_name="AI Blocks D2C OS",
-            client_uri=AnyUrl("https://useaiblocks.com"),
+            client_uri=AnyUrl(client_uri_str),
             redirect_uris=[AnyUrl(cb_uri)],
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],
@@ -1300,7 +1372,7 @@ def _build_http_client(
         else:
             eff_root, _ = _resolve_oauth_root(root, server_id, spec)
         storage = FileTokenStorage(eff_root, server_id)
-        cimd = str(spec.get("client_metadata_url") or "").strip() or None
+        cimd = resolve_cimd_url(spec, origin=cb_origin)
 
         async def _no_interactive_redirect(_url: str) -> None:
             raise RuntimeError(

@@ -364,6 +364,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 code, body, ctype = mcp_client.handle_web_oauth_callback(q)
                 self._public_reply(code, body, ctype, (("Cache-Control", "no-store"),))
                 return None
+            if u.path == "/oauth/mcp-client.json":
+                from core.connect import mcp_client
+                code, body, ctype = mcp_client.handle_client_metadata_request(self.headers)
+                self._public_reply(code, body, ctype, (("Cache-Control", "public, max-age=300"),))
+                return None
             if u.path.startswith("/p/"):
                 self._public_get(u, q)
                 return None

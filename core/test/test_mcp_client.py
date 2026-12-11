@@ -977,4 +977,48 @@ def test_cloud_r2_preserves_mcp_servers_and_doctor_accepts_direct_mcp(
     assert mcp_client.has_credentials(restored, "meta") is True
 
 
+def test_self_hosted_cimd_endpoint_and_zero_external_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import urllib.request
+
+    from core.console import serve
+
+    brand = tmp_path / "selfhost-brand"
+    brand.mkdir()
+    (brand / "workspace.yaml").write_text("brand_id: selfhost-brand\ndisplay_name: Selfhost\n", encoding="utf-8")
+
+    # 1. Self-hosted HTTPS deployment auto-resolves CIMD URL to its own domain (no useaiblocks.com dependency)
+    monkeypatch.delenv("AIB_MCP_CLIENT_METADATA_URL", raising=False)
+    monkeypatch.setenv("AIB_PUBLIC_ORIGIN", "https://d2c.myagency.com")
+    spec = mcp_client.server_spec(brand, "shopify")
+    assert spec["client_metadata_url"] == "https://d2c.myagency.com/oauth/mcp-client.json"
+
+    # Explicit origin argument also resolves cleanly even without AIB_PUBLIC_ORIGIN
+    monkeypatch.delenv("AIB_PUBLIC_ORIGIN", raising=False)
+    assert mcp_client.resolve_cimd_url(
+        {"oauth_kind": "cimd"}, origin="https://ads.acme.io"
+    ) == "https://ads.acme.io/oauth/mcp-client.json"
+
+    # 2. GET /oauth/mcp-client.json works unauthenticated through serve.py
+    monkeypatch.setenv("AIB_PUBLIC_ORIGIN", "https://d2c.myagency.com")
+    srv = serve.make_server(brand, host="127.0.0.1", port=0)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/oauth/mcp-client.json", timeout=5) as resp:
+            assert resp.status == 200
+            doc = json.loads(resp.read().decode("utf-8"))
+        assert doc["client_id"] == "https://d2c.myagency.com/oauth/mcp-client.json"
+        assert doc["client_uri"] == "https://d2c.myagency.com"
+        assert "https://d2c.myagency.com/oauth/mcp/callback" in doc["redirect_uris"]
+        assert doc["token_endpoint_auth_method"] == "none"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+
 

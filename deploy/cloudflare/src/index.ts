@@ -108,6 +108,28 @@ function secretMatches(provided: string | null, expected: string | undefined): b
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/oauth/mcp-client.json" && (request.method === "GET" || request.method === "HEAD")) {
+      const origin = (env.AIB_PUBLIC_ORIGIN || "").trim().replace(/\/+$/, "") || url.origin;
+      const doc = {
+        client_id: `${origin}/oauth/mcp-client.json`,
+        client_name: "AI Blocks D2C OS",
+        client_uri: origin,
+        redirect_uris: [
+          `${origin}/oauth/mcp/callback`,
+          "http://127.0.0.1:8791/oauth/callback",
+        ],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      };
+      return new Response(request.method === "HEAD" ? null : JSON.stringify(doc, null, 2), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+        },
+      });
+    }
     const container = getContainer(env.D2C_OS_CONTAINER, "primary");
     if (url.pathname === "/api/cloud/worker-diag" && request.method === "GET") {
       if (!secretMatches(request.headers.get("X-Cloud-Cron-Secret"), env.AIB_CRON_SECRET)) {
