@@ -15,9 +15,11 @@
   let off = null;
   let pollTimer = null;
   let importPollTimer = null;
+  let onOAuthMsg = null;
 
   function stopPoll() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (onOAuthMsg) { window.removeEventListener("message", onOAuthMsg); onOAuthMsg = null; }
   }
 
   function stopImportPoll() {
@@ -419,7 +421,7 @@
         const scope = opts.scope || "brand";
         const res = await UI.api("/api/desk/mcp/connect", {
           method: "POST",
-          body: { server: srv.id, open_browser: false, allow_writes: allowWrites, scope }
+          body: { server: srv.id, open_browser: false, allow_writes: allowWrites, scope, origin: window.location.origin }
         });
         if (res.error) throw new Error(res.error);
         if (res.authorize_url) {
@@ -427,6 +429,12 @@
           btn.textContent = "Waiting for sign-in...";
           if (K.toast) K.toast(`Finish signing in to ${srv.label} in the browser tab.`);
           stopPoll();
+          onOAuthMsg = (ev) => {
+            if (ev && ev.data && ev.data.type === "aib-mcp-oauth-done" && el.isConnected) {
+              setTimeout(() => { if (el.isConnected) onReload(); }, 600);
+            }
+          };
+          window.addEventListener("message", onOAuthMsg);
           let ticks = 0;
           pollTimer = setInterval(async () => {
             ticks += 1;
@@ -549,17 +557,39 @@
       onClick: () => switchMode("claude")
     }, "Claude CLI Fallback");
 
+    const openAgencyDrawer = () => {
+      drawerSlot.replaceChildren(buildAgencyPanel(el, mcp, startConnect, onReload, () => drawerSlot.replaceChildren()));
+    };
+    const openPasteDrawer = () => {
+      drawerSlot.replaceChildren(buildCustomMcpPanel(mcp, catalog, null, onReload, () => drawerSlot.replaceChildren()));
+    };
+
     const addBtn = h("button", {
       class: "btn btn-primary btn-sm", type: "button",
-      onClick: () => drawerSlot.replaceChildren(buildCustomMcpPanel(mcp, catalog, null, onReload, () => drawerSlot.replaceChildren()))
+      onClick: openPasteDrawer
     }, "+ Add or paste MCP");
 
     const agencyBtn = mcp.agency_available
       ? h("button", {
           class: "btn btn-line btn-sm", type: "button",
-          onClick: () => drawerSlot.replaceChildren(buildAgencyPanel(el, mcp, startConnect, onReload, () => drawerSlot.replaceChildren()))
+          onClick: openAgencyDrawer
         }, "Agency multi-brand setup")
       : null;
+
+    const autoPanel = sessionStorage.getItem("aib_cn_panel");
+    if (autoPanel === "agency" && mcp.agency_available) {
+      sessionStorage.removeItem("aib_cn_panel");
+      openAgencyDrawer();
+    } else if (autoPanel === "paste") {
+      sessionStorage.removeItem("aib_cn_panel");
+      openPasteDrawer();
+    }
+
+    const quickSteps = h("ol", { class: "cn-steps" },
+      h("li", null, h("b", null, "1. Connect in 1 click"), h("small", null, "Click Connect on Meta Ads or Shopify below and approve in your browser tab.")),
+      h("li", null, h("b", null, "2. Paste any extra MCP"), h("small", null, "Click + Add or paste MCP to add Stripe, GA4, HubSpot, or any custom URL or JSON.")),
+      h("li", null, h("b", null, "3. Agency multi-brand"), h("small", null, "Click Agency multi-brand setup to sign in once, split ad accounts into brands, and import safely."))
+    );
 
     return h("section", { class: "cn-group cn-mcp-box" },
       h("div", { class: "cn-mcp-head" },
@@ -570,6 +600,7 @@
           addBtn,
           ...(agencyBtn ? [agencyBtn] : []),
           h("div", { class: "cn-mode", role: "group", "aria-label": "MCP runner mode" }, btnDirect, btnClaude))),
+      quickSteps,
       drawerSlot,
       h("ul", { class: "cn-list cn-mcp-list" }, ...tiles));
   }

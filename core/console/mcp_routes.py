@@ -48,12 +48,14 @@ def post_mcp_connect(root: Path, body: dict[str, Any], _ctx: dict[str, Any]) -> 
     allow_writes = bool(body.get("allow_writes"))
     open_browser = bool(body.get("open_browser", True))
     scope = str(body.get("scope") or "brand").strip().lower()
+    redirect_origin = str(body.get("origin") or body.get("redirect_origin") or "").strip() or None
     return mcp_client.start_login(
         root,
         server,
         allow_writes=allow_writes,
         open_browser=open_browser,
         scope=scope,
+        redirect_origin=redirect_origin,
     )
 
 

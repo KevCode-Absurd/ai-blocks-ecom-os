@@ -359,6 +359,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             if u.path == "/healthz":
                 self._send(200, {"ok": True, "brand": R().name})
                 return None
+            if u.path == "/oauth/mcp/callback":
+                from core.connect import mcp_client
+                code, body, ctype = mcp_client.handle_web_oauth_callback(q)
+                self._public_reply(code, body, ctype, (("Cache-Control", "no-store"),))
+                return None
             if u.path.startswith("/p/"):
                 self._public_get(u, q)
                 return None

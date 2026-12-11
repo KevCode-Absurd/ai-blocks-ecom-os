@@ -36,6 +36,7 @@ SNAPSHOT_INCLUDE: tuple[str, ...] = (
     "alwayson.db",
     "workspace.yaml",
     "connections.yaml",
+    "mcp_servers.yaml",
     "people.yaml",
     "tuning.yaml",
     "notifications.yaml",

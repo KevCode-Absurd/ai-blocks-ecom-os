@@ -163,6 +163,39 @@ def hydrate_ephemeral_secrets(clients_dir: Path) -> list[str]:
             if not access.password_info(bdir).get("set"):
                 access.set_password(bdir, console_pw, role="owner")
 
+    raw_mcp = (os.environ.get("AIB_MCP_OAUTH_JSON") or "").strip()
+    if raw_mcp:
+        try:
+            mcp_parsed = json.loads(raw_mcp)
+        except ValueError:
+            mcp_parsed = {}
+        if isinstance(mcp_parsed, dict):
+            from core.connect import mcp_client
+
+            for scope_id, servers in mcp_parsed.items():
+                if not isinstance(scope_id, str) or not isinstance(servers, dict):
+                    continue
+                if "/" in scope_id or "\\" in scope_id or ".." in scope_id:
+                    continue
+                target_dir = (base.parent / "agency") if scope_id == "agency" else (base / scope_id)
+                if scope_id != "agency" and not target_dir.is_dir():
+                    continue
+                oauth_root = target_dir / mcp_client.OAUTH_DIR_NAME
+                oauth_root.mkdir(parents=True, exist_ok=True)
+                for srv_id, payload in servers.items():
+                    if not isinstance(srv_id, str) or not mcp_client.SERVER_ID_RE.fullmatch(srv_id.strip().lower()):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    p = oauth_root / f"{srv_id.strip().lower()}.json"
+                    p.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                    try:
+                        os.chmod(p, 0o600)
+                    except OSError:
+                        pass
+                if scope_id not in hydrated:
+                    hydrated.append(scope_id)
+
     return hydrated
 
 
@@ -372,7 +405,13 @@ def doctor(clients_dir: Path) -> dict[str, object]:
 
         issues: list[str] = []
         if meta_route == "mcp":
-            issues.append("meta.route is 'mcp' (uses Claude CLI); set route: api + META_ACCESS_TOKEN for 2-5s headless cloud sync")
+            from core.connect import mcp_client
+
+            if not mcp_client.is_ready(brand, "meta"):
+                issues.append(
+                    "meta.route is 'mcp' but Meta MCP is not signed in yet; click Connect on Settings > Connections "
+                    "(or set route: api + META_ACCESS_TOKEN for headless cloud sync)"
+                )
         elif "META_ACCESS_TOKEN" not in env_keys:
             issues.append("meta.route is 'api' but META_ACCESS_TOKEN is missing in brand .env")
         if store_route == "shopify_api" and "SHOPIFY_ACCESS_TOKEN" not in env_keys:

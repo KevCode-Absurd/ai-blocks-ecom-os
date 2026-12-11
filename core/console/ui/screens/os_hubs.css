@@ -50,3 +50,13 @@
 .osh-step.on { border-color: var(--violet); color: var(--text); background: var(--panel-2); }
 .osh-step.done { color: var(--text); }
 .osh-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.osh-mcp-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border: 1px solid var(--violet); border-radius: 9px; background: var(--panel-2); }
+.osh-mcp-banner b { display: block; font-size: 13px; color: var(--text); }
+.osh-mcp-banner small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.osh-mcp-ta { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; resize: vertical; }
+.osh-mcp-connect-box { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+.osh-mcp-connect-box > b { font-size: 13px; color: var(--text); }
+.osh-mcp-connect-list { display: grid; gap: 8px; }
+.osh-mcp-connect-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.osh-mcp-connect-row b { display: block; font-size: 13px; color: var(--text); }
+.osh-tag-ok { color: var(--pos); border-color: var(--pos); }

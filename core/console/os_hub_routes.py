@@ -822,6 +822,16 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
     env_in = body.get("env") if isinstance(body.get("env"), dict) else {}
     secrets = {str(k).strip().upper(): str(v).strip() for k, v in {**env_in, **(body.get("secrets") or {})}.items() if str(v or "").strip()}
     store_url = str(body.get("store_url") or body.get("website") or "").strip()
+    raw_store_route = str(body.get("store_route") or "csv_drop").strip()
+    norm_store_route = "mcp" if raw_store_route == "shopify_mcp" else raw_store_route
+    norm_store_platform = (
+        "shopify"
+        if raw_store_route == "shopify_mcp"
+        else (
+            (body.get("store_platform") if body.get("store_platform") not in (None, "", "other") else None)
+            or ("shopify" if secrets.get("SHOPIFY_ACCESS_TOKEN") or body.get("store_domain") else "unknown")
+        )
+    )
     create_body = {
         "brand_name": brand_name,
         "brand_id": raw_slug,
@@ -831,9 +841,8 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
         "meta_account_id": str(body.get("meta_account_id") or secrets.get("META_AD_ACCOUNT_ID") or "").strip(),
         "meta_route": body.get("meta_route") or ("api" if secrets.get("META_ACCESS_TOKEN") else "mcp"),
         # core.pack.setup.STORES has no "other": a store we do not know yet is "unknown"
-        "store_platform": (body.get("store_platform") if body.get("store_platform") not in (None, "", "other") else None)
-        or ("shopify" if secrets.get("SHOPIFY_ACCESS_TOKEN") or body.get("store_domain") else "unknown"),
-        "store_route": body.get("store_route") or "csv_drop",
+        "store_platform": norm_store_platform,
+        "store_route": norm_store_route,
         "store_domain": body.get("store_domain") or secrets.get("SHOPIFY_STORE_DOMAIN") or "",
         "store_api_url": body.get("store_api_url") or "",
         "costs_route": "google_sheet" if costs.get("cogs_sheet") else (body.get("costs_route") or "csv"),
@@ -844,6 +853,7 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
         "logo_b64": body.get("logo_b64"),
         "logo_ext": body.get("logo_ext"),
     }
+    from core.connect import mcp_client
     from core.pack import setup as pack_setup
     from core.pack.agency import Agency
     ag = Agency(clients_dir.parent)
@@ -860,32 +870,44 @@ def os_onboard(root: Path, body: dict, ctx: dict) -> dict:
         except Exception:
             pass
     ws = clients_dir / str(created["brand"])
-    wrote = _save_cost_answers(ws, brand_name, costs, str((ctx or {}).get("by") or "owner"))
+    actor = str((ctx or {}).get("by") or "owner")
+    wrote = _save_cost_answers(ws, brand_name, costs, actor)
+    mcp_client.set_mode(ws, "direct", by=actor)
+    mcp_imported = 0
+    mcp_paste_raw = str(body.get("mcp_paste") or "").strip()
+    if mcp_paste_raw:
+        imp = mcp_client.import_from_paste(ws, mcp_paste_raw, scope="brand", by=actor)
+        mcp_imported = int(imp.get("count") or 0)
 
     record_audit(
         root,
-        actor=(ctx or {}).get("by", "owner"),
+        actor=actor,
         kind="brand_onboard",
         target=raw_slug,
         summary=f"Added brand '{brand_name}' ({raw_slug}) with the Brand Setup Wizard",
         after={"slug": raw_slug, "currency": create_body["currency"], "keys_saved": len(created.get("saved_keys") or []),
+               "mcp_imported": mcp_imported,
                "costs": sorted(k for k in costs if k != "jewellery")},
     )
     asked = [k for k in ("cogs_sheet", "gold_rate_10g", "prepaid_discount", "breakeven_roas", "gross_margin") if k in costs]
+    steps_done = [
+        "Brand folder, Brand Brain starter files and Direct MCP mode (zero AI cost) created",
+        f"Saved {len(created.get('saved_keys') or [])} keys privately to the brand's .env",
+        f"Saved {len(asked)} cost answer{'s' if len(asked) != 1 else ''}" + (f" ({', '.join(a.replace('_', ' ') for a in asked)})" if asked else " (add them later in Brand setup)"),
+    ]
+    if mcp_imported:
+        steps_done.append(f"Imported {mcp_imported} custom MCP server{'s' if mcp_imported != 1 else ''}")
+    steps_done.append("Sign in below with 1 click to connect Meta Ads or Shopify MCP right away")
     return {
         "ok": True,
         "brand_id": raw_slug,
         "name": brand_name,
         "saved_keys": created.get("saved_keys") or [],
+        "mcp_imported": mcp_imported,
         "costs": costs,
         "wrote": wrote,
         "agent_loop_started": False,
-        "steps_completed": [
-            "Brand folder, Brand Brain starter files and connections created",
-            f"Saved {len(created.get('saved_keys') or [])} keys privately to the brand's .env",
-            f"Saved {len(asked)} cost answer{'s' if len(asked) != 1 else ''}" + (f" ({', '.join(a.replace('_', ' ') for a in asked)})" if asked else " (add them later in Brand setup)"),
-            "The agents stay off until you run the first sync and turn them on",
-        ],
+        "steps_completed": steps_done,
     }
 
 

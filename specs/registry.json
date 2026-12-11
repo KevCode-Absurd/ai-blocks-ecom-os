@@ -23,8 +23,7 @@
     "specs/drift_lock.json",
     "specs/verify_specs.py",
     "specs/check_drift.py",
-    ".github/workflows/ci.yml",
-    ".github/workflows/deploy-azure-webapp.yml"
+    ".github/workflows/ci.yml"
   ],
   "paths": [
     {

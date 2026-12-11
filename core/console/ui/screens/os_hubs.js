@@ -268,7 +268,8 @@
     ["global_prepaid", "Outside India: prepaid"],
   ];
   const STORE_ROUTES = [
-    ["skip", "Skip for now (connect later in Sources)"],
+    ["shopify_mcp", "Shopify MCP (1-click sign-in, zero AI cost, recommended)"],
+    ["skip", "Skip for now (connect later in Connections)"],
     ["shopify_api", "Shopify (read-only Admin API token)"],
     ["woocommerce_api", "WooCommerce (read-only REST key)"],
     ["custom_api", "Own site or custom orders API"],
@@ -292,7 +293,8 @@
     const f = {
       name: "", slug: "", website: "", currency: "INR", market: "india_prepaid", jewellery: false, logo_b64: null, logo_ext: null, logo_name: "",
       meta_account_id: "", meta_route: "mcp", META_ACCESS_TOKEN: "",
-      store_route: "skip", store_domain: "", store_api_url: "", SHOPIFY_ACCESS_TOKEN: "", WOO_CONSUMER_KEY: "", WOO_CONSUMER_SECRET: "", STORE_API_KEY: "", METABASE_API_KEY: "",
+      store_route: "shopify_mcp", store_domain: "", store_api_url: "", SHOPIFY_ACCESS_TOKEN: "", WOO_CONSUMER_KEY: "", WOO_CONSUMER_SECRET: "", STORE_API_KEY: "", METABASE_API_KEY: "",
+      mcp_paste: "",
       ship: "none", SHIPROCKET_EMAIL: "", SHIPROCKET_PASSWORD: "", DELHIVERY_API_TOKEN: "",
       cogs: "google_sheet", cogs_sheet: "", gross_margin_pct: "", gold_rate_10g: "", gold_rate_date: "", prepaid_discount: "", prepaid_discount_scope: "all_prepaid_orders", breakeven_roas: "",
     };
@@ -338,6 +340,14 @@
         fr.readAsDataURL(file);
       });
       card.append(
+        h("div", { class: "osh-mcp-banner" },
+          h("div", null,
+            h("b", null, "Agency setting up multiple brands?"),
+            h("small", null, "Sign in once with Meta or Shopify MCP and auto-create every client brand in one click.")),
+          h("button", {
+            type: "button", class: "btn line sm",
+            onclick: () => { sessionStorage.setItem("aib_cn_panel", "agency"); location.hash = "#connections"; }
+          }, "Open Agency Auto-Setup ->")),
         h("div", { class: "osh-card-h" }, h("h3", null, "Step 1 · The brand", K.help("Each brand keeps its own data and keys.")), h("span", { class: "osh-sub" }, "Only the name is needed.")),
         h("div", { class: "osh-form-grid" },
           field("Brand name *", nameIn),
@@ -359,12 +369,16 @@
     function stepConnect(card) {
       const tokWrap = h("div");
       const drawTok = () => tokWrap.replaceChildren(...(f.meta_route === "api"
-        ? [field("Read-only Meta token", input("META_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "ads_read token" }), "Saved only on this computer.")] : []));
+        ? [field("Read-only Meta token", input("META_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "ads_read token" }), "Saved only on this computer.")]
+        : [h("p", { class: "osh-sub", style: { margin: "4px 0 0" } }, "No developer app or token needed. You will click Connect Meta Ads on the last step to sign in once.")]));
       drawTok();
       const storeDyn = h("div", { class: "osh-form-grid" });
       const drawStore = () => {
         const v = f.store_route, out = [];
-        if (v === "shopify_api") out.push(field("Shopify domain", input("store_domain", { placeholder: "yourshop.myshopify.com" })),
+        if (v === "shopify_mcp") out.push(
+          field("Shopify store domain", input("store_domain", { placeholder: "yourshop.myshopify.com" }), "You will click Connect Shopify MCP on the last step. No Admin API token needed.")
+        );
+        else if (v === "shopify_api") out.push(field("Shopify domain", input("store_domain", { placeholder: "yourshop.myshopify.com" })),
           field("Admin API token (optional now)", input("SHOPIFY_ACCESS_TOKEN", { type: "password", autocomplete: "new-password", placeholder: "shpat_..." }), "Needs read_orders and read_products only."));
         else if (v === "woocommerce_api") out.push(field("WooCommerce domain", input("store_domain", { placeholder: "yourstore.com" })),
           field("Consumer key", input("WOO_CONSUMER_KEY", { type: "password", autocomplete: "new-password" })),
@@ -377,6 +391,12 @@
         storeDyn.replaceChildren(...out);
       };
       drawStore();
+      const mcpTa = h("textarea", {
+        class: "field osh-mcp-ta", rows: 3,
+        placeholder: 'Optional: paste any extra remote MCP URL (https://mcp.stripe.com) or mcpServers JSON snippet'
+      });
+      mcpTa.value = f.mcp_paste || "";
+      mcpTa.addEventListener("input", () => { f.mcp_paste = mcpTa.value; });
       const shipDyn = h("div", { class: "osh-form-grid" });
       const drawShip = () => {
         const v = f.ship, out = [];
@@ -388,19 +408,21 @@
       };
       drawShip();
       card.append(
-        h("div", { class: "osh-card-h" }, h("h3", null, "Step 2 · Connections", K.help("Connect or change any of them later in Settings > Connections.")), h("span", { class: "osh-sub" }, "All optional.")),
+        h("div", { class: "osh-card-h" }, h("h3", null, "Step 2 · Connections (MCP first, zero AI cost)", K.help("Connect or change any of them later in Settings > Connections.")), h("span", { class: "osh-sub" }, "All optional.")),
         h("h4", { class: "osh-sub", style: { margin: 0 } }, "Meta Ads"),
         h("div", { class: "osh-form-grid" },
-          field("Meta ad account id", input("meta_account_id", { placeholder: "act_1234567890" })),
-          field("How to connect", select("meta_route", [["mcp", "Meta connector in Claude (no token)"], ["api", "Meta API with a read-only token"]], drawTok)),
+          field("Meta ad account id (optional)", input("meta_account_id", { placeholder: "act_1234567890" })),
+          field("How to connect", select("meta_route", [["mcp", "Meta Ads MCP (1-click sign-in, zero AI cost, recommended)"], ["api", "Meta API with a read-only token"]], drawTok)),
           tokWrap),
         h("h4", { class: "osh-sub", style: { margin: 0 } }, "Store orders"),
         h("div", { class: "osh-form-grid" }, field("Store source", select("store_route", STORE_ROUTES, drawStore))),
         storeDyn,
+        h("h4", { class: "osh-sub", style: { margin: 0 } }, "Extra MCP servers (optional)"),
+        field("Paste a remote MCP URL or JSON config (Stripe, Klaviyo, GA4, HubSpot, or custom)", mcpTa),
         h("h4", { class: "osh-sub", style: { margin: 0 } }, "Shipping and RTO"),
         h("div", { class: "osh-form-grid" }, field("Shipping source", select("ship", SHIP_ROUTES, drawShip))),
         shipDyn,
-        nav(true, "Next: Costs →", () => { step = 3; draw(); }));
+        nav(true, "Next: Costs ->", () => { step = 3; draw(); }));
     }
 
     function stepCosts(card) {
@@ -440,7 +462,7 @@
       if (f.meta_route === "api") put("META_ACCESS_TOKEN");
       ({ shopify_api: ["SHOPIFY_ACCESS_TOKEN"], woocommerce_api: ["WOO_CONSUMER_KEY", "WOO_CONSUMER_SECRET"], custom_api: ["STORE_API_KEY"], metabase: ["METABASE_API_KEY"] }[f.store_route] || []).forEach(put);
       ({ shiprocket_api: ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"], delhivery_api: ["DELHIVERY_API_TOKEN"] }[f.ship] || []).forEach(put);
-      const platform = { shopify_api: "shopify", woocommerce_api: "woocommerce", custom_api: "custom", metabase: "custom" }[f.store_route] || "unknown";
+      const platform = { shopify_mcp: "shopify", shopify_api: "shopify", woocommerce_api: "woocommerce", custom_api: "custom", metabase: "custom" }[f.store_route] || "unknown";
       const ship = {
         shiprocket_api: ["shiprocket", "api_key"], shiprocket_csv: ["shiprocket", "export"], delhivery_api: ["delhivery", "api_key"],
         shopify_api: ["shopify", "api_key"], csv: ["csv", "export"] }[f.ship] || ["none", "export"];
@@ -450,6 +472,7 @@
         meta_account_id: String(f.meta_account_id).trim(), meta_route: f.meta_route,
         store_platform: platform, store_route: f.store_route === "skip" ? "csv_drop" : f.store_route,
         store_domain: String(f.store_domain).trim(), store_api_url: String(f.store_api_url).trim(),
+        mcp_paste: String(f.mcp_paste || "").trim() || undefined,
         shipping_provider: ship[0], shipping_via: ship[1], secrets,
         logo_b64: f.logo_b64 || undefined, logo_ext: f.logo_ext || undefined,
         costs_route: f.cogs === "store" ? "store" : (f.cogs === "google_sheet" ? "google_sheet" : "csv"),
@@ -498,22 +521,120 @@
     }
 
     function stepDone(card) {
+      let switched = false;
+      const connectedMap = {};
+      const connectRows = h("div", { class: "osh-mcp-connect-list" });
+      const serversToOffer = [
+        { id: "meta", label: "Meta Ads MCP", desc: "Sync campaigns, pause, restart, and publish ads with zero AI cost.", allow_writes: true },
+        { id: "shopify", label: "Shopify MCP", desc: "Sync orders, inventory, and store metrics with zero AI cost.", allow_writes: false },
+        { id: "klaviyo", label: "Klaviyo MCP (optional)", desc: "Sync email flows and subscriber lists with zero AI cost.", allow_writes: false },
+      ];
+
+      async function ensureSwitched() {
+        if (switched || !result || !result.brand_id) return;
+        await api("/api/brands/switch", { method: "POST", body: { brand: result.brand_id } });
+        switched = true;
+      }
+
+      async function quickConnect(srv, btn, badge) {
+        const orig = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Opening...";
+        try {
+          await ensureSwitched();
+          const res = await api("/api/desk/mcp/connect", {
+            method: "POST",
+            body: {
+              server: srv.id,
+              open_browser: false,
+              allow_writes: srv.allow_writes,
+              scope: "brand",
+              origin: location.origin,
+            },
+          });
+          if (res.error) throw new Error(res.error);
+          if (res.authorize_url) {
+            window.open(res.authorize_url, "_blank", "noopener,noreferrer");
+            btn.textContent = "Waiting for sign-in...";
+            toast(`Finish signing in to ${srv.label} in the new tab.`);
+            let tries = 0;
+            const t = setInterval(async () => {
+              tries += 1;
+              if (!el.isConnected || tries > 60) { clearInterval(t); return; }
+              try {
+                const st = await api("/api/desk/mcp/status", { fresh: true });
+                const hit = (st.servers || []).find((x) => x.id === srv.id);
+                if (hit && hit.connected) {
+                  clearInterval(t);
+                  connectedMap[srv.id] = true;
+                  badge.textContent = "Connected";
+                  badge.className = "osh-tag osh-tag-ok";
+                  btn.textContent = "Connected";
+                  toast(`${srv.label} connected.`, "ok");
+                } else if (hit && hit.login_error) {
+                  clearInterval(t);
+                  btn.disabled = false;
+                  btn.textContent = orig;
+                  toast(hit.login_error, "err");
+                }
+              } catch (_) { /* ignore transient poll errors */ }
+            }, 2000);
+          } else {
+            connectedMap[srv.id] = true;
+            badge.textContent = "Connected";
+            badge.className = "osh-tag osh-tag-ok";
+            btn.textContent = "Connected";
+            toast(`${srv.label} connected.`, "ok");
+          }
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = orig;
+          toast(e.message || `Could not connect ${srv.label}.`, "err");
+        }
+      }
+
+      for (const srv of serversToOffer) {
+        const badge = h("span", { class: "osh-tag" }, connectedMap[srv.id] ? "Connected" : "Ready to sign in");
+        const btn = h("button", { type: "button", class: "btn primary sm" }, `Connect ${srv.label.replace(" (optional)", "")}`);
+        btn.addEventListener("click", () => quickConnect(srv, btn, badge));
+        connectRows.append(
+          h("div", { class: "osh-mcp-connect-row" },
+            h("div", null, h("b", null, srv.label), h("small", { class: "osh-sub" }, srv.desc)),
+            h("div", { class: "osh-acts" }, badge, btn))
+        );
+      }
+
       card.append(
         h("div", { class: "osh-card-h" }, h("h3", null, `${(result && result.name) || f.name} is ready`), h("span", { class: "osh-tag" }, (result && result.brand_id) || "")),
         h("ul", { style: { margin: 0, paddingLeft: "18px", fontSize: "13px", lineHeight: "1.7" } },
           ((result && result.steps_completed) || []).map((s) => h("li", null, s))),
+        h("div", { class: "osh-mcp-connect-box" },
+          h("b", null, "Step 5 · Connect your MCP accounts in 1 click"),
+          h("small", { class: "osh-sub" }, "Click Connect below to sign in with Meta, Shopify, or Klaviyo. Zero AI cost, no API keys needed."),
+          connectRows),
         h("div", { class: "osh-acts" },
           h("button", {
             type: "button", class: "btn primary",
             onclick: async (ev) => {
               ev.currentTarget.disabled = true;
               try {
-                await api("/api/brands/switch", { method: "POST", body: { brand: result.brand_id } });
+                await ensureSwitched();
+                location.hash = "#connections";
+                location.reload();
+              } catch (e) { toast(e.message, "err"); ev.currentTarget.disabled = false; }
+            },
+          }, "Open Connections ->"),
+          h("button", {
+            type: "button", class: "btn line",
+            onclick: async (ev) => {
+              ev.currentTarget.disabled = true;
+              try {
+                await ensureSwitched();
                 location.hash = "#sources";
                 location.reload();
               } catch (e) { toast(e.message, "err"); ev.currentTarget.disabled = false; }
             },
-          }, "Open the new brand →"),
+          }, "Open Data Sources"),
           h("a", { class: "btn line", href: "#agency-matrix" }, "Stay here · Brand Portfolio")));
     }
 

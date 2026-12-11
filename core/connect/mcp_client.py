@@ -56,6 +56,7 @@ MODES: tuple[str, ...] = ("direct", "claude")
 OAUTH_DIR_NAME = ".mcp_oauth"
 CONFIG_FILE_NAME = "mcp_servers.yaml"
 DEFAULT_CALLBACK_PORT = 8791
+WEB_CALLBACK_PATH = "/oauth/mcp/callback"
 DEFAULT_CIMD_URL = "https://useaiblocks.com/oauth/mcp-client.json"
 SERVER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -1066,8 +1067,127 @@ _CALLBACK_OK_HTML = (
     "border-radius:12px;padding:28px 34px;max-width:420px;text-align:center}h1{margin:0 0 10px;"
     "font-size:20px;color:#fff}p{margin:0;color:#b7c2dc;font-size:14px;line-height:1.5}</style>"
     "</head><body><div class='card'><h1>Connected to AI Blocks</h1>"
-    "<p>Sign-in finished. You can close this tab and go back to AI Blocks D2C OS.</p></div></body></html>"
+    "<p>Sign-in finished. You can close this tab and go back to AI Blocks D2C OS.</p></div>"
+    "<script>try{if(window.opener){window.opener.postMessage({type:'aib-mcp-oauth-done'},'*');}"
+    "setTimeout(function(){window.close();},1200);}catch(e){}</script></body></html>"
 )
+
+_CALLBACK_EXPIRED_HTML = (
+    "<!doctype html><html><head><meta charset='utf-8'><title>AI Blocks Sign-In Expired</title>"
+    "<style>body{font-family:system-ui,sans-serif;background:#0c1426;color:#eef2ff;display:grid;"
+    "place-items:center;height:100vh;margin:0}.card{background:#16213a;border:2px solid #f59e0b;"
+    "border-radius:12px;padding:28px 34px;max-width:420px;text-align:center}h1{margin:0 0 10px;"
+    "font-size:20px;color:#fff}p{margin:0;color:#b7c2dc;font-size:14px;line-height:1.5}</style>"
+    "</head><body><div class='card'><h1>Sign-in session expired</h1>"
+    "<p>Go back to AI Blocks D2C OS and click Connect again to start a fresh sign-in.</p></div></body></html>"
+)
+
+_WEB_CALLBACK_LOCK = threading.Lock()
+_WEB_CALLBACKS_BY_STATE: dict[str, _WebCallback] = {}
+_WEB_CALLBACK_WAITERS: list[_WebCallback] = []
+
+
+def _normalize_origin(raw: str | None) -> str | None:
+    txt = str(raw or "").strip()
+    if not txt:
+        return None
+    parsed = urllib.parse.urlsplit(txt)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _is_loopback_origin(origin: str | None) -> bool:
+    if not origin:
+        return True
+    host = (urllib.parse.urlsplit(origin).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+class _WebCallback:
+    """In-process OAuth 2.1 callback waiter served on the console's own HTTP/HTTPS origin (`/oauth/mcp/callback`)."""
+
+    def __init__(self, redirect_uri: str) -> None:
+        self.redirect_uri = redirect_uri
+        self.event = threading.Event()
+        self.code: str | None = None
+        self.state: str | None = None
+        self.error: str | None = None
+        self.registered_state: str | None = None
+        self.created_at = time.monotonic()
+
+    def start(self) -> None:
+        with _WEB_CALLBACK_LOCK:
+            _WEB_CALLBACK_WAITERS.append(self)
+
+    def bind_state(self, oauth_state: str | None) -> None:
+        st = str(oauth_state or "").strip()
+        if not st:
+            return
+        with _WEB_CALLBACK_LOCK:
+            self.registered_state = st
+            _WEB_CALLBACKS_BY_STATE[st] = self
+
+    def deliver(self, code: str | None, state: str | None, error: str | None = None) -> None:
+        self.code = code
+        self.state = state
+        self.error = error
+        self.event.set()
+
+    def wait(self, timeout: float = 180.0) -> tuple[str, str | None]:
+        if not self.event.wait(timeout=timeout):
+            raise TimeoutError(f"OAuth sign-in timed out after {int(timeout)}s")
+        if self.error:
+            raise RuntimeError(f"OAuth sign-in refused: {self.error}")
+        if not self.code:
+            raise RuntimeError("OAuth callback arrived without an authorization code")
+        return self.code, self.state
+
+    def close(self) -> None:
+        with _WEB_CALLBACK_LOCK:
+            if self.registered_state and _WEB_CALLBACKS_BY_STATE.get(self.registered_state) is self:
+                _WEB_CALLBACKS_BY_STATE.pop(self.registered_state, None)
+            if self in _WEB_CALLBACK_WAITERS:
+                _WEB_CALLBACK_WAITERS.remove(self)
+
+
+def handle_web_oauth_callback(query: dict[str, Any]) -> tuple[int, bytes, str]:
+    """Receive `GET /oauth/mcp/callback?code=...&state=...` on the web app / console HTTP server."""
+    def _first(key: str) -> str | None:
+        val = query.get(key)
+        if isinstance(val, list):
+            val = val[-1] if val else None
+        s = str(val).strip() if val is not None else ""
+        return s or None
+
+    code = _first("code")
+    state = _first("state")
+    err = _first("error_description") or _first("error")
+
+    target: _WebCallback | None = None
+    now = time.monotonic()
+    with _WEB_CALLBACK_LOCK:
+        # Prune expired waiters (> 5 min)
+        expired = [w for w in _WEB_CALLBACK_WAITERS if (now - w.created_at) > 300.0]
+        for w in expired:
+            _WEB_CALLBACK_WAITERS.remove(w)
+            if w.registered_state and _WEB_CALLBACKS_BY_STATE.get(w.registered_state) is w:
+                _WEB_CALLBACKS_BY_STATE.pop(w.registered_state, None)
+
+        if state and state in _WEB_CALLBACKS_BY_STATE:
+            target = _WEB_CALLBACKS_BY_STATE.pop(state)
+            if target in _WEB_CALLBACK_WAITERS:
+                _WEB_CALLBACK_WAITERS.remove(target)
+        elif not state and _WEB_CALLBACK_WAITERS:
+            target = _WEB_CALLBACK_WAITERS.pop()
+            if target.registered_state and _WEB_CALLBACKS_BY_STATE.get(target.registered_state) is target:
+                _WEB_CALLBACKS_BY_STATE.pop(target.registered_state, None)
+
+    if target is None:
+        return 400, _CALLBACK_EXPIRED_HTML.encode("utf-8"), "text/html"
+
+    target.deliver(code=code, state=state, error=err)
+    return 200, _CALLBACK_OK_HTML.encode("utf-8"), "text/html"
 
 
 class _LoopbackCallback:
@@ -1215,6 +1335,7 @@ async def _login_async(
     open_browser: bool = True,
     timeout: float = 180.0,
     scope_target: str = "brand",
+    redirect_origin: str | None = None,
     on_authorize_url: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     from mcp import ClientSession
@@ -1238,16 +1359,25 @@ async def _login_async(
         _write_store(p, cur)
         return {"ok": True, "server": server_id, "scope": scope_target, "url": url, "tools": tools, "tools_count": len(tools)}
 
-    port = _pick_callback_port()
-    cb = _LoopbackCallback(port)
+    eff_origin = _normalize_origin(redirect_origin) or _normalize_origin(os.environ.get("AIB_PUBLIC_ORIGIN"))
+    web_cb: _WebCallback | None = None
+    if eff_origin:
+        web_cb = _WebCallback(f"{eff_origin}{WEB_CALLBACK_PATH}")
+        cb: _WebCallback | _LoopbackCallback = web_cb
+    else:
+        port = _pick_callback_port()
+        cb = _LoopbackCallback(port)
     cb.start()
     auth_urls: list[str] = []
 
     async def _redirect(auth_url: str) -> None:
         auth_urls.append(auth_url)
+        if web_cb is not None:
+            q_state = (urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url).query).get("state") or [None])[0]
+            web_cb.bind_state(q_state)
         if on_authorize_url:
             on_authorize_url(auth_url)
-        if open_browser:
+        if open_browser and _is_loopback_origin(eff_origin):
             webbrowser.open(auth_url)
 
     async def _callback() -> tuple[str, str | None]:
@@ -1301,6 +1431,7 @@ def login(
     open_browser: bool = True,
     timeout: float = 180.0,
     scope: str = "brand",
+    redirect_origin: str | None = None,
     on_authorize_url: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run the 1-click OAuth 2.1 browser sign-in flow for a remote MCP server (brand or agency scope)."""
@@ -1315,6 +1446,7 @@ def login(
                 open_browser=open_browser,
                 timeout=timeout,
                 scope_target=scope,
+                redirect_origin=redirect_origin,
                 on_authorize_url=on_authorize_url,
             )
         )
@@ -1330,8 +1462,9 @@ def start_login(
     open_browser: bool = True,
     timeout: float = 180.0,
     scope: str = "brand",
+    redirect_origin: str | None = None,
 ) -> dict[str, Any]:
-    """Start non-blocking OAuth 2.1 login for Console UI; returns authorize_url as soon as ready."""
+    """Start non-blocking OAuth 2.1 login for Console / Web App UI; returns authorize_url as soon as ready."""
     root_p = Path(root).resolve()
     target = _target_root(root_p, scope).resolve()
     sid = _clean_server_id(server_id)
@@ -1365,6 +1498,7 @@ def start_login(
             open_browser=open_browser,
             timeout=timeout,
             scope=scope,
+            redirect_origin=redirect_origin,
             on_authorize_url=_on_url,
         )
         with _LOGIN_LOCK:

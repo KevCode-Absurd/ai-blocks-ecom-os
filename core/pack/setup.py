@@ -275,7 +275,13 @@ def create_brand_from_ui(repo: Path, body: dict) -> dict:
     # Optional Store configuration
     store_domain = re.sub(r"^https?://", "", str(body.get("store_domain") or "").strip().lower()).split("/")[0]
     store_api_url = str(body.get("store_api_url") or "").strip()
-    if store_route == "shopify_api" and store_domain:
+    if store_route in ("shopify_mcp", "mcp"):
+        src_mod.write_section(
+            ws / "connections.yaml",
+            "store",
+            {"platform": "shopify", "route": "mcp", "domain": store_domain, "access": "mcp"},
+        )
+    elif store_route == "shopify_api" and store_domain:
         src_mod.add_source(ws, {"kind": "store", "route": "shopify", "fields": {"domain": store_domain}, "save": True})
     elif store_route == "woocommerce_api" and store_domain:
         src_mod.add_source(ws, {"kind": "store", "route": "woocommerce", "fields": {"domain": store_domain}, "save": True})

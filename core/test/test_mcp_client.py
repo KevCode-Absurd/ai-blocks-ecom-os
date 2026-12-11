@@ -831,3 +831,150 @@ def test_new_mcp_routes_registered_with_rbac() -> None:
         assert desk_routes.POST[path]["role"] == "owner"
 
 
+# ---------------------------------------------------------------------------
+# Web App HTTPS OAuth callback, onboarding MCP setup & Cloud R2 persistence
+# ---------------------------------------------------------------------------
+
+
+def test_web_app_oauth_callback_and_public_route_bypass(tmp_path: Path) -> None:
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from core.console import access, serve
+
+    # 1. Unit test _WebCallback state matching & expired state handling
+    cb = mcp_client._WebCallback("https://app.useaiblocks.com/oauth/mcp/callback")
+    cb.start()
+    cb.bind_state("state_abc_123")
+    try:
+        # Unknown state returns 400 expired HTML without consuming active waiter
+        status_bad, body_bad, _ = mcp_client.handle_web_oauth_callback({"code": "x", "state": "wrong_state"})
+        assert status_bad == 400
+        assert b"expired" in body_bad.lower()
+
+        # Matching state wakes waiter with (code, state)
+        status_ok, body_ok, ctype_ok = mcp_client.handle_web_oauth_callback({"code": "auth_code_99", "state": "state_abc_123"})
+        assert status_ok == 200
+        assert ctype_ok == "text/html"
+        assert b"Connected to AI Blocks" in body_ok
+        code, state = cb.wait(timeout=1.0)
+        assert code == "auth_code_99"
+        assert state == "state_abc_123"
+    finally:
+        cb.close()
+
+    # 2. HTTP test: /oauth/mcp/callback works BEFORE console password gate (remote Web App mode)
+    clients = tmp_path / "clients"
+    brand = clients / "web-brand"
+    brand.mkdir(parents=True)
+    (brand / "workspace.yaml").write_text("brand_id: web-brand\ndisplay_name: Web Brand\n", encoding="utf-8")
+    access.set_password(brand, "super-strong-pass-123", role="owner")
+
+    srv = serve.make_server(brand, port=0, host="127.0.0.1")
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    th.start()
+    cb2 = mcp_client._WebCallback(f"http://127.0.0.1:{port}/oauth/mcp/callback")
+    cb2.start()
+    cb2.bind_state("web_state_77")
+    try:
+        url = f"http://127.0.0.1:{port}/oauth/mcp/callback?code=code_from_meta&state=web_state_77"
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            assert resp.status == 200
+            assert b"Connected to AI Blocks" in resp.read()
+        assert cb2.wait(timeout=1.0) == ("code_from_meta", "web_state_77")
+    finally:
+        cb2.close()
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=2)
+
+
+def test_onboarding_supports_shopify_mcp_and_custom_mcp_paste(tmp_path: Path) -> None:
+    from core.console import os_hub_routes
+
+    repo = tmp_path / "repo"
+    seed = repo / "clients" / "seed-brand"
+    seed.mkdir(parents=True)
+    (seed / "workspace.yaml").write_text("brand_id: seed-brand\ndisplay_name: Seed Brand\n", encoding="utf-8")
+    (repo / "agency").mkdir(parents=True)
+    (repo / "agency" / "active_brand").write_text("seed-brand\n", encoding="utf-8")
+
+    res = os_hub_routes.os_onboard(
+        seed,
+        {
+            "name": "Nova Glow",
+            "slug": "nova-glow",
+            "currency": "USD",
+            "market": "global_prepaid",
+            "meta_route": "mcp",
+            "meta_account_id": "act_555666777",
+            "store_route": "shopify_mcp",
+            "store_domain": "nova-glow.myshopify.com",
+            "mcp_paste": "https://mcp.stripe.com",
+        },
+        {"by": "owner"},
+    )
+    assert res["ok"] is True
+    assert res["brand_id"] == "nova-glow"
+    assert res["mcp_imported"] == 1
+
+    ws = repo / "clients" / "nova-glow"
+    conn = (ws / "connections.yaml").read_text(encoding="utf-8")
+    assert "nova-glow.myshopify.com" in conn
+    assert mcp_client.mode(ws) == "direct"
+    assert "stripe" in mcp_client.list_server_ids(ws)
+
+
+def test_cloud_r2_preserves_mcp_servers_and_doctor_accepts_direct_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import duckdb
+
+    from core.cloud import r2_sync, runtime
+    from core.console import access
+
+    clients = tmp_path / "clients"
+    brand = clients / "cloud-mcp-brand"
+    brand.mkdir(parents=True)
+    (brand / "workspace.yaml").write_text("brand_id: cloud-mcp-brand\ndisplay_name: Cloud MCP\n", encoding="utf-8")
+    (brand / "connections.yaml").write_text("meta:\n  route: mcp\nstore:\n  route: csv_drop\n", encoding="utf-8")
+    con = duckdb.connect(str(brand / "warehouse.duckdb"))
+    con.execute("CREATE TABLE IF NOT EXISTS t (x INT)")
+    con.close()
+
+    mcp_client.import_from_paste(brand, "https://mcp.stripe.com", by="owner")
+    _seed_oauth_token(brand, "meta")
+    access.manage(brand, "add", {"email": "owner@example.com", "role": "owner"}, "owner", 8767, "127.0.0.1")
+
+    # doctor() recognizes connected Direct Meta MCP as cloud_ready (no Claude CLI needed)
+    doc = runtime.doctor(clients)
+    assert doc["brands"][0]["cloud_ready"] is True
+    assert doc["brands"][0]["issues"] == []
+
+    # R2 snapshot preserves mcp_servers.yaml while excluding raw .mcp_oauth tokens
+    store = tmp_path / "r2"
+    store.mkdir()
+    cfg = r2_sync.SnapshotConfig(endpoint_url=store.as_uri(), bucket="bkt", prefix="d2c-os")
+    pushed = r2_sync.checkpoint_and_push(brand, cfg)
+    assert pushed.ok
+
+    restored = tmp_path / "cold" / "cloud-mcp-brand"
+    pulled = r2_sync.pull(restored, cfg)
+    assert pulled.ok
+    assert (restored / "mcp_servers.yaml").exists()
+    assert "stripe" in mcp_client.list_server_ids(restored)
+    assert not (restored / ".mcp_oauth").exists()
+
+    # Optional AIB_MCP_OAUTH_JSON hydrates container-local tokens on cold boot
+    monkeypatch.setenv(
+        "AIB_MCP_OAUTH_JSON",
+        json.dumps({"cloud-mcp-brand": {"meta": {"tokens": {"access_token": "hydrated_tok"}}}}),
+    )
+    hydrated = runtime.hydrate_ephemeral_secrets(tmp_path / "cold")
+    assert "cloud-mcp-brand" in hydrated
+    assert mcp_client.has_credentials(restored, "meta") is True
+
+
+
