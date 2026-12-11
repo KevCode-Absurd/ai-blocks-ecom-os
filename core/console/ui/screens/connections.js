@@ -72,7 +72,7 @@
         class: `cn-tab${tab === "form" ? " is-on" : ""}`, type: "button",
         onClick: () => { tab = "form"; renderBody(); }
       }, editTarget ? `Edit ${editTarget.label || editTarget.id}` : "Quick add or presets");
-      const btnClose = h("button", { class: "btn btn-line btn-sm", type: "button", onClick: onClose }, "Close");
+      const btnClose = h("button", { class: "btn line sm", type: "button", onClick: onClose }, "Close");
 
       const head = h("div", { class: "cn-drawer-head" },
         h("div", { class: "cn-tabs" }, btnPaste, btnForm),
@@ -88,7 +88,7 @@
           h("option", { value: "brand" }, "This brand only"),
           ...(mcp.agency_available ? [h("option", { value: "agency" }, "All agency brands")] : [])
         );
-        const submitBtn = h("button", { class: "btn btn-primary btn-sm", type: "button" }, "Import MCP");
+        const submitBtn = h("button", { class: "btn primary sm", type: "button" }, "Import MCP");
         submitBtn.addEventListener("click", async () => {
           const text = ta.value.trim();
           if (!text) { if (K.toast) K.toast("Paste an MCP URL or JSON snippet first.", "bad"); return; }
@@ -154,7 +154,7 @@
             }))
         : null;
 
-      const saveBtn = h("button", { class: "btn btn-primary btn-sm", type: "button" }, editTarget ? "Save changes" : "Add MCP");
+      const saveBtn = h("button", { class: "btn primary sm", type: "button" }, editTarget ? "Save changes" : "Add MCP");
       saveBtn.addEventListener("click", async () => {
         const sid = idIn.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
         if (!sid) { if (K.toast) K.toast("Enter a server id.", "bad"); return; }
@@ -186,7 +186,7 @@
 
       const footBtns = [saveBtn];
       if (editTarget) {
-        const rmBtn = h("button", { class: "btn btn-line btn-sm", type: "button" }, editTarget.builtin ? "Reset to default" : "Remove MCP");
+        const rmBtn = h("button", { class: "btn line sm", type: "button" }, editTarget.builtin ? "Reset to default" : "Remove MCP");
         rmBtn.addEventListener("click", async () => {
           rmBtn.disabled = true;
           try {
@@ -265,20 +265,20 @@
     };
 
     const renderPanel = () => {
-      const btnClose = h("button", { class: "btn btn-line btn-sm", type: "button", onClick: () => { stopImportPoll(); onClose(); } }, "Close");
-      const metaBtn = h("button", { class: "btn btn-primary btn-sm", type: "button" },
+      const btnClose = h("button", { class: "btn line sm", type: "button", onClick: () => { stopImportPoll(); onClose(); } }, "Close");
+      const metaBtn = h("button", { class: "btn primary sm", type: "button" },
         metaSrv && metaSrv.agency_connected ? "Reconnect Meta (Agency)" : "1. Connect Meta (Agency, Read + Publish)");
       metaBtn.addEventListener("click", () => startConnectFn(
         metaSrv || { id: "meta", label: "Meta Ads MCP" }, metaBtn, { scope: "agency", allow_writes: true }
       ));
 
-      const shopBtn = h("button", { class: "btn btn-line btn-sm", type: "button" },
+      const shopBtn = h("button", { class: "btn line sm", type: "button" },
         shopSrv && shopSrv.agency_connected ? "Reconnect Shopify (Agency)" : "Connect Shopify (Agency)");
       shopBtn.addEventListener("click", () => startConnectFn(
         shopSrv || { id: "shopify", label: "Shopify MCP" }, shopBtn, { scope: "agency", allow_writes: false }
       ));
 
-      const scanBtn = h("button", { class: "btn btn-primary btn-sm", type: "button" }, "2. Discover all accounts & stores");
+      const scanBtn = h("button", { class: "btn primary sm", type: "button" }, "2. Discover all accounts & stores");
       scanBtn.addEventListener("click", () => runDiscover(scanBtn));
 
       const children = [
@@ -313,7 +313,7 @@
         });
 
         const startChk = h("input", { type: "checkbox", checked: true });
-        const provBtn = h("button", { class: "btn btn-primary btn-sm", type: "button" }, "3. Create brands & start safe import");
+        const provBtn = h("button", { class: "btn primary sm", type: "button" }, "3. Create brands & start safe import");
         provBtn.addEventListener("click", async () => {
           const picked = selections.filter((x) => x.selected);
           if (!picked.length) { if (K.toast) K.toast("Pick at least one brand.", "bad"); return; }
@@ -351,7 +351,7 @@
       if (importJob && importJob.items && importJob.items.length) {
         const cancelBtn = importJob.state === "running"
           ? h("button", {
-              class: "btn btn-line btn-sm", type: "button",
+              class: "btn line sm", type: "button",
               onClick: async () => {
                 await UI.api("/api/desk/mcp/agency/import_cancel", { method: "POST", body: {} });
                 stopImportPoll();
@@ -489,7 +489,7 @@
         const list = (res.tools_detail && res.tools_detail.length)
           ? res.tools_detail
           : (res.tools || []).map((name) => ({ name, description: "" }));
-        const closeBtn = h("button", { class: "btn btn-line btn-sm", type: "button", onClick: () => drawerSlot.replaceChildren() }, "Close");
+        const closeBtn = h("button", { class: "btn line sm", type: "button", onClick: () => drawerSlot.replaceChildren() }, "Close");
         drawerSlot.replaceChildren(
           h("div", { class: "cn-drawer" },
             h("div", { class: "cn-drawer-head" },
@@ -514,29 +514,29 @@
       if (s.auth === "oauth2") {
         if (s.connected) {
           if (s.supports_write && !s.has_write_scope) {
-            const upBtn = h("button", { class: "btn btn-primary btn-sm", type: "button", title: "Reconnect with write permission so you can pause, restart, and publish ads" }, "Enable Act");
+            const upBtn = h("button", { class: "btn primary sm", type: "button", title: "Reconnect with write permission so you can pause, restart, and publish ads" }, "Enable Act");
             upBtn.addEventListener("click", () => startConnect(s, upBtn, { allow_writes: true, scope: s.auth_source === "agency" ? "agency" : "brand" }));
             actions.push(upBtn);
           }
-          const tBtn = h("button", { class: "btn btn-line btn-sm", type: "button" }, "Tools");
+          const tBtn = h("button", { class: "btn line sm", type: "button" }, "Tools");
           tBtn.addEventListener("click", () => showTools(s));
           actions.push(tBtn);
-          const dBtn = h("button", { class: "btn btn-line btn-sm", type: "button" }, "Disconnect");
+          const dBtn = h("button", { class: "btn line sm", type: "button" }, "Disconnect");
           dBtn.addEventListener("click", () => disconnect(s, dBtn));
           actions.push(dBtn);
         } else {
-          const cBtn = h("button", { class: "btn btn-primary btn-sm", type: "button" }, "Connect");
+          const cBtn = h("button", { class: "btn primary sm", type: "button" }, "Connect");
           cBtn.addEventListener("click", () => startConnect(s, cBtn));
           actions.push(cBtn);
         }
       } else {
         if (s.connected) {
-          const tBtn = h("button", { class: "btn btn-line btn-sm", type: "button" }, "Tools");
+          const tBtn = h("button", { class: "btn line sm", type: "button" }, "Tools");
           tBtn.addEventListener("click", () => showTools(s));
           actions.push(tBtn);
         }
       }
-      const eBtn = h("button", { class: "btn btn-line btn-sm", type: "button" }, "Edit");
+      const eBtn = h("button", { class: "btn line sm", type: "button" }, "Edit");
       eBtn.addEventListener("click", () => openEdit(s));
       actions.push(eBtn);
 
@@ -565,13 +565,13 @@
     };
 
     const addBtn = h("button", {
-      class: "btn btn-primary btn-sm", type: "button",
+      class: "btn primary sm", type: "button",
       onClick: openPasteDrawer
     }, "+ Add or paste MCP");
 
     const agencyBtn = mcp.agency_available
       ? h("button", {
-          class: "btn btn-line btn-sm", type: "button",
+          class: "btn line sm", type: "button",
           onClick: openAgencyDrawer
         }, "Agency multi-brand setup")
       : null;
